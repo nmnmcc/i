@@ -882,16 +882,6 @@ test("utf_codepoint_to_int_test", () {
 	()
 })
 
-test("to_option_empty_test", () {
-	assert(string.to_option("") == None())
-	()
-})
-
-test("to_option_non_empty_test", () {
-	assert(string.to_option("ok") == Some("ok"))
-	()
-})
-
 test("first_empty_test", () {
 	None() = string.first("")
 	()
@@ -984,338 +974,338 @@ InspectTypeTwo(A, B) = (A, B)
 InspectType(A, B) = InspectTypeZero | InspectTypeOne(A) | InspectTypeTwo(A, B)
 
 test("inspect_0_test", () {
-	assert(string.inspect(True()) == "True")
+	assert(core.inspect(True()) == "True")
 	()
 })
 
 test("inspect_4_test", () {
-	assert(string.inspect(False()) == "False")
+	assert(core.inspect(False()) == "False")
 	()
 })
 
 test("inspect_8_test", () {
-	assert(string.inspect([True(), False()]) == "[True, False]")
+	assert(core.inspect([True(), False()]) == "[True, False]")
 	()
 })
 
 test("inspect_12_test", () {
-	assert(string.inspect([False(), False()]) == "[False, False]")
+	assert(core.inspect([False(), False()]) == "[False, False]")
 	()
 })
 
 test("inspect_16_test", () {
-	assert(string.inspect([True(), True()]) == "[True, True]")
+	assert(core.inspect([True(), True()]) == "[True, True]")
 	()
 })
 
 test("inspect_20_test", () {
-	assert(string.inspect([(), ()]) == "[(), ()]")
+	assert(core.inspect([(), ()]) == "[(), ()]")
 	()
 })
 
 test("inspect_24_test", () {
-	assert(string.inspect((True(), False())) == "(True, False)")
+	assert(core.inspect((True(), False())) == "(True, False)")
 	()
 })
 
 test("inspect_28_test", () {
-	assert(string.inspect((False(), False())) == "(False, False)")
+	assert(core.inspect((False(), False())) == "(False, False)")
 	()
 })
 
 test("inspect_32_test", () {
-	assert(string.inspect((True(), True())) == "(True, True)")
+	assert(core.inspect((True(), True())) == "(True, True)")
 	()
 })
 
 test("inspect_36_test", () {
-	assert(string.inspect(((), True())) == "((), True)")
+	assert(core.inspect(((), True())) == "((), True)")
 	()
 })
 
 test("inspect_40_test", () {
-	assert(string.inspect(((), False())) == "((), False)")
+	assert(core.inspect(((), False())) == "((), False)")
 	()
 })
 
 test("inspect_44_test", () {
-	assert(string.inspect((True(), ())) == "(True, ())")
+	assert(core.inspect((True(), ())) == "(True, ())")
 	()
 })
 
 test("inspect_48_test", () {
-	assert(string.inspect((False(), ())) == "(False, ())")
+	assert(core.inspect((False(), ())) == "(False, ())")
 	()
 })
 
 test("inspect_52_test", () {
-	assert(string.inspect(-1) == "-1")
+	assert(core.inspect(-1) == "-1")
 	()
 })
 
 test("inspect_56_test", () {
-	assert(string.inspect(0) == "0")
+	assert(core.inspect(0) == "0")
 	()
 })
 
 test("inspect_60_test", () {
-	assert(string.inspect(1) == "1")
+	assert(core.inspect(1) == "1")
 	()
 })
 
 test("inspect_64_test", () {
-	assert(string.inspect([]) == "[]")
+	assert(core.inspect([]) == "[]")
 	()
 })
 
 test("inspect_68_test", () {
-	assert(string.inspect([1]) == "[1]")
+	assert(core.inspect([1]) == "[1]")
 	()
 })
 
 test("inspect_72_test", () {
-	assert(string.inspect([1, 2]) == "[1, 2]")
+	assert(core.inspect([1, 2]) == "[1, 2]")
 	()
 })
 
 test("inspect_76_test", () {
-	assert(string.inspect([[1], [1]]) == "[[1], [1]]")
+	assert(core.inspect([[1], [1]]) == "[[1], [1]]")
 	()
 })
 
 test("inspect_80_test", () {
-	assert(string.inspect(-.1.5) == "-1.5")
+	assert(core.inspect(-.1.5) == "-1.5")
 	()
 })
 
 test("inspect_84_test", () {
-	assert(string.inspect(5.0e-26) == "5.0e-26")
+	assert(core.inspect(5.0e-26) == "5.0e-26")
 	()
 })
 
 test("inspect_88_test", () {
-	assert(string.inspect(1.5) == "1.5")
+	assert(core.inspect(1.5) == "1.5")
 	()
 })
 
 test("inspect_92_test", () {
-	assert(string.inspect(-.5.0e-26) == "-5.0e-26")
+	assert(core.inspect(-.5.0e-26) == "-5.0e-26")
 	()
 })
 
 test("inspect_96_test", () {
-	assert(string.inspect([1.5]) == "[1.5]")
+	assert(core.inspect([1.5]) == "[1.5]")
 	()
 })
 
 test("inspect_100_test", () {
-	assert(string.inspect("") == "\"\"")
+	assert(core.inspect("") == "\"\"")
 	()
 })
 
 test("inspect_104_test", () {
-	assert(string.inspect("\\") == "\"\\\\\"")
+	assert(core.inspect("\\") == "\"\\\\\"")
 	()
 })
 
 test("inspect_108_test", () {
-	assert(string.inspect("\\\\") == "\"\\\\\\\\\"")
+	assert(core.inspect("\\\\") == "\"\\\\\\\\\"")
 	()
 })
 
 test("inspect_112_test", () {
-	assert(string.inspect("\\\\\\") == "\"\\\\\\\\\\\\\"")
+	assert(core.inspect("\\\\\\") == "\"\\\\\\\\\\\\\"")
 	()
 })
 
 test("inspect_116_test", () {
-	assert(string.inspect("\"") == "\"\\\"\"")
+	assert(core.inspect("\"") == "\"\\\"\"")
 	()
 })
 
 test("inspect_120_test", () {
-	assert(string.inspect("\"\"") == "\"\\\"\\\"\"")
+	assert(core.inspect("\"\"") == "\"\\\"\\\"\"")
 	()
 })
 
 test("inspect_124_test", () {
-	assert(string.inspect("\r") == "\"\\r\"")
+	assert(core.inspect("\r") == "\"\\r\"")
 	()
 })
 
 test("inspect_128_test", () {
-	assert(string.inspect("\n") == "\"\\n\"")
+	assert(core.inspect("\n") == "\"\\n\"")
 	()
 })
 
 test("inspect_132_test", () {
-	assert(string.inspect("\t") == "\"\\t\"")
+	assert(core.inspect("\t") == "\"\\t\"")
 	()
 })
 
 test("inspect_136_test", () {
-	assert(string.inspect("\f") == "\"\\f\"")
+	assert(core.inspect("\f") == "\"\\f\"")
 	()
 })
 
 test("inspect_140_test", () {
-	assert(string.inspect("\u{0008}") == "\"\\u{0008}\"")
+	assert(core.inspect("\u{0008}") == "\"\\u{0008}\"")
 	()
 })
 
 test("inspect_144_test", () {
-	assert(string.inspect("\u{000B}") == "\"\\u{000B}\"")
+	assert(core.inspect("\u{000B}") == "\"\\u{000B}\"")
 	()
 })
 
 test("inspect_148_test", () {
-	assert(string.inspect("\u{001B}") == "\"\\u{001B}\"")
+	assert(core.inspect("\u{001B}") == "\"\\u{001B}\"")
 	()
 })
 
 test("inspect_152_test", () {
-	assert(string.inspect("\u{0015}") == "\"\\u{0015}\"")
+	assert(core.inspect("\u{0015}") == "\"\\u{0015}\"")
 	()
 })
 
 test("inspect_156_test", () {
-	assert(string.inspect("\u{001F}") == "\"\\u{001F}\"")
+	assert(core.inspect("\u{001F}") == "\"\\u{001F}\"")
 	()
 })
 
 test("inspect_160_test", () {
-	assert(string.inspect("\u{0020}") == "\" \"")
+	assert(core.inspect("\u{0020}") == "\" \"")
 	()
 })
 
 test("inspect_164_test", () {
-	assert(string.inspect("\u{007F}") == "\"\\u{007F}\"")
+	assert(core.inspect("\u{007F}") == "\"\\u{007F}\"")
 	()
 })
 
 test("inspect_168_test", () {
-	assert(string.inspect("\u{009F}") == "\"\\u{009F}\"")
+	assert(core.inspect("\u{009F}") == "\"\\u{009F}\"")
 	()
 })
 
 test("inspect_172_test", () {
-	assert(string.inspect("\u{00A0}") == "\"\u{00A0}\"")
+	assert(core.inspect("\u{00A0}") == "\"\u{00A0}\"")
 	()
 })
 
 test("inspect_176_test", () {
-	assert(string.inspect("\r\r") == "\"\\r\\r\"")
+	assert(core.inspect("\r\r") == "\"\\r\\r\"")
 	()
 })
 
 test("inspect_180_test", () {
-	assert(string.inspect("\n\n") == "\"\\n\\n\"")
+	assert(core.inspect("\n\n") == "\"\\n\\n\"")
 	()
 })
 
 test("inspect_184_test", () {
-	assert(string.inspect("\r\n") == "\"\\r\\n\"")
+	assert(core.inspect("\r\n") == "\"\\r\\n\"")
 	()
 })
 
 test("inspect_188_test", () {
-	assert(string.inspect("\n\r") == "\"\\n\\r\"")
+	assert(core.inspect("\n\r") == "\"\\n\\r\"")
 	()
 })
 
 test("inspect_192_test", () {
-	assert(string.inspect("\t\t") == "\"\\t\\t\"")
+	assert(core.inspect("\t\t") == "\"\\t\\t\"")
 	()
 })
 
 test("inspect_196_test", () {
-	assert(string.inspect("\t\n") == "\"\\t\\n\"")
+	assert(core.inspect("\t\n") == "\"\\t\\n\"")
 	()
 })
 
 test("inspect_200_test", () {
-	assert(string.inspect("\n\t") == "\"\\n\\t\"")
+	assert(core.inspect("\n\t") == "\"\\n\\t\"")
 	()
 })
 
 test("inspect_204_test", () {
-	assert(string.inspect("\t\r") == "\"\\t\\r\"")
+	assert(core.inspect("\t\r") == "\"\\t\\r\"")
 	()
 })
 
 test("inspect_208_test", () {
-	assert(string.inspect("\r\t") == "\"\\r\\t\"")
+	assert(core.inspect("\r\t") == "\"\\r\\t\"")
 	()
 })
 
 test("inspect_212_test", () {
-	assert(string.inspect("\t\f") == "\"\\t\\f\"")
+	assert(core.inspect("\t\f") == "\"\\t\\f\"")
 	()
 })
 
 test("inspect_216_test", () {
-	assert(string.inspect("\f\t") == "\"\\f\\t\"")
+	assert(core.inspect("\f\t") == "\"\\f\\t\"")
 	()
 })
 
 test("inspect_220_test", () {
-	assert(string.inspect("\t\u{0008}") == "\"\\t\\u{0008}\"")
+	assert(core.inspect("\t\u{0008}") == "\"\\t\\u{0008}\"")
 	()
 })
 
 test("inspect_224_test", () {
-	assert(string.inspect("\u{0008}\t") == "\"\\u{0008}\\t\"")
+	assert(core.inspect("\u{0008}\t") == "\"\\u{0008}\\t\"")
 	()
 })
 
 test("inspect_228_test", () {
-	assert(string.inspect("\t\u{000B}") == "\"\\t\\u{000B}\"")
+	assert(core.inspect("\t\u{000B}") == "\"\\t\\u{000B}\"")
 	()
 })
 
 test("inspect_232_test", () {
-	assert(string.inspect("\u{000B}\t") == "\"\\u{000B}\\t\"")
+	assert(core.inspect("\u{000B}\t") == "\"\\u{000B}\\t\"")
 	()
 })
 
 test("inspect_236_test", () {
-	assert(string.inspect("\t\u{001B}") == "\"\\t\\u{001B}\"")
+	assert(core.inspect("\t\u{001B}") == "\"\\t\\u{001B}\"")
 	()
 })
 
 test("inspect_240_test", () {
-	assert(string.inspect("\u{001B}\t") == "\"\\u{001B}\\t\"")
+	assert(core.inspect("\u{001B}\t") == "\"\\u{001B}\\t\"")
 	()
 })
 
 test("inspect_244_test", () {
-	assert(string.inspect("\\\n\\") == "\"\\\\\\n\\\\\"")
+	assert(core.inspect("\\\n\\") == "\"\\\\\\n\\\\\"")
 	()
 })
 
 test("inspect_248_test", () {
-	assert(string.inspect("\\\"\\") == "\"\\\\\\\"\\\\\"")
+	assert(core.inspect("\\\"\\") == "\"\\\\\\\"\\\\\"")
 	()
 })
 
 test("inspect_252_test", () {
-	assert(string.inspect("\\\"\"\\") == "\"\\\\\\\"\\\"\\\\\"")
+	assert(core.inspect("\\\"\"\\") == "\"\\\\\\\"\\\"\\\\\"")
 	()
 })
 
 test("inspect_256_test", () {
-	assert(string.inspect("'") == "\"'\"")
+	assert(core.inspect("'") == "\"'\"")
 	()
 })
 
 test("inspect_260_test", () {
-	assert(string.inspect("''") == "\"''\"")
+	assert(core.inspect("''") == "\"''\"")
 	()
 })
 
 test("inspect_264_test", () {
 	assert(
-		string.inspect("around-single-quotes'around-single-quotes") ==
+		core.inspect("around-single-quotes'around-single-quotes") ==
 			"\"around-single-quotes'around-single-quotes\"",
 	)
 	()
@@ -1323,221 +1313,221 @@ test("inspect_264_test", () {
 
 test("inspect_269_test", () {
 	assert(
-		string.inspect("'between-single-quotes'") ==
+		core.inspect("'between-single-quotes'") ==
 			"\"'between-single-quotes'\"",
 	)
 	()
 })
 
 test("inspect_274_test", () {
-	assert(string.inspect("0") == "\"0\"")
+	assert(core.inspect("0") == "\"0\"")
 	()
 })
 
 test("inspect_278_test", () {
-	assert(string.inspect("1") == "\"1\"")
+	assert(core.inspect("1") == "\"1\"")
 	()
 })
 
 test("inspect_282_test", () {
-	assert(string.inspect("2") == "\"2\"")
+	assert(core.inspect("2") == "\"2\"")
 	()
 })
 
 test("inspect_286_test", () {
-	assert(string.inspect("Hello Joe!") == "\"Hello Joe!\"")
+	assert(core.inspect("Hello Joe!") == "\"Hello Joe!\"")
 	()
 })
 
 test("inspect_290_test", () {
-	assert(string.inspect("Hello \"Manuel\"!") == "\"Hello \\\"Manuel\\\"!\"")
+	assert(core.inspect("Hello \"Manuel\"!") == "\"Hello \\\"Manuel\\\"!\"")
 	()
 })
 
 test("inspect_294_test", () {
-	assert(string.inspect("👨‍👩‍👦‍👦 💜 Gleam") == "\"👨‍👩‍👦‍👦 💜 Gleam\"")
+	assert(core.inspect("👨‍👩‍👦‍👦 💜 Gleam") == "\"👨‍👩‍👦‍👦 💜 Gleam\"")
 	()
 })
 
 test("inspect_298_test", () {
-	assert(string.inspect("✨") == "\"✨\"")
+	assert(core.inspect("✨") == "\"✨\"")
 	()
 })
 
 test("inspect_302_test", () {
-	assert(string.inspect("🏳️‍⚧️") == "\"🏳️‍⚧️\"")
+	assert(core.inspect("🏳️‍⚧️") == "\"🏳️‍⚧️\"")
 	()
 })
 
 test("inspect_306_test", () {
-	assert(string.inspect("True") == "\"True\"")
+	assert(core.inspect("True") == "\"True\"")
 	()
 })
 
 test("inspect_310_test", () {
-	assert(string.inspect("False") == "\"False\"")
+	assert(core.inspect("False") == "\"False\"")
 	()
 })
 
 test("inspect_314_test", () {
-	assert(string.inspect("()") == "\"()\"")
+	assert(core.inspect("()") == "\"()\"")
 	()
 })
 
 test("inspect_318_test", () {
-	assert(string.inspect(["1"]) == "[\"1\"]")
+	assert(core.inspect(["1"]) == "[\"1\"]")
 	()
 })
 
 test("inspect_322_test", () {
-	assert(string.inspect(()) == "()")
+	assert(core.inspect(()) == "()")
 	()
 })
 
 test("inspect_326_test", () {
-	assert(string.inspect((1)) == "(1)")
+	assert(core.inspect((1)) == "(1)")
 	()
 })
 
 test("inspect_330_test", () {
-	assert(string.inspect(("1")) == "(\"1\")")
+	assert(core.inspect(("1")) == "(\"1\")")
 	()
 })
 
 test("inspect_334_test", () {
-	assert(string.inspect((1.5)) == "(1.5)")
+	assert(core.inspect((1.5)) == "(1.5)")
 	()
 })
 
 test("inspect_338_test", () {
-	assert(string.inspect([(1, 2, 3), (1, 2, 3)]) == "[(1, 2, 3), (1, 2, 3)]")
+	assert(core.inspect([(1, 2, 3), (1, 2, 3)]) == "[(1, 2, 3), (1, 2, 3)]")
 	()
 })
 
 test("inspect_342_test", () {
 	assert(
-		string.inspect(([1, 2, 3], "🌈", "🏳️‍🌈", (1, "1", True()))) ==
+		core.inspect(([1, 2, 3], "🌈", "🏳️‍🌈", (1, "1", True()))) ==
 			"([1, 2, 3], \"🌈\", \"🏳️‍🌈\", (1, \"1\", True))",
 	)
 	()
 })
 
 test("inspect_347_test", () {
-	assert(string.inspect(()) == "()")
+	assert(core.inspect(()) == "()")
 	()
 })
 
 test("inspect_351_test", () {
-	assert(string.inspect(Ok(1)) == "Ok(1)")
+	assert(core.inspect(Ok(1)) == "Ok(1)")
 	()
 })
 
 test("inspect_355_test", () {
-	assert(string.inspect(Ok(True())) == "Ok(True)")
+	assert(core.inspect(Ok(True())) == "Ok(True)")
 	()
 })
 
 test("inspect_359_test", () {
-	assert(string.inspect(Ok(False())) == "Ok(False)")
+	assert(core.inspect(Ok(False())) == "Ok(False)")
 	()
 })
 
 test("inspect_363_test", () {
-	assert(string.inspect(Ok(())) == "Ok(())")
+	assert(core.inspect(Ok(())) == "Ok(())")
 	()
 })
 
 test("inspect_367_test", () {
-	assert(string.inspect(Error(2)) == "Error(2)")
+	assert(core.inspect(Error(2)) == "Error(2)")
 	()
 })
 
 test("inspect_371_test", () {
-	assert(string.inspect(Error(True())) == "Error(True)")
+	assert(core.inspect(Error(True())) == "Error(True)")
 	()
 })
 
 test("inspect_375_test", () {
-	assert(string.inspect(Error(False())) == "Error(False)")
+	assert(core.inspect(Error(False())) == "Error(False)")
 	()
 })
 
 test("inspect_379_test", () {
-	assert(string.inspect(Error(())) == "Error(())")
+	assert(core.inspect(Error(())) == "Error(())")
 	()
 })
 
 test("inspect_383_test", () {
-	assert(string.inspect(InspectTypeZero()) == "InspectTypeZero")
+	assert(core.inspect(InspectTypeZero()) == "InspectTypeZero")
 	()
 })
 
 test("inspect_387_test", () {
-	assert(string.inspect(InspectTypeOne(1)) == "InspectTypeOne(1)")
+	assert(core.inspect(InspectTypeOne(1)) == "InspectTypeOne(1)")
 	()
 })
 
 test("inspect_391_test", () {
-	assert(string.inspect(InspectTypeTwo(1, 2)) == "InspectTypeTwo(1, 2)")
+	assert(core.inspect(InspectTypeTwo(1, 2)) == "InspectTypeTwo(1, 2)")
 	()
 })
 
 test("inspect_395_test", () {
-	assert(string.inspect(InspectTypeOne([1])) == "InspectTypeOne([1])")
+	assert(core.inspect(InspectTypeOne([1])) == "InspectTypeOne([1])")
 	()
 })
 
 test("inspect_399_test", () {
-	assert(string.inspect(InspectTypeOne("1")) == "InspectTypeOne(\"1\")")
+	assert(core.inspect(InspectTypeOne("1")) == "InspectTypeOne(\"1\")")
 	()
 })
 
 test("inspect_403_test", () {
-	assert(string.inspect(InspectTypeOne(["1"])) == "InspectTypeOne([\"1\"])")
+	assert(core.inspect(InspectTypeOne(["1"])) == "InspectTypeOne([\"1\"])")
 	()
 })
 
 test("inspect_407_test", () {
 	assert(
-		string.inspect(InspectTypeOne(([1], "a"))) ==
+		core.inspect(InspectTypeOne(([1], "a"))) ==
 			"InspectTypeOne(([1], \"a\"))",
 	)
 	()
 })
 
 test("inspect_412_test", () {
-	assert(string.inspect(Ok) == "//fn(a) { ... }")
+	assert(core.inspect(Ok) == "//fn(a) { ... }")
 	()
 })
 
 test("inspect_416_test", () {
-	assert(string.inspect(Error) == "//fn(a) { ... }")
+	assert(core.inspect(Error) == "//fn(a) { ... }")
 	()
 })
 
 test("inspect_420_test", () {
-	assert(string.inspect(() { () }) == "//fn() { ... }")
+	assert(core.inspect(() { () }) == "//fn() { ... }")
 	()
 })
 
 test("inspect_424_test", () {
-	assert(string.inspect((_) { () }) == "//fn(a) { ... }")
+	assert(core.inspect((_) { () }) == "//fn(a) { ... }")
 	()
 })
 
 test("inspect_428_test", () {
-	assert(string.inspect((_, _) { () }) == "//fn(a, b) { ... }")
+	assert(core.inspect((_, _) { () }) == "//fn(a, b) { ... }")
 	()
 })
 
 test("inspect_432_test", () {
-	assert(string.inspect((_, _) { () }) == "//fn(a, b) { ... }")
+	assert(core.inspect((_, _) { () }) == "//fn(a, b) { ... }")
 	()
 })
 
 test("inspect_436_test", () {
 	assert(
-		string.inspect((_ : Int, _ : String) -> Bool { False() }) ==
+		core.inspect((_ : Int, _ : String) -> Bool { False() }) ==
 			"//fn(a, b) { ... }",
 	)
 	()
@@ -1545,7 +1535,7 @@ test("inspect_436_test", () {
 
 test("inspect_441_test", () {
 	assert(
-		string.inspect((InspectTypeOne, InspectTypeTwo)) ==
+		core.inspect((InspectTypeOne, InspectTypeTwo)) ==
 			"(//fn(a) { ... }, //fn(a, b) { ... })",
 	)
 	()
@@ -1553,14 +1543,14 @@ test("inspect_441_test", () {
 
 test("inspect_446_test", () {
 	assert(
-		string.inspect(InspectTypeOne(InspectTypeZero())) ==
+		core.inspect(InspectTypeOne(InspectTypeZero())) ==
 			"InspectTypeOne(InspectTypeZero)",
 	)
 	()
 })
 
 test("inspect_451_test", () {
-	assert(string.inspect(<<255, 2, 0>>) == "<<255, 2, 0>>")
+	assert(core.inspect(<<255, 2, 0>>) == "<<255, 2, 0>>")
 	()
 })
 
@@ -1652,7 +1642,7 @@ test("inspect_charlist_test", () {
 	]
 	// A Wasm List(Int) remains a list even when every value is printable.
 	assert(
-		string.inspect(list) ==
+		core.inspect(list) ==
 			"[70, 97, 105, 108, 101, 100, 32, 116, 111, 32, 108, 111, 97, 100, 32, 78, 73, 70, 32, 108, 105, 98, 114, 97, 114, 121, 58, 32, 39, 47, 114, 117, 110, 47, 99, 117, 114, 114, 101, 110, 116, 45, 115, 121, 115, 116, 101, 109, 47, 115, 119, 47, 115, 104, 97, 114, 101, 47, 110, 105, 120, 45, 108, 100, 47, 108, 105, 98, 47, 108, 105, 98, 99, 114, 121, 112, 116, 111, 46, 115, 111, 46, 51]",
 	)
 	()
@@ -1662,44 +1652,44 @@ test("inspect_charlist_test", () {
 // strings and bit arrays; these assertions replace duplicated host branches.
 test("target_inspect_tuple_test", () {
 	assert(
-		string.inspect((InspectTypeZero(), InspectTypeZero())) ==
+		core.inspect((InspectTypeZero(), InspectTypeZero())) ==
 			"(InspectTypeZero, InspectTypeZero)",
 	)
 	()
 })
 
 test("target_inspect_float_negative_test", () {
-	assert(string.inspect(-.1.0) == "-1.0")
+	assert(core.inspect(-.1.0) == "-1.0")
 	()
 })
 
 test("target_inspect_float_zero_test", () {
-	assert(string.inspect(0.0) == "0.0")
+	assert(core.inspect(0.0) == "0.0")
 	()
 })
 
 test("target_inspect_float_positive_test", () {
-	assert(string.inspect(1.0) == "1.0")
+	assert(core.inspect(1.0) == "1.0")
 	()
 })
 
 test("target_inspect_float_list_test", () {
-	assert(string.inspect([1.0]) == "[1.0]")
+	assert(core.inspect([1.0]) == "[1.0]")
 	()
 })
 
 test("target_inspect_float_tuple_test", () {
-	assert(string.inspect((1.0)) == "(1.0)")
+	assert(core.inspect((1.0)) == "(1.0)")
 	()
 })
 
 test("target_inspect_bit_array_test", () {
-	assert(string.inspect(<<"abc":utf8>>) == "<<97, 98, 99>>")
+	assert(core.inspect(<<"abc":utf8>>) == "<<97, 98, 99>>")
 	()
 })
 
 test("inspect_fifteen_bit_int_test", () {
-	assert(string.inspect(<<2, 3:u7>>) == "<<2, 3:u7>>")
+	assert(core.inspect(<<2, 3:u7>>) == "<<2, 3:u7>>")
 	()
 })
 
@@ -2000,4 +1990,18 @@ test("length_long_test", () {
 test("join_long_test", () {
 	joined = string.join(list.repeat("a", 100_000), ",")
 	assert(string.byte_size(joined) == 199_999)
+})
+
+test("utf_codepoint_invalid_scalar_test", () {
+	list.each([-1, 55_296, 57_343, 1_114_112], (value) {
+		assert(
+			fail.catch(() { string.utf_codepoint(value) }) ==
+				Error(string.InvalidScalar(value = value)),
+		)
+	})
+	assert(
+		fail.catch(() { string.utf_codepoint(1_114_111) }) |>
+			(Ok(c)) { string.utf_codepoint_to_int(c) == 1_114_111 }
+			& (Error(_)) { False() },
+	)
 })
