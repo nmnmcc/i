@@ -338,8 +338,26 @@ def observe_in(binary, case, bound, runtime):
     return result, elapsed
 
 
-def select(args):
+def load_corpus():
+    """The cases and the inventory of the corpus.
+
+    A case is an entry of manifest.json and nothing else. A preserved program in
+    inventory.json names its case; a row that names no case was left behind when
+    its case was taken out, so it is an error here and not a key error later:
+    take the row out with its case, or move it to `excluded` with the reason."""
     cases = json.loads((CORPUS / 'manifest.json').read_text())['cases']
+    inventory = json.loads((CORPUS / 'inventory.json').read_text())
+    identifiers = {case['id'] for case in cases}
+    orphans = [f"{row['origin']} names {row['case']}" for row in inventory['programs']
+               if 'case' in row and row['case'] not in identifiers]
+    if orphans:
+        raise SystemExit('inventory.json has programs of cases that manifest.json does not have:\n  '
+                         + '\n  '.join(orphans))
+    return cases, inventory
+
+
+def select(args):
+    cases, _ = load_corpus()
     if getattr(args, 'case_list', None):
         names = json.loads(args.case_list.read_text())
         if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
@@ -562,8 +580,7 @@ def register_parses(args):
 
 
 def report(args):
-    inventory = json.loads((CORPUS / 'inventory.json').read_text())
-    manifest = json.loads((CORPUS / 'manifest.json').read_text())
+    cases, inventory = load_corpus()
     counts = collections.defaultdict(collections.Counter)
     incidents = []
     pairs = 0
@@ -572,7 +589,7 @@ def report(args):
         review = Path(entry['origin']).parts[2]
         counts[review]['source_occurrences'] += 1
         counts[review]['already_present' if 'existing' in entry else 'preserved'] += 1
-    for case in manifest['cases']:
+    for case in cases:
         p = ROOT / case['project'] / 'expected.json'
         review = case['id'].split('/')[0]
         counts[review]['projects'] += 1
@@ -610,7 +627,7 @@ def report(args):
     for requirement in requirements['requirements']:
         if not requirement.get('known_failure'):
             continue
-        lines += ['- ' + requirement['finding'], '  Required: ' + requirement['outcome'] + '.', '  Source: ' + requirement['source'], '  Cases: ' + ', '.join(c['id'] for c in manifest['cases'] if re.search(requirement['pattern'], c['id'])), '']
+        lines += ['- ' + requirement['finding'], '  Required: ' + requirement['outcome'] + '.', '  Source: ' + requirement['source'], '  Cases: ' + ', '.join(c['id'] for c in cases if re.search(requirement['pattern'], c['id'])), '']
     atomic_write(CORPUS / 'known-failures.md', '\n'.join(lines) + '\n')
     if args.checks_log:
         log = args.checks_log.read_text()
@@ -647,14 +664,16 @@ def integrity(args):
     """Check original payload fingerprints without depending on /tmp surviving."""
     if os.environ.get('UPDATE') != '1':
         raise SystemExit('integrity requires UPDATE=1')
-    inventory = json.loads((CORPUS / 'inventory.json').read_text())
+    _, inventory = load_corpus()
     cases = {case['id']: case for case in select(args)}
     payloads, maintained = {}, {}
     counts = collections.Counter()
     failures = []
     refreshed = 0
     for entry in inventory['programs']:
-        if 'case' in entry and args.refresh and entry['case'] in cases:
+        if 'case' in entry and entry['case'] not in cases:
+            continue  # a case that --filter did not select
+        if 'case' in entry and args.refresh:
             # A deliberate rewrite of the corpus (a syntax conversion) changes a
             # program's bytes but not which file holds it: fingerprint that file again.
             case = cases[entry['case']]

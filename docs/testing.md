@@ -92,7 +92,10 @@ history. Reimporting is a recovery tool, not part of normal CI.
 fingerprint and every link to the recorded maintained revision without `/tmp`.
 After a deliberate rewrite of the case files (a syntax conversion), `--refresh`
 records the new fingerprint of each rewritten file; it fails if a program no
-longer has its file.
+longer has its file. A case is an entry of `manifest.json`; every preserved
+program in `inventory.json` names one. Taking a case out takes its inventory
+rows out too, or moves them to `excluded` with the reason: every command that
+reads the corpus stops on a row whose case is gone.
 
 A change to a diagnostic message is a change to every expected diagnostic that
 quotes it. The corpus, the `// expect` lines of the spec cases and the blessed

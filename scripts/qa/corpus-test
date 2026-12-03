@@ -109,5 +109,68 @@ class K4AuditGoldenWrites(unittest.TestCase):
         self.assertIn('k4-integration.md', message)
 
 
+class InventoryCases(unittest.TestCase):
+    """A preserved program in inventory.json names a case of manifest.json."""
+
+    def corpus_with(self, directory, rows, cases=('review-a/one', 'review-b/two')):
+        root = Path(directory)
+        (root / 'tests/review').mkdir(parents=True)
+        manifest = []
+        for identifier in cases:
+            project = 'tests/review/cases/' + identifier
+            (root / project / 'src').mkdir(parents=True)
+            (root / project / 'src/main.i').write_bytes(identifier.encode())
+            manifest.append({'id': identifier, 'project': project, 'origin': '/tmp/' + identifier, 'files': ['src/main.i']})
+        programs = [{'origin': '/tmp/' + identifier + '/src/main.i', 'sha256': corpus.sha(identifier.encode()),
+                     'source': 'test', 'case': identifier} for identifier in rows]
+        corpus.dump(root / 'tests/review/manifest.json', {'schema': 1, 'cases': manifest})
+        corpus.dump(root / 'tests/review/inventory.json', {'schema': 1, 'programs': programs, 'excluded': []})
+        return root
+
+    def integrity(self, root, text=''):
+        import argparse
+        import contextlib
+        import io
+        import os
+        from unittest import mock
+        out = io.StringIO()
+        with mock.patch.object(corpus, 'ROOT', root), mock.patch.object(corpus, 'CORPUS', root / 'tests/review'), \
+                mock.patch.dict(os.environ, {'UPDATE': '1'}), contextlib.redirect_stdout(out):
+            corpus.integrity(argparse.Namespace(filter=text, refresh=False))
+        return out.getvalue()
+
+    def test_a_row_for_a_case_that_is_gone_is_named(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.corpus_with(directory, ['review-a/one', 'review-a/std'])
+            with self.assertRaises(SystemExit) as stop:
+                self.integrity(root)
+            self.assertIn('review-a/std', str(stop.exception))
+            self.assertIn('manifest.json', str(stop.exception))
+
+    def test_a_gone_case_stops_every_selection(self):
+        import argparse
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.corpus_with(directory, ['review-a/one', 'review-a/std'])
+            with mock.patch.object(corpus, 'CORPUS', root / 'tests/review'):
+                with self.assertRaises(SystemExit) as stop:
+                    corpus.select(argparse.Namespace(filter='review-a/one'))
+            self.assertIn('review-a/std', str(stop.exception))
+
+    def test_a_filter_checks_only_the_rows_of_its_cases(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.corpus_with(directory, ['review-a/one', 'review-b/two'])
+            self.assertIn("{'preserved': 1}, 0 failures", self.integrity(root, 'review-b'))
+            self.assertIn("{'preserved': 2}, 0 failures", self.integrity(root))
+
+    def test_the_checked_in_inventory_names_only_cases_of_the_manifest(self):
+        cases, inventory = corpus.load_corpus()
+        identifiers = {case['id'] for case in cases}
+        self.assertEqual([row['origin'] for row in inventory['programs'] if 'case' in row and row['case'] not in identifiers], [])
+
+
 if __name__ == '__main__':
     unittest.main()
