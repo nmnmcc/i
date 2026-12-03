@@ -9,6 +9,10 @@ on:
   push:
     branches: [main, redesign]
   pull_request:
+  # The merge queue: the tree that lands on main (main with the pull requests
+  # of the group on it) runs the full gate, as a push to main does.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       levels:
@@ -21,10 +25,13 @@ permissions:
 # One group per branch, plus main and schedule on their own. A newer commit on
 # a branch cancels that branch's older run; another branch can never cancel it,
 # so every pull request can still reach a finished gate. Main is never
-# cancelled (it deploys), and the daily run is never cancelled either.
+# cancelled (it deploys), and the daily run is never cancelled either. A merge
+# group has a branch of its own (gh-readonly-queue/main/...), so it is a group
+# of its own, and it is never cancelled here: the merge queue itself stops the
+# run of a group that it takes away.
 concurrency:
   group: ${{ github.workflow }}-${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main' || (github.event_name == 'schedule' && 'schedule' || format('branch-{0}', github.head_ref || github.ref_name)) }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && github.event_name != 'merge_group' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 env:
   # No debug information in the dev and test builds (smaller target, faster
@@ -36,7 +43,8 @@ env:
 #
 #   changes   which inputs a pull request changes (scripts/ci/changes): the
 #             path filters rust, docs and editors. Every other event sets all
-#             three, so a push (main included) always runs the full gate.
+#             three, so a push (main included) and a merge group always run
+#             the full gate.
 #   plan      the shards of every sharded job, from the measured costs in
 #             ci/costs.json (scripts/ci/plan, which runs ilang-shard), and the
 #             list of jobs this run must have (expected.json).
@@ -68,6 +76,9 @@ env:
 # stands once three runs in a row are green, one of them with the release
 # build. Roll back (restore the step, in the failing job only) when a job
 # fails with "No space left on device".
+#
+# A merge group does not write the caches: no other run can read the cache of
+# its short-lived branch, and its entries would push main's out of the 10 GB.
 #
 # Swatinem/rust-cache keeps the built dependencies and the ccache objects of
 # Binaryen, by job and Cargo.lock. Pushes to main, redesign and ci/** write it;
@@ -141,7 +152,7 @@ jobs:
       - uses: ./.github/actions/rust-cache
         with:
           key: plan
-          save-if: true
+          save-if: ${{ github.event_name != 'merge_group' }}
       # A failing ilang-shard command fails this job, and with it the run:
       # no matrix is ever empty.
       - name: Plan the shards
@@ -211,7 +222,7 @@ jobs:
           cache-directories: ~/.cache/ccache
           # main and the long-lived work branches write the cache; every branch
           # reads it.
-          save-if: true
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Build the release i
         run: |
           devenv shell -- cargo build --release --locked -p ilang-cli
@@ -278,7 +289,7 @@ jobs:
           key: test-rest
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: true
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Run the Rust lint
         if: fromJSON(needs.changes.outputs.changed).rust || fromJSON(needs.changes.outputs.changed).docs
         env:
@@ -348,7 +359,7 @@ jobs:
           key: test-check
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: true
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Run the Rust tests
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks rust-test
       - uses: ./.github/actions/marker
@@ -400,7 +411,7 @@ jobs:
           key: test-value-types
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: true
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Run the Rust tests
         env:
           CHECKS_TIMINGS: ${{ runner.temp }}/timings.jsonl
@@ -461,7 +472,7 @@ jobs:
           key: test-cli
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: true
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Run the Rust tests
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks rust-test
       - uses: ./.github/actions/marker
@@ -512,7 +523,7 @@ jobs:
           key: test-spec
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: true
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Run the spec suite
         env:
           CHECKS_TIMINGS: ${{ runner.temp }}/timings.jsonl
@@ -568,7 +579,7 @@ jobs:
           key: web
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: true
+          save-if: ${{ github.event_name != 'merge_group' }}
       - name: Run the JavaScript tests
         if: fromJSON(needs.changes.outputs.changed).rust
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks js
