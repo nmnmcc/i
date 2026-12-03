@@ -374,8 +374,8 @@ fn build_and_runner_share_one_contract() {
     // The runner and `i build` both use `ilang_host::native`; the payload
     // records the contract of the compiling side, and the runner accepted
     // it in the tests above. Here: it is the contract of the runner's
-    // target (not the target of `i`), and names the pinned Wasmtime of
-    // crates/ilang-host/Cargo.toml.
+    // target (not the target of `i`), and names the Wasmtime pinned in
+    // `[workspace.dependencies]` of the root Cargo.toml.
     let dir = tempfile::tempdir().unwrap();
     let exe = build(&example("hello"), dir.path(), "hello");
     let (_, payload) = ilang_host::native::Payload::decode(&std::fs::read(&exe).unwrap()).unwrap();
@@ -388,7 +388,7 @@ fn build_and_runner_share_one_contract() {
         )
     );
     let manifest = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../ilang-host/Cargo.toml"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml"),
     )
     .unwrap();
     assert!(manifest.contains(&format!(

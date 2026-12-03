@@ -284,6 +284,12 @@ jobs:
         env:
           PART: ${{ fromJSON(needs.changes.outputs.changed).rust && 'rust-lint' || 'snippets' }}
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks "$PART"
+      # One version of each crate, the allowed licenses and no known
+      # advisory (deny.toml). The advisories change when the database does,
+      # so this can fail on a pull request that changed no dependency.
+      - name: Check the dependencies
+        if: fromJSON(needs.changes.outputs.changed).rust
+        run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks deps
       - name: Run the Rust tests
         if: fromJSON(needs.changes.outputs.changed).rust
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks rust-test

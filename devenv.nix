@@ -16,6 +16,7 @@
     pkgs.python3
     pkgs.wasmtime
     pkgs.wasm-tools
+    pkgs.cargo-deny # the dependency rules of deny.toml: scripts/checks deps
   ];
 
   env = {
