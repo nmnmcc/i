@@ -196,8 +196,17 @@ Alias(N) = T(N)
             let (graph, _, _) = common::check_files(&[("src/main.i", &source)]);
             let checked = ilang_check::check(&graph);
             // Fail's argument is an ordinary value type in the need row. Its
-            // invariant union/intersection error is E0503, as elsewhere;
-            // the former separate error-row diagnostic no longer applies.
+            // invariant union error is E0503, as elsewhere; the former
+            // separate error-row diagnostic no longer applies. Its invariant
+            // intersection is `Never`, with no error.
+            if op == "&" && written.contains("Fail(") {
+                assert!(
+                    !checked.diags.iter().any(|d| d.code.starts_with('E')),
+                    "{source}: {:?}",
+                    graph.sources.render_all(&checked.diags)
+                );
+                continue;
+            }
             let expected = if op == "-" && written.contains("Fail(") {
                 // A difference in an ordinary error value requires value
                 // subtyping; this is no longer an error-row check.
