@@ -92,6 +92,15 @@ editing this section. Work starts on the defaults.
     opaque members an error (decision 8, item 9). The `{ T }` sentence of §3
     goes, because merging already makes it true. T12 is a checker bug under
     either reading and is fixed on its own.
+13. **For the stable modules, std-v3 §3 is the target and the spec follows
+    (decided 2026-12-04).** Where a std-v3 §3 row of a stable module and a
+    library clause of the spec differ, W3 does the std-v3 row and the spec's
+    clause is changed to match. Error records follow one rule: a field is in
+    the error only when every reason has it. So `IntError`, `FloatError` and
+    `BitArrayError` are `(operation, input, reason)` with a closed reason sum,
+    and a position (`offset` in text, `byte_offset` in bytes) is data of the
+    reasons that have one (`BadDigit(offset = Int)`), not a field that
+    `ZeroDivisor` would have to fill.
 
 ## Gates
 
