@@ -1391,6 +1391,19 @@ impl<'a> Resolver<'a> {
         true
     }
 
+    /// The key of a service type: its type constructor, after names are
+    /// expanded. A type variable, a union and `Never` have none.
+    fn service_key(&self, t: &Type) -> Option<TypeRef> {
+        match &self.expand(t).kind {
+            TypeKind::Named {
+                ty: TypeRef::Builtin(BuiltinType::Never),
+                ..
+            } => None,
+            TypeKind::Named { ty, .. } => Some(*ty),
+            _ => None,
+        }
+    }
+
     /// The type of an environment parameter or statement is one named
     /// type: not a type variable alone, a union, or `Never`. An alias is
     /// expanded with its arguments. Gives back the type constructor, or
@@ -1399,20 +1412,16 @@ impl<'a> Resolver<'a> {
         if self.reject_value_type(t, "a service/environment type") {
             return None;
         }
-        let head = match &self.expand(t).kind {
+        match &self.expand(t).kind {
             TypeKind::Error => return None,
             // An alias in a circle; the circle has been reported.
             TypeKind::Named {
                 ty: TypeRef::Custom(id),
                 ..
             } if self.circular.contains(id) => return None,
-            TypeKind::Named {
-                ty: TypeRef::Builtin(BuiltinType::Never),
-                ..
-            } => None,
-            TypeKind::Named { ty, .. } => Some(*ty),
-            _ => None,
-        };
+            _ => {}
+        }
+        let head = self.service_key(t);
         if head.is_none() {
             let mut message =
                 "a service type is one named type `T(…)`: not a type variable, a union, or `Never`"
