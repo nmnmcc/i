@@ -16,6 +16,7 @@
     pkgs.python3
     pkgs.wasmtime
     pkgs.wasm-tools
+    pkgs.cargo-llvm-lines # the functions that give the most code: docs/development.md
   ];
 
   env = {

@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Check the compile-time budget of the workspace.
+
+    scripts/budget [--clean S] [--leaf S] [--low S] [--keep]
+
+Times three debug builds of the whole workspace (`cargo build --locked`):
+
+  clean  from an empty target directory (`cargo clean` first). ccache keeps
+         Binaryen's C++ objects, so with a warm ccache this is the Rust code;
+         the first build on a new machine also compiles Binaryen.
+  leaf   after a change to crates/ilang-cli, the crate at the top of the graph
+  low    after a change to crates/ilang-syntax, the crate at the bottom of it
+
+A change is a new modification time on the file (touch), with the same
+contents. It fails, with exit status 1, when a build takes more seconds than
+its budget, or when a build fails. The clean build writes Cargo's report of
+the time of each crate to target/cargo-timings/cargo-timing.html.
+
+The budgets are in BUDGETS below, set from the times of the CI runner
+(ubuntu-24.04, 4 cores) with headroom. BUDGET_CLEAN, BUDGET_LEAF and
+BUDGET_LOW, or the options, put others in their place. --keep does not
+clean first, so `clean` is then only a build of what changed.
+"""
+
+import argparse
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# Seconds on the CI runner. See "Compile time" in docs/development.md.
+BUDGETS = {'clean': 1200, 'leaf': 120, 'low': 300}
+
+# The file that each build after the first one makes look changed.
+CHANGED = {
+    'leaf': ROOT / 'crates/ilang-cli/src/lib.rs',
+    'low': ROOT / 'crates/ilang-syntax/src/lib.rs',
+}
+
+
+def build(*extra):
+    """Build the workspace in debug mode; give back the wall time in seconds."""
+    command = ['cargo', 'build', '--locked', *extra]
+    start = time.monotonic()
+    done = subprocess.run(command, cwd=ROOT)
+    seconds = time.monotonic() - start
+    if done.returncode != 0:
+        sys.exit(f'budget: {" ".join(command)} failed with status {done.returncode}')
+    return seconds
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    for name, seconds in BUDGETS.items():
+        parser.add_argument(
+            f'--{name}', type=float,
+            default=float(os.environ.get(f'BUDGET_{name.upper()}', seconds)),
+            help=f'budget of the {name} build, in seconds (default {seconds})',
+        )
+    parser.add_argument('--keep', action='store_true', help='do not run cargo clean first')
+    a = parser.parse_args()
+
+    subprocess.run(['git', 'submodule', 'update', '--init', 'crates/ilang-binaryen/binaryen'], cwd=ROOT, check=True)
+    if not a.keep:
+        subprocess.run(['cargo', 'clean', '--quiet'], cwd=ROOT, check=True)
+
+    times = {}
+    print('budget: clean build', flush=True)
+    times['clean'] = build('--timings')
+    for name, path in CHANGED.items():
+        print(f'budget: {name} build, after a change to {path.relative_to(ROOT)}', flush=True)
+        path.touch()
+        times[name] = build()
+
+    over = False
+    print()
+    print(f'{"build":<8} {"time":>8} {"budget":>8}')
+    for name, seconds in times.items():
+        budget = getattr(a, name)
+        state = 'ok' if seconds <= budget else 'OVER'
+        over |= seconds > budget
+        print(f'{name:<8} {seconds:7.1f}s {budget:7.0f}s  {state}')
+    print('budget: the time of each crate is in target/cargo-timings/cargo-timing.html')
+    if over:
+        sys.exit('budget: a build is over its budget')
+
+
+if __name__ == '__main__':
+    main()
