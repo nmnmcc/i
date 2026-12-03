@@ -15,7 +15,7 @@ pub(super) struct Template {
     pub has_algebra: bool,
 }
 
-fn has_algebra(t: &Ty) -> bool {
+pub(super) fn has_algebra(t: &Ty) -> bool {
     match t {
         Ty::Union(_) | Ty::Inter(_) | Ty::Diff(_, _) => true,
         Ty::Con(_, _, ts) => ts.iter().any(has_algebra),
