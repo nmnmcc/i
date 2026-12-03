@@ -27,6 +27,10 @@ top-level initialization (§2.5), including libraries that otherwise run zero
 tests. Original mains and tests still run; the shown-type baseline comes from
 the original package. Dependencies keep their original absolute locations.
 
+The corpus runner has tests of its own, `scripts/qa/corpus-test`. Run them,
+with the other tests of the scripts, with `scripts/checks script-tests` (with
+`I_BIN` set, or a `target/release/i`, for the ones that run `i`).
+
 ```sh
 scripts/review-corpus run --filter review-t2
 scripts/test-generation --mode short

@@ -67,10 +67,21 @@ do not replace a whole package to satisfy one check.
 ## Checks
 
 `devenv test` runs `scripts/checks`, the local entry to what CI runs. It has
-four independent parts:
+five independent parts:
 
 - `rust`: the Rust formatting, Clippy, the snippet checks, and the workspace
   tests (`rust-lint` and `rust-test` run the two halves).
+- `script-tests`: the tests of the repository's scripts, from the list
+  `SCRIPT_TESTS` in `scripts/checks`. It fails first when a file under
+  `scripts/` or `docs/scripts/` whose name looks like a test (`test-*`,
+  `test_*`, `*-test`, `*_test`, with no extension or `.py`, `.mjs`, `.js` or
+  `.sh`) is neither on that list nor on `SCRIPT_TESTS_ELSEWHERE`, which names
+  the part or job that runs it. So a new test file goes on a list or CI
+  fails. A test that needs a built `i` takes `I_BIN` (else
+  `target/release/i`); without one it says so and skips. CI runs the part in
+  `lint and test (rust, other crates)`, and the tests that need `i` with
+  `--only NAME` in the jobs that have the release `i`:
+  `scripts/checks script-tests --only corpus-test`.
 - `i`: builds the release `i`, checks the formatting of the i sources
   (`i fmt --check lib stdlib bench examples`), runs the tests of `stdlib`,
   `examples/hello`, and `bench` with `i test` at `--opt 0` and `--opt 2`,

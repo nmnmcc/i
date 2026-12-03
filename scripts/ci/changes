@@ -10,7 +10,8 @@ Reads one path per line and prints {"rust": .., "docs": .., "editors": ..}
            tests read it). Runs the Rust tests, the release build and every
            job that uses it (i, corpus, docs), and the JavaScript tests.
            It covers the review corpus and its runner (tests/review/,
-           scripts/review-corpus, scripts/qa/), whose tests run in misc.
+           scripts/review-corpus, scripts/qa/), and the scripts whose tests
+           `scripts/checks script-tests` runs in misc.
   docs     a file under docs/, lib/ or stdlib/ (the site and the generated
            library pages). Runs the release build (the site's examples run
            with it) and the docs job.
