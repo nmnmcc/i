@@ -77,8 +77,8 @@ pub fn check_native_validation(source: &str, module: &native::ast::Module) {
         // labels, a spread that is not first, a rest in a pattern, and a
         // pattern under a label of a constructor. The native parser rejects
         // mixed items and a rest with the errors of `data_group`, and the
-        // checker takes a spread anywhere (§6.4) and any pattern under a
-        // label (§7.1), so the native validation has none of these.
+        // checker takes a spread anywhere and any pattern under a label, so
+        // the native validation has none of these.
         let old_errors: Vec<_> = old_errors
             .into_iter()
             .filter(|d| {

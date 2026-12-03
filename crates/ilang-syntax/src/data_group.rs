@@ -3,7 +3,7 @@
 //! surface. Data, a data type, a data pattern and a parameter group have
 //! positions or labels, not both. A rest `..` ends only a constructor
 //! pattern, and it has no name. A pipe puts its left side at position 0, so
-//! the call after `|>` has no labels. (§3, §6.4, §6.9, §6.11, §7.1)
+//! the call after `|>` has no labels.
 
 use crate::ast::{DItem, DPItem, TItem};
 use crate::span::Span;

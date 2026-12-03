@@ -570,18 +570,18 @@ fn show_as_refuses_what_a_position_does_not_read() {
         (Pattern, "(? p g)"),
         (Pattern, "(? (, p ..) g)"),
         (Pattern, "(, p .. r s)"),
-        // A data pattern lists every key, and a rest has no name (§7.1).
+        // A data pattern lists every key, and a rest has no name.
         (Pattern, "(, p ..)"),
         (Pattern, "(, p .. r)"),
         (Pattern, "(C p .. r)"),
         // Data, a data type, a data pattern and a parameter group have
-        // positions or labels, not both (§3, §6.4, §7.1).
+        // positions or labels, not both.
         (Expression, "(, e1 (= x e2))"),
         (Expression, "(f e1 (= x e2))"),
         (Type, "(, T1 (= x T2))"),
         (Pattern, "(, p1 (= x p2))"),
         (Expression, "(-> (, p1 (= x p2)) _ e)"),
-        // The call after `|>` takes positions (§6.9).
+        // The call after `|>` takes positions.
         (Expression, "(|> a (f (= x b)))"),
         (PatternItem, "(f x)"),
         (Segment, "(: x 1)"),

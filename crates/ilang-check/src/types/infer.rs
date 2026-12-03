@@ -2274,7 +2274,7 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            // Each item has the kind of the items before it (§6.4).
+            // Each item has the kind of the items before it.
             if positions > 0 && keys.iter().any(Option::is_some) {
                 self.error(
                     code::MIXED_DATA,
