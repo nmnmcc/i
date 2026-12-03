@@ -84,18 +84,22 @@ observations complete, their full outputs must still match.
 
 Regeneration is explicit and belongs in the final `Regenerate derived files`
 commit. `UPDATE=1 scripts/review-corpus import` reimports review sources;
-`UPDATE=1 scripts/review-corpus run` captures current outputs. Review semantic
+`UPDATE=1 scripts/review-corpus run` captures current outputs, and records in
+`inventory.json` the new fingerprints of the case files it regenerated, so a
+regeneration commit is whole with no second step. Review semantic
 requirements independently before accepting a new output. Import keeps only
 the review programs; review drivers, logs and compiler snapshots stay in git
 history. Reimporting is a recovery tool, not part of normal CI.
-`UPDATE=1 scripts/review-corpus integrity` checks every preserved source
-fingerprint and every link to the recorded maintained revision without `/tmp`.
-After a deliberate rewrite of the case files (a syntax conversion), `--refresh`
-records the new fingerprint of each rewritten file; it fails if a program no
-longer has its file. A case is an entry of `manifest.json`; every preserved
-program in `inventory.json` names one. Taking a case out takes its inventory
-rows out too, or moves them to `excluded` with the reason: every command that
-reads the corpus stops on a row whose case is gone.
+`scripts/review-corpus integrity` (in CI: `scripts/checks corpus-integrity`)
+checks every preserved source fingerprint and every link to the recorded
+maintained revision without `/tmp`. A changed case file fails it until its
+case is regenerated; `UPDATE=1 scripts/review-corpus integrity --refresh`
+records the new fingerprints of the selected cases without running them. Both
+fail if a program no longer has its file. A case is an entry of
+`manifest.json`; every preserved program in `inventory.json` names one. Taking
+a case out takes its inventory rows out too, or moves them to `excluded` with
+the reason: every command that reads the corpus stops on a row whose case is
+gone.
 
 A change to a diagnostic message is a change to every expected diagnostic that
 quotes it. The corpus, the `// expect` lines of the spec cases and the blessed

@@ -11,6 +11,9 @@
 #   scripts/checks doc-paths  every source path and library module the documentation
 #                             names exists (scripts/check-doc-paths and
 #                             scripts/check-doc-modules, with their counterexamples)
+#   scripts/checks corpus-integrity
+#                             every review corpus program is the one its inventory
+#                             fingerprint names (scripts/review-corpus integrity); no `i`
 #   scripts/checks i          the release `i`, and with it the i sources;
 #                             `scripts/dev-new-machine` proves that a copy of
 #                             that `i` still makes, checks, runs and tests a
@@ -44,6 +47,7 @@
 #   tests/t1-blockers             fixtures of ilang-cli/ilang-check tests   rust-test
 #   tests/review/cases/**         review corpus, expected.json and the
 #                                 known failures in requirements.json  i (scripts/review-corpus run)
+#   tests/review/inventory.json   fingerprints of the corpus programs  corpus-integrity
 #   lib, stdlib, bench, examples  i tests at --opt 0 and 2, formatting i
 #   scripts/qa/generate.py        generated programs                   i (scripts/test-generation)
 #   i snippets in .i/.rs/.js/.md  scripts/check-snippets               snippets
@@ -87,6 +91,15 @@ doc-paths() {
     python3 -I scripts/check-doc-examples
     python3 -I scripts/check-doc-examples-test
   fi
+}
+
+corpus-integrity() {
+  # Mapped programs are compared with the maintained file at the recorded
+  # import revision; a shallow checkout (CI) does not have it yet.
+  local base
+  base=$(python3 -I -c 'import json; print(json.load(open("tests/review/inventory.json"))["compiler_base"])')
+  git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "$base"
+  scripts/review-corpus integrity
 }
 
 # The slowest test targets of ilang-cli, which CI runs in a job of their own (cli-heavy);
@@ -299,7 +312,7 @@ parts=("$@")
 if [[ ${#parts[@]} -eq 0 ]]; then parts=(rust i js editors); fi
 for part in "${parts[@]}"; do
   case "$part" in
-    rust | rust-lint | rust-test | snippets | doc-paths | i | js | editors) "$part" ;;
-    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, snippets, doc-paths, i, js or editors)" >&2; exit 2 ;;
+    rust | rust-lint | rust-test | snippets | doc-paths | corpus-integrity | i | js | editors) "$part" ;;
+    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, snippets, doc-paths, corpus-integrity, i, js or editors)" >&2; exit 2 ;;
   esac
 done

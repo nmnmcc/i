@@ -166,6 +166,32 @@ class InventoryCases(unittest.TestCase):
             self.assertIn("{'preserved': 1}, 0 failures", self.integrity(root, 'review-b'))
             self.assertIn("{'preserved': 2}, 0 failures", self.integrity(root))
 
+    def test_a_regenerated_case_keeps_the_corpus_whole(self):
+        import argparse
+        import contextlib
+        import io
+        import os
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.corpus_with(directory, ['review-a/one', 'review-b/two'])
+            corpus.dump(root / 'tests/review/requirements.json', {'requirements': []})
+            (root / 'i').write_bytes(b'binary')
+            (root / 'tests/review/cases/review-a/one/src/main.i').write_bytes(b'rewritten')
+            with self.assertRaises(SystemExit):
+                self.integrity(root)
+            outcome = {'check': {'exit': 0, 'stdout': '', 'stderr': '', 'command': ['i', 'check']}}
+            arguments = argparse.Namespace(binary=root / 'i', filter='review-a/one', case_list=None, timeout=1,
+                                           missing_only=False, keep_bounds=False, jobs=1, compile_cache=None,
+                                           shard=None, list=False)
+            with mock.patch.object(corpus, 'ROOT', root), mock.patch.object(corpus, 'CORPUS', root / 'tests/review'), \
+                    mock.patch.object(corpus, 'observe', return_value=(outcome, 0.0)), \
+                    mock.patch.object(corpus, 'git', return_value='0' * 40), \
+                    mock.patch.dict(os.environ, {'UPDATE': '1'}), contextlib.redirect_stdout(io.StringIO()):
+                corpus.run_corpus(arguments)
+            self.assertTrue((root / 'tests/review/cases/review-a/one/expected.json').exists())
+            self.assertIn("{'preserved': 2}, 0 failures", self.integrity(root))
+
     def test_the_checked_in_inventory_names_only_cases_of_the_manifest(self):
         cases, inventory = corpus.load_corpus()
         identifiers = {case['id'] for case in cases}
