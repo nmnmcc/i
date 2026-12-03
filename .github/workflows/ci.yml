@@ -540,7 +540,9 @@ jobs:
     needs: [changes, release]
     if: fromJSON(needs.changes.outputs.changed).rust || fromJSON(needs.changes.outputs.changed).docs || fromJSON(needs.changes.outputs.changed).editors
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The JavaScript tests build the debug i, with Binaryen when the cache
+    # misses: the job took 17 to 20 minutes on 2026-12-03.
+    timeout-minutes: 35
     env:
       I_BIN: ${{ github.workspace }}/target/release/i
     steps:
