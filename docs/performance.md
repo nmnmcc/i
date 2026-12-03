@@ -1398,3 +1398,56 @@ machine and -2.8% (0.720 -> 0.700 s) in a repeat on an EPYC 7763, 0.0% at O0.
 one +7% reading is run variance, not a regression. Load stayed between 0.4
 and 1.6 in every round; the protocol is in the section above. All four
 compiler changes passed the full gate with corpus output unchanged.
+
+## Release 1.0 budgets, G6 (2026-12-04)
+
+The rows of "Performance budgets" in
+[design/release-1.0.md](design/release-1.0.md), measured for gate G6 on the
+tree that the budgets are for: main at `6a60cc291` with the standard
+library W3 pull requests on it (the top of that stack, pull request #130 at
+`a89802ae1`). The machine is `nc1`: AMD EPYC-Genoa, 16 cores, 62 GiB. It
+was shared with other work: the 1-minute load was 11 to 26. So the time
+rows are given as user-space instruction counts as well (`perf stat -e
+instructions:u`), compared with the same count on main before W3. A count
+does not change with the load. Release build; one measure at a time.
+
+| Measure | Measured | Main before W3 | 1.0 budget | Under budget |
+|---|---:|---:|---:|---|
+| Peak RSS, `i test --project stdlib --opt 2` | 2.28 GiB | | 4 GiB | yes |
+| Peak RSS, `i test --project stdlib --opt 0` | 1.72 GiB | | 3 GiB | yes |
+| `list_sort`, 1M elements, `--opt 2` | 10.54 G instructions, 1.16 s | 10.53 G (+0.1%), 1.18 s | 1.5 s | yes |
+| `equality`, `--opt 2` | 1.306 G instructions, 0.16 s | 1.295 G (+0.8%), 0.16 s | 0.3 s | yes |
+| `dict_insert`, `--opt 2` | 4.234 G instructions, 0.96 s | 4.212 G (+0.5%), 0.97 s | 0.6 s | not by wall time; the same as main (see below) |
+| Cold `i build` of `examples/hello`, `--opt 0`, native | 0.85 s (median of 5: 0.77 to 0.88; load 14.6) | | 2 s | yes |
+| Fixed cost of one accepted review corpus case at `--opt 0` | 1.84 s (median of 5: 1.77 to 1.95; load 14.2) | | 3 s | yes |
+
+How each row was measured:
+
+- Peak RSS: `I_CACHE=off ILANG_COMPILE_CACHE=0 time -v i test --project
+  stdlib --opt N`, "Maximum resident set size". 2260 tests passed at both
+  levels (6:52 wall at `--opt 2`, 5:25 at `--opt 0`).
+- The three benchmarks: `i test --project bench --opt 2 --time <name>`, with
+  the compile cache filled by one run first, then three counted runs. The
+  count of the whole process includes building the test program. A run with
+  a filter that matches no test (`zz_no_such_test`) counts that part only:
+  68.40 G on main and 69.84 G with W3. The table gives the count of a
+  benchmark minus that. The seconds are the `--time` value of the test, the
+  median of the three runs.
+- Cold `i build`: `i build --opt 0 --target native` in `examples/hello`,
+  each time with a new, empty `I_CACHE_DIR`, `XDG_CACHE_HOME` and
+  `ILANG_CACHE`.
+- Corpus case: `review-k4d/_loose/p/r5` (the cheapest accepted case of a
+  1/25 shard) through `observe` of `scripts/qa/corpus.py`, at level 0 only,
+  `RAYON_NUM_THREADS=1`, after one run that fills the compile cache, as in
+  a corpus run. One case is `check --types` (0.34 to 0.45 s), `test --opt 0`
+  (0.78 to 0.86 s) and `run --opt 0` (0.63 to 0.69 s).
+
+**`dict_insert` is over its wall-time budget on this machine, and so is
+main.** W3 does not change it: +0.5% of instructions, and 0.96 s against
+0.97 s on main, at the same load. The budget of 0.6 s came from 0.45 s,
+which was measured on a GitHub runner (the 2026-11-19 table above), not on
+this machine. The time rows need one fixed bench machine, or a budget in
+instructions. With the headroom that each wall-time budget has over its
+last recorded number (1.5 / 0.86, 0.3 / 0.09, 0.6 / 0.45), main's counts
+give instruction budgets of 18.4 G for `list_sort`, 4.3 G for `equality`
+and 5.6 G for `dict_insert`; all three rows are under those.
