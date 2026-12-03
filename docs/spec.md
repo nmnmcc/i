@@ -1526,11 +1526,13 @@ At an entry point, the **platform** of the target gives the services that §10.2
 
 | Target | Host services of the platform |
 |---|---|
-| js | Io, Clock, Entropy |
-| nodejs | Io, Clock, Entropy, Arguments, Environment, WorkingDirectory, Fs, Net, Process, Stdio |
-| wasi | Io, Clock, Entropy, Arguments, Environment, Fs over preopened directories, Stdio |
-| native | Io, Clock, Entropy, Arguments, Environment, WorkingDirectory, Fs, Net, Tls, Process, Stdio |
+| js | Io, Clock, Stdio, Entropy, Fetch |
+| nodejs | Io, Clock, Stdio, Fs, Net, Tls, Arguments, Environment, WorkingDirectory, Entropy, Process, Fetch |
+| wasi | Io, Clock, Stdio, Fs over preopened directories, Arguments, Environment, Entropy |
+| native | Io, Clock, Stdio, Fs, Net, Tls, Arguments, Environment, WorkingDirectory, Entropy, Process |
 | host | The services that the embedder registers |
+
+`Fetch` is the service of `i/fetch`, an experimental module of the standard library; this document does not give its operations. Any other host service, as one that a program declares, is not checked against this table on any target: the host must give it as an import (§B.4), or the build or the start fails (§2.6.2, §B.6).
 
 The JS loader checks the required feature profile before starting: WasmGC, tail calls, exception handling, console and clocks/timers, and secure entropy. There is no insecure random fallback. A target never installs a service that only reports `unsupported`. Resource services use the same granted factories in generated Node builds and the SDK; an arbitrary Js value cannot manufacture authority over their private resource numbers.
 
