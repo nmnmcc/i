@@ -295,7 +295,7 @@ ExportItem = name | UpName [ "(" ".." ")" ] .
 - Every exported name must be defined in this module.
 - If the type of an exported definition, or the expansion of an exported name, uses a type defined in this module, that type must be exported too. If not, it is a compile error. A type that a macro brings in from another module must be exported by that module.
 
-A type bound by an alias pattern (§4.3) is a name with no constructors of its own, so to export it with `(..)` is the same as to export it alone. An exported name or annotation that is dependent on a value is checked after its type is complete, and may not show a labelled type that is not exported. Its source value need not be exported. A read from another module never fixes a weak type of that source (§4.7).
+An exported name or annotation that is dependent on a value is checked after its type is complete, and may not show a labelled type that is not exported. Its source value need not be exported. A read from another module never fixes a weak type of that source (§4.7).
 
 #### Naming rules
 
@@ -562,35 +562,25 @@ Values are never changed, so a literal type is never made wider: `x = "a"` gives
 
 ```
 TypeDef     = UpName [ TypeHead ] "=" TypeRhs .
-TypeHead    = "(" TypePattern { "," TypePattern } [ "," ] ")" .
+TypeHead    = "(" UpName { "," UpName } [ "," ] ")" .
 TypeRhs     = "Opaque" | Type .
-TypePattern = UpName | "_"
-            | [ name "." ] UpName "(" TypePattern { "," TypePattern } [ "," ] ")"
-            | name "." UpName
-            | "(" [ TPItem { "," TPItem } [ "," ] ] ")" .
-TPItem      = [ name "=" ] TypePattern .
 ```
 
 A type definition has one form, `Name [ (params) ] = right side`. Its kind is decided by the outer written form of the right side, in this order. This is decided before any name is expanded, so it never depends on imports or on what a macro gives there:
 
-1. **Alias pattern.** The right side, after removing groups, is a value type (§3).
-2. **Opaque type.** The right side is the word `Opaque`, not in a group.
-3. **Labelled type with data.** The whole right side is one data type, not in a group.
-4. **Name.** Any other right side.
+1. **Opaque type.** The right side is the word `Opaque`, not in a group.
+2. **Labelled type with data.** The whole right side is one data type, not in a group.
+3. **Name.** Any other right side.
 
-- For kinds 2 to 4 the head is a list of **type parameters**: distinct, unqualified `UpName`s with no arguments, which do not already name an accessible type.
+- The head is a list of **type parameters**: distinct, unqualified `UpName`s with no arguments, which do not already name an accessible type.
 - `T = Opaque` defines a new **opaque type**, a labelled type whose values i code cannot make or take apart. They come from the host (§10), also from `@js` declarations (§10.1.1). `Opaque` in any other place, and a type named `Opaque`, are compile errors.
 - `T = D`, where `D` is a data type, defines a new **labelled type** with the data `D`, and its one **constructor**, also named `T`. The constructor is always the function `{ D } -> T(P1, …)` (§4.6); when `D` is `()`, it is `() -> T`. A type name is not a value: a value of `T` is made by a call of the constructor, as in `Some(1)` and `True()`. The name `T` as a value is the constructor, a function, and may be given like any function, with the type it has: `list.map(xs, Some)` with `xs : List(Int)` gives a `List(Some(Int))`. Two labelled types are different types even when their data is the same. The module defines the constructor name `T` in its space of value names (§2.3).
-- Any other right side defines a **name**: a transparent alias for the type on its right. A name may not occur in its own expansion, directly or through other names or alias patterns. The data of a labelled type is not part of the expansion of a name, so a name may reach itself through the data of a labelled type: `Tree(A) = Leaf | Node(A)` with `Node(A) = (Tree(A), A, Tree(A))` and `Leaf = ()` is correct, but `T = List(T)` is not.
+- Any other right side defines a **name**: a transparent alias for the type on its right. A name may not occur in its own expansion, directly or through other names. The data of a labelled type is not part of the expansion of a name, so a name may reach itself through the data of a labelled type: `Tree(A) = Leaf | Node(A)` with `Node(A) = (Tree(A), A, Tree(A))` and `Leaf = ()` is correct, but `T = List(T)` is not.
 - In a name, every parameter must be used, and every type parameter on the right must be a parameter of the head. In a labelled type, a parameter need not be used. §4.5 rule 6 says how the parameters of a labelled type and of an opaque type change.
 - A **sum** is a name for a union, or a labelled type whose data is one item of a union type. Its members may be any types, labelled or not, also built-in types and data types. Values of a sum are told apart by type tests and constructor patterns (§7.1), so every two members of a sum must have different type constructors (§4.4). Members that would share a type constructor are each wrapped in a labelled type. One labelled type may be a member of several sums.
 - `{ D }`, a data type in a group, is a name for that data type: `Point = { (Int, Int) }` makes `Point` mean `(Int, Int)`, while `Pair = (Int, Int)` makes a new labelled type.
-- In an alias pattern, the unqualified head names an existing type, with the written arity; the item does not define that head. It may be a labelled or built-in type, or a name expanding to one named type or data type. In a head name each parameter is used at most once, only as a named argument or a data part. Constant subtrees of that name require an equal, fully determined source part.
-- A bare unqualified UpName in a pattern always defines a new zero-parameter name. Its part of the source type must be fully determined (§4.7). It may not duplicate a definition or conflict with an imported or built-in type. It never tests an existing type with that name.
-- `_` in an alias pattern skips a part and binds nothing; it is not an inference hole. For a new read after source completion, the whole source type must first be closed (§4.7); a skip cannot hide an open argument from that check. Elsewhere in a type, `_` remains a hole. Shared type variables remain shared even if one occurrence is skipped.
-- A named pattern with arguments, or a qualified named pattern, requires exactly one member with that type constructor and matches its arguments. A data pattern requires one member that is data of the same shape and matches its parts at their keys. No union member is discarded to make a match. A mismatch is a compile error. Function, literal, union, intersection, difference, value-type and macro-call patterns are compile errors.
-- Every pattern and every value-dependent name is checked, also when unused. Its demands are processed at the completion of their source (§4.7), and its results are assembled after its name dependencies are complete. A new read after source completion follows the closed-source rule in §4.7. A definition read may not choose an instance of a generalized variable to make its pattern fit.
-- Blocks have no type definitions. An item beginning with `(` is a value binding; `m.T(…) = v` is also a value binding under §2.2. Import `T` to use it as an alias-pattern head.
+- A name whose right side has a value type (§3) is a **value-dependent name**: `Size = size` names the type of the value `size`. Every value-dependent name is checked, also when unused. Its demands are processed at the completion of their source (§4.7), and its result is assembled after its name dependencies are complete. A new read after source completion follows the closed-source rule in §4.7. A definition read may not choose an instance of a generalized variable.
+- Blocks have no type definitions. An item beginning with `(` is a value binding; `m.T(…) = v` is also a value binding under §2.2.
 
 ```i
 Some(A) = (A)
@@ -607,7 +597,7 @@ size = Codec(
 	decode = (s) { string.length(s) },
 	encode = (n : Int) { int.to_string(n) },
 )
-Codec(Size, _) = size
+SizeCodec = size
 ```
 
 A type application must leave every occurrence in its definition well formed.
@@ -618,7 +608,7 @@ type a valid need. Check this requirement on each instance, including unused
 type definitions, before solving value-subtyping constraints. The type-parameter
 uses themselves obey §4.7.
 
-Here `Pair(Int, Int)` is a labelled type, not `(Int, Int)`; `Point` is `(Int, Int)`; and the alias pattern makes `Size` the type `Int`, leaving the `encode` part unread.
+Here `Pair(Int, Int)` is a labelled type, not `(Int, Int)`; `Point` is `(Int, Int)`; and `SizeCodec` is the type of `size`, `Codec(Int, Int)`.
 
 With the prelude's `Bool = True | False` (§4.2), a value of `Bool` is a call of `True` or `False`, in patterns too:
 
@@ -772,14 +762,14 @@ Types are worked out by inference with subtypes (algebraic subtyping).
 **Reading types of values.**
 
 - In an annotation, a completed generalized value is read as a fresh instance of its scheme (§4.8 rule 3), separately for each occurrence. A parameter name or local monomorphic value shares its one type. Generalized local schemes also keep their non-general variables shared. A completed top-level value uses its fixed non-general parts; reading an unfixed part is a compile error. Reading through a local does not copy such a part or allow a name to escape from it. A value type never generalizes its source or its annotated binder.
-- In a name or alias pattern, every used value-derived part must be closed: it has no generalized variable, unresolved type variable, unknown top type or hole. The name's own declared parameters remain parameters. A skip demands no contents, but the shapes needed to reach the used parts must also be determined.
+- In a value-dependent name (§4.3), every value-derived part must be closed: it has no generalized variable, unresolved type variable, unknown top type or hole. The name's own declared parameters remain parameters.
 - A top-level value's group has one **completion point**, after its values are typed and linked and its generalization is decided. All value-type demands written in its own module are collected before inference, including annotation reads and unused type definitions. An annotation read takes part in fixation like a name read; its quantified parts still use fresh scheme instances. Ordinary group checks finish first. All demands at this completion point read one unchanged snapshot and are checked in one batch before any permanent name is published. At this point their weak parts are fixed as follows. A demand in another module never fixes them.
 - For a demanded non-general variable, collect all types that come to it, including through variable relationships. Put them together by union, replacing the non-general variables needed inside them by their fixed types. Pure cycles of variable relationships count once. A structural recursive type, an unfilled part, a generalized variable needed inside this replacement, or a part that cannot be made closed is a compile error. An explicit closed `Never` is allowed; the absence of any information does not invent `Never`. Literal types are never widened.
-- Fixing adds both subtype constraints between the variable and the resulting closed type, keeping every previous constraint. Every needed variable is fixed together, and the usual occurs and place rules apply. If these equations cannot hold, it is a compile error. Pattern shape checks use the original argument variables, so skipping a distinct argument leaves it shared and unfixed. The pattern cannot supply a type to fill an unknown.
+- Fixing adds both subtype constraints between the variable and the resulting closed type, keeping every previous constraint. Every needed variable is fixed together, and the usual occurs and place rules apply. If these equations cannot hold, it is a compile error. A name cannot supply a type to fill an unknown.
 - A group that constrains an earlier non-general variable that was not fixed cannot fix its own non-general parts. A demanded part carrying such an earlier variable also cannot be fixed. This conservative rule makes the result independent of unrelated groups' inference order.
 - From then on, later uses must agree with each fixed part. A use that would widen it incompatibly is a type error with a note at the place that fixed it. Write a wider annotation at the source when needed. For example, reading `r = task.ref(1)` may fix its invariant argument to `1`; write `r : Ref(Int) = task.ref(1)` to allow other Int values.
-- In another module, or when a new definition read is performed by a later group, an alias pattern or other permanent value-derived definition must start from a wholly closed completed source type. A fixed component behind an open enclosing type is not sufficient, even when the open arguments are skipped. This read adds no constraints to the source. If the source remains open, the error says to use the closed name made by its source module and to export it when needed. Annotation instantiation and current-group local monotype sharing keep their rules above. Adding foreign fixation demands cannot change the source module's completion result. Ordinary expression constraints and local monomorphic sharing remain shared as elsewhere in this section; this rule does not fix the display of every uncompleted weak part.
-- A permanent name denotes the completed closed part. It does not change when later bindings are checked. A same-module top-level pattern is handled at its source's completion, regardless of where the item is written. Names with several sources assemble already closed per-source results, not saved partial source types. Definitions are completed before their dependents. Importing or using the closed name later does not read its source value again.
+- In another module, or when a new definition read is performed by a later group, a value-dependent name must start from a wholly closed completed source type. A fixed component behind an open enclosing type is not sufficient. This read adds no constraints to the source. If the source remains open, the error says to use the closed name made by its source module and to export it when needed. Annotation instantiation and current-group local monotype sharing keep their rules above. Adding foreign fixation demands cannot change the source module's completion result. Ordinary expression constraints and local monomorphic sharing remain shared as elsewhere in this section; this rule does not fix the display of every uncompleted weak part.
+- A permanent name denotes the completed closed part. It does not change when later bindings are checked. A value-dependent name of the same module is handled at its source's completion, regardless of where the item is written. Names with several sources assemble already closed per-source results, not saved partial source types. Definitions are completed before their dependents. Importing or using the closed name later does not read its source value again.
 - The whole annotation after value types and names are read must obey §4.4's rules of places. A value-type spelling does not hide variable members from that check.
 
 ### 4.8 Typing rules
@@ -874,7 +864,7 @@ So `(u) { u.name }` needs a type, `(u : User) { u.name }`, but with `opt : Optio
 - Built-in names (§12) may be used in every module. Imported names and top-level names may cover them.
 - A top-level name may be used anywhere in its module (§2.5).
 - A local name may be used from the next statement to the end of its block. When the value of its binding is a direct value, it may also be used inside the function bodies in that value (§6.10). The names of a parameter group, and of a service pattern, may be used in the guard and the body of their branch. `( )` makes no scope: the items of data are worked out in the scope around it, and a label is not a name.
-- A type parameter of a function (§4.7) may be used in that function, or in the rest of that function type. A type parameter of a type definition may be used in that definition (§4.3). An alias pattern has no type parameters; its binders are types of the module.
+- A type parameter of a function (§4.7) may be used in that function, or in the rest of that function type. A type parameter of a type definition may be used in that definition (§4.3).
 - A local name may cover an outer name with the same name, and an earlier binding in the same block.
 - A `discard` makes no name.
 
@@ -2899,7 +2889,7 @@ Labels are compared by text only. Every rule that compares names (§2.2, §2.3, 
 Definitions = (definition = (Syntax) <- (Fail(SyntaxError)) -> Syntax)
 ```
 
-`definition(of)` gives the written type definition named by `of`, an `UpName` or `(. a U)`, with its attributes and parameters, as the `Syntax` of the item. A name bound by a type variable, a type of another module that is not exported or whose constructors are not exported, and a built-in type are `SyntaxError`s; `Bool`, `Result`, `Assert` and `AssertionFailure` give the definitions this document gives them. A value-dependent alias gives its written item. An unresolved name in the current module is not ready while other pending item runs could introduce it. Its absence is a compile error at `of` only after those runs settle. Imported modules are already complete, so an absent imported name is an immediate compile error. The definition of a binding cannot be asked for.
+`definition(of)` gives the written type definition named by `of`, an `UpName` or `(. a U)`, with its attributes and parameters, as the `Syntax` of the item. A name bound by a type variable, a type of another module that is not exported or whose constructors are not exported, and a built-in type are `SyntaxError`s; `Bool`, `Result`, `Assert` and `AssertionFailure` give the definitions this document gives them. A value-dependent name gives its written item. An unresolved name in the current module is not ready while other pending item runs could introduce it. Its absence is a compile error at `of` only after those runs settle. Imported modules are already complete, so an absent imported name is an immediate compile error. The definition of a binding cannot be asked for.
 
 In the first step of expansion, a definition of the module being expanded is given only when it is **ready**: present in the module with no macro call left in it. A name that may still be introduced by another pending item run is not ready even when no binding for it is present yet. A run that asks for a definition that is not ready is put off and done again later as a new run. When every run left has been put off, they are done one at a time in source order, each answered from the module as it is then; at the end of the step each such answer is asked again of the complete module, and a different answer is a compile error naming the name and the two runs. Runs that wait for one another in a circle are compile errors. So the result does not depend on the order in which runs are done.
 
