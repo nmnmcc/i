@@ -19,3 +19,6 @@ __pycache__/
 !/.vscode/*.json
 !/.zed/
 !/.zed/*.json
+
+# Nix build output link
+/result
