@@ -1,6 +1,6 @@
 //! The one rule for the items of a written need `<- ( … )`, for the two
 //! readers of the tree: the parser of the normal surface and the reader of
-//! the Lisp surface (§3, §9.2). A need lists named service types and at most
+//! the Lisp surface. A need lists named service types and at most
 //! one row variable `..N`; it has no labels. A need that is only a row
 //! variable is written `<- N`, and an empty need is not written.
 
