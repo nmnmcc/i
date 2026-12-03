@@ -387,10 +387,9 @@ fn build_and_runner_share_one_contract() {
             256 << 20
         )
     );
-    let manifest = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml"),
-    )
-    .unwrap();
+    let manifest =
+        std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.toml"))
+            .unwrap();
     assert!(manifest.contains(&format!(
         "wasmtime = {{ version = \"={}\"",
         ilang_host::native::WASMTIME
