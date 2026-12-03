@@ -399,7 +399,7 @@ fn provide_visits_the_services_and_then_the_target() {
 fn conjunction_and_key_patterns_bind_as_the_old_named_patterns() {
     assert_eq!(calls("f = ((a, b) = m) { m(1) }"), Vec::<String>::new());
     assert_eq!(calls("f = (C(k = m)) { m(1) }"), Vec::<String>::new());
-    // A label is a key, never a binder (§7.1).
+    // A label is a key, never a binder.
     assert_eq!(calls("f = (C(m = x)) { m(1) }"), ["m"]);
     assert_eq!(calls("f = (C(m = _)) { m(1) }"), ["m"]);
     assert_eq!(calls("f = (C(k = x)) { m(1) }"), ["m"]);
@@ -676,7 +676,7 @@ impl old_body_walk::Hook for Old {
 }
 
 /// A constructor pattern with a label over a pattern that is not data: the
-/// old walker binds the label too, and the new one does not (§7.1), so
+/// old walker binds the label too, and the new one does not, so
 /// their events differ by design.
 fn label_over_a_name(m: &Module) -> bool {
     use ilang_syntax::ast::{DPItem, Pattern, PatternKind};

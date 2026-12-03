@@ -3327,7 +3327,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 let mut parts = Vec::new();
                 let mut spread = false;
                 // A part by position matches the next field by position,
-                // and `label = p` the field under `label` (§7.1). A label
+                // and `label = p` the field under `label`. A label
                 // is a key, never a binder.
                 for item in args.iter().flatten() {
                     match item {

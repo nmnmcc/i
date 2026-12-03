@@ -30,8 +30,8 @@ pub(crate) fn binders(p: &Pattern, out: &mut Vec<VarId>) {
     crate::hir::pattern_binders(p, &mut |b| out.push(b.var));
 }
 
-/// The field of a constructor that each part of its pattern matches
-/// (§7.1): a part by position matches the next field without a label,
+/// The field of a constructor that each part of its pattern matches:
+/// a part by position matches the next field without a label,
 /// and `label = p` the field under `label`. `Err` is a part with no field.
 /// The one rule for typing and for coverage.
 pub(crate) fn part_fields<'l>(

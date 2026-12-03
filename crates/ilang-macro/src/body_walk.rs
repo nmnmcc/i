@@ -528,7 +528,7 @@ pub fn for_each_binder<'a>(pattern: &'a Pattern, mut visit: impl FnMut(&'a str, 
     }
     fn items<'a>(items: &'a [DPItem], pending: &mut Vec<Task<'a>>) {
         pending.extend(items.iter().rev().filter_map(|item| match item {
-            // A label is a key, never a binder (§7.1).
+            // A label is a key, never a binder.
             DPItem::Pos(p) | DPItem::Key(_, p) => Some(Task::Pattern(p)),
             // Traversal retains rest binders even when later validation rejects them.
             DPItem::Rest(Some(rest)) if !rest.discard => {
