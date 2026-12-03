@@ -101,6 +101,13 @@ editing this section. Work starts on the defaults.
     and a position (`offset` in text, `byte_offset` in bytes) is data of the
     reasons that have one (`BadDigit(offset = Int)`), not a field that
     `ZeroDivisor` would have to fill.
+14. **A written `<A>` in an annotation is rigid, as §4.7 says (decided
+    2026-12-04).** `f : <A>(A) -> A = (x) { 1 }` is an error: the annotation
+    promises every `A`, and the body gives `Int`. The compiler accepts it
+    today; this is a compiler fix, not a spec change. It breaks programs
+    that make that wrong promise, so it is done before 1.0, with a count of
+    what it rejects in the corpus first. The `<A>` written in a function's own
+    head stays as §4.7 says (decision 9 covers T8/F2).
 
 ## Gates
 
