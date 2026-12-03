@@ -279,6 +279,13 @@ jobs:
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
           save-if: true
+      # The tests of the review corpus runner itself (scripts/qa/corpus.py),
+      # under a second. scripts/review-corpus, scripts/qa/ and tests/review/
+      # are outside docs/ and editors/, so the rust filter covers them. A test
+      # that needs a built i skips here: this job has none.
+      - name: Test the corpus runner
+        if: fromJSON(needs.changes.outputs.changed).rust
+        run: devenv shell -- python3 -I scripts/qa/corpus-test
       - name: Run the Rust lint
         if: fromJSON(needs.changes.outputs.changed).rust || fromJSON(needs.changes.outputs.changed).docs
         env:
