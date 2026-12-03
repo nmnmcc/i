@@ -1,4 +1,6 @@
 //// TLS on connected byte streams.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#native-capability-contracts.
 (
 	i/request
 	i/resource

@@ -1,4 +1,6 @@
 //// Typed keys for heterogeneous immutable values.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#32-language-support-and-native-effects--lane-a.
 (
 	new
 	wrap

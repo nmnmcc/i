@@ -8,6 +8,8 @@
 //// offset into the text. `to_string` and `slice` keep `()`, because the
 //// decoder or the bounds name the failure and there is no useful position
 //// to report.
+////
+//// Stability: stable. Since: 1.0.0.
 (
 	i/fail
 	i/core

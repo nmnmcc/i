@@ -1,6 +1,8 @@
 //// Pure, immutable SplitMix generators.
 //// Pass the returned generator to the next draw. This is not a cryptographic
 //// generator. Split and path streams can have equal outputs or states.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#iclock-and-irandom.
 (
 	i/core
 	i/fail
