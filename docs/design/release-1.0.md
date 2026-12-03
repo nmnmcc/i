@@ -53,6 +53,32 @@ editing this section. Work starts on the defaults.
    table of host services per target follows `HOST_SERVICES` in
    `crates/ilang-check/src/platform.rs`: Stdio on js, Tls on nodejs, and
    `i/fetch.Fetch` on js and nodejs, with `i/fetch` an experimental module.
+8. **The standard is made smaller before 1.0 (decided 2026-12-04).** Of the
+   items in [spec-simplify.md](spec-simplify.md), these are taken: 1 (data
+   has positions or labels, not both: closes B3), 2 (a rest pattern only
+   after a constructor, with no name: closes B12a), 3 (a literal pattern has
+   its literal type everywhere), 4 (`x : T` is an annotation where the
+   pattern is fitted), 5 option (a) (alias patterns go, `T = v` stays),
+   6 (a written need has each service once: closes KF2), 7 (one way to
+   write a lone row variable), 8 (`..` anywhere in a keyed list, at most
+   once) and 9 (a sum has at most one opaque member). Item 10 (a module name
+   only from an alias or the path) is taken after W3 and before the release
+   candidate, because after 1.0 it would need a new major version. A form
+   that goes gets its own diagnostic that says what to write in its place.
+   The parts of the standard that are not rules of programs (the layout of
+   `i fmt`, the naming rules of the library, the commands, the SplitMix
+   steps, the WASI adapter layouts) move to the contributing pages and the
+   library's documents, so 1.0 does not promise them.
+9. **T8/F2 is fixed by giving no known type from the part of a type that
+   inference may make wider (decided 2026-12-04).** This is option 2 of
+   consistency-audit.md A8: it rejects no program. Selection by known types
+   (O6) stays.
+10. **A template's names have the scope where the template is written
+    (decided 2026-12-04).** Only a name that `make` builds reaches only the
+    exported names of a module. A name in a template reaches every top-level
+    name of the macro's own module, as with ordinary hygiene, so a macro's
+    helpers need not be exported. B31 is not a bug under this rule; the
+    standard says it in one sentence in §14.6.
 
 ## Gates
 
