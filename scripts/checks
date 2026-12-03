@@ -5,12 +5,16 @@
 #
 #   scripts/checks            rust, i, js and editors
 #   scripts/checks rust       Rust formatting, Clippy, snippets and the workspace tests
-#                             (rust-lint: formatting, Clippy and snippets; rust-test: the tests)
+#                             (rust-lint: formatting, Clippy, snippets, doc-paths and stability; rust-test: the tests)
 #   scripts/checks snippets   every i snippet in the repository parses, or gives its registered
 #                             diagnostics (scripts/check-snippets and its own tests)
 #   scripts/checks doc-paths  every source path and library module the documentation
 #                             names exists (scripts/check-doc-paths and
 #                             scripts/check-doc-modules, with their counterexamples)
+#   scripts/checks stability  every module of stdlib/src has one stability mark in the
+#                             form of std-v3 §4.1 (scripts/check-stability, with its
+#                             counterexamples); the i part also checks that no stable
+#                             export reaches an experimental one, with the checked types
 #   scripts/checks i          the release `i`, and with it the i sources;
 #                             `scripts/dev-new-machine` proves that a copy of
 #                             that `i` still makes, checks, runs and tests a
@@ -71,6 +75,7 @@ rust-lint() {
   cargo clippy --workspace --all-targets --locked -- -D warnings
   snippets
   doc-paths
+  stability
 }
 
 snippets() {
@@ -87,6 +92,11 @@ doc-paths() {
     python3 -I scripts/check-doc-examples
     python3 -I scripts/check-doc-examples-test
   fi
+}
+
+stability() {
+  python3 -I scripts/check-stability
+  python3 -I scripts/check-stability-test
 }
 
 # The slowest test targets of ilang-cli, which CI runs in a job of their own (cli-heavy);
@@ -213,9 +223,15 @@ i() {
   # The library's own types, before the long tests. `i fmt` only parses and
   # prints, so a type error in lib/ or stdlib/ would otherwise show up after
   # minutes of tests; this keeps it to the file, line and column it is.
+  # The same check gives the types of the exports, so the stability marks are
+  # checked against them here: no stable export may reach an experimental one.
   if (( first )); then
     echo "checks: i check --project stdlib"
-    "$i" check --project stdlib
+    local types
+    types="$(mktemp)"
+    "$i" check --project stdlib --types >"$types"
+    python3 -I scripts/check-stability --types "$types"
+    rm -f "$types"
   fi
   if (( first )); then
     "$i" fmt --check lib stdlib bench examples
@@ -299,7 +315,7 @@ parts=("$@")
 if [[ ${#parts[@]} -eq 0 ]]; then parts=(rust i js editors); fi
 for part in "${parts[@]}"; do
   case "$part" in
-    rust | rust-lint | rust-test | snippets | doc-paths | i | js | editors) "$part" ;;
-    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, snippets, doc-paths, i, js or editors)" >&2; exit 2 ;;
+    rust | rust-lint | rust-test | snippets | doc-paths | stability | i | js | editors) "$part" ;;
+    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, snippets, doc-paths, stability, i, js or editors)" >&2; exit 2 ;;
   esac
 done

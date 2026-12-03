@@ -1,0 +1,365 @@
+#!/usr/bin/env python3
+"""Check the stability marks of the standard library (std-v3 §4.1, §4.3).
+
+The marks are in the sources and nowhere else. The module documentation
+(`////`) of every module of `stdlib/src` has one line
+
+    Stability: stable. Since: 1.0.0.
+    Stability: experimental. Since: 1.0.0. Tracking: docs/design/x.md#part.
+
+and every export takes that mark, or has one line of its own in its item
+documentation (`///`) with the other mark. This script fails when a mark is
+missing, has the wrong form, is given more than once, says the same as its
+module, or is on a name that is not exported; and when a Tracking path or
+part is not there.
+
+With `--types FILE`, the output of `i check --project stdlib --types`, it
+also fails when a stable export reaches an experimental one: a type that a
+stable value's checked type names (its needs and errors too), or that the
+public body of a stable type names (an alias or a union, a type exported
+with `(..)`, a host service). A type of the prelude or a built-in type is
+always stable. A name that it is not able to put to a module is an error,
+so the check fails closed. Imports alone do not make a type part of the
+closure; only the public types do.
+"""
+import argparse
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+# The built-in types, which no module of the library defines (spec §4.2 and
+# the exports of `i/core`). The prelude's types are read from lib/prelude.i.
+BUILT_IN = {'Int', 'Float', 'String', 'List', 'BitArray', 'UtfCodepoint', 'Never',
+            'Boundary', 'Continuation', 'Key', 'Keyed', 'Request', 'Ticket'}
+
+MARK = re.compile(
+    r'Stability: (?P<level>stable|experimental)\.'
+    r'(?: Since: (?P<since>\d+\.\d+\.\d+)\.)?'
+    r'(?: Tracking: (?P<path>[^\s#]+)(?:#(?P<part>[\w-]+))?\.)?$')
+
+# A type variable as `i check --types` shows it: A, B, …, N, N2.
+VARIABLE = re.compile(r'^[A-Z]\d*$')
+NAME = re.compile(r'(?:([a-z][\w]*(?:/[a-z][\w]*)*)\.)?([A-Z]\w*)')
+
+
+class Problems(list):
+    def add(self, path, line, text):
+        self.append(f'{path}:{line}: {text}')
+
+
+def slug(heading):
+    """The part name that GitHub gives a Markdown heading."""
+    text = re.sub(r'[^\w\- ]', '', heading.strip().lower())
+    return text.replace(' ', '-')
+
+
+def parts(root, path):
+    file = root / path
+    if not file.is_file():
+        return None
+    return {slug(m[1]) for m in re.finditer(r'(?m)^#+ (.*)$', file.read_text())}
+
+
+def read_mark(root, text, where, line, problems, cache):
+    """The level of a mark line, after its form is checked."""
+    match = MARK.match(text)
+    if not match:
+        problems.add(where, line, f'a stability mark must be "Stability: stable. Since: X.Y.Z." or '
+                     f'"Stability: experimental. Since: X.Y.Z. Tracking: path#part.", not "{text}"')
+        return None
+    level = match['level']
+    if not match['since']:
+        problems.add(where, line, 'a stability mark needs "Since: X.Y.Z."')
+    if level == 'stable' and match['path']:
+        problems.add(where, line, 'a stable mark has no Tracking: nothing is still to be decided')
+    if level == 'experimental':
+        if not match['path']:
+            problems.add(where, line, 'an experimental mark needs "Tracking: path#part."')
+        else:
+            path = match['path']
+            if path not in cache:
+                cache[path] = parts(root, path)
+            known = cache[path]
+            if known is None:
+                problems.add(where, line, f'Tracking path {path} is not there')
+            elif match['part'] and match['part'] not in known:
+                problems.add(where, line, f'Tracking part #{match["part"]} is not a heading of {path}')
+    return level
+
+
+def comment(line, surface):
+    """The documentation text of a line, and its kind: 'module', 'item' or None."""
+    stripped = line.strip()
+    if stripped.startswith('////'):
+        return 'module', stripped[4:].strip()
+    if stripped.startswith('///'):
+        return 'item', stripped[3:].strip()
+    return None, None
+
+
+def header_groups(text, lisp):
+    """The imports and the exports of a file (spec §2.2, §14.1), as text."""
+    rest = re.sub(r'\A(?:\s|//[^\n]*\n)*', '', text)
+    imports = exports = ''
+    for _ in range(2):
+        opening = '(,' if lisp else '('
+        if not rest.startswith(opening):
+            break
+        depth = 0
+        for pos, ch in enumerate(rest):
+            depth += (ch == '(') - (ch == ')')
+            if depth == 0:
+                break
+        group = rest[len(opening):pos]
+        after = rest[pos + 1:].lstrip()
+        if not lisp and after.startswith('='):
+            break
+        group = re.sub(r'//[^\n]*', '', group)
+        if '/' in group:
+            imports = group
+        else:
+            exports = group
+            break
+        rest = after
+    return imports, exports
+
+
+def imports_of(group, lisp):
+    """Module names and imported type names: {alias: module}, {Name: module}."""
+    aliases, names = {}, {}
+    if lisp:
+        for alias, path in re.findall(r'\(= (\w+) \(/ ([\w ]+)\)\)', group):
+            aliases[alias] = path.replace(' ', '/')
+        return aliases, names
+    items, depth, start = [], 0, 0
+    for pos, ch in enumerate(group + '\n'):
+        depth += (ch == '(') - (ch == ')')
+        if depth == 0 and ch in ',\n':
+            items.append(group[start:pos])
+            start = pos + 1
+    for item in items:
+        item = item.strip()
+        if not item:
+            continue
+        match = re.fullmatch(r'(?:(\w+)\s*=\s*)?(?:\(([^)]*)\)\s*=\s*)?([\w/]+)', item)
+        if not match:
+            continue
+        alias, listed, path = match.groups()
+        aliases[alias or path.rsplit('/', 1)[-1]] = path
+        for name in re.split(r'[\s,]+', listed or ''):
+            if name[:1].isupper():
+                names[name] = path
+    return aliases, names
+
+
+class Module:
+    def __init__(self, root, path, problems, cache):
+        self.path = path
+        self.where = path.relative_to(root)
+        self.name = 'i/' + path.stem
+        text = path.read_text()
+        lisp = path.suffix == '.is'
+        imports, exports = header_groups(text, lisp)
+        self.aliases, self.imported = imports_of(imports, lisp)
+        if lisp:
+            self.exports = set(re.findall(r'[A-Za-z_]\w*', exports))
+            self.open = set()
+        else:
+            self.exports = set(re.findall(r'\b([A-Za-z_]\w*)(?:\(\.\.\))?', exports))
+            self.open = set(re.findall(r'\b([A-Z]\w*)\(\.\.\)', exports))
+        self.level = None
+        self.overrides = {}
+        self.types = {}  # name: (source text of the body, host service)
+        self.line = {}  # name: the line of its item
+        lines = text.splitlines()
+        marks = [(n, body) for n, line in enumerate(lines, 1)
+                 for kind, body in [comment(line, lisp)]
+                 if kind == 'module' and body.startswith('Stability')]
+        if not marks:
+            problems.add(self.where, 1, 'the module has no "Stability:" line in its //// documentation')
+        for n, body in marks[1:]:
+            problems.add(self.where, n, f'the module has more than one stability mark (first on line {marks[0][0]})')
+        if marks:
+            self.level = read_mark(root, marks[0][1], self.where, marks[0][0], problems, cache)
+        self.read_items(root, lines, lisp, problems, cache)
+
+    def read_items(self, root, lines, lisp, problems, cache):
+        doc = []
+        host = False
+        for n, line in enumerate(lines, 1):
+            kind, body = comment(line, lisp)
+            if kind == 'item':
+                doc.append((n, body))
+                continue
+            if line.startswith('@'):
+                host = host or line.startswith(('@host', '@import'))
+                continue
+            name = None
+            if lisp:
+                match = re.match(r'\((?:@ \w+\s+)?\(?= (\w+)', line)
+                name = match and match[1]
+            elif line[:1].isalpha() or line[:1] == '_':
+                match = re.match(r'([A-Za-z_]\w*)', line)
+                name = match[1]
+                if name[0].isupper():
+                    self.types[name] = (self.item_text(lines, n), host)
+            if name:
+                self.line.setdefault(name, n)
+            marks = [(m, b) for m, b in doc if b.startswith('Stability')]
+            if marks and name:
+                if name not in self.exports:
+                    problems.add(self.where, marks[0][0], f'{name} has a stability mark but is not exported')
+                for m, _ in marks[1:]:
+                    problems.add(self.where, m, f'{name} has more than one stability mark')
+                level = read_mark(root, marks[0][1], self.where, marks[0][0], problems, cache)
+                if level and level == self.level:
+                    problems.add(self.where, marks[0][0],
+                                 f'{name} has the mark of its module; an item mark is only for the other level')
+                elif level:
+                    self.overrides[name] = level
+            elif marks:
+                problems.add(self.where, marks[0][0], 'a stability mark is not on an item')
+            if line.strip() and not line.startswith((' ', '\t', ')', '}', ']')):
+                doc = []
+                host = False
+
+    @staticmethod
+    def item_text(lines, start):
+        """The text of the item that starts on line `start`, up to the next item."""
+        out = [lines[start - 1]]
+        for line in lines[start:]:
+            if line and not line.startswith((' ', '\t', ')', '}', ']')):
+                break
+            out.append(line)
+        return '\n'.join(out)
+
+    def level_of(self, name):
+        return self.overrides.get(name, self.level)
+
+    def body(self, name):
+        """The right side of a type definition of this module."""
+        text = self.types[name][0]
+        return text.split('=', 1)[1].strip() if '=' in text else ''
+
+    def public(self):
+        """The exports, and the members of a name exported with `(..)`, whose
+        constructors that export makes public too (spec §2.4)."""
+        names, opened = set(self.exports), set(self.open)
+        todo = [n for n in opened if n in self.types]
+        while todo:
+            body = self.body(todo.pop())
+            if body.startswith('('):
+                continue
+            for qualifier, member in type_names(body):
+                if not qualifier and member in self.types and member not in opened:
+                    names.add(member)
+                    opened.add(member)
+                    todo.append(member)
+        return names, opened
+
+
+def strip_literals(text):
+    """The text without its comments and string literals."""
+    text = re.sub(r'//[^\n]*', '', text)
+    return re.sub(r'"(?:\\.|[^"\\])*"', '""', text)
+
+
+def type_names(text):
+    """The custom type names in a type: (qualifier or None, Name)."""
+    for match in NAME.finditer(strip_literals(text)):
+        qualifier, name = match.groups()
+        if not qualifier and VARIABLE.match(name):
+            continue
+        yield qualifier, name
+
+
+class Library:
+    def __init__(self, root, problems):
+        cache = {}
+        self.root = root
+        self.modules = {}
+        for path in sorted((root / 'stdlib/src').iterdir()):
+            if path.suffix in ('.i', '.is'):
+                module = Module(root, path, problems, cache)
+                self.modules[module.name] = module
+        prelude = (root / 'lib/prelude.i').read_text()
+        self.prelude = set(re.findall(r'(?m)^([A-Z]\w*)', prelude))
+
+    def resolve(self, module, qualifier, name):
+        """The module that defines a type name used in `module`, or 'prelude'."""
+        if qualifier:
+            path = module.aliases.get(qualifier, qualifier)
+            return path if path in self.modules else None
+        if name in module.types:
+            return module.name
+        if name in module.imported:
+            return module.imported[name]
+        if name in self.prelude or name in BUILT_IN:
+            return 'prelude'
+        return None
+
+    def check_closure(self, types_file, problems):
+        shown = {}
+        for line in Path(types_file).read_text().splitlines():
+            match = re.fullmatch(r'([\w/]+)\.(\w+) : (.*)', line)
+            if match:
+                shown[(match[1], match[2])] = match[3]
+        for module in self.modules.values():
+            names, opened = module.public()
+            for name in sorted(names):
+                if module.level_of(name) != 'stable':
+                    continue
+                if name[0].isupper():
+                    if name not in module.types:
+                        problems.add(module.where, 1, f'the stable type {name} has no definition here')
+                        continue
+                    body, host = module.body(name), module.types[name][1]
+                    if body == 'Opaque' or (body.startswith('(') and name not in opened and not host):
+                        continue  # the constructor and its data are not public
+                    used = type_names(body)
+                    what = f'the stable type {name}'
+                elif module.path.suffix == '.is':
+                    problems.add(module.where, module.line.get(name, 1),
+                                 f'{name} is a stable macro, whose contract this check does not read')
+                    continue
+                else:
+                    if (module.name, name) not in shown:
+                        problems.add(module.where, 1, f'{name} is exported but has no type in {types_file}')
+                        continue
+                    used = type_names(shown[(module.name, name)])
+                    what = f'the stable value {name}'
+                for qualifier, used_name in used:
+                    owner = self.resolve(module, qualifier, used_name)
+                    full = f'{qualifier}.{used_name}' if qualifier else used_name
+                    if owner is None:
+                        problems.add(module.where, module.line.get(name, 1), f'{what} uses {full}, which is not a type this check knows')
+                    elif owner != 'prelude' and self.modules[owner].level_of(used_name) != 'stable':
+                        problems.add(module.where, module.line.get(name, 1),
+                                     f'{what} of {module.name} reaches {owner}.{used_name}, which is experimental')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split('\n', 1)[0])
+    parser.add_argument('--root', type=Path, default=ROOT)
+    parser.add_argument('--types', type=Path,
+                        help='output of `i check --project stdlib --types`: also check the public closure')
+    args = parser.parse_args()
+    root = args.root.resolve()
+    problems = Problems()
+    library = Library(root, problems)
+    if args.types:
+        library.check_closure(args.types, problems)
+    if problems:
+        print('\n'.join(dict.fromkeys(problems)), file=sys.stderr)
+        print(f'{len(set(problems))} stability problems in stdlib/src.', file=sys.stderr)
+        return 1
+    stable = sorted(m.name for m in library.modules.values() if m.level == 'stable')
+    closure = ' and their public closure' if args.types else ''
+    print(f'Stability marks checked in {len(library.modules)} modules{closure}; stable: {", ".join(stable)}.')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
