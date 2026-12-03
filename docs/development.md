@@ -32,6 +32,19 @@ built from source with CMake and linked into `i` as a library, so users need
 nothing else installed. Its first build takes a few minutes; later builds
 reuse it.
 
+### Faster builds on your machine
+
+- While you make changes, use `cargo check -p <crate>`. It does no code
+  generation, so it is much faster than `cargo build`.
+- The linker is already a fast one. Rust 1.99 links with its own `rust-lld`
+  on x86_64 Linux, and the Devenv shell has that toolchain, so you do not
+  need to set a linker.
+- `.vscode/settings.json` and `.zed/settings.json` give rust-analyzer its own
+  target directory, `target/rust-analyzer`. With it, rust-analyzer does not
+  keep the lock on `target/debug`, so a `cargo build` or `cargo test` on the
+  command line does not wait for the editor. The cost is more disk space:
+  rust-analyzer builds the dependencies a second time.
+
 ### Keep the binary cache
 
 nixpkgs is used unmodified. An overlay that replaces a package changes the
