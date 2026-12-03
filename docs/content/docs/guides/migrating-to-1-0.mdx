@@ -1,0 +1,368 @@
+---
+title: Migrating to 1.0
+description: Change 0.x code for the stable modules of the 1.0 standard library.
+---
+
+The 1.0 standard library makes twelve modules stable: `i/option`, `i/result`, `i/order`, `i/pair`, `i/bool`, `i/list`, `i/int`, `i/float`, `i/string`, `i/bit_array`, `i/json` and `i/fail`. On the way, some of their names changed and some went away. This page gives the 0.x form and the 1.0 form of each change. The 0.x forms on this page do not compile with 1.0.
+
+Each module says if it is stable in its first lines. A stable name keeps its meaning in every 1.x version; an experimental name can still change.
+
+## i/fail
+
+Nothing changed. `raise`, `catch`, `from_result` and `map_error` are the same, and each one now has an example in its documentation.
+
+## i/option, i/result and i/order
+
+The `lazy_` functions are gone. `unwrap`, `or` and `break_tie` now take a label: give the value with `default =`, `other =` or `next =`, or give a function that makes it with `make =`. The function is called only when the value is needed.
+
+Before (0.x):
+
+```i
+nickname = option.unwrap(name, "guest")
+nickname = option.lazy_unwrap(name, () { "guest" })
+choice = option.or(first, second)
+choice = option.lazy_or(first, () { second })
+count = result.unwrap(parsed, 0)
+count = result.lazy_unwrap(parsed, () { 0 })
+ranked = order.break_tie(by_name, by_age)
+ranked = order.lazy_break_tie(by_name, () { by_age })
+```
+
+After (1.0):
+
+```i run package=migrate_option title="src/main.i"
+(
+	i/core
+	i/stdio
+	option = (Some, None) = i/option
+	i/result
+	order = (Less, Equal) = i/order
+)
+
+main = () {
+	name = None()
+	stdio.print(option.unwrap(name, default = "guest"))
+	stdio.print(option.unwrap(name, make = () { "guest" }))
+	stdio.print(core.inspect(option.or(None(), other = Some(2))))
+	stdio.print(core.inspect(option.or(None(), make = () { Some(2) })))
+	stdio.print(core.inspect(result.unwrap(Error("bad"), default = 0)))
+	stdio.print(core.inspect(result.unwrap(Error("bad"), make = () { 0 })))
+	stdio.print(core.inspect(order.break_tie(Equal(), next = Less())))
+	stdio.print(core.inspect(order.break_tie(Equal(), make = () { Less() })))
+}
+```
+
+```text
+guest
+guest
+Some(2)
+Some(2)
+0
+0
+Less
+Less
+```
+
+## i/pair
+
+`pair.new`, `pair.first` and `pair.second` are gone. Write the tuple and its parts.
+
+Before (0.x):
+
+```i
+p = pair.new(1, "one")
+a = pair.first(p)
+b = pair.second(p)
+```
+
+After (1.0):
+
+```i run package=migrate_pair title="src/main.i"
+(
+	i/core
+	i/stdio
+	i/pair
+)
+
+main = () {
+	p = (1, "one")
+	stdio.print(core.inspect(p.0))
+	stdio.print(p.1)
+	stdio.print(core.inspect(pair.swap(p)))
+}
+```
+
+```text
+1
+one
+("one", 1)
+```
+
+## i/bool
+
+`and`, `or`, `nand`, `nor`, `guard` and `lazy_guard` are gone. Use `&&`, `||`, `bool.not` and a branch. `exclusive_nor` is now `xnor`.
+
+Before (0.x):
+
+```i
+both = bool.and(a, b)
+either = bool.or(a, b)
+same = bool.exclusive_nor(a, b)
+text = bool.guard(ready, "wait", () { "go" })
+```
+
+After (1.0):
+
+```i run package=migrate_bool title="src/main.i"
+(
+	i/core
+	i/stdio
+	i/bool
+)
+
+main = () {
+	a = True()
+	b = False()
+	stdio.print(core.inspect(a && b))
+	stdio.print(core.inspect(a || b))
+	stdio.print(core.inspect(bool.not(a && b)))
+	stdio.print(core.inspect(bool.xnor(a, b)))
+	ready = True()
+	stdio.print(ready |> (True()) { "go" } & (False()) { "wait" })
+}
+```
+
+```text
+False
+True
+True
+False
+go
+```
+
+## i/list
+
+- `strict_zip` raised `()`. It is now `zip_exact`, and it raises `list.ListError`: `UnequalLengths(left, right)` gives the two lengths.
+- `group` is `dict.group`.
+- `try_map`, `try_fold` and `try_each` are gone. Use `map`, `fold` or `each`, and raise the error inside `fail.catch`.
+- `new` is `[]`, `prepend(list, x)` is `[x, ..list]`, `wrap` is `singleton`, and `sized_chunk` is `chunks`.
+
+Before (0.x):
+
+```i
+pairs = list.strict_zip([1, 2], ["a"])
+groups = list.group(words, string.length)
+numbers = list.try_map(texts, parse)
+empty = list.new()
+more = list.prepend(rest, 0)
+one = list.wrap(1)
+parts = list.sized_chunk([1, 2, 3], 2)
+```
+
+After (1.0):
+
+```i run package=migrate_list title="src/main.i"
+(
+	i/core
+	i/stdio
+	i/fail
+	list = (UnequalLengths) = i/list
+	i/dict
+	i/int
+)
+
+main = () {
+	stdio.print(core.inspect(fail.catch(() { list.zip_exact([1, 2], ["a"]) })))
+	groups = dict.group([1, 2, 3, 4], (x) { x % 2 })
+	stdio.print(core.inspect(dict.get(groups, 1)))
+	numbers = fail.catch(() { list.map(["1", "2"], (text) { int.parse(text) }) })
+	stdio.print(core.inspect(numbers))
+	rest = [1, 2]
+	stdio.print(core.inspect([0, ..rest]))
+	stdio.print(core.inspect(list.singleton(1)))
+	stdio.print(core.inspect(list.chunks([1, 2, 3], 2)))
+}
+```
+
+```text
+Error(UnequalLengths(left = 2, right = 1))
+Some([1, 3])
+Ok([1, 2])
+[0, 1, 2]
+[1]
+[[1, 2], [3]]
+```
+
+## i/int and i/float
+
+Every failure of `i/int` raises `int.IntError`, and every failure of `i/float` raises `float.FloatError`. Both have three parts: `operation` is the name of the function, `input` is what it was given (the text for `parse`, and else the arguments as `core.inspect` writes them), and `reason` says what is wrong. Only a reason with a place in the input text, such as `BadText`, has an `offset`. The functions that raised `()`, such as `int.divide` and `float.square_root`, raise these errors too.
+
+- `int.parse_base(text, base)` is `int.parse(text, base)`.
+- `int.to_base2`, `to_base8`, `to_base16` and `to_base36` are gone. Use `int.to_base(n, base)`, which raises `BadRadix` for a base that is not from 2 to 36.
+- `int.to_float` raises `OutOfRange` for an Int too big for a Float, so it now needs `Fail(int.IntError)`.
+- `add`, `subtract` and `multiply` of both modules are gone. Use `+`, `-` and `*`, or `+.`, `-.` and `*.`, as in `(a, b) { a + b }`.
+- `int.bitwise_and`, `bitwise_or`, `bitwise_exclusive_or`, `bitwise_not`, `bitwise_shift_left` and `bitwise_shift_right` are `bit_and`, `bit_or`, `bit_xor`, `bit_not`, `shift_left` and `shift_right`.
+
+Before (0.x):
+
+```i
+n = int.parse("x")  // raised IntError(offset = 0, reason = "invalid digit")
+m = int.parse_base("ff", 16)
+hex = int.to_base16(255)
+q = int.divide(1, 0)  // raised ()
+sum = list.fold(numbers, 0, int.add)
+mask = int.bitwise_and(12, 10)
+root = float.square_root(-.1.0)  // raised ()
+```
+
+After (1.0):
+
+```i run package=migrate_numbers title="src/main.i"
+(
+	i/core
+	i/stdio
+	i/fail
+	i/int
+	i/float
+	i/list
+)
+
+main = () {
+	stdio.print(core.inspect(fail.catch(() { int.parse("x") })))
+	stdio.print(core.inspect(fail.catch(() { int.parse("ff", 16) })))
+	stdio.print(core.inspect(fail.catch(() { int.to_base(255, 16) })))
+	stdio.print(core.inspect(fail.catch(() { int.divide(1, 0) })))
+	stdio.print(core.inspect(fail.catch(() { int.to_float(3) })))
+	stdio.print(core.inspect(list.fold([1, 2, 3], 0, (a, b) { a + b })))
+	stdio.print(core.inspect(int.bit_and(12, 10)))
+	stdio.print(core.inspect(fail.catch(() { float.square_root(-.1.0) })))
+	stdio.print(core.inspect(fail.catch(() { float.parse("1") })))
+}
+```
+
+```text
+Error(IntError(input = "x", operation = "parse", reason = BadText(offset = 0)))
+Ok(255)
+Ok("FF")
+Error(IntError(input = "(1, 0)", operation = "divide", reason = ZeroDivisor))
+Ok(3.0)
+6
+8
+Error(FloatError(input = "-1.0", operation = "square_root", reason = Domain))
+Error(FloatError(input = "1", operation = "parse", reason = BadText(offset = 1)))
+```
+
+To match on the reason, take it from the error:
+
+```i run package=migrate_reason title="src/main.i"
+(
+	i/stdio
+	i/fail
+	int = (IntError, BadText) = i/int
+)
+
+main = () {
+	message = fail.catch(() { int.parse("12x") }) |>
+		(Ok(_)) { "a number" }
+		& (Error(IntError(reason = reason, ..))) {
+			reason |>
+				(BadText(offset = at)) { "not a digit at byte " <> int.to_string(at) }
+				& (_) { "some other problem" }
+		}
+	stdio.print(message)
+}
+```
+
+```text
+not a digit at byte 2
+```
+
+## i/string and i/bit_array
+
+- `string.inspect` and `bit_array.inspect` are gone. Use `core.inspect`.
+- `string.to_option` is gone. Use a branch on `""`.
+- `string.utf_codepoint` raised `()`. It raises `string.StringError` now: `InvalidScalar(value)` gives the number.
+- Every failure of `i/bit_array` raises `bit_array.BitArrayError`, with `operation`, `input` and `reason`, as for `i/int`. `to_string` raises `InvalidUtf8(offset)` or `Unaligned` in place of `()`, `slice` raises `Bounds` in place of `()`, and the decoders raise `BadEncoding(offset)`.
+- `base64_encode` and `base64_url_encode` have a shape with no `padding`; it puts the `=` padding in.
+
+Before (0.x):
+
+```i
+text = string.inspect([1, 2])
+name = string.to_option(input)
+c = string.utf_codepoint(55296)  // raised ()
+s = bit_array.to_string(<<104, 255>>)  // raised ()
+b = bit_array.base16_decode("zz")  // raised BitArrayError(offset = 0, reason = "invalid digit")
+e = bit_array.base64_encode(<<"hi":utf8>>, True())
+```
+
+After (1.0):
+
+```i run package=migrate_text title="src/main.i"
+(
+	i/core
+	i/stdio
+	i/fail
+	i/string
+	i/bit_array
+	(Some, None) = i/option
+)
+
+main = () {
+	stdio.print(core.inspect([1, 2]))
+	input = ""
+	name = input |> ("") { None() } & (_) { Some(input) }
+	stdio.print(core.inspect(name))
+	stdio.print(core.inspect(fail.catch(() { string.utf_codepoint(55296) })))
+	stdio.print(core.inspect(fail.catch(() { bit_array.to_string(<<104, 255>>) })))
+	stdio.print(core.inspect(fail.catch(() { bit_array.base16_decode("zz") })))
+	stdio.print(bit_array.base64_encode(<<"hi":utf8>>))
+}
+```
+
+```text
+[1, 2]
+None
+Error(InvalidScalar(value = 55296))
+Error(BitArrayError(input = "<<104, 255>>", operation = "to_string", reason = InvalidUtf8(offset = 1)))
+Error(BitArrayError(input = "zz", operation = "base16_decode", reason = BadEncoding(offset = 0)))
+aGk=
+```
+
+## i/json
+
+- `json.pretty(value, indent)` is `json.print(value, indent)`. An indent of 0 or less gives the compact text of `json.print(value)`.
+- `json.field` gives the **last** entry with the key; in 0.x it gave the first. An object keeps every entry, so this changes only objects with the same key twice. `i/schema`, which reads fields through `json.field`, reads the last one too.
+
+Before (0.x):
+
+```i
+text = json.pretty(value, 2)
+first = json.field(json.Object([("a", json.Integer(1)), ("a", json.Integer(2))]), "a")  // Some(Integer(1))
+```
+
+After (1.0):
+
+```i run package=migrate_json title="src/main.i"
+(
+	i/core
+	i/stdio
+	i/json
+)
+
+main = () {
+	value = json.Object([("a", json.Integer(1)), ("a", json.Integer(2))])
+	stdio.print(json.print(value, 2))
+	stdio.print(json.print(value, 0))
+	stdio.print(core.inspect(json.field(value, "a")))
+}
+```
+
+```text
+{
+  "a": 1,
+  "a": 2
+}
+{"a":1,"a":2}
+Some(Integer(2))
+```
