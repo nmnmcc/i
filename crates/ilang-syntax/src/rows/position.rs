@@ -111,30 +111,14 @@ pub(crate) fn statement(d: &Datum) -> R<Stmt> {
     stmt_of(d)
 }
 
-/// The items of a service pattern, when every part is `(: name T)` or the
-/// `..` before the last of them.
-fn services_of(parts: &[Datum]) -> Option<R<Vec<SItem>>> {
+/// The items of a service pattern, when every part is `(: name T)` or a
+/// `..` before one of them.
+fn service_pattern(parts: &[Datum], at: &Datum) -> Option<R<Vec<SItem>>> {
     let service = |p: &Datum| matches!(round(p, ":"), Some([b, _]) if matches!(b.kind, K::Name(_)));
     if parts.is_empty() || !parts.iter().all(|p| symbol(p) == Some("..") || service(p)) {
         return None;
     }
-    let mut out = Vec::new();
-    let mut i = 0;
-    while i < parts.len() {
-        let rest = symbol(&parts[i]) == Some("..");
-        if rest {
-            i += 1;
-        }
-        let Some([b, t]) = parts.get(i).and_then(|p| round(p, ":")) else {
-            return Some(err(&parts[i - 1], "`..` needs `(: name N)` after it"));
-        };
-        out.push(match (lower(b), type_of(t)) {
-            (Ok(name), Ok(ty)) => SItem { rest, name, ty },
-            (Err(e), _) | (_, Err(e)) => return Some(Err(e)),
-        });
-        i += 1;
-    }
-    Some(Ok(out))
+    Some(services_of(parts, at))
 }
 
 /// `R`, `_`, or `(<- R S)` where `S` is a need or a service pattern.
@@ -142,7 +126,7 @@ pub(crate) fn function_result(d: &Datum) -> R<ResultPart> {
     let (ret, needs) = match round(d, "<-") {
         Some([r, s]) => {
             let needs = match round(s, ",") {
-                Some(items) => match services_of(items) {
+                Some(items) => match service_pattern(items, s) {
                     Some(services) => Needs::Services(services?),
                     None => Needs::Type(need_of(items, s)?),
                 },

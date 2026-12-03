@@ -3235,5 +3235,11 @@
     "diagnostics": [
       "E0107: a need that is only a row variable is written `<- N`, not `<- (..N)`"
     ]
+  },
+  "tests/spec/9/service_rest_twice.i:3e341456dbd9d782": {
+    "reason": "A service pattern with two rests: the specified error.",
+    "diagnostics": [
+      "E0107: a service pattern has at most one rest `..name: N`"
+    ]
   }
 }

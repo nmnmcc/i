@@ -1,0 +1,4 @@
+(= Clock (, (= now (-> (,) Int))))
+(= f (-> [M N] (,) (<- Int (, .. (: a M) (: c Clock) .. (: b N))) ((. c now))))
+(= main (-> (,) _ (,)))
+// parser-error: E0107: a service pattern has at most one rest `..name: N`
