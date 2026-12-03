@@ -22,26 +22,21 @@ The library modules above are modules of the **standard library** (§2.1). The t
 
 i is small, and every part of it is what it looks like. A thing that looks like a function is a normal function, and a chain of branches is a function too (§6.12). A binding is a binding wherever it is written, and a parameter group is a pattern matched as a binding matches. Where two forms look the same, they have the same rules, with this exception, where the place of a form decides its rules:
 
-- `x : T` in a parameter item is a type annotation when its branch is the only branch of its shape group, has no guard, and the item has no alternatives, and a test when not (§7.1). So with `v : { Int | String }`, `v |> (x : Int) { x }` is a compile error, but `v |> (x : Int) { x } & (_) { 0 }` is correct.
-
+- `x : T` in a parameter item is a type annotation when its branch is the only branch of its shape group and has no guard, and a test when not (§7.1). So with `v : { Int | String }`, `v |> (x : Int) { x }` is a compile error, but `v |> (x : Int) { x } & (_) { 0 }` is correct.
 
 ## 0. How to read this document
 
 The grammar is in EBNF: `|` is a choice, `[ ]` may be there or not, `{ }` may come zero or more times, and text in quotes is written as it is.
 
-
 In a table, `\|` is how Markdown writes the i symbol `|`.
 
 Inside a type in the rules and in the prose, a capital letter, alone or with a digit, such as `A`, `T`, `E`, `N`, or `P1`, stands for any type, and a lowercase letter, alone or with a digit, such as `a`, `r`, or `b1`, stands for a type variable. A letter followed by an index, `i`, `j`, `k`, `m`, or `n`, as in `Ti`, `Qi`, `ai`, `an`, or `bm`, is that letter with that index, and stands for the same kind of thing as the letter alone. Outside a type, the letters keep the sense that the text gives them: in §4.8, for example, `C` is a constructor, `e` an expression, and `r` an expression or a name. This is notation of this document, not i syntax: in i code, a type variable is an `UpName` that is declared as a type parameter (§4.7), as in `<A>(A) -> A`.
-
 
 These words have a fixed sense in this document:
 
 - **Compile error**: the compiler does not take the program and makes no output.
 - **Stop**: the program ends at once while it is running. The host gets a message (§11.7). In a test, a stop makes that test fail, and the other tests go on.
-
 - **Error**: a value raised through the service `Fail` in place of a normal value (§9.3). An error is not a compile error.
-
 - **Host**: the system that runs the compiled Wasm module, for example a web browser or Wasmtime.
 - **Type constructor**: a type name with a fixed number of parameters. `List` has one parameter; `Int` has none.
 - **Program source**: all modules but the library modules (§2.1). Built-in names (§12) are not in the program source.
@@ -815,7 +810,7 @@ A **catch-all** is a `name`, a discard, or a conjunction `p1 = … = pk` whose p
 
 To **fit** a pattern `q` to a type `B`, in a binding or in the parameter group of a group with one branch and no guard: if `q` is a catch-all, its names get `B`. If not, `B <: Q`, where `Q` is the pattern type of `q`, and the parts of `q` are fitted to the parts of `Q` given below. A constructor pattern `C(…)` with pattern type `Q` needs only `B <: Q | r - Q`, with a new type variable `r`: it may fail, and when the known type of the value is disjoint from `Q` the compiler warns that it can never match. Fitting never adds `Assert` by itself; rule 4 and rule 10 do. In any other group, rules 11 and 12 take the place of fitting.
 
-Alternatives `q1 | … | qn` may occur in a parameter item of any shape group (§7.1). Their pattern domain is the union of the alternatives' domains; successful matching may use any alternative. The binder requirements are those of §7.1. If one alternative is a catch-all, the names get `B`. If not, `B <: Q1 | … | Qn`, where `Qi` is the pattern type of `qi`, and alternatives with the same type constructor use the same new type variables. The parts of each `qi` are fitted to the parts of its `Qi`, and a name gets the union of its types in the alternatives (§7.2). In alternatives, `x : T` is a test, not a type annotation (§7.1), so `T` may not have a type variable as a member. The alternatives may fail for `B` when together they do not match every value of `B` (§7.3); then `Assert` is in the need of the function (rule 4).
+Alternatives `q1 | … | qn` may occur in a parameter item of any shape group (§7.1). Their pattern domain is the union of the alternatives' domains; successful matching may use any alternative. The binder requirements are those of §7.1. If one alternative is a catch-all, the names get `B`. If not, `B <: Q1 | … | Qn`, where `Qi` is the pattern type of `qi`, and alternatives with the same type constructor use the same new type variables. The parts of each `qi` are fitted to the parts of its `Qi`, and a name gets the union of its types in the alternatives (§7.2). At run time an alternative `x : T` tests the value (§7.1), so `T` may not have a type variable as a member, also where the group is fitted. The alternatives may fail for `B` when together they do not match every value of `B` (§7.3); then `Assert` is in the need of the function (rule 4).
 
 The **pattern type** of a pattern that is not a catch-all, and its parts, are:
 
@@ -1064,7 +1059,7 @@ label = (opt) {
 }
 ```
 
-- A group with one branch and no guard is a function of one shape: its parameter group is fitted (§4.8), `x : T` in it is a type annotation unless its item has alternatives, it is not checked for coverage, and when it may fail it reports to `Assert`.
+- A group with one branch and no guard is a function of one shape: its parameter group is fitted (§4.8), `x : T` in it is a type annotation (§7.1), it is not checked for coverage, and when it may fail it reports to `Assert`.
 - Any other group is typed by §4.8 rule 11, and its branches must cover every value of its parameter type (§7.4). If not, it is a compile error. A guarded branch is not counted for coverage.
 - A chain whose groups all have one shape has the type `{ B } <- N -> R`, where `R` is the union of its branch results. A chain with several groups has the type `{ B1 | … | Bm } <- N -> R`, where `Bi` is the parameter type of group `i` and `R` the union of the results of all branches. All branches of a chain share one need `N`, the merge of the needs of their guards and bodies and of their service patterns. Calling such a value with data of shape `S` uses the group of shape `S`, at run time also when the value went through data, a list or another function.
 - `e |> C`, where `C` is a chain, is a **match**, and `e` is its **subject**. It works out `e` and calls `C` with `(e)`, so it uses the group of shape "one position". A match adds no call frame: the branches run in the place of the match, a call in a branch body of a match in tail position is in tail position (§11.6), and the match is not one of the calls in a stop message (§11.7). Branches of other shapes in a matched chain can never run. To match a pair, write a pattern for it in one position: `p |> ((0, y)) { y } & ((x, _)) { x }`.
@@ -1111,7 +1106,7 @@ Rest      = ".." [ name | discard ] .
 - Alternatives `p1 | p2` are allowed only in the items of a parameter group (§6.11). Every alternative binds the same names, and a name gets the union of its types. `|` is looser than `=`.
 - A type after `:` uses `Annot` (§3), in parameter items, chain branches, binding patterns and data-pattern items alike. Thus `(x : Int | y)` has two alternatives, the type test `x : Int` and the binder `y`; it is rejected because the alternatives bind different names. `(x : Int | x)` binds the same name in both alternatives, and `(True() | _ : Int)` keeps its meaning. Union annotations are `(x : { Int | String })`, `v : { A | B } = e`, and `C(value = x : { Int | String })`. This does not allow alternatives in places where they are otherwise forbidden.
 
-`x : T` is one thing in every place where it may be written (in a bit array segment, `:` begins a format instead, §8.1). It matches the values of the type `T`, and `x` gets the type `T`. In a binding, and in a parameter item that is fitted (§4.8) and has no alternatives, every value that comes there is in `T` (§4.8 rules 4 and 10), so `x : Int = e` and `(x : Int) { … }` are type annotations. In a group typed by §4.8 rule 11, and in alternatives, `x : T` tests the value. At run time, a member of `T` is tested by its type constructor; a member of `Int` or `String` whose value set is not all the values is also tested by equality (§11.4) with the values in it. So `x : { "a" | "b" }` takes the strings `"a"` and `"b"`, and `x : String - "a"` takes every other string, but no Int. So in a test, `T` may not have a type variable as a member. Opaque types cannot be told apart at run time, so for a type test they all count as one type constructor, as all function types do.
+`x : T` is one thing in every place where it may be written (in a bit array segment, `:` begins a format instead, §8.1). It matches the values of the type `T`, and `x` gets the type `T`. In a binding, and in a parameter group that is fitted (§4.8), every value that comes there is in `T` (§4.8 rules 4 and 10), so `x : Int = e` and `(x : Int) { … }` are type annotations; for alternatives there, every value is in the union of their types (§4.8). In a group typed by §4.8 rule 11, `x : T` tests the value. At run time, a member of `T` is tested by its type constructor; a member of `Int` or `String` whose value set is not all the values is also tested by equality (§11.4) with the values in it. So `x : { "a" | "b" }` takes the strings `"a"` and `"b"`, and `x : String - "a"` takes every other string, but no Int. So in a test, and in an alternative, which picks its alternative by a test at run time, `T` may not have a type variable as a member. Opaque types cannot be told apart at run time, so for a type test they all count as one type constructor, as all function types do.
 
 ### 7.2 What patterns match
 
