@@ -149,6 +149,7 @@ fn resolve_here(
     summarize_aliases(&mut r.p);
     r.alias_circles();
     r.early_type_checks();
+    r.sum_members();
     r.host_forms();
     r.selection_tables_native();
     for m in 0..count {
