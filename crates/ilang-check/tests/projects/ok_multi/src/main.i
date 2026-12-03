@@ -38,7 +38,7 @@ main = () {
 
 check = (q, total, n, pt) {
 	q |>
-		(Pair(1 = left, right = right) | Pair(1 = right, left = left)) {
+		(Pair(left = left : 1, right = right) | Pair(right = right : 1, left = left)) {
 			core.inspect((left, right, total))
 		}
 		& (Pair(left = left, right = right) ? left > right) { core.inspect(n) }

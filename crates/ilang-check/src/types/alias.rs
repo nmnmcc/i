@@ -210,11 +210,10 @@ impl Checker<'_> {
                     Ty::named(*ty, args)
                 }
             }
-            TypeKind::Tuple(ts) => Ty::tuple(ts.iter().map(&mut go).collect::<Option<_>>()?),
-            TypeKind::Record { fields } => Ty::record(
-                fields
+            TypeKind::Data(items) => Ty::data_items(
+                items
                     .iter()
-                    .map(|(name, ty)| Some((name.name.clone(), go(ty)?)))
+                    .map(|(label, ty)| Some((super::label_name(label), go(ty)?)))
                     .collect::<Option<_>>()?,
             ),
             TypeKind::Union(ts) => Ty::Union(ts.iter().map(&mut go).collect::<Option<_>>()?),

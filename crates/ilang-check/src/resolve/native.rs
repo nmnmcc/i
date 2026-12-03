@@ -1832,44 +1832,27 @@ impl<'a, 't> NativeResolver<'a, 't> {
             }
             T::Hole => TypeKind::Hole,
             T::Data(items) => {
-                if !items.is_empty() && items.iter().all(|i| matches!(i, n::TItem::Pos(_))) {
-                    TypeKind::Tuple(
-                        items
-                            .iter()
-                            .map(|i| match i {
-                                n::TItem::Pos(t) => self.ty(t),
-                                _ => unreachable!(),
-                            })
-                            .collect(),
-                    )
-                } else {
-                    // Data with labels: only the labelled items (the others
-                    // are currently unsupported).
-                    let fields: Vec<(&n::Ident, &n::Type)> = items
-                        .iter()
-                        .filter_map(|i| match i {
-                            n::TItem::Label(l, t) => Some((l, t)),
-                            _ => None,
-                        })
-                        .collect();
-                    let mut labels = HashSet::new();
-                    for (label, _) in &fields {
-                        if !labels.insert(&label.name) {
-                            self.error(
-                                code::DUPLICATE_RECORD_LABEL,
-                                label.span.0,
-                                format!("the record label `{}` is repeated", label.name),
-                            );
+                let mut labels = HashSet::new();
+                let mut out = Vec::new();
+                for item in items {
+                    match item {
+                        n::TItem::Pos(t) => out.push((None, self.ty(t))),
+                        n::TItem::Label(label, t) => {
+                            if !labels.insert(&label.name) {
+                                self.error(
+                                    code::DUPLICATE_RECORD_LABEL,
+                                    label.span.0,
+                                    format!("the record label `{}` is repeated", label.name),
+                                );
+                            }
+                            self.check_data_label(&id(label), false);
+                            out.push((Some(id(label)), self.ty(t)));
                         }
-                        self.check_data_label(&id(label), false);
-                    }
-                    TypeKind::Record {
-                        fields: fields
-                            .into_iter()
-                            .map(|(label, ty)| (id(label), self.ty(ty)))
-                            .collect(),
+                        // Reported before resolution.
+                        n::TItem::Spread(_) => {}
                     }
                 }
+                TypeKind::Data(out)
             }
             T::Fn(f) => self.fn_type(f, span),
             T::Union(ts) => TypeKind::Union(ts.iter().map(|x| self.ty(x)).collect()),
@@ -2168,22 +2151,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 }
                 _ => false,
             },
-            E::Data(all) => {
-                if all.iter().all(|i| matches!(i, n::DItem::Pos(_))) {
-                    items(all)
-                } else {
-                    // Data with labels: the base and the labelled items.
-                    let (base, rest) = match all.split_first() {
-                        Some((n::DItem::Spread(b), rest)) => (Some(b), rest),
-                        _ => (None, all.as_slice()),
-                    };
-                    base.is_none_or(|b| self.is_direct(b))
-                        && rest.iter().all(|i| match i {
-                            n::DItem::Label(_, e) => self.is_direct(e),
-                            _ => true,
-                        })
-                }
-            }
+            E::Data(all) => items(all),
             E::List {
                 items: parts, rest, ..
             } => parts
@@ -2347,34 +2315,19 @@ impl<'a, 't> NativeResolver<'a, 't> {
                     self.r.name(opt_id(module).as_ref(), &id(name))
                 }
             }
-            E::Data(items) => {
-                // `()` is the empty data: an empty tuple, as its pattern is.
-                if items.iter().all(|i| matches!(i, n::DItem::Pos(_))) {
-                    ExprKind::Tuple(
-                        items
-                            .iter()
-                            .map(|i| match i {
-                                n::DItem::Pos(e) => self.expr(e),
-                                _ => unreachable!(),
-                            })
-                            .collect(),
-                    )
-                } else {
-                    for item in items {
-                        if let n::DItem::Label(label, _) = item {
+            E::Data(items) => ExprKind::Data(
+                items
+                    .iter()
+                    .map(|i| match i {
+                        n::DItem::Pos(e) => DataItem::Pos(self.expr(e)),
+                        n::DItem::Label(label, e) => {
                             self.check_data_label(&id(label), false);
+                            DataItem::Label(id(label), self.expr(e))
                         }
-                    }
-                    let (base, rest) = match items.split_first() {
-                        Some((n::DItem::Spread(b), rest)) => (Some(Box::new(self.expr(b))), rest),
-                        _ => (None, items.as_slice()),
-                    };
-                    ExprKind::Record {
-                        base,
-                        fields: self.fields(rest),
-                    }
-                }
-            }
+                        n::DItem::Spread(e) => DataItem::Spread(self.expr(e)),
+                    })
+                    .collect(),
+            ),
             E::List { items, rest } => ExprKind::List {
                 items: items.iter().map(|x| self.expr(x)).collect(),
                 rest: rest.as_ref().map(|r| Box::new(self.expr(r))),
@@ -2694,10 +2647,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
             VSubject::Expr(e) => self.expr(e),
             VSubject::Name(name, span) => self.name_expr(name, *span),
             VSubject::Tuple(names, span) => Expr {
-                kind: ExprKind::Tuple(
+                kind: ExprKind::Data(
                     names
                         .iter()
-                        .map(|(name, at)| self.name_expr(name, *at))
+                        .map(|(name, at)| DataItem::Pos(self.name_expr(name, *at)))
                         .collect(),
                 ),
                 span: *span,
@@ -3459,9 +3412,8 @@ impl<'a, 't> NativeResolver<'a, 't> {
                             let plan = self.keyed(l, a);
                             parts.push(self.ctor_part(&plan, binders, shared));
                         }
-                        n::DPItem::Rest(None) => spread = true,
-                        // A named rest is currently unsupported.
-                        n::DPItem::Rest(Some(_)) => {}
+                        // The readers take only `..` with no name (`data_group`).
+                        n::DPItem::Rest(_) => spread = true,
                     }
                 }
                 match ctor {
@@ -3489,7 +3441,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                                 );
                             }
                         }
-                        // Rest patterns remain a pre-validation error.
+                        // The readers take no rest here (`data_group`).
                         n::DPItem::Rest(_) => {}
                     }
                 }

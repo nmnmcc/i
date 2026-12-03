@@ -121,6 +121,7 @@ pub mod code {
     pub const TYPE_RESOURCE_LIMIT: &str = "E0546";
     pub const LABEL_MAY_BE: &str = "E0544";
     pub const DUPLICATE_RECORD_LABEL: &str = "E0540";
+    pub const MIXED_DATA: &str = "E0110";
     pub const INVALID_LABEL_PARAMETER: &str = "E0543";
     pub const INVALID_RECORD_KEY: &str = "E0541";
     pub const LABEL_PARAMETER_VALUE: &str = "E0542";

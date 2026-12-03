@@ -261,6 +261,8 @@ fn check_type_new(root: &Syntax) -> Result<(), SyntaxError> {
         services: bool,
         pending: &mut Vec<&'a Syntax>,
     ) -> Result<(), SyntaxError> {
+        use crate::data_group::{self, Group, Part};
+        let mut kinds = Vec::new();
         let mut i = 0;
         while i < parts.len() {
             let part = &parts[i];
@@ -285,7 +287,10 @@ fn check_type_new(root: &Syntax) -> Result<(), SyntaxError> {
             match part.node() {
                 Node::Round(xs) if xs.first().is_some_and(|x| is_symbol(x, "=")) => {
                     match &xs[1..] {
-                        [label, ty] if matches!(label.node(), Node::Name(_)) => pending.push(ty),
+                        [label, ty] if matches!(label.node(), Node::Name(_)) => {
+                            kinds.push((Part::Label, label.span()));
+                            pending.push(ty)
+                        }
                         _ => {
                             return Err(SyntaxError {
                                 message: "a labelled item `(= label T)` has two parts".into(),
@@ -294,11 +299,21 @@ fn check_type_new(root: &Syntax) -> Result<(), SyntaxError> {
                         }
                     }
                 }
-                _ => pending.push(part),
+                _ => {
+                    kinds.push((Part::Pos, part.span()));
+                    pending.push(part)
+                }
             }
             i += 1;
         }
-        Ok(())
+        // The one rule of the items of a data type (§3).
+        match data_group::check(Group::DataType, kinds) {
+            Some(d) if !services => Err(SyntaxError {
+                message: d.message,
+                span: d.span,
+            }),
+            _ => Ok(()),
+        }
     }
     while let Some(node) = pending.pop() {
         match node.node() {

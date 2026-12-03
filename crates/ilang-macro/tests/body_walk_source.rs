@@ -411,8 +411,8 @@ fn conjunction_and_key_patterns_bind_as_the_old_named_patterns() {
         out
     };
     assert_eq!(
-        binders("C(a, k = b, c = d: Int, e = e)"),
-        ["a", "b", "k", "d", "c", "e"]
+        binders("C(k = b, c = d: Int, e = e)"),
+        ["b", "k", "d", "c", "e"]
     );
     assert_eq!(binders("(x, y) = whole"), ["whole", "x", "y"]);
     assert_eq!(binders("[a, b, ..rest]"), ["a", "b", "rest"]);
@@ -779,7 +779,7 @@ fn snippets_walk_as_their_lowered_trees() {
         "f = (x ? g(x)) { h(x) } & (y | y) { k(y) }",
         "f = (x) { \"a\\(g(x))b\" }",
         "f = (x) { core.never(x) }",
-        "x: (m(Int), a = n(Int)) <- (S, Fail(o(Int)), ..N) -> p(Int)",
+        "x: (m(Int), n(Int)) <- (S, Fail(o(Int)), ..N) -> p(Int)",
         "f: <A, N>(A) <- N -> q(A) = (a) { g(a) }",
         "f = <A>(a: m(A)) -> n(A) { (b: o(A)) = g(a)  b }",
         "f = (x) { (x, g(x)).0 + -h(1) }",

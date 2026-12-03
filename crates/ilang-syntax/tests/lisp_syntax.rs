@@ -1215,12 +1215,16 @@ fn records_parse_from_lisp_with_fields_spread_and_removal() {
     assert!(
         matches!(&value.kind, ExprKind::Data(items) if matches!(items.as_slice(), [DItem::Spread(_), DItem::Label(..), DItem::Label(label, _)] if label.name == "a_b"))
     );
-    let types = ilang_syntax::lisp::parse("(, (= k { Int }) Int)").unwrap();
+    let types = ilang_syntax::lisp::parse("(, (= k { Int }) (= j Int))").unwrap();
     let ty = type_from_datum(&types[0]).unwrap();
     assert!(
-        matches!(&ty.kind, TypeKind::Data(items) if matches!(items.as_slice(), [TItem::Label(label, _), TItem::Pos(_)] if label.name == "k"))
+        matches!(&ty.kind, TypeKind::Data(items) if matches!(items.as_slice(), [TItem::Label(label, _), TItem::Label(..)] if label.name == "k"))
     );
-    for removed in ["(, .. R (= k Int))", "(, (- old) (= k Int))"] {
+    for removed in [
+        "(, .. R (= k Int))",
+        "(, (- old) (= k Int))",
+        "(, (= k { Int }) Int)",
+    ] {
         let types = ilang_syntax::lisp::parse(removed).unwrap();
         assert!(type_from_datum(&types[0]).is_err(), "{removed}");
     }

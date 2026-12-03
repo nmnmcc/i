@@ -108,8 +108,12 @@ pub(crate) fn group_case(value: &Expr) -> Option<(Span, bool, usize)> {
         ExprKind::Name(_) if params.len() == 1 && is(subject, params[0]) => {
             Some((body.span, true, 1))
         }
-        ExprKind::Tuple(items)
-            if items.len() == params.len() && items.iter().zip(&params).all(|(e, v)| is(e, *v)) =>
+        ExprKind::Data(items)
+            if items.len() == params.len()
+                && items
+                    .iter()
+                    .zip(&params)
+                    .all(|(i, v)| matches!(i, DataItem::Pos(e) if is(e, *v))) =>
         {
             Some((body.span, false, params.len()))
         }

@@ -2,6 +2,7 @@
 //! remain attached to source forms so diagnostics and editor queries agree.
 
 use super::ast::*;
+use crate::data_group::{self, Group, Part, ditem, dpitem, titem};
 use crate::lexer::{DocComment, generics_end, lex, pair_brackets};
 use crate::span::Span;
 use crate::token::{StringPart, Token, TokenKind as T};
@@ -149,14 +150,6 @@ fn pipe_target_path(e: &Expr) -> bool {
         ExprKind::Field { target, .. } => pipe_target_path(target),
         _ => false,
     }
-}
-
-/// Keyed items close the positional prefix, so item order is tracked separately
-/// from the expression or pattern being parsed.
-enum ItemOrder {
-    Pos,
-    Key,
-    Other,
 }
 
 impl Parser<'_> {
@@ -307,18 +300,10 @@ impl Parser<'_> {
         Ok(parts)
     }
 
-    /// An explicit positional item may not follow a labelled item.
-    fn check_order<X>(&mut self, items: &[X], order: impl Fn(&X) -> (ItemOrder, Span)) {
-        let mut keyed = false;
-        for item in items {
-            match order(item) {
-                (ItemOrder::Key, _) => keyed = true,
-                (ItemOrder::Pos, span) if keyed => {
-                    let msg = "an item by position may not come after an item by label";
-                    self.diags.push(Diagnostic::new(Code::ArgOrder, span, msg));
-                }
-                _ => {}
-            }
+    /// The rule of the items of a group in `( )` (`data_group`).
+    fn check_group<X>(&mut self, group: Group, items: &[X], item: impl Fn(&X) -> (Part, Span)) {
+        if let Some(d) = data_group::check(group, items.iter().map(item)) {
+            self.diags.push(d);
         }
     }
 
@@ -793,6 +778,9 @@ impl Parser<'_> {
                 self.diags
                     .push(Diagnostic::new(Code::PipeTarget, rhs.span.0, msg));
             }
+            if let ExprKind::Call { args, .. } = &rhs.kind {
+                self.check_group(Group::PipedCall, args, ditem);
+            }
             lhs = Expr::new(
                 ExprKind::Pipe {
                     lhs: Box::new(lhs),
@@ -901,11 +889,7 @@ impl Parser<'_> {
             }
             Ok(DItem::Pos(p.expr()?))
         })?;
-        self.check_order(&items, |i| match i {
-            DItem::Pos(e) => (ItemOrder::Pos, e.span.0),
-            DItem::Label(n, _) => (ItemOrder::Key, n.span.0),
-            DItem::Spread(e) => (ItemOrder::Other, e.span.0),
-        });
+        self.check_group(Group::Data, &items, ditem);
         Ok(items)
     }
 
@@ -1104,9 +1088,9 @@ impl Parser<'_> {
             }
         }
         self.bump();
-        self.check_order(&params, |i| match &i.key {
-            Some(k) => (ItemOrder::Key, k.span.0),
-            None => (ItemOrder::Pos, i.choices[0].span.0),
+        self.check_group(Group::Params, &params, |i| match &i.key {
+            Some(k) => (Part::Label, k.span.0),
+            None => (Part::Pos, i.choices[0].span.0),
         });
         let services = if self.eat(&T::LArrow) {
             if !self.at(&T::LParen) {
@@ -1335,7 +1319,7 @@ impl Parser<'_> {
                     PatternKind::String(prefix)
                 }
             }
-            T::LParen => PatternKind::Data(self.data_pattern()?),
+            T::LParen => PatternKind::Data(self.data_pattern(false)?),
             T::LBracket => self.list_pattern()?,
             T::LtLt => {
                 self.bump();
@@ -1353,11 +1337,14 @@ impl Parser<'_> {
         Ok(Pattern::new(kind, self.span_from(start)))
     }
 
-    /// `DataPat`, from its `(`.
-    fn data_pattern(&mut self) -> PResult<Vec<DPItem>> {
+    /// `DataPat`, from its `(`; `constructor` is set after a constructor
+    /// name.
+    fn data_pattern(&mut self, constructor: bool) -> PResult<Vec<DPItem>> {
         self.expect(&T::LParen)?;
+        let mut rest = Span::default();
         let items = self.seq(T::RParen, true, |p| {
-            if p.eat(&T::DotDot) {
+            if p.at(&T::DotDot) {
+                rest = p.bump();
                 let binder = match p.kind() {
                     T::Name(_) | T::Discard(_) => Some(p.binder()?),
                     _ => None,
@@ -1375,11 +1362,7 @@ impl Parser<'_> {
             }
             Ok(DPItem::Pos(p.pattern()?))
         })?;
-        self.check_order(&items, |i| match i {
-            DPItem::Pos(p) => (ItemOrder::Pos, p.span.0),
-            DPItem::Key(k, _) => (ItemOrder::Key, k.span.0),
-            DPItem::Rest(_) => (ItemOrder::Other, Span::default()),
-        });
+        self.check_group(Group::Pattern { constructor }, &items, |i| dpitem(i, rest));
         Ok(items)
     }
 
@@ -1388,7 +1371,7 @@ impl Parser<'_> {
         let module = self.qualifier()?;
         let name = self.up_name()?;
         let args = if self.at_joined(&T::LParen) {
-            Some(self.data_pattern()?)
+            Some(self.data_pattern(true)?)
         } else {
             None
         };
@@ -1528,11 +1511,7 @@ impl Parser<'_> {
             }
             Ok(TItem::Pos(p.ty()?))
         })?;
-        self.check_order(&items, |i| match i {
-            TItem::Pos(t) => (ItemOrder::Pos, t.span.0),
-            TItem::Label(n, _) => (ItemOrder::Key, n.span.0),
-            TItem::Spread(t) => (ItemOrder::Other, t.span.0),
-        });
+        self.check_group(Group::DataType, &items, titem);
         Ok(items)
     }
 

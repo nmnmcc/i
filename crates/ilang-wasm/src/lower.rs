@@ -42,7 +42,7 @@ use crate::ir::{self, *};
 use ilang_check::hir::{self, *};
 use ilang_check::platform::{self, Stub};
 use ilang_check::types::{
-    Access, Head, HostType, LitValue, ShownType, TestMember, TestValues, Typed,
+    Access, DataPart, Head, HostType, LitValue, ShownType, TestMember, TestValues, Typed,
 };
 use ilang_package::{Diagnostic, ModuleKind, PackageGraph, PackageId};
 use ilang_syntax::ast::{BinOp, UnOp};
@@ -358,13 +358,8 @@ fn expression_values(e: &Expr) -> usize {
         | ExprKind::Name(_)
         | ExprKind::Error
         | ExprKind::Fn(_) => 1,
-        ExprKind::Tuple(items) => pending_values(items),
+        ExprKind::Data(items) => pending_values(items.iter().map(DataItem::value)),
         ExprKind::Multi(groups) => pending_values(groups.iter().map(|g| &g.value)),
-        ExprKind::Record { base, fields } => pending_values(
-            base.iter()
-                .map(Box::as_ref)
-                .chain(fields.iter().map(|(_, value)| value)),
-        ),
         ExprKind::List { items, rest } => pending_values(items.iter().chain(rest.as_deref())),
         ExprKind::BitArray(segments) => pending_values(segments.iter().flat_map(|s| {
             std::iter::once(&s.value).chain(s.format.as_ref().and_then(|f| f.arg.as_deref()))
@@ -432,16 +427,8 @@ impl Walk {
             | ExprKind::String(_)
             | ExprKind::Name(_)
             | ExprKind::Error => {}
-            ExprKind::Tuple(items) => items.iter().for_each(|x| self.expr(x)),
+            ExprKind::Data(items) => items.iter().for_each(|i| self.expr(i.value())),
             ExprKind::Multi(groups) => groups.iter().for_each(|g| self.expr(&g.value)),
-            ExprKind::Record { base, fields } => {
-                if let Some(base) = base {
-                    self.expr(base);
-                }
-                for (_, value) in fields {
-                    self.expr(value);
-                }
-            }
             ExprKind::List { items, rest } => items
                 .iter()
                 .chain(rest.as_deref())
@@ -948,13 +935,8 @@ fn refs(e: &hir::Expr, out: &mut Refs) {
         hir::ExprKind::Name(hir::ValueRef::Def(d)) => {
             out.defs.insert(*d);
         }
-        hir::ExprKind::Tuple(ts) | hir::ExprKind::List { items: ts, .. } => {
-            ts.iter().for_each(|t| refs(t, out))
-        }
-        hir::ExprKind::Record { base, fields } => {
-            base.iter().for_each(|b| refs(b, out));
-            fields.iter().for_each(|(_, v)| refs(v, out));
-        }
+        hir::ExprKind::List { items: ts, .. } => ts.iter().for_each(|t| refs(t, out)),
+        hir::ExprKind::Data(items) => items.iter().for_each(|i| refs(i.value(), out)),
         hir::ExprKind::BitArray(segs) => segs.iter().for_each(|s| refs(&s.value, out)),
         hir::ExprKind::Block(b) => refs_block(b, out),
         hir::ExprKind::Fn(f) => {
@@ -3341,12 +3323,6 @@ impl<'a> Lowerer<'a> {
                     .unwrap_or(*r);
                 self.name(fx, e, r)
             }
-            // `()`, empty data, is the null reference.
-            ExprKind::Tuple(items) if items.is_empty() => Atom::Unit,
-            ExprKind::Tuple(items) => {
-                let parts = items.iter().map(|x| self.expr(fx, out, x)).collect();
-                let_value(fx, out, Value::Tuple(parts), None)
-            }
             ExprKind::Multi(groups) => match self.typed.selected_groups.get(&(fx.module, e.span)) {
                 // An expected type chose one shape group: the value is that
                 // group's function.
@@ -3373,41 +3349,33 @@ impl<'a> Lowerer<'a> {
                     let_value(fx, out, Value::Multi(parts), None)
                 }
             },
-            ExprKind::Record { base, fields } => {
-                // The items are worked out in written order,
-                // the spread base first; the data has its parts in canonical
-                // order.
-                let (shape, base_shape) = self.typed.data_shapes[&(fx.module, e.span)];
-                let base = base.as_ref().map(|b| self.expr(fx, out, b));
-                let given: Vec<(String, Atom)> = fields
+            ExprKind::Data(items) => {
+                // The items are worked out in written order, a spread where
+                // it is written; the data has its parts in canonical order.
+                let plan = self.typed.data_plans[&(fx.module, e.span)].clone();
+                let values: Vec<Atom> = items
                     .iter()
-                    .map(|(label, value)| (label.name.clone(), self.expr(fx, out, value)))
+                    .map(|i| self.expr(fx, out, i.value()))
                     .collect();
-                let mut parts = Vec::with_capacity(shape.len());
-                for key in shape.keys() {
-                    let found = key
-                        .as_ref()
-                        .and_then(|l| given.iter().find(|(g, _)| g == l))
-                        .map(|(_, a)| a.clone());
-                    parts.push(match found {
-                        Some(a) => a,
-                        None => {
-                            let base_shape = base_shape.expect("a key from the spread");
-                            let at = match &key {
-                                Some(l) => base_shape.label_index(l).expect("a spread label"),
-                                None => parts.len().min(base_shape.positions() as usize),
-                            };
-                            let b = base.clone().expect("a spread base");
-                            let_value(fx, out, Value::Field(b, at as u32), None)
-                        }
-                    });
-                }
-                if shape.is_empty() {
+                if plan.shape.is_empty() {
                     // `()`, empty data, is the null reference.
                     Atom::Unit
                 } else {
-                    let value = if shape.has_labels() {
-                        Value::Data(self.shape_set(shape), parts)
+                    let parts = plan
+                        .parts
+                        .iter()
+                        .map(|p| match *p {
+                            DataPart::Item(i) => values[i as usize].clone(),
+                            DataPart::Spread { item, part } => let_value(
+                                fx,
+                                out,
+                                Value::Field(values[item as usize].clone(), part),
+                                None,
+                            ),
+                        })
+                        .collect();
+                    let value = if plan.shape.has_labels() {
+                        Value::Data(self.shape_set(plan.shape), parts)
                     } else {
                         Value::Tuple(parts)
                     };

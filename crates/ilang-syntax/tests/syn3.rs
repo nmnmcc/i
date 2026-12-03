@@ -94,10 +94,10 @@ fn types() {
         "(Int)",
         "(Int, String)",
         "(name = String, age = Int)",
-        "(String, port = Int)",
+        "(host = String, port = Int)",
         "(Int, Int) -> Int",
         "() -> Int",
-        "(String, port = Int) -> Conn",
+        "(host = String, port = Int) -> Conn",
         "{ (Float) | (Float, Float) } -> Float",
         "((Float) | (Float, Float)) -> Float",
         "A | B | C",
@@ -166,10 +166,14 @@ fn type_errors() {
     bad("f : (Int) -> Int ! Log", "`!` is not a symbol of i");
     ok("x = a != b\n");
     bad("f : (..N) -> Int", "a data type has no spread");
-    // A positional item may not follow a labelled item.
+    // A data type has positions or labels, not both.
     bad(
         "f : (port = Int, String) -> Conn",
-        "by position may not come after",
+        "a data type has positions or labels, not both",
+    );
+    bad(
+        "f : (String, port = Int) -> Conn",
+        "a data type has positions or labels, not both",
     );
 }
 
@@ -243,7 +247,7 @@ fn data_values() {
     for e in [
         "(1, \"a\")",
         "(name = \"ada\", age = 36)",
-        "(\"a.com\", port = 443)",
+        "(host = \"a.com\", port = 443)",
         "()",
         "(pair)",
         "(..ada, age = 37)",
@@ -251,7 +255,7 @@ fn data_values() {
         "User(..u, age = 37)",
         "f()",
         "f(x)",
-        "f(a, port = 1)",
+        "f(host = a, port = 1)",
         "f(..t)",
         "d.0",
         "d.f",
@@ -269,7 +273,15 @@ fn data_values() {
     ));
     bad(
         "x = (port = 443, \"a.com\")",
-        "by position may not come after",
+        "data has positions or labels, not both",
+    );
+    bad(
+        "x = (\"a.com\", port = 443)",
+        "data has positions or labels, not both",
+    );
+    bad(
+        "x = f(a, port = 1)",
+        "data has positions or labels, not both",
     );
     bad("x = f(name : 1)", "written `label = value`");
 }
@@ -387,7 +399,7 @@ fn p4_branch_join() {
     assert_eq!(chain(&value("h = (a) { 1 } & (b) { 2 }")).len(), 2);
     // Overloading by shape.
     let show = value(
-        "show =\n\t(n : Int) -> String { int.to_string(n) }\n\t& (s : String) -> Int { string.length(s) }\n\t& (a : Int, b : Int) -> Bool { a == b }\n\t& (host : String, port = p : Int) -> Conn { open(host, p) }\n",
+        "show =\n\t(n : Int) -> String { int.to_string(n) }\n\t& (s : String) -> Int { string.length(s) }\n\t& (a : Int, b : Int) -> Bool { a == b }\n\t& (host = h : String, port = p : Int) -> Conn { open(h, p) }\n",
     );
     assert_eq!(chain(&show).len(), 4);
 }
@@ -482,7 +494,7 @@ fn p11_pipe() {
     for e in [
         "a |> f",
         "a |> m.f",
-        "a |> f(b, port = 1)",
+        "a |> f(b, 1)",
         "a |> f(..t)",
         "{ x |> g } == 2",
         "x == 1 |> core.not",
@@ -518,8 +530,8 @@ fn p13_lines() {
     };
     assert_eq!(chain(&b.value)[0].body.stmts.len(), 2);
     assert_eq!(
-        syn3::parse_expr("f(\n\ta\n\tb = 1\n)").unwrap(),
-        syn3::parse_expr("f(a, b = 1)").unwrap()
+        syn3::parse_expr("f(\n\ta = 1\n\tb = 2\n)").unwrap(),
+        syn3::parse_expr("f(a = 1, b = 2)").unwrap()
     );
 
     ok("sign = (-1) { \"neg\" }\n\t& (0) { \"zero\" }\n\t& (_) { \"pos\" }\n");
@@ -552,8 +564,6 @@ fn patterns() {
         "(x, y)",
         "()",
         "(name = n, age = a)",
-        "(first, ..rest)",
-        "(first, ..)",
         "(size = whole = (w, h))",
         "((a, b) = args)",
         "(_ = x = y)",
@@ -594,9 +604,9 @@ fn patterns() {
 
 #[test]
 fn parameters_alternatives_guards() {
-    let f = value("connect = (host : String, port = p : Int) -> Conn { open(host, p) }");
+    let f = value("connect = (host = h : String, port = p : Int) -> Conn { open(h, p) }");
     let f = &chain(&f)[0];
-    assert!(f.params[0].key.is_none());
+    assert_eq!(f.params[0].key.as_ref().unwrap().name, "host");
     assert_eq!(f.params[1].key.as_ref().unwrap().name, "port");
     // `|` is tighter than `,`.
     let f = value("f = (Sat | Sun, x) { 1 }");
@@ -624,7 +634,14 @@ fn parameters_alternatives_guards() {
     ok("log_all = ((a, b) = args) { log(args) }\n");
 
     bad("f = (..rest) { 1 }", "no rest `..` at its top");
-    bad("f = (a = 1, b) { 1 }", "by position may not come after");
+    bad(
+        "f = (a = 1, b) { 1 }",
+        "a parameter group has positions or labels, not both",
+    );
+    bad(
+        "f = (a, b = 1) { 1 }",
+        "a parameter group has positions or labels, not both",
+    );
     bad("f = (a ? a > 1, b) { 1 }", "after the guard");
     // Environment parameters are removed.
     bad("f = (a, log ! Log) { 1 }", "expected");
@@ -871,7 +888,7 @@ fn formatter_layout() {
 #[test]
 fn lisp_rows() {
     for (normal, lisp) in [
-        ("U = (T1, x = T2)", "(= U (, T1 (= x T2)))"),
+        ("U = (w = T1, x = T2)", "(= U (, (= w T1) (= x T2)))"),
         ("U(A) = (A)", "(= (U A) (, A))"),
         ("U = ()", "(= U (,))"),
         ("U = Opaque", "(= U Opaque)"),
@@ -879,20 +896,26 @@ fn lisp_rows() {
         ("U = T", "(= U T)"),
         ("U(A) = List(A)", "(= (U A) (List A))"),
         ("U = { (T1, T2) }", "(= U {(, T1 T2)})"),
-        ("x : (T1, x = T2) -> R", "(: x (-> (, T1 (= x T2)) R))"),
+        (
+            "x : (w = T1, x = T2) -> R",
+            "(: x (-> (, (= w T1) (= x T2)) R))",
+        ),
         ("x : () -> R", "(: x (-> (,) R))"),
         (
             "x : { (T) | (T, T) } -> R",
             "(: x (-> (| (, T) (, T T)) R))",
         ),
-        ("y = f(e1, x = e2)", "(= y (f e1 (= x e2)))"),
+        ("y = f(w = e1, x = e2)", "(= y (f (= w e1) (= x e2)))"),
         ("y = f()", "(= y (f))"),
         ("y = f(..e)", "(= y (f .. e))"),
-        ("y = (e1, x = e2)", "(= y (, e1 (= x e2)))"),
+        ("y = (w = e1, x = e2)", "(= y (, (= w e1) (= x e2)))"),
         ("y = (e)", "(= y (, e))"),
         ("y = ()", "(= y (,))"),
         ("y = (..e, x = v)", "(= y (, .. e (= x v)))"),
-        ("y = (p1, x = p2) { e }", "(= y (-> (, p1 (= x p2)) _ e))"),
+        (
+            "y = (w = p1, x = p2) { e }",
+            "(= y (-> (, (= w p1) (= x p2)) _ e))",
+        ),
         ("y = (p) -> R { e }", "(= y (-> (, p) R e))"),
         ("y = () { e }", "(= y (-> (,) _ e))"),
         ("y = (p1, p2 ? g) { e }", "(= y (-> (? (, p1 p2) g) _ e))"),
@@ -905,12 +928,10 @@ fn lisp_rows() {
             "y = e |> (a) { 1 } & (b) { 2 }",
             "(= y (|> e (& (-> (, a) _ 1) (-> (, b) _ 2))))",
         ),
-        ("(p1, x = p2) = v", "(= (, p1 (= x p2)) v)"),
-        ("(p, ..) = v", "(= (, p ..) v)"),
-        ("(p, ..r) = v", "(= (, p .. r) v)"),
+        ("(w = p1, x = p2) = v", "(= (, (= w p1) (= x p2)) v)"),
         (
-            "y = (C(p1, x = p2)) { 1 }",
-            "(= y (-> (, (C p1 (= x p2))) _ 1))",
+            "y = (C(w = p1, x = p2)) { 1 }",
+            "(= y (-> (, (C (= w p1) (= x p2))) _ 1))",
         ),
         ("y = (C(p, ..), D) { 1 }", "(= y (-> (, (C p ..) D) _ 1))"),
         (
@@ -961,15 +982,15 @@ fn lisp_rows() {
 
 #[test]
 fn lisp_examples_of_the_note() {
-    let normal = "connect = (host : String, port = p : Int) -> Conn { open(host, p) }\npick = (0, y) { y } & (x, _) { x }\nlabel = (opt) { opt |> (Some(v) ? string.is_empty(v)) { \"empty\" } & (Some(v)) { v } & (None) { \"none\" } }\n";
-    let lisp_text = "(= connect (-> (, (: host String) (= port (: p Int))) Conn (open host p)))\n(= pick (& (-> (, 0 y) _ y) (-> (, x _) _ x)))\n(= label (-> (, opt) _\n  (|> opt (& (-> (? (, (Some v)) ((. string is_empty) v)) _ \"empty\")\n             (-> (, (Some v)) _ v)\n             (-> (, None) _ \"none\")))))\n";
+    let normal = "connect = (host = h : String, port = p : Int) -> Conn { open(h, p) }\npick = (0, y) { y } & (x, _) { x }\nlabel = (opt) { opt |> (Some(v) ? string.is_empty(v)) { \"empty\" } & (Some(v)) { v } & (None) { \"none\" } }\n";
+    let lisp_text = "(= connect (-> (, (= host (: h String)) (= port (: p Int))) Conn (open h p)))\n(= pick (& (-> (, 0 y) _ y) (-> (, x _) _ x)))\n(= label (-> (, opt) _\n  (|> opt (& (-> (? (, (Some v)) ((. string is_empty) v)) _ \"empty\")\n             (-> (, (Some v)) _ v)\n             (-> (, None) _ \"none\")))))\n";
     let (read, diags) = lisp::from_lisp(lisp_text);
     assert!(diags.is_empty(), "{diags:#?}");
     assert_eq!(read, ok(normal));
     // The normal printer writes a body that is not a block in `{ }`.
     assert_eq!(
         syn3::print_module(&read),
-        "connect = (host : String, port = p : Int) -> Conn { open(host, p) }\n\npick = (0, y) { y } & (x, _) { x }\n\nlabel = (opt) {\n\topt |>\n\t\t(Some(v) ? string.is_empty(v)) { \"empty\" }\n\t\t& (Some(v)) { v }\n\t\t& (None) { \"none\" }\n}\n"
+        "connect = (host = h : String, port = p : Int) -> Conn { open(h, p) }\n\npick = (0, y) { y } & (x, _) { x }\n\nlabel = (opt) {\n\topt |>\n\t\t(Some(v) ? string.is_empty(v)) { \"empty\" }\n\t\t& (Some(v)) { v }\n\t\t& (None) { \"none\" }\n}\n"
     );
     let test_is = "(= text (-> (, x) _\n  (|> ((. syntax node) x)\n      (& (-> (, ((. syntax Node) ((. syntax Text) s))) _ s)\n         (-> (, _) _ (panic \"test name must be a string literal\"))))))\n(= append (-> (, xs ys) _\n  (|> xs (& (-> (, []) _ ys) (-> (, [x .. rest]) _ [x .. (append rest ys)])))))\n";
     let (read, diags) = lisp::from_lisp(test_is);
@@ -1195,7 +1216,10 @@ fn convert_labelled_calls() {
         "f = (a : Int, b : Int, c : Int) { a }\nx = 1 |> f(2, 3)\n"
     );
     // A function that the text does not show keeps its labels.
-    assert_eq!(converted("x = m.f(1, to : 2)\n"), "x = m.f(1, to = 2)\n");
+    assert_eq!(
+        converted("x = m.f(from : 1, to : 2)\n"),
+        "x = m.f(from = 1, to = 2)\n"
+    );
     // The functions and constructors of an imported module.
     let (lib, _) = legacy::parser::parse_module_legacy(
         "User { User(name : String, age : Int) }\nrange = (from : Int, to : Int) { [] }\n",

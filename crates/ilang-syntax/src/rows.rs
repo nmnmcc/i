@@ -5,6 +5,7 @@
 //! `(-> [A N] (, x) R e)`, and provision is `(<- e s)`.
 
 use super::ast::*;
+use crate::data_group::{self, Group, Part, ditem, dpitem, titem};
 use crate::lisp::{Datum, DatumKind as K, show};
 use crate::span::Span;
 use crate::{Code, Diagnostic};
@@ -719,6 +720,14 @@ fn pattern(p: &Pattern) -> Datum {
 
 type R<X> = Result<X, Diagnostic>;
 
+/// The rule of the items of a group in `( )` (`data_group`).
+fn group_rule(group: Group, items: impl IntoIterator<Item = (Part, Span)>) -> R<()> {
+    match data_group::check(group, items) {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
 fn err<X>(d: &Datum, msg: impl Into<String>) -> R<X> {
     Err(Diagnostic::new(Code::Unexpected, d.span, msg))
 }
@@ -1092,6 +1101,9 @@ fn titems_of(parts: &[Datum], services: bool) -> R<Vec<TItem>> {
         }
         i += 1;
     }
+    if !services {
+        group_rule(Group::DataType, out.iter().map(titem))?;
+    }
     Ok(out)
 }
 
@@ -1237,6 +1249,7 @@ fn ditems_of(parts: &[Datum]) -> R<Vec<DItem>> {
         }
         i += 1;
     }
+    group_rule(Group::Data, out.iter().map(ditem))?;
     Ok(out)
 }
 
@@ -1328,6 +1341,19 @@ fn pitem_of(d: &Datum) -> R<PItem> {
     })
 }
 
+/// The items of a parameter group, with the rule of its group.
+pub(crate) fn params_of(items: &[Datum]) -> R<Vec<PItem>> {
+    let params = items.iter().map(pitem_of).collect::<R<Vec<_>>>()?;
+    group_rule(
+        Group::Params,
+        params.iter().map(|i| match &i.key {
+            Some(k) => (Part::Label, k.span.0),
+            None => (Part::Pos, i.choices[0].span.0),
+        }),
+    )?;
+    Ok(params)
+}
+
 fn function_of(d: &Datum) -> R<Function> {
     let Some(rest) = round(d, "->") else {
         return err(d, "expected a function `(-> params R body)`");
@@ -1353,7 +1379,7 @@ fn function_of(d: &Datum) -> R<Function> {
     if items.iter().any(|i| symbol(i) == Some("..")) {
         return err(params, "a parameter group has no rest `..` at its top");
     }
-    let params = items.iter().map(pitem_of).collect::<R<Vec<_>>>()?;
+    let params = params_of(items)?;
     let (ret, services) = match round(ret, "<-") {
         Some([r, s]) => {
             let mut out = Vec::new();
@@ -1488,10 +1514,16 @@ fn expr_of(d: &Datum) -> R<Expr> {
                     );
                 }
                 Some("|>") => match rest {
-                    [l, r] => ExprKind::Pipe {
-                        lhs: Box::new(expr_of(l)?),
-                        rhs: Box::new(expr_of(r)?),
-                    },
+                    [l, r] => {
+                        let rhs = expr_of(r)?;
+                        if let ExprKind::Call { args, .. } = &rhs.kind {
+                            group_rule(Group::PipedCall, args.iter().map(ditem))?;
+                        }
+                        ExprKind::Pipe {
+                            lhs: Box::new(expr_of(l)?),
+                            rhs: Box::new(rhs),
+                        }
+                    }
                     _ => return err(d, "a pipe `(|> e f)` has two parts"),
                 },
                 Some("<-") => match rest {
@@ -1550,12 +1582,14 @@ fn expr_of(d: &Datum) -> R<Expr> {
 
 // Patterns.
 
-fn dpitems_of(parts: &[Datum]) -> R<Vec<DPItem>> {
+fn dpitems_of(parts: &[Datum], constructor: bool) -> R<Vec<DPItem>> {
     let mut out = Vec::new();
+    let mut rest = Span::default();
     let mut i = 0;
     while i < parts.len() {
         let d = &parts[i];
         if symbol(d) == Some("..") {
+            rest = d.span;
             let binder = match parts.get(i + 1) {
                 Some(b) if i + 2 == parts.len() => Some(binder_of(b)?),
                 Some(b) => return err(b, "the rest `..` is the last item of a data pattern"),
@@ -1582,6 +1616,10 @@ fn dpitems_of(parts: &[Datum]) -> R<Vec<DPItem>> {
         }
         i += 1;
     }
+    group_rule(
+        Group::Pattern { constructor },
+        out.iter().map(|i| dpitem(i, rest)),
+    )?;
     Ok(out)
 }
 
@@ -1646,7 +1684,7 @@ fn pattern_of(d: &Datum) -> R<Pattern> {
             };
             let rest = &parts[1..];
             match (symbol(head), rest) {
-                (Some(","), _) => PatternKind::Data(dpitems_of(rest)?),
+                (Some(","), _) => PatternKind::Data(dpitems_of(rest, false)?),
                 (Some(":"), [b, t]) => PatternKind::Typed {
                     binder: binder_of(b)?,
                     ty: type_of(t)?,
@@ -1721,7 +1759,7 @@ fn pattern_of(d: &Datum) -> R<Pattern> {
                     PatternKind::Ctor {
                         module,
                         name,
-                        args: Some(dpitems_of(rest)?),
+                        args: Some(dpitems_of(rest, true)?),
                     }
                 }
                 _ => return err(d, "this is not a pattern"),

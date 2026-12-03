@@ -736,21 +736,12 @@ impl Cx {
                 }
             }
             n::ExprKind::Data(items) => {
-                if items.iter().all(|i| matches!(i, n::DItem::Pos(_))) {
-                    for i in items {
-                        if let n::DItem::Pos(e) = i {
-                            self.expr(e);
+                for i in items {
+                    match i {
+                        n::DItem::Pos(e) | n::DItem::Label(_, e) | n::DItem::Spread(e) => {
+                            self.expr(e)
                         }
                     }
-                } else {
-                    let rest = match items.split_first() {
-                        Some((n::DItem::Spread(b), rest)) => {
-                            self.expr(b);
-                            rest
-                        }
-                        _ => items.as_slice(),
-                    };
-                    self.fields(rest);
                 }
             }
             n::ExprKind::List { items, rest } => {
@@ -836,7 +827,6 @@ impl Cx {
             self.standalone(2, p.span.0, |cx| cx.pattern(p));
             return;
         }
-        let span = p.span.0;
         match &p.kind {
             n::PatternKind::Quote(q) => match super::quote_captures(q) {
                 Ok(captures) => {
@@ -858,34 +848,17 @@ impl Cx {
                     match item {
                         n::DPItem::Pos(p) => self.pattern(p),
                         n::DPItem::Key(l, p) => self.keyed(l, p),
-                        n::DPItem::Rest(None) => {}
-                        n::DPItem::Rest(Some(b)) => self.error(
-                            b.span.0,
-                            "a named rest `..name` in a pattern is not supported here",
-                        ),
+                        // The readers take only `..` at the end (`data_group`).
+                        n::DPItem::Rest(_) => {}
                     }
                 }
             }
             n::PatternKind::Data(items) => {
-                let mut keyed = false;
                 for item in items {
                     match item {
-                        n::DPItem::Pos(p) => {
-                            if keyed {
-                                self.error(
-                                    p.span.0,
-                                    "an item by position may not come after an item by label",
-                                );
-                            }
-                            self.pattern(p);
-                        }
-                        n::DPItem::Key(_, p) => {
-                            keyed = true;
-                            self.pattern(p);
-                        }
-                        n::DPItem::Rest(_) => {
-                            self.error(span, "a rest `..` in a data pattern is not supported here")
-                        }
+                        n::DPItem::Pos(p) | n::DPItem::Key(_, p) => self.pattern(p),
+                        // The readers take no rest here (`data_group`).
+                        n::DPItem::Rest(_) => {}
                     }
                 }
             }
@@ -1001,21 +974,13 @@ impl Cx {
                 }
             }
             n::TypeKind::Data(items) => {
-                if items.iter().all(|i| matches!(i, n::TItem::Pos(_))) && !items.is_empty() {
-                    for i in items {
-                        if let n::TItem::Pos(t) = i {
-                            self.ty(t);
-                        }
-                    }
-                } else {
-                    for item in items {
-                        match item {
-                            n::TItem::Label(_, t) => self.ty(t),
-                            n::TItem::Pos(t) | n::TItem::Spread(t) => self.error(
-                                t.span.0,
-                                "a data type with labels has only labelled items; mixed positional and labelled items are not supported here",
-                            ),
-                        }
+                for item in items {
+                    match item {
+                        n::TItem::Pos(t) | n::TItem::Label(_, t) => self.ty(t),
+                        n::TItem::Spread(t) => self.error(
+                            t.span.0,
+                            "a data type has no spread; `..N` is written only in the needs of a function type, after `<-`",
+                        ),
                     }
                 }
             }

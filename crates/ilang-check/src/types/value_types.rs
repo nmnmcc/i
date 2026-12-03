@@ -1214,15 +1214,15 @@ impl Checker<'_> {
                     Ty::named(*ty, parts)
                 })
             }
-            TypeKind::Tuple(ts) => Ok(Ty::tuple(
-                ts.iter()
-                    .map(|t| self.closed_written(t, map, seen))
-                    .collect::<Result<_, _>>()?,
-            )),
-            TypeKind::Record { fields } => Ok(Ty::record(
-                fields
+            TypeKind::Data(items) => Ok(Ty::data_items(
+                items
                     .iter()
-                    .map(|(name, ty)| Ok((name.name.clone(), self.closed_written(ty, map, seen)?)))
+                    .map(|(label, ty)| {
+                        Ok((
+                            super::label_name(label),
+                            self.closed_written(ty, map, seen)?,
+                        ))
+                    })
                     .collect::<Result<_, _>>()?,
             )),
             TypeKind::Fn {
@@ -1314,11 +1314,14 @@ fn expand_pattern(
                 .map(|t| expand_pattern(t, map, used))
                 .collect::<Result<_, _>>()?,
         )),
-        TypeKind::Tuple(ts) => Ok(TypePattern::Tuple(
-            ts.iter()
-                .map(|t| expand_pattern(t, map, used))
-                .collect::<Result<_, _>>()?,
-        )),
+        TypeKind::Data(items) if !items.is_empty() && items.iter().all(|(l, _)| l.is_none()) => {
+            Ok(TypePattern::Tuple(
+                items
+                    .iter()
+                    .map(|(_, t)| expand_pattern(t, map, used))
+                    .collect::<Result<_, _>>()?,
+            ))
+        }
         _ => Err(code::TYPE_PATTERN_FORM),
     }
 }
@@ -1486,13 +1489,10 @@ impl Checker<'_> {
                     }
                     Ty::named(*ty, args)
                 }
-                TypeKind::Tuple(ts) => {
-                    Ty::tuple(ts.iter().map(|t| written(c, t, map, seen)).collect())
-                }
-                TypeKind::Record { fields } => Ty::record(
-                    fields
+                TypeKind::Data(items) => Ty::data_items(
+                    items
                         .iter()
-                        .map(|(name, ty)| (name.name.clone(), written(c, ty, map, seen)))
+                        .map(|(label, ty)| (super::label_name(label), written(c, ty, map, seen)))
                         .collect(),
                 ),
                 TypeKind::Union(ts) => {

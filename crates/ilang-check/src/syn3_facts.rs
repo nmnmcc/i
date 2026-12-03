@@ -3,7 +3,7 @@
 //! the written places that `migrate-syntax3-labels` rewrites. Recording is
 //! off unless a tool turns it on; the facts never change what is checked.
 
-use crate::hir::{Expr, ExprKind, Stmt, ValueRef};
+use crate::hir::{DataItem, Expr, ExprKind, Stmt, ValueRef};
 use ilang_syntax::span::Span;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -98,9 +98,11 @@ pub fn direct(e: &Expr) -> bool {
         ExprKind::Unary { expr, .. } => {
             matches!(expr.kind, ExprKind::Int(_) | ExprKind::Float(_)) || literal_group(expr)
         }
-        ExprKind::Tuple(items) => items.iter().all(direct),
+        ExprKind::Data(items) => items.iter().all(|i| match i {
+            DataItem::Pos(e) | DataItem::Label(_, e) => direct(e),
+            DataItem::Spread(_) => false,
+        }),
         ExprKind::List { items, rest } => items.iter().chain(rest.as_deref()).all(direct),
-        ExprKind::Record { base: None, fields } => fields.iter().all(|(_, e)| direct(e)),
         ExprKind::Call { callee, args } => {
             matches!(callee.kind, ExprKind::Name(ValueRef::Ctor(_)))
                 && args.iter().all(|a| direct(&a.value))

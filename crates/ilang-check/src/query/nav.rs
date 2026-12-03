@@ -91,11 +91,11 @@ pub(crate) fn visit_type<'h>(t: &'h Type, f: &mut dyn FnMut(Node<'h>)) {
     f(Node::Type(t));
     match &t.kind {
         TypeKind::Named { args, .. } => args.iter().for_each(|a| visit_type(a, f)),
-        TypeKind::Tuple(ts) | TypeKind::Union(ts) | TypeKind::Inter(ts) | TypeKind::Diff(ts) => {
+        TypeKind::Union(ts) | TypeKind::Inter(ts) | TypeKind::Diff(ts) => {
             ts.iter().for_each(|a| visit_type(a, f))
         }
-        TypeKind::Record { fields } => {
-            fields.iter().for_each(|(_, t)| visit_type(t, f));
+        TypeKind::Data(items) => {
+            items.iter().for_each(|(_, t)| visit_type(t, f));
         }
         TypeKind::Fn {
             params,
@@ -135,14 +135,8 @@ fn visit_block<'h>(b: &'h Block, f: &mut dyn FnMut(Node<'h>)) {
 pub(crate) fn visit_expr<'h>(e: &'h Expr, f: &mut dyn FnMut(Node<'h>)) {
     f(Node::Expr(e));
     match &e.kind {
-        ExprKind::Tuple(xs) => xs.iter().for_each(|x| visit_expr(x, f)),
+        ExprKind::Data(items) => items.iter().for_each(|i| visit_expr(i.value(), f)),
         ExprKind::Multi(groups) => groups.iter().for_each(|g| visit_expr(&g.value, f)),
-        ExprKind::Record { base, fields } => {
-            if let Some(b) = base {
-                visit_expr(b, f);
-            }
-            fields.iter().for_each(|(_, x)| visit_expr(x, f));
-        }
         ExprKind::List { items, rest } => {
             items.iter().for_each(|x| visit_expr(x, f));
             if let Some(r) = rest {

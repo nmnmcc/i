@@ -969,7 +969,7 @@ impl<'a> Resolver<'a> {
                     let shape = match &p {
                         TypePattern::Exact(t) => matches!(
                             self.expand(t).kind,
-                            TypeKind::Named { .. } | TypeKind::Tuple(_)
+                            TypeKind::Named { .. } | TypeKind::Data(_)
                         ),
                         TypePattern::Named(..) | TypePattern::Tuple(_) => true,
                         _ => false,
@@ -2456,11 +2456,10 @@ impl<'a> Resolver<'a> {
                     ..
                 } if self.circular.contains(&id) => return true,
                 TypeKind::Named { args, .. }
-                | TypeKind::Tuple(args)
                 | TypeKind::Union(args)
                 | TypeKind::Inter(args)
                 | TypeKind::Diff(args) => pending.extend(args),
-                TypeKind::Record { fields } => pending.extend(fields.into_iter().map(|(_, t)| t)),
+                TypeKind::Data(items) => pending.extend(items.into_iter().map(|(_, t)| t)),
                 TypeKind::Fn {
                     params,
                     ret,
@@ -2832,11 +2831,11 @@ fn named_types(t: &Type, out: &mut Vec<TypeId>) {
             }
             args.iter().for_each(|a| named_types(a, out));
         }
-        TypeKind::Tuple(ts) | TypeKind::Union(ts) | TypeKind::Inter(ts) | TypeKind::Diff(ts) => {
+        TypeKind::Union(ts) | TypeKind::Inter(ts) | TypeKind::Diff(ts) => {
             ts.iter().for_each(|a| named_types(a, out))
         }
-        TypeKind::Record { fields } => {
-            for (_, field) in fields {
+        TypeKind::Data(items) => {
+            for (_, field) in items {
                 named_types(field, out);
             }
         }
@@ -2862,14 +2861,12 @@ fn named_types(t: &Type, out: &mut Vec<TypeId>) {
 fn for_each_child(t: &Type, f: &mut dyn FnMut(&Type)) {
     match &t.kind {
         TypeKind::Named { args, .. } => args.iter().for_each(f),
-        TypeKind::Record { fields } => {
-            for (_, field) in fields {
+        TypeKind::Data(items) => {
+            for (_, field) in items {
                 f(field);
             }
         }
-        TypeKind::Tuple(ts) | TypeKind::Union(ts) | TypeKind::Inter(ts) | TypeKind::Diff(ts) => {
-            ts.iter().for_each(f)
-        }
+        TypeKind::Union(ts) | TypeKind::Inter(ts) | TypeKind::Diff(ts) => ts.iter().for_each(f),
         TypeKind::Fn {
             params,
             ret,
@@ -2915,13 +2912,12 @@ pub(crate) fn subst(t: &Type, map: &HashMap<TyVarId, &Type>) -> Type {
             ty: *ty,
             args: args.iter().map(|a| subst(a, map)).collect(),
         },
-        TypeKind::Tuple(ts) => TypeKind::Tuple(ts.iter().map(|a| subst(a, map)).collect()),
-        TypeKind::Record { fields } => TypeKind::Record {
-            fields: fields
+        TypeKind::Data(items) => TypeKind::Data(
+            items
                 .iter()
                 .map(|(label, field)| (label.clone(), subst(field, map)))
                 .collect(),
-        },
+        ),
         TypeKind::Union(ts) => TypeKind::Union(ts.iter().map(|a| subst(a, map)).collect()),
         TypeKind::Inter(ts) => TypeKind::Inter(ts.iter().map(|a| subst(a, map)).collect()),
         TypeKind::Diff(ts) => TypeKind::Diff(ts.iter().map(|a| subst(a, map)).collect()),
@@ -3049,13 +3045,16 @@ fn projectable_body(
                 .map(|t| projectable_body(t, map, used))
                 .collect::<Option<_>>()?,
         )),
-        TypeKind::Tuple(ts) => Some(TypePattern::Tuple(
-            ts.iter()
-                .map(|t| projectable_body(t, map, used))
-                .collect::<Option<_>>()?,
-        )),
+        TypeKind::Data(items) if !items.is_empty() && items.iter().all(|(l, _)| l.is_none()) => {
+            Some(TypePattern::Tuple(
+                items
+                    .iter()
+                    .map(|(_, t)| projectable_body(t, map, used))
+                    .collect::<Option<_>>()?,
+            ))
+        }
         TypeKind::Lit(_)
-        | TypeKind::Record { .. }
+        | TypeKind::Data(_)
         | TypeKind::Fn { .. }
         | TypeKind::Union(_)
         | TypeKind::Inter(_)

@@ -12,15 +12,15 @@ Conn = (host = String, port = Int)
 open = (host : String, port : Int) -> Conn { Conn(host = host, port = port) }
 
 connect =
-	(host : String) -> Conn { connect(host, port = 80) }
-	& (host : String, port = p : Int) -> Conn { open(host, p) }
+	(host : String) -> Conn { connect(host = host, port = 80) }
+	& (host = h : String, port = p : Int) -> Conn { open(h, p) }
 
 area =
 	(r : Float) -> Float { 3.0 *. r *. r }
 	& (w : Float, h : Float) -> Float { w *. h }
 
 /// One shape with a label: the label is part of the shape.
-scale = (x : Int, by = k : Int) -> Int { x * k }
+scale = (value = x : Int, by = k : Int) -> Int { x * k }
 
 /// Groups are kept apart by shape; inside a group the first match wins.
 describe =
@@ -36,7 +36,7 @@ main = () <- (io : Io) {
 		show(connect("a.com")),
 	)
 	io.print(
-		show(connect("b.com", port = 8080)),
+		show(connect(host = "b.com", port = 8080)),
 	)
 	io.print(
 		core.inspect(area(2.0)),
@@ -45,7 +45,7 @@ main = () <- (io : Io) {
 		core.inspect(area(3.0, 4.0)),
 	)
 	io.print(
-		core.inspect(scale(6, by = 7)),
+		core.inspect(scale(value = 6, by = 7)),
 	)
 	io.print(describe(0))
 	io.print(describe(5))
@@ -59,7 +59,7 @@ main = () <- (io : Io) {
 	// A direct alias keeps the groups.
 	c = connect
 	io.print(
-		show(c("c.com", port = 1)),
+		show(c(host = "c.com", port = 1)),
 	)
 	// A local chain.
 	twice = (x : Int) { x * 2 } & (x : Int, y : Int) { { x + y } * 2 }

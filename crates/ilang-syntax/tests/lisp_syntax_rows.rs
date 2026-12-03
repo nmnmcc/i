@@ -203,9 +203,9 @@ fn show_as_attribute_item_uses_only_required_line_breaks() {
     assert_eq!(module.items.len(), 1);
     assert_eq!(module.items[0].attributes.len(), 1);
 
-    let data = root("(@ (custom \"a\" (= k 1)) (= (, x y) (, 1 2)))");
+    let data = root("(@ (custom (= j \"a\") (= k 1)) (= (, x y) (, 1 2)))");
     let text = data.show_as(Position::Item).unwrap();
-    assert_eq!(text, "@custom(\"a\", k = 1)\n(x, y) = (1, 2)");
+    assert_eq!(text, "@custom(j = \"a\", k = 1)\n(x, y) = (1, 2)");
     let (module, errors) = ilang_syntax::syn3::parse_module(&format!("{text}\n"));
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(module.items[0].attributes.len(), 1);
@@ -314,7 +314,7 @@ fn show_as_writes_every_row_in_its_position() {
         (ExportItem, "name", "name"),
         (ExportItem, "Type", "Type"),
         (ExportItem, "(Type ..)", "Type(..)"),
-        (Item, "(= U (, T1 (= x T2)))", "U = (T1, x = T2)"),
+        (Item, "(= U (, (= w T1) (= x T2)))", "U = (w = T1, x = T2)"),
         (Item, "(= (U A) (, A))", "U(A) = (A)"),
         (Item, "(= U (,))", "U = ()"),
         (Item, "(= U Opaque)", "U = Opaque"),
@@ -334,8 +334,8 @@ fn show_as_writes_every_row_in_its_position() {
         (Item, "{ (= x 1) (= y 2) }", "x = 1\ny = 2"),
         (
             Item,
-            "(= connect (-> (, (: host String) (= port (: p Int))) Conn (open host p)))",
-            "connect = (host : String, port = p : Int) -> Conn { open(host, p) }",
+            "(= connect (-> (, (= host (: h String)) (= port (: p Int))) Conn (open h p)))",
+            "connect = (host = h : String, port = p : Int) -> Conn { open(h, p) }",
         ),
         (
             Item,
@@ -356,7 +356,7 @@ fn show_as_writes_every_row_in_its_position() {
         (Type, "_", "_"),
         (Type, "\"tag\"", "\"tag\""),
         (Type, "(- 1)", "-1"),
-        (Type, "(, T1 (= x T2))", "(T1, x = T2)"),
+        (Type, "(, (= w T1) (= x T2))", "(w = T1, x = T2)"),
         (Type, "(, T)", "(T)"),
         (Type, "(,)", "()"),
         (Type, "(List Int)", "List(Int)"),
@@ -366,7 +366,11 @@ fn show_as_writes_every_row_in_its_position() {
         (Type, "(| A B)", "A | B"),
         (Type, "(& A (| B C))", "A & { B | C }"),
         (Type, "(- A B)", "A - B"),
-        (Type, "(-> (, T1 (= x T2)) R)", "(T1, x = T2) -> R"),
+        (
+            Type,
+            "(-> (, (= w T1) (= x T2)) R)",
+            "(w = T1, x = T2) -> R",
+        ),
         (Type, "(-> (,) R)", "() -> R"),
         (
             Type,
@@ -408,13 +412,17 @@ fn show_as_writes_every_row_in_its_position() {
         ),
         (FunctionResult, "(<- _ N)", "<- N -> _"),
         // Expressions and statements.
-        (Expression, "(f e1 (= x e2))", "f(e1, x = e2)"),
+        (Expression, "(f (= w e1) (= x e2))", "f(w = e1, x = e2)"),
         (Expression, "(f)", "f()"),
         (Expression, "(f .. e)", "f(..e)"),
-        (Expression, "(, e1 (= x e2))", "(e1, x = e2)"),
+        (Expression, "(, (= w e1) (= x e2))", "(w = e1, x = e2)"),
         (Expression, "(, e)", "(e)"),
         (Expression, "(, .. e (= x v))", "(..e, x = v)"),
-        (Expression, "(-> (, p1 (= x p2)) _ e)", "(p1, x = p2) { e }"),
+        (
+            Expression,
+            "(-> (, (= w p1) (= x p2)) _ e)",
+            "(w = p1, x = p2) { e }",
+        ),
         (Expression, "(-> (, p) R e)", "(p) -> R { e }"),
         (Expression, "(-> (,) _ e)", "() { e }"),
         (
@@ -442,8 +450,8 @@ fn show_as_writes_every_row_in_its_position() {
         (Expression, "(-> (? (, p1 p2) g) _ e)", "(p1, p2 ? g) { e }"),
         (
             Expression,
-            "(-> (, (| 0 1) (= k (| a b))) _ e)",
-            "(0 | 1, k = a | b) { e }",
+            "(-> (, (= j (| 0 1)) (= k (| a b))) _ e)",
+            "(j = 0 | 1, k = a | b) { e }",
         ),
         (
             Expression,
@@ -478,11 +486,9 @@ fn show_as_writes_every_row_in_its_position() {
         (Statement, "(f y)", "f(y)"),
         (Statement, "(= (, a b) (, 1 2))", "(a, b) = (1, 2)"),
         // Patterns.
-        (Pattern, "(, p1 (= x p2))", "(p1, x = p2)"),
-        (Pattern, "(, p ..)", "(p, ..)"),
-        (Pattern, "(, p .. r)", "(p, ..r)"),
+        (Pattern, "(, (= w p1) (= x p2))", "(w = p1, x = p2)"),
         (Pattern, "C", "C"),
-        (Pattern, "(C p1 (= x p2))", "C(p1, x = p2)"),
+        (Pattern, "(C (= w p1) (= x p2))", "C(w = p1, x = p2)"),
         (Pattern, "(C p ..)", "C(p, ..)"),
         (Pattern, "((. m C) p)", "m.C(p)"),
         (Pattern, "(= p1 p2 p3)", "p1 = p2 = p3"),
@@ -564,6 +570,19 @@ fn show_as_refuses_what_a_position_does_not_read() {
         (Pattern, "(? p g)"),
         (Pattern, "(? (, p ..) g)"),
         (Pattern, "(, p .. r s)"),
+        // A data pattern lists every key, and a rest has no name (§7.1).
+        (Pattern, "(, p ..)"),
+        (Pattern, "(, p .. r)"),
+        (Pattern, "(C p .. r)"),
+        // Data, a data type, a data pattern and a parameter group have
+        // positions or labels, not both (§3, §6.4, §7.1).
+        (Expression, "(, e1 (= x e2))"),
+        (Expression, "(f e1 (= x e2))"),
+        (Type, "(, T1 (= x T2))"),
+        (Pattern, "(, p1 (= x p2))"),
+        (Expression, "(-> (, p1 (= x p2)) _ e)"),
+        // The call after `|>` takes positions (§6.9).
+        (Expression, "(|> a (f (= x b)))"),
         (PatternItem, "(f x)"),
         (Segment, "(: x 1)"),
         (Format, "1"),

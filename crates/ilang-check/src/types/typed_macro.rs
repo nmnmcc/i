@@ -848,11 +848,10 @@ fn convert_query(s: &QueryState, t: &Type, local: &HashMap<TyVarId, Ty>) -> Resu
                 Ty::named(*ty, args)
             }
         }
-        TypeKind::Tuple(parts) => Ty::tuple(parts.iter().map(go).collect::<Result<_, _>>()?),
-        TypeKind::Record { fields } => Ty::record(
-            fields
+        TypeKind::Data(items) => Ty::data_items(
+            items
                 .iter()
-                .map(|(label, t)| Ok((label.name.clone(), go(t)?)))
+                .map(|(label, t)| Ok((super::label_name(label), go(t)?)))
                 .collect::<Result<_, String>>()?,
         ),
         TypeKind::Fn {
@@ -1319,7 +1318,7 @@ mod tests {
             ),
         ];
         for (err, env, want_err, want_env) in cases {
-            let t = function(vec![(None, int()), (Some("x"), string())], int(), err, env);
+            let t = function(vec![(None, int()), (None, string())], int(), err, env);
             let (_, new) = rows(&t);
             let source = format!("(= T {new})");
             let (module, errors) = migration_syntax::lisp::parse_source(&source);
