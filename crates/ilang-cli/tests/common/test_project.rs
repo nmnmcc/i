@@ -22,6 +22,57 @@ pub fn library_dir() -> std::path::PathBuf {
         .unwrap()
 }
 
+/// `text` with the line and column taken out of every position inside the
+/// standard library: `i/test:13:17` is `i/test`, and
+/// `../stdlib/src/test.is:15:18` is `../stdlib/src/test.is`. A test is about
+/// the user's program, so a change of lines in the library (a doc comment)
+/// must not change what it compares. Positions in the user's own files stay
+/// as they are. `scripts/qa/corpus.py` has the same rule for the corpus.
+pub fn without_library_positions(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(':') {
+        let (before, after) = rest.split_at(at);
+        out.push_str(before);
+        let position = position_len(after);
+        // The path is the text back to a space, a quote or an open bracket;
+        // these are all ASCII, so `+ 1` is a character boundary.
+        let start = out
+            .rfind(|c: char| c.is_whitespace() || "(`\"',".contains(c))
+            .map_or(0, |i| i + 1);
+        if position > 0 && is_library_path(&out[start..]) {
+            rest = &after[position..];
+        } else {
+            out.push(':');
+            rest = &after[1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The length of `:line` or `:line:column` at the start of `text`, or 0.
+fn position_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    let (mut end, mut parts) = (0, 0);
+    while parts < 2
+        && bytes.get(end) == Some(&b':')
+        && bytes.get(end + 1).is_some_and(u8::is_ascii_digit)
+    {
+        end += 1;
+        while bytes.get(end).is_some_and(u8::is_ascii_digit) {
+            end += 1;
+        }
+        parts += 1;
+    }
+    end
+}
+
+/// A module path of the library package `i`, or a file of its `stdlib/src/`.
+fn is_library_path(path: &str) -> bool {
+    path.starts_with("i/") || path.contains("stdlib/src/")
+}
+
 /// The `[dependencies]` table that makes a literal manifest depend on the
 /// standard library `i` of this repository by path, as every root package
 /// must (E0641).

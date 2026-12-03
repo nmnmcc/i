@@ -31,6 +31,45 @@ class DiagnosticRequirements(unittest.TestCase):
         self.assertFalse(corpus.diagnostic_codes_match('warning[W0504]: unused', ['E0505']))
 
 
+class LibraryPositions(unittest.TestCase):
+    def test_only_library_positions_lose_line_and_column(self):
+        strip = corpus.without_library_positions
+        self.assertEqual(strip('  ../../stdlib/src/test.is:15:18: note: expanded'),
+                         '  ../../stdlib/src/test.is: note: expanded')
+        self.assertEqual(strip('<repo>/stdlib/src/list.i:3:4'), '<repo>/stdlib/src/list.i')
+        self.assertEqual(strip('expanded from i/test:13:17'), 'expanded from i/test')
+        self.assertEqual(strip('src/main.i:11:7: error'), 'src/main.i:11:7: error')
+        self.assertEqual(strip('app/app_test:8:1'), 'app/app_test:8:1')
+        self.assertEqual(strip('ui/a.i:3:4'), 'ui/a.i:3:4')
+        self.assertEqual(strip('`i/process` has no `Fs`'), '`i/process` has no `Fs`')
+
+    def test_a_library_line_does_not_change_a_case_output(self):
+        """A blank line at the top of stdlib/src/test.is, in a copy, gives the
+        same output for a case whose diagnostic quotes test.is. Needs a built
+        compiler: I_BIN, or target/release/i."""
+        import os
+        import shutil
+        import tempfile
+        binary = Path(os.environ.get('I_BIN', corpus.ROOT / 'target/release/i'))
+        if not binary.is_file():
+            self.skipTest('no compiler: build target/release/i or set I_BIN')
+        case = corpus.ROOT / 'tests/review/cases/review-k4s/mixed_install_6'
+        outputs = []
+        for blank in ('', '\n'):
+            with tempfile.TemporaryDirectory() as directory:
+                library = Path(directory) / 'stdlib'
+                shutil.copytree(corpus.ROOT / 'stdlib', library)
+                test_is = library / 'src/test.is'
+                test_is.write_text(blank + test_is.read_text())
+                project = Path(directory) / 'app'
+                shutil.copytree(case / 'src', project / 'src')
+                (project / "i.toml").write_text(f"name = \"app\"\n[dependencies]\ni = {{ path = \"{library}\" }}\n[test]\ncollection = \"i/test.tests\"\n")
+                result, _ = corpus.invoke(binary, project, ['check'], 30)
+                outputs.append(result['stderr'].replace(directory, '<directory>'))
+        self.assertEqual(outputs[0], outputs[1])
+        self.assertIn('stdlib/src/test.is: note', outputs[0])
+
+
 class AtomicGoldenWrites(unittest.TestCase):
     def test_failed_run_leaves_the_golden_and_reports(self):
         import contextlib

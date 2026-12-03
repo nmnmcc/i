@@ -222,6 +222,20 @@ def import_reviews(args):
     print(f'imported {len(cases)} projects, {len(index["programs"])} source occurrences')
 
 
+# A position inside the standard library: a module path of the package `i`
+# (`i/test`) or a file under `stdlib/src/`, then `:line` or `:line:column`.
+LIBRARY_POSITION = re.compile(
+    r'(?<![^\s(`"\',])((?:i/[A-Za-z0-9_/]+)|(?:[^\s(`"\',:]*stdlib/src/[^\s(`"\',:]+))(?::[0-9]+){1,2}')
+
+
+def without_library_positions(text):
+    """`text` with the line and column taken out of every position inside the
+    standard library. A case is about its own program: a change of lines in
+    the library, such as a doc comment, must not change its output. Positions
+    in the case's own files stay as they are."""
+    return LIBRARY_POSITION.sub(r'\1', text)
+
+
 def invoke(binary, project, command, bound):
     # The bound is CPU time of the process, so a busy machine does not turn a slow case into a
     # timeout. Wall time is only a backstop for a process that waits without using the CPU.
@@ -249,7 +263,7 @@ def invoke(binary, project, command, bound):
     def normalize(data):
         text = data.decode(errors='replace').replace(str(project), '<project>').replace(str(ROOT), '<repo>')
         text = re.sub(r'\x1b\[[0-9;]*m', '', text)
-        return text
+        return without_library_positions(text)
     return {'command': command, 'exit': code, 'stdout': normalize(stdout), 'stderr': normalize(stderr)}, time.monotonic() - started
 
 

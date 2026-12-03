@@ -82,6 +82,13 @@ Censored stress entries report later completion without an unexpected-pass
 failure: crossing an observation budget is not a new numeric gate. When both
 observations complete, their full outputs must still match.
 
+A recorded output keeps every position in the case's own files, but a
+position inside the standard library (`i/test:13:17`,
+`stdlib/src/test.is:15:18`) keeps only its module or file: a case is about
+its program, and a doc line added to the library must not change it. The
+Rust tests that compare such a message use the same rule,
+`test_project::without_library_positions`.
+
 Regeneration is explicit and belongs in the final `Regenerate derived files`
 commit. `UPDATE=1 scripts/review-corpus import` reimports review sources;
 `UPDATE=1 scripts/review-corpus run` captures current outputs. Review semantic
