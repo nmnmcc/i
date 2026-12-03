@@ -71,7 +71,7 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | B27 | S4 | Interpolation in a literal type is a generic parse error | §1.6 | syntax | open | `x : "\("a")" = "a"` |
 | B34 | S4 | `i fmt --to is` swaps a doc comment and the preceding plain comment | §1.7 | fmt | open | format a block with those two comments |
 | B36 | S4 | A host-service error also gets a spurious W0501; macro stops show `probe/_compiler_macro_0` | §4.8, §11.7 | check | open | `@external("x", "y") f : () -> Int` used wrongly |
-| SA10 | S3 | An annotation that writes a chain as the intersection of its branch types gets E0501 with no hint to write `{ B1 \| B2 } -> R1 \| R2` | §6.12 | check | open | `k : ((Up) -> 1) & ((Down) -> "a") = (Up()) { 1 } & (Down()) { "a" }` → E0501 only |
+| SA10 | S3 | An annotation that writes a chain as the intersection of its branch types gets E0501 with no hint to write `{ B1 \| B2 } -> { R1 \| R2 }` | §6.12 | check | open | `k : ((Up) -> 1) & ((Down) -> "a") = (Up()) { 1 } & (Down()) { "a" }` → E0501 only |
 | SA11 | S2 | The errors of `i/int`, `i/float` and `i/bit_array` are still `(offset = Int, reason = String)`; `int.parse_base` is still there, and `list.strict_zip` raises `()` | §9.12 | stdlib | open | `int.parse("x")` raises `IntError(offset = 0, reason = "invalid digit")` |
 
 ## Rules ahead of the compiler (from earlier reviews)
