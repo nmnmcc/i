@@ -306,7 +306,7 @@ fn check_type_new(root: &Syntax) -> Result<(), SyntaxError> {
             }
             i += 1;
         }
-        // The one rule of the items of a data type (§3).
+        // The one rule of the items of a data type.
         match data_group::check(Group::DataType, kinds) {
             Some(d) if !services => Err(SyntaxError {
                 message: d.message,

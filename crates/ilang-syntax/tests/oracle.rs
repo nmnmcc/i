@@ -76,7 +76,7 @@ pub fn check_native_validation(source: &str, module: &native::ast::Module) {
         // The frozen lowering rejects data and data types with positions and
         // labels, a spread that is not first, and a rest in a pattern. The
         // native parser rejects mixed items and a rest with the errors of
-        // `data_group`, and the checker takes a spread anywhere (§6.4), so
+        // `data_group`, and the checker takes a spread anywhere, so
         // the native validation has none of these.
         let old_errors: Vec<_> = old_errors
             .into_iter()
