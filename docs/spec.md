@@ -3,22 +3,22 @@
 Version: 1.0; Date: 2026-11-14
 
 
-This document is the definition of the i Programming Language. A compiler or a program that does not keep to it is wrong. The present compiler does not yet do everything in this document.
+This document is the definition of the i Programming Language. A compiler or a program that does not keep to it is wrong. Where the present compiler does not yet do what this document says, the difference is a row of the file `docs/design/spec-known-gaps.md` in the repository.
 
-This document is complete in itself, except that the principality argument (§4.7), the contract of `resource.ensure`'s final callback (§9.5), the platform entry `Scope` (§9.5, §10.2), and the contracts of the library operations in §9.12 are still being completed; this qualification is to be removed when all four are complete. It defines:
+These parts of the document are not complete yet: the argument that principal types always exist (§4.7), the contract of the final function of `resource.ensure` (§9.5), the `Scope` that the platform gives an entry (§9.5, §10.2), and the contracts of the library operations in §9.12.
+
+This document defines:
 
 - the source language (§1 to §8);
 - effects, and the library modules `i/fail`, `i/control`, `i/resource`, `i/assertion`, `i/io`, `i/key`, `i/task`, `i/random`, `i/request`, `i/clock`, `i/fs`, `i/process`, `i/net`, `i/tls`, and `i/stdio` (§9);
 - the library module `i/core`, which has the operations that are not written in i (§13);
-
 - macros, the Lisp surface, and the library module `i/syntax` (§14);
 - the library module `i/float_text`, the text form of a Float written in i (§11.8);
 - packages, versions, and the files `i.toml` and `i.lock` (§2.1, §2.6 to §2.8);
 - what programs do when they run, and the text form of values (§11);
 - the binary interface between a compiled module and its host (§10 and Appendix B).
 
-The library modules above are modules of the **standard library**: the package in the directory `stdlib` of the repository `github.com/nmnmcc/i`, which a package names with the dependency name `i` (§2.1, §2.6). They are i source, got and versioned like any other package; no compiler builds a library module in. A compiler supplies the built-in operations that these modules declare because they cannot be written in i (§13), and must accept the versions of the standard library made for it. The target modules `i/target`, `i/js`, and `i/wasi` (§9.7, §10.1, §B.7.1) are not in the standard library yet: the platform provides the `Target` service, but the type has no written name until they are. Only the standard library, or a fork of it, may be named `i` (§2.6), so no other package defines a module with any of these library paths. Other library modules, command-line behavior not specified in §2.6, and the way test results are shown are not part of the language.
-
+The library modules above are modules of the **standard library** (§2.1). The target modules `i/target`, `i/js`, and `i/wasi` are not in the standard library yet (§9.7). Other library modules, command-line behavior that §2.6 does not give, and the way test results are shown are not part of the language.
 
 i is small, and every part of it is what it looks like. A thing that looks like a function is a normal function, and a chain of branches is a function too (§6.12). A binding is a binding wherever it is written, and a parameter group is a pattern matched as a binding matches. Where two forms look the same, they have the same rules, with this exception, where the place of a form decides its rules:
 
@@ -110,15 +110,7 @@ raw_interpolation(h) = "\" hashes(h) "(" Expr ")" .
 escape     = "\" ( "n" | "r" | "t" | "f" | '"' | "\" ) | "\u{" hex { hex } "}" .
 ```
 
-In the parameterized raw productions, `h` is the positive number of opening
-hashes and `hashes(h)` is exactly that many `#` characters. `raw_char(h)` is
-any character that starts neither a closing delimiter for that raw form nor
-a backslash followed by exactly `h` hashes, not more. Such a backslash must
-begin a valid raw escape or interpolation; an unknown active escape is a compile
-error. Other backslashes and quotes are ordinary content. After the opening
-hashes, triple quotes immediately followed by a line break select the multi-line
-form. Raw multi-line strings also obey the closing-line and indentation rules
-below.
+In the raw productions, `h` is the number of `#` before the opening quotes, one or more, and `hashes(h)` is exactly that many `#`. `raw_char(h)` is any character that does not begin the closing quotes and hashes, and is not a backslash followed by exactly `h` hashes.
 
 ```i
 backslash = #"\q"#
@@ -133,10 +125,9 @@ main = () { (backslash, quote) }
 - An integer literal may be of any size.
 - A string may go over more than one line. Line ends in it are changed as in §1.1.
 
-- In an expression, `"a\(e)b"` interpolates an expression `e`, including calls, blocks and nested string literals. Every interpolated expression must have type `String`; there is no implicit conversion. Before the core tree, interpolation becomes `<>` of its parts from the left, leaving out empty text parts. `"a\(x)b"` is `"a" <> x <> "b"`; a sole expression keeps an empty part: `"\(x)"` is `"" <> x`. Interpolation is forbidden in labels, attribute arguments, import paths, literal types and patterns. The normal formatter retains interpolation as written; the Lisp surface has no interpolation and uses `<>`.
-
-- A multi-line string begins with `"""` immediately followed by a line break. Its closing `"""` is on a line preceded only by spaces or tabs. That exact indentation prefix is removed from every nonblank content line; a line with less or different indentation is a compile error. Blank lines with less indentation are accepted and made empty; indentation beyond the closing prefix remains part of a blank line. The opening line break and the line break before the closing line are not part of the value. Escapes and interpolation work as in ordinary strings. A backslash immediately before a physical line break joins that line to the next after indentation is removed.
-- A raw string surrounds its quotes with one or more matching `#`, as in `#"text"#`, `##"text"##` or `#"""` … `"""#`. Backslashes are literal unless followed by exactly the opening number of hashes. With one hash, `\#n` is a line feed and `\#(e)` interpolates, while `\n` and `\(e)` remain literal text. Raw multi-line strings use the same indentation and delimiter-line rules; `\#` at line end joins lines in a one-hash raw string. Closing quotes consume the matching number of hashes; too few do not close the string.
+- In an expression, `"a\(e)b"` puts the value of the expression `e` into the string. `e` may be any expression, also a call, a block or another string literal. It must have the type `String`; nothing is changed into a string. An interpolation is the `<>` of its parts from the left, without the empty text parts: `"a\(x)b"` is `"a" <> x <> "b"`. A string that is only an interpolation keeps one empty part: `"\(x)"` is `"" <> x`. Labels, attribute arguments, import paths, literal types and patterns may not have interpolation. `i fmt` keeps an interpolation as it is written. The Lisp surface has no interpolation; it uses `<>` (§14.3).
+- A multi-line string begins with `"""` and a line break at once after it. Its closing `"""` is on a line with only spaces or tabs before it; these are the **indent**. The indent is taken off the start of every line that is not blank, and a line that does not begin with the indent is a compile error. A blank line may have less indent, and is then empty; a blank line with more spaces than the indent keeps the spaces after the indent. The first line break and the line break before the closing line are not part of the value. Escapes and interpolation work as in other strings. A backslash just before a line break joins that line to the next, after the indent is taken off.
+- A raw string puts one or more `#` on each side of its quotes, the same number on both sides, as in `#"text"#`, `##"text"##` or `#"""` … `"""#`. A backslash is ordinary text, and so are quotes, unless the backslash is followed by exactly the number of opening hashes. Then it must begin an escape or an interpolation of the raw form; an unknown one is a compile error. With one hash, `\#n` is a line feed and `\#(e)` interpolates, while `\n` and `\(e)` are ordinary text. Closing quotes with too few hashes do not end the string. After the opening hashes, `"""` followed at once by a line break begins the multi-line form, which has the line and indentation rules of a multi-line string; `\#` at the end of a line joins lines in a one-hash raw string.
 
 
 ### 1.7 Lines
@@ -166,65 +157,28 @@ From this rule:
 - `a` and then `- b` on the next line are two statements. To write `a - b` on two lines, put `-` at the end of the first line.
 - A line whose first tokens are `<`, one or more `UpName`s with `,` between them, `>` and `(` begins a new statement: a function with type parameters (§6.8). To go on with a comparison in that form on the next line, put the operator at the end of the line before.
 
-One rule does not depend on lines: in the `->` part of a function, after the `)` of its parameters, a `{` right after `->`, `|`, `&`, or `-` is part of the type (§3). The first other `{` that is not inside brackets begins the body.
 
+`i fmt` formats `.i` and `.is` files, each in its own surface. With no paths, it formats the files of both kinds in `src/` and `test/`; it also takes directories. `--check` only says which files would change. A line is at most 80 columns in both surfaces.
 
-`i fmt` formats `.i` and `.is` source files in their own surface, including
-both extensions by default in `src/`, `test/` and given directories;
-`--check` reports files that would change. Both surfaces use 80 columns. The
-normal surface indents with one tab per level. A `:` that introduces a type
-uses exactly the same spacing and layout rule as `=`: one space on each side,
-and the same continuation indentation and line-breaking rule for a long
-right side. Thus `inspect : <A>(A) -> String`, `x : Int = e`, and
-`(deadline) <- (clock : Clock) { … }`. This applies to declarations, pattern
-annotations and service items. Bit-array segments keep their compact
-`<<value:Format>>` spelling (§8.1): that colon introduces a format, and has no
-`=` counterpart. In the normal surface, the
-**call depth** of an expression is the number of nested function calls on the
-deepest path through call arguments: a call whose callee is an `UpName`
-constructor and data literals do not count, field access and pipes do not add
-depth, and a function literal argument starts again at 0 for its body. A call
-whose call depth is greater than 2 is never laid out on one line: its
-arguments go one per line, indented, with the closing `)` on its own line (the
-layout of a call that does not fit the width), and the rule applies again to
-each argument; a block whose one statement is broken so is over several
-lines. The Lisp surface is laid out
-by Lisp convention (cljfmt indentation): a datum that fits stays on one
-line; closing brackets never begin a line and are gathered at the end of the
-form's last line; indentation is with spaces. A broken block-like form (`=`,
-`->`, `|`, `&`, `.`, `@`, `:`, `!`) keeps its head and distinguished first parts
-on the head line and indents its body two spaces; another call either keeps
-its first argument on the head line and aligns the others under it, or puts
-its arguments under the head, one space in; `{`, `[` and `<<` align their
-parts under the first. Reader prefixes stay attached, strings are not split,
-comments keep their place (a line comment before closing brackets moves them
-to the next line), and at most one existing blank line separates top-level
-items. A single indivisible atom, string or comment may exceed the width.
-`i fmt --to is` uses that same layout.
+In the normal surface:
 
-In both surfaces, exactly one blank line follows each import group and each
-export group before the next group or the first item. In the Lisp surface
-these headers are the leading `(, …)` forms (§14.1). If a comment or an
-attribute follows a group, the blank line comes before that comment or
-attribute; an attribute stays with its item. A file containing only groups
-has the blank line between the groups, if both are present, but no blank
-line is added at end of file: the last content ends with a single newline.
+- Each level of indent is one tab.
+- A `:` that begins a type is spaced and broken as `=` is: one space on each side, and a long right side goes on to the next lines in the same way. So `inspect : <A>(A) -> String`, `x : Int = e`, and `(deadline) <- (clock : Clock) { … }`. This is so in declarations, pattern annotations and service items. A bit-array segment keeps the short form `<<value:Format>>` (§8.1): that `:` begins a format, not a type, and has no `=` form.
+- The **call depth** of an expression is the number of function calls, one inside the other, on the deepest path through call arguments. A call of an `UpName` constructor and data do not count, a key read and a pipe do not add to it, and the body of a function given as an argument starts again at 0. A call whose call depth is more than 2 is never put on one line: its arguments go one on each line, indented, with the closing `)` on a line of its own, as for a call that is too long for the line. The rule is used again for each argument. A block whose one statement is broken in this way goes over more than one line.
 
-Formatting is idempotent: formatting its output again gives identical text.
-It preserves the same code as defined by §14.1, including definition kind.
-A successful conversion between surfaces preserves that same code; conversion
-there and back may change layout and literal spelling, but not the parsed
-program. If the destination surface cannot represent the program, conversion
-reports an error and leaves the source unchanged. Conversion first checks every
-file and writes nothing: if any conversion would drop a comment or other
-content, or any target file already exists, it refuses the whole conversion
-with a non-zero exit and changes no file. Once all checks pass, if a write then
-fails, for example from an I/O error or a target that another process creates
-in the meantime, the files already converted stay converted and the command
-lists them; the remaining files are left as they were, not damaged or lost. A
-new file is fully written before its original is deleted. When `--to` names the
-surface a file already has, that file is formatted in place and is never
-removed or renamed.
+The Lisp surface is laid out in the Lisp way (cljfmt indentation):
+
+- A datum that fits on one line stays on one line. Closing brackets never begin a line; they all come at the end of the last line of the form. The indent is made of spaces.
+- A broken form like a block (`=`, `->`, `|`, `&`, `.`, `@`, `:`) keeps its head and its first special parts on the head line, and indents its body by two spaces. Any other call keeps its first argument on the head line and puts the others under it, or puts all its arguments under the head, one space in. `{`, `[` and `<<` put their parts under the first part.
+- A reader prefix stays next to its datum, and a string is not broken. Comments keep their place; a line comment before closing brackets sends them to the next line. At most one blank line that was there is kept between top-level items. One atom, string or comment that cannot be broken may be longer than the line.
+
+`i fmt --to is` uses this same layout.
+
+In both surfaces, there is exactly one blank line after each import group and each export group, before the next group or the first item. In the Lisp surface these groups are the `(, …)` forms at the start of the file (§14.1). When a comment or an attribute comes after a group, the blank line comes before that comment or attribute; an attribute stays with its item. A file with only groups has the blank line between the two groups, when it has both, and no blank line at its end: the file ends with one line feed.
+
+Formatting is idempotent: to format its output again gives the same text. It keeps the same code (§14.1), and the kind of each definition. A conversion between surfaces that does not fail keeps the same code too. A conversion there and back may change the layout and the way a literal is written, but not the parsed program. When the other surface cannot write the program, the conversion gives an error and does not change the source.
+
+A conversion first checks every file, and writes nothing. If the conversion of any file would drop a comment or other content, or a file it would write is there already, it does no conversion at all, changes no file, and exits with a status that is not 0. When all checks are good and a write then fails, for example from an I/O error or a file that another process makes at that time, the files already converted stay converted, and the command lists them; the other files are as they were, not damaged or lost. A new file is fully written before its old file is deleted. When `--to` names the surface that a file has already, the file is formatted where it is, and is never removed or renamed.
 
 ## 2. Modules
 
@@ -234,16 +188,14 @@ A **package** is a directory with an `i.toml` file in it (§2.6). Every `.i` or 
 
 The **path** of a module is the `name` of its package (§2.6), then `/`, then its path under `src/` or `test/`, without `.i` or `.is`, with `/` between the parts. In the package named `app`, the path of `src/users/admin.i` is `app/users/admin`. Every part of a path must be a `name`. Two modules of one package with the same path are a compile error.
 
-Modules in `test/` are checked when their package is checked (§2.6), and compiled as test entries when its tests are run. They may import modules in `src/`, but not the other way.
-
-A test module may be imported only by test modules of the same package. Its exports alone do not make its bindings used (§2.4.1).
+Modules in `test/` are **test modules**. They are checked when their package is checked (§2.6), and compiled as test entries when its tests are run. A test module may import modules in `src/` and test modules of its package; only test modules of the same package may import it.
 
 In a module, the first part of a module path says which package the module is in. It must be one of these:
 
 - the `name` of the module's own package;
 - a dependency name of the module's own package (§2.6); in a test module, also a dev-dependency name.
 
-The dependency name `i` is the standard library (§2.6), so `i/…` names its **library modules** (§9, §10, §13, §14, §B.7.1) and the kept paths named at the start of this document. They are source files of that package; none is built into the compiler. The operations that cannot be written in i are declared in them and supplied by the compiler, and they are not host imports (§10.1). The **prelude**, the built-in names that every module may use without an import (§4.2, §12), is built into the compiler; it is not a module and cannot be imported.
+The dependency name `i` is the **standard library** (§2.6), so `i/…` names its **library modules** (§9, §10, §13, §14). The paths `i/target`, `i/js` and `i/wasi` are kept for it too (§9.7). The library modules are i source files of that package, got and versioned like any other package; no compiler builds one in. The operations that cannot be written in i are declared in them and supplied by the compiler (§13); they are not host imports (§10.1). A compiler must take the versions of the standard library that are made for it. The **prelude**, the built-in names that every module may use without an import (§4.2, §12), is built into the compiler. It is not a module, and it cannot be imported.
 
 A module may only import modules that are named in this way. Then the rest of the path is the path of the module in that package, as that package names it. So with the dependency `json`, `json/decode` is the module `src/decode.i` of that package.
 
@@ -281,18 +233,17 @@ A file has at most one imports group and at most one exports group. They come fi
 
 
 
-An item that is a `name`, then `:` and a type, with no `=` after the type, is a declaration, whatever its attributes. Any other item that starts with an `UpName` is a type definition (§4.3). An item that is a call, `m(args)` or `a.m(args)`, with no `=` or `:` after its `)`, is a `MacroItem`. Every other item is a binding (§2.5).
+The kind of an item is decided in this order:
 
-
-A `MacroItem` is a macro call in the position of an item (§14.5). When its name is not a macro, it is a compile error.
-
-A declaration requires `@external` or `@js` (§10.1), or is the signature of a typed macro, with `@macro` in a `.is` file and a binding of the same name (§14.8). Any other declaration is a compile error, unless a macro before it replaces it.
-
+- An item that is a `name`, then `:` and a type, with no `=` after the type, is a **declaration**, whatever its attributes. A declaration must have `@external` (§10.1) or `@js` (§10.1.1), or be the signature of a typed macro: `@macro` in a `.is` file, with a binding of the same name (§14.8). Any other declaration is a compile error, unless a macro before it takes its place.
+- Any other item that starts with an `UpName` is a type definition (§4.3).
+- An item that is a call, `m(args)` or `a.m(args)`, with no `=` or `:` after its `)`, is a `MacroItem`: a macro call in the position of an item (§14.5). When its name is not a macro there, it is a compile error.
+- Every other item is a binding (§2.5).
 
 In one module, every top-level name is defined one time only. Two bindings may not bind the same name, and two type definitions may not define the same type. Each labelled type defines one constructor with its name (§4.3). A constructor and a top-level binding may not have the same name either, because they are in one space of names (§2.3).
 
 
-These are the attributes. An attribute whose name is one of them, with no module name before it, is that attribute. Its arguments must be string literals, given by position, with no labels,. Any other argument, such as `@external("env" <> "", "f")`, `@external(module : "env", "f")`, is a compile error. Any other attribute, such as `@m`, `@m(args)`, or `@a.m(args)`, is a macro before an item (§14.5); `@macro` marks a macro definition in a `.is` file (§14.5). An attribute in another place, or one attribute given two times on one item, is a compile error.
+These are the built-in attributes. An attribute with one of these names, and no module name before it, is that attribute. Its arguments must be string literals, given by position, with no labels: `@external("env" <> "", "f")` and `@external(module = "env", "f")` are compile errors. `@macro` marks a macro definition in a `.is` file (§14.5). Any other attribute, such as `@m`, `@m(args)`, or `@a.m(args)`, is a macro before an item (§14.5). A built-in attribute in another place, or one attribute two times on one item, is a compile error.
 
 - `@js("expression")`: on a declaration of a closed opaque type (§10.1.1). A declaration cannot have both `@js` and `@external`.
 - `@external("module", "function")`: on a declaration (§10.1). The module may not start with `ilang:`, which is kept for the runtime (§B.4).
@@ -308,10 +259,7 @@ ModulePath = name "/" name { "/" name } .
 ```
 
 
-Header groups are not data. A colon does not introduce an import alias.
-
-
-The imports and the exports are each a parenthesised group of items. In each group, the items have `,` or a break (§1.7) between them:
+The imports and the exports are each a group of items in `( )`. These groups are not data. In each group, the items have `,` or a break (§1.7) between them. An alias is written with `=`, never with `:`:
 
 ```i
 (
@@ -338,8 +286,6 @@ Importing an `UpName` puts in the type and the constructor with that name, if th
 
 Module names, value names, and constructor names are in one space of names. So a module name may not be the same as a top-level name or another imported name of the module, and a local name may cover a module name. In `a.b`, when `a` is a value, `.b` reads a key (§6.7); when `a` is a module, `a.b` is a member of the module. Type names are in a different space, so a type and a value may have the same name.
 
-
-
 ### 2.4 Exports
 
 ```
@@ -352,71 +298,52 @@ ExportItem = name | UpName [ "(" ".." ")" ] .
 - Every exported name must be defined in this module.
 - If the type of an exported definition, or the expansion of an exported name, uses a type defined in this module, that type must be exported too. If not, it is a compile error. A type that a macro brings in from another module must be exported by that module.
 
-A type bound by an alias pattern is a name with no constructors of its own; exporting it with `(..)` has the same effect as exporting it alone. An exported name or annotation that depends on a value is checked after its type is complete and must not expose a private labelled type. Its source value need not be exported. Reading from another module never fixes that source's weak type; a new permanent read requires a wholly closed completed source, or the consumer uses a closed name exported by the source module (§4.7).
+A type bound by an alias pattern (§4.3) is a name with no constructors of its own, so to export it with `(..)` is the same as to export it alone. An exported name or annotation that is dependent on a value is checked after its type is complete, and may not show a labelled type that is not exported. Its source value need not be exported. A read from another module never fixes a weak type of that source (§4.7).
 
 #### Naming rules
 
 The standard library keeps three naming rules for exported bindings:
 
-- A module must not export a binding whose name equals another standard-library module's name. `queue.fail` was the only violation and is now `queue.fail_with`, so importing `(fail) = i/queue` no longer makes the compiler offer `i/fail` for the same name.
-- `new` is the cross-module constructor convention and stays: it names the function that makes the module's main value.
-- `poll` means "read a value now", as in `queue.poll` and `deferred.poll`. A host or scheduler hook that advances or hands off work is not a read, so it is named `poll_requests` (`i/request`) or `poll_work` (`Runner.poll_work`).
+- A module does not export a binding with the name of another module of the standard library.
+- `new` is the name of the function that makes the main value of a module.
+- `poll` means "read a value now", as in `queue.poll` and `deferred.poll`. A host or scheduler hook that moves work on or hands it off is not a read, so it has another name: `poll_requests` (`i/request`) or `poll_work` (`Runner.poll_work`).
 
 
 ### 2.4.1 Unused top-level bindings
 
-A top-level value name bound by a binding (§2.5) gives warning W0504 when it is not used. Names starting with `_` do not give this warning (§1.3). The warning does not change initialization or make `i check` fail.
+A top-level value name bound by a binding (§2.5) gives warning W0504 when it is not used. A name that starts with `_` does not give this warning (§1.3). The warning does not change initialization, and does not make `i check` fail.
 
-A name is used when it is referenced in its module, exported from a module outside `test/`, an entry of its package (§10.2), a test, or named in `[wasm].exports`. References inside any binding, including unused bindings, function bodies, patterns, and written types, count. Merely importing a name does not use it. In test modules, an export is used when referenced by a module of the same package. Each name in a binding is checked separately; using one name does not make its other names used. A name starting with `_` suppresses its own warning.
-
+A name is used when it is referenced in its module, exported from a module outside `test/`, an entry of its package (§2.6, §10.2), a test, or named in `[wasm].exports`. References inside any binding count, also inside unused bindings, function bodies, patterns, and written types. To import a name does not use it. In a test module, an export is used when a module of the same package references it. Each name of a binding is checked by itself: to use one name does not make the other names of the binding used.
 
 This warning does not apply to type definitions, names, service definitions, constructors, or declarations (`@external` and `@js`). References in their written types count as uses. For an unused function in a test module, whose parameter is of type `()` and whose result type is `()`, the warning adds: "did you forget to register this function with `test`?" The hint is not given outside test modules.
 
 
 ### 2.5 Top-level bindings
 
-
 ```
 Binding     = Pattern "=" Expr .
 Declaration = name ":" Annot .
 ```
 
-Type parameters of a function are written on the function (§6.8) or on its written type (§4.7): `id = <A>(x : A) -> A { x }`, `id : <A>(A) -> A = (x) { x }`, and the declaration `inspect : <A>(A) -> String`. Declarations read `Annot` after `:` (§3), just like pattern annotations. A lowercase name followed by `(` is not a pattern (§7.1), so an item `id(A) = …` is a compile error.
-
-
-An item that is a call, `m(args)` or `a.m(args)`, and has no `=` or `:` after its `)`, is not a binding. It is a macro call (§2.2, §14.5).
-
-
-An item `name : Annot` with no `=` after the type is a declaration, whatever its attributes. A declaration requires `@external` or `@js`, or expansion by a macro (§2.2). A `@js` declaration has the closed opaque type and foreign link semantics of §10.1. It is initialized once during start only if retained by the target link pass; ordinary bindings retain this section's initialization rules.
-
+§2.2 says which items are bindings and which are declarations. A declaration reads `Annot` after `:` (§3), as a pattern annotation does. Type parameters of a function are written on the function (§6.8) or on its written type (§4.7): `id = <A>(x : A) -> A { x }`, `id : <A>(A) -> A = (x) { x }`, and the declaration `inspect : <A>(A) -> String`. An item `id(A) = …` is a compile error (§6.1). A `@js` declaration is worked out at start only when the target keeps it (§10.1.2).
 
 A top-level binding has the same rules as a binding in a block (§6.10). Only these things are different, and they come from its place:
 
 - Its pattern may not begin with an `UpName`, because a top-level item that begins with an `UpName` is a type definition (§2.2).
-
 - Its names may be used anywhere in the module, before or after it. So top-level functions may use one another.
 - Its value is worked out once, when the program starts, before any entry point runs (§B.1). The order is below.
-
 - It may not have a need (§9.2), because nothing is there to provide it. So its pattern may not fail, because a pattern that may fail needs `Assert` (§4.8 rule 10).
-
 - If working out a value stops the program, no entry point runs.
 
 **Order.** Working out a direct value (§6.10) runs no code, so it only reads the names outside the function bodies in it. Working out any other value may call every function it can get to, so it may read every name in it, also inside function bodies. From this:
 
 
 - The **full dependencies** of a binding are all the top-level names of this module in its value, also inside function bodies, and the full dependencies of their bindings.
-
-
 - The **dependencies** of a binding with a direct value are the top-level names of this module outside the function bodies in its value, and the dependencies of their bindings. The dependencies of any other binding are its full dependencies.
-
-
 
 A binding may not be among its own dependencies. If it is, it is a compile error: `x = [x]` and `x = f()`, where the body of `f` uses `x`, are compile errors, but `f = (n) { f(n - 1) }` is not. The values are worked out one at a time, with a module after the modules it imports. In a module, the next value worked out is always the first binding, in the order of the source, whose dependencies are all worked out, as in Go. So in `a = (1, z)  y = p("y")  z = p("z")`, the order is `y`, `z`, `a`.
 
-
-
-**Type dependencies.** A type may name a value (§3). This does not work out that value or add it to dependencies or full dependencies. It only orders type inference: a binding whose annotations use the type of a value of its module, directly or through aliases, is typed after that value's group (§4.7). A type dependency within one group, including on itself, or a cycle between groups is a compile error. The message gives the chain of dependencies.
-
+**Type dependencies.** A type may name a value (§3). This does not work out that value, and does not add it to the dependencies or the full dependencies. It only puts type inference in order: a binding whose annotations use the type of a value of its module, directly or through names, is typed after the group of that value (§4.7). A type dependency inside one group, also on itself, or a circle of groups, is a compile error. The message gives the chain of dependencies.
 
 ### 2.6 The package file
 
@@ -437,8 +364,12 @@ check = "github.com/carol/check@2.1.0"
 [test]                                         # the package's tests (§10.2)
 collection = "i/test.tests"
 
+[entries]                                      # named program entries (below)
+serve = "server.main"                          # module path, ".", function name
+
 [wasm]
 exports = ["app/math.add"]                     # host exports (§10.2): module path, ".", function name
+synchronous = ["app/math.add"]                 # host exports that must not be async (§2.6.2)
 ```
 
 - `name` must be a `name` (§1.3). It is only used inside the package. A package may have any `name`, and the packages that use it give it their own dependency names, except that `i` is reserved: only the standard library, or a fork of it, is named `i`.
@@ -452,77 +383,44 @@ exports = ["app/math.add"]                     # host exports (§10.2): module p
 - `[test] collection` names the collection whose entries are the package's tests (§10.2, §14.5). `i new` writes `i/test.tests`.
 
 
-The optional `[entries]` table maps entry names (ordinary `name`s) to
-strings `"module.path.function"`. The module path is relative to this package;
-its components name directories below `src` or `test`, followed by the function. Targets must be top-level functions of this package;
-they need not be exported. Each has one parameter of type `()`. All declarations are checked even when unselected.
-Names are unique as TOML keys; several names may select the same function.
-`main` in `src/main.i` is the default entry, if present; `[entries]` does
-not replace it. A package without that function has no default entry.
-Entry declarations and main functions in dependencies have no effect.
+`[entries]` gives names to **entries**: each key is a `name`, and its value is `"module.path.function"`. The module path is from this package, the parts after its name being directories under `src` or `test`, and then the function. The function must be a top-level function of this package; it need not be exported. It has one parameter, of type `()`. Every entry is checked, also when it is not selected. Two names may select the same function. `main` in `src/main.i` is the **default entry** when it is there; `[entries]` does not take its place. A package without that function has no default entry. The entries and `main` functions of dependencies have no effect.
 
-
-
-`i run` and `i build` select the default entry when no entry is named.
-`i run NAME` and `i build NAME` select a key of `[entries]`; an unknown key is an error listing the declared names. Program arguments to `i run` follow `--`.
-Entry selection changes only the program entry, not module visibility or
-host exports. The selected function uses the entry checking,
-platform services and calling rules of §10.2. An unused-binding warning must
-exclude both the default entry and every declared entry.
+`i run` and `i build` select the default entry when no entry is named. `i run NAME` and `i build NAME` select the key `NAME` of `[entries]`; an unknown key is an error that lists the names there. Program arguments to `i run` come after `--`. To select an entry changes only the program entry, not which modules see what, and not the host exports. The selected function is checked, given services and called as §10.2 says.
 
 ### 2.6.1 Entries and the platform
 
-At an entry (the program entry, a test, a host export) the target's platform gives its own services (§9.7): the host services of its table, `Assert`, `Scope`, `Root`, `Owner`, `Await`, `Runner`, `Scheduler`, `Target`, and a top-level `Fail` (§9.3). The `Fail` takes any error for the program entry and tests, and only an error the host can take for a host export, which the host receives (§10.2). Every other service is given in the entry by i code. The need of an entry may only contain services of the platform of the target; any other service is the compile error "`T` is not provided by the target `t`" (E0523). A program built for targets that need different choices has one entry per target (`[entries]`).
-
-The entry stub binds the platform's host services that the entry needs; when the entry needs `Root`, `Owner`, `Await`, `Runner` or `Scheduler`, it opens the request root and binds `Root`, `Owner` and `Await`; when it needs `Runner` or `Scheduler`, it binds the initial `Runner` and runs the entry inside `task.run`. There is no `providers` key in the package file.
+The program entry, the tests and the host exports are **entry points**. At an entry point, the platform of the target gives its services; §10.2 lists them, and says what the need of an entry point may have. The package file has no `providers` key: no package chooses services for the program.
 
 #### 2.6.2 Synchronous exports and commands
 
+`[wasm].synchronous` is a list of host exports; each must also be in `[wasm].exports`. A listed export that is async (§10.2) is a compile error that names the service of its need that makes it async. For any other export, the caller uses the async entry protocol when the metadata says that the export is async, even when the first call gives status 0. No source type promises a synchronous host call, and no hidden blocking adapter changes this. The WASI target keeps the blocking ABI of §B.7.
 
-`wasm.synchronous` is a list of host exports and must be a subset of `wasm.exports`. A listed export that is async (§10.2) is a compile error showing the service of its need that makes it async. Otherwise the caller uses the async entry protocol when the metadata says async, even if the first call returns status 0. No source type promises synchronous host calling, and no implicit blocking adapter changes that contract. WASI retains §B.7's blocking ABI.
+The targets are `js`, `nodejs`, `native`, `wasi` and `host`; `--target ilang` is another name for `--target host`. The artifacts of `host` have the form of Appendix B. `i run` and `i test` check against the native platform and run in the compiler's process.
 
-
-
-The targets are `js`, `nodejs`, `native`, `wasi` and `host`. `--target ilang` is an alias of `--target host`. Host artifacts keep Appendix B's format. `i run` and `i test` check against the native platform and run in the compiler's process.
-
-
-
-| Command | Target | Checking and execution |
+| Command | Target | Checking and running |
 |---|---|---|
-| `i run` | native | Check the needs of the selected entry against the platform; run in process |
-| `i test` | native | Check the needs of the tests against the platform; run each test in a fresh instance |
-| `i build` | the selected target; default native | Check the needs of its entries against that platform; write its artifacts (below) |
-| `i check` | none | Parse, resolve and infer all source, including test bodies; check no need against a platform |
-| `i check --target t` | t, with ilang read as host | Check source and the needs of that target's main, configured exports and eligible tests; write and run nothing |
+| `i run` | native | Check the need of the selected entry against the platform; run it in the process |
+| `i test` | native | Check the needs of the tests against the platform; run each test in a new instance |
+| `i build` | the selected target; native when none is given | Check the needs of its entries against that platform; write its artifacts (below) |
+| `i check` | none | Parse, resolve and infer all source, also the bodies of tests; check no need against a platform |
+| `i check --target t` | `t`, with `ilang` read as `host` | Check the source, and the needs of the target's program entry, its host exports and the tests it can run; write and run nothing |
 
+The WASI target has no compiled tests (§B.7): its check still checks the source of the tests, but builds no test entry. A check with a target checks the needs of the entries against the platform, the synchronous exports, and which foreign declarations are there (§10.1.2). A check with no target promises none of these: when it passes, a target may still be unable to build or run the program. It checks the shape and the interface of the entries, but does not reject an entry only because it needs a service. Neither form of check promises what a host grants, the features of an engine, initializers that do not fail, or what happens at run time. A package file that is not correct TOML is still an error when the package is loaded. A package with only host exports uses the `host` target.
 
+`i build [NAME] [--target t]` writes the artifacts of the selected target for the selected entry. `<name>` is the package name for the default entry, and `NAME` for `i build NAME`; `--out` gives another path. To build an entry whose `NAME` is the package name without `--out` is an error, because its artifact would take the place of the default entry's. A plain `i build` writes no `.wasm` module.
 
-WASI has no compiled test entries under §B.7: its check still checks test source,
-but builds no test entry. Targeted checking checks the needs of entries against
-the platform, synchronous contracts and §10.1.2's foreign
-availability. Untargeted checking promises none of these: success does not
-promise that any target can build or run the program. Neither check form
-promises actual host grants, engine features, successful initializers, or
-runtime results. Malformed manifest syntax is still a package-load error.
-The target-independent source checker keeps the entry shape and interface checks, but does not reject an entry merely for needing a service. A package with only host exports uses host (or its ilang alias).
-
-
-`i build [NAME] [--target t]` writes the artifacts of the selected target for the selected entry:
-
-- `native`, the default: one executable, `build/<name>` (below). Native builds require `main` or a named entry.
+- `native`, the default: one executable, `build/<name>` (below). A native build needs the default entry or a named entry.
 - `wasi`: the WASI preview 1 command module `build/<name>.wasm` (§B.7).
 - `js` and `nodejs`: `build/<name>.wasm` with its loader `name.mjs` and `name.d.ts` (§B.6.1).
-- `host`, also written `ilang`: the module `build/<name>.wasm` of Appendix B, for an embedding host.
+- `host`: the module `build/<name>.wasm` of Appendix B, for a host that embeds it.
 
-A plain `i build` writes no `.wasm` module. `<name>` is the package name for the default entry and the entry `NAME` for `i build NAME`; building an entry whose `NAME` is the package name without `--out` is an error, since its artifact would replace the default entry's.
-
-**Native packages.** `i build` with the native target writes one executable file, `build/<name>`, where `<name>` is the package name or the entry `NAME` of `i build NAME` (`--out` chooses another path). It is the native runner — Wasmtime's runtime without a compiler, the standard host services and the reactor of `i run` — followed by a payload: a manifest, the program's `ilang.*` metadata and its code compiled ahead of time, sealed by a SHA-256 digest. The manifest records the contract the code was compiled for (Wasmtime version, target triple, CPU feature baseline, collector and engine settings), the digest of the module and its trusted binding plan; the runner loads nothing else, and refuses a missing, truncated or damaged payload and a payload whose contract is not its own. The executable runs the program entry with its arguments, environment and standard streams, and exits as `i run` does. On Linux the executable is statically linked and needs no shared library; on macOS it depends only on system libraries. Its code is compiled for the runner's target triple (on Linux the musl triple of the building machine's architecture); cross-target builds and signing are not specified. Building fails, with the namespace and label, for each required import the runner cannot supply, including a declaration it does not grant (§9.7); a service replaced by ordinary i code needs no import.
+**Native executables.** The native executable is the native runner followed by a payload. The runner is the runtime of Wasmtime without a compiler, the standard host services, and the event loop of `i run`. The payload is a manifest, the `ilang.*` metadata of the program, and its code compiled before the run, sealed by a SHA-256 digest. The manifest records what the code was compiled for (the Wasmtime version, the target triple, the base CPU features, the collector and engine settings), the digest of the module, and its trusted binding plan. The runner loads nothing else. It refuses a payload that is missing, cut short or damaged, and a payload made for another runner. The executable runs the program entry with its arguments, environment and standard streams, and exits as `i run` does. On Linux the executable is statically linked and needs no shared library; on macOS it uses only system libraries. Its code is compiled for the target triple of the runner (on Linux, the musl triple of the machine that builds it). Builds for another target triple, and signing, are not given here. For each required import that the runner cannot give, also a declaration that it does not grant (§9.7), the build fails and names the namespace and the label. A service that i code gives needs no import.
 
 ### 2.7 Versions
 
 A **version** of a package with a location is a git tag `vmajor.minor.patch` in its repository, for example `v1.4.0`. For a package in a directory of its repository, the tag starts with that directory, with `-` in place of each `/`, and then `-`: `stdlib-v0.1.0` is version `0.1.0` of `github.com/nmnmcc/i//stdlib`, and `tools-text-v0.3.2` is version `0.3.2` of `codeberg.org/bob/tools//text`. The package is the files of the repository at that tag, or the files of the directory after `//`, with its `i.toml` at the top.
 
-A **package** in a program is a location and a major version, or a directory for a path dependency. So `github.com/alice/json@1.4.0` and `github.com/alice/json@2.0.1` are two different packages, and their types are different. A program may use both, with two dependency names. Inside one major version, a newer version must be able to take the place of an older one. A published macro interface includes whether it is a syntax or typed macro, its argument-data shapes and explicit labels, and its compile-time contract. Without a stronger declared contract, a tool conservatively treats any change to the source bytes of its defining module or its transitive imported modules (including initializers) as a changed macro interface, even when its ordinary function type is unchanged. Removing or changing that contract requires a new major version; adding a macro requires a new minor version.
+A **package** in a program is a location and a major version, or a directory for a path dependency. So `github.com/alice/json@1.4.0` and `github.com/alice/json@2.0.1` are two different packages, and their types are different. A program may use both, with two dependency names. Inside one major version, a newer version must be able to take the place of an older one. The interface of a published macro is: whether it is a syntax macro or a typed macro (§14), the shapes and labels of its argument data, and what it does at compile time. When nothing stronger is declared, a tool takes any change to the source bytes of the module of the macro, or of a module that it imports directly or through other modules (also their initializers), as a change of the macro interface, even when the function type is the same. To take away or change a macro interface needs a new major version; to add a macro needs a new minor version.
 
 A program uses one version of each package. It is chosen by **minimal version selection**:
 
@@ -574,11 +472,11 @@ IntPart    = int_lit | "{" IntPart "}" .
 - An `UpName` with no module name before it is a type parameter when one with that name is in scope where the type is written (§4.7, §5), and a type when not. `_` is a hole that type inference fills in.
 - A `Literal` is a literal type (§4.2): `"a"`, `0`, `-1`. A `-` followed by an integer literal, also inside groups, where a `Prim` begins, is part of the literal: `-{1}` is `-1`. Every other `-` is a difference. So `Int - -1` is `Int` without `-1`, `Int - 1` is `Int` without `1`, and `-1 | 1` is a union of two literal types. A float literal is not a type, because Float has no literal types.
 - A type parameter takes no arguments: `A(Int)`, where `A` is a type parameter, is a compile error.
-- A lowercase `x` in a type, without `(` after it, means the type of the value named `x` at that place. The name follows value scope (§5). `m.x` means an exported value of module `m`, never a key of a value. If `m` names a value, it is a compile error. `{ x }` groups the same type. A lowercase name or member followed by `(` is a macro call, not a value type or a type application.
+- A lowercase `x` in a type, without `(` after it, means the type of the value named `x` at that place. The name follows value scope (§5). `m.x` means an exported value of module `m`, never a key of a value. If `m` names a value, it is a compile error. `{ x }` groups the same type.
 - A type may not name a value bound by that same pattern; a name of a parameter group in the types of that function's own head, including its `<-` and `->` parts; or its own binding's name inside that binding's value. A distinct inner binder that has entered scope may cover that name. This is a compile error even if an outer value has the same name. Those names may be named in types in the body. For example, `(x, y : x)` and `(x) -> x { x }` are errors, but `(x : Int) { y : x = x  y }` is allowed.
 - A value type is not its known type (§4.8). It follows the scheme, instantiation and completion rules of §4.7. It never makes a monomorphic value polymorphic.
 - A value type, directly or through names, may not occur in the data of a labelled type, an external or host declaration, or a need. Those types must be complete before inference.
-- A lowercase `name`, or `a.m` with a lowercase `m`, whatever `a` is, followed by `(` is a `TypeCall`. It is a macro call in the position of a type (§14.5), and a compile error when its name is not a macro. It is in the grammar, so a type with it is read in full.
+- A lowercase `name`, or `a.m` with a lowercase `m`, whatever `a` is, followed by `(` is a `TypeCall`: a macro call in the position of a type (§14.5), never a value type or a type application. It is a compile error when its name is not a macro. It is in the grammar, so a type with it is read in full.
 - `A | B` is a union, `A & B` is an intersection, and `A - B` is a difference (§4.4). `-` is stronger than `&`, and `&` is stronger than `|`.
 - `( … )` is a **data type** (§4.1). Its items are `T`, the next position, and `name = T`, a label. Positions come before labels, and a label may not occur twice. `()` is the data type of the empty data. A `:` in a type is a compile error: labels are written `name = T`, and a function type has no parameter names.
 - `( … ) -> R` is a function type whose parameter is that data type. `{ T } -> R` is a function type whose parameter is `T`: every member of `T`, after expanding names, must be a data type, and two members may not have one shape. This is the type of a function with several shapes (§4.6).
@@ -587,7 +485,7 @@ IntPart    = int_lit | "{" IntPart "}" .
 - `<- N` is the **need** of a function type (§4.6, §9.2). `<- (T1, …, Tn)` lists named service types, in any order; at most one item is `..N`, a row variable. `<- N` with a bare `UpName` is the same as `<- (..N)`, and `N` must be a type parameter in scope. A missing `<-` part means "needs nothing", in every place where a type is written; `<- ()` is not written. Two items with one type constructor are merged as §9.2 says.
 - `<A, N>` before the parameter part binds type parameters for the rest of that function type (§4.7). `<>` is one token, so an empty list of type parameters cannot be written.
 - `Opaque` is not a type. It is only the right side of a type definition (§4.3).
-- A `{ }` in a type groups exactly one type. Breaks in data types separate items; breaks directly in type groups are compile errors.
+- A `{ }` in a type groups exactly one type. For breaks inside it, see §1.7.
 
 ## 4. Types
 
@@ -3154,10 +3052,6 @@ An error in expanded code is reported at the span of the code; code from a templ
 
 Opaque identities include functions, keys, boundaries, continuations, lazy values, references and compiler-owned handles (including `Syntax` and type handles). Their contents and creation numbers are not hashed. Collisions between unequal values, including different labels, types or identities, are permitted (§13). Sharing does not change the stream: each occurrence contributes independently.
 
-## Appendix A. Choices
-
-This appendix lists the rules that were chosen without a full discussion, until they are confirmed. Each one says which rule of Gleam or TypeScript it follows, or why it does not. All choices so far have been confirmed, so the list is empty.
-
 ## Appendix B. The binary interface
 
 ### B.1 The module
@@ -3411,16 +3305,3 @@ Wasm call. Teardown does not run i finals; explicit process exit is termination,
 not a way to detach work. WASI resource cleanup must finish before this call.
 
 The adapter reuses the runtime-owned fd_write/proc_exit imports; it does not declare duplicates. The independent runtime stop path, including startup stops, source positions, partial-write retries, LF and exit code 1, cannot call a replaceable Io. Replacing Io leaves this stop path intact.
-
-## Appendix C. String grammar
-
-The string additions to the surface grammar are summarized here (the full lexical rules are §1.6 and pattern rules are §7.1):
-
-```ebnf
-StringExpr = cooked_string | multiline_string | raw_string .
-StringInterpolation = "\(" Expr ")" .
-StringPattern = string_lit "<>" Binder [ "<>" string_lit ]
-              | Binder "<>" string_lit .
-```
-
-`raw_string` requires equal opening and closing hash counts and enables escapes/interpolation only with that same count after the backslash. `string_lit` in a pattern or another literal-only position excludes interpolation. Multi-line delimiters and indentation have the line constraints of §1.6.
