@@ -416,3 +416,45 @@ fn disjoint_comparisons_are_warnings_in_check_and_test() {
         }
     }
 }
+
+/// An import circle is the one error, also in a package whose tests use the
+/// test macros: the macro step does not check the modules it did not expand
+/// (B13, §2.1).
+#[test]
+fn an_import_circle_is_the_one_error_with_test_macros() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("i.toml"), test_project::manifest("app")).unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::create_dir_all(dir.path().join("test")).unwrap();
+    std::fs::write(
+        dir.path().join("src/a.i"),
+        "(\n\tapp/b\n)\n\n(\n\ta\n)\n\na = () { b.b() }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/b.i"),
+        "(\n\tapp/a\n)\n\n(\n\tb\n)\n\nb = () { 1 }\n\nc = () { a.a() }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("test/a_test.i"),
+        "(\n\ttestlib = (test) = i/test\n\tapp/a\n)\n\ntest(\"a\", () { assert(a.a() == 1) })\n",
+    )
+    .unwrap();
+    for command in ["check", "build", "test"] {
+        let out = Command::new(env!("CARGO_BIN_EXE_i"))
+            .args([command, "--project"])
+            .arg(dir.path())
+            .output()
+            .unwrap();
+        assert!(!out.status.success(), "{command}");
+        let err = String::from_utf8(out.stderr).unwrap();
+        assert_eq!(
+            err,
+            "src/a.i:2:2: error[E0214]: these modules import one another in a circle: app/a, app/b\n\
+             src/b.i:2:2: error[E0214]: these modules import one another in a circle: app/a, app/b\n\
+             2 errors\n",
+            "{command}"
+        );
+    }
+}

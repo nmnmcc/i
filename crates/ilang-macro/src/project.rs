@@ -101,13 +101,7 @@ fn expand_here(graph: &mut PackageGraph, all: bool) -> Result<Expanded, Vec<Diag
             templates: Vec::new(),
         });
     }
-    let order = match module_order::order(graph, &parsed) {
-        Ok(order) => order,
-        Err(_) => {
-            diagnostics.extend(ilang_check::check_parsed(graph, &parsed).diags);
-            return Err(diagnostics);
-        }
-    };
+    let order = module_order::order(graph, &parsed).expect("parsing reports import circles");
     let mut transactions = Vec::new();
     let mut session = Session::default();
     let next_answer = Arc::new(std::sync::atomic::AtomicU64::new(0));
