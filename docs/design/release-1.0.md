@@ -79,6 +79,19 @@ editing this section. Work starts on the defaults.
     name of the macro's own module, as with ordinary hygiene, so a macro's
     helpers need not be exported. B31 is not a bug under this rule; the
     standard says it in one sentence in §14.6.
+11. **`&` stays the chain separator and the intersection (KG1, decided
+    2026-12-04).** Expressions and types are separate grammars, so the two
+    never meet. §6.12 says that a chain's type is the one it gives, not the
+    intersection of its branch types; an annotation that writes a chain as an
+    intersection gets its own diagnostic with a hint to write
+    `{ B1 | B2 } -> R1 | R2`.
+12. **The members of a written sum are checked before they are merged (A7,
+    decided 2026-12-04).** Two written members with one type constructor
+    (`Wrap(Int) | Wrap(String)`) are a compile error at the definition, with
+    a hint to give each its own labelled type. The same check makes two
+    opaque members an error (decision 8, item 9). The `{ T }` sentence of §3
+    goes, because merging already makes it true. T12 is a checker bug under
+    either reading and is fixed on its own.
 
 ## Gates
 
