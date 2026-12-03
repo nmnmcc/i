@@ -60,8 +60,10 @@ editing this section. Work starts on the defaults.
    its literal type everywhere), 4 (`x : T` is an annotation where the
    pattern is fitted), 5 option (a) (alias patterns go, `T = v` stays),
    6 (a written need has each service once: closes KF2), 7 (one way to
-   write a lone row variable), 8 (`..` anywhere in a keyed list, at most
-   once) and 9 (a sum has at most one opaque member). Item 10 (a module name
+   write a lone row variable), 8 (`..` may be anywhere in a need and in a
+   service pattern, at most once there; provided data may have many
+   spreads, because each has known keys and a key given twice is already
+   an error) and 9 (a sum has at most one opaque member). Item 10 (a module name
    only from an alias or the path) is taken after W3 and before the release
    candidate, because after 1.0 it would need a new major version. A form
    that goes gets its own diagnostic that says what to write in its place.
