@@ -130,8 +130,8 @@ a goal; staying under it needs no further work for 1.0.
 | `list_sort`, 1M elements, `--opt 2` | 0.86 s | 1.5 s |
 | `equality`, `--opt 2` | 0.09 s | 0.3 s |
 | `dict_insert`, `--opt 2` | 0.45 s | 0.6 s |
-| Cold `i build` of `examples/hello`, `--opt 0` | not measured | measure in W1, then set |
-| Per-case fixed cost of the review corpus runner | ~0.9 s (inferred from `ci/costs.json`) | measure in W1, then set |
+| Cold `i build` of `examples/hello`, `--opt 0`, native | ~1.0 s (2026-12-04, shared machine) | 2 s |
+| Fixed cost of one accepted review corpus case at `--opt 0` (check, test, run) | ~1.9 s (2026-12-04, shared machine) | 3 s |
 
 Wall-time budgets are checked on one fixed machine, or with instruction counts
 where a cross-machine comparison is needed. Hosted CI runners differ by about a third
