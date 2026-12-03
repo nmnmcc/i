@@ -86,7 +86,7 @@ editing this section. Work starts on the defaults.
     never meet. §6.12 says that a chain's type is the one it gives, not the
     intersection of its branch types; an annotation that writes a chain as an
     intersection gets its own diagnostic with a hint to write
-    `{ B1 | B2 } -> R1 | R2`.
+    `{ B1 | B2 } -> { R1 | R2 }`.
 12. **The members of a written sum are checked before they are merged (A7,
     decided 2026-12-04).** Two written members with one type constructor
     (`Wrap(Int) | Wrap(String)`) are a compile error at the definition, with
@@ -109,7 +109,10 @@ editing this section. Work starts on the defaults.
     today; this is a compiler fix, not a spec change. It breaks programs
     that make that wrong promise, so it is done before 1.0, with a count of
     what it rejects in the corpus first. The `<A>` written in a function's own
-    head stays as §4.7 says (decision 9 covers T8/F2).
+    head stays as §4.7 says (decision 9 covers T8/F2). Written row
+    parameters (`<N>` used as `<- N`) are rigid as well (§4.6); that is a
+    second PR, also before the release candidate, and B2's rule becomes a
+    case of it.
 
 ## Gates
 
