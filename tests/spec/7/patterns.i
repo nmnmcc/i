@@ -96,7 +96,7 @@ test("lists", () {
 test("constructors", () {
 	u = User(name = "ann", age = 30)
 	u |> (User(age = age, name = name)) { check(name <> show(age), "ann30") }
-	u |> (User(name = n, ..)) { check(n <> name, "annann") }
+	u |> (User(name = n, ..)) { check(n <> n, "annann") }
 	u |> (User(..)) { check("any", "any") }
 	u |> (User(age = age : Int, name = name : String)) { check(name, "ann") }
 	Point(1, 2, "p") |> (Point(x, y, label)) {

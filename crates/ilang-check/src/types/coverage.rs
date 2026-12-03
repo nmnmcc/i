@@ -1350,9 +1350,9 @@ impl Checker<'_> {
     }
 }
 
-/// The parts of a constructor pattern in the order of the fields of `c`:
-/// by position to the fields without labels, then by label. Parts
-/// that match no field were reported when the pattern was typed.
+/// The parts of a constructor pattern in the order of the fields of `c`,
+/// by [`super::pattern::part_fields`]. Parts that match no field were
+/// reported when the pattern was typed.
 pub(crate) fn field_order<'p>(
     p: &Program,
     c: CtorRef,
@@ -1365,20 +1365,13 @@ pub(crate) fn field_order<'p>(
         return Vec::new();
     };
     let mut out: Vec<Option<&Pattern>> = vec![None; def.fields.len()];
-    let unlabeled: Vec<usize> = (0..def.fields.len())
-        .filter(|i| def.fields[*i].label.is_none())
-        .collect();
-    for (j, a) in args.iter().enumerate() {
-        let i = if j < unlabeled.len() {
-            Some(unlabeled[j])
-        } else {
-            super::pattern::part_label(a).and_then(|l| {
-                def.fields
-                    .iter()
-                    .position(|f| f.label.as_ref().is_some_and(|x| x.name == l))
-            })
-        };
-        if let Some(i) = i
+    let matched = super::pattern::part_fields(
+        |i| def.fields[i].label.as_ref().map(|l| l.name.as_str()),
+        def.fields.len(),
+        args,
+    );
+    for (a, i) in args.iter().zip(matched) {
+        if let Ok(i) = i
             && out[i].is_none()
         {
             out[i] = Some(a);

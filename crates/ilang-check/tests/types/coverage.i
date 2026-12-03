@@ -22,7 +22,7 @@ missing_member = (v : { Int | String }) {
 }
 
 missing_label = (f : Flags) {
-	f |> (Flags(True() = admin, ..)) { 1 } & (Flags(True() = active, ..)) { 2 }
+	f |> (Flags(admin = True(), ..)) { 1 } & (Flags(active = True(), ..)) { 2 }
 }
 
 // Without annotations, the type comes from the patterns.

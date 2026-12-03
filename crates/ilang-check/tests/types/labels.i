@@ -30,7 +30,7 @@ age = (u) {
 
 names = (u) {
 	User(name = n, age = age) = u
-	(n, name, age)
+	(n, age)
 }
 
 // Problems.

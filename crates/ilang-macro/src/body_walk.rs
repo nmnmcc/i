@@ -524,13 +524,12 @@ impl<H: Hook> Walker<'_, H> {
 pub fn for_each_binder<'a>(pattern: &'a Pattern, mut visit: impl FnMut(&'a str, Span)) {
     enum Task<'a> {
         Pattern(&'a Pattern),
-        Keyed(&'a Ident, &'a Pattern),
         Binder(&'a str, Span),
     }
     fn items<'a>(items: &'a [DPItem], pending: &mut Vec<Task<'a>>) {
         pending.extend(items.iter().rev().filter_map(|item| match item {
-            DPItem::Pos(p) => Some(Task::Pattern(p)),
-            DPItem::Key(label, p) => Some(Task::Keyed(label, p)),
+            // A label is a key, never a binder (§7.1).
+            DPItem::Pos(p) | DPItem::Key(_, p) => Some(Task::Pattern(p)),
             // Traversal retains rest binders even when later validation rejects them.
             DPItem::Rest(Some(rest)) if !rest.discard => {
                 Some(Task::Binder(&rest.name, rest.span.0))
@@ -544,52 +543,6 @@ pub fn for_each_binder<'a>(pattern: &'a Pattern, mut visit: impl FnMut(&'a str, 
             Task::Pattern(pattern) => pattern,
             Task::Binder(name, span) => {
                 visit(name, span);
-                continue;
-            }
-            // A keyed constructor pattern binds the label after its other names.
-            Task::Keyed(label, pattern) => {
-                let single = std::slice::from_ref(pattern);
-                let parts = match &pattern.kind {
-                    PatternKind::And(parts) => parts.as_slice(),
-                    PatternKind::Discard(_) => &[],
-                    _ => single,
-                };
-                let core = parts
-                    .iter()
-                    .find(|p| !matches!(p.kind, PatternKind::Var(_) | PatternKind::Discard(_)));
-                let names = parts.iter().filter_map(|p| match &p.kind {
-                    PatternKind::Var(name) => Some((name.as_str(), p.span.0)),
-                    _ => None,
-                });
-                match core.map(|core| (&core.kind, core)) {
-                    Some((PatternKind::Typed { binder, .. }, _)) => {
-                        if binder.name != label.name && !binder.discard {
-                            visit(&binder.name, binder.span.0);
-                        }
-                        names.for_each(|(name, span)| visit(name, span));
-                        visit(&label.name, label.span.0);
-                    }
-                    // Nested field patterns retain their own binders; the label
-                    // itself is not another binder in this form.
-                    Some(_) => {
-                        names.for_each(|(name, span)| visit(name, span));
-                        pending.extend(
-                            parts
-                                .iter()
-                                .rev()
-                                .filter(|p| {
-                                    !matches!(p.kind, PatternKind::Var(_) | PatternKind::Discard(_))
-                                })
-                                .map(Task::Pattern),
-                        );
-                    }
-                    None => {
-                        names
-                            .filter(|(name, _)| *name != label.name)
-                            .for_each(|(name, span)| visit(name, span));
-                        visit(&label.name, label.span.0);
-                    }
-                }
                 continue;
             }
         };

@@ -74,16 +74,19 @@ pub fn check_native_validation(source: &str, module: &native::ast::Module) {
         walk::module(&mut projected, &mut projection);
         let (_, old_errors) = migration_syntax::syn3::lower::lower(&projected);
         // The frozen lowering rejects data and data types with positions and
-        // labels, a spread that is not first, and a rest in a pattern. The
-        // native parser rejects mixed items and a rest with the errors of
-        // `data_group`, and the checker takes a spread anywhere (§6.4), so
-        // the native validation has none of these.
+        // labels, a spread that is not first, a rest in a pattern, and a
+        // pattern under a label of a constructor. The native parser rejects
+        // mixed items and a rest with the errors of `data_group`, and the
+        // checker takes a spread anywhere (§6.4) and any pattern under a
+        // label (§7.1), so the native validation has none of these.
         let old_errors: Vec<_> = old_errors
             .into_iter()
             .filter(|d| {
                 !d.message.contains("mixed positional and labelled items")
                     && d.message != "a named rest `..name` in a pattern is not supported here"
                     && d.message != "a rest `..` in a data pattern is not supported here"
+                    && d.message
+                        != "a pattern inside a labelled field is not supported here; bind the field to a name and match the name"
             })
             .collect();
         let (_, validation) = native::facts::SourceFacts::capture_module(module, false);

@@ -61,8 +61,6 @@ pub struct Pre {
     pub args: HashMap<usize, Vec<String>>,
     /// By the address of a provided service: its fresh local.
     pub services: HashMap<usize, String>,
-    /// By the address of the pattern `_` of `key = _`: its fresh name.
-    pub fields: HashMap<usize, String>,
     /// By the address of a binding: its type parameters.
     pub type_params: HashMap<usize, Vec<o::Ident>>,
     /// The index of a member definition of a sum to the index of the sum.
@@ -187,7 +185,6 @@ pub fn attribute_call(a: &n::Attribute) -> bool {
 }
 
 /// The parts of `p1 = p2 = …` as the chain of names around one pattern.
-/// With a label, the chain ends in the label of a constructor field.
 pub struct AndPlan<'t> {
     /// The names around the inner pattern, the outermost first.
     pub names: Vec<(String, Span)>,
@@ -198,20 +195,10 @@ pub struct AndPlan<'t> {
 
 pub enum Inner<'t> {
     Pat(&'t n::Pattern),
-    /// `label: T`, with the span of the written typed pattern.
-    Typed {
-        label: &'t n::Ident,
-        ty: &'t n::Type,
-        span: Span,
-    },
     Var(String, Span),
 }
 
-pub fn and_plan<'t>(
-    parts: &'t [n::Pattern],
-    label: Option<&'t n::Ident>,
-    span: Span,
-) -> AndPlan<'t> {
+pub fn and_plan(parts: &[n::Pattern], span: Span) -> AndPlan<'_> {
     let mut names: Vec<(String, Span)> = Vec::new();
     let mut core: Option<&n::Pattern> = None;
     let mut discard = None;
@@ -223,49 +210,14 @@ pub fn and_plan<'t>(
             _ => core = Some(p),
         }
     }
-    let inner = match (label, core) {
-        (Some(l), Some(core)) => match &core.kind {
-            n::PatternKind::Typed { binder: b, ty: t } => {
-                if b.name != l.name && !b.discard {
-                    names.insert(0, (b.name.clone(), b.span.0));
-                }
-                Inner::Typed {
-                    label: l,
-                    ty: t,
-                    span: core.span.0,
-                }
-            }
-            _ => Inner::Pat(core),
-        },
-        (Some(l), None) => {
-            names.retain(|n| n.0 != l.name);
-            Inner::Var(l.name.clone(), l.span.0)
-        }
-        (None, Some(core)) => Inner::Pat(core),
-        (None, None) => match names.pop() {
+    let inner = match core {
+        Some(core) => Inner::Pat(core),
+        None => match names.pop() {
             Some(last) => Inner::Var(last.0, last.1),
             None => Inner::Pat(discard.take().expect("a conjunction has a part")),
         },
     };
     AndPlan { names, inner, span }
-}
-
-/// `key = pattern` in a constructor pattern. `fresh` is the name for
-/// `key = _`.
-pub fn keyed_plan<'t>(
-    l: &'t n::Ident,
-    p: &'t n::Pattern,
-    fresh: impl FnOnce() -> String,
-) -> AndPlan<'t> {
-    match &p.kind {
-        n::PatternKind::And(parts) => and_plan(parts, Some(l), p.span.0),
-        n::PatternKind::Discard(_) => AndPlan {
-            names: vec![(fresh(), p.span.0)],
-            inner: Inner::Var(l.name.clone(), l.span.0),
-            span: p.span.0,
-        },
-        _ => and_plan(std::slice::from_ref(p), Some(l), p.span.0),
-    }
 }
 
 /// The type parameters that a binding takes from its functions and its
@@ -374,7 +326,6 @@ impl Cx {
         self.out.errors.extend(cx.out.errors);
         self.out.args.extend(cx.out.args);
         self.out.services.extend(cx.out.services);
-        self.out.fields.extend(cx.out.fields);
         self.out.type_params.extend(cx.out.type_params);
         self.out.matches.extend(cx.out.matches);
         self.out.never.extend(cx.out.never);
@@ -846,8 +797,7 @@ impl Cx {
             n::PatternKind::Ctor { args, .. } => {
                 for item in args.iter().flatten() {
                     match item {
-                        n::DPItem::Pos(p) => self.pattern(p),
-                        n::DPItem::Key(l, p) => self.keyed(l, p),
+                        n::DPItem::Pos(p) | n::DPItem::Key(_, p) => self.pattern(p),
                         // The readers take only `..` at the end (`data_group`).
                         n::DPItem::Rest(_) => {}
                     }
@@ -873,13 +823,12 @@ impl Cx {
                     self.format(&s.format);
                 }
             }
-            n::PatternKind::And(parts) => self.and(parts, None),
+            n::PatternKind::And(parts) => self.and(parts),
         }
     }
 
-    fn and(&mut self, parts: &[n::Pattern], label: Option<&n::Ident>) {
+    fn and(&mut self, parts: &[n::Pattern]) {
         let mut core = false;
-        let mut core_at = None;
         for p in parts {
             match &p.kind {
                 n::PatternKind::Var(_) => {}
@@ -891,31 +840,8 @@ impl Cx {
                 _ => {
                     self.pattern(p);
                     core = true;
-                    core_at = Some(p);
                 }
             }
-        }
-        if let (Some(_), Some(core)) = (label, core_at)
-            && !matches!(
-                core.kind,
-                n::PatternKind::Typed { .. } | n::PatternKind::Data(_)
-            )
-        {
-            self.error(
-                core.span.0,
-                "a pattern inside a labelled field is not supported here; bind the field to a name and match the name",
-            );
-        }
-    }
-
-    fn keyed(&mut self, l: &n::Ident, p: &n::Pattern) {
-        match &p.kind {
-            n::PatternKind::And(parts) => self.and(parts, Some(l)),
-            n::PatternKind::Discard(_) => {
-                let name = self.fresh("field");
-                self.out.fields.insert(addr(p), name);
-            }
-            _ => self.and(std::slice::from_ref(p), Some(l)),
         }
     }
 

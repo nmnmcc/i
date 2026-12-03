@@ -2123,46 +2123,6 @@
   "crates/ilang-cli/tests/fmt_to_safety.rs:3efda719859a84ab": {
     "not_source": "Rust format template for generated i source; the runtime test converts the generated module"
   },
-  "crates/ilang-macro/src/prepare.rs:2fcb7ceb39847144": {
-    "substitutions": [
-      [
-        "{items}",
-        ""
-      ],
-      [
-        "{{",
-        "{"
-      ],
-      [
-        "}}",
-        "}"
-      ],
-      [
-        "{}",
-        "app/macros"
-      ],
-      [
-        "{parameters}",
-        "arg0: syntax.Syntax"
-      ],
-      [
-        "{item_service}",
-        ""
-      ],
-      [
-        "{item_row}",
-        ""
-      ],
-      [
-        "target.app/macros",
-        "target.expand"
-      ],
-      [
-        "{arguments}",
-        "arg0"
-      ]
-    ]
-  },
   "tests/spec/4.6/written_poly_union_arity.i:003471a33db290d6": {
     "track": true,
     "diagnostics": [
@@ -3254,6 +3214,46 @@
     "reason": "A rest in a plain data pattern: the specified error.",
     "diagnostics": [
       "E0107: a data pattern lists every key; only a constructor pattern `C(…, ..)` may leave keys out with `..`"
+    ]
+  },
+  "crates/ilang-macro/src/prepare.rs:4b9b588f18a593be": {
+    "substitutions": [
+      [
+        "{items}",
+        ""
+      ],
+      [
+        "{{",
+        "{"
+      ],
+      [
+        "}}",
+        "}"
+      ],
+      [
+        "{}",
+        "app/macros"
+      ],
+      [
+        "{parameters}",
+        "arg0: syntax.Syntax"
+      ],
+      [
+        "{item_service}",
+        ""
+      ],
+      [
+        "{item_row}",
+        ""
+      ],
+      [
+        "target.app/macros",
+        "target.expand"
+      ],
+      [
+        "{arguments}",
+        "arg0"
+      ]
     ]
   }
 }
