@@ -28,6 +28,11 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | B10 | S3 | A bare `<- Int` is accepted where `Int` is not a type parameter | §3 | check | open | `f : (Int) <- Int -> Int = (n : Int) { n }` → exit 0 |
 | B11 | S3 | A type may be named `Opaque` | §3, §4.3 | check | open | `Opaque = Int` → exit 0 |
 | B12c | S3 | A missing union member or a lone guard gives a subtype error and a coverage error | §7.4 | check | open | match `{A \| B \| C}` with no `C` branch |
+| SA4 | S2 | Where a literal pattern is fitted it takes the whole `Int` or `String`, so `"a" = s` with `s : String` is accepted and needs `Assert` | §4.8, §7.3 | check | open | `f = (s : String) { "a" = s  1 }` → exit 0 |
+| SA5 | S2 | An alias pattern `T(P…) = v` is accepted; the head of a type definition may only be type parameters | §4.3 | syntax | open | `Codec(Size, _) = size` → exit 0 |
+| SA6 | S2 | A written need with two items of one type constructor is merged with no error | §3, §9.2 | check | open | `f : () <- (Clock, Clock) -> Int = () <- (c : Clock) { c.now() }` → exit 0 |
+| SA7 | S4 | `<- (..N)` with no other item is accepted, not an error that says to write `<- N` | §3 | syntax | open | `call : <N>(() <- N -> Int) <- (..N) -> Int = (g) { g() }` → exit 0 |
+| SA8 | S2 | A sum whose written members share a type constructor is accepted and merged, also a sum of two opaque types | §4.3 | check | open | `Wrap(A) = (A)` and `S = Wrap(Int) \| Wrap(String)` → exit 0; `T = E1 \| E2` with `E1 = Opaque`, `E2 = Opaque` → exit 0 |
 | B12d | S4 | A type test in a bit-array segment gets `expected a name, found Int`, never mentioning formats | §8.1 | syntax | open | `<<x : Int>>` |
 | B15 | S3 | A line break inside a type-group `{ }` is accepted | §3 | syntax | open | `x : {` NL `Int` NL `} = 1` → exit 0 |
 | B20 | S4 | E0301/E0308 omit `@js` and `@macro` from the built-in attribute list | §2.2 | check | open | `@sync main = () { () }` → E0301 lists three attributes |
@@ -43,6 +48,7 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | B3 | S1 | Data values and data types reject positions mixed with labels, and any spread after a position | §3, §6.4 | syntax | open | `x : (Int, a = Int) = (1, a = 2)` → 2× E0101; `(0, ..t)` → E0101 |
 | B12a | S1 | A `..`/`..r` rest in a plain data pattern is rejected; `..r` after a constructor is rejected | §7.1, §7.2 | syntax | open | `((x, ..))` → E0101; `P(a = x, ..r)` → E0101 (this is P13) |
 | B12b | S2 | `User(name, age)` is accepted but `label = pattern` gives the label shorthand | §7.1 | check | open | `U(age, name)` binds by label |
+| SA9 | S1 | `..env : N` that is not the last item of a service pattern is rejected | §6.8 | syntax | open | `f = <N>() <- (..env : N, c : Clock) { c.now() }` → E0107 |
 | B30 | S1 | A macro result containing an `@macro` item panics the compiler when the template is past the calling file's end | §14.5, §14.9 | macro | open | macro returning `@macro`; exit 101, `ilang-macro/src/project.rs:454` |
 | B31 | S1 | Macro-made code reaches a non-exported top-level name of the macro's module | §14.6 | macro | open | macro in `m.is` returns a name that `m` does not export; caller runs it |
 | B32 | S3 | An expanded result of the wrong form is reported at the template only, with no call location or note | §14.9 | macro | open | macro returns a non-expression in expression position |
@@ -65,6 +71,8 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | B27 | S4 | Interpolation in a literal type is a generic parse error | §1.6 | syntax | open | `x : "\("a")" = "a"` |
 | B34 | S4 | `i fmt --to is` swaps a doc comment and the preceding plain comment | §1.7 | fmt | open | format a block with those two comments |
 | B36 | S4 | A host-service error also gets a spurious W0501; macro stops show `probe/_compiler_macro_0` | §4.8, §11.7 | check | open | `@external("x", "y") f : () -> Int` used wrongly |
+| SA10 | S3 | An annotation that writes a chain as the intersection of its branch types gets E0501 with no hint to write `{ B1 \| B2 } -> R1 \| R2` | §6.12 | check | open | `k : ((Up) -> 1) & ((Down) -> "a") = (Up()) { 1 } & (Down()) { "a" }` → E0501 only |
+| SA11 | S2 | The errors of `i/int`, `i/float` and `i/bit_array` are still `(offset = Int, reason = String)`; `int.parse_base` is still there, and `list.strict_zip` raises `()` | §9.12 | stdlib | open | `int.parse("x")` raises `IntError(offset = 0, reason = "invalid digit")` |
 
 ## Rules ahead of the compiler (from earlier reviews)
 
