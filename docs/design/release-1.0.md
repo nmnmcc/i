@@ -136,16 +136,21 @@ a goal; staying under it needs no further work for 1.0.
 |---|---:|---:|
 | Peak RSS, `i test --project stdlib --opt 2` | 2.05 GiB | 4 GiB |
 | Peak RSS, `i test --project stdlib --opt 0` | 1.35 GiB | 3 GiB |
-| `list_sort`, 1M elements, `--opt 2` | 0.86 s | 1.5 s |
-| `equality`, `--opt 2` | 0.09 s | 0.3 s |
-| `dict_insert`, `--opt 2` | 0.45 s | 0.6 s |
+| `list_sort`, 1M elements, `--opt 2`, instructions | 10.53 G (main, 2026-12-04) | 18.4 G |
+| `equality`, `--opt 2`, instructions | 1.295 G (main, 2026-12-04) | 4.3 G |
+| `dict_insert`, `--opt 2`, instructions | 4.212 G (main, 2026-12-04) | 5.6 G |
 | Cold `i build` of `examples/hello`, `--opt 0`, native | ~1.0 s (2026-12-04, shared machine) | 2 s |
 | Fixed cost of one accepted review corpus case at `--opt 0` (check, test, run) | ~1.9 s (2026-12-04, shared machine) | 3 s |
 
-Wall-time budgets are checked on one fixed machine, or with instruction counts
-where a cross-machine comparison is needed. Hosted CI runners differ by about a third
-between models for the same binary (performance.md, 2026-11-19), so their
-wall times are not budget evidence.
+The three benchmark rows are counted in instructions, not seconds (decided
+2026-12-04): a count does not change with the machine or its load, and on
+one machine `dict_insert` was over its old 0.6 s budget on main itself. Each
+budget keeps the headroom its row had in seconds. A count is the whole
+`i test` process less a run that matches no test (the build), so the count
+is of the benchmark alone; see performance.md, 2026-12-04. The two W1 rows
+stay in seconds, as the median of 5 runs with the load given. Hosted CI
+runners differ by about a third between models for the same binary
+(performance.md, 2026-11-19), so their wall times are not budget evidence.
 
 ## Order of work
 
