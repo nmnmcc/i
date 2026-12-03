@@ -1427,7 +1427,7 @@ finals are run; the removed registration is not invoked again. Structured task
 cancellation shields an already-running final as §9.9 R4 specifies. That
 shielding is a task rule, not a change to raw `control.cancel`.
 
-The module `i/resource` puts final functions in place. `Scope` is a service of `i/resource`. The platform gives one to every entry point (§10.2), and `resource.scoped` makes a new one.
+The module `i/resource` puts final functions in place. `Scope` is a service of `i/resource`. Only `resource.scoped` makes one; the platform gives none to an entry point (§10.2).
 
 | Function | Type | What it does |
 |---|---|---|
@@ -1445,9 +1445,7 @@ any release runs. It waits for acquisitions already admitted while open to
 register their releases, then drains releases in reverse registration order.
 A release cannot acquire into that closing scope; it can open a fresh scope.
 After draining, the scope is **closed** and stays closed even when its service
-value was captured or returned. The entry's root resource scope closes after
-its task run and all structured children and task finals end, before the entry
-returns to its host (§10.2).
+value was captured or returned.
 
 A child task does not inherit a usable `Scope`: the boundary of the enclosing
 `scoped` is not on the child's stack. A child task that acquires opens its own
@@ -2388,7 +2386,7 @@ These functions are **entry points**:
 - **Tests**: the entries of the collection named by `[test] collection` in `i.toml` (§14.5). `i/test` provides ordinary imported item macros `test`, `skip`, `only`, `fails`, `suite`, and `each`, which contribute private functions and display metadata to `i/test.tests`. For example, `(testlib = (test) = i/test)` makes `test("addition", () { assert(1 + 1 == 2) })` available. These names have no special language meaning. Each selected function has one parameter of type `()` and gives `()` or `Never`. A test **passes** when it gives `()`. It **fails** on a stop (§11.7) or an error that reaches the platform's `Fail`. `fails` reverses that expectation; `skip` reports an entry without running it, and `only` selects focused entries. `suite` prefixes names and provides the services written in it to its test bodies; `each` contributes one test for each written case. The runner compiles the collection once and runs each selected test in a fresh started instance (§B.1). With no configured collection, no tests run.
 - **Host exports**: the functions named in `[wasm].exports` (§2.6) of the package that is compiled. The `[wasm]` of other packages is not used. They must be in the exports of their module. A host export has one shape, its parameter data has positions only, and its parameters and value must be types that the host can take (§10.3).
 
-**Platform services.** At an entry point, the platform of the target gives these services: the host services of its table (§9.7), `Assert` (§9.6), `Scope` (§9.5), `Root`, `Owner` and `Await` (§9.11), `Runner` and `Scheduler` (§9.9), `Target` (§9.7), and a top-level `Fail` (§9.3). For the program entry and tests, that `Fail` takes any error, and an error that gets to it stops the program or fails the test. For a host export, it takes only an error type that the host can take, and the error is given to the host (Appendix B). Every other service is given by i code in the entry. A program built for targets that need different services has one entry for each such target (§2.6).
+**Platform services.** At an entry point, the platform of the target gives these services: the host services of its table (§9.7), `Assert` (§9.6), `Root`, `Owner` and `Await` (§9.11), `Runner` and `Scheduler` (§9.9), `Target` (§9.7), and a top-level `Fail` (§9.3). For the program entry and tests, that `Fail` takes any error, and an error that gets to it stops the program or fails the test. For a host export, it takes only an error type that the host can take, and the error is given to the host (Appendix B). Every other service is given by i code in the entry. A program built for targets that need different services has one entry for each such target (§2.6).
 
 The need of an entry point, after what its own code provides, may have only services that the platform of the target gives. Any other service is the compile error E0523, "`T` is not provided by the target `t`", also when the program catches every error of the operations that need `T`. A check with no target checks the shape and the types of the entry, but not its need (§2.6.2).
 
