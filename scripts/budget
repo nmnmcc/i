@@ -5,9 +5,11 @@
 
 Times three debug builds of the whole workspace (`cargo build --locked`):
 
-  clean  from an empty target directory (`cargo clean` first). ccache keeps
-         Binaryen's C++ objects, so with a warm ccache this is the Rust code;
-         the first build on a new machine also compiles Binaryen.
+  clean  from an empty target directory (`cargo clean` first), but for
+         ilang-binaryen: it is built first, and not timed. Its C++ takes from
+         20 s (ccache warm) to 9 minutes (ccache cold, the first build on a
+         machine), so with it the time would say more about ccache than
+         about our code.
   leaf   after a change to crates/ilang-cli, the crate at the top of the graph
   low    after a change to crates/ilang-syntax, the crate at the bottom of it
 
@@ -68,6 +70,8 @@ def main():
         subprocess.run(['cargo', 'clean', '--quiet'], cwd=ROOT, check=True)
 
     times = {}
+    print('budget: ilang-binaryen (not timed)', flush=True)
+    build('-p', 'ilang-binaryen')
     print('budget: clean build', flush=True)
     times['clean'] = build('--timings')
     for name, path in CHANGED.items():

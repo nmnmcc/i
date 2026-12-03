@@ -73,7 +73,7 @@ times three debug builds of the whole workspace:
 
 | Build | Budget on the CI runner |
 | --- | ---: |
-| Clean build (Binaryen's C++ comes from ccache) | 1200 s |
+| Clean build of the Rust code (Binaryen is built first, not timed) | 1200 s |
 | Build after a change to `crates/ilang-cli` | 120 s |
 | Build after a change to `crates/ilang-syntax` | 300 s |
 
