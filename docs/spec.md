@@ -1898,53 +1898,27 @@ generator to get more values. This is not a cryptographic generator. Different
 streams need not have disjoint outputs, and their finite states can collide.
 
 The algorithm is SplitMix, by Steele, Lea and Flood
-([OOPSLA 2014](https://gee.cs.oswego.edu/dl/papers/oopsla14.pdf)), using the
-`mkSMGen`, `nextWord64`, and `splitSMGen` variant of
+([OOPSLA 2014](https://gee.cs.oswego.edu/dl/papers/oopsla14.pdf)), in the
+`mkSMGen`, `nextWord64` and `splitSMGen` variant of
 [splitmix 0.1.3.1](https://hackage-content.haskell.org/package/splitmix-0.1.3.1/docs/src/System.Random.SplitMix.html).
-Its exact operations are as follows. Let W = 2^64. Shifts are unsigned, and
-additions and multiplications reduce modulo W. M(x) applies xor-shift 33,
-multiply by 0xff51afd7ed558ccd, xor-shift 33, multiply by 0xc4ceb9fe1a85ec53,
-then xor-shift 33. V(x) applies xor-shift 30, multiply by 0xbf58476d1ce4e5b9,
-xor-shift 27, multiply by 0x94d049bb133111eb, then xor-shift 31. G(x) sets
-the low bit of V(x) to give z; if popcount(z xor (z >> 1)) < 24, it gives
-z xor 0xaaaaaaaaaaaaaaaa, otherwise z.
+Its exact steps fix every value that these functions give. They are in the
+documentation of `Generator` in `stdlib/src/random.i`, not here. These are
+the rules that a program sees:
 
-`from_seed` reduces its arbitrary Int seed by Euclidean remainder modulo W to
-n in 0..W-1. Seeds differing by W give the same generator. Its initial state is
-(M(n), G(n + 0x9e3779b97f4a7c15)), with empty history and draw index zero.
-A state (s, gamma) draws M(s + gamma), then becomes (s + gamma, gamma).
-`word` gives this word in 0..W-1 and increments the draw index. Native splitting
-gives continuation (s + 2*gamma, gamma) and child
-(M(s + gamma), G(s + 2*gamma)).
-
-The public derivations navigate this native split tree. Define fork(h) by
-native-splitting h into (rest, a), then native-splitting rest into (_, b), and
-returning the two children (a, b). Each bit 0 or 1 selects that fork child,
-using the entire current state. Give the split step S(1) code 00 and S(2) code
-01. For a positive index i, give the path step P(i) code 1 followed by Elias
-gamma(i): put k-1 zeros before the k-bit binary representation of i. Thus
-P(1) = 11, P(2) = 1010, and P(3) = 1011. These codes are prefix-free.
-
-`split` returns the generators reached by S(1) and S(2). `at_path` follows
-P(i) for each successive list element. Each derivation appends the tagged step
-and the previous draw index to the history and resets its draw index to zero.
-Derivation after a draw therefore differs from derivation of its input.
-Consecutive path components behave the same whether given in one `at_path`
-call or several. `at_path(g, [])` is g. Path and split steps are distinct,
-including for arbitrarily large Int indices; scheduling never selects bits.
-
-`int(g, below)` requires below > 0, including arbitrary-size bounds. Otherwise
-it raises `InvalidBound(below)` without a draw. Use the least k with W^k >= below,
-at least one. Draw k words in least-significant-first order to form u. Let
-limit = W^k - (W^k % below). Reject u >= limit and draw another group. Give
-u % below and the generator after every accepted and rejected draw. This
-avoids modulo bias under the uniform word model. `float` draws one word u and
-gives floor(u / 2^11) / 2^53 as a Float, with that word's next generator. Its
-result is in [0, 1); at most 53 bits enter the conversion.
-
-`at_path(g, path)` requires every index to be strictly positive. Otherwise it
-raises `InvalidPath(path)` without a draw or derivation, carrying the whole
-supplied path.
+- `from_seed` takes any Int. Seeds that differ by 2^64 give the same
+  generator.
+- `word` gives an Int from 0 to 2^64 − 1.
+- `int(g, below)` gives an Int from 0 to `below` − 1, with no modulo bias
+  when the words are uniform, also for an Int bound of any size. It requires
+  `below > 0`; if not, it raises `InvalidBound(below)` without a draw.
+- `float` gives a Float from one word, at least 0 and less than 1.
+- `split` and `at_path` make new generators. A generator made after a draw
+  is not the one made from the input before the draw. Path steps give the
+  same generator in one `at_path` call or in several, `at_path(g, [])` is
+  `g`, and a path step is never a split step, also for an index of any size.
+- `at_path(g, path)` requires every index to be more than 0; if not, it
+  raises `InvalidPath(path)`, with the whole path, without a draw or a new
+  generator.
 
 ### 9.11 Requests
 
