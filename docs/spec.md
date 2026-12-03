@@ -2279,24 +2279,31 @@ These ordinary functions use the services described in §9.7; their definitions 
 #### Parsing and conversion errors
 
 `i/int`, `i/float` and `i/bit_array` are ordinary libraries, not host
-service libraries. Their text parsing and byte decoding report a failure
-with a record that names the position. Offsets are UTF-8 byte offsets into
-the input text; `reason` is one of the strings listed.
+service libraries. A failure of one of their operations, as parsing,
+decoding or an arithmetic domain error, raises the error type of its
+module: `int.IntError`, `float.FloatError` or `bit_array.BitArrayError`.
 
-| Function | Type | Reasons |
-|---|---|---|
-| `int.parse` | `(String) <- (Fail(int.IntError)) -> Int` | `"empty"`, `"missing digits"`, `"invalid digit"`, `"digit out of range for base"` |
-| `int.parse_base` | `(String, Int) <- (Fail(int.IntError)) -> Int` | the `int.parse` reasons and `"base out of range"` |
-| `float.parse` | `(String) <- (Fail(float.FloatError)) -> Float` | `"empty"`, `"missing digits"`, `"missing point"`, `"invalid character"`, `"overflow"` |
-| `bit_array.base16_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid digit"`, `"missing digit"` |
-| `bit_array.base64_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid character"`, `"incomplete group"`, `"bad padding"` |
-| `bit_array.base64_url_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid character"`, `"incomplete group"`, `"bad padding"` |
+- Each of the three has the data `(operation, input, reason)`: `operation`
+  names the function that failed, `input` is what it was given, and
+  `reason` is a closed sum of reasons that the module defines.
+- A position in the input is not a part of the error. It is data of the
+  reasons that have one, as a UTF-8 byte offset `offset = Int`.
+- No error of the standard library is `()`.
 
-`int.IntError`, `float.FloatError` and `bit_array.BitArrayError` all have the
-data `(offset = Int, reason = String)`. Arithmetic domain failures in `int` and
-`float`, and `bit_array.to_string`, `bit_array.slice` and `list.strict_zip`,
-keep `()`: the operation itself names the domain and there is no input
-position to report.
+The documentation of each module (`stdlib/src/int.i`, `stdlib/src/float.i`,
+`stdlib/src/bit_array.i`) lists its reasons and the operations that raise
+each of them; this document does not give the list again.
+
+| Function | Type |
+|---|---|
+| `int.parse` | `(String) <- (Fail(int.IntError)) -> Int` and `(String, Int) <- (Fail(int.IntError)) -> Int`, where the `Int` is the base |
+| `float.parse` | `(String) <- (Fail(float.FloatError)) -> Float` |
+| `bit_array.base16_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` |
+| `bit_array.base64_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` |
+| `bit_array.base64_url_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` |
+
+In the same way, `list.zip_exact` raises `list.ListError` when its two lists
+have different lengths.
 
 ## 10. The host boundary
 
