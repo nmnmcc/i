@@ -418,8 +418,7 @@ fn disjoint_comparisons_are_warnings_in_check_and_test() {
 }
 
 /// An import circle is the one error, also in a package whose tests use the
-/// test macros: the macro step does not check the modules it did not expand
-/// (B13, §2.1).
+/// test macros: the macro step does not check the modules it did not expand.
 #[test]
 fn an_import_circle_is_the_one_error_with_test_macros() {
     let dir = tempfile::tempdir().unwrap();

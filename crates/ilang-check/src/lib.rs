@@ -183,7 +183,7 @@ impl Clone for Parsed {
 ///
 /// The modules keep the order of the graph, whatever order they are reached
 /// in, so module ids and diagnostics are deterministic. An import circle in
-/// them is an error of this step (§2.1), so no later step sees one.
+/// them is an error of this step, so no later step sees one.
 pub fn parse(graph: &PackageGraph) -> (Vec<Parsed>, Vec<Diagnostic>) {
     let Some(root) = graph.root else {
         return parse_all(graph);
@@ -332,8 +332,8 @@ pub fn parse_all(graph: &PackageGraph) -> (Vec<Parsed>, Vec<Diagnostic>) {
 
 /// The module that an import written in a module of `from` names: its
 /// package and its path. The first name is the package's own name or one of
-/// its dependency names; a dev-dependency only in a module under `test/`
-/// (§2.1). `None` when the first name names no loaded package.
+/// its dependency names; a dev-dependency only in a module under `test/`.
+/// `None` when the first name names no loaded package.
 pub fn import_module(
     graph: &PackageGraph,
     from: PackageId,
@@ -393,7 +393,7 @@ pub fn import_edges(graph: &PackageGraph, parsed: &[Parsed]) -> Vec<Vec<(usize, 
 }
 
 /// An error for each module in an import circle, at its first import into
-/// the circle (§2.1). Nothing after parsing runs on such a program.
+/// the circle. Nothing after parsing runs on such a program.
 fn import_circles(graph: &PackageGraph, parsed: &[Parsed]) -> Vec<Diagnostic> {
     let edges = import_edges(graph, parsed);
     let mut g = petgraph::graph::DiGraph::<usize, ()>::new();
