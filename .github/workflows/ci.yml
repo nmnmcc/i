@@ -77,21 +77,26 @@ env:
 # build. Roll back (restore the step, in the failing job only) when a job
 # fails with "No space left on device".
 #
-# A merge group does not write the caches: no other run can read the cache of
-# its short-lived branch, and its entries would push main's out of the 10 GB.
+# Only main writes the caches (`save-if: github.ref == 'refs/heads/main'`: a
+# push to main and the daily run); pull requests and merge groups only read
+# them. An entry is readable only by its own ref and by the refs that branch
+# from it, so the entry of a pull request helps only that pull request, and
+# the repository has 10 GB of caches in all: when every run wrote (2e01c275d),
+# the entries of pull requests pushed main's out, and jobs built cold. Now
+# every run reads one set, main's.
 #
 # Swatinem/rust-cache keeps the built dependencies and the ccache objects of
-# Binaryen, by job and Cargo.lock. Pushes to main, redesign and ci/** write it;
-# a run reads the caches of its own branch, of main and, for a pull request, of
-# its base branch (GitHub's cache scoping).
+# Binaryen, by job and Cargo.lock. A run reads the caches of its own branch
+# and of main (GitHub's cache scoping).
 #
 # The action hashes the lockfiles itself and appends that hash after its restore
 # prefix, so a Cargo.lock change restores the previous artifacts and rebuilds
-# only what changed. Do not put hashFiles('Cargo.lock') in `key:`: that moves
+# only what changed: a pull request that changes Cargo.lock still restores
+# main's entry. Do not put hashFiles('Cargo.lock') in `key:`: that moves
 # the hash into the prefix and turns every lock change into a cold build.
 #
 # The cache steps go through ./.github/actions/rust-cache, which retries a
-# restore that did not hit once, after 15 s (the cache service answers a
+# restore that did not hit once, after 45 s (the cache service answers a
 # restore over its download quota with HTTP 429 and Retry-After 8-42 s). The
 # retry and its outcome are recorded in the job summary.
 
@@ -152,7 +157,7 @@ jobs:
       - uses: ./.github/actions/rust-cache
         with:
           key: plan
-          save-if: ${{ github.event_name != 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # A failing ilang-shard command fails this job, and with it the run:
       # no matrix is ever empty.
       - name: Plan the shards
@@ -220,9 +225,7 @@ jobs:
           # The objects of Binaryen's C++ (see CMAKE_CXX_COMPILER_LAUNCHER in
           # devenv.nix).
           cache-directories: ~/.cache/ccache
-          # main and the long-lived work branches write the cache; every branch
-          # reads it.
-          save-if: ${{ github.event_name != 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the release i
         run: |
           devenv shell -- cargo build --release --locked -p ilang-cli
@@ -289,7 +292,7 @@ jobs:
           key: test-rest
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: ${{ github.event_name != 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the Rust lint
         if: fromJSON(needs.changes.outputs.changed).rust || fromJSON(needs.changes.outputs.changed).docs
         env:
@@ -359,7 +362,7 @@ jobs:
           key: test-check
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: ${{ github.event_name != 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the Rust tests
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks rust-test
       - uses: ./.github/actions/marker
@@ -411,7 +414,7 @@ jobs:
           key: test-value-types
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: ${{ github.event_name != 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the Rust tests
         env:
           CHECKS_TIMINGS: ${{ runner.temp }}/timings.jsonl
@@ -472,7 +475,7 @@ jobs:
           key: test-cli
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: ${{ github.event_name != 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the Rust tests
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks rust-test
       - uses: ./.github/actions/marker
@@ -523,7 +526,7 @@ jobs:
           key: test-spec
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: ${{ github.event_name != 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the spec suite
         env:
           CHECKS_TIMINGS: ${{ runner.temp }}/timings.jsonl
@@ -579,7 +582,7 @@ jobs:
           key: web
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: ${{ github.event_name != 'merge_group' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the JavaScript tests
         if: fromJSON(needs.changes.outputs.changed).rust
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks js
