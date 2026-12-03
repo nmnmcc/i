@@ -1,4 +1,4 @@
-# spec: 10.4
+# spec: 9.7
 # expect: pass
 # host-boundary §5.3: a group is open until `close`; `close` is idempotent.
 name = "app"

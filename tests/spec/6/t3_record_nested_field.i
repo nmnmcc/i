@@ -1,4 +1,4 @@
-// spec: 4.8, 4.9
+// spec: 4.1, 4.8
 // expect: pass
 (
 	main

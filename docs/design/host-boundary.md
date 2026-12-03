@@ -857,7 +857,7 @@ no retired name in `docs/spec.md`, `lib/`, `stdlib/`, `examples/`, `tests/`,
 
 Every row is a test file and an assertion, not a promise. New fixtures live
 under `tests/spec/10/` (syntax/product), `tests/spec/10.1/` (imports),
-`tests/spec/10.4/` (hostcall), plus `crates/ilang-check/tests/projects/` for
+`tests/spec/10.4/` (hostcall; the cases cite §9.7 until phase E gives them a section), plus `crates/ilang-check/tests/projects/` for
 project-level errors. Names are fixed here so the tests can be written in
 parallel with the implementation.
 

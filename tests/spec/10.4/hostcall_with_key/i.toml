@@ -1,4 +1,4 @@
-# spec: 10.4
+# spec: 9.7
 # expect: pass
 # host-boundary §5.1: with the key, both dispatcher modules compile.
 name = "app"
