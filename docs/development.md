@@ -71,15 +71,17 @@ pull request that goes over the compile-time budget fails, as one that
 fails a test does. `./scripts/checks budget` (it runs `scripts/budget`)
 times three debug builds of the whole workspace:
 
-| Build | Budget on the CI runner |
-| --- | ---: |
-| Clean build of the Rust code (Binaryen is built first, not timed) | 1200 s |
-| Build after a change to `crates/ilang-cli` | 120 s |
-| Build after a change to `crates/ilang-syntax` | 300 s |
+| Build | Measured on the CI runner (2026-12-04) | Budget |
+| --- | ---: | ---: |
+| Clean build of the Rust code (Binaryen is built first, not timed) | 226 s | 340 s |
+| Build after a change to `crates/ilang-cli` | 2.5 s | 15 s |
+| Build after a change to `crates/ilang-syntax` | 13.9 s | 30 s |
 
 The budgets are for the CI runner (`ubuntu-24.04`, 4 cores), which runs
-without debug information and without incremental builds; they are the
-times measured there, with headroom. CI runs the check in the job
+without debug information and without incremental builds. They are the
+times measured there times about 1.5, because two runners of the same kind
+differ by about a third. When a change makes the builds faster, take the
+budgets down with it. CI runs the check in the job
 `build (compile-time budget)`, and keeps Cargo's report of the time of each
 crate as the artifact `cargo-timings`. On your machine the times are
 different; compare a change with `main` on the same machine, not with the
