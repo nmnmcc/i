@@ -632,7 +632,7 @@ test("modulo_by_zero_test", () {
 test("modulo_positive_test", () {
 	assert(
 		fail.catch(() { float.modulo(13.3, 3.3) })
-			|> result.unwrap(0.0)
+			|> result.unwrap(default = 0.0)
 			|> float.loosely_equals(0.1, 0.001),
 	)
 	()
@@ -641,7 +641,7 @@ test("modulo_positive_test", () {
 test("modulo_negative_dividend_test", () {
 	assert(
 		fail.catch(() { float.modulo(-.13.3, 3.3) })
-			|> result.unwrap(0.0)
+			|> result.unwrap(default = 0.0)
 			|> float.loosely_equals(3.2, 0.001),
 	)
 	()
@@ -650,7 +650,7 @@ test("modulo_negative_dividend_test", () {
 test("modulo_negative_divisor_test", () {
 	assert(
 		fail.catch(() { float.modulo(13.3, -.3.3) })
-			|> result.unwrap(0.0)
+			|> result.unwrap(default = 0.0)
 			|> float.loosely_equals(-.3.2, 0.001),
 	)
 	()
@@ -659,7 +659,7 @@ test("modulo_negative_divisor_test", () {
 test("modulo_both_negative_test", () {
 	assert(
 		fail.catch(() { float.modulo(-.13.3, -.3.3) })
-			|> result.unwrap(0.0)
+			|> result.unwrap(default = 0.0)
 			|> float.loosely_equals(-.0.1, 0.001),
 	)
 	()
@@ -723,7 +723,7 @@ test("subtract_negative_result_test", () {
 test("logarithm_one_test", () {
 	assert(
 		fail.catch(() { float.logarithm(1.0) })
-			|> result.unwrap(1.0)
+			|> result.unwrap(default = 1.0)
 			|> float.loosely_equals(0.0, 0.001),
 	)
 	()
@@ -732,7 +732,7 @@ test("logarithm_one_test", () {
 test("logarithm_e_test", () {
 	assert(
 		fail.catch(() { float.logarithm(2.718281828459045) })
-			|> result.unwrap(0.0)
+			|> result.unwrap(default = 0.0)
 			|> float.loosely_equals(1.0, 0.001),
 	)
 	()
@@ -741,7 +741,7 @@ test("logarithm_e_test", () {
 test("logarithm_ten_test", () {
 	assert(
 		fail.catch(() { float.logarithm(10.0) })
-			|> result.unwrap(0.0)
+			|> result.unwrap(default = 0.0)
 			|> float.loosely_equals(2.302585092994046, 0.001),
 	)
 	()
@@ -750,7 +750,7 @@ test("logarithm_ten_test", () {
 test("logarithm_hundred_test", () {
 	assert(
 		fail.catch(() { float.logarithm(100.0) })
-			|> result.unwrap(0.0)
+			|> result.unwrap(default = 0.0)
 			|> float.loosely_equals(4.605170185988092, 0.001),
 	)
 	()
@@ -759,7 +759,7 @@ test("logarithm_hundred_test", () {
 test("logarithm_half_test", () {
 	assert(
 		fail.catch(() { float.logarithm(0.5) })
-			|> result.unwrap(0.0)
+			|> result.unwrap(default = 0.0)
 			|> float.loosely_equals(-.0.6931471805599453, 0.001),
 	)
 	()
@@ -768,7 +768,7 @@ test("logarithm_half_test", () {
 test("logarithm_tenth_test", () {
 	assert(
 		fail.catch(() { float.logarithm(0.1) })
-			|> result.unwrap(0.0)
+			|> result.unwrap(default = 0.0)
 			|> float.loosely_equals(-.2.3025850929940455, 0.001),
 	)
 	()
@@ -797,7 +797,10 @@ test("logarithm_negative_tenth_error_test", () {
 test("exponential_zero_test", () {
 	assert(
 		float.loosely_equals(
-			result.unwrap(fail.catch(() { float.exponential(0.0) }), 0.0),
+			result.unwrap(
+				fail.catch(() { float.exponential(0.0) }),
+				default = 0.0,
+			),
 			1.0,
 			0.001,
 		),
@@ -808,7 +811,10 @@ test("exponential_zero_test", () {
 test("exponential_one_test", () {
 	assert(
 		float.loosely_equals(
-			result.unwrap(fail.catch(() { float.exponential(1.0) }), 0.0),
+			result.unwrap(
+				fail.catch(() { float.exponential(1.0) }),
+				default = 0.0,
+			),
 			2.718281828459045,
 			0.001,
 		),
@@ -819,7 +825,10 @@ test("exponential_one_test", () {
 test("exponential_two_test", () {
 	assert(
 		float.loosely_equals(
-			result.unwrap(fail.catch(() { float.exponential(2.0) }), 0.0),
+			result.unwrap(
+				fail.catch(() { float.exponential(2.0) }),
+				default = 0.0,
+			),
 			7.38905609893065,
 			0.001,
 		),
@@ -830,7 +839,10 @@ test("exponential_two_test", () {
 test("exponential_negative_one_test", () {
 	assert(
 		float.loosely_equals(
-			result.unwrap(fail.catch(() { float.exponential(-.1.0) }), 0.0),
+			result.unwrap(
+				fail.catch(() { float.exponential(-.1.0) }),
+				default = 0.0,
+			),
 			0.36787944117144233,
 			0.001,
 		),
@@ -841,7 +853,10 @@ test("exponential_negative_one_test", () {
 test("exponential_five_test", () {
 	assert(
 		float.loosely_equals(
-			result.unwrap(fail.catch(() { float.exponential(5.0) }), 0.0),
+			result.unwrap(
+				fail.catch(() { float.exponential(5.0) }),
+				default = 0.0,
+			),
 			148.4131591025766,
 			0.001,
 		),
@@ -852,7 +867,10 @@ test("exponential_five_test", () {
 test("exponential_negative_five_test", () {
 	assert(
 		float.loosely_equals(
-			result.unwrap(fail.catch(() { float.exponential(-.5.0) }), 0.0),
+			result.unwrap(
+				fail.catch(() { float.exponential(-.5.0) }),
+				default = 0.0,
+			),
 			0.006737946999085467,
 			0.001,
 		),
@@ -863,7 +881,10 @@ test("exponential_negative_five_test", () {
 test("exponential_small_test", () {
 	assert(
 		float.loosely_equals(
-			result.unwrap(fail.catch(() { float.exponential(0.000001) }), 0.0),
+			result.unwrap(
+				fail.catch(() { float.exponential(0.000001) }),
+				default = 0.0,
+			),
 			1.0000010000005,
 			0.001,
 		),
@@ -874,7 +895,10 @@ test("exponential_small_test", () {
 test("exponential_large_negative_test", () {
 	assert(
 		float.loosely_equals(
-			result.unwrap(fail.catch(() { float.exponential(-.100.0) }), 0.0),
+			result.unwrap(
+				fail.catch(() { float.exponential(-.100.0) }),
+				default = 0.0,
+			),
 			3.720075976020836e-44,
 			0.001,
 		),

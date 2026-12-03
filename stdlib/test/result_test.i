@@ -99,12 +99,12 @@ test("try_ok_to_error_test", () {
 })
 
 test("unwrap_ok_test", () {
-	assert(result.unwrap(Ok(1), 50) == 1)
+	assert(result.unwrap(Ok(1), default = 50) == 1)
 	()
 })
 
 test("unwrap_error_test", () {
-	assert(result.unwrap(Error("nope"), 50) == 50)
+	assert(result.unwrap(Error("nope"), default = 50) == 50)
 	()
 })
 
@@ -119,53 +119,56 @@ test("unwrap_error_ok_test", () {
 })
 
 test("lazy_unwrap_ok_test", () {
-	assert(result.lazy_unwrap(Ok(1), () { 50 }) == 1)
+	assert(result.unwrap(Ok(1), make = () { 50 }) == 1)
 	()
 })
 
 test("lazy_unwrap_error_test", () {
-	assert(result.lazy_unwrap(Error("nope"), () { 50 }) == 50)
+	assert(result.unwrap(Error("nope"), make = () { 50 }) == 50)
 	()
 })
 
 test("or_ok_ok_test", () {
-	assert(result.or(Ok(1), Ok(2)) == Ok(1))
+	assert(result.or(Ok(1), other = Ok(2)) == Ok(1))
 	()
 })
 
 test("or_ok_error_test", () {
-	assert(result.or(Ok(1), Error("Error 2")) == Ok(1))
+	assert(result.or(Ok(1), other = Error("Error 2")) == Ok(1))
 	()
 })
 
 test("or_error_ok_test", () {
-	assert(result.or(Error("Error 1"), Ok(2)) == Ok(2))
+	assert(result.or(Error("Error 1"), other = Ok(2)) == Ok(2))
 	()
 })
 
 test("or_error_error_test", () {
-	assert(result.or(Error("Error 1"), Error("Error 2")) == Error("Error 2"))
+	assert(
+		result.or(Error("Error 1"), other = Error("Error 2")) ==
+			Error("Error 2"),
+	)
 	()
 })
 
 test("lazy_or_ok_ok_test", () {
-	assert(result.lazy_or(Ok(1), () { Ok(2) }) == Ok(1))
+	assert(result.or(Ok(1), make = () { Ok(2) }) == Ok(1))
 	()
 })
 
 test("lazy_or_ok_error_test", () {
-	assert(result.lazy_or(Ok(1), () { Error("Error 2") }) == Ok(1))
+	assert(result.or(Ok(1), make = () { Error("Error 2") }) == Ok(1))
 	()
 })
 
 test("lazy_or_error_ok_test", () {
-	assert(result.lazy_or(Error("Error 1"), () { Ok(2) }) == Ok(2))
+	assert(result.or(Error("Error 1"), make = () { Ok(2) }) == Ok(2))
 	()
 })
 
 test("lazy_or_error_error_test", () {
 	assert(
-		result.lazy_or(Error("Error 1"), () { Error("Error 2") }) ==
+		result.or(Error("Error 1"), make = () { Error("Error 2") }) ==
 			Error("Error 2"),
 	)
 	()
@@ -320,4 +323,16 @@ test("error_union_test", () {
 		{ x > 0 } |> (True()) { Error(0) } & (False()) { Error("negative") }
 	})
 	assert(r == Error(0))
+})
+
+test("make_is_called_only_for_error_test", () {
+	assert(result.unwrap(Ok(1), make = () { panic("unreachable") }) == 1)
+	assert(result.or(Ok(1), make = () { panic("unreachable") }) == Ok(1))
+})
+
+test("make_keeps_the_needs_of_its_function_test", () {
+	raised : Result(Int, String) = fail.catch(() {
+		result.unwrap(Error(()), make = () { fail.raise("error") })
+	})
+	assert(raised == Error("error"))
 })

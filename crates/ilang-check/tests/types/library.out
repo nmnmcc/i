@@ -96,17 +96,11 @@ i/bits.write_little : (Int, Int, List(BitArray)) -> List(BitArray)
 i/bits.reverse : (List(BitArray), List(BitArray)) -> List(BitArray)
 i/bits.min : (Int, Int) -> Int
 i/bool.not : (Bool) -> Bool
-i/bool.and : (Bool, Bool) -> Bool
-i/bool.or : (Bool, Bool) -> Bool
 i/bool.xor : (Bool, Bool) -> Bool
-i/bool.nand : (Bool, Bool) -> Bool
-i/bool.nor : (Bool, Bool) -> Bool
-i/bool.exclusive_nor : (Bool, Bool) -> Bool
+i/bool.xnor : (Bool, Bool) -> Bool
 i/bool.to_string : (Bool) -> String
 i/bool.to_int : (Bool) -> Int
 i/bool.compare : (Bool, Bool) -> Order
-i/bool.guard : (Bool, A, () <- N -> A) <- N -> A
-i/bool.lazy_guard : (Bool, () <- N -> A, () <- N -> A) <- N -> A
 i/calendar.is_leap_year : (Int) -> Bool
 i/calendar._days_in_month_result : (Int, Int) -> Result(Int, CalendarError)
 i/calendar._date_result : (Int, Int, Int) -> Result(Date, CalendarError)
@@ -843,10 +837,12 @@ i/option.is_none : (Option(A)) -> Bool
 i/option.map : (Option(A), (A) <- N -> B) <- N -> Option(B)
 i/option.then : (Option(A), (A) <- N -> Option(B)) <- N -> Option(B)
 i/option.flatten : (Option(Option(A))) -> Option(A)
-i/option.unwrap : (Option(A), A) -> A
-i/option.lazy_unwrap : (Option(A), () <- N -> A) <- N -> A
-i/option.or : (Option(A), Option(A)) -> Option(A)
-i/option.lazy_or : (Option(A), () <- N -> Option(A)) <- N -> Option(A)
+i/option.unwrap%g0 : (Option(A), A) -> A
+i/option.unwrap%g1 : (Option(A), () <- N -> A) <- N -> A
+i/option.unwrap : { (Option(A), default = A) | (Option(A), make = () <- N -> A) } <- N -> A
+i/option.or%g0 : (Option(A), Option(A)) -> Option(A)
+i/option.or%g1 : (Option(A), () <- N -> Option(A)) <- N -> Option(A)
+i/option.or : { (Option(A), other = Option(A)) | (Option(B), make = () <- N -> Option(B)) } <- N -> Option(A | B)
 i/option.to_result : (Option(A), B) -> Result(A, B)
 i/option.from_result : (Result(A, B)) -> Option(A)
 i/option.all : (List(Option(A))) -> Option(List(A))
@@ -860,14 +856,12 @@ i/order.to_int : (Order) -> Int
 i/order.compare : (Order, Order) -> Order
 i/order.max : (Order, Order) -> Order
 i/order.min : (Order, Order) -> Order
-i/order.break_tie : (Order, Order) -> Order
-i/order.lazy_break_tie : (Order, () <- N -> Order) <- N -> Order
+i/order.break_tie%g0 : (Order, Order) -> Order
+i/order.break_tie%g1 : (Order, () <- N -> Order) <- N -> Order
+i/order.break_tie : { (Order, next = Order) | (Order, make = () <- N -> Order) } <- N -> Order
 i/order.is_less : (Order) -> Bool
 i/order.is_equal : (Order) -> Bool
 i/order.is_greater : (Order) -> Bool
-i/pair.new : (A, B) -> (A, B)
-i/pair.first : ((A, B)) -> A
-i/pair.second : ((A, B)) -> B
 i/pair.swap : ((A, B)) -> (B, A)
 i/pair.map_first : ((A, B), (A) <- N -> C) <- N -> (C, B)
 i/pair.map_second : ((A, B), (B) <- N -> C) <- N -> (A, C)
@@ -1135,12 +1129,14 @@ i/result.map : (Result(A, B), (A) <- N -> C) <- N -> Result(C, B)
 i/result.map_error : (Result(A, B), (B) <- N -> C) <- N -> Result(A, C)
 i/result.then : (Result(A, B), (A) <- N -> Result(C, B)) <- N -> Result(C, B)
 i/result.flatten : (Result(Result(A, B), B)) -> Result(A, B)
-i/result.unwrap : (Result(A, B), A) -> A
-i/result.lazy_unwrap : (Result(A, B), () <- N -> A) <- N -> A
+i/result.unwrap%g0 : (Result(A, B), A) -> A
+i/result.unwrap%g1 : (Result(A, B), () <- N -> A) <- N -> A
+i/result.unwrap : { (Result(A, B), default = A) | (Result(A, C), make = () <- N -> A) } <- N -> A
 i/result.unwrap_error : (Result(A, B), B) -> B
 i/result.unwrap_both : (Result(A, A)) -> A
-i/result.or : (Result(A, B), Result(A, B)) -> Result(A, B)
-i/result.lazy_or : (Result(A, B), () <- N -> Result(A, B)) <- N -> Result(A, B)
+i/result.or%g0 : (Result(A, B), Result(A, B)) -> Result(A, B)
+i/result.or%g1 : (Result(A, B), () <- N -> Result(A, B)) <- N -> Result(A, B)
+i/result.or : { (Result(A, B), other = Result(A, B)) | (Result(C, D), make = () <- N -> Result(C, D)) } <- N -> Result(A | C, B | D)
 i/result.all : (List(Result(A, B))) -> Result(List(A), B)
 i/result.partition : (List(Result(A, B))) -> (List(A), List(B))
 i/result.values : (List(Result(A, B))) -> List(A)

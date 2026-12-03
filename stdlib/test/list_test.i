@@ -7,7 +7,6 @@
 	float = i/float
 	int = i/int
 	list = (Continue, Stop) = i/list
-	pair = i/pair
 	string = i/string
 	order = (Less, Equal, Greater) = i/order
 	option = (Some, None) = i/option
@@ -269,7 +268,10 @@ test("map2_equal_length_test", () {
 })
 
 test("map2_pair_test", () {
-	assert(list.map2([1, 2, 3], ["1", "2"], pair.new) == [(1, "1"), (2, "2")])
+	assert(
+		list.map2([1, 2, 3], ["1", "2"], (a, b) { (a, b) }) ==
+			[(1, "1"), (2, "2")],
+	)
 	()
 })
 
