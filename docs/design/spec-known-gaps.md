@@ -52,7 +52,6 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 
 | ID | Sev | One line | Rule | Owner | Status | Repro |
 |---|---|---|---|---|---|---|
-| B1 | S1 | With two or more workers, cancellation whose final blocks hangs the run instead of `panic("task: deadlock")` | §9.9 l.1947 | runtime | open | gated child whose final does `sync(never())`; `timeout 300 i run` → rc=124; `I_WORKERS=1` → deadlock panic |
 | B4 | S2 | `i check` passes an entry whose need nobody provides; only build/run reports E0523 | §9.2 | check | open | `main` calls a function needing `Clock`; `i check` exit 0, `i run` E0523 |
 | B5 | S3 | Negative floats print `-1.5`/`-0.0` instead of `-.1.5`/`-.0.0` | §11.8 | runtime | open | `core.inspect(-.1.5)` → `-1.5` (this is SX16) |
 | B6 | S3 | `.0` on a labelled value is E0512 | §6.7 | check | open | `Pair = (Int, Int)`; `Pair(1, 2).0` → E0512 |
