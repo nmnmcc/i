@@ -16,6 +16,10 @@
     pkgs.python3
     pkgs.wasmtime
     pkgs.wasm-tools
+  ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
+    # Instruction counts for scripts/bench-instructions (the release 1.0
+    # budgets).
+    pkgs.perf
   ];
 
   env = {
