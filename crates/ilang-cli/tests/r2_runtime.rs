@@ -136,7 +136,7 @@ main = () {
 }
 
 /// A task that parks forever in a final must stop the entry run with the
-/// deadlock panic at every worker count (§9.9). Its record stays adopted by
+/// deadlock panic at every worker count. Its record stays adopted by
 /// worker 0 until the task ends, but an adopted record is not progress by
 /// itself: with two or more workers the entry run waited for its own parked
 /// task forever instead of reporting the deadlock (B1).
