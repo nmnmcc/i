@@ -1,0 +1,102 @@
+# Release 1.0: target and order of work
+
+State on 2026-11-24, against main `6a60cc291` (after #81). This file is the one
+definition of "done" for 1.0. A work item that is not listed here does not
+block 1.0. A change to this list is a commit to this file.
+
+## What 1.0 promises
+
+1.0 is a compatibility promise, not a feature list or a speed claim. After 1.0,
+a correct program keeps compiling and keeps its documented behavior throughout
+the major version (spec §2.7, [std-v3 §4.1](std-v3.md#41-marks-and-promises)).
+Undocumented performance is not part of the promise.
+
+The order of work follows from that. Things that cannot change after 1.0
+without a major version come first: syntax, typing rules, the names, shapes
+and errors of stable library items, and value representations that equality
+or the host ABI can observe. Things that can change in a 1.x patch or minor come
+last or after 1.0: speed, diagnostics wording, new modules and new functions.
+
+## Decisions
+
+Each decision is marked **default**. The owner can replace a default by
+editing this section. Work starts on the defaults.
+
+1. **Stable library set (default).** Only these modules are `stable` in 1.0:
+   `option`, `result`, `order`, `pair`, `bool`, `list`, `int`, `float`,
+   `string`, `bit_array`, `json`, `fail`. Every other shipped module is
+   released in 1.0 as `experimental` (std-v3 §4.1 allows this).
+   `dict`, `set` and `sequence` stay experimental while their representation
+   equality is reviewed.
+2. **Tasks and HTTP are experimental (default).** `task`, `deferred`, `queue`,
+   `semaphore`, `stream`, `http`, `fetch`, `net` and `tls` ship in 1.0 as
+   `experimental`. Making them stable roughly doubles the library work and is
+   1.x work.
+3. **New std-v3 modules are deferred (default).** The modules in std-v3 §3
+   that do not exist on main (`pubsub`, `latch`, `fiber_set`, `concurrent`,
+   `test_clock`, `sink`, `bytes`, `unicode`, `decimal`, `config`,
+   `http_client`, `http_server`, `terminal`, `cause`, `metric`, `trace`,
+   `cache`, `batch`, `kv`, `test_services`) are not 1.0 work.
+4. **Performance budgets (default).** The numbers in
+   [Performance budgets](#performance-budgets) are the ones 1.0 is checked
+   against. Work that does not move a number over its budget waits for 1.x.
+
+## Gates
+
+1.0 is released when every gate is green on one commit of main.
+
+| # | Gate | Check |
+|---|---|---|
+| G1 | No known advisory in the shipped dependency closure | `release.yml` audit job green |
+| G2 | No open S1 row in [spec-known-gaps.md](spec-known-gaps.md) | the file's S1 rows are all `fixed` or `not reproduced` |
+| G3 | Every export of `stdlib` has a stability mark; stable items reach only stable items | the mark check in CI (std-v3 §4.3 step 1 and 3) |
+| G4 | The stable set's breaking changes are done | the stable modules' std-v3 §3 rows are implemented; every changed head has a doc example |
+| G5 | Interface baseline exists | `i interface --project stdlib --version 1.0.0` produces the 1.0 interface file; later releases compare against it |
+| G6 | Performance budgets met | the table below, on the bench machine |
+| G7 | Targets work | `examples/` build and run on native, nodejs and wasi; js runs the pure examples |
+| G8 | Release dry run | `i publish 1.0.0 --dry-run --project stdlib` and a `v1.0.0-rc.N` tag through `release.yml` |
+
+## Performance budgets
+
+Budgets are set from the last recorded measurements in
+[performance.md](../performance.md) with headroom. A budget is a ceiling, not
+a goal; staying under it needs no further work for 1.0.
+
+| Measure | Last recorded | 1.0 budget |
+|---|---:|---:|
+| Peak RSS, `i test --project stdlib --opt 2` | 2.05 GiB | 4 GiB |
+| Peak RSS, `i test --project stdlib --opt 0` | 1.35 GiB | 3 GiB |
+| `list_sort`, 1M elements, `--opt 2` | 0.86 s | 1.5 s |
+| `equality`, `--opt 2` | 0.09 s | 0.3 s |
+| `dict_insert`, `--opt 2` | 0.45 s | 0.6 s |
+| Cold `i build` of `examples/hello`, `--opt 0` | not measured | measure in W1, then set |
+| Per-case fixed cost of the review corpus runner | ~0.9 s (inferred from `ci/costs.json`) | measure in W1, then set |
+
+Wall-time budgets are checked on one fixed machine, or with instruction counts
+where a cross-machine comparison is needed. Hosted CI runners differ by about a third
+between models for the same binary (performance.md, 2026-11-19), so their
+wall times are not budget evidence.
+
+## Order of work
+
+Each step is one or more small pull requests to main. No long-lived
+integration branch: a module's change merges on its own.
+
+| Step | Work | Gates | Estimate |
+|---|---|---|---|
+| W0 | Upgrade wasmtime `=50.0.0` to `=50.0.3` in the three crates; replace `rustls-pemfile` with `rustls-pki-types`' PEM reader | G1 | 1 day |
+| W1 | CI feedback: build `i` and the test binaries once and hand them to the shards as artifacts; review corpus and the Nix workflow move to the daily schedule; measure the two missing budgets | — | 2–3 days |
+| W2 | Stability marks on every module, using decisions 1–2; CI check for missing or contradictory marks and for stable items that reach experimental ones | G3 | 1–2 days |
+| W3 | Breaking changes for the stable set, one module per PR, in the order `fail`, `option`/`result`/`order`/`pair`/`bool`, `list`, `int`/`float`, `string`/`bit_array`, `json` | G4 | 1–2 weeks |
+| W4 | S1 rows of spec-known-gaps (B1a, B2, and any S1 found later) | G2 | 1 week, in parallel with W3 |
+| W5 | `i interface` as a read-only package command over the existing comparator in `crates/ilang-cli/src/commands/package.rs` | G5 | 2–3 days |
+| W6 | Check the budgets; work only on a measure that is over budget | G6 | depends on W1 |
+| W7 | Target matrix on `examples/`, release candidate, migration notes from 0.x | G7, G8 | 2–3 days |
+
+## Not 1.0 work
+
+- New modules (decision 3) and new functions in existing modules.
+- S3 and S4 rows of spec-known-gaps.
+- Performance work on a measure under its budget.
+- The std-v3 behavior notes file and the generated API list beyond what G3
+  and G5 need.
