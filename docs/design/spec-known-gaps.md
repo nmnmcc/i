@@ -85,13 +85,3 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | POLY1 | S3 | Written polymorphic unions are refused before name resolution | §4.6, §4.7 | syntax | open | `U = { <A>(A) -> A } \| { <B>(B) -> B }`, then `id : U = …` |
 | MP08 | S3 | Macro budget is charged on lowered statements/locals, not source nodes | §14.5 | macro | open | `depth(4000)` hits the frame limit |
 | DOC3 | S3 | `i build --target js/nodejs` writes no `.mjs`/`.d.ts`, no `ilang.js` section; `@js` is E0301 | §2.6.2, §B.6.1 | host | open | build one-file project for both targets |
-
-## A program that passes the checker and traps
-
-| ID | Sev | One line | Rule | Owner | Status | Repro |
-|---|---|---|---|---|---|---|
-| T8/F2 | S1 | A function written `<A>(x : A) -> A` whose body gives another type still lends callers the known type `A`; a selection can pick the wrong branch and trap | §4.7, §4.8 | check | open, not reproduced 2026-11-21 | `f = <A>(x : A) -> A { … 1 }` and `n : Int = choose(f("s"))` with a `{Int \| String}` branch |
-
-Two fixes are known for T8/F2: written parameters as rigid (rejects programs
-§4.7 accepts today) or no known type from the writable part (rejects nothing).
-It needs the owner; see `consistency-audit.md` A8.
