@@ -480,7 +480,7 @@ IntPart    = int_lit | "{" IntPart "}" .
 - A value type, directly or through names, may not occur in the data of a labelled type, an external or host declaration, or a need. Those types must be complete before inference.
 - A lowercase `name`, or `a.m` with a lowercase `m`, whatever `a` is, followed by `(` is a `TypeCall`: a macro call in the position of a type (§14.5), never a value type or a type application. It is a compile error when its name is not a macro. It is in the grammar, so a type with it is read in full.
 - `A | B` is a union, `A & B` is an intersection, and `A - B` is a difference (§4.4). `-` is stronger than `&`, and `&` is stronger than `|`.
-- `( … )` is a **data type** (§4.1). Its items are `T`, the next position, and `name = T`, a label. Positions come before labels, and a label may not occur twice. `()` is the data type of the empty data. A `:` in a type is a compile error: labels are written `name = T`, and a function type has no parameter names.
+- `( … )` is a **data type** (§4.1). Its items are all positions, `T`, or all labels, `name = T`; one data type does not have both (§4.1). A label may not occur twice. `()` is the data type of the empty data. A `:` in a type is a compile error: labels are written `name = T`, and a function type has no parameter names.
 - `( … ) -> R` is a function type whose parameter is that data type. `{ T } -> R` is a function type whose parameter is `T`: every member of `T`, after expanding names, must be a data type, and two members may not have one shape. This is the type of a function with several shapes (§4.6).
 - After every `:` that introduces a type, the grammar reads `Annot`, not `Type`: the annotation ends at any `|` outside brackets (`( )`, `{ }`, `< >`). In an `Annot`, an unbracketed function type also reads `Inter` for its result, recursively, instead of `Union`. Bracket contents read the full `Type` grammar. A union annotation is written `x : { A | B }`; a union result is written `f : (Int) -> { Int | String }`. In `f : (Int) -> Int | String = e`, the `|` ends the annotation, so this is a compile error. `&` and `-` keep their precedence. This one rule applies to declarations (§2.5), pattern annotations (§7.1), and service items (§6.8), whose types are further restricted there. In bit-array value and pattern segments, `:` introduces a `Format`, not a type (§8.1), and this rule does not apply.
 - In type positions that do not follow `:`, a function type goes as far to the right as it can: `(A) -> B | C` gives `B | C`. Type definitions `T = A | B`, `List((Int) -> Int | String)`, and data-type items `(x = Int | String)` are unchanged. `{ }` puts a type in a group: `{ (A) -> B } | C`, `(A) -> { (B) -> C } | D`.
@@ -497,7 +497,7 @@ Every type denotes a set of values. The union of two members of one type constru
 
 - Values of different type constructors are never the same.
 - Values of different forms of one type constructor, such as `List(Int)` and `List(String)`, may not be told apart at run time (§7.1).
-- **Data** is a finite map from keys to parts. A key is a position, counting from 0, or a label, a `name`. The **shape** of data is its number of positions and its set of labels. Data of one shape is one type constructor; data of different shapes are different type constructors. `()` is the empty data, of the empty shape.
+- **Data** is a finite map from keys to parts. Its keys are all positions, counting from 0, or all labels, each a `name`; data does not have both. The **shape** of data is its number of positions, or its set of labels. Data of one shape is one type constructor; data of different shapes are different type constructors. `()` is the empty data, of the empty shape.
 - Each labelled type (§4.3) is a type constructor of its own. Its values are never data, and data is never a value of a labelled type.
 - The values of a function type are functions. All function types are one type constructor.
 
@@ -706,7 +706,7 @@ Two types are **equal** when each is a subtype of the other. A value of a subtyp
 
 The function type `{ D } <- N -> A` has one parameter, the complete argument data type `D`; a **need** `N` after `<-`, the services that it takes from where it is called (§9.2); and a **value** `A` after `->`, the type of the value that it gives back. Errors are the need entry `Fail(E)` (§9.3), so `Effect<A, E, R>` of Effect-TS is `() <- (..R, Fail(E)) -> A`. With no `<-` part, the function needs nothing (§3).
 
-The shape of `D` is part of the type: its positions and its labels. There is no currying and there are no default parameters. `{ D1 | … | Dn } <- N -> A`, where the `Di` have different shapes, is the type of a function with several shapes (§6.12): calling it with data of the shape of `Di` needs that data to be in `Di`, and gives `A`. Such a type is a subtype of each of its shapes, `{ (Int) | (Int, Int) } -> R <: (Int) -> R`, so a function with several shapes may be given where a function of one of them is needed.
+The shape of `D` is part of the type: its number of positions, or its labels. There is no currying and there are no default parameters. `{ D1 | … | Dn } <- N -> A`, where the `Di` have different shapes, is the type of a function with several shapes (§6.12): calling it with data of the shape of `Di` needs that data to be in `Di`, and gives `A`. Such a type is a subtype of each of its shapes, `{ (Int) | (Int, Int) } -> R <: (Int) -> R`, so a function with several shapes may be given where a function of one of them is needed.
 
 When a metavariable already denotes complete argument data, braces put that
 type in a group; parentheses would add a position. Thus with `D = (Int, Int)`,
@@ -940,9 +940,9 @@ The type of an integer literal is its literal type (§4.2): `1` has the type `1`
 
 ### 6.4 Data
 
-`( … )` in an expression makes data (§4.1). Its items are `e`, the next position, counting from 0; `name = e`, a label; and `..e`, a spread. The type of the data is the data type with the type of each item at its key. Positions come before labels, and a label may not be given twice.
+`( … )` in an expression makes data (§4.1). Its items are `e`, the next position, counting from 0; `name = e`, a label; and `..e`, a spread. One data has positions or labels, not both, so its items, with the keys of its spreads, are all positions or all labels. The type of the data is the data type with the type of each item at its key. A label may not be given twice.
 
-- A spread `..e` needs a known type of `e` (§4.8) with exactly one member, which is a data type, or a labelled type whose constructor may be used here (§2.4). Its positions come next in the numbering, and its labels are added. A labelled item written after a spread may replace a label of that spread; any other repeated key is a compile error.
+- A spread `..e` needs a known type of `e` (§4.8) with exactly one member, which is a data type, or a labelled type whose constructor may be used here (§2.4). Its keys are of the same kind as the other items. Positions of a spread come next in the numbering; labels of a spread are added. A labelled item written after a spread may replace a label of that spread; any other repeated key is a compile error.
 - `( )` is not a scope: the items are worked out in the scope around the data, in the order written, and a label makes no name. So `(w = h, h = w)` swaps the outer `w` and `h`.
 - `()` is the empty data. `(e)` is data with one position; it is not `e`. `{ e }` puts an expression in a group (§6.10).
 - `d.k`, where `k` is a decimal, reads position `k`; `d.f` reads the label `f` (§4.8 rule 13).
@@ -1009,7 +1009,7 @@ The operators take values of literal types, because these are subtypes of `Int` 
 The unary operators `-` (Int) and `-.` (Float) are stronger than all binary operators. Calls, `.f`, and `.k` are stronger still. There is no operator for "not"; the function `core.not` (§13) does this.
 
 - Int and Float have different operators. One is never changed into the other without a function such as `core.to_float` (§13).
-- `a |> f` is `f(a)`, passing the one-position data `(a)`. `a |> f(b, port = 1)` is `f(a, b, port = 1)`: `a` is put in as position 0. `a |> f(..t)` is `f(a, ..t)`. The right side of `|>` must be a name, a call, or a chain (§6.12); anything else is a compile error that suggests a group. `|>` is weaker than every operator but `<-`, so its whole left side is its left operand: `a == b |> f` is `{ a == b } |> f`, and `x |> g == 2` is a compile error.
+- `a |> f` is `f(a)`, passing the one-position data `(a)`. `a |> f(b)` is `f(a, b)`: `a` is put in as position 0, so the data after `|>` has positions, not labels. `a |> f(..t)` is `f(a, ..t)`. The right side of `|>` must be a name, a call, or a chain (§6.12); anything else is a compile error that suggests a group. `|>` is weaker than every operator but `<-`, so its whole left side is its left operand: `a == b |> f` is `{ a == b } |> f`, and `x |> g == 2` is a compile error.
 - `e |> C`, where `C` is a chain, is a match (§6.12).
 - `e <- s` works out `e` with the services `s` provided (§9.2). Its left operand is the whole expression to its left, and its right operand is one postfix expression: `a + f(x) <- (s)` provides to `a + f(x)`, `x |> g <- (s)` provides to `x |> g`, and `e <- (s) + 1` is a compile error. A group provides to a part: `a + { f(x) <- (s) }`.
 - When both sides of `==` or `!=` have known types (§4.8), and these are disjoint (§4.5 rule 3), the compiler gives warning W0503, showing both types: the two sides can never be equal. The comparison is well defined and has type `Bool`: `==` is always `False` and `!=` is always `True`. A member of a known type that is `_` or a type variable is never disjoint from anything. Literal types count. So `1 == "a"`, `1 == 2`, `1 != 2`, `"a" == "b"`, `x == "b"` after `x = "a"`, and `(s : String) { s == 1 }` give the warning, but `(s : String) { s == "a" }`, `(m : { "a" | "b" }) { m == "b" }`, `x == ()` with `x : { Int | () }`, `[1] == []`, `a == b` with a type variable, and `(s) { s == 1 }` do not. Only the top members of the two types are compared (§4.5 rule 3), so `(1, 2) == (3, 4)` and `Some(1) == Some(2)` give no warning, though they are always `False`. Literal types are not widened. The warning adds no narrowing fact. A guard `? x == 2` with `x : 1` is always false; coverage treats it as any guard (§7.4). What `==` does is in §11.4.
@@ -1039,7 +1039,7 @@ fact = (0) { 1 } & (n : Int) { n * fact(n - 1) }
 
 A function's parameter group is a data pattern (§7). When the function is called, the argument data is matched with it as in a binding (§6.10), but its names are not generalized (§4.7): the names of the pattern may be used in the guard and the body, and a pattern that may fail reports to `Assert`.
 
-- An item `p` is a positional item; an item `label = p` matches the part under `label`. `(name : T)` is a positional item that binds `name`; labels are given only by `label = p`.
+- An item `p` is a positional item; an item `label = p` matches the part under `label`. A parameter group has only positional items or only labelled items (§7.1). `(name : T)` is a positional item that binds `name`; labels are given only by `label = p`.
 - The parameter group has no rest `..` at its top: the shape of a function is fixed by its written group. Rest is allowed in nested data patterns.
 - `(port = 80)` in a parameter group says that the label `port` must have the value `80`; there are no default parameters. Optional parts are written as branches of different shapes (§6.12).
 - The names of one parameter group may not be bound twice, and its labels are distinct.
@@ -1104,7 +1104,7 @@ Rest      = ".." [ name | discard ] .
 ```
 
 - A `Name` in a pattern must be a constructor (an `UpName`, or `m.C`). Its data is matched by a data pattern `C(…)`, with every key of its data type or `..` at the end. `C()` matches a labelled value whose data is `()`. `C` alone is the constructor function, not a pattern of its value, and is a compile error in a pattern. A lowercase name followed by `(` is not a pattern.
-- A data pattern `( … )` matches data of its shape whose parts match its items. A positional item matches the next position, and `label = p` matches the part under `label`. A data pattern lists every key of its shape, or ends with `..`, which leaves out the other keys, or `..r`, which binds them as data: the remaining positions numbered again from 0 in order, and the remaining labels. `..` requires exactly one known shape for the matched data, from a type or from the constructor. All possible incoming data members must have that same set of keys and number of positions. Knowing several different shapes is insufficient, even when each contains every explicit key of the pattern; a rest pattern is not expanded over those shapes. A positional item may not follow a labelled item.
+- A data pattern `( … )` matches data of its shape whose parts match its items. A positional item matches the next position, and `label = p` matches the part under `label`. A data pattern has only positional items or only labelled items, as data has (§4.1). A data pattern lists every key of its shape, or ends with `..`, which leaves out the other keys, or `..r`, which binds them as data: the remaining positions numbered again from 0 in order, and the remaining labels. `..` requires exactly one known shape for the matched data, from a type or from the constructor. All possible incoming data members must have that same set of keys and number of positions. Knowing several different shapes is insufficient, even when each contains every explicit key of the pattern; a rest pattern is not expanded over those shapes.
 - A pattern is a conjunction `p1 = … = pk`: it matches what every part matches, and each part binds its names. Directly inside a data pattern or a parameter group, an item whose first two tokens are a `name` and `=` is a labelled item, never a conjunction. So to name a whole positional item, the name is written last: `((a, b) = args)`. `(size = whole = (w, h))` is the label `size`, whose part matches both `whole` and `(w, h)`. A positional item that is a conjunction of names starts with a discard: `(_ = x = y)`.
 - A labelled part of a constructor's data is matched only by its label: with `User = (name = String, age = Int)`, `User(name = n, age = a)` and `User(age = a, ..)` are correct, and `User(name, age)` is a shape error. There is no shorthand for `name = name`.
 - Alternatives `p1 | p2` are allowed only in the items of a parameter group (§6.11). Every alternative binds the same names, and a name gets the union of its types. `|` is looser than `=`.
@@ -1258,7 +1258,7 @@ A need does not track these conditions:
 
 A **service** is an ordinary value of a labelled type (§4.3), normally one whose data holds functions. Two services of one form are made by defining two types. A service is a normal value: it may be stored and given to functions, and code that has it may call its functions directly.
 
-The **need** `N` of a function type `(P) <- N -> R` is the set of services that a call takes from the place where it is called. Every item of a need, of a service pattern and of provided data is **keyed** by the type constructor of its type: order does not count, and there are no names or labels. `<- (Db, Log)` is the same type as `<- (Log, Db)`. Needs are shown in the UTF-8 byte order of the qualified names of their type constructors, then the row variable. Only after `<-` is anything keyed by type; ordinary data keeps positions and labels.
+The **need** `N` of a function type `(P) <- N -> R` is the set of services that a call takes from the place where it is called. Every item of a need, of a service pattern and of provided data is **keyed** by the type constructor of its type: order does not count, and there are no names or labels. `<- (Db, Log)` is the same type as `<- (Log, Db)`. Needs are shown in the UTF-8 byte order of the qualified names of their type constructors, then the row variable. Only after `<-` is anything keyed by type; ordinary data keeps its positions or labels.
 
 ```i
 Clock = (now = () -> Int)
@@ -2507,11 +2507,11 @@ The **text form** of a value is given by `core.inspect` (§13):
 | Float | See below |
 | String | `"`, then the characters, then `"`. `"` and `\` are written as `\"` and `\\`. Line feed, carriage return, tab, and form feed are `\n`, `\r`, `\t`, `\f`. Other characters from U+0000 to U+001F, U+007F, and U+0080 to U+009F are `\u{XXXX}`, with four upper-case hex digits. All other characters are written as they are. |
 | List | `[`, the text forms of the parts with `, ` between them, `]` |
-| Data | `(`, the text forms of the positional parts in order, then `label = ` and the text form of each labelled part, in the UTF-8 byte order of the labels, with `, ` between them, `)`. `()` when empty. |
+| Data | `(`, the text forms of the positional parts in order, or `label = ` and the text form of each labelled part, in the UTF-8 byte order of the labels, with `, ` between them, `)`. `()` when empty. |
 | Value of a labelled type | The constructor name; when its data is not `()`, then the text form of its data: `True`, `Ok(1)`, `User(age = 36, name = "ada")`. |
 | BitArray | `<<`, the whole bytes as decimal numbers with `, ` between them, `>>`. If the number of bits is not a multiple of 8, the last k bits come last, written as `value:uk`: `<<82, 2:u2>>` |
 | UtfCodepoint | `//utfcodepoint(`, the character, `)` |
-| Function | `//fn(`, one name for each key of its shape with `, ` between them, `) { ... }`. The names are `a`, `b`, … in order: position i, and then the i-th label (counting on after the positions), gets the letter `a` + (i mod 26), with the decimal number i div 26 after it when i is 26 or more; a label is written `label = ` before its name: `//fn(a, port = b) { ... }`. A function with several shapes writes the part of each shape group, in the written order of their first branches, joined by ` \| `: `//fn(a) { ... } \| (a, b) { ... }`. |
+| Function | `//fn(`, one name for each key of its shape with `, ` between them, `) { ... }`. The names are `a`, `b`, … in order: position i, or the i-th label, gets the letter `a` + (i mod 26), with the decimal number i div 26 after it when i is 26 or more; a label is written `label = ` before its name: `//fn(host = a, port = b) { ... }`. A function with several shapes writes the part of each shape group, in the written order of their first branches, joined by ` \| `: `//fn(a) { ... } \| (a, b) { ... }`. |
 | Boundary, continuation | `//boundary`, `//continuation` |
 | Key, keyed value | `//key`, `//keyed` |
 | Request, ticket | `//request`, `//ticket` |
@@ -2654,7 +2654,7 @@ In these tables `e` is an expression, `p` a pattern, `T` a type, `R` a result ty
 | Imports | `(a/b/c, x = a/b, (C, y) = a/b)` | `(, (/ a b c) (= x (/ a b)) (= (, C y) (/ a b)))` |
 | Exports | `(x, U, U(..))` | `(, x U (U ..))` |
 | Attribute | `@deprecated("old") Item`, `@m(e…) Item` | `(@ (deprecated "old") Item)`, `(@ (m e…) Item)` |
-| Labelled type | `U = (T1, x = T2)`, `U(A) = (A)`, `U = ()` | `(= U (, T1 (= x T2)))`, `(= (U A) (, A))`, `(= U (,))` |
+| Labelled type | `U = (T1, T2)`, `U = (x = T)`, `U(A) = (A)`, `U = ()` | `(= U (, T1 T2))`, `(= U (, (= x T)))`, `(= (U A) (, A))`, `(= U (,))` |
 | Opaque type | `U = Opaque`, `U(A) = Opaque` | `(= U Opaque)`, `(= (U A) Opaque)` |
 | Name | `U = T`, `U(A) = T`, `U = { (T1, T2) }` | `(= U T)`, `(= (U A) T)`, `(= U { (, T1 T2) })` |
 | Binding | `p = e`, `x : T = e` | `(= p e)`, `(= (: x T) e)` |
@@ -2669,8 +2669,8 @@ The `{ }` around the right side of a name whose right side is a data type is par
 | Form | Normal surface | Lisp surface |
 |---|---|---|
 | Union, intersection, difference | `A \| B`, `A & B`, `A - B` | `(\| A B)`, `(& A B)`, `(- A B)` |
-| Data type | `(T1, x = T2)`, `(T)`, `()` | `(, T1 (= x T2))`, `(, T)`, `(,)` |
-| Function type | `(T1, x = T2) -> R`, `() -> R` | `(-> (, T1 (= x T2)) R)`, `(-> (,) R)` |
+| Data type | `(T1, T2)`, `(x = T)`, `(T)`, `()` | `(, T1 T2)`, `(, (= x T))`, `(, T)`, `(,)` |
+| Function type | `(T1, T2) -> R`, `(x = T) -> R`, `() -> R` | `(-> (, T1 T2) R)`, `(-> (, (= x T)) R)`, `(-> (,) R)` |
 | Function type with a need | `(T) <- (Db, Log) -> R`, `(T) <- N -> R`, `(T) <- (..N, Db) -> R` | `(-> (, T) (<- R (, Db Log)))`, `(-> (, T) (<- R N))`, `(-> (, T) (<- R (, .. N Db)))` |
 | Polymorphic function type | `<A>(A) -> A`, `<A, N>(A) <- N -> A` | `(-> [A] (, A) A)`, `(-> [A N] (, A) (<- A N))` |
 | Function type with several shapes | `{ (T) \| (T, T) } -> R` | `(-> (\| (, T) (, T T)) R)` |
@@ -2683,13 +2683,13 @@ The `{ }` around the right side of a name whose right side is a data type is par
 | Form | Normal surface | Lisp surface |
 |---|---|---|
 | Name, member | `x`, `C`, `a.x` | `x`, `C`, `(. a x)` |
-| Call | `f(e1, x = e2)`, `f()`, `f(..e)` | `(f e1 (= x e2))`, `(f)`, `(f .. e)` |
+| Call | `f(e1, e2)`, `f(x = e)`, `f()`, `f(..e)` | `(f e1 e2)`, `(f (= x e))`, `(f)`, `(f .. e)` |
 | Operators | `e1 + e2`, `-e`, `e \|> f` | `(+ e1 e2)`, `(- e)`, `(\|> e f)` |
 | Key | `e.x`, `e.0` | `(. e x)`, `(. e 0)` |
-| Data | `(e1, x = e2)`, `(e)`, `()`, `(..e, x = v)` | `(, e1 (= x e2))`, `(, e)`, `(,)`, `(, .. e (= x v))` |
+| Data | `(e1, e2)`, `(x = e)`, `(e)`, `()`, `(..e, x = v)` | `(, e1 e2)`, `(, (= x e))`, `(, e)`, `(,)`, `(, .. e (= x v))` |
 | List, bit array | `[e1, ..e2]`, `<<e1, e2: f>>` | `[e1 .. e2]`, `<<e1 (: e2 f)>>` |
 | Block | `{ s1  s2  e }` | `{ s1 s2 e }` |
-| Function | `(p1, x = p2) { e }`, `(p) -> R { e }`, `() { e }` | `(-> (, p1 (= x p2)) _ e)`, `(-> (, p) R e)`, `(-> (,) _ e)` |
+| Function | `(p1, p2) { e }`, `(x = p) { e }`, `(p) -> R { e }`, `() { e }` | `(-> (, p1 p2) _ e)`, `(-> (, (= x p)) _ e)`, `(-> (, p) R e)`, `(-> (,) _ e)` |
 | Function with a service pattern | `(id : String) <- (db : Db) -> User { e }`, `(f) <- (..env : N) { e }` | `(-> (, (: id String)) (<- User (, (: db Db))) e)`, `(-> (, f) (<- _ (, .. (: env N))) e)` |
 | Function with type parameters | `<A, N>(x : A) -> A { e }` | `(-> [A N] (, (: x A)) A e)` |
 | Function with a guard | `(p1, p2 ? g) { e }` | `(-> (? (, p1 p2) g) _ e)` |
@@ -2704,8 +2704,8 @@ The `{ }` around the right side of a name whose right side is a data type is par
 | Type test or annotation | `x : T` | `(: x T)` |
 | Literal | `1`, `-1`, `"a"` | `1`, `(- 1)`, `"a"` |
 | String prefix, suffix | `"a" <> x`, `x <> "a"` | `(<> "a" x)`, `(<> x "a")` |
-| Constructor | `C`, `C(p1, x = p2)`, `C(p, ..)` | `C`, `(C p1 (= x p2))`, `(C p ..)` |
-| Data pattern | `(p1, x = p2)`, `(p, ..r)`, `()` | `(, p1 (= x p2))`, `(, p .. r)`, `(,)` |
+| Constructor | `C`, `C(p1, p2)`, `C(x = p)`, `C(p, ..)` | `C`, `(C p1 p2)`, `(C (= x p))`, `(C p ..)` |
+| Data pattern | `(p1, p2)`, `(x = p)`, `(p, ..r)`, `()` | `(, p1 p2)`, `(, (= x p))`, `(, p .. r)`, `(,)` |
 | List | `[p, ..x]` | `[p .. x]` |
 | Conjunction | `p1 = p2 = p3` | `(= p1 p2 p3)` |
 | Alternatives in a parameter item | `p1 \| p2` | `(\| p1 p2)` |
