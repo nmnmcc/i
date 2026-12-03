@@ -5,7 +5,7 @@ Version: 1.0; Date: 2026-11-14
 
 This document is the definition of the i Programming Language. A compiler or a program that does not keep to it is wrong. Where the present compiler does not yet do what this document says, the difference is a row of the file `docs/design/spec-known-gaps.md` in the repository.
 
-These parts of the document are not complete yet: the argument that principal types always exist (§4.7), the contract of the final function of `resource.ensure` (§9.5), the `Scope` that the platform gives an entry (§9.5, §10.2), and the contracts of the library operations in §9.12.
+These parts of the document are not complete yet: the argument that principal types always exist (§4.7), the contract of the final function of `resource.ensure` (§9.5), and the contracts of the library operations in §9.12.
 
 This document defines:
 
@@ -29,6 +29,8 @@ i is small, and every part of it is what it looks like. A thing that looks like 
 
 The grammar is in EBNF: `|` is a choice, `[ ]` may be there or not, `{ }` may come zero or more times, and text in quotes is written as it is.
 
+
+In a table, `\|` is how Markdown writes the i symbol `|`.
 
 Inside a type in the rules and in the prose, a capital letter, alone or with a digit, such as `A`, `T`, `E`, `N`, or `P1`, stands for any type, and a lowercase letter, alone or with a digit, such as `a`, `r`, or `b1`, stands for a type variable. A letter followed by an index, `i`, `j`, `k`, `m`, or `n`, as in `Ti`, `Qi`, `ai`, `an`, or `bm`, is that letter with that index, and stands for the same kind of thing as the letter alone. Outside a type, the letters keep the sense that the text gives them: in §4.8, for example, `C` is a constructor, `e` an expression, and `r` an expression or a name. This is notation of this document, not i syntax: in i code, a type variable is an `UpName` that is declared as a type parameter (§4.7), as in `<A>(A) -> A`.
 
@@ -1270,14 +1272,13 @@ fixed = () { elapsed(40) <- (Clock(now = () { 42 })) }
 - **Taking.** The service pattern of a function head (§6.8) names the services that the function uses itself: `x : T` binds `x` to the service keyed by `T`. A need that a head does not write still passes down: a function that calls `elapsed` needs `Clock` too, and inference writes it into its type.
 - **Calls.** The services go with every call: a called function gets the services of the place of the call. Nothing marks such a call. So a function made in one place and called in another gets its services from the place where it is called.
 - **Providing.** `e <- s` works out `e` with the services of the place plus the data `s` (§6.9), for any expression `e`; `s` is worked out first, with the services of the place. For a key that `s` has, `s` wins; the other keys come from outside. `f(x) <- (s)` provides to one call, and `{ … } <- (s)` to every statement and the result of a block. Provided data is a data literal whose items are expressions or spreads, with no labels, or any postfix expression whose type is a data type with positions only or a row type (§9.4). An explicit item wins over an item from a spread with the same key; two explicit items, or two spreads, with one key are a compile error. A provided item is keyed by its known type (§4.8), which must be one named service type: not a union, a type variable, or unknown. A provided key that the need does not have gives a warning.
-- **Merging.** The merge of two needs is their intersection (§4.4).
-- When the intersection for one service of a need is `Never` while neither side is `Never`, the need cannot be satisfied: it is a compile error (E0515).
+- **Merging.** The merge of two needs is their intersection (§4.4). When the intersection for one service is `Never` but neither side is `Never`, no value can be given for the need: it is a compile error (E0515).
 - A provided value of type `P` satisfies the need entry `S` when `P <: S` (§4.5 rule 4). An entry that every value of its type constructor satisfies, as `Fail(Never)`, is removed.
 - **Row variables.** A type parameter can stand for a whole need: `map : <A, B, N>(List(A), (A) <- N -> B) <- N -> List(B)`. In `(..N, C(…))`, `N` has no entry for `C`. A rigid row variable that reaches a provide of `C` without a stated `C` entry is a compile error.
 - **Branches.** All branches of a chain share one need (§6.12).
 - Type checking makes certain that every service is there when a call takes it. Getting it never fails at run time.
 
-`Await`, `Root` and `Owner` (§9.11), `Scheduler` and `Runner` (§9.9) are normal service values. Replacing a host service in i is a provide, as for any service. Replacing a random seed with `task.top` keeps the run route of the current `Runner`.
+`Await`, `Root` and `Owner` (§9.11), `Scheduler` and `Runner` (§9.9) are normal service values. To put i code in the place of a host service is a provide, as for any service.
 
 A service value can be captured. Providing the service later changes calls that take it from their caller, not the captured value:
 
@@ -1426,7 +1427,7 @@ finals are run; the removed registration is not invoked again. Structured task
 cancellation shields an already-running final as §9.9 R4 specifies. That
 shielding is a task rule, not a change to raw `control.cancel`.
 
-The module `i/resource` puts final functions in place. `Scope` is a service of `i/resource`; the platform will give every entry one (§10.2), and until it does `resource.scoped` makes one.
+The module `i/resource` puts final functions in place. `Scope` is a service of `i/resource`. The platform gives one to every entry point (§10.2), and `resource.scoped` makes a new one.
 
 | Function | Type | What it does |
 |---|---|---|
@@ -1452,12 +1453,9 @@ A child task does not inherit a usable `Scope`: the boundary of the enclosing
 `scoped` is not on the child's stack. A child task that acquires opens its own
 `resource.scoped`.
 
-A release uses only the services in `open`'s row, which are captured at
-acquisition. A release may not raise an error. A final function may not raise
-errors. When the program stops (§11.7), final functions are not
-run.
+A release uses only the services in the row of `open`, which are captured when the resource is opened. A release, and any final function, may not raise an error. Final functions may suspend and resume, and use services. When the program stops (§11.7), final functions are not run.
 
-A structured task group waits for cancelled children and their final functions before it returns (§9.9). Those final functions may suspend and resume and use services, but may not raise errors. An unstarted child has no installed final functions. A host failure or a destroyed instance cannot run i final functions; the host instead releases its own work and resources (Appendix B).
+A structured task group waits for cancelled children and their final functions before it returns (§9.9). An unstarted child has no installed final functions. A host failure or a destroyed instance cannot run i final functions; the host instead releases its own work and resources (Appendix B).
 
 ### 9.6 Assert
 
@@ -1513,7 +1511,7 @@ Storage = (read = (String) <- (Fail(String)) -> String)
 
 **Targets and platform services.**
 
-The module `i/target` is to export these types, and `i/js` and `i/wasi` the roots named in them (§10.1, §B.7.1). Until the modules are in the standard library, `Target` is provided by the platform but is not a writable source type:
+These are the types of `Target`. The modules `i/target`, `i/js` and `i/wasi` that export them, and the roots named in them (§10.1, §B.7.1), are not in the standard library yet, so these names cannot be written in source. The platform gives `Target` all the same:
 
 ```i
 Js = (js = js.Js)
@@ -1526,7 +1524,7 @@ Target = (Js | NodeJS | Wasi | Native | Host)
 
 `Target` is a service that the platform provides at every entry, holding the target the program was built for. Only §10.1.2's certified entry binding is known to hold the build's target. A program may provide another `Target` through its entry's needs.
 
-At an entry the **platform** of the target provides its services: `Assert`, `Scope`, `Fail`, `Root`, `Owner`, `Await`, `Runner`, `Scheduler`, `Target`, and the host services of this table. No library and no package chooses services for the program: every other service is provided in the program's code, normally in `main`. A program built for targets that need different services has one entry for each such target.
+At an entry point, the **platform** of the target gives the services that §10.2 lists, with the host services of this table. No library and no package chooses services for the program: every other service is given in the program's code, normally in `main`.
 
 | Target | Host services of the platform |
 |---|---|
@@ -1558,7 +1556,7 @@ Datagrams follow TCP's resource identity, owner, creation guard, teardown and le
 ### 9.8 Keys
 
 
-`Key(A)` and `Keyed` are built-in types. They are not labelled types: their values are made only by `key.new` and `key.wrap`. A key is the same only as itself (§11.4). Two `Keyed` values are equal when their keys are the same and their values are equal. `Key(A)` does not change (§4.5 rule 7). A `Keyed` holds its value (§11.9).
+`Key(A)` and `Keyed` are built-in types. They are not labelled types: their values are made only by `key.new` and `key.wrap`. §11.4 says when keys and keyed values are equal, and §4.5 how `Key(A)` changes. A `Keyed` holds its value (§11.9).
 
 
 
@@ -1577,40 +1575,15 @@ Datagrams follow TCP's resource identity, owner, creation guard, teardown and le
 
 
 
-i/task is a library implemented using i/control, i/key and i/request. A run
-owns its tasks and scheduler state. Its implicit root permits local values.
-Scopes constrain the lifetime of spawned work: none outlives its scope.
-Values pass between tasks only through go captures/kept services, channels,
-child results/errors and shares. Portable paths check core.portable even
-with one worker: sends at the call, send events at construction, children
-at completion, scope body errors at failure, shares at creation. Failure
-stops with panic("task: value is not portable"). go never rejects for
-non-portability; on multiple workers it silently classifies the complete task
-record at go and publishes portable records. Other records stay local.
-Local scopes/channels hold the maker's boundary only as a non-portability
-witness. A Task/join event from a local scope holds that scope too. Every
-stateful handle checks run identity; events have fresh keys and sync checks
-only their stateful leaves, including losing alternatives. Channels belong
-to the first scope in their maker's chain, or the run; channels and shares are freed at scope exit.
-Every run has the result of some serial order of task steps. Timing may
-choose a sender, a race/select winner, which failures precede cancellation,
-or whether a handle is used before its owner ends. These order-dependent
-results may change between runs or worker counts. Tests must either avoid
-that dependence or list the allowed outcomes. No task API observes workers.
+The module `i/task` is a library, written with `i/control`, `i/key` and `i/request`. A **run** owns its tasks and the state of its scheduler. The root task of a run may hold values that are not portable. A **scope** limits the life of the tasks made in it: no task lives longer than its scope.
 
+Values go from one task to another only in these ways: the captures and kept services of `go`, channels, the results and errors of children, and shares. These ways check `core.portable` (§11.9), also with one worker: `send` when it is called, a send event when it is made, a child when it ends, the error of a scope body when it fails, and a share when it is made. A value that is not portable stops the program with `panic("task: value is not portable")`. `go` never rejects a task because it is not portable: with more than one worker, it looks at the whole task record at `go`, and only a portable record may go to another worker. Other records stay on their worker.
 
-Export types Scheduler, Runner, Group(E), Task(A,E), Channel(A), Event(A,E,N),
-Shared(A), Ref(A), and ScheduleError; export only ScheduleError's constructors. The
-other constructors and scheduler protocol are private ordinary labelled types,
-not opaque types. Group, Task, Channel, Shared, and Ref contain invariant keys;
-their parameters are therefore invariant. Event's answer/error/need
-parameters are covariant. In `Event(A, E, N)`, `E` is the type of the errors that syncing raises through `Fail` and `N` is a row variable for the other services it needs; `Never` in that place means no service: its private representation keeps typed decoding
-functions, rather than Key(A) in an output field. A public Event can hold user
-mapping functions and the local handles of its leaves. Such contents affect
-portability by the normal walk. The library creates no event that captures its
-Scheduler or mutable loop state. A join event keeps its task's scope handle.
+A local scope or a local channel holds the boundary of its maker only to make itself not portable. A `Task` or a join event from a local scope holds that scope too. Every handle with state checks the identity of its run. Each event has a new key, and `sync` checks only its leaves with state, also the alternatives that lose. A channel belongs to the first scope in the chain of its maker, or to the run. Channels and shares are freed when their scope ends.
 
+The steps of tasks come in an order that §11.9 gives. So timing may choose a sender, the winner of a race or a select, which failures come before a cancel, and whether a handle is used before its owner ends; these may change from run to run and with the number of workers. A test does not depend on them, or lists every result that is allowed. No task operation can see the workers.
 
+`i/task` exports the types `Scheduler`, `Runner`, `Group(E)`, `Task(A, E)`, `Channel(A)`, `Event(A, E, N)`, `Shared(A)`, `Ref(A)` and `ScheduleError`, and only the constructors of `ScheduleError`. The other constructors, and the scheduler protocol, are private labelled types, not opaque types. `Group`, `Task`, `Channel`, `Shared` and `Ref` have invariant keys in them, so their parameters do not change (§4.5). The parameters of `Event` go in the same direction as the type. In `Event(A, E, N)`, `A` is the answer, `E` is the type of the errors that `sync` raises through `Fail`, and `N` is a row variable for the other services that it needs; `Never` there means no service. The private form of an event keeps typed functions that decode the answer, not a `Key(A)` in an output place. A public `Event` can hold mapping functions of the user and the local handles of its leaves; these count for portability in the normal way. The library makes no event that captures its `Scheduler` or the changing state of its loop. A join event keeps the scope handle of its task.
 
 Each type below writes its type parameters before its parameter part. `N` is the row of the services that a body needs besides those that the function provides to it.
 
@@ -1647,12 +1620,7 @@ Each type below writes its type parameters before its parameter part. `N` is the
 | `race` | `<A, E, N>(() <- (..N, Fail(E), Scheduler, Runner, request.Await) -> A, () <- (..N, Fail(E), Scheduler, Runner, request.Await) -> A) <- (..N, Fail(E), Scheduler) -> A` |
 | `map_concurrently` | `<A, B, E, N>(List(A), (A) <- (..N, Fail(E), Scheduler, Runner, request.Await) -> B) <- (..N, Fail(E), Scheduler) -> List(B)` |
 
-In tables, `\|` is only Markdown escaping; the i operator is `|`. The schemes
-for combinators use one common E and N; subtyping admits either child's error
-and needs. No union of invariant Task(Int,E) and Task(String,E) is required:
-`both` keeps two separate handles. No local variants of these three combinators
-are exported in v1. Local callers write a local_scope explicitly.
-
+The types of the combinators use one `E` and one `N` for both children; by subtyping, each child may have its own errors and needs. No union of the invariant `Task(Int, E)` and `Task(String, E)` is needed: `both` keeps two handles. There are no local forms of `both`, `race` and `map_concurrently`; a caller that wants one writes a `local_scope`.
 
 `go`, `keep` and the combinators provide `Scheduler`, `Runner` and `Await` to their bodies themselves, so their callers need only the rest of the bodies' needs and `Scheduler`. They capture the residual need by §9.4. The captured record substitutes portable detached placeholders for these three services; the running task supplies its own values when it calls the body. `Owner` and `Root` are not provided there. `run` and `test` provide a fresh `Root` and a default `Owner`; `test` still needs the calling `Runner` for its nested path and wait route. Host fields add fixed service types to needs, never a constraint that depends on a type. Keys are invariant and obey the value restriction; `Request` and `Event` add no qualified types.
 
@@ -1668,9 +1636,7 @@ identity before other checks, then chain membership or liveness. `share` checks
 membership as `go` does (same outside-scope stop), including local scopes; values
 shared through either scope kind must be portable. get checks run then share
 liveness. Handle equality means the same object of the same run, never equal
-numeric ids in two runs. Text uses constructors without hidden ids: a private
-identity-bearing key is printed as `//key`, and implementation ids/paths
-are kept under Keyed fields whose text is //keyed, not exposed as plain fields. `path()` alone exposes the semantic task path.
+numeric ids in two runs. §11.8 gives the text form of handles.
 
 #### Scopes, errors, and cancellation
 
@@ -1802,8 +1768,7 @@ arbitration as channels, and do not introduce host state or mutable i values.
 
 #### Events, FIFO behavior, and fairness
 
-Channels are unbuffered rendezvous channels in v1. No close-channel operation is
-needed: owner-scope exit frees their state. An event is a reusable immutable
+Channels have no buffer: a send and a receive meet. No operation closes a channel: owner-scope exit frees their state. An event is a reusable immutable
 description. choose([]) behaves as never(); sync(always(x)) gives x. New event constructions
 have fresh identity keys, independent of A/E/N, so equality means the same
 event handle rather than a comparison of event meanings. map/choose
@@ -1923,33 +1888,13 @@ guarantee is made for final functions.
 
 #### Runner, nested runs, and testing
 
-The runtime supplies an initial portable Runner: prefix `[]`, seed
-`random.from_seed(0)`, FIFO policy, the enclosing request-context Root, and
-constant functions implementing root wait/poll. For each task,
-`task.random()` is `random.at_path(run_seed, full_task_path)`. Here `run_seed`
-is the complete generator in the Runner when the run begins, including any
-prior draws or splits, and `full_task_path` is the value of `task.path()`,
-including every enclosing run prefix. Children use this same equation, rather
-than deriving from their parent's task generator. Repeated reads give equal
-generators. A nested run uses its supplied Runner's seed and its allocated full
-prefix; `top(seed)` changes the seed of subsequent runs using that Runner,
-not the generator of the task already running. run uses that Root while opening its fresh run Root, so its
-public environment still needs Runner rather than an extra Root argument. `top(seed)` replaces
-only the seed in the current Runner and preserves its path allocator and wait
-route. This is why its scheme needs Runner: rebinding a seed inside a task must
-not reset its nested-run prefix or make its nested wait bypass the outer loop.
-Entry provisioning uses the private ordinary root-runner constructor, not top.
-The ledger supplies this initial service, so a fixed-seed test can write
-`! task.Runner = task.top(random.from_seed(7))` without a bootstrap problem. In each task its Runner
-routes wait/poll to the outer Scheduler and takes paths from that task's shared
-spawn/run counter. That per-task Runner is non-portable; go's detached substitution
-above prevents accidental retention in children. Explicit run inside the entry's
-default root task is nested. Each run opens a fresh request.Root and its default Owner around its entire
-loop, in a retained frame. Tasks keep Root and their go-site Owner. Custom
-within groups remain registered to that root. The run closes the entire root
-after all tasks/finals end, not just its default group.
-Only the runtime-created entry run
-is eligible for future multicore execution. `I_WORKERS` sets its worker count when it is set; unset or `auto` uses the available cores, at most one per GiB of available memory (§11.9).
+The runtime gives a first `Runner`, which is portable: its path prefix is `[]`, its seed is `random.from_seed(0)`, its policy is FIFO, its `Root` is the `Root` of the request context of the entry, and its root wait and poll are fixed functions. An entry gets it from a private constructor, not from `top`. So a test with a fixed seed can write `{ … } <- (task.top(random.from_seed(7)))`.
+
+For each task, `task.random()` is `random.at_path(run_seed, full_task_path)`. `run_seed` is the whole generator in the `Runner` when the run begins, with any draws or splits made before, and `full_task_path` is `task.path()`, with the prefixes of all the runs around it. Children use this same rule; they do not get their generator from the generator of their parent. Two reads give equal generators. A nested run uses the seed of the `Runner` it is given and the full prefix it gets from the counter.
+
+`top(seed)` puts a new seed in the current `Runner` and keeps its path counter and its wait route. It changes the seed of later runs that use that `Runner`, not the generator of the task that is running. This is why its type needs `Runner`: a new seed inside a task must not start the prefix of its nested runs again, or make their waits go round the outer loop. For the same reason, `run` uses the `Root` of the `Runner` when it opens its own new `Root`, so it needs `Runner` and no `Root`.
+
+In each task, its `Runner` sends wait and poll to the outer `Scheduler`, and takes paths from the spawn and run counter of that task. This `Runner` is not portable; `go` puts a detached placeholder in its place (above), so a child does not keep it. A `run` inside the root task of an entry is nested. Each run opens a new `request.Root` and its default `Owner` around its whole loop. Tasks keep the `Root`, and the `Owner` of the place of their `go`. Groups made with `request.within` stay registered at that `Root`. The run closes the whole `Root` after all its tasks and finals end, not only its default group. Only the run that the runtime makes for an entry may use more than one worker (§11.9).
 
 A nested loop owns fresh run identity and FIFO state on the caller task's stack.
 Nested children do not execute an outer task's channel commands: all handle
@@ -1987,7 +1932,6 @@ functions. The signatures describe bindings with bodies. `RandomError = InvalidB
 
 | Name | Type |
 |---|---|
-
 | `from_seed` | `(Int) -> Generator` |
 | `word` | `(Generator) -> (Int, Generator)` |
 | `int` | `(Generator, Int) <- (Fail(RandomError)) -> (Int, Generator)` |
@@ -2052,10 +1996,7 @@ supplied path.
 
 ### 9.11 Requests
 
-Request(A) and Ticket are compiler-defined names available in every module,
-like Boundary and Continuation. They have no public constructors. i/request
-exports the following ordinary status/service types, their constructors, and
-functions; it does not redeclare or re-export the primitive types.
+`Request(A)` and `Ticket` are built-in types (§4.2). `i/request` exports these ordinary types, with their constructors, and the functions below. It does not define or export `Request` and `Ticket` again.
 
 
 ```i
@@ -2072,7 +2013,6 @@ RequestState(A) = Waiting | Ready(A) | Cancelled | Taken
 
 | Function | Type | Rule |
 |---|---|---|
-
 | `open_root` | `() <- (Root) -> Root` | Open an independent request run within the current entry context |
 | `close_root` | `(Root) -> ()` | Close every live group of this root and the root itself; idempotent |
 | `open_owner` | `() <- (Root) -> Owner` | Register a group at the current root; changing Owner does not change that root |
@@ -2097,16 +2037,7 @@ RequestState(A) = Waiting | Ready(A) | Cancelled | Taken
 | `wait_any` | `(List(Ticket)) -> ()` | Root wait; return when any listed ticket settles |
 | `poll_requests` | `() -> ()` | Root hand-off with status 2, even with no requests |
 
-#### Exported surface
-
-`i/request` and `i/task` export a curated list, not every top-level binding. The
-lists are the export groups at `stdlib/src/task.i:12-53` and
-`stdlib/src/request.i:6-34`. The four `_root` helpers `count_root`,
-`settled_root`, `cancel_all_root` and `wait_none_root` stay exported as a
-**test-visible surface**: the cases under `tests/spec/9.11` and the review
-corpus use them. They are not ordinary API for new code; `open_root` and
-`close_root` are. The internal helpers (`State`, `queue`, `reply`,
-`do_command`) are private and stay private.
+`i/request` and `i/task` export only the names in their export groups, not every top-level binding. The private parts (`State`, `queue`, `reply`, `do_command`) are not exported. `count_root`, `settled_root`, `cancel_all_root` and `wait_none_root` are exported for tests; new code uses `open_root` and `close_root`.
 
 `cancel` makes every alias observe Cancelled, even for a previously Ready cell.
 A Taken request stays Taken on cancel. It invokes ABI cancel only for a still-outstanding host id. Cancelling a Ready
@@ -2202,7 +2133,7 @@ create multiple scheduler histories.
 Root and Owner are ordinary services, not primitive types or built-in names.
 They use Key(()) and are portable; outstanding request values remain non-portable.
 Root/group registration and observation use internal accounting. Local Ticket
-cancel uses v3 cancel on its home worker; MC group cancellation uses the
+cancel uses the runtime import `cancel` (§B.4) on its home worker; MC group cancellation uses the
 registered host cancellation actions above and retires the home id once. MC
 routes notifications through ordinary request-mode wake services, without new
 runtime imports. Generic
@@ -2227,7 +2158,7 @@ does so; cancelling a ticket wakes all waiters, whose await then stops as above.
 
 Because request.cancel also discards Ready answers, an implicit adapter must
 take its A before its final cancels the cell. For resource-creating imports,
-IO wrappers additionally transfer resource ownership as section 8 specifies;
+IO wrappers also give the resource to its scope (§9.12);
 discarding an unclaimed Ready answer releases its resource. These are two
 separate ownership transfers, not a promise that all raw results are resources.
 
@@ -2294,12 +2225,10 @@ These ordinary functions use the services described in §9.7; their definitions 
 | `read_file` | Read a whole file. |
 | `write_file` | Write a whole file. |
 | `read_lines` | Read a file as text lines. |
-
-`i/fs` needs the platform's `Fs` service. `native`, `nodejs` and `wasi`
-provide it; an entry that needs it on any other target is the compile error
-"`Fs` is not provided by the target" (E0523).
 | `copy` | Copy one file into another and give the bytes copied. |
 | `walk` | List every path under a directory, depth first in name order. |
+
+`i/fs` needs the `Fs` service, which the `native`, `nodejs` and `wasi` platforms give (§9.7).
 
 #### `i/process`
 
@@ -2319,14 +2248,9 @@ provide it; an entry that needs it on any other target is the compile error
 | `wait` | Wait for a child to exit. |
 | `terminate` | Terminate a child. |
 | `close` | Close a child handle. |
-
-`i/process` needs the platform's `Process` service; `Arguments`,
-`Environment`, `WorkingDirectory` and `Entropy` are separate services.
-`Process` and `WorkingDirectory` are provided by `native` and `nodejs`,
-`Arguments` and `Environment` also by `wasi`, and `Entropy` by every target.
-An entry that needs a service its target does not give is the compile error
-"`T` is not provided by the target `t`" (E0523).
 | `collect` | Read the child’s piped standard output and standard error to the end, both at once. |
+
+`i/process` needs the `Process` service; `Arguments`, `Environment`, `WorkingDirectory` and `Entropy` are separate services. §9.7 says which platforms give them, and §10.2 what an entry that needs a service its target does not give is.
 
 #### `i/net`
 
@@ -2375,12 +2299,12 @@ the input text; `reason` is one of the strings listed.
 
 | Function | Type | Reasons |
 |---|---|---|
-| `int.parse` | `(text: String) <- (Fail(int.IntError)) -> Int` | `"empty"`, `"missing digits"`, `"invalid digit"`, `"digit out of range for base"` |
-| `int.parse_base` | `(text: String, base: Int) <- (Fail(int.IntError)) -> Int` | the `int.parse` reasons and `"base out of range"` |
-| `float.parse` | `(text: String) <- (Fail(float.FloatError)) -> Float` | `"empty"`, `"missing digits"`, `"missing point"`, `"invalid character"`, `"overflow"` |
-| `bit_array.base16_decode` | `(input: String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid digit"`, `"missing digit"` |
-| `bit_array.base64_decode` | `(encoded: String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid character"`, `"incomplete group"`, `"bad padding"` |
-| `bit_array.base64_url_decode` | `(encoded: String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid character"`, `"incomplete group"`, `"bad padding"` |
+| `int.parse` | `(String) <- (Fail(int.IntError)) -> Int` | `"empty"`, `"missing digits"`, `"invalid digit"`, `"digit out of range for base"` |
+| `int.parse_base` | `(String, Int) <- (Fail(int.IntError)) -> Int` | the `int.parse` reasons and `"base out of range"` |
+| `float.parse` | `(String) <- (Fail(float.FloatError)) -> Float` | `"empty"`, `"missing digits"`, `"missing point"`, `"invalid character"`, `"overflow"` |
+| `bit_array.base16_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid digit"`, `"missing digit"` |
+| `bit_array.base64_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid character"`, `"incomplete group"`, `"bad padding"` |
+| `bit_array.base64_url_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid character"`, `"incomplete group"`, `"bad padding"` |
 
 `int.IntError`, `float.FloatError` and `bit_array.BitArrayError` all have the
 data `(offset = Int, reason = String)`. Arithmetic domain failures in `int` and
@@ -2407,7 +2331,7 @@ This declares a function that the host gives. It is the Wasm import `function` i
 The form is
 `@js("expression") name : T`, where T expands to one opaque type (§4.3). No holes, type variables, unions, functions or constructed
 resource types. The annotation is required. It creates no i constructor or
-cast between labelled types. `i/js.Value = Opaque` is one ordinary use once `i/js` is in the standard library; packages can
+cast between labelled types. An `i/js.Value = Opaque` (§9.7) would be one such type; packages can
 define `Element = Opaque` or other opaque types. JS is specific to this attribute;
 it is not a target-neutral foreign language feature.
 
@@ -2464,17 +2388,15 @@ These functions are **entry points**:
 - **Tests**: the entries of the collection named by `[test] collection` in `i.toml` (§14.5). `i/test` provides ordinary imported item macros `test`, `skip`, `only`, `fails`, `suite`, and `each`, which contribute private functions and display metadata to `i/test.tests`. For example, `(testlib = (test) = i/test)` makes `test("addition", () { assert(1 + 1 == 2) })` available. These names have no special language meaning. Each selected function has one parameter of type `()` and gives `()` or `Never`. A test **passes** when it gives `()`. It **fails** on a stop (§11.7) or an error that reaches the platform's `Fail`. `fails` reverses that expectation; `skip` reports an entry without running it, and `only` selects focused entries. `suite` prefixes names and provides the services written in it to its test bodies; `each` contributes one test for each written case. The runner compiles the collection once and runs each selected test in a fresh started instance (§B.1). With no configured collection, no tests run.
 - **Host exports**: the functions named in `[wasm].exports` (§2.6) of the package that is compiled. The `[wasm]` of other packages is not used. They must be in the exports of their module. A host export has one shape, its parameter data has positions only, and its parameters and value must be types that the host can take (§10.3).
 
-**Platform services.** At an entry the platform of the target provides its services (§9.7): the host services of its table, `Assert`, `Scope`, `Root`, `Owner`, `Await`, `Runner`, `Scheduler`, `Target`, and a top-level `Fail`. For the program entry and tests, that `Fail` takes any error, and an error that reaches it stops the program or fails the test. For a host export, it takes only an error type that the host can take, and the error is given to the host (Appendix B).
+**Platform services.** At an entry point, the platform of the target gives these services: the host services of its table (§9.7), `Assert` (§9.6), `Scope` (§9.5), `Root`, `Owner` and `Await` (§9.11), `Runner` and `Scheduler` (§9.9), `Target` (§9.7), and a top-level `Fail` (§9.3). For the program entry and tests, that `Fail` takes any error, and an error that gets to it stops the program or fails the test. For a host export, it takes only an error type that the host can take, and the error is given to the host (Appendix B). Every other service is given by i code in the entry. A program built for targets that need different services has one entry for each such target (§2.6).
 
-The need of an entry, after what the entry's own code provides, may contain only services that the platform of the target provides. Otherwise it is the compile error "`T` is not provided by the target `t`", also when the program catches every error of the operations that need `T`. Checking with no target checks the entry's shape and types, but not its need.
+The need of an entry point, after what its own code provides, may have only services that the platform of the target gives. Any other service is the compile error E0523, "`T` is not provided by the target `t`", also when the program catches every error of the operations that need `T`. A check with no target checks the shape and the types of the entry, but not its need (§2.6.2).
 
-On targets using the asynchronous entry protocol, an entry is **async** exactly when its need has a host service whose declaration is `"async"`, or `Runner` or `Scheduler`. `Await`, `Owner` and `Root` alone do not make it async. A requested synchronous export that is async is a compile error (§2.6.2). The host waits through Appendix B's protocol. WASI instead keeps blocking imports, synchronous metadata and no async hand-off (§B.7). When the need of an entry has `Scheduler`, `Runner`, `Await`, `Owner` or `Root`, the entry runs in a fresh task run (§9.9) that provides them.
+**The entry stub.** An entry point is started by a stub that the compiler makes. It binds the host services that the entry needs. When the entry needs `Root`, `Owner`, `Await`, `Runner` or `Scheduler`, it opens the request root and binds `Root`, `Owner` and `Await`. When the entry needs `Runner` or `Scheduler`, it also binds the first `Runner` (§9.9) and runs the entry inside `task.run`. Then it calls the source entry, which is not changed.
 
-The entry context is opened before the entry runs, and closed on every exit, after structured cleanup and before the result or error is delivered. A stop runs no i finals. A synchronous context cannot hand off: a low-level wait needing hand-off or poll stops with `request: no active entry`. An async entry may return status 0 on its first call; scheduler switches alone do not yield to the host.
+**Async entries.** On the targets that use the asynchronous entry protocol of Appendix B, an entry is **async** exactly when its need has a host service declared with `"async"` (§9.7), `Runner` or `Scheduler`. `Await`, `Owner` and `Root` alone do not make it async. The metadata and the form of the export follow this, before linking and optimization. A synchronous export that is async is a compile error (§2.6.2). The host waits through the protocol of Appendix B. The WASI target instead keeps blocking imports and synchronous metadata, with no async hand-off (§B.7).
 
-On targets using the v3 asynchronous entry protocol, an entry is **async** exactly when its need has a request-mode host service, `Runner` or `Scheduler` (§2.6.1). Metadata and wrapper shape follow this before linking and optimization; a requested synchronous export that classifies async is a compile error (§2.6.2). The host waits through Appendix B's protocol. WASI instead keeps blocking imports, synchronous metadata and no async hand-off (§B.7).
-
-Open the primitive entry context first, enabling async admission exactly for an async entry. The entry stub of §2.6.1 then binds the platform services and invokes the unchanged source entry. Finish structured cleanup before delivering the result or error; retire the primitive context on every exit. A stop runs no i finals. Synchronous contexts cannot hand off: a low-level wait needing hand-off or poll stops with `request: no active entry`. An async entry may return status 0 on its first call; pure scheduler switches alone do not yield to the host.
+The entry context is opened before the entry runs, and it lets the entry hand off to the host exactly when the entry is async. It is closed on every exit, after structured cleanup and before the result or the error is given. A stop runs no i finals. A synchronous context cannot hand off: a low-level wait that needs a hand-off or a poll stops with `request: no active entry`. An async entry may return status 0 on its first call; switches of the scheduler alone do not yield to the host.
 
 ### 10.3 Types the host can take
 
@@ -2641,7 +2563,7 @@ These names may be used in every module. Other names may cover them.
 
 
 
-These are normal functions and types. The modules `i/fail` (§9.3), `i/control` (§9.4), `i/resource` (§9.5), `i/assertion` (§9.6), `i/io` (§9.7), `i/key` (§9.8), `i/task` (§9.9), `i/random` (§9.10), `i/request` (§9.11), `i/core` (§13), and `i/syntax` (§14) give the other names. The IO module list is extended with its service definitions.
+These are normal functions and types. The modules `i/fail` (§9.3), `i/control` (§9.4), `i/resource` (§9.5), `i/assertion` (§9.6), `i/io` (§9.7), `i/key` (§9.8), `i/task` (§9.9), `i/random` (§9.10), `i/request` (§9.11), `i/core` (§13), and `i/syntax` (§14) give the other names, and the IO modules of §9.12 give their services and functions.
 
 
 ## 13. The module `i/core`
@@ -3064,7 +2986,7 @@ Checked Wasi buffers are separate table-owned allocations (§B.3, §B.7.1); they
 
 The module has no Wasm start function, so that imports called while top-level values are worked out may call `ilang_alloc`. The module has one custom section named `ilang.abi` with the metadata of §B.6.
 
-This version runs one instance for each run of the program. Workers (§11.9) come with a later version of this interface.
+Without the worker imports of version 4 (§B.6), a host runs one instance for each run of the program.
 
 ### B.2 Values
 
@@ -3198,11 +3120,11 @@ Js service; a custom outgoing converter cannot change an export's ABI.
 
 `i build --target wasi` makes the module a WASI preview 1 command, which a WASI host such as `wasmtime run` or Node's `node:wasi` runs with no other step. It is the module of §B.1 to §B.6 with these changes:
 
-- It imports `fd_write` and `proc_exit` from `wasi_snapshot_preview1`, and not `panic` from `ilang:host/v1`. The stop message (§11.7) and a line feed are written to file descriptor 2, then the process ends with exit code 1. `reference_id` is imported from `ilang:host/v1` only when a type of an import or export is a custom type with no constructors, because only the host can make such a value.
+- It imports `fd_write` and `proc_exit` from `wasi_snapshot_preview1`, and not `panic` from `ilang:host/v1`. The stop message (§11.7) and a line feed are written to file descriptor 2, then the process ends with exit code 1. `reference_id` is imported from `ilang:host/v1` only when a type of an import or export is an opaque type, because only the host can make such a value.
 
 - The platform's `Io` writes UTF-8 text plus LF to file descriptor 1 through the checked Wasi adapter (§B.7.1). Positive short writes are retried; zero progress or errors give up that write; print gives `()`. It attempts the text first, then LF even if writing the text gave up, and frees buffers on every returning path. It is absent from required-import metadata because it is internally provided. Another host service with the namespace `i:io/v1` is an import like any other.
 
-- Because the runtime imports `fd_write` and `proc_exit`, an import (§B.4) with the import module `wasi_snapshot_preview1` and one of these names is a compile error. Such an import is an external function, or a required host-registration field in the entry provider graph (§9.7). Other functions of `wasi_snapshot_preview1` may be imported.
+- Because the runtime imports `fd_write` and `proc_exit`, an import (§B.4) with the import module `wasi_snapshot_preview1` and one of these names is a compile error. Such an import is an external function, or a field of a host service that the platform gives (§9.7). Other functions of `wasi_snapshot_preview1` may be imported.
 - Every other required host-registration function and external function is an import as in §B.4, so a host that has them can give them. A module that the host makes before the program, such as one given with `wasmtime run --preload`, cannot use the program's `memory` or `ilang_alloc`, so it can only give functions whose parameters, values, and errors are `()`, `Bool`, or `Float`. An import with an `Int`, `String`, or `BitArray` needs a host that defines it with the exports of the instance, such as an embedder, or a module linked in statically. An import with a host reference needs such a host too, because only the host makes host references, and the module then imports `reference_id`.
 - A function of an async host service is a blocking import, with the results of a function that is not async (§B.2). Nothing is async, and there are no `ilang_resume:…` and `ilang_result:…` exports.
 - It exports `_start`, which calls `ilang_start` and then the program entry. The program must have a selected entry; if not, it is a compile error. When `_start` returns, the exit code is 0.
@@ -3282,8 +3204,6 @@ there is no promise of unforgeability. To access a subrange pass token and
 checked offset. Stale tokens cannot become valid after allocator address
 reuse. A call pins its allocation until it returns. These synchronous fields
 do not yield; no i callback can free a pinned buffer inside a host call.
-For future async adapters, retain a lease or copy before returning; they
-cannot inherit raw addresses from this synchronous contract.
 
 **Checked layouts.** For fd_write, validate
 the inputs above; allocate private scratch for one iovec and a u32 count; translate
@@ -3291,7 +3211,7 @@ the checked slice to the real pointer; call the runtime-owned preview-1 import;
 then free scratch on every returning path. On errno != 0, raise String
 `errno:<unsigned decimal>`. On success return the number of bytes written,
 0..size; a larger count is an invalid host value and stops. No user-controlled
-pointer-bearing bytes are ever passed as an iovec. Other preview-1 functions require separately specified pointer/length/output layouts and raw signatures before an adapter is added.
+pointer-bearing bytes are ever passed as an iovec. The adapter has no other preview-1 function.
 
 proc_exit validates its unsigned code, runs context teardown, then calls the
 existing raw `(i32) -> ()` import. Its i result type is `()` because §10.3 has no
