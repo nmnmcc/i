@@ -40,6 +40,19 @@ editing this section. Work starts on the defaults.
 4. **Performance budgets (default).** The numbers in
    [Performance budgets](#performance-budgets) are the ones 1.0 is checked
    against. Work that does not move a number over its budget waits for 1.x.
+5. **The platform does not give `Scope` to an entry (decided 2026-12-04).**
+   The spec listed `Scope` as a platform service, but the compiler never gave
+   it, and every program makes its own with `resource.scoped`. The spec drops
+   it from the platform list. Giving it later is an addition, so 1.x may do it.
+6. **The spec follows host-boundary phase A later (decided 2026-12-04).**
+   Implicit services, `@import` and `"request"` fields are in the compiler,
+   but not in the spec. One S1 row in spec-known-gaps.md tracks it. Phase E
+   folds it in; if phase E is not in before the release candidate, the spec
+   is brought to the compiler's state then. Until then G2 is not green.
+7. **The target table is the compiler's (decided 2026-12-04).** The spec's
+   table of host services per target follows `HOST_SERVICES` in
+   `crates/ilang-check/src/platform.rs`: Stdio on js, Tls on nodejs, and
+   `i/fetch.Fetch` on js and nodejs, with `i/fetch` an experimental module.
 
 ## Gates
 
