@@ -319,7 +319,7 @@ fn rest_service_heads_and_whole_provides_lower() {
         &inner.body.stmts[0],
         Stmt::Env { spread: true, .. }
     ));
-    // The rest may be on any item (§6.8).
+    // The rest may be on any item.
     let (_, errors) = syn3::parse_lowered("f = <N>() <- (..env: N, db: Db) { () }");
     assert!(errors.is_empty(), "{errors:?}");
 }

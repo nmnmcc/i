@@ -1,6 +1,6 @@
 //! The one rule for the items after `<-`, for the two readers of the tree:
-//! the parser of the normal surface and the reader of the Lisp surface
-//! (§3, §6.8, §9.2). A written need, a service pattern and provided data
+//! the parser of the normal surface and the reader of the Lisp surface.
+//! A written need, a service pattern and provided data
 //! are keyed by type, so they have no labels and their order does not
 //! count. In a need and a service pattern, `..` may be on any item, at most
 //! once; provided data may spread more than one value, each with its own
