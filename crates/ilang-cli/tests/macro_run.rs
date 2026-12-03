@@ -883,6 +883,93 @@ fn separate_runs_get_fresh_marks_and_leave_argument_scope_unchanged() {
     assert_eq!(b[0].scope().marks.len(), 1);
 }
 
+/// An answer of `Definitions` gets the mark of the run, and the mark comes off
+/// again on the way out: a macro that returns the answer gives it back with
+/// its own scope and as an answer.
+#[test]
+fn a_returned_definition_answer_keeps_its_scope_and_provenance() {
+    use ilang_host::syntax::DefinitionReply;
+    use ilang_macro::session::{Expanded, Session};
+    use ilang_syntax::lisp::expansion::{MacroArgument, MacroDefinition};
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("i.toml"),
+        format!(
+            "name = \"app\"\nhostcall = true\nlibrary-rows = true\n{}",
+            library_dependencies()
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("src/macros.is"),
+        "(, (= syntax (/ i syntax)))\n(, ask)\n(@ macro (= ask (-> (, x) _ ((. syntax definition) x))))\n",
+    )
+    .unwrap();
+    let (mut graph, diagnostics) = ilang_cli::load(dir.path(), false, true);
+    assert!(diagnostics.is_empty());
+    let (parsed, diagnostics) = ilang_check::parse(&graph);
+    assert!(diagnostics.is_empty());
+    let source = parsed
+        .iter()
+        .find(|m| m.path == "app/macros")
+        .unwrap()
+        .source;
+    let mut parsed = ilang_macro::prepare::import_closure(&graph, &parsed, source).unwrap();
+    let prepared = ilang_macro::prepare::prepare(&graph, &mut parsed).unwrap();
+    let (path, name) = ilang_macro::prepare::add_wrapper(
+        &mut graph,
+        &mut parsed,
+        &prepared.bindings[0],
+        ilang_macro::prepare::MacroPosition::Expression,
+    );
+    let built = ilang_macro::run::compile(&graph, &parsed, &[(&path, &name)]).unwrap();
+    let definition = MacroDefinition {
+        signature: None,
+        variants: Vec::new(),
+        item: 0,
+        name: "ask".into(),
+        parameters: vec!["x".into()],
+        labels: vec![None],
+    };
+    let scope = Scope {
+        module: 7,
+        marks: BTreeSet::new(),
+    };
+    let query = Syntax::from_datum(&parse("T").unwrap()[0], &scope);
+    let answer = Syntax::from_datum(&parse("(= T Int)").unwrap()[0], &scope).as_answer();
+    let reply = answer.clone();
+    let resolver: Arc<ilang_macro::session::DefinitionResolver> =
+        Arc::new(move |_, _budget| DefinitionReply::Answer(reply.clone()));
+    let result = Session::default()
+        .run(
+            &definition,
+            &[MacroArgument {
+                label: None,
+                syntax: query.clone(),
+            }],
+            None,
+            &query,
+            ilang_macro::prepare::MacroPosition::Expression,
+            &built,
+            &format!("{path}.{name}"),
+            prepared.templates.into(),
+            resolver,
+            |_, syntax, _budget| {
+                Ok(Expanded {
+                    syntax,
+                    transactions: Vec::new(),
+                })
+            },
+        )
+        .unwrap()
+        .syntax;
+    assert!(result.same_code(&answer));
+    assert_eq!(result.scope(), answer.scope());
+    assert_eq!(result.provenance(), answer.provenance());
+}
+
 #[test]
 fn macro_registry_respects_imports_exports_and_scoped_shadowing() {
     use ilang_check::hygiene::Binding;
