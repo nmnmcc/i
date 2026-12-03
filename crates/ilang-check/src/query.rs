@@ -668,19 +668,6 @@ impl<'a> Query<'a> {
                 shown.text(&types::type_names(self.program, def.module))
             );
         }
-        if let Some(pattern) = self
-            .program
-            .alias_patterns
-            .iter()
-            .find(|p| p.binders.contains(&t))
-        {
-            let source = &self
-                .graph
-                .sources
-                .get(self.program.module(pattern.module).source)
-                .text;
-            return source[pattern.span.start as usize..pattern.span.end as usize].to_string();
-        }
         // Alias hovers keep the existing human-readable literal limit.
         if let TypeBody::Alias(ty) = &def.body {
             return format!("{head} = {}", self.show_type(ty));
@@ -1056,15 +1043,6 @@ impl<'a> Query<'a> {
         for b in &module.bindings {
             w.pattern(&b.binding.pattern);
             w.expr(&b.binding.value);
-        }
-        for pattern in &p.alias_patterns {
-            if pattern.module != m {
-                continue;
-            }
-            for (span, head) in &pattern.heads {
-                w.occ.push((*span, Target::Type(*head)));
-            }
-            w.ty(&pattern.source);
         }
         for (i, d) in module.defs.iter().enumerate() {
             let id = DefId {
@@ -1621,27 +1599,11 @@ impl<'a> Query<'a> {
             let within = |s: Span| item.span.start <= s.start && s.end <= item.span.end;
             match &item.kind {
                 tree::ItemKind::MacroItem => {}
+                // A written alias pattern is an error, and defines no type.
                 tree::ItemKind::TypeDef {
                     alias_pattern: true,
                     ..
-                } => {
-                    for pattern in &p.alias_patterns {
-                        if pattern.module != m || pattern.span != item.span {
-                            continue;
-                        }
-                        for id in &pattern.binders {
-                            let t = p.ty(*id);
-                            out.push(Symbol {
-                                name: t.name.clone(),
-                                kind: SymbolKind::Type,
-                                span: item.span,
-                                name_span: t.span,
-                                detail: Some(self.type_definition(*id)),
-                                children: Vec::new(),
-                            });
-                        }
-                    }
-                }
+                } => {}
                 tree::ItemKind::TypeDef {
                     name, constructors, ..
                 } => {

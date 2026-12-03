@@ -6,4 +6,6 @@
 	RemoteSize
 )
 
-Codec(RemoteSize, _) = lib.size
+RemoteCodec = lib.size
+
+RemoteSize = lib.one

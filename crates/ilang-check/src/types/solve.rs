@@ -161,7 +161,6 @@ impl Pol {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Solver {
-    observed_shape: bool,
     /// Allocation ownership observed during a demanded source group.
     pub observation: Option<(usize, HashSet<V>, std::cell::RefCell<HashSet<V>>)>,
     pub vars: Vec<VarState>,
@@ -429,7 +428,6 @@ impl Solver {
     pub fn new(variance: StdHashMap<TypeId, Vec<Variance>>, type_names: Vec<String>) -> Solver {
         Solver {
             coalescing_failed: std::cell::Cell::new(false),
-            observed_shape: false,
             observation: None,
             vars: Vec::new(),
             rigid_boundary: 0,
@@ -638,14 +636,6 @@ impl Solver {
     /// Makes `l <: r` true, or records why it cannot be.
     pub fn constrain(&mut self, l: &Ty, r: &Ty) {
         self.constrain_in(l, r, Mode::Value);
-    }
-
-    /// Observed skeletons contain derived unions of existing arguments, not
-    /// written choices. Reflexive inclusions need no bound insertion/routing.
-    pub fn constrain_observed(&mut self, l: &Ty, r: &Ty) {
-        self.observed_shape = true;
-        self.constrain(l, r);
-        self.observed_shape = false;
     }
 
     /// Makes `N` **in** `M` true for two environments: every
@@ -1215,12 +1205,6 @@ impl Solver {
         }
         if matches!(l, Ty::Inter(ms) if ms.contains(r))
             || matches!(r, Ty::Union(ms) if ms.contains(l))
-        {
-            return;
-        }
-        if self.observed_shape
-            && (matches!(r, Ty::Union(ts) if ts.contains(l))
-                || matches!(l,Ty::Inter(ts) if ts.contains(r)))
         {
             return;
         }

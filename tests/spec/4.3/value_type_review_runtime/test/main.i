@@ -6,11 +6,15 @@ port : Int = 1
 
 Port = port
 
-Pair(A, B) = { (A, B) }
-
 parts : (Int, String) = (1, "s")
 
-Pair(Number, Text) = parts
+number = parts.0
+
+Number = number
+
+text = parts.1
+
+Text = text
 
 id = (x) { x }
 
@@ -48,7 +52,9 @@ user = make(
 	(v : (String, Int)) -> String { v.0 },
 )
 
-Schema(User, _) = user
+decoded = user.decode("s")
+
+User = decoded
 
 test("schema_library", () {
 	v : User = user.decode("ok")

@@ -13,4 +13,6 @@ id = (x) { x }
 
 size = id(make((s : String) -> Int { 1 }, (n : Int) -> String { "" }))
 
-Codec(LocalSize, _) = size
+decode = size.decode
+
+LocalSize = decode

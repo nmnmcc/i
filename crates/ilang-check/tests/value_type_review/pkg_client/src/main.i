@@ -1,4 +1,4 @@
 (
-	(User) = app/model
+	(UserSchema, user) = app/model
 )
-x : User = ("yes", 1)
+x : UserSchema = user

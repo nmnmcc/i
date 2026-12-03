@@ -111,7 +111,6 @@ struct Scope {
 #[derive(Clone, Copy, Debug)]
 enum Slot {
     Type(TypeId),
-    Pattern(ProjectionId),
     Binding(u32),
     Decl(u32),
     None,
@@ -717,15 +716,6 @@ impl<'a> Resolver<'a> {
 
     fn put_type(&mut self, scope: &mut Scope, name: &str, span: Span, t: TypeRef) {
         match scope.types.get(name) {
-            Some((TypeRef::Custom(id), false))
-                if self.p.alias_patterns.iter().any(|p| p.binders.contains(id)) =>
-            {
-                self.error(
-                    code::TYPE_PATTERN_BINDER_IS_TYPE,
-                    self.p.ty(*id).span,
-                    format!("the new alias `{name}` conflicts with an imported type"),
-                );
-            }
             Some((_, false)) => self.error(
                 code::IMPORT_IS_TOP_LEVEL,
                 span,
@@ -882,26 +872,6 @@ impl<'a> Resolver<'a> {
 
     /// The part of `early_types` that reads no tree.
     fn early_type_checks(&mut self) {
-        for i in 0..self.p.alias_patterns.len() {
-            let pattern = self.p.alias_patterns[i].clone();
-            if !self.projectable_pattern(&pattern.pattern, &mut HashSet::new()) {
-                self.cur = pattern.module;
-                self.error(code::TYPE_PATTERN_FORM,pattern.head_span,"an alias-pattern head must expand to one named type or tuple; each formal occurs at most once and only through named arguments or tuple parts");
-                self.p.alias_patterns[i].pattern = TypePattern::Error;
-                for id in pattern.binders {
-                    if let TypeBody::Alias(Type {
-                        kind: TypeKind::Of { site, .. },
-                        ..
-                    }) = self.p.ty(id).body
-                    {
-                        self.p.failed_reads.insert(site);
-                    }
-                }
-                if let TypeKind::Of { site, .. } = pattern.source.kind {
-                    self.p.failed_reads.insert(site);
-                }
-            }
-        }
         let mut checks = Vec::new();
         for def in &self.p.types {
             if let TypeBody::Custom(ctors) = &def.body {
@@ -934,52 +904,6 @@ impl<'a> Resolver<'a> {
         for (m, t) in host_aliases {
             self.cur = m;
             self.reject_value_type(&t, "a host declaration");
-        }
-    }
-
-    fn projectable_pattern(&self, pattern: &TypePattern, seen: &mut HashSet<TypeId>) -> bool {
-        match pattern {
-            TypePattern::Bind(_) | TypePattern::Skip | TypePattern::Error => true,
-            TypePattern::Exact(t) => !value_dependent(&self.p, t),
-            TypePattern::Tuple(parts) => parts.iter().all(|p| self.projectable_pattern(p, seen)),
-            TypePattern::Named(TypeRef::Custom(id), parts)
-                if matches!(self.p.ty(*id).body, TypeBody::Alias(_)) =>
-            {
-                if self.circular.contains(id) {
-                    return true;
-                }
-                if !seen.insert(*id) {
-                    return false;
-                }
-                let def = self.p.ty(*id);
-                let TypeBody::Alias(body) = &def.body else {
-                    unreachable!()
-                };
-                if value_dependent(&self.p, body) {
-                    return false;
-                }
-                let map = def
-                    .params
-                    .iter()
-                    .map(|(_, v)| *v)
-                    .zip(parts.iter().cloned())
-                    .collect();
-                let expanded = projectable_body(body, &map, &mut HashSet::new());
-                let valid = expanded.is_some_and(|p| {
-                    let shape = match &p {
-                        TypePattern::Exact(t) => matches!(
-                            self.expand(t).kind,
-                            TypeKind::Named { .. } | TypeKind::Tuple(_)
-                        ),
-                        TypePattern::Named(..) | TypePattern::Tuple(_) => true,
-                        _ => false,
-                    };
-                    shape && self.projectable_pattern(&p, seen)
-                });
-                seen.remove(id);
-                valid
-            }
-            TypePattern::Named(_, parts) => parts.iter().all(|p| self.projectable_pattern(p, seen)),
         }
     }
 
@@ -1031,13 +955,6 @@ impl<'a> Resolver<'a> {
             if let TypeBody::Alias(body) = &t.body {
                 let mut used = Vec::new();
                 named_types(body, &mut used);
-                if let TypeKind::Of {
-                    projection: Some(pid),
-                    ..
-                } = body.kind
-                {
-                    pattern_type_ids(&self.p.alias_patterns[pid.0 as usize].pattern, &mut used);
-                }
                 for u in used {
                     if matches!(self.p.ty(u).body, TypeBody::Alias(_)) {
                         g.add_edge(nodes[i], nodes[u.0 as usize], ());
@@ -1254,27 +1171,16 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn new_of(
-        &mut self,
-        value: ValueRef,
-        span: Span,
-        permanent: bool,
-        projection: Option<ProjectionId>,
-    ) -> Type {
+    fn new_of(&mut self, value: ValueRef, span: Span, permanent: bool) -> Type {
         let site = OfId(self.p.of_sites.len() as u32);
         self.p.of_sites.push(OfSite {
             module: self.cur,
             span,
             value,
             permanent,
-            projection,
         });
         Type {
-            kind: TypeKind::Of {
-                value,
-                site,
-                projection,
-            },
+            kind: TypeKind::Of { value, site },
             span,
         }
     }
@@ -1321,7 +1227,7 @@ impl<'a> Resolver<'a> {
         }
         match self.name(module, name) {
             ExprKind::Name(value @ (ValueRef::Local(_) | ValueRef::Def(_))) => {
-                self.new_of(value, span, self.ty_def.is_some(), None).kind
+                self.new_of(value, span, self.ty_def.is_some()).kind
             }
             _ => TypeKind::Error,
         }
@@ -2942,14 +2848,9 @@ pub(crate) fn subst(t: &Type, map: &HashMap<TyVarId, &Type>) -> Type {
             err: err.as_ref().map(|e| Box::new(subst(e, map))),
             env: env.as_ref().map(|e| Box::new(subst(e, map))),
         },
-        TypeKind::Of {
-            value,
-            site,
-            projection,
-        } => TypeKind::Of {
+        TypeKind::Of { value, site } => TypeKind::Of {
             value: *value,
             site: *site,
-            projection: *projection,
         },
         TypeKind::Hole => TypeKind::Hole,
         TypeKind::Error => TypeKind::Error,
@@ -2995,74 +2896,6 @@ fn top_annotations(p: &Pattern, exported: &HashMap<VarId, String>, out: &mut Vec
             .iter()
             .for_each(|s| top_annotations(&s.value, exported, out)),
         _ => {}
-    }
-}
-
-fn pattern_type_ids(p: &TypePattern, out: &mut Vec<TypeId>) {
-    match p {
-        TypePattern::Named(ty, parts) => {
-            if let TypeRef::Custom(id) = ty {
-                out.push(*id);
-            }
-            for p in parts {
-                pattern_type_ids(p, out);
-            }
-        }
-        TypePattern::Tuple(parts) => {
-            for p in parts {
-                pattern_type_ids(p, out);
-            }
-        }
-        TypePattern::Exact(t) => named_types(t, out),
-        TypePattern::Bind(_) | TypePattern::Skip | TypePattern::Error => {}
-    }
-}
-
-fn projectable_body(
-    t: &Type,
-    map: &HashMap<TyVarId, TypePattern>,
-    used: &mut HashSet<TyVarId>,
-) -> Option<TypePattern> {
-    let mut variable = false;
-    let mut invalid = false;
-    walk_type(t, &mut |t| match t.kind {
-        TypeKind::Var(_) => variable = true,
-        TypeKind::Hole | TypeKind::Error | TypeKind::Of { .. } => invalid = true,
-        _ => {}
-    });
-    if invalid {
-        return None;
-    }
-    if !variable {
-        return Some(TypePattern::Exact(t.clone()));
-    }
-    match &t.kind {
-        TypeKind::Var(v) => {
-            if !used.insert(*v) {
-                return None;
-            }
-            map.get(v).cloned()
-        }
-        TypeKind::Named { ty, args } => Some(TypePattern::Named(
-            *ty,
-            args.iter()
-                .map(|t| projectable_body(t, map, used))
-                .collect::<Option<_>>()?,
-        )),
-        TypeKind::Tuple(ts) => Some(TypePattern::Tuple(
-            ts.iter()
-                .map(|t| projectable_body(t, map, used))
-                .collect::<Option<_>>()?,
-        )),
-        TypeKind::Lit(_)
-        | TypeKind::Record { .. }
-        | TypeKind::Fn { .. }
-        | TypeKind::Union(_)
-        | TypeKind::Inter(_)
-        | TypeKind::Diff(_)
-        | TypeKind::Hole
-        | TypeKind::Error
-        | TypeKind::Of { .. } => None,
     }
 }
 

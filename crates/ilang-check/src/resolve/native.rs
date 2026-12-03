@@ -333,11 +333,13 @@ fn ident(name: impl Into<String>, span: Span) -> o::Ident {
     }
 }
 
-/// What a type definition is to the resolver: an alias pattern, an alias,
-/// or a custom type with its constructors (one for a data type, none for an
-/// opaque type, the members for a sum).
+/// The error for a written alias pattern `T(P1, …) = v`.
+const ALIAS_PATTERN_GONE: &str = "a type definition with a head defines that type, and its head is a list of type parameters, so `T(…) = v` cannot read the parts of the type of the value `v`. Name the type of `v` with `T = v`. To name a part, bind it to a value first, as `p = { T(x, ..) = v  x }`, and write `Part = p`, or write the part as a type";
+
+/// What a type definition is to the resolver: an alias, or a custom type
+/// with its constructors (one for a data type, none for an opaque type, the
+/// members for a sum).
 struct TypeShape<'t> {
-    alias_pattern: bool,
     params: Vec<o::Ident>,
     /// The head, when it is not a list of plain parameters of an alias.
     head: &'t [n::Type],
@@ -523,7 +525,6 @@ impl<'a, 't> NativeResolver<'a, 't> {
         let items = &modules[m.0 as usize].items;
         let params = head_params(&def.head);
         let custom = |ctors: Vec<Ctor<'t>>| TypeShape {
-            alias_pattern: false,
             params: params.clone().unwrap_or_default(),
             head: &[],
             body: ShapeBody::Custom(ctors),
@@ -557,13 +558,11 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 fields,
             }]),
             n::TypeRhs::Type(t) => {
-                let alias_pattern = def.alias_pattern;
                 let (params, head): (Vec<o::Ident>, &'t [n::Type]) = match params {
-                    Some(params) if !alias_pattern => (params, &[]),
-                    _ => (Vec::new(), &def.head),
+                    Some(params) => (params, &[]),
+                    None => (Vec::new(), &def.head),
                 };
                 TypeShape {
-                    alias_pattern,
                     params,
                     head,
                     body: ShapeBody::Alias(t),
@@ -676,27 +675,19 @@ impl<'a, 't> NativeResolver<'a, 't> {
             }
             let slot = match &item.kind {
                 n::ItemKind::TypeDef(def) => {
-                    let shape = self.type_shape(m, index, def);
-                    if shape.alias_pattern {
-                        let pid = ProjectionId(self.p.alias_patterns.len() as u32);
-                        let mut binders = Vec::new();
-                        for part in shape.head {
-                            self.collect_pattern_binders(m, part, &attrs, &mut binders);
+                    if def.alias_pattern {
+                        // `T(P1, …) = v` read the parts of the type of `v`
+                        // as new names. It is not in the language: the head
+                        // of a type definition is its parameters. The
+                        // names of the head are defined as failed names, so
+                        // that their uses give no more errors.
+                        self.error(code::TYPE_PATTERN_FORM, def.name.span.0, ALIAS_PATTERN_GONE);
+                        for part in &def.head {
+                            self.collect_pattern_binders(m, part, &attrs);
                         }
-                        self.p.alias_patterns.push(AliasPattern {
-                            heads: Vec::new(),
-                            head_span: def.name.span.0,
-                            module: m,
-                            span: item.span.0,
-                            source: Type {
-                                kind: TypeKind::Error,
-                                span: item.span.0,
-                            },
-                            pattern: TypePattern::Error,
-                            binders,
-                        });
-                        Slot::Pattern(pid)
+                        Slot::None
                     } else {
+                        let shape = self.type_shape(m, index, def);
                         let body = match &shape.body {
                             ShapeBody::Alias(t) => Err(t.span.0),
                             ShapeBody::Custom(ctors) => {
@@ -888,32 +879,31 @@ impl<'a, 't> NativeResolver<'a, 't> {
         }
     }
 
-    fn collect_pattern_binders(
-        &mut self,
-        m: ModuleId,
-        t: &n::Type,
-        attrs: &Attrs,
-        out: &mut Vec<TypeId>,
-    ) {
+    /// Defines each bare `UpName` in the head of a written alias pattern as
+    /// a failed name.
+    fn collect_pattern_binders(&mut self, m: ModuleId, t: &n::Type, attrs: &Attrs) {
         match &t.kind {
             n::TypeKind::Named {
                 module: None,
                 name,
                 args,
             } if args.is_empty() => {
-                out.push(self.collect_type(m, &id(name), &[], Err(t.span.0), attrs));
+                let name = id(name);
+                let taken = self.builtin_types.contains_key(&name.name)
+                    || self.types_by_name[m.0 as usize].contains_key(&name.name);
+                if !taken {
+                    self.collect_type(m, &name, &[], Err(t.span.0), attrs);
+                }
             }
             n::TypeKind::Named { args, .. } => {
                 for t in args {
-                    self.collect_pattern_binders(m, t, attrs, out);
+                    self.collect_pattern_binders(m, t, attrs);
                 }
             }
-            n::TypeKind::Data(items)
-                if !items.is_empty() && items.iter().all(|i| matches!(i, n::TItem::Pos(_))) =>
-            {
+            n::TypeKind::Data(items) => {
                 for i in items {
                     if let n::TItem::Pos(t) = i {
-                        self.collect_pattern_binders(m, t, attrs, out);
+                        self.collect_pattern_binders(m, t, attrs);
                     }
                 }
             }
@@ -1413,14 +1403,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
             let n::ItemKind::TypeDef(def) = &item.kind else {
                 continue;
             };
-            let shape = self.type_shape(m, index, def);
-            if let Slot::Pattern(pid) = slot {
-                self.resolve_alias_pattern(def, &shape, pid);
-                continue;
-            }
             let Slot::Type(id) = slot else {
                 continue;
             };
+            let shape = self.type_shape(m, index, def);
             // Read a reserved head in full, but do not resolve its body.
             if !shape.head.is_empty() {
                 self.error(
@@ -1592,129 +1578,6 @@ impl<'a, 't> NativeResolver<'a, 't> {
                         );
                     }
                 }
-            }
-        }
-    }
-
-    fn resolve_alias_pattern(&mut self, def: &n::TypeDef, shape: &TypeShape, pid: ProjectionId) {
-        let ids = self.p.alias_patterns[pid.0 as usize].binders.clone();
-        for id in &ids {
-            let name = self.p.ty(*id).name.clone();
-            let conflict = self.scopes[self.cur.0 as usize]
-                .types
-                .get(&name)
-                .is_some_and(|(_, imported)| *imported)
-                || self.builtin_types.contains_key(&name);
-            if conflict {
-                let at = self.p.ty(*id).span;
-                self.error(
-                    code::TYPE_PATTERN_BINDER_IS_TYPE,
-                    at,
-                    format!("the new alias `{name}` conflicts with an imported or built-in type"),
-                );
-            }
-        }
-        let ShapeBody::Alias(source) = &shape.body else {
-            unreachable!()
-        };
-        let mut parts = Vec::new();
-        let mut heads = Vec::new();
-        for t in shape.head {
-            parts.push(self.type_pattern(t, &ids, &mut heads));
-        }
-        let name = id(&def.name);
-        let head = self.lookup_type(None, &name);
-        let pattern = match head {
-            Some(ty) if self.arity(ty) == parts.len() => {
-                heads.push((name.span, ty));
-                TypePattern::Named(ty, parts)
-            }
-            Some(_) => {
-                self.error(
-                    code::TYPE_ARITY,
-                    name.span,
-                    "alias pattern head has the wrong number of arguments",
-                );
-                TypePattern::Error
-            }
-            None => TypePattern::Error,
-        };
-        self.p.alias_patterns[pid.0 as usize].heads = heads;
-        self.p.alias_patterns[pid.0 as usize].pattern = pattern;
-        let source = self.ty(source);
-        self.p.alias_patterns[pid.0 as usize].source = source.clone();
-        let TypeKind::Of { value, site, .. } = source.kind else {
-            return;
-        };
-        self.p.of_sites[site.0 as usize].permanent = true;
-        self.p.of_sites[site.0 as usize].projection = Some(pid);
-        for id in &ids {
-            let span = self.p.ty(*id).span;
-            let t = self.new_of(value, span, true, Some(pid));
-            self.p.types[id.0 as usize].body = TypeBody::Alias(t);
-        }
-        let slot = &mut self.p.alias_patterns[pid.0 as usize];
-        slot.source = source;
-    }
-
-    fn type_pattern(
-        &mut self,
-        t: &n::Type,
-        ids: &[TypeId],
-        heads: &mut Vec<(Span, TypeRef)>,
-    ) -> TypePattern {
-        match &t.kind {
-            n::TypeKind::Hole => TypePattern::Skip,
-            n::TypeKind::Named {
-                module: None,
-                name,
-                args,
-            } if args.is_empty() => ids
-                .iter()
-                .copied()
-                .find(|id| self.p.ty(*id).span == name.span.0)
-                .map_or(TypePattern::Error, TypePattern::Bind),
-            n::TypeKind::Named { module, name, args } => {
-                let parts = args
-                    .iter()
-                    .map(|t| self.type_pattern(t, ids, heads))
-                    .collect::<Vec<_>>();
-                match self.lookup_type(opt_id(module).as_ref(), &id(name)) {
-                    Some(ty) if self.arity(ty) == parts.len() => {
-                        heads.push((name.span.0, ty));
-                        TypePattern::Named(ty, parts)
-                    }
-                    Some(_) => {
-                        self.error(
-                            code::TYPE_ARITY,
-                            t.span.0,
-                            "alias pattern has the wrong number of arguments",
-                        );
-                        TypePattern::Error
-                    }
-                    None => TypePattern::Error,
-                }
-            }
-            n::TypeKind::Data(items)
-                if !items.is_empty() && items.iter().all(|i| matches!(i, n::TItem::Pos(_))) =>
-            {
-                TypePattern::Tuple(
-                    items
-                        .iter()
-                        .map(|i| match i {
-                            n::TItem::Pos(t) => self.type_pattern(t, ids, heads),
-                            _ => unreachable!(),
-                        })
-                        .collect(),
-                )
-            }
-            _ => {
-                self.error(
-                    code::TYPE_PATTERN_FORM,
-                    t.span.0,
-                    "a type pattern is a binder, `_`, a named type, or a tuple",
-                );
-                TypePattern::Error
             }
         }
     }

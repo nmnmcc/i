@@ -6,6 +6,7 @@ user = make(
 	(s : String) -> (String, Int) { (s, 1) },
 	(v : (String, Int)) -> String { v.0 },
 )
-Schema(User, _) = user
+decoded = user.decode("s")
+User = decoded
 use = (u : User) { u.0 }
 result = use(("a", 2))
