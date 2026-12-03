@@ -43,9 +43,7 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | B3 | S1 | Data values and data types reject positions mixed with labels, and any spread after a position | §3, §6.4 | syntax | open | `x : (Int, a = Int) = (1, a = 2)` → 2× E0101; `(0, ..t)` → E0101 |
 | B12a | S1 | A `..`/`..r` rest in a plain data pattern is rejected; `..r` after a constructor is rejected | §7.1, §7.2 | syntax | open | `((x, ..))` → E0101; `P(a = x, ..r)` → E0101 (this is P13) |
 | B12b | S2 | `User(name, age)` is accepted but `label = pattern` gives the label shorthand | §7.1 | check | open | `U(age, name)` binds by label |
-| B30 | S1 | A macro result containing an `@macro` item panics the compiler when the template is past the calling file's end | §14.5, §14.9 | macro | open | macro returning `@macro`; exit 101, `ilang-macro/src/project.rs:454` |
 | B31 | S1 | Macro-made code reaches a non-exported top-level name of the macro's module | §14.6 | macro | open | macro in `m.is` returns a name that `m` does not export; caller runs it |
-| B32 | S3 | An expanded result of the wrong form is reported at the template only, with no call location or note | §14.9 | macro | open | macro returns a non-expression in expression position |
 | B33 | S3 | A top-level binding whose value is a quote fails E0322 | §14.9 | macro | open | `.is` file: ``x = `a`` → E0322, also when unused |
 
 ## Silence or wrong result at run time

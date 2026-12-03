@@ -42,6 +42,12 @@ pub enum Error {
     SameModule(Span),
     Depth(Span),
     InvalidItem(Span, String),
+    /// A request of the successful run at the call `call` is wrong at `at`.
+    Request {
+        at: Syntax,
+        call: Span,
+        message: String,
+    },
 }
 pub(crate) struct Compiled {
     program: MacroProgram,
@@ -178,7 +184,7 @@ impl<'a> BodyEngine<'a> {
             mac.definition
                 .variant(&args, item.as_ref(), call)
                 .map_err(|error| Error::Run {
-                    failure: Failure::Syntax(error),
+                    failure: Failure::Call(error.message),
                     macro_name: mac.definition.name.clone(),
                     call: call.clone(),
                     invocation_span,

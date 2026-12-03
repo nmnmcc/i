@@ -24,11 +24,23 @@ pub struct Invocation {
     pub macro_name: String,
 }
 
+/// The written place of a generated occurrence: see [`ScopedSource::place`].
+pub struct Place<'a> {
+    pub module: u32,
+    pub span: Span,
+    /// The module and span of the template, for an occurrence that a
+    /// template made.
+    pub template: Option<(u32, Span)>,
+    pub origin: &'a Origin,
+}
+
 #[derive(Clone, Debug)]
 pub struct ScopedError {
     pub code: crate::Code,
     pub message: String,
-    pub origin: Origin,
+    /// The failing occurrence in the virtual suffix; [`ScopedSource::origin`]
+    /// gives the template and the calls that made it.
+    pub span: Span,
 }
 
 /// A metered conversion distinguishes source syntax errors from compiler
@@ -87,6 +99,35 @@ impl ScopedSource {
                     .min_by_key(|(s, _)| s.end - s.start)
                     .map(|(_, origin)| origin)
             })
+    }
+    /// Where an error at `span` of this file, the file of module `module`,
+    /// is shown. `None` is written text, shown where it is. A generated
+    /// occurrence that came unchanged from this file's written code is shown
+    /// there. Any other occurrence is shown at the outermost written call,
+    /// with its template.
+    pub fn place(&self, module: u32, span: Span) -> Option<Place<'_>> {
+        if !self.is_generated(span) {
+            return None;
+        }
+        let origin = self
+            .origin(span)
+            .expect("a generated span has a recorded origin");
+        let syntax = &origin.syntax;
+        let template = syntax.scope().module != module || !syntax.scope().marks.is_empty();
+        let primary = if template {
+            origin
+                .call_chain
+                .first()
+                .map_or(&origin.call_site, |call| &call.syntax)
+        } else {
+            syntax
+        };
+        Some(Place {
+            module: primary.scope().module,
+            span: primary.span(),
+            template: template.then(|| (syntax.scope().module, syntax.span())),
+            origin,
+        })
     }
     pub fn set_item_override(&mut self, item: Span, syntax: Syntax, root: Span) {
         self.item_overrides.insert(item, (syntax, root));
@@ -434,14 +475,10 @@ impl ScopedSource {
         );
     }
     fn error(&self, error: crate::Diagnostic) -> ScopedError {
-        let origin = self
-            .origin(error.span)
-            .expect("a syntax conversion error belongs to the expanded datum")
-            .clone();
         ScopedError {
             code: error.code,
             message: error.message,
-            origin,
+            span: error.span,
         }
     }
 
@@ -640,6 +677,22 @@ mod tests {
             panic!("round");
         };
         assert!(parts[2].identical(&shared));
+    }
+
+    #[test]
+    fn conversion_error_names_the_bad_occurrence_in_the_virtual_suffix() {
+        let scope = Scope {
+            module: 0,
+            marks: BTreeSet::new(),
+        };
+        let bad = Syntax::from_datum(&crate::lisp::parse("(f ())").unwrap()[0], &scope);
+        let call = Syntax::from_datum(&crate::lisp::parse("call").unwrap()[0], &scope);
+        let mut source = ScopedSource::new("text".into());
+        let error = source.expression(&bad, &call).unwrap_err();
+        assert!(source.is_generated(error.span));
+        let origin = source.origin(error.span).unwrap();
+        assert_eq!(origin.syntax.show(), "()");
+        assert!(origin.call_site.same_code(&call));
     }
 
     #[test]

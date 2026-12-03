@@ -939,35 +939,39 @@ pub(crate) fn commit_exports(
     source: u32,
     scoped: &ScopedSource,
 ) -> Result<(), PhaseError> {
-    for request in transactions
-        .iter()
-        .flat_map(|transaction| &transaction.requests)
-    {
-        let ilang_host::syntax::ItemRequest::Expose { name } = request else {
-            continue;
-        };
-        let Node::Name(text) = name.node() else {
-            return Err(PhaseError::Step(Error::InvalidItem(
-                name.span(),
-                "an export request needs a value name".into(),
-            )));
-        };
-        if name.scope().module != source
-            || !name.scope().marks.is_empty()
-            || name.scope_identity().is_some()
-        {
-            return Err(PhaseError::Step(Error::InvalidItem(
-                name.span(),
-                "an export request needs an unmarked name in this module".into(),
-            )));
+    for transaction in transactions {
+        let (_, call) = transaction
+            .location
+            .expect("completed transaction has a call location");
+        for request in &transaction.requests {
+            let ilang_host::syntax::ItemRequest::Expose { name } = request else {
+                continue;
+            };
+            let error = |message: String| {
+                PhaseError::Step(Error::Request {
+                    at: name.clone(),
+                    call,
+                    message,
+                })
+            };
+            let Node::Name(text) = name.node() else {
+                return Err(error("an export request needs a value name".into()));
+            };
+            if name.scope().module != source
+                || !name.scope().marks.is_empty()
+                || name.scope_identity().is_some()
+            {
+                return Err(error(
+                    "an export request needs an unmarked name in this module".into(),
+                ));
+            }
+            if !defines_unmarked(module, text, source, scoped) {
+                return Err(error(format!(
+                    "the requested export `{text}` is not defined in this module"
+                )));
+            }
+            add_export(module, text, name.span());
         }
-        if !defines_unmarked(module, text, source, scoped) {
-            return Err(PhaseError::Step(Error::InvalidItem(
-                name.span(),
-                format!("the requested export `{text}` is not defined in this module"),
-            )));
-        }
-        add_export(module, text, name.span());
     }
     Ok(())
 }
