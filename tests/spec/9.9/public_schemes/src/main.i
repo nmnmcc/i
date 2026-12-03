@@ -8,11 +8,9 @@
 	i/request
 )
 
-go : <A, E, N>(task.Group(E), () <- (Fail(E), ..N) -> A) <- (
-	..N,
-) -> task.Task(A, E) = task.go
+go : <A, E, N>(task.Group(E), () <- (Fail(E), ..N) -> A) <- N -> task.Task(A, E) = task.go
 
-keep : <S, A, E, N>((S) <- (Fail(E), ..N) -> A) <- (..N) -> (
+keep : <S, A, E, N>((S) <- (Fail(E), ..N) -> A) <- N -> (
 	S,
 ) <- (Fail(E)) -> A = task.keep
 

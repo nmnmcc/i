@@ -1601,20 +1601,7 @@ impl Parser<'_> {
             }
             Ok(TItem::Pos(p.named_type()?))
         })?;
-        if items.is_empty() {
-            let msg = "an empty need `<- ()` is not written: leave the `<-` part out";
-            self.diags
-                .push(Diagnostic::new(Code::Unexpected, open, msg));
-        }
-        if items
-            .iter()
-            .filter(|i| matches!(i, TItem::Spread(_)))
-            .count()
-            > 1
-        {
-            let msg = "a need has at most one row variable `..N`";
-            self.diags.push(Diagnostic::new(Code::BadSpread, open, msg));
-        }
+        self.diags.extend(crate::needs::check(&items, open));
         Ok(Type::new(TypeKind::Data(items), self.span_from(from)))
     }
 

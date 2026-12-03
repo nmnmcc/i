@@ -7,6 +7,7 @@ pub mod format;
 pub mod group;
 pub mod lexer;
 pub mod lisp;
+pub mod needs;
 #[doc(hidden)]
 pub mod parse;
 #[doc(hidden)]

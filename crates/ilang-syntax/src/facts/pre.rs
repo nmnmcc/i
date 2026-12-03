@@ -950,11 +950,11 @@ impl Cx {
         match f.services.as_ref().map(|s| (&s.kind, s)) {
             None => {}
             Some((n::TypeKind::Data(items), _)) => {
+                // The readers take the items by `crate::needs`.
                 for item in items {
                     match item {
-                        n::TItem::Pos(t) | n::TItem::Spread(t) => self.ty(t),
-                        n::TItem::Label(label, _) => {
-                            self.error(label.span.0, "a need has no label: it is keyed by its type")
+                        n::TItem::Pos(t) | n::TItem::Spread(t) | n::TItem::Label(_, t) => {
+                            self.ty(t)
                         }
                     }
                 }

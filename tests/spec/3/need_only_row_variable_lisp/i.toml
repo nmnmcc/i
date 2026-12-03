@@ -1,0 +1,8 @@
+# spec: 3, 9.2, 14.3
+# expect: compile-error E0107
+# A need that is only a row variable is written `<- N` in the Lisp surface
+# too, not `(<- R (, .. N))`.
+name = "spec"
+
+[dependencies]
+i = { path = "../../../../stdlib" }
