@@ -1,9 +1,10 @@
 # Proposal: rules of the standard to take away or make one
 
-Status: a proposal for the owner, 2026-12-04, against `docs/spec.md` at
-`6a60cc291`. Nothing here is decided. This document changes no rule; each
-item is a change of meaning that only the owner can make. The unification
-without a change of meaning is PR #104, and the agreement rows are PR #105.
+Status: Decided 2026-12-04, see release-1.0.md decision 8. Items 1 to 4,
+5 (a), and 6 to 9 are taken; item 10 waits until after the library work
+(W3). This was written against `docs/spec.md` at `6a60cc291`. The
+unification with no change of meaning is PR #104, and the agreement rows
+are PR #105.
 
 Each item names a rule that lets in a state that should not be possible, or
 that is a special case of another rule. For each item:
