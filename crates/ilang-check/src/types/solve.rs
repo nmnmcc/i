@@ -82,9 +82,8 @@ pub(crate) struct VarState {
     pub difference: bool,
     pub handled: Vec<Ty>,
     /// Services with one form (no type arguments) provided over this need
-    /// row. They carry no same-form obligation, but a written row that does
-    /// not state their key would hide that the provide replaces a service
-    /// that its caller passes in the row.
+    /// row. They carry no same-form obligation, but a rigid row that comes
+    /// to this row must state their key (`provide_over`).
     pub shadowed: Vec<Ty>,
     /// A deferred need meet, with the service forms used for E0515.
     pub need_meet: Option<(Ty, Ty)>,
@@ -100,6 +99,9 @@ pub(crate) struct VarState {
     /// The variable only names a rigid type (`Head::Rigid`): it has no
     /// bounds, and it is shown with its written name.
     pub rigid: bool,
+    /// For a rigid row: the keys written beside it, as `C` in `(..N, C)`.
+    /// The row has no entry for them.
+    pub lacks: Vec<TypeRef>,
     /// The variables that have this one as an upper bound: their values
     /// come to it too, but they are not among its lower bounds.
     pub from: Vec<V>,
@@ -121,6 +123,9 @@ pub(crate) enum FailKind {
     EnvForms,
     /// A need meet has incompatible concrete upper bounds.
     NeedMeet,
+    /// A service is provided over a rigid row (the left side) that may
+    /// have an entry for its key (the right side).
+    RowKey,
     /// A value could go to more than one type variable of a union.
     Ambiguous,
     /// Distinct intersection members admit different specializations.
@@ -194,8 +199,6 @@ pub(crate) struct Solver {
     /// argument, tagged with a disjoint identity.
     pub(super) comparison_wrappers: HashSet<TypeId>,
     pub(super) has_handlers: bool,
-    /// Some need row has a one-form service provided over it (`shadowed`).
-    pub(super) has_shadows: bool,
     pub(super) has_need_meets: bool,
     pub row_params: StdHashMap<TypeId, Vec<Mode>>,
     pub failures: Vec<Failure>,
@@ -308,7 +311,6 @@ impl Solver {
         snapshot.vars = self.vars.clone();
         snapshot.row_params = self.row_params.clone();
         snapshot.has_handlers = self.has_handlers;
-        snapshot.has_shadows = self.has_shadows;
         snapshot.has_need_meets = self.has_need_meets;
         snapshot.comparison_wrappers = self.comparison_wrappers.clone();
         snapshot.alias_folds = self.alias_folds.clone();
@@ -475,7 +477,6 @@ impl Solver {
             comparison_wrappers: HashSet::default(),
             row_params: StdHashMap::new(),
             has_handlers: false,
-            has_shadows: false,
             has_need_meets: false,
             failures: Vec::new(),
             type_names,
@@ -562,6 +563,7 @@ impl Solver {
             name: None,
             input: false,
             rigid: false,
+            lacks: Vec::new(),
             from: Vec::new(),
             into: Vec::new(),
         });
@@ -819,7 +821,7 @@ impl Solver {
 
     pub fn is_row(&self, t: &Ty) -> bool {
         match t {
-            Ty::Var(v) => self.var(*v).row != Mode::Value,
+            Ty::Var(v) | Ty::Con(Head::Rigid(v), _, _) => self.var(*v).row != Mode::Value,
             Ty::Union(ms) | Ty::Inter(ms) => ms.iter().any(|m| self.is_row(m)),
             Ty::Diff(a, _) => self.is_row(a),
             _ => false,
@@ -828,7 +830,7 @@ impl Solver {
 
     pub(super) fn mode(&self, t: &Ty) -> Mode {
         match t {
-            Ty::Var(v) => self.var(*v).row,
+            Ty::Var(v) | Ty::Con(Head::Rigid(v), _, _) => self.var(*v).row,
             Ty::Union(ms) | Ty::Inter(ms) => {
                 ms.iter().map(|m| self.mode(m)).max().unwrap_or_default()
             }
@@ -874,6 +876,21 @@ impl Solver {
         false
     }
 
+    /// `h` is provided over a need that has `row`. A rigid row may have an
+    /// entry for every key that is not written beside it, and the provide
+    /// would silently replace that entry for the caller: so that is an
+    /// error.
+    fn provide_over(&mut self, row: &Ty, h: &Ty) {
+        if let Ty::Con(Head::Rigid(n), _, _) = row
+            && let Some(Head::Named(key)) = h.head()
+            && !self.var(*n).lacks.contains(&key)
+            && !matches!(key, TypeRef::Custom(id) if self.hidden_needs.contains(&id))
+        {
+            let key = Ty::Con(Head::Named(key), super::lits::ValueSet::ALL, Vec::new());
+            self.fail(FailKind::RowKey, row, &key);
+        }
+    }
+
     /// An obligation on a row also constrains each of its member rows.
     /// Store it there, so generalizing a member cannot lose a restriction
     /// that was reached only through a reverse inclusion link.
@@ -883,15 +900,18 @@ impl Solver {
         if self.var(v).row == Mode::Row && h.scalar().is_some() {
             return;
         }
+        if self.var(v).row == Mode::Env {
+            for b in self.reach(vec![v], true).1 {
+                self.provide_over(&b, h);
+            }
+        }
         // There is no same-form obligation for a constructor with just one
-        // form. Still remember that the row was provided over: a written row
-        // must state the key, or the provide silently replaces a service of
-        // the caller's row.
+        // form. Still remember that the row was provided over: a rigid row
+        // that comes to it later must state the key (`provide_over`).
         if matches!(h, Ty::Con(_, values, args) if values.is_all() && args.is_empty())
             && h.scalar().is_none()
         {
             if self.var(v).row == Mode::Env {
-                self.has_shadows = true;
                 for w in self.reach(vec![v], true).0 {
                     if !self.var(w).shadowed.contains(h) {
                         self.var_mut(w).shadowed.push(h.clone());
@@ -1047,28 +1067,12 @@ impl Solver {
         if !self.has_handlers {
             return Vec::new();
         }
-        self.unstated(t, level, false)
-            .into_iter()
-            .map(|(_, h)| h)
-            .collect()
-    }
-
-    /// A written need row over which a one-form service was provided, and
-    /// whose shown scheme does not state that service's key: in
-    /// `(..N, C(…))`, `N` has no entry for `C`, so a rigid row variable that
-    /// reaches a provide of `C` without a stated `C` entry is a compile error.
-    /// Each item is the row variable seen in the scheme and the key.
-    pub fn hidden_shadows(&self, t: &Ty, level: u32) -> Vec<(V, Ty)> {
-        if !self.has_shadows {
-            return Vec::new();
-        }
-        self.unstated(t, level, true)
+        self.unstated(t, level)
     }
 
     /// The obligations installed on rows of `t` that `t` does not express:
-    /// the handlers with more than one form, or with `shadows` the one-form
-    /// services provided over a row.
-    fn unstated(&self, t: &Ty, level: u32, shadows: bool) -> Vec<(V, Ty)> {
+    /// the handlers with more than one form.
+    fn unstated(&self, t: &Ty, level: u32) -> Vec<Ty> {
         fn parts(t: &Ty, out: &mut Vec<Ty>, visible: &mut HashSet<V>, in_handler: bool) {
             out.push(t.clone());
             match t {
@@ -1120,12 +1124,6 @@ impl Solver {
             if self.var(v).level <= level || self.var(v).row == Mode::Value {
                 continue;
             }
-            // A written row variable is a promise about the caller's row,
-            // which the provide would silently overwrite. An inferred row
-            // simply gains the entry from the provide, as it always could.
-            if shadows && self.var(v).name.is_none() {
-                continue;
-            }
             let above = self.reach(vec![v], false).0;
             let below = self.reach(vec![v], true).0;
             let aliases: Vec<_> = above
@@ -1135,16 +1133,10 @@ impl Solver {
                 .collect();
             let is_var = |t: &Ty| matches!(t, Ty::Var(w) if aliases.contains(w));
             for w in &above {
-                let installed = if shadows {
-                    &self.var(*w).shadowed
-                } else {
-                    &self.var(*w).handled
-                };
-                for h in installed {
+                for h in &self.var(*w).handled {
                     // A non-scalar constructor with no parameters has only
                     // one form, so this obligation holds for every row.
-                    if !shadows
-                        && matches!(h, Ty::Con(_, values, args) if values.is_all() && args.is_empty())
+                    if matches!(h, Ty::Con(_, values, args) if values.is_all() && args.is_empty())
                         && h.scalar().is_none()
                     {
                         continue;
@@ -1187,17 +1179,8 @@ impl Solver {
                         }
                         _ => false,
                     });
-                    if !witnessed && !hidden.iter().any(|(_, k)| k == h) {
-                        // Name the row as written, when some alias of it
-                        // keeps the name of an annotation.
-                        let named = aliases
-                            .iter()
-                            .chain(&below)
-                            .chain(&above)
-                            .find(|w| self.var(**w).name.is_some())
-                            .copied()
-                            .unwrap_or(v);
-                        hidden.push((named, h.clone()));
+                    if !witnessed && !hidden.contains(h) {
+                        hidden.push(h.clone());
                     }
                 }
             }
@@ -1672,6 +1655,19 @@ impl Solver {
                 .collect();
             for h in handlers {
                 self.handle(*u, &h);
+            }
+        }
+        if env == Mode::Env && lower && new.iter().any(|a| matches!(a.head(), Some(Head::Rigid(_))))
+        {
+            let mut provided = Vec::new();
+            for w in self.reach(vec![v], false).0 {
+                provided.extend(self.var(w).handled.clone());
+                provided.extend(self.var(w).shadowed.clone());
+            }
+            for a in &new {
+                for h in &provided {
+                    self.provide_over(a, h);
+                }
             }
         }
         if env != Mode::Value && !new.is_empty() && self.has_handlers {

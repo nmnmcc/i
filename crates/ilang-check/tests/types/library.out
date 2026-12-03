@@ -618,7 +618,7 @@ i/http.read_progress : ((read = (65536) <- N -> BitArray, write = A), Method, Bi
 i/http._body_json_result : (Response) -> Result(json.Json, BodyError)
 i/http._body_decode_result : (Response, schema.Schema(A, schema.SchemaError)) -> Result(A, BodyError)
 i/http.send_with : ((Request) <- N -> Response, Request) <- N -> Response
-i/http.send_timeout : ((Request) <- (Fail(A | HttpError), { Fail(Never) | N } & { Fail(A) | N }) -> Response, Request, Int) <- (Fail(A | HttpError | clock.ClockError), clock.Clock, ..N) -> Response
+i/http.send_timeout : ((Request) <- (Fail(A | HttpError), ..N) -> Response, Request, Int) <- (Fail(A | HttpError | clock.ClockError), clock.Clock, ..N) -> Response
 i/http.route : (Method, String, Request) -> Option(List((String, String)))
 i/http.match_segments : (List(String), List(String)) -> Option(List((String, String)))
 i/http.net_transport : (net.Stream) -> (read = (Int) <- (Fail(Connect), net.Net) -> BitArray, write = (BitArray) <- (Fail(Connect), net.Net) -> ())
@@ -1507,7 +1507,7 @@ i/task.add_task : (State, TaskState) -> State
 i/task.set_scope : (State, ScopeState) -> State
 i/task.guarded : (Scheduler, Maybe(Address), () -> Completion) -> Completion
 i/task.complete : (() <- (Fail(B), ..N) -> A, Key(Result(A, B)), Key(B), Bool) <- N -> Completion
-i/task.make_start : (() <- (Fail(B), N & { Fail(Never) | N2 }) -> A, Key(Result(A, B)), Key(B), Bool) <- (..N, ..N2) -> Start
+i/task.make_start : (() <- (Fail(B), ..N) -> A, Key(Result(A, B)), Key(B), Bool) <- N -> Start
 i/task.worker_enabled : () -> Bool
 i/task.worker_publish : (Job) -> Int
 i/task.worker_claim : (Int) -> Bool
@@ -1624,8 +1624,8 @@ i/task.loop : (State) -> RunReply
 i/task.scope_call_body : ((Group(A)) <- (Fail(A), ..N) -> B, Witness, Mode, Scheduler) <- (Fail(A), ..N) -> ScopeResult(B)
 i/task.scope : ((Group(A)) <- (Fail(A), ..N) -> B) <- (Fail(A), ..N) -> B
 i/task.local_scope : ((Group(A)) <- (Fail(A), ..N) -> B) <- (Fail(A), ..N) -> B
-i/task.go_key : (Group(A), () <- (Fail(A), N & { Fail(Never) | N2 }) -> B, Key(Result(B, A))) <- (..N, ..N2) -> Task(B, A)
-i/task.go : (Group(A), () <- (Fail(A), N & { Fail(A) | { Fail(Never) | N } & N }) -> B) <- N -> Task(B, A)
+i/task.go_key : (Group(A), () <- (Fail(A), ..N) -> B, Key(Result(B, A))) <- N -> Task(B, A)
+i/task.go : (Group(A), () <- (Fail(A), ..N) -> B) <- N -> Task(B, A)
 i/task.branch_at : (List(Branch(A, B, C)), Int) -> Branch(A, B, C)
 i/task.sync_body : (Event(A, B, C), Scheduler) <- (Fail(B), ..C) -> A
 i/task.always : (A) -> Event(A, Never, Never)
@@ -1648,16 +1648,16 @@ i/task.keep : ((A) <- (Fail(C), ..N) -> B) <- N -> (A) <- (Fail(C)) -> B
 i/task.ref : (A) -> Ref(A)
 i/task.update : (Ref(A), (A) -> (A, B)) -> B
 i/task.both : (() <- (Fail(B), ..N) -> A, () <- (Fail(B), ..N) -> C) <- (Fail(B), ..N) -> (A, C)
-i/task.race : (() <- (Fail(B), { Fail(Never) | N } & { Fail(B) | N }) -> A, () <- (Fail(B), { Fail(Never) | N } & { Fail(B) | N }) -> A) <- (Fail(B), ..N) -> A
+i/task.race : (() <- (Fail(B), ..N) -> A, () <- (Fail(B), ..N) -> A) <- (Fail(B), ..N) -> A
 i/task.spawn_values : (Group(A), List(B), (B) <- (Fail(A), ..N) -> C) <- N -> List(Task(C, A))
 i/task.join_values : (List(Task(A, B & C))) <- (Fail(C)) -> List(A)
 i/task.map_concurrently : (List(A), (A) <- (Fail(C), ..N) -> B) <- (Fail(C), ..N) -> List(B)
-i/task.execute_body : (() <- (Fail(B), N & { Fail(B) | N2 & { Fail(Never) | N3 } }) -> A, Runner, rng.Generator, Policy) <- (..N, ..N2, ..N3) -> Result(Result(A, B), NotRunnable)
+i/task.execute_body : (() <- (Fail(B), ..N) -> A, Runner, rng.Generator, Policy) <- N -> Result(Result(A, B), NotRunnable)
 i/task.run : (() <- N -> A) <- N -> A
-i/task.test : (rng.Generator, List(List(Int)), () <- (Fail(B), N & { Fail(B) | { Fail(B) | { Fail(Never) | N2 } & { N2 | Fail(Never) } } & { N2 | Fail(Never) } }) -> A) <- (Fail(B | NotRunnable), ..N, ..N2) -> A
+i/task.test : (rng.Generator, List(List(Int)), () <- (Fail(B), ..N) -> A) <- (Fail(B | NotRunnable), ..N) -> A
 i/task._entry : (() <- N -> A) <- N -> A
 i/task.scope_call : ((Group(A)) <- (Fail(A), ..N) -> B, Witness, Mode, Scheduler) <- (Fail(A), ..N) -> ScopeResult(B)
-i/task.execute : (() <- (Fail(B), N & { Fail(B) | { Fail(B) | { Fail(Never) | N2 } & { N2 | Fail(Never) } } & { N2 | Fail(Never) } }) -> A, Runner, rng.Generator, Policy) <- (..N, ..N2) -> Result(Result(A, B), NotRunnable)
+i/task.execute : (() <- (Fail(B), ..N) -> A, Runner, rng.Generator, Policy) <- N -> Result(Result(A, B), NotRunnable)
 i/task.sync : (Event(A, B, C | Fail(B))) <- (Fail(B), ..C) -> A
 i/task.root_active : (Key(()), Active) -> ContinueRun
 i/task.cause_allowed : (State, TaskState, Cause) -> Bool
@@ -1719,7 +1719,7 @@ i/time.sleep : (Duration) <- (Fail(clock.ClockError), clock.Clock) -> ()
 i/time.measure : (() <- N -> A) <- (Fail(clock.ClockError), clock.Clock, ..N) -> (A, Duration)
 i/time.divide : (Duration, Int) <- (Fail(DivisionByZero)) -> Duration
 i/time.max_timeout : 9223372036854775807
-i/time.timeout : (Duration, () <- (Fail(B), { Fail(Never) | N } & { Fail(B) | N }) -> A) <- (Fail(BadDeadline | Timeout | B | clock.ClockError), clock.Clock, ..N) -> A
+i/time.timeout : (Duration, () <- (Fail(B), ..N) -> A) <- (Fail(BadDeadline | Timeout | B | clock.ClockError), clock.Clock, ..N) -> A
 i/tls.options : () -> (alpn = List(String), cert = BitArray, key = BitArray, roots = BitArray)
 i/tls.identity : (BitArray, BitArray) -> (cert = BitArray, key = BitArray)
 i/tls.join : (List(String)) -> String

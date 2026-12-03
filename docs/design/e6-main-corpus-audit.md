@@ -57,3 +57,13 @@ Observation updates retain every phase, saved time budget and input file.
 Independent requirements were strengthened for `b1`, `b10`, `r6`, `z3`, and
 `z5`. The complete before/after type diff and machine-checked exit/stdout audit
 are preserved with the lane's checking logs under `target/e6-main-merge`.
+
+Later, rigid row parameters (release-1.0.md decision 14, RA2) changed `b10`
+and `z3` again. A row parameter written in an annotation is rigid while the
+value is checked (spec §4.6), so both are rejected at the definition with
+E0501, for the need that the written row does not have: in `b10`, `f()`
+needs `N`, which `(Fail(Never), S(N))` does not have; in `z3`, the callback
+given to `k` needs `Svc`, and `k` takes a callback that needs only `N`. The
+recursive type and the provider mismatches came from the flexible `N`, so
+they are gone, and the callers meet the written types. Their requirements
+now ask for E0501.

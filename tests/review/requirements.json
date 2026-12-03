@@ -3713,30 +3713,20 @@
       "outcome": "reject",
       "known_failure": false,
       "diagnostic_codes": [
-        "E0505"
+        "E0501"
       ],
-      "finding": "E6 main integration: The recursive type in bad must still be rejected at its definition.",
-      "source": "docs/spec.md §4.7: A type that has itself inside it, through a type variable, is a compile error. §9.2: two explicit items, or two spreads, with one key are a compile error; a provided value of type P satisfies the need entry S when P <: S. See docs/design/e6-main-corpus-audit.md."
-    },
-    {
-      "pattern": "^review-k4d/_loose/p/b10$",
-      "outcome": "reject",
-      "known_failure": false,
-      "diagnostic_codes": [
-        "E0515"
-      ],
-      "finding": "E6 main integration: The incompatible S provider must still be rejected.",
-      "source": "docs/spec.md §4.7: A type that has itself inside it, through a type variable, is a compile error. §9.2: two explicit items, or two spreads, with one key are a compile error; a provided value of type P satisfies the need entry S when P <: S. See docs/design/e6-main-corpus-audit.md."
+      "finding": "E6 main integration: bad must still be rejected at its definition. With the written row N rigid, the body's call f() needs N, which the written need (Fail(Never), S(N)) does not have. Before rigid rows this was a recursive type (E0505) and a disagreeing S provider at the caller (E0515); the caller now meets the written type of bad.",
+      "source": "docs/spec.md §4.6: to check subtyping against a polymorphic type, first replace its bound parameters with fresh rigid types (release-1.0.md decision 14, rows too). See docs/design/e6-main-corpus-audit.md."
     },
     {
       "pattern": "^review-k4d/_loose/p/z3$",
       "outcome": "reject",
       "known_failure": false,
       "diagnostic_codes": [
-        "E0515"
+        "E0501"
       ],
-      "finding": "E6 main integration: The incompatible Svc(String)/Svc(Int) provider obligation must remain rejected.",
-      "source": "docs/spec.md §4.7: A type that has itself inside it, through a type variable, is a compile error. §9.2: two explicit items, or two spreads, with one key are a compile error; a provided value of type P satisfies the need entry S when P <: S. See docs/design/e6-main-corpus-audit.md."
+      "finding": "E6 main integration: wrap must remain rejected. With the written row N rigid, the callback given to k needs Svc, and k takes a callback that needs only N, so the error is at wrap (E0501). Before rigid rows the Svc(String)/Svc(Int) provider obligation was rejected instead (E0515).",
+      "source": "docs/spec.md §4.6: to check subtyping against a polymorphic type, first replace its bound parameters with fresh rigid types (release-1.0.md decision 14, rows too). See docs/design/e6-main-corpus-audit.md."
     },
     {
       "pattern": "^review-k4d/_loose/p/z5$",

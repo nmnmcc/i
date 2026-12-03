@@ -579,10 +579,10 @@ i/http.header_lines : (List((String, BitArray))) -> BitArray
 i/http.reason : (Int) -> String
 i/http.hex_string : (Int) -> String
 i/http.lowercase : (String) -> String
-i/http.serve : (net.Listener, (Request) <- (Fail(A), resource.Scope, ..N) -> Response) <- (Fail(net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler, ..N) -> ()
-i/http.serve_stream : (net.Listener, (Request, (read = (Int) <- (Fail(BadMessage | net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler) -> BitArray, trailers = () <- (task.Scheduler) -> AnyHeaders)) <- (Fail(A), resource.Scope, ..N) -> Response) <- (Fail(net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler, ..N) -> ()
-i/http.accept_loop : (net.Listener, (Request, (read = (Int) <- (Fail(BadMessage | net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler) -> BitArray, trailers = () <- (task.Scheduler) -> AnyHeaders)) <- (Fail(A), resource.Scope, ..N) -> Response, task.Group(B)) <- (Fail(net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler, ..N) -> ()
-i/http.connection_loop : (net.Stream, (Request, (read = (Int) <- (Fail(BadMessage | net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler) -> BitArray, trailers = () <- (task.Scheduler) -> AnyHeaders)) <- (Fail(A), ..N) -> Response, BitArray) <- (Fail(net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler, ..N) -> ()
+i/http.serve : (net.Listener, (Request) <- (Fail(A), requests.Owner, resource.Scope, ..N) -> Response) <- (Fail(net.NetError), net.Net, requests.Await, task.Scheduler, ..N) -> ()
+i/http.serve_stream : (net.Listener, (Request, (read = (Int) <- (Fail(BadMessage | net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler) -> BitArray, trailers = () <- (task.Scheduler) -> AnyHeaders)) <- (Fail(A), requests.Owner, resource.Scope, ..N) -> Response) <- (Fail(net.NetError), net.Net, requests.Await, task.Scheduler, ..N) -> ()
+i/http.accept_loop : (net.Listener, (Request, (read = (Int) <- (Fail(BadMessage | net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler) -> BitArray, trailers = () <- (task.Scheduler) -> AnyHeaders)) <- (Fail(A), requests.Owner, resource.Scope, ..N) -> Response, task.Group(B)) <- (Fail(net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler, ..N) -> ()
+i/http.connection_loop : (net.Stream, (Request, (read = (Int) <- (Fail(BadMessage | net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler) -> BitArray, trailers = () <- (task.Scheduler) -> AnyHeaders)) <- (Fail(A), requests.Owner, ..N) -> Response, BitArray) <- (Fail(net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler, ..N) -> ()
 i/http.write_server_reply : (net.Stream, Response, Bool) <- (Fail(net.NetError), net.Net, requests.Await, requests.Owner) -> ()
 i/http.request_framing : (AnyHeaders) <- (Fail(BadMessage)) -> BodyFraming
 i/http.read_request_piece : (net.Stream, task.Ref(BodyCursor), Int) <- (Fail(BadMessage | net.NetError), net.Net, requests.Await, requests.Owner, task.Scheduler) -> BitArray
@@ -618,7 +618,7 @@ i/http.read_progress : ((read = (65536) <- N -> BitArray, write = A), Method, Bi
 i/http._body_json_result : (Response) -> Result(json.Json, BodyError)
 i/http._body_decode_result : (Response, schema.Schema(A, schema.SchemaError)) -> Result(A, BodyError)
 i/http.send_with : ((Request) <- N -> Response, Request) <- N -> Response
-i/http.send_timeout : ((Request) <- (Fail(A | HttpError), requests.Await, task.Runner, task.Scheduler, { Fail(Never) | requests.Await | task.Runner | task.Scheduler | N } & { Fail(A) | N }) -> Response, Request, Int) <- (Fail(A | HttpError | clock.ClockError), clock.Clock, requests.Owner, task.Scheduler, ..N) -> Response
+i/http.send_timeout : ((Request) <- (Fail(A | HttpError), requests.Await, requests.Owner, task.Runner, task.Scheduler, ..N) -> Response, Request, Int) <- (Fail(A | HttpError | clock.ClockError), clock.Clock, task.Scheduler, ..N) -> Response
 i/http.route : (Method, String, Request) -> Option(List((String, String)))
 i/http.match_segments : (List(String), List(String)) -> Option(List((String, String)))
 i/http.net_transport : (net.Stream) -> (read = (Int) <- (Fail(Connect), net.Net, requests.Await, requests.Owner) -> BitArray, write = (BitArray) <- (Fail(Connect), net.Net, requests.Await, requests.Owner) -> ())
@@ -914,7 +914,7 @@ i/process.drain_stdout : (Child, List(BitArray)) <- (Fail(ProcessError), Process
 i/process.drain_stderr : (Child, List(BitArray)) <- (Fail(ProcessError), Process, request.Await, request.Owner) -> BitArray
 i/process.read_all_stdout : (Child) <- (Fail(ProcessError), Process, request.Await, request.Owner) -> BitArray
 i/process.read_all_stderr : (Child) <- (Fail(ProcessError), Process, request.Await, request.Owner) -> BitArray
-i/process.collect : (Child) <- (Fail(ProcessError), Process, request.Await, request.Owner, resource.Scope, task.Runner, task.Scheduler) -> (stderr = BitArray, stdout = BitArray)
+i/process.collect : (Child) <- (Fail(ProcessError), Process, request.Await, resource.Scope, task.Runner, task.Scheduler) -> (stderr = BitArray, stdout = BitArray)
 i/property.defaults : () -> Config
 i/property.make : ((Int, random.Generator) -> Option(Tree(A))) -> Gen(A)
 i/property.sample : (Gen(A), Int, random.Generator) -> Option(Tree(A))
@@ -1507,7 +1507,7 @@ i/task.add_task : (State, TaskState) -> State
 i/task.set_scope : (State, ScopeState) -> State
 i/task.guarded : (Scheduler, Maybe(Address), () -> Completion) -> Completion
 i/task.complete : (() <- (Fail(B), ..N) -> A, Key(Result(A, B)), Key(B), Bool) <- N -> Completion
-i/task.make_start : (() <- (Fail(B), N & { Fail(Never) | request.Await | Runner | Scheduler | N2 }, Runner, Scheduler, request.Await) -> A, Key(Result(A, B)), Key(B), Bool) <- (N2 - request.Await - Runner - Scheduler, ..N) -> Start
+i/task.make_start : (() <- (Fail(B), Runner, Scheduler, request.Await, ..N) -> A, Key(Result(A, B)), Key(B), Bool) <- N -> Start
 i/task.worker_enabled : () -> Bool
 i/task.worker_publish : (Job) -> Int
 i/task.worker_claim : (Int) -> Bool
@@ -1622,10 +1622,10 @@ i/task.script_task : (State, List(Int)) -> Maybe(TaskState)
 i/task.choose_turn : (State) -> State
 i/task.loop : (State) -> RunReply
 i/task.scope_call_body : ((Group(A)) <- (Fail(A), ..N) -> B, Witness, Mode, Scheduler) <- (Fail(A), ..N) -> ScopeResult(B)
-i/task.scope : ((Group(A)) <- (Fail(A), ..N) -> B) <- (Fail(A), Scheduler, ..N) -> B
-i/task.local_scope : ((Group(A)) <- (Fail(A), ..N) -> B) <- (Fail(A), Scheduler, ..N) -> B
-i/task.go_key : (Group(A), () <- (Fail(A), N & { Fail(Never) | request.Await | Runner | Scheduler | N2 }, Runner, Scheduler, request.Await) -> B, Key(Result(B, A))) <- (N2 - request.Await - Runner - Scheduler, Scheduler, ..N) -> Task(B, A)
-i/task.go : (Group(A), () <- (Fail(A), N & { Fail(A) | Scheduler | Runner | request.Await | { Fail(Never) | request.Await | Runner | Scheduler | N } & { Scheduler | N } }) -> B) <- (Scheduler, ..N) -> Task(B, A)
+i/task.scope : ((Group(A)) <- (Fail(A), request.Owner, ..N) -> B) <- (Fail(A), Scheduler, ..N) -> B
+i/task.local_scope : ((Group(A)) <- (Fail(A), request.Owner, ..N) -> B) <- (Fail(A), Scheduler, ..N) -> B
+i/task.go_key : (Group(A), () <- (Fail(A), Runner, Scheduler, request.Await, ..N) -> B, Key(Result(B, A))) <- (Scheduler, ..N) -> Task(B, A)
+i/task.go : (Group(A), () <- (Fail(A), ..N) -> B) <- (Scheduler, ..N) -> Task(B, A)
 i/task.branch_at : (List(Branch(A, B, C)), Int) -> Branch(A, B, C)
 i/task.sync_body : (Event(A, B, C), Scheduler) <- (Fail(B), ..C) -> A
 i/task.always : (A) -> Event(A, Never, Never)
@@ -1647,17 +1647,17 @@ i/task.set : (Ref(A), A) <- (Scheduler) -> ()
 i/task.keep : ((A) <- (Fail(C), Runner, Scheduler, request.Await, ..N) -> B) <- (Scheduler, ..N) -> (A) <- (Fail(C), Scheduler) -> B
 i/task.ref : (A) <- (Scheduler) -> Ref(A)
 i/task.update : (Ref(A), (A) -> (A, B)) <- (Scheduler) -> B
-i/task.both : (() <- (Fail(B), ..N) -> A, () <- (Fail(B), ..N) -> C) <- (Fail(B), Scheduler, ..N) -> (A, C)
-i/task.race : (() <- (Fail(B), Runner, Scheduler, request.Await, { Fail(Never) | request.Await | Runner | Scheduler | N } & { Fail(B) | N }) -> A, () <- (Fail(B), Runner, Scheduler, request.Await, { Fail(Never) | request.Await | Runner | Scheduler | N } & { Fail(B) | N }) -> A) <- (Fail(B), Scheduler, ..N) -> A
+i/task.both : (() <- (Fail(B), request.Owner, ..N) -> A, () <- (Fail(B), request.Owner, ..N) -> C) <- (Fail(B), Scheduler, ..N) -> (A, C)
+i/task.race : (() <- (Fail(B), Runner, Scheduler, request.Await, request.Owner, ..N) -> A, () <- (Fail(B), Runner, Scheduler, request.Await, request.Owner, ..N) -> A) <- (Fail(B), Scheduler, ..N) -> A
 i/task.spawn_values : (Group(A), List(B), (B) <- (Fail(A), ..N) -> C) <- (Scheduler, ..N) -> List(Task(C, A))
 i/task.join_values : (List(Task(A, B & C))) <- (Fail(C), Scheduler) -> List(A)
-i/task.map_concurrently : (List(A), (A) <- (Fail(C), ..N) -> B) <- (Fail(C), Scheduler, ..N) -> List(B)
-i/task.execute_body : (() <- (Fail(B), N & { Fail(B) | Scheduler | Runner | request.Await | N2 & { Fail(Never) | request.Await | Runner | Scheduler | N3 } }, Runner, Scheduler, request.Await, request.Owner, request.Root) -> A, Runner, rng.Generator, Policy) <- (N2 - request.Owner - request.Root, N3 - request.Await - Runner - Scheduler - request.Owner - request.Root, ..N) -> Result(Result(A, B), NotRunnable)
+i/task.map_concurrently : (List(A), (A) <- (Fail(C), request.Owner, ..N) -> B) <- (Fail(C), Scheduler, ..N) -> List(B)
+i/task.execute_body : (() <- (Fail(B), Runner, Scheduler, request.Await, request.Owner, request.Root, ..N) -> A, Runner, rng.Generator, Policy) <- N -> Result(Result(A, B), NotRunnable)
 i/task.run : (() <- (Runner, Scheduler, request.Await, request.Owner, request.Root, ..N) -> A) <- (Runner, ..N) -> A
-i/task.test : (rng.Generator, List(List(Int)), () <- (Fail(B), N & { Fail(B) | Scheduler | Runner | request.Await | request.Owner | request.Root | { Fail(B) | Scheduler | Runner | request.Await | { Fail(Never) | request.Await | Runner | Scheduler | request.Owner | request.Root | N2 } & { request.Owner | request.Root | N2 | Fail(Never) } } & { N2 | Fail(Never) } }, Runner, Scheduler, request.Await, request.Owner, request.Root) -> A) <- (Fail(B | NotRunnable), Runner, ..N, ..N2) -> A
+i/task.test : (rng.Generator, List(List(Int)), () <- (Fail(B), Runner, Scheduler, request.Await, request.Owner, request.Root, ..N) -> A) <- (Fail(B | NotRunnable), Runner, ..N) -> A
 i/task._entry : (() <- (Runner, Scheduler, request.Await, request.Owner, request.Root, ..N) -> A) <- (N - Runner, request.Root) -> A
-i/task.scope_call : ((Group(A)) <- (Fail(A), ..N) -> B, Witness, Mode, Scheduler) <- (Fail(A), ..N) -> ScopeResult(B)
-i/task.execute : (() <- (Fail(B), N & { Fail(B) | Scheduler | Runner | request.Await | request.Owner | request.Root | { Fail(B) | Scheduler | Runner | request.Await | { Fail(Never) | request.Await | Runner | Scheduler | request.Owner | request.Root | N2 } & { request.Owner | request.Root | N2 | Fail(Never) } } & { N2 | Fail(Never) } }, Runner, Scheduler, request.Await, request.Owner, request.Root) -> A, Runner, rng.Generator, Policy) <- (..N, ..N2) -> Result(Result(A, B), NotRunnable)
+i/task.scope_call : ((Group(A)) <- (Fail(A), request.Owner, ..N) -> B, Witness, Mode, Scheduler) <- (Fail(A), ..N) -> ScopeResult(B)
+i/task.execute : (() <- (Fail(B), Runner, Scheduler, request.Await, request.Owner, request.Root, ..N) -> A, Runner, rng.Generator, Policy) <- N -> Result(Result(A, B), NotRunnable)
 i/task.sync : (Event(A, B, C | Fail(B))) <- (Fail(B), Scheduler, ..C) -> A
 i/task.root_active : (Key(()), Active) -> ContinueRun
 i/task.cause_allowed : (State, TaskState, Cause) -> Bool
@@ -1719,7 +1719,7 @@ i/time.sleep : (Duration) <- (Fail(clock.ClockError), clock.Clock, i/request.Awa
 i/time.measure : (() <- N -> A) <- (Fail(clock.ClockError), clock.Clock, i/request.Await, i/request.Owner, ..N) -> (A, Duration)
 i/time.divide : (Duration, Int) <- (Fail(DivisionByZero)) -> Duration
 i/time.max_timeout : 9223372036854775807
-i/time.timeout : (Duration, () <- (Fail(B), i/request.Await, task.Runner, task.Scheduler, { Fail(Never) | i/request.Await | task.Runner | task.Scheduler | N } & { Fail(B) | N }) -> A) <- (Fail(BadDeadline | Timeout | B | clock.ClockError), clock.Clock, i/request.Owner, task.Scheduler, ..N) -> A
+i/time.timeout : (Duration, () <- (Fail(B), i/request.Await, i/request.Owner, task.Runner, task.Scheduler, ..N) -> A) <- (Fail(BadDeadline | Timeout | B | clock.ClockError), clock.Clock, task.Scheduler, ..N) -> A
 i/tls.options : () -> (alpn = List(String), cert = BitArray, key = BitArray, roots = BitArray)
 i/tls.identity : (BitArray, BitArray) -> (cert = BitArray, key = BitArray)
 i/tls.join : (List(String)) -> String

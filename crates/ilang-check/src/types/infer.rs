@@ -592,7 +592,7 @@ impl<'a> Checker<'a> {
         for b in group {
             self.set_module(b.module);
             let binding = &p.binding(*b).binding;
-            self.new_tyvars(&binding.ty_vars, &self.rigid_params(binding));
+            self.new_tyvars(&binding.ty_vars, &self.rigid_modes(binding));
             self.own_known(binding);
         }
         let mut knowns = Vec::new();
@@ -1434,21 +1434,24 @@ impl<'a> Checker<'a> {
     }
 
     /// The type parameters of the polymorphic type written as the
-    /// annotation of `b` that are rigid in the check of its value. A row
-    /// variable is not one of them.
+    /// annotation of `b`, which are rigid in the check of its value, rows
+    /// too.
     fn rigid_params(&self, b: &Binding) -> Vec<TyVarId> {
+        if known::top_written(&b.pattern).is_none() {
+            return Vec::new();
+        }
+        b.rigid.clone()
+    }
+
+    /// [`Self::rigid_params`], each with its mode: a row is a rigid row.
+    fn rigid_modes(&self, b: &Binding) -> Vec<(TyVarId, Mode)> {
         let Some(written) = known::top_written(&b.pattern) else {
             return Vec::new();
         };
         let mut modes = vec![Mode::Value; b.rigid.len()];
         let table = |id: TypeId| self.s.row_params.get(&id).cloned().unwrap_or_default();
         row_uses(written, Mode::Value, &b.rigid, &mut modes, &table);
-        b.rigid
-            .iter()
-            .zip(modes)
-            .filter(|(_, mode)| *mode == Mode::Value)
-            .map(|(v, _)| *v)
-            .collect()
+        b.rigid.iter().copied().zip(modes).collect()
     }
 
     /// A rigid type of the annotation of `b` may not come to a variable made
@@ -1544,12 +1547,13 @@ impl<'a> Checker<'a> {
 
     /// The type variables written in a binding's annotations. Those of
     /// `rigid` are rigid types until the value has been checked.
-    pub fn new_tyvars(&mut self, ids: &[TyVarId], rigid: &[TyVarId]) {
+    pub fn new_tyvars(&mut self, ids: &[TyVarId], rigid: &[(TyVarId, Mode)]) {
         for id in ids {
-            if rigid.contains(id) {
+            if let Some((_, mode)) = rigid.iter().find(|(r, _)| r == id) {
                 let v = self.s.fresh_at(self.s.level);
                 self.s.vars[v.0 as usize].name = self.p.ty_var_names.get(id.0 as usize).cloned();
                 self.s.vars[v.0 as usize].rigid = true;
+                self.s.vars[v.0 as usize].row = *mode;
                 self.rigid_params.insert(v, *id);
                 self.tyvars.insert(
                     *id,
@@ -1934,6 +1938,12 @@ impl<'a> Checker<'a> {
                 code::TYPE_INVARIANT,
                 format!(
                     "`{l}` and `{r}` must be equal: they are arguments of two forms of one type constructor whose parameter does not change, which are put together"
+                ),
+            ),
+            FailKind::RowKey => (
+                code::ENV_FORMS,
+                format!(
+                    "the need's row `{l}` has no entry for `{r}`, so providing `{r}` here would silently replace a `{r}` that the caller passes in `{l}`: state the entry, as `(..{l}, {r})`"
                 ),
             ),
             FailKind::NeedMeet => (
@@ -3815,10 +3825,7 @@ impl<'a> Checker<'a> {
                     let a = self.block(&stmts[i + 1..], *span, expected);
                     let env = self.pop_effects(*span);
                     let rest = if self.s.mode(&v) == Mode::Env {
-                        let outside = match &v {
-                            Ty::Var(row) => self.row_lacks.get(row).cloned().unwrap_or_default(),
-                            _ => Vec::new(),
-                        };
+                        let outside = self.lacks_of(&v);
                         let rest = self.s.env_without_row(&env, &v, &outside).unwrap_or_else(|()| {
                             self.error(code::ENV_TYPE, value.span, "an opaque callback need must use the captured row parameter when other keys are excluded; write that row and its explicit service keys");
                             env.clone()
@@ -3826,10 +3833,10 @@ impl<'a> Checker<'a> {
                         let mut keys = self.s.env_keys(&rest);
                         if let Ty::Var(v) = v {
                             self.row_supplies.insert((self.module, *span), v);
-                            for key in self.row_lacks.get(&v).into_iter().flatten() {
-                                if !keys.contains(key) {
-                                    keys.push(*key);
-                                }
+                        }
+                        for key in outside {
+                            if !keys.contains(&key) {
+                                keys.push(key);
                             }
                         }
                         self.out
@@ -3951,6 +3958,15 @@ impl<'a> Checker<'a> {
             })
             .collect();
         for member in flat {
+            if let Ty::Con(Head::Rigid(n), _, _) = member {
+                let lacks = &mut self.s.vars[n.0 as usize].lacks;
+                for key in &keys {
+                    if !lacks.contains(key) {
+                        lacks.push(*key);
+                    }
+                }
+                continue;
+            }
             let Ty::Var(v) = member else {
                 continue;
             };
@@ -3981,6 +3997,16 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
+        }
+    }
+
+    /// The keys that the row `row` has no entry for: those written beside
+    /// it.
+    fn lacks_of(&self, row: &Ty) -> Vec<TypeRef> {
+        match row {
+            Ty::Var(v) => self.row_lacks.get(v).cloned().unwrap_or_default(),
+            Ty::Con(Head::Rigid(n), _, _) => self.s.vars[n.0 as usize].lacks.clone(),
+            _ => Vec::new(),
         }
     }
 
@@ -4155,13 +4181,18 @@ impl<'a> Checker<'a> {
                 name,
                 ..
             } = p
-                && let Some(Scheme { ty: Ty::Var(v), .. }) = self.locals.get(var)
+                && let Some(ty) = self.locals.get(var).map(|s| s.ty.clone())
             {
                 let site = (self.module, name.span);
-                self.row_capture_sites.insert(site, *v);
-                self.out
-                    .env_captures
-                    .insert(site, self.row_lacks.get(v).cloned().unwrap_or_default());
+                let lacks = self.lacks_of(&ty);
+                match ty {
+                    Ty::Var(v) => {
+                        self.row_capture_sites.insert(site, v);
+                    }
+                    Ty::Con(Head::Rigid(_), _, _) => {}
+                    _ => continue,
+                }
+                self.out.env_captures.insert(site, lacks);
             }
         }
         for p in &f.params {
@@ -4299,7 +4330,7 @@ impl<'a> Checker<'a> {
         self.check_pattern_places(&b.pattern, Pol::Pos);
         let before = self.diags.len();
         let outside = self.s.vars.len();
-        self.new_tyvars(&b.ty_vars, &self.rigid_params(b));
+        self.new_tyvars(&b.ty_vars, &self.rigid_modes(b));
         let mut binders = Vec::new();
         super::pattern::binders(&b.pattern, &mut binders);
         if direct {
@@ -4494,23 +4525,6 @@ impl<'a> Checker<'a> {
             self.error(code::ENV_FORMS, span, format!(
                 "the type hides the environment statement's obligation for `{}`: every instance must use the same service form",
                 display::show(&self.s, &service)));
-        }
-        for (row, service) in self.s.hidden_shadows(&simple, level) {
-            if let Some(Head::Named(TypeRef::Custom(id))) = service.head()
-                && self.p.implicit_services.contains(&id)
-            {
-                continue;
-            }
-            let key = display::show(&self.s, &service);
-            let message = match self.s.vars[row.0 as usize].name.clone() {
-                Some(row) => format!(
-                    "the need's row `{row}` has no entry for `{key}`, so providing `{key}` here would silently replace a `{key}` that the caller passes in `{row}`: state the entry, as `(..{row}, {key})`"
-                ),
-                None => format!(
-                    "the need's row has no entry for `{key}`, so providing `{key}` here would silently replace a `{key}` that the caller passes in the row: state the entry beside the row"
-                ),
-            };
-            self.error(code::ENV_FORMS, span, message);
         }
         if has_both(&simple) || self.s.has_obligations(t) {
             // An argument that does not change, with different bounds as
