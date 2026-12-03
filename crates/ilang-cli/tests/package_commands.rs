@@ -1254,6 +1254,248 @@ fn publish_compares_the_interface() {
     assert_eq!(tags(&dir), "v1.0.0\nv1.0.1\nv1.1.0\nv2.0.0");
 }
 
+// ---- i interface ----
+
+/// A package whose module is stable, with one experimental value, an
+/// exported record alias, and a function with a record parameter: the last
+/// two are compared by the prover, not by their text.
+const MARKED: &str = "//// The interface of the package.
+////
+//// Stability: stable. Since: 1.0.0.
+(
+	(Io) = i/io
+	i/fail
+)
+
+(
+	one
+	two
+	say
+	check
+	Point
+	move
+	later
+)
+
+/// One.
+one = 1
+
+two = 2
+
+say = () <- (io : Io) { io.print(\"one\") }
+
+check = (text : String) { fail.raise(\"bad \" <> text) }
+
+Point = { (x = Int, y = Int) }
+
+move = (p : Point) { (x = p.x + 1, y = p.y) }
+
+/// Later.
+///
+/// Stability: experimental. Since: 1.0.0. Tracking: docs/later.md.
+later = 3
+";
+
+/// Writes `api` as the module of the package `dir`, and runs `i interface`
+/// with `args` after `--project`: whether it passed, and what it printed.
+fn interface_run(w: &World, dir: &Path, api: &str, args: &[&str]) -> (bool, String) {
+    write(dir, &[("src/api.i", api)]);
+    let project = dir.display().to_string();
+    let out = w.i(&[&["interface", "--project", &project], args].concat());
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status.success(), text)
+}
+
+/// `i interface --version` writes the interface of the package with the
+/// stability mark of each export, and `i interface --against` compares the
+/// package with that file by the comparison of `i publish`, and says the
+/// version step that the changes need.
+#[test]
+fn interface_writes_a_file_and_compares_the_package_with_it() {
+    let w = World::new();
+    let dir = w.project("pub", &[("i.toml", "name = \"pub\"\n")]);
+    test_project::configure_tests_only(&dir);
+    let file = w.path().join("pub-1.0.0.json");
+    let file = file.to_str().unwrap();
+    let (ok, out) = interface_run(&w, &dir, MARKED, &["--version", "1.0.0", "--output", file]);
+    assert!(ok, "{out}");
+    let saved: serde_json::Value = serde_json::from_str(&read(Path::new(file))).unwrap();
+    assert_eq!(saved["package"], "pub");
+    assert_eq!(saved["version"], "1.0.0");
+    let entries = &saved["entries"];
+    assert_eq!(entries["value api.one"]["shown"], "1");
+    assert_eq!(entries["value api.one"]["stability"]["level"], "stable");
+    assert_eq!(entries["value api.one"]["stability"]["since"], "1.0.0");
+    assert_eq!(
+        entries["value api.later"]["stability"]["level"],
+        "experimental"
+    );
+    assert_eq!(
+        entries["value api.later"]["stability"]["tracking"],
+        "docs/later.md"
+    );
+    // What the host must give is no export, and has no mark.
+    let host: Vec<_> = entries
+        .as_object()
+        .unwrap()
+        .iter()
+        .filter(|(key, _)| key.starts_with("host "))
+        .collect();
+    assert!(!host.is_empty(), "{saved}");
+    assert!(
+        host.iter()
+            .all(|(_, entry)| entry.get("stability").is_none()),
+        "{saved}"
+    );
+    // Reading the file again gives the same interface: the record alias and
+    // the record parameter are proved the same, as by `i publish`.
+    let against = ["--against", file];
+    let (ok, out) = interface_run(&w, &dir, MARKED, &against);
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("the public interface is the same as in 1.0.0"),
+        "{out}"
+    );
+    assert!(
+        out.contains("nothing changed since 1.0.0, so a new patch version is enough: 1.0.1"),
+        "{out}"
+    );
+
+    let major = "so the next version must be a new major version, at least 2.0.0";
+    // A removed export.
+    let (ok, out) = interface_run(&w, &dir, &MARKED.replace("\ttwo\n", ""), &against);
+    assert!(ok, "{out}");
+    assert!(out.contains("  removed value api.two: 2\n"), "{out}");
+    assert!(out.contains(major), "{out}");
+    // A changed need.
+    let (ok, out) = interface_run(
+        &w,
+        &dir,
+        &MARKED.replace(
+            "say = () <- (io : Io) { io.print(\"one\") }",
+            "say = () { () }\n\nunused = (io : Io) { io }",
+        ),
+        &against,
+    );
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("  changed value api.say: () <- (Io) -> ()\n"),
+        "{out}"
+    );
+    assert!(out.contains(major), "{out}");
+    // A changed error.
+    let (ok, out) = interface_run(
+        &w,
+        &dir,
+        &MARKED.replace("fail.raise(\"bad \" <> text)", "fail.raise(1)"),
+        &against,
+    );
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("  changed value api.check: (String) <- (Fail(String)) -> Never\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("       to value api.check: (String) <- (Fail(1)) -> Never\n"),
+        "{out}"
+    );
+    assert!(out.contains(major), "{out}");
+    // A changed field of the record alias.
+    let (ok, out) = interface_run(
+        &w,
+        &dir,
+        &MARKED.replace(
+            "Point = { (x = Int, y = Int) }",
+            "Point = { (x = Int, y = String) }",
+        ),
+        &against,
+    );
+    assert!(ok, "{out}");
+    assert!(out.contains("  changed type api.Point:"), "{out}");
+    assert!(out.contains(major), "{out}");
+    // A stable export that is now experimental.
+    let (ok, out) = interface_run(
+        &w,
+        &dir,
+        &MARKED.replace(
+            "/// One.\n",
+            "/// One.\n///\n/// Stability: experimental. Since: 1.0.0. Tracking: docs/later.md.\n",
+        ),
+        &against,
+    );
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("  no longer stable value api.one: 1\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("an export is no longer stable since 1.0.0, so the next version must be a new major version, at least 2.0.0"),
+        "{out}"
+    );
+
+    // A new export needs a minor version; `--version` checks the step.
+    let added = MARKED
+        .replace("\tlater\n", "\tlater\n\tthree\n")
+        .replace("two = 2\n", "two = 2\n\nthree = 3\n");
+    let (ok, out) = interface_run(&w, &dir, &added, &against);
+    assert!(ok, "{out}");
+    assert!(out.contains("  added value api.three: 3\n"), "{out}");
+    assert!(
+        out.contains("something was added since 1.0.0, so the next version must be a new minor version, at least 1.1.0"),
+        "{out}"
+    );
+    let (ok, out) = interface_run(
+        &w,
+        &dir,
+        &added,
+        &[&against[..], &["--version", "1.0.1"]].concat(),
+    );
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("a new minor version, at least 1.1.0; 1.0.1 is a patch version"),
+        "{out}"
+    );
+    let (ok, out) = interface_run(
+        &w,
+        &dir,
+        &added,
+        &[&against[..], &["--version", "1.1.0"]].concat(),
+    );
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("ok: something was added since 1.0.0, and 1.1.0 is a new minor version"),
+        "{out}"
+    );
+
+    // An experimental export that is now stable is a promise more.
+    let (ok, out) = interface_run(
+        &w,
+        &dir,
+        &MARKED.replace(
+            "///\n/// Stability: experimental. Since: 1.0.0. Tracking: docs/later.md.\n",
+            "",
+        ),
+        &against,
+    );
+    assert!(ok, "{out}");
+    assert!(out.contains("  now stable value api.later: 3\n"), "{out}");
+    assert!(out.contains("a new minor version, at least 1.1.0"), "{out}");
+
+    // The file is of another package.
+    let other = w.project("other", &[("i.toml", "name = \"other\"\n")]);
+    test_project::configure_tests_only(&other);
+    let (ok, out) = interface_run(&w, &other, MARKED, &against);
+    assert!(!ok, "{out}");
+    assert!(
+        out.contains("is the interface of the package pub, not of other"),
+        "{out}"
+    );
+}
+
 // ---- Regression tests ----
 
 #[test]
