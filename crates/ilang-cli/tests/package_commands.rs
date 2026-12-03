@@ -2369,9 +2369,23 @@ fn publish_pins_macro_kind_call_contract_and_compile_time_source() {
     commit(&dir, "original macro");
     let project = dir.to_str().unwrap();
     w.ok(&["publish", "1.0.0", "--project", project]);
-    // Identical source is a valid patch.
+    // Identical source is a valid patch. So is a change that no client can
+    // see: comments, documentation, and another layout of the same tree.
     let (ok, out) = try_publish(&w, &dir, &[], "1.0.1");
     assert!(ok, "{out}");
+    for same in [
+        format!("// The macros.\n{macros}// The end.\n"),
+        macros.replace("(@ macro", "/// The value, as it is.\n(@ macro"),
+        macros.replace(
+            "(@ macro (= id (-> (, value) _ ((. syntax make) ((. syntax node) value) value))))",
+            "(@ macro\n  (= id\n    (-> (, value) _\n      ((. syntax make)\n        ((. syntax node) value)\n        value))))",
+        ),
+    ] {
+        assert_ne!(same, macros);
+        let (ok, out) = try_publish(&w, &dir, &[("src/macros.is", &same)], "1.0.1");
+        assert!(ok, "{out}");
+        assert!(out.contains("the public interface is the same as in v1.0.0"), "{out}");
+    }
     // Renaming a parameter and changing the transformer both escape a plain
     // (Syntax) -> Syntax comparison, but change the conservative contract.
     for changed in [
@@ -2399,6 +2413,21 @@ fn publish_macro_contract_includes_imported_compile_time_initializers() {
     git(&dir, &["init", "-q"]);
     commit(&dir, "original helper");
     w.ok(&["publish", "1.0.0", "--project", dir.to_str().unwrap()]);
+    // A comment in the imported module changes nothing that the macro runs.
+    let (ok, out) = try_publish(
+        &w,
+        &dir,
+        &[(
+            "src/helper.i",
+            "// The answer.\n(answer)\n\n/// It is 42.\nanswer = 42\n",
+        )],
+        "1.0.1",
+    );
+    assert!(ok, "{out}");
+    assert!(
+        out.contains("the public interface is the same as in v1.0.0"),
+        "{out}"
+    );
     let (ok, out) = try_publish(
         &w,
         &dir,

@@ -1425,7 +1425,9 @@ fn earlier_interface(project: &Path, tag: &str) -> Result<Option<Result<Interfac
 
 // ---- i interface ----
 
-/// The form of an interface file. A file of another form is not read.
+/// The form of an interface file. A file of another form is not read: it
+/// is refused with its form, never compared as a change. Raise it when what
+/// an entry holds changes, such as the fingerprint of a macro.
 const INTERFACE_FORMAT: u32 = 1;
 
 /// An interface file: the interface of a package at a version, with the
@@ -1837,7 +1839,22 @@ type Interface = BTreeMap<String, Entry>;
 
 /// An unrestricted transformer can inspect syntax and call compile-time code.
 /// Its ordinary function type cannot prove client compatibility. Fingerprint
-/// the defining module and import closure, including module initializers.
+/// the defining module and import closure, including module initializers:
+/// the code that compile time can run. Each module is put in by
+/// [`macro_syntax`], so that a change no client can see is no change.
+/// The syntax of a module that decides what a macro expands to: its tree,
+/// written in the Lisp surface, with no comment, no documentation and no
+/// position. Two sources that differ only in comments, documentation or
+/// layout give the same text.
+fn macro_syntax(ast: &ilang_syntax::ast::Module) -> String {
+    let mut ast = ast.clone();
+    ast.doc.clear();
+    for item in &mut ast.items {
+        item.doc.clear();
+    }
+    ilang_syntax::deep::deep(|| ilang_syntax::rows::to_lisp(&ast))
+}
+
 fn macro_contracts(
     graph: &PackageGraph,
     parsed_modules: &[ilang_check::Parsed],
@@ -1859,7 +1876,7 @@ fn macro_contracts(
                 ilang_package::lock::PackageFile {
                     path: format!("{identity:?}/{}", inner_path(&module.path)),
                     kind: ilang_package::lock::FileKind::Regular,
-                    bytes: graph.sources.get(module.source).text.as_bytes().to_vec(),
+                    bytes: macro_syntax(&module.ast).into_bytes(),
                 }
             })
             .collect::<Vec<_>>();
