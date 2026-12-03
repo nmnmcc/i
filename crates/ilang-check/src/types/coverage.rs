@@ -1346,6 +1346,7 @@ impl Checker<'_> {
             }
             Head::Shape(k) => format!("{{ {} }}", k.text(&vec!["_".to_string(); k.len()])),
             Head::Fn => format!("{{ ({}) -> _ }}", holes(n)),
+            Head::Rigid(_) => "_".to_string(),
         }
     }
 }

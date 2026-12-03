@@ -577,6 +577,7 @@ fn check_dependencies(
         value: output.clone(),
         direct: false,
         ty_vars: Vec::new(),
+        rigid: Vec::new(),
         span,
     };
     hir::binding_types(&temporary, &mut |t| {

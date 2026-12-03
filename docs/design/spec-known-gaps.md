@@ -22,7 +22,7 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 |---|---|---|---|---|---|---|
 | B1a | S1 | Non-principal typing is chosen silently, with no E0504 | §4.7 principal type | check | open | `both = <A>(x : { A \| List(A) }) -> List(A) { [] }`; `r : List(List(Int)) = both([1])` → E0501, no E0504 |
 | B2 | S1 | A provided key that a rigid row variable may carry but does not state is accepted | §4.8 rule 5b, §9.2 | check | open | `<N>(body : () <- N -> Int) -> Int { body() <- (Clock(now = () { 1 })) }` → exit 0 |
-| RA1 | S2 | A type parameter written in an annotation is flexible, so a value that gives another type is accepted | §4.6, §4.7 | check | open | `f : <A>(A) -> A = (x) { 1 }` → exit 0 |
+| RA2 | S2 | A row parameter written in an annotation is flexible, so a value whose need the row does not have is accepted; to fix before the release candidate (release-1.0.md decision 14), and B2's rule becomes a case of it | §4.6, §4.7, §9.2 | check | open | `f : <N>(() <- N -> Int) -> Int = (g) { g() }` → exit 0 |
 | B7 | S3 | `(..)` on a name whose expansion is not a local labelled type is accepted | §2.4 | check | open | `X = Int` and `(X(..))` → exit 0 |
 | B8 | S3 | Providing a non-service value is accepted | §9.2 | check | open | `main = () { 1 <- (5) }` → exit 0 |
 | B9 | S2 | The promised warning for an unneeded provided key and for a captured `Fail` does not exist | §9.2, §9.3 | check | open | `grab = () <- (f : Fail(String)) { () { f.raise("late") } }` → no warning; run → `control: boundary is not active` |

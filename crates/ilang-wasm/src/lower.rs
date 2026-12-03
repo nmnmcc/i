@@ -4999,6 +4999,7 @@ impl<'a> Lowerer<'a> {
             Head::Shape(shape) if shape.is_empty() => Cond::Tag(v, 0),
             Head::Shape(shape) => Cond::Tuple(v, shape.positions()),
             Head::Fn => Cond::Tag(v, 7),
+            Head::Rigid(_) => unreachable!("a type test never has a rigid type"),
             Head::Named(TypeRef::Builtin(b)) => Cond::Tag(
                 v,
                 match b {

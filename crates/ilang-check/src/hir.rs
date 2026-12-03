@@ -556,6 +556,10 @@ pub struct Binding {
     /// are not variables of an outer binding. They are generalized
     /// with it.
     pub ty_vars: Vec<TyVarId>,
+    /// The type parameters of a polymorphic type written as the
+    /// annotation of this binding (`f : <A>(A) -> A = …`). Its value is
+    /// checked with each of them as a rigid type.
+    pub rigid: Vec<TyVarId>,
     pub span: Span,
 }
 
