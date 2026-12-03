@@ -6,7 +6,7 @@
 	dict = i/dict
 	float = i/float
 	int = i/int
-	list = (Continue, Stop) = i/list
+	list = (Continue, Stop, UnequalLengths) = i/list
 	string = i/string
 	order = (Less, Equal, Greater) = i/order
 	option = (Some, None) = i/option
@@ -38,7 +38,8 @@ test("length_three_test", () {
 
 test("length_tco_test", () {
 	// TCO test
-	int.range(recursion_test_cycles, -1, [], list.prepend) |> list.length()
+	int.range(recursion_test_cycles, -1, [], (acc, x) { [x, ..acc] })
+		|> list.length()
 	()
 })
 
@@ -89,7 +90,8 @@ test("reverse_five_test", () {
 
 test("reverse_tco_test", () {
 	// TCO test
-	int.range(recursion_test_cycles, -1, [], list.prepend) |> list.reverse
+	int.range(recursion_test_cycles, -1, [], (acc, x) { [x, ..acc] })
+		|> list.reverse
 	()
 })
 
@@ -155,9 +157,9 @@ test("rest_error_test", () {
 	()
 })
 
-test("group_test", () {
+test("dict_group_test", () {
 	assert(
-		list.group([Ok(10), Error("Wrong"), Ok(200), Ok(1)], (i) {
+		dict.group([Ok(10), Error("Wrong"), Ok(200), Ok(1)], (i) {
 			i |> (Ok(_)) { "Successful" } & (Error(_)) { "Failed" }
 		}) ==
 			{
@@ -169,9 +171,9 @@ test("group_test", () {
 	()
 })
 
-test("group_modulo_test", () {
+test("dict_group_modulo_test", () {
 	assert(
-		list.group([1, 2, 3, 4, 5], (i) { i - i / 3 * 3 }) ==
+		dict.group([1, 2, 3, 4, 5], (i) { i - i / 3 * 3 }) ==
 			{
 				dict.new()
 					|> dict.insert(0, [3])
@@ -204,7 +206,7 @@ test("filter_less_than_test", () {
 
 test("filter_tco_test", () {
 	// TCO test
-	int.range(recursion_test_cycles, -1, [], list.prepend)
+	int.range(recursion_test_cycles, -1, [], (acc, x) { [x, ..acc] })
 		|> list.filter((x) { x == -1 })
 	()
 })
@@ -297,40 +299,6 @@ test("map_fold_tco_test", () {
 	()
 })
 
-test("try_map_ok_test", () {
-	fun = (x) {
-		{ x == 6 || x == 5 || x == 4 } |>
-			(True()) { Ok(x * 2) }
-			& (False()) { Error(x) }
-	}
-
-	assert(list.try_map([5, 6, 5, 6], fun) == Ok([10, 12, 10, 12]))
-	()
-})
-
-test("try_map_error_test", () {
-	fun = (x) {
-		{ x == 6 || x == 5 || x == 4 } |>
-			(True()) { Ok(x * 2) }
-			& (False()) { Error(x) }
-	}
-
-	assert(list.try_map([4, 6, 5, 7, 3], fun) == Error(7))
-	()
-})
-
-test("try_map_tco_test", () {
-	fun = (x) {
-		{ x == 6 || x == 5 || x == 4 } |>
-			(True()) { Ok(x * 2) }
-			& (False()) { Error(x) }
-	}
-
-	// TCO test
-	list.repeat(6, recursion_test_cycles) |> list.try_map(fun)
-	()
-})
-
 test("drop_empty_test", () {
 	assert(list.drop([], 5) == [])
 	()
@@ -363,38 +331,33 @@ test("take_tco_test", () {
 	()
 })
 
-test("new_test", () {
-	assert(list.new() == [])
+test("singleton_empty_test", () {
+	assert(list.singleton([]) == [[]])
 	()
 })
 
-test("wrap_empty_test", () {
-	assert(list.wrap([]) == [[]])
+test("singleton_nested_empty_test", () {
+	assert(list.singleton([[]]) == [[[]]])
 	()
 })
 
-test("wrap_nested_empty_test", () {
-	assert(list.wrap([[]]) == [[[]]])
+test("singleton_nil_test", () {
+	assert(list.singleton(()) == [()])
 	()
 })
 
-test("wrap_nil_test", () {
-	assert(list.wrap(()) == [()])
+test("singleton_int_test", () {
+	assert(list.singleton(1) == [1])
 	()
 })
 
-test("wrap_int_test", () {
-	assert(list.wrap(1) == [1])
+test("singleton_list_test", () {
+	assert(list.singleton([1, 2]) == [[1, 2]])
 	()
 })
 
-test("wrap_list_test", () {
-	assert(list.wrap([1, 2]) == [[1, 2]])
-	()
-})
-
-test("wrap_nested_list_test", () {
-	assert(list.wrap([[1, 2, 3]]) == [[[1, 2, 3]]])
+test("singleton_nested_list_test", () {
+	assert(list.singleton([[1, 2, 3]]) == [[[1, 2, 3]]])
 	()
 })
 
@@ -480,7 +443,7 @@ test("fold_test", () {
 
 test("fold_tco_test", () {
 	// TCO test
-	int.range(recursion_test_cycles, -1, [], list.prepend)
+	int.range(recursion_test_cycles, -1, [], (acc, x) { [x, ..acc] })
 		|> list.fold([], (acc, x) { [x, ..acc] })
 	()
 })
@@ -499,7 +462,7 @@ test("index_fold_test", () {
 
 test("index_fold_tco_test", () {
 	// TCO test
-	int.range(recursion_test_cycles, -1, [], list.prepend)
+	int.range(recursion_test_cycles, -1, [], (acc, x) { [x, ..acc] })
 		|> list.index_fold([], (acc, i, ix) { [(ix, i), ..acc] })
 	()
 })
@@ -529,33 +492,6 @@ test("fold_until_tco_test", () {
 	)
 })
 
-test("try_fold_ok_test", () {
-	assert(
-		list.try_fold([1, 2, 3], 0, (acc, i) {
-			{ i < 4 } |> (True()) { Ok(acc + i) } & (False()) { Error(()) }
-		}) ==
-			Ok(6),
-	)
-	()
-})
-
-test("try_fold_error_test", () {
-	assert(
-		list.try_fold([1, 2, 3], 0, (acc, i) {
-			{ i < 3 } |> (True()) { Ok(acc + i) } & (False()) { Error(()) }
-		}) ==
-			Error(()),
-	)
-	()
-})
-
-test("try_fold_tco_test", () {
-	assert(
-		list.try_fold(list.repeat(1, big), 0, (acc, x) { Ok(acc + x) }) ==
-			Ok(big),
-	)
-})
-
 test("find_map_found_test", () {
 	f = (x) { x |> (2) { Some(4) } & (_) { None() } }
 
@@ -579,7 +515,7 @@ test("find_map_not_found_test", () {
 
 test("find_map_tco_test", () {
 	// TCO test
-	int.range(recursion_test_cycles, -1, [], list.prepend)
+	int.range(recursion_test_cycles, -1, [], (acc, x) { [x, ..acc] })
 		|> list.find_map((x) {
 			{ x == recursion_test_cycles } |>
 				(True()) { Some(recursion_test_cycles) }
@@ -611,7 +547,7 @@ test("find_not_found_test", () {
 
 test("find_tco_test", () {
 	// TCO test
-	int.range(recursion_test_cycles, -1, [], list.prepend)
+	int.range(recursion_test_cycles, -1, [], (acc, x) { [x, ..acc] })
 		|> list.find((x) { x == recursion_test_cycles })
 	()
 })
@@ -685,7 +621,7 @@ test("any_short_circuit_test", () {
 
 test("any_tco_test", () {
 	// TCO test
-	int.range(recursion_test_cycles, -1, [], list.prepend)
+	int.range(recursion_test_cycles, -1, [], (acc, x) { [x, ..acc] })
 		|> list.any((x) { x == recursion_test_cycles })
 	()
 })
@@ -717,41 +653,51 @@ test("zip_shorter_first_test", () {
 
 test("zip_tco_test", () {
 	// TCO test
-	recursion_test_cycles_list = int.range(
-		recursion_test_cycles,
-		-1,
-		[],
-		list.prepend,
-	)
+	recursion_test_cycles_list = int.range(recursion_test_cycles, -1, [], (
+		acc,
+		x
+	) { [x, ..acc] })
 	list.zip(recursion_test_cycles_list, recursion_test_cycles_list)
 	()
 })
 
-test("strict_zip_empty_second_error_test", () {
-	assert(fail.catch(() { list.strict_zip([], [1, 2, 3]) }) == Error(()))
-	()
-})
-
-test("strict_zip_empty_first_error_test", () {
-	assert(fail.catch(() { list.strict_zip([1, 2], []) }) == Error(()))
-	()
-})
-
-test("strict_zip_equal_length_ok_test", () {
+test("zip_exact_empty_second_error_test", () {
 	assert(
-		fail.catch(() { list.strict_zip([1, 2, 3], [4, 5, 6]) }) ==
+		fail.catch(() { list.zip_exact([], [1, 2, 3]) }) ==
+			Error(UnequalLengths(left = 0, right = 3)),
+	)
+	()
+})
+
+test("zip_exact_empty_first_error_test", () {
+	assert(
+		fail.catch(() { list.zip_exact([1, 2], []) }) ==
+			Error(UnequalLengths(left = 2, right = 0)),
+	)
+	()
+})
+
+test("zip_exact_equal_length_ok_test", () {
+	assert(
+		fail.catch(() { list.zip_exact([1, 2, 3], [4, 5, 6]) }) ==
 			Ok([(1, 4), (2, 5), (3, 6)]),
 	)
 	()
 })
 
-test("strict_zip_shorter_second_error_test", () {
-	assert(fail.catch(() { list.strict_zip([5, 6], [1, 2, 3]) }) == Error(()))
+test("zip_exact_shorter_second_error_test", () {
+	assert(
+		fail.catch(() { list.zip_exact([5, 6], [1, 2, 3]) }) ==
+			Error(UnequalLengths(left = 2, right = 3)),
+	)
 	()
 })
 
-test("strict_zip_shorter_first_error_test", () {
-	assert(fail.catch(() { list.strict_zip([5, 6, 7], [1, 2]) }) == Error(()))
+test("zip_exact_shorter_first_error_test", () {
+	assert(
+		fail.catch(() { list.zip_exact([5, 6, 7], [1, 2]) }) ==
+			Error(UnequalLengths(left = 3, right = 2)),
+	)
 	()
 })
 
@@ -767,12 +713,10 @@ test("unzip_empty_test", () {
 
 test("unzip_tco_test", () {
 	// TCO test
-	recursion_test_cycles_list = int.range(
-		recursion_test_cycles,
-		-1,
-		[],
-		list.prepend,
-	)
+	recursion_test_cycles_list = int.range(recursion_test_cycles, -1, [], (
+		acc,
+		x
+	) { [x, ..acc] })
 	list.zip(recursion_test_cycles_list, recursion_test_cycles_list)
 		|> list.unzip()
 	()
@@ -938,7 +882,7 @@ test("sort_stability_many_test", () {
 
 test("sort_tco_test", () {
 	// TCO test
-	int.range(recursion_test_cycles, -1, [], list.prepend)
+	int.range(recursion_test_cycles, -1, [], (acc, x) { [x, ..acc] })
 		|> list.reverse
 		|> list.sort(int.compare)
 	()
@@ -1022,7 +966,7 @@ test("split_beyond_length_test", () {
 
 test("split_tco_test", () {
 	// TCO test
-	int.range(recursion_test_cycles + 10, -1, [], list.prepend)
+	int.range(recursion_test_cycles + 10, -1, [], (acc, x) { [x, ..acc] })
 		|> list.split(recursion_test_cycles + 1)
 	()
 })
@@ -1146,12 +1090,10 @@ test("key_set_new_test", () {
 
 test("key_set_tco_test", () {
 	// TCO test
-	recursion_test_cycles_list = int.range(
-		recursion_test_cycles,
-		-1,
-		[],
-		list.prepend,
-	)
+	recursion_test_cycles_list = int.range(recursion_test_cycles, -1, [], (
+		acc,
+		x
+	) { [x, ..acc] })
 	list.zip(recursion_test_cycles_list, recursion_test_cycles_list)
 		|> list.key_set(0, 0)
 	()
@@ -1174,30 +1116,6 @@ test("each_tco_test", () {
 		1 = x
 		()
 	})
-	()
-})
-
-test("try_each_ok_test", () {
-	Ok(()) = list.try_each([1, 1, 1], (x) {
-		assert(x == 1)
-		Ok(())
-	})
-	()
-})
-
-test("try_each_stops_on_error_test", () {
-	// `try_each` actually stops when `fun` returns error
-	Error(1) = list.try_each([1, 2, 3], (x) {
-		assert(x == 1)
-		Error(x)
-	})
-	()
-})
-
-test("try_each_tco_test", () {
-	// TCO test
-	Ok(()) = list.repeat(1, recursion_test_cycles)
-		|> list.try_each((_) { Ok(()) })
 	()
 })
 
@@ -1352,7 +1270,8 @@ test("window_negative_test", () {
 
 test("window_tco_test", () {
 	// TCO test
-	int.range(recursion_test_cycles, -1, [], list.prepend) |> list.window(2)
+	int.range(recursion_test_cycles, -1, [], (acc, x) { [x, ..acc] })
+		|> list.window(2)
 	()
 })
 
@@ -1373,7 +1292,7 @@ test("drop_while_test", () {
 
 test("drop_while_tco_test", () {
 	// TCO test
-	int.range(recursion_test_cycles + 10, -1, [], list.prepend)
+	int.range(recursion_test_cycles + 10, -1, [], (acc, x) { [x, ..acc] })
 		|> list.drop_while((x) { x < recursion_test_cycles + 1 })
 	()
 })
@@ -1414,23 +1333,23 @@ test("chunk_tco_test", () {
 	)
 })
 
-test("sized_chunk_test", () {
-	assert(list.sized_chunk([1, 2, 3, 4, 5, 6], 2) == [[1, 2], [3, 4], [5, 6]])
+test("chunks_test", () {
+	assert(list.chunks([1, 2, 3, 4, 5, 6], 2) == [[1, 2], [3, 4], [5, 6]])
 	()
 })
 
-test("sized_chunk_remainder_test", () {
+test("chunks_remainder_test", () {
 	assert(
-		list.sized_chunk([1, 2, 3, 4, 5, 6, 7, 8], 3) ==
+		list.chunks([1, 2, 3, 4, 5, 6, 7, 8], 3) ==
 			[[1, 2, 3], [4, 5, 6], [7, 8]],
 	)
 	()
 })
 
-test("sized_chunk_tco_test", () {
+test("chunks_tco_test", () {
 	assert(
 		list.length(
-			list.sized_chunk(list.range(1, big), 3),
+			list.chunks(list.range(1, big), 3),
 		) ==
 			333_334,
 	)
@@ -1552,7 +1471,7 @@ test("combination_pairs_four_test", () {
 
 test("combination_pairs_tco_test", () {
 	// TCO test
-	int.range(200, -1, [], list.prepend) |> list.combination_pairs()
+	int.range(200, -1, [], (acc, x) { [x, ..acc] }) |> list.combination_pairs()
 	()
 })
 
@@ -1840,16 +1759,16 @@ test("interleave_test", () {
 	)
 })
 
-test("group_test_order", () {
-	g = list.group([1, 2, 3, 4, 5, 6], (x) { x % 3 })
+test("dict_group_order_test", () {
+	g = dict.group([1, 2, 3, 4, 5, 6], (x) { x % 3 })
 	assert(dict.get(g, 0) == Some([3, 6]))
 	assert(dict.get(g, 1) == Some([1, 4]))
 	assert(dict.get(g, 2) == Some([2, 5]))
 	assert(dict.size(g) == 3)
 })
 
-test("group_tco_test", () {
-	g = list.group(list.range(1, big), (x) { x % 2 })
+test("dict_group_tco_test", () {
+	g = dict.group(list.range(1, big), (x) { x % 2 })
 	assert(dict.size(g) == 2)
 	assert(
 		option.map(dict.get(g, 0), list.length) == Some(big / 2),
