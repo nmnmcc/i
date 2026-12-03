@@ -2,26 +2,49 @@
 //!
 //! Each occurrence gets a distinct, sliceable span in an in-memory suffix of
 //! the caller's source file. The side table retains the real scoped syntax and
-//! the call site, including when several occurrences share an original span.
+//! the calls that made it, including when several occurrences share an
+//! original span.
 use super::syntax::{Node, Syntax};
 use super::{Datum, DatumKind};
 use crate::span::Span;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct Origin {
     pub syntax: Syntax,
-    pub call_site: Syntax,
     /// Original definition head that contains this occurrence, if any.
     pub definition_head: Option<u64>,
-    /// Outer-to-inner calls that produced this occurrence.
-    pub call_chain: Vec<Invocation>,
+    /// Outer-to-inner calls that produced this occurrence. It is never
+    /// empty: the last is the call whose result holds the occurrence.
+    pub call_chain: Arc<[Invocation]>,
+}
+
+impl Origin {
+    /// The call whose result holds this occurrence.
+    pub fn call_site(&self) -> &Syntax {
+        &self
+            .call_chain
+            .last()
+            .expect("an expanded occurrence has a call")
+            .syntax
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct Invocation {
     pub syntax: Syntax,
     pub macro_name: String,
+}
+
+/// One macro call whose result is written into the virtual suffix.
+#[derive(Clone, Copy, Debug)]
+pub struct Call<'a> {
+    pub syntax: &'a Syntax,
+    /// The place of the call in this file: written, or in the virtual suffix
+    /// when an earlier expansion made the call.
+    pub at: Span,
+    pub macro_name: &'a str,
 }
 
 /// The written place of a generated occurrence: see [`ScopedSource::place`].
@@ -115,10 +138,7 @@ impl ScopedSource {
         let syntax = &origin.syntax;
         let template = syntax.scope().module != module || !syntax.scope().marks.is_empty();
         let primary = if template {
-            origin
-                .call_chain
-                .first()
-                .map_or(&origin.call_site, |call| &call.syntax)
+            &origin.call_chain[0].syntax
         } else {
             syntax
         };
@@ -264,30 +284,20 @@ impl ScopedSource {
         values.pop().expect("one rewritten syntax root").0
     }
 
-    /// Attach this invocation and any enclosing invocations to every node in
-    /// the newly appended result. Called after each successful conversion.
-    pub fn inherit_call_chain(&mut self, root: Span, invocation: Span, macro_name: &str) {
-        let parent = self.origin(invocation).cloned();
-        let current = self
-            .origin(root)
-            .expect("expanded root has an origin")
-            .call_site
-            .clone();
-        let mut chain = parent.map_or_else(Vec::new, |o| o.call_chain);
+    /// The calls that make the result of `call`: the calls that made the call
+    /// itself, then the call.
+    fn call_chain(&self, call: &Call<'_>) -> Arc<[Invocation]> {
+        let mut chain = if self.is_generated(call.at) {
+            self.origin(call.at)
+                .map_or_else(Vec::new, |origin| origin.call_chain.to_vec())
+        } else {
+            Vec::new()
+        };
         chain.push(Invocation {
-            syntax: current,
-            macro_name: macro_name.to_owned(),
+            syntax: call.syntax.clone(),
+            macro_name: call.macro_name.to_owned(),
         });
-        for (span, origin) in &mut self.spans {
-            if root.start <= span.start && span.end <= root.end {
-                origin.call_chain = chain.clone();
-            }
-        }
-        for (start, origin) in &mut self.starts {
-            if root.start <= *start && *start < root.end {
-                origin.call_chain = chain.clone();
-            }
-        }
+        chain.into()
     }
 
     fn position(&self) -> u32 {
@@ -337,7 +347,8 @@ impl ScopedSource {
         Ok(())
     }
 
-    fn append(&mut self, syntax: &Syntax, call_site: &Syntax) -> Datum {
+    fn append(&mut self, syntax: &Syntax, call: &Call<'_>) -> Datum {
+        let chain = self.call_chain(call);
         enum Task<'a> {
             Enter(&'a Syntax, Option<u64>),
             Separator,
@@ -404,7 +415,7 @@ impl ScopedSource {
                             let mut datum = current.to_datum();
                             self.text.push_str(&super::show(&datum));
                             let span = Span::new(start, self.position());
-                            self.record(span, current, call_site, owner);
+                            self.record(span, current, &chain, owner);
                             datum.span = span;
                             built.push(datum);
                         }
@@ -438,7 +449,7 @@ impl ScopedSource {
                         _ => unreachable!("only compound syntax has a finish task"),
                     };
                     let span = Span::new(start, self.position());
-                    self.record(span, current, call_site, owner);
+                    self.record(span, current, &chain, owner);
                     self.children.insert(span, child_spans);
                     built.push(Datum {
                         kind,
@@ -456,14 +467,13 @@ impl ScopedSource {
         &mut self,
         span: Span,
         syntax: &Syntax,
-        call_site: &Syntax,
+        call_chain: &Arc<[Invocation]>,
         definition_head: Option<u64>,
     ) {
         let origin = Origin {
             syntax: syntax.clone(),
-            call_site: call_site.clone(),
             definition_head,
-            call_chain: Vec::new(),
+            call_chain: call_chain.clone(),
         };
         assert!(
             self.spans.insert(span, origin.clone()).is_none(),
@@ -490,51 +500,49 @@ impl ScopedSource {
     pub fn expression_metered(
         &mut self,
         syntax: &Syntax,
-        call_site: &Syntax,
+        call: &Call<'_>,
         mut charge: impl FnMut(u64, u64) -> ChargeResult,
     ) -> Result<crate::ast::Expr, MeteredError> {
         self.preflight(syntax, &mut charge)
             .map_err(MeteredError::Resource)?;
-        self.expression(syntax, call_site)
-            .map_err(MeteredError::Syntax)
+        self.expression(syntax, call).map_err(MeteredError::Syntax)
     }
     pub fn pattern_metered(
         &mut self,
         syntax: &Syntax,
-        call_site: &Syntax,
+        call: &Call<'_>,
         mut charge: impl FnMut(u64, u64) -> ChargeResult,
     ) -> Result<crate::ast::Pattern, MeteredError> {
         self.preflight(syntax, &mut charge)
             .map_err(MeteredError::Resource)?;
-        self.pattern(syntax, call_site)
-            .map_err(MeteredError::Syntax)
+        self.pattern(syntax, call).map_err(MeteredError::Syntax)
     }
     pub fn ty_metered(
         &mut self,
         syntax: &Syntax,
-        call_site: &Syntax,
+        call: &Call<'_>,
         mut charge: impl FnMut(u64, u64) -> ChargeResult,
     ) -> Result<crate::ast::Type, MeteredError> {
         self.preflight(syntax, &mut charge)
             .map_err(MeteredError::Resource)?;
-        self.ty(syntax, call_site).map_err(MeteredError::Syntax)
+        self.ty(syntax, call).map_err(MeteredError::Syntax)
     }
     pub fn items_metered(
         &mut self,
         syntax: &Syntax,
-        call_site: &Syntax,
+        call: &Call<'_>,
         mut charge: impl FnMut(u64, u64) -> ChargeResult,
     ) -> Result<Vec<crate::ast::Item>, MeteredError> {
         self.preflight(syntax, &mut charge)
             .map_err(MeteredError::Resource)?;
-        self.items(syntax, call_site).map_err(MeteredError::Syntax)
+        self.items(syntax, call).map_err(MeteredError::Syntax)
     }
     pub fn expression(
         &mut self,
         syntax: &Syntax,
-        call_site: &Syntax,
+        call: &Call<'_>,
     ) -> Result<crate::ast::Expr, ScopedError> {
-        let datum = self.append(syntax, call_site);
+        let datum = self.append(syntax, call);
         let tree = crate::deep::deep(|| crate::rows::expr_from_datum(&datum))
             .map_err(|error| self.error(error))?;
         self.facts
@@ -545,9 +553,9 @@ impl ScopedSource {
     pub fn pattern(
         &mut self,
         syntax: &Syntax,
-        call_site: &Syntax,
+        call: &Call<'_>,
     ) -> Result<crate::ast::Pattern, ScopedError> {
-        let datum = self.append(syntax, call_site);
+        let datum = self.append(syntax, call);
         let tree = crate::deep::deep(|| crate::rows::pattern_from_datum(&datum))
             .map_err(|error| self.error(error))?;
         self.facts
@@ -558,9 +566,9 @@ impl ScopedSource {
     pub fn ty(
         &mut self,
         syntax: &Syntax,
-        call_site: &Syntax,
+        call: &Call<'_>,
     ) -> Result<crate::ast::Type, ScopedError> {
-        let datum = self.append(syntax, call_site);
+        let datum = self.append(syntax, call);
         let tree = crate::deep::deep(|| crate::rows::type_from_datum(&datum))
             .map_err(|error| self.error(error))?;
         crate::facts::SourceFacts::validate_type(&tree).map_err(|error| self.error(error))?;
@@ -570,9 +578,9 @@ impl ScopedSource {
     pub fn items(
         &mut self,
         syntax: &Syntax,
-        call_site: &Syntax,
+        call: &Call<'_>,
     ) -> Result<Vec<crate::ast::Item>, ScopedError> {
-        let datum = self.append(syntax, call_site);
+        let datum = self.append(syntax, call);
         let tree = crate::deep::deep(|| crate::rows::items_from_datum(&datum))
             .map_err(|error| self.error(error))?;
         self.facts
@@ -603,17 +611,31 @@ mod tests {
         )
     }
 
+    /// A call written at the place of its own syntax.
+    fn call<'a>(syntax: &'a Syntax, macro_name: &'a str) -> Call<'a> {
+        Call {
+            syntax,
+            at: syntax.span(),
+            macro_name,
+        }
+    }
+
     #[test]
     fn nested_expansions_keep_every_call_and_the_real_template() {
         let mut source = ScopedSource::new("outer(x)".into());
         let call = name("outer", 0, Span::new(0, 8), None);
         let first_template = name("inner", 1, Span::new(4, 9), Some(11));
-        let first = source.expression(&first_template, &call).unwrap();
-        source.inherit_call_chain(first.span.0, call.span(), "outer");
+        let first = source
+            .expression(&first_template, &self::call(&call, "outer"))
+            .unwrap();
         let nested_call = source.origin(first.span.0).unwrap().syntax.clone();
         let second_template = name("value", 2, Span::new(7, 12), Some(12));
-        let second = source.expression(&second_template, &nested_call).unwrap();
-        source.inherit_call_chain(second.span.0, first.span.0, "inner");
+        let nested = Call {
+            syntax: &nested_call,
+            at: first.span.0,
+            macro_name: "inner",
+        };
+        let second = source.expression(&second_template, &nested).unwrap();
         let origin = source.origin(second.span.0).unwrap();
         assert_eq!(origin.syntax.scope().module, 2);
         assert_eq!(origin.syntax.span(), Span::new(7, 12));
@@ -622,6 +644,7 @@ mod tests {
         assert_eq!(origin.call_chain[0].syntax.span(), Span::new(0, 8));
         assert_eq!(origin.call_chain[1].macro_name, "inner");
         assert_eq!(origin.call_chain[1].syntax.scope().module, 1);
+        assert!(origin.call_site().identical(&nested_call));
     }
 
     #[test]
@@ -639,7 +662,7 @@ mod tests {
                     syntax = Syntax::make(Node::Round(vec![syntax.clone()]), &syntax).unwrap();
                 }
                 let mut source = ScopedSource::new("source".into());
-                let datum = source.append(&syntax, &syntax);
+                let datum = source.append(&syntax, &call(&syntax, "m"));
                 drop(datum);
                 drop(source);
                 drop(syntax);
@@ -665,12 +688,12 @@ mod tests {
             original.replace_children(vec![parts[0].clone(), shared.clone(), shared.clone()]);
         let replacement = Syntax::from_datum(&crate::lisp::parse("Int").unwrap()[0], &scope);
         let mut source = ScopedSource::new(String::new());
-        let datum = source.append(&root, &root);
+        let datum = source.append(&root, &call(&root, "m"));
         let DatumKind::Round(children) = &datum.kind else {
             panic!("round");
         };
         let old = children[1].span;
-        let target = source.append(&replacement, &root).span;
+        let target = source.append(&replacement, &call(&root, "m")).span;
         let rewritten = source.rewrite_occurrences(&root, datum.span, &[(old, target)]);
         assert_eq!(rewritten.show(), "(Pair Int X)");
         let Node::Round(parts) = rewritten.node() else {
@@ -679,20 +702,34 @@ mod tests {
         assert!(parts[2].identical(&shared));
     }
 
+    /// A result that fails to convert already has every call that made it,
+    /// so its error is shown at the outermost written call.
     #[test]
-    fn conversion_error_names_the_bad_occurrence_in_the_virtual_suffix() {
+    fn conversion_error_names_the_bad_occurrence_and_all_its_calls() {
+        let mut source = ScopedSource::new("outer(x)".into());
+        let outer = name("outer", 0, Span::new(0, 8), None);
+        let template = name("inner", 1, Span::new(4, 9), Some(11));
+        let first = source
+            .expression(&template, &self::call(&outer, "outer"))
+            .unwrap();
+        let inner = source.origin(first.span.0).unwrap().syntax.clone();
         let scope = Scope {
-            module: 0,
+            module: 1,
             marks: BTreeSet::new(),
         };
         let bad = Syntax::from_datum(&crate::lisp::parse("(f ())").unwrap()[0], &scope);
-        let call = Syntax::from_datum(&crate::lisp::parse("call").unwrap()[0], &scope);
-        let mut source = ScopedSource::new("text".into());
-        let error = source.expression(&bad, &call).unwrap_err();
+        let nested = Call {
+            syntax: &inner,
+            at: first.span.0,
+            macro_name: "inner",
+        };
+        let error = source.expression(&bad, &nested).unwrap_err();
         assert!(source.is_generated(error.span));
         let origin = source.origin(error.span).unwrap();
         assert_eq!(origin.syntax.show(), "()");
-        assert!(origin.call_site.same_code(&call));
+        assert!(origin.call_site().identical(&inner));
+        let place = source.place(0, error.span).unwrap();
+        assert_eq!((place.module, place.span), (0, Span::new(0, 8)));
     }
 
     #[test]
@@ -705,7 +742,7 @@ mod tests {
         let syntax = Syntax::from_datum(&parsed[0], &scope);
         let mut source = ScopedSource::new("original".into());
         let mut remaining = 2;
-        let result = source.expression_metered(&syntax, &syntax, |_, _| {
+        let result = source.expression_metered(&syntax, &call(&syntax, "m"), |_, _| {
             if remaining == 0 {
                 return Err(Box::new(std::io::Error::other("resource limit")));
             }

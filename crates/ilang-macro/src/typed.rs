@@ -26,7 +26,7 @@ use ilang_syntax::{
     },
     lisp::{
         expansion::MacroArgument,
-        scoped::ScopedSource,
+        scoped::{Call as ScopedCall, ScopedSource},
         syntax::{Node, Scope, Syntax},
     },
     span::Span,
@@ -200,6 +200,7 @@ impl Driver {
         let parser_scratch = self.scratch.clone();
         let parser_program = program.clone();
         let parser_call = call.clone();
+        let parser_name = program.def(definition).name.clone();
         query.set_parser(Arc::new(move |syntax| {
             let index = module.0 as usize;
             let mut scoped = parser_program
@@ -215,7 +216,12 @@ impl Driver {
                             .clone(),
                     )
                 });
-            let ty = scoped.ty(syntax, &parser_call).map_err(|e| e.message)?;
+            let made_by = ScopedCall {
+                syntax: &parser_call,
+                at: span,
+                macro_name: &parser_name,
+            };
+            let ty = scoped.ty(syntax, &made_by).map_err(|e| e.message)?;
             let expr = output_type_function(ty);
             let resolved = with_scoped(&parser_scratch, &parser_parsed, index, scoped, |parsed| {
                 ilang_check::resolve::typed_output(
@@ -340,9 +346,15 @@ impl Driver {
             })?;
         let mut syntax = engine
             .scoped
-            .expression_metered(&result, &call, |work, words| {
-                budget.charge(work, words).map_err(|e| Box::new(e) as _)
-            })
+            .expression_metered(
+                &result,
+                &ScopedCall {
+                    syntax: &call,
+                    at: span,
+                    macro_name: name,
+                },
+                |work, words| budget.charge(work, words).map_err(|e| Box::new(e) as _),
+            )
             .map_err(|e| {
                 diagnostic(
                     program,
@@ -351,7 +363,6 @@ impl Driver {
                     format!("typed macro must return expression syntax: {e:?}"),
                 )
             })?;
-        engine.scoped.inherit_call_chain(syntax.span.0, span, name);
         // Ordinary syntax macros in the result still run in expression/type
         // position. No Items service exists in this phase.
         let mut wrapper = wrapper(syntax, span);

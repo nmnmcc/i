@@ -16,7 +16,7 @@ use ilang_syntax::ast::{
 use ilang_syntax::lisp::{
     Datum, DatumKind,
     expansion::MacroArgument,
-    scoped::ScopedSource,
+    scoped::{Call as ScopedCall, ScopedSource},
     syntax::{Node, Syntax},
 };
 use ilang_syntax::span::Span;
@@ -98,11 +98,14 @@ impl BodyEngine<'_> {
                     ilang_syntax::lisp::definitions::freshen_duplicate_heads(&result, || {
                         definitions.fresh_answer()
                     });
-                let start =
-                    u32::try_from(self.scoped.text().len() + 1).expect("source span overflow");
+                let made_by = ScopedCall {
+                    syntax: &call,
+                    at: attribute.span.0,
+                    macro_name: &mac.definition.name,
+                };
                 let mut items = self
                     .scoped
-                    .items_metered(&result, &call, |work, words| {
+                    .items_metered(&result, &made_by, |work, words| {
                         budget.charge(work, words).map_err(|e| Box::new(e) as _)
                     })
                     .map_err(|error| {
@@ -113,12 +116,6 @@ impl BodyEngine<'_> {
                             attribute.span.0,
                         )
                     })?;
-                let end = u32::try_from(self.scoped.text().len()).expect("source span overflow");
-                self.scoped.inherit_call_chain(
-                    Span::new(start, end),
-                    attribute.span.0,
-                    &mac.definition.name,
-                );
                 reject_macro_definitions(&items)?;
                 if !is_type
                     && !item.doc.is_empty()
@@ -167,11 +164,14 @@ impl BodyEngine<'_> {
                     ilang_syntax::lisp::definitions::freshen_duplicate_heads(&result, || {
                         definitions.fresh_answer()
                     });
-                let start =
-                    u32::try_from(self.scoped.text().len() + 1).expect("source span overflow");
+                let made_by = ScopedCall {
+                    syntax: &call,
+                    at: item.span.0,
+                    macro_name: &mac.definition.name,
+                };
                 let items = self
                     .scoped
-                    .items_metered(&result, &call, |work, words| {
+                    .items_metered(&result, &made_by, |work, words| {
                         budget.charge(work, words).map_err(|e| Box::new(e) as _)
                     })
                     .map_err(|error| {
@@ -182,12 +182,6 @@ impl BodyEngine<'_> {
                             item.span.0,
                         )
                     })?;
-                let end = u32::try_from(self.scoped.text().len()).expect("source span overflow");
-                self.scoped.inherit_call_chain(
-                    Span::new(start, end),
-                    item.span.0,
-                    &mac.definition.name,
-                );
                 reject_macro_definitions(&items)?;
                 return Ok(Step::Expanded {
                     retained: None,

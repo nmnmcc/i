@@ -963,10 +963,18 @@ fn macro_registry_respects_imports_exports_and_scoped_shadowing() {
     let mut scoped =
         ilang_syntax::lisp::scoped::ScopedSource::new(graph.sources.get(caller).text.clone());
     let generated = Syntax::from_datum(&parse("(= exported 1)").unwrap()[0], &scope).flip_mark(99);
-    module
-        .ast
-        .items
-        .extend(scoped.items(&generated, &exported).unwrap());
+    module.ast.items.extend(
+        scoped
+            .items(
+                &generated,
+                &ilang_syntax::lisp::scoped::Call {
+                    syntax: &exported,
+                    at: ilang_syntax::span::Span::new(0, 0),
+                    macro_name: "m",
+                },
+            )
+            .unwrap(),
+    );
     module.scoped = Some(scoped);
     let registry = ilang_macro::registry::Registry::new(&graph, &expanded).unwrap();
     assert!(registry.resolve(caller, None, &exported, &[]).is_some());
@@ -2692,6 +2700,31 @@ fn a_template_of_the_wrong_form_is_reported_at_the_call_site() {
         "is not an expression form",
         "m.bad()",
         "(= x 1)",
+    );
+}
+
+/// A result of the wrong form from a call that a template made is reported
+/// at the outermost written call, as every other error of that call is.
+#[test]
+fn a_nested_template_of_the_wrong_form_is_reported_at_the_written_call() {
+    template_error_is_at_the_call(
+        "(, outer bad)\n(@ macro (= bad (-> (,) _ `(= x 1))))\n(@ macro (= outer (-> (,) _ `(bad))))\n",
+        "(m = app/macros)\nmain = () { m.outer() }\n",
+        "is not an expression form",
+        "m.outer()",
+        "(= x 1)",
+    );
+}
+
+/// Nested expansion stops at depth 256, at the written call.
+#[test]
+fn expansion_past_depth_256_is_reported_at_the_written_call() {
+    template_error_is_at_the_call(
+        "(, again)\n(@ macro (= again (-> (,) _ `(again))))\n",
+        "(m = app/macros)\nmain = () { m.again() }\n",
+        "exceeds depth 256",
+        "m.again()",
+        "(again)",
     );
 }
 
