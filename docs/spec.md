@@ -160,27 +160,7 @@ From this rule:
 - A line whose first tokens are `<`, one or more `UpName`s with `,` between them, `>` and `(` begins a new statement: a function with type parameters (§6.8). To go on with a comparison in that form on the next line, put the operator at the end of the line before.
 
 
-`i fmt` formats `.i` and `.is` files, each in its own surface. With no paths, it formats the files of both kinds in `src/` and `test/`; it also takes directories. `--check` only says which files would change. A line is at most 80 columns in both surfaces.
-
-In the normal surface:
-
-- Each level of indent is one tab.
-- A `:` that begins a type is spaced and broken as `=` is: one space on each side, and a long right side goes on to the next lines in the same way. So `inspect : <A>(A) -> String`, `x : Int = e`, and `(deadline) <- (clock : Clock) { … }`. This is so in declarations, pattern annotations and service items. A bit-array segment keeps the short form `<<value:Format>>` (§8.1): that `:` begins a format, not a type, and has no `=` form.
-- The **call depth** of an expression is the number of function calls, one inside the other, on the deepest path through call arguments. A call of an `UpName` constructor and data do not count, a key read and a pipe do not add to it, and the body of a function given as an argument starts again at 0. A call whose call depth is more than 2 is never put on one line: its arguments go one on each line, indented, with the closing `)` on a line of its own, as for a call that is too long for the line. The rule is used again for each argument. A block whose one statement is broken in this way goes over more than one line.
-
-The Lisp surface is laid out in the Lisp way (cljfmt indentation):
-
-- A datum that fits on one line stays on one line. Closing brackets never begin a line; they all come at the end of the last line of the form. The indent is made of spaces.
-- A broken form like a block (`=`, `->`, `|`, `&`, `.`, `@`, `:`) keeps its head and its first special parts on the head line, and indents its body by two spaces. Any other call keeps its first argument on the head line and puts the others under it, or puts all its arguments under the head, one space in. `{`, `[` and `<<` put their parts under the first part.
-- A reader prefix stays next to its datum, and a string is not broken. Comments keep their place; a line comment before closing brackets sends them to the next line. At most one blank line that was there is kept between top-level items. One atom, string or comment that cannot be broken may be longer than the line.
-
-`i fmt --to is` uses this same layout.
-
-In both surfaces, there is exactly one blank line after each import group and each export group, before the next group or the first item. In the Lisp surface these groups are the `(, …)` forms at the start of the file (§14.1). When a comment or an attribute comes after a group, the blank line comes before that comment or attribute; an attribute stays with its item. A file with only groups has the blank line between the two groups, when it has both, and no blank line at its end: the file ends with one line feed.
-
-Formatting is idempotent: to format its output again gives the same text. It keeps the same code (§14.1), and the kind of each definition. A conversion between surfaces that does not fail keeps the same code too. A conversion there and back may change the layout and the way a literal is written, but not the parsed program. When the other surface cannot write the program, the conversion gives an error and does not change the source.
-
-A conversion first checks every file, and writes nothing. If the conversion of any file would drop a comment or other content, or a file it would write is there already, it does no conversion at all, changes no file, and exits with a status that is not 0. When all checks are good and a write then fails, for example from an I/O error or a file that another process makes at that time, the files already converted stay converted, and the command lists them; the other files are as they were, not damaged or lost. A new file is fully written before its old file is deleted. When `--to` names the surface that a file has already, the file is formatted where it is, and is never removed or renamed.
+The layout that `i fmt` gives, and the rules of a conversion between the two surfaces, are not rules of programs. They are in `docs/content/docs/contributing/tools.mdx`.
 
 ## 2. Modules
 
@@ -302,15 +282,6 @@ ExportItem = name | UpName [ "(" ".." ")" ] .
 
 A type bound by an alias pattern (§4.3) is a name with no constructors of its own, so to export it with `(..)` is the same as to export it alone. An exported name or annotation that is dependent on a value is checked after its type is complete, and may not show a labelled type that is not exported. Its source value need not be exported. A read from another module never fixes a weak type of that source (§4.7).
 
-#### Naming rules
-
-The standard library keeps three naming rules for exported bindings:
-
-- A module does not export a binding with the name of another module of the standard library.
-- `new` is the name of the function that makes the main value of a module.
-- `poll` means "read a value now", as in `queue.poll` and `deferred.poll`. A host or scheduler hook that moves work on or hands it off is not a read, so it has another name: `poll_requests` (`i/request`) or `poll_work` (`Runner.poll_work`).
-
-
 ### 2.4.1 Unused top-level bindings
 
 A top-level value name bound by a binding (§2.5) gives warning W0504 when it is not used. A name that starts with `_` does not give this warning (§1.3). The warning does not change initialization, and does not make `i check` fail.
@@ -393,30 +364,11 @@ synchronous = ["app/math.add"]                 # host exports that must not be a
 
 The program entry, the tests and the host exports are **entry points**. At an entry point, the platform of the target gives its services; §10.2 lists them, and says what the need of an entry point may have. The package file has no `providers` key: no package chooses services for the program.
 
-#### 2.6.2 Synchronous exports and commands
+#### 2.6.2 Synchronous exports and targets
 
 `[wasm].synchronous` is a list of host exports; each must also be in `[wasm].exports`. A listed export that is async (§10.2) is a compile error that names the service of its need that makes it async. For any other export, the caller uses the async entry protocol when the metadata says that the export is async, even when the first call gives status 0. No source type promises a synchronous host call, and no hidden blocking adapter changes this. The WASI target keeps the blocking ABI of §B.7.
 
-The targets are `js`, `nodejs`, `native`, `wasi` and `host`; `--target ilang` is another name for `--target host`. The artifacts of `host` have the form of Appendix B. `i run` and `i test` check against the native platform and run in the compiler's process.
-
-| Command | Target | Checking and running |
-|---|---|---|
-| `i run` | native | Check the need of the selected entry against the platform; run it in the process |
-| `i test` | native | Check the needs of the tests against the platform; run each test in a new instance |
-| `i build` | the selected target; native when none is given | Check the needs of its entries against that platform; write its artifacts (below) |
-| `i check` | none | Parse, resolve and infer all source, also the bodies of tests; check no need against a platform |
-| `i check --target t` | `t`, with `ilang` read as `host` | Check the source, and the needs of the target's program entry, its host exports and the tests it can run; write and run nothing |
-
-The WASI target has no compiled tests (§B.7): its check still checks the source of the tests, but builds no test entry. A check with a target checks the needs of the entries against the platform, the synchronous exports, and which foreign declarations are there (§10.1.2). A check with no target promises none of these: when it passes, a target may still be unable to build or run the program. It checks the shape and the interface of the entries, but does not reject an entry only because it needs a service. Neither form of check promises what a host grants, the features of an engine, initializers that do not fail, or what happens at run time. A package file that is not correct TOML is still an error when the package is loaded. A package with only host exports uses the `host` target.
-
-`i build [NAME] [--target t]` writes the artifacts of the selected target for the selected entry. `<name>` is the package name for the default entry, and `NAME` for `i build NAME`; `--out` gives another path. To build an entry whose `NAME` is the package name without `--out` is an error, because its artifact would take the place of the default entry's. A plain `i build` writes no `.wasm` module.
-
-- `native`, the default: one executable, `build/<name>` (below). A native build needs the default entry or a named entry.
-- `wasi`: the WASI preview 1 command module `build/<name>.wasm` (§B.7).
-- `js` and `nodejs`: `build/<name>.wasm` with its loader `name.mjs` and `name.d.ts` (§B.6.1).
-- `host`: the module `build/<name>.wasm` of Appendix B, for a host that embeds it.
-
-**Native executables.** The native executable is the native runner followed by a payload. The runner is the runtime of Wasmtime without a compiler, the standard host services, and the event loop of `i run`. The payload is a manifest, the `ilang.*` metadata of the program, and its code compiled before the run, sealed by a SHA-256 digest. The manifest records what the code was compiled for (the Wasmtime version, the target triple, the base CPU features, the collector and engine settings), the digest of the module, and its trusted binding plan. The runner loads nothing else. It refuses a payload that is missing, cut short or damaged, and a payload made for another runner. The executable runs the program entry with its arguments, environment and standard streams, and exits as `i run` does. On Linux the executable is statically linked and needs no shared library; on macOS it uses only system libraries. Its code is compiled for the target triple of the runner (on Linux, the musl triple of the machine that builds it). Builds for another target triple, and signing, are not given here. For each required import that the runner cannot give, also a declaration that it does not grant (§9.7), the build fails and names the namespace and the label. A service that i code gives needs no import.
+The targets are `js`, `nodejs`, `native`, `wasi` and `host`; `--target ilang` is another name for `--target host`. The artifacts of `host` have the form of Appendix B. The commands that build, check and run a package for a target, and the form of a native executable, are not rules of programs; they are in `docs/content/docs/contributing/tools.mdx`.
 
 ### 2.7 Versions
 
@@ -2946,10 +2898,7 @@ A **compile-time binding** has `@macro`, or has a quote or a function of `i/synt
 
 An error in expanded code is reported at the span of the code; code from a template is reported at the macro call, with the template as a note. Warnings are given only for code whose span is in the module being compiled.
 
-`i fmt` formats a file in its own surface without expanding macros. `i expand` writes a module after expansion, in the surface that is asked for; a module with quotes can only be written in the Lisp surface, and `i expand --trace` also writes each run with its macro, arguments and result. The language server shows the expansion of a macro call, gives types and completion in the arguments of a typed macro call from its signature, and goes from a name in expanded code to its definition by its span.
-
-
-
+The tools for macros, `i expand` and the language server, are in `docs/content/docs/contributing/tools.mdx`.
 
 **Portable macro hash.** Begin with `h = 2166136261`. For each word `w` of the stream below, set `h = ((h xor w) * 16777619) mod 2^32`. Words are unsigned 32-bit integers; negative words use their value modulo 2^32. Concatenation is in the written order, and nested values contribute their complete streams, without restarting `h`.
 
@@ -3161,64 +3110,4 @@ or io). IO failures do not become runtime traps.
 
 #### B.7.1 Checked Wasi adapter
 
-The ordinary Wasi service's
-memory fields below are synchronous. Token is an Int internally naming a live
-allocation in this instance's dedicated checked-buffer table. The table never
-contains ABI argument/result buffers, runtime scratch, GC data or allocator
-metadata. Export no operation giving a token's address. Allocation produces
-zeroed bytes and a fresh positive token, never reusing one in that instance.
-End of entry/startup failure/stop frees remaining checked buffers. A token
-from another instance is not a portable memory reference; no library IO value
-wraps it. Root APIs expose operations, not the table.
-
-
-| Field | Type |
-|---|---|
-| alloc | `(Int) <- (Fail(String)) -> Int` |
-| free | `(Int) <- (Fail(String)) -> ()` |
-| store | `(Int, Int, BitArray) <- (Fail(String)) -> ()` |
-| load | `(Int, Int, Int) <- (Fail(String)) -> BitArray` |
-| fd_write | `(Int, Int, Int, Int) <- (Fail(String)) -> Int` |
-| proc_exit | `(Int) <- (Fail(String)) -> ()` |
-
-
-`Wasi` is an ordinary service type with this checked signature. Its implementation is a checked adapter, not generic Int ABI lowering. Library helpers
-may wrap buffer tokens privately and add structured cleanup, as ordinary code.
-Possession of the root grants use of its buffer table; tokens are not secrets.
-
-Validation order is fixed: validate scalar ranges/whole-byte inputs, then
-look up a live token, then check its extent. Negative sizes/offsets, an fd or
-exit code outside unsigned 32 bits, and non-whole-byte store input give
-`invalid`. Unknown/nonpositive/freed tokens (including double free) give
-`closed`. A valid token with offset or size outside its allocation gives
-`bounds`. Use mathematical checked addition, never wrapping pointer arithmetic.
-For empty loads/stores require `0 <= offset <= allocation size`; they do not
-bypass liveness. An allocation size above memory32's addressable range gives
-`invalid`; exhaustion within that range stops for memory exhaustion.
-Successful free removes exactly one table entry before freeing its allocation;
-there is no size argument or interior-pointer free. Load returns a copy.
-
-Tokens are identifiers, so `token + 1` is **not** a pointer into token. It may
-name another allocation only if that token is live in this authorized table;
-there is no promise of unforgeability. To access a subrange pass token and
-checked offset. Stale tokens cannot become valid after allocator address
-reuse. A call pins its allocation until it returns. These synchronous fields
-do not yield; no i callback can free a pinned buffer inside a host call.
-
-**Checked layouts.** For fd_write, validate
-the inputs above; allocate private scratch for one iovec and a u32 count; translate
-the checked slice to the real pointer; call the runtime-owned preview-1 import;
-then free scratch on every returning path. On errno != 0, raise String
-`errno:<unsigned decimal>`. On success return the number of bytes written,
-0..size; a larger count is an invalid host value and stops. No user-controlled
-pointer-bearing bytes are ever passed as an iovec. The adapter has no other preview-1 function.
-
-proc_exit validates its unsigned code, runs context teardown, then calls the
-existing raw `(i32) -> ()` import. Its i result type is `()` because §10.3 has no
-Never result; successful execution never returns an i value. If the host returns
-unexpectedly, trap and retire the instance. Invalid code raises `invalid`
-before teardown or exit. There is no fabricated errno/result from a void
-Wasm call. Teardown does not run i finals; explicit process exit is termination,
-not a way to detach work. WASI resource cleanup must finish before this call.
-
-The adapter reuses the runtime-owned fd_write/proc_exit imports; it does not declare duplicates. The independent runtime stop path, including startup stops, source positions, partial-write retries, LF and exit code 1, cannot call a replaceable Io. Replacing Io leaves this stop path intact.
+`Wasi` is an ordinary service type whose fields are synchronous. Its implementation is a checked adapter: a field checks its inputs, and gives `invalid`, `closed` or `bounds` in place of using a bad buffer. The fields, the order of the checks and the layouts of the adapter are in `docs/content/docs/contributing/tools.mdx`.
