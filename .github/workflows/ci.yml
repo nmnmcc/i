@@ -341,7 +341,8 @@ jobs:
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
           cache-targets: false
-          save-if: true
+          # Only main writes the caches (#132).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check the compile-time budget
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks budget
       - name: Keep the time of each crate
