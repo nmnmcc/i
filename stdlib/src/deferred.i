@@ -26,6 +26,8 @@
 ////   })
 //// })
 //// ```
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#coordination-family.
 (
 	i/fail
 	i/resource

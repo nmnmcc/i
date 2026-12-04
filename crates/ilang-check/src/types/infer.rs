@@ -16,6 +16,14 @@ use ilang_syntax::span::{LineIndex, Span};
 use num_traits::ToPrimitive;
 use std::collections::{HashMap, HashSet};
 
+/// The union `r` has a member with the type constructor of `l`.
+fn constructor_member(l: &Ty, r: &Ty) -> bool {
+    let mut members = Vec::new();
+    super::solve::flatten_union(std::slice::from_ref(r), &mut members);
+    l.head()
+        .is_some_and(|h| members.iter().any(|m| m.head() == Some(h)))
+}
+
 fn scalar_requirement(ty: &Ty) -> bool {
     match ty {
         Ty::Con(Head::Named(_), ..) | Ty::Fn(_) => true,
@@ -1825,6 +1833,12 @@ impl<'a> Checker<'a> {
                 code::ENV_FORMS,
                 format!(
                     "`{l}` and `{r}` do not agree: a service in an environment meets a need when it is a subtype of the needed form as a value, and two forms of one type constructor are one entry, so arguments whose parameter does not change must be equal"
+                ),
+            ),
+            FailKind::Ambiguous if constructor_member(&f.lhs, &f.rhs) => (
+                code::TYPE_AMBIGUOUS,
+                format!(
+                    "cannot infer a principal type: a value of `{l}` could go to the member of `{r}` with its type constructor or to a type variable of it, and the two give different types"
                 ),
             ),
             FailKind::Ambiguous => (

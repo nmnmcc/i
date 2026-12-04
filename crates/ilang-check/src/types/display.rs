@@ -1437,8 +1437,15 @@ impl Norm<'_> {
                 }
             }
             Ty::Diff(b, mut h0) => {
+                // A member with a type constructor that is not Int or
+                // String takes out every value of that constructor, so a
+                // second one with the same constructor takes out nothing.
                 for m in hs {
-                    if !h0.contains(&m) {
+                    if !h0.contains(&m)
+                        && (m.scalar().is_some()
+                            || m.head().is_none()
+                            || !h0.iter().any(|x| x.head() == m.head()))
+                    {
                         h0.push(m);
                     }
                 }

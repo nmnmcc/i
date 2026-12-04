@@ -38,6 +38,8 @@
 //// not observational equality. Linear field lookup costs O(tokens*fields +
 //// token codepoints), plus conversion; left-associated construction may cost
 //// O(fields^2). Decoder stack depth follows builder depth. Text scans are linear.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#icli.
 
 ////
 //// Parser constructors stay private so metadata validation and bucket
