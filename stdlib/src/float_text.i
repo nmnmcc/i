@@ -8,6 +8,8 @@
 //// exact value and the two rounding midpoints are exact integers, so every
 //// decision is an integer comparison, also for subnormals and the largest
 //// finite value. No floating-point logarithm is used.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#32-language-support-and-native-effects--lane-a.
 (
 	i/core
 )

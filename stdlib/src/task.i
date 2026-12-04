@@ -1,4 +1,6 @@
 //// Structured tasks, rendezvous channels and events.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#itask.
 (
 	i/control
 	i/key

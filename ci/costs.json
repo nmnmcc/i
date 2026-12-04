@@ -4077,6 +4077,8 @@
    },
    "keys": [
     "bin:i",
+    "doc",
+    "lib",
     "test:abi_performance",
     "test:big_int",
     "test:big_int_performance",

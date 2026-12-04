@@ -24,6 +24,8 @@
 //// `resource.scoped` before it spawns (the specification's resource
 //// contract); attaching to a scope
 //// from another task stops.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#native-capability-contracts.
 (
 	i/request
 	i/resource

@@ -48,6 +48,7 @@ import json
 import re
 import subprocess
 import sys
+import tomllib
 from datetime import datetime
 from pathlib import Path
 
@@ -69,10 +70,26 @@ def fail(message):
     sys.exit(1)
 
 
+def crate_keys(crate):
+    """The test binaries of a Rust crate, as keys: `doc` and `lib` for its
+    library, `bin:<name>` for each binary, `test:<name>` for each file of
+    tests/. scripts/ci/plan checks the cost table against this list, so a
+    binary that cargo builds is never left out of the plan."""
+    directory = ROOT / 'crates' / crate
+    manifest = tomllib.loads((directory / 'Cargo.toml').read_text())
+    keys = []
+    if 'lib' in manifest or (directory / 'src/lib.rs').is_file():
+        keys += ['doc', 'lib']
+    binaries = [b['name'] for b in manifest.get('bin', [])]
+    if not binaries and (directory / 'src/main.rs').is_file():
+        binaries = [manifest['package']['name']]
+    keys += ['bin:' + name for name in binaries]
+    keys += ['test:' + p.stem for p in sorted((directory / 'tests').glob('*.rs'))]
+    return keys
+
+
 def repository_keys():
     """The unit keys of the sets this script knows, from the repository."""
-    def stems(crate):
-        return sorted(p.stem for p in (ROOT / 'crates' / crate / 'tests').glob('*.rs'))
     spec = []
     for section in sorted(p for p in (ROOT / 'tests/spec').iterdir() if p.is_dir()):
         for entry in sorted(section.iterdir()):
@@ -84,8 +101,9 @@ def repository_keys():
     docs = [str(Path(p).relative_to('docs/content')) for p in pages
             if p.endswith(('.md', '.mdx')) and 'generated' not in Path(p).parts]
     return {
-        'ilang-check-tests': ['doc', 'lib'] + ['test:' + s for s in stems('ilang-check')],
-        'ilang-cli-tests': ['bin:i'] + ['test:' + s for s in stems('ilang-cli') if s != 'spec'],
+        'ilang-check-tests': crate_keys('ilang-check'),
+        # The spec job runs tests/spec.rs, by its own shards.
+        'ilang-cli-tests': [k for k in crate_keys('ilang-cli') if k != 'test:spec'],
         'spec-cases': spec,
         # value_types' spec_corpus_reverse_order_and_recovery walks the same cases.
         'value-type-recovery-cases': spec,

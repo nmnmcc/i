@@ -126,7 +126,8 @@ pub(crate) enum FailKind {
     /// A service is provided over a rigid row (the left side) that may
     /// have an entry for its key (the right side).
     RowKey,
-    /// A value could go to more than one type variable of a union.
+    /// A value could go to more than one member of a union, and the
+    /// choices give different solutions.
     Ambiguous,
     /// Distinct intersection members admit different specializations.
     /// The solver cannot choose one as a principal solution.
@@ -138,6 +139,28 @@ pub(crate) struct Failure {
     pub kind: FailKind,
     pub lhs: Ty,
     pub rhs: Ty,
+}
+
+impl Failure {
+    /// A choice that the solver could not make. It is not evidence that
+    /// the goal has no solution.
+    fn unresolved(&self) -> bool {
+        matches!(
+            self.kind,
+            FailKind::Ambiguous | FailKind::NonPrincipalIntersection
+        )
+    }
+}
+
+/// What came of trying the goals of a disjunction one by one.
+enum Choice {
+    /// The goals that hold give one solution, and it is kept.
+    Kept,
+    /// Two goals give different solutions, or a goal has a choice of its
+    /// own that was not made: there is no principal solution.
+    NotPrincipal,
+    /// No goal holds. The solver is as before.
+    NoneHolds,
 }
 
 /// The polarity of a place: output (`Pos`), input (`Neg`), or both, for an
@@ -1352,15 +1375,10 @@ impl Solver {
                 }
                 // A bound that already proves the goal needs no choice,
                 // even if another member could be specialized to prove it.
-                if tries.iter().any(|t| {
-                    let mut demand = super::prove::Demand::new(super::prove::Demand::LIMIT);
-                    super::prove::prove_mode(self, t, r, env, &mut demand)
-                        == super::prove::Verdict::Proven
-                }) {
+                if tries.iter().any(|t| self.proven(t, r, env)) {
                     return;
                 }
                 let before = self.failures.len();
-                let mut solution: Option<Self> = None;
                 let mut unresolved = false;
                 let start = if has_concrete {
                     // A concrete constructor supplies the structural proof
@@ -1373,12 +1391,7 @@ impl Solver {
                         *self = trial;
                         return;
                     }
-                    unresolved = trial.failures[before..].iter().any(|f| {
-                        matches!(
-                            f.kind,
-                            FailKind::Ambiguous | FailKind::NonPrincipalIntersection
-                        )
-                    });
+                    unresolved = trial.failures[before..].iter().any(Failure::unresolved);
                     if tries.len() == 2 && !unresolved {
                         // There is only one remaining constraint, so apply
                         // it directly, retaining its ordinary diagnostic and
@@ -1390,43 +1403,16 @@ impl Solver {
                 } else {
                     0
                 };
-                for t in &tries[start..] {
-                    let mut trial = self.clone();
-                    trial.constrain_in(t, r, env);
-                    if trial.failures.len() != before {
-                        // An unsupported choice is not evidence that this
-                        // alternative has no solution. Do not discard it in
-                        // favor of a different specialization either.
-                        unresolved |= trial.failures[before..].iter().any(|f| {
-                            matches!(
-                                f.kind,
-                                FailKind::Ambiguous | FailKind::NonPrincipalIntersection
-                            )
-                        });
-                        continue;
-                    }
-                    if let Some(previous) = &solution {
-                        if previous.vars != trial.vars {
-                            // Our bounds cannot express this disjunction of
-                            // solutions. The principal-type rule requires an error,
-                            // rather than publishing an arbitrary nonprincipal
-                            // type.
-                            self.fail(FailKind::NonPrincipalIntersection, l, r);
-                            return;
-                        }
-                    } else {
-                        solution = Some(trial);
-                    }
-                }
-                if unresolved {
-                    self.fail(FailKind::NonPrincipalIntersection, l, r);
-                } else if let Some(solution) = solution {
-                    *self = solution;
-                } else {
-                    // No failed alternative may leave bounds in the solver.
+                let goals: Vec<_> = tries[start..]
+                    .iter()
+                    .map(|t| (t.clone(), r.clone()))
+                    .collect();
+                match self.choose(&goals, env, unresolved) {
+                    Choice::Kept => {}
+                    Choice::NotPrincipal => self.fail(FailKind::NonPrincipalIntersection, l, r),
                     // Report the complete goal rather than an arbitrary last
                     // member, so operand order cannot select the diagnostic.
-                    self.fail(FailKind::Mismatch, l, r);
+                    Choice::NoneHolds => self.fail(FailKind::Mismatch, l, r),
                 }
             }
             (Ty::Diff(a, h), _) => self.diff_left(a, h, r, env),
@@ -2030,14 +2016,55 @@ impl Solver {
         }
     }
 
-    /// `l <: m1 | m2 | …` for an `l` with a type constructor: the member
-    /// with the same type constructor, or else the one member that is a type
-    /// variable.
+    /// `true` when `l <: r` holds with the bounds there are now.
+    fn proven(&mut self, l: &Ty, r: &Ty, env: Mode) -> bool {
+        let mut demand = super::prove::Demand::new(super::prove::Demand::LIMIT);
+        super::prove::prove_mode(self, l, r, env, &mut demand) == super::prove::Verdict::Proven
+    }
+
+    /// One of `goals` must hold. Each is tried alone on a copy of the
+    /// solver, and failed copies leave nothing behind. When all goals that
+    /// hold give one solution, it is kept. When two give different
+    /// solutions, neither is an instance of the other, so there is no
+    /// principal type and nothing is chosen.
+    fn choose(&mut self, goals: &[(Ty, Ty)], env: Mode, mut unresolved: bool) -> Choice {
+        let before = self.failures.len();
+        let mut solution: Option<Self> = None;
+        for (l, r) in goals {
+            let mut trial = self.clone();
+            trial.constrain_in(l, r, env);
+            if trial.failures.len() != before {
+                unresolved |= trial.failures[before..].iter().any(Failure::unresolved);
+                continue;
+            }
+            match &solution {
+                Some(previous) if previous.vars != trial.vars => return Choice::NotPrincipal,
+                Some(_) => {}
+                None => solution = Some(trial),
+            }
+        }
+        match solution {
+            _ if unresolved => Choice::NotPrincipal,
+            Some(solution) => {
+                *self = solution;
+                Choice::Kept
+            }
+            None => Choice::NoneHolds,
+        }
+    }
+
+    /// `l <: m1 | m2 | …` for an `l` with a type constructor. The members
+    /// that may take `l` are the one with its type constructor and every
+    /// variable member that may carry it. In a need, keys do not overlap,
+    /// so the member with the key of `l` takes it. Elsewhere a variable
+    /// may also hold values of that constructor, and when the members give
+    /// different solutions, there is no principal type.
     fn route(&mut self, l: &Ty, ms: &[Ty], env: Mode) {
         let mut flat = Vec::new();
         flatten_union(ms, &mut flat);
         let h = l.value_head();
         let mut rest = None;
+        let mut headed = None;
         if h.is_some()
             && let Some(m) = flat.iter().find(|m| m.value_head() == h)
         {
@@ -2054,22 +2081,42 @@ impl Solver {
                     return;
                 }
                 rest = Some(l.with_values(l.values().minus(&covered)));
+            } else if env == Mode::Value {
+                headed = Some(m.clone());
             } else {
                 let m = m.clone();
                 self.constrain_in(l, &m, env);
                 return;
             }
         }
-        let vars: Vec<&Ty> = flat
+        let part = rest.as_ref().unwrap_or(l);
+        let vars: Vec<Ty> = flat
             .iter()
-            .filter(|m| (m.is_varlike() && m.value_head().is_none()) || matches!(m, Ty::Inter(_)))
+            .filter(|m| may_carry(m, part))
+            .cloned()
             .collect();
-        match vars.len() {
-            1 => {
-                let m = vars[0].clone();
-                self.constrain_in(rest.as_ref().unwrap_or(l), &m, env);
+        match (headed, vars.len()) {
+            (Some(m), 0) => self.constrain_in(part, &m, env),
+            (Some(m), _) => {
+                let goals: Vec<_> = std::iter::once(m.clone())
+                    .chain(vars)
+                    .map(|t| (part.clone(), t))
+                    .collect();
+                if goals.iter().any(|(l, t)| self.proven(l, t, env)) {
+                    return;
+                }
+                match self.choose(&goals, env, false) {
+                    Choice::Kept => {}
+                    Choice::NotPrincipal => {
+                        self.fail(FailKind::Ambiguous, l, &Ty::Union(ms.to_vec()))
+                    }
+                    // Keep the diagnostic of the member with the type
+                    // constructor of `l`.
+                    Choice::NoneHolds => self.constrain_in(part, &m, env),
+                }
             }
-            0 => self.fail(
+            (None, 1) => self.constrain_in(part, &vars[0], env),
+            (None, 0) => self.fail(
                 if rest.is_some() {
                     FailKind::Values
                 } else {
@@ -2078,7 +2125,7 @@ impl Solver {
                 l,
                 &Ty::Union(ms.to_vec()),
             ),
-            _ => self.fail(FailKind::Ambiguous, l, &Ty::Union(ms.to_vec())),
+            (None, _) => self.fail(FailKind::Ambiguous, l, &Ty::Union(ms.to_vec())),
         }
     }
 
@@ -2139,11 +2186,23 @@ impl Solver {
             }
             _ => {
                 // `H | R`, flat and with no member twice, so that the same
-                // constraint is not made again in a bigger form.
-                let mut ms = Vec::new();
-                flatten_union(&[Ty::Union(h.to_vec()), r.clone()], &mut ms);
+                // constraint is not made again in a bigger form. A value of
+                // `a` with a type constructor of `H` goes to `H`, never to a
+                // variable of `R`: outside a need, that variable is written
+                // `v - H`, so `route` sees that it cannot take the value.
+                let mut rs = Vec::new();
+                flatten_union(std::slice::from_ref(r), &mut rs);
+                let mut ms = h.to_vec();
+                for m in rs {
+                    ms.push(match m {
+                        Ty::Var(_) if env == Mode::Value => Ty::Diff(Box::new(m), h.to_vec()),
+                        m => m,
+                    });
+                }
+                let mut flat = Vec::new();
+                flatten_union(&ms, &mut flat);
                 let mut out: Vec<Ty> = Vec::new();
-                for m in ms {
+                for m in flat {
                     if !out.contains(&m) {
                         out.push(m);
                     }
@@ -2941,7 +3000,7 @@ impl Solver {
 
     /// In `a - H`, a value of `a` whose type constructor is in `H`
     /// must be in that member of `H` (equal to it, in an environment). This
-    /// is a constraint as soon as the difference is made: `a <: H | r`,
+    /// is a constraint as soon as the difference is made: `a - H <: r`,
     /// with a new variable `r` for the other values.
     pub fn diff_bound(&mut self, a: &Ty, hs: &[Ty], env: bool) {
         self.diff_bound_mode(a, hs, if env { Mode::Env } else { Mode::Value });
@@ -2962,9 +3021,7 @@ impl Solver {
             return;
         }
         let r = Ty::Var(self.fresh_at(self.level_of(a)));
-        let mut ms = hs.to_vec();
-        ms.push(r);
-        self.constrain_in(a, &Ty::Union(ms), mode);
+        self.diff_left(a, hs, &r, mode);
     }
 }
 
@@ -3467,6 +3524,22 @@ fn needs_join(t: &Ty) -> bool {
     }
 }
 
+/// A member of a union with no type constructor of its own may hold `l`: a
+/// type variable, an intersection, or a difference that does not take out
+/// the values of `l`.
+fn may_carry(m: &Ty, l: &Ty) -> bool {
+    match m {
+        Ty::Var(_) | Ty::Inter(_) => true,
+        Ty::Diff(a, hs) => {
+            may_carry(a, l)
+                && !hs
+                    .iter()
+                    .any(|x| x.value_head() == l.value_head() && l.values().subset(x.values()))
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn flatten_union(ms: &[Ty], out: &mut Vec<Ty>) {
     for m in ms {
         match m {
@@ -3634,6 +3707,42 @@ mod literal_tests {
                 s.failures
             );
         }
+    }
+
+    #[test]
+    fn route_does_not_choose_between_a_constructor_and_a_variable() {
+        let int = Ty::named(TypeRef::Builtin(BuiltinType::Int), vec![]);
+        let list = |t: Ty| Ty::named(TypeRef::Builtin(BuiltinType::List), vec![t]);
+        // `List(Int) <: a | List(a)`: `a = Int` and `a = List(Int)` are both
+        // solutions, and neither is an instance of the other.
+        let mut s = solver();
+        let a = s.fresh();
+        s.constrain(
+            &list(int.clone()),
+            &Ty::Union(vec![a.clone(), list(a.clone())]),
+        );
+        assert_eq!(s.failures.len(), 1);
+        assert_eq!(s.failures[0].kind, FailKind::Ambiguous);
+        assert!(s.var(variable(&a)).lower.is_empty());
+
+        // A member that takes the value with no new bound needs no choice.
+        let mut s = solver();
+        let a = s.fresh();
+        s.constrain(
+            &list(int.clone()),
+            &Ty::Union(vec![a.clone(), list(int.clone())]),
+        );
+        assert!(s.failures.is_empty(), "{:?}", s.failures);
+        assert!(s.var(variable(&a)).lower.is_empty());
+
+        // `r - List(b)` cannot take a list, so the list goes to `List(b)`.
+        let mut s = solver();
+        let (b, r) = (s.fresh(), s.fresh());
+        let rest = Ty::Diff(Box::new(r.clone()), vec![list(b.clone())]);
+        s.constrain(&list(int.clone()), &Ty::Union(vec![list(b.clone()), rest]));
+        assert!(s.failures.is_empty(), "{:?}", s.failures);
+        assert_eq!(s.var(variable(&b)).lower, [int]);
+        assert!(s.var(variable(&r)).lower.is_empty());
     }
 
     #[test]
