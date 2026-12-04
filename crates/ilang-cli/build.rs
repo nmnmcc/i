@@ -13,6 +13,15 @@
 //! links musl statically, and whose `getaddrinfo` reads /etc/hosts and
 //! /etc/resolv.conf itself, without glibc's NSS modules). Elsewhere (macOS)
 //! it is built for the target of `i` and depends only on system libraries.
+//!
+//! In a debug build the runner's dependencies are not optimized
+//! (`opt-level = 0` in place of the 2 of `[profile.dev.package."*"]`). The
+//! nested build then takes less than half the time (97 s to 42 s with three
+//! jobs), and it is the last unit of a clean build of `i`. A debug runner
+//! runs only in tests, on small programs, and the program itself is
+//! compiled ahead of time by the Cranelift of `i`, which this does not
+//! change: only Wasmtime's runtime and the host services are slower (the
+//! tests native and commands took about 10 s more of 60 s).
 
 use std::{env, path::PathBuf, process::Command};
 
@@ -62,6 +71,8 @@ fn main() {
         .arg(&target_dir);
     if release {
         command.arg("--release");
+    } else {
+        command.args(["--config", r#"profile.dev.package."*".opt-level=0"#]);
     }
     // The variables that Cargo sets for this build script describe this
     // package, not the runner.

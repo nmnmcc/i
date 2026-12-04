@@ -37,6 +37,10 @@ inputs:
     description: The action's `cache-on-failure` input.
     required: false
     default: "false"
+  cache-targets:
+    description: The action's `cache-targets` input.
+    required: false
+    default: "true"
 outputs:
   cache-hit:
     description: Whether an exact cache match was restored.
@@ -53,6 +57,7 @@ runs:
         cmd-format: ${{ inputs.cmd-format }}
         save-if: ${{ inputs.save-if }}
         cache-on-failure: ${{ inputs.cache-on-failure }}
+        cache-targets: ${{ inputs.cache-targets }}
 
     - name: Warn about the retry
       if: steps.restore.outputs.cache-hit != 'true'
@@ -72,6 +77,7 @@ runs:
         cmd-format: ${{ inputs.cmd-format }}
         save-if: false
         cache-on-failure: ${{ inputs.cache-on-failure }}
+        cache-targets: ${{ inputs.cache-targets }}
 
     - name: Report the retry
       if: steps.retry.outcome != 'skipped'
