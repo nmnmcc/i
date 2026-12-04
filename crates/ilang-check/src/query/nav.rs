@@ -174,14 +174,10 @@ pub(crate) fn visit_expr<'h>(e: &'h Expr, f: &mut dyn FnMut(Node<'h>)) {
         }
         ExprKind::Call { callee, args } => {
             visit_expr(callee, f);
-            args.iter().for_each(|a| visit_expr(&a.value, f));
+            args.iter().for_each(|a| visit_expr(a.value(), f));
         }
         ExprKind::Field { target, .. } | ExprKind::TupleIndex { target, .. } => {
             visit_expr(target, f)
-        }
-        ExprKind::RecordUpdate { base, fields, .. } => {
-            visit_expr(base, f);
-            fields.iter().for_each(|(_, x)| visit_expr(x, f));
         }
         ExprKind::Unary { expr, .. } => visit_expr(expr, f),
         ExprKind::Binary { lhs, rhs, .. } => {

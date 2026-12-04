@@ -105,7 +105,7 @@ pub fn direct(e: &Expr) -> bool {
         ExprKind::List { items, rest } => items.iter().chain(rest.as_deref()).all(direct),
         ExprKind::Call { callee, args } => {
             matches!(callee.kind, ExprKind::Name(ValueRef::Ctor(_)))
-                && args.iter().all(|a| direct(&a.value))
+                && args.iter().all(|a| direct(a.value()))
         }
         ExprKind::Block(b) => matches!(&b.stmts[..], [Stmt::Expr(e)] if direct(e)),
         _ => false,

@@ -620,9 +620,10 @@ pub enum ExprKind {
         subject: Box<Expr>,
         clauses: Vec<Clause>,
     },
+    /// `f(…)`: the function and the data in its brackets, as written.
     Call {
         callee: Box<Expr>,
-        args: Vec<Arg>,
+        args: Vec<DataItem>,
     },
     /// `v.f`. Never a module member: those are `Name`.
     Field {
@@ -633,13 +634,6 @@ pub enum ExprKind {
         target: Box<Expr>,
         index: BigUint,
         index_span: Span,
-    },
-    /// `C(..base, f: e)`.
-    RecordUpdate {
-        ctor: CtorRef,
-        ctor_span: Span,
-        base: Box<Expr>,
-        fields: Vec<(Ident, Expr)>,
     },
     Unary {
         op: UnOp,
@@ -655,12 +649,6 @@ pub enum ExprKind {
     Error,
 }
 
-#[derive(Clone, Debug)]
-pub struct Arg {
-    pub label: Option<Ident>,
-    pub value: Expr,
-}
-
 /// One item of written data: the next position, a label, or a spread.
 #[derive(Clone, Debug)]
 pub enum DataItem {
@@ -673,6 +661,14 @@ impl DataItem {
     pub fn value(&self) -> &Expr {
         match self {
             DataItem::Pos(e) | DataItem::Label(_, e) | DataItem::Spread(e) => e,
+        }
+    }
+
+    /// The label of a labelled item.
+    pub fn label(&self) -> Option<&Ident> {
+        match self {
+            DataItem::Label(l, _) => Some(l),
+            DataItem::Pos(_) | DataItem::Spread(_) => None,
         }
     }
 
@@ -1081,15 +1077,11 @@ pub fn children<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
             }
             ExprKind::Call { callee, args } => {
                 f(Node::Expr(callee));
-                args.iter().for_each(|a| f(Node::Expr(&a.value)));
+                args.iter().for_each(|a| f(Node::Expr(a.value())));
             }
             ExprKind::Field { target, .. }
             | ExprKind::TupleIndex { target, .. }
             | ExprKind::Unary { expr: target, .. } => f(Node::Expr(target)),
-            ExprKind::RecordUpdate { base, fields, .. } => {
-                f(Node::Expr(base));
-                fields.iter().for_each(|(_, x)| f(Node::Expr(x)));
-            }
             ExprKind::Binary { lhs, rhs, .. } => {
                 f(Node::Expr(lhs));
                 f(Node::Expr(rhs));
@@ -1251,19 +1243,13 @@ pub fn binding_types(b: &Binding, f: &mut impl FnMut(&Type)) {
             ExprKind::Call { callee, args } => {
                 expr(callee, f);
                 for a in args {
-                    expr(&a.value, f);
+                    expr(a.value(), f);
                 }
             }
             ExprKind::Field { target, .. } | ExprKind::TupleIndex { target, .. } => expr(target, f),
             ExprKind::Multi(groups) => {
                 for g in groups {
                     expr(&g.value, f);
-                }
-            }
-            ExprKind::RecordUpdate { base, fields, .. } => {
-                expr(base, f);
-                for (_, e) in fields {
-                    expr(e, f);
                 }
             }
             ExprKind::Unary { expr: e, .. } => expr(e, f),
@@ -1385,18 +1371,12 @@ pub fn visit_expr_mut(e: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> bool) {
         ExprKind::Call { callee, args } => {
             visit_expr_mut(callee, visit);
             for a in args {
-                visit_expr_mut(&mut a.value, visit);
+                visit_expr_mut(a.value_mut(), visit);
             }
         }
         ExprKind::Field { target, .. }
         | ExprKind::TupleIndex { target, .. }
         | ExprKind::Unary { expr: target, .. } => visit_expr_mut(target, visit),
-        ExprKind::RecordUpdate { base, fields, .. } => {
-            visit_expr_mut(base, visit);
-            for (_, x) in fields {
-                visit_expr_mut(x, visit);
-            }
-        }
         ExprKind::Binary { lhs, rhs, .. } => {
             visit_expr_mut(lhs, visit);
             visit_expr_mut(rhs, visit);

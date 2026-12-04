@@ -118,7 +118,7 @@ fn names_resolve() {
         callee.kind,
         ExprKind::Name(ValueRef::Ctor(CtorRef { index: 0, .. }))
     ));
-    assert!(matches!(args[0].value.kind, ExprKind::Name(ValueRef::Local(v)) if v == x.var));
+    assert!(matches!(args[0].value().kind, ExprKind::Name(ValueRef::Local(v)) if v == x.var));
     let Stmt::Expr(Expr {
         kind: ExprKind::Case { clauses, .. },
         ..
@@ -146,7 +146,7 @@ fn names_resolve() {
     let ExprKind::Name(ValueRef::Def(d1)) = callee.kind else {
         panic!()
     };
-    let ExprKind::Call { callee: inner, .. } = &args[0].value.kind else {
+    let ExprKind::Call { callee: inner, .. } = &args[0].value().kind else {
         panic!()
     };
     assert!(matches!(inner.kind, ExprKind::Name(ValueRef::Def(d2)) if d2 == d1));

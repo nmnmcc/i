@@ -459,6 +459,14 @@ pub enum DataPart {
     Spread { item: u32, part: u32 },
 }
 
+/// An argument of a call whose data has a spread: where it comes from, and
+/// its label.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallPart {
+    pub source: DataPart,
+    pub label: Option<String>,
+}
+
 /// How a whole service value is supplied after `<-`.
 #[derive(Clone, Debug)]
 pub enum EnvSupply {
@@ -532,6 +540,12 @@ pub struct Typed {
     /// . Arguments count in the order they are written, with the
     /// left side of `|>` first; they are worked out in that order.
     pub args: HashMap<(ModuleId, Span), Vec<u32>>,
+    /// Each call whose data has a spread, by the same span as `args`: where
+    /// each argument comes from, and its label, in the order written, after
+    /// the left side of `|>`. An argument is a written item or a part of a
+    /// spread, as in `DataPlan`. A call with no entry has one argument for
+    /// each item.
+    pub call_parts: HashMap<(ModuleId, Span), Vec<CallPart>>,
     /// Each type test `x: T` or `_: T` in a `case` clause pattern, by the
     /// span of the `Typed` pattern: the type constructors of the members of
     /// `T`, which are tested at run time.
