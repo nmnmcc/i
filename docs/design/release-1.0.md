@@ -86,7 +86,7 @@ editing this section. Work starts on the defaults.
     never meet. §6.12 says that a chain's type is the one it gives, not the
     intersection of its branch types; an annotation that writes a chain as an
     intersection gets its own diagnostic with a hint to write
-    `{ B1 | B2 } -> R1 | R2`.
+    `{ B1 | B2 } -> { R1 | R2 }`.
 12. **The members of a written sum are checked before they are merged (A7,
     decided 2026-12-04).** Two written members with one type constructor
     (`Wrap(Int) | Wrap(String)`) are a compile error at the definition, with
@@ -109,7 +109,23 @@ editing this section. Work starts on the defaults.
     today; this is a compiler fix, not a spec change. It breaks programs
     that make that wrong promise, so it is done before 1.0, with a count of
     what it rejects in the corpus first. The `<A>` written in a function's own
-    head stays as §4.7 says (decision 9 covers T8/F2).
+    head stays as §4.7 says (decision 9 covers T8/F2). Written row
+    parameters (`<N>` used as `<- N`) are rigid as well (§4.6); that is a
+    second PR, also before the release candidate, and B2's rule becomes a
+    case of it.
+15. **The code has "The shape of the code" in AGENTS.md before 1.0
+    (decided 2026-12-04).** The owner put this in 1.0: the compiler, the
+    runtime, the host and the tools, with local reasoning as the aim (a
+    pure core with effects at the edge, `decide(state, event) -> (state,
+    effects)` where state goes through time, the rule apart from the way it
+    is run, total functions with errors as values, types that say what is
+    known, laws as tests), not only the list of forms for the compiler. It
+    starts on main after the open compiler PRs are in, so it does not fight
+    them, and it changes no behavior: the spec suite, the review corpus and
+    the library tests give the same output, byte for byte, before and after
+    each PR, and G6 stays green. Gate G9 says when it is done; its checks are
+    set from the audit of the code against that section, in
+    [code-shape.md](code-shape.md).
 
 ## Gates
 
@@ -125,6 +141,7 @@ editing this section. Work starts on the defaults.
 | G6 | Performance budgets met | the table below, on the bench machine |
 | G7 | Targets work | `examples/` build and run on native, nodejs and wasi; js runs the pure examples |
 | G8 | Release dry run | `i publish 1.0.0 --dry-run --project stdlib` and a `v1.0.0-rc.N` tag through `release.yml` |
+| G9 | The code has the shape of AGENTS.md (decision 15) | the six checks of [code-shape.md](code-shape.md#gate-g9), in CI |
 
 ## Performance budgets
 
@@ -167,6 +184,7 @@ integration branch: a module's change merges on its own.
 | W5 | `i interface` as a read-only package command over the existing comparator in `crates/ilang-cli/src/commands/package.rs` | G5 | 2–3 days |
 | W6 | Check the budgets; work only on a measure that is over budget | G6 | depends on W1 |
 | W7 | Target matrix on `examples/`, release candidate, migration notes from 0.x | G7, G8 | 2–3 days |
+| W8 | Refactor the code to "The shape of the code", one rule and one crate per PR, with no change of output; add each rule's check to CI when its last gap is closed ([code-shape.md](code-shape.md)) | G9 | 2–3 weeks; items 1–8 in parallel with the merges |
 
 ## Not 1.0 work
 

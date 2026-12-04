@@ -200,3 +200,122 @@ rounds of fixes and still have many bugs.
 - Are you able to say which cause in the table above it was?
 - Did the fix make the number of states smaller, or bigger?
 - Is the same form still in other places?
+
+## The shape of the code
+
+The aim is code that a person is able to take in one part at a time. To see
+what a function does, you should need its inputs, its output and its body,
+and not the rest of the system. All the rules below are for that. Put
+short, they are four:
+
+- **Say the world with algebra.** First the structure of the problem: a
+  struct is "this and that", an enum is "this or that", and a `match` is
+  going through every case.
+- **Say change with functions.** A step is a mapping from input to output,
+  `let order = validate(order)?;`, not a list of changes to one object.
+- **Make the complex by putting simple things together.** If `f` goes from
+  `A` to `B` and `g` from `B` to `C`, then `g` after `f` goes from `A` to `C`.
+  A good abstraction is one that goes well with others, not only one that
+  is easy by itself.
+- **Keep it right with limits.** Do not let any state be made and then
+  check it; make only the right states possible to make.
+
+This is the functional way of thinking, but it is not against loops,
+arrays that change, arenas or changes in place. Those are free inside a
+function, as long as the function is still a clean mapping from the
+outside. The aim is not code that looks like mathematics, but code that is
+able to be taken apart, put together, and reasoned about as mathematics is.
+Rust has what this needs (`enum`, `match`, `Option`, `Result`, traits,
+iterators, the moving of values); do not make copies of what Rust does not
+have (monads, lazy values). These rules are rule 3 of "Fixing bugs", "make
+wrong states impossible to write", for the code's own data.
+
+### What is true of all the code
+
+- **A pure core, and effects at the edge.** Reading files, the clock, the
+  environment, the network, printing and starting processes are in one
+  outer layer. Inside it, the core says what is to be done; the outer layer
+  does it. Where state goes through time (the task scheduler, a host
+  service, a server), the core is a function
+  `fn decide(state: State, event: Event) -> (State, Vec<Effect>)`: it gives
+  the new state and the effects as data, and the outer layer runs the
+  effects. Such a core is able to be tested, played again and reasoned
+  about.
+- **The rule apart from the way it is run.** Going through a tree, sorting,
+  searching, folding, scheduling, parsing and moving between states are
+  ways; what to do with one node, how to compare, when to stop, how to put
+  two answers together are rules. Write a way once, and give it the rules,
+  so that each part of the code says only what is special to it.
+- **Functions are total.** A function gives an answer for every input of
+  its type. A wrong input is an input, not a surprise: its errors are
+  values (`Result`, a list of diagnostics), never a `panic!`, an `unwrap()`
+  or an index that may be out of range. Where a value can not be wrong, the
+  type says so, and no check is needed.
+- **Types say what is known.** A name, an ID, an offset and a count are
+  different types (newtypes), not all `String` or `usize`. A choice is an
+  enum, not a `bool` parameter. Two facts that must agree are one fact. A
+  value that has to keep a rule is made only by the function that checks
+  it, as `fn verify(UnverifiedEmail) -> Result<VerifiedEmail, Error>`, so no
+  caller is able to go round the check.
+- **Say what is wanted, not every step.** Use iterators, `match` and
+  folds where they say the meaning; a loop is right where it is clearer.
+  Things that change for different reasons are kept apart, so one change
+  does not go through many places.
+- **Everything a function uses comes in by its parameters.** No global
+  state that changes (`static`, `thread_local!`, a hidden cache), no
+  dependence on the order of calls, and no shared value that changes
+  behind your back. A `&mut` goes no further than it has to, and a
+  `clone()` is not a way round the borrow checker.
+- **Laws are tests.** What must be true of every input is a test over many
+  inputs (`proptest`): `i fmt` changes nothing the second time, parsing
+  what was printed gives the same tree, the same input gives the same
+  output, a `decide` played again from its events gives the same state, and
+  a refactor gives the same output as before.
+
+### In the compiler
+
+The compiler is a function from the text of a program to its diagnostics
+and its output, made of phases that are functions too.
+
+1. **Data is enums and structs, and every `match` is full.** The syntax and
+   each IR are enums. A pass over the kinds of a node has no `_ =>` arm, so
+   a new kind is a compile error in every pass that does not yet take care
+   of it.
+2. **A phase is a type.** Each phase has its own data type and is a
+   function from the one before it, such as
+   `fn resolve(ast::Module) -> Result<hir::Module, Error>`. A node does not
+   get `Option` fields that a later phase puts in: that lets in a node that
+   is half done. When two phases have nearly the same tree, give the tree a
+   type parameter for the part that changes ("Trees That Grow").
+3. **A walk is written once.** One function goes over the children of a
+   node (a `map` or a fold), and a pass gives only its rule for one node. A
+   pass that needs scope or the flow of control may have its own walk; its
+   doc comment says why.
+4. **A change to a tree is a function from tree to tree.** Take the tree by
+   value and give back the new one. A move costs nothing, so do not clone a
+   whole tree.
+5. **Arenas and IDs, not webs of references.** Nodes are in an arena and
+   point to one another by typed IDs (`ExprId`). Names and types are
+   interned. What a pass finds out goes in a side table keyed by ID
+   (`HashMap<ExprId, TypeId>`), not in the node. No `Rc<RefCell<…>>` for a
+   tree.
+6. **State is a value that is passed.** A pass takes `&Context` or
+   `&mut Context` and gives back a `Result`, with `?` for failure.
+7. **The same input gives the same output.** A phase is dependent only on
+   its input and its context, so it may be cached, run again, or be a query,
+   as `crates/ilang-lsp` needs. The order of a `HashMap` never decides an
+   output; where output is made, use a sorted map or one that keeps the
+   order of insertion.
+
+### In the runtime, the host and the tools
+
+- The scheduler and each host service have a `decide` core as above, with
+  the events and effects as enums; the code that touches threads, Wasmtime,
+  sockets and files only runs the effects.
+- A CLI command is a parse of its arguments into a value, a pure plan from
+  that value, and a small part that does the plan.
+- Scripts in `scripts/` keep the same shape: read, compute, then write, in
+  that order and in separate functions.
+
+Release 1.0 has the code in this shape (docs/design/release-1.0.md,
+decision 15). After that, new code keeps it.

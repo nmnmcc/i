@@ -27,6 +27,10 @@ top-level initialization (§2.5), including libraries that otherwise run zero
 tests. Original mains and tests still run; the shown-type baseline comes from
 the original package. Dependencies keep their original absolute locations.
 
+The corpus runner has tests of its own, `scripts/qa/corpus-test`. Run them,
+with the other tests of the scripts, with `scripts/checks script-tests` (with
+`I_BIN` set, or a `target/release/i`, for the ones that run `i`).
+
 ```sh
 scripts/review-corpus run --filter review-t2
 scripts/test-generation --mode short
@@ -98,23 +102,32 @@ a cold cache, and 0.03 s to run (performance.md).
 
 Regeneration is explicit and belongs in the final `Regenerate derived files`
 commit. `UPDATE=1 scripts/review-corpus import` reimports review sources;
-`UPDATE=1 scripts/review-corpus run` captures current outputs. Review semantic
+`UPDATE=1 scripts/review-corpus run` captures current outputs, and records in
+`inventory.json` the new fingerprints of the case files it regenerated, so a
+regeneration commit is whole with no second step. Review semantic
 requirements independently before accepting a new output. Import keeps only
 the review programs; review drivers, logs and compiler snapshots stay in git
 history. Reimporting is a recovery tool, not part of normal CI.
-`UPDATE=1 scripts/review-corpus integrity` checks every preserved source
-fingerprint and every link to the recorded maintained revision without `/tmp`.
-After a deliberate rewrite of the case files (a syntax conversion), `--refresh`
-records the new fingerprint of each rewritten file; it fails if a program no
-longer has its file.
+`scripts/review-corpus integrity` (in CI: `scripts/checks corpus-integrity`)
+checks every preserved source fingerprint and every link to the recorded
+maintained revision without `/tmp`. A changed case file fails it until its
+case is regenerated; `UPDATE=1 scripts/review-corpus integrity --refresh`
+records the new fingerprints of the selected cases without running them. Both
+fail if a program no longer has its file. A case is an entry of
+`manifest.json`; every preserved program in `inventory.json` names one. Taking
+a case out takes its inventory rows out too, or moves them to `excluded` with
+the reason: every command that reads the corpus stops on a row whose case is
+gone.
 
 A change to a diagnostic message is a change to every expected diagnostic that
 quotes it. The corpus, the `// expect` lines of the spec cases and the blessed
 `.out` files are the contract: update them in the same commit, after reading
 the new sentence. A message-only change that leaves the corpus expecting the
-old text is not a test that can be made green by editing one line; the lint
-job runs the corpus and reports the disagreement, and blessing output without
-reading it is how a wrong message becomes the expected one.
+old text is not a test that can be made green by editing one line; the daily
+CI run runs the corpus and reports the disagreement, so run
+`./scripts/review-corpus run --binary "$I" --jobs 2` yourself before you push
+such a change. Blessing output without reading it is how a wrong message
+becomes the expected one.
 
 Measure checker workloads separately from the runtime `scripts/bench`:
 
