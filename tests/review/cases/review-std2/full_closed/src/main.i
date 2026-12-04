@@ -14,7 +14,7 @@ send : (Entry) <- (Fail(String), Sink(String, Never)) -> () = write
 
 example = () {
 	{
-		Error("seen") = fail.catch(() { send(Entry(message = "seen")) })
+		[Error("seen")] = [fail.catch(() { send(Entry(message = "seen")) })]
 		()
 	} <- (make((entry) { fail.raise(entry.message) }))
 }
