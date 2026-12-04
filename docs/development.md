@@ -172,6 +172,12 @@ stale table changes only how evenly the shards are loaded, never which units
 run. Refresh it from CI logs with `scripts/ci/refresh-costs --logs <dir>`, and
 with `--sync-keys` after adding or removing units.
 
+Dependabot (`.github/dependabot.yml`) opens pull requests for updates:
+every week for the GitHub Actions, and every month for the Cargo crates.
+Minor and patch updates come together in one pull request; a major update
+comes by itself, and is checked like a new dependency. They go through the
+same CI. A pinned version (`=x.y.z`, such as Wasmtime's) is taken up by hand.
+
 Release archives are built with `./scripts/dev-release`; see
 [release packaging](release.md).
 
