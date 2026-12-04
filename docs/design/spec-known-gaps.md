@@ -43,6 +43,7 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | B3 | S1 | Data values and data types reject positions mixed with labels, and any spread after a position | §3, §6.4 | syntax | open | `x : (Int, a = Int) = (1, a = 2)` → 2× E0101; `(0, ..t)` → E0101 |
 | B12a | S1 | A `..`/`..r` rest in a plain data pattern is rejected; `..r` after a constructor is rejected | §7.1, §7.2 | syntax | open | `((x, ..))` → E0101; `P(a = x, ..r)` → E0101 (this is P13) |
 | B12b | S2 | `User(name, age)` is accepted but `label = pattern` gives the label shorthand | §7.1 | check | open | `U(age, name)` binds by label |
+| HB1 | S1 | Host-boundary phase A (#81) is in the compiler but not in the standard: `Scheduler`, `Runner`, `Await`, `Owner` and `Root` are implicit services that a need may not name (E0325), so the needs written in §9.9, §9.11 and §10.2 are rejected; `@import(…, "now")`, `@host(…, "request")` and `i/hostcall` are not in the standard. Folded by host-boundary phase E, or by the SPEC lane before the 1.0 release candidate if phase E is not in by then, whichever comes first | §2.2, §9.7, §9.9, §9.11, §10.2 | spec | open | `work = () <- (s : task.Scheduler) { task.yield()  1 }` → E0325 |
 | B30 | S1 | A macro result containing an `@macro` item panics the compiler when the template is past the calling file's end | §14.5, §14.9 | macro | open | macro returning `@macro`; exit 101, `ilang-macro/src/project.rs:454` |
 | B31 | S1 | Macro-made code reaches a non-exported top-level name of the macro's module | §14.6 | macro | open | macro in `m.is` returns a name that `m` does not export; caller runs it |
 | B32 | S3 | An expanded result of the wrong form is reported at the template only, with no call location or note | §14.9 | macro | open | macro returns a non-expression in expression position |
@@ -65,6 +66,9 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | B27 | S4 | Interpolation in a literal type is a generic parse error | §1.6 | syntax | open | `x : "\("a")" = "a"` |
 | B34 | S4 | `i fmt --to is` swaps a doc comment and the preceding plain comment | §1.7 | fmt | open | format a block with those two comments |
 | B36 | S4 | A host-service error also gets a spurious W0501; macro stops show `probe/_compiler_macro_0` | §4.8, §11.7 | check | open | `@external("x", "y") f : () -> Int` used wrongly |
+| SA1 | S3 | A second host service with the namespace `i:io/v1` and a field `print` gets E0311 at `stdlib/src/io.i` (a long relative path), not at the program's own type | §9.7 | check | open | `@host("i:io/v1") MyIo = (print = (String) -> ())` → E0311 at `…/stdlib/src/io.i:11:7` |
+| SA2 | S4 | E0318 and E0320 name "a custom type with no constructors" or "opaque types with no constructors"; the standard's word is "opaque type" | §4.3, §10.3 | check | open | `@external("app", "mode") mode : () -> { "on" \| "off" }` → E0318 |
+| SA3 | S4 | E0516 speaks of "clauses" and "the subject"; the standard's words are "branches" and, outside a match, "the parameter" | §6.12, §7.4 | check | open | `f = (n : Int) { n \|> (0) { "zero" } & (1) { "one" } }` → "the clauses do not cover" |
 
 ## Rules ahead of the compiler (from earlier reviews)
 
