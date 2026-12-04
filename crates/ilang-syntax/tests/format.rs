@@ -347,7 +347,7 @@ fn a_new_error_makes_a_skip_stale() {
     let kept = dir.join("kept.i");
     let changed = dir.join("changed.i");
     let broken = "(";
-    let broken_later = "x = \"open";
+    let broken_later = /* old-syntax-check: E0002 */ "x = \"open";
     assert!(!parse_module(broken).1.is_empty(), "{broken:?} parses");
     assert_ne!(
         skip_record(broken),
