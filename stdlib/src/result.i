@@ -11,6 +11,8 @@
 //// `Assert` failures are not outcomes; take them with `i/assertion.catch`.
 //// A stop (`panic`) is never caught. To go between `Option` and `Result`,
 //// use `option.to_result` and `option.from_result` (`i/option`).
+////
+//// Stability: stable. Since: 1.0.0.
 (
 	is_ok
 	is_error

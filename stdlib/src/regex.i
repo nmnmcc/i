@@ -3,6 +3,8 @@
 //// Offsets are zero-based scalar offsets; captures include group zero.
 //// Repeated searches (find_all, split, replacements) have Rust regex's
 //// iterator cost: O(m*n^2) in the worst case, O(m*n) for bounded matches.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#iregex.
 (
 	i/core
 	i/fail
