@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Build the Rust test binaries once, and run them in other jobs.
 
-    scripts/ci/test-binaries build --archive <file>
-    scripts/ci/test-binaries run <crate>:<target>... [-- <arguments>]
+    scripts/ci/prebuilt-tests build --archive <file>
+    scripts/ci/prebuilt-tests run <crate>:<target>... [-- <arguments>]
 
 `build` runs `cargo test -p ilang-check -p ilang-cli --locked --no-run`, the
 two crates whose tests CI runs in shards, and puts every test binary of
@@ -55,7 +55,7 @@ def build(archive):
     command = ['cargo', 'test', *PACKAGES, '--locked', '--no-run', '--message-format=json-render-diagnostics']
     done = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
     if done.returncode != 0:
-        sys.exit(f'test-binaries: {" ".join(command)} failed with status {done.returncode}')
+        sys.exit(f'prebuilt-tests: {" ".join(command)} failed with status {done.returncode}')
     binaries, files = {}, set()
     for line in done.stdout.splitlines():
         message = json.loads(line)
@@ -79,7 +79,7 @@ def build(archive):
         cwd=ROOT, check=True,
     )
     size = archive.stat().st_size
-    print(f'test-binaries: {len(binaries)} test binaries in {archive} ({size / 2**20:.0f} MiB)')
+    print(f'prebuilt-tests: {len(binaries)} test binaries in {archive} ({size / 2**20:.0f} MiB)')
 
 
 def run(words, arguments):
@@ -88,14 +88,14 @@ def run(words, arguments):
     for word in words:
         crate, _, target = word.partition(':')
         if target == 'doc':
-            sys.exit(f'test-binaries: {word}: doc tests run with `build`, not here')
+            sys.exit(f'prebuilt-tests: {word}: doc tests run with `build`, not here')
         if target == 'bin':
             matches = sorted(k for k in listed if k.startswith(f'{crate}:bin:'))
         else:
             name = target if ':' in target or target == 'lib' else f'test:{target}'
             matches = [f'{crate}:{name}'] if f'{crate}:{name}' in listed else []
         if not matches:
-            sys.exit(f'test-binaries: no test binary {word} in {LIST}')
+            sys.exit(f'prebuilt-tests: no test binary {word} in {LIST}')
         for match in matches:
             binary = listed[match]
             print(f'     Running {match} ({binary["path"]})', flush=True)
@@ -104,7 +104,7 @@ def run(words, arguments):
             if done.returncode != 0:
                 failed.append(match)
     if failed:
-        sys.exit(f'test-binaries: {len(failed)} test binaries failed: {" ".join(failed)}')
+        sys.exit(f'prebuilt-tests: {len(failed)} test binaries failed: {" ".join(failed)}')
 
 
 def main():

@@ -67,7 +67,7 @@ env:
 #
 # The release `i` is built once, in `release`; std, std_workers, corpus and
 # docs download it. The test binaries of ilang-check and ilang-cli are built
-# once, in `tests` (scripts/ci/test-binaries); the test shards download them
+# once, in `tests` (scripts/ci/prebuilt-tests); the test shards download them
 # (CHECKS_TEST_BINARIES=1) and compile nothing. The Rust tests are sharded by test binary (CHECKS_TEST_GROUP=targets
 # and CHECKS_TEST_TARGETS, words `<crate>:<key>` of the cost table), the
 # spec suite, value types, the corpus and the site examples by k/N
@@ -257,7 +257,7 @@ jobs:
           id: ${{ github.job }}-${{ strategy.job-index }}
 
   # The test binaries of ilang-check and ilang-cli, built once for every
-  # test shard (scripts/ci/test-binaries): one archive with every test
+  # test shard (scripts/ci/prebuilt-tests): one archive with every test
   # binary of the workspace and the debug `i` they run. The shards unpack
   # it and compile nothing. The doc tests of the two crates are not
   # binaries, so they run here.
@@ -284,7 +284,7 @@ jobs:
           # Only main writes the caches (#132).
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the test binaries
-        run: ./scripts/ci/retry-on -- devenv shell -- python3 -I scripts/ci/test-binaries build --archive "$RUNNER_TEMP/test-binaries.tar.zst"
+        run: ./scripts/ci/retry-on -- devenv shell -- python3 -I scripts/ci/prebuilt-tests build --archive "$RUNNER_TEMP/test-binaries.tar.zst"
       - uses: ./.github/actions/ccache
         with:
           profile: dev
