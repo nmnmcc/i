@@ -3,5 +3,6 @@
   "[i]": {
     "editor.defaultFormatter": "ilang.ilang",
     "editor.formatOnSave": true
-  }
+  },
+  "rust-analyzer.cargo.targetDir": true
 }

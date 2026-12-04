@@ -19,11 +19,10 @@ tokio = { version = "1.53.3", default-features = false, features = ["rt", "time"
 wasmparser.workspace = true
 # The runtime alone: the native runner (crates/ilang-runner) loads
 # precompiled code and has no compiler. `compiler` adds Cranelift.
-wasmtime = { version = "=50.0.0", default-features = false, features = ["anyhow", "gc", "gc-copying", "gc-drc", "gc-null", "runtime", "std", "backtrace"] }
+wasmtime = { version = "=50.0.3", default-features = false, features = ["anyhow", "gc", "gc-copying", "gc-drc", "gc-null", "runtime", "std", "backtrace"] }
 target-lexicon = "0.13.5"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 rustls-native-certs = "0.8.5"
-rustls-pemfile = "2.2.0"
 
 [features]
 default = ["compiler"]

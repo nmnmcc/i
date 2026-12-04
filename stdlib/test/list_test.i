@@ -1102,7 +1102,7 @@ test("key_set_tco_test", () {
 test("each_test", () {
 	assert(
 		list.each([1, 1, 1], (x) {
-			1 = x
+			assert(x == 1)
 			()
 		}) ==
 			(),
@@ -1113,7 +1113,7 @@ test("each_test", () {
 test("each_tco_test", () {
 	// TCO test
 	list.each(list.repeat(1, recursion_test_cycles), (x) {
-		1 = x
+		assert(x == 1)
 		()
 	})
 	()

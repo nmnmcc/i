@@ -12,13 +12,13 @@ second : () <- (Fail(Int), S(Int)) -> () = use
 example = () {
 	{
 		{
-			Error("s") = fail.catch(first)
+			[Error("s")] = [fail.catch(first)]
 			()
 		} <- (S(() { fail.raise("s") }))
 	}
 	{
 		{
-			Error(2) = fail.catch(second)
+			[Error(2)] = [fail.catch(second)]
 			()
 		} <- (S(() { fail.raise(2) }))
 	}
