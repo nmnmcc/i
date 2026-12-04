@@ -362,9 +362,9 @@ fn query_sources_names_and_outline() {
     let source = src.find("= left").unwrap() as u32 + 2;
     assert_eq!(
         q.definition_at(m, source).unwrap().span.start,
-        src.find("left =").unwrap() as u32
+        src.find("left = value.0").unwrap() as u32
     );
-    let name = src.find("Left =").unwrap() as u32;
+    let name = src.find("Left = left").unwrap() as u32;
     assert!(q.type_at(m, name).unwrap().code.contains("Left = Int"));
     let symbols = q.symbols(m);
     assert!(symbols.iter().any(|s| s.name == "Left"));
