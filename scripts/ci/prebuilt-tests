@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Build the Rust test binaries once, and run them in other jobs.
+
+    scripts/ci/prebuilt-tests build --archive <file>
+    scripts/ci/prebuilt-tests run <crate>:<target>... [-- <arguments>]
+
+`build` runs `cargo test -p ilang-check -p ilang-cli --locked --no-run`, the
+two crates whose tests CI runs in shards, and puts every test binary of
+them, the debug `i` that the ilang-cli tests run (CARGO_BIN_EXE_i), and the
+list target/test-binaries.json into one archive (tar, zstd). The paths
+in the archive are the paths in the checkout (target/debug/...), because a
+test binary has the paths of the checkout and of `i` in it: unpack it at
+the root of a checkout of the same commit, in the same directory, with the
+same Devenv shell.
+
+`run` runs test binaries from that list, as `cargo test` runs them: in the
+directory of the crate, with CARGO_MANIFEST_DIR set, one after another, and
+to the end when one fails (--no-fail-fast). A target is `lib`, `bin` or
+`bin:<name>`, `test:<name>` or `<name>` (a file of the crate's tests/), as in
+CHECKS_TEST_TARGETS of scripts/checks. Doc tests are not binaries: rustdoc
+compiles them when they run, so `build` runs the doc tests of the two crates
+(`cargo test --doc`) and `run` refuses `doc`.
+
+The archive is unpacked with `tar --use-compress-program 'zstd -d --long=31'
+-xf <file>`; zstd's long window finds the code that the binaries share.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+LIST = Path('target/test-binaries.json')
+ZSTD = 'zstd -T0 -3 --long=31'
+# The crates whose tests run in the shards of CI; the other crates' tests run
+# in `scripts/checks rust-test` with CHECKS_TEST_GROUP=rest.
+PACKAGES = ('-p', 'ilang-check', '-p', 'ilang-cli')
+
+
+def key(target):
+    kind = target['kind'][0]
+    if kind == 'lib':
+        return 'lib'
+    if kind == 'bin':
+        return f'bin:{target["name"]}'
+    if kind == 'test':
+        return f'test:{target["name"]}'
+    return None
+
+
+def build(archive):
+    command = ['cargo', 'test', *PACKAGES, '--locked', '--no-run', '--message-format=json-render-diagnostics']
+    done = subprocess.run(command, cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    if done.returncode != 0:
+        sys.exit(f'prebuilt-tests: {" ".join(command)} failed with status {done.returncode}')
+    binaries, files = {}, set()
+    for line in done.stdout.splitlines():
+        message = json.loads(line)
+        if message.get('reason') != 'compiler-artifact' or not message.get('executable'):
+            continue
+        executable = Path(message['executable']).relative_to(ROOT)
+        crate = Path(message['manifest_path']).parent.name
+        if message['profile']['test']:
+            binaries[f'{crate}:{key(message["target"])}'] = {
+                'path': str(executable),
+                'dir': str(Path(message['manifest_path']).parent.relative_to(ROOT)),
+            }
+            files.add(str(executable))
+        elif crate == 'ilang-cli' and message['target']['name'] == 'i':
+            files.add(str(executable))
+    (ROOT / LIST).write_text(json.dumps(binaries, indent=1, sort_keys=True) + '\n')
+    files.add(str(LIST))
+    subprocess.run(['cargo', 'test', *PACKAGES, '--locked', '--doc'], cwd=ROOT, check=True)
+    subprocess.run(
+        ['tar', '--use-compress-program', ZSTD, '-cf', str(archive.resolve()), *sorted(files)],
+        cwd=ROOT, check=True,
+    )
+    size = archive.stat().st_size
+    print(f'prebuilt-tests: {len(binaries)} test binaries in {archive} ({size / 2**20:.0f} MiB)')
+
+
+def run(words, arguments):
+    listed = json.loads((ROOT / LIST).read_text())
+    failed = []
+    for word in words:
+        crate, _, target = word.partition(':')
+        if target == 'doc':
+            sys.exit(f'prebuilt-tests: {word}: doc tests run with `build`, not here')
+        if target == 'bin':
+            matches = sorted(k for k in listed if k.startswith(f'{crate}:bin:'))
+        else:
+            name = target if ':' in target or target == 'lib' else f'test:{target}'
+            matches = [f'{crate}:{name}'] if f'{crate}:{name}' in listed else []
+        if not matches:
+            sys.exit(f'prebuilt-tests: no test binary {word} in {LIST}')
+        for match in matches:
+            binary = listed[match]
+            print(f'     Running {match} ({binary["path"]})', flush=True)
+            env = dict(os.environ, CARGO_MANIFEST_DIR=str(ROOT / binary['dir']))
+            done = subprocess.run([str(ROOT / binary['path']), *arguments], cwd=ROOT / binary['dir'], env=env)
+            if done.returncode != 0:
+                failed.append(match)
+    if failed:
+        sys.exit(f'prebuilt-tests: {len(failed)} test binaries failed: {" ".join(failed)}')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('build').add_argument('--archive', required=True, type=Path)
+    runner = commands.add_parser('run')
+    runner.add_argument('targets', nargs='+')
+    argv = sys.argv[1:]
+    arguments = []
+    if '--' in argv:
+        at = argv.index('--')
+        argv, arguments = argv[:at], argv[at + 1:]
+    a = parser.parse_args(argv)
+    if a.command == 'build':
+        build(a.archive)
+    else:
+        run(a.targets, arguments)
+
+
+if __name__ == '__main__':
+    main()

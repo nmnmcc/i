@@ -4,6 +4,7 @@
 #
 #   scripts/bench-instructions            all benchmarks
 #   scripts/bench-instructions kernel     the benchmarks whose name has `kernel`
+#   scripts/bench-instructions budget     the release 1.0 budgets of bench/ (gate G6), below
 #
 # Each benchmark runs once. Its line goes to standard output and to $OUT/results.jsonl as JSON:
 #   {"name":..,"metric":"instructions:u"|"user_cpu_s","value":..,"peak_rss_kb":..,"wall_s":..,"exit":..}
@@ -43,7 +44,7 @@ done
 [[ -n "$gnu_time" ]] || { echo "bench-instructions: GNU time (time -v) is needed" >&2; exit 2; }
 
 if perf stat -e instructions:u -x, -o /dev/null true 2>/dev/null &&
-  [[ "$(perf stat -e instructions:u -x, -o /dev/stdout true 2>/dev/null | cut -d, -f1)" =~ ^[0-9]+$ ]]; then
+  [[ "$(perf stat -e instructions:u -x, -o /dev/stdout true 2>/dev/null | grep -m1 instructions | cut -d, -f1)" =~ ^[0-9]+$ ]]; then
   metric=instructions:u
 else
   metric=user_cpu_s
@@ -100,6 +101,57 @@ done
 bench bench_closures "$I" test --project bench --opt 2 closures
 bench bench_resume_depth_1000 "$I" test --project bench --opt 2 resume_depth_1000
 
+# --- the release 1.0 budgets (gate G6) -------------------------------------------------------
+# One benchmark of bench/ by itself: the count of `i test --project bench --opt 2 --time NAME`
+# minus the count of the same command with a filter that matches no test, which is the build of
+# the test program and the start-up. Each count is the median of three runs, after one run that
+# fills a compile cache of its own. The budgets are the instruction budgets of "Performance
+# budgets" in docs/design/release-1.0.md; the line says whether the benchmark is under its budget,
+# and the script exits with status 1 when one is over.
+# The budgets are instruction counts, so without perf these benchmarks are left out.
+median_of_three() {
+  local runs=() k
+  for k in 1 2 3; do runs+=("$(one_count "$@")"); done
+  printf '%s\n' "${runs[@]}" | sort -g | sed -n 2p
+}
+one_count() {
+  local perfout value
+  perfout="$(mktemp)"
+  perf stat -e instructions:u -x, -o "$perfout" "$@" > /dev/null 2>&1 || true
+  value="$(grep -m1 'instructions' "$perfout" | cut -d, -f1)"
+  rm -f "$perfout"
+  echo "$value"
+}
+budget_benchmarks=(list_sort:18.4e9 equality:4.3e9 dict_insert:5.6e9)
+run_budget=0
+for entry in "${budget_benchmarks[@]}"; do
+  [[ -z "$filter" || "budget_${entry%%:*}" == *"$filter"* ]] && run_budget=1
+done
+if (( run_budget )) && [[ "$metric" != instructions:u ]]; then
+  echo "bench-instructions: the budget benchmarks need perf (instruction counts); left out" >&2
+elif (( run_budget )); then
+  export I_CACHE_DIR="$OUT/i-cache"
+  "$I" test --project bench --opt 2 --time zz_no_such_test > /dev/null 2>&1 || true
+  base="$(median_of_three "$I" test --project bench --opt 2 --time zz_no_such_test)"
+  for entry in "${budget_benchmarks[@]}"; do
+    name="${entry%%:*}"
+    budget="${entry#*:}"
+    [[ -z "$filter" || "budget_$name" == *"$filter"* ]] || continue
+    "$I" test --project bench --opt 2 --time "$name" > /dev/null 2>&1 || true
+    total="$(median_of_three "$I" test --project bench --opt 2 --time "$name")"
+    python3 - "$name" "$metric" "$total" "$base" "$budget" <<'PY' | tee -a "$OUT/results.jsonl"
+import json, sys
+name, metric, total, base, budget = sys.argv[1:]
+net = float(total) - float(base)
+line = {"name": f"budget_{name}", "metric": metric + " (net of build)", "value": net,
+        "build": float(base), "peak_rss_kb": None, "wall_s": None, "exit": 0}
+line["budget"] = float(budget)
+line["under_budget"] = net <= float(budget)
+print(json.dumps(line))
+PY
+  done
+fi
+
 # --- the table ------------------------------------------------------------------------------
 python3 - "$OUT/results.jsonl" > "$OUT/results.md" <<'PY'
 import json, sys
@@ -109,7 +161,16 @@ for line in open(sys.argv[1]):
     r = json.loads(line)
     value = r["value"]
     shown = f"{value / 1e9:.3f} G" if r["metric"] == "instructions:u" and value is not None else f"{value} s"
-    rss = r["peak_rss_kb"]
-    print(f"| `{r['name']}` | {r['metric']} | {shown} | {rss / 1048576:.2f} | {r['wall_s']:.1f} |")
+    if r["metric"].startswith("instructions:u") and value is not None:
+        shown = f"{value / 1e9:.3f} G"
+    if "budget" in r:
+        shown += f" (budget {r['budget'] / 1e9:.1f} G: {'under' if r['under_budget'] else 'OVER'})"
+    rss = "" if r["peak_rss_kb"] is None else f"{r['peak_rss_kb'] / 1048576:.2f}"
+    wall = "" if r["wall_s"] is None else f"{r['wall_s']:.1f}"
+    print(f"| `{r['name']}` | {r['metric']} | {shown} | {rss} | {wall} |")
 PY
 echo "results: $OUT/results.jsonl, $OUT/results.md" >&2
+if grep -q '"under_budget": false' "$OUT/results.jsonl"; then
+  echo "bench-instructions: a benchmark is over its release 1.0 budget" >&2
+  exit 1
+fi

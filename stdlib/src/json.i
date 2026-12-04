@@ -1,4 +1,6 @@
 //// JSON values and RFC 8259 text encoding. Offsets are UTF-8 byte offsets.
+////
+//// Stability: stable. Since: 1.0.0.
 (
 	i/core
 	i/fail

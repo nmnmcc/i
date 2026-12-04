@@ -1,8 +1,8 @@
 // literal-types §5.3: one deferred environment per binding, before generalization.
 pair = (
-	"b",
+	["b"],
 	() {
-		("a", _) = pair
+		(["a"], _) = pair
 		1
 	},
 )
@@ -10,7 +10,7 @@ pair = (
 identity_pair = (
 	(x) { x },
 	() {
-		"a" = identity_pair.0("b")
+		["a"] = [identity_pair.0("b")]
 		1
 	},
 )
@@ -26,7 +26,7 @@ total_pair = (
 f = (s : String) -> Int {
 	(a, b) = (1, 2)
 	{
-		"a" = s
+		["a"] = [s]
 		a
 	} <- (Assert(fail = (_) { panic("own") }))
 }
@@ -35,12 +35,12 @@ s = "b"
 
 top = {
 	() {
-		"a" = s
+		["a"] = [s]
 		1
 	}
 }()
 
 written = () -> Int {
-	"a" = s
+	["a"] = [s]
 	1
 }

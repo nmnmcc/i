@@ -3,6 +3,7 @@ name = "ilang-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 
 build = "build.rs"
@@ -31,14 +32,14 @@ tempfile.workspace = true
 ilang-lsp.workspace = true
 ilang-macro.workspace = true
 ilang-syntax.workspace = true
-ilang-shard = { path = "../ilang-shard" }
-libc = "0.2"
+ilang-shard.workspace = true
+libc.workspace = true
 
 [dev-dependencies]
 migration-syntax = { package = "ilang-syntax-migration", path = "../ilang-syntax/examples/legacy" }
 num-bigint.workspace = true
-rcgen = "0.14.10"
-wasmtime = { version = "=50.0.0", default-features = false, features = ["anyhow", "cranelift", "gc", "gc-drc", "runtime", "std"] }
+rcgen.workspace = true
+wasmtime = { workspace = true, features = ["cranelift"] }
 
 [[test]]
 name = "spec"

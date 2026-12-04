@@ -1,3 +1,8 @@
+//// Test macros. `test`, `skip`, `only` and `fails` each add one test to
+//// `tests`, the collection that `i test` runs; `suite` and `each` add a
+//// group of tests.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#itest-and-itest_services.
 (, (= syntax (/ i syntax)) (= int (/ i int)))
 
 (, tests test skip only fails suite each)

@@ -4,6 +4,7 @@ description = "Assigns CI work units to shards from a table of measured costs"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 
 [[bin]]
 name = "i-shard"

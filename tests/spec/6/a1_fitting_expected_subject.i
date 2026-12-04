@@ -8,7 +8,7 @@ Some(A) = (A)
 None = ()
 Option(A) = Some(A) | None
 get = (opt : Option(User)) { opt |> (Some(u)) { u.name } }
-single : (Int) <- (Assert) -> Int = (0) { 7 }
+single : (0) -> Int = (0) { 7 }
 
 main = () {
 	assert(get(Some(User(name = "Ada"))) == "Ada")

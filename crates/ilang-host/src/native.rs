@@ -50,10 +50,11 @@ pub const MAGIC: &[u8; 16] = b"ilang-native-v1\0";
 /// The size of the trailer after the payload.
 pub const TRAILER: usize = 8 + 8 + 32 + MAGIC.len();
 
-/// The Wasmtime version of both `i build` and the runner. Cargo.toml pins
-/// `wasmtime = "=50.0.0"` for `ilang-host`, the one crate both use; a test
-/// checks that this text is that pin.
-pub const WASMTIME: &str = "50.0.0";
+/// The Wasmtime version of both `i build` and the runner. The root
+/// Cargo.toml pins exactly this version, in `[workspace.dependencies]`, for
+/// every crate; a test checks that the two are the same. Other code and
+/// tests take the version from here.
+pub const WASMTIME: &str = "50.0.3";
 
 /// The CPU features that compiled code may use, beyond those of the target
 /// architecture itself: x86-64-v2 (SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT) on
