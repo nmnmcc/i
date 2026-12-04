@@ -124,7 +124,8 @@ editing this section. Work starts on the defaults.
     them, and it changes no behavior: the spec suite, the review corpus and
     the library tests give the same output, byte for byte, before and after
     each PR, and G6 stays green. Gate G9 says when it is done; its checks are
-    set from the audit of the code against that section.
+    set from the audit of the code against that section, in
+    [code-shape.md](code-shape.md).
 
 ## Gates
 
@@ -140,7 +141,7 @@ editing this section. Work starts on the defaults.
 | G6 | Performance budgets met | the table below, on the bench machine |
 | G7 | Targets work | `examples/` build and run on native, nodejs and wasi; js runs the pure examples |
 | G8 | Release dry run | `i publish 1.0.0 --dry-run --project stdlib` and a `v1.0.0-rc.N` tag through `release.yml` |
-| G9 | The code has the shape of AGENTS.md (decision 15) | the checks named in W8, in CI |
+| G9 | The code has the shape of AGENTS.md (decision 15) | the six checks of [code-shape.md](code-shape.md#gate-g9), in CI |
 
 ## Performance budgets
 
@@ -183,7 +184,7 @@ integration branch: a module's change merges on its own.
 | W5 | `i interface` as a read-only package command over the existing comparator in `crates/ilang-cli/src/commands/package.rs` | G5 | 2–3 days |
 | W6 | Check the budgets; work only on a measure that is over budget | G6 | depends on W1 |
 | W7 | Target matrix on `examples/`, release candidate, migration notes from 0.x | G7, G8 | 2–3 days |
-| W8 | Refactor the code to "The shape of the code", one rule and one crate per PR, with no change of output; add each rule's check to CI when its last gap is closed | G9 | set after the audit |
+| W8 | Refactor the code to "The shape of the code", one rule and one crate per PR, with no change of output; add each rule's check to CI when its last gap is closed ([code-shape.md](code-shape.md)) | G9 | 2–3 weeks; items 1–8 in parallel with the merges |
 
 ## Not 1.0 work
 
