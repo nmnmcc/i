@@ -3,22 +3,22 @@
 Version: 1.0; Date: 2026-11-14
 
 
-This document is the definition of the i Programming Language. A compiler or a program that does not keep to it is wrong. The present compiler does not yet do everything in this document.
+This document is the definition of the i Programming Language. A compiler or a program that does not keep to it is wrong. Where the present compiler does not yet do what this document says, the difference is a row of the file `docs/design/spec-known-gaps.md` in the repository.
 
-This document is complete in itself, except that the principality argument (§4.7), the contract of `resource.ensure`'s final callback (§9.5), the platform entry `Scope` (§9.5, §10.2), and the contracts of the library operations in §9.12 are still being completed; this qualification is to be removed when all four are complete. It defines:
+These parts of the document are not complete yet: the argument that principal types always exist (§4.7), the contract of the final function of `resource.ensure` (§9.5), and the contracts of the library operations in §9.12.
+
+This document defines:
 
 - the source language (§1 to §8);
 - effects, and the library modules `i/fail`, `i/control`, `i/resource`, `i/assertion`, `i/io`, `i/key`, `i/task`, `i/random`, `i/request`, `i/clock`, `i/fs`, `i/process`, `i/net`, `i/tls`, and `i/stdio` (§9);
 - the library module `i/core`, which has the operations that are not written in i (§13);
-
 - macros, the Lisp surface, and the library module `i/syntax` (§14);
 - the library module `i/float_text`, the text form of a Float written in i (§11.8);
 - packages, versions, and the files `i.toml` and `i.lock` (§2.1, §2.6 to §2.8);
 - what programs do when they run, and the text form of values (§11);
 - the binary interface between a compiled module and its host (§10 and Appendix B).
 
-The library modules above are modules of the **standard library**: the package in the directory `stdlib` of the repository `github.com/nmnmcc/i`, which a package names with the dependency name `i` (§2.1, §2.6). They are i source, got and versioned like any other package; no compiler builds a library module in. A compiler supplies the built-in operations that these modules declare because they cannot be written in i (§13), and must accept the versions of the standard library made for it. The target modules `i/target`, `i/js`, and `i/wasi` (§9.7, §10.1, §B.7.1) are not in the standard library yet: the platform provides the `Target` service, but the type has no written name until they are. Only the standard library, or a fork of it, may be named `i` (§2.6), so no other package defines a module with any of these library paths. Other library modules, command-line behavior not specified in §2.6, and the way test results are shown are not part of the language.
-
+The library modules above are modules of the **standard library** (§2.1). The target modules `i/target`, `i/js`, and `i/wasi` are not in the standard library yet (§9.7). Other library modules, command-line behavior that §2.6 does not give, and the way test results are shown are not part of the language.
 
 i is small, and every part of it is what it looks like. A thing that looks like a function is a normal function, and a chain of branches is a function too (§6.12). A binding is a binding wherever it is written, and a parameter group is a pattern matched as a binding matches. Where two forms look the same, they have the same rules, with this exception, where the place of a form decides its rules:
 
@@ -29,6 +29,8 @@ i is small, and every part of it is what it looks like. A thing that looks like 
 
 The grammar is in EBNF: `|` is a choice, `[ ]` may be there or not, `{ }` may come zero or more times, and text in quotes is written as it is.
 
+
+In a table, `\|` is how Markdown writes the i symbol `|`.
 
 Inside a type in the rules and in the prose, a capital letter, alone or with a digit, such as `A`, `T`, `E`, `N`, or `P1`, stands for any type, and a lowercase letter, alone or with a digit, such as `a`, `r`, or `b1`, stands for a type variable. A letter followed by an index, `i`, `j`, `k`, `m`, or `n`, as in `Ti`, `Qi`, `ai`, `an`, or `bm`, is that letter with that index, and stands for the same kind of thing as the letter alone. Outside a type, the letters keep the sense that the text gives them: in §4.8, for example, `C` is a constructor, `e` an expression, and `r` an expression or a name. This is notation of this document, not i syntax: in i code, a type variable is an `UpName` that is declared as a type parameter (§4.7), as in `<A>(A) -> A`.
 
@@ -110,15 +112,7 @@ raw_interpolation(h) = "\" hashes(h) "(" Expr ")" .
 escape     = "\" ( "n" | "r" | "t" | "f" | '"' | "\" ) | "\u{" hex { hex } "}" .
 ```
 
-In the parameterized raw productions, `h` is the positive number of opening
-hashes and `hashes(h)` is exactly that many `#` characters. `raw_char(h)` is
-any character that starts neither a closing delimiter for that raw form nor
-a backslash followed by exactly `h` hashes, not more. Such a backslash must
-begin a valid raw escape or interpolation; an unknown active escape is a compile
-error. Other backslashes and quotes are ordinary content. After the opening
-hashes, triple quotes immediately followed by a line break select the multi-line
-form. Raw multi-line strings also obey the closing-line and indentation rules
-below.
+In the raw productions, `h` is the number of `#` before the opening quotes, one or more, and `hashes(h)` is exactly that many `#`. `raw_char(h)` is any character that does not begin the closing quotes and hashes, and is not a backslash followed by exactly `h` hashes.
 
 ```i
 backslash = #"\q"#
@@ -133,10 +127,9 @@ main = () { (backslash, quote) }
 - An integer literal may be of any size.
 - A string may go over more than one line. Line ends in it are changed as in §1.1.
 
-- In an expression, `"a\(e)b"` interpolates an expression `e`, including calls, blocks and nested string literals. Every interpolated expression must have type `String`; there is no implicit conversion. Before the core tree, interpolation becomes `<>` of its parts from the left, leaving out empty text parts. `"a\(x)b"` is `"a" <> x <> "b"`; a sole expression keeps an empty part: `"\(x)"` is `"" <> x`. Interpolation is forbidden in labels, attribute arguments, import paths, literal types and patterns. The normal formatter retains interpolation as written; the Lisp surface has no interpolation and uses `<>`.
-
-- A multi-line string begins with `"""` immediately followed by a line break. Its closing `"""` is on a line preceded only by spaces or tabs. That exact indentation prefix is removed from every nonblank content line; a line with less or different indentation is a compile error. Blank lines with less indentation are accepted and made empty; indentation beyond the closing prefix remains part of a blank line. The opening line break and the line break before the closing line are not part of the value. Escapes and interpolation work as in ordinary strings. A backslash immediately before a physical line break joins that line to the next after indentation is removed.
-- A raw string surrounds its quotes with one or more matching `#`, as in `#"text"#`, `##"text"##` or `#"""` … `"""#`. Backslashes are literal unless followed by exactly the opening number of hashes. With one hash, `\#n` is a line feed and `\#(e)` interpolates, while `\n` and `\(e)` remain literal text. Raw multi-line strings use the same indentation and delimiter-line rules; `\#` at line end joins lines in a one-hash raw string. Closing quotes consume the matching number of hashes; too few do not close the string.
+- In an expression, `"a\(e)b"` puts the value of the expression `e` into the string. `e` may be any expression, also a call, a block or another string literal. It must have the type `String`; nothing is changed into a string. An interpolation is the `<>` of its parts from the left, without the empty text parts: `"a\(x)b"` is `"a" <> x <> "b"`. A string that is only an interpolation keeps one empty part: `"\(x)"` is `"" <> x`. Labels, attribute arguments, import paths, literal types and patterns may not have interpolation. `i fmt` keeps an interpolation as it is written. The Lisp surface has no interpolation; it uses `<>` (§14.3).
+- A multi-line string begins with `"""` and a line break at once after it. Its closing `"""` is on a line with only spaces or tabs before it; these are the **indent**. The indent is taken off the start of every line that is not blank, and a line that does not begin with the indent is a compile error. A blank line may have less indent, and is then empty; a blank line with more spaces than the indent keeps the spaces after the indent. The first line break and the line break before the closing line are not part of the value. Escapes and interpolation work as in other strings. A backslash just before a line break joins that line to the next, after the indent is taken off.
+- A raw string puts one or more `#` on each side of its quotes, the same number on both sides, as in `#"text"#`, `##"text"##` or `#"""` … `"""#`. A backslash is ordinary text, and so are quotes, unless the backslash is followed by exactly the number of opening hashes. Then it must begin an escape or an interpolation of the raw form; an unknown one is a compile error. With one hash, `\#n` is a line feed and `\#(e)` interpolates, while `\n` and `\(e)` are ordinary text. Closing quotes with too few hashes do not end the string. After the opening hashes, `"""` followed at once by a line break begins the multi-line form, which has the line and indentation rules of a multi-line string; `\#` at the end of a line joins lines in a one-hash raw string.
 
 
 ### 1.7 Lines
@@ -166,65 +159,28 @@ From this rule:
 - `a` and then `- b` on the next line are two statements. To write `a - b` on two lines, put `-` at the end of the first line.
 - A line whose first tokens are `<`, one or more `UpName`s with `,` between them, `>` and `(` begins a new statement: a function with type parameters (§6.8). To go on with a comparison in that form on the next line, put the operator at the end of the line before.
 
-One rule does not depend on lines: in the `->` part of a function, after the `)` of its parameters, a `{` right after `->`, `|`, `&`, or `-` is part of the type (§3). The first other `{` that is not inside brackets begins the body.
 
+`i fmt` formats `.i` and `.is` files, each in its own surface. With no paths, it formats the files of both kinds in `src/` and `test/`; it also takes directories. `--check` only says which files would change. A line is at most 80 columns in both surfaces.
 
-`i fmt` formats `.i` and `.is` source files in their own surface, including
-both extensions by default in `src/`, `test/` and given directories;
-`--check` reports files that would change. Both surfaces use 80 columns. The
-normal surface indents with one tab per level. A `:` that introduces a type
-uses exactly the same spacing and layout rule as `=`: one space on each side,
-and the same continuation indentation and line-breaking rule for a long
-right side. Thus `inspect : <A>(A) -> String`, `x : Int = e`, and
-`(deadline) <- (clock : Clock) { … }`. This applies to declarations, pattern
-annotations and service items. Bit-array segments keep their compact
-`<<value:Format>>` spelling (§8.1): that colon introduces a format, and has no
-`=` counterpart. In the normal surface, the
-**call depth** of an expression is the number of nested function calls on the
-deepest path through call arguments: a call whose callee is an `UpName`
-constructor and data literals do not count, field access and pipes do not add
-depth, and a function literal argument starts again at 0 for its body. A call
-whose call depth is greater than 2 is never laid out on one line: its
-arguments go one per line, indented, with the closing `)` on its own line (the
-layout of a call that does not fit the width), and the rule applies again to
-each argument; a block whose one statement is broken so is over several
-lines. The Lisp surface is laid out
-by Lisp convention (cljfmt indentation): a datum that fits stays on one
-line; closing brackets never begin a line and are gathered at the end of the
-form's last line; indentation is with spaces. A broken block-like form (`=`,
-`->`, `|`, `&`, `.`, `@`, `:`, `!`) keeps its head and distinguished first parts
-on the head line and indents its body two spaces; another call either keeps
-its first argument on the head line and aligns the others under it, or puts
-its arguments under the head, one space in; `{`, `[` and `<<` align their
-parts under the first. Reader prefixes stay attached, strings are not split,
-comments keep their place (a line comment before closing brackets moves them
-to the next line), and at most one existing blank line separates top-level
-items. A single indivisible atom, string or comment may exceed the width.
-`i fmt --to is` uses that same layout.
+In the normal surface:
 
-In both surfaces, exactly one blank line follows each import group and each
-export group before the next group or the first item. In the Lisp surface
-these headers are the leading `(, …)` forms (§14.1). If a comment or an
-attribute follows a group, the blank line comes before that comment or
-attribute; an attribute stays with its item. A file containing only groups
-has the blank line between the groups, if both are present, but no blank
-line is added at end of file: the last content ends with a single newline.
+- Each level of indent is one tab.
+- A `:` that begins a type is spaced and broken as `=` is: one space on each side, and a long right side goes on to the next lines in the same way. So `inspect : <A>(A) -> String`, `x : Int = e`, and `(deadline) <- (clock : Clock) { … }`. This is so in declarations, pattern annotations and service items. A bit-array segment keeps the short form `<<value:Format>>` (§8.1): that `:` begins a format, not a type, and has no `=` form.
+- The **call depth** of an expression is the number of function calls, one inside the other, on the deepest path through call arguments. A call of an `UpName` constructor and data do not count, a key read and a pipe do not add to it, and the body of a function given as an argument starts again at 0. A call whose call depth is more than 2 is never put on one line: its arguments go one on each line, indented, with the closing `)` on a line of its own, as for a call that is too long for the line. The rule is used again for each argument. A block whose one statement is broken in this way goes over more than one line.
 
-Formatting is idempotent: formatting its output again gives identical text.
-It preserves the same code as defined by §14.1, including definition kind.
-A successful conversion between surfaces preserves that same code; conversion
-there and back may change layout and literal spelling, but not the parsed
-program. If the destination surface cannot represent the program, conversion
-reports an error and leaves the source unchanged. Conversion first checks every
-file and writes nothing: if any conversion would drop a comment or other
-content, or any target file already exists, it refuses the whole conversion
-with a non-zero exit and changes no file. Once all checks pass, if a write then
-fails, for example from an I/O error or a target that another process creates
-in the meantime, the files already converted stay converted and the command
-lists them; the remaining files are left as they were, not damaged or lost. A
-new file is fully written before its original is deleted. When `--to` names the
-surface a file already has, that file is formatted in place and is never
-removed or renamed.
+The Lisp surface is laid out in the Lisp way (cljfmt indentation):
+
+- A datum that fits on one line stays on one line. Closing brackets never begin a line; they all come at the end of the last line of the form. The indent is made of spaces.
+- A broken form like a block (`=`, `->`, `|`, `&`, `.`, `@`, `:`) keeps its head and its first special parts on the head line, and indents its body by two spaces. Any other call keeps its first argument on the head line and puts the others under it, or puts all its arguments under the head, one space in. `{`, `[` and `<<` put their parts under the first part.
+- A reader prefix stays next to its datum, and a string is not broken. Comments keep their place; a line comment before closing brackets sends them to the next line. At most one blank line that was there is kept between top-level items. One atom, string or comment that cannot be broken may be longer than the line.
+
+`i fmt --to is` uses this same layout.
+
+In both surfaces, there is exactly one blank line after each import group and each export group, before the next group or the first item. In the Lisp surface these groups are the `(, …)` forms at the start of the file (§14.1). When a comment or an attribute comes after a group, the blank line comes before that comment or attribute; an attribute stays with its item. A file with only groups has the blank line between the two groups, when it has both, and no blank line at its end: the file ends with one line feed.
+
+Formatting is idempotent: to format its output again gives the same text. It keeps the same code (§14.1), and the kind of each definition. A conversion between surfaces that does not fail keeps the same code too. A conversion there and back may change the layout and the way a literal is written, but not the parsed program. When the other surface cannot write the program, the conversion gives an error and does not change the source.
+
+A conversion first checks every file, and writes nothing. If the conversion of any file would drop a comment or other content, or a file it would write is there already, it does no conversion at all, changes no file, and exits with a status that is not 0. When all checks are good and a write then fails, for example from an I/O error or a file that another process makes at that time, the files already converted stay converted, and the command lists them; the other files are as they were, not damaged or lost. A new file is fully written before its old file is deleted. When `--to` names the surface that a file has already, the file is formatted where it is, and is never removed or renamed.
 
 ## 2. Modules
 
@@ -234,16 +190,14 @@ A **package** is a directory with an `i.toml` file in it (§2.6). Every `.i` or 
 
 The **path** of a module is the `name` of its package (§2.6), then `/`, then its path under `src/` or `test/`, without `.i` or `.is`, with `/` between the parts. In the package named `app`, the path of `src/users/admin.i` is `app/users/admin`. Every part of a path must be a `name`. Two modules of one package with the same path are a compile error.
 
-Modules in `test/` are checked when their package is checked (§2.6), and compiled as test entries when its tests are run. They may import modules in `src/`, but not the other way.
-
-A test module may be imported only by test modules of the same package. Its exports alone do not make its bindings used (§2.4.1).
+Modules in `test/` are **test modules**. They are checked when their package is checked (§2.6), and compiled as test entries when its tests are run. A test module may import modules in `src/` and test modules of its package; only test modules of the same package may import it.
 
 In a module, the first part of a module path says which package the module is in. It must be one of these:
 
 - the `name` of the module's own package;
 - a dependency name of the module's own package (§2.6); in a test module, also a dev-dependency name.
 
-The dependency name `i` is the standard library (§2.6), so `i/…` names its **library modules** (§9, §10, §13, §14, §B.7.1) and the kept paths named at the start of this document. They are source files of that package; none is built into the compiler. The operations that cannot be written in i are declared in them and supplied by the compiler, and they are not host imports (§10.1). The **prelude**, the built-in names that every module may use without an import (§4.2, §12), is built into the compiler; it is not a module and cannot be imported.
+The dependency name `i` is the **standard library** (§2.6), so `i/…` names its **library modules** (§9, §10, §13, §14). The paths `i/target`, `i/js` and `i/wasi` are kept for it too (§9.7). The library modules are i source files of that package, got and versioned like any other package; no compiler builds one in. The operations that cannot be written in i are declared in them and supplied by the compiler (§13); they are not host imports (§10.1). A compiler must take the versions of the standard library that are made for it. The **prelude**, the built-in names that every module may use without an import (§4.2, §12), is built into the compiler. It is not a module, and it cannot be imported.
 
 A module may only import modules that are named in this way. Then the rest of the path is the path of the module in that package, as that package names it. So with the dependency `json`, `json/decode` is the module `src/decode.i` of that package.
 
@@ -281,18 +235,17 @@ A file has at most one imports group and at most one exports group. They come fi
 
 
 
-An item that is a `name`, then `:` and a type, with no `=` after the type, is a declaration, whatever its attributes. Any other item that starts with an `UpName` is a type definition (§4.3). An item that is a call, `m(args)` or `a.m(args)`, with no `=` or `:` after its `)`, is a `MacroItem`. Every other item is a binding (§2.5).
+The kind of an item is decided in this order:
 
-
-A `MacroItem` is a macro call in the position of an item (§14.5). When its name is not a macro, it is a compile error.
-
-A declaration requires `@external` or `@js` (§10.1), or is the signature of a typed macro, with `@macro` in a `.is` file and a binding of the same name (§14.8). Any other declaration is a compile error, unless a macro before it replaces it.
-
+- An item that is a `name`, then `:` and a type, with no `=` after the type, is a **declaration**, whatever its attributes. A declaration must have `@external` (§10.1) or `@js` (§10.1.1), or be the signature of a typed macro: `@macro` in a `.is` file, with a binding of the same name (§14.8). Any other declaration is a compile error, unless a macro before it takes its place.
+- Any other item that starts with an `UpName` is a type definition (§4.3).
+- An item that is a call, `m(args)` or `a.m(args)`, with no `=` or `:` after its `)`, is a `MacroItem`: a macro call in the position of an item (§14.5). When its name is not a macro there, it is a compile error.
+- Every other item is a binding (§2.5).
 
 In one module, every top-level name is defined one time only. Two bindings may not bind the same name, and two type definitions may not define the same type. Each labelled type defines one constructor with its name (§4.3). A constructor and a top-level binding may not have the same name either, because they are in one space of names (§2.3).
 
 
-These are the attributes. An attribute whose name is one of them, with no module name before it, is that attribute. Its arguments must be string literals, given by position, with no labels,. Any other argument, such as `@external("env" <> "", "f")`, `@external(module : "env", "f")`, is a compile error. Any other attribute, such as `@m`, `@m(args)`, or `@a.m(args)`, is a macro before an item (§14.5); `@macro` marks a macro definition in a `.is` file (§14.5). An attribute in another place, or one attribute given two times on one item, is a compile error.
+These are the built-in attributes. An attribute with one of these names, and no module name before it, is that attribute. Its arguments must be string literals, given by position, with no labels: `@external("env" <> "", "f")` and `@external(module = "env", "f")` are compile errors. `@macro` marks a macro definition in a `.is` file (§14.5). Any other attribute, such as `@m`, `@m(args)`, or `@a.m(args)`, is a macro before an item (§14.5). A built-in attribute in another place, or one attribute two times on one item, is a compile error.
 
 - `@js("expression")`: on a declaration of a closed opaque type (§10.1.1). A declaration cannot have both `@js` and `@external`.
 - `@external("module", "function")`: on a declaration (§10.1). The module may not start with `ilang:`, which is kept for the runtime (§B.4).
@@ -308,10 +261,7 @@ ModulePath = name "/" name { "/" name } .
 ```
 
 
-Header groups are not data. A colon does not introduce an import alias.
-
-
-The imports and the exports are each a parenthesised group of items. In each group, the items have `,` or a break (§1.7) between them:
+The imports and the exports are each a group of items in `( )`. These groups are not data. In each group, the items have `,` or a break (§1.7) between them. An alias is written with `=`, never with `:`:
 
 ```i
 (
@@ -338,8 +288,6 @@ Importing an `UpName` puts in the type and the constructor with that name, if th
 
 Module names, value names, and constructor names are in one space of names. So a module name may not be the same as a top-level name or another imported name of the module, and a local name may cover a module name. In `a.b`, when `a` is a value, `.b` reads a key (§6.7); when `a` is a module, `a.b` is a member of the module. Type names are in a different space, so a type and a value may have the same name.
 
-
-
 ### 2.4 Exports
 
 ```
@@ -352,71 +300,52 @@ ExportItem = name | UpName [ "(" ".." ")" ] .
 - Every exported name must be defined in this module.
 - If the type of an exported definition, or the expansion of an exported name, uses a type defined in this module, that type must be exported too. If not, it is a compile error. A type that a macro brings in from another module must be exported by that module.
 
-A type bound by an alias pattern is a name with no constructors of its own; exporting it with `(..)` has the same effect as exporting it alone. An exported name or annotation that depends on a value is checked after its type is complete and must not expose a private labelled type. Its source value need not be exported. Reading from another module never fixes that source's weak type; a new permanent read requires a wholly closed completed source, or the consumer uses a closed name exported by the source module (§4.7).
+A type bound by an alias pattern (§4.3) is a name with no constructors of its own, so to export it with `(..)` is the same as to export it alone. An exported name or annotation that is dependent on a value is checked after its type is complete, and may not show a labelled type that is not exported. Its source value need not be exported. A read from another module never fixes a weak type of that source (§4.7).
 
 #### Naming rules
 
 The standard library keeps three naming rules for exported bindings:
 
-- A module must not export a binding whose name equals another standard-library module's name. `queue.fail` was the only violation and is now `queue.fail_with`, so importing `(fail) = i/queue` no longer makes the compiler offer `i/fail` for the same name.
-- `new` is the cross-module constructor convention and stays: it names the function that makes the module's main value.
-- `poll` means "read a value now", as in `queue.poll` and `deferred.poll`. A host or scheduler hook that advances or hands off work is not a read, so it is named `poll_requests` (`i/request`) or `poll_work` (`Runner.poll_work`).
+- A module does not export a binding with the name of another module of the standard library.
+- `new` is the name of the function that makes the main value of a module.
+- `poll` means "read a value now", as in `queue.poll` and `deferred.poll`. A host or scheduler hook that moves work on or hands it off is not a read, so it has another name: `poll_requests` (`i/request`) or `poll_work` (`Runner.poll_work`).
 
 
 ### 2.4.1 Unused top-level bindings
 
-A top-level value name bound by a binding (§2.5) gives warning W0504 when it is not used. Names starting with `_` do not give this warning (§1.3). The warning does not change initialization or make `i check` fail.
+A top-level value name bound by a binding (§2.5) gives warning W0504 when it is not used. A name that starts with `_` does not give this warning (§1.3). The warning does not change initialization, and does not make `i check` fail.
 
-A name is used when it is referenced in its module, exported from a module outside `test/`, an entry of its package (§10.2), a test, or named in `[wasm].exports`. References inside any binding, including unused bindings, function bodies, patterns, and written types, count. Merely importing a name does not use it. In test modules, an export is used when referenced by a module of the same package. Each name in a binding is checked separately; using one name does not make its other names used. A name starting with `_` suppresses its own warning.
-
+A name is used when it is referenced in its module, exported from a module outside `test/`, an entry of its package (§2.6, §10.2), a test, or named in `[wasm].exports`. References inside any binding count, also inside unused bindings, function bodies, patterns, and written types. To import a name does not use it. In a test module, an export is used when a module of the same package references it. Each name of a binding is checked by itself: to use one name does not make the other names of the binding used.
 
 This warning does not apply to type definitions, names, service definitions, constructors, or declarations (`@external` and `@js`). References in their written types count as uses. For an unused function in a test module, whose parameter is of type `()` and whose result type is `()`, the warning adds: "did you forget to register this function with `test`?" The hint is not given outside test modules.
 
 
 ### 2.5 Top-level bindings
 
-
 ```
 Binding     = Pattern "=" Expr .
 Declaration = name ":" Annot .
 ```
 
-Type parameters of a function are written on the function (§6.8) or on its written type (§4.7): `id = <A>(x : A) -> A { x }`, `id : <A>(A) -> A = (x) { x }`, and the declaration `inspect : <A>(A) -> String`. Declarations read `Annot` after `:` (§3), just like pattern annotations. A lowercase name followed by `(` is not a pattern (§7.1), so an item `id(A) = …` is a compile error.
-
-
-An item that is a call, `m(args)` or `a.m(args)`, and has no `=` or `:` after its `)`, is not a binding. It is a macro call (§2.2, §14.5).
-
-
-An item `name : Annot` with no `=` after the type is a declaration, whatever its attributes. A declaration requires `@external` or `@js`, or expansion by a macro (§2.2). A `@js` declaration has the closed opaque type and foreign link semantics of §10.1. It is initialized once during start only if retained by the target link pass; ordinary bindings retain this section's initialization rules.
-
+§2.2 says which items are bindings and which are declarations. A declaration reads `Annot` after `:` (§3), as a pattern annotation does. Type parameters of a function are written on the function (§6.8) or on its written type (§4.7): `id = <A>(x : A) -> A { x }`, `id : <A>(A) -> A = (x) { x }`, and the declaration `inspect : <A>(A) -> String`. An item `id(A) = …` is a compile error (§6.1). A `@js` declaration is worked out at start only when the target keeps it (§10.1.2).
 
 A top-level binding has the same rules as a binding in a block (§6.10). Only these things are different, and they come from its place:
 
 - Its pattern may not begin with an `UpName`, because a top-level item that begins with an `UpName` is a type definition (§2.2).
-
 - Its names may be used anywhere in the module, before or after it. So top-level functions may use one another.
 - Its value is worked out once, when the program starts, before any entry point runs (§B.1). The order is below.
-
 - It may not have a need (§9.2), because nothing is there to provide it. So its pattern may not fail, because a pattern that may fail needs `Assert` (§4.8 rule 10).
-
 - If working out a value stops the program, no entry point runs.
 
 **Order.** Working out a direct value (§6.10) runs no code, so it only reads the names outside the function bodies in it. Working out any other value may call every function it can get to, so it may read every name in it, also inside function bodies. From this:
 
 
 - The **full dependencies** of a binding are all the top-level names of this module in its value, also inside function bodies, and the full dependencies of their bindings.
-
-
 - The **dependencies** of a binding with a direct value are the top-level names of this module outside the function bodies in its value, and the dependencies of their bindings. The dependencies of any other binding are its full dependencies.
-
-
 
 A binding may not be among its own dependencies. If it is, it is a compile error: `x = [x]` and `x = f()`, where the body of `f` uses `x`, are compile errors, but `f = (n) { f(n - 1) }` is not. The values are worked out one at a time, with a module after the modules it imports. In a module, the next value worked out is always the first binding, in the order of the source, whose dependencies are all worked out, as in Go. So in `a = (1, z)  y = p("y")  z = p("z")`, the order is `y`, `z`, `a`.
 
-
-
-**Type dependencies.** A type may name a value (§3). This does not work out that value or add it to dependencies or full dependencies. It only orders type inference: a binding whose annotations use the type of a value of its module, directly or through aliases, is typed after that value's group (§4.7). A type dependency within one group, including on itself, or a cycle between groups is a compile error. The message gives the chain of dependencies.
-
+**Type dependencies.** A type may name a value (§3). This does not work out that value, and does not add it to the dependencies or the full dependencies. It only puts type inference in order: a binding whose annotations use the type of a value of its module, directly or through names, is typed after the group of that value (§4.7). A type dependency inside one group, also on itself, or a circle of groups, is a compile error. The message gives the chain of dependencies.
 
 ### 2.6 The package file
 
@@ -437,8 +366,12 @@ check = "github.com/carol/check@2.1.0"
 [test]                                         # the package's tests (§10.2)
 collection = "i/test.tests"
 
+[entries]                                      # named program entries (below)
+serve = "server.main"                          # module path, ".", function name
+
 [wasm]
 exports = ["app/math.add"]                     # host exports (§10.2): module path, ".", function name
+synchronous = ["app/math.add"]                 # host exports that must not be async (§2.6.2)
 ```
 
 - `name` must be a `name` (§1.3). It is only used inside the package. A package may have any `name`, and the packages that use it give it their own dependency names, except that `i` is reserved: only the standard library, or a fork of it, is named `i`.
@@ -452,77 +385,44 @@ exports = ["app/math.add"]                     # host exports (§10.2): module p
 - `[test] collection` names the collection whose entries are the package's tests (§10.2, §14.5). `i new` writes `i/test.tests`.
 
 
-The optional `[entries]` table maps entry names (ordinary `name`s) to
-strings `"module.path.function"`. The module path is relative to this package;
-its components name directories below `src` or `test`, followed by the function. Targets must be top-level functions of this package;
-they need not be exported. Each has one parameter of type `()`. All declarations are checked even when unselected.
-Names are unique as TOML keys; several names may select the same function.
-`main` in `src/main.i` is the default entry, if present; `[entries]` does
-not replace it. A package without that function has no default entry.
-Entry declarations and main functions in dependencies have no effect.
+`[entries]` gives names to **entries**: each key is a `name`, and its value is `"module.path.function"`. The module path is from this package, the parts after its name being directories under `src` or `test`, and then the function. The function must be a top-level function of this package; it need not be exported. It has one parameter, of type `()`. Every entry is checked, also when it is not selected. Two names may select the same function. `main` in `src/main.i` is the **default entry** when it is there; `[entries]` does not take its place. A package without that function has no default entry. The entries and `main` functions of dependencies have no effect.
 
-
-
-`i run` and `i build` select the default entry when no entry is named.
-`i run NAME` and `i build NAME` select a key of `[entries]`; an unknown key is an error listing the declared names. Program arguments to `i run` follow `--`.
-Entry selection changes only the program entry, not module visibility or
-host exports. The selected function uses the entry checking,
-platform services and calling rules of §10.2. An unused-binding warning must
-exclude both the default entry and every declared entry.
+`i run` and `i build` select the default entry when no entry is named. `i run NAME` and `i build NAME` select the key `NAME` of `[entries]`; an unknown key is an error that lists the names there. Program arguments to `i run` come after `--`. To select an entry changes only the program entry, not which modules see what, and not the host exports. The selected function is checked, given services and called as §10.2 says.
 
 ### 2.6.1 Entries and the platform
 
-At an entry (the program entry, a test, a host export) the target's platform gives its own services (§9.7): the host services of its table, `Assert`, `Scope`, `Root`, `Owner`, `Await`, `Runner`, `Scheduler`, `Target`, and a top-level `Fail` (§9.3). The `Fail` takes any error for the program entry and tests, and only an error the host can take for a host export, which the host receives (§10.2). Every other service is given in the entry by i code. The need of an entry may only contain services of the platform of the target; any other service is the compile error "`T` is not provided by the target `t`" (E0523). A program built for targets that need different choices has one entry per target (`[entries]`).
-
-The entry stub binds the platform's host services that the entry needs; when the entry needs `Root`, `Owner`, `Await`, `Runner` or `Scheduler`, it opens the request root and binds `Root`, `Owner` and `Await`; when it needs `Runner` or `Scheduler`, it binds the initial `Runner` and runs the entry inside `task.run`. There is no `providers` key in the package file.
+The program entry, the tests and the host exports are **entry points**. At an entry point, the platform of the target gives its services; §10.2 lists them, and says what the need of an entry point may have. The package file has no `providers` key: no package chooses services for the program.
 
 #### 2.6.2 Synchronous exports and commands
 
+`[wasm].synchronous` is a list of host exports; each must also be in `[wasm].exports`. A listed export that is async (§10.2) is a compile error that names the service of its need that makes it async. For any other export, the caller uses the async entry protocol when the metadata says that the export is async, even when the first call gives status 0. No source type promises a synchronous host call, and no hidden blocking adapter changes this. The WASI target keeps the blocking ABI of §B.7.
 
-`wasm.synchronous` is a list of host exports and must be a subset of `wasm.exports`. A listed export that is async (§10.2) is a compile error showing the service of its need that makes it async. Otherwise the caller uses the async entry protocol when the metadata says async, even if the first call returns status 0. No source type promises synchronous host calling, and no implicit blocking adapter changes that contract. WASI retains §B.7's blocking ABI.
+The targets are `js`, `nodejs`, `native`, `wasi` and `host`; `--target ilang` is another name for `--target host`. The artifacts of `host` have the form of Appendix B. `i run` and `i test` check against the native platform and run in the compiler's process.
 
-
-
-The targets are `js`, `nodejs`, `native`, `wasi` and `host`. `--target ilang` is an alias of `--target host`. Host artifacts keep Appendix B's format. `i run` and `i test` check against the native platform and run in the compiler's process.
-
-
-
-| Command | Target | Checking and execution |
+| Command | Target | Checking and running |
 |---|---|---|
-| `i run` | native | Check the needs of the selected entry against the platform; run in process |
-| `i test` | native | Check the needs of the tests against the platform; run each test in a fresh instance |
-| `i build` | the selected target; default native | Check the needs of its entries against that platform; write its artifacts (below) |
-| `i check` | none | Parse, resolve and infer all source, including test bodies; check no need against a platform |
-| `i check --target t` | t, with ilang read as host | Check source and the needs of that target's main, configured exports and eligible tests; write and run nothing |
+| `i run` | native | Check the need of the selected entry against the platform; run it in the process |
+| `i test` | native | Check the needs of the tests against the platform; run each test in a new instance |
+| `i build` | the selected target; native when none is given | Check the needs of its entries against that platform; write its artifacts (below) |
+| `i check` | none | Parse, resolve and infer all source, also the bodies of tests; check no need against a platform |
+| `i check --target t` | `t`, with `ilang` read as `host` | Check the source, and the needs of the target's program entry, its host exports and the tests it can run; write and run nothing |
 
+The WASI target has no compiled tests (§B.7): its check still checks the source of the tests, but builds no test entry. A check with a target checks the needs of the entries against the platform, the synchronous exports, and which foreign declarations are there (§10.1.2). A check with no target promises none of these: when it passes, a target may still be unable to build or run the program. It checks the shape and the interface of the entries, but does not reject an entry only because it needs a service. Neither form of check promises what a host grants, the features of an engine, initializers that do not fail, or what happens at run time. A package file that is not correct TOML is still an error when the package is loaded. A package with only host exports uses the `host` target.
 
+`i build [NAME] [--target t]` writes the artifacts of the selected target for the selected entry. `<name>` is the package name for the default entry, and `NAME` for `i build NAME`; `--out` gives another path. To build an entry whose `NAME` is the package name without `--out` is an error, because its artifact would take the place of the default entry's. A plain `i build` writes no `.wasm` module.
 
-WASI has no compiled test entries under §B.7: its check still checks test source,
-but builds no test entry. Targeted checking checks the needs of entries against
-the platform, synchronous contracts and §10.1.2's foreign
-availability. Untargeted checking promises none of these: success does not
-promise that any target can build or run the program. Neither check form
-promises actual host grants, engine features, successful initializers, or
-runtime results. Malformed manifest syntax is still a package-load error.
-The target-independent source checker keeps the entry shape and interface checks, but does not reject an entry merely for needing a service. A package with only host exports uses host (or its ilang alias).
-
-
-`i build [NAME] [--target t]` writes the artifacts of the selected target for the selected entry:
-
-- `native`, the default: one executable, `build/<name>` (below). Native builds require `main` or a named entry.
+- `native`, the default: one executable, `build/<name>` (below). A native build needs the default entry or a named entry.
 - `wasi`: the WASI preview 1 command module `build/<name>.wasm` (§B.7).
 - `js` and `nodejs`: `build/<name>.wasm` with its loader `name.mjs` and `name.d.ts` (§B.6.1).
-- `host`, also written `ilang`: the module `build/<name>.wasm` of Appendix B, for an embedding host.
+- `host`: the module `build/<name>.wasm` of Appendix B, for a host that embeds it.
 
-A plain `i build` writes no `.wasm` module. `<name>` is the package name for the default entry and the entry `NAME` for `i build NAME`; building an entry whose `NAME` is the package name without `--out` is an error, since its artifact would replace the default entry's.
-
-**Native packages.** `i build` with the native target writes one executable file, `build/<name>`, where `<name>` is the package name or the entry `NAME` of `i build NAME` (`--out` chooses another path). It is the native runner — Wasmtime's runtime without a compiler, the standard host services and the reactor of `i run` — followed by a payload: a manifest, the program's `ilang.*` metadata and its code compiled ahead of time, sealed by a SHA-256 digest. The manifest records the contract the code was compiled for (Wasmtime version, target triple, CPU feature baseline, collector and engine settings), the digest of the module and its trusted binding plan; the runner loads nothing else, and refuses a missing, truncated or damaged payload and a payload whose contract is not its own. The executable runs the program entry with its arguments, environment and standard streams, and exits as `i run` does. On Linux the executable is statically linked and needs no shared library; on macOS it depends only on system libraries. Its code is compiled for the runner's target triple (on Linux the musl triple of the building machine's architecture); cross-target builds and signing are not specified. Building fails, with the namespace and label, for each required import the runner cannot supply, including a declaration it does not grant (§9.7); a service replaced by ordinary i code needs no import.
+**Native executables.** The native executable is the native runner followed by a payload. The runner is the runtime of Wasmtime without a compiler, the standard host services, and the event loop of `i run`. The payload is a manifest, the `ilang.*` metadata of the program, and its code compiled before the run, sealed by a SHA-256 digest. The manifest records what the code was compiled for (the Wasmtime version, the target triple, the base CPU features, the collector and engine settings), the digest of the module, and its trusted binding plan. The runner loads nothing else. It refuses a payload that is missing, cut short or damaged, and a payload made for another runner. The executable runs the program entry with its arguments, environment and standard streams, and exits as `i run` does. On Linux the executable is statically linked and needs no shared library; on macOS it uses only system libraries. Its code is compiled for the target triple of the runner (on Linux, the musl triple of the machine that builds it). Builds for another target triple, and signing, are not given here. For each required import that the runner cannot give, also a declaration that it does not grant (§9.7), the build fails and names the namespace and the label. A service that i code gives needs no import.
 
 ### 2.7 Versions
 
 A **version** of a package with a location is a git tag `vmajor.minor.patch` in its repository, for example `v1.4.0`. For a package in a directory of its repository, the tag starts with that directory, with `-` in place of each `/`, and then `-`: `stdlib-v0.1.0` is version `0.1.0` of `github.com/nmnmcc/i//stdlib`, and `tools-text-v0.3.2` is version `0.3.2` of `codeberg.org/bob/tools//text`. The package is the files of the repository at that tag, or the files of the directory after `//`, with its `i.toml` at the top.
 
-A **package** in a program is a location and a major version, or a directory for a path dependency. So `github.com/alice/json@1.4.0` and `github.com/alice/json@2.0.1` are two different packages, and their types are different. A program may use both, with two dependency names. Inside one major version, a newer version must be able to take the place of an older one. A published macro interface includes whether it is a syntax or typed macro, its argument-data shapes and explicit labels, and its compile-time contract. Without a stronger declared contract, a tool conservatively treats any change to the source bytes of its defining module or its transitive imported modules (including initializers) as a changed macro interface, even when its ordinary function type is unchanged. Removing or changing that contract requires a new major version; adding a macro requires a new minor version.
+A **package** in a program is a location and a major version, or a directory for a path dependency. So `github.com/alice/json@1.4.0` and `github.com/alice/json@2.0.1` are two different packages, and their types are different. A program may use both, with two dependency names. Inside one major version, a newer version must be able to take the place of an older one. The interface of a published macro is: whether it is a syntax macro or a typed macro (§14), the shapes and labels of its argument data, and what it does at compile time. When nothing stronger is declared, a tool takes any change to the source bytes of the module of the macro, or of a module that it imports directly or through other modules (also their initializers), as a change of the macro interface, even when the function type is the same. To take away or change a macro interface needs a new major version; to add a macro needs a new minor version.
 
 A program uses one version of each package. It is chosen by **minimal version selection**:
 
@@ -574,11 +474,11 @@ IntPart    = int_lit | "{" IntPart "}" .
 - An `UpName` with no module name before it is a type parameter when one with that name is in scope where the type is written (§4.7, §5), and a type when not. `_` is a hole that type inference fills in.
 - A `Literal` is a literal type (§4.2): `"a"`, `0`, `-1`. A `-` followed by an integer literal, also inside groups, where a `Prim` begins, is part of the literal: `-{1}` is `-1`. Every other `-` is a difference. So `Int - -1` is `Int` without `-1`, `Int - 1` is `Int` without `1`, and `-1 | 1` is a union of two literal types. A float literal is not a type, because Float has no literal types.
 - A type parameter takes no arguments: `A(Int)`, where `A` is a type parameter, is a compile error.
-- A lowercase `x` in a type, without `(` after it, means the type of the value named `x` at that place. The name follows value scope (§5). `m.x` means an exported value of module `m`, never a key of a value. If `m` names a value, it is a compile error. `{ x }` groups the same type. A lowercase name or member followed by `(` is a macro call, not a value type or a type application.
+- A lowercase `x` in a type, without `(` after it, means the type of the value named `x` at that place. The name follows value scope (§5). `m.x` means an exported value of module `m`, never a key of a value. If `m` names a value, it is a compile error. `{ x }` groups the same type.
 - A type may not name a value bound by that same pattern; a name of a parameter group in the types of that function's own head, including its `<-` and `->` parts; or its own binding's name inside that binding's value. A distinct inner binder that has entered scope may cover that name. This is a compile error even if an outer value has the same name. Those names may be named in types in the body. For example, `(x, y : x)` and `(x) -> x { x }` are errors, but `(x : Int) { y : x = x  y }` is allowed.
 - A value type is not its known type (§4.8). It follows the scheme, instantiation and completion rules of §4.7. It never makes a monomorphic value polymorphic.
 - A value type, directly or through names, may not occur in the data of a labelled type, an external or host declaration, or a need. Those types must be complete before inference.
-- A lowercase `name`, or `a.m` with a lowercase `m`, whatever `a` is, followed by `(` is a `TypeCall`. It is a macro call in the position of a type (§14.5), and a compile error when its name is not a macro. It is in the grammar, so a type with it is read in full.
+- A lowercase `name`, or `a.m` with a lowercase `m`, whatever `a` is, followed by `(` is a `TypeCall`: a macro call in the position of a type (§14.5), never a value type or a type application. It is a compile error when its name is not a macro. It is in the grammar, so a type with it is read in full.
 - `A | B` is a union, `A & B` is an intersection, and `A - B` is a difference (§4.4). `-` is stronger than `&`, and `&` is stronger than `|`.
 - `( … )` is a **data type** (§4.1). Its items are `T`, the next position, and `name = T`, a label. Positions come before labels, and a label may not occur twice. `()` is the data type of the empty data. A `:` in a type is a compile error: labels are written `name = T`, and a function type has no parameter names.
 - `( … ) -> R` is a function type whose parameter is that data type. `{ T } -> R` is a function type whose parameter is `T`: every member of `T`, after expanding names, must be a data type, and two members may not have one shape. This is the type of a function with several shapes (§4.6).
@@ -587,7 +487,7 @@ IntPart    = int_lit | "{" IntPart "}" .
 - `<- N` is the **need** of a function type (§4.6, §9.2). `<- (T1, …, Tn)` lists named service types, in any order; at most one item is `..N`, a row variable. `<- N` with a bare `UpName` is the same as `<- (..N)`, and `N` must be a type parameter in scope. A missing `<-` part means "needs nothing", in every place where a type is written; `<- ()` is not written. Two items with one type constructor are merged as §9.2 says.
 - `<A, N>` before the parameter part binds type parameters for the rest of that function type (§4.7). `<>` is one token, so an empty list of type parameters cannot be written.
 - `Opaque` is not a type. It is only the right side of a type definition (§4.3).
-- A `{ }` in a type groups exactly one type. Breaks in data types separate items; breaks directly in type groups are compile errors.
+- A `{ }` in a type groups exactly one type. For breaks inside it, see §1.7.
 
 ## 4. Types
 
@@ -624,7 +524,7 @@ inhabitance rule; destructuring an impossible value first is not required.
 
 ### 4.2 Built-in types
 
-These types may be used in every module and named through `i/core`, for example `core.Int` after `(core = i/core)`. So a module that defines a type with the name of a built-in type can still name the built-in type. The prelude names are built in and need no import; the prelude is not a module and cannot be imported (§2.1).
+These types may be used in every module without an import (the prelude, §2.1), and named through `i/core`, for example `core.Int` after `(core = i/core)`. So a module that defines a type with the name of a built-in type can still name the built-in type.
 
 | Type | Values |
 |---|---|
@@ -647,7 +547,7 @@ Error(E) = (E)
 Result(A, E) = Ok(A) | Error(E)
 ```
 
-The types `Fail` (§9.3), `Assert` and `AssertionFailure` (§9.6) are prelude types too. The types `Boundary` and `Continuation` are in §9.4. The types `Key` and `Keyed` are in §9.8. `Request(A)` and `Ticket` are built-in types, with operations in `i/request` (§9.11). `Request(A)` contains request handles whose answer belongs to `A`. `Ticket` is an answer-erased handle. Neither has public constructors.
+The types `Fail` (§9.3), `Assert` and `AssertionFailure` (§9.6) are prelude types too. The types `Boundary` and `Continuation` are in §9.4. The types `Key` and `Keyed` are in §9.8. `Request(A)` and `Ticket` are built-in types, with operations in `i/request` (§9.11). `Request(A)` has the request handles whose answer is in `A`. `Ticket` is a request handle that does not give the answer. Neither has public constructors.
 
 #### Literal types
 
@@ -676,7 +576,7 @@ TypePattern = UpName | "_"
 TPItem      = [ name "=" ] TypePattern .
 ```
 
-A type definition has one form, `Name [ (params) ] = right side`. Its kind is decided by the outermost written form of the right side, before any expansion, in this order:
+A type definition has one form, `Name [ (params) ] = right side`. Its kind is decided by the outer written form of the right side, in this order. This is decided before any name is expanded, so it never depends on imports or on what a macro gives there:
 
 1. **Alias pattern.** The right side, after removing groups, is a value type (§3).
 2. **Opaque type.** The right side is the word `Opaque`, not in a group.
@@ -684,13 +584,12 @@ A type definition has one form, `Name [ (params) ] = right side`. Its kind is de
 4. **Name.** Any other right side.
 
 - For kinds 2 to 4 the head is a list of **type parameters**: distinct, unqualified `UpName`s with no arguments, which do not already name an accessible type.
-- `T = Opaque` defines a new **opaque type**, a labelled type whose values i code cannot make or take apart. They come from the host (§10), including `@js` declarations (§10.1.1). `Opaque` anywhere else, and a type named `Opaque`, are compile errors.
-- `T = D`, where `D` is a data type, defines a new **labelled type** with the data `D`, and its one **constructor**, also named `T`. The constructor is always the function `{ D } -> T(P1, …)` (§4.6); when `D` is `()`, it is `() -> T`. A type name is not a value: a value of `T` is made by calling the constructor, as in `Some(1)` and `True()`. A type is a set of values, and its constructor is the function that makes one value of it, so the bare name `T` has no second meaning as a value, and a constructor may be passed like any function: `list.map(xs, Some)` with `xs : List(Int)` is a `List(Some(Int))`. A constructor is passed like any function, with the type it has: `list.map(xs, Some)` with `xs : List(Int)` gives a `List(Some(Int))`, and `True` itself is used where `() -> Bool` is expected, as in `list.map(xs, (_) { True() })`. Two labelled types are different types even when their data is the same. The module defines the constructor name `T` in its space of value names (§2.3).
+- `T = Opaque` defines a new **opaque type**, a labelled type whose values i code cannot make or take apart. They come from the host (§10), also from `@js` declarations (§10.1.1). `Opaque` in any other place, and a type named `Opaque`, are compile errors.
+- `T = D`, where `D` is a data type, defines a new **labelled type** with the data `D`, and its one **constructor**, also named `T`. The constructor is always the function `{ D } -> T(P1, …)` (§4.6); when `D` is `()`, it is `() -> T`. A type name is not a value: a value of `T` is made by a call of the constructor, as in `Some(1)` and `True()`. The name `T` as a value is the constructor, a function, and may be given like any function, with the type it has: `list.map(xs, Some)` with `xs : List(Int)` gives a `List(Some(Int))`. Two labelled types are different types even when their data is the same. The module defines the constructor name `T` in its space of value names (§2.3).
 - Any other right side defines a **name**: a transparent alias for the type on its right. A name may not occur in its own expansion, directly or through other names or alias patterns. The data of a labelled type is not part of the expansion of a name, so a name may reach itself through the data of a labelled type: `Tree(A) = Leaf | Node(A)` with `Node(A) = (Tree(A), A, Tree(A))` and `Leaf = ()` is correct, but `T = List(T)` is not.
-- In a name, every parameter must be used, and every type parameter on the right must be a parameter of the head. In a labelled type, a parameter need not be used. A parameter of a labelled type that its data does not use, and every parameter of an opaque type, does not change (§4.5 rule 6); the other parameters change as the data says.
+- In a name, every parameter must be used, and every type parameter on the right must be a parameter of the head. In a labelled type, a parameter need not be used. §4.5 rule 6 says how the parameters of a labelled type and of an opaque type change.
 - A **sum** is a name for a union, or a labelled type whose data is one item of a union type. Its members may be any types, labelled or not, also built-in types and data types. Values of a sum are told apart by type tests and constructor patterns (§7.1), so every two members of a sum must have different type constructors (§4.4). Members that would share a type constructor are each wrapped in a labelled type. One labelled type may be a member of several sums.
 - `{ D }`, a data type in a group, is a name for that data type: `Point = { (Int, Int) }` makes `Point` mean `(Int, Int)`, while `Pair = (Int, Int)` makes a new labelled type.
-- An item `T(P1, …, Pn) = v` is an **alias pattern** exactly when its written right side is a value type (§3), after removing groups. This classification is made before expanding the right side; it never depends on imports or on what a macro returns there.
 - In an alias pattern, the unqualified head names an existing type, with the written arity; the item does not define that head. It may be a labelled or built-in type, or a name expanding to one named type or data type. In a head name each parameter is used at most once, only as a named argument or a data part. Constant subtrees of that name require an equal, fully determined source part.
 - A bare unqualified UpName in a pattern always defines a new zero-parameter name. Its part of the source type must be fully determined (§4.7). It may not duplicate a definition or conflict with an imported or built-in type. It never tests an existing type with that name.
 - `_` in an alias pattern skips a part and binds nothing; it is not an inference hole. For a new read after source completion, the whole source type must first be closed (§4.7); a skip cannot hide an open argument from that check. Elsewhere in a type, `_` remains a hole. Shared type variables remain shared even if one occurrence is skipped.
@@ -736,7 +635,7 @@ both = (a : Bool, b : Bool) -> Bool {
 }
 x = True()
 y : Bool = both(x, True())
-bad : Bool = True()
+bad : Bool = True
 ```
 
 `x` and `y` are values of `Bool`. `bad` is a compile error: `True` is the constructor, of type `() -> True`, and a function is not in `Bool`. The error is the ordinary type mismatch, with a hint to write `True()`.
@@ -805,7 +704,7 @@ Two types are **equal** when each is a subtype of the other. A value of a subtyp
 
 ### 4.6 Function types
 
-The function type `{ D } <- N -> A` has one parameter, the complete argument data type `D`; a **need** `N` after `<-`, the services that it takes from where it is called (§9.2); and a **value** `A` after `->`, the type of the value that it gives back. Errors are the need entry `Fail(E)` (§9.3), so `Effect<A, E, R>` of Effect-TS is `() <- (..R, Fail(E)) -> A`. A missing `<-` part means "needs nothing".
+The function type `{ D } <- N -> A` has one parameter, the complete argument data type `D`; a **need** `N` after `<-`, the services that it takes from where it is called (§9.2); and a **value** `A` after `->`, the type of the value that it gives back. Errors are the need entry `Fail(E)` (§9.3), so `Effect<A, E, R>` of Effect-TS is `() <- (..R, Fail(E)) -> A`. With no `<-` part, the function needs nothing (§3).
 
 The shape of `D` is part of the type: its positions and its labels. There is no currying and there are no default parameters. `{ D1 | … | Dn } <- N -> A`, where the `Di` have different shapes, is the type of a function with several shapes (§6.12): calling it with data of the shape of `Di` needs that data to be in `Di`, and gives `A`. Such a type is a subtype of each of its shapes, `{ (Int) | (Int, Int) } -> R <: (Int) -> R`, so a function with several shapes may be given where a function of one of them is needed.
 
@@ -898,13 +797,13 @@ Types are worked out by inference with subtypes (algebraic subtyping).
 4. **Functions.** Let the parameter group be the data pattern `q`, and the service pattern `x1 : T1, …, xk : Tk` (§6.8). `q` is fitted to a data type `P` (below). If `Γ` with the names of `q` and `xi : Ti` gives `body : A <- M`, the function has the type `{ P } <- M' -> A`, where `M'` is the merge (§9.2) of `M`, every `Ti`, and `Assert` when `q` may fail for `P` (§7.3). With `..env : N` in the service pattern, `M` must fit in `(..N, T1, …, Tk)`, and `M'` is `(..N, T1, …, Tk)`. If the function writes `-> R`, check its body with expected type `R` and require `A <: R`; the function's result type is then `R`. Without that part, its result type is `A`. A written `<…>` is scoped and checked by §4.7 before those body constraints are solved. Making the function needs nothing.
 5. **Calls.** If `f : {P} <- N -> A` and the argument data `d : D` with `D <: P`, then `f(d) : A <- N`.
    **5a. Selection.** When `f` is a name with a selection table (§6.12), its type at the call is the type of the selected branches, computed from the known types of the arguments before inference constrains the call.
-   **5b. Provide.** For `e <- s`, where `e : A <- N` and the provided data has keys `K` with types `T_k` (§9.2): for every `k` in `K` that `N` has, `T_k <: N_k`. The provide has the type `A <- N'`, where `N'` is `N` without the keys `K`, merged with the need of working out `s`. A provided key that `N` does not have gives a warning. When `N` has a rigid row variable, a key that it may carry and that `N` does not state is a compile error.
+   **5b. Provide.** For `e <- s`, where `e : A <- N` and the provided data has keys `K` with types `T_k` (§9.2): for every `k` in `K` that `N` has, `T_k <: N_k`. The provide has the type `A <- N'`, where `N'` is `N` without the keys `K`, merged with the need of working out `s`. §9.2 says what a provided key that `N` does not have gives.
 6. **Data and lists.** If every item `ei : Ti` at key `ki`, the data has the data type with `Ti` at `ki`; a spread contributes the parts of the type of its base at their keys. If every `ei : T` and `r : List(T)`, then `[e1, …, en] : List(T)` and `[e1, …, en, ..r] : List(T)`.
 7. **Constructors** are functions from their data type to their type, also when the data is `()`: `True : () -> True` (§6.7).
 8. **Operators** are not functions. Each has the types of §6.9. `a |> f(b)` has the type of `f(a, b)`.
 9. **Blocks.** `{ s1 … sn e }` has the type of `e`, with the names bound by `s1 … sn` (§6.10). The need of a block is the merge of the needs of its statements and of `e`.
 10. **Bindings.** For `p = e` with `e : A`: `p` is fitted to `A` (below). If `p` may fail for `A` (§7.3), then `Assert` is in `N`.
-11. **Groups.** This rule is for a shape group of a chain (§6.12) with more than one branch or with a guard. Let it be called with data of type `B`: in a match `e |> C` with `e : A`, the one-position data `(A)`; in a call, the argument data type. The parameter patterns (each alternative of `|` counts) are looked at by **place**. The top place is the argument data. Below a pattern at a place, its parts are at places of their own: the part under each key of a data pattern, the part under each key of a constructor's data, and the parts and the rest of a list. Places below different constructors are different places. At each place, let `B` be the type of the values there (the argument data at the top place, and else the part type of the pattern type above it), and let `P` be the union of the pattern types (below) of the patterns at that place that are not catch-alls. Patterns at one place with the same type constructor use the same new type variables, so `Ok(v)` and `Error(e)` at one place give `Ok(b1) | Error(b2)`, and `Some(v)` and `None()` give `Some(b) | None`. A type test `x : T` at a place also needs `B <: T | r - T`, with a new type variable `r`: it takes every value whose type constructor is that of a member of `T`, and that, for a member of `Int` or `String`, is in the value set of that member (§7.1), so those values must be in `T`. So `v |> (x : Box(Int)) { … } & (y : Box(String)) { … }` with `v : Box(Int | String)` is a compile error. A data or constructor pattern with `..` counts as having a catch-all at the places of the keys that it leaves out. If some branch without a guard has a catch-all at that place or at a place above it, then `B <: P | r - P`, with a new type variable `r`: a value that no pattern takes may still come there. If not, then `B <: P`. So a group with only literal branches and no catch-all takes only those values: `(0) { "zero" } & (1) { "one" }` has the type `(0 | 1) -> "one" | "zero"`. In a match `e |> C` whose subject already has a type with values that are in no literal of `P`, so that `B <: P` is not true only for that reason, as `(n : Int) { n |> (0) { "zero" } & (1) { "one" } }`, the error is the one of §7.4, with a value that no branch matches, and no other error is given for it. A chain that is not the right side of a match gets its values later, through the type of its parameter: from a call, or from the type it is given to, as in `list.map(xs, (0) { "zero" } & (1) { "one" })` with `xs : List(Int)`. Then there are two errors: a type error where the values come, and the error of §7.4 at the chain. A catch-all at a place gets the type of rule 12. Every guard has the type `Bool`, each branch body has its own type `Ri`, and the need of every guard and body is part of the need `N` of the chain. The group has the type `{ B } <- N -> R1 | … | Rn`, and a match has the type `R1 | … | Rn`. Making the chain needs nothing, as for a function in rule 4. Coverage (§7.4) is checked with the types that inference finds.
+11. **Groups.** This rule is for a shape group of a chain (§6.12) with more than one branch or with a guard. Let it be called with data of type `B`: in a match `e |> C` with `e : A`, the one-position data `(A)`; in a call, the argument data type. The parameter patterns (each alternative of `|` counts) are looked at by **place**. The top place is the argument data. Below a pattern at a place, its parts are at places of their own: the part under each key of a data pattern, the part under each key of a constructor's data, and the parts and the rest of a list. Places below different constructors are different places. At each place, let `B` be the type of the values there (the argument data at the top place, and else the part type of the pattern type above it), and let `P` be the union of the pattern types (below) of the patterns at that place that are not catch-alls. Patterns at one place with the same type constructor use the same new type variables, so `Ok(v)` and `Error(e)` at one place give `Ok(b1) | Error(b2)`, and `Some(v)` and `None()` give `Some(b) | None`. A type test `x : T` at a place also needs `B <: T | r - T`, with a new type variable `r`: it takes every value whose type constructor is that of a member of `T`, and that, for a member of `Int` or `String`, is in the value set of that member (§7.1), so those values must be in `T`. So `v |> (x : Box(Int)) { … } & (y : Box(String)) { … }` with `v : Box(Int | String)` is a compile error. A data or constructor pattern with `..` counts as having a catch-all at the places of the keys that it leaves out. If some branch without a guard has a catch-all at that place or at a place above it, then `B <: P | r - P`, with a new type variable `r`: a value that no pattern takes may still come there. If not, then `B <: P`. So a group with only literal branches and no catch-all takes only those values: `(0) { "zero" } & (1) { "one" }` has the type `(0 | 1) -> "one" | "zero"`. When `B <: P` is false only because of `Int` or `String` values that no literal of `P` takes, §7.4 says which errors are given. A catch-all at a place gets the type of rule 12. Every guard has the type `Bool`, each branch body has its own type `Ri`, and the need of every guard and body is part of the need `N` of the chain. The group has the type `{ B } <- N -> R1 | … | Rn`, and a match has the type `R1 | … | Rn`. Making the chain needs nothing, as for a function in rule 4. Coverage (§7.4) is checked with the types that inference finds.
 
     A group with one branch and no guard is not typed by this rule. It is the function of rule 4: its parameter group is fitted to the parameter type (below), it is not checked for coverage, and `Assert` is in its need when the pattern may fail. A match `s |> (p) { e }` with such a chain is typed as the binding `p = s` followed by `e` (rule 10), with the one difference that `p` is not generalized, as a parameter is not. So the subject `s` gets the expected type that a binding gives its value (below).
 
@@ -1233,7 +1132,6 @@ Rest      = ".." [ name | discard ] .
 
 - A string pattern has exactly one binder (or discard), whose inferred and known type is `String` (§4.8). Its literals have no interpolation. `a <> "x" <> b` is a compile error. Prefix and suffix must not overlap: `"ab" <> r <> "ba"` does not match `"aba"`.
 - A pattern may not bind one name two times.
-- A constructor without brackets, as `True`, is not a pattern and is a compile error: the value `True()` is never the function `True`.
 
 ### 7.3 Patterns that may fail
 
@@ -1247,11 +1145,11 @@ Empty domains are determined by §4.1. They are covered vacuously, and no branch
 
 The branches of a shape group whose parameter has the type `A` **cover** `A` when, for every value of `A`, some branch without a guard has a parameter group that matches it. A branch with a guard is not counted. A branch is **never used** when no value in the applicable parameter domain can reach it: every value in that domain that its pattern matches is matched by an earlier branch without a guard. Values outside the domain do not make a branch useful. In an inline match, use only the one-position shape group and the possible incoming subject values; branches of other shapes are never used (§6.12).
 
-A literal pattern matches its own value, and string prefix/suffix patterns match the strings with their fixed ends. So literal patterns cover an `Int` or `String` member whose value set is finite, when every value in it is matched: with `m : { "GET" | "POST" }`, `m |> ("GET") { 1 } & ("POST") { 2 }` is covered. Literal patterns alone never cover a member with all its values, or with all but a finite set; a catch-all, a type test such as `x : String - "a"`, or, for `String`, the patterns `"" <> r` and `r <> ""`, which match every string, must take the other values. A literal in an item of a list pattern, or at a key of a constructor whose type parameter occurs more than once in its data (`Twin(A) = (A, A)`), has the whole `Int` or `String` (§4.8), so such literals cover a finite set only when that type is written or comes from the subject: `(xs : List("a" | "b")) { xs |> ([]) { 0 } | (["a", ..]) { 1 } | (["b", ..]) { 2 } }` is covered, and the same chain with `(xs)` is not. Literal patterns of Float and BitArray never cover their type. A union is covered when every member is covered. Data of one shape is one type constructor.
+A literal pattern matches its own value, and string prefix/suffix patterns match the strings with their fixed ends. So literal patterns cover an `Int` or `String` member whose value set is finite, when every value in it is matched: with `m : { "GET" | "POST" }`, `m |> ("GET") { 1 } & ("POST") { 2 }` is covered. Literal patterns alone never cover a member with all its values, or with all but a finite set; a catch-all, a type test such as `x : String - "a"`, or, for `String`, the patterns `"" <> r` and `r <> ""`, which match every string, must take the other values. A literal in an item of a list pattern, or at a key of a constructor whose type parameter occurs more than once in its data (`Twin(A) = (A, A)`), has the whole `Int` or `String` (§4.8), so such literals cover a finite set only when that type is written or comes from the subject: `(xs : List("a" | "b")) { xs |> ([]) { 0 } & (["a", ..]) { 1 } & (["b", ..]) { 2 } }` is covered, and the same chain with `(xs)` is not. Literal patterns of Float and BitArray never cover their type. A union is covered when every member is covered. Data of one shape is one type constructor.
 
-When the values that are not covered are only values of `Int` or `String` that no literal pattern takes, the type of the group already says so (§4.8 rule 11: `(n : Int) { n |> (0) { "zero" } & (1) { "one" } }` needs `Int <: 0 | 1`). In a match whose subject already has such a type, that is reported as this error alone, with a value that no branch matches, such as `2`. A chain that is not the right side of a match gets these values later, through its parameter, so there it is a type error where the values come and also this error (§4.8 rule 11). When a value that is not covered is at a list item place, or at such a key, where the branches have only literals, the message also says to write that type, such as `List("a" | "b")` or `Twin("a" | "b")`.
+When the values that are not covered are only values of `Int` or `String` that no literal pattern takes, the type of the group already says so (§4.8 rule 11: `(n : Int) { n |> (0) { "zero" } & (1) { "one" } }` needs `Int <: 0 | 1`). In a match whose subject already has such a type, that is reported as this error alone, with a value that no branch matches, such as `2`. A chain that is not the right side of a match gets these values later, through the type of its parameter: from a call, or from the type it is given to, as in `list.map(xs, (0) { "zero" } & (1) { "one" })` with `xs : List(Int)`. Then there are two errors: a type error where the values come, and this error at the chain. When a value that is not covered is at a list item place, or at such a key, where the branches have only literals, the message also says to write that type, such as `List("a" | "b")` or `Twin("a" | "b")`.
 
-Only a group with more than one branch or with a guard must cover the type of its parameter (§6.12). A group with one branch and no guard is not checked for coverage: when its pattern may fail, it reports to `Assert`.
+Only a group with more than one branch or with a guard must cover the type of its parameter. A group with one branch and no guard is not checked for coverage (§6.12).
 
 ### 7.5 Known constructors
 
@@ -1322,7 +1220,6 @@ A bit array pattern matches the segments in order from the start. It matches onl
 - `bits` and `bytes` with no length take all the bits that are left, so they may only be the last segment. For `bytes`, the number of bits left must be a multiple of 8.
 - A string format in a pattern needs a string literal, which gives the bits to match. A `_codepoint` format matches one correctly encoded codepoint.
 - A length may use names bound by earlier segments of the same pattern.
-- If there are not enough bits, the pattern does not match. The program does not stop.
 
 
 ## 9. Effects
@@ -1375,14 +1272,13 @@ fixed = () { elapsed(40) <- (Clock(now = () { 42 })) }
 - **Taking.** The service pattern of a function head (§6.8) names the services that the function uses itself: `x : T` binds `x` to the service keyed by `T`. A need that a head does not write still passes down: a function that calls `elapsed` needs `Clock` too, and inference writes it into its type.
 - **Calls.** The services go with every call: a called function gets the services of the place of the call. Nothing marks such a call. So a function made in one place and called in another gets its services from the place where it is called.
 - **Providing.** `e <- s` works out `e` with the services of the place plus the data `s` (§6.9), for any expression `e`; `s` is worked out first, with the services of the place. For a key that `s` has, `s` wins; the other keys come from outside. `f(x) <- (s)` provides to one call, and `{ … } <- (s)` to every statement and the result of a block. Provided data is a data literal whose items are expressions or spreads, with no labels, or any postfix expression whose type is a data type with positions only or a row type (§9.4). An explicit item wins over an item from a spread with the same key; two explicit items, or two spreads, with one key are a compile error. A provided item is keyed by its known type (§4.8), which must be one named service type: not a union, a type variable, or unknown. A provided key that the need does not have gives a warning.
-- **Merging.** The merge of two needs is their intersection (§4.4).
-- When the intersection for one service of a need is `Never` while neither side is `Never`, the need cannot be satisfied: it is a compile error (E0515).
+- **Merging.** The merge of two needs is their intersection (§4.4). When the intersection for one service is `Never` but neither side is `Never`, no value can be given for the need: it is a compile error (E0515).
 - A provided value of type `P` satisfies the need entry `S` when `P <: S` (§4.5 rule 4). An entry that every value of its type constructor satisfies, as `Fail(Never)`, is removed.
 - **Row variables.** A type parameter can stand for a whole need: `map : <A, B, N>(List(A), (A) <- N -> B) <- N -> List(B)`. In `(..N, C(…))`, `N` has no entry for `C`. A rigid row variable that reaches a provide of `C` without a stated `C` entry is a compile error.
 - **Branches.** All branches of a chain share one need (§6.12).
 - Type checking makes certain that every service is there when a call takes it. Getting it never fails at run time.
 
-`Await`, `Root` and `Owner` (§9.11), `Scheduler` and `Runner` (§9.9) are normal service values. Replacing a host service in i is a provide, as for any service. Replacing a random seed with `task.top` keeps the run route of the current `Runner`.
+`Await`, `Root` and `Owner` (§9.11), `Scheduler` and `Runner` (§9.9) are normal service values. To put i code in the place of a host service is a provide, as for any service.
 
 A service value can be captured. Providing the service later changes calls that take it from their caller, not the captured value:
 
@@ -1531,7 +1427,7 @@ finals are run; the removed registration is not invoked again. Structured task
 cancellation shields an already-running final as §9.9 R4 specifies. That
 shielding is a task rule, not a change to raw `control.cancel`.
 
-The module `i/resource` puts final functions in place. `Scope` is a service of `i/resource`; the platform will give every entry one (§10.2), and until it does `resource.scoped` makes one.
+The module `i/resource` puts final functions in place. `Scope` is a service of `i/resource`. Only `resource.scoped` makes one; the platform gives none to an entry point (§10.2).
 
 | Function | Type | What it does |
 |---|---|---|
@@ -1549,20 +1445,15 @@ any release runs. It waits for acquisitions already admitted while open to
 register their releases, then drains releases in reverse registration order.
 A release cannot acquire into that closing scope; it can open a fresh scope.
 After draining, the scope is **closed** and stays closed even when its service
-value was captured or returned. The entry's root resource scope closes after
-its task run and all structured children and task finals end, before the entry
-returns to its host (§10.2).
+value was captured or returned.
 
 A child task does not inherit a usable `Scope`: the boundary of the enclosing
 `scoped` is not on the child's stack. A child task that acquires opens its own
 `resource.scoped`.
 
-A release uses only the services in `open`'s row, which are captured at
-acquisition. A release may not raise an error. A final function may not raise
-errors. When the program stops (§11.7), final functions are not
-run.
+A release uses only the services in the row of `open`, which are captured when the resource is opened. A release, and any final function, may not raise an error. Final functions may suspend and resume, and use services. When the program stops (§11.7), final functions are not run.
 
-A structured task group waits for cancelled children and their final functions before it returns (§9.9). Those final functions may suspend and resume and use services, but may not raise errors. An unstarted child has no installed final functions. A host failure or a destroyed instance cannot run i final functions; the host instead releases its own work and resources (Appendix B).
+A structured task group waits for cancelled children and their final functions before it returns (§9.9). An unstarted child has no installed final functions. A host failure or a destroyed instance cannot run i final functions; the host instead releases its own work and resources (Appendix B).
 
 ### 9.6 Assert
 
@@ -1618,7 +1509,7 @@ Storage = (read = (String) <- (Fail(String)) -> String)
 
 **Targets and platform services.**
 
-The module `i/target` is to export these types, and `i/js` and `i/wasi` the roots named in them (§10.1, §B.7.1). Until the modules are in the standard library, `Target` is provided by the platform but is not a writable source type:
+These are the types of `Target`. The modules `i/target`, `i/js` and `i/wasi` that export them, and the roots named in them (§10.1, §B.7.1), are not in the standard library yet, so these names cannot be written in source. The platform gives `Target` all the same:
 
 ```i
 Js = (js = js.Js)
@@ -1631,15 +1522,17 @@ Target = (Js | NodeJS | Wasi | Native | Host)
 
 `Target` is a service that the platform provides at every entry, holding the target the program was built for. Only §10.1.2's certified entry binding is known to hold the build's target. A program may provide another `Target` through its entry's needs.
 
-At an entry the **platform** of the target provides its services: `Assert`, `Scope`, `Fail`, `Root`, `Owner`, `Await`, `Runner`, `Scheduler`, `Target`, and the host services of this table. No library and no package chooses services for the program: every other service is provided in the program's code, normally in `main`. A program built for targets that need different services has one entry for each such target.
+At an entry point, the **platform** of the target gives the services that §10.2 lists, with the host services of this table. No library and no package chooses services for the program: every other service is given in the program's code, normally in `main`.
 
 | Target | Host services of the platform |
 |---|---|
-| js | Io, Clock, Entropy |
-| nodejs | Io, Clock, Entropy, Arguments, Environment, WorkingDirectory, Fs, Net, Process, Stdio |
-| wasi | Io, Clock, Entropy, Arguments, Environment, Fs over preopened directories, Stdio |
-| native | Io, Clock, Entropy, Arguments, Environment, WorkingDirectory, Fs, Net, Tls, Process, Stdio |
+| js | Io, Clock, Stdio, Entropy, Fetch |
+| nodejs | Io, Clock, Stdio, Fs, Net, Tls, Arguments, Environment, WorkingDirectory, Entropy, Process, Fetch |
+| wasi | Io, Clock, Stdio, Fs over preopened directories, Arguments, Environment, Entropy |
+| native | Io, Clock, Stdio, Fs, Net, Tls, Arguments, Environment, WorkingDirectory, Entropy, Process |
 | host | The services that the embedder registers |
+
+`Fetch` is the service of `i/fetch`, an experimental module of the standard library; this document does not give its operations. Any other host service, as one that a program declares, is not checked against this table on any target: the host must give it as an import (§B.4), or the build or the start fails (§2.6.2, §B.6).
 
 The JS loader checks the required feature profile before starting: WasmGC, tail calls, exception handling, console and clocks/timers, and secure entropy. There is no insecure random fallback. A target never installs a service that only reports `unsupported`. Resource services use the same granted factories in generated Node builds and the SDK; an arbitrary Js value cannot manufacture authority over their private resource numbers.
 
@@ -1663,7 +1556,7 @@ Datagrams follow TCP's resource identity, owner, creation guard, teardown and le
 ### 9.8 Keys
 
 
-`Key(A)` and `Keyed` are built-in types. They are not labelled types: their values are made only by `key.new` and `key.wrap`. A key is the same only as itself (§11.4). Two `Keyed` values are equal when their keys are the same and their values are equal. `Key(A)` does not change (§4.5 rule 7). A `Keyed` holds its value (§11.9).
+`Key(A)` and `Keyed` are built-in types. They are not labelled types: their values are made only by `key.new` and `key.wrap`. §11.4 says when keys and keyed values are equal, and §4.5 how `Key(A)` changes. A `Keyed` holds its value (§11.9).
 
 
 
@@ -1682,40 +1575,15 @@ Datagrams follow TCP's resource identity, owner, creation guard, teardown and le
 
 
 
-i/task is a library implemented using i/control, i/key and i/request. A run
-owns its tasks and scheduler state. Its implicit root permits local values.
-Scopes constrain the lifetime of spawned work: none outlives its scope.
-Values pass between tasks only through go captures/kept services, channels,
-child results/errors and shares. Portable paths check core.portable even
-with one worker: sends at the call, send events at construction, children
-at completion, scope body errors at failure, shares at creation. Failure
-stops with panic("task: value is not portable"). go never rejects for
-non-portability; on multiple workers it silently classifies the complete task
-record at go and publishes portable records. Other records stay local.
-Local scopes/channels hold the maker's boundary only as a non-portability
-witness. A Task/join event from a local scope holds that scope too. Every
-stateful handle checks run identity; events have fresh keys and sync checks
-only their stateful leaves, including losing alternatives. Channels belong
-to the first scope in their maker's chain, or the run; channels and shares are freed at scope exit.
-Every run has the result of some serial order of task steps. Timing may
-choose a sender, a race/select winner, which failures precede cancellation,
-or whether a handle is used before its owner ends. These order-dependent
-results may change between runs or worker counts. Tests must either avoid
-that dependence or list the allowed outcomes. No task API observes workers.
+The module `i/task` is a library, written with `i/control`, `i/key` and `i/request`. A **run** owns its tasks and the state of its scheduler. The root task of a run may hold values that are not portable. A **scope** limits the life of the tasks made in it: no task lives longer than its scope.
 
+Values go from one task to another only in these ways: the captures and kept services of `go`, channels, the results and errors of children, and shares. These ways check `core.portable` (§11.9), also with one worker: `send` when it is called, a send event when it is made, a child when it ends, the error of a scope body when it fails, and a share when it is made. A value that is not portable stops the program with `panic("task: value is not portable")`. `go` never rejects a task because it is not portable: with more than one worker, it looks at the whole task record at `go`, and only a portable record may go to another worker. Other records stay on their worker.
 
-Export types Scheduler, Runner, Group(E), Task(A,E), Channel(A), Event(A,E,N),
-Shared(A), Ref(A), and ScheduleError; export only ScheduleError's constructors. The
-other constructors and scheduler protocol are private ordinary labelled types,
-not opaque types. Group, Task, Channel, Shared, and Ref contain invariant keys;
-their parameters are therefore invariant. Event's answer/error/need
-parameters are covariant. In `Event(A, E, N)`, `E` is the type of the errors that syncing raises through `Fail` and `N` is a row variable for the other services it needs; `Never` in that place means no service: its private representation keeps typed decoding
-functions, rather than Key(A) in an output field. A public Event can hold user
-mapping functions and the local handles of its leaves. Such contents affect
-portability by the normal walk. The library creates no event that captures its
-Scheduler or mutable loop state. A join event keeps its task's scope handle.
+A local scope or a local channel holds the boundary of its maker only to make itself not portable. A `Task` or a join event from a local scope holds that scope too. Every handle with state checks the identity of its run. Each event has a new key, and `sync` checks only its leaves with state, also the alternatives that lose. A channel belongs to the first scope in the chain of its maker, or to the run. Channels and shares are freed when their scope ends.
 
+The steps of tasks come in an order that §11.9 gives. So timing may choose a sender, the winner of a race or a select, which failures come before a cancel, and whether a handle is used before its owner ends; these may change from run to run and with the number of workers. A test does not depend on them, or lists every result that is allowed. No task operation can see the workers.
 
+`i/task` exports the types `Scheduler`, `Runner`, `Group(E)`, `Task(A, E)`, `Channel(A)`, `Event(A, E, N)`, `Shared(A)`, `Ref(A)` and `ScheduleError`, and only the constructors of `ScheduleError`. The other constructors, and the scheduler protocol, are private labelled types, not opaque types. `Group`, `Task`, `Channel`, `Shared` and `Ref` have invariant keys in them, so their parameters do not change (§4.5). The parameters of `Event` go in the same direction as the type. In `Event(A, E, N)`, `A` is the answer, `E` is the type of the errors that `sync` raises through `Fail`, and `N` is a row variable for the other services that it needs; `Never` there means no service. The private form of an event keeps typed functions that decode the answer, not a `Key(A)` in an output place. A public `Event` can hold mapping functions of the user and the local handles of its leaves; these count for portability in the normal way. The library makes no event that captures its `Scheduler` or the changing state of its loop. A join event keeps the scope handle of its task.
 
 Each type below writes its type parameters before its parameter part. `N` is the row of the services that a body needs besides those that the function provides to it.
 
@@ -1752,12 +1620,7 @@ Each type below writes its type parameters before its parameter part. `N` is the
 | `race` | `<A, E, N>(() <- (..N, Fail(E), Scheduler, Runner, request.Await) -> A, () <- (..N, Fail(E), Scheduler, Runner, request.Await) -> A) <- (..N, Fail(E), Scheduler) -> A` |
 | `map_concurrently` | `<A, B, E, N>(List(A), (A) <- (..N, Fail(E), Scheduler, Runner, request.Await) -> B) <- (..N, Fail(E), Scheduler) -> List(B)` |
 
-In tables, `\|` is only Markdown escaping; the i operator is `|`. The schemes
-for combinators use one common E and N; subtyping admits either child's error
-and needs. No union of invariant Task(Int,E) and Task(String,E) is required:
-`both` keeps two separate handles. No local variants of these three combinators
-are exported in v1. Local callers write a local_scope explicitly.
-
+The types of the combinators use one `E` and one `N` for both children; by subtyping, each child may have its own errors and needs. No union of the invariant `Task(Int, E)` and `Task(String, E)` is needed: `both` keeps two handles. There are no local forms of `both`, `race` and `map_concurrently`; a caller that wants one writes a `local_scope`.
 
 `go`, `keep` and the combinators provide `Scheduler`, `Runner` and `Await` to their bodies themselves, so their callers need only the rest of the bodies' needs and `Scheduler`. They capture the residual need by §9.4. The captured record substitutes portable detached placeholders for these three services; the running task supplies its own values when it calls the body. `Owner` and `Root` are not provided there. `run` and `test` provide a fresh `Root` and a default `Owner`; `test` still needs the calling `Runner` for its nested path and wait route. Host fields add fixed service types to needs, never a constraint that depends on a type. Keys are invariant and obey the value restriction; `Request` and `Event` add no qualified types.
 
@@ -1773,9 +1636,7 @@ identity before other checks, then chain membership or liveness. `share` checks
 membership as `go` does (same outside-scope stop), including local scopes; values
 shared through either scope kind must be portable. get checks run then share
 liveness. Handle equality means the same object of the same run, never equal
-numeric ids in two runs. Text uses constructors without hidden ids: a private
-identity-bearing key is printed as `//key`, and implementation ids/paths
-are kept under Keyed fields whose text is //keyed, not exposed as plain fields. `path()` alone exposes the semantic task path.
+numeric ids in two runs. §11.8 gives the text form of handles.
 
 #### Scopes, errors, and cancellation
 
@@ -1907,8 +1768,7 @@ arbitration as channels, and do not introduce host state or mutable i values.
 
 #### Events, FIFO behavior, and fairness
 
-Channels are unbuffered rendezvous channels in v1. No close-channel operation is
-needed: owner-scope exit frees their state. An event is a reusable immutable
+Channels have no buffer: a send and a receive meet. No operation closes a channel: owner-scope exit frees their state. An event is a reusable immutable
 description. choose([]) behaves as never(); sync(always(x)) gives x. New event constructions
 have fresh identity keys, independent of A/E/N, so equality means the same
 event handle rather than a comparison of event meanings. map/choose
@@ -2028,33 +1888,13 @@ guarantee is made for final functions.
 
 #### Runner, nested runs, and testing
 
-The runtime supplies an initial portable Runner: prefix `[]`, seed
-`random.from_seed(0)`, FIFO policy, the enclosing request-context Root, and
-constant functions implementing root wait/poll. For each task,
-`task.random()` is `random.at_path(run_seed, full_task_path)`. Here `run_seed`
-is the complete generator in the Runner when the run begins, including any
-prior draws or splits, and `full_task_path` is the value of `task.path()`,
-including every enclosing run prefix. Children use this same equation, rather
-than deriving from their parent's task generator. Repeated reads give equal
-generators. A nested run uses its supplied Runner's seed and its allocated full
-prefix; `top(seed)` changes the seed of subsequent runs using that Runner,
-not the generator of the task already running. run uses that Root while opening its fresh run Root, so its
-public environment still needs Runner rather than an extra Root argument. `top(seed)` replaces
-only the seed in the current Runner and preserves its path allocator and wait
-route. This is why its scheme needs Runner: rebinding a seed inside a task must
-not reset its nested-run prefix or make its nested wait bypass the outer loop.
-Entry provisioning uses the private ordinary root-runner constructor, not top.
-The ledger supplies this initial service, so a fixed-seed test can write
-`! task.Runner = task.top(random.from_seed(7))` without a bootstrap problem. In each task its Runner
-routes wait/poll to the outer Scheduler and takes paths from that task's shared
-spawn/run counter. That per-task Runner is non-portable; go's detached substitution
-above prevents accidental retention in children. Explicit run inside the entry's
-default root task is nested. Each run opens a fresh request.Root and its default Owner around its entire
-loop, in a retained frame. Tasks keep Root and their go-site Owner. Custom
-within groups remain registered to that root. The run closes the entire root
-after all tasks/finals end, not just its default group.
-Only the runtime-created entry run
-is eligible for future multicore execution. `I_WORKERS` sets its worker count when it is set; unset or `auto` uses the available cores, at most one per GiB of available memory (§11.9).
+The runtime gives a first `Runner`, which is portable: its path prefix is `[]`, its seed is `random.from_seed(0)`, its policy is FIFO, its `Root` is the `Root` of the request context of the entry, and its root wait and poll are fixed functions. An entry gets it from a private constructor, not from `top`. So a test with a fixed seed can write `{ … } <- (task.top(random.from_seed(7)))`.
+
+For each task, `task.random()` is `random.at_path(run_seed, full_task_path)`. `run_seed` is the whole generator in the `Runner` when the run begins, with any draws or splits made before, and `full_task_path` is `task.path()`, with the prefixes of all the runs around it. Children use this same rule; they do not get their generator from the generator of their parent. Two reads give equal generators. A nested run uses the seed of the `Runner` it is given and the full prefix it gets from the counter.
+
+`top(seed)` puts a new seed in the current `Runner` and keeps its path counter and its wait route. It changes the seed of later runs that use that `Runner`, not the generator of the task that is running. This is why its type needs `Runner`: a new seed inside a task must not start the prefix of its nested runs again, or make their waits go round the outer loop. For the same reason, `run` uses the `Root` of the `Runner` when it opens its own new `Root`, so it needs `Runner` and no `Root`.
+
+In each task, its `Runner` sends wait and poll to the outer `Scheduler`, and takes paths from the spawn and run counter of that task. This `Runner` is not portable; `go` puts a detached placeholder in its place (above), so a child does not keep it. A `run` inside the root task of an entry is nested. Each run opens a new `request.Root` and its default `Owner` around its whole loop. Tasks keep the `Root`, and the `Owner` of the place of their `go`. Groups made with `request.within` stay registered at that `Root`. The run closes the whole `Root` after all its tasks and finals end, not only its default group. Only the run that the runtime makes for an entry may use more than one worker (§11.9).
 
 A nested loop owns fresh run identity and FIFO state on the caller task's stack.
 Nested children do not execute an outer task's channel commands: all handle
@@ -2092,7 +1932,6 @@ functions. The signatures describe bindings with bodies. `RandomError = InvalidB
 
 | Name | Type |
 |---|---|
-
 | `from_seed` | `(Int) -> Generator` |
 | `word` | `(Generator) -> (Int, Generator)` |
 | `int` | `(Generator, Int) <- (Fail(RandomError)) -> (Int, Generator)` |
@@ -2157,10 +1996,7 @@ supplied path.
 
 ### 9.11 Requests
 
-Request(A) and Ticket are compiler-defined names available in every module,
-like Boundary and Continuation. They have no public constructors. i/request
-exports the following ordinary status/service types, their constructors, and
-functions; it does not redeclare or re-export the primitive types.
+`Request(A)` and `Ticket` are built-in types (§4.2). `i/request` exports these ordinary types, with their constructors, and the functions below. It does not define or export `Request` and `Ticket` again.
 
 
 ```i
@@ -2177,7 +2013,6 @@ RequestState(A) = Waiting | Ready(A) | Cancelled | Taken
 
 | Function | Type | Rule |
 |---|---|---|
-
 | `open_root` | `() <- (Root) -> Root` | Open an independent request run within the current entry context |
 | `close_root` | `(Root) -> ()` | Close every live group of this root and the root itself; idempotent |
 | `open_owner` | `() <- (Root) -> Owner` | Register a group at the current root; changing Owner does not change that root |
@@ -2202,16 +2037,7 @@ RequestState(A) = Waiting | Ready(A) | Cancelled | Taken
 | `wait_any` | `(List(Ticket)) -> ()` | Root wait; return when any listed ticket settles |
 | `poll_requests` | `() -> ()` | Root hand-off with status 2, even with no requests |
 
-#### Exported surface
-
-`i/request` and `i/task` export a curated list, not every top-level binding. The
-lists are the export groups at `stdlib/src/task.i:12-53` and
-`stdlib/src/request.i:6-34`. The four `_root` helpers `count_root`,
-`settled_root`, `cancel_all_root` and `wait_none_root` stay exported as a
-**test-visible surface**: the cases under `tests/spec/9.11` and the review
-corpus use them. They are not ordinary API for new code; `open_root` and
-`close_root` are. The internal helpers (`State`, `queue`, `reply`,
-`do_command`) are private and stay private.
+`i/request` and `i/task` export only the names in their export groups, not every top-level binding. The private parts (`State`, `queue`, `reply`, `do_command`) are not exported. `count_root`, `settled_root`, `cancel_all_root` and `wait_none_root` are exported for tests; new code uses `open_root` and `close_root`.
 
 `cancel` makes every alias observe Cancelled, even for a previously Ready cell.
 A Taken request stays Taken on cancel. It invokes ABI cancel only for a still-outstanding host id. Cancelling a Ready
@@ -2307,7 +2133,7 @@ create multiple scheduler histories.
 Root and Owner are ordinary services, not primitive types or built-in names.
 They use Key(()) and are portable; outstanding request values remain non-portable.
 Root/group registration and observation use internal accounting. Local Ticket
-cancel uses v3 cancel on its home worker; MC group cancellation uses the
+cancel uses the runtime import `cancel` (§B.4) on its home worker; MC group cancellation uses the
 registered host cancellation actions above and retires the home id once. MC
 routes notifications through ordinary request-mode wake services, without new
 runtime imports. Generic
@@ -2332,7 +2158,7 @@ does so; cancelling a ticket wakes all waiters, whose await then stops as above.
 
 Because request.cancel also discards Ready answers, an implicit adapter must
 take its A before its final cancels the cell. For resource-creating imports,
-IO wrappers additionally transfer resource ownership as section 8 specifies;
+IO wrappers also give the resource to its scope (§9.12);
 discarding an unclaimed Ready answer releases its resource. These are two
 separate ownership transfers, not a promise that all raw results are resources.
 
@@ -2399,12 +2225,10 @@ These ordinary functions use the services described in §9.7; their definitions 
 | `read_file` | Read a whole file. |
 | `write_file` | Write a whole file. |
 | `read_lines` | Read a file as text lines. |
-
-`i/fs` needs the platform's `Fs` service. `native`, `nodejs` and `wasi`
-provide it; an entry that needs it on any other target is the compile error
-"`Fs` is not provided by the target" (E0523).
 | `copy` | Copy one file into another and give the bytes copied. |
 | `walk` | List every path under a directory, depth first in name order. |
+
+`i/fs` needs the `Fs` service, which the `native`, `nodejs` and `wasi` platforms give (§9.7).
 
 #### `i/process`
 
@@ -2424,14 +2248,9 @@ provide it; an entry that needs it on any other target is the compile error
 | `wait` | Wait for a child to exit. |
 | `terminate` | Terminate a child. |
 | `close` | Close a child handle. |
-
-`i/process` needs the platform's `Process` service; `Arguments`,
-`Environment`, `WorkingDirectory` and `Entropy` are separate services.
-`Process` and `WorkingDirectory` are provided by `native` and `nodejs`,
-`Arguments` and `Environment` also by `wasi`, and `Entropy` by every target.
-An entry that needs a service its target does not give is the compile error
-"`T` is not provided by the target `t`" (E0523).
 | `collect` | Read the child’s piped standard output and standard error to the end, both at once. |
+
+`i/process` needs the `Process` service; `Arguments`, `Environment`, `WorkingDirectory` and `Entropy` are separate services. §9.7 says which platforms give them, and §10.2 what an entry that needs a service its target does not give is.
 
 #### `i/net`
 
@@ -2480,12 +2299,12 @@ the input text; `reason` is one of the strings listed.
 
 | Function | Type | Reasons |
 |---|---|---|
-| `int.parse` | `(text: String) <- (Fail(int.IntError)) -> Int` | `"empty"`, `"missing digits"`, `"invalid digit"`, `"digit out of range for base"` |
-| `int.parse_base` | `(text: String, base: Int) <- (Fail(int.IntError)) -> Int` | the `int.parse` reasons and `"base out of range"` |
-| `float.parse` | `(text: String) <- (Fail(float.FloatError)) -> Float` | `"empty"`, `"missing digits"`, `"missing point"`, `"invalid character"`, `"overflow"` |
-| `bit_array.base16_decode` | `(input: String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid digit"`, `"missing digit"` |
-| `bit_array.base64_decode` | `(encoded: String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid character"`, `"incomplete group"`, `"bad padding"` |
-| `bit_array.base64_url_decode` | `(encoded: String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid character"`, `"incomplete group"`, `"bad padding"` |
+| `int.parse` | `(String) <- (Fail(int.IntError)) -> Int` | `"empty"`, `"missing digits"`, `"invalid digit"`, `"digit out of range for base"` |
+| `int.parse_base` | `(String, Int) <- (Fail(int.IntError)) -> Int` | the `int.parse` reasons and `"base out of range"` |
+| `float.parse` | `(String) <- (Fail(float.FloatError)) -> Float` | `"empty"`, `"missing digits"`, `"missing point"`, `"invalid character"`, `"overflow"` |
+| `bit_array.base16_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid digit"`, `"missing digit"` |
+| `bit_array.base64_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid character"`, `"incomplete group"`, `"bad padding"` |
+| `bit_array.base64_url_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid character"`, `"incomplete group"`, `"bad padding"` |
 
 `int.IntError`, `float.FloatError` and `bit_array.BitArrayError` all have the
 data `(offset = Int, reason = String)`. Arithmetic domain failures in `int` and
@@ -2512,7 +2331,7 @@ This declares a function that the host gives. It is the Wasm import `function` i
 The form is
 `@js("expression") name : T`, where T expands to one opaque type (§4.3). No holes, type variables, unions, functions or constructed
 resource types. The annotation is required. It creates no i constructor or
-cast between labelled types. `i/js.Value = Opaque` is one ordinary use once `i/js` is in the standard library; packages can
+cast between labelled types. An `i/js.Value = Opaque` (§9.7) would be one such type; packages can
 define `Element = Opaque` or other opaque types. JS is specific to this attribute;
 it is not a target-neutral foreign language feature.
 
@@ -2569,17 +2388,15 @@ These functions are **entry points**:
 - **Tests**: the entries of the collection named by `[test] collection` in `i.toml` (§14.5). `i/test` provides ordinary imported item macros `test`, `skip`, `only`, `fails`, `suite`, and `each`, which contribute private functions and display metadata to `i/test.tests`. For example, `(testlib = (test) = i/test)` makes `test("addition", () { assert(1 + 1 == 2) })` available. These names have no special language meaning. Each selected function has one parameter of type `()` and gives `()` or `Never`. A test **passes** when it gives `()`. It **fails** on a stop (§11.7) or an error that reaches the platform's `Fail`. `fails` reverses that expectation; `skip` reports an entry without running it, and `only` selects focused entries. `suite` prefixes names and provides the services written in it to its test bodies; `each` contributes one test for each written case. The runner compiles the collection once and runs each selected test in a fresh started instance (§B.1). With no configured collection, no tests run.
 - **Host exports**: the functions named in `[wasm].exports` (§2.6) of the package that is compiled. The `[wasm]` of other packages is not used. They must be in the exports of their module. A host export has one shape, its parameter data has positions only, and its parameters and value must be types that the host can take (§10.3).
 
-**Platform services.** At an entry the platform of the target provides its services (§9.7): the host services of its table, `Assert`, `Scope`, `Root`, `Owner`, `Await`, `Runner`, `Scheduler`, `Target`, and a top-level `Fail`. For the program entry and tests, that `Fail` takes any error, and an error that reaches it stops the program or fails the test. For a host export, it takes only an error type that the host can take, and the error is given to the host (Appendix B).
+**Platform services.** At an entry point, the platform of the target gives these services: the host services of its table (§9.7), `Assert` (§9.6), `Root`, `Owner` and `Await` (§9.11), `Runner` and `Scheduler` (§9.9), `Target` (§9.7), and a top-level `Fail` (§9.3). For the program entry and tests, that `Fail` takes any error, and an error that gets to it stops the program or fails the test. For a host export, it takes only an error type that the host can take, and the error is given to the host (Appendix B). Every other service is given by i code in the entry. A program built for targets that need different services has one entry for each such target (§2.6).
 
-The need of an entry, after what the entry's own code provides, may contain only services that the platform of the target provides. Otherwise it is the compile error "`T` is not provided by the target `t`", also when the program catches every error of the operations that need `T`. Checking with no target checks the entry's shape and types, but not its need.
+The need of an entry point, after what its own code provides, may have only services that the platform of the target gives. Any other service is the compile error E0523, "`T` is not provided by the target `t`", also when the program catches every error of the operations that need `T`. A check with no target checks the shape and the types of the entry, but not its need (§2.6.2).
 
-On targets using the asynchronous entry protocol, an entry is **async** exactly when its need has a host service whose declaration is `"async"`, or `Runner` or `Scheduler`. `Await`, `Owner` and `Root` alone do not make it async. A requested synchronous export that is async is a compile error (§2.6.2). The host waits through Appendix B's protocol. WASI instead keeps blocking imports, synchronous metadata and no async hand-off (§B.7). When the need of an entry has `Scheduler`, `Runner`, `Await`, `Owner` or `Root`, the entry runs in a fresh task run (§9.9) that provides them.
+**The entry stub.** An entry point is started by a stub that the compiler makes. It binds the host services that the entry needs. When the entry needs `Root`, `Owner`, `Await`, `Runner` or `Scheduler`, it opens the request root and binds `Root`, `Owner` and `Await`. When the entry needs `Runner` or `Scheduler`, it also binds the first `Runner` (§9.9) and runs the entry inside `task.run`. Then it calls the source entry, which is not changed.
 
-The entry context is opened before the entry runs, and closed on every exit, after structured cleanup and before the result or error is delivered. A stop runs no i finals. A synchronous context cannot hand off: a low-level wait needing hand-off or poll stops with `request: no active entry`. An async entry may return status 0 on its first call; scheduler switches alone do not yield to the host.
+**Async entries.** On the targets that use the asynchronous entry protocol of Appendix B, an entry is **async** exactly when its need has a host service declared with `"async"` (§9.7), `Runner` or `Scheduler`. `Await`, `Owner` and `Root` alone do not make it async. The metadata and the form of the export follow this, before linking and optimization. A synchronous export that is async is a compile error (§2.6.2). The host waits through the protocol of Appendix B. The WASI target instead keeps blocking imports and synchronous metadata, with no async hand-off (§B.7).
 
-On targets using the v3 asynchronous entry protocol, an entry is **async** exactly when its need has a request-mode host service, `Runner` or `Scheduler` (§2.6.1). Metadata and wrapper shape follow this before linking and optimization; a requested synchronous export that classifies async is a compile error (§2.6.2). The host waits through Appendix B's protocol. WASI instead keeps blocking imports, synchronous metadata and no async hand-off (§B.7).
-
-Open the primitive entry context first, enabling async admission exactly for an async entry. The entry stub of §2.6.1 then binds the platform services and invokes the unchanged source entry. Finish structured cleanup before delivering the result or error; retire the primitive context on every exit. A stop runs no i finals. Synchronous contexts cannot hand off: a low-level wait needing hand-off or poll stops with `request: no active entry`. An async entry may return status 0 on its first call; pure scheduler switches alone do not yield to the host.
+The entry context is opened before the entry runs, and it lets the entry hand off to the host exactly when the entry is async. It is closed on every exit, after structured cleanup and before the result or the error is given. A stop runs no i finals. A synchronous context cannot hand off: a low-level wait that needs a hand-off or a poll stops with `request: no active entry`. An async entry may return status 0 on its first call; switches of the scheduler alone do not yield to the host.
 
 ### 10.3 Types the host can take
 
@@ -2746,7 +2563,7 @@ These names may be used in every module. Other names may cover them.
 
 
 
-These are normal functions and types. The modules `i/fail` (§9.3), `i/control` (§9.4), `i/resource` (§9.5), `i/assertion` (§9.6), `i/io` (§9.7), `i/key` (§9.8), `i/task` (§9.9), `i/random` (§9.10), `i/request` (§9.11), `i/core` (§13), and `i/syntax` (§14) give the other names. The IO module list is extended with its service definitions.
+These are normal functions and types. The modules `i/fail` (§9.3), `i/control` (§9.4), `i/resource` (§9.5), `i/assertion` (§9.6), `i/io` (§9.7), `i/key` (§9.8), `i/task` (§9.9), `i/random` (§9.10), `i/request` (§9.11), `i/core` (§13), and `i/syntax` (§14) give the other names, and the IO modules of §9.12 give their services and functions.
 
 
 ## 13. The module `i/core`
@@ -3154,10 +2971,6 @@ An error in expanded code is reported at the span of the code; code from a templ
 
 Opaque identities include functions, keys, boundaries, continuations, lazy values, references and compiler-owned handles (including `Syntax` and type handles). Their contents and creation numbers are not hashed. Collisions between unequal values, including different labels, types or identities, are permitted (§13). Sharing does not change the stream: each occurrence contributes independently.
 
-## Appendix A. Choices
-
-This appendix lists the rules that were chosen without a full discussion, until they are confirmed. Each one says which rule of Gleam or TypeScript it follows, or why it does not. All choices so far have been confirmed, so the list is empty.
-
 ## Appendix B. The binary interface
 
 ### B.1 The module
@@ -3173,7 +2986,7 @@ Checked Wasi buffers are separate table-owned allocations (§B.3, §B.7.1); they
 
 The module has no Wasm start function, so that imports called while top-level values are worked out may call `ilang_alloc`. The module has one custom section named `ilang.abi` with the metadata of §B.6.
 
-This version runs one instance for each run of the program. Workers (§11.9) come with a later version of this interface.
+Without the worker imports of version 4 (§B.6), a host runs one instance for each run of the program.
 
 ### B.2 Values
 
@@ -3307,11 +3120,11 @@ Js service; a custom outgoing converter cannot change an export's ABI.
 
 `i build --target wasi` makes the module a WASI preview 1 command, which a WASI host such as `wasmtime run` or Node's `node:wasi` runs with no other step. It is the module of §B.1 to §B.6 with these changes:
 
-- It imports `fd_write` and `proc_exit` from `wasi_snapshot_preview1`, and not `panic` from `ilang:host/v1`. The stop message (§11.7) and a line feed are written to file descriptor 2, then the process ends with exit code 1. `reference_id` is imported from `ilang:host/v1` only when a type of an import or export is a custom type with no constructors, because only the host can make such a value.
+- It imports `fd_write` and `proc_exit` from `wasi_snapshot_preview1`, and not `panic` from `ilang:host/v1`. The stop message (§11.7) and a line feed are written to file descriptor 2, then the process ends with exit code 1. `reference_id` is imported from `ilang:host/v1` only when a type of an import or export is an opaque type, because only the host can make such a value.
 
 - The platform's `Io` writes UTF-8 text plus LF to file descriptor 1 through the checked Wasi adapter (§B.7.1). Positive short writes are retried; zero progress or errors give up that write; print gives `()`. It attempts the text first, then LF even if writing the text gave up, and frees buffers on every returning path. It is absent from required-import metadata because it is internally provided. Another host service with the namespace `i:io/v1` is an import like any other.
 
-- Because the runtime imports `fd_write` and `proc_exit`, an import (§B.4) with the import module `wasi_snapshot_preview1` and one of these names is a compile error. Such an import is an external function, or a required host-registration field in the entry provider graph (§9.7). Other functions of `wasi_snapshot_preview1` may be imported.
+- Because the runtime imports `fd_write` and `proc_exit`, an import (§B.4) with the import module `wasi_snapshot_preview1` and one of these names is a compile error. Such an import is an external function, or a field of a host service that the platform gives (§9.7). Other functions of `wasi_snapshot_preview1` may be imported.
 - Every other required host-registration function and external function is an import as in §B.4, so a host that has them can give them. A module that the host makes before the program, such as one given with `wasmtime run --preload`, cannot use the program's `memory` or `ilang_alloc`, so it can only give functions whose parameters, values, and errors are `()`, `Bool`, or `Float`. An import with an `Int`, `String`, or `BitArray` needs a host that defines it with the exports of the instance, such as an embedder, or a module linked in statically. An import with a host reference needs such a host too, because only the host makes host references, and the module then imports `reference_id`.
 - A function of an async host service is a blocking import, with the results of a function that is not async (§B.2). Nothing is async, and there are no `ilang_resume:…` and `ilang_result:…` exports.
 - It exports `_start`, which calls `ilang_start` and then the program entry. The program must have a selected entry; if not, it is a compile error. When `_start` returns, the exit code is 0.
@@ -3391,8 +3204,6 @@ there is no promise of unforgeability. To access a subrange pass token and
 checked offset. Stale tokens cannot become valid after allocator address
 reuse. A call pins its allocation until it returns. These synchronous fields
 do not yield; no i callback can free a pinned buffer inside a host call.
-For future async adapters, retain a lease or copy before returning; they
-cannot inherit raw addresses from this synchronous contract.
 
 **Checked layouts.** For fd_write, validate
 the inputs above; allocate private scratch for one iovec and a u32 count; translate
@@ -3400,7 +3211,7 @@ the checked slice to the real pointer; call the runtime-owned preview-1 import;
 then free scratch on every returning path. On errno != 0, raise String
 `errno:<unsigned decimal>`. On success return the number of bytes written,
 0..size; a larger count is an invalid host value and stops. No user-controlled
-pointer-bearing bytes are ever passed as an iovec. Other preview-1 functions require separately specified pointer/length/output layouts and raw signatures before an adapter is added.
+pointer-bearing bytes are ever passed as an iovec. The adapter has no other preview-1 function.
 
 proc_exit validates its unsigned code, runs context teardown, then calls the
 existing raw `(i32) -> ()` import. Its i result type is `()` because §10.3 has no
@@ -3411,16 +3222,3 @@ Wasm call. Teardown does not run i finals; explicit process exit is termination,
 not a way to detach work. WASI resource cleanup must finish before this call.
 
 The adapter reuses the runtime-owned fd_write/proc_exit imports; it does not declare duplicates. The independent runtime stop path, including startup stops, source positions, partial-write retries, LF and exit code 1, cannot call a replaceable Io. Replacing Io leaves this stop path intact.
-
-## Appendix C. String grammar
-
-The string additions to the surface grammar are summarized here (the full lexical rules are §1.6 and pattern rules are §7.1):
-
-```ebnf
-StringExpr = cooked_string | multiline_string | raw_string .
-StringInterpolation = "\(" Expr ")" .
-StringPattern = string_lit "<>" Binder [ "<>" string_lit ]
-              | Binder "<>" string_lit .
-```
-
-`raw_string` requires equal opening and closing hash counts and enables escapes/interpolation only with that same count after the backslash. `string_lit` in a pattern or another literal-only position excludes interpolation. Multi-line delimiters and indentation have the line constraints of §1.6.
