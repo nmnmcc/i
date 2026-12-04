@@ -1,9 +1,9 @@
 // spec: 4.8, 6.12, 7.3
 // expect: stop "panic: outer choices"
 f = (s : String) {
-	s |> ("a" | "c") {
+	[s] |> (["a"] | ["c"]) {
 		{
-			"x" = s
+			["x"] = [s]
 			1
 		} <- (Assert(fail = (_) { panic("body choices") }))
 	}

@@ -50,7 +50,7 @@ test("local_sharing", () {
 
 test("inferred_shape", () {
 	copy = (s : String) {
-		x = "a" = s
+		[x = "a"] = [s]
 		y : x = "b"
 		y
 	}
