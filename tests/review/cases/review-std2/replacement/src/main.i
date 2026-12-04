@@ -11,9 +11,9 @@ second : () <- (Fail(Int), S(Int)) -> () = use
 
 main = () {
 	{
-		Error("s") = fail.catch(first)
+		[Error("s")] = [fail.catch(first)]
 		{
-			Error(2) = fail.catch(second)
+			[Error(2)] = [fail.catch(second)]
 			()
 		} <- (S(() { fail.raise(2) }))
 	} <- (S(() { fail.raise("s") }))
