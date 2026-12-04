@@ -3,6 +3,8 @@
 //// are skipped; spaces are data. Errors use one-based scalar line/column.
 //// Streams consume chunks only on demand, retain at most one row plus the
 //// current chunk, and end after the first error. Pulls are replayable.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#icsv.
 (
 	i/core
 	i/fail

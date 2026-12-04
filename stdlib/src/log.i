@@ -31,6 +31,8 @@
 //// delivery; minimum(minimum(s,a),b) uses threshold max(a,b). No callback
 //// termination guarantee is added.
 //// IO adapters are explicit and use the same sink service.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#ilog.
 (
 	i/core
 	i/stdio
