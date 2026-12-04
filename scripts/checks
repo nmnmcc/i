@@ -23,6 +23,9 @@
 #                             file under scripts/ or docs/scripts/ is on neither list.
 #                             A test that needs a built `i` (I_BIN, else target/release/i)
 #                             is skipped with a printed reason when there is none
+#   scripts/checks corpus-integrity
+#                             every review corpus program is the one its inventory
+#                             fingerprint names (scripts/review-corpus integrity); no `i`
 #   scripts/checks i          the release `i`, and with it the i sources;
 #                             `scripts/dev-new-machine` proves that a copy of
 #                             that `i` still makes, checks, runs and tests a
@@ -59,6 +62,7 @@
 #   tests/t1-blockers             fixtures of ilang-cli/ilang-check tests   rust-test
 #   tests/review/cases/**         review corpus, expected.json and the
 #                                 known failures in requirements.json  i (scripts/review-corpus run)
+#   tests/review/inventory.json   fingerprints of the corpus programs  corpus-integrity
 #   lib, stdlib, bench, examples  i tests at --opt 0 and 2, formatting i
 #   scripts/qa/generate.py        generated programs                   i (scripts/test-generation)
 #   i snippets in .i/.rs/.js/.md  scripts/check-snippets               snippets
@@ -185,6 +189,15 @@ script-tests() {
     fi
   done
   return $status
+}
+
+corpus-integrity() {
+  # Mapped programs are compared with the maintained file at the recorded
+  # import revision; a shallow checkout (CI) does not have it yet.
+  local base
+  base=$(python3 -I -c 'import json; print(json.load(open("tests/review/inventory.json"))["compiler_base"])')
+  git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "$base"
+  scripts/review-corpus integrity
 }
 
 # The slowest test targets of ilang-cli, which CI runs in a job of their own (cli-heavy);
@@ -422,7 +435,7 @@ while [[ ${#parts[@]} -gt 0 ]]; do
   part="${parts[0]}"
   parts=("${parts[@]:1}")
   case "$part" in
-    rust | rust-lint | rust-test | budget | deps | snippets | doc-paths | i | js | editors) "$part" ;;
+    rust | rust-lint | rust-test | budget | deps | snippets | doc-paths | corpus-integrity | i | js | editors) "$part" ;;
     script-tests)
       only=()
       while [[ ${#parts[@]} -ge 2 && "${parts[0]}" = --only ]]; do
@@ -431,6 +444,6 @@ while [[ ${#parts[@]} -gt 0 ]]; do
       done
       script-tests "${only[@]}"
       ;;
-    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, deps, snippets, doc-paths, script-tests, i, js or editors)" >&2; exit 2 ;;
+    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, deps, snippets, doc-paths, corpus-integrity, script-tests, i, js or editors)" >&2; exit 2 ;;
   esac
 done
