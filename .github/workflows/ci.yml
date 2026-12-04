@@ -643,6 +643,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the JavaScript tests
         if: fromJSON(needs.changes.outputs.changed).rust
+        env:
+          # Only the daily run runs the tests that reach an outside server
+          # (examples/io-tls dials example.com).
+          CHECKS_NETWORK_TESTS: ${{ github.event_name == 'schedule' && '1' || '0' }}
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks js
       - name: Keep the browser test results
         if: always() && fromJSON(needs.changes.outputs.changed).rust
