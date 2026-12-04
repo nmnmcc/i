@@ -78,7 +78,6 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | EF11 | S3 | `i/resource` lacked `Scope`/`scoped` and the two-argument `acquire` | §9.5 | stdlib | fixed in source (2026-11-21), re-verify | `(Scope) = i/resource`; `resource.scoped` at `stdlib/src/resource.i` |
 | P15 | S4 | No never-used warning for a catch-all after an `Int` branch, or a two-position branch in an inline one-position match | §7.4 | check | not reproduced (2026-11-21) | `f = (n : Int) { n } \|> …` with a trailing catch-all |
 | SX16 | S3 | `core.inspect(-.1.5)` gives `-1.5`, whose pasted expression fails Int negation typing; negative zero needs `-.` | §11.8 | runtime | open | same as B5 |
-| T12 | S2 | `Inv(Int) & Inv(String)` reports E0503 and tries to equate `Int`/`String` instead of `Never` | §4.4 | check | open | `Inv(A) = (put = (A) -> A)`; intersect the two |
 | T13 | S2 | `(Never)`, `(Never, Int)`, `Box(Never)` and `Loop = (Loop)` are not equated with `Never` | §4.1, §7.4 | check | open | pass each to `core.never` → E0501 |
 | T14 | S2 | `List(A) - List(Int)` is accepted and adds constraints; the right side must be holes | §4.4 | check | open | `x : { List(Int) - List(1) } = [1]` → E0501 |
 | T15 | S3 | `Phantom(A) = ()` is rejected E0221; it must retain an unused invariant parameter | §4.5 | check | open | `Phantom(A) = ()` |

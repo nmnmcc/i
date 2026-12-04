@@ -16,8 +16,8 @@ g = () { with_int(() { get_s() }) }
 k = () -> String { with_int(() { get_s() }) }
 
 // §4.4: bounds that a variable has through other variables are put
-// together too: invariant arguments must be equal, and function types
-// must have the same number of parameters.
+// together too: unequal invariant arguments meet in `Never`, and function
+// types must have the same number of parameters.
 Cell(A) = (get = () -> A, set = (A) -> ())
 
 use_int = (c : Cell(Int)) { c.get() + 1 }
