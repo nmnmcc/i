@@ -1399,6 +1399,24 @@ one +7% reading is run variance, not a regression. Load stayed between 0.4
 and 1.6 in every round; the protocol is in the section above. All four
 compiler changes passed the full gate with corpus output unchanged.
 
+## Build cost of a small program at `--opt 2` (2026-12-04)
+
+A known cost, not a gate. A program of a few lines takes most of its time
+in the build, and at `--opt 2` that is about 10 s of processor time when the
+compiled-code cache is cold (a new `i`, or `I_CACHE=off`). Release `i`,
+`RAYON_NUM_THREADS=1`, `BINARYEN_CORES=1`, load 2 to 9 on 16 cores:
+
+| Program | `i build --opt 0` | `i build --opt 2` | Executable at 0 / 2 | Run |
+|---|---|---|---|---|
+| `io.print("hi")` | 0.71 s | 2.77 s | 6.7 / 7.1 MB | |
+| the same with one `task.scope` and `task.go` | 1.71 s | 9.77 s | 8.8 / 11.7 MB | |
+| review corpus `review-r2/race_tie` | 1.65 s | 10.45 s | 8.9 / 12.0 MB | 0.03 s |
+
+With a warm cache the `--opt 2` phases of the same corpus cases take 7.3 to
+8.1 s. The 31 `i/task` cases of the review corpus took 10.0 to 12.8 s per
+`--opt 2` phase cold, past the 10 s budget they had then; the budget now
+starts after the build (testing.md).
+
 ## Release 1.0 budgets, G6 (2026-12-04)
 
 The rows of "Performance budgets" in

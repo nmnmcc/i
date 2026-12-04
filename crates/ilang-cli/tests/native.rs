@@ -337,10 +337,10 @@ fn another_contract_is_rejected() {
     };
     // Another Wasmtime version, consistently re-sealed.
     let error = rewrite(&|p| {
-        p.manifest.contract = p
-            .manifest
-            .contract
-            .replace("wasmtime 50.0.0", "wasmtime 49.0.0")
+        p.manifest.contract = p.manifest.contract.replace(
+            &format!("wasmtime {}", ilang_host::native::WASMTIME),
+            "wasmtime 0.0.0",
+        )
     });
     assert!(error.contains("compiled for another runner"), "{error}");
     // Another target triple.
@@ -499,7 +499,10 @@ fn the_runner_has_no_compiler() {
         String::from_utf8_lossy(&out.stderr)
     );
     let tree = String::from_utf8(out.stdout).unwrap();
-    assert!(tree.contains("wasmtime v50.0.0"), "{tree}");
+    assert!(
+        tree.contains(&format!("wasmtime v{}", ilang_host::native::WASMTIME)),
+        "{tree}"
+    );
     // The runtime shares Cranelift's data-structure crates (entity, bforest,
     // bitset); the code generators must be absent.
     for compiler in [

@@ -16,6 +16,7 @@
     pkgs.python3
     pkgs.wasmtime
     pkgs.wasm-tools
+    pkgs.cargo-llvm-lines # the functions that give the most code: docs/development.md
   ] ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [
     # Instruction counts for scripts/bench-instructions (the release 1.0
     # budgets).

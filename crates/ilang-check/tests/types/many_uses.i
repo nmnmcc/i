@@ -20,8 +20,8 @@ f = (b, x) {
 
 main = () { control.boundary((b) { f(b, 0) }) }
 
-// Two upper bounds with one type constructor whose arguments cannot be
-// equal: the problem is found once, where the second is given.
+// Two upper bounds with one type constructor whose arguments are not
+// equal meet in `Never` (§4.4): no value can be given, and no error.
 take_int = (b: Boundary(Int, Never)) { () }
 
 take_string = (b: Boundary(String, Never)) { () }
