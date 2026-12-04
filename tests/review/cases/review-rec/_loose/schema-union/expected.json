@@ -1,6 +1,6 @@
 {
-  "compiler": "8633c6bc2cf1321ddafa65bfc64278519e3c6a57",
-  "binary_sha256": "06c337b2d3a126d2a38655ebaf9a9ac4f061cbfba747e20affb0b1da839617af",
+  "compiler": "e3a2d0ab39880839f32d14cfe404ac6044eb4c16",
+  "binary_sha256": "ac2e94076714daea1050b636c04bf37f79427c6bbd29ca9a9dedb3644bb3ba69",
   "kind": "observation; semantic requirements are separate",
   "bound_seconds": 10,
   "outcome": {
@@ -10,8 +10,8 @@
         "--types"
       ],
       "exit": 1,
-      "stdout": "app/main.make : (Bool) -> Schema((a = 1 | \"x\"))\napp/main.schema : Schema((a = 1 | \"x\"))\napp/main.read : ((a = 1 | \"x\")) -> Int | String\napp/main.read_inferred : (A) -> Never\napp/main.read_written : ((a = 1 | \"x\")) -> Int | String\n",
-      "stderr": "src/main.i:12:25: error[E0506]: `.a` needs a known type for its value; write the parameter's type, for example `(u : User) { u.name }`, or give the function where a type is expected, for example `get_name : (User) -> String = (u) { u.name }`. An inferred type is solved from constraints; a known type comes from written types and earlier known facts, including the expected type, before solving\n1 error\n"
+      "stdout": "app/main.make : (Bool) -> Schema((a = 1 | \"x\"))\napp/main.schema : Schema((a = 1 | \"x\"))\napp/main.decoded : (a = 1 | \"x\")\napp/main.read : ((a = 1 | \"x\")) -> Int | String\napp/main.read_inferred : (A) -> Never\napp/main.read_written : ((a = 1 | \"x\")) -> Int | String\n",
+      "stderr": "src/main.i:16:25: error[E0506]: `.a` needs a known type for its value; write the parameter's type, for example `(u : User) { u.name }`, or give the function where a type is expected, for example `get_name : (User) -> String = (u) { u.name }`. An inferred type is solved from constraints; a known type comes from written types and earlier known facts, including the expected type, before solving\n1 error\n"
     }
   }
 }
