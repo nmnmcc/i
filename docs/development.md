@@ -198,6 +198,10 @@ merge main in and run the gate again each time another one lands: it needs
 a green gate on its own changes, and the queue tests it on the newest
 main.
 
+Only main writes the CI caches (a push to main and the daily run). A pull
+request and a merge group only read main's caches, so the 10 GB that the
+repository has for caches holds one set that every run can use.
+
 ### Cost table
 
 `ci/costs.json` holds the measured seconds of every unit of every set. The
