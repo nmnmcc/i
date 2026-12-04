@@ -97,5 +97,114 @@ class Expectations(unittest.TestCase):
             self.run_case(entry, ['E0114: a different error'])
 
 
+
+class Keys(unittest.TestCase):
+    """A registered entry is about one snippet: editing another part of its
+    file must leave the entry in place."""
+
+    def check_tree(self, files, registry):
+        """Run the whole check on a scratch tree; return the stale keys."""
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for name, text in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            data = root / 'registry.json'
+            data.write_text(json.dumps(registry))
+            errors = io.StringIO()
+            with patch.object(check, 'ROOT', root), patch.object(check, 'DATA', data), \
+                    patch.object(check.subprocess, 'check_output', return_value='\n'.join(files)), \
+                    patch.object(check, 'parse', side_effect=lambda sources, lisp=False: [
+                        ['E0101: expected an expression'] if s.strip().endswith('=') else [] for s in sources]), \
+                    patch.object(check.subprocess, 'run'), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+                try:
+                    check.main()
+                except SystemExit:
+                    return errors.getvalue()
+            return ''
+
+    def registered(self, files):
+        """The registry the check wants for these files, as made by key()."""
+        registry = {}
+        # Before key(), every entry was keyed by identity(path, source).
+        key = getattr(check, 'key', lambda item: check.identity(item['path'], item['source']))
+        for name, text in files.items():
+            if name.endswith('.i'):
+                item = dict(path=name, source=text.replace('// old-syntax-check: E0101\n', ''), kind='file')
+            else:
+                item = dict(path=name, source='x =\n', kind='markdown')
+            registry[key(item)] = {'diagnostics': ['E0101: expected an expression'], 'reason': 'invalid on purpose'}
+        return registry
+
+    def test_editing_an_i_file_outside_its_invalid_source_keeps_the_entry(self):
+        before = {'spec/case.i': '// old-syntax-check: E0101\n// spec: 6.1\nx =\n'}
+        registry = self.registered(before)
+        self.assertEqual(self.check_tree(before, registry), '')
+        after = {'spec/case.i': '// old-syntax-check: E0101\n// spec: 6.2, a header line edited\nx =\n'}
+        self.assertEqual(self.check_tree(after, registry), '')
+
+    def test_editing_markdown_outside_a_registered_fence_keeps_the_entry(self):
+        fence = '<!-- old-syntax-check: E0101 -->\n```i\nx =\n```\n'
+        before = {'page.md': '# Page\n\n' + fence}
+        registry = self.registered(before)
+        self.assertEqual(self.check_tree(before, registry), '')
+        after = {'page.md': '# Page, retitled\n\nA new paragraph.\n\n' + fence}
+        self.assertEqual(self.check_tree(after, registry), '')
+
+    def test_an_entry_with_no_snippet_is_still_stale(self):
+        files = {'page.md': '# Page\n\n<!-- old-syntax-check: E0101 -->\n```i\nx =\n```\n'}
+        registry = self.registered(files)
+        registry['gone.md:0123456789abcdef'] = {'reason': 'its snippet was removed'}
+        registry['gone.i'] = {'reason': 'its file was removed'}
+        errors = self.check_tree(files, registry)
+        self.assertIn('gone.md:0123456789abcdef: stale data entry', errors)
+        self.assertIn('gone.i: stale data entry', errors)
+
+
+    def test_move_gives_an_edited_snippet_its_entry_back(self):
+        import subprocess
+        real = subprocess.check_output
+        real_run = subprocess.run
+        # git runs for real (check_output calls run); the parser build and the
+        # Lisp check do not run.
+        run = lambda args, *rest, **kwargs: real_run(args, *rest, **kwargs) if args[0] == 'git' else None
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            page = root / 'page.md'
+            fence = lambda body: '# Page\n\n<!-- old-syntax-check: E0101 -->\n```i\n' + body + '\n```\n'
+            page.write_text(fence('answer_value ='))
+            git = lambda *args: real(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args], cwd=root)
+            git('init', '-q')
+            git('add', 'page.md')
+            git('commit', '-q', '-m', 'page')
+            old_key = check.identity('page.md', 'answer_value =\n')
+            data = root / 'registry.json'
+            data.write_text(json.dumps({old_key: {'diagnostics': ['E0101: expected an expression'], 'reason': 'invalid'}}))
+            page.write_text(fence('answer_values ='))
+
+            def output(args, **kwargs):
+                if args[:2] == ['git', 'ls-files']:
+                    return 'page.md'
+                return real(args, **kwargs)
+            parse = lambda sources, lisp=False: [['E0101: expected an expression'] if s.strip().endswith('=') else [] for s in sources]
+            runs = []
+            for argv in (['check-snippets', '--reuse-parser'], ['check-snippets', '--move'], ['check-snippets', '--reuse-parser']):
+                errors = io.StringIO()
+                with patch.object(check, 'ROOT', root), patch.object(check, 'DATA', data), \
+                        patch.object(check.subprocess, 'check_output', side_effect=output), \
+                        patch.object(check, 'parse', side_effect=parse), patch.object(check.subprocess, 'run', side_effect=run), \
+                        patch.object(check, 'parser_driver', return_value=data), patch.object(check.sys, 'argv', argv), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(errors):
+                    try:
+                        check.main()
+                        runs.append('')
+                    except SystemExit:
+                        runs.append(errors.getvalue())
+            self.assertIn(old_key + ': stale data entry', runs[0])
+            self.assertEqual(runs[1:], ['', ''])
+            self.assertEqual(list(json.loads(data.read_text())), [check.identity('page.md', 'answer_values =\n')])
+
+
 if __name__ == '__main__':
     unittest.main()

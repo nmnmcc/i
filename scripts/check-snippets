@@ -2,7 +2,10 @@
 """Parse repository i snippets with the syntax-three parser, so that no text of
 the syntax before it remains; see check-snippets.md. --reuse-parser uses the
 driver built by an earlier run when only snippets or registry data changed.
+--move gives a registered entry whose snippet was edited the key of the
+edited snippet (see move()).
 """
+import difflib
 import hashlib
 import json
 import os
@@ -107,6 +110,18 @@ def identity(path, source):
     return path + ":" + hashlib.sha256(source.encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
+def key(item):
+    """The registry key of one snippet: what names that snippet and nothing
+    else. A whole .i file is one snippet, so its path names it, and an edit
+    anywhere in it keeps its entry. A snippet inside a host file (a Markdown
+    fence, a Rust or JavaScript literal) is named by its path and the hash of
+    its own text, so an edit elsewhere in the host keeps its entry, and an
+    edit to the snippet itself leaves the entry stale until --move."""
+    if item["kind"] == "file":
+        return item["path"]
+    return identity(item["path"], item["source"])
+
+
 NEXT_SYNTAX = (
     "tests/syn3/",
     "crates/ilang-syntax/src/ast.rs",
@@ -144,8 +159,12 @@ def markdown_snippets(path, text):
                    kind='markdown', surface='lisp' if match[1] == 'scheme' else 'normal')
 
 
-def snippets():
+def snippets(every_literal=False):
+    """Every snippet. every_literal (for --move) also takes each literal of a
+    host file that has a registered entry, so that an edited fragment that no
+    longer looks like source can still be found."""
     registered = json.loads(DATA.read_text())
+    hosts = {k.rsplit(":", 1)[0] for k in registered}
     paths = subprocess.check_output(["git", "ls-files", "--cached", "--others", "--exclude-standard", "--", "*.i", "*.md", "*.mdx", "*.rs", "*.js", "*.mjs"], cwd=ROOT, text=True).splitlines()
     for path in sorted(set(paths)):
         file = ROOT / path
@@ -162,7 +181,8 @@ def snippets():
         else:
             read = rust_strings if path.endswith(".rs") else js_strings
             for start, end, value in read(text):
-                if identity(path, value) in registered or candidate(value) or re.match(r"\s*(?:import|export|case)\b", value):
+                if identity(path, value) in registered or candidate(value) or re.match(r"\s*(?:import|export|case)\b", value) \
+                        or (every_literal and path in hosts and not re.search("[\ud800-\udfff]", value)):
                     yield dict(path=path, line=text[:start].count("\n") + 1, source=value, start=start, end=end, host=text, kind="embedded")
 
 
@@ -224,6 +244,59 @@ def regenerate(all_snippets, results):
     print(f"old-syntax-check: {changed} registered expectations regenerated")
 
 
+def history(path):
+    """The commits that changed path, newest first (at most 200)."""
+    return subprocess.check_output(["git", "log", "--format=%H", "-n", "200", "--", path],
+                                   cwd=ROOT, text=True).split()
+
+
+def old_snippets(path, revision):
+    """The snippets of path at revision, read as snippets() reads them now."""
+    try:
+        text = subprocess.check_output(["git", "show", f"{revision}:{path}"], cwd=ROOT,
+                                       stderr=subprocess.DEVNULL).decode()
+    except subprocess.CalledProcessError:
+        return []
+    if path.endswith((".md", ".mdx")):
+        return [item["source"] for item in markdown_snippets(path, text)]
+    read = rust_strings if path.endswith(".rs") else js_strings
+    return [value for _, _, value in read(text)]
+
+
+def move(config, stale, all_snippets):
+    """Give each stale entry of an embedded snippet the key of the snippet it
+    became. The old text comes from git: the newest commit of the host file
+    that has a snippet with the stale key. The new snippet is the unregistered
+    snippet of the same file most like it (difflib ratio at least 0.6), each
+    taken at most once. Its diagnostics stay as they were, so a changed result
+    still fails the check, which then shows the new ones."""
+    free = {}
+    for item in all_snippets:
+        if item["kind"] != "file" and item["id"] not in config:
+            free.setdefault(item["path"], {})[item["id"]] = item
+    moved = []
+    for old_key in sorted(stale):
+        path = old_key.rsplit(":", 1)[0]
+        if path.endswith(".i") or path not in free:
+            continue
+        old = None
+        for revision in history(path):
+            old = next((text for text in old_snippets(path, revision)
+                        if identity(path, text) == old_key), None)
+            if old is not None:
+                break
+        if old is None:
+            continue
+        ratio, new_key = max(((difflib.SequenceMatcher(None, old, item["source"]).ratio(), k)
+                              for k, item in free[path].items()), default=(0, None))
+        if ratio < 0.6:
+            continue
+        config[new_key] = config.pop(old_key)
+        item = free[path].pop(new_key)
+        moved.append(f"{old_key} -> {new_key} ({path}:{item['line']}, {ratio:.0%} alike)")
+    return moved
+
+
 def main():
     os.chdir(ROOT)
     command = ["cargo", "build", "-p", "ilang-syntax", "--example", "parse-snippets", "--locked", "--quiet"]
@@ -240,15 +313,15 @@ def main():
         subprocess.run(command, check=True)
     config = json.loads(DATA.read_text())
     config.pop("_syn2_old_forms", None)
-    all_snippets = list(snippets())
+    all_snippets = list(snippets(every_literal="--move" in sys.argv))
     sources = []
     used = set()
     for item in all_snippets:
-        key = identity(item["path"], item["source"])
-        entry = config.get(key, {})
+        item_key = key(item)
+        entry = config.get(item_key, {})
         if entry:
-            used.add(key)
-        item["id"] = key
+            used.add(item_key)
+        item["id"] = item_key
         item["entry"] = entry
         source = entry.get("prefix", "") + item["source"] + entry.get("suffix", "")
         for old, new in entry.get("substitutions", []):
@@ -264,6 +337,12 @@ def main():
         actuals = parse(group, lisp=True) if lisp else parse(group)
         for index, actual in zip(indices, actuals):
             results[index] = actual
+    if "--move" in sys.argv:
+        moved = move(config, config.keys() - used, all_snippets)
+        DATA.write_text(json.dumps(config, indent=2, ensure_ascii=False) + "\n")
+        print("\n".join(["check-snippets: moved " + line for line in moved]
+                        or ["check-snippets: no stale entry of an edited snippet found"]))
+        return
     if "--regenerate" in sys.argv:
         regenerate(all_snippets, results)
         return
@@ -289,7 +368,10 @@ def main():
                 failed.append(item["id"] + ": missing adjacent expected diagnostics")
         if actual != expected:
             failed.append(f'{item["path"]}:{item["line"]} ({item["id"]})\n  expected {expected!r}\n  actual   {actual!r}')
-    failed.extend(key + ": stale data entry" for key in config.keys() - used)
+    stale = sorted(config.keys() - used)
+    failed.extend(stale_key + ": stale data entry" for stale_key in stale)
+    if stale:
+        failed.append("(if a registered snippet was edited, `scripts/check-snippets --move` moves its entry)")
     if failed:
         print("\n".join(failed), file=sys.stderr)
         raise SystemExit(1)
