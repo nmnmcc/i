@@ -2530,18 +2530,27 @@ mod value_type_interfaces {
 
     #[test]
     fn record_union_interface_compares_denoted_sets() {
-        let a = interface("(\n\tT\n)\nT = { (a = Int) }");
-        let b = interface("(\n\tT\n)\nT = (a = Int) | (a = 1)");
+        // A name for a union of records with the same labels is a sum whose
+        // members share a type constructor, so the unions are written in
+        // place, as the type of a value.
+        let v = |ty: &str, value: &str| interface(&format!("(\n\tv\n)\nv : {ty} = {value}"));
+        let a = v("{ (a = Int) }", "(a = 1)");
+        let b = v("{ (a = Int) | (a = 1) }", "(a = 1)");
         assert!(Diff::new(&a, &b).unwrap().changed.is_empty());
-        let joined = interface("(\n\tT\n)\nT = { (a = Int | String) }");
-        let split = interface("(\n\tT\n)\nT = (a = Int) | (a = String)");
+        let joined = v("{ (a = Int | String) }", "(a = 1)");
+        let split = v("{ (a = Int) | (a = String) }", "(a = 1)");
         assert!(Diff::new(&joined, &split).unwrap().changed.is_empty());
-        // Distributing fields must retain cross-field correlation: the
-        // independent product also contains (Int, String) and (String, Int).
-        let independent = interface("(T)\nT = { (a = Int | String, b = Int | String) }");
-        let correlated = interface("(T)\nT = (a = Int, b = Int) | (a = String, b = String)");
+        // A union merges data of one shape and loses the correlation
+        // between its fields, so these are one type: both contain
+        // `(a = 1, b = "x")`. A named sum that keeps it gives each member
+        // its own labelled type.
+        let independent = v("{ (a = Int | String, b = Int | String) }", "(a = 1, b = 1)");
+        let correlated = v(
+            "{ (a = Int, b = Int) | (a = String, b = String) }",
+            "(a = 1, b = 1)",
+        );
         assert!(
-            !Diff::new(&independent, &correlated)
+            Diff::new(&independent, &correlated)
                 .unwrap()
                 .changed
                 .is_empty()

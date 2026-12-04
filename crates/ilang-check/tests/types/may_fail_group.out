@@ -1,4 +1,4 @@
-pair : ("b", () <- (Assert) -> 1)
+pair : (List("b"), () <- (Assert) -> 1)
 identity_pair : ((A & String) -> A | "b", () <- (Assert) -> 1)
 total_pair : ((1, 2), () -> Int)
 f : (String) -> Int

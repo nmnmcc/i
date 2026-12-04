@@ -71,6 +71,7 @@ JOBS = {
     'plan': ('plan', 'always'),
     'release': ('build (release i)', 'rust|docs|editors'),
     'misc': ('lint and test (rust, other crates)', 'always'),
+    'budget': ('build (compile-time budget)', 'rust'),
     'web': ('test (javascript, editors, docs)', 'rust|docs|editors'),
     'check_tests': 'check_tests',
     'value_types': 'value_types',
