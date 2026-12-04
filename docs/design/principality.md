@@ -111,6 +111,11 @@ Enforcement is in [infer.rs](../../crates/ilang-check/src/types/infer.rs),
 [solve.rs](../../crates/ilang-check/src/types/solve.rs), `union_in`,
 `inter_in`, `merge`, `merge_arg`, `diff_mode`, `diff_left`, and `route`.
 `route` rejects multiple residual variable choices rather than choosing one.
+When a value could go to the member with its type constructor or to a
+variable member (`[1]` against `{ A | List(A) }`), `route` tries each and
+reports E0504 when they give different solutions. A difference `v - H`
+cannot take a value with a constructor of `H`, so the bound `a <: H | r - H`
+that a difference makes is never such a choice.
 
 For the acyclic, rank-one, effect-free fragment, with facts fixed and the
 above polarity restrictions, the intended argument is: generate structural
