@@ -20,7 +20,6 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 
 | ID | Sev | One line | Rule | Owner | Status | Repro |
 |---|---|---|---|---|---|---|
-| B1a | S1 | Non-principal typing is chosen silently, with no E0504 | §4.7 principal type | check | open | `both = <A>(x : { A \| List(A) }) -> List(A) { [] }`; `r : List(List(Int)) = both([1])` → E0501, no E0504 |
 | B2 | S1 | A provided key that a rigid row variable may carry but does not state is accepted | §4.8 rule 5b, §9.2 | check | not reproduced (2026-12-04) | `i check` at `6a60cc291`: a rigid `N`, `f : <N>(() <- N -> Int) <- N -> Int = (body) { body() <- (Clock(now = () { 1 })) }`, gives E0515 (case `tests/spec/9/rigid_row_provide_unstated_key.i`). The old repro puts `<N>` on the function expression, where `N` is a type variable of that function (§4.7), not rigid; it checks as `(() <- N -> Int) <- (N - Clock) -> Int` |
 | B7 | S3 | `(..)` on a name whose expansion is not a local labelled type is accepted | §2.4 | check | open | `X = Int` and `(X(..))` → exit 0 |
 | B8 | S3 | Providing a non-service value is accepted | §9.2 | check | open | `main = () { 1 <- (5) }` → exit 0 |
