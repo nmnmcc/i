@@ -7,9 +7,14 @@ summary check rather than a live run:
   docs-only   a change to `docs/` plans every Rust job as skipped; the summary
               passes with markers for the jobs that do run, and fails if one
               of the skipped jobs reports as run;
-  rust        a change that sets `rust` plans the Rust jobs, including the std
-              workers shards, and the summary fails when one of their markers
-              is missing or a dependency was cancelled.
+  rust        a change that sets every filter plans the Rust jobs, including
+              the std workers shards, and the summary fails when one of their
+              markers is missing or a dependency was cancelled;
+  by path     each change runs the jobs of what it can break: the checker
+              runs the ilang-check tests and std at O0, without the std
+              workers; the back end runs the std workers and not the
+              ilang-check tests; spec cases run no compile-time budget; notes
+              and the other workflows run no Rust job;
   merge group a merge group of the merge queue (event merge_group) sets
               every filter, whatever the paths, as a push to main does, and
               plans every job.
@@ -31,6 +36,8 @@ SUMMARY = ROOT / 'scripts/ci/summary'
 CHANGES = ROOT / 'scripts/ci/changes'
 WORKERS_JOB = 'std_workers'
 WORKERS_NAMES = ['run (i, std, workers, 1/2)', 'run (i, std, workers, 2/2)']
+EVERY = {'rust': True, 'check': True, 'build': True, 'runtime': True, 'docs': True, 'editors': True}
+NONE = dict.fromkeys(EVERY, False)
 
 
 def plan(changed, out):
@@ -89,8 +96,8 @@ def main():
         directory = Path(directory)
 
         print('docs-only')
-        docs = plan({'rust': False, 'docs': True, 'editors': False, 'daily': False}, directory / 'docs')
-        for job in ('check_tests', 'value_types', 'cli_tests', 'spec', 'corpus', 'std', WORKERS_JOB):
+        docs = plan({**NONE, 'docs': True, 'daily': False}, directory / 'docs')
+        for job in ('tests', 'budget', 'check_tests', 'value_types', 'cli_tests', 'spec', 'corpus', 'std', WORKERS_JOB):
             assert not by_job(docs, job)['runs'], f'{job} must be skipped by a docs-only change'
         workers = by_job(docs, WORKERS_JOB)
         assert workers['names'] == WORKERS_NAMES, workers['names']
@@ -104,7 +111,7 @@ def main():
         assert 'but the path filters skip it' in failed.stdout, failed.stdout
 
         print('rust')
-        rust = plan({'rust': True, 'docs': False, 'editors': False, 'daily': False}, directory / 'rust')
+        rust = plan({**EVERY, 'docs': False, 'editors': False, 'daily': False}, directory / 'rust')
         assert by_job(rust, WORKERS_JOB)['runs'], 'a rust change must run the std workers shards'
         assert by_job(rust, WORKERS_JOB)['names'] == WORKERS_NAMES
         assert not by_job(rust, 'corpus')['runs'], 'the review corpus runs only in the daily run'
@@ -124,7 +131,7 @@ def main():
         assert 'job check_tests: result cancelled' in cancelled.stdout, cancelled.stdout
 
         print('daily')
-        daily = plan({'rust': True, 'docs': True, 'editors': True, 'daily': True}, directory / 'daily')
+        daily = plan({**EVERY, 'daily': True}, directory / 'daily')
         assert by_job(daily, 'corpus')['runs'], 'the daily run must run the review corpus'
         passed = summary(daily, results_for(daily), markers_for(daily))
         assert passed.returncode == 0, passed.stdout + passed.stderr
@@ -135,7 +142,7 @@ def main():
         assert changes('pull_request', ['docs/index.md'])['rust'] is False
         group = changes('merge_group', ['docs/index.md'])
         assert group == changes('push', []), group
-        assert all(group[k] for k in ('rust', 'docs', 'editors')), group
+        assert all(group[k] for k in EVERY), group
         assert not group['daily'], 'a merge group is not the daily run'
         full = plan(group, directory / 'merge-group')
         for e in full:
@@ -143,6 +150,30 @@ def main():
             assert e['runs'] or e['job'] == 'corpus', f'{e["job"]} must run in a merge group'
         passed = summary(full, results_for(full), markers_for(full))
         assert passed.returncode == 0, passed.stdout + passed.stderr
+
+        print('by path')
+        checker = changes('pull_request', ['crates/ilang-check/src/lib.rs', 'tests/spec/types/a.i'])
+        assert checker == {**EVERY, 'runtime': False, 'docs': False, 'editors': False, 'daily': False}, checker
+        planned = plan(checker, directory / 'checker')
+        for job in ('check_tests', 'value_types', 'cli_tests', 'spec', 'std', 'budget'):
+            assert by_job(planned, job)['runs'], f'a checker change must run {job}'
+        assert not by_job(planned, WORKERS_JOB)['runs'], 'a checker change runs no std workers shards'
+        std = by_job(planned, 'std')['names']
+        assert len(std) < len(by_job(full, 'std')['names']), 'without runtime, std runs O0 only'
+        passed = summary(planned, results_for(planned), markers_for(planned))
+        assert passed.returncode == 0, passed.stdout + passed.stderr
+        back = changes('pull_request', ['crates/ilang-host/src/lib.rs'])
+        assert back['rust'] and back['runtime'] and back['build'] and not back['check'], back
+        assert changes('pull_request', ['crates/ilang-syntax/src/lib.rs'])['check']
+        assert changes('pull_request', ['stdlib/src/list.i'])['check']
+        spec = changes('pull_request', ['tests/spec/types/a.i'])
+        assert spec['rust'] and spec['check'] and not spec['build'] and not spec['runtime'], spec
+        for notes in (['AGENTS.md'], ['.github/dependabot.yml'], ['.github/workflows/release.yml']):
+            assert changes('pull_request', notes) == {**NONE, 'daily': False}, notes
+        assert changes('pull_request', ['.github/workflows/ci.yml']) == {**EVERY, 'daily': False}
+        assert changes('pull_request', ['.github/actions/devenv/action.yml'])['check']
+        none = plan({**NONE, 'daily': False}, directory / 'none')
+        assert [e['job'] for e in none if e['runs']] == ['plan', 'misc'], none
 
     print('plan and summary counterexamples pass.')
     return 0
