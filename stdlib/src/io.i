@@ -1,5 +1,7 @@
 //// The standard service. A program that prints imports `Io` from
 //// this module and takes it from the environment of its entry point.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#iio--new.
 (
 	Io(..)
 )

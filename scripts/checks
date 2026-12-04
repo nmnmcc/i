@@ -5,7 +5,7 @@
 #
 #   scripts/checks            rust, script-tests, i, js and editors
 #   scripts/checks rust       Rust formatting, Clippy, snippets and the workspace tests
-#                             (rust-lint: formatting, Clippy and snippets; rust-test: the tests)
+#                             (rust-lint: formatting, Clippy, snippets, doc-paths and stability; rust-test: the tests)
 #   scripts/checks budget     the compile-time budget: a clean debug build of the workspace,
 #                             and the builds after a change to crates/ilang-cli and to
 #                             crates/ilang-syntax, each under its time (scripts/budget)
@@ -26,6 +26,10 @@
 #   scripts/checks corpus-integrity
 #                             every review corpus program is the one its inventory
 #                             fingerprint names (scripts/review-corpus integrity); no `i`
+#   scripts/checks stability  every module of stdlib/src has one stability mark in the
+#                             form of std-v3 §4.1 (scripts/check-stability, with its
+#                             counterexamples); the i part also checks that no stable
+#                             export reaches an experimental one, with the checked types
 #   scripts/checks i          the release `i`, and with it the i sources;
 #                             `scripts/dev-new-machine` proves that a copy of
 #                             that `i` still makes, checks, runs and tests a
@@ -91,6 +95,7 @@ rust-lint() {
   cargo clippy --workspace --all-targets --locked -- -D warnings
   snippets
   doc-paths
+  stability
 }
 
 deps() {
@@ -134,6 +139,7 @@ SCRIPT_TESTS_ELSEWHERE=(
   'scripts/check-doc-paths-test doc-paths'
   'scripts/check-doc-modules-test doc-paths'
   'scripts/check-doc-examples-test doc-paths'
+  'scripts/check-stability-test stability'
   'scripts/test-generation i'
   'scripts/ci/plan-summary-test ci.yml:plan'
   'docs/scripts/check-fonts-test docs:check:links'
@@ -198,6 +204,11 @@ corpus-integrity() {
   base=$(python3 -I -c 'import json; print(json.load(open("tests/review/inventory.json"))["compiler_base"])')
   git cat-file -e "$base^{commit}" 2>/dev/null || git fetch --quiet --no-tags --depth=1 origin "$base"
   scripts/review-corpus integrity
+}
+
+stability() {
+  python3 -I scripts/check-stability
+  python3 -I scripts/check-stability-test
 }
 
 # The slowest test targets of ilang-cli, which CI runs in a job of their own (cli-heavy);
@@ -347,9 +358,15 @@ i() {
   # The library's own types, before the long tests. `i fmt` only parses and
   # prints, so a type error in lib/ or stdlib/ would otherwise show up after
   # minutes of tests; this keeps it to the file, line and column it is.
+  # The same check gives the types of the exports, so the stability marks are
+  # checked against them here: no stable export may reach an experimental one.
   if (( first )); then
     echo "checks: i check --project stdlib"
-    "$i" check --project stdlib
+    local types
+    types="$(mktemp)"
+    "$i" check --project stdlib --types >"$types"
+    python3 -I scripts/check-stability --types "$types"
+    rm -f "$types"
   fi
   if (( first )); then
     "$i" fmt --check lib stdlib bench examples
@@ -435,7 +452,7 @@ while [[ ${#parts[@]} -gt 0 ]]; do
   part="${parts[0]}"
   parts=("${parts[@]:1}")
   case "$part" in
-    rust | rust-lint | rust-test | budget | deps | snippets | doc-paths | corpus-integrity | i | js | editors) "$part" ;;
+    rust | rust-lint | rust-test | budget | deps | snippets | doc-paths | stability | corpus-integrity | i | js | editors) "$part" ;;
     script-tests)
       only=()
       while [[ ${#parts[@]} -ge 2 && "${parts[0]}" = --only ]]; do
@@ -444,6 +461,6 @@ while [[ ${#parts[@]} -gt 0 ]]; do
       done
       script-tests "${only[@]}"
       ;;
-    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, deps, snippets, doc-paths, corpus-integrity, script-tests, i, js or editors)" >&2; exit 2 ;;
+    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, deps, snippets, doc-paths, stability, corpus-integrity, script-tests, i, js or editors)" >&2; exit 2 ;;
   esac
 done

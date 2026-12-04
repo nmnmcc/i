@@ -7,6 +7,8 @@
 //// differ under `==`. Use `same_elements` to compare element content. Equal
 //// element lists need not give interchangeable dict keys; use `to_list` as a
 //// key when element equality is required.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#isequence.
 (
 	list = i/list
 	option = (Option, Some, None) = i/option
