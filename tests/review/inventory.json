@@ -17677,7 +17677,7 @@
     },
     {
       "origin": "/tmp/review-std2/full_closed/src/main.i",
-      "sha256": "f8f96f113451620582c763604b485d6b03ef1f2dfaa8aa865d04c81061e26909",
+      "sha256": "868a9f0d2f7387fce40db0f187ee9069f6eb57f26566de0a453db89f820c1035",
       "source": "docs/spec.md §§10–11; review criteria preserved under tools/",
       "case": "review-std2/full_closed"
     },
@@ -17725,13 +17725,13 @@
     },
     {
       "origin": "/tmp/review-std2/replacement/src/main.i",
-      "sha256": "77e89655cc26c475ce929e64f1bd4475c5e9f9523f87a94d029f73c415c23201",
+      "sha256": "dabf868fdf8f31d72b4195a1348cf25d40b0ce73a0ab8a3b61bb5bd817881640",
       "source": "docs/spec.md §§10–11; review criteria preserved under tools/",
       "case": "review-std2/replacement"
     },
     {
       "origin": "/tmp/review-std2/replacement_scope/src/main.i",
-      "sha256": "4f3e85ff3f0cadcf8d5a11fa4ee28ef0b00b8460da9e4a0a645899bd8dce967c",
+      "sha256": "d3975ad24ed606c00bf70f199ce92898a330912a5d02c3a3da72d4bd1647f133",
       "source": "docs/spec.md §§10–11; review criteria preserved under tools/",
       "case": "review-std2/replacement_scope"
     },
