@@ -22,26 +22,21 @@ The library modules above are modules of the **standard library** (§2.1). The t
 
 i is small, and every part of it is what it looks like. A thing that looks like a function is a normal function, and a chain of branches is a function too (§6.12). A binding is a binding wherever it is written, and a parameter group is a pattern matched as a binding matches. Where two forms look the same, they have the same rules, with this exception, where the place of a form decides its rules:
 
-- `x : T` in a parameter item is a type annotation when its branch is the only branch of its shape group, has no guard, and the item has no alternatives, and a test when not (§7.1). So with `v : { Int | String }`, `v |> (x : Int) { x }` is a compile error, but `v |> (x : Int) { x } & (_) { 0 }` is correct.
-
+- `x : T` in a parameter item is a type annotation when its branch is the only branch of its shape group and has no guard, and a test when not (§7.1). So with `v : { Int | String }`, `v |> (x : Int) { x }` is a compile error, but `v |> (x : Int) { x } & (_) { 0 }` is correct.
 
 ## 0. How to read this document
 
 The grammar is in EBNF: `|` is a choice, `[ ]` may be there or not, `{ }` may come zero or more times, and text in quotes is written as it is.
 
-
 In a table, `\|` is how Markdown writes the i symbol `|`.
 
 Inside a type in the rules and in the prose, a capital letter, alone or with a digit, such as `A`, `T`, `E`, `N`, or `P1`, stands for any type, and a lowercase letter, alone or with a digit, such as `a`, `r`, or `b1`, stands for a type variable. A letter followed by an index, `i`, `j`, `k`, `m`, or `n`, as in `Ti`, `Qi`, `ai`, `an`, or `bm`, is that letter with that index, and stands for the same kind of thing as the letter alone. Outside a type, the letters keep the sense that the text gives them: in §4.8, for example, `C` is a constructor, `e` an expression, and `r` an expression or a name. This is notation of this document, not i syntax: in i code, a type variable is an `UpName` that is declared as a type parameter (§4.7), as in `<A>(A) -> A`.
-
 
 These words have a fixed sense in this document:
 
 - **Compile error**: the compiler does not take the program and makes no output.
 - **Stop**: the program ends at once while it is running. The host gets a message (§11.7). In a test, a stop makes that test fail, and the other tests go on.
-
 - **Error**: a value raised through the service `Fail` in place of a normal value (§9.3). An error is not a compile error.
-
 - **Host**: the system that runs the compiled Wasm module, for example a web browser or Wasmtime.
 - **Type constructor**: a type name with a fixed number of parameters. `List` has one parameter; `Int` has none.
 - **Program source**: all modules but the library modules (§2.1). Built-in names (§12) are not in the program source.
@@ -300,7 +295,7 @@ ExportItem = name | UpName [ "(" ".." ")" ] .
 - Every exported name must be defined in this module.
 - If the type of an exported definition, or the expansion of an exported name, uses a type defined in this module, that type must be exported too. If not, it is a compile error. A type that a macro brings in from another module must be exported by that module.
 
-A type bound by an alias pattern (§4.3) is a name with no constructors of its own, so to export it with `(..)` is the same as to export it alone. An exported name or annotation that is dependent on a value is checked after its type is complete, and may not show a labelled type that is not exported. Its source value need not be exported. A read from another module never fixes a weak type of that source (§4.7).
+An exported name or annotation that is dependent on a value is checked after its type is complete, and may not show a labelled type that is not exported. Its source value need not be exported. A read from another module never fixes a weak type of that source (§4.7).
 
 #### Naming rules
 
@@ -480,11 +475,11 @@ IntPart    = int_lit | "{" IntPart "}" .
 - A value type, directly or through names, may not occur in the data of a labelled type, an external or host declaration, or a need. Those types must be complete before inference.
 - A lowercase `name`, or `a.m` with a lowercase `m`, whatever `a` is, followed by `(` is a `TypeCall`: a macro call in the position of a type (§14.5), never a value type or a type application. It is a compile error when its name is not a macro. It is in the grammar, so a type with it is read in full.
 - `A | B` is a union, `A & B` is an intersection, and `A - B` is a difference (§4.4). `-` is stronger than `&`, and `&` is stronger than `|`.
-- `( … )` is a **data type** (§4.1). Its items are `T`, the next position, and `name = T`, a label. Positions come before labels, and a label may not occur twice. `()` is the data type of the empty data. A `:` in a type is a compile error: labels are written `name = T`, and a function type has no parameter names.
-- `( … ) -> R` is a function type whose parameter is that data type. `{ T } -> R` is a function type whose parameter is `T`: every member of `T`, after expanding names, must be a data type, and two members may not have one shape. This is the type of a function with several shapes (§4.6).
+- `( … )` is a **data type** (§4.1). Its items are all positions, `T`, or all labels, `name = T`; one data type does not have both (§4.1). A label may not occur twice. `()` is the data type of the empty data. A `:` in a type is a compile error: labels are written `name = T`, and a function type has no parameter names.
+- `( … ) -> R` is a function type whose parameter is that data type. `{ T } -> R` is a function type whose parameter is `T`: every member of `T`, after expanding names, must be a data type. This is the type of a function with several shapes (§4.6).
 - After every `:` that introduces a type, the grammar reads `Annot`, not `Type`: the annotation ends at any `|` outside brackets (`( )`, `{ }`, `< >`). In an `Annot`, an unbracketed function type also reads `Inter` for its result, recursively, instead of `Union`. Bracket contents read the full `Type` grammar. A union annotation is written `x : { A | B }`; a union result is written `f : (Int) -> { Int | String }`. In `f : (Int) -> Int | String = e`, the `|` ends the annotation, so this is a compile error. `&` and `-` keep their precedence. This one rule applies to declarations (§2.5), pattern annotations (§7.1), and service items (§6.8), whose types are further restricted there. In bit-array value and pattern segments, `:` introduces a `Format`, not a type (§8.1), and this rule does not apply.
 - In type positions that do not follow `:`, a function type goes as far to the right as it can: `(A) -> B | C` gives `B | C`. Type definitions `T = A | B`, `List((Int) -> Int | String)`, and data-type items `(x = Int | String)` are unchanged. `{ }` puts a type in a group: `{ (A) -> B } | C`, `(A) -> { (B) -> C } | D`.
-- `<- N` is the **need** of a function type (§4.6, §9.2). `<- (T1, …, Tn)` lists named service types, in any order; at most one item is `..N`, a row variable. `<- N` with a bare `UpName` is the same as `<- (..N)`, and `N` must be a type parameter in scope. A missing `<-` part means "needs nothing", in every place where a type is written; `<- ()` is not written. Two items with one type constructor are merged as §9.2 says.
+- `<- N` is the **need** of a function type (§4.6, §9.2). `<- (T1, …, Tn)` lists named service types, in any order; at most one item is `..N`, a row variable. A need that is only a row variable is written `<- N`, with a bare `UpName` that must be a type parameter in scope; `<- (..N)` with no other item is a compile error that says to write `<- N`. A missing `<-` part means "needs nothing", in every place where a type is written; `<- ()` is not written. Two items with one type constructor are a compile error (§9.2).
 - `<A, N>` before the parameter part binds type parameters for the rest of that function type (§4.7). `<>` is one token, so an empty list of type parameters cannot be written.
 - `Opaque` is not a type. It is only the right side of a type definition (§4.3).
 - A `{ }` in a type groups exactly one type. For breaks inside it, see §1.7.
@@ -497,7 +492,7 @@ Every type denotes a set of values. The union of two members of one type constru
 
 - Values of different type constructors are never the same.
 - Values of different forms of one type constructor, such as `List(Int)` and `List(String)`, may not be told apart at run time (§7.1).
-- **Data** is a finite map from keys to parts. A key is a position, counting from 0, or a label, a `name`. The **shape** of data is its number of positions and its set of labels. Data of one shape is one type constructor; data of different shapes are different type constructors. `()` is the empty data, of the empty shape.
+- **Data** is a finite map from keys to parts. Its keys are all positions, counting from 0, or all labels, each a `name`; data does not have both. The **shape** of data is its number of positions, or its set of labels. Data of one shape is one type constructor; data of different shapes are different type constructors. `()` is the empty data, of the empty shape.
 - Each labelled type (§4.3) is a type constructor of its own. Its values are never data, and data is never a value of a labelled type.
 - The values of a function type are functions. All function types are one type constructor.
 
@@ -567,35 +562,25 @@ Values are never changed, so a literal type is never made wider: `x = "a"` gives
 
 ```
 TypeDef     = UpName [ TypeHead ] "=" TypeRhs .
-TypeHead    = "(" TypePattern { "," TypePattern } [ "," ] ")" .
+TypeHead    = "(" UpName { "," UpName } [ "," ] ")" .
 TypeRhs     = "Opaque" | Type .
-TypePattern = UpName | "_"
-            | [ name "." ] UpName "(" TypePattern { "," TypePattern } [ "," ] ")"
-            | name "." UpName
-            | "(" [ TPItem { "," TPItem } [ "," ] ] ")" .
-TPItem      = [ name "=" ] TypePattern .
 ```
 
 A type definition has one form, `Name [ (params) ] = right side`. Its kind is decided by the outer written form of the right side, in this order. This is decided before any name is expanded, so it never depends on imports or on what a macro gives there:
 
-1. **Alias pattern.** The right side, after removing groups, is a value type (§3).
-2. **Opaque type.** The right side is the word `Opaque`, not in a group.
-3. **Labelled type with data.** The whole right side is one data type, not in a group.
-4. **Name.** Any other right side.
+1. **Opaque type.** The right side is the word `Opaque`, not in a group.
+2. **Labelled type with data.** The whole right side is one data type, not in a group.
+3. **Name.** Any other right side.
 
-- For kinds 2 to 4 the head is a list of **type parameters**: distinct, unqualified `UpName`s with no arguments, which do not already name an accessible type.
+- The head is a list of **type parameters**: distinct, unqualified `UpName`s with no arguments, which do not already name an accessible type.
 - `T = Opaque` defines a new **opaque type**, a labelled type whose values i code cannot make or take apart. They come from the host (§10), also from `@js` declarations (§10.1.1). `Opaque` in any other place, and a type named `Opaque`, are compile errors.
 - `T = D`, where `D` is a data type, defines a new **labelled type** with the data `D`, and its one **constructor**, also named `T`. The constructor is always the function `{ D } -> T(P1, …)` (§4.6); when `D` is `()`, it is `() -> T`. A type name is not a value: a value of `T` is made by a call of the constructor, as in `Some(1)` and `True()`. The name `T` as a value is the constructor, a function, and may be given like any function, with the type it has: `list.map(xs, Some)` with `xs : List(Int)` gives a `List(Some(Int))`. Two labelled types are different types even when their data is the same. The module defines the constructor name `T` in its space of value names (§2.3).
-- Any other right side defines a **name**: a transparent alias for the type on its right. A name may not occur in its own expansion, directly or through other names or alias patterns. The data of a labelled type is not part of the expansion of a name, so a name may reach itself through the data of a labelled type: `Tree(A) = Leaf | Node(A)` with `Node(A) = (Tree(A), A, Tree(A))` and `Leaf = ()` is correct, but `T = List(T)` is not.
+- Any other right side defines a **name**: a transparent alias for the type on its right. A name may not occur in its own expansion, directly or through other names. The data of a labelled type is not part of the expansion of a name, so a name may reach itself through the data of a labelled type: `Tree(A) = Leaf | Node(A)` with `Node(A) = (Tree(A), A, Tree(A))` and `Leaf = ()` is correct, but `T = List(T)` is not.
 - In a name, every parameter must be used, and every type parameter on the right must be a parameter of the head. In a labelled type, a parameter need not be used. §4.5 rule 6 says how the parameters of a labelled type and of an opaque type change.
-- A **sum** is a name for a union, or a labelled type whose data is one item of a union type. Its members may be any types, labelled or not, also built-in types and data types. Values of a sum are told apart by type tests and constructor patterns (§7.1), so every two members of a sum must have different type constructors (§4.4). Members that would share a type constructor are each wrapped in a labelled type. One labelled type may be a member of several sums.
+- A **sum** is a name for a union, or a labelled type whose data is one item of a union type. Its members may be any types, labelled or not, also built-in types and data types. Values of a sum are told apart by type tests and constructor patterns (§7.1), so the written members of a sum are checked before they are merged (§4.4): after names are expanded, every two of them must have different type constructors, or it is a compile error at the definition. For this check, as for a type test, all function types are one type constructor, and all opaque types are one type constructor; members of `Int`, or of `String`, are one member (§4.4), and a type variable is not checked. So `S = Wrap(Int) | Wrap(String)`, `P = (Int, Int) | (String, String)`, and a sum of two opaque types are compile errors. Members that would share a type constructor are each wrapped in a labelled type. One labelled type may be a member of several sums.
 - `{ D }`, a data type in a group, is a name for that data type: `Point = { (Int, Int) }` makes `Point` mean `(Int, Int)`, while `Pair = (Int, Int)` makes a new labelled type.
-- In an alias pattern, the unqualified head names an existing type, with the written arity; the item does not define that head. It may be a labelled or built-in type, or a name expanding to one named type or data type. In a head name each parameter is used at most once, only as a named argument or a data part. Constant subtrees of that name require an equal, fully determined source part.
-- A bare unqualified UpName in a pattern always defines a new zero-parameter name. Its part of the source type must be fully determined (§4.7). It may not duplicate a definition or conflict with an imported or built-in type. It never tests an existing type with that name.
-- `_` in an alias pattern skips a part and binds nothing; it is not an inference hole. For a new read after source completion, the whole source type must first be closed (§4.7); a skip cannot hide an open argument from that check. Elsewhere in a type, `_` remains a hole. Shared type variables remain shared even if one occurrence is skipped.
-- A named pattern with arguments, or a qualified named pattern, requires exactly one member with that type constructor and matches its arguments. A data pattern requires one member that is data of the same shape and matches its parts at their keys. No union member is discarded to make a match. A mismatch is a compile error. Function, literal, union, intersection, difference, value-type and macro-call patterns are compile errors.
-- Every pattern and every value-dependent name is checked, also when unused. Its demands are processed at the completion of their source (§4.7), and its results are assembled after its name dependencies are complete. A new read after source completion follows the closed-source rule in §4.7. A definition read may not choose an instance of a generalized variable to make its pattern fit.
-- Blocks have no type definitions. An item beginning with `(` is a value binding; `m.T(…) = v` is also a value binding under §2.2. Import `T` to use it as an alias-pattern head.
+- A name whose right side has a value type (§3) is a **value-dependent name**: `Size = size` names the type of the value `size`. Every value-dependent name is checked, also when unused. Its demands are processed at the completion of their source (§4.7), and its result is assembled after its name dependencies are complete. A new read after source completion follows the closed-source rule in §4.7. A definition read may not choose an instance of a generalized variable.
+- Blocks have no type definitions. An item beginning with `(` is a value binding; `m.T(…) = v` is also a value binding under §2.2.
 
 ```i
 Some(A) = (A)
@@ -612,7 +597,7 @@ size = Codec(
 	decode = (s) { string.length(s) },
 	encode = (n : Int) { int.to_string(n) },
 )
-Codec(Size, _) = size
+SizeCodec = size
 ```
 
 A type application must leave every occurrence in its definition well formed.
@@ -623,7 +608,7 @@ type a valid need. Check this requirement on each instance, including unused
 type definitions, before solving value-subtyping constraints. The type-parameter
 uses themselves obey §4.7.
 
-Here `Pair(Int, Int)` is a labelled type, not `(Int, Int)`; `Point` is `(Int, Int)`; and the alias pattern makes `Size` the type `Int`, leaving the `encode` part unread.
+Here `Pair(Int, Int)` is a labelled type, not `(Int, Int)`; `Point` is `(Int, Int)`; and `SizeCodec` is the type of `size`, `Codec(Int, Int)`.
 
 With the prelude's `Bool = True | False` (§4.2), a value of `Bool` is a call of `True` or `False`, in patterns too:
 
@@ -706,7 +691,7 @@ Two types are **equal** when each is a subtype of the other. A value of a subtyp
 
 The function type `{ D } <- N -> A` has one parameter, the complete argument data type `D`; a **need** `N` after `<-`, the services that it takes from where it is called (§9.2); and a **value** `A` after `->`, the type of the value that it gives back. Errors are the need entry `Fail(E)` (§9.3), so `Effect<A, E, R>` of Effect-TS is `() <- (..R, Fail(E)) -> A`. With no `<-` part, the function needs nothing (§3).
 
-The shape of `D` is part of the type: its positions and its labels. There is no currying and there are no default parameters. `{ D1 | … | Dn } <- N -> A`, where the `Di` have different shapes, is the type of a function with several shapes (§6.12): calling it with data of the shape of `Di` needs that data to be in `Di`, and gives `A`. Such a type is a subtype of each of its shapes, `{ (Int) | (Int, Int) } -> R <: (Int) -> R`, so a function with several shapes may be given where a function of one of them is needed.
+The shape of `D` is part of the type: its number of positions, or its labels. There is no currying and there are no default parameters. `{ D1 | … | Dn } <- N -> A`, where the `Di` have different shapes, is the type of a function with several shapes (§6.12): calling it with data of the shape of `Di` needs that data to be in `Di`, and gives `A`. Such a type is a subtype of each of its shapes, `{ (Int) | (Int, Int) } -> R <: (Int) -> R`, so a function with several shapes may be given where a function of one of them is needed.
 
 When a metavariable already denotes complete argument data, braces put that
 type in a group; parentheses would add a position. Thus with `D = (Int, Int)`,
@@ -755,7 +740,7 @@ Types are worked out by inference with subtypes (algebraic subtyping).
 
 **Type parameters.**
 
-- A function expression may begin with `<A, N, …>` before its parameter group (§6.8), and a function type may begin with it before its parameter part (§3). The names are distinct unqualified `UpName`s that do not name a type that may be written with no module name in the module (a type of the module, an imported `UpName`, or a built-in type). A type definition declares type parameters in its head (§4.3). The parts of an alias pattern are not type parameters: its bare UpNames define names.
+- A function expression may begin with `<A, N, …>` before its parameter group (§6.8), and a function type may begin with it before its parameter part (§3). The names are distinct unqualified `UpName`s that do not name a type that may be written with no module name in the module (a type of the module, an imported `UpName`, or a built-in type). A type definition declares type parameters in its head (§4.3).
 - On a function expression, the type parameters may be used in its parameter group, its service pattern, its `->` part and its body, also in nested functions and annotations there. On a function type, they may be used in the rest of that type.
 - A type parameter used where a need is written (`<- N`, `<- (..N, …)`) is a **row variable**: it stands for a whole set of services. Any other use makes it an ordinary type variable. Using one name both ways is a compile error.
 - On a function expression, a type parameter is a type variable of that function, and it is generalized with it. Inference may add to the result type: `id = <A>(x : A) -> A { 1 }` is correct, and a call `id("s")` has the known type `"s" | 1`.
@@ -777,14 +762,14 @@ Types are worked out by inference with subtypes (algebraic subtyping).
 **Reading types of values.**
 
 - In an annotation, a completed generalized value is read as a fresh instance of its scheme (§4.8 rule 3), separately for each occurrence. A parameter name or local monomorphic value shares its one type. Generalized local schemes also keep their non-general variables shared. A completed top-level value uses its fixed non-general parts; reading an unfixed part is a compile error. Reading through a local does not copy such a part or allow a name to escape from it. A value type never generalizes its source or its annotated binder.
-- In a name or alias pattern, every used value-derived part must be closed: it has no generalized variable, unresolved type variable, unknown top type or hole. The name's own declared parameters remain parameters. A skip demands no contents, but the shapes needed to reach the used parts must also be determined.
+- In a value-dependent name (§4.3), every value-derived part must be closed: it has no generalized variable, unresolved type variable, unknown top type or hole. The name's own declared parameters remain parameters.
 - A top-level value's group has one **completion point**, after its values are typed and linked and its generalization is decided. All value-type demands written in its own module are collected before inference, including annotation reads and unused type definitions. An annotation read takes part in fixation like a name read; its quantified parts still use fresh scheme instances. Ordinary group checks finish first. All demands at this completion point read one unchanged snapshot and are checked in one batch before any permanent name is published. At this point their weak parts are fixed as follows. A demand in another module never fixes them.
 - For a demanded non-general variable, collect all types that come to it, including through variable relationships. Put them together by union, replacing the non-general variables needed inside them by their fixed types. Pure cycles of variable relationships count once. A structural recursive type, an unfilled part, a generalized variable needed inside this replacement, or a part that cannot be made closed is a compile error. An explicit closed `Never` is allowed; the absence of any information does not invent `Never`. Literal types are never widened.
-- Fixing adds both subtype constraints between the variable and the resulting closed type, keeping every previous constraint. Every needed variable is fixed together, and the usual occurs and place rules apply. If these equations cannot hold, it is a compile error. Pattern shape checks use the original argument variables, so skipping a distinct argument leaves it shared and unfixed. The pattern cannot supply a type to fill an unknown.
+- Fixing adds both subtype constraints between the variable and the resulting closed type, keeping every previous constraint. Every needed variable is fixed together, and the usual occurs and place rules apply. If these equations cannot hold, it is a compile error. A name cannot supply a type to fill an unknown.
 - A group that constrains an earlier non-general variable that was not fixed cannot fix its own non-general parts. A demanded part carrying such an earlier variable also cannot be fixed. This conservative rule makes the result independent of unrelated groups' inference order.
 - From then on, later uses must agree with each fixed part. A use that would widen it incompatibly is a type error with a note at the place that fixed it. Write a wider annotation at the source when needed. For example, reading `r = task.ref(1)` may fix its invariant argument to `1`; write `r : Ref(Int) = task.ref(1)` to allow other Int values.
-- In another module, or when a new definition read is performed by a later group, an alias pattern or other permanent value-derived definition must start from a wholly closed completed source type. A fixed component behind an open enclosing type is not sufficient, even when the open arguments are skipped. This read adds no constraints to the source. If the source remains open, the error says to use the closed name made by its source module and to export it when needed. Annotation instantiation and current-group local monotype sharing keep their rules above. Adding foreign fixation demands cannot change the source module's completion result. Ordinary expression constraints and local monomorphic sharing remain shared as elsewhere in this section; this rule does not fix the display of every uncompleted weak part.
-- A permanent name denotes the completed closed part. It does not change when later bindings are checked. A same-module top-level pattern is handled at its source's completion, regardless of where the item is written. Names with several sources assemble already closed per-source results, not saved partial source types. Definitions are completed before their dependents. Importing or using the closed name later does not read its source value again.
+- In another module, or when a new definition read is performed by a later group, a value-dependent name must start from a wholly closed completed source type. A fixed component behind an open enclosing type is not sufficient. This read adds no constraints to the source. If the source remains open, the error says to define a closed name (§4.3) in the source module, with its type written in full, and to export it. A value-dependent name cannot be that name, because it completes its source. Annotation instantiation and current-group local monotype sharing keep their rules above. Adding foreign fixation demands cannot change the source module's completion result. Ordinary expression constraints and local monomorphic sharing remain shared as elsewhere in this section; this rule does not fix the display of every uncompleted weak part.
+- A permanent name denotes the completed closed part. It does not change when later bindings are checked. A value-dependent name of the same module is handled at its source's completion, regardless of where the item is written. Names with several sources assemble already closed per-source results, not saved partial source types. Definitions are completed before their dependents. Importing or using the closed name later does not read its source value again.
 - The whole annotation after value types and names are read must obey §4.4's rules of places. A value-type spelling does not hide variable members from that check.
 
 ### 4.8 Typing rules
@@ -803,25 +788,25 @@ Types are worked out by inference with subtypes (algebraic subtyping).
 8. **Operators** are not functions. Each has the types of §6.9. `a |> f(b)` has the type of `f(a, b)`.
 9. **Blocks.** `{ s1 … sn e }` has the type of `e`, with the names bound by `s1 … sn` (§6.10). The need of a block is the merge of the needs of its statements and of `e`.
 10. **Bindings.** For `p = e` with `e : A`: `p` is fitted to `A` (below). If `p` may fail for `A` (§7.3), then `Assert` is in `N`.
-11. **Groups.** This rule is for a shape group of a chain (§6.12) with more than one branch or with a guard. Let it be called with data of type `B`: in a match `e |> C` with `e : A`, the one-position data `(A)`; in a call, the argument data type. The parameter patterns (each alternative of `|` counts) are looked at by **place**. The top place is the argument data. Below a pattern at a place, its parts are at places of their own: the part under each key of a data pattern, the part under each key of a constructor's data, and the parts and the rest of a list. Places below different constructors are different places. At each place, let `B` be the type of the values there (the argument data at the top place, and else the part type of the pattern type above it), and let `P` be the union of the pattern types (below) of the patterns at that place that are not catch-alls. Patterns at one place with the same type constructor use the same new type variables, so `Ok(v)` and `Error(e)` at one place give `Ok(b1) | Error(b2)`, and `Some(v)` and `None()` give `Some(b) | None`. A type test `x : T` at a place also needs `B <: T | r - T`, with a new type variable `r`: it takes every value whose type constructor is that of a member of `T`, and that, for a member of `Int` or `String`, is in the value set of that member (§7.1), so those values must be in `T`. So `v |> (x : Box(Int)) { … } & (y : Box(String)) { … }` with `v : Box(Int | String)` is a compile error. A data or constructor pattern with `..` counts as having a catch-all at the places of the keys that it leaves out. If some branch without a guard has a catch-all at that place or at a place above it, then `B <: P | r - P`, with a new type variable `r`: a value that no pattern takes may still come there. If not, then `B <: P`. So a group with only literal branches and no catch-all takes only those values: `(0) { "zero" } & (1) { "one" }` has the type `(0 | 1) -> "one" | "zero"`. When `B <: P` is false only because of `Int` or `String` values that no literal of `P` takes, §7.4 says which errors are given. A catch-all at a place gets the type of rule 12. Every guard has the type `Bool`, each branch body has its own type `Ri`, and the need of every guard and body is part of the need `N` of the chain. The group has the type `{ B } <- N -> R1 | … | Rn`, and a match has the type `R1 | … | Rn`. Making the chain needs nothing, as for a function in rule 4. Coverage (§7.4) is checked with the types that inference finds.
+11. **Groups.** This rule is for a shape group of a chain (§6.12) with more than one branch or with a guard. Let it be called with data of type `B`: in a match `e |> C` with `e : A`, the one-position data `(A)`; in a call, the argument data type. The parameter patterns (each alternative of `|` counts) are looked at by **place**. The top place is the argument data. Below a pattern at a place, its parts are at places of their own: the part under each key of a data pattern, the part under each key of a constructor's data, and the parts and the rest of a list. Places below different constructors are different places. At each place, let `B` be the type of the values there (the argument data at the top place, and else the part type of the pattern type above it), and let `P` be the union of the pattern types (below) of the patterns at that place that are not catch-alls. Patterns at one place with the same type constructor use the same new type variables, so `Ok(v)` and `Error(e)` at one place give `Ok(b1) | Error(b2)`, and `Some(v)` and `None()` give `Some(b) | None`. A type test `x : T` at a place also needs `B <: T | r - T`, with a new type variable `r`: it takes every value whose type constructor is that of a member of `T`, and that, for a member of `Int` or `String`, is in the value set of that member (§7.1), so those values must be in `T`. So `v |> (x : Box(Int)) { … } & (y : Box(String)) { … }` with `v : Box(Int | String)` is a compile error. A constructor pattern with `..` counts as having a catch-all at the places of the keys that it leaves out. If some branch without a guard has a catch-all at that place or at a place above it, then `B <: P | r - P`, with a new type variable `r`: a value that no pattern takes may still come there. If not, then `B <: P`. So a group with only literal branches and no catch-all takes only those values: `(0) { "zero" } & (1) { "one" }` has the type `(0 | 1) -> "one" | "zero"`. When `B <: P` is false only because of `Int` or `String` values that no literal of `P` takes, §7.4 says which errors are given. A catch-all at a place gets the type of rule 12. Every guard has the type `Bool`, each branch body has its own type `Ri`, and the need of every guard and body is part of the need `N` of the chain. The group has the type `{ B } <- N -> R1 | … | Rn`, and a match has the type `R1 | … | Rn`. Making the chain needs nothing, as for a function in rule 4. Coverage (§7.4) is checked with the types that inference finds.
 
     A group with one branch and no guard is not typed by this rule. It is the function of rule 4: its parameter group is fitted to the parameter type (below), it is not checked for coverage, and `Assert` is in its need when the pattern may fail. A match `s |> (p) { e }` with such a chain is typed as the binding `p = s` followed by `e` (rule 10), with the one difference that `p` is not generalized, as a parameter is not. So the subject `s` gets the expected type that a binding gives its value (below).
 
 12. **Narrowing.** Let a catch-all be at some place in a parameter pattern of a group, and let `B` be the type of the values at that place. A type constructor `T` is **taken** at that place when every value that the branch's pattern matches, with a value of `T` at that place, is matched by an earlier branch of the group without a guard. In the same way, a value `v` of an earlier `Int` or `String` literal pattern at that place, and a member of the type of an earlier type test at that place, is **taken** when every value that the pattern matches with it at that place is matched by an earlier branch without a guard. The catch-all gets the type `B - H`, where `H` is the union of the taken members: each taken type constructor with new type variables as its arguments, the literal type of each taken value, and each taken member of a type test. So in `s |> ("a") { 0 } & (rest) { f(rest) }` with `s : String`, `rest` gets `String - "a"`. Guarded branches take nothing.
-13. **Keys.** For `v.k` and `v.f`, `v` must have a known type or a structural hint (below), and every member of it must be data with that key, or a labelled type whose data has that key and whose constructor may be used here (§2.4). The inferred result is the union of those parts with the type arguments from the corresponding bound forms, or the constructor-pattern arguments already supplied by §7.5. The inferred type of `v`, using its branch-local view when there is one (§7.5), must fit the bound. If not, it is a compile error. The bound takes all Int and String values at covariant places, removes exclusions of only some of those values there, and takes fresh holes at noncovariant places. Use this bound also when a known function type constrains a call. Known key results are obtained separately from the original known facts, not by narrowing the inferred result to them. A known type may have fewer values than the inferred type: after `x = "a" = s` with `s : String`, `x` has the type `String` and the known type `"a"`, and `(x, 0).0` is correct.
+13. **Keys.** For `v.k` and `v.f`, `v` must have a known type or a structural hint (below), and every member of it must be data with that key, or a labelled type whose data has that key and whose constructor may be used here (§2.4). The inferred result is the union of those parts with the type arguments from the corresponding bound forms, or the constructor-pattern arguments already supplied by §7.5. The inferred type of `v`, using its branch-local view when there is one (§7.5), must fit the bound. If not, it is a compile error. The bound takes all Int and String values at covariant places, removes exclusions of only some of those values there, and takes fresh holes at noncovariant places. Use this bound also when a known function type constrains a call. Known key results are obtained separately from the original known facts, not by narrowing the inferred result to them. A known type may have fewer values than the inferred type: after `[x = "a"] = xs` with `xs : List(String)`, `x` has the type `String` and the known type `"a"`, and `(x, 0).0` is correct.
 14. **Generalization.** A binding whose value is a direct value is generalized (§4.7) after its value is typed. Other bindings and parameter groups are not.
 
 A **catch-all** is a `name`, a discard, or a conjunction `p1 = … = pk` whose parts are all catch-alls.
 
 To **fit** a pattern `q` to a type `B`, in a binding or in the parameter group of a group with one branch and no guard: if `q` is a catch-all, its names get `B`. If not, `B <: Q`, where `Q` is the pattern type of `q`, and the parts of `q` are fitted to the parts of `Q` given below. A constructor pattern `C(…)` with pattern type `Q` needs only `B <: Q | r - Q`, with a new type variable `r`: it may fail, and when the known type of the value is disjoint from `Q` the compiler warns that it can never match. Fitting never adds `Assert` by itself; rule 4 and rule 10 do. In any other group, rules 11 and 12 take the place of fitting.
 
-Alternatives `q1 | … | qn` may occur in a parameter item of any shape group (§7.1). Their pattern domain is the union of the alternatives' domains; successful matching may use any alternative. The binder requirements are those of §7.1. If one alternative is a catch-all, the names get `B`. If not, `B <: Q1 | … | Qn`, where `Qi` is the pattern type of `qi`, and alternatives with the same type constructor use the same new type variables. The parts of each `qi` are fitted to the parts of its `Qi`, and a name gets the union of its types in the alternatives (§7.2). In alternatives, `x : T` is a test, not a type annotation (§7.1), so `T` may not have a type variable as a member. The alternatives may fail for `B` when together they do not match every value of `B` (§7.3); then `Assert` is in the need of the function (rule 4).
+Alternatives `q1 | … | qn` may occur in a parameter item of any shape group (§7.1). Their pattern domain is the union of the alternatives' domains; successful matching may use any alternative. The binder requirements are those of §7.1. If one alternative is a catch-all, the names get `B`. If not, `B <: Q1 | … | Qn`, where `Qi` is the pattern type of `qi`, and alternatives with the same type constructor use the same new type variables. The parts of each `qi` are fitted to the parts of its `Qi`, and a name gets the union of its types in the alternatives (§7.2). At run time an alternative `x : T` tests the value (§7.1), so `T` may not have a type variable as a member, also where the group is fitted. The alternatives may fail for `B` when together they do not match every value of `B` (§7.3); then `Assert` is in the need of the function (rule 4).
 
 The **pattern type** of a pattern that is not a catch-all, and its parts, are:
 
-- A literal of `Int` or `String`, also `-` and an integer literal: in a group typed by rule 11, its literal type (§4.2); where it is fitted, `Int` or `String`, so that every value of that type may come there and the pattern may fail (§7.3). At a place whose type is shared with another place, or inside one, also `Int` or `String`: an item of a list pattern, because all the items of a list have one type, and a key of a constructor whose written data has a type parameter that occurs more than once in it (counting through names), as both parts of `Twin(A) = (A, A)`, and the parts of the data of `W(A) = ((A, A))`. A literal type at one such place would be a type for all of them. So when that type is not written and does not come from the subject, a group that matches those places only with literals is not covered (§7.4): `(xs) { xs |> ([]) { 0 } & (["a", ..]) { 1 } & (["b", ..]) { 2 } }` gives `xs` the type `List(String)`, and the error names a value such as `[""]`. With `(xs : List("a" | "b"))` written, the same chain is covered. A float literal: `Float`.
+- A literal of `Int` or `String`, also `-` and an integer literal: its literal type (§4.2), in a group typed by rule 11 and where it is fitted. At a place whose type is shared with another place, or inside one, `Int` or `String`: an item of a list pattern, because all the items of a list have one type, and a key of a constructor whose written data has a type parameter that occurs more than once in it (counting through names), as both parts of `Twin(A) = (A, A)`, and the parts of the data of `W(A) = ((A, A))`. A literal type at one such place would be a type for all of them. So when that type is not written and does not come from the subject, a group that matches those places only with literals is not covered (§7.4): `(xs) { xs |> ([]) { 0 } & (["a", ..]) { 1 } & (["b", ..]) { 2 } }` gives `xs` the type `List(String)`, and the error names a value such as `[""]`. With `(xs : List("a" | "b"))` written, the same chain is covered. A float literal: `Float`.
 - `C(…)`: `C(b1, …, bm)`, the labelled type `C` with a new type variable for each type parameter. The part for each item is the part of its data type at that item's key, with these variables.
-- A data pattern: the data type of its shape, with a new type variable at each key. The part for each item is the variable at its key; a rest `..r` gets the data type of the remaining keys of the unique known shape (§7.1).
+- A data pattern: the data type of its shape, with a new type variable at each key. The part for each item is the variable at its key.
 - `[p1, …, pn]` and `[p1, …, pn, ..r]`: `List(b)`, with a new type variable. The part for each `pi` is `b`, and `r` gets `List(b)`.
 - `"lit" <> r`, `r <> "lit"`, and `"a" <> r <> "b"`: `String`, and `r` gets `String`.
 - A bit array pattern: `BitArray`. The parts get the types of their formats (§8.2). A literal value in a segment also has the type of its format, not its literal type.
@@ -839,7 +824,7 @@ f = (d : (a = Int, b = String)) {
 main = () { f((a = 1, b = "s")) }
 ```
 
-Here `a` is a bound value, and `q` has the known type `Int`. For `x = "a" = s` with `s : String`, `x`'s inferred type is `String` even though its known type is `"a"`; an annotation naming `x` uses `String`.
+Here `a` is a bound value, and `q` has the known type `Int`. For `[x = "a"] = xs` with `xs : List(String)`, `x`'s inferred type is `String` even though its known type is `"a"`; an annotation naming `x` uses `String`.
 
 The parts of data are covariant in the hidden-input and structural-hint operations below; invariant arguments inside them still count in both directions. An item written in a data literal gets the matching expected part, when guaranteed. The base of a spread gets no expected type.
 
@@ -870,7 +855,7 @@ The **known type** `K(e)` of an expression is found from the parts of the expres
 - `v.f` and `v.k` have the part type of rule 13, when it has no type variable that is not put in.
 - A block has the known type of its last expression.
 - In a match `e |> C`, every parameter pattern of the one-position group of `C` is a pattern fitted to a value with the known type of `e` (below), also when the group has one branch and no guard. So with `opt : Option(User)`, `opt |> (Some(u)) { u.name }` is correct, as `Some(u) = opt` followed by `u.name` is.
-- **Names in patterns**: when a pattern `q` is fitted to a value with a known type `B`: a catch-all gets `B`, less the members that rule 12 takes out. If `q` is not a catch-all, take the one member of `B` with the type constructor of `Q`; for a literal pattern with the value `v`, only that value, if the member has it: `B & v`, with `v` the literal type of the value (not `B & Q`, because where a pattern is fitted `Q` is the whole `Int` or `String`); if there is not exactly one, the names of `q` get no known type. The parts of `q` then have the known part types of that member, with its type arguments put in; the binder `r` of a string prefix, suffix, or combined pattern has the known type `String`, all its values, because the known type of the whole value says nothing about its remaining part. A name part of a conjunction gets that member. The name `x` of `x : T` gets `T`, whatever the value.
+- **Names in patterns**: when a pattern `q` is fitted to a value with a known type `B`: a catch-all gets `B`, less the members that rule 12 takes out. If `q` is not a catch-all, take the one member of `B` with the type constructor of `Q`; for a literal pattern with the value `v`, only that value, if the member has it: `B & v`, with `v` the literal type of the value (not `B & Q`, because at a shared place `Q` is the whole `Int` or `String`); if there is not exactly one, the names of `q` get no known type. The parts of `q` then have the known part types of that member, with its type arguments put in; the binder `r` of a string prefix, suffix, or combined pattern has the known type `String`, all its values, because the known type of the whole value says nothing about its remaining part. A name part of a conjunction gets that member. The name `x` of `x : T` gets `T`, whatever the value.
 
 So `(u) { u.name }` needs a type, `(u : User) { u.name }`, but with `opt : Option(User)`, `opt |> (Some(u)) { u.name } & (None()) { "" }` is correct.
 
@@ -879,7 +864,7 @@ So `(u) { u.name }` needs a type, `(u : User) { u.name }`, but with `opt : Optio
 - Built-in names (§12) may be used in every module. Imported names and top-level names may cover them.
 - A top-level name may be used anywhere in its module (§2.5).
 - A local name may be used from the next statement to the end of its block. When the value of its binding is a direct value, it may also be used inside the function bodies in that value (§6.10). The names of a parameter group, and of a service pattern, may be used in the guard and the body of their branch. `( )` makes no scope: the items of data are worked out in the scope around it, and a label is not a name.
-- A type parameter of a function (§4.7) may be used in that function, or in the rest of that function type. A type parameter of a type definition may be used in that definition (§4.3). An alias pattern has no type parameters; its binders are types of the module.
+- A type parameter of a function (§4.7) may be used in that function, or in the rest of that function type. A type parameter of a type definition may be used in that definition (§4.3).
 - A local name may cover an outer name with the same name, and an earlier binding in the same block.
 - A `discard` makes no name.
 
@@ -940,9 +925,9 @@ The type of an integer literal is its literal type (§4.2): `1` has the type `1`
 
 ### 6.4 Data
 
-`( … )` in an expression makes data (§4.1). Its items are `e`, the next position, counting from 0; `name = e`, a label; and `..e`, a spread. The type of the data is the data type with the type of each item at its key. Positions come before labels, and a label may not be given twice.
+`( … )` in an expression makes data (§4.1). Its items are `e`, the next position, counting from 0; `name = e`, a label; and `..e`, a spread. One data has positions or labels, not both, so its items, with the keys of its spreads, are all positions or all labels. The type of the data is the data type with the type of each item at its key. A label may not be given twice.
 
-- A spread `..e` needs a known type of `e` (§4.8) with exactly one member, which is a data type, or a labelled type whose constructor may be used here (§2.4). Its positions come next in the numbering, and its labels are added. A labelled item written after a spread may replace a label of that spread; any other repeated key is a compile error.
+- A spread `..e` needs a known type of `e` (§4.8) with exactly one member, which is a data type, or a labelled type whose constructor may be used here (§2.4). Its keys are of the same kind as the other items. Positions of a spread come next in the numbering; labels of a spread are added. A labelled item written after a spread may replace a label of that spread; any other repeated key is a compile error.
 - `( )` is not a scope: the items are worked out in the scope around the data, in the order written, and a label makes no name. So `(w = h, h = w)` swaps the outer `w` and `h`.
 - `()` is the empty data. `(e)` is data with one position; it is not `e`. `{ e }` puts an expression in a group (§6.10).
 - `d.k`, where `k` is a decimal, reads position `k`; `d.f` reads the label `f` (§4.8 rule 13).
@@ -979,7 +964,7 @@ Writing `main = () { zero () }` is a call of `zero`, not two statements. The sam
 `<A, N>(p1, …) <- (x : T, …) -> R { body }` is a function value. Every part but the parameter group and the body may be left out.
 
 - The **parameter group** `( … )` is a data pattern (§6.11). Its shape is the shape of the function.
-- The **service pattern** after `<-` names the services that the function itself uses: each item `x : T` binds `x` to the service whose key is the named type `T` (§9.2), and the type is required. It reads `Annot` after `:` (§3), restricted to a `NamedType`; a union or function type is not a service key. `..env : N` binds a row value containing exactly the services described by `N`, excluding the explicitly named service keys (§9.2); it is the last item, at most once, and `N` must be a type parameter of the function. A service pattern has no labels, no guard and no alternatives, and is not part of the shape. `<- ()` is a compile error: a function that takes no service writes no `<-` part.
+- The **service pattern** after `<-` names the services that the function itself uses: each item `x : T` binds `x` to the service whose key is the named type `T` (§9.2), and the type is required. It reads `Annot` after `:` (§3), restricted to a `NamedType`; a union or function type is not a service key. `..env : N` binds a row value containing exactly the services described by `N`, excluding the explicitly named service keys (§9.2); it is there at most once, in any place, because order does not count (§9.2), and `N` must be a type parameter of the function. A service pattern has no labels, no guard and no alternatives, and is not part of the shape. `<- ()` is a compile error: a function that takes no service writes no `<-` part.
 - Capturing a row projects the received services to its row type. A row value retains no other services through an ambient environment or a backing pointer. Providing it restores exactly those services.
 - The **`->` part** is the type of the value the function gives. When it is left out, the value is inferred.
 - **Type parameters** `<A, N>` are in scope in the whole function (§4.7).
@@ -1009,7 +994,7 @@ The operators take values of literal types, because these are subtypes of `Int` 
 The unary operators `-` (Int) and `-.` (Float) are stronger than all binary operators. Calls, `.f`, and `.k` are stronger still. There is no operator for "not"; the function `core.not` (§13) does this.
 
 - Int and Float have different operators. One is never changed into the other without a function such as `core.to_float` (§13).
-- `a |> f` is `f(a)`, passing the one-position data `(a)`. `a |> f(b, port = 1)` is `f(a, b, port = 1)`: `a` is put in as position 0. `a |> f(..t)` is `f(a, ..t)`. The right side of `|>` must be a name, a call, or a chain (§6.12); anything else is a compile error that suggests a group. `|>` is weaker than every operator but `<-`, so its whole left side is its left operand: `a == b |> f` is `{ a == b } |> f`, and `x |> g == 2` is a compile error.
+- `a |> f` is `f(a)`, passing the one-position data `(a)`. `a |> f(b)` is `f(a, b)`: `a` is put in as position 0, so the data after `|>` has positions, not labels. `a |> f(..t)` is `f(a, ..t)`. The right side of `|>` must be a name, a call, or a chain (§6.12); anything else is a compile error that suggests a group. `|>` is weaker than every operator but `<-`, so its whole left side is its left operand: `a == b |> f` is `{ a == b } |> f`, and `x |> g == 2` is a compile error.
 - `e |> C`, where `C` is a chain, is a match (§6.12).
 - `e <- s` works out `e` with the services `s` provided (§9.2). Its left operand is the whole expression to its left, and its right operand is one postfix expression: `a + f(x) <- (s)` provides to `a + f(x)`, `x |> g <- (s)` provides to `x |> g`, and `e <- (s) + 1` is a compile error. A group provides to a part: `a + { f(x) <- (s) }`.
 - When both sides of `==` or `!=` have known types (§4.8), and these are disjoint (§4.5 rule 3), the compiler gives warning W0503, showing both types: the two sides can never be equal. The comparison is well defined and has type `Bool`: `==` is always `False` and `!=` is always `True`. A member of a known type that is `_` or a type variable is never disjoint from anything. Literal types count. So `1 == "a"`, `1 == 2`, `1 != 2`, `"a" == "b"`, `x == "b"` after `x = "a"`, and `(s : String) { s == 1 }` give the warning, but `(s : String) { s == "a" }`, `(m : { "a" | "b" }) { m == "b" }`, `x == ()` with `x : { Int | () }`, `[1] == []`, `a == b` with a type variable, and `(s) { s == 1 }` do not. Only the top members of the two types are compared (§4.5 rule 3), so `(1, 2) == (3, 4)` and `Some(1) == Some(2)` give no warning, though they are always `False`. Literal types are not widened. The warning adds no narrowing fact. A guard `? x == 2` with `x : 1` is always false; coverage treats it as any guard (§7.4). What `==` does is in §11.4.
@@ -1039,8 +1024,8 @@ fact = (0) { 1 } & (n : Int) { n * fact(n - 1) }
 
 A function's parameter group is a data pattern (§7). When the function is called, the argument data is matched with it as in a binding (§6.10), but its names are not generalized (§4.7): the names of the pattern may be used in the guard and the body, and a pattern that may fail reports to `Assert`.
 
-- An item `p` is a positional item; an item `label = p` matches the part under `label`. `(name : T)` is a positional item that binds `name`; labels are given only by `label = p`.
-- The parameter group has no rest `..` at its top: the shape of a function is fixed by its written group. Rest is allowed in nested data patterns.
+- An item `p` is a positional item; an item `label = p` matches the part under `label`. A parameter group has only positional items or only labelled items (§7.1). `(name : T)` is a positional item that binds `name`; labels are given only by `label = p`.
+- The parameter group, as every data pattern, has no rest `..` (§7.1): the shape of a function is fixed by its written group.
 - `(port = 80)` in a parameter group says that the label `port` must have the value `80`; there are no default parameters. Optional parts are written as branches of different shapes (§6.12).
 - The names of one parameter group may not be bound twice, and its labels are distinct.
 - A group may end with a guard `? e` (§6.12).
@@ -1064,9 +1049,9 @@ label = (opt) {
 }
 ```
 
-- A group with one branch and no guard is a function of one shape: its parameter group is fitted (§4.8), `x : T` in it is a type annotation unless its item has alternatives, it is not checked for coverage, and when it may fail it reports to `Assert`.
+- A group with one branch and no guard is a function of one shape: its parameter group is fitted (§4.8), `x : T` in it is a type annotation (§7.1), it is not checked for coverage, and when it may fail it reports to `Assert`.
 - Any other group is typed by §4.8 rule 11, and its branches must cover every value of its parameter type (§7.4). If not, it is a compile error. A guarded branch is not counted for coverage.
-- A chain whose groups all have one shape has the type `{ B } <- N -> R`, where `R` is the union of its branch results. A chain with several groups has the type `{ B1 | … | Bm } <- N -> R`, where `Bi` is the parameter type of group `i` and `R` the union of the results of all branches. All branches of a chain share one need `N`, the merge of the needs of their guards and bodies and of their service patterns. Calling such a value with data of shape `S` uses the group of shape `S`, at run time also when the value went through data, a list or another function.
+- A chain whose groups all have one shape has the type `{ B } <- N -> R`, where `R` is the union of its branch results. A chain with several groups has the type `{ B1 | … | Bm } <- N -> R`, where `Bi` is the parameter type of group `i` and `R` the union of the results of all branches. All branches of a chain share one need `N`, the merge of the needs of their guards and bodies and of their service patterns. Calling such a value with data of shape `S` uses the group of shape `S`, at run time also when the value went through data, a list or another function. This is the type of the chain, not the intersection (§4.4) of the types of its branches, which for `(Up) { 1 } & (Down) { "a" }` is `(Up | Down) -> Never`. When an annotation of a chain writes that intersection, the compile error has the hint to write `{ B1 | B2 } -> { R1 | R2 }`; in an annotation, a union after `->` is in braces (§3).
 - `e |> C`, where `C` is a chain, is a **match**, and `e` is its **subject**. It works out `e` and calls `C` with `(e)`, so it uses the group of shape "one position". A match adds no call frame: the branches run in the place of the match, a call in a branch body of a match in tail position is in tail position (§11.6), and the match is not one of the calls in a stop message (§11.7). Branches of other shapes in a matched chain can never run. To match a pair, write a pattern for it in one position: `p |> ((0, y)) { y } & ((x, _)) { x }`.
 - A branch that can never be used gives a compile warning.
 - A chain is a direct value (§6.10), as every function is. Where §2.5, §5, and §6.10 speak of the function bodies in a value, the guards and branch bodies of a chain count as function bodies. Each time a chain is worked out, it makes a new value, which is the same only as itself (§11.4).
@@ -1091,26 +1076,27 @@ StringPat = string_lit "<>" Binder [ "<>" string_lit ] | Binder "<>" string_lit 
 Binder    = name | discard .
 Atom      = name | discard | ( name | discard ) ":" Annot
           | [ "-" ] int_lit | [ "-." ] float_lit | string_lit
-          | Name [ DataPat ]
+          | Name [ CtorData ]
           | DataPat
           | "[" [ ListPats ] "]"
           | BitArrayPattern .
 DataPat   = "(" [ DPItem { "," DPItem } [ "," ] ] ")" .
-DPItem    = name "=" Pattern | Pattern | Rest .
+CtorData  = DataPat | "(" { DPItem "," } ".." [ "," ] ")" .
+DPItem    = name "=" Pattern | Pattern .
 PItem     = name "=" Choices | Choices .
 Choices   = Pattern { "|" Pattern } .
 ListPats  = Rest | Pattern { "," Pattern } [ "," [ Rest ] ] .
 Rest      = ".." [ name | discard ] .
 ```
 
-- A `Name` in a pattern must be a constructor (an `UpName`, or `m.C`). Its data is matched by a data pattern `C(…)`, with every key of its data type or `..` at the end. `C()` matches a labelled value whose data is `()`. `C` alone is the constructor function, not a pattern of its value, and is a compile error in a pattern. A lowercase name followed by `(` is not a pattern.
-- A data pattern `( … )` matches data of its shape whose parts match its items. A positional item matches the next position, and `label = p` matches the part under `label`. A data pattern lists every key of its shape, or ends with `..`, which leaves out the other keys, or `..r`, which binds them as data: the remaining positions numbered again from 0 in order, and the remaining labels. `..` requires exactly one known shape for the matched data, from a type or from the constructor. All possible incoming data members must have that same set of keys and number of positions. Knowing several different shapes is insufficient, even when each contains every explicit key of the pattern; a rest pattern is not expanded over those shapes. A positional item may not follow a labelled item.
+- A `Name` in a pattern must be a constructor (an `UpName`, or `m.C`). Its data is matched by a data pattern `C(…)`, with every key of its data type, or with `..` at the end, which leaves out the other keys: the constructor gives the shape. `C()` matches a labelled value whose data is `()`. `C` alone is the constructor function, not a pattern of its value, and is a compile error in a pattern. A lowercase name followed by `(` is not a pattern.
+- A data pattern `( … )` matches data of its shape whose parts match its items. A positional item matches the next position, and `label = p` matches the part under `label`. A data pattern has only positional items or only labelled items, as data has (§4.1). A data pattern lists every key of its shape: only a constructor pattern may end with `..`, and no data pattern binds the rest of its keys. To keep the whole value, a conjunction names it: `whole = C(a = x, ..)`.
 - A pattern is a conjunction `p1 = … = pk`: it matches what every part matches, and each part binds its names. Directly inside a data pattern or a parameter group, an item whose first two tokens are a `name` and `=` is a labelled item, never a conjunction. So to name a whole positional item, the name is written last: `((a, b) = args)`. `(size = whole = (w, h))` is the label `size`, whose part matches both `whole` and `(w, h)`. A positional item that is a conjunction of names starts with a discard: `(_ = x = y)`.
 - A labelled part of a constructor's data is matched only by its label: with `User = (name = String, age = Int)`, `User(name = n, age = a)` and `User(age = a, ..)` are correct, and `User(name, age)` is a shape error. There is no shorthand for `name = name`.
 - Alternatives `p1 | p2` are allowed only in the items of a parameter group (§6.11). Every alternative binds the same names, and a name gets the union of its types. `|` is looser than `=`.
 - A type after `:` uses `Annot` (§3), in parameter items, chain branches, binding patterns and data-pattern items alike. Thus `(x : Int | y)` has two alternatives, the type test `x : Int` and the binder `y`; it is rejected because the alternatives bind different names. `(x : Int | x)` binds the same name in both alternatives, and `(True() | _ : Int)` keeps its meaning. Union annotations are `(x : { Int | String })`, `v : { A | B } = e`, and `C(value = x : { Int | String })`. This does not allow alternatives in places where they are otherwise forbidden.
 
-`x : T` is one thing in every place where it may be written (in a bit array segment, `:` begins a format instead, §8.1). It matches the values of the type `T`, and `x` gets the type `T`. In a binding, and in a parameter item that is fitted (§4.8) and has no alternatives, every value that comes there is in `T` (§4.8 rules 4 and 10), so `x : Int = e` and `(x : Int) { … }` are type annotations. In a group typed by §4.8 rule 11, and in alternatives, `x : T` tests the value. At run time, a member of `T` is tested by its type constructor; a member of `Int` or `String` whose value set is not all the values is also tested by equality (§11.4) with the values in it. So `x : { "a" | "b" }` takes the strings `"a"` and `"b"`, and `x : String - "a"` takes every other string, but no Int. So in a test, `T` may not have a type variable as a member. Opaque types cannot be told apart at run time, so for a type test they all count as one type constructor, as all function types do.
+`x : T` is one thing in every place where it may be written (in a bit array segment, `:` begins a format instead, §8.1). It matches the values of the type `T`, and `x` gets the type `T`. In a binding, and in a parameter group that is fitted (§4.8), every value that comes there is in `T` (§4.8 rules 4 and 10), so `x : Int = e` and `(x : Int) { … }` are type annotations; for alternatives there, every value is in the union of their types (§4.8). In a group typed by §4.8 rule 11, `x : T` tests the value. At run time, a member of `T` is tested by its type constructor; a member of `Int` or `String` whose value set is not all the values is also tested by equality (§11.4) with the values in it. So `x : { "a" | "b" }` takes the strings `"a"` and `"b"`, and `x : String - "a"` takes every other string, but no Int. So in a test, and in an alternative, which picks its alternative by a test at run time, `T` may not have a type variable as a member. Opaque types cannot be told apart at run time, so for a type test they all count as one type constructor, as all function types do, and a sum has at most one of them (§4.3).
 
 ### 7.2 What patterns match
 
@@ -1120,7 +1106,7 @@ Rest      = ".." [ name | discard ] .
 | A discard | Any value | None |
 | A literal, or `-` or `-.` and a literal | An equal value (§11.4) | None |
 | `C(…)` | A value made by `C` whose data matches the data pattern | Those of the items |
-| A data pattern | Data of its shape, or of a shape with more keys when it ends with `..`, whose parts match the items | Those of the items, and the rest |
+| A data pattern | Data of its shape whose parts match the items | Those of the items |
 | `[p1, …, pn]` | A list of exactly n parts that match | Those of the parts |
 | `[p1, …, pn, ..r]` | A list of n or more parts; `r` is the rest | Those of the parts, and `r` |
 | `"lit" <> r` | A string that starts with `"lit"`; `r` is the rest | `r` |
@@ -1135,9 +1121,9 @@ Rest      = ".." [ name | discard ] .
 
 ### 7.3 Patterns that may fail
 
-A pattern **can not fail** for a type `T` when it matches every value of `T`. Other patterns **may fail**. A catch-all can not fail for any type, and `x : U` can not fail for a type `T` with `T <: U`, so `id = <A>(x : A) -> A { x }` needs no `Assert`. A value of a type variable may be any value, so a pattern that tests more than its type, such as a literal or a constructor, may fail for it.
+A pattern **can not fail** for a type `T` when it matches every value of `T`. Other patterns **may fail**. A catch-all can not fail for any type, and `x : U` can not fail for a type `T` with `T <: U`, so `id = <A>(x : A) -> A { x }` needs no `Assert`. A value of a type variable may be any value, so a constructor pattern, which tests more than its type, may fail for it. A literal pattern is not made a may-fail in this way: where it is fitted, its literal type is a bound on the type of the value (§4.8), so for a written type parameter `A` it is a compile error.
 
-A literal pattern can not fail for its literal type, so `"a" = x` with `x : "a"` needs no `Assert`. Where a pattern is fitted (§4.8), a literal has the whole `Int` or `String`, so `"a" = s` with `s : String` is correct and may fail: it reports to `Assert`. A constructor pattern fitted to a union, as `Ok(v) = r` with `r : { Ok(Int) | Error(String) }`, is correct and may fail. Whether a pattern may fail is decided with every value that may come, also when the value is a direct value of the same group (§6.10), whose values are known only when the whole group is checked: in `pair = ("b", () { ("a", _) = pair  1 })`, the binding may fail, and the function reports to `Assert`. The same holds for a match whose chain has one branch and no guard.
+A literal pattern can not fail for its literal type, so `"a" = x` with `x : "a"` needs no `Assert`. A literal pattern has its literal type also where it is fitted (§4.8), so `"a" = s` with `s : String` is a compile error, as `x : "a" = s` is; to test the value, write a match. At a place whose type is shared (§4.8), as an item of a list pattern, a literal has the whole `Int` or `String`, so `["a"] = xs` with `xs : List(String)` is correct and may fail: it reports to `Assert`. A constructor pattern fitted to a union, as `Ok(v) = r` with `r : { Ok(Int) | Error(String) }`, is correct and may fail. Whether a pattern may fail is decided with every value that may come, also when the value is a direct value of the same group (§6.10), whose values are known only when the whole group is checked: in `pair = (["b"], () { (["a"], _) = pair  1 })`, the binding may fail, and the function reports to `Assert`. The literal `"a"` is an item of a list pattern, a shared place, so it has the whole `String`; at a place that is not shared, as in `("a", _) = pair` with `pair.0` the value `"b"`, it would have the type `"a"`, and the binding would be a compile error. The same holds for a match whose chain has one branch and no guard.
 
 ### 7.4 Covering every value
 
@@ -1258,7 +1244,7 @@ A need does not track these conditions:
 
 A **service** is an ordinary value of a labelled type (§4.3), normally one whose data holds functions. Two services of one form are made by defining two types. A service is a normal value: it may be stored and given to functions, and code that has it may call its functions directly.
 
-The **need** `N` of a function type `(P) <- N -> R` is the set of services that a call takes from the place where it is called. Every item of a need, of a service pattern and of provided data is **keyed** by the type constructor of its type: order does not count, and there are no names or labels. `<- (Db, Log)` is the same type as `<- (Log, Db)`. Needs are shown in the UTF-8 byte order of the qualified names of their type constructors, then the row variable. Only after `<-` is anything keyed by type; ordinary data keeps positions and labels.
+The **need** `N` of a function type `(P) <- N -> R` is the set of services that a call takes from the place where it is called. Every item of a need, of a service pattern and of provided data is **keyed** by the type constructor of its type: order does not count, and there are no names or labels. `<- (Db, Log)` is the same type as `<- (Log, Db)`. A written need, a service pattern and provided data have each key at most once: two written items with one type constructor are a compile error. Only inference merges needs (below). Needs are shown in the UTF-8 byte order of the qualified names of their type constructors, then the row variable. Only after `<-` is anything keyed by type; ordinary data keeps its positions or labels.
 
 ```i
 Clock = (now = () -> Int)
@@ -2293,24 +2279,31 @@ These ordinary functions use the services described in §9.7; their definitions 
 #### Parsing and conversion errors
 
 `i/int`, `i/float` and `i/bit_array` are ordinary libraries, not host
-service libraries. Their text parsing and byte decoding report a failure
-with a record that names the position. Offsets are UTF-8 byte offsets into
-the input text; `reason` is one of the strings listed.
+service libraries. A failure of one of their operations, as parsing,
+decoding or an arithmetic domain error, raises the error type of its
+module: `int.IntError`, `float.FloatError` or `bit_array.BitArrayError`.
 
-| Function | Type | Reasons |
-|---|---|---|
-| `int.parse` | `(String) <- (Fail(int.IntError)) -> Int` | `"empty"`, `"missing digits"`, `"invalid digit"`, `"digit out of range for base"` |
-| `int.parse_base` | `(String, Int) <- (Fail(int.IntError)) -> Int` | the `int.parse` reasons and `"base out of range"` |
-| `float.parse` | `(String) <- (Fail(float.FloatError)) -> Float` | `"empty"`, `"missing digits"`, `"missing point"`, `"invalid character"`, `"overflow"` |
-| `bit_array.base16_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid digit"`, `"missing digit"` |
-| `bit_array.base64_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid character"`, `"incomplete group"`, `"bad padding"` |
-| `bit_array.base64_url_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` | `"invalid character"`, `"incomplete group"`, `"bad padding"` |
+- Each of the three has the data `(operation, input, reason)`: `operation`
+  names the function that failed, `input` is what it was given, and
+  `reason` is a closed sum of reasons that the module defines.
+- A position in the input is not a part of the error. It is data of the
+  reasons that have one, as a UTF-8 byte offset `offset = Int`.
+- No error of the standard library is `()`.
 
-`int.IntError`, `float.FloatError` and `bit_array.BitArrayError` all have the
-data `(offset = Int, reason = String)`. Arithmetic domain failures in `int` and
-`float`, and `bit_array.to_string`, `bit_array.slice` and `list.strict_zip`,
-keep `()`: the operation itself names the domain and there is no input
-position to report.
+The documentation of each module (`stdlib/src/int.i`, `stdlib/src/float.i`,
+`stdlib/src/bit_array.i`) lists its reasons and the operations that raise
+each of them; this document does not give the list again.
+
+| Function | Type |
+|---|---|
+| `int.parse` | `(String) <- (Fail(int.IntError)) -> Int` and `(String, Int) <- (Fail(int.IntError)) -> Int`, where the `Int` is the base |
+| `float.parse` | `(String) <- (Fail(float.FloatError)) -> Float` |
+| `bit_array.base16_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` |
+| `bit_array.base64_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` |
+| `bit_array.base64_url_decode` | `(String) <- (Fail(bit_array.BitArrayError)) -> BitArray` |
+
+In the same way, `list.zip_exact` raises `list.ListError` when its two lists
+have different lengths.
 
 ## 10. The host boundary
 
@@ -2507,11 +2500,11 @@ The **text form** of a value is given by `core.inspect` (§13):
 | Float | See below |
 | String | `"`, then the characters, then `"`. `"` and `\` are written as `\"` and `\\`. Line feed, carriage return, tab, and form feed are `\n`, `\r`, `\t`, `\f`. Other characters from U+0000 to U+001F, U+007F, and U+0080 to U+009F are `\u{XXXX}`, with four upper-case hex digits. All other characters are written as they are. |
 | List | `[`, the text forms of the parts with `, ` between them, `]` |
-| Data | `(`, the text forms of the positional parts in order, then `label = ` and the text form of each labelled part, in the UTF-8 byte order of the labels, with `, ` between them, `)`. `()` when empty. |
+| Data | `(`, the text forms of the positional parts in order, or `label = ` and the text form of each labelled part, in the UTF-8 byte order of the labels, with `, ` between them, `)`. `()` when empty. |
 | Value of a labelled type | The constructor name; when its data is not `()`, then the text form of its data: `True`, `Ok(1)`, `User(age = 36, name = "ada")`. |
 | BitArray | `<<`, the whole bytes as decimal numbers with `, ` between them, `>>`. If the number of bits is not a multiple of 8, the last k bits come last, written as `value:uk`: `<<82, 2:u2>>` |
 | UtfCodepoint | `//utfcodepoint(`, the character, `)` |
-| Function | `//fn(`, one name for each key of its shape with `, ` between them, `) { ... }`. The names are `a`, `b`, … in order: position i, and then the i-th label (counting on after the positions), gets the letter `a` + (i mod 26), with the decimal number i div 26 after it when i is 26 or more; a label is written `label = ` before its name: `//fn(a, port = b) { ... }`. A function with several shapes writes the part of each shape group, in the written order of their first branches, joined by ` \| `: `//fn(a) { ... } \| (a, b) { ... }`. |
+| Function | `//fn(`, one name for each key of its shape with `, ` between them, `) { ... }`. The names are `a`, `b`, … in order: position i, or the i-th label, gets the letter `a` + (i mod 26), with the decimal number i div 26 after it when i is 26 or more; a label is written `label = ` before its name: `//fn(host = a, port = b) { ... }`. A function with several shapes writes the part of each shape group, in the written order of their first branches, joined by ` \| `: `//fn(a) { ... } \| (a, b) { ... }`. |
 | Boundary, continuation | `//boundary`, `//continuation` |
 | Key, keyed value | `//key`, `//keyed` |
 | Request, ticket | `//request`, `//ticket` |
@@ -2654,7 +2647,7 @@ In these tables `e` is an expression, `p` a pattern, `T` a type, `R` a result ty
 | Imports | `(a/b/c, x = a/b, (C, y) = a/b)` | `(, (/ a b c) (= x (/ a b)) (= (, C y) (/ a b)))` |
 | Exports | `(x, U, U(..))` | `(, x U (U ..))` |
 | Attribute | `@deprecated("old") Item`, `@m(e…) Item` | `(@ (deprecated "old") Item)`, `(@ (m e…) Item)` |
-| Labelled type | `U = (T1, x = T2)`, `U(A) = (A)`, `U = ()` | `(= U (, T1 (= x T2)))`, `(= (U A) (, A))`, `(= U (,))` |
+| Labelled type | `U = (T1, T2)`, `U = (x = T)`, `U(A) = (A)`, `U = ()` | `(= U (, T1 T2))`, `(= U (, (= x T)))`, `(= (U A) (, A))`, `(= U (,))` |
 | Opaque type | `U = Opaque`, `U(A) = Opaque` | `(= U Opaque)`, `(= (U A) Opaque)` |
 | Name | `U = T`, `U(A) = T`, `U = { (T1, T2) }` | `(= U T)`, `(= (U A) T)`, `(= U { (, T1 T2) })` |
 | Binding | `p = e`, `x : T = e` | `(= p e)`, `(= (: x T) e)` |
@@ -2669,8 +2662,8 @@ The `{ }` around the right side of a name whose right side is a data type is par
 | Form | Normal surface | Lisp surface |
 |---|---|---|
 | Union, intersection, difference | `A \| B`, `A & B`, `A - B` | `(\| A B)`, `(& A B)`, `(- A B)` |
-| Data type | `(T1, x = T2)`, `(T)`, `()` | `(, T1 (= x T2))`, `(, T)`, `(,)` |
-| Function type | `(T1, x = T2) -> R`, `() -> R` | `(-> (, T1 (= x T2)) R)`, `(-> (,) R)` |
+| Data type | `(T1, T2)`, `(x = T)`, `(T)`, `()` | `(, T1 T2)`, `(, (= x T))`, `(, T)`, `(,)` |
+| Function type | `(T1, T2) -> R`, `(x = T) -> R`, `() -> R` | `(-> (, T1 T2) R)`, `(-> (, (= x T)) R)`, `(-> (,) R)` |
 | Function type with a need | `(T) <- (Db, Log) -> R`, `(T) <- N -> R`, `(T) <- (..N, Db) -> R` | `(-> (, T) (<- R (, Db Log)))`, `(-> (, T) (<- R N))`, `(-> (, T) (<- R (, .. N Db)))` |
 | Polymorphic function type | `<A>(A) -> A`, `<A, N>(A) <- N -> A` | `(-> [A] (, A) A)`, `(-> [A N] (, A) (<- A N))` |
 | Function type with several shapes | `{ (T) \| (T, T) } -> R` | `(-> (\| (, T) (, T T)) R)` |
@@ -2683,13 +2676,13 @@ The `{ }` around the right side of a name whose right side is a data type is par
 | Form | Normal surface | Lisp surface |
 |---|---|---|
 | Name, member | `x`, `C`, `a.x` | `x`, `C`, `(. a x)` |
-| Call | `f(e1, x = e2)`, `f()`, `f(..e)` | `(f e1 (= x e2))`, `(f)`, `(f .. e)` |
+| Call | `f(e1, e2)`, `f(x = e)`, `f()`, `f(..e)` | `(f e1 e2)`, `(f (= x e))`, `(f)`, `(f .. e)` |
 | Operators | `e1 + e2`, `-e`, `e \|> f` | `(+ e1 e2)`, `(- e)`, `(\|> e f)` |
 | Key | `e.x`, `e.0` | `(. e x)`, `(. e 0)` |
-| Data | `(e1, x = e2)`, `(e)`, `()`, `(..e, x = v)` | `(, e1 (= x e2))`, `(, e)`, `(,)`, `(, .. e (= x v))` |
+| Data | `(e1, e2)`, `(x = e)`, `(e)`, `()`, `(..e, x = v)` | `(, e1 e2)`, `(, (= x e))`, `(, e)`, `(,)`, `(, .. e (= x v))` |
 | List, bit array | `[e1, ..e2]`, `<<e1, e2: f>>` | `[e1 .. e2]`, `<<e1 (: e2 f)>>` |
 | Block | `{ s1  s2  e }` | `{ s1 s2 e }` |
-| Function | `(p1, x = p2) { e }`, `(p) -> R { e }`, `() { e }` | `(-> (, p1 (= x p2)) _ e)`, `(-> (, p) R e)`, `(-> (,) _ e)` |
+| Function | `(p1, p2) { e }`, `(x = p) { e }`, `(p) -> R { e }`, `() { e }` | `(-> (, p1 p2) _ e)`, `(-> (, (= x p)) _ e)`, `(-> (, p) R e)`, `(-> (,) _ e)` |
 | Function with a service pattern | `(id : String) <- (db : Db) -> User { e }`, `(f) <- (..env : N) { e }` | `(-> (, (: id String)) (<- User (, (: db Db))) e)`, `(-> (, f) (<- _ (, .. (: env N))) e)` |
 | Function with type parameters | `<A, N>(x : A) -> A { e }` | `(-> [A N] (, (: x A)) A e)` |
 | Function with a guard | `(p1, p2 ? g) { e }` | `(-> (? (, p1 p2) g) _ e)` |
@@ -2704,8 +2697,8 @@ The `{ }` around the right side of a name whose right side is a data type is par
 | Type test or annotation | `x : T` | `(: x T)` |
 | Literal | `1`, `-1`, `"a"` | `1`, `(- 1)`, `"a"` |
 | String prefix, suffix | `"a" <> x`, `x <> "a"` | `(<> "a" x)`, `(<> x "a")` |
-| Constructor | `C`, `C(p1, x = p2)`, `C(p, ..)` | `C`, `(C p1 (= x p2))`, `(C p ..)` |
-| Data pattern | `(p1, x = p2)`, `(p, ..r)`, `()` | `(, p1 (= x p2))`, `(, p .. r)`, `(,)` |
+| Constructor | `C`, `C(p1, p2)`, `C(x = p)`, `C(p, ..)` | `C`, `(C p1 p2)`, `(C (= x p))`, `(C p ..)` |
+| Data pattern | `(p1, p2)`, `(x = p)`, `()` | `(, p1 p2)`, `(, (= x p))`, `(,)` |
 | List | `[p, ..x]` | `[p .. x]` |
 | Conjunction | `p1 = p2 = p3` | `(= p1 p2 p3)` |
 | Alternatives in a parameter item | `p1 \| p2` | `(\| p1 p2)` |
@@ -2892,8 +2885,10 @@ Every `Syntax` value has a scope: a module and a set of **marks**. Code read fro
 A name is looked up in this way:
 
 1. It is bound by the nearest binding around it with the same text and the same scope.
-2. Else, when it has no marks, it is a top-level, imported or built-in name of the module of its scope by the usual rules. A made name of another module reaches only exported names.
-3. Else, when it has marks, it is a top-level name that an expansion defined with the same text and scope in the module of the call; or else a top-level, imported or module name of the module of its scope, and then a built-in name. A made name reaches only exported names.
+2. Else, when it has no marks, it is a top-level, imported or built-in name of the module of its scope by the usual rules.
+3. Else, when it has marks, it is a top-level name that an expansion defined with the same text and scope in the module of the call; or else a top-level, imported or module name of the module of its scope, and then a built-in name.
+
+A name that `make` builds reaches only the exported names of a module. A name in a template has the scope where the template is written, so it reaches every top-level name of the macro's own module.
 
 Labels are compared by text only. Every rule that compares names (§2.2, §2.3, §4.3, §4.7, §6.11, §7.1) compares text and scope. A name defined by an expansion with marks may be used only by code of the same run and cannot be exported. A marked top-level binder may not have the text of a top-level, imported or module name of the module of its scope. Marked local binders use the ordinary lexical shadowing rule (§5) and exact scope matching; an unrelated outer name does not reserve their text. A name with no marks whose scope is another module may not be defined. An atom that came from an answer of `Definitions` or `Types` may not be a binder. Services and errors are found by type, not by name, so code from a template and code from the caller share services and error handlers as they would through an ordinary function.
 
@@ -2903,7 +2898,7 @@ Labels are compared by text only. Every rule that compares names (§2.2, §2.3, 
 Definitions = (definition = (Syntax) <- (Fail(SyntaxError)) -> Syntax)
 ```
 
-`definition(of)` gives the written type definition named by `of`, an `UpName` or `(. a U)`, with its attributes and parameters, as the `Syntax` of the item. A name bound by a type variable, a type of another module that is not exported or whose constructors are not exported, and a built-in type are `SyntaxError`s; `Bool`, `Result`, `Assert` and `AssertionFailure` give the definitions this document gives them. A value-dependent alias gives its written item. An unresolved name in the current module is not ready while other pending item runs could introduce it. Its absence is a compile error at `of` only after those runs settle. Imported modules are already complete, so an absent imported name is an immediate compile error. The definition of a binding cannot be asked for.
+`definition(of)` gives the written type definition named by `of`, an `UpName` or `(. a U)`, with its attributes and parameters, as the `Syntax` of the item. A name bound by a type variable, a type of another module that is not exported or whose constructors are not exported, and a built-in type are `SyntaxError`s; `Bool`, `Result`, `Assert` and `AssertionFailure` give the definitions this document gives them. A value-dependent name gives its written item. An unresolved name in the current module is not ready while other pending item runs could introduce it. Its absence is a compile error at `of` only after those runs settle. Imported modules are already complete, so an absent imported name is an immediate compile error. The definition of a binding cannot be asked for.
 
 In the first step of expansion, a definition of the module being expanded is given only when it is **ready**: present in the module with no macro call left in it. A name that may still be introduced by another pending item run is not ready even when no binding for it is present yet. A run that asks for a definition that is not ready is put off and done again later as a new run. When every run left has been put off, they are done one at a time in source order, each answered from the module as it is then; at the end of the step each such answer is asked again of the complete module, and a different answer is a compile error naming the name and the two runs. Runs that wait for one another in a circle are compile errors. So the result does not depend on the order in which runs are done.
 
