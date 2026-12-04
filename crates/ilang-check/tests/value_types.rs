@@ -65,7 +65,7 @@ fn annotation_instances_and_local_sharing() {
     );
     // a source parameter's one stored monotype is shared in its body.
     good(
-        "f = (xs : List(Int)) { acc : xs = []  acc }\nfitted = (s : String) { x = \"a\" = s  y : x = \"b\"  y }",
+        "f = (xs : List(Int)) { acc : xs = []  acc }\nfitted = (s : String) { [x = \"a\"] = [s]  y : x = \"b\"  y }",
     );
     bad("f = (x : Int) { y : x = \"s\"  y }", code::TYPE_MISMATCH);
     bad("id = (x) { x }\nSame = id", code::VALUE_TYPE_OPEN);
@@ -488,14 +488,18 @@ fn alias_formals_and_written_holes_are_instantiated_per_use() {
     good(
         "port : Int = 1\nT = { (port, _) }\nf = () {\n\ta : T = (1, \"s\")\n\tb : T = (2, 3)\n\t(a, b)\n}",
     );
-    let prefix =
-        "Cell(A) = (get = () -> A, set = (A) -> ())\nport : Int = 1\nT(A) = Cell(A) | Cell(port)\n";
-    // Invariant same-head union still requires equal arguments after substitution.
+    let prefix = "Cell(A) = (get = () -> A, set = (A) -> ())\nport : Int = 1\n";
+    // A sum may not have two members of one head; a union written in place
+    // still requires equal arguments of an invariant head after substitution.
     bad(
-        &[prefix, "f = (x : T(String)) {x}"].concat(),
+        &[prefix, "T(A) = Cell(A) | Cell(port)\nf = (x : T(Int)) {x}"].concat(),
+        code::SUM_MEMBERS_SAME,
+    );
+    bad(
+        &[prefix, "f = (x : { Cell(String) | Cell(port) }) {x}"].concat(),
         code::TYPE_INVARIANT,
     );
-    good(&[prefix, "f = (x : T(Int)) {x}"].concat());
+    good(&[prefix, "f = (x : { Cell(Int) | Cell(port) }) {x}"].concat());
 }
 
 #[test]
@@ -1040,7 +1044,7 @@ fn cached_templates_preserve_hole_sharing_and_deferred_constraints() {
     bad(&[prefix, "a : T=((ci,cs),2)"].concat(), code::TYPE_MISMATCH);
     good(&[prefix, "a : T=((ci,ci),3)\nb : T=((cs,cs),4)"].concat());
     bad(
-        "Cell(A) = (get = () -> A, set = (A) -> ())\nport : Int = 1\nT(A) = Cell(A) | Cell(port)\nf = (x : T(String)) { x }",
+        "Cell(A) = (get = () -> A, set = (A) -> ())\nport : Int = 1\nf = (x : { Cell(String) | Cell(port) }) { x }",
         code::TYPE_INVARIANT,
     );
 }

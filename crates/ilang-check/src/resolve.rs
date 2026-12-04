@@ -871,6 +871,106 @@ impl<'a> Resolver<'a> {
     // ---- Type definitions ----
 
     /// The part of `early_types` that reads no tree.
+    /// The written members of a sum are told apart by type tests and
+    /// constructor patterns, so every two of them have different type
+    /// constructors, after names are expanded. All function types are one
+    /// type constructor here, and so are all opaque types; members of `Int`,
+    /// or of `String`, are one member; a type variable is not checked.
+    fn sum_members(&mut self) {
+        let mut problems = Vec::new();
+        for def in &self.p.types {
+            let body = match &def.body {
+                TypeBody::Alias(t) => t,
+                TypeBody::Custom(cs) => match cs.as_slice() {
+                    [c] => match c.fields.as_slice() {
+                        [f] if f.label.is_none() => &f.ty,
+                        _ => continue,
+                    },
+                    _ => continue,
+                },
+            };
+            if !matches!(body.kind, TypeKind::Union(_)) {
+                continue;
+            }
+            let mut members = Vec::new();
+            self.sum_member_types(body, &mut members, 0);
+            let mut seen: Vec<SumKey> = Vec::new();
+            for m in members {
+                let Some(key) = self.sum_key(&m) else {
+                    continue;
+                };
+                if seen.contains(&key) {
+                    problems.push((def.module, m.span, self.sum_key_name(&key)));
+                } else {
+                    seen.push(key);
+                }
+            }
+        }
+        for (m, span, name) in problems {
+            self.cur = m;
+            self.error(
+                code::SUM_MEMBERS_SAME,
+                span,
+                format!(
+                    "this member of the sum has the type constructor of an earlier member ({name}), so a type test or a pattern cannot tell their values apart: give each its own labelled type, as `A = (Int)` and `B = (String)` in place of `Wrap(Int) | Wrap(String)`"
+                ),
+            );
+        }
+    }
+
+    /// The members of a written union, with names expanded.
+    fn sum_member_types(&self, t: &Type, out: &mut Vec<Type>, depth: u32) {
+        if depth > 64 {
+            return;
+        }
+        let e = self.expand(t);
+        match e.kind {
+            TypeKind::Union(ms) => {
+                for m in &ms {
+                    self.sum_member_types(m, out, depth + 1);
+                }
+            }
+            // Keep the span of the written member for the message.
+            kind => out.push(Type { kind, span: t.span }),
+        }
+    }
+
+    fn sum_key(&self, t: &Type) -> Option<SumKey> {
+        Some(match &t.kind {
+            TypeKind::Named {
+                ty: TypeRef::Builtin(BuiltinType::Int | BuiltinType::String | BuiltinType::Never),
+                ..
+            }
+            | TypeKind::Lit(_) => return None,
+            TypeKind::Named {
+                ty: TypeRef::Custom(id),
+                ..
+            } if matches!(&self.p.ty(*id).body, TypeBody::Custom(cs) if cs.is_empty()) => {
+                SumKey::Opaque
+            }
+            TypeKind::Named { ty, .. } => SumKey::Named(*ty),
+            TypeKind::Fn { .. } => SumKey::Function,
+            TypeKind::Tuple(ts) => SumKey::Positions(ts.len()),
+            TypeKind::Record { fields } => {
+                let mut labels: Vec<String> = fields.iter().map(|(l, _)| l.name.clone()).collect();
+                labels.sort();
+                SumKey::Labels(labels)
+            }
+            _ => return None,
+        })
+    }
+
+    fn sum_key_name(&self, key: &SumKey) -> String {
+        match key {
+            SumKey::Named(t) => format!("`{}`", self.type_name(*t)),
+            SumKey::Opaque => "every opaque type is one type constructor".into(),
+            SumKey::Function => "every function type is one type constructor".into(),
+            SumKey::Positions(1) => "data with one position".into(),
+            SumKey::Positions(n) => format!("data with {n} positions"),
+            SumKey::Labels(ls) => format!("data with the labels {}", ls.join(", ")),
+        }
+    }
+
     fn early_type_checks(&mut self) {
         let mut checks = Vec::new();
         for def in &self.p.types {
@@ -1297,6 +1397,19 @@ impl<'a> Resolver<'a> {
         true
     }
 
+    /// The key of a service type: its type constructor, after names are
+    /// expanded. A type variable, a union and `Never` have none.
+    fn service_key(&self, t: &Type) -> Option<TypeRef> {
+        match &self.expand(t).kind {
+            TypeKind::Named {
+                ty: TypeRef::Builtin(BuiltinType::Never),
+                ..
+            } => None,
+            TypeKind::Named { ty, .. } => Some(*ty),
+            _ => None,
+        }
+    }
+
     /// The type of an environment parameter or statement is one named
     /// type: not a type variable alone, a union, or `Never`. An alias is
     /// expanded with its arguments. Gives back the type constructor, or
@@ -1305,20 +1418,16 @@ impl<'a> Resolver<'a> {
         if self.reject_value_type(t, "a service/environment type") {
             return None;
         }
-        let head = match &self.expand(t).kind {
+        match &self.expand(t).kind {
             TypeKind::Error => return None,
             // An alias in a circle; the circle has been reported.
             TypeKind::Named {
                 ty: TypeRef::Custom(id),
                 ..
             } if self.circular.contains(id) => return None,
-            TypeKind::Named {
-                ty: TypeRef::Builtin(BuiltinType::Never),
-                ..
-            } => None,
-            TypeKind::Named { ty, .. } => Some(*ty),
-            _ => None,
-        };
+            _ => {}
+        }
+        let head = self.service_key(t);
         if head.is_none() {
             let mut message =
                 "a service type is one named type `T(…)`: not a type variable, a union, or `Never`"
@@ -3041,4 +3150,14 @@ fn members_of(
         }
         _ => false,
     }
+}
+
+/// The type constructor of a member of a sum, as a type test sees it.
+#[derive(PartialEq)]
+enum SumKey {
+    Named(TypeRef),
+    Opaque,
+    Function,
+    Positions(usize),
+    Labels(Vec<String>),
 }
