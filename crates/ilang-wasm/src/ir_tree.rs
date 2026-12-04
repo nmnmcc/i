@@ -7,25 +7,53 @@ use super::{Cond, Stmt};
 impl Stmt {
     /// The statement lists directly inside this statement, in order: the
     /// branches of an `If`, the body of a `Block`. No other statement has any.
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub fn bodies(&self) -> impl DoubleEndedIterator<Item = &Vec<Stmt>> {
         let (a, b) = match self {
             Stmt::If {
                 then, otherwise, ..
             } => (Some(then), Some(otherwise)),
             Stmt::Block { body, .. } => (Some(body), None),
-            _ => (None, None),
+            Stmt::Logical(_)
+            | Stmt::Let { .. }
+            | Stmt::LetNum { .. }
+            | Stmt::ReadUtf { .. }
+            | Stmt::Break(_)
+            | Stmt::Return(_)
+            | Stmt::TailCall { .. }
+            | Stmt::LetEnv { .. }
+            | Stmt::Unreachable
+            | Stmt::SetCapture { .. }
+            | Stmt::SetGlobal(..)
+            | Stmt::Suspendable { .. }
+            | Stmt::Continue(_)
+            | Stmt::Join(_) => (None, None),
         };
         a.into_iter().chain(b)
     }
 
     /// [`Stmt::bodies`], to change.
+    #[deny(clippy::wildcard_enum_match_arm)]
     pub fn bodies_mut(&mut self) -> impl Iterator<Item = &mut Vec<Stmt>> {
         let (a, b) = match self {
             Stmt::If {
                 then, otherwise, ..
             } => (Some(then), Some(otherwise)),
             Stmt::Block { body, .. } => (Some(body), None),
-            _ => (None, None),
+            Stmt::Logical(_)
+            | Stmt::Let { .. }
+            | Stmt::LetNum { .. }
+            | Stmt::ReadUtf { .. }
+            | Stmt::Break(_)
+            | Stmt::Return(_)
+            | Stmt::TailCall { .. }
+            | Stmt::LetEnv { .. }
+            | Stmt::Unreachable
+            | Stmt::SetCapture { .. }
+            | Stmt::SetGlobal(..)
+            | Stmt::Suspendable { .. }
+            | Stmt::Continue(_)
+            | Stmt::Join(_) => (None, None),
         };
         a.into_iter().chain(b)
     }
@@ -239,6 +267,7 @@ impl PartialEq for Cond {
 
 impl Drop for Cond {
     fn drop(&mut self) {
+        #[deny(clippy::wildcard_enum_match_arm)]
         fn detach(node: &mut Cond, pending: &mut Vec<Cond>) {
             match node {
                 Cond::Not(a) => pending.push(std::mem::replace(a.as_mut(), Cond::I32(0))),
@@ -246,7 +275,26 @@ impl Drop for Cond {
                     pending.push(std::mem::replace(a.as_mut(), Cond::I32(0)));
                     pending.push(std::mem::replace(b.as_mut(), Cond::I32(0)));
                 }
-                _ => {}
+                Cond::True(_)
+                | Cond::Tag(..)
+                | Cond::Data(..)
+                | Cond::Bool(..)
+                | Cond::Ctor(..)
+                | Cond::Type(..)
+                | Cond::Tuple(..)
+                | Cond::Empty(_)
+                | Cond::Equal(..)
+                | Cond::IsInt(..)
+                | Cond::IsFloat(..)
+                | Cond::IsString(..)
+                | Cond::StartsWith(..)
+                | Cond::I32(_)
+                | Cond::NumLt(..)
+                | Cond::NumEq(..)
+                | Cond::Whole(_)
+                | Cond::BitsHas(..)
+                | Cond::BitsFloat { .. }
+                | Cond::BitsEqual(..) => {}
             }
         }
         if !matches!(self, Cond::Not(_) | Cond::And(_, _) | Cond::Or(_, _)) {

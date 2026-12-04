@@ -865,6 +865,7 @@ pub enum TypePattern {
 }
 
 /// Visits every type node, preserving value-reference provenance.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn walk_type(t: &Type, f: &mut impl FnMut(&Type)) {
     f(t);
     match &t.kind {
@@ -1019,11 +1020,15 @@ pub enum Node<'a> {
     Expr(&'a Expr),
     Pattern(&'a Pattern),
     Block(&'a Block),
+    /// A written type. It is a leaf here: [`walk_type`] goes inside it.
+    Type(&'a Type),
 }
 
-/// The expressions, patterns and blocks directly inside `node`, in source
-/// order. Types are not nodes; neither are environment parameters nor the
-/// rest binder of a list pattern, which bind names but hold no value tree.
+/// The expressions, patterns, blocks and written types directly inside
+/// `node`, in source order. Environment parameters and the rest binder of a
+/// list pattern bind names but hold no value tree, so they are not nodes;
+/// the type of an environment parameter is.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn children<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
     match node {
         Node::Expr(e) => match &e.kind {
@@ -1053,9 +1058,16 @@ pub fn children<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
             ExprKind::Block(b) => f(Node::Block(b)),
             ExprKind::Fn(fun) => {
                 for p in &fun.params {
-                    if let Param::Pattern { pattern, .. } = p {
-                        f(Node::Pattern(pattern));
+                    match p {
+                        Param::Pattern { pattern, .. } => f(Node::Pattern(pattern)),
+                        Param::Env { ty, .. } => f(Node::Type(ty)),
                     }
+                }
+                if let Some(ret) = &fun.ret {
+                    [Some(&ret.value), ret.err.as_ref(), ret.env.as_ref()]
+                        .into_iter()
+                        .flatten()
+                        .for_each(|t| f(Node::Type(t)));
                 }
                 f(Node::Block(&fun.body));
             }
@@ -1105,9 +1117,9 @@ pub fn children<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
                     }
                 }
             }
+            PatternKind::Typed { ty, .. } => f(Node::Type(ty)),
             PatternKind::Var(_)
             | PatternKind::Discard
-            | PatternKind::Typed { .. }
             | PatternKind::Prefix { .. }
             | PatternKind::Int { .. }
             | PatternKind::Float { .. }
@@ -1120,10 +1132,15 @@ pub fn children<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
                         f(Node::Pattern(&b.pattern));
                         f(Node::Expr(&b.value));
                     }
-                    Stmt::Env { value, .. } | Stmt::Expr(value) => f(Node::Expr(value)),
+                    Stmt::Env { ty, value, .. } => {
+                        f(Node::Type(ty));
+                        f(Node::Expr(value));
+                    }
+                    Stmt::Expr(value) => f(Node::Expr(value)),
                 }
             }
         }
+        Node::Type(_) => {}
     }
 }
 
@@ -1144,12 +1161,24 @@ pub fn walk<'a, S: Copy>(root: Node<'a>, state: S, mut f: impl FnMut(Node<'a>, S
 }
 
 /// The names that a pattern binds, in source order.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn pattern_binders<'a>(p: &'a Pattern, f: &mut impl FnMut(&'a Binder)) {
     match &p.kind {
         PatternKind::Var(b) | PatternKind::Named { binder: b, .. } => f(b),
         PatternKind::Typed { binder, .. } => binder.iter().for_each(&mut *f),
         PatternKind::Prefix { rest, .. } => rest.iter().for_each(&mut *f),
-        _ => {}
+        PatternKind::Quote { .. }
+        | PatternKind::Discard
+        | PatternKind::Keyed { .. }
+        | PatternKind::Int { .. }
+        | PatternKind::Float { .. }
+        | PatternKind::String(_)
+        | PatternKind::Constructor { .. }
+        | PatternKind::Tuple(_)
+        | PatternKind::Data { .. }
+        | PatternKind::List { .. }
+        | PatternKind::BitArray(_)
+        | PatternKind::Error(_) => {}
     }
     children(Node::Pattern(p), |c| {
         if let Node::Pattern(c) = c {
@@ -1165,145 +1194,22 @@ pub fn pattern_binders<'a>(p: &'a Pattern, f: &mut impl FnMut(&'a Binder)) {
     }
 }
 
-/// All written types in a binding, including nested bodies and patterns.
-/// Runtime-use analysis deliberately does not call this visitor.
+/// All written types in a binding, including nested bodies and patterns, in
+/// source order. Runtime-use analysis deliberately does not call this
+/// visitor.
 pub fn binding_types(b: &Binding, f: &mut impl FnMut(&Type)) {
-    fn pattern(p: &Pattern, f: &mut impl FnMut(&Type)) {
-        match &p.kind {
-            PatternKind::Typed { ty, .. } => f(ty),
-            PatternKind::Named { pattern: p, .. } | PatternKind::Keyed { pattern: p, .. } => {
-                pattern(p, f)
+    for root in [Node::Pattern(&b.pattern), Node::Expr(&b.value)] {
+        walk(root, (), |node, ()| {
+            if let Node::Type(t) = node {
+                f(t);
             }
-            PatternKind::Constructor { args, .. }
-            | PatternKind::Tuple(args)
-            | PatternKind::Data { parts: args, .. }
-            | PatternKind::Error(args) => {
-                for p in args {
-                    pattern(p, f);
-                }
-            }
-            PatternKind::List { items, .. } => {
-                for p in items {
-                    pattern(p, f);
-                }
-            }
-            PatternKind::BitArray(segs) => {
-                for seg in segs {
-                    pattern(&seg.value, f);
-                    if let Some(arg) = seg.format.as_ref().and_then(|s| s.arg.as_deref()) {
-                        expr(arg, f);
-                    }
-                }
-            }
-            _ => {}
-        }
+        });
     }
-    fn block(b: &Block, f: &mut impl FnMut(&Type)) {
-        for s in &b.stmts {
-            match s {
-                Stmt::Bind(b) => binding_types(b, f),
-                Stmt::Env { ty, value, .. } => {
-                    f(ty);
-                    expr(value, f);
-                }
-                Stmt::Expr(e) => expr(e, f),
-            }
-        }
-    }
-    fn expr(e: &Expr, f: &mut impl FnMut(&Type)) {
-        match &e.kind {
-            ExprKind::Fn(fun) => {
-                for p in &fun.params {
-                    match p {
-                        Param::Pattern { pattern: p, .. } => pattern(p, f),
-                        Param::Env { ty, .. } => f(ty),
-                    }
-                }
-                if let Some(ret) = &fun.ret {
-                    for t in [Some(&ret.value), ret.err.as_ref(), ret.env.as_ref()]
-                        .into_iter()
-                        .flatten()
-                    {
-                        f(t);
-                    }
-                }
-                block(&fun.body, f);
-            }
-            ExprKind::Block(b) => block(b, f),
-            ExprKind::Case { subject, clauses } => {
-                expr(subject, f);
-                for c in clauses {
-                    for p in &c.patterns {
-                        pattern(p, f);
-                    }
-                    if let Some(g) = &c.guard {
-                        expr(g, f);
-                    }
-                    expr(&c.body, f);
-                }
-            }
-            ExprKind::Tuple(ts) => {
-                for e in ts {
-                    expr(e, f);
-                }
-            }
-            ExprKind::Record { base, fields } => {
-                if let Some(base) = base {
-                    expr(base, f);
-                }
-                for (_, value) in fields {
-                    expr(value, f);
-                }
-            }
-            ExprKind::List { items, rest } => {
-                for e in items.iter().chain(rest.as_deref()) {
-                    expr(e, f);
-                }
-            }
-            ExprKind::Call { callee, args } => {
-                expr(callee, f);
-                for a in args {
-                    expr(&a.value, f);
-                }
-            }
-            ExprKind::Field { target, .. } | ExprKind::TupleIndex { target, .. } => expr(target, f),
-            ExprKind::Multi(groups) => {
-                for g in groups {
-                    expr(&g.value, f);
-                }
-            }
-            ExprKind::RecordUpdate { base, fields, .. } => {
-                expr(base, f);
-                for (_, e) in fields {
-                    expr(e, f);
-                }
-            }
-            ExprKind::Unary { expr: e, .. } => expr(e, f),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                expr(lhs, f);
-                expr(rhs, f);
-            }
-            ExprKind::BitArray(segs) => {
-                for seg in segs {
-                    expr(&seg.value, f);
-                    if let Some(arg) = seg.format.as_ref().and_then(|s| s.arg.as_deref()) {
-                        expr(arg, f);
-                    }
-                }
-            }
-            ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::String(_)
-            | ExprKind::Name(_)
-            | ExprKind::Error => {}
-        }
-    }
-    pattern(&b.pattern, f);
-    expr(&b.value, f);
 }
 
 /// Visit expressions in evaluation syntax order; returning false preserves a
 /// checked hole.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn visit_expr_mut(e: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> bool) {
     if !visit(e) {
         return;
@@ -1311,7 +1217,10 @@ pub fn visit_expr_mut(e: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> bool) {
     fn block(b: &mut Block, f: &mut impl FnMut(&mut Expr) -> bool) {
         for s in &mut b.stmts {
             match s {
-                Stmt::Bind(b) => visit_expr_mut(&mut b.value, f),
+                Stmt::Bind(b) => {
+                    pattern(&mut b.pattern, f);
+                    visit_expr_mut(&mut b.value, f);
+                }
                 Stmt::Env { value, .. } | Stmt::Expr(value) => visit_expr_mut(value, f),
             }
         }
@@ -1343,7 +1252,13 @@ pub fn visit_expr_mut(e: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> bool) {
                     }
                 }
             }
-            _ => {}
+            PatternKind::Var(_)
+            | PatternKind::Discard
+            | PatternKind::Typed { .. }
+            | PatternKind::Int { .. }
+            | PatternKind::Float { .. }
+            | PatternKind::String(_)
+            | PatternKind::Prefix { .. } => {}
         }
     }
     match &mut e.kind {
@@ -1435,8 +1350,8 @@ pub fn expression_binders(expression: &Expr) -> Vec<Binder> {
         pattern_binders(p, &mut |b| out.push(b.clone()));
     }
     let mut out = Vec::new();
-    let mut e = expression.clone();
-    visit_expr_mut(&mut e, &mut |e| {
+    walk(Node::Expr(expression), (), |node, ()| {
+        let Node::Expr(e) = node else { return };
         match &e.kind {
             ExprKind::Fn(f) => {
                 for p in &f.params {
@@ -1466,7 +1381,6 @@ pub fn expression_binders(expression: &Expr) -> Vec<Binder> {
             }
             _ => {}
         }
-        true
     });
     out
 }
