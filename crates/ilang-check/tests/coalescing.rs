@@ -10,8 +10,7 @@ fn entry(source: &str) {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.unwrap();
-    let types = checked.types.unwrap();
+    let (program, types) = checked.outcome.into_typed().unwrap();
     let lines = types.lines(&program, common::module(&program, "app/main"));
     assert!(
         lines.iter().any(|s| s.starts_with("app/main.main : ")),
@@ -34,8 +33,7 @@ fn local_scheme_is_shown_without_an_entry() {
     let (graph, _, _) = common::check_files(&[("src/other.i", source)]);
     let checked = ilang_check::query::check_for_queries(&graph);
     common::expect_unused(&checked.diags, &["main"]);
-    let program = checked.program.unwrap();
-    let types = checked.types.unwrap();
+    let (program, types) = checked.outcome.into_typed().unwrap();
     assert!(
         types
             .lines(&program, common::module(&program, "app/other"))
@@ -142,11 +140,9 @@ fn a_captured_row_annotation_can_contain_the_service() {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.unwrap();
+    let (program, types) = checked.outcome.into_typed().unwrap();
     assert!(
-        checked
-            .types
-            .unwrap()
+        types
             .lines(&program, common::module(&program, "app/main"))
             .contains(&"app/main.main : () -> ()".to_string())
     );
@@ -171,8 +167,7 @@ fn finite_exported_schemes_survive_module_boundaries() {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.unwrap();
-    let types = checked.types.unwrap();
+    let (program, types) = checked.outcome.into_typed().unwrap();
     let module = common::module(&program, "app/service");
     let index = program
         .module(module)

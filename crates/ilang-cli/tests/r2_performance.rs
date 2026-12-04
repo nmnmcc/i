@@ -167,8 +167,8 @@ fn paired_primitive_measurements() {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/r2-performance");
     let (graph, _) = ilang_cli::load(&fixture, false, false);
     let checked = ilang_check::check(&graph);
-    let p = checked.program.as_ref().unwrap();
-    let t = checked.types.as_ref().unwrap();
+    let p = checked.outcome.program().unwrap();
+    let t = checked.outcome.types().unwrap();
     let options = ilang_wasm::Options::default();
     std::fs::write(
         directory.join("kernels-o0.wasm"),

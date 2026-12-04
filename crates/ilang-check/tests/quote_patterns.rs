@@ -125,5 +125,13 @@ fn fitted_quote_patterns_are_refutable() {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    assert!(checked.types.unwrap().may_fail.values().any(|v| *v));
+    assert!(
+        checked
+            .outcome
+            .into_types()
+            .unwrap()
+            .may_fail
+            .values()
+            .any(|v| *v)
+    );
 }

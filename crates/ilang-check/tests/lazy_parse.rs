@@ -40,7 +40,7 @@ fn unimported_dependency_modules_are_not_parsed_or_reported() {
     let checked = ilang_check::check(&graph);
     let rendered = graph.sources.render_all(&checked.diags);
     assert!(rendered.is_empty(), "{rendered:?}");
-    let program = checked.program.unwrap();
+    let program = checked.outcome.into_program().unwrap();
     assert!(program.modules.iter().any(|m| m.path == "dep/used"));
     assert!(!program.modules.iter().any(|m| m.path == "dep/broken"));
 }

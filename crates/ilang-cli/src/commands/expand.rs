@@ -56,7 +56,10 @@ pub fn run(
         }
         return Ok(ExitCode::FAILURE);
     }
-    let typed = checked.types.expect("expanded program checked");
+    let typed = checked
+        .outcome
+        .into_types()
+        .expect("expanded program checked");
     use ilang_syntax::walk::{self, Visitor};
     struct Replace<'a> {
         source: u32,

@@ -36,13 +36,13 @@ impl Analysis {
     }
 
     pub fn query(&self) -> Option<Query<'_>> {
-        let program = self.checked.program.as_ref()?;
-        Some(Query::new(&self.graph, program, self.checked.types.as_ref()).with_cache(&self.cache))
+        let program = self.checked.program()?;
+        Some(Query::new(&self.graph, program, self.checked.types()).with_cache(&self.cache))
     }
 
     pub fn text(&self, source: SourceId) -> &str {
         let text = &self.graph.sources.get(source).text;
-        let original_len = self.checked.program.as_ref().and_then(|p| {
+        let original_len = self.checked.program().and_then(|p| {
             p.modules
                 .iter()
                 .find(|m| m.source == source)
@@ -198,8 +198,9 @@ fn analyze(job: &Job) -> (Analysis, bool) {
                 expanded.lower_quotes();
                 let mut checked =
                     query::check_parsed_for_queries(&graph, &expanded.parsed, expanded.diagnostics);
-                if let (Some(program), Some(typed)) = (&checked.program, &checked.types)
-                    && !checked.diags.iter().any(Diagnostic::is_error)
+                let Checked { outcome, diags } = &mut checked;
+                if let Some((program, typed)) = outcome.typed()
+                    && !diags.iter().any(Diagnostic::is_error)
                     && let Err(mut errors) = ilang_macro::collections::resolve(
                         &expanded.parsed,
                         program,
@@ -208,7 +209,7 @@ fn analyze(job: &Job) -> (Analysis, bool) {
                     )
                 {
                     ilang_check::map_expansion_diagnostics(program, &graph.sources, &mut errors);
-                    checked.diags.extend(errors);
+                    diags.extend(errors);
                 }
                 checked
             }
@@ -222,11 +223,10 @@ fn analyze(job: &Job) -> (Analysis, bool) {
     }));
     let ok = checked.is_ok();
     let checked = checked.unwrap_or_else(|_| Checked {
-        program: None,
-        types: None,
+        outcome: ilang_check::Outcome::Unresolved,
         diags: Vec::new(),
     });
-    let cache = query::Cache::new(checked.program.as_ref().unwrap_or(&Default::default()));
+    let cache = query::Cache::new(checked.program().unwrap_or(&Default::default()));
     let analysis = Analysis {
         graph,
         checked,
@@ -369,7 +369,7 @@ mod expansion_source_tests {
         graph.sources.set_text(id, scoped.text().into());
         module.scoped = Some(scoped);
         let checked = query::check_parsed_for_queries(&graph, &parsed, vec![]);
-        let cache = query::Cache::new(checked.program.as_ref().unwrap());
+        let cache = query::Cache::new(checked.program().unwrap());
         let analysis = Analysis {
             graph,
             checked,

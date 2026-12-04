@@ -6,11 +6,8 @@
 //! The visits are plain recursions (`ilang_syntax::walk`): the driver runs them on
 //! a deep stack when the tree can hold the result of a macro.
 use crate::{
-    body_engine::BodyEngine,
-    definition_world::DefinitionWorld,
-    prepare::MacroPosition,
-    registry::Registry,
-    session::{DefinitionResolver, Session},
+    body_engine::BodyEngine, definition_world::DefinitionWorld, prepare::MacroPosition,
+    registry::Registry, session::Session,
 };
 use ilang_check::{
     Parsed,
@@ -54,6 +51,8 @@ pub struct Driver {
     /// whole program for every typed call and type parse.
     scratch: Arc<Mutex<Vec<Parsed>>>,
     state: Mutex<State>,
+    /// The number of the last check of this session (`Expander::next_snapshot`).
+    snapshots: std::sync::atomic::AtomicU64,
 }
 impl std::fmt::Debug for Driver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -73,6 +72,7 @@ impl Driver {
                 scoped: HashMap::new(),
                 generated: HashMap::new(),
             }),
+            snapshots: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -147,6 +147,11 @@ impl Expander for Driver {
         query: Arc<TypedMacroQuery>,
     ) -> Result<Output, Vec<Diagnostic>> {
         ilang_syntax::deep::deep(|| self.expand_here(call, query))
+    }
+    fn next_snapshot(&self) -> u64 {
+        self.snapshots
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1
     }
 }
 impl Driver {
@@ -298,8 +303,17 @@ impl Driver {
                 .find(|d| d.name == *name)
                 .expect("typed implementation exists"),
         };
-        let resolver: Arc<DefinitionResolver> =
-            Arc::new(|_, _| panic!("typed definition resolver not installed"));
+        let resolver = crate::item_phase::completed_resolver(
+            Arc::new(DefinitionWorld::new_shared(
+                &self.graph,
+                self.shared.clone(),
+                Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            )),
+            &p.ast,
+            &scoped,
+            p.source,
+            &HashMap::new(),
+        );
         let mut engine = BodyEngine::new(
             &self.graph,
             &self.parsed,
@@ -308,14 +322,6 @@ impl Driver {
             scoped,
             resolver,
             &mut state.session,
-        );
-        engine.use_completed_definitions(
-            Arc::new(DefinitionWorld::new_shared(
-                &self.graph,
-                self.shared.clone(),
-                Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            )),
-            &p.ast,
         );
         let args = arguments
             .iter()

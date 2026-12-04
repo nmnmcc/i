@@ -117,8 +117,7 @@ fn generic_value_use_and_public_constructor_fields_keep_their_types() {
     ]);
     common::expect_unused(&diags, &["allowed"]);
     let checked = ilang_check::check(&graph);
-    let program = checked.program.unwrap();
-    let types = checked.types.unwrap();
+    let (program, types) = checked.outcome.into_typed().unwrap();
     let lines = types.lines(&program, common::module(&program, "app/main"));
     // The types must be principal, so identity has its general type. The use of Secret
     // is permitted, and public

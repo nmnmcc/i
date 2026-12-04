@@ -451,7 +451,7 @@ fn cmd_build(
         let (mut graph, _) = ilang_cli::load(project, false, offline);
         graph.entry = entry.map(str::to_owned);
         let checked = ilang_macro::project::check(&mut graph);
-        if let (Some(p), Some(t)) = (&checked.program, &checked.types)
+        if let Some((p, t)) = checked.typed()
             && let Ok(text) = ilang_wasm::compile_wat_numeric(
                 &graph,
                 p,
@@ -919,7 +919,7 @@ fn check(project: &Path, offline: bool, types: bool, target: Option<Target>) -> 
         let checked = ilang_macro::project::check(&mut graph);
         if let Some(target) = target
             && !checked.diags.iter().any(Diagnostic::is_error)
-            && let (Some(program), Some(typed)) = (&checked.program, &checked.types)
+            && let Some((program, typed)) = checked.typed()
         {
             for stub in
                 ilang_check::platform::stubs(program, typed, target.platform()).into_values()
@@ -930,7 +930,7 @@ fn check(project: &Path, offline: bool, types: bool, target: Option<Target>) -> 
             }
         }
         diags.extend(checked.diags);
-        if types && let (Some(program), Some(typed)) = (&checked.program, &checked.types) {
+        if types && let Some((program, typed)) = checked.outcome.typed() {
             for (i, m) in program.modules.iter().enumerate() {
                 if Some(m.package) == graph.root {
                     for line in typed.lines(program, ilang_check::hir::ModuleId(i as u32)) {

@@ -103,8 +103,8 @@ fn template_sites_keep_call_and_template_locations() {
     );
     let ir = ilang_wasm::lower::lower(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         Default::default(),
     )
     .unwrap();
@@ -152,8 +152,8 @@ fn ordinary_sites_keep_the_same_wat_without_expansion_notes() {
     );
     let ir = ilang_wasm::lower::lower(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         Default::default(),
     )
     .unwrap();

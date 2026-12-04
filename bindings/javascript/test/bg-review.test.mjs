@@ -188,6 +188,19 @@ test("BG review audit: request abort errors are diagnostic and preserve a succes
   assert.deepEqual(guest.takeCleanupErrors(), [{ phase: "cancel", error: failure }]);
 });
 
+test("a cleanup failure stays with the host of its run", async () => {
+  const { requestSignal } = await import("../ilang.mjs");
+  const failure = new Error("request listener failed");
+  const quiet = await lifecycleGuest(() => {});
+  const failing = await lifecycleGuest(() => {}, () => {
+    requestSignal().addEventListener("abort", () => { throw failure; });
+    return new Promise(() => {});
+  });
+  await failing.callAsync("leftover");
+  assert.deepEqual(quiet.takeCleanupErrors(), []);
+  assert.deepEqual(failing.takeCleanupErrors(), [{ phase: "cancel", error: failure }]);
+});
+
 test("BG review audit: isolated signals retain AbortSignal brands and listener removal", () => {
   const host = new ResourceHost();
   const controller = host.context().abortController();

@@ -2,7 +2,6 @@ import { standardServices } from "./standard.mjs";
 export { standardServices } from "./standard.mjs";
 import { ResourceHost, ResourceError } from "./resources.mjs";
 export { ResourceHost, ResourceContext, ResourceError } from "./resources.mjs";
-const defaultResourceHost = new ResourceHost();
 /**
  * The host side of the binary interface of i, version 5. Language
  * values live in the guest; this module loads modules and copies values
@@ -893,7 +892,7 @@ export async function instantiate(source, options = {}) {
   checkBindings(module, abi, options);
   const bridge = new Bridge();
   bridge.abiVersion = abi.version;
-  const resourceHost = options.resourceHost ?? defaultResourceHost;
+  const resourceHost = options.resourceHost ?? new ResourceHost();
   expect(resourceHost instanceof ResourceHost, "resourceHost must be a ResourceHost");
   bridge.resources = resourceHost.context();
   bridge.checkReplies = options.checkReplies ?? false;

@@ -1,6 +1,6 @@
 //! Resolver-aware label migration, applied to sources
 //! in the legacy syntax. Resolver-aware: each package is checked with
-//! `ilang_check::syn3_facts` on, and the written places it records are
+//! `ilang_check::check_parsed_recording`, and the written places it records are
 //! rewritten by span, as small textual edits:
 //!
 //! - a call of a function that is not a constructor with arguments by label
@@ -21,7 +21,7 @@
 //! exits 1 when an edit is due. Running it again changes nothing. A file
 //! that contains `syn3-labels: keep` is not edited.
 
-use ilang_check::syn3_facts::{self, ArgFact, Fact};
+use ilang_check::syn3_facts::{ArgFact, Fact};
 use ilang_syntax::span::Span;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -58,7 +58,6 @@ fn main() {
     }
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let repo = repo.canonicalize().expect("repository root");
-    syn3_facts::enable();
     let mut due = 0;
     for project in &projects {
         due += migrate(&repo, project, check, lib);
@@ -169,10 +168,13 @@ fn round_groups(repo: &Path, project: &Path, lib: bool) -> Vec<Group> {
             }
         }
     }
-    syn3_facts::take();
-    let checked = ilang_macro::project::check(&mut graph);
-    let facts = syn3_facts::take();
-    let Some(program) = &checked.program else {
+    let Ok(mut expanded) = ilang_macro::project::expand(&mut graph) else {
+        eprintln!("{}: not expanded", project.display());
+        return Vec::new();
+    };
+    expanded.lower_quotes();
+    let (checked, facts) = ilang_check::check_parsed_recording(&graph, &expanded.parsed);
+    let Some(program) = checked.outcome.program() else {
         eprintln!("{}: not resolved", project.display());
         return Vec::new();
     };

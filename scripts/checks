@@ -3,7 +3,7 @@
 # independent, so CI runs them as parallel jobs; with no arguments, all of
 # them run one after another.
 #
-#   scripts/checks            rust, script-tests, i, js and editors
+#   scripts/checks            rust, script-tests, shape, i, js and editors
 #   scripts/checks rust       Rust formatting, Clippy, snippets and the workspace tests
 #                             (rust-lint: formatting, Clippy, snippets, doc-paths and stability; rust-test: the tests)
 #   scripts/checks budget     the compile-time budget: a clean debug build of the workspace,
@@ -30,6 +30,9 @@
 #                             form of std-v3 §4.1 (scripts/check-stability, with its
 #                             counterexamples); the i part also checks that no stable
 #                             export reaches an experimental one, with the checked types
+#   scripts/checks shape      the shape of the code (gate G9 of docs/design/code-shape.md):
+#                             no global state that changes in the core crates and the
+#                             host but the allowed places (scripts/check-shape and its tests)
 #   scripts/checks i          the release `i`, and with it the i sources;
 #                             `scripts/dev-new-machine` proves that a copy of
 #                             that `i` still makes, checks, runs and tests a
@@ -140,6 +143,7 @@ SCRIPT_TESTS_ELSEWHERE=(
   'scripts/check-doc-modules-test doc-paths'
   'scripts/check-doc-examples-test doc-paths'
   'scripts/check-stability-test stability'
+  'scripts/check-shape-test shape'
   'scripts/test-generation i'
   'scripts/ci/plan-summary-test ci.yml:plan'
   'docs/scripts/check-fonts-test docs:check:links'
@@ -209,6 +213,11 @@ corpus-integrity() {
 stability() {
   python3 -I scripts/check-stability
   python3 -I scripts/check-stability-test
+}
+
+shape() {
+  python3 -I scripts/check-shape
+  python3 -I scripts/check-shape-test
 }
 
 # The slowest test targets of ilang-cli, which CI runs in a job of their own (cli-heavy);
@@ -447,12 +456,12 @@ editors() {
 }
 
 parts=("$@")
-if [[ ${#parts[@]} -eq 0 ]]; then parts=(rust script-tests i js editors); fi
+if [[ ${#parts[@]} -eq 0 ]]; then parts=(rust script-tests shape i js editors); fi
 while [[ ${#parts[@]} -gt 0 ]]; do
   part="${parts[0]}"
   parts=("${parts[@]:1}")
   case "$part" in
-    rust | rust-lint | rust-test | budget | deps | snippets | doc-paths | stability | corpus-integrity | i | js | editors) "$part" ;;
+    rust | rust-lint | rust-test | budget | deps | snippets | doc-paths | stability | corpus-integrity | shape | i | js | editors) "$part" ;;
     script-tests)
       only=()
       while [[ ${#parts[@]} -ge 2 && "${parts[0]}" = --only ]]; do
@@ -461,6 +470,6 @@ while [[ ${#parts[@]} -gt 0 ]]; do
       done
       script-tests "${only[@]}"
       ;;
-    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, deps, snippets, doc-paths, stability, corpus-integrity, script-tests, i, js or editors)" >&2; exit 2 ;;
+    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, deps, snippets, doc-paths, stability, corpus-integrity, script-tests, shape, i, js or editors)" >&2; exit 2 ;;
   esac
 done

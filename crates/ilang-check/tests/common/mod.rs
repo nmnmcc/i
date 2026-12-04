@@ -71,7 +71,7 @@ pub fn check_all_files(files: &[(&str, &str)]) -> (PackageGraph, Option<Program>
     diags.extend(parse_diags);
     let checked = ilang_check::check_parsed(&graph, &checker_modules(parsed));
     diags.extend(checked.diags);
-    (graph, checked.program, diags)
+    (graph, checked.outcome.into_program(), diags)
 }
 
 /// `i/test` is a Lisp macro module: it is parsed (and must parse cleanly),
@@ -100,7 +100,7 @@ pub fn check_files(files: &[(&str, &str)]) -> (PackageGraph, Option<Program>, Ve
     let (graph, mut diags) = ilang_package::load(dir.path());
     let checked = ilang_check::check(&graph);
     diags.extend(checked.diags);
-    (graph, checked.program, diags)
+    (graph, checked.outcome.into_program(), diags)
 }
 
 /// Like [`check_files`], but checks every module of the graph, also the
@@ -119,7 +119,7 @@ pub fn check_all_modules(
     let (graph, mut diags) = ilang_package::load(dir.path());
     let checked = check_all_parsed(&graph);
     diags.extend(checked.diags);
-    (graph, checked.program, diags)
+    (graph, checked.outcome.into_program(), diags)
 }
 
 /// [`ilang_check::check`] over every module of the graph.

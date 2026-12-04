@@ -84,11 +84,8 @@ fn template_binder_does_not_capture_caller_name() {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.unwrap();
-    let lines = checked
-        .types
-        .unwrap()
-        .lines(&program, common::module(&program, "app/main"));
+    let (program, types) = checked.outcome.into_typed().unwrap();
+    let lines = types.lines(&program, common::module(&program, "app/main"));
     assert!(
         lines.iter().any(|line| line.contains("(3, String)")),
         "{lines:?}"
@@ -149,11 +146,8 @@ fn generated_top_levels_with_distinct_marks_coexist_and_link_by_identity() {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.unwrap();
-    let lines = checked
-        .types
-        .unwrap()
-        .lines(&program, common::module(&program, "app/main"));
+    let (program, types) = checked.outcome.into_typed().unwrap();
+    let lines = types.lines(&program, common::module(&program, "app/main"));
     assert!(
         lines.iter().any(|line| line == "app/main.out : 1"),
         "{lines:?}"
@@ -459,11 +453,8 @@ fn same_text_in_one_tuple_pattern_binds_distinct_scopes() {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.unwrap();
-    let lines = checked
-        .types
-        .unwrap()
-        .lines(&program, common::module(&program, "app/main"));
+    let (program, types) = checked.outcome.into_typed().unwrap();
+    let lines = types.lines(&program, common::module(&program, "app/main"));
     assert!(lines.iter().any(|s| s.contains("(1, \"s\")")), "{lines:?}");
 }
 
@@ -535,11 +526,8 @@ fn nested_expansions_keep_both_mark_sets_distinct() {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.unwrap();
-    let lines = checked
-        .types
-        .unwrap()
-        .lines(&program, common::module(&program, "app/main"));
+    let (program, types) = checked.outcome.into_typed().unwrap();
+    let lines = types.lines(&program, common::module(&program, "app/main"));
     assert!(
         lines.iter().any(|s| s.contains("(\"inner\", 1)")),
         "{lines:?}"
@@ -740,7 +728,7 @@ fn same_text_type_parameters_in_distinct_scopes_are_distinct() {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.unwrap();
+    let program = checked.outcome.into_program().unwrap();
     let ty = program
         .types
         .iter()

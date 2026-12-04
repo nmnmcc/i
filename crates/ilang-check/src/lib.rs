@@ -417,95 +417,221 @@ pub fn resolve_program(graph: &PackageGraph) -> (Option<hir::Program>, Vec<Diagn
     (program, diags.into_iter().chain(more).collect())
 }
 
+/// Which bindings and functions a check keeps as the roots of the program:
+/// the places it is run from.
+#[derive(Clone, Copy, Debug)]
+pub enum Roots<'a> {
+    /// The program's entry and the host exports of its `[wasm].exports`.
+    Program,
+    /// None: a tool reads the project (its collections, its types) and runs
+    /// no entry of it.
+    Tools,
+    /// The compiler wrappers of a macro program, by module path and name,
+    /// as its host exports. They are made by the compiler: ordinary
+    /// capability checks are not for them, and their whole import closure
+    /// is checked for externals outside package i instead.
+    Compiler(&'a [(&'a str, &'a str)]),
+}
+
+/// How the shown types give the implicit services (`Await`, `Owner`, ...).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Implicit {
+    Hidden,
+    /// Kept in the shown types (host-boundary 5.5 (5)).
+    Shown,
+}
+
+/// What a check is for: its roots, how it shows types, and where it puts
+/// the facts of the label migration.
+#[derive(Clone, Copy, Debug)]
+pub struct CheckOptions<'a> {
+    pub roots: Roots<'a>,
+    pub implicit: Implicit,
+    /// Given only by `check_parsed_recording`.
+    pub facts: Option<&'a syn3_facts::Facts>,
+}
+
+impl Default for CheckOptions<'_> {
+    fn default() -> Self {
+        CheckOptions {
+            roots: Roots::Program,
+            implicit: Implicit::Hidden,
+            facts: None,
+        }
+    }
+}
+
 /// Resolve an already parsed module set. The expansion driver uses this entry
 /// point after transforming syntax, keeping source identities and spans intact.
 pub fn resolve_parsed(
     graph: &PackageGraph,
     parsed: &[Parsed],
 ) -> (Option<hir::Program>, Vec<Diagnostic>) {
-    let mut diags = Vec::new();
-    let (mut program, more) = resolve::resolve(graph, parsed);
-    diags.extend(more);
-    order::order(&mut program, &mut diags);
-    capabilities::check(&program, graph, &mut diags);
+    let (program, diags) = resolve_parsed_with(graph, parsed, CheckOptions::default());
     (Some(program), diags)
+}
+
+/// Resolves and orders the modules, with the capability checks of the roots.
+fn resolve_parsed_with(
+    graph: &PackageGraph,
+    parsed: &[Parsed],
+    options: CheckOptions<'_>,
+) -> (hir::Program, Vec<Diagnostic>) {
+    let (mut program, mut diags) = resolve::resolve(graph, parsed, options);
+    order::order(&mut program, &mut diags);
+    match options.roots {
+        Roots::Program => capabilities::check(&program, graph, &mut diags),
+        Roots::Tools => {}
+        Roots::Compiler(_) => {
+            let modules = (0..program.modules.len())
+                .map(|i| hir::ModuleId(i as u32))
+                .collect::<Vec<_>>();
+            for id in
+                macro_sandbox::foreign_externals(&program, graph, &modules, &program.host_exports)
+            {
+                let def = program.def(id);
+                diags.push(Diagnostic::error(
+                    code::COMPILER_CAPABILITY,
+                    Some(program.module(id.module).source),
+                    def.span,
+                    "a macro program cannot execute an external declaration outside package i",
+                ));
+            }
+        }
+    }
+    (program, diags)
+}
+
+/// Resolves and type-checks the parsed modules with these options.
+fn check_parsed_with(
+    graph: &PackageGraph,
+    parsed: &[Parsed],
+    options: CheckOptions<'_>,
+) -> Checked {
+    let (program, diags) = resolve_parsed_with(graph, parsed, options);
+    check_resolved_with(graph, Some(program), diags, &[], options)
 }
 
 /// Resolve a compiler-owned program from the exact import closure of a macro
 /// module. The supplied entries are compiler-generated wrappers: they expose
-/// host-compatible Syntax values and install the allowed compiler services.
-/// Ordinary program capability checks do not apply to these wrappers; the
-/// complete dependency closure is checked for foreign externals instead.
+/// host-compatible Syntax values and install the allowed compiler services
+/// ([`Roots::Compiler`]).
 pub fn check_compiler_exports(
     graph: &PackageGraph,
     parsed: &[Parsed],
     entries: &[(&str, &str)],
 ) -> Checked {
-    let (mut program, mut diags) = resolve::resolve(graph, parsed);
-    order::order(&mut program, &mut diags);
-    for module in &mut program.modules {
-        for binding in &mut module.bindings {
-            binding.main = false;
-        }
-    }
-    program.host_exports.clear();
-    for &(path, name) in entries {
-        let (module, m) = program
-            .modules
-            .iter()
-            .enumerate()
-            .find(|(_, m)| m.path == path)
-            .expect("compiler export module must be in the selected import closure");
-        let index = m
-            .defs
-            .iter()
-            .position(|d| d.name == name)
-            .expect("compiler export must be a resolved wrapper binding");
-        program.host_exports.push(hir::DefId {
-            module: hir::ModuleId(module as u32),
-            index: index as u32,
-        });
-    }
-    let modules = (0..program.modules.len())
-        .map(|i| hir::ModuleId(i as u32))
-        .collect::<Vec<_>>();
-    for id in macro_sandbox::foreign_externals(&program, graph, &modules, &program.host_exports) {
-        let def = program.def(id);
-        diags.push(Diagnostic::error(
-            code::COMPILER_CAPABILITY,
-            Some(program.module(id.module).source),
-            def.span,
-            "a macro program cannot execute an external declaration outside package i",
-        ));
-    }
-    let mut checked = check_resolved_inner(graph, Some(program), diags, &[], false, false);
-    if let (Some(program), Some(typed)) = (&checked.program, &checked.types) {
-        for &entry in &program.host_exports {
-            if typed
+    let options = CheckOptions {
+        roots: Roots::Compiler(entries),
+        ..CheckOptions::default()
+    };
+    let mut checked = check_parsed_with(graph, parsed, options);
+    let Some((program, typed)) = checked.typed() else {
+        return checked;
+    };
+    let requests: Vec<Diagnostic> = program
+        .host_exports
+        .iter()
+        .filter(|entry| {
+            typed
                 .entry_services
-                .get(&entry)
+                .get(entry)
                 .is_some_and(|services| !services.is_empty())
-            {
-                checked.diags.push(Diagnostic::error(
-                    code::COMPILER_CAPABILITY,
-                    Some(program.module(entry.module).source),
-                    program.def(entry).span,
-                    "a compiler wrapper must install its allowed services and cannot request a host service",
-                ));
-            }
-        }
-    }
+        })
+        .map(|&entry| {
+            Diagnostic::error(
+                code::COMPILER_CAPABILITY,
+                Some(program.module(entry.module).source),
+                program.def(entry).span,
+                "a compiler wrapper must install its allowed services and cannot request a host service",
+            )
+        })
+        .collect();
+    checked.diags.extend(requests);
     checked
 }
 
-/// The result of `check`.
+/// The result of `check`: how far it went, and the diagnostics.
 pub struct Checked {
-    /// `None` when a module has a syntax error.
-    pub program: Option<hir::Program>,
-    /// `None` when the program could not be resolved, or the equivalence
-    /// audit needs a known type before it can supply lowering data.
-    pub types: Option<types::Typed>,
+    pub outcome: Outcome,
     pub diags: Vec<Diagnostic>,
+}
+
+/// How far a check went, with what it made.
+pub enum Outcome {
+    /// A module has a syntax error, so nothing was resolved.
+    Unresolved,
+    /// Resolved, with no types: resolution found an error.
+    Resolved(hir::Program),
+    /// Resolved and type checked. The types may come with errors.
+    Typed(hir::Program, Box<types::Typed>),
+}
+
+impl Outcome {
+    pub fn program(&self) -> Option<&hir::Program> {
+        match self {
+            Outcome::Unresolved => None,
+            Outcome::Resolved(program) | Outcome::Typed(program, _) => Some(program),
+        }
+    }
+    pub fn program_mut(&mut self) -> Option<&mut hir::Program> {
+        match self {
+            Outcome::Unresolved => None,
+            Outcome::Resolved(program) | Outcome::Typed(program, _) => Some(program),
+        }
+    }
+    pub fn types(&self) -> Option<&types::Typed> {
+        match self {
+            Outcome::Typed(_, types) => Some(types),
+            Outcome::Unresolved | Outcome::Resolved(_) => None,
+        }
+    }
+    /// The program and its types, when both are there.
+    pub fn typed(&self) -> Option<(&hir::Program, &types::Typed)> {
+        match self {
+            Outcome::Typed(program, types) => Some((program, types)),
+            Outcome::Unresolved | Outcome::Resolved(_) => None,
+        }
+    }
+    pub fn into_program(self) -> Option<hir::Program> {
+        match self {
+            Outcome::Unresolved => None,
+            Outcome::Resolved(program) | Outcome::Typed(program, _) => Some(program),
+        }
+    }
+    pub fn into_types(self) -> Option<types::Typed> {
+        self.into_typed().map(|(_, types)| types)
+    }
+    pub fn into_typed(self) -> Option<(hir::Program, types::Typed)> {
+        match self {
+            Outcome::Typed(program, types) => Some((program, *types)),
+            Outcome::Unresolved | Outcome::Resolved(_) => None,
+        }
+    }
+}
+
+impl Checked {
+    pub fn program(&self) -> Option<&hir::Program> {
+        self.outcome.program()
+    }
+    pub fn program_mut(&mut self) -> Option<&mut hir::Program> {
+        self.outcome.program_mut()
+    }
+    pub fn types(&self) -> Option<&types::Typed> {
+        self.outcome.types()
+    }
+    pub fn typed(&self) -> Option<(&hir::Program, &types::Typed)> {
+        self.outcome.typed()
+    }
+    pub fn into_program(self) -> Option<hir::Program> {
+        self.outcome.into_program()
+    }
+    pub fn into_types(self) -> Option<types::Typed> {
+        self.outcome.into_types()
+    }
+    pub fn into_typed(self) -> Option<(hir::Program, types::Typed)> {
+        self.outcome.into_typed()
+    }
 }
 
 /// Parses, resolves, orders, and type checks the whole program. Types are
@@ -513,87 +639,90 @@ pub struct Checked {
 /// not reported many times.
 pub fn check(graph: &PackageGraph) -> Checked {
     let (program, diags) = resolve_program(graph);
-    check_resolved(graph, program, diags)
+    check_resolved_with(graph, program, diags, &[], CheckOptions::default())
 }
 
 /// Resolve and type-check the parsed modules after syntax expansion.
 pub fn check_parsed(graph: &PackageGraph, parsed: &[Parsed]) -> Checked {
-    let (program, diags) = resolve_parsed(graph, parsed);
-    check_resolved(graph, program, diags)
+    check_parsed_with(graph, parsed, CheckOptions::default())
+}
+
+/// `check_parsed`, and the facts of the label migration
+/// (`migrate-syntax3-labels`) that the check found, in the order found.
+pub fn check_parsed_recording(
+    graph: &PackageGraph,
+    parsed: &[Parsed],
+) -> (Checked, Vec<syn3_facts::Fact>) {
+    let facts = syn3_facts::Facts::default();
+    let options = CheckOptions {
+        facts: Some(&facts),
+        ..CheckOptions::default()
+    };
+    let checked = check_parsed_with(graph, parsed, options);
+    (checked, facts.into_inner())
 }
 
 /// `check_parsed`, keeping the implicit services (`Await`, `Owner`, ...)
 /// in the shown types instead of hiding them (host-boundary 5.5 (5)).
 pub fn check_parsed_keeping_needs(graph: &PackageGraph, parsed: &[Parsed]) -> Checked {
-    let (program, diags) = resolve_parsed(graph, parsed);
-    check_resolved_inner(graph, program, diags, &[], true, true)
+    let options = CheckOptions {
+        implicit: Implicit::Shown,
+        ..CheckOptions::default()
+    };
+    check_parsed_with(graph, parsed, options)
 }
 
 /// Resolve and infer a project for collection discovery, without selecting
 /// configured program entries or host exports as tool execution roots.
 pub fn check_parsed_for_tools(graph: &PackageGraph, parsed: &[Parsed]) -> Checked {
-    let (mut program, mut diags) = resolve::resolve(graph, parsed);
-    order::order(&mut program, &mut diags);
-    for module in &mut program.modules {
-        for binding in &mut module.bindings {
-            binding.main = false;
-        }
-    }
-    program.host_exports.clear();
-    check_resolved(graph, Some(program), diags)
+    let options = CheckOptions {
+        roots: Roots::Tools,
+        ..CheckOptions::default()
+    };
+    check_parsed_with(graph, parsed, options)
 }
 
-fn check_resolved(
-    graph: &PackageGraph,
-    program: Option<hir::Program>,
-    diags: Vec<Diagnostic>,
-) -> Checked {
-    check_resolved_selected(graph, program, diags, &[])
-}
-
+/// Type-checks a program of [`resolve_parsed`] with these targets as roots.
 pub fn check_resolved_selected(
     graph: &PackageGraph,
     program: Option<hir::Program>,
     diags: Vec<Diagnostic>,
     selected: &[(hir::DefId, bool)],
 ) -> Checked {
-    check_resolved_inner(graph, program, diags, selected, true, false)
+    check_resolved_with(graph, program, diags, selected, CheckOptions::default())
 }
 
-fn check_resolved_inner(
+fn check_resolved_with(
     graph: &PackageGraph,
-    mut program: Option<hir::Program>,
+    program: Option<hir::Program>,
     mut diags: Vec<Diagnostic>,
     selected: &[(hir::DefId, bool)],
-    ordinary: bool,
-    keep_implicit: bool,
+    options: CheckOptions<'_>,
 ) -> Checked {
-    // Compiler wrappers are checked by macro_sandbox above. Their module
-    // initializers may construct shape dispatchers from compiler functions.
-    if ordinary && let Some(p) = &program {
+    // Compiler wrappers are checked by macro_sandbox in `resolve_parsed_with`.
+    // Their module initializers may construct shape dispatchers from
+    // compiler functions.
+    if !matches!(options.roots, Roots::Compiler(_))
+        && let Some(p) = &program
+    {
         let targets: Vec<_> = selected.iter().map(|(target, _)| *target).collect();
         capabilities::check_selected(p, graph, &targets, &mut diags);
     }
-    let types = match &program {
-        Some(p) if !diags.iter().any(Diagnostic::is_error) => {
-            let (typed, more) =
-                types::check_selected_with_needs(p, &graph.sources, selected, keep_implicit);
+    let outcome = match program {
+        None => Outcome::Unresolved,
+        Some(mut p) if !diags.iter().any(Diagnostic::is_error) => {
+            let (typed, more) = types::check_recording(&p, &graph.sources, selected, options);
             diags.extend(more);
-            Some(typed)
+            typed_macro::apply(&mut p, &typed);
+            map_expansion_diagnostics(&p, &graph.sources, &mut diags);
+            Outcome::Typed(p, Box::new(typed))
         }
-        _ => None,
+        Some(p) => {
+            map_expansion_diagnostics(&p, &graph.sources, &mut diags);
+            Outcome::Resolved(p)
+        }
     };
-    if let (Some(p), Some(typed)) = (&mut program, &types) {
-        typed_macro::apply(p, typed);
-    }
-    if let Some(p) = &program {
-        map_expansion_diagnostics(p, &graph.sources, &mut diags);
-    }
-    Checked {
-        program,
-        types,
-        diags,
-    }
+    Checked { outcome, diags }
 }
 
 /// Validate a consumer-selected entry after the project has been checked.

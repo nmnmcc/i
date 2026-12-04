@@ -47,8 +47,8 @@ fn check_export(source: &str, export: bool) -> (Vec<(String, String)>, Vec<Strin
         graph.sources.set_text(m.source, format!("{source}{reads}"));
     }
     let checked = ilang_check::check(&graph);
-    let lines = match (&checked.program, &checked.types) {
-        (Some(p), Some(t)) => p
+    let lines = match checked.typed() {
+        Some((p, t)) => p
             .modules
             .iter()
             .enumerate()

@@ -46,9 +46,12 @@ pub fn resolve(
     modules: &[n::Module],
     transitions: &[ilang_syntax::facts::SourceFacts],
     report_errors: bool,
+    options: crate::CheckOptions<'_>,
 ) -> (Program, Vec<Diagnostic>) {
     assert_eq!(parsed.len(), modules.len());
-    ilang_syntax::deep::deep(|| resolve_here(graph, parsed, modules, transitions, report_errors))
+    ilang_syntax::deep::deep(|| {
+        resolve_here(graph, parsed, modules, transitions, report_errors, options)
+    })
 }
 
 fn pres(
@@ -78,6 +81,7 @@ fn resolve_here(
     modules: &[n::Module],
     transitions: &[ilang_syntax::facts::SourceFacts],
     report_errors: bool,
+    options: crate::CheckOptions<'_>,
 ) -> (Program, Vec<Diagnostic>) {
     let pre = pres(graph, parsed, modules, transitions);
     let mut diags = Vec::new();
@@ -121,6 +125,9 @@ fn resolve_here(
             def_tables: HashMap::new(),
             local_tables: HashMap::new(),
             checked_inputs: None,
+            facts: options.facts,
+            roots: options.roots,
+            declared_entries: HashSet::new(),
         },
         modules,
         pre: &pre,
@@ -283,6 +290,10 @@ fn typed_output_here(
             def_tables: HashMap::new(),
             local_tables: HashMap::new(),
             checked_inputs: Some(checked),
+            facts: None,
+            // The roots of the program are in `original`; an expression has none.
+            roots: crate::Roots::Program,
+            declared_entries: HashSet::new(),
         },
         modules: &modules,
         pre: &pre,
@@ -736,6 +747,11 @@ impl<'a, 't> NativeResolver<'a, 't> {
                             });
                         }
                     }
+                    if attrs.main {
+                        self.declared_entries.insert((m, index));
+                    }
+                    // A tool or a macro program has no entry as its root.
+                    let main = attrs.main && matches!(self.roots, crate::Roots::Program);
                     self.p.modules[mi].bindings.push(TopBinding {
                         binding: Binding {
                             pattern: Pattern {
@@ -751,7 +767,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                             span: b.span.0,
                         },
                         defs,
-                        main: attrs.main,
+                        main,
                     });
                     Slot::Binding(index)
                 }
@@ -1892,8 +1908,8 @@ impl<'a, 't> NativeResolver<'a, 't> {
                         ty: self.ty(t),
                     }),
                     n::TItem::Label(l, t) => {
-                        if crate::syn3_facts::on() {
-                            crate::syn3_facts::record(crate::syn3_facts::Fact::FnTypeLabel {
+                        if let Some(facts) = self.facts {
+                            facts.record(crate::syn3_facts::Fact::FnTypeLabel {
                                 file: crate::syn3_facts::File::of(
                                     &self.graph.sources,
                                     self.p.module(self.cur).source,

@@ -111,8 +111,8 @@ fn template_stop_keeps_call_and_template_locations() {
     );
     let wasm = ilang_wasm::compile(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         Default::default(),
     )
     .unwrap();

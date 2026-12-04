@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 /// A data shape. A shape with no labels is its number of positions, so
 /// every tuple shape is the same id in every program.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ShapeId(u32);
 
 const LABELLED: u32 = 1 << 31;

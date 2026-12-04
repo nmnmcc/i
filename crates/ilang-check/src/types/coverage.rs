@@ -1507,7 +1507,7 @@ mod literal_coverage_tests {
         let (graph, ds) = ilang_package::load(root.path());
         assert!(ds.is_empty());
         let checked = crate::check(&graph);
-        let p = checked.program.unwrap();
+        let p = checked.outcome.into_program().unwrap();
         let mut ch = Checker::new(&p, &graph.sources);
         let h = Head::Named(TypeRef::Builtin(BuiltinType::String));
         let except = ValueSet::except([std::sync::Arc::from("ab")]);
@@ -1572,7 +1572,7 @@ mod literal_coverage_tests {
         let (graph, ds) = ilang_package::load(root.path());
         assert!(ds.is_empty());
         let checked = crate::check(&graph);
-        let p = checked.program.unwrap();
+        let p = checked.outcome.into_program().unwrap();
         let mut ch = Checker::new(&p, &graph.sources);
         let int = Head::Named(TypeRef::Builtin(BuiltinType::Int));
         let string = Head::Named(TypeRef::Builtin(BuiltinType::String));

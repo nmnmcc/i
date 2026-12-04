@@ -26,14 +26,14 @@ fn bad(source: &str, code: &str) {
     );
 }
 fn alias(c: &Checked, name: &str) -> String {
-    let p = c.program.as_ref().unwrap();
+    let p = c.outcome.program().unwrap();
     let (i, t) = p
         .types
         .iter()
         .enumerate()
         .find(|(_, t)| t.name == name)
         .unwrap();
-    c.types.as_ref().unwrap().alias_types[&TypeId(i as u32)].text(&types::type_names(p, t.module))
+    c.outcome.types().unwrap().alias_types[&TypeId(i as u32)].text(&types::type_names(p, t.module))
 }
 
 #[test]
@@ -93,8 +93,8 @@ fn j1_j5_new_narrowed_binders_have_literal_types_original_subjects_do_not() {
     good(source);
     let (g, _) = good(source);
     let c = query::check_for_queries(&g);
-    let p = c.program.as_ref().unwrap();
-    let q = query::Query::new(&g, p, c.types.as_ref());
+    let p = c.outcome.program().unwrap();
+    let q = query::Query::new(&g, p, c.outcome.types());
     assert!(
         q.type_at(
             common::module(p, "app/main"),
@@ -139,9 +139,9 @@ fn j4_literal_fixation_orders_completion_and_rejects_later_widening() {
 fn j5_completed_literal_aliases_produce_exact_runtime_tests() {
     let source = "source : { \"GET\"|\"POST\" }=\"GET\"\nMethods=source\nf=(x : { Int|String }){ x |> (m : Methods) { 1 } & (_) { 0 } }";
     let (_, c) = good(source);
-    let p = c.program.as_ref().unwrap();
+    let p = c.outcome.program().unwrap();
     let module = common::module(p, "app/main");
-    let t = c.types.as_ref().unwrap();
+    let t = c.outcome.types().unwrap();
     let tests = t
         .type_tests
         .iter()
@@ -200,9 +200,9 @@ fn j7_invariant_scheme_reads_keep_fresh_instances_and_weak_sharing() {
 fn joint_queries_keep_full_literal_aliases_and_nested_head_targets() {
     let source = "Box(A) = (A)\nv = Box(\"GET\")\nBox(Method) = v\nx : Method = \"GET\"";
     let (g, c) = good(source);
-    let p = c.program.as_ref().unwrap();
+    let p = c.outcome.program().unwrap();
     let m = common::module(p, "app/main");
-    let q = query::Query::new(&g, p, c.types.as_ref());
+    let q = query::Query::new(&g, p, c.outcome.types());
     let pos = source.find("Method) = v").unwrap() as u32;
     assert!(q.type_at(m, pos).unwrap().code.contains("\"GET\""));
     let pos = source.find("x : Method").unwrap() as u32 + "x : ".len() as u32;

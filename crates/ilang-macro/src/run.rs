@@ -92,8 +92,8 @@ pub fn compile_owned(
     graph.packages[root].entries.clear();
     graph.entry = None;
     let checked = ilang_check::check_compiler_exports(&graph, parsed, entries);
-    let mut diags = checked.diags;
-    let (Some(program), Some(typed)) = (&checked.program, &checked.types) else {
+    let ilang_check::Checked { outcome, mut diags } = checked;
+    let Some((program, typed)) = outcome.typed() else {
         return Err(CompileError::Program(diags));
     };
     if diags.iter().any(ilang_package::Diagnostic::is_error) {

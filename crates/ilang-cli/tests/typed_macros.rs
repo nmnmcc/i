@@ -48,7 +48,7 @@ fn typed_macro_identity_differential() {
         "{}",
         graph.sources.render_all(&checked.diags).join("\n")
     );
-    let typed = checked.types.unwrap();
+    let typed = checked.outcome.into_types().unwrap();
     assert_eq!(typed.typed_expansions.len(), 1);
 }
 
@@ -100,7 +100,7 @@ fn typed_macro_narrow_output_keeps_declared_type() {
         "(m = app/macros)\nf = () { m.m(1) }\nmain = () { assert(f() == 7) }",
     )
     .unwrap();
-    let p = c.program.unwrap();
+    let (p, types) = c.outcome.into_typed().unwrap();
     let d = p
         .modules
         .iter()
@@ -109,7 +109,7 @@ fn typed_macro_narrow_output_keeps_declared_type() {
         .unwrap();
     let index = d.1.defs.iter().position(|d| d.name == "f").unwrap();
     assert_eq!(
-        c.types.unwrap().schemes[&ilang_check::hir::DefId {
+        types.schemes[&ilang_check::hir::DefId {
             module: ilang_check::hir::ModuleId(d.0 as u32),
             index: index as u32
         }],
@@ -224,12 +224,12 @@ fn typed_macro_rejects_implementation_arity() {
 #[test]
 fn typed_macro_forwarding_record_differential() {
     let (_,c)=checked(ID,"(\n\tm = app/macros\n)\nf = (x : (a = Int, b = String)) { m.identity(x).a }\nmain = () { assert(f((a = 42, b = \"b\")) == 42) }").unwrap();
-    assert_eq!(c.types.unwrap().typed_expansions.len(), 1);
+    assert_eq!(c.outcome.into_types().unwrap().typed_expansions.len(), 1);
 }
 #[test]
 fn typed_macro_generic_binding_expands_once() {
     let (_,c)=checked(ID,"(m = app/macros)\nid = (x) { m.identity(x) }\nmain = () { assert(id(1) == 1) assert(id(\"x\") == \"x\") }").unwrap();
-    assert_eq!(c.types.unwrap().typed_expansions.len(), 1);
+    assert_eq!(c.outcome.into_types().unwrap().typed_expansions.len(), 1);
 }
 #[test]
 fn typed_macro_builds_and_runs_forwarded_argument() {
@@ -298,7 +298,7 @@ fn same_principal(
         types::{SchemeArtifact, SchemeComparison},
     };
     fn get(c: &ilang_macro::project::ProjectChecked, name: &str) -> SchemeArtifact {
-        let p = c.program.as_ref().unwrap();
+        let p = c.outcome.program().unwrap();
         let (mi, m) = p
             .modules
             .iter()
@@ -306,7 +306,7 @@ fn same_principal(
             .find(|(_, m)| m.path == "app/main")
             .unwrap();
         let di = m.defs.iter().position(|d| d.name == name).unwrap();
-        c.types.as_ref().unwrap().scheme_artifacts[&DefId {
+        c.outcome.types().unwrap().scheme_artifacts[&DefId {
             module: ModuleId(mi as u32),
             index: di as u32,
         }]
@@ -315,7 +315,7 @@ fn same_principal(
     let names = |c: &ilang_macro::project::ProjectChecked, t: TypeRef| match t {
         TypeRef::Builtin(b) => b.name().to_string(),
         TypeRef::Custom(id) => {
-            let p = c.program.as_ref().unwrap();
+            let p = c.outcome.program().unwrap();
             format!("{}/{}", p.module(p.ty(id).module).path, p.ty(id).name)
         }
     };
@@ -393,7 +393,7 @@ fn typed_macro_outer_drop_does_not_execute_inner_macro() {
         "(m = app/macros)\nmain = () { assert(m.drop(m.bad(1)) == 7) }",
     )
     .unwrap();
-    assert_eq!(c.types.unwrap().typed_expansions.len(), 1);
+    assert_eq!(c.outcome.into_types().unwrap().typed_expansions.len(), 1);
 }
 #[test]
 fn typed_macro_result_can_introduce_another_typed_call() {
@@ -409,7 +409,7 @@ fn typed_macro_result_can_introduce_another_typed_call() {
         "(m = app/macros)\nmain = () { assert(m.outer(41) == 42) }",
     )
     .unwrap();
-    assert_eq!(c.types.unwrap().typed_expansions.len(), 2);
+    assert_eq!(c.outcome.into_types().unwrap().typed_expansions.len(), 2);
 }
 #[test]
 fn typed_macro_library_inside_syntax_generated_test_runs() {
@@ -717,7 +717,10 @@ fn typed_macro_shape_branches_keep_labels_within_a_single_group() {
     let source = include_str!("../../../tests/spec/14.8/mp11_labelled_branches/src/main.i")
         .replace("probe/macros", "app/macros");
     let (_, checked) = checked(macros, &source).unwrap();
-    assert_eq!(checked.types.unwrap().typed_expansions.len(), 2);
+    assert_eq!(
+        checked.outcome.into_types().unwrap().typed_expansions.len(),
+        2
+    );
 }
 
 #[test]

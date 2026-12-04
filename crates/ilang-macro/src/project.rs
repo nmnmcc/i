@@ -161,8 +161,9 @@ fn expand_here(graph: &mut PackageGraph, all: bool) -> Result<Expanded, Vec<Diag
             .scoped
             .clone()
             .unwrap_or_else(|| ScopedSource::new(graph.sources.get(source).text.clone()));
+        // Each attempt of the item phase puts in its own lookup (`expand_items`).
         let initial: Arc<DefinitionResolver> =
-            Arc::new(|_, _| panic!("definition resolver must be installed before execution"));
+            Arc::new(|_, _, _| panic!("definition resolver must be installed before execution"));
         let mut engine = BodyEngine::new(
             graph,
             &parsed,
@@ -212,20 +213,19 @@ fn expand_here(graph: &mut PackageGraph, all: bool) -> Result<Expanded, Vec<Diag
             .scoped
             .clone()
             .expect("item phase installs source map");
-        let initial: Arc<DefinitionResolver> =
-            Arc::new(|_, _| panic!("definition resolver must be installed before execution"));
+        let resolver =
+            item_phase::completed_resolver(definitions, &ast, &scoped, source, &item_overrides);
         let mut engine = BodyEngine::new(
             graph,
             &parsed,
             registry,
             source,
             scoped,
-            initial,
+            resolver,
             &mut session,
         );
         engine.type_replacements = replacements;
         engine.item_overrides = item_overrides;
-        engine.use_completed_definitions(definitions, &ast);
         if let Err(error) = body_walk::expressions(&mut ast, &mut engine) {
             diagnostics.extend(map_failure(
                 source,
@@ -313,12 +313,35 @@ fn phase(source: SourceId, error: PhaseError) -> Vec<Diagnostic> {
 /// A checked project and its complete, ordered collection contributions.
 /// DefIds remain opaque and valid only for this checked program.
 pub struct ProjectChecked {
-    pub program: Option<ilang_check::hir::Program>,
-    pub types: Option<ilang_check::types::Typed>,
+    pub outcome: ilang_check::Outcome,
     pub diags: Vec<Diagnostic>,
     pub collections: Vec<collections::Entry>,
     /// Source-scoped quote templates for test instances of this project.
     pub templates: Vec<ilang_syntax::lisp::syntax::Syntax>,
+}
+
+impl ProjectChecked {
+    pub fn program(&self) -> Option<&ilang_check::hir::Program> {
+        self.outcome.program()
+    }
+    pub fn program_mut(&mut self) -> Option<&mut ilang_check::hir::Program> {
+        self.outcome.program_mut()
+    }
+    pub fn types(&self) -> Option<&ilang_check::types::Typed> {
+        self.outcome.types()
+    }
+    pub fn typed(&self) -> Option<(&ilang_check::hir::Program, &ilang_check::types::Typed)> {
+        self.outcome.typed()
+    }
+    pub fn into_program(self) -> Option<ilang_check::hir::Program> {
+        self.outcome.into_program()
+    }
+    pub fn into_types(self) -> Option<ilang_check::types::Typed> {
+        self.outcome.into_types()
+    }
+    pub fn into_typed(self) -> Option<(ilang_check::hir::Program, ilang_check::types::Typed)> {
+        self.outcome.into_typed()
+    }
 }
 
 /// Expands and type-checks a project through the same path used by builds.
@@ -380,15 +403,16 @@ pub fn check_tests(graph: &mut PackageGraph, collection: Option<&str>) -> Projec
             let check = ilang_syntax::trace::stage("check");
             let mut checked = ilang_check::check_resolved_selected(graph, program, diags, &roots);
             drop(check);
-            if let (Some(program), Some(typed)) = (&checked.program, &checked.types)
-                && !checked.diags.iter().any(Diagnostic::is_error)
+            let ilang_check::Checked { outcome, diags } = &mut checked;
+            if let Some((program, typed)) = outcome.typed()
+                && !diags.iter().any(Diagnostic::is_error)
             {
                 // Pre-inference collection discovery cannot validate aliases or
                 // computed values. Validate all targets once their types exist.
                 match collections::resolve(&expanded.parsed, program, typed, &expanded.transactions)
                 {
                     Ok(found) => entries = found,
-                    Err(errors) => checked.diags.extend(errors),
+                    Err(errors) => diags.extend(errors),
                 }
                 for entry in &mut entries {
                     entry.signature = typed
@@ -398,7 +422,7 @@ pub fn check_tests(graph: &mut PackageGraph, collection: Option<&str>) -> Projec
                         .clone();
                 }
             }
-            if let Some(program) = &checked.program {
+            if let Some(program) = checked.program() {
                 ilang_check::map_expansion_diagnostics(
                     program,
                     &graph.sources,
@@ -407,16 +431,14 @@ pub fn check_tests(graph: &mut PackageGraph, collection: Option<&str>) -> Projec
             }
             expanded.diagnostics.append(&mut checked.diags);
             ProjectChecked {
-                program: checked.program,
-                types: checked.types,
+                outcome: checked.outcome,
                 diags: expanded.diagnostics,
                 collections: entries,
                 templates: expanded.templates,
             }
         }
         Err(diagnostics) => ProjectChecked {
-            program: None,
-            types: None,
+            outcome: ilang_check::Outcome::Unresolved,
             diags: diagnostics,
             collections: Vec::new(),
             templates: Vec::new(),
@@ -434,16 +456,17 @@ fn check_project(graph: &mut PackageGraph, tools: bool) -> ProjectChecked {
                 ilang_check::check_parsed(graph, &expanded.parsed)
             };
             let mut entries = Vec::new();
-            if let (Some(program), Some(typed)) = (&checked.program, &checked.types)
-                && !checked.diags.iter().any(Diagnostic::is_error)
+            let ilang_check::Checked { outcome, diags } = &mut checked;
+            if let Some((program, typed)) = outcome.typed()
+                && !diags.iter().any(Diagnostic::is_error)
             {
                 match collections::resolve(&expanded.parsed, program, typed, &expanded.transactions)
                 {
                     Ok(found) => entries = found,
-                    Err(errors) => checked.diags.extend(errors),
+                    Err(errors) => diags.extend(errors),
                 }
             }
-            if let Some(program) = &checked.program {
+            if let Some(program) = checked.program() {
                 ilang_check::map_expansion_diagnostics(
                     program,
                     &graph.sources,
@@ -452,16 +475,14 @@ fn check_project(graph: &mut PackageGraph, tools: bool) -> ProjectChecked {
             }
             expanded.diagnostics.append(&mut checked.diags);
             ProjectChecked {
-                program: checked.program,
-                types: checked.types,
+                outcome: checked.outcome,
                 diags: expanded.diagnostics,
                 collections: entries,
                 templates: expanded.templates,
             }
         }
         Err(diagnostics) => ProjectChecked {
-            program: None,
-            types: None,
+            outcome: ilang_check::Outcome::Unresolved,
             diags: diagnostics,
             collections: Vec::new(),
             templates: Vec::new(),

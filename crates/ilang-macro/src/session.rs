@@ -49,9 +49,10 @@ pub enum Failure {
 }
 
 /// A definition callback returns a fresh, unmarked answer. The session marks
-/// it in the same way as arguments before it crosses into the guest.
+/// it in the same way as arguments before it crosses into the guest. It is
+/// given the mark of the run that asks (`u64`) and the run's budget.
 pub type DefinitionResolver =
-    dyn Fn(&Syntax, &ilang_host::macro_budget::MacroBudget) -> DefinitionReply + Send + Sync;
+    dyn Fn(&Syntax, u64, &ilang_host::macro_budget::MacroBudget) -> DefinitionReply + Send + Sync;
 
 #[derive(Default)]
 pub struct Session {
@@ -66,9 +67,6 @@ pub struct Session {
 }
 
 impl Session {
-    pub(crate) fn next_mark(&self) -> u64 {
-        self.next_mark
-    }
     /// Expands one call and recursively expands its result while this run still
     /// occupies an expansion-depth frame. A retried call obtains a new mark.
     #[allow(clippy::too_many_arguments)]
@@ -107,7 +105,7 @@ impl Session {
         let marked = flip_mark_all(&arguments, mark);
         let resolver_budget = budget.clone();
         let context = Arc::new(DefinitionContext::new(move |query| {
-            match resolver(query, &resolver_budget) {
+            match resolver(query, mark, &resolver_budget) {
                 DefinitionReply::Answer(answer) => {
                     if ilang_host::syntax::charge_tree(&resolver_budget, &answer, true).is_err() {
                         return DefinitionReply::CompileError {

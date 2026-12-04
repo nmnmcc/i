@@ -17,18 +17,16 @@ fn checks_transformed_modules_without_reparsing_the_source() {
         "{:?}",
         checked.diags
     );
-    let program = checked.program.unwrap();
-    let types = checked.types.unwrap();
+    let (program, types) = checked.outcome.into_typed().unwrap();
     let lines = types.lines(&program, common::module(&program, "app/main"));
     assert!(
         lines.iter().any(|line| line.contains("\"changed\"")),
         "{lines:?}"
     );
     let original = ilang_check::check(&graph);
-    let original_lines = original.types.unwrap().lines(
-        &original.program.unwrap(),
-        common::module(&program, "app/main"),
-    );
+    let (original_program, original_types) = original.outcome.into_typed().unwrap();
+    let original_lines =
+        original_types.lines(&original_program, common::module(&program, "app/main"));
     assert!(
         !original_lines
             .iter()

@@ -740,23 +740,28 @@ pub fn check_selected(
     sources: &Sources,
     selected: &[(DefId, bool)],
 ) -> (Typed, Vec<Diagnostic>) {
-    check_selected_with_needs(program, sources, selected, false)
+    check_recording(program, sources, selected, crate::CheckOptions::default())
 }
 
-/// `check_selected`; `keep_implicit` keeps the implicit services in the
-/// shown types (host-boundary 5.5 (5)).
-pub fn check_selected_with_needs(
+/// [`check_selected`] with these options; the roots are already
+/// in `program`.
+pub(crate) fn check_recording(
     program: &Program,
     sources: &Sources,
     selected: &[(DefId, bool)],
-    keep_implicit: bool,
+    options: crate::CheckOptions<'_>,
 ) -> (Typed, Vec<Diagnostic>) {
+    let run = |program: &Program| {
+        let mut checker = infer::Checker::with_needs(program, sources, options.implicit);
+        checker.facts = options.facts;
+        checker.run_selected(selected)
+    };
     if !program.typed_originals.is_empty() {
         let mut original = program.clone();
         crate::typed_macro::restore(&mut original);
-        infer::Checker::with_needs(&original, sources, keep_implicit).run_selected(selected)
+        run(&original)
     } else {
-        infer::Checker::with_needs(program, sources, keep_implicit).run_selected(selected)
+        run(program)
     }
 }
 

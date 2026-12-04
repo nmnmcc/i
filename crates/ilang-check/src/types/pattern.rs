@@ -552,14 +552,14 @@ impl Checker<'_> {
             };
             if j >= unlabeled.len()
                 && let Some(i) = field
-                && crate::syn3_facts::on()
+                && let Some(facts) = self.facts
                 && let PatternKind::Var(Binder { name, .. })
                 | PatternKind::Typed {
                     binder: Some(Binder { name, .. }),
                     ..
                 } = &a.kind
             {
-                crate::syn3_facts::record(crate::syn3_facts::Fact::PatternPart {
+                facts.record(crate::syn3_facts::Fact::PatternPart {
                     file: crate::syn3_facts::File::of(
                         self.sources,
                         self.p.module(self.module).source,
@@ -1526,7 +1526,7 @@ Solo(A) = (A, Int)
         assert!(diags.is_empty());
         let checked = crate::check(&graph);
         assert!(checked.diags.is_empty(), "{:?}", checked.diags);
-        let mut p = checked.program.unwrap();
+        let mut p = checked.outcome.into_program().unwrap();
         let wrapped = p.types.iter().position(|t| t.name == "Wrapped").unwrap();
         if let TypeBody::Custom(cs) = &mut p.types[wrapped].body {
             for _ in 0..80 {
