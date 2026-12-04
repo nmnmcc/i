@@ -55,16 +55,16 @@ A function name supplies the function value; a call supplies its result.
 	i/stdio
 )
 
-greet = (name, punctuation = ending) { "Hello, \(name)\(ending)" }
+greet = (name = who, punctuation = ending) { "Hello, \(who)\(ending)" }
 
-main = () { stdio.print(greet("Ada", punctuation = "!")) }
+main = () { stdio.print(greet(punctuation = "!", name = "Ada")) }
 ```
 
 ```text
 Hello, Ada!
 ```
 
-`punctuation` is the caller’s label; `ending` is the local name, with no default value.
+`punctuation` is the caller’s label; `ending` is the local name, with no default value. A call gives every argument by label, in any order, or every argument by position: a group has positions or labels, not both.
 
 ## Blocks
 

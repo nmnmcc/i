@@ -287,7 +287,7 @@ fn lisp_constructor_values_are_printed_as_written() {
     // prints a name as the source has it and never adds a call. `(= x True)`
     // stays the function, `(True x)` is the call it was, and a type is not a
     // constructor.
-    let source = "(= First (,))\n\n(= f (-> (, (= a Int) (: b Bool)) Bool {(= x True) (= y (True x)) (= z (. m Some)) (|> a (& (-> (, Int) _ False) (-> (, True) _ True)))}))\n";
+    let source = "(= First (,))\n\n(= f (-> (, (= a Int) (= b (: b Bool))) Bool {(= x True) (= y (True x)) (= z (. m Some)) (|> a (& (-> (, Int) _ False) (-> (, True) _ True)))}))\n";
     let pretty = ilang_syntax::lisp::format(source).unwrap();
     assert!(pretty.contains("(= First (,))"), "{pretty}");
     assert!(
@@ -307,7 +307,7 @@ fn lisp_constructor_values_are_printed_as_written() {
         "{pretty}"
     );
     assert!(
-        pretty.contains("(: b Bool)) Bool"),
+        pretty.contains("(= b (: b Bool))) Bool"),
         "a type is not a constructor: {pretty}"
     );
     assert!(

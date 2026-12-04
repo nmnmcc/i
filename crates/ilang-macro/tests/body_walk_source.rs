@@ -399,9 +399,9 @@ fn provide_visits_the_services_and_then_the_target() {
 fn conjunction_and_key_patterns_bind_as_the_old_named_patterns() {
     assert_eq!(calls("f = ((a, b) = m) { m(1) }"), Vec::<String>::new());
     assert_eq!(calls("f = (C(k = m)) { m(1) }"), Vec::<String>::new());
-    // The label of a key is a binder too (the old `name = label`).
-    assert_eq!(calls("f = (C(m = x)) { m(1) }"), Vec::<String>::new());
-    assert_eq!(calls("f = (C(m = _)) { m(1) }"), Vec::<String>::new());
+    // A label is a key, never a binder.
+    assert_eq!(calls("f = (C(m = x)) { m(1) }"), ["m"]);
+    assert_eq!(calls("f = (C(m = _)) { m(1) }"), ["m"]);
     assert_eq!(calls("f = (C(k = x)) { m(1) }"), ["m"]);
     let binders = |source: &str| {
         let pattern = ilang_syntax::parse::parse_pattern(source)
@@ -410,10 +410,7 @@ fn conjunction_and_key_patterns_bind_as_the_old_named_patterns() {
         body_walk::for_each_binder(&pattern, |name, _| out.push(name.to_owned()));
         out
     };
-    assert_eq!(
-        binders("C(a, k = b, c = d: Int, e = e)"),
-        ["a", "b", "k", "d", "c", "e"]
-    );
+    assert_eq!(binders("C(k = b, c = d: Int, e = e)"), ["b", "d", "e"]);
     assert_eq!(binders("(x, y) = whole"), ["whole", "x", "y"]);
     assert_eq!(binders("[a, b, ..rest]"), ["a", "b", "rest"]);
 }
@@ -678,15 +675,48 @@ impl old_body_walk::Hook for Old {
     }
 }
 
+/// A constructor pattern with a label over a pattern that is not data: the
+/// old walker binds the label too, and the new one does not, so
+/// their events differ by design.
+fn label_over_a_name(m: &Module) -> bool {
+    use ilang_syntax::ast::{DPItem, Pattern, PatternKind};
+    #[derive(Default)]
+    struct Find(bool);
+    impl ilang_syntax::walk::Visitor for Find {
+        fn pattern(&mut self, p: &mut Pattern, enter: bool) {
+            fn data(p: &Pattern) -> bool {
+                match &p.kind {
+                    PatternKind::Data(_) => true,
+                    PatternKind::And(parts) => parts.iter().any(data),
+                    _ => false,
+                }
+            }
+            if enter
+                && let PatternKind::Ctor {
+                    args: Some(items), ..
+                } = &p.kind
+            {
+                self.0 |= items
+                    .iter()
+                    .any(|i| matches!(i, DPItem::Key(_, p) if !data(p)));
+            }
+        }
+    }
+    let mut find = Find::default();
+    ilang_syntax::walk::module(&mut m.clone(), &mut find);
+    find.0
+}
+
 /// Compares the two walkers on one source. Returns false when the source
-/// is not a program (it has syntax errors, or errors of the lowering).
+/// is not a program (it has syntax errors, or errors of the lowering), or
+/// when it has a label over a name in a constructor pattern.
 fn same_as_old_walker(name: &str, source: &str, lisp: bool) -> bool {
     let (mut new, errors) = if lisp {
         ilang_syntax::rows::from_lisp(source)
     } else {
         ilang_syntax::parse::parse_module(source)
     };
-    if !errors.is_empty() {
+    if !errors.is_empty() || label_over_a_name(&new) {
         return false;
     }
     let (mut old, errors) = if lisp {
@@ -773,13 +803,13 @@ fn snippets_walk_as_their_lowered_trees() {
         "f = () { g(1) <- (h(2), k) }",
         "f = () { { a = g(1)  h(a) } <- (s) }",
         "f = () { a = 1  g(a) <- (h(a)) }",
-        "f = (C(k = v), D(k2 = _), E(a = b: Int, ..)) { g(v, k, k2, a, b) }",
+        "f = (C(v), D((x, y)), E(..)) { g(v, x, y) }",
         "f = ((a, b) = c, [d, ..e]) { g(a, b, c, d, e) }",
         "f = (<<a:u(8), b:bytes(g(a))>>) { h(a, b) }",
         "f = (x ? g(x)) { h(x) } & (y | y) { k(y) }",
         "f = (x) { \"a\\(g(x))b\" }",
         "f = (x) { core.never(x) }",
-        "x: (m(Int), a = n(Int)) <- (S, Fail(o(Int)), ..N) -> p(Int)",
+        "x: (m(Int), n(Int)) <- (S, Fail(o(Int)), ..N) -> p(Int)",
         "f: <A, N>(A) <- N -> q(A) = (a) { g(a) }",
         "f = <A>(a: m(A)) -> n(A) { (b: o(A)) = g(a)  b }",
         "f = (x) { (x, g(x)).0 + -h(1) }",

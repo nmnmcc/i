@@ -880,8 +880,7 @@
   "tests/review/cases/review-runtime/echo-types/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
-      "E0110: an item by position may not come after an item by label",
-      "E0110: an item by position may not come after an item by label",
+      "E0110: data has positions or labels, not both: give every item a label, as in `(a = 1, b = 2)`, or none, as in `(1, 2)`",
       "E0101: expected an expression, found `->`",
       "E0101: expected an expression, found `->`"
     ]
@@ -1961,13 +1960,6 @@
     ],
     "reason": "A probe of the principality note: a written polymorphic parameter type is not supported yet, and the note records the diagnostic."
   },
-  "docs/spec.md:1d31fa1e3d80b6c5": {
-    "track": "SYN3",
-    "reason": "Mixed positional/labelled data still awaits stage 6; E6 environment capture and provide forms have landed.",
-    "diagnostics": [
-      "E0101: data with labels has only labelled items after an optional first `..base`; mixed positional and labelled items are not supported here"
-    ]
-  },
   "tests/review/cases/review-a1/_loose/cases/18_old_expected_fn_group/original/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin. (valid in syntax three)"
   },
@@ -2113,10 +2105,9 @@
   },
   "tests/spec/7/keyed_data_order.i": {
     "diagnostics": [
-      "E0110: an item by position may not come after an item by label",
-      "E0101: an item by position may not come after an item by label"
+      "E0110: a data pattern has positions or labels, not both: give every item a label, as in `(a = 1, b = 2)`, or none, as in `(1, 2)`"
     ],
-    "reason": "§7.1 still forbids a position after a label. Migrated from the old differential EXTRA probe, preserving the parser and pre-validation rejections."
+    "reason": "§7.1: a data pattern has positions or labels, not both. Migrated from the old differential EXTRA probe."
   },
   "crates/ilang-wasm/src/runtime/values/inspect/tests.rs:bccfcbd33ac84fc3": {
     "not_source": "Expected core.inspect text for a built-in Fail value; //fn is the specified function display, not source code."
@@ -2135,46 +2126,6 @@
   },
   "crates/ilang-cli/tests/fmt_to_safety.rs:3efda719859a84ab": {
     "not_source": "Rust format template for generated i source; the runtime test converts the generated module"
-  },
-  "crates/ilang-macro/src/prepare.rs:2fcb7ceb39847144": {
-    "substitutions": [
-      [
-        "{items}",
-        ""
-      ],
-      [
-        "{{",
-        "{"
-      ],
-      [
-        "}}",
-        "}"
-      ],
-      [
-        "{}",
-        "app/macros"
-      ],
-      [
-        "{parameters}",
-        "arg0: syntax.Syntax"
-      ],
-      [
-        "{item_service}",
-        ""
-      ],
-      [
-        "{item_row}",
-        ""
-      ],
-      [
-        "target.app/macros",
-        "target.expand"
-      ],
-      [
-        "{arguments}",
-        "arg0"
-      ]
-    ]
   },
   "tests/spec/4.6/written_poly_union_arity.i": {
     "track": true,
@@ -2346,13 +2297,6 @@
       ]
     ],
     "reason": "Render the existing source template or complete its assembly fragment; runtime tests still exercise the full generator"
-  },
-  "crates/ilang-syntax/src/lisp/expansion.rs:5400e87bb5b8b130": {
-    "reason": "Intentional invalid mixed signature data: compare macro shape metadata with main even while the separate stage-6 data diagnostic remains unchanged.",
-    "diagnostics": [
-      "E0101: a data type with labels has only labelled items; mixed positional and labelled items are not supported here"
-    ],
-    "substitutions": []
   },
   "docs/design/known-types-are-facts.md:cfcb5a862a1f675d": {
     "track": true,
@@ -3234,7 +3178,89 @@
   "crates/ilang-cli/tests/multicore.rs:d49253b318b4c1ae": {
     "not_source": true
   },
+  "tests/spec/3/data_type_positions_or_labels.i": {
+    "reason": "A data type with positions and labels: the specified error.",
+    "diagnostics": [
+      "E0110: a data type has positions or labels, not both: give every item a label, as in `(a = 1, b = 2)`, or none, as in `(1, 2)`"
+    ]
+  },
+  "tests/spec/6/data_positions_or_labels.i": {
+    "reason": "Data with positions and labels: the specified error.",
+    "diagnostics": [
+      "E0110: data has positions or labels, not both: give every item a label, as in `(a = 1, b = 2)`, or none, as in `(1, 2)`"
+    ]
+  },
+  "tests/spec/6/data_type_label_before_position.i": {
+    "reason": "A data type with a label before a position: the specified error.",
+    "diagnostics": [
+      "E0110: a data type has positions or labels, not both: give every item a label, as in `(a = 1, b = 2)`, or none, as in `(1, 2)`"
+    ]
+  },
+  "tests/spec/6/params_positions_or_labels.i": {
+    "reason": "A parameter group with positions and labels: the specified error.",
+    "diagnostics": [
+      "E0110: a parameter group has positions or labels, not both: give every item a label, as in `(a = 1, b = 2)`, or none, as in `(1, 2)`"
+    ]
+  },
+  "tests/spec/6/pipe_call_labels.i": {
+    "reason": "A pipe into a call with labels: the specified error.",
+    "diagnostics": [
+      "E0110: a pipe puts its left side at position 0, so the call after `|>` takes positions, not labels; write the call without `|>`"
+    ]
+  },
+  "tests/spec/7/data_pattern_named_rest.i": {
+    "reason": "A rest with a name: the specified error.",
+    "diagnostics": [
+      "E0107: a rest `..` has no name; to keep the whole value, name the whole pattern: `whole = C(a = x, ..)`"
+    ]
+  },
+  "tests/spec/7/data_pattern_rest.i": {
+    "reason": "A rest in a plain data pattern: the specified error.",
+    "diagnostics": [
+      "E0107: a data pattern lists every key; only a constructor pattern `C(…, ..)` may leave keys out with `..`"
+    ]
+  },
   "crates/ilang-cli/src/lib.rs:a7950d32ca849f59": {
     "not_source": "TOML manifest or manifest fragment"
+  },
+  "crates/ilang-macro/src/prepare.rs:4b9b588f18a593be": {
+    "substitutions": [
+      [
+        "{items}",
+        ""
+      ],
+      [
+        "{{",
+        "{"
+      ],
+      [
+        "}}",
+        "}"
+      ],
+      [
+        "{}",
+        "app/macros"
+      ],
+      [
+        "{parameters}",
+        "arg0: syntax.Syntax"
+      ],
+      [
+        "{item_service}",
+        ""
+      ],
+      [
+        "{item_row}",
+        ""
+      ],
+      [
+        "target.app/macros",
+        "target.expand"
+      ],
+      [
+        "{arguments}",
+        "arg0"
+      ]
+    ]
   }
 }

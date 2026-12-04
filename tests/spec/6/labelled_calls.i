@@ -66,5 +66,4 @@ test("pipes", () {
 	check("ann" |> describe(3, "oslo"), "ann/3/oslo")
 	check(show([1, 2] |> core.inspect |> core.byte_size), "6")
 	check(show(5 |> (n) { n * 2 }), "10")
-	check(show("x" |> User(age = 1)), "User(age = 1, name = \"x\")")
 })

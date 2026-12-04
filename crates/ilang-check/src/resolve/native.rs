@@ -21,7 +21,7 @@ use ilang_syntax::ast::resolved as o;
 use ilang_syntax::walk as nwalk;
 use pre::{
     AndPlan, ChainKind, Inner, Pre, addr, and_plan, attribute_call, attribute_strings, chain_kind,
-    head_params, id, is_core_never, is_match, keyed_plan,
+    head_params, id, is_core_never, is_match,
 };
 use std::ops::{Deref, DerefMut};
 
@@ -1833,44 +1833,27 @@ impl<'a, 't> NativeResolver<'a, 't> {
             }
             T::Hole => TypeKind::Hole,
             T::Data(items) => {
-                if !items.is_empty() && items.iter().all(|i| matches!(i, n::TItem::Pos(_))) {
-                    TypeKind::Tuple(
-                        items
-                            .iter()
-                            .map(|i| match i {
-                                n::TItem::Pos(t) => self.ty(t),
-                                _ => unreachable!(),
-                            })
-                            .collect(),
-                    )
-                } else {
-                    // Data with labels: only the labelled items (the others
-                    // are currently unsupported).
-                    let fields: Vec<(&n::Ident, &n::Type)> = items
-                        .iter()
-                        .filter_map(|i| match i {
-                            n::TItem::Label(l, t) => Some((l, t)),
-                            _ => None,
-                        })
-                        .collect();
-                    let mut labels = HashSet::new();
-                    for (label, _) in &fields {
-                        if !labels.insert(&label.name) {
-                            self.error(
-                                code::DUPLICATE_RECORD_LABEL,
-                                label.span.0,
-                                format!("the record label `{}` is repeated", label.name),
-                            );
+                let mut labels = HashSet::new();
+                let mut out = Vec::new();
+                for item in items {
+                    match item {
+                        n::TItem::Pos(t) => out.push((None, self.ty(t))),
+                        n::TItem::Label(label, t) => {
+                            if !labels.insert(&label.name) {
+                                self.error(
+                                    code::DUPLICATE_RECORD_LABEL,
+                                    label.span.0,
+                                    format!("the record label `{}` is repeated", label.name),
+                                );
+                            }
+                            self.check_data_label(&id(label), false);
+                            out.push((Some(id(label)), self.ty(t)));
                         }
-                        self.check_data_label(&id(label), false);
-                    }
-                    TypeKind::Record {
-                        fields: fields
-                            .into_iter()
-                            .map(|(label, ty)| (id(label), self.ty(ty)))
-                            .collect(),
+                        // Reported before resolution.
+                        n::TItem::Spread(_) => {}
                     }
                 }
+                TypeKind::Data(out)
             }
             T::Fn(f) => self.fn_type(f, span),
             T::Union(ts) => TypeKind::Union(ts.iter().map(|x| self.ty(x)).collect()),
@@ -2193,22 +2176,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 }
                 _ => false,
             },
-            E::Data(all) => {
-                if all.iter().all(|i| matches!(i, n::DItem::Pos(_))) {
-                    items(all)
-                } else {
-                    // Data with labels: the base and the labelled items.
-                    let (base, rest) = match all.split_first() {
-                        Some((n::DItem::Spread(b), rest)) => (Some(b), rest),
-                        _ => (None, all.as_slice()),
-                    };
-                    base.is_none_or(|b| self.is_direct(b))
-                        && rest.iter().all(|i| match i {
-                            n::DItem::Label(_, e) => self.is_direct(e),
-                            _ => true,
-                        })
-                }
-            }
+            E::Data(all) => items(all),
             E::List {
                 items: parts, rest, ..
             } => parts
@@ -2372,34 +2340,19 @@ impl<'a, 't> NativeResolver<'a, 't> {
                     self.r.name(opt_id(module).as_ref(), &id(name))
                 }
             }
-            E::Data(items) => {
-                // `()` is the empty data: an empty tuple, as its pattern is.
-                if items.iter().all(|i| matches!(i, n::DItem::Pos(_))) {
-                    ExprKind::Tuple(
-                        items
-                            .iter()
-                            .map(|i| match i {
-                                n::DItem::Pos(e) => self.expr(e),
-                                _ => unreachable!(),
-                            })
-                            .collect(),
-                    )
-                } else {
-                    for item in items {
-                        if let n::DItem::Label(label, _) = item {
+            E::Data(items) => ExprKind::Data(
+                items
+                    .iter()
+                    .map(|i| match i {
+                        n::DItem::Pos(e) => DataItem::Pos(self.expr(e)),
+                        n::DItem::Label(label, e) => {
                             self.check_data_label(&id(label), false);
+                            DataItem::Label(id(label), self.expr(e))
                         }
-                    }
-                    let (base, rest) = match items.split_first() {
-                        Some((n::DItem::Spread(b), rest)) => (Some(Box::new(self.expr(b))), rest),
-                        _ => (None, items.as_slice()),
-                    };
-                    ExprKind::Record {
-                        base,
-                        fields: self.fields(rest),
-                    }
-                }
-            }
+                        n::DItem::Spread(e) => DataItem::Spread(self.expr(e)),
+                    })
+                    .collect(),
+            ),
             E::List { items, rest } => ExprKind::List {
                 items: items.iter().map(|x| self.expr(x)).collect(),
                 rest: rest.as_ref().map(|r| Box::new(self.expr(r))),
@@ -2719,10 +2672,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
             VSubject::Expr(e) => self.expr(e),
             VSubject::Name(name, span) => self.name_expr(name, *span),
             VSubject::Tuple(names, span) => Expr {
-                kind: ExprKind::Tuple(
+                kind: ExprKind::Data(
                     names
                         .iter()
-                        .map(|(name, at)| self.name_expr(name, *at))
+                        .map(|(name, at)| DataItem::Pos(self.name_expr(name, *at)))
                         .collect(),
                 ),
                 span: *span,
@@ -3188,26 +3141,6 @@ impl<'a, 't> NativeResolver<'a, 't> {
 
     // ---- Patterns ----
 
-    /// Data patterns have their own binders: the enclosing field label is
-    /// metadata, rather than a name in their conjunction.
-    fn keyed_data(p: &n::Pattern) -> bool {
-        match &p.kind {
-            n::PatternKind::Data(_) => true,
-            n::PatternKind::And(parts) => parts.iter().any(Self::keyed_data),
-            _ => false,
-        }
-    }
-
-    fn keyed<'x>(&self, l: &'x n::Ident, p: &'x n::Pattern) -> AndPlan<'x> {
-        let pre = self.pre();
-        keyed_plan(l, p, || {
-            pre.fields
-                .get(&addr(p))
-                .cloned()
-                .unwrap_or_else(|| "%field".into())
-        })
-    }
-
     /// The names a pattern binds, in order, with repeats.
     fn binders(&self, p: &n::Pattern, out: &mut Vec<(String, Span)>) {
         use n::PatternKind as P;
@@ -3227,9 +3160,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
             P::Ctor { args, .. } => {
                 for item in args.iter().flatten() {
                     match item {
-                        n::DPItem::Pos(p) => self.binders(p, out),
-                        n::DPItem::Key(_, p) if Self::keyed_data(p) => self.binders(p, out),
-                        n::DPItem::Key(l, p) => self.plan_binders(&self.keyed(l, p), out),
+                        n::DPItem::Pos(p) | n::DPItem::Key(_, p) => self.binders(p, out),
                         n::DPItem::Rest(_) => {}
                     }
                 }
@@ -3251,7 +3182,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 }
             }
             P::BitArray(segs) => segs.iter().for_each(|s| self.binders(&s.value, out)),
-            P::And(parts) => self.plan_binders(&and_plan(parts, None, p.span.0), out),
+            P::And(parts) => self.plan_binders(&and_plan(parts, p.span.0), out),
             _ => {}
         }
     }
@@ -3260,7 +3191,6 @@ impl<'a, 't> NativeResolver<'a, 't> {
         out.extend(plan.names.iter().cloned());
         match &plan.inner {
             Inner::Pat(p) => self.binders(p, out),
-            Inner::Typed { label, .. } => out.push((label.name.clone(), label.span.0)),
             Inner::Var(name, span) => out.push((name.clone(), *span)),
         }
     }
@@ -3282,10 +3212,9 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 P::Var(n) if !n.starts_with('%') => Some(n.clone()),
                 P::Typed { binder, .. } if !binder.discard => Some(binder.name.clone()),
                 P::And(parts) => {
-                    let plan = and_plan(parts, None, p.span.0);
+                    let plan = and_plan(parts, p.span.0);
                     let inner = match &plan.inner {
                         Inner::Pat(p) => of(p),
-                        Inner::Typed { label, .. } => Some(label.name.clone()),
                         Inner::Var(name, _) => Some(name.clone()),
                     };
                     inner.or_else(|| plan.names.last().map(|n| n.0.clone()))
@@ -3345,50 +3274,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
         }
         match &plan.inner {
             Inner::Pat(p) => self.pattern(p, binders, shared),
-            Inner::Typed { label, ty, span } => {
-                let binder = Some(self.bind(&label.name, label.span.0, binders, shared));
-                Pattern {
-                    kind: PatternKind::Typed {
-                        binder,
-                        ty: self.ty(ty),
-                    },
-                    span: *span,
-                }
-            }
             Inner::Var(name, span) => Pattern {
                 kind: PatternKind::Var(self.bind(name, *span, binders, shared)),
                 span: *span,
             },
-        }
-    }
-
-    /// A part of a constructor pattern. `label = label` writes the
-    /// label of a part and binds the name once.
-    fn ctor_part(
-        &mut self,
-        plan: &AndPlan,
-        binders: &mut Vec<Binder>,
-        shared: Option<&HashMap<NameKey, VarId>>,
-    ) -> Pattern {
-        let same = match plan.names.as_slice() {
-            [(name, _)] => match &plan.inner {
-                Inner::Var(inner, _) => inner == name,
-                Inner::Typed { label, .. } => label.name == *name,
-                Inner::Pat(p) => match &p.kind {
-                    n::PatternKind::Var(inner) => inner == name,
-                    n::PatternKind::Typed { binder, .. } => !binder.discard && binder.name == *name,
-                    _ => false,
-                },
-            },
-            _ => false,
-        };
-        if same {
-            Pattern {
-                span: plan.span,
-                ..self.plan_pattern(plan, 1, binders, shared)
-            }
-        } else {
-            self.plan_pattern(plan, 0, binders, shared)
         }
     }
 
@@ -3462,31 +3351,21 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 }
                 let mut parts = Vec::new();
                 let mut spread = false;
+                // A part by position matches the next field by position,
+                // and `label = p` the field under `label`. A label
+                // is a key, never a binder.
                 for item in args.iter().flatten() {
                     match item {
-                        n::DPItem::Pos(a) => parts.push(match &a.kind {
-                            P::And(inner) => {
-                                let plan = and_plan(inner, None, a.span.0);
-                                self.ctor_part(&plan, binders, shared)
-                            }
-                            _ => self.pattern(a, binders, shared),
+                        n::DPItem::Pos(a) => parts.push(self.pattern(a, binders, shared)),
+                        n::DPItem::Key(l, a) => parts.push(Pattern {
+                            kind: PatternKind::Keyed {
+                                label: id(l),
+                                pattern: Box::new(self.pattern(a, binders, shared)),
+                            },
+                            span: Span::new(l.span.0.start, a.span.0.end),
                         }),
-                        n::DPItem::Key(l, a) if Self::keyed_data(a) => {
-                            parts.push(Pattern {
-                                kind: PatternKind::Keyed {
-                                    label: id(l),
-                                    pattern: Box::new(self.pattern(a, binders, shared)),
-                                },
-                                span: Span::new(l.span.0.start, a.span.0.end),
-                            });
-                        }
-                        n::DPItem::Key(l, a) => {
-                            let plan = self.keyed(l, a);
-                            parts.push(self.ctor_part(&plan, binders, shared));
-                        }
-                        n::DPItem::Rest(None) => spread = true,
-                        // A named rest is currently unsupported.
-                        n::DPItem::Rest(Some(_)) => {}
+                        // The readers take only `..` with no name (`data_group`).
+                        n::DPItem::Rest(_) => spread = true,
                     }
                 }
                 match ctor {
@@ -3514,7 +3393,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                                 );
                             }
                         }
-                        // Rest patterns remain a pre-validation error.
+                        // The readers take no rest here (`data_group`).
                         n::DPItem::Rest(_) => {}
                     }
                 }
@@ -3566,7 +3445,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 PatternKind::BitArray(out)
             }
             P::And(parts) => {
-                let plan = and_plan(parts, None, span);
+                let plan = and_plan(parts, span);
                 return self.plan_pattern(&plan, 0, binders, shared);
             }
         };

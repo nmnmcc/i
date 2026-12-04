@@ -928,7 +928,7 @@ mod tests {
 
     #[test]
     fn every_expression_and_every_name_has_its_span_visited() {
-        let source = "(a, b: Int) <- (s: S) { C(k = a) |> m.f(lab = b.x) }";
+        let source = "(a, b: Int) <- (s: S) { m.f(c = C(k = a), lab = b.x) }";
         let e = expression(source);
         let mut spans = Vec::new();
         for_each_span(&e, |span| spans.push(span));

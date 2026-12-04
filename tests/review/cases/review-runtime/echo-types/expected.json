@@ -1,6 +1,6 @@
 {
-  "compiler": "8633c6bc2cf1321ddafa65bfc64278519e3c6a57",
-  "binary_sha256": "06c337b2d3a126d2a38655ebaf9a9ac4f061cbfba747e20affb0b1da839617af",
+  "compiler": "00249b8bd56b06e4d7e80f6d12225729e6823ca8",
+  "binary_sha256": "60ec2a45387210973cff102dba4231ef32dc2165cccd725567556040425c2bf3",
   "kind": "observation; semantic requirements are separate",
   "bound_seconds": 10,
   "outcome": {
@@ -11,7 +11,7 @@
       ],
       "exit": 1,
       "stdout": "",
-      "stderr": "src/main.i:2:41: error[E0110]: an item by position may not come after an item by label\nsrc/main.i:2:49: error[E0110]: an item by position may not come after an item by label\nsrc/main.i:5:10: error[E0101]: expected an expression, found `->`\nsrc/main.i:6:11: error[E0101]: expected an expression, found `->`\nsrc/task.i:3:1: error[E0101]: the head of a data type or an opaque type has only type parameters\nsrc/task.i:4:1: error[E0101]: the head of a data type or an opaque type has only type parameters\nnote: src/main.i: if this is old syntax: replace `import (…)` and `export (…)` with header groups `(…)`, and `case e { … }` with `e |> (pattern) { value } & (_) { other }`; write guards with `?` instead of `if`\nnote: src/task.i: if this is old syntax: replace `import (…)` and `export (…)` with header groups `(…)`, and `case e { … }` with `e |> (pattern) { value } & (_) { other }`; write guards with `?` instead of `if`\n6 errors\n"
+      "stderr": "src/main.i:2:41: error[E0110]: data has positions or labels, not both: give every item a label, as in `(a = 1, b = 2)`, or none, as in `(1, 2)`\nsrc/main.i:5:10: error[E0101]: expected an expression, found `->`\nsrc/main.i:6:11: error[E0101]: expected an expression, found `->`\nsrc/task.i:3:1: error[E0101]: the head of a data type or an opaque type has only type parameters\nsrc/task.i:4:1: error[E0101]: the head of a data type or an opaque type has only type parameters\nnote: src/main.i: if this is old syntax: replace `import (…)` and `export (…)` with header groups `(…)`, and `case e { … }` with `e |> (pattern) { value } & (_) { other }`; write guards with `?` instead of `if`\nnote: src/task.i: if this is old syntax: replace `import (…)` and `export (…)` with header groups `(…)`, and `case e { … }` with `e |> (pattern) { value } & (_) { other }`; write guards with `?` instead of `if`\n5 errors\n"
     }
   }
 }

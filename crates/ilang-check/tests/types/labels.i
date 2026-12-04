@@ -30,13 +30,13 @@ age = (u) {
 
 names = (u) {
 	User(name = n, age = age) = u
-	(n, name, age)
+	(n, age)
 }
 
 // Problems.
 unknown = make(height = 1, name = "x")
 
-twice = make("a", name = "b")
+twice = make(name = "a", name = "b")
 
 missing = make("b")
 // Calls through a function value retain the labelled argument shape.

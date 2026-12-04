@@ -1026,7 +1026,8 @@ mod tests {
     fn item_names_are_the_binders_and_the_defined_names() {
         let m = module("T = (Int)\nx: Int\n(a, C(k = b)) = f()\nm(1)");
         let names: Vec<_> = m.items.iter().map(item_names).collect();
-        assert_eq!(names, [vec!["T"], vec!["x"], vec!["a", "b", "k"], vec![]]);
+        // A label is a key, never a binder.
+        assert_eq!(names, [vec!["T"], vec!["x"], vec!["a", "b"], vec![]]);
     }
 
     #[test]

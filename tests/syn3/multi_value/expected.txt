@@ -4,7 +4,7 @@
 a.com:80
 b.com:8080
 //fn(a) { ... } | (a, b) { ... }
-//fn(a) { ... } | (a, port = b) { ... }
+//fn(a) { ... } | (host = a, port = b) { ... }
 True
 True
 False

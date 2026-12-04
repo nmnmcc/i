@@ -30,18 +30,28 @@ pub(crate) fn binders(p: &Pattern, out: &mut Vec<VarId>) {
     crate::hir::pattern_binders(p, &mut |b| out.push(b.var));
 }
 
-/// The explicit label of a constructor part, or the last name of its
-/// top-level `=` chain.
-pub(crate) fn part_label(p: &Pattern) -> Option<&str> {
-    match &p.kind {
-        PatternKind::Keyed { label, .. } => Some(&label.name),
-        PatternKind::Var(b) => Some(&b.name),
-        PatternKind::Typed {
-            binder: Some(b), ..
-        } => Some(&b.name),
-        PatternKind::Named { binder, pattern } => part_label(pattern).or(Some(&binder.name)),
-        _ => None,
-    }
+/// The field of a constructor that each part of its pattern matches:
+/// a part by position matches the next field without a label,
+/// and `label = p` the field under `label`. `Err` is a part with no field.
+/// The one rule for typing and for coverage.
+pub(crate) fn part_fields<'l>(
+    labels: impl Fn(usize) -> Option<&'l str>,
+    count: usize,
+    args: &[Pattern],
+) -> Vec<Result<usize, ()>> {
+    let unlabeled: Vec<usize> = (0..count).filter(|i| labels(*i).is_none()).collect();
+    let mut position = 0;
+    args.iter()
+        .map(|a| match &a.kind {
+            PatternKind::Keyed { label, .. } => (0..count)
+                .find(|i| labels(*i) == Some(label.name.as_str()))
+                .ok_or(()),
+            _ => {
+                position += 1;
+                unlabeled.get(position - 1).copied().ok_or(())
+            }
+        })
+        .collect()
 }
 
 /// What to write in place of a fitted literal pattern that would test a
@@ -244,15 +254,10 @@ impl Checker<'_> {
                         .unwrap_or_default(),
                     _ => Vec::new(),
                 };
-                let unlabeled: Vec<usize> =
-                    (0..labels.len()).filter(|i| labels[*i].is_none()).collect();
+                let fields = part_fields(|i| labels[i].as_deref(), labels.len(), args);
                 let mut found = false;
-                for (j, arg) in args.iter().enumerate() {
-                    let field = unlabeled.get(j).copied().or_else(|| {
-                        let l = part_label(arg)?;
-                        labels.iter().position(|f| f.as_deref() == Some(l))
-                    });
-                    if let Some(i) = field {
+                for (arg, field) in args.iter().zip(fields) {
+                    if let Ok(i) = field {
                         let shared = shared || self.field_shared(*ctor, i);
                         found |= self.has_fitted_literal(arg, shared);
                     }
@@ -511,7 +516,7 @@ impl Checker<'_> {
     }
 
     /// The parts of a constructor pattern and the fields they are
-    /// matched to: by position to the fields without labels, then by label.
+    /// matched to, by [`part_fields`].
     pub fn match_fields<'p>(
         &mut self,
         span: Span,
@@ -519,55 +524,37 @@ impl Checker<'_> {
         args: &'p [Pattern],
         spread: bool,
     ) -> Vec<(&'p Pattern, usize)> {
-        let unlabeled: Vec<usize> = (0..fields.len())
-            .filter(|i| fields[*i].0.is_none())
-            .collect();
         let mut out: Vec<(&Pattern, usize)> = Vec::new();
         let mut indices = Vec::new();
-        for (j, a) in args.iter().enumerate() {
-            let field = if j < unlabeled.len() {
-                Some(unlabeled[j])
-            } else {
-                match part_label(a) {
-                    Some(l) => match fields.iter().position(|f| f.0.as_deref() == Some(l)) {
-                        Some(i) => Some(i),
-                        None => {
-                            self.error(
-                                code::PATTERN_FIELDS,
-                                a.span,
-                                format!("the constructor has no field with the label `{l}`"),
-                            );
-                            None
-                        }
-                    },
-                    None => {
-                        self.error(
-                            code::PATTERN_FIELDS,
-                            a.span,
-                            "this part is matched by label, so it needs a name at its top that is the label of a field",
-                        );
-                        None
-                    }
+        let matched = part_fields(|i| fields[i].0.as_deref(), fields.len(), args);
+        for (a, field) in args.iter().zip(matched) {
+            let field = match (field, &a.kind) {
+                (Ok(i), _) => Some(i),
+                (Err(()), PatternKind::Keyed { label, .. }) => {
+                    self.error(
+                        code::PATTERN_FIELDS,
+                        label.span,
+                        format!(
+                            "the constructor has no field with the label `{}`",
+                            label.name
+                        ),
+                    );
+                    None
+                }
+                (Err(()), _) => {
+                    let msg = if fields.iter().any(|f| f.0.is_some()) {
+                        "the fields of this constructor have labels: match a field with `label = p`, as in `C(name = n)`".to_string()
+                    } else {
+                        format!(
+                            "the constructor has {} field{} by position, and this part is one more",
+                            fields.len(),
+                            if fields.len() == 1 { "" } else { "s" }
+                        )
+                    };
+                    self.error(code::PATTERN_FIELDS, a.span, msg);
+                    None
                 }
             };
-            if j >= unlabeled.len()
-                && let Some(i) = field
-                && crate::syn3_facts::on()
-                && let PatternKind::Var(Binder { name, .. })
-                | PatternKind::Typed {
-                    binder: Some(Binder { name, .. }),
-                    ..
-                } = &a.kind
-            {
-                crate::syn3_facts::record(crate::syn3_facts::Fact::PatternPart {
-                    file: crate::syn3_facts::File::of(
-                        self.sources,
-                        self.p.module(self.module).source,
-                    ),
-                    span: a.span,
-                    label: fields[i].0.clone().unwrap_or_else(|| name.clone()),
-                });
-            }
             indices.push(field.map_or(u32::MAX, |i| i as u32));
             if let Some(i) = field {
                 if out.iter().any(|o| o.1 == i) {
@@ -1462,11 +1449,15 @@ fn field_vars(p: &Program, t: &Type, out: &mut Vec<TyVarId>, depth: usize) {
             field_vars(p, &crate::resolve::subst(body, &map), out, depth + 1);
         }
         TypeKind::Named { args, .. }
-        | TypeKind::Tuple(args)
         | TypeKind::Union(args)
         | TypeKind::Inter(args)
         | TypeKind::Diff(args) => {
             for t in args {
+                field_vars(p, t, out, depth);
+            }
+        }
+        TypeKind::Data(items) => {
+            for (_, t) in items {
                 field_vars(p, t, out, depth);
             }
         }
@@ -1531,7 +1522,7 @@ Solo(A) = (A, Int)
         if let TypeBody::Custom(cs) = &mut p.types[wrapped].body {
             for _ in 0..80 {
                 let inner = cs[0].fields[0].ty.clone();
-                cs[0].fields[0].ty.kind = TypeKind::Tuple(vec![inner]);
+                cs[0].fields[0].ty.kind = TypeKind::Data(vec![(None, inner)]);
             }
         }
         let mut c = Checker::new(&p, &graph.sources);

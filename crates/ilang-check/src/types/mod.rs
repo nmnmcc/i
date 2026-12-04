@@ -211,12 +211,27 @@ impl Ty {
     }
 
     /// Data with these labelled parts, in any order.
-    /// A repeated label has been reported; its first part is kept.
-    pub fn record(mut fields: Vec<(String, Ty)>) -> Ty {
-        fields.sort_by(|a, b| a.0.cmp(&b.0));
-        fields.dedup_by(|a, b| a.0 == b.0);
-        let shape = ShapeId::new(0, fields.iter().map(|(l, _)| l.clone()));
-        Ty::data(shape, fields.into_iter().map(|(_, t)| t).collect())
+    pub fn record(fields: Vec<(String, Ty)>) -> Ty {
+        Ty::data_items(fields.into_iter().map(|(l, t)| (Some(l), t)).collect())
+    }
+
+    /// Data with these items: the positions in order, and the labels in
+    /// any order. A repeated label has been reported; its first part is
+    /// kept.
+    pub fn data_items(items: Vec<(Option<String>, Ty)>) -> Ty {
+        let mut parts = Vec::new();
+        let mut labels = Vec::new();
+        for (label, t) in items {
+            match label {
+                None => parts.push(t),
+                Some(l) => labels.push((l, t)),
+            }
+        }
+        labels.sort_by(|a, b| a.0.cmp(&b.0));
+        labels.dedup_by(|a, b| a.0 == b.0);
+        let shape = ShapeId::new(parts.len() as u32, labels.iter().map(|(l, _)| l.clone()));
+        parts.extend(labels.into_iter().map(|(_, t)| t));
+        Ty::data(shape, parts)
     }
 
     /// A type variable, or a difference of one: a member that a value of
@@ -241,6 +256,11 @@ impl Ty {
 /// Normalize a closed written host type with the same algebra as inference.
 /// Structural members may disappear during scalar intersection or difference;
 /// their presence in the source must not decide scalar ABI admissibility.
+/// The label of an item of a written data type, as a key.
+pub(crate) fn label_name(label: &Option<ilang_syntax::ast::resolved::Ident>) -> Option<String> {
+    label.as_ref().map(|l| l.name.clone())
+}
+
 pub(crate) fn boundary_type(
     t: &crate::hir::Type,
     p: &Program,
@@ -272,15 +292,10 @@ pub(crate) fn boundary_type(
                     )
                 }
             }
-            TypeKind::Tuple(ts) => Ty::tuple(
-                ts.iter()
-                    .map(|t| convert(s, t, p, expand))
-                    .collect::<Option<_>>()?,
-            ),
-            TypeKind::Record { fields } => Ty::record(
-                fields
+            TypeKind::Data(items) => Ty::data_items(
+                items
                     .iter()
-                    .map(|(name, ty)| Some((name.name.clone(), convert(s, ty, p, expand)?)))
+                    .map(|(label, ty)| Some((label_name(label), convert(s, ty, p, expand)?)))
                     .collect::<Option<_>>()?,
             ),
             TypeKind::Fn {
@@ -428,6 +443,22 @@ pub enum NumericFact {
     SmallInt { min: i32, max: i32 },
 }
 
+/// How a data expression makes its value: its shape, and where each part
+/// comes from, in canonical order.
+#[derive(Clone, Debug)]
+pub struct DataPlan {
+    pub shape: ShapeId,
+    pub parts: Vec<DataPart>,
+}
+
+/// Where a part of data comes from: the value of the written item with
+/// this index, or a part of the value of a spread item.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DataPart {
+    Item(u32),
+    Spread { item: u32, part: u32 },
+}
+
 /// How a whole service value is supplied after `<-`.
 #[derive(Clone, Debug)]
 pub enum EnvSupply {
@@ -451,11 +482,9 @@ pub struct Typed {
     pub comparison_types: HashMap<(ModuleId, Span), (ShownType, ShownType)>,
     /// Parameter-pattern facts from the same completed inference lifecycle.
     pub numeric_params: HashMap<(ModuleId, Span), NumericFact>,
-    /// Spans of empty record expressions reached by type inference.
-    pub empty_records: std::collections::HashSet<(ModuleId, Span)>,
-    /// Each data expression `(f: e, …)` or `(..b, f: e, …)` that type checks,
-    /// by its span: its shape, and the shape of its spread base.
-    pub data_shapes: HashMap<(ModuleId, Span), (ShapeId, Option<ShapeId>)>,
+    /// Each data expression that type checks, by its span: how it makes
+    /// its parts.
+    pub data_plans: HashMap<(ModuleId, Span), DataPlan>,
     /// Each multi-shape function expression that an expected type narrows
     /// to one of its shape groups, by its span: the index of that group.
     /// Its value is that group's function alone.

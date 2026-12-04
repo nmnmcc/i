@@ -41,9 +41,7 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 
 | ID | Sev | One line | Rule | Owner | Status | Repro |
 |---|---|---|---|---|---|---|
-| B3 | S1 | Data values and data types reject positions mixed with labels, and any spread after a position | §3, §6.4 | syntax | open | `x : (Int, a = Int) = (1, a = 2)` → 2× E0101; `(0, ..t)` → E0101 |
-| B12a | S1 | A `..`/`..r` rest in a plain data pattern is rejected; `..r` after a constructor is rejected | §7.1, §7.2 | syntax | open | `((x, ..))` → E0101; `P(a = x, ..r)` → E0101 (this is P13) |
-| B12b | S2 | `User(name, age)` is accepted but `label = pattern` gives the label shorthand | §7.1 | check | open | `U(age, name)` binds by label |
+| B3 | S1 | A call whose data has a spread is not an ordinary call: `f(..d)` is read as an update of a constructor, and a spread after a position in a call is rejected. Data with a spread anywhere works | §6.4, §6.6, §6.7 | check | open | `f(0, ..t)` → E0101; `f(..u)` with `f` a function → E0206 |
 | SA9 | S1 | `..env : N` that is not the last item of a service pattern is rejected | §6.8 | syntax | open | `f = <N>() <- (..env : N, c : Clock) { c.now() }` → E0107 |
 | HB1 | S1 | Host-boundary phase A (#81) is in the compiler but not in the standard: `Scheduler`, `Runner`, `Await`, `Owner` and `Root` are implicit services that a need may not name (E0325), so the needs written in §9.9, §9.11 and §10.2 are rejected; `@import(…, "now")`, `@host(…, "request")` and `i/hostcall` are not in the standard. Folded by host-boundary phase E, or by the SPEC lane before the 1.0 release candidate if phase E is not in by then, whichever comes first | §2.2, §9.7, §9.9, §9.11, §10.2 | spec | open | `work = () <- (s : task.Scheduler) { task.yield()  1 }` → E0325 |
 | B30 | S1 | A macro result containing an `@macro` item panics the compiler when the template is past the calling file's end | §14.5, §14.9 | macro | open | macro returning `@macro`; exit 101, `ilang-macro/src/project.rs:454` |

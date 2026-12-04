@@ -343,7 +343,7 @@ mod tests {
 
     #[test]
     fn value_names_are_those_of_the_lowered_tree() {
-        let source = "T = (Int)\nx: Int\n(a, [b, ..c]) = f()\n[C(k = d)] = g()\ne: Int = 1";
+        let source = "T = (Int)\nx: Int\n(a, [b, ..c]) = f()\n[C(d)] = g()\ne: Int = 1";
         let (module, errors) = ilang_syntax::parse::parse_module(source);
         assert!(errors.is_empty(), "{errors:?}");
         let (lowered, errors) = migration_syntax::syn3::lower::lower(&module);
@@ -366,7 +366,7 @@ mod tests {
         assert_eq!(value_names(&module), old);
         assert_eq!(
             old.iter().map(|(n, _)| *n).collect::<Vec<_>>(),
-            ["x", "a", "b", "c", "d", "k", "e"]
+            ["x", "a", "b", "c", "d", "e"]
         );
     }
 }

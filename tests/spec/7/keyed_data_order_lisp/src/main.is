@@ -1,3 +1,3 @@
 (= data (-> (, (, (= a b) c)) _ c))
 (= main (-> (,) _ (,)))
-// parser-error: E0101: an item by position may not come after an item by label
+// parser-error: E0110: a data pattern has positions or labels, not both: give every item a label, as in `(a = 1, b = 2)`, or none, as in `(1, 2)`

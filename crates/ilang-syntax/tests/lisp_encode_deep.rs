@@ -360,7 +360,8 @@ fn reusable_encoder_agrees_with_independent_lisp_printer_on_valid_corpus() {
             if !diagnostics.is_empty() {
                 assert!(diagnostics.iter().all(|d| d.code == native::Code::Unexpected && (d.message ==
                     "a key in a data pattern is not supported here"
-                    || d.message == "a pattern inside a labelled field is not supported here; bind the field to a name and match the name")),
+                    || d.message == "a pattern inside a labelled field is not supported here; bind the field to a name and match the name"
+                    || d.message == "data with labels has only labelled items after an optional first `..base`; mixed positional and labelled items are not supported here")),
                     "{}: {diagnostics:?}", path.display());
                 continue;
             }
