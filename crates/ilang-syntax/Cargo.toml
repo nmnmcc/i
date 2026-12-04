@@ -9,6 +9,7 @@ num-bigint.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 serde_json.workspace = true
 
 migration-syntax = { package = "ilang-syntax-migration", path = "examples/legacy" }

@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""The tests of the standard library build to the same Wasm in two processes.
+
+A law of docs/design/code-shape.md (item 5): the same input gives the same
+output. `crates/ilang-cli/tests/determinism.rs` checks it for the examples;
+the library's tests are too big to build twice in a debug test binary, so
+this test runs the release `i` (I_BIN, else target/release/i).
+
+`i test` writes no Wasm file, but it keeps the machine code of the module it
+built in the cache store, under a key that is the SHA-256 of the Wasm bytes,
+the engine settings and the `i` executable (`compiled_module` in
+crates/ilang-host/src/lib.rs). The two runs use the same `i` and the same
+settings, each with an empty store of its own, so the two sets of module
+keys are the same exactly when the Wasm bytes are. (The store's
+`cranelift-function` entries are Wasmtime's own cache of single functions;
+which of them it writes is not fixed, so they are not compared.)
+
+About 3 minutes for the two runs of `i test --opt 0` with no test selected.
+"""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+NO_TEST = 'no_test_has_this_name_determinism'
+
+
+def binary():
+    path = os.environ.get('I_BIN') or ROOT / 'target' / 'release' / 'i'
+    return Path(path) if Path(path).is_file() else None
+
+
+def module_keys(i, cache):
+    """The cache keys of the compiled modules of one `i test` run."""
+    environment = {
+        key: value for key, value in os.environ.items()
+        if key not in ('I_CACHE', 'ILANG_COMPILE_CACHE')
+    }
+    environment['I_CACHE_DIR'] = str(cache)
+    done = subprocess.run(
+        [str(i), 'test', '--project', str(ROOT / 'stdlib'), '--opt', '0', NO_TEST],
+        env=environment, capture_output=True, text=True,
+    )
+    if done.returncode != 0:
+        raise AssertionError(f'i test failed ({done.returncode}):\n{done.stderr}')
+    return sorted(path.name for path in Path(cache).glob('v1/wasmtime-module/*/*'))
+
+
+class LibraryTests(unittest.TestCase):
+    @unittest.skipIf(binary() is None, 'needs a built i (I_BIN, else target/release/i)')
+    def test_two_processes_build_the_same_wasm(self):
+        i = binary()
+        with tempfile.TemporaryDirectory() as first, tempfile.TemporaryDirectory() as second:
+            keys = module_keys(i, first)
+            self.assertTrue(keys, 'the first run kept no compiled module, so nothing is compared')
+            self.assertEqual(keys, module_keys(i, second))
+
+
+if __name__ == '__main__':
+    unittest.main()

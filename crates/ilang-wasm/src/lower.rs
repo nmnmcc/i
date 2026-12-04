@@ -51,6 +51,9 @@ use num_bigint::BigInt;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// The code of the problems found by the code generator.
+#[cfg(test)]
+mod pass_laws;
+
 pub mod code {
     /// A feature that the compiler does not support yet.
     pub const NOT_SUPPORTED: &str = "E0701";

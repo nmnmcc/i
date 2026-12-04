@@ -23,6 +23,9 @@ sha2 = "0.10"
 tempfile = "3"
 wasmparser = "=0.262.0"
 petgraph = "0.8"
+# Tests only. 1.11 takes rand 0.9, and with it the getrandom 0.3 that is
+# already here; 1.12 would add a third getrandom.
+proptest = { version = "~1.11", default-features = false, features = ["std"] }
 rustc-hash = "2"
 ilang-syntax = { path = "crates/ilang-syntax" }
 ilang-package = { path = "crates/ilang-package" }

@@ -620,3 +620,82 @@ fn the_language_hash_covers_the_prelude_and_the_library() {
     let (changed, _) = load(&dir.path().join("app"));
     assert_ne!(changed.language_hash(), want);
 }
+
+/// The modules of a package have one order, by kind and then by the sorted
+/// file paths they come from, however the list was made or changed
+/// (`Modules`).
+#[test]
+fn modules_have_one_order() {
+    use ilang_package::{ModuleSource, Modules, Sources};
+    let dir = tempfile::tempdir().unwrap();
+    write(
+        dir.path(),
+        &[
+            (
+                "app/i.toml",
+                "name = \"app\"\n[dependencies]\ni = { path = \"../stdlib\" }\n",
+            ),
+            ("app/src/ab.i", "x = 1\n"),
+            ("app/src/a.i", "x = 1\n"),
+            ("app/src/a/b.i", "x = 1\n"),
+            ("app/src/z.i", "x = 1\n"),
+        ],
+    );
+    library(&dir.path().join("stdlib"));
+    let (graph, diags) = load(&dir.path().join("app"));
+    assert!(diags.is_empty(), "{diags:?}");
+    let paths = |modules: &Modules| modules.iter().map(|m| m.path.clone()).collect::<Vec<_>>();
+    // The order of the sorted files: `src/a/b.i`, `src/a.i`, `src/ab.i`.
+    let loaded = &graph.packages[graph.root.unwrap()].modules;
+    assert_eq!(paths(loaded), ["app/a/b", "app/a", "app/ab", "app/z"]);
+    let reversed: Modules = loaded.iter().rev().cloned().collect();
+    assert!(&reversed == loaded);
+
+    let mut sources = Sources::default();
+    let module = |sources: &mut Sources, path: &str, kind| ModuleSource {
+        path: path.to_owned(),
+        source: sources.add(path.to_owned(), String::new()),
+        kind,
+    };
+    let mut modules = Modules::new(vec![
+        module(&mut sources, "app/main_test", ModuleKind::Test),
+        module(&mut sources, "app/z", ModuleKind::Src),
+        module(&mut sources, "app/a", ModuleKind::Src),
+        module(&mut sources, "app/a/b", ModuleKind::Src),
+    ]);
+    assert_eq!(
+        paths(&modules),
+        ["app/a/b", "app/a", "app/z", "app/main_test"]
+    );
+    modules.insert(module(
+        &mut sources,
+        "app/_compiler_macro_0",
+        ModuleKind::Src,
+    ));
+    modules.insert(module(&mut sources, "app/y", ModuleKind::Src));
+    modules.insert(module(&mut sources, "app/a/c", ModuleKind::Src));
+    assert_eq!(
+        paths(&modules),
+        [
+            "app/_compiler_macro_0",
+            "app/a/b",
+            "app/a/c",
+            "app/a",
+            "app/y",
+            "app/z",
+            "app/main_test"
+        ]
+    );
+    modules.retain(|m| m.path != "app/a");
+    assert_eq!(
+        paths(&modules),
+        [
+            "app/_compiler_macro_0",
+            "app/a/b",
+            "app/a/c",
+            "app/y",
+            "app/z",
+            "app/main_test"
+        ]
+    );
+}

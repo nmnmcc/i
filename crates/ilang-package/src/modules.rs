@@ -1,6 +1,6 @@
 //! The modules of a package: the `.i` files under `src/` and `test/`.
 
-use crate::{Diagnostic, Loader, ModuleKind, ModuleSource, code, is_name};
+use crate::{Diagnostic, Loader, ModuleKind, ModuleSource, Modules, code, is_name};
 use ilang_syntax::span::Span;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ pub(crate) fn collect(
     tests: bool,
     shown: Option<&str>,
     snapshot: Option<&[crate::lock::PackageFile]>,
-) -> (Vec<ModuleSource>, Vec<Diagnostic>) {
+) -> (Modules, Vec<Diagnostic>) {
     let mut diags = Vec::new();
     let mut out: Vec<ModuleSource> = Vec::new();
     let mut seen: HashMap<String, usize> = HashMap::new();
@@ -49,6 +49,9 @@ pub(crate) fn collect(
         } else {
             walk(&base, &mut files);
         }
+        // The order of the modules is `Modules`'s; this order only says
+        // which of two files with one module path is kept, and the order of
+        // the problems.
         files.sort();
         for file in files {
             let display = match shown {
@@ -103,7 +106,7 @@ pub(crate) fn collect(
             out.push(ModuleSource { path, source, kind });
         }
     }
-    (out, diags)
+    (Modules::new(out), diags)
 }
 
 fn walk(dir: &Path, out: &mut Vec<PathBuf>) {

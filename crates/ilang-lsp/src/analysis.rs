@@ -282,7 +282,7 @@ fn add_new_documents(
                 .to_string_lossy();
             let display = format!("{sub}/{}.{extension}", parts.join("/"));
             let source = graph.sources.add(display, text.clone());
-            graph.packages[root].modules.push(ModuleSource {
+            graph.packages[root].modules.insert(ModuleSource {
                 path: module,
                 source,
                 kind,

@@ -81,7 +81,7 @@ five independent parts:
   `target/release/i`); without one it says so and skips. CI runs the part in
   `lint and test (rust, other crates)`, and the tests that need `i` with
   `--only NAME` in the jobs that have the release `i`:
-  `scripts/checks script-tests --only corpus-test`.
+  `scripts/checks script-tests --only corpus-test --only determinism-test`.
 - `i`: builds the release `i`, checks the formatting of the i sources
   (`i fmt --check lib stdlib bench examples`), runs the tests of `stdlib`,
   `examples/hello`, and `bench` with `i test` at `--opt 0` and `--opt 2`,
