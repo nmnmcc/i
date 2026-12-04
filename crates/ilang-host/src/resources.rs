@@ -60,7 +60,9 @@ fn isolate_cleanup(errors: &CleanupErrors, phase: &'static str, action: impl FnO
     }
 }
 
-/// Reuses this host across programs, instances and tests. Clones share identities.
+/// One domain of resource numbers and cleanup failures. Clones share it; give
+/// it to more than one `HostImports` to share it between programs, instances
+/// or tests.
 #[derive(Clone)]
 pub struct ResourceHost(Arc<Mutex<Allocator>>, CleanupErrors);
 struct Allocator {

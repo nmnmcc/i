@@ -204,8 +204,8 @@ runs the program entry and the tests of a module that needs no host functions.
 ## Run-owned resources and declaration grants
 
 `ResourceHost` shares an arbitrary-precision, non-reusing Int allocator across
-programs, tests and instances. Default `HostImports` share one process host;
-`with_resource_host` chooses an explicit identity domain. Each entry/export call
+the programs, tests and instances that are given it. Each default `HostImports`
+has a host of its own; `with_resource_host` chooses an explicit identity domain. Each entry/export call
 gets a fresh `ResourceContext`, passed at start to `context_service`,
 `context_async_service` and `context_external`. Capture it in asynchronous work.
 The instance never retargets a captured context. Initialization has its own

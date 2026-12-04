@@ -43,9 +43,18 @@ pub(crate) use native::source_facts;
 /// Resolve directly from the native tree. Source identity and origins are
 /// retained during resolution so later diagnostics map to written source.
 pub fn resolve(graph: &PackageGraph, parsed: &[crate::Parsed]) -> (Program, Vec<Diagnostic>) {
+    resolve_recording(graph, parsed, None)
+}
+
+/// [`resolve`], putting the facts of the label migration in `facts`.
+pub(crate) fn resolve_recording(
+    graph: &PackageGraph,
+    parsed: &[crate::Parsed],
+    facts: Option<&crate::syn3_facts::Facts>,
+) -> (Program, Vec<Diagnostic>) {
     ilang_syntax::deep::deep(|| {
         let modules: Vec<_> = parsed.iter().map(|p| &p.ast).collect();
-        resolve_native(graph, parsed, &modules, false)
+        resolve_native(graph, parsed, &modules, false, facts)
     })
 }
 
@@ -54,6 +63,7 @@ fn resolve_native(
     parsed: &[crate::Parsed],
     modules: &[&ilang_syntax::ast::Module],
     report_errors: bool,
+    facts: Option<&crate::syn3_facts::Facts>,
 ) -> (Program, Vec<Diagnostic>) {
     ilang_syntax::deep::deep(|| {
         let mut transitions: Vec<_> = parsed
@@ -79,7 +89,7 @@ fn resolve_native(
             .zip(&mut transitions)
             .map(|(m, t)| native::normalize_module(m, t))
             .collect();
-        native::resolve(graph, parsed, &modules, &transitions, report_errors)
+        native::resolve(graph, parsed, &modules, &transitions, report_errors, facts)
     })
 }
 
@@ -210,6 +220,8 @@ struct Resolver<'a> {
     pending: Vec<HashSet<NameKey>>,
     reserved: Vec<(usize, HashSet<NameKey>)>,
     checked_inputs: Option<&'a CheckedInputs>,
+    /// Where the facts of the label migration go, when a tool asks for them.
+    facts: Option<&'a crate::syn3_facts::Facts>,
     /// The selection tables of the top-level names
     /// and of the local names in scope: for each shape group, its function.
     def_tables: HashMap<DefId, Table>,

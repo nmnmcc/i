@@ -18,6 +18,11 @@ pub trait Expander: std::fmt::Debug + Send + Sync {
         call: Invocation<'_>,
         query: Arc<crate::types::TypedMacroQuery>,
     ) -> Result<Output, Vec<Diagnostic>>;
+    /// A new number for a check of this expansion session, different from
+    /// every number given before. A type handle carries the number of its
+    /// check, so a handle of one check is not taken by another. 0 is never
+    /// given: it names a check with no expander, which gives no handles.
+    fn next_snapshot(&self) -> u64;
 }
 #[derive(Debug)]
 pub struct Output {

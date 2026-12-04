@@ -1,12 +1,12 @@
 //! Facts for the resolver-aware label migration: the checker records, while it
 //! resolves and type checks,
-//! the written places that `migrate-syntax3-labels` rewrites. Recording is
-//! off unless a tool turns it on; the facts never change what is checked.
+//! the written places that `migrate-syntax3-labels` rewrites. A check
+//! records them only when it is given a [`Facts`] (`check_parsed_recording`);
+//! the facts never change what is checked.
 
 use crate::hir::{Expr, ExprKind, Stmt, ValueRef};
 use ilang_syntax::span::Span;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 /// An argument as written: the span of its label, when it has one, and of
 /// its value, and whether the value is a direct value.
@@ -66,25 +66,26 @@ pub enum Fact {
     FnTypeLabel { file: File, label: Span, ty: Span },
 }
 
-static ON: AtomicBool = AtomicBool::new(false);
-static FACTS: Mutex<Vec<Fact>> = Mutex::new(Vec::new());
+/// The facts of one check, in the order they were found. The resolver and
+/// the type checker are given it by reference, and the deep pass of the
+/// resolver runs on a thread of its own, so it is behind a lock.
+#[derive(Debug, Default)]
+pub struct Facts(Mutex<Vec<Fact>>);
 
-/// Starts recording.
-pub fn enable() {
-    ON.store(true, Ordering::SeqCst);
-}
+impl Facts {
+    pub fn record(&self, f: Fact) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(f);
+    }
 
-pub fn on() -> bool {
-    ON.load(Ordering::Relaxed)
-}
-
-pub fn record(f: Fact) {
-    FACTS.lock().expect("syntax-three facts").push(f);
-}
-
-/// The facts recorded since the last call.
-pub fn take() -> Vec<Fact> {
-    std::mem::take(&mut *FACTS.lock().expect("syntax-three facts"))
+    /// The facts, in the order they were recorded.
+    pub fn into_inner(self) -> Vec<Fact> {
+        self.0
+            .into_inner()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// An expression made without running any code.

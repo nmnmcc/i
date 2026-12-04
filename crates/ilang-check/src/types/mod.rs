@@ -751,12 +751,29 @@ pub fn check_selected_with_needs(
     selected: &[(DefId, bool)],
     keep_implicit: bool,
 ) -> (Typed, Vec<Diagnostic>) {
+    check_recording(program, sources, selected, keep_implicit, None)
+}
+
+/// [`check_selected_with_needs`], putting the facts of the label migration
+/// in `facts`.
+pub(crate) fn check_recording(
+    program: &Program,
+    sources: &Sources,
+    selected: &[(DefId, bool)],
+    keep_implicit: bool,
+    facts: Option<&crate::syn3_facts::Facts>,
+) -> (Typed, Vec<Diagnostic>) {
+    let run = |program: &Program| {
+        let mut checker = infer::Checker::with_needs(program, sources, keep_implicit);
+        checker.facts = facts;
+        checker.run_selected(selected)
+    };
     if !program.typed_originals.is_empty() {
         let mut original = program.clone();
         crate::typed_macro::restore(&mut original);
-        infer::Checker::with_needs(&original, sources, keep_implicit).run_selected(selected)
+        run(&original)
     } else {
-        infer::Checker::with_needs(program, sources, keep_implicit).run_selected(selected)
+        run(program)
     }
 }
 

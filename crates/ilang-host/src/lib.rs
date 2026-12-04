@@ -562,12 +562,14 @@ pub struct HostImports {
     unrestricted: std::collections::BTreeSet<(String, String)>,
     grants: bindings::Grants,
 }
+/// New imports have a resource host of their own: what one run's resources
+/// do (their numbers, their cleanup failures) is not seen by another. Give
+/// two sets of imports one host with [`HostImports::with_resource_host`].
 impl Default for HostImports {
     fn default() -> Self {
-        static HOST: std::sync::OnceLock<ResourceHost> = std::sync::OnceLock::new();
         Self {
             functions: BTreeMap::new(),
-            resource_host: HOST.get_or_init(ResourceHost::default).clone(),
+            resource_host: ResourceHost::default(),
             macro_budget: None,
             unrestricted: Default::default(),
             grants: Default::default(),
@@ -822,7 +824,7 @@ impl State {
     fn worker() -> Self {
         Self {
             abi_version: ABI_VERSION,
-            resources: HostImports::default().resource_host.context(),
+            resources: ResourceHost::default().context(),
             macro_budget: None,
             references: BTreeMap::new(),
             next_reference: 1,

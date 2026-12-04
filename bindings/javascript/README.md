@@ -168,7 +168,7 @@ services, external functions, and host exports of a real program.
 ## Resource contexts and binding permissions
 
 A `ResourceHost` is one live host identity domain. Reuse it in `resourceHost`
-across instances and tests; the SDK otherwise uses a shared default host. Every
+across instances and tests; without one, each instance has a host of its own. Every
 SDK entry/export invocation receives a fresh `ResourceContext`. Nested request
 roots and workers share that context. Numbers are positive BigInts and never
 reused in that host. Resources are looked up by context and kind; named leases
