@@ -21,7 +21,7 @@ anyhow = { version = "1", default-features = false, features = ["std"] }
 clap = { version = "4", default-features = false, features = ["std", "color", "help", "usage", "error-context", "suggestions", "derive"] }
 crossbeam-channel = { version = "0.5", default-features = false, features = ["std"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
-getrandom = { version = "0.3.4", default-features = false }
+getrandom = { version = "0.4.3", default-features = false }
 libc = { version = "0.2", default-features = false, features = ["std"] }
 lsp-server = { version = "0.10.0", default-features = false }
 lsp-types = { version = "0.97.0", default-features = false }
