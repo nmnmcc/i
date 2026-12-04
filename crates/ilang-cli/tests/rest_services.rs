@@ -45,8 +45,8 @@ fn run(source: &str) {
     for (opt, numeric) in [(0, Numeric::Reference), (2, Numeric::Scalars)] {
         let (wasm, _) = ilang_wasm::compile_with_bindings_numeric(
             &graph,
-            checked.program.as_ref().unwrap(),
-            checked.types.as_ref().unwrap(),
+            checked.outcome.program().unwrap(),
+            checked.outcome.types().unwrap(),
             Options::default().numeric(numeric),
         )
         .unwrap();

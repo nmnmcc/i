@@ -1526,7 +1526,7 @@ Solo(A) = (A, Int)
         assert!(diags.is_empty());
         let checked = crate::check(&graph);
         assert!(checked.diags.is_empty(), "{:?}", checked.diags);
-        let mut p = checked.program.unwrap();
+        let mut p = checked.outcome.into_program().unwrap();
         let wrapped = p.types.iter().position(|t| t.name == "Wrapped").unwrap();
         if let TypeBody::Custom(cs) = &mut p.types[wrapped].body {
             for _ in 0..80 {

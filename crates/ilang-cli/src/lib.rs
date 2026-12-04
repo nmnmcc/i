@@ -223,7 +223,7 @@ pub fn build_entry(
     }
     let checked = ilang_macro::project::check(&mut graph);
     diags.extend(checked.diags);
-    let (Some(program), Some(typed)) = (&checked.program, &checked.types) else {
+    let Some((program, typed)) = checked.outcome.typed() else {
         return Err(program_error(&graph, &diags));
     };
     if diags.iter().any(Diagnostic::is_error) {
@@ -288,7 +288,7 @@ pub fn build_tests(
     let revision = String::new();
     let checked = ilang_macro::project::check_tests(&mut graph, collection);
     diags.extend(checked.diags);
-    let (Some(program), Some(typed)) = (&checked.program, &checked.types) else {
+    let Some((program, typed)) = checked.outcome.typed() else {
         return Err(program_error(&graph, &diags));
     };
     if diags.iter().any(Diagnostic::is_error) {
@@ -545,7 +545,7 @@ pub fn collections(
     let revision = snapshot(&graph);
     let checked = ilang_macro::project::check_for_tools(&mut graph);
     diags.extend(checked.diags);
-    let (Some(program), Some(_)) = (&checked.program, &checked.types) else {
+    let Some((program, _)) = checked.outcome.typed() else {
         return Err(program_error(&graph, &diags));
     };
     if diags.iter().any(Diagnostic::is_error) {
@@ -643,7 +643,7 @@ pub fn build_collection(
     let root = graph.root.ok_or_else(|| program_error(&graph, &diags))?;
     let mut checked = ilang_macro::project::check_for_tools(&mut graph);
     diags.extend(checked.diags);
-    let (Some(program), Some(_)) = (&mut checked.program, &checked.types) else {
+    let ilang_check::Outcome::Typed(program, _) = &mut checked.outcome else {
         return Err(program_error(&graph, &diags));
     };
     if diags.iter().any(Diagnostic::is_error) {

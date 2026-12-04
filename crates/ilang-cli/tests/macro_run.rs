@@ -766,7 +766,7 @@ fn expansion_preserves_sharing_between_output_and_item_request() {
             &built,
             &format!("{path}.{name}"),
             prepared.templates.into(),
-            Arc::new(|at, _budget| DefinitionReply::CompileError {
+            Arc::new(|at, _mark, _budget| DefinitionReply::CompileError {
                 message: "unexpected query".into(),
                 at: at.clone(),
             }),
@@ -840,7 +840,7 @@ fn separate_runs_get_fresh_marks_and_leave_argument_scope_unchanged() {
     let argument = input();
     let templates: Arc<[Syntax]> = prepared.templates.into();
     let resolver: Arc<ilang_macro::session::DefinitionResolver> =
-        Arc::new(|at, _budget| DefinitionReply::CompileError {
+        Arc::new(|at, _mark, _budget| DefinitionReply::CompileError {
             message: "unexpected query".into(),
             at: at.clone(),
         });
@@ -1008,12 +1008,14 @@ fn body_engine_expands_real_imported_macro_before_checking_arguments() {
     let mut ast = module.ast.clone();
     let source = module.source;
     let scoped = ScopedSource::new(graph.sources.get(source).text.clone());
-    let resolver = Arc::new(|at: &Syntax, _: &ilang_host::macro_budget::MacroBudget| {
-        DefinitionReply::CompileError {
-            message: "unexpected definition".into(),
-            at: at.clone(),
-        }
-    });
+    let resolver = Arc::new(
+        |at: &Syntax, _: u64, _: &ilang_host::macro_budget::MacroBudget| {
+            DefinitionReply::CompileError {
+                message: "unexpected definition".into(),
+                at: at.clone(),
+            }
+        },
+    );
     let mut session = ilang_macro::session::Session::default();
     let mut engine = BodyEngine::new(
         &graph,
@@ -1054,8 +1056,8 @@ fn body_engine_expands_real_imported_macro_before_checking_arguments() {
     );
     let wasm = ilang_wasm::compile(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         ilang_wasm::Options {
             tests: false,
             target: ilang_wasm::Target::Native,
@@ -1104,12 +1106,14 @@ fn body_engine_expands_type_arguments_without_evaluating_them() {
     let source = module.source;
     let mut ast = module.ast.clone();
     let scoped = ScopedSource::new(graph.sources.get(source).text.clone());
-    let resolver = Arc::new(|at: &Syntax, _: &ilang_host::macro_budget::MacroBudget| {
-        DefinitionReply::CompileError {
-            message: "unexpected definition".into(),
-            at: at.clone(),
-        }
-    });
+    let resolver = Arc::new(
+        |at: &Syntax, _: u64, _: &ilang_host::macro_budget::MacroBudget| {
+            DefinitionReply::CompileError {
+                message: "unexpected definition".into(),
+                at: at.clone(),
+            }
+        },
+    );
     let mut session = ilang_macro::session::Session::default();
     let mut engine = BodyEngine::new(
         &graph,
@@ -1161,12 +1165,14 @@ fn body_engine_expands_pipe_left_operand_as_first_argument() {
     let source = module.source;
     let mut ast = module.ast.clone();
     let scoped = ScopedSource::new(graph.sources.get(source).text.clone());
-    let resolver = Arc::new(|at: &Syntax, _: &ilang_host::macro_budget::MacroBudget| {
-        DefinitionReply::CompileError {
-            message: "unexpected definition".into(),
-            at: at.clone(),
-        }
-    });
+    let resolver = Arc::new(
+        |at: &Syntax, _: u64, _: &ilang_host::macro_budget::MacroBudget| {
+            DefinitionReply::CompileError {
+                message: "unexpected definition".into(),
+                at: at.clone(),
+            }
+        },
+    );
     let mut session = ilang_macro::session::Session::default();
     let mut engine = BodyEngine::new(
         &graph,
@@ -1229,12 +1235,14 @@ fn body_engine_discards_notes_if_macro_result_is_not_an_expression() {
     let source = module.source;
     let mut ast = module.ast.clone();
     let scoped = ScopedSource::new(graph.sources.get(source).text.clone());
-    let resolver = Arc::new(|at: &Syntax, _: &ilang_host::macro_budget::MacroBudget| {
-        DefinitionReply::CompileError {
-            message: "unexpected definition".into(),
-            at: at.clone(),
-        }
-    });
+    let resolver = Arc::new(
+        |at: &Syntax, _: u64, _: &ilang_host::macro_budget::MacroBudget| {
+            DefinitionReply::CompileError {
+                message: "unexpected definition".into(),
+                at: at.clone(),
+            }
+        },
+    );
     let mut session = ilang_macro::session::Session::default();
     let mut engine = BodyEngine::new(
         &graph,
@@ -1296,12 +1304,14 @@ fn body_engine_reports_invalid_macro_signature_at_its_definition() {
     let source = module.source;
     let mut ast = module.ast.clone();
     let scoped = ScopedSource::new(graph.sources.get(source).text.clone());
-    let resolver = Arc::new(|at: &Syntax, _: &ilang_host::macro_budget::MacroBudget| {
-        DefinitionReply::CompileError {
-            message: "unexpected definition".into(),
-            at: at.clone(),
-        }
-    });
+    let resolver = Arc::new(
+        |at: &Syntax, _: u64, _: &ilang_host::macro_budget::MacroBudget| {
+            DefinitionReply::CompileError {
+                message: "unexpected definition".into(),
+                at: at.clone(),
+            }
+        },
+    );
     let mut session = ilang_macro::session::Session::default();
     let mut engine = BodyEngine::new(
         &graph,
@@ -1455,12 +1465,14 @@ fn item_phase_runs_imported_calls_and_preserves_written_types() {
         .ast
         .clone();
     let scoped = ScopedSource::new(graph.sources.get(source).text.clone());
-    let resolver = Arc::new(|at: &Syntax, _: &ilang_host::macro_budget::MacroBudget| {
-        DefinitionReply::CompileError {
-            message: "unexpected query".into(),
-            at: at.clone(),
-        }
-    });
+    let resolver = Arc::new(
+        |at: &Syntax, _: u64, _: &ilang_host::macro_budget::MacroBudget| {
+            DefinitionReply::CompileError {
+                message: "unexpected query".into(),
+                at: at.clone(),
+            }
+        },
+    );
     let mut session = ilang_macro::session::Session::default();
     let mut engine = BodyEngine::new(
         &graph,
@@ -1533,12 +1545,14 @@ fn item_phase_retries_definition_after_a_later_item() {
         .ast
         .clone();
     let scoped = ScopedSource::new(graph.sources.get(source).text.clone());
-    let resolver = Arc::new(|at: &Syntax, _: &ilang_host::macro_budget::MacroBudget| {
-        DefinitionReply::CompileError {
-            message: "unexpected query".into(),
-            at: at.clone(),
-        }
-    });
+    let resolver = Arc::new(
+        |at: &Syntax, _: u64, _: &ilang_host::macro_budget::MacroBudget| {
+            DefinitionReply::CompileError {
+                message: "unexpected query".into(),
+                at: at.clone(),
+            }
+        },
+    );
     let mut session = ilang_macro::session::Session::default();
     let mut engine = BodyEngine::new(
         &graph,
@@ -1606,12 +1620,14 @@ fn item_phase_reports_each_unresolved_waiter_and_restores_the_module() {
         .clone();
     let original = ast.clone();
     let scoped = ScopedSource::new(graph.sources.get(source).text.clone());
-    let resolver = Arc::new(|at: &Syntax, _: &ilang_host::macro_budget::MacroBudget| {
-        DefinitionReply::CompileError {
-            message: "unexpected query".into(),
-            at: at.clone(),
-        }
-    });
+    let resolver = Arc::new(
+        |at: &Syntax, _: u64, _: &ilang_host::macro_budget::MacroBudget| {
+            DefinitionReply::CompileError {
+                message: "unexpected query".into(),
+                at: at.clone(),
+            }
+        },
+    );
     let mut session = ilang_macro::session::Session::default();
     let mut engine = BodyEngine::new(
         &graph,
@@ -1684,12 +1700,14 @@ fn item_phase_rechecks_an_early_builtin_answer() {
         .clone();
     let original = ast.clone();
     let scoped = ScopedSource::new(graph.sources.get(source).text.clone());
-    let resolver = Arc::new(|at: &Syntax, _: &ilang_host::macro_budget::MacroBudget| {
-        DefinitionReply::CompileError {
-            message: "unexpected query".into(),
-            at: at.clone(),
-        }
-    });
+    let resolver = Arc::new(
+        |at: &Syntax, _: u64, _: &ilang_host::macro_budget::MacroBudget| {
+            DefinitionReply::CompileError {
+                message: "unexpected query".into(),
+                at: at.clone(),
+            }
+        },
+    );
     let mut session = ilang_macro::session::Session::default();
     let mut engine = BodyEngine::new(
         &graph,
@@ -1787,7 +1805,7 @@ fn item_phase_queries_the_expanded_generated_type() {
         .clone();
     let scoped = ScopedSource::new(graph.sources.get(source).text.clone());
     let resolver = Arc::new(
-        |at: &Syntax, _: &MacroBudget| DefinitionReply::CompileError {
+        |at: &Syntax, _: u64, _: &MacroBudget| DefinitionReply::CompileError {
             message: "unexpected query".into(),
             at: at.clone(),
         },
@@ -1842,8 +1860,8 @@ fn project_expands_imported_macro_and_runs_generated_program() {
     );
     let wasm = ilang_wasm::compile(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         ilang_wasm::Options {
             tests: false,
             target: ilang_wasm::Target::Native,
@@ -2132,8 +2150,8 @@ fn checked_collection_validates_targets_and_duplicates() {
         mark: 0,
         location: None,
     };
-    let program = checked.program.as_ref().unwrap();
-    let typed = checked.types.as_ref().unwrap();
+    let program = checked.outcome.program().unwrap();
+    let typed = checked.outcome.types().unwrap();
     let good = collections::resolve(
         &parsed,
         program,
@@ -2290,19 +2308,14 @@ fn collection_manifest_from_a_real_item_macro() {
     );
     let entries = ilang_macro::collections::resolve(
         &expanded.parsed,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         &expanded.transactions,
     )
     .unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(
-        checked
-            .program
-            .as_ref()
-            .unwrap()
-            .def(entries[0].target)
-            .name,
+        checked.program().unwrap().def(entries[0].target).name,
         "generated"
     );
 }
@@ -2505,8 +2518,8 @@ fn collection_error_from_template_points_at_call() {
     let checked = ilang_check::check_parsed(&graph, &expanded.parsed);
     let errors = ilang_macro::collections::resolve(
         &expanded.parsed,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         &expanded.transactions,
     )
     .unwrap_err();
@@ -2552,16 +2565,15 @@ fn item_collection_resolves_qualified_import() {
     );
     let entries = ilang_macro::collections::resolve(
         &expanded.parsed,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         &expanded.transactions,
     )
     .unwrap();
     assert_eq!(entries.len(), 1);
     assert_eq!(
         checked
-            .program
-            .as_ref()
+            .program()
             .unwrap()
             .module(entries[0].collection.module)
             .path,
@@ -2679,7 +2691,7 @@ fn direct_value_detection_handles_deep_macro_output_on_a_small_stack() {
                 &registry,
                 source,
                 scoped,
-                Arc::new(|_, _| panic!("not invoked")),
+                Arc::new(|_, _, _| panic!("not invoked")),
                 &mut session,
             );
             let span = Span::new(0, 1);
@@ -2823,12 +2835,14 @@ fn body_engine_expands_real_macro_under_deep_mixed_body() {
     }
     *value = tree;
     let scoped = ScopedSource::new(graph.sources.get(source).text.clone());
-    let resolver = Arc::new(|at: &Syntax, _: &ilang_host::macro_budget::MacroBudget| {
-        DefinitionReply::CompileError {
-            message: "unexpected definition".into(),
-            at: at.clone(),
-        }
-    });
+    let resolver = Arc::new(
+        |at: &Syntax, _: u64, _: &ilang_host::macro_budget::MacroBudget| {
+            DefinitionReply::CompileError {
+                message: "unexpected definition".into(),
+                at: at.clone(),
+            }
+        },
+    );
     let mut session = ilang_macro::session::Session::default();
     let mut engine = BodyEngine::new(
         &graph,
@@ -3359,7 +3373,7 @@ fn type_macro_keeps_its_standalone_need_channel() {
                 &registry,
                 module.source,
                 ScopedSource::new(text.into()),
-                Arc::new(|at: &Syntax, _: &ilang_host::macro_budget::MacroBudget| {
+                Arc::new(|at: &Syntax, _: u64, _: &ilang_host::macro_budget::MacroBudget| {
                     DefinitionReply::CompileError {
                         message: "unexpected definition".into(),
                         at: at.clone(),

@@ -6,11 +6,8 @@
 //! The visits are plain recursions (`ilang_syntax::walk`): the driver runs them on
 //! a deep stack when the tree can hold the result of a macro.
 use crate::{
-    body_engine::BodyEngine,
-    definition_world::DefinitionWorld,
-    prepare::MacroPosition,
-    registry::Registry,
-    session::{DefinitionResolver, Session},
+    body_engine::BodyEngine, definition_world::DefinitionWorld, prepare::MacroPosition,
+    registry::Registry, session::Session,
 };
 use ilang_check::{
     Parsed,
@@ -306,8 +303,17 @@ impl Driver {
                 .find(|d| d.name == *name)
                 .expect("typed implementation exists"),
         };
-        let resolver: Arc<DefinitionResolver> =
-            Arc::new(|_, _| panic!("typed definition resolver not installed"));
+        let resolver = crate::item_phase::completed_resolver(
+            Arc::new(DefinitionWorld::new_shared(
+                &self.graph,
+                self.shared.clone(),
+                Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            )),
+            &p.ast,
+            &scoped,
+            p.source,
+            &HashMap::new(),
+        );
         let mut engine = BodyEngine::new(
             &self.graph,
             &self.parsed,
@@ -316,14 +322,6 @@ impl Driver {
             scoped,
             resolver,
             &mut state.session,
-        );
-        engine.use_completed_definitions(
-            Arc::new(DefinitionWorld::new_shared(
-                &self.graph,
-                self.shared.clone(),
-                Arc::new(std::sync::atomic::AtomicU64::new(0)),
-            )),
-            &p.ast,
         );
         let args = arguments
             .iter()

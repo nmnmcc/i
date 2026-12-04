@@ -174,7 +174,7 @@ fn round_groups(repo: &Path, project: &Path, lib: bool) -> Vec<Group> {
     };
     expanded.lower_quotes();
     let (checked, facts) = ilang_check::check_parsed_recording(&graph, &expanded.parsed);
-    let Some(program) = &checked.program else {
+    let Some(program) = checked.outcome.program() else {
         eprintln!("{}: not resolved", project.display());
         return Vec::new();
     };

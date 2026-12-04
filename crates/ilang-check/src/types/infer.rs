@@ -214,12 +214,16 @@ pub(crate) struct Checker<'a> {
 
 impl<'a> Checker<'a> {
     pub fn new(p: &'a Program, sources: &'a Sources) -> Checker<'a> {
-        Checker::with_needs(p, sources, false)
+        Checker::with_needs(p, sources, crate::Implicit::Hidden)
     }
 
-    /// `keep_implicit` keeps the implicit services (`Await`, `Owner`, ...)
-    /// in the shown types instead of hiding them.
-    pub fn with_needs(p: &'a Program, sources: &'a Sources, keep_implicit: bool) -> Checker<'a> {
+    /// `implicit` says whether the shown types keep the implicit services
+    /// (`Await`, `Owner`, ...) or hide them.
+    pub fn with_needs(
+        p: &'a Program,
+        sources: &'a Sources,
+        implicit: crate::Implicit,
+    ) -> Checker<'a> {
         let find = |name: &str| {
             p.types
                 .iter()
@@ -241,7 +245,7 @@ impl<'a> Checker<'a> {
             fail: find("Fail"),
         };
         solver.row_params = row_parameters(p);
-        if !keep_implicit {
+        if implicit == crate::Implicit::Hidden {
             solver.hidden_needs = std::sync::Arc::new(p.implicit_services.clone());
         }
         Checker {

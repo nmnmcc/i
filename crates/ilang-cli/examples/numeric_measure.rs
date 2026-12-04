@@ -51,8 +51,8 @@ fn main() -> anyhow::Result<()> {
     ] {
         let (bytes, _) = ilang_wasm::compile_with_bindings_numeric(
             &graph,
-            checked.program.as_ref().unwrap(),
-            checked.types.as_ref().unwrap(),
+            checked.outcome.program().unwrap(),
+            checked.outcome.types().unwrap(),
             Options::default().numeric(numeric),
         )?;
         let bytes = if name == "baseline" {

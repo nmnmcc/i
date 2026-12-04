@@ -26,7 +26,7 @@ fn bad(src: &str, code: &str) {
     );
 }
 fn alias(c: &Checked, name: &str) -> String {
-    let p = c.program.as_ref().unwrap();
+    let p = c.outcome.program().unwrap();
     let (i, t) = p
         .types
         .iter()
@@ -36,7 +36,7 @@ fn alias(c: &Checked, name: &str) -> String {
             t.name == name && p.module(t.module).package != p.module(p.prelude.unwrap()).package
         })
         .unwrap();
-    c.types.as_ref().unwrap().alias_types[&TypeId(i as u32)].text(&types::type_names(p, t.module))
+    c.outcome.types().unwrap().alias_types[&TypeId(i as u32)].text(&types::type_names(p, t.module))
 }
 
 fn recovery_order_invariant(files: &[(&str, &str)]) {
@@ -128,7 +128,7 @@ fn closed_aliases_and_patterns_complete_eagerly() {
 fn type_edges_do_not_change_runtime_needs_or_generalization() {
     // a depends on b only for inference; b still has no runtime need a.
     let (_, c) = good("a = (x : b) { x }\nb : Int = 1");
-    let p = c.program.as_ref().unwrap();
+    let p = c.outcome.program().unwrap();
     let m = common::module(p, "app/main");
     assert!(order::needs(p, m)[0].0.is_empty());
     assert_eq!(
@@ -222,7 +222,7 @@ fn source_module_alias_is_the_foreign_closed_read_boundary() {
         ),
     ]);
     // An ordinary alias copied from a completed alias has no new Of site.
-    let p = c.program.as_ref().unwrap();
+    let p = c.outcome.program().unwrap();
     let (_, ds) = types::check(p, &g.sources);
     assert!(!ds.iter().any(Diagnostic::is_error));
     // Inference guidance should prefer an exported transitive alias over a private one.
@@ -252,7 +252,7 @@ fn query_recovery_keeps_unrelated_results() {
         "a = (x : b) { x }\nb = a(1)\nanswer : Int = 42",
     )]);
     let c = query::check_for_queries(&g);
-    assert!(c.types.is_some());
+    assert!(c.types().is_some());
     assert!(c.diags.iter().any(|d| d.code == code::VALUE_TYPE_CIRCLE));
 }
 
@@ -312,8 +312,8 @@ fn imported_pattern_binders_are_never_reclassified() {
 fn eager_alias_dependencies_and_reverse_ties() {
     let src = "Wrap(A) = (A)\nComposite = List(Item)\nv : Wrap(Int) = Wrap(1)\nWrap(Item) = v\nleft : Int = 1\nright : String = \"x\"\nL = left\nR = right\nuse = (x : Composite) { x }";
     let (g, c) = good(src);
-    let mut p = c.program.unwrap();
-    let first = c.types.unwrap().alias_types;
+    let (mut p, first) = c.outcome.into_typed().unwrap();
+    let first = first.alias_types;
     order::reverse_type_ties(&mut p);
     let (second, ds) = types::check(&p, &g.sources);
     assert!(
@@ -373,9 +373,9 @@ fn query_sources_heads_binders_and_outline() {
     // each written role has a different navigation target.
     let src = "Pair(A, B) = { (A, B) }\nvalue : (Int, String) = (1, \"a\")\nPair(Left, Right) = value\nuse = (x : Left) { x }";
     let (g, c) = good(src);
-    let p = c.program.as_ref().unwrap();
+    let p = c.outcome.program().unwrap();
     let m = common::module(p, "app/main");
-    let q = query::Query::new(&g, p, c.types.as_ref());
+    let q = query::Query::new(&g, p, c.outcome.types());
     let head = src.find("Pair(Left").unwrap() as u32;
     assert_eq!(q.definition_at(m, head).unwrap().span.start, 0);
     let source = src.find("= value").unwrap() as u32 + 2;
@@ -413,7 +413,7 @@ fn a_consumer_cannot_fix_the_library() {
         g.sources.render_all(&consumer.diags)
     );
     fn library_schemes(c: &Checked) -> Vec<(String, String)> {
-        let p = c.program.as_ref().unwrap();
+        let p = c.outcome.program().unwrap();
         let m = common::module(p, "app/lib");
         p.module(m)
             .defs
@@ -422,7 +422,7 @@ fn a_consumer_cannot_fix_the_library() {
             .map(|(i, d)| {
                 (
                     d.name.clone(),
-                    c.types.as_ref().unwrap().schemes[&DefId {
+                    c.outcome.types().unwrap().schemes[&DefId {
                         module: m,
                         index: i as u32,
                     }]
@@ -462,7 +462,7 @@ fn fixation_keeps_constraints_and_rejects_earlier_weak_parts() {
         g.sources.render_all(&c.diags)
     );
     assert!(!c.diags.iter().any(|d| d.message.contains("fixed here")));
-    let mut p = c.program.unwrap();
+    let mut p = c.outcome.into_program().unwrap();
     order::reverse_type_ties(&mut p);
     let (_, ds) = types::check(&p, &g.sources);
     assert!(ds.iter().any(|d| d.code == code::VALUE_TYPE_NOT_FIXED));
@@ -480,8 +480,8 @@ fn every_bad_dependency_component_recovers_without_publishing_aliases() {
         let (g, _) = checked(&[("src/main.i", &src)]);
         let c = query::check_for_queries(&g);
         assert!(c.diags.iter().any(|d| d.code == code::VALUE_TYPE_CIRCLE));
-        let typed = c.types.as_ref().unwrap();
-        let p = c.program.as_ref().unwrap();
+        let typed = c.outcome.types().unwrap();
+        let p = c.outcome.program().unwrap();
         let m = common::module(p, "app/main");
         let answer = p
             .module(m)
@@ -555,7 +555,7 @@ fn standard_library_reverse_order_and_recovery_preserve_types() {
         g.sources.render_all(&c.diags)
     );
     // i/time uses i/clock, so the standard library now has Of sites.
-    let mut p = c.program.unwrap();
+    let (mut p, normal) = c.outcome.into_typed().unwrap();
     let before = p.order.groups.clone();
     let init = p.order.init.clone();
     let needs = p
@@ -581,7 +581,6 @@ fn standard_library_reverse_order_and_recovery_preserve_types() {
         "{:?}",
         g.sources.render_all(&ds)
     );
-    let normal = c.types.unwrap();
     assert_eq!(normal.schemes, reversed.schemes);
     assert_eq!(normal.scheme_types, reversed.scheme_types);
     assert_eq!(normal.alias_types, reversed.alias_types);
@@ -959,10 +958,10 @@ fn invalid_components_fail_dependents_without_cascading_diagnostics() {
         "{:?}",
         c.diags
     );
-    let p = c.program.unwrap();
+    let (p, types) = c.outcome.into_typed().unwrap();
     let m = common::module(&p, "app/main");
     assert_eq!(p.failed_type_groups.len(), 3);
-    assert!(c.types.unwrap().alias_types.is_empty());
+    assert!(types.alias_types.is_empty());
     assert_eq!(p.module(m).bindings.len(), 4);
 }
 
@@ -1073,7 +1072,7 @@ fn independent_review_reproducers() {
             assert!(d.message.contains("review/main:6:"), "{}", d.message);
         }
         let q = query::check_for_queries(&g);
-        assert!(q.program.is_some(), "{name}");
+        assert!(q.program().is_some(), "{name}");
     }
 }
 
@@ -1107,9 +1106,9 @@ fn cached_templates_preserve_hole_sharing_and_deferred_constraints() {
 fn nested_pattern_heads_have_hover_and_definition_targets() {
     let src = "Pair(A, B) = { (A, B) }\nBox(A) = (A)\nv = (Box(1), \"s\")\nPair(Box(Item), _) = v\nx : Item = 1";
     let (g, c) = good(src);
-    let p = c.program.as_ref().unwrap();
+    let p = c.outcome.program().unwrap();
     let m = common::module(p, "app/main");
-    let q = query::Query::new(&g, p, c.types.as_ref());
+    let q = query::Query::new(&g, p, c.outcome.types());
     let pos = src.find("Box(Item)").unwrap() as u32;
     let hover = q.type_at(m, pos).unwrap();
     assert!(hover.code.contains("Box"));
@@ -1121,8 +1120,8 @@ fn nested_pattern_heads_have_hover_and_definition_targets() {
     ] {
         let (g, _) = checked(&[("src/main.i", &bad_src)]);
         let c = query::check_for_queries(&g);
-        let p = c.program.as_ref().unwrap();
-        let q = query::Query::new(&g, p, c.types.as_ref());
+        let p = c.outcome.program().unwrap();
+        let q = query::Query::new(&g, p, c.outcome.types());
         let m = common::module(p, "app/main");
         let pos = bad_src.find("Box(Item)").unwrap() as u32;
         assert!(q.type_at(m, pos).unwrap().code.contains("Box"));

@@ -42,19 +42,14 @@ pub(crate) use native::source_facts;
 
 /// Resolve directly from the native tree. Source identity and origins are
 /// retained during resolution so later diagnostics map to written source.
-pub fn resolve(graph: &PackageGraph, parsed: &[crate::Parsed]) -> (Program, Vec<Diagnostic>) {
-    resolve_recording(graph, parsed, None)
-}
-
-/// [`resolve`], putting the facts of the label migration in `facts`.
-pub(crate) fn resolve_recording(
+pub fn resolve(
     graph: &PackageGraph,
     parsed: &[crate::Parsed],
-    facts: Option<&crate::syn3_facts::Facts>,
+    options: crate::CheckOptions<'_>,
 ) -> (Program, Vec<Diagnostic>) {
     ilang_syntax::deep::deep(|| {
         let modules: Vec<_> = parsed.iter().map(|p| &p.ast).collect();
-        resolve_native(graph, parsed, &modules, false, facts)
+        resolve_native(graph, parsed, &modules, false, options)
     })
 }
 
@@ -63,7 +58,7 @@ fn resolve_native(
     parsed: &[crate::Parsed],
     modules: &[&ilang_syntax::ast::Module],
     report_errors: bool,
-    facts: Option<&crate::syn3_facts::Facts>,
+    options: crate::CheckOptions<'_>,
 ) -> (Program, Vec<Diagnostic>) {
     ilang_syntax::deep::deep(|| {
         let mut transitions: Vec<_> = parsed
@@ -89,7 +84,14 @@ fn resolve_native(
             .zip(&mut transitions)
             .map(|(m, t)| native::normalize_module(m, t))
             .collect();
-        native::resolve(graph, parsed, &modules, &transitions, report_errors, facts)
+        native::resolve(
+            graph,
+            parsed,
+            &modules,
+            &transitions,
+            report_errors,
+            options,
+        )
     })
 }
 
@@ -222,6 +224,11 @@ struct Resolver<'a> {
     checked_inputs: Option<&'a CheckedInputs>,
     /// Where the facts of the label migration go, when a tool asks for them.
     facts: Option<&'a crate::syn3_facts::Facts>,
+    /// Which entries and host exports the program keeps as its roots.
+    roots: crate::Roots<'a>,
+    /// The bindings written as the program's entry, kept as roots or not:
+    /// a host export may not be one of them.
+    declared_entries: HashSet<(ModuleId, u32)>,
     /// The selection tables of the top-level names
     /// and of the local names in scope: for each shape group, its function.
     def_tables: HashMap<DefId, Table>,
@@ -1834,6 +1841,31 @@ impl<'a> Resolver<'a> {
     /// 5.5 (2)): every module export of a package with `hostcall = true`
     /// other than the root and the library `i`. Inference keeps the
     /// functions among them.
+    /// The host exports of a compiler program: its compiler wrappers.
+    fn compiler_exports(&mut self) {
+        let crate::Roots::Compiler(entries) = self.roots else {
+            return;
+        };
+        for &(path, name) in entries {
+            let (module, m) = self
+                .p
+                .modules
+                .iter()
+                .enumerate()
+                .find(|(_, m)| m.path == path)
+                .expect("compiler export module must be in the selected import closure");
+            let index = m
+                .defs
+                .iter()
+                .position(|d| d.name == name)
+                .expect("compiler export must be a resolved wrapper binding");
+            self.p.host_exports.push(DefId {
+                module: ModuleId(module as u32),
+                index: index as u32,
+            });
+        }
+    }
+
     fn boundary_exports(&mut self) {
         let root = self.graph.root;
         let mut found = Vec::new();
@@ -2851,6 +2883,7 @@ impl<'a> Resolver<'a> {
             }
         }
         self.wasm_exports();
+        self.compiler_exports();
         self.boundary_exports();
     }
 
@@ -2898,17 +2931,15 @@ impl<'a> Resolver<'a> {
                     // are entry points; the others are not used.
                     if let DefKind::Binding { binding, .. } = def.kind
                         && self.p.module(d.module).package == root
+                        && self.declared_entries.contains(&(d.module, binding))
                     {
-                        let b = &self.p.module(d.module).bindings[binding as usize];
-                        if b.main {
-                            problem = Some((
-                                code::WASM_EXPORT_ENTRY,
-                                format!(
-                                    "`{}.{}` is a host export and also the program entry, so their export names would be the same",
-                                    e.module, e.function
-                                ),
-                            ));
-                        }
+                        problem = Some((
+                            code::WASM_EXPORT_ENTRY,
+                            format!(
+                                "`{}.{}` is a host export and also the program entry, so their export names would be the same",
+                                e.module, e.function
+                            ),
+                        ));
                     }
                 }
                 _ => {
@@ -2937,7 +2968,10 @@ impl<'a> Resolver<'a> {
                     self.diags
                         .push(Diagnostic::error(code, Some(source), e.span, message));
                 }
-                (None, Some(d)) => self.p.host_exports.push(d),
+                (None, Some(d)) if matches!(self.roots, crate::Roots::Program) => {
+                    self.p.host_exports.push(d)
+                }
+                (None, Some(_)) => {}
                 (None, None) => {}
             }
         }

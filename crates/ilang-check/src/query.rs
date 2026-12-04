@@ -52,7 +52,7 @@ pub fn check_parsed_for_queries(
     mut diags: Vec<Diagnostic>,
 ) -> Checked {
     let syntax_errors = diags.iter().any(Diagnostic::is_error);
-    let (mut program, more) = resolve::resolve(graph, parsed);
+    let (mut program, more) = resolve::resolve(graph, parsed, crate::CheckOptions::default());
     let mut ordered = Vec::new();
     order::order(&mut program, &mut ordered);
     if !syntax_errors {
@@ -66,18 +66,17 @@ pub fn check_parsed_for_queries(
         }))
         .ok();
         crate::map_expansion_diagnostics(&program, &graph.sources, &mut diags);
-        return Checked {
-            program: Some(program),
-            types,
-            diags,
+        let outcome = match types {
+            Some(types) => crate::Outcome::Typed(program, Box::new(types)),
+            None => crate::Outcome::Resolved(program),
         };
+        return Checked { outcome, diags };
     }
     let (typed, more) = types::check_keeping_locals(&program, &graph.sources);
     diags.extend(more);
     crate::map_expansion_diagnostics(&program, &graph.sources, &mut diags);
     Checked {
-        program: Some(program),
-        types: Some(typed),
+        outcome: crate::Outcome::Typed(program, Box::new(typed)),
         diags,
     }
 }

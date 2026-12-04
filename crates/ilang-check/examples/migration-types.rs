@@ -11,8 +11,7 @@ fn main() {
         println!("{{}}");
         return;
     }
-    let program = checked.program.expect("checked program");
-    let types = checked.types.expect("checked types");
+    let (program, types) = checked.outcome.into_typed().expect("checked types");
     let mut records = std::collections::BTreeMap::<String, Vec<u32>>::new();
     for (module, span) in types.empty_records {
         let source = graph.sources.get(program.module(module).source);

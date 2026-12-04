@@ -818,15 +818,14 @@ fn deps(project: &Path, target: Option<ilang_wasm::Target>) -> Result<ExitCode> 
     let target = target.unwrap_or(ilang_wasm::Target::Native);
     let expanded = ilang_macro::project::check(&mut graph);
     let checked = ilang_check::Checked {
-        program: expanded.program,
-        types: expanded.types,
+        outcome: expanded.outcome,
         diags: expanded.diags,
     };
     if checked.diags.iter().any(Diagnostic::is_error) {
         return Err(problems(&graph, &checked.diags));
     }
-    let p = checked.program.as_ref().expect("checked program");
-    let t = checked.types.as_ref().expect("checked types");
+    let p = checked.program().expect("checked program");
+    let t = checked.types().expect("checked types");
     let mut stubs: Vec<_> = ilang_check::platform::stubs(p, t, target.platform())
         .into_iter()
         .collect();
@@ -1490,7 +1489,7 @@ fn interface_of(dir: &Path, write_lock: bool) -> Result<Result<Interface>> {
     };
     let checked = ilang_macro::project::check(&mut graph);
     diags.extend(checked.diags);
-    let (Some(program), Some(typed)) = (&checked.program, &checked.types) else {
+    let Some((program, typed)) = checked.outcome.typed() else {
         return Ok(Err(problems(&graph, &diags)));
     };
     if diags.iter().any(Diagnostic::is_error) {

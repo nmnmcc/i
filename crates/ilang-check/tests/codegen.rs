@@ -68,13 +68,13 @@ fn check() -> (PackageGraph, Typed, ModuleId) {
         "{:?}",
         checked.diags
     );
-    let program = checked.program.unwrap();
+    let (program, types) = checked.outcome.into_typed().unwrap();
     let m = program
         .modules
         .iter()
         .position(|m| m.path == "app/main")
         .unwrap();
-    (graph, checked.types.unwrap(), ModuleId(m as u32))
+    (graph, types, ModuleId(m as u32))
 }
 
 fn by_text<'a, T>(map: &'a HashMap<(ModuleId, Span), T>, m: ModuleId, text: &str) -> &'a T {

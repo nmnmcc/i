@@ -286,7 +286,7 @@ fn wasm_exports_and_editor_checks_have_the_same_roots() {
     );
     // Isolate the host-export root from the ordinary export root, using
     // the resolved identity rather than another spelling-based exemption.
-    let mut p = checked.program.unwrap();
+    let mut p = checked.outcome.into_program().unwrap();
     let d = p.host_exports[0];
     p.modules[d.module.0 as usize].defs[d.index as usize].exported = false;
     let (_, diags) = ilang_check::types::check(&p, &graph.sources);

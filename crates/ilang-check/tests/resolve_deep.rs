@@ -24,7 +24,7 @@ fn resolve_handles_a_20000_deep_value() {
     let parse_errors: Vec<_> = diags.into_iter().filter(|d| d.is_error()).collect();
     let modules: Vec<_> = deep(|| parsed.iter().map(|p| p.ast.clone()).collect());
 
-    let (program, diags) = ilang_check::resolve::resolve(&graph, &parsed);
+    let (program, diags) = ilang_check::resolve::resolve(&graph, &parsed, Default::default());
     let resolve_errors: Vec<_> = diags.into_iter().filter(|d| d.is_error()).collect();
 
     // Gather the facts first and drop the deep trees on a deep stack, so a

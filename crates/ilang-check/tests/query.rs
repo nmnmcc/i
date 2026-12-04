@@ -36,18 +36,18 @@ impl Fixture {
     fn query(&self) -> Query<'_> {
         Query::new(
             &self.graph,
-            self.checked.program.as_ref().unwrap(),
-            self.checked.types.as_ref(),
+            self.checked.program().unwrap(),
+            self.checked.types(),
         )
     }
 
     fn module(&self, path: &str) -> ModuleId {
-        let p = self.checked.program.as_ref().unwrap();
+        let p = self.checked.program().unwrap();
         ModuleId(p.modules.iter().position(|m| m.path == path).unwrap() as u32)
     }
 
     fn text(&self, path: &str) -> &str {
-        let p = self.checked.program.as_ref().unwrap();
+        let p = self.checked.program().unwrap();
         &self
             .graph
             .sources
@@ -94,7 +94,7 @@ impl Fixture {
             .query()
             .definition_at(self.module(path), at)
             .unwrap_or_else(|| panic!("no definition at {needle:?}"));
-        let p = self.checked.program.as_ref().unwrap();
+        let p = self.checked.program().unwrap();
         let m = p.module(loc.module);
         let text = &self.graph.sources.get(loc.source).text;
         (
@@ -622,7 +622,7 @@ fn private_value_and_written_alias_hovers_limit_literals_only_in_human_text() {
         assert!(text.contains("… (4 more)"), "{text}");
         assert!(!text.contains("m13"), "{text}");
     }
-    let types = f.checked.types.as_ref().unwrap();
+    let types = f.checked.types().unwrap();
     assert!(
         types
             .schemes
@@ -641,7 +641,7 @@ fn shapes_fixture() -> Fixture {
 }
 
 fn texts_of(f: &Fixture, refs: &[ilang_check::query::Reference]) -> Vec<(String, String)> {
-    let p = f.checked.program.as_ref().unwrap();
+    let p = f.checked.program().unwrap();
     refs.iter()
         .map(|r| {
             let text = &f.graph.sources.get(r.location.source).text;

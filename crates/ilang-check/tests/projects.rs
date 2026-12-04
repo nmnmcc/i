@@ -97,7 +97,7 @@ fn an_external_fail_need_retains_the_host_error_shape() {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.unwrap();
+    let program = checked.outcome.into_program().unwrap();
     let (_, external) = program
         .external_fns
         .iter()

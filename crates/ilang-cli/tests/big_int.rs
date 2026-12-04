@@ -55,8 +55,8 @@ fn programs() -> Vec<(u8, Program)> {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.as_ref().unwrap();
-    let typed = checked.types.as_ref().unwrap();
+    let program = checked.outcome.program().unwrap();
+    let typed = checked.outcome.types().unwrap();
     [(0, Numeric::Reference), (2, Numeric::Scalars)]
         .into_iter()
         .map(|(opt, numeric)| {

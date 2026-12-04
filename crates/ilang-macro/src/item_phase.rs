@@ -8,7 +8,7 @@ use crate::{
     body_engine::{BodyEngine, Error, item_arguments},
     body_walk::{self, Hook, Local},
     prepare::MacroPosition,
-    session::Transaction,
+    session::{DefinitionResolver, Transaction},
 };
 use ilang_syntax::ast::{
     Attribute, DItem, Export, Expr, ExprKind, Ident, Item, ItemKind, Module, Pattern, Type,
@@ -438,12 +438,10 @@ fn expand_items_inner(
         let item_overrides = engine.item_overrides.clone();
         let snapshot = std::sync::OnceLock::new();
         epoch = epoch.checked_add(1).expect("item snapshot epoch exhausted");
-        let mark_source = engine.run_mark.clone();
         let collected = Arc::new(Mutex::new(Vec::<Audit>::new()));
         let seen = collected.clone();
         let defs = definitions.clone();
-        engine.resolver = Arc::new(move |query, budget| {
-            let mark = mark_source.load(std::sync::atomic::Ordering::Relaxed);
+        engine.resolver = Arc::new(move |query, mark, budget| {
             let result_query = query.flip_mark(mark);
             let snapshot = snapshot.get_or_init(|| {
                 let mut module = current.clone();
@@ -680,40 +678,39 @@ fn item_is_finished_without_run(engine: &BodyEngine<'_>, item: &Item, ready: boo
     engine.item_is_finished_without_run(item, ready)
 }
 
-impl BodyEngine<'_> {
-    /// After the item barrier all module definitions are ready. Body/type
-    /// expansion shares the same hygienic lookup without retrying item runs.
-    pub fn use_completed_definitions(
-        &mut self,
-        definitions: Arc<dyn Definitions>,
-        module: &Module,
-    ) {
-        let snapshot = Snapshot {
-            module: module.clone(),
-            ready: vec![true; module.items.len()],
-            scoped: self.scoped.clone(),
-            source: self.source.0,
-            other_runs: false,
-            active: None,
-            epoch: u64::MAX,
-            item_overrides: self.item_overrides.clone(),
-        };
-        definitions.prepare(&snapshot);
-        let mark_source = self.run_mark.clone();
-        self.resolver = Arc::new(move |query, budget| {
-            let mark = mark_source.load(std::sync::atomic::Ordering::Relaxed);
-            definitions
-                .resolve(
-                    &snapshot,
-                    query,
-                    &query.flip_mark(mark),
-                    Mode::Fallback,
-                    mark,
-                    budget,
-                )
-                .reply
-        });
-    }
+/// The definition lookup of a body or typed phase. After the item barrier
+/// all module definitions are ready, so body and type expansion share one
+/// hygienic lookup of `module` as it is, with no retried item runs.
+pub fn completed_resolver(
+    definitions: Arc<dyn Definitions>,
+    module: &Module,
+    scoped: &ScopedSource,
+    source: ilang_package::SourceId,
+    item_overrides: &std::collections::HashMap<Span, (Syntax, Span)>,
+) -> Arc<DefinitionResolver> {
+    let snapshot = Snapshot {
+        module: module.clone(),
+        ready: vec![true; module.items.len()],
+        scoped: scoped.clone(),
+        source: source.0,
+        other_runs: false,
+        active: None,
+        epoch: u64::MAX,
+        item_overrides: item_overrides.clone(),
+    };
+    definitions.prepare(&snapshot);
+    Arc::new(move |query, mark, budget| {
+        definitions
+            .resolve(
+                &snapshot,
+                query,
+                &query.flip_mark(mark),
+                Mode::Fallback,
+                mark,
+                budget,
+            )
+            .reply
+    })
 }
 
 fn generated_values(engine: &BodyEngine<'_>, slots: &[Slot]) -> Vec<body_walk::Local> {

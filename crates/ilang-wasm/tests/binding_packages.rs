@@ -34,8 +34,8 @@ fn library_bindings_carry_the_language_hash_and_others_their_own() {
     );
     let (_, bindings) = compile_with_bindings(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         Options::default(),
     )
     .unwrap();
