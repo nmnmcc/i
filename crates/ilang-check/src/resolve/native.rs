@@ -1945,6 +1945,30 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 self.implicit_written(t);
             }
         }
+        // A written need has each key once; only inference merges needs.
+        let mut heads: Vec<TypeRef> = Vec::new();
+        for t in &types {
+            let Some(head) = self.service_key(t) else {
+                continue;
+            };
+            if heads.contains(&head) {
+                let name = self.type_name(head);
+                let instead = if self.fail_argument(t).is_some() {
+                    "write one `Fail` item with the union of the error types, as `Fail(A | B)`"
+                        .to_string()
+                } else {
+                    format!("write `{name}` once")
+                };
+                self.error(
+                    code::ENV_PARAMS_SAME,
+                    t.span,
+                    format!(
+                        "this need has two items with the type constructor `{name}`, but a written need has each service once: {instead}"
+                    ),
+                );
+            }
+            heads.push(head);
+        }
         let env = match types.len() {
             0 => None,
             1 => types.into_iter().next(),
