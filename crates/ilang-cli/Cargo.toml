@@ -38,7 +38,7 @@ libc = "0.2"
 migration-syntax = { package = "ilang-syntax-migration", path = "../ilang-syntax/examples/legacy" }
 num-bigint.workspace = true
 rcgen = "0.14.10"
-wasmtime = { version = "=50.0.0", default-features = false, features = ["anyhow", "cranelift", "gc", "gc-drc", "runtime", "std"] }
+wasmtime = { version = "=50.0.3", default-features = false, features = ["anyhow", "cranelift", "gc", "gc-drc", "runtime", "std"] }
 
 [[test]]
 name = "spec"

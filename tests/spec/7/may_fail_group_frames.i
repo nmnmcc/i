@@ -5,7 +5,7 @@
 f = (s : String) -> Int {
 	(a, b) = (1, 2)
 	{
-		"a" = s
+		["a"] = [s]
 		a
 	} <- (Assert(fail = (_) { panic("own") }))
 }

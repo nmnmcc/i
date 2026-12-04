@@ -3,10 +3,10 @@
 
 // literal-types §5.3: deferred fitted failure in its own effect frame.
 pair = (
-	"b",
+	["b"],
 	() {
 		g = () {
-			("a", _) = pair
+			(["a"], _) = pair
 			1
 		}
 		g()
