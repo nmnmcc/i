@@ -107,6 +107,10 @@ pub(crate) struct FnTy {
 
 impl FnTy {
     /// A function type whose parameter is a tuple of these parts.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn new(params: Vec<(Option<String>, Ty)>, ret: Ty, env: Ty) -> FnTy {
         // The normalized tree writes a multi-shape function type as one
         // parameter with the reserved label `%data`: its type is the
@@ -144,6 +148,10 @@ impl FnTy {
 }
 
 impl Ty {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn literal(v: &LitValue) -> Ty {
         let (b, text) = match v {
             LitValue::Int(n) => (crate::hir::BuiltinType::Int, n.to_string()),
@@ -184,6 +192,10 @@ impl Ty {
     }
 
     /// Replace a scalar's set, keeping empty distinct from All.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: only Int and String have value sets"
+    )]
     pub fn with_values(&self, values: Option<lits::ValueSet>) -> Ty {
         let b = self.scalar().expect("only Int and String have value sets");
         values.map_or(Ty::Never, |values| Ty::lit(b, values))
@@ -740,23 +752,28 @@ pub fn check_selected(
     sources: &Sources,
     selected: &[(DefId, bool)],
 ) -> (Typed, Vec<Diagnostic>) {
-    check_selected_with_needs(program, sources, selected, false)
+    check_recording(program, sources, selected, crate::CheckOptions::default())
 }
 
-/// `check_selected`; `keep_implicit` keeps the implicit services in the
-/// shown types (host-boundary 5.5 (5)).
-pub fn check_selected_with_needs(
+/// [`check_selected`] with these options; the roots are already
+/// in `program`.
+pub(crate) fn check_recording(
     program: &Program,
     sources: &Sources,
     selected: &[(DefId, bool)],
-    keep_implicit: bool,
+    options: crate::CheckOptions<'_>,
 ) -> (Typed, Vec<Diagnostic>) {
+    let run = |program: &Program| {
+        let mut checker = infer::Checker::with_needs(program, sources, options.implicit);
+        checker.facts = options.facts;
+        checker.run_selected(selected)
+    };
     if !program.typed_originals.is_empty() {
         let mut original = program.clone();
         crate::typed_macro::restore(&mut original);
-        infer::Checker::with_needs(&original, sources, keep_implicit).run_selected(selected)
+        run(&original)
     } else {
-        infer::Checker::with_needs(program, sources, keep_implicit).run_selected(selected)
+        run(program)
     }
 }
 

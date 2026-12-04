@@ -135,6 +135,11 @@ impl<Key: Eq + Hash> DefinitionTable<Key> {
             "duplicate definition identity"
         );
     }
+    #[allow(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "not yet total: builtin definitions are always ready"
+    )]
     pub fn set_ready(&mut self, key: &Key, ready: bool) {
         let definition = self
             .entries
@@ -147,6 +152,10 @@ impl<Key: Eq + Hash> DefinitionTable<Key> {
         }
     }
     /// Replace a pending definition after its type macros have expanded.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn finish(&mut self, key: &Key, definition: Definition) {
         let entry = self
             .entries
@@ -167,6 +176,10 @@ impl<Key: Eq + Hash> DefinitionTable<Key> {
     }
     /// Query with a fresh answer identity. A successful answer carries the
     /// stable definition key used by the scheduler's end-of-phase audit.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: unmetered query cannot exhaust a budget"
+    )]
     pub fn query(
         &self,
         of: &Syntax,
@@ -181,6 +194,10 @@ impl<Key: Eq + Hash> DefinitionTable<Key> {
     /// Query while charging each answer template before freshening or copying.
     /// The callback shares the current macro run's budget and returns its
     /// resource error without converting it into a catchable SyntaxError.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn query_metered(
         &self,
         of: &Syntax,

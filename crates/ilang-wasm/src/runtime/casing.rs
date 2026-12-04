@@ -27,6 +27,10 @@ pub fn wat() -> String {
 }
 
 /// The data segment, the global and the getter of one table.
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn segment(out: &mut String, name: &str, ranges: &[(u32, u32, u32, i32)]) {
     let mut data = String::new();
     for &(first, last, step, delta) in ranges {

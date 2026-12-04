@@ -16,11 +16,14 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
 };
 
-static NEXT_SNAPSHOT: AtomicU64 = AtomicU64::new(1);
+/// The types a check has given to macros as opaque handles. `id` names the
+/// check among the others of its expansion session
+/// ([`Expander::next_snapshot`](crate::typed_macro::Expander::next_snapshot)),
+/// so that a handle of one check is not taken by another.
 #[derive(Clone)]
 pub(super) struct HandleArena {
     id: u64,
@@ -28,9 +31,9 @@ pub(super) struct HandleArena {
     pub types: BTreeMap<u32, Ty>,
 }
 impl HandleArena {
-    pub fn new() -> Self {
+    pub fn new(id: u64) -> Self {
         Self {
-            id: NEXT_SNAPSHOT.fetch_add(1, Ordering::Relaxed),
+            id,
             next: Arc::new(AtomicU32::new(0)),
             types: BTreeMap::new(),
         }
@@ -217,6 +220,7 @@ enum MemberKey {
     Difference(Box<MemberKey>, Vec<MemberKey>),
     Both(Box<MemberKey>, Box<MemberKey>),
 }
+#[allow(clippy::unreachable, reason = "not yet total: functions have Ty::Fn")]
 fn member_key(program: &Program, t: &Ty) -> MemberKey {
     let keys = |xs: &[Ty]| {
         xs.iter()
@@ -278,6 +282,11 @@ fn member_key(program: &Program, t: &Ty) -> MemberKey {
 }
 
 impl TypedMacroQuery {
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "not yet total: typed signature is a function"
+    )]
     pub(super) fn new(
         c: &Checker<'_>,
         signature: Ty,
@@ -333,6 +342,10 @@ impl TypedMacroQuery {
             }),
         }
     }
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn input_span(&self, syntax: &Syntax) -> Option<Span> {
         self.state
             .lock()
@@ -342,6 +355,7 @@ impl TypedMacroQuery {
             .find(|(x, _)| x.same_input(syntax))
             .map(|(_, span)| *span)
     }
+    #[allow(clippy::expect_used, reason = "not yet total: query snapshot")]
     pub fn argument_is_effectful(&self, span: Span) -> bool {
         let s = self.state.lock().expect("query snapshot");
         let Some(env) = s.effects.get(&span) else {
@@ -352,6 +366,10 @@ impl TypedMacroQuery {
         trial.constrain_env(env, &Ty::Never);
         !trial.failures.is_empty()
     }
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn argument_order(&self) -> Vec<u32> {
         self.state
             .lock()
@@ -362,6 +380,7 @@ impl TypedMacroQuery {
     pub fn set_parser(&self, parser: Arc<Parser>) {
         assert!(self.parser.set(parser).is_ok(), "one parser per typed run");
     }
+    #[allow(clippy::expect_used, reason = "not yet total: type query snapshot")]
     pub fn set_arguments(&self, arguments: &[Syntax]) {
         let mut s = self.state.lock().expect("type query snapshot");
         let mut work: Vec<_> = arguments.to_vec();
@@ -393,6 +412,7 @@ impl TypedMacroQuery {
             }
         }
     }
+    #[allow(clippy::expect_used, reason = "not yet total: type query snapshot")]
     pub fn type_of(&self, syntax: &Syntax) -> Result<Syntax, String> {
         let mut s = self.state.lock().expect("type query snapshot");
         let Some(span) = s
@@ -420,11 +440,13 @@ impl TypedMacroQuery {
         let ty = substitute(&ty, &s.substitution);
         Ok(self.syntax(&mut s, &ty))
     }
+    #[allow(clippy::expect_used, reason = "not yet total: type query snapshot")]
     pub fn signature(&self) -> Syntax {
         let mut s = self.state.lock().expect("type query snapshot");
         let ty = substitute(&s.signature, &s.substitution);
         self.syntax(&mut s, &ty)
     }
+    #[allow(clippy::expect_used, reason = "not yet total: type query snapshot")]
     pub fn subtype(&self, a: &Syntax, b: &Syntax) -> Result<MacroTruth, String> {
         let mut s = self.state.lock().expect("type query snapshot");
         let a = self.read(&mut s, a)?;
@@ -440,6 +462,7 @@ impl TypedMacroQuery {
             MacroTruth::NotKnown
         })
     }
+    #[allow(clippy::expect_used, reason = "not yet total: type query snapshot")]
     pub fn members(&self, syntax: &Syntax) -> Result<Vec<Syntax>, String> {
         let mut s = self.state.lock().expect("type query snapshot");
         let mut t = self.read(&mut s, syntax)?;
@@ -451,6 +474,7 @@ impl TypedMacroQuery {
                 return Err("members needs a valid type".into());
             }
         }
+        #[allow(clippy::expect_used, reason = "not yet total: one value")]
         fn split(t: Ty, out: &mut Vec<Ty>) {
             match t {
                 Ty::Never => {}
@@ -484,6 +508,10 @@ impl TypedMacroQuery {
         answer.sort_by(|(a, _), (b, _)| a.cmp(b));
         Ok(answer.into_iter().map(|(_, syntax)| syntax).collect())
     }
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn read(&self, s: &mut QueryState, syntax: &Syntax) -> Result<Ty, String> {
         let mut work = vec![syntax];
         while let Some(node) = work.pop() {
@@ -527,6 +555,11 @@ impl TypedMacroQuery {
     /// `false` gives the earlier encoding that the row tests below compare
     /// against; the encodings differ for function types, for records with
     /// named fields and for the empty tuple.
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "not yet total: query form; integer type"
+    )]
     fn syntax_rows(&self, s: &mut QueryState, t: &Ty, scope: &Scope, new_rows: bool) -> Syntax {
         let atom = |kind| {
             Syntax::from_datum(
@@ -772,6 +805,10 @@ impl TypedMacroQuery {
         }
     }
     /// A cache key contains the exact graph plus bounds and obligations.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: type query snapshot; scheme bundle JSON"
+    )]
     pub fn graph_bundle(&self) -> String {
         let s = self.state.lock().expect("type query snapshot");
         let mut expressions: Vec<_> = s.expressions.iter().collect();
@@ -806,12 +843,18 @@ impl TypedMacroQuery {
         observed.sort_unstable();
         serde_json::json!({"version":1,"graph_bundle":serde_json::from_str::<serde_json::Value>(&graph).expect("scheme bundle JSON"),"fixed":fixed,"observed":observed,"substitutions":substitutions.iter().map(|(v,_)|v.0).collect::<Vec<_>>(),"handle_indices":s.arena.types.keys().copied().collect::<Vec<_>>(),"variable_count":s.solver.vars.len()}).to_string()
     }
+    #[allow(clippy::expect_used, reason = "not yet total: query snapshot")]
     pub(super) fn arena(&self) -> HandleArena {
         self.state.lock().expect("query snapshot").arena.clone()
     }
 }
 // Type queries denote sets. They do not create inference obligations or
 // residual variables while reading an intersection or difference.
+#[allow(
+    clippy::expect_used,
+    clippy::unreachable,
+    reason = "not yet total: fully specified alias has no hole slots; one union member"
+)]
 fn convert_query(s: &QueryState, t: &Type, local: &HashMap<TyVarId, Ty>) -> Result<Ty, String> {
     let go = |t| convert_query(s, t, local);
     Ok(match &t.kind {
@@ -1153,7 +1196,7 @@ mod tests {
                 argument_order: Vec::new(),
                 substitution: HashMap::new(),
                 observed: HashSet::new(),
-                arena: HandleArena::new(),
+                arena: HandleArena::new(1),
                 answers: HashMap::new(),
                 program: Arc::new(program),
                 reads: super::super::value_types::Reads::default(),
@@ -1399,7 +1442,7 @@ mod tests {
                 substitution: HashMap::new(),
                 observed: HashSet::from([v]),
                 arena: {
-                    let mut arena = HandleArena::new();
+                    let mut arena = HandleArena::new(1);
                     arena.intern(&variable);
                     arena
                 },

@@ -1,6 +1,10 @@
 //! Exhaustive operand renaming shared by the numeric passes.
 use crate::ir::*;
 
+#[allow(
+    clippy::panic,
+    reason = "not yet total: numeric local rename changed internal number kind"
+)]
 fn num(n: &mut Num, map: &mut impl FnMut(&mut Atom)) {
     if let Num::Local(l) = n {
         let mut a = Atom::Local(*l);
@@ -11,6 +15,10 @@ fn num(n: &mut Num, map: &mut impl FnMut(&mut Atom)) {
         *l = new;
     }
 }
+#[allow(
+    clippy::panic,
+    reason = "not yet total: numeric local rename changed environment kind"
+)]
 pub fn env(e: &mut Env, map: &mut impl FnMut(&mut Atom)) {
     if let Env::Local(l) = e {
         let mut a = Atom::Local(*l);
@@ -101,6 +109,10 @@ pub fn value(v: &mut Value, map: &mut impl FnMut(&mut Atom)) {
         }
     }
 }
+#[allow(
+    clippy::panic,
+    reason = "not yet total: numeric rename changed condition kind"
+)]
 pub fn cond(c: &mut Cond, map: &mut impl FnMut(&mut Atom)) {
     match c {
         Cond::True(a)
@@ -152,6 +164,10 @@ pub fn cond(c: &mut Cond, map: &mut impl FnMut(&mut Atom)) {
         }
     }
 }
+#[allow(
+    clippy::panic,
+    reason = "not yet total: numeric rename changed patched closure"
+)]
 pub fn operands(s: &mut Stmt, map: &mut impl FnMut(&mut Atom)) {
     match s {
         Stmt::Let { value: v, .. } | Stmt::Suspendable { value: v, .. } => value(v, map),

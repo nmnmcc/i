@@ -19,7 +19,7 @@ fn declared_frames_hide_outer_variables_and_generalize() {
         "outer = <A>(x : A) {\n\tinner = <A>(y : A) { y }\n\t(inner(1), inner(True()), x)\n}\nnested = <A>(x : A) {\n\tinner = <B>(y : B, z : A) { (y, z) }\n\tinner(1, x)\n}\nid = <A>(x : A) {\n\ty : A = x\n\ty\n}\nuses = () { (id(1), id(True())) }",
         &["outer", "nested", "uses"],
     );
-    let p = c.program.as_ref().unwrap();
+    let p = c.outcome.program().unwrap();
     let m = p.module(common::module(p, "app/main"));
     let outer = &m.bindings[0].binding;
     let ExprKind::Fn(f) = &outer.value.kind else {
@@ -51,7 +51,7 @@ fn declared_external_variables_are_general_in_library_declarations() {
     graph.sources.set_text(source, text);
     let c = ilang_check::check(&graph);
     common::expect_unused(&c.diags, &["f"]);
-    let p = c.program.as_ref().unwrap();
+    let p = c.outcome.program().unwrap();
     let ty_vars = match &common::def(p, "i/core", "inspect").kind {
         DefKind::External { ty_vars, .. } | DefKind::Runtime { ty_vars, .. } => ty_vars,
         k => panic!("{k:?}"),
@@ -67,7 +67,7 @@ fn new_match_is_a_non_generalized_binding_at_the_pattern() {
         "f = (x) { x + 1 }\ng = () { (x) { f(x) * 2 } |> (f) { f(1) } }",
         &["g"],
     );
-    let p = c.program.as_ref().unwrap();
+    let p = c.outcome.program().unwrap();
     let m = p.module(common::module(p, "app/main"));
     let ExprKind::Fn(g) = &m.bindings[1].binding.value.kind else {
         panic!()
@@ -116,7 +116,7 @@ fn clause_function_labels_and_synthetic_spans_follow_the_rule() {
     let chain_start = src.find(chain).unwrap();
     let chain_end = chain_start + chain.len();
     let (_, c) = checked(src, &["one", "string_argument"]);
-    let p = c.program.as_ref().unwrap();
+    let p = c.outcome.program().unwrap();
     let m = p.module(common::module(p, "app/main"));
     for (index, label) in [(0, Some("n")), (1, None)] {
         let binding = &m.bindings[index].binding;
@@ -153,11 +153,7 @@ fn clause_function_labels_and_synthetic_spans_follow_the_rule() {
             assert!(case.span.start >= f.span.start && case.span.end <= f.span.end);
         }
     }
-    let lines = c
-        .types
-        .as_ref()
-        .unwrap()
-        .lines(p, common::module(p, "app/main"));
+    let lines = c.types().unwrap().lines(p, common::module(p, "app/main"));
     assert!(
         lines.iter().any(|s| s == "app/main.many : (A) -> 1 | 2"),
         "{lines:?}"
@@ -217,9 +213,9 @@ fn labelled_calls_through_function_values_keep_the_data_shape() {
         "invoke = (f : (x = Int) -> Int) -> Int { f(x = 1) }\nanswer = invoke((x = n : Int) -> Int { n })\n",
         &["answer"],
     );
-    let program = c.program.as_ref().unwrap();
+    let program = c.outcome.program().unwrap();
     let module = common::module(program, "app/main");
-    let lines = c.types.as_ref().unwrap().lines(program, module);
+    let lines = c.outcome.types().unwrap().lines(program, module);
     assert!(lines.iter().any(|line| line == "app/main.answer : Int"));
     assert!(
         lines

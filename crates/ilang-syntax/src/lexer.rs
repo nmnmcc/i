@@ -129,10 +129,15 @@ fn opener(kind: &T) -> Option<T> {
     })
 }
 
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub(crate) fn pair_brackets(tokens: &[Token], diags: &mut Vec<Diagnostic>) -> Vec<Option<u32>> {
     // Each kind has a link to its nearest open bracket. When a mismatched
     // closer searches below the top, every discarded opener is popped once;
     // an absent opener is found without rescanning the whole stack.
+    #[allow(clippy::unreachable, reason = "not yet total: not an opening bracket")]
     fn index(kind: &T) -> usize {
         match kind {
             T::LParen => 0,
@@ -279,6 +284,10 @@ impl Lexer<'_> {
         }
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn run(&mut self, interpolation: bool) {
         let mut parens = 0usize;
         loop {
@@ -472,6 +481,10 @@ impl Lexer<'_> {
     }
 
     /// Int and float literals.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn number(&mut self) -> T {
         let start = self.pos;
         let radix = match (self.at(0), self.at(1)) {
@@ -526,6 +539,12 @@ impl Lexer<'_> {
 
     /// Swift-style delimiter matching: a raw escape needs exactly the opening
     /// number of hashes. A closing quote consumes that many hashes.
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "not yet total: a literal has one text part"
+    )]
     fn string(&mut self) -> T {
         enum Piece {
             Text(usize, usize),

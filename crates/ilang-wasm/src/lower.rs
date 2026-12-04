@@ -839,6 +839,10 @@ pub fn lower_selected_with_bindings(
     )
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: one stub; the stub was Ok"
+)]
 pub(crate) fn lower_selected_numeric(
     graph: &PackageGraph,
     program: &hir::Program,
@@ -1127,6 +1131,10 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The service id of the environment parameter or statement at `span`.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn service(&self, module: ModuleId, span: Span) -> u32 {
         self.typed
             .services
@@ -1163,6 +1171,10 @@ impl<'a> Lowerer<'a> {
     }
 
     /// A definition of the library package, by module path and name.
+    #[allow(
+        clippy::panic,
+        reason = "not yet total: library module {path}; library definition {path}.{name}"
+    )]
     fn library_def(&self, path: &str, name: &str) -> DefId {
         let (mi, m) = self
             .program
@@ -1186,6 +1198,10 @@ impl<'a> Lowerer<'a> {
         self.graph.is_language(self.program.module(m).package)
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a type with constructors is a record"
+    )]
     fn number_types(&mut self) {
         let prelude = self.program.prelude;
         let mut next_ctor = FIRST_ID;
@@ -1315,6 +1331,11 @@ impl<'a> Lowerer<'a> {
         i as u32 + 1
     }
 
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "not yet total: generated ABI must be valid JSON"
+    )]
     fn run_all(&mut self) {
         // The services that an environment statement may provide lazily.
         for (mi, m) in self.program.modules.iter().enumerate() {
@@ -1472,6 +1493,7 @@ impl<'a> Lowerer<'a> {
     /// `ilang_start`: the top-level values, each module after the modules it
     /// imports, and in a module the first binding of the source whose dependencies
     /// are worked out comes next.
+    #[allow(clippy::expect_used, reason = "not yet total: Root; Owner")]
     fn start(&mut self) {
         let mut fx = Fx::new(ModuleId(0), false);
         let mut out = Vec::new();
@@ -1692,6 +1714,7 @@ impl<'a> Lowerer<'a> {
     /// the environment, then `Root`, `Owner` and `Await` of the request root
     /// when the entry needs one of them or tasks, and `task.run` around the
     /// entry when it needs `Runner` or `Scheduler`.
+    #[allow(clippy::expect_used, reason = "not yet total: Root; Owner")]
     fn entry_callee(&mut self, d: DefId, n: u32) -> Callee {
         let stub = self.stubs[&d].clone();
         let mut fx = Fx::new(d.module, false);
@@ -2491,6 +2514,10 @@ impl<'a> Lowerer<'a> {
     }
 
     /// A new function that calls an import, as `import_func`.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn library_callee(&mut self, path: &str, name: &str) -> Callee {
         let (module, m) = self
             .program
@@ -2510,6 +2537,10 @@ impl<'a> Lowerer<'a> {
         })
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: request Owner is registered"
+    )]
     fn make_import_func(&mut self, import: ImportId, abi_result: AbiType) -> FuncId {
         let x = self.out.imports[import as usize].clone();
         let n = x.abi.params.len() as u32;
@@ -2619,6 +2650,11 @@ impl<'a> Lowerer<'a> {
         f
     }
 
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "not yet total: checked library operation; checked library import"
+    )]
     fn def_callee(&mut self, d: DefId) -> Callee {
         match self.program.def(d).kind {
             DefKind::External { ref module, .. } | DefKind::Runtime { ref module, .. }
@@ -2710,6 +2746,10 @@ impl<'a> Lowerer<'a> {
     /// function's own, and it has no closure; when `light` too, it is a
     /// light boundary's body.
     #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: source frame exceeds u32"
+    )]
     fn function_code(
         &mut self,
         module: ModuleId,
@@ -2832,6 +2872,10 @@ impl<'a> Lowerer<'a> {
 
     /// The site of the expression that starts at `offset`. Library
     /// code is not program source, so it has none.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn site(&mut self, fx: &Fx, offset: u32) -> Option<Site> {
         if fx.library {
             return None;
@@ -2894,6 +2938,10 @@ impl<'a> Lowerer<'a> {
     // ---- Names ----
 
     /// The operation of an external function of the library.
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn external_op(&self, d: DefId) -> Result<(Op, u32), String> {
         let kind = &self.program.def(d).kind;
         let (Some((module, function)), Some((ty, _))) = (kind.foreign(), kind.declared()) else {
@@ -3130,6 +3178,10 @@ impl<'a> Lowerer<'a> {
 
     // ---- Expressions ----
 
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn expr(&mut self, fx: &mut Fx, out: &mut Vec<Stmt>, e: &Expr) -> Atom {
         let first = fx.locals.len() as Local;
         let atom = self
@@ -3146,6 +3198,11 @@ impl<'a> Lowerer<'a> {
 
     /// Lowers `e`. In tail position, the statements end the function and
     /// there is no value.
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "not yet total: a key from the spread; a spread label"
+    )]
     fn lower(&mut self, fx: &mut Fx, out: &mut Vec<Stmt>, e: &Expr, tail: bool) -> Option<Atom> {
         let a = match &e.kind {
             ExprKind::Int(n) => Atom::Int(BigInt::from(n.clone())),
@@ -3550,6 +3607,7 @@ impl<'a> Lowerer<'a> {
     /// environment, and the value is made at the first read of the service
     /// (`$service_force`), once. Only the first such statement of a body.
     /// False when the statement is not one.
+    #[allow(clippy::expect_used, reason = "not yet total: checked above")]
     fn lazy_provide(
         &mut self,
         fx: &mut Fx,
@@ -3742,6 +3800,10 @@ impl<'a> Lowerer<'a> {
     }
 
     /// `v.f`: the constructor of the value picks the field.
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: only records have fields"
+    )]
     fn field(
         &mut self,
         fx: &mut Fx,
@@ -3848,6 +3910,10 @@ impl<'a> Lowerer<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn binary(
         &mut self,
         fx: &mut Fx,
@@ -4081,6 +4147,10 @@ impl<'a> Lowerer<'a> {
     /// worked out first, then the arguments as they are written; for
     /// `|>`, `a` comes before both.
     #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn call(
         &mut self,
         fx: &mut Fx,
@@ -4524,6 +4594,11 @@ impl<'a> Lowerer<'a> {
 
     // ---- case ----
 
+    #[allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "not yet total: a value"
+    )]
     fn case(
         &mut self,
         fx: &mut Fx,
@@ -4624,6 +4699,10 @@ impl<'a> Lowerer<'a> {
 
     /// Matches `v` with the pattern of a `case` clause, and leaves to `fail`
     /// when it does not match.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn pattern(&mut self, fx: &mut Fx, out: &mut Vec<Stmt>, p: &Pattern, v: Atom, fail: Label) {
         match &p.kind {
             PatternKind::Quote {
@@ -4761,6 +4840,10 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: quote service is a function"
+    )]
     fn pattern_call(
         &mut self,
         fx: &mut Fx,
@@ -4788,6 +4871,10 @@ impl<'a> Lowerer<'a> {
     }
 
     /// The test of a type test `x: T` for one member of `T`.
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn test_cond(&self, v: Atom, member: &TestMember) -> Cond {
         let values = match &member.values {
             TestValues::All => return self.head_cond(v, member.head),
@@ -4862,6 +4949,10 @@ impl<'a> Lowerer<'a> {
 
     /// The segments are matched from the start, and all the bits must
     /// be used.
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: checked by check_bit_pattern"
+    )]
     fn bits_pattern(
         &mut self,
         fx: &mut Fx,
@@ -5048,6 +5139,10 @@ impl<'a> Lowerer<'a> {
 
     /// The parts of a constructor pattern and the fields they are matched
     /// to, as the checker found them.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn fields_of<'p>(&self, fx: &Fx, p: &Pattern, args: &'p [Pattern]) -> Vec<(&'p Pattern, u32)> {
         let indices = self
             .typed

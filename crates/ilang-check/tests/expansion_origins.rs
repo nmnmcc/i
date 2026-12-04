@@ -80,7 +80,7 @@ fn template_error_uses_call_site_and_related_template_and_suppresses_warnings() 
         "unused template binding",
     )];
     ilang_check::map_expansion_diagnostics(
-        checked.program.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
         &graph.sources,
         &mut warnings,
     );
@@ -120,7 +120,7 @@ fn argument_location_and_query_use_written_source() {
         "{:?}",
         checked.diags
     );
-    let program = checked.program.as_ref().unwrap();
+    let program = checked.outcome.program().unwrap();
     let mut errors = vec![ilang_package::Diagnostic::error(
         "E0501",
         Some(ms),
@@ -134,7 +134,7 @@ fn argument_location_and_query_use_written_source() {
     );
     assert!(errors[0].related.is_empty());
     let module_id = common::module(program, "app/main");
-    let query = Query::new(&graph, program, checked.types.as_ref());
+    let query = Query::new(&graph, program, checked.outcome.types());
     let hover = query.type_at(module_id, x_offset).unwrap();
     assert_eq!(hover.span, Span::new(x_offset, x_offset + 1));
     let definition = query.definition_at(module_id, x_offset).unwrap();
@@ -229,9 +229,9 @@ fn template_name_hover_and_definition_navigate_across_modules() {
         "{:?}",
         checked.diags
     );
-    let program = checked.program.as_ref().unwrap();
+    let program = checked.outcome.program().unwrap();
     let template_module = common::module(program, "app/template");
-    let query = Query::new(&graph, program, checked.types.as_ref());
+    let query = Query::new(&graph, program, checked.outcome.types());
     let hover = query.type_at(template_module, 4).unwrap();
     assert_eq!(hover.span, Span::new(3, 9));
     assert!(hover.code.contains("helper"), "{hover:?}");

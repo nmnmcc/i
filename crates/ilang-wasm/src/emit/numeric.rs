@@ -86,6 +86,10 @@ pub(super) struct Plan {
 }
 
 impl Plan {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn for_func(
         f: &Func,
         facts: Option<&HashMap<Local, ilang_check::types::NumericFact>>,
@@ -280,6 +284,10 @@ impl Plan {
         }
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn parameters(&self, arity: u32) -> String {
         let mut text = String::new();
         for (&local, repr) in &self.locals {
@@ -295,6 +303,10 @@ impl Plan {
         text
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn declarations(&self) -> String {
         let mut text = String::new();
         for (local, repr) in &self.locals {
@@ -381,6 +393,11 @@ impl Emitter<'_> {
         )
     }
 
+    #[allow(
+        clippy::expect_used,
+        clippy::panic,
+        reason = "not yet total: proved Float operation; Float definition has a scalar operation"
+    )]
     pub(super) fn scalar_assignment(&mut self, local: Local, value: &Value) -> Option<String> {
         let repr = *self.numeric_plan.locals.get(&local)?;
         Some(match repr {

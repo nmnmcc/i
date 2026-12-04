@@ -1026,6 +1026,7 @@ impl<'p> Emitter<'p> {
     }
 
     /// The locals of the function of a point.
+    #[allow(clippy::unreachable, reason = "not yet total: a point is in code")]
     pub(super) fn func_of(&self, point: &Point) -> &'p Func {
         let p: &'p Program = self.p;
         match &p.funcs[point.func.0 as usize] {
@@ -1040,6 +1041,11 @@ impl<'p> Emitter<'p> {
     /// kind, and, for kind 1, the pairs `[service, value]` of the
     /// environment statements between the function's environment and the
     /// environment of the call, outermost first (`Point::delta`).
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "not yet total: environments are rebuilt"
+    )]
     pub(super) fn record(&mut self, p: PointId) -> String {
         let program: &'p Program = self.p;
         let point = &program.points[p as usize];
@@ -1173,6 +1179,7 @@ impl<'p> Emitter<'p> {
     }
 
     /// The function `$j…` of a join.
+    #[allow(clippy::unreachable, reason = "not yet total: a join is in code")]
     pub(super) fn join(&mut self, j: JoinId) {
         let program: &'p Program = self.p;
         let join = &program.joins[j as usize];

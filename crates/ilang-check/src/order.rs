@@ -216,6 +216,10 @@ struct TypeRead {
 
 /// Value-type edges order already computed expression SCCs. They never
 /// change SCC membership, runtime needs, or initialization.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: an edge inside an SCC has a return path"
+)]
 fn type_order(
     p: &mut Program,
     groups: Vec<Vec<BindingRef>>,

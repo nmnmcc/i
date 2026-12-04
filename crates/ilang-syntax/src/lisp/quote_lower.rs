@@ -132,6 +132,10 @@ impl Lower<'_> {
     }
 }
 impl Visitor for Lower<'_> {
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn pattern(&mut self, pattern: &mut Pattern, enter: bool) {
         if !enter {
             return;

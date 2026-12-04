@@ -31,8 +31,8 @@ fn compile_project(
     assert!(errors.is_empty(), "{errors:?}");
     let (wasm, _) = ilang_wasm::compile_macro(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         ilang_wasm::Options {
             target,
             ..Default::default()
@@ -212,8 +212,8 @@ fn control_and_error_handlers_preserve_frame_accounting() {
     let checked = selected.checked;
     let (wasm, _) = ilang_wasm::compile_macro_tests(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         ilang_wasm::Options {
             tests: true,
             ..Default::default()
@@ -288,8 +288,8 @@ fn guest_and_syntax_host_share_one_size_sensitive_budget() {
     let checked = selected.checked;
     let (wasm, _) = ilang_wasm::compile_macro_tests(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         ilang_wasm::Options {
             tests: true,
             ..Default::default()

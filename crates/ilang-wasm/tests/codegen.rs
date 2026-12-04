@@ -90,8 +90,8 @@ fn wat(source: &str) -> String {
     let (graph, c, _dir) = checked(source);
     compile_wat(
         &graph,
-        c.program.as_ref().unwrap(),
-        c.types.as_ref().unwrap(),
+        c.outcome.program().unwrap(),
+        c.outcome.types().unwrap(),
         Options::default(),
     )
     .unwrap()
@@ -101,8 +101,8 @@ fn wasm(source: &str) -> Result<Vec<u8>, Error> {
     let (graph, c, _dir) = checked(source);
     compile(
         &graph,
-        c.program.as_ref().unwrap(),
-        c.types.as_ref().unwrap(),
+        c.outcome.program().unwrap(),
+        c.outcome.types().unwrap(),
         Options::default(),
     )
 }
@@ -114,8 +114,8 @@ fn metered_macro_program_is_valid_wasm() {
     );
     let (wasm, _) = ilang_wasm::compile_macro(
         &graph,
-        c.program.as_ref().unwrap(),
-        c.types.as_ref().unwrap(),
+        c.outcome.program().unwrap(),
+        c.outcome.types().unwrap(),
         Options::default(),
     )
     .unwrap();
@@ -411,8 +411,8 @@ main = () { () }
     for target in [ilang_wasm::Target::Native, ilang_wasm::Target::Wasi] {
         let text = compile_wat(
             &graph,
-            checked.program.as_ref().unwrap(),
-            checked.types.as_ref().unwrap(),
+            checked.outcome.program().unwrap(),
+            checked.outcome.types().unwrap(),
             Options {
                 target,
                 ..Options::default()
@@ -441,8 +441,8 @@ main = () { () }
         // Validate the generated module, including the WASI reference_id import.
         let bytes = compile(
             &graph,
-            checked.program.as_ref().unwrap(),
-            checked.types.as_ref().unwrap(),
+            checked.outcome.program().unwrap(),
+            checked.outcome.types().unwrap(),
             Options {
                 target,
                 ..Options::default()
@@ -537,8 +537,8 @@ fn wat_scalars(source: &str) -> String {
     let (graph, c, _dir) = checked(source);
     ilang_wasm::compile_wat_numeric(
         &graph,
-        c.program.as_ref().unwrap(),
-        c.types.as_ref().unwrap(),
+        c.outcome.program().unwrap(),
+        c.outcome.types().unwrap(),
         Options::default().numeric(ilang_wasm::Numeric::Scalars),
     )
     .unwrap()

@@ -104,6 +104,10 @@ fn rewrite(stmts: &mut [Stmt], bind: &Option<Bind>, p: &mut Program, st: &mut St
     }
 }
 
+#[allow(
+    clippy::unreachable,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn rewrite_call(
     callee: &mut Callee,
     args: &mut [Atom],
@@ -160,6 +164,10 @@ fn rewrite_call(
     }
 }
 
+#[allow(
+    clippy::unreachable,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn specialize(
     p: &mut Program,
     st: &mut State,

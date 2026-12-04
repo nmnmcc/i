@@ -23,9 +23,9 @@ fn checked(source: &str) -> (Vec<String>, Vec<String>) {
         .filter(|d| d.is_error())
         .map(|d| graph.sources.render(d))
         .collect();
-    let types = match (checked.program, checked.types) {
-        (Some(p), Some(t)) => t.lines(&p, common::module(&p, "app/main")),
-        _ => Vec::new(),
+    let types = match checked.outcome.into_typed() {
+        Some((p, t)) => t.lines(&p, common::module(&p, "app/main")),
+        None => Vec::new(),
     };
     (types, errors)
 }

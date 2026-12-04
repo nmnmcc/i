@@ -797,8 +797,8 @@ bounded_div = (x : Float, y : Float) -> Float {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.as_ref().unwrap();
-    let typed = checked.types.as_ref().unwrap();
+    let program = checked.outcome.program().unwrap();
+    let typed = checked.outcome.types().unwrap();
     assert!(
         typed
             .numeric
@@ -944,8 +944,8 @@ fn nonnumeric_functions_are_emitted_byte_equal() {
             .iter()
             .any(ilang_package::Diagnostic::is_error)
     );
-    let program = checked.program.as_ref().unwrap();
-    let typed = checked.types.as_ref().unwrap();
+    let program = checked.outcome.program().unwrap();
+    let typed = checked.outcome.types().unwrap();
     // The text of the function with this debug name, up to the next one.
     fn function<'t>(text: &'t str, name: &str) -> &'t str {
         let start = text
@@ -990,8 +990,8 @@ fn representation_facts_follow_code_identity_not_debug_names() {
     );
     let mut ir = ilang_wasm::lower::lower(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         Options::default(),
     )
     .unwrap();
@@ -1035,8 +1035,8 @@ fn transitive_suspend_preserves_pending_logical_frames() {
     let checked = ilang_check::check(&graph);
     let wat = ilang_wasm::compile_wat_numeric(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         Options::default().numeric(Numeric::Scalars),
     )
     .unwrap();

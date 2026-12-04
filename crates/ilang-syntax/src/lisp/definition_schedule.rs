@@ -49,6 +49,10 @@ pub enum Problem<Call, Query, Answer, Error> {
 /// return newly introduced calls, which are processed before later siblings.
 /// Every invocation of `attempt`, including a retry, must be a fresh macro run.
 /// Final resolution rechecks every answer made during fallback.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub fn schedule<State, Call, Query, Answer, Product, Error>(
     state: &mut State,
     calls: impl IntoIterator<Item = Call>,

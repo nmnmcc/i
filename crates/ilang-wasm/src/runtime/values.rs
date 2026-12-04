@@ -20,6 +20,7 @@ pub fn wat(references: bool) -> String {
 /// Portable values need a stable wire encoding. Nominal type and label-set numbers
 /// are allocation identities of this compiler, so they cannot enter it.
 /// Opaque identities, including compiler Syntax handles, share token 7.
+#[allow(clippy::expect_used, reason = "not yet total: nominal hash metadata")]
 pub(crate) fn portable_macro_hash(text: &str) -> String {
     let start = text
         .find("(func $value_hash_u32 ")

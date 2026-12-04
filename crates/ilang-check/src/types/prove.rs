@@ -108,6 +108,11 @@ impl Prover<'_> {
         Ok(false)
     }
 
+    #[allow(
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn step(&mut self, l: &Ty, r: &Ty, mode: Mode) -> Result<bool, ()> {
         match (l, r) {
             (Ty::Both(a, _), _) => self.sub(a, r, mode),

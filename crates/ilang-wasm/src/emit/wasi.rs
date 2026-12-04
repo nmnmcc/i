@@ -71,6 +71,10 @@ pub(super) fn imports(p: &Program) -> String {
     }
     funcs.into_iter().map(|(name, params)| format!("(import \"wasi_snapshot_preview1\" \"{name}\" (func $wa_raw_{name} (param {params}) (result i32)))\n")).collect()
 }
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub(super) fn call(x: &Import, args: &[String]) -> String {
     let ns = x
         .module

@@ -17,8 +17,8 @@ fn build_generated_tests(project: &std::path::Path, opt: ilang_cli::Level) -> il
     let root = graph.root.unwrap();
     let (wasm, declarations) = ilang_wasm::compile_tests_with_bindings(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         ilang_wasm::Options {
             tests: true,
             target: ilang_wasm::Target::Native,

@@ -111,8 +111,8 @@ fn blind_expected_subject_is_checked_before_audit_codegen() {
     for target in [ilang_wasm::Target::Native, ilang_wasm::Target::Wasi] {
         ilang_wasm::compile_wat(
             &graph,
-            checked.program.as_ref().unwrap(),
-            checked.types.as_ref().unwrap(),
+            checked.outcome.program().unwrap(),
+            checked.outcome.types().unwrap(),
             ilang_wasm::Options {
                 tests: true,
                 target,
@@ -239,18 +239,11 @@ fn lowering_rejects_an_uncoalesced_partial_result() {
     let (graph, _) = ilang_cli::load(dir.path(), false, true);
     let checked = ilang_check::check(&graph);
     assert!(checked.diags.iter().any(|d| d.code == "E0505"));
-    assert!(
-        !checked
-            .types
-            .as_ref()
-            .unwrap()
-            .coalescing_errors()
-            .is_empty()
-    );
+    assert!(!checked.types().unwrap().coalescing_errors().is_empty());
     let result = ilang_wasm::compile_wat(
         &graph,
-        checked.program.as_ref().unwrap(),
-        checked.types.as_ref().unwrap(),
+        checked.outcome.program().unwrap(),
+        checked.outcome.types().unwrap(),
         ilang_wasm::Options {
             tests: false,
             target: ilang_wasm::Target::Native,

@@ -216,16 +216,22 @@ pub(crate) struct Checker<'a> {
     typed_var_count: u32,
     typed_ty_var_count: u32,
     pub(super) coverage: std::cell::RefCell<super::coverage::Searches>,
+    /// Where the facts of the label migration go, when a tool asks for them.
+    pub(super) facts: Option<&'a crate::syn3_facts::Facts>,
 }
 
 impl<'a> Checker<'a> {
     pub fn new(p: &'a Program, sources: &'a Sources) -> Checker<'a> {
-        Checker::with_needs(p, sources, false)
+        Checker::with_needs(p, sources, crate::Implicit::Hidden)
     }
 
-    /// `keep_implicit` keeps the implicit services (`Await`, `Owner`, ...)
-    /// in the shown types instead of hiding them.
-    pub fn with_needs(p: &'a Program, sources: &'a Sources, keep_implicit: bool) -> Checker<'a> {
+    /// `implicit` says whether the shown types keep the implicit services
+    /// (`Await`, `Owner`, ...) or hide them.
+    pub fn with_needs(
+        p: &'a Program,
+        sources: &'a Sources,
+        implicit: crate::Implicit,
+    ) -> Checker<'a> {
         let find = |name: &str| {
             p.types
                 .iter()
@@ -247,7 +253,7 @@ impl<'a> Checker<'a> {
             fail: find("Fail"),
         };
         solver.row_params = row_parameters(p);
-        if !keep_implicit {
+        if implicit == crate::Implicit::Hidden {
             solver.hidden_needs = std::sync::Arc::new(p.implicit_services.clone());
         }
         Checker {
@@ -297,12 +303,17 @@ impl<'a> Checker<'a> {
             checked_holes: HashMap::new(),
             expression_known: HashMap::new(),
             expression_effects: HashMap::new(),
-            typed_handles: super::typed_macro::HandleArena::new(),
+            typed_handles: super::typed_macro::HandleArena::new(
+                p.typed_expander
+                    .as_ref()
+                    .map_or(0, |expander| expander.next_snapshot()),
+            ),
             typed_generalized_roots: HashSet::new(),
             typed_depth: 0,
             typed_var_count: p.var_count,
             typed_ty_var_count: p.ty_var_count,
             coverage: Default::default(),
+            facts: None,
         }
     }
 
@@ -312,6 +323,10 @@ impl<'a> Checker<'a> {
         self.run_selected(&[])
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: accepted numeric fact must coalesce"
+    )]
     pub fn run_selected(mut self, selected: &[(DefId, bool)]) -> (Typed, Vec<Diagnostic>) {
         let p = self.p;
         self.prepare_aliases();
@@ -798,6 +813,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[allow(clippy::expect_used, reason = "not yet total: query snapshot")]
     fn expand_typed_calls(&mut self, fixed: HashSet<super::V>) {
         let Some(expander) = self.p.typed_expander.clone() else {
             if let Some((module, span)) = self.pending_typed.first().map(|c| (c.module, c.span)) {
@@ -872,6 +888,7 @@ impl<'a> Checker<'a> {
             };
             let mut trial = Checker::new(&output.resolution, self.sources);
             trial.typed_depth = self.typed_depth + 1;
+            trial.facts = self.facts;
             trial.typed_var_count = output.var_count;
             trial.typed_ty_var_count = output.ty_var_count;
             trial.module = call.module;
@@ -2588,6 +2605,10 @@ impl<'a> Checker<'a> {
     }
 
     /// Types a binary operator expression, including the pipe.
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, span: Span) -> (Ty, Knowledge) {
         use BinOp::*;
         if op == Pipe {
@@ -2671,6 +2692,11 @@ impl<'a> Checker<'a> {
         (result.clone(), Knowledge::certain(result))
     }
 
+    #[allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "not yet total: data parameter; typed call arguments retained"
+    )]
     fn call(
         &mut self,
         callee: &Expr,
@@ -2813,10 +2839,10 @@ impl<'a> Checker<'a> {
         let Some(to) = to else {
             return (self.s.fresh(), Knowledge::unknown());
         };
-        if crate::syn3_facts::on()
+        if let Some(facts) = self.facts
             && let Some(k) = &kfn
         {
-            self.syn3_call_fact(callee, first, args, span, ctor, k, &to);
+            self.syn3_call_fact(facts, callee, first, args, span, ctor, k, &to);
         }
         // `order[p]` is the argument that goes to the parameter `p`.
         let mut order = vec![0u32; n];
@@ -3044,6 +3070,11 @@ impl<'a> Checker<'a> {
     /// it is the function of that shape group. In every other place it has
     /// the type `{ B_g1 | … | B_gm } -> R_all` over its groups, and no
     /// known type.
+    #[allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "not yet total: data parameter"
+    )]
     fn multi(&mut self, gs: &[MultiGroup], expected: &Knowledge, span: Span) -> (Ty, Knowledge) {
         if let [Ty::Fn(want)] = known::members(&expected.hint).as_slice()
             && !groups::is_multi(want)
@@ -3092,6 +3123,7 @@ impl<'a> Checker<'a> {
     #[allow(clippy::too_many_arguments)]
     fn syn3_call_fact(
         &self,
+        facts: &crate::syn3_facts::Facts,
         callee: &Expr,
         first: Option<&Expr>,
         args: &[Arg],
@@ -3100,7 +3132,7 @@ impl<'a> Checker<'a> {
         k: &FnTy,
         to: &[usize],
     ) {
-        use crate::syn3_facts::{ArgFact, Fact, direct, record};
+        use crate::syn3_facts::{ArgFact, Fact, direct};
         let params: Vec<Option<String>> = (0..k.arity().unwrap_or(0)).map(|i| k.label(i)).collect();
         let skip = usize::from(first.is_some());
         let wanted = if ctor {
@@ -3113,7 +3145,7 @@ impl<'a> Checker<'a> {
         if !wanted || to.len() != params.len() {
             return;
         }
-        record(Fact::Call {
+        facts.record(Fact::Call {
             file: crate::syn3_facts::File::of(self.sources, self.p.module(self.module).source),
             span,
             callee: callee.span,
@@ -3489,6 +3521,10 @@ impl<'a> Checker<'a> {
     /// the known type `kv` of the value is data with
     /// that key, at one place in canonical order; the value has the union
     /// of those parts.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn data_part(
         &mut self,
         target: &Expr,

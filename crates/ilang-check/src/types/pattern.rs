@@ -184,6 +184,10 @@ impl Checker<'_> {
     /// `shared`: the place of `q` has a type that is shared with another
     /// place (a list item, or a field whose type parameter is in another
     /// field too), so a literal there has the whole `Int` or `String`.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn fit_in(&mut self, q: &Pattern, b: &Ty, in_case: bool, shared: bool) {
         if let PatternKind::Keyed { pattern, .. } = &q.kind {
             self.fit_in(pattern, b, in_case, shared);
@@ -301,6 +305,10 @@ impl Checker<'_> {
 
     /// The pattern type `Q` of a pattern that is not a catch-all; its parts
     /// are fitted to the parts of `Q`.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn pat(&mut self, q: &Pattern, in_case: bool, shared: bool) -> Ty {
         match &q.kind {
             PatternKind::Keyed { pattern, .. } => self.param_in(pattern, in_case, shared),
@@ -552,14 +560,14 @@ impl Checker<'_> {
             };
             if j >= unlabeled.len()
                 && let Some(i) = field
-                && crate::syn3_facts::on()
+                && let Some(facts) = self.facts
                 && let PatternKind::Var(Binder { name, .. })
                 | PatternKind::Typed {
                     binder: Some(Binder { name, .. }),
                     ..
                 } = &a.kind
             {
-                crate::syn3_facts::record(crate::syn3_facts::Fact::PatternPart {
+                facts.record(crate::syn3_facts::Fact::PatternPart {
                     file: crate::syn3_facts::File::of(
                         self.sources,
                         self.p.module(self.module).source,
@@ -660,6 +668,10 @@ impl Checker<'_> {
     /// The known type of a `case` is the union of the
     /// known types of its clause expressions, which have the expected type
     /// of the `case`.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn case(
         &mut self,
         subject: &Expr,
@@ -1108,6 +1120,11 @@ impl Checker<'_> {
     /// Puts a clause pattern at the place `at`, binds its names (but not
     /// those of catch-alls, which wait for narrowing), and gives back its
     /// pattern type and its pattern for `coverage`.
+    #[allow(
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn visit<'p>(
         &mut self,
         q: &'p Pattern,
@@ -1439,6 +1456,10 @@ fn place_span(clauses: &[Clause], ci: usize) -> Span {
     c.patterns.first().map_or(c.span, |p| p.span)
 }
 
+#[allow(
+    clippy::unreachable,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn field_vars(p: &Program, t: &Type, out: &mut Vec<TyVarId>, depth: usize) {
     if depth > 64 {
         return;
@@ -1526,7 +1547,7 @@ Solo(A) = (A, Int)
         assert!(diags.is_empty());
         let checked = crate::check(&graph);
         assert!(checked.diags.is_empty(), "{:?}", checked.diags);
-        let mut p = checked.program.unwrap();
+        let mut p = checked.outcome.into_program().unwrap();
         let wrapped = p.types.iter().position(|t| t.name == "Wrapped").unwrap();
         if let TypeBody::Custom(cs) = &mut p.types[wrapped].body {
             for _ in 0..80 {

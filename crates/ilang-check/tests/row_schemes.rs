@@ -9,10 +9,8 @@ fn types(source: &str) -> std::collections::BTreeMap<String, String> {
         "{source}\n{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let p = checked.program.unwrap();
-    checked
-        .types
-        .unwrap()
+    let (p, types) = checked.outcome.into_typed().unwrap();
+    types
         .lines(&p, common::module(&p, "app/main"))
         .into_iter()
         .map(|s| {
@@ -645,9 +643,9 @@ fn syntax_three_library_handler_has_no_unhandled_service() {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let p = checked.program.as_ref().unwrap();
+    let p = checked.outcome.program().unwrap();
     let mut found = false;
-    let typed = checked.types.as_ref().unwrap();
+    let typed = checked.outcome.types().unwrap();
     for (mi, module) in p.modules.iter().enumerate() {
         if module.path != "i/fail" {
             continue;
@@ -967,8 +965,7 @@ fn corpus_entry_errors_name_each_unprovided_service_once() {
             graph.sources.render_all(&diags)
         );
         let checked = ilang_check::check(&graph);
-        let program = checked.program.unwrap();
-        let typed = checked.types.unwrap();
+        let (program, typed) = checked.outcome.into_typed().unwrap();
         let module = common::module(&program, "app/main");
         let index = program
             .module(module)

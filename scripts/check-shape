@@ -1,0 +1,208 @@
+#!/usr/bin/env python3
+"""Check the shape of the code: the checks of gate G9 (docs/design/code-shape.md).
+
+Check 2, no global state that changes: in the core crates and the host, a
+`static` whose type has interior mutability (a lock, an atomic, a cell or a
+once-cell), a `static mut` and a `thread_local!` are errors, other than the
+ones in ALLOWED, each with its reason. An entry of ALLOWED that is no longer
+in the code is an error too, so the list keeps true.
+
+Check 3, functions are total: Clippy denies `unwrap`, `expect`, `panic!` and
+`unreachable!` outside tests in the crates of TOTAL (their lib.rs says so). A
+place that keeps one has an `#[allow]` with its reason. The number of those
+allows in each crate is in ALLOWS_FILE; a number that goes up is an error.
+When it goes down, `scripts/check-shape --write` puts the new numbers in.
+
+Only the `src/` folder of each crate is read: tests and examples may keep
+their own state.
+"""
+import json
+import re
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+CRATES = ('ilang-syntax', 'ilang-check', 'ilang-wasm', 'ilang-macro', 'ilang-host')
+TOTAL = ('ilang-syntax', 'ilang-check', 'ilang-wasm', 'ilang-macro')
+ALLOWS_FILE = 'scripts/check-shape-allows.json'
+PANICS = ('clippy::unwrap_used', 'clippy::expect_used', 'clippy::panic', 'clippy::unreachable')
+ALLOW = re.compile(r'#!?\[allow\(([^\]]*)\)\]', re.S)
+
+# The words of a type that is able to change behind a shared reference.
+INTERIOR = re.compile(
+    r'\b(Mutex|RwLock|Atomic[A-Za-z0-9]*|Cell|RefCell|UnsafeCell|OnceCell|OnceLock'
+    r'|LazyLock|LazyCell|Lazy|Condvar)\b'
+)
+STATIC = re.compile(r'\bstatic\s+(mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:([^=;]*)')
+THREAD_LOCAL = re.compile(r'\bthread_local!\s*\{')
+
+# (file, name): why the state may be there. A reason says why the state does
+# not make an output dependent on what ran before.
+ALLOWED = {
+    ('crates/ilang-syntax/src/trace.rs', 'ON'):
+        'whether the stage trace is on, read once from I_TRACE_STAGES; '
+        'nothing the compiler computes depends on it',
+    ('crates/ilang-syntax/src/trace.rs', 'OPEN'):
+        'the memory peaks of the open trace stages, for the standard error '
+        'only; nothing the compiler computes depends on it',
+    ('crates/ilang-syntax/src/deep.rs', 'DEEP'):
+        'a fact of the thread: true on a thread that `deep` made with the big '
+        'stack; it is set once when the thread starts',
+    ('crates/ilang-syntax/src/rows.rs', 'TOKENS'):
+        'a parameter in a dynamic scope: `with_tokens` puts the index in and '
+        'puts the old value back, so it is not seen outside the call; to be a '
+        'parameter of the datum builder when the open rows.rs changes are in',
+    ('crates/ilang-check/src/types/shape.rs', 'TABLE'):
+        'the interner of shapes: append-only, a shape gets one id and keeps '
+        'it, and equal shapes have equal ids; ShapeId has no order, so the '
+        'number never decides an output',
+    ('crates/ilang-wasm/src/runtime/mod.rs', 'WITH_REFERENCES'):
+        'a cache of a constant: the runtime text, made once by a pure function',
+    ('crates/ilang-wasm/src/runtime/mod.rs', 'WITHOUT_REFERENCES'):
+        'a cache of a constant: the runtime text, made once by a pure function',
+    ('crates/ilang-wasm/src/runtime/mod.rs', 'WITH_REFERENCES_EXPANDED'):
+        'a cache of a constant: the runtime text, made once by a pure function',
+    ('crates/ilang-wasm/src/runtime/mod.rs', 'WITHOUT_REFERENCES_EXPANDED'):
+        'a cache of a constant: the runtime text, made once by a pure function',
+    ('crates/ilang-host/src/lib.rs', 'IDENTITY'):
+        'a cache of a constant: the hash of the running executable, read once',
+    ('crates/ilang-host/src/run.rs', 'ON_ILANG_THREAD'):
+        'a fact of the thread: true on a thread that `block_on` made; it is '
+        'set once when the thread starts',
+    ('crates/ilang-host/src/run.rs', 'WASM_DEPTH'):
+        'the Wasm calls running on this thread now, as the call stack of the '
+        'thread is; it goes up and down with each call and is 0 when none runs',
+    ('crates/ilang-host/src/store.rs', 'COUNTER'):
+        'makes the name of a temporary file different from every other of '
+        'this process; the number is in no output',
+    ('crates/ilang-host/src/store.rs', 'WROTE'):
+        'the edge: whether this process wrote to the file cache, which '
+        '`maintain` reads at the end of the process; nothing a program '
+        'computes depends on it',
+    ('crates/ilang-host/src/store.rs', 'N'):
+        'a test: makes the name of each test folder different',
+}
+
+
+@dataclass(frozen=True)
+class Found:
+    path: str
+    line: int
+    name: str
+    kind: str  # 'static', 'static mut' or 'thread_local!'
+
+
+def strip_comments(text):
+    """The text with each `//` comment made spaces, keeping lines and columns."""
+    return re.sub(r'//[^\n]*', lambda m: ' ' * len(m.group(0)), text)
+
+
+def block_end(text, start):
+    """The index after the `}` that closes the `{` at `start`."""
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == '{':
+            depth += 1
+        elif text[i] == '}':
+            depth -= 1
+            if depth == 0:
+                return i + 1
+    return len(text)
+
+
+def scan(path, text):
+    """The global state that changes in the text of one file."""
+    text = strip_comments(text)
+    local_blocks = []
+    for m in THREAD_LOCAL.finditer(text):
+        local_blocks.append((m.start(), block_end(text, m.end() - 1)))
+    found = []
+    for m in STATIC.finditer(text):
+        mutable, name, ty = m.group(1), m.group(2), m.group(3)
+        line = text.count('\n', 0, m.start()) + 1
+        if any(start <= m.start() < end for start, end in local_blocks):
+            found.append(Found(path, line, name, 'thread_local!'))
+        elif mutable:
+            found.append(Found(path, line, name, 'static mut'))
+        elif INTERIOR.search(ty):
+            found.append(Found(path, line, name, 'static'))
+    return found
+
+
+def judge(found, allowed):
+    """The errors: state not on the allow list, and entries no longer in the code."""
+    errors = []
+    seen = set()
+    for f in found:
+        key = (f.path, f.name)
+        seen.add(key)
+        if key not in allowed:
+            errors.append(
+                f'{f.path}:{f.line}: {f.kind} {f.name} is global state that changes; '
+                'make it a parameter, or put it in ALLOWED of scripts/check-shape '
+                'with the reason it does not make an output dependent on what ran before'
+            )
+    for path, name in sorted(set(allowed) - seen):
+        errors.append(f'scripts/check-shape: ALLOWED has {path} {name}, which is no longer in the code')
+    return errors
+
+
+def count_allows(text):
+    """The `#[allow]`s of a panic lint in the text of one file."""
+    text = strip_comments(text)
+    return sum(1 for m in ALLOW.finditer(text) if any(lint in m.group(1) for lint in PANICS))
+
+
+def judge_allows(counts, recorded):
+    """The errors and the notes of check 3, by crate."""
+    errors, notes = [], []
+    for crate in TOTAL:
+        now, before = counts.get(crate, 0), recorded.get(crate, 0)
+        if now > before:
+            errors.append(
+                f'{crate}: {now} allows of a panic, more than the {before} in {ALLOWS_FILE}; '
+                'make the function total (a Result, or a type that makes the case impossible)'
+            )
+        elif now < before:
+            notes.append(
+                f'{crate}: {now} allows of a panic, fewer than the {before} in {ALLOWS_FILE}; '
+                'run scripts/check-shape --write to keep the lower number'
+            )
+    return errors, notes
+
+
+def read(root):
+    """The Rust sources of the crates, as (path, text)."""
+    for crate in CRATES:
+        for path in sorted((root / 'crates' / crate / 'src').rglob('*.rs')):
+            yield path.relative_to(root).as_posix(), path.read_text(encoding='utf-8')
+
+
+def main():
+    root = Path(__file__).resolve().parent.parent
+    sources = list(read(root))
+    found = [f for path, text in sources for f in scan(path, text)]
+    counts = {}
+    for path, text in sources:
+        crate = path.split('/')[1]
+        if crate in TOTAL:
+            counts[crate] = counts.get(crate, 0) + count_allows(text)
+    if sys.argv[1:] == ['--write']:
+        (root / ALLOWS_FILE).write_text(json.dumps(counts, indent=2, sort_keys=True) + '\n')
+        print(f'check-shape: wrote {ALLOWS_FILE}')
+        return 0
+    recorded = json.loads((root / ALLOWS_FILE).read_text())
+    errors = judge(found, ALLOWED)
+    more, notes = judge_allows(counts, recorded)
+    errors += more
+    for line in errors + notes:
+        print(line, file=sys.stderr)
+    if errors:
+        return 1
+    print(f'check-shape: {len(found)} places of global state, each on the allow list with its reason')
+    print('check-shape: allows of a panic: ' + ', '.join(f'{c} {counts.get(c, 0)}' for c in TOTAL))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -359,6 +359,10 @@ impl Parser<'_> {
 
     // ---- Module ----
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn module(&mut self) -> Module {
         let mut module = Module {
             doc: self
@@ -510,6 +514,10 @@ impl Parser<'_> {
         })
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn item(&mut self) -> PResult<Item> {
         let mut doc = self.take_docs();
         let start = self.start();

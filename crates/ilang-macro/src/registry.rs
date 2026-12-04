@@ -93,6 +93,11 @@ impl Registry {
     }
 
     /// Rebuilds every module's import layer from the current own entries.
+    #[allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn link(&mut self, graph: &PackageGraph, parsed: &[Parsed]) {
         for p in parsed {
             let package = &graph.packages[p.package];

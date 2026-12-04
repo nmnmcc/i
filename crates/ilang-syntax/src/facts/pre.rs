@@ -207,6 +207,10 @@ pub enum Inner<'t> {
     Var(String, Span),
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a conjunction has a part"
+)]
 pub fn and_plan<'t>(
     parts: &'t [n::Pattern],
     label: Option<&'t n::Ident>,
@@ -391,6 +395,11 @@ impl Cx {
         format!("%{what}{}", self.fresh)
     }
 
+    #[allow(
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn items(&mut self, items: &[n::Item]) {
         let (member_of, absorbed) = if self.transition.is_complete() {
             let mut members = HashMap::new();

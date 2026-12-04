@@ -103,6 +103,10 @@ impl Interval {
         Some(Self { lo, hi, zeros })
     }
 }
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn transfer(op: Op, a: &Interval, b: &Interval) -> Option<Interval> {
     let one = BigInt::from(1);
     match op {

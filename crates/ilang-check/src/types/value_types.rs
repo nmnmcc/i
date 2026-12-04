@@ -565,6 +565,10 @@ impl Checker<'_> {
         })
     }
 
+    #[allow(
+        clippy::panic,
+        reason = "not yet total: projection source read as an annotation; scheduled value read {site:?} has no source"
+    )]
     pub(super) fn read_annotation(&mut self, value: ValueRef, site: OfId) -> Ty {
         if let Some(read) = self.reads.sites.get(&site) {
             let result = match read {
@@ -1069,6 +1073,10 @@ impl Checker<'_> {
         self.set_module(active_module);
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn match_type_pattern(
         &self,
         pattern: &TypePattern,
@@ -1167,6 +1175,10 @@ impl Checker<'_> {
         }
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: closed head has no holes"
+    )]
     fn closed_written(
         &self,
         t: &Type,

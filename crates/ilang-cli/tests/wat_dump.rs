@@ -24,7 +24,7 @@ fn dump(project: &Path, name: &str, out: &Path) {
             let (mut graph, _) = ilang_cli::load(project, tests, true);
             graph.entry = spec_entry::named_entry(project, tests);
             let checked = ilang_check::check(&graph);
-            let (Some(p), Some(t)) = (&checked.program, &checked.types) else {
+            let Some((p, t)) = checked.outcome.typed() else {
                 continue;
             };
             let text = match ilang_wasm::compile_wat(

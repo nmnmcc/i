@@ -9,7 +9,7 @@ use std::sync::{Arc, OnceLock, RwLock};
 
 /// A data shape. A shape with no labels is its number of positions, so
 /// every tuple shape is the same id in every program.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ShapeId(u32);
 
 const LABELLED: u32 = 1 << 31;
@@ -34,6 +34,10 @@ impl ShapeId {
 
     /// The shape with `positions` positions and these labels, in any order.
     /// A repeated label is a broken invariant.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn new(positions: u32, labels: impl IntoIterator<Item = String>) -> ShapeId {
         let mut labels: Vec<String> = labels.into_iter().collect();
         if labels.is_empty() {
@@ -58,6 +62,10 @@ impl ShapeId {
     }
 
     /// The number of positions.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn positions(self) -> u32 {
         if self.0 & LABELLED == 0 {
             self.0
@@ -67,6 +75,10 @@ impl ShapeId {
     }
 
     /// The labels, in UTF-8 byte order.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn labels(self) -> Arc<[String]> {
         if self.0 & LABELLED == 0 {
             Arc::from(Vec::new())

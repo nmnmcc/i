@@ -32,7 +32,8 @@ fn output_with(graph: &PackageGraph, short: bool, library: bool, keep_needs: boo
         .any(|p| p.dir.as_ref().is_some_and(|d| d.ends_with("entry_checks")))
     {
         let (program, diags) = ilang_check::resolve_program(graph);
-        let p = program.as_ref().expect("entry fixture resolves");
+        let program = program.expect("entry fixture resolves");
+        let p = &program;
         let selected = p
             .modules
             .iter()
@@ -69,7 +70,7 @@ fn output_with(graph: &PackageGraph, short: bool, library: bool, keep_needs: boo
         ilang_check::check(graph)
     };
     let mut out = String::new();
-    if let (Some(program), Some(types)) = (&checked.program, &checked.types) {
+    if let Some((program, types)) = checked.outcome.typed() {
         same_as_text(program, types);
         // Path order, not the order in which the loader happened to make
         // the modules.
@@ -434,7 +435,7 @@ fn scheme_types_know_each_type_by_what_it_is() {
         checked.diags[0].message,
         "top-level binding `hidden` is not used"
     );
-    let (program, types) = (checked.program.unwrap(), checked.types.unwrap());
+    let (program, types) = checked.outcome.into_typed().unwrap();
     let main = program
         .modules
         .iter()

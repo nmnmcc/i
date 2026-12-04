@@ -37,8 +37,8 @@ fn completed_aliases_and_projections_do_not_change_wat() {
         assert!(!c.diags.iter().any(Diagnostic::is_error), "{:?}", c.diags);
         ilang_wasm::compile_wat(
             &g,
-            c.program.as_ref().unwrap(),
-            c.types.as_ref().unwrap(),
+            c.outcome.program().unwrap(),
+            c.outcome.types().unwrap(),
             ilang_wasm::Options { tests, target },
         )
         .unwrap()

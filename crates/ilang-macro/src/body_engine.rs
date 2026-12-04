@@ -64,7 +64,6 @@ pub struct BodyEngine<'a> {
     pub(crate) item_locals: Vec<Local>,
     pub(crate) item_overrides: HashMap<Span, (Syntax, Span)>,
     pub(crate) item_replacements: Vec<(Span, Span, ilang_host::macro_budget::MacroBudget)>,
-    pub(crate) run_mark: Arc<std::sync::atomic::AtomicU64>,
     session: &'a mut Session,
     source_encoder: std::sync::OnceLock<ilang_syntax::lisp::source_tree::SourceTree>,
 }
@@ -92,7 +91,6 @@ impl<'a> BodyEngine<'a> {
             item_locals: Vec::new(),
             item_overrides: HashMap::new(),
             item_replacements: Vec::new(),
-            run_mark: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             session,
             source_encoder: std::sync::OnceLock::new(),
         }
@@ -147,6 +145,10 @@ impl<'a> BodyEngine<'a> {
         })
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: wrapper module was added; successful run supplies its budget"
+    )]
     pub(crate) fn execute(
         &mut self,
         mac: &Macro,
@@ -249,10 +251,6 @@ impl<'a> BodyEngine<'a> {
             );
         }
         let compiled = self.session.compiled[&key].clone();
-        self.run_mark.store(
-            self.session.next_mark(),
-            std::sync::atomic::Ordering::Relaxed,
-        );
         let mut output_budget = None;
         let result = self
             .session
@@ -531,6 +529,10 @@ impl Hook for BodyEngine<'_> {
                 .is_some_and(|mac| mac.definition.signature.is_none())
         }))
     }
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: body walker identified a call; source span overflow"
+    )]
     fn expand(&mut self, expression: &Expr, locals: &[Local], depth: u32) -> Result<Expr, Error> {
         let written = call::expression(expression).expect("body walker identified a call");
         let mac = self
@@ -569,6 +571,10 @@ impl Hook for BodyEngine<'_> {
                 .is_some()
         }))
     }
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: body walker identified a type call; source span overflow"
+    )]
     fn expand_type(&mut self, ty: &Type, locals: &[Local], depth: u32) -> Result<Type, Error> {
         let written = call::ty(ty).expect("body walker identified a type call");
         let mac = self

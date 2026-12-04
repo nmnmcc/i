@@ -40,6 +40,10 @@ pub fn resolve(
     resolve_with_types(parsed, program, Some(typed), transactions)
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub fn resolve_with_types(
     parsed: &[Parsed],
     program: &Program,
@@ -186,6 +190,7 @@ pub fn resolve_with_types(
     }
 }
 
+#[allow(clippy::expect_used, reason = "not yet total: import path")]
 fn lookup(
     parsed: &[Parsed],
     program: &Program,

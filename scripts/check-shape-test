@@ -1,0 +1,77 @@
+#!/usr/bin/env python3
+"""Tests of scripts/check-shape: what it finds, and what it lets through."""
+import importlib.machinery
+import importlib.util
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+loader = importlib.machinery.SourceFileLoader('check_shape', str(HERE / 'check-shape'))
+spec = importlib.util.spec_from_loader('check_shape', loader)
+shape = importlib.util.module_from_spec(spec)
+loader.exec_module(shape)
+
+
+def names(text):
+    return [(f.name, f.kind, f.line) for f in shape.scan('a.rs', text)]
+
+
+CASES = [
+    # Interior mutability in a static is found, on its line.
+    ('static N: AtomicU64 = AtomicU64::new(0);', [('N', 'static', 1)]),
+    ('\npub(crate) static FACTS: std::sync::Mutex<Vec<u8>> = Mutex::new(Vec::new());',
+     [('FACTS', 'static', 2)]),
+    ('    static T: OnceLock<RwLock<Table>> = OnceLock::new();', [('T', 'static', 1)]),
+    # A type over more than one line.
+    ('static S: std::sync::OnceLock<\n    String,\n> = std::sync::OnceLock::new();', [('S', 'static', 1)]),
+    ('static mut COUNT: u32 = 0;', [('COUNT', 'static mut', 1)]),
+    ('thread_local! {\n    static DEEP: Cell<bool> = const { Cell::new(false) };\n'
+     '    static PLAIN: u32 = 0;\n}', [('DEEP', 'thread_local!', 2), ('PLAIN', 'thread_local!', 3)]),
+    # What is not global state that changes.
+    ('static NAMES: &[&str] = &["a", "b"];', []),
+    ('const N: AtomicU64 = AtomicU64::new(0);', []),
+    ("fn f<'a>(x: &'static str) -> &'static str { x }", []),
+    ('// static N: AtomicU64 = AtomicU64::new(0);', []),
+    ('struct S { cell: OnceLock<String> }', []),
+]
+
+
+def main():
+    failures = 0
+    for text, want in CASES:
+        got = names(text)
+        if got != want:
+            failures += 1
+            print(f'check-shape-test: for {text!r}\n  want {want}\n  got  {got}', file=sys.stderr)
+    found = [shape.Found('a.rs', 1, 'N', 'static'), shape.Found('a.rs', 2, 'M', 'static')]
+    errors = shape.judge(found, {('a.rs', 'N'): 'a reason', ('b.rs', 'GONE'): 'a reason'})
+    want = [
+        'a.rs:2: static M is global state that changes',
+        'scripts/check-shape: ALLOWED has b.rs GONE, which is no longer in the code',
+    ]
+    if len(errors) != 2 or not all(e.startswith(w) for e, w in zip(errors, want)):
+        failures += 1
+        print(f'check-shape-test: judge gave {errors}', file=sys.stderr)
+    allows = [
+        ('#[allow(clippy::expect_used, reason = "r")]\nfn f() {}', 1),
+        ('#[allow(\n    clippy::panic,\n    clippy::unwrap_used,\n    reason = "r"\n)]\nfn f() {}', 1),
+        ('#[allow(clippy::too_many_arguments)]\nfn f() {}', 0),
+        ('// #[allow(clippy::panic)]\nfn f() {}', 0),
+    ]
+    for text, want in allows:
+        got = shape.count_allows(text)
+        if got != want:
+            failures += 1
+            print(f'check-shape-test: allows in {text!r}: want {want}, got {got}', file=sys.stderr)
+    errors, notes = shape.judge_allows({'ilang-check': 3, 'ilang-wasm': 1}, {'ilang-check': 2, 'ilang-wasm': 2})
+    if len(errors) != 1 or not errors[0].startswith('ilang-check: 3 allows') or len(notes) != 1:
+        failures += 1
+        print(f'check-shape-test: judge_allows gave {errors} {notes}', file=sys.stderr)
+    if failures:
+        return 1
+    print(f'check-shape-test: {len(CASES) + len(allows) + 2} cases pass')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

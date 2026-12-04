@@ -11,6 +11,10 @@ pub struct ExpansionSession {
 impl ExpansionSession {
     /// Run a macro, validate and mark its result, then expand that result.
     /// The continuation remains inside this run's expansion depth.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: macro mark space exhausted"
+    )]
     pub fn run(
         &mut self,
         arguments: &[Syntax],
@@ -94,6 +98,10 @@ impl MacroDefinition {
 
     /// Match call arguments to parameters. For an attribute call,
     /// `item` is placed in the last parameter independently of labels.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: macro argument count and labels fill every slot"
+    )]
     pub fn arguments(
         &self,
         arguments: &[MacroArgument],

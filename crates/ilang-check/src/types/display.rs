@@ -737,6 +737,10 @@ impl Coalescer<'_> {
 
     /// `env`: the type is a need; service arguments follow the reverse of
     /// their ordinary value variance.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn go(&mut self, t: &Ty, pos: bool, depth: u32, env: bool) -> Ty {
         let env = env || self.s.is_row(t);
         match t {
@@ -1023,6 +1027,10 @@ struct With<'a> {
 impl<'a> With<'a> {
     /// The members of every group but the variable's own place, in the
     /// order of the first group; `None` with no occurrence.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: an occurrence has a group"
+    )]
     fn members(&self) -> Option<Vec<&'a Ty>> {
         if !self.any {
             return None;
@@ -1170,6 +1178,10 @@ impl Norm<'_> {
         self.union_in(ms, false)
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn union_in(&self, ms: Vec<Ty>, env: bool) -> Ty {
         let mut flat = Vec::new();
         super::solve::flatten_union(&ms, &mut flat);
@@ -1285,6 +1297,10 @@ impl Norm<'_> {
         }
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn inter(&self, ms: Vec<Ty>) -> Ty {
         let mut flat = Vec::new();
         for m in ms {
@@ -1503,6 +1519,7 @@ impl Norm<'_> {
     /// same pass, while each is such a drop; else a variable that comes with
     /// many others (as in a recursive match over many constructors) would
     /// need a pass over the whole type for each of them.
+    #[allow(clippy::expect_used, reason = "not yet total: a dropped variable")]
     fn steps(&self, t: &Ty) -> Vec<(V, Ty)> {
         let mut occ: HashMap<V, Occ> = HashMap::default();
         let mut order = Vec::new();
@@ -1896,6 +1913,10 @@ impl Namer {
         })
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn fresh(&mut self, role: Role) -> String {
         let candidates: Box<dyn Iterator<Item = String>> = match role {
             Role::Env => {
@@ -2194,6 +2215,11 @@ pub(crate) fn tree(t: &Ty, name: &mut dyn FnMut(V) -> String) -> ShownType {
     tree_with(t, &mut |v| ShownType::Var(name(v)))
 }
 
+#[allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "not yet total: canonical integer"
+)]
 pub(crate) fn tree_with(t: &Ty, name: &mut dyn FnMut(V) -> ShownType) -> ShownType {
     let all = |xs: &[Ty], name: &mut dyn FnMut(V) -> ShownType| -> Vec<ShownType> {
         xs.iter().map(|x| tree_with(x, name)).collect()
@@ -2292,6 +2318,10 @@ pub(crate) fn hide_implicit_needs(t: &Ty, hidden: &[crate::hir::TypeId]) -> Ty {
     hide_needs(t, hidden, false)
 }
 
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn hide_needs(t: &Ty, hidden: &[crate::hir::TypeId], env: bool) -> Ty {
     let is_hidden = |m: &Ty| {
         matches!(m, Ty::Con(Head::Named(crate::hir::TypeRef::Custom(id)), _, args)
@@ -2388,6 +2418,10 @@ fn outer_vars(t: &Ty, out: &mut HashSet<V>) {
     }
 }
 
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn hide(t: &Ty, outside: &HashSet<V>, in_h: bool) -> Ty {
     let go = |x: &Ty| hide(x, outside, in_h);
     match t {

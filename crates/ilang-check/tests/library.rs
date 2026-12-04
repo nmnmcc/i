@@ -43,7 +43,7 @@ fn library_resolves_cleanly() {
     let checked = ilang_check::check_parsed(&graph, &checked);
     let rendered = graph.sources.render_all(&checked.diags);
     assert!(rendered.is_empty(), "{rendered:#?}");
-    let program = checked.program.unwrap();
+    let program = checked.outcome.into_program().unwrap();
     // Resolution orders the modules by their imports; compare as sets.
     let mut paths: Vec<&str> = program.modules.iter().map(|m| m.path.as_str()).collect();
     paths.sort();
@@ -398,8 +398,7 @@ fn library_labels() {
     let checked = ilang_check::check_parsed(&graph, &parsed);
     let errors: Vec<_> = checked.diags.iter().filter(|d| d.is_error()).collect();
     assert!(errors.is_empty(), "{errors:?}");
-    let program = checked.program.unwrap();
-    let types = checked.types.unwrap();
+    let (program, types) = checked.outcome.into_typed().unwrap();
     // Catch and keep are ordinary bindings. Inspect the public parameter
     // data shape, not the legacy HIR's diagnostic parameter-name hints.
     let labels = |path: &str, name: &str| -> Vec<String> {
@@ -481,7 +480,7 @@ fn hello_example_checks() {
     let checked = ilang_check::check(&graph);
     diags.extend(checked.diags);
     assert!(diags.is_empty(), "{:#?}", graph.sources.render_all(&diags));
-    assert!(checked.program.is_some() && checked.types.is_some());
+    assert!(checked.outcome.typed().is_some());
 }
 
 const RESERVED: [&str; 7] = [

@@ -45,8 +45,8 @@ fn wat(source: &str) -> String {
     let (graph, c, _dir) = checked(source);
     compile_wat(
         &graph,
-        c.program.as_ref().unwrap(),
-        c.types.as_ref().unwrap(),
+        c.outcome.program().unwrap(),
+        c.outcome.types().unwrap(),
         Options::default(),
     )
     .unwrap()
@@ -367,8 +367,8 @@ fn modules_validate() {
     let (graph, c, _dir) = checked(PROGRAM);
     let wasm = compile(
         &graph,
-        c.program.as_ref().unwrap(),
-        c.types.as_ref().unwrap(),
+        c.outcome.program().unwrap(),
+        c.outcome.types().unwrap(),
         Options::default(),
     )
     .unwrap();
@@ -775,8 +775,8 @@ fn wasi_module(source: &str) -> Vec<u8> {
     let (graph, c, _dir) = checked(source);
     let wasm = compile(
         &graph,
-        c.program.as_ref().unwrap(),
-        c.types.as_ref().unwrap(),
+        c.outcome.program().unwrap(),
+        c.outcome.types().unwrap(),
         Options {
             tests: false,
             target: Target::Wasi,

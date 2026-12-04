@@ -675,18 +675,16 @@ fn report(graph: &PackageGraph) -> Result<Report> {
     let mut expanded = ilang_macro::project::expand(&mut expanded_graph)
         .map_err(|diags| problems(&expanded_graph, &diags))?;
     expanded.lower_quotes();
-    let (program, mut diags) = ilang_check::resolve_parsed(&expanded_graph, &expanded.parsed);
+    let (_, mut diags) = ilang_check::resolve_parsed(&expanded_graph, &expanded.parsed);
     diags.extend(expanded.diagnostics);
     let graph = &expanded_graph;
     if diags.iter().any(Diagnostic::is_error) {
         return Err(problems(graph, &diags));
     }
-    let _ = program.expect("resolved permission report");
     // Permission reports cover every module of the packages the program uses,
     // including modules that no root import reaches.
     let (scan_parsed, _) = ilang_check::parse_all(graph);
-    let (scan_program, _) = ilang_check::resolve_parsed(graph, &scan_parsed);
-    let program = scan_program.expect("resolved permission report");
+    let (program, _) = ilang_check::resolve_parsed(graph, &scan_parsed);
     let root = graph
         .root
         .ok_or_else(|| anyhow!("the package could not be read"))?;
@@ -818,15 +816,14 @@ fn deps(project: &Path, target: Option<ilang_wasm::Target>) -> Result<ExitCode> 
     let target = target.unwrap_or(ilang_wasm::Target::Native);
     let expanded = ilang_macro::project::check(&mut graph);
     let checked = ilang_check::Checked {
-        program: expanded.program,
-        types: expanded.types,
+        outcome: expanded.outcome,
         diags: expanded.diags,
     };
     if checked.diags.iter().any(Diagnostic::is_error) {
         return Err(problems(&graph, &checked.diags));
     }
-    let p = checked.program.as_ref().expect("checked program");
-    let t = checked.types.as_ref().expect("checked types");
+    let p = checked.program().expect("checked program");
+    let t = checked.types().expect("checked types");
     let mut stubs: Vec<_> = ilang_check::platform::stubs(p, t, target.platform())
         .into_iter()
         .collect();
@@ -1490,7 +1487,7 @@ fn interface_of(dir: &Path, write_lock: bool) -> Result<Result<Interface>> {
     };
     let checked = ilang_macro::project::check(&mut graph);
     diags.extend(checked.diags);
-    let (Some(program), Some(typed)) = (&checked.program, &checked.types) else {
+    let Some((program, typed)) = checked.outcome.typed() else {
         return Ok(Err(problems(&graph, &diags)));
     };
     if diags.iter().any(Diagnostic::is_error) {

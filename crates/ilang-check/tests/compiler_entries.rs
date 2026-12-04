@@ -15,9 +15,9 @@ fn compiler_export_can_use_syntax_without_granting_an_ordinary_entry() {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.unwrap();
+    let (program, types) = checked.outcome.into_typed().unwrap();
     let id = program.host_exports[0];
-    assert!(checked.types.unwrap().host_exports.contains_key(&id));
+    assert!(types.host_exports.contains_key(&id));
 }
 
 #[test]

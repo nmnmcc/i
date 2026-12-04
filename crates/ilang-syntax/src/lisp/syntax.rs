@@ -186,6 +186,10 @@ impl Position {
     ];
 
     /// The number that `position_id` of `lib/i/syntax.i` gives the position.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn id(self) -> usize {
         Self::ALL
             .iter()
@@ -220,6 +224,11 @@ impl Syntax {
             host_identity: Mutex::new(None),
         }))
     }
+    #[allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "not yet total: datum conversion produces one syntax"
+    )]
     pub fn from_datum(d: &Datum, scope: &Scope) -> Self {
         let mut tasks = vec![(d, false)];
         let mut built = Vec::new();
@@ -308,6 +317,10 @@ impl Syntax {
         }
     }
     /// Assign the query identity of a name in a compiler-provided answer.
+    #[allow(
+        clippy::panic,
+        reason = "not yet total: a special scope identity requires a name"
+    )]
     pub fn with_scope_identity(&self, identity: ScopeIdentity) -> Self {
         let name = match self.node() {
             Node::Name(name) | Node::Up(name) => name,
@@ -345,6 +358,12 @@ impl Syntax {
 
     /// Rebuild a quoted template node with its evaluated children. The node's
     /// written origin and scope stay intact; each child keeps its own identity.
+    #[allow(
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        reason = "not yet total: quote template node needs exactly one child; cannot replace children of a syntax atom"
+    )]
     pub fn replace_children(&self, children: Vec<Syntax>) -> Self {
         // The queried type name may change, but its original parameter
         // binders must remain the same syntax nodes in the same positions.
@@ -388,6 +407,10 @@ impl Syntax {
     }
 
     /// Mark a definition-query answer and all of its descendants as such.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: answer child was built first; answer root was built"
+    )]
     pub fn as_answer(&self) -> Self {
         use std::collections::HashMap;
         let mut seen = HashMap::<usize, Syntax>::new();
@@ -449,6 +472,10 @@ impl Syntax {
     /// A weakly held host identity for this value. The host reference owns the
     /// Syntax, while the Syntax holds only a weak reference, so no cycle or
     /// process-wide cache survives a run.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn host_identity(&self) -> Arc<dyn std::any::Any + Send + Sync> {
         let mut cached = self
             .0
@@ -489,6 +516,11 @@ impl Syntax {
         }
     }
 
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "not yet total: composite syntax has children; quote child"
+    )]
     pub fn to_datum(&self) -> Datum {
         enum Task<'a> {
             Visit(&'a Syntax),
@@ -1013,6 +1045,7 @@ impl MarkCache {
 pub fn flip_mark_all(values: &[Syntax], mark: u64) -> Vec<Syntax> {
     MarkCache::new(mark).flip(values)
 }
+#[allow(clippy::expect_used, reason = "not yet total: child was flipped first")]
 fn flip_mark_memo(
     values: &[Syntax],
     mark: u64,

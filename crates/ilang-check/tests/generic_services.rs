@@ -12,8 +12,7 @@ fn check(source: &str) -> (ilang_package::PackageGraph, Checked) {
 fn accepts(source: &str, name: &str, expected: &str, unused: &[&str]) {
     let (_, checked) = check(source);
     common::expect_unused(&checked.diags, unused);
-    let program = checked.program.unwrap();
-    let types = checked.types.unwrap();
+    let (program, types) = checked.outcome.into_typed().unwrap();
     let module = common::module(&program, "app/main");
     assert!(
         types
@@ -45,8 +44,7 @@ fn accepts(source: &str, name: &str, expected: &str, unused: &[&str]) {
         "{name}: {:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.unwrap();
-    let types = checked.types.unwrap();
+    let (program, types) = checked.outcome.into_typed().unwrap();
     assert!(
         types
             .lines(&program, common::module(&program, "app/main"))
@@ -198,11 +196,8 @@ fn incompatible_service_arguments_still_fail() {
             "{:?}",
             graph.sources.render_all(&checked.diags)
         );
-        let program = checked.program.unwrap();
-        let shown = checked
-            .types
-            .unwrap()
-            .lines(&program, common::module(&program, "app/main"));
+        let (program, types) = checked.outcome.into_typed().unwrap();
+        let shown = types.lines(&program, common::module(&program, "app/main"));
         assert!(
             shown
                 .iter()

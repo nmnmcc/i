@@ -1,5 +1,19 @@
 //! The syntax of i: tokens, the line rule, the parser, the AST, and a printer.
 
+// Functions are total (gate G9, check 3, of release 1.0): outside tests a
+// panic, an `unwrap`, an `expect` or an `unreachable!` is an error. A place
+// that keeps one has an `#[allow]` with its reason, and `scripts/checks shape`
+// fails when the number of them goes up (scripts/check-shape-allows.json).
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable
+    )
+)]
+
 pub mod ast;
 pub mod deep;
 pub mod facts;

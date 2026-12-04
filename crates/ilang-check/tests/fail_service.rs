@@ -15,8 +15,7 @@ fn fail_patterns_bind_and_explicit_providers_discharge_the_need() {
             graph.sources.render_all(&diags)
         );
         let checked = ilang_check::check(&graph);
-        let program = checked.program.unwrap();
-        let types = checked.types.unwrap();
+        let (program, types) = checked.outcome.into_typed().unwrap();
         let lines = types.lines(&program, common::module(&program, "app/main"));
         let main = lines
             .iter()

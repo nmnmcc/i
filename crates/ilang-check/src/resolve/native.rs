@@ -46,9 +46,12 @@ pub fn resolve(
     modules: &[n::Module],
     transitions: &[ilang_syntax::facts::SourceFacts],
     report_errors: bool,
+    options: crate::CheckOptions<'_>,
 ) -> (Program, Vec<Diagnostic>) {
     assert_eq!(parsed.len(), modules.len());
-    ilang_syntax::deep::deep(|| resolve_here(graph, parsed, modules, transitions, report_errors))
+    ilang_syntax::deep::deep(|| {
+        resolve_here(graph, parsed, modules, transitions, report_errors, options)
+    })
 }
 
 fn pres(
@@ -78,6 +81,7 @@ fn resolve_here(
     modules: &[n::Module],
     transitions: &[ilang_syntax::facts::SourceFacts],
     report_errors: bool,
+    options: crate::CheckOptions<'_>,
 ) -> (Program, Vec<Diagnostic>) {
     let pre = pres(graph, parsed, modules, transitions);
     let mut diags = Vec::new();
@@ -121,6 +125,9 @@ fn resolve_here(
             def_tables: HashMap::new(),
             local_tables: HashMap::new(),
             checked_inputs: None,
+            facts: options.facts,
+            roots: options.roots,
+            declared_entries: HashSet::new(),
         },
         modules,
         pre: &pre,
@@ -215,6 +222,10 @@ pub fn typed_output(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn typed_output_here(
     graph: &PackageGraph,
     parsed: &[Parsed],
@@ -283,6 +294,10 @@ fn typed_output_here(
             def_tables: HashMap::new(),
             local_tables: HashMap::new(),
             checked_inputs: Some(checked),
+            facts: None,
+            // The roots of the program are in `original`; an expression has none.
+            roots: crate::Roots::Program,
+            declared_entries: HashSet::new(),
         },
         modules: &modules,
         pre: &pre,
@@ -518,6 +533,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
             .collect()
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a member of a sum is a data definition"
+    )]
     fn type_shape(&self, m: ModuleId, index: usize, def: &'t n::TypeDef) -> TypeShape<'t> {
         let modules = self.modules;
         let pre = &self.pre[m.0 as usize];
@@ -736,6 +755,11 @@ impl<'a, 't> NativeResolver<'a, 't> {
                             });
                         }
                     }
+                    if attrs.main {
+                        self.declared_entries.insert((m, index));
+                    }
+                    // A tool or a macro program has no entry as its root.
+                    let main = attrs.main && matches!(self.roots, crate::Roots::Program);
                     self.p.modules[mi].bindings.push(TopBinding {
                         binding: Binding {
                             pattern: Pattern {
@@ -751,7 +775,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                             span: b.span.0,
                         },
                         defs,
-                        main: attrs.main,
+                        main,
                     });
                     Slot::Binding(index)
                 }
@@ -1020,6 +1044,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
     }
 
     /// The attributes `list` of an item.
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn attributes(&mut self, item: &n::Item, list: &[&n::Attribute]) -> Attrs {
         let mut out = Attrs::default();
         let mut seen = HashSet::new();
@@ -1348,6 +1376,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
 
     // ---- imports ----
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn imports(&mut self, m: ModuleId) {
         self.cur = m;
         let mi = m.0 as usize;
@@ -1407,6 +1439,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
 
     // ---- type definitions ----
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn type_defs(&mut self, m: ModuleId) {
         self.cur = m;
         let slots = self.slots[m.0 as usize].clone();
@@ -1597,6 +1633,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
         }
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn resolve_alias_pattern(&mut self, def: &n::TypeDef, shape: &TypeShape, pid: ProjectionId) {
         let ids = self.p.alias_patterns[pid.0 as usize].binders.clone();
         for id in &ids {
@@ -1658,6 +1698,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
         slot.source = source;
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn type_pattern(
         &mut self,
         t: &n::Type,
@@ -1722,6 +1766,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
 
     // ---- Types ----
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn ty(&mut self, t: &n::Type) -> Type {
         use n::TypeKind as T;
         let span = t.span.0;
@@ -1892,8 +1940,8 @@ impl<'a, 't> NativeResolver<'a, 't> {
                         ty: self.ty(t),
                     }),
                     n::TItem::Label(l, t) => {
-                        if crate::syn3_facts::on() {
-                            crate::syn3_facts::record(crate::syn3_facts::Fact::FnTypeLabel {
+                        if let Some(facts) = self.facts {
+                            facts.record(crate::syn3_facts::Fact::FnTypeLabel {
                                 file: crate::syn3_facts::File::of(
                                     &self.graph.sources,
                                     self.p.module(self.cur).source,
@@ -2251,6 +2299,12 @@ impl<'a, 't> NativeResolver<'a, 't> {
         }
     }
 
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "not yet total: a shape group has a label; checked by piped table"
+    )]
     fn expr(&mut self, e: &n::Expr) -> Expr {
         use n::ExprKind as E;
         let span = e.span.0;
@@ -3614,6 +3668,10 @@ impl NativeResolver<'_, '_> {
         }
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn selection_tables_native(&mut self) {
         let modules = self.modules;
         let mut aliases = Vec::new();
@@ -3700,6 +3758,10 @@ impl NativeResolver<'_, '_> {
         }
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn group_call_native(
         &mut self,
         table: &Table,

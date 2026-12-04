@@ -46,6 +46,11 @@ pub fn split(p: &mut Program) {
 /// [`split`] with the `may_suspend` fixed point already computed. Both this
 /// and [`may_suspend`] stay crate-internal: outside callers use [`split`],
 /// which computes the vector itself, and tests must not widen the API.
+#[allow(
+    clippy::expect_used,
+    clippy::unreachable,
+    reason = "not yet total: a point is in its function"
+)]
 pub(crate) fn split_with_may(p: &mut Program, may: &[bool]) {
     for i in 0..p.funcs.len() {
         if !may[i] {
@@ -569,6 +574,10 @@ impl Liveness<'_> {
         live
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: liveness is worked out before segments"
+    )]
     fn stmt(&mut self, s: &Stmt, mut live: Live, breaks: &mut HashMap<Label, Live>) -> Live {
         match s {
             Stmt::Let { dst, value, .. } => {

@@ -107,6 +107,10 @@ impl Checker<'_> {
         self.assemble_aliases();
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub(super) fn assemble_aliases(&mut self) {
         let active = self.module;
         while let Some(id) = self.reads.queue.pop_first() {
@@ -239,6 +243,7 @@ impl Checker<'_> {
         })
     }
 
+    #[allow(clippy::panic, reason = "not yet total: pending alias {id:?}")]
     pub(super) fn instantiate_alias(
         &mut self,
         id: TypeId,

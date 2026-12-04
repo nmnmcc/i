@@ -131,6 +131,10 @@ fn float_locals(
 
 /// Specialize known callbacks by code identity while retaining the callback's
 /// actual closure parameter. Capture values never enter a variant key.
+#[allow(
+    clippy::unreachable,
+    reason = "not yet total: resolved callback source"
+)]
 fn callbacks(p: &mut Program) -> (usize, BTreeMap<FuncId, FuncId>, BTreeMap<FuncId, usize>) {
     let originals = p.funcs.clone();
     let mut variants = BTreeMap::new();
@@ -350,6 +354,10 @@ fn has_numeric(f: &Func) -> bool {
     found
 }
 
+#[allow(
+    clippy::unreachable,
+    reason = "not yet total: known calls resolved before worker selection"
+)]
 pub fn run(p: &mut Program) -> Vec<bool> {
     if p.numeric_locals.values().all(HashMap::is_empty)
         && !p
@@ -773,6 +781,10 @@ pub fn run(p: &mut Program) -> Vec<bool> {
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn inline(
     body: &mut [Stmt],
     caller: &mut Func,

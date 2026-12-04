@@ -94,6 +94,10 @@ where
 }
 
 /// [`expressions`] for a caller that is already on a deep stack.
+#[allow(
+    clippy::panic,
+    reason = "not yet total: item expansion must finish before body expansion"
+)]
 pub fn expressions_on_this_stack<H: Hook>(
     module: &mut Module,
     hook: &mut H,

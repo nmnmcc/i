@@ -69,6 +69,10 @@ fn materialize(
         *a = Atom::Local(temp);
     }
 }
+#[allow(
+    clippy::unreachable,
+    reason = "not yet total: product definition agrees with its shape"
+)]
 pub fn run(f: &mut Func) {
     let mut defs = BTreeMap::<Local, Vec<Value>>::new();
     rewrite::walk(&mut f.body, &mut |s| {

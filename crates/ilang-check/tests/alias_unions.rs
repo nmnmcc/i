@@ -15,8 +15,7 @@ fn lines(source: &str) -> Vec<String> {
         "{:?}",
         graph.sources.render_all(&checked.diags)
     );
-    let program = checked.program.unwrap();
-    let types = checked.types.unwrap();
+    let (program, types) = checked.outcome.into_typed().unwrap();
     types.lines(&program, common::module(&program, "app/main"))
 }
 
