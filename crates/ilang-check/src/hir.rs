@@ -1127,6 +1127,22 @@ pub fn children<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
     }
 }
 
+/// Calls `f` with `root` and with every node inside it, each before the nodes
+/// inside it, in source order: the one walk of a value tree. `f` gives the
+/// state for the nodes directly inside the node it is given, so a rule can
+/// know, for example, whether a node is in a function body. The work is on
+/// a stack of its own, as a resolved macro tree may be deeper than the
+/// host's stack.
+pub fn walk<'a, S: Copy>(root: Node<'a>, state: S, mut f: impl FnMut(Node<'a>, S) -> S) {
+    let mut work = vec![(root, state)];
+    while let Some((node, state)) = work.pop() {
+        let inner = f(node, state);
+        let first = work.len();
+        children(node, |c| work.push((c, inner)));
+        work[first..].reverse();
+    }
+}
+
 /// The names that a pattern binds, in source order.
 pub fn pattern_binders<'a>(p: &'a Pattern, f: &mut impl FnMut(&'a Binder)) {
     match &p.kind {
