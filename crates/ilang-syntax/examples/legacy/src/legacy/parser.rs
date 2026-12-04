@@ -1163,7 +1163,7 @@ impl Parser<'_> {
             if labeled && arg.label.is_none() {
                 let msg = "an argument by position may not come after an argument by label";
                 self.diags
-                    .push(Diagnostic::new(Code::ArgOrder, arg.value.span, msg));
+                    .push(Diagnostic::new(Code::MixedItems, arg.value.span, msg));
             }
         }
         Ok(args)

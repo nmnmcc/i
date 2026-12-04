@@ -17,7 +17,7 @@ show =
 	(n : Int) -> String { core.inspect(n) }
 	& (s : String) -> Int { 7 }
 	& (a : Int, b : Int) -> Bool { a == b }
-	& (host : String, port = p : Int) -> Conn { Conn(host = host, port = p) }
+	& (host = h : String, port = p : Int) -> Conn { Conn(host = h, port = p) }
 
 gcd = (a : Int, 0) -> Int { a } & (a : Int, b : Int) -> Int { gcd(b, a % b) }
 
@@ -46,7 +46,7 @@ n : Int = show("a")
 
 b : Bool = show(1, 2)
 
-c : Conn = show("a.com", port = 80)
+c : Conn = show(host = "a.com", port = 80)
 
 d : Int = gcd(12, 18)
 

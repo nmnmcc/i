@@ -117,7 +117,9 @@ impl Query<'_> {
                 {
                     call = Some(e)
                 }
-                ExprKind::Record { .. } => record = true,
+                ExprKind::Data(items) if items.iter().any(|i| matches!(i, DataItem::Label(..))) => {
+                    record = true
+                }
                 ExprKind::Fn(f) => {
                     in_environment |= f.params.iter().any(|p| {
                         matches!(p,

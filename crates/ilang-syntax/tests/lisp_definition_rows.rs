@@ -295,7 +295,10 @@ fn expanded_rows_keep_the_three_kinds_of_right_side_apart() {
             .show()
     };
     // Definition rows must distinguish labelled types, opaque types and names.
-    assert_eq!(show("(= U (, T1 (= x T2)))"), "(= U (, T1 (= x T2)))");
+    assert_eq!(
+        show("(= U (, (= w T1) (= x T2)))"),
+        "(= U (, (= w T1) (= x T2)))"
+    );
     assert_eq!(show("(= (U A) (, A))"), "(= (U A) (, A))");
     assert_eq!(show("(= U (,))"), "(= U (,))");
     assert_eq!(show("(= (U A) Opaque)"), "(= (U A) Opaque)");
@@ -308,8 +311,8 @@ fn expanded_rows_keep_the_three_kinds_of_right_side_apart() {
     // Type groups are removed everywhere else.
     assert_eq!(show("(= (U A) {(List {A})})"), "(= (U A) (List A))");
     assert_eq!(
-        show("(= U (, {(, T1)} (= x {T2})))"),
-        "(= U (, (, T1) (= x T2)))"
+        show("(= U (, (= w {(, T1)}) (= x {T2})))"),
+        "(= U (, (= w (, T1)) (= x T2)))"
     );
     // An alias pattern keeps its head as written and binds nothing.
     let answer = expanded_definition_rows(&root("(= (Elem (List A)) A)"), 21, true).unwrap();
@@ -368,12 +371,14 @@ fn expanded_rows_accept_the_types_of_the_lisp_surface() {
         ("((. m f) A)", true),
         ("((. m f))", true),
         ("(,)", true),
-        ("(, A (= x B))", true),
+        ("(, A (= x B))", false),
+        ("(, (= w A) (= x B))", true),
         ("(| A B)", true),
         ("(& A B)", true),
         ("(- A B C)", true),
         ("(-> (,) R)", true),
-        ("(-> (, T1 (= x T2)) R)", true),
+        ("(-> (, T1 (= x T2)) R)", false),
+        ("(-> (, (= w T1) (= x T2)) R)", true),
         ("(-> (, T) (<- R (, Db Log)))", true),
         ("(-> (, T) (<- R N))", true),
         ("(-> (, T) (<- R (, .. N Db)))", true),
@@ -410,9 +415,20 @@ fn expanded_rows_accept_the_types_of_the_lisp_surface() {
     for (ty, valid) in types {
         let read = syn3::lisp::type_from_datum(&parse(ty).unwrap()[0]);
         assert_eq!(read.is_ok(), valid, "the type reader on {ty}: {read:?}");
-        let answer = expanded_definition_rows(&root(&format!("(= (T A) {ty})")), 1, true);
+        // The definition check of the compiler, not the frozen copy: the
+        // frozen copy still takes a data type with positions and labels.
+        let check = |text: &str| {
+            let datum = &::ilang_syntax::lisp::parse(text).unwrap()[0];
+            let scope = ::ilang_syntax::lisp::syntax::Scope {
+                module: 7,
+                marks: BTreeSet::new(),
+            };
+            let item = ::ilang_syntax::lisp::syntax::Syntax::from_datum(datum, &scope);
+            ::ilang_syntax::lisp::definitions::expanded_definition(&item, 1)
+        };
+        let answer = check(&format!("(= (T A) {ty})"));
         assert_eq!(answer.is_ok(), valid, "the definition check on {ty}");
-        let in_head = expanded_definition_rows(&root(&format!("(= (T {ty}) Int)")), 1, true);
+        let in_head = check(&format!("(= (T {ty}) Int)"));
         assert_eq!(in_head.is_ok(), valid, "the head check on {ty}");
     }
 }

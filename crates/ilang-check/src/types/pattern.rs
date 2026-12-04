@@ -1462,11 +1462,15 @@ fn field_vars(p: &Program, t: &Type, out: &mut Vec<TyVarId>, depth: usize) {
             field_vars(p, &crate::resolve::subst(body, &map), out, depth + 1);
         }
         TypeKind::Named { args, .. }
-        | TypeKind::Tuple(args)
         | TypeKind::Union(args)
         | TypeKind::Inter(args)
         | TypeKind::Diff(args) => {
             for t in args {
+                field_vars(p, t, out, depth);
+            }
+        }
+        TypeKind::Data(items) => {
+            for (_, t) in items {
                 field_vars(p, t, out, depth);
             }
         }
@@ -1531,7 +1535,7 @@ Solo(A) = (A, Int)
         if let TypeBody::Custom(cs) = &mut p.types[wrapped].body {
             for _ in 0..80 {
                 let inner = cs[0].fields[0].ty.clone();
-                cs[0].fields[0].ty.kind = TypeKind::Tuple(vec![inner]);
+                cs[0].fields[0].ty.kind = TypeKind::Data(vec![(None, inner)]);
             }
         }
         let mut c = Checker::new(&p, &graph.sources);

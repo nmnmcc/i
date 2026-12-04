@@ -1896,15 +1896,24 @@ impl<'a> TypeShow<'a> {
                 None => self.var(*v),
             },
             TypeKind::Hole | TypeKind::Error => "_".to_string(),
-            TypeKind::Tuple(ts) => format!("({})", join(ts, ", ", 0)),
-            TypeKind::Record { fields } => {
-                let mut members: Vec<_> = fields
+            TypeKind::Data(items) => {
+                // Positions in order, then the labels.
+                let mut members: Vec<_> = items
                     .iter()
-                    .map(|(label, ty)| format!("{}: {}", label.name, self.ty(ty, 0)))
+                    .filter(|(label, _)| label.is_none())
+                    .map(|(_, ty)| self.ty(ty, 0))
+                    .collect();
+                let mut labels: Vec<_> = items
+                    .iter()
+                    .filter_map(|(label, ty)| {
+                        let label = label.as_ref()?;
+                        Some(format!("{}: {}", label.name, self.ty(ty, 0)))
+                    })
                     .collect();
                 if self.canonical {
-                    members.sort();
+                    labels.sort();
                 }
+                members.extend(labels);
                 format!("({})", members.join(", "))
             }
             TypeKind::Fn {

@@ -6,7 +6,7 @@ use super::display;
 use super::groups;
 use super::known::{self, Knowledge};
 use super::solve::{FailKind, Mode, Pol, Solver, builtin_constraint_variance, builtin_variance};
-use super::{FnTy, Head, HostSignature, HostType, Ty, Typed, Variance};
+use super::{DataPart, DataPlan, FnTy, Head, HostSignature, HostType, Ty, Typed, Variance};
 use crate::code;
 use crate::hir::*;
 use crate::resolve::subst;
@@ -1526,14 +1526,9 @@ impl<'a> Checker<'a> {
                     self.check_places(a, pol.by(v), depth);
                 }
             }
-            TypeKind::Tuple(ts) => {
-                for a in ts {
+            TypeKind::Data(items) => {
+                for (_, a) in items {
                     self.check_places(a, pol, depth);
-                }
-            }
-            TypeKind::Record { fields } => {
-                for (_, field) in fields {
-                    self.check_places(field, pol, depth);
                 }
             }
             TypeKind::Fn {
@@ -1887,7 +1882,7 @@ impl<'a> Checker<'a> {
             // `((Up) -> 1)` is one-item data of a function: the grouping
             // that was meant is `{ (Up) -> 1 }`.
             let m = match &m.kind {
-                TypeKind::Tuple(items) if items.len() == 1 => &items[0],
+                TypeKind::Data(items) if items.len() == 1 && items[0].0.is_none() => &items[0].1,
                 _ => m,
             };
             let TypeKind::Fn {
@@ -2098,11 +2093,10 @@ impl<'a> Checker<'a> {
             }
             TypeKind::Of { value, site, .. } => self.read_annotation(*value, *site),
             TypeKind::Hole | TypeKind::Error => self.s.fresh_input(),
-            TypeKind::Tuple(ts) => Ty::tuple(ts.iter().map(|a| self.conv(a, local)).collect()),
-            TypeKind::Record { fields } => Ty::record(
-                fields
+            TypeKind::Data(items) => Ty::data_items(
+                items
                     .iter()
-                    .map(|(label, ty)| (label.name.clone(), self.conv(ty, local)))
+                    .map(|(label, ty)| (super::label_name(label), self.conv(ty, local)))
                     .collect(),
             ),
             TypeKind::Fn {
@@ -2230,6 +2224,152 @@ impl<'a> Checker<'a> {
 
     /// The field types of a constructor, with `targs` for the type
     /// parameters of its type.
+    /// Data `(e, name = e, ..e)`. A position is the next position, a
+    /// label adds a key, and a spread `..e` gives every key of `e`, whose
+    /// known type has one data member: its positions come next, and a
+    /// label written after it may replace one of its labels. A part has
+    /// the matching part of the expected type.
+    fn data(&mut self, items: &[DataItem], span: Span, expected: &Knowledge) -> (Ty, Knowledge) {
+        let expected_data = match known::members(&expected.hint).as_slice() {
+            [Ty::Con(Head::Shape(shape), _, _)] => {
+                Some((*shape, expected.member(Head::Shape(*shape))))
+            }
+            _ => None,
+        };
+        // The parts in written order: the key, the type, the known type,
+        // where the part comes from, and whether a label was written.
+        let mut keys: Vec<Option<String>> = Vec::new();
+        let mut types: Vec<Ty> = Vec::new();
+        let mut knowns: Vec<Knowledge> = Vec::new();
+        let mut sources: Vec<DataPart> = Vec::new();
+        let mut written: Vec<bool> = Vec::new();
+        let mut positions = 0u32;
+        for (i, item) in items.iter().enumerate() {
+            let at = i as u32;
+            match item {
+                DataItem::Pos(x) => {
+                    let want = match &expected_data {
+                        Some((shape, xs)) if positions < shape.positions() => {
+                            xs.part(positions as usize)
+                        }
+                        _ => Knowledge::unknown(),
+                    };
+                    let (t, k) = self.infer_k(x, &want);
+                    positions += 1;
+                    keys.push(None);
+                    types.push(t);
+                    knowns.push(k);
+                    sources.push(DataPart::Item(at));
+                    written.push(true);
+                }
+                DataItem::Label(name, x) => {
+                    let want = match &expected_data {
+                        Some((shape, xs)) => shape
+                            .label_index(&name.name)
+                            .map_or_else(Knowledge::unknown, |i| xs.part(i)),
+                        None => Knowledge::unknown(),
+                    };
+                    let (t, k) = self.infer_k(x, &want);
+                    let key = Some(name.name.clone());
+                    match keys.iter().position(|k| *k == key) {
+                        Some(j) if written[j] => {
+                            self.error(
+                                code::DUPLICATE_RECORD_LABEL,
+                                name.span,
+                                format!("the label `{}` is given twice", name.name),
+                            );
+                            continue;
+                        }
+                        // A label after a spread replaces that label of it.
+                        Some(j) => {
+                            written.remove(j);
+                            keys.remove(j);
+                            types.remove(j);
+                            knowns.remove(j);
+                            sources.remove(j);
+                        }
+                        None => {}
+                    }
+                    keys.push(key);
+                    types.push(t);
+                    knowns.push(k);
+                    sources.push(DataPart::Item(at));
+                    written.push(true);
+                }
+                DataItem::Spread(b) => {
+                    let (bt, bk) = self.infer_k(b, &Knowledge::unknown());
+                    let members = known::members(&bk.hint);
+                    let shape = match members.as_slice() {
+                        [Ty::Con(Head::Shape(shape), _, _)] => *shape,
+                        _ => {
+                            let k = display::show_known(&self.s, &bk.hint);
+                            self.error(
+                                code::NEEDS_KNOWN_TYPE,
+                                b.span,
+                                format!(
+                                    "a spread `..e` needs a known type for `e` with exactly one member, which is data, but it has `{k}`"
+                                ),
+                            );
+                            return (self.s.fresh(), Knowledge::unknown());
+                        }
+                    };
+                    let parts: Vec<Ty> = (0..shape.len()).map(|_| self.s.fresh()).collect();
+                    self.sub(&bt, &Ty::data(shape, parts.clone()), b.span);
+                    for (j, (key, t)) in shape.keys().into_iter().zip(parts).enumerate() {
+                        if let Some(l) = &key
+                            && keys.iter().any(|k| k.as_ref() == Some(l))
+                        {
+                            self.error(
+                                code::DUPLICATE_RECORD_LABEL,
+                                b.span,
+                                format!(
+                                    "the label `{l}` is given twice: by this spread, and before it"
+                                ),
+                            );
+                            continue;
+                        }
+                        positions += u32::from(key.is_none());
+                        keys.push(key);
+                        types.push(t);
+                        knowns.push(bk.part(j));
+                        sources.push(DataPart::Spread {
+                            item: at,
+                            part: j as u32,
+                        });
+                        written.push(false);
+                    }
+                }
+            }
+            // Each item has the kind of the items before it.
+            if positions > 0 && keys.iter().any(Option::is_some) {
+                self.error(
+                    code::MIXED_DATA,
+                    item.value().span,
+                    "data has positions or labels, not both: a spread gives the parts of its value, which must be of the same kind as the other items",
+                );
+                return (self.s.fresh(), Knowledge::unknown());
+            }
+        }
+        let shape = super::ShapeId::new(positions, keys.iter().flatten().cloned());
+        // Canonical order: positions, then labels in byte order.
+        let mut order: Vec<usize> = (0..keys.len()).collect();
+        order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+        let t = Ty::data(shape, order.iter().map(|&i| types[i].clone()).collect());
+        let ordered: Vec<_> = order.iter().map(|&i| knowns[i].clone()).collect();
+        let k = Knowledge {
+            hint: Ty::data(shape, ordered.iter().map(|k| k.hint.clone()).collect()),
+            fact: Ty::data(shape, ordered.iter().map(|k| k.fact.clone()).collect()),
+        };
+        self.out.data_plans.insert(
+            (self.module, span),
+            DataPlan {
+                shape,
+                parts: order.iter().map(|&i| sources[i]).collect(),
+            },
+        );
+        (t, k)
+    }
+
     pub fn ctor_fields(&mut self, c: CtorRef, targs: &[Ty]) -> Vec<(Option<String>, Ty)> {
         let def = self.p.ty(c.ty);
         let map: HashMap<TyVarId, Ty> = def
@@ -2398,119 +2538,7 @@ impl<'a> Checker<'a> {
                 let t = self.ctor_value(*c);
                 (t, Knowledge::certain(self.ctor_known(*c)))
             }
-            ExprKind::Tuple(items) => {
-                // A part has the matching part of the expected type.
-                let shape = super::ShapeId::positional(items.len() as u32);
-                let data = expected.member(Head::Shape(shape));
-                let parts: Vec<_> = (0..items.len()).map(|i| data.part(i)).collect();
-                let (ts, ks) = items
-                    .iter()
-                    .zip(&parts)
-                    .map(|(x, p)| self.infer_k(x, p))
-                    .unzip();
-                (Ty::tuple(ts), Knowledge::tuple(ks))
-            }
-            ExprKind::Record { base, fields } => {
-                // Closed labelled data. A spread `..e` gives
-                // every key of `e`, whose known type has one data member.
-                if base.is_none() && fields.is_empty() {
-                    self.out.empty_records.insert((self.module, e.span));
-                }
-                let base_types = base
-                    .as_ref()
-                    .map(|b| (b, self.infer_k(b, &Knowledge::unknown())));
-                let base_shape = match &base_types {
-                    Some((b, (_, bk))) => {
-                        let data: Vec<_> = known::members(&bk.hint)
-                            .into_iter()
-                            .filter(|m| matches!(m.head(), Some(Head::Shape(_))))
-                            .collect();
-                        match (known::members(&bk.hint).len(), data.as_slice()) {
-                            (1, [Ty::Con(Head::Shape(shape), _, _)]) => Some(*shape),
-                            _ => {
-                                let k = display::show_known(&self.s, &bk.hint);
-                                self.error(
-                                    code::NEEDS_KNOWN_TYPE,
-                                    b.span,
-                                    format!(
-                                        "a spread `..e` needs a known type for `e` with exactly one member, which is data, but it has `{k}`"
-                                    ),
-                                );
-                                return (self.s.fresh(), Knowledge::unknown());
-                            }
-                        }
-                    }
-                    None => None,
-                };
-                let mut names = HashSet::new();
-                let mut given: Vec<(String, Ty, Knowledge)> = Vec::new();
-                let expected_data = match known::members(&expected.hint).as_slice() {
-                    [Ty::Con(Head::Shape(shape), _, _)] => {
-                        Some((*shape, expected.member(Head::Shape(*shape))))
-                    }
-                    _ => None,
-                };
-                for (name, value) in fields {
-                    if !names.insert(name.name.clone()) {
-                        self.error(
-                            code::DUPLICATE_RECORD_LABEL,
-                            name.span,
-                            format!("the record label `{}` is repeated", name.name),
-                        );
-                    }
-                    let expected_field = match &expected_data {
-                        Some((shape, xs)) => shape
-                            .label_index(&name.name)
-                            .map_or_else(Knowledge::unknown, |i| xs.part(i)),
-                        None => Knowledge::unknown(),
-                    };
-                    let (ty, known) = self.infer_k(value, &expected_field);
-                    if !given.iter().any(|(g, _, _)| *g == name.name) {
-                        given.push((name.name.clone(), ty, known));
-                    }
-                }
-                let (mut keys, mut types, mut knowns): (
-                    Vec<Option<String>>,
-                    Vec<Ty>,
-                    Vec<Knowledge>,
-                ) = (Vec::new(), Vec::new(), Vec::new());
-                if let (Some(shape), Some((b, (bt, bk)))) = (base_shape, &base_types) {
-                    let parts: Vec<Ty> = (0..shape.len()).map(|_| self.s.fresh()).collect();
-                    self.sub(bt, &Ty::data(shape, parts.clone()), b.span);
-                    let kparts: Vec<_> = (0..shape.len()).map(|i| bk.part(i)).collect();
-                    for ((key, t), k) in shape.keys().into_iter().zip(parts).zip(kparts) {
-                        if key
-                            .as_ref()
-                            .is_some_and(|l| given.iter().any(|(g, _, _)| g == l))
-                        {
-                            continue;
-                        }
-                        keys.push(key);
-                        types.push(t);
-                        knowns.push(k);
-                    }
-                }
-                for (label, t, k) in given {
-                    keys.push(Some(label));
-                    types.push(t);
-                    knowns.push(k);
-                }
-                let positions = keys.iter().filter(|k| k.is_none()).count() as u32;
-                let shape = super::ShapeId::new(positions, keys.iter().flatten().cloned());
-                // Canonical order: positions, then labels in byte order.
-                let mut order: Vec<usize> = (0..keys.len()).collect();
-                order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
-                let t = Ty::data(shape, order.iter().map(|&i| types[i].clone()).collect());
-                let ordered: Vec<_> = order.iter().map(|&i| knowns[i].clone()).collect();
-                let k = Knowledge {
-                    hint: Ty::data(shape, ordered.iter().map(|k| k.hint.clone()).collect()),
-                    fact: Ty::data(shape, ordered.iter().map(|k| k.fact.clone()).collect()),
-                };
-                self.out
-                    .data_shapes
-                    .insert((self.module, e.span), (shape, base_shape));
-                (t, k)
-            }
+            ExprKind::Data(items) => self.data(items, e.span, expected),
             ExprKind::List { items, rest } => {
                 let head = Head::Named(TypeRef::Builtin(BuiltinType::List));
                 let (item_exp, list_exp) = match known::members(&expected.hint).as_slice() {
@@ -4590,8 +4618,8 @@ fn row_parameters(p: &Program) -> HashMap<TypeId, Vec<Mode>> {
                     walk(x, Mode::Env, params, acc, table);
                 }
             }
-            TypeKind::Tuple(ts) => {
-                for x in ts {
+            TypeKind::Data(items) => {
+                for (_, x) in items {
                     walk(x, Mode::Value, params, acc, table);
                 }
             }
@@ -4746,11 +4774,9 @@ fn walk_variance(
                 }
             }
         }
-        TypeKind::Tuple(ts) | TypeKind::Union(ts) | TypeKind::Inter(ts) => {
-            ts.iter().for_each(|a| go(a, v, acc))
-        }
-        TypeKind::Record { fields } => {
-            for (_, field) in fields {
+        TypeKind::Union(ts) | TypeKind::Inter(ts) => ts.iter().for_each(|a| go(a, v, acc)),
+        TypeKind::Data(items) => {
+            for (_, field) in items {
                 go(field, v, acc);
             }
         }
@@ -4814,11 +4840,7 @@ fn has_no_effect(e: &Expr) -> bool {
         | ExprKind::Name(_)
         | ExprKind::Fn(_) => true,
         ExprKind::Multi(groups) => groups.iter().all(|g| has_no_effect(&g.value)),
-        ExprKind::Tuple(items) => items.iter().all(has_no_effect),
-        ExprKind::Record { base, fields } => {
-            base.as_deref().is_none_or(has_no_effect)
-                && fields.iter().all(|(_, value)| has_no_effect(value))
-        }
+        ExprKind::Data(items) => items.iter().all(|i| has_no_effect(i.value())),
         ExprKind::List { items, rest } => {
             items.iter().all(has_no_effect) && rest.as_deref().is_none_or(has_no_effect)
         }

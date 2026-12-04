@@ -515,11 +515,9 @@ pub enum TypeKind {
     Var(TyVarId),
     /// `_`.
     Hole,
-    Tuple(Vec<Type>),
-    /// Closed labelled data: `(name = String, age = Int)`.
-    Record {
-        fields: Vec<(Ident, Type)>,
-    },
+    /// Closed data: `(Int, name = String)`. The items are as written,
+    /// positions first; a label is `Some`.
+    Data(Vec<(Option<Ident>, Type)>),
     Fn {
         params: Vec<FnParamType>,
         ret: Box<Type>,
@@ -606,11 +604,8 @@ pub enum ExprKind {
     Float(f64),
     String(String),
     Name(ValueRef),
-    Tuple(Vec<Expr>),
-    Record {
-        base: Option<Box<Expr>>,
-        fields: Vec<(Ident, Expr)>,
-    },
+    /// `(e, name = e, ..e)`: the items in the order written.
+    Data(Vec<DataItem>),
     List {
         items: Vec<Expr>,
         rest: Option<Box<Expr>>,
@@ -664,6 +659,28 @@ pub enum ExprKind {
 pub struct Arg {
     pub label: Option<Ident>,
     pub value: Expr,
+}
+
+/// One item of written data: the next position, a label, or a spread.
+#[derive(Clone, Debug)]
+pub enum DataItem {
+    Pos(Expr),
+    Label(Ident, Expr),
+    Spread(Expr),
+}
+
+impl DataItem {
+    pub fn value(&self) -> &Expr {
+        match self {
+            DataItem::Pos(e) | DataItem::Label(_, e) | DataItem::Spread(e) => e,
+        }
+    }
+
+    pub fn value_mut(&mut self) -> &mut Expr {
+        match self {
+            DataItem::Pos(e) | DataItem::Label(_, e) | DataItem::Spread(e) => e,
+        }
+    }
 }
 
 /// One shape group of a multi-shape function value. The value is the name
@@ -869,7 +886,6 @@ pub fn walk_type(t: &Type, f: &mut impl FnMut(&Type)) {
     f(t);
     match &t.kind {
         TypeKind::Named { args, .. }
-        | TypeKind::Tuple(args)
         | TypeKind::Union(args)
         | TypeKind::Inter(args)
         | TypeKind::Diff(args) => {
@@ -877,9 +893,9 @@ pub fn walk_type(t: &Type, f: &mut impl FnMut(&Type)) {
                 walk_type(t, f);
             }
         }
-        TypeKind::Record { fields } => {
-            for (_, field) in fields {
-                walk_type(field, f);
+        TypeKind::Data(items) => {
+            for (_, t) in items {
+                walk_type(t, f);
             }
         }
         TypeKind::Fn {
@@ -1032,12 +1048,8 @@ pub fn children<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
             | ExprKind::String(_)
             | ExprKind::Name(_)
             | ExprKind::Error => {}
-            ExprKind::Tuple(xs) => xs.iter().for_each(|x| f(Node::Expr(x))),
+            ExprKind::Data(items) => items.iter().for_each(|i| f(Node::Expr(i.value()))),
             ExprKind::Multi(groups) => groups.iter().for_each(|g| f(Node::Expr(&g.value))),
-            ExprKind::Record { base, fields } => {
-                base.iter().for_each(|x| f(Node::Expr(x)));
-                fields.iter().for_each(|(_, x)| f(Node::Expr(x)));
-            }
             ExprKind::List { items, rest } => items
                 .iter()
                 .chain(rest.as_deref())
@@ -1226,17 +1238,9 @@ pub fn binding_types(b: &Binding, f: &mut impl FnMut(&Type)) {
                     expr(&c.body, f);
                 }
             }
-            ExprKind::Tuple(ts) => {
-                for e in ts {
-                    expr(e, f);
-                }
-            }
-            ExprKind::Record { base, fields } => {
-                if let Some(base) = base {
-                    expr(base, f);
-                }
-                for (_, value) in fields {
-                    expr(value, f);
+            ExprKind::Data(items) => {
+                for i in items {
+                    expr(i.value(), f);
                 }
             }
             ExprKind::List { items, rest } => {
@@ -1331,22 +1335,14 @@ pub fn visit_expr_mut(e: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> bool) {
         }
     }
     match &mut e.kind {
-        ExprKind::Tuple(xs) => {
-            for x in xs {
-                visit_expr_mut(x, visit);
+        ExprKind::Data(items) => {
+            for i in items {
+                visit_expr_mut(i.value_mut(), visit);
             }
         }
         ExprKind::Multi(groups) => {
             for g in groups {
                 visit_expr_mut(&mut g.value, visit);
-            }
-        }
-        ExprKind::Record { base, fields } => {
-            if let Some(x) = base {
-                visit_expr_mut(x, visit);
-            }
-            for (_, x) in fields {
-                visit_expr_mut(x, visit);
             }
         }
         ExprKind::List { items, rest } => {

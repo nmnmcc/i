@@ -781,14 +781,13 @@ impl<'a> Query<'a> {
                     .to_string()
             }
             TypeKind::Hole | TypeKind::Error => "_".into(),
-            TypeKind::Tuple(parts) => {
-                let parts: Vec<String> = parts.iter().map(|a| self.show_type(a)).collect();
-                format!("({})", parts.join(", "))
-            }
-            TypeKind::Record { fields } => {
-                let parts: Vec<String> = fields
+            TypeKind::Data(items) => {
+                let parts: Vec<String> = items
                     .iter()
-                    .map(|(name, ty)| format!("{} : {}", name.name, self.show_type(ty)))
+                    .map(|(label, ty)| match label {
+                        Some(name) => format!("{} = {}", name.name, self.show_type(ty)),
+                        None => self.show_type(ty),
+                    })
                     .collect();
                 format!("({})", parts.join(", "))
             }
@@ -2082,12 +2081,11 @@ impl Walk<'_> {
                 self.occ.push((last_word(self.text, t.span), target));
             }
             TypeKind::Lit(_) | TypeKind::Hole | TypeKind::Error => {}
-            TypeKind::Tuple(ts)
-            | TypeKind::Union(ts)
-            | TypeKind::Inter(ts)
-            | TypeKind::Diff(ts) => ts.iter().for_each(|a| self.ty(a)),
-            TypeKind::Record { fields } => {
-                for (_, field) in fields {
+            TypeKind::Union(ts) | TypeKind::Inter(ts) | TypeKind::Diff(ts) => {
+                ts.iter().for_each(|a| self.ty(a))
+            }
+            TypeKind::Data(items) => {
+                for (_, field) in items {
                     self.ty(field);
                 }
             }
@@ -2147,15 +2145,7 @@ impl Walk<'_> {
                 };
                 self.qualified(e.span, span, t);
             }
-            ExprKind::Tuple(xs) => xs.iter().for_each(|x| self.expr(x)),
-            ExprKind::Record { base, fields } => {
-                if let Some(base) = base {
-                    self.expr(base);
-                }
-                for (_, value) in fields {
-                    self.expr(value);
-                }
-            }
+            ExprKind::Data(items) => items.iter().for_each(|i| self.expr(i.value())),
             ExprKind::List { items, rest } => {
                 items.iter().for_each(|x| self.expr(x));
                 if let Some(r) = rest {
@@ -2354,15 +2344,7 @@ impl Scope<'_> {
                     self.expr(&c.body);
                 }
             }
-            ExprKind::Tuple(xs) => xs.iter().for_each(|x| self.expr(x)),
-            ExprKind::Record { base, fields } => {
-                if let Some(base) = base {
-                    self.expr(base);
-                }
-                for (_, value) in fields {
-                    self.expr(value);
-                }
-            }
+            ExprKind::Data(items) => items.iter().for_each(|i| self.expr(i.value())),
             ExprKind::List { items, rest } => {
                 items.iter().for_each(|x| self.expr(x));
                 if let Some(r) = rest {

@@ -15,7 +15,7 @@ show = (x) { core.inspect(x) }
 
 User = (name = String, age = Int)
 
-Point = (Int, Int, label = String)
+Point = (Int, Int, String)
 
 Some(A) = (A)
 None = ()
@@ -99,10 +99,10 @@ test("constructors", () {
 	u |> (User(name = n, ..)) { check(n <> name, "annann") }
 	u |> (User(..)) { check("any", "any") }
 	u |> (User(age = age : Int, name = name : String)) { check(name, "ann") }
-	Point(1, 2, label = "p") |> (Point(x, y, label = label)) {
+	Point(1, 2, "p") |> (Point(x, y, label)) {
 		check(show((x, y, label)), "(1, 2, \"p\")")
 	}
-	Point(1, 2, label = "p") |> (Point(1, _, ..)) { () } & (_) { panic("no") }
+	Point(1, 2, "p") |> (Point(1, _, ..)) { () } & (_) { panic("no") }
 	Some(Some(3)) |>
 		(Some(None())) { panic("no") }
 		& (Some(Some(n))) { check(show(n), "3") }

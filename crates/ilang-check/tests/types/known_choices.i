@@ -44,8 +44,8 @@ both = (r : Result(T, T)) {
 		& (_) { B(g = "b") }
 }
 
-P = (Int, f = Int)
+P = (n = Int, f = Int)
 Q = (g = String)
 U = P | Q
 
-both_subject = (v : U) { v |> (P(1, ..) | P(2, ..)) { v.f } & (_) { 0 } }
+both_subject = (v : U) { v |> (P(n = n : 1, ..) | P(n = n : 2, ..)) { v.f } & (_) { 0 } }

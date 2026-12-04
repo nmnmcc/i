@@ -1,6 +1,7 @@
 //! The syntax of i: tokens, the line rule, the parser, the AST, and a printer.
 
 pub mod ast;
+pub mod data_group;
 pub mod deep;
 pub mod facts;
 pub mod format;
@@ -158,7 +159,7 @@ pub enum Code {
     BadSpread,
     BadPattern,
     ArrowTail,
-    ArgOrder,
+    MixedItems,
     PipeTarget,
     TypeGroupBreak,
     RecordReserved,
@@ -187,7 +188,7 @@ impl Code {
             Code::BadSpread => "E0107",
             Code::BadPattern => "E0108",
             Code::ArrowTail => "E0109",
-            Code::ArgOrder => "E0110",
+            Code::MixedItems => "E0110",
             Code::PipeTarget => "E0111",
             Code::TypeGroupBreak => "E0112",
             Code::RecordReserved => "E0114",

@@ -12,8 +12,8 @@ area =
 	& (w : Float, h : Float) -> Float { w *. h }
 
 connect =
-	(host : String) -> String { connect(host, port = 80) }
-	& (host : String, port = p : Int) -> String { "\(host):\(core.inspect(p))" }
+	(host : String) -> String { connect(host = host, port = 80) }
+	& (host = h : String, port = p : Int) -> String { "\(h):\(core.inspect(p))" }
 
 fs = [area]
 
@@ -36,7 +36,7 @@ main = () <- (io : Io) {
 	)
 	c = first([connect], connect)
 	io.print(c("a.com"))
-	io.print(c("b.com", port = 8080))
+	io.print(c(host = "b.com", port = 8080))
 	io.print(core.inspect(f))
 	io.print(core.inspect(c))
 	io.print(core.inspect(f == f))

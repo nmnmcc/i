@@ -302,13 +302,8 @@ fn refs(e: &hir::Expr, out: &mut Refs) {
         hir::ExprKind::Name(hir::ValueRef::Def(d)) => {
             out.defs.insert(*d);
         }
-        hir::ExprKind::Tuple(ts) | hir::ExprKind::List { items: ts, .. } => {
-            ts.iter().for_each(|t| refs(t, out))
-        }
-        hir::ExprKind::Record { base, fields } => {
-            base.iter().for_each(|b| refs(b, out));
-            fields.iter().for_each(|(_, v)| refs(v, out));
-        }
+        hir::ExprKind::List { items: ts, .. } => ts.iter().for_each(|t| refs(t, out)),
+        hir::ExprKind::Data(items) => items.iter().for_each(|i| refs(i.value(), out)),
         hir::ExprKind::BitArray(segs) => segs.iter().for_each(|s| refs(&s.value, out)),
         hir::ExprKind::Block(b) => refs_block(b, out),
         hir::ExprKind::Fn(f) => {

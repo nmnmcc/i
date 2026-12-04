@@ -32,9 +32,9 @@ main = () {
 	// Conjunctions bind the field value; the label binds no name.
 	(field = whole = (x, y)) = (field = (4, 5))
 	assert((whole, x, y) == ((4, 5), 4, 5))
-	// Positions precede labels; discards add no hidden binders.
-	(a, z = _, b = b) = (..(1), b = 2, z = 3)
-	assert((a, b) == (1, 2))
+	// Discards add no hidden binders.
+	(z = _, b = b) = (b = 2, z = 3)
+	assert(b == 2)
 	// Known facts flow through keyed parts to later key reads.
 	(item = item) = (item = (answer = 42))
 	assert(item.answer == 42)

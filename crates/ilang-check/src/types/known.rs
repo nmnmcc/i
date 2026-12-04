@@ -42,14 +42,6 @@ impl Knowledge {
         }
     }
 
-    pub fn tuple(parts: Vec<Self>) -> Self {
-        let (hints, facts) = parts.into_iter().map(|k| (k.hint, k.fact)).unzip();
-        Self {
-            hint: Ty::tuple(hints),
-            fact: Ty::tuple(facts),
-        }
-    }
-
     pub fn member(&self, h: Head) -> Self {
         self.map(|t| member(t, Some(h)).unwrap_or(Ty::Top))
     }
@@ -278,11 +270,10 @@ impl Checker<'_> {
                 .unwrap_or(Ty::Top),
             TypeKind::Of { value, site, .. } => self.read_shape(*value, *site),
             TypeKind::Hole | TypeKind::Error => Ty::Top,
-            TypeKind::Tuple(ts) => Ty::tuple(ts.iter().map(go).collect()),
-            TypeKind::Record { fields } => Ty::record(
-                fields
+            TypeKind::Data(items) => Ty::data_items(
+                items
                     .iter()
-                    .map(|(name, ty)| (name.name.clone(), go(ty)))
+                    .map(|(label, ty)| (super::label_name(label), go(ty)))
                     .collect(),
             ),
             TypeKind::Fn {
@@ -758,7 +749,7 @@ impl Checker<'_> {
     pub fn written_known(&self, e: &Expr) -> Ty {
         enum Task<'a> {
             Visit(&'a Expr),
-            Tuple(usize),
+            Data(Vec<Option<String>>),
         }
         let mut todo = vec![Task::Visit(e)];
         let mut values = Vec::new();
@@ -788,9 +779,19 @@ impl Checker<'_> {
                             ilang_syntax::ast::UnOp::Neg => BuiltinType::Int,
                             ilang_syntax::ast::UnOp::NegFloat => BuiltinType::Float,
                         })),
-                        ExprKind::Tuple(items) => {
-                            todo.push(Task::Tuple(items.len()));
-                            todo.extend(items.iter().rev().map(Task::Visit));
+                        ExprKind::Data(items)
+                            if !items.iter().any(|i| matches!(i, DataItem::Spread(_))) =>
+                        {
+                            todo.push(Task::Data(
+                                items
+                                    .iter()
+                                    .map(|i| match i {
+                                        DataItem::Label(l, _) => Some(l.name.clone()),
+                                        _ => None,
+                                    })
+                                    .collect(),
+                            ));
+                            todo.extend(items.iter().rev().map(|i| Task::Visit(i.value())));
                         }
                         ExprKind::Block(b) => match b.stmts.as_slice() {
                             [Stmt::Expr(x)] => todo.push(Task::Visit(x)),
@@ -800,9 +801,9 @@ impl Checker<'_> {
                         _ => values.push(Ty::Top),
                     }
                 }
-                Task::Tuple(n) => {
-                    let parts = values.split_off(values.len() - n);
-                    values.push(Ty::tuple(parts));
+                Task::Data(keys) => {
+                    let parts = values.split_off(values.len() - keys.len());
+                    values.push(Ty::data_items(keys.into_iter().zip(parts).collect()));
                 }
             }
         }

@@ -133,7 +133,7 @@ fn several_positions() {
 #[test]
 fn shape_groups() {
     let text = shown(
-        "area = (r : Float) { r } & (w : Float, h : Float) { w *. h }\n\nopen = (host : String, port = p : Int, addr = a : String) { p }\n",
+        "area = (r : Float) { r } & (w : Float, h : Float) { w *. h }\n\nopen = (host = h : String, port = p : Int, addr = a : String) { p }\n",
     );
     let bindings: Vec<&str> = text
         .lines()
@@ -150,11 +150,11 @@ fn shape_groups() {
         "{text}"
     );
     assert!(
-        bindings[3].starts_with("open%g0 = (host: String, a: String, p: Int)"),
+        bindings[3].starts_with("open%g0 = (a: String, h: String, p: Int)"),
         "{text}"
     );
     assert!(
-        bindings[4].starts_with("open = %multi(1,addr,port: open%g0)"),
+        bindings[4].starts_with("open = %multi(0,addr,host,port: open%g0)"),
         "{text}"
     );
     // A chain that is not bound to a name has its group functions in place.

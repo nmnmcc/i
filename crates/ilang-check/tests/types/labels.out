@@ -28,8 +28,8 @@ wins_value : Int
 direct : String
 37:16: error[E0507]: an argument by label may only be given to a constructor; give the arguments of a function by position
 37:16: error[E0507]: the function has no parameter with the label `height`
-39:19: error[E0507]: an argument by label may only be given to a constructor; give the arguments of a function by position
-39:19: error[E0507]: the parameter `name` gets more than one argument
+39:14: error[E0507]: an argument by label may only be given to a constructor; give the arguments of a function by position
+39:26: error[E0507]: the parameter `name` gets more than one argument
 41:11: error[E0501]: `("b")` is not a subtype of `(String, Int)` (the type at 41:11 needs it)
 46:7: error[E0510]: the constructor has no field with the label `n`
 46:10: error[E0510]: the constructor has no field with the label `a`

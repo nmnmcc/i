@@ -160,10 +160,6 @@ pub(crate) fn function_result(d: &Datum) -> R<ResultPart> {
     Ok(ResultPart { ret, needs })
 }
 
-fn params_of(items: &[Datum]) -> R<Vec<PItem>> {
-    items.iter().map(pitem_of).collect()
-}
-
 /// A pattern; the parameter part `(, …)` of a function when its items have
 /// alternatives; or the guard form `(? (, …) g)`.
 pub(crate) fn pattern_part(d: &Datum) -> R<PatternPart> {

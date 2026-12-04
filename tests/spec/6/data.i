@@ -22,7 +22,6 @@ Shape = Circle | Rect | Square
 
 Pair(A, B) = (A, B)
 
-Point = (Int, Int, label = String)
 
 test("tuples", () {
 	t = (1, "two", (3.0, [4]))
@@ -57,9 +56,6 @@ test("custom", () {
 	renamed = User(..u, name = "bob", age = 1)
 	check(show(renamed), "User(age = 1, name = \"bob\")")
 	check(show(Pair(1, "x")), "Pair(1, \"x\")")
-	p = Point(1, 2, label = "p")
-	check(p.label, "p")
-	check(show(Point(..p, label = "q")), "Point(1, 2, label = \"q\")")
 })
 
 Wide = (width = Float, depth = Float)
