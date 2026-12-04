@@ -37,7 +37,7 @@
 #   CHECKS_TEST_TARGETS=...   for CHECKS_TEST_GROUP=targets: `<crate>:<target>` words,
 #                             crate ilang-check or ilang-cli; target `lib`, `bin`, `doc`,
 #                             or the name of a file of the crate's tests/
-#   CHECKS_TEST_BINARIES=1    rust-test runs the test binaries that scripts/ci/test-binaries
+#   CHECKS_TEST_BINARIES=1    rust-test runs the test binaries that scripts/ci/prebuilt-tests
 #                             built in another job, and compiles nothing (groups targets
 #                             and spec-K/N only)
 #   CHECKS_BUDGET=seconds     the time budget of one shard, exported for the shard tooling
@@ -165,7 +165,7 @@ test-targets() {
 }
 
 # CHECKS_TEST_BINARIES=1: the test binaries are the ones that
-# `scripts/ci/test-binaries build` made and another job unpacked at the root
+# `scripts/ci/prebuilt-tests build` made and another job unpacked at the root
 # (target/test-binaries.json lists them), so nothing is compiled. Only the
 # groups of the planned shards take it.
 prebuilt-tests() {
@@ -176,9 +176,9 @@ prebuilt-tests() {
   case "${CHECKS_TEST_GROUP:-}" in
     targets)
       read -r -a words <<<"${CHECKS_TEST_TARGETS:-}"
-      python3 -I scripts/ci/test-binaries run "${words[@]}"
+      python3 -I scripts/ci/prebuilt-tests run "${words[@]}"
       ;;
-    spec-*/*) I_SPEC_SHARD="${CHECKS_TEST_GROUP#spec-}" python3 -I scripts/ci/test-binaries run ilang-cli:spec -- --test-threads=1 ;;
+    spec-*/*) I_SPEC_SHARD="${CHECKS_TEST_GROUP#spec-}" python3 -I scripts/ci/prebuilt-tests run ilang-cli:spec -- --test-threads=1 ;;
     *) echo "checks: CHECKS_TEST_BINARIES=1 needs CHECKS_TEST_GROUP=targets or spec-K/N" >&2; exit 2 ;;
   esac
 }

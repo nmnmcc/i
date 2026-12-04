@@ -159,7 +159,7 @@ def assert_test_targets_registered(table, path):
 
 
 # The keys that no shard runs. The doc tests are not test binaries: the job
-# that builds the test binaries runs them (scripts/ci/test-binaries).
+# that builds the test binaries runs them (scripts/ci/prebuilt-tests).
 DOC_KEY = 'doc'
 
 
