@@ -32,6 +32,8 @@ planned with an empty matrix.
 """
 
 import argparse
+import importlib.machinery
+import importlib.util
 import json
 import re
 import subprocess
@@ -129,24 +131,31 @@ REGISTERED_TARGET_SETS = (
 UNPLANNED_TARGETS = frozenset({'spec'})
 
 
-def assert_test_targets_registered(table, path):
-    """Every test target of the two crates must have a key in its set.
+def crate_keys(crate):
+    """The test binaries of a crate (`lib`, `doc`, `bin:<name>`, `test:<name>`),
+    from scripts/ci/refresh-costs, which writes the key lists from it."""
+    loader = importlib.machinery.SourceFileLoader('refresh_costs', str(ROOT / 'scripts/ci/refresh-costs'))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module.crate_keys(crate)
 
-    The shards are planned from the key lists, so a target without a key never
+
+def assert_test_targets_registered(table, path):
+    """Every test binary of the two crates (its library, its doc tests, its
+    binaries and each file of tests/) must have a key in its set.
+
+    The shards are planned from the key lists, so a binary without a key never
     runs: the gate stays green while a test is dead. When this fails, run
     `scripts/ci/refresh-costs --sync-keys` and commit the table.
     """
     sets = table.get('sets', {})
     missing = []
     for crate, set_name in REGISTERED_TARGET_SETS:
-        keys = {
-            k[5:]
-            for k in sets.get(set_name, {}).get('keys', [])
-            if k.startswith('test:')
-        }
-        real = {p.stem for p in (ROOT / 'crates' / crate / 'tests').glob('*.rs')}
-        for name in sorted(real - keys - UNPLANNED_TARGETS):
-            missing.append(f'{set_name}: crates/{crate}/tests/{name}.rs')
+        keys = set(sets.get(set_name, {}).get('keys', []))
+        unplanned = {'test:' + name for name in UNPLANNED_TARGETS}
+        for key in crate_keys(crate):
+            if key not in keys and key not in unplanned:
+                missing.append(f'{set_name}: {key} of crates/{crate}')
     if missing:
         sys.exit(
             f'plan: {path}: test target(s) are never planned; run '
