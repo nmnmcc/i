@@ -43,6 +43,9 @@
 #   CHECKS_TEST_TARGETS=...   for CHECKS_TEST_GROUP=targets: `<crate>:<target>` words,
 #                             crate ilang-check or ilang-cli; target `lib`, `bin`, `doc`,
 #                             or the name of a file of the crate's tests/
+#   CHECKS_TEST_BINARIES=1    rust-test runs the test binaries that scripts/ci/prebuilt-tests
+#                             built in another job, and compiles nothing (groups targets
+#                             and spec-K/N only)
 #   CHECKS_BUDGET=seconds     the time budget of one shard, exported for the shard tooling
 #                             (i-shard --budget); default 270
 #
@@ -242,7 +245,30 @@ test-targets() {
   return "$status"
 }
 
+# CHECKS_TEST_BINARIES=1: the test binaries are the ones that
+# `scripts/ci/prebuilt-tests build` made and another job unpacked at the root
+# (target/test-binaries.json lists them), so nothing is compiled. Only the
+# groups of the planned shards take it.
+prebuilt-tests() {
+  local words=()
+  # `cargo test` gets the dependencies before it runs a test, and a test may
+  # read them (ilang-cli's native tests run `cargo tree --offline`).
+  cargo fetch --locked
+  case "${CHECKS_TEST_GROUP:-}" in
+    targets)
+      read -r -a words <<<"${CHECKS_TEST_TARGETS:-}"
+      python3 -I scripts/ci/prebuilt-tests run "${words[@]}"
+      ;;
+    spec-*/*) I_SPEC_SHARD="${CHECKS_TEST_GROUP#spec-}" python3 -I scripts/ci/prebuilt-tests run ilang-cli:spec -- --test-threads=1 ;;
+    *) echo "checks: CHECKS_TEST_BINARIES=1 needs CHECKS_TEST_GROUP=targets or spec-K/N" >&2; exit 2 ;;
+  esac
+}
+
 rust-test() {
+  if [[ "${CHECKS_TEST_BINARIES:-}" = 1 ]]; then
+    prebuilt-tests
+    return
+  fi
   binaryen
   case "${CHECKS_TEST_GROUP:-}" in
     "") cargo test --workspace --locked ;;

@@ -44,7 +44,8 @@ env:
 #   changes   which inputs a pull request changes (scripts/ci/changes): the
 #             path filters rust, docs and editors. Every other event sets all
 #             three, so a push (main included) and a merge group always run
-#             the full gate.
+#             the full gate. The filter daily is set only for the daily run
+#             and a run started by hand: it runs the review corpus.
 #   plan      the shards of every sharded job, from the measured costs in
 #             ci/costs.json (scripts/ci/plan, which runs ilang-shard), and the
 #             list of jobs this run must have (expected.json).
@@ -65,12 +66,17 @@ env:
 #   snippet check, which reads every .md and .mdx file).
 #
 # The release `i` is built once, in `release`; std, std_workers, corpus and
-# docs download it. The Rust tests are sharded by test binary (CHECKS_TEST_GROUP=targets
+# docs download it. The test binaries of ilang-check and ilang-cli are built
+# once, in `tests` (scripts/ci/prebuilt-tests); the test shards download them
+# (CHECKS_TEST_BINARIES=1) and compile nothing. The Rust tests are sharded by test binary (CHECKS_TEST_GROUP=targets
 # and CHECKS_TEST_TARGETS, words `<crate>:<key>` of the cost table), the
 # spec suite, value types, the corpus and the site examples by k/N
 # (I_SPEC_SHARD, VALUE_TYPES_SHARD and VALUE_TYPES_SHARD_OF, CHECKS_SHARD).
 # Every matrix job runs at most plan.outputs.max_parallel (18, set in
 # scripts/ci/plan) of its shards at once.
+#
+# Every job that runs a tool gets Nix and devenv from ./.github/actions/devenv,
+# so all jobs use the same tools, those of devenv.nix.
 #
 # No job frees disk space any more: the step that deleted the runner's
 # preinstalled tools (about a minute per job) is gone from every job. This
@@ -87,8 +93,9 @@ env:
 # every run reads one set, main's.
 #
 # Swatinem/rust-cache keeps the built dependencies and the ccache objects of
-# Binaryen, by job and Cargo.lock. A run reads the caches of its own branch
-# and of main (GitHub's cache scoping).
+# Binaryen, by job and Cargo.lock, for the jobs that compile: plan, release,
+# tests, misc, budget and web. A run reads the caches of its own branch and of
+# main (GitHub's cache scoping).
 #
 # The action hashes the lockfiles itself and appends that hash after its restore
 # prefix, so a Cargo.lock change restores the previous artifacts and rebuilds
@@ -198,26 +205,7 @@ jobs:
         with:
           submodules: true
           fetch-tags: true
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-        with:
-          # Take paths that were built here before, such as the Rust toolchain
-          # of rust-overlay, from the cache instead of building them again.
-          extra-conf: |
-            always-allow-substitutes = true
-            # A substituter that answers 418/429 must fail here, at once: the
-            # default falls back to building the closure from source, which
-            # turns a rate limit into a long build that dies elsewhere.
-            # scripts/ci/retry-on recognises those signatures.
-            fallback = false
-      # Keeps the Nix store paths built in CI in the GitHub Actions cache. Only
-      # the Actions cache is used, not FlakeHub, and the daemon is pinned.
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        with:
-          use-gha-cache: enabled
-          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
-      # devenv 2.4.0, prebuilt in the binary cache of nixpkgs.
-      - name: Install devenv
-        run: ./scripts/ci/retry nix profile install github:NixOS/nixpkgs/e513db7b0a65def6f6e17bb55195dfe510871944#devenv
+      - uses: ./.github/actions/devenv
       - uses: ./.github/actions/rust-cache
         with:
           key: release
@@ -258,6 +246,46 @@ jobs:
           name: build (release i)
           id: ${{ github.job }}-${{ strategy.job-index }}
 
+  # The test binaries of ilang-check and ilang-cli, built once for every
+  # test shard (scripts/ci/prebuilt-tests): one archive with every test
+  # binary of the workspace and the debug `i` they run. The shards unpack
+  # it and compile nothing. The doc tests of the two crates are not
+  # binaries, so they run here.
+  tests:
+    name: build (test binaries)
+    needs: changes
+    if: fromJSON(needs.changes.outputs.changed).rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          fetch-tags: true
+      - uses: ./.github/actions/devenv
+      - uses: ./.github/actions/rust-cache
+        with:
+          key: tests
+          cmd-format: devenv shell -- {0}
+          cache-directories: ~/.cache/ccache
+          # Only main writes the caches (#132).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build the test binaries
+        run: ./scripts/ci/retry-on -- devenv shell -- python3 -I scripts/ci/prebuilt-tests build --archive "$RUNNER_TEMP/test-binaries.tar.zst"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-binaries
+          path: ${{ runner.temp }}/test-binaries.tar.zst
+          if-no-files-found: error
+          # Already zstd: a second compression only costs time.
+          compression-level: 0
+          overwrite: true
+          retention-days: 3
+      - uses: ./.github/actions/marker
+        with:
+          name: build (test binaries)
+          id: ${{ github.job }}-${{ strategy.job-index }}
+
   # The Rust lint and every crate but ilang-check and ilang-cli, whose tests
   # are sharded below. The lint runs only on a Rust change (or the snippets,
   # which read the .md files); the tests only on a Rust change.
@@ -273,21 +301,7 @@ jobs:
         with:
           submodules: true
           fetch-tags: true
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-        with:
-          extra-conf: |
-            always-allow-substitutes = true
-            # A substituter that answers 418/429 must fail here, at once: the
-            # default falls back to building the closure from source, which
-            # turns a rate limit into a long build that dies elsewhere.
-            # scripts/ci/retry-on recognises those signatures.
-            fallback = false
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        with:
-          use-gha-cache: enabled
-          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
-      - name: Install devenv
-        run: ./scripts/ci/retry nix profile install github:NixOS/nixpkgs/e513db7b0a65def6f6e17bb55195dfe510871944#devenv
+      - uses: ./.github/actions/devenv
       - uses: ./.github/actions/rust-cache
         with:
           key: test-rest
@@ -344,21 +358,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: true
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-        with:
-          extra-conf: |
-            always-allow-substitutes = true
-            # A substituter that answers 418/429 must fail here, at once: the
-            # default falls back to building the closure from source, which
-            # turns a rate limit into a long build that dies elsewhere.
-            # scripts/ci/retry-on recognises those signatures.
-            fallback = false
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        with:
-          use-gha-cache: enabled
-          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
-      - name: Install devenv
-        run: ./scripts/ci/retry nix profile install github:NixOS/nixpkgs/e513db7b0a65def6f6e17bb55195dfe510871944#devenv
+      - uses: ./.github/actions/devenv
       - uses: ./.github/actions/rust-cache
         with:
           key: budget
@@ -387,7 +387,7 @@ jobs:
   # (set ilang-check-tests).
   check_tests:
     name: ${{ matrix.display }}
-    needs: plan
+    needs: [plan, tests]
     if: fromJSON(needs.plan.outputs.changed).rust
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -397,6 +397,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.check_tests) }}
     env:
+      CHECKS_TEST_BINARIES: 1
       CHECKS_TEST_GROUP: targets
       CHECKS_TEST_TARGETS: ${{ matrix.targets }}
       CHECKS_SHARD: ${{ matrix.shard }}
@@ -404,31 +405,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
           fetch-tags: true
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: ./.github/actions/devenv
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          extra-conf: |
-            always-allow-substitutes = true
-            # A substituter that answers 418/429 must fail here, at once: the
-            # default falls back to building the closure from source, which
-            # turns a rate limit into a long build that dies elsewhere.
-            # scripts/ci/retry-on recognises those signatures.
-            fallback = false
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        with:
-          use-gha-cache: enabled
-          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
-      - name: Install devenv
-        run: ./scripts/ci/retry nix profile install github:NixOS/nixpkgs/e513db7b0a65def6f6e17bb55195dfe510871944#devenv
-      - uses: ./.github/actions/rust-cache
-        with:
-          # The shards build the same crate, so they share one cache; the
-          # first shard writes it.
-          key: test-check
-          cmd-format: devenv shell -- {0}
-          cache-directories: ~/.cache/ccache
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          name: test-binaries
+          path: ${{ runner.temp }}
+      - name: Unpack the test binaries
+        run: tar --use-compress-program 'zstd -d --long=31' -xf "$RUNNER_TEMP/test-binaries.tar.zst"
       - name: Run the Rust tests
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks rust-test
       - uses: ./.github/actions/marker
@@ -439,7 +423,7 @@ jobs:
   # ilang-check's value_types, sharded by case (set value-type-cases).
   value_types:
     name: ${{ matrix.display }}
-    needs: plan
+    needs: [plan, tests]
     if: fromJSON(needs.plan.outputs.changed).rust
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -449,6 +433,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.value_types) }}
     env:
+      CHECKS_TEST_BINARIES: 1
       CHECKS_TEST_GROUP: targets
       CHECKS_TEST_TARGETS: ${{ matrix.targets }}
       CHECKS_SHARD: ${{ matrix.shard }}
@@ -458,29 +443,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
           fetch-tags: true
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: ./.github/actions/devenv
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          extra-conf: |
-            always-allow-substitutes = true
-            # A substituter that answers 418/429 must fail here, at once: the
-            # default falls back to building the closure from source, which
-            # turns a rate limit into a long build that dies elsewhere.
-            # scripts/ci/retry-on recognises those signatures.
-            fallback = false
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        with:
-          use-gha-cache: enabled
-          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
-      - name: Install devenv
-        run: ./scripts/ci/retry nix profile install github:NixOS/nixpkgs/e513db7b0a65def6f6e17bb55195dfe510871944#devenv
-      - uses: ./.github/actions/rust-cache
-        with:
-          key: test-value-types
-          cmd-format: devenv shell -- {0}
-          cache-directories: ~/.cache/ccache
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          name: test-binaries
+          path: ${{ runner.temp }}
+      - name: Unpack the test binaries
+        run: tar --use-compress-program 'zstd -d --long=31' -xf "$RUNNER_TEMP/test-binaries.tar.zst"
       - name: Run the Rust tests
         env:
           CHECKS_TIMINGS: ${{ runner.temp }}/timings.jsonl
@@ -503,7 +473,7 @@ jobs:
   # ilang-cli-tests).
   cli_tests:
     name: ${{ matrix.display }}
-    needs: plan
+    needs: [plan, tests]
     if: fromJSON(needs.plan.outputs.changed).rust
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -513,35 +483,21 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.cli_tests) }}
     env:
+      CHECKS_TEST_BINARIES: 1
       CHECKS_TEST_GROUP: targets
       CHECKS_TEST_TARGETS: ${{ matrix.targets }}
       CHECKS_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
           fetch-tags: true
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: ./.github/actions/devenv
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          extra-conf: |
-            always-allow-substitutes = true
-            # A substituter that answers 418/429 must fail here, at once: the
-            # default falls back to building the closure from source, which
-            # turns a rate limit into a long build that dies elsewhere.
-            # scripts/ci/retry-on recognises those signatures.
-            fallback = false
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        with:
-          use-gha-cache: enabled
-          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
-      - name: Install devenv
-        run: ./scripts/ci/retry nix profile install github:NixOS/nixpkgs/e513db7b0a65def6f6e17bb55195dfe510871944#devenv
-      - uses: ./.github/actions/rust-cache
-        with:
-          key: test-cli
-          cmd-format: devenv shell -- {0}
-          cache-directories: ~/.cache/ccache
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          name: test-binaries
+          path: ${{ runner.temp }}
+      - name: Unpack the test binaries
+        run: tar --use-compress-program 'zstd -d --long=31' -xf "$RUNNER_TEMP/test-binaries.tar.zst"
       - name: Run the Rust tests
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks rust-test
       - uses: ./.github/actions/marker
@@ -553,7 +509,7 @@ jobs:
   # from the plan (set spec-cases). The group spec-K/N of scripts/checks.
   spec:
     name: ${{ matrix.display }}
-    needs: plan
+    needs: [plan, tests]
     if: fromJSON(needs.plan.outputs.changed).rust
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -563,6 +519,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.spec) }}
     env:
+      CHECKS_TEST_BINARIES: 1
       CHECKS_TEST_GROUP: spec-${{ matrix.shard }}
       I_SPEC_SHARD: ${{ matrix.shard }}
       # The push/PR gate runs O0; the daily run compares O0 and O2.
@@ -570,29 +527,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
           fetch-tags: true
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+      - uses: ./.github/actions/devenv
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          extra-conf: |
-            always-allow-substitutes = true
-            # A substituter that answers 418/429 must fail here, at once: the
-            # default falls back to building the closure from source, which
-            # turns a rate limit into a long build that dies elsewhere.
-            # scripts/ci/retry-on recognises those signatures.
-            fallback = false
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        with:
-          use-gha-cache: enabled
-          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
-      - name: Install devenv
-        run: ./scripts/ci/retry nix profile install github:NixOS/nixpkgs/e513db7b0a65def6f6e17bb55195dfe510871944#devenv
-      - uses: ./.github/actions/rust-cache
-        with:
-          key: test-spec
-          cmd-format: devenv shell -- {0}
-          cache-directories: ~/.cache/ccache
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          name: test-binaries
+          path: ${{ runner.temp }}
+      - name: Unpack the test binaries
+        run: tar --use-compress-program 'zstd -d --long=31' -xf "$RUNNER_TEMP/test-binaries.tar.zst"
       - name: Run the spec suite
         env:
           CHECKS_TIMINGS: ${{ runner.temp }}/timings.jsonl
@@ -630,21 +572,7 @@ jobs:
         with:
           submodules: true
           fetch-tags: true
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-        with:
-          extra-conf: |
-            always-allow-substitutes = true
-            # A substituter that answers 418/429 must fail here, at once: the
-            # default falls back to building the closure from source, which
-            # turns a rate limit into a long build that dies elsewhere.
-            # scripts/ci/retry-on recognises those signatures.
-            fallback = false
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        with:
-          use-gha-cache: enabled
-          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
-      - name: Install devenv
-        run: ./scripts/ci/retry nix profile install github:NixOS/nixpkgs/e513db7b0a65def6f6e17bb55195dfe510871944#devenv
+      - uses: ./.github/actions/devenv
       - uses: ./.github/actions/rust-cache
         with:
           key: web
@@ -734,21 +662,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.std) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-        with:
-          extra-conf: |
-            always-allow-substitutes = true
-            # A substituter that answers 418/429 must fail here, at once: the
-            # default falls back to building the closure from source, which
-            # turns a rate limit into a long build that dies elsewhere.
-            # scripts/ci/retry-on recognises those signatures.
-            fallback = false
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        with:
-          use-gha-cache: enabled
-          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
-      - name: Install devenv
-        run: ./scripts/ci/retry nix profile install github:NixOS/nixpkgs/e513db7b0a65def6f6e17bb55195dfe510871944#devenv
+      - uses: ./.github/actions/devenv
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: i-release
@@ -792,21 +706,7 @@ jobs:
         include: ${{ fromJSON(needs.plan.outputs.std_workers) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-        with:
-          extra-conf: |
-            always-allow-substitutes = true
-            # A substituter that answers 418/429 must fail here, at once: the
-            # default falls back to building the closure from source, which
-            # turns a rate limit into a long build that dies elsewhere.
-            # scripts/ci/retry-on recognises those signatures.
-            fallback = false
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        with:
-          use-gha-cache: enabled
-          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
-      - name: Install devenv
-        run: ./scripts/ci/retry nix profile install github:NixOS/nixpkgs/e513db7b0a65def6f6e17bb55195dfe510871944#devenv
+      - uses: ./.github/actions/devenv
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: i-release
@@ -828,11 +728,12 @@ jobs:
           id: ${{ github.job }}-${{ strategy.job-index }}
 
   # The review corpus, k/N of its cases per shard; N from the plan (set
-  # corpus-cases).
+  # corpus-cases). Only in the daily run and a run started by hand (the
+  # filter `daily`): a pull request and a push to main do not run it.
   corpus:
     name: ${{ matrix.display }}
     needs: [plan, release]
-    if: fromJSON(needs.plan.outputs.changed).rust
+    if: fromJSON(needs.plan.outputs.changed).daily
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -849,19 +750,7 @@ jobs:
       CORPUS_BOUND_SCALE: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-        with:
-          extra-conf: |
-            always-allow-substitutes = true
-            # A substituter that answers 418/429 must fail here, at once: the
-            # default falls back to building the closure from source, which
-            # turns a rate limit into a long build that dies elsewhere.
-            # scripts/ci/retry-on recognises those signatures.
-            fallback = false
-      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
-        with:
-          use-gha-cache: enabled
-          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
+      - uses: ./.github/actions/devenv
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: i-release
@@ -904,7 +793,7 @@ jobs:
   # The one required check. See the comment at the top and scripts/ci/summary.
   summary:
     name: summary (required)
-    needs: [changes, plan, release, misc, budget, check_tests, value_types, cli_tests, spec, std, std_workers, corpus, web]
+    needs: [changes, plan, release, tests, misc, budget, check_tests, value_types, cli_tests, spec, std, std_workers, corpus, web]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
