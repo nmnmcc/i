@@ -118,6 +118,20 @@ Every push to main runs the full gate. A pull request runs the same gate except 
 a run is in its job summary. When a run fails, open the first red job in the
 summary and start there.
 
+When the merge queue is on, a pull request that is ready goes into the
+queue in place of being merged by hand. GitHub makes a merge group: a
+short-lived branch (`gh-readonly-queue/main/...`) with main and the pull
+requests of the group on it, which is the tree that will land. CI runs on
+it (the event `merge_group`) with the full gate, as for a push to main,
+whatever paths the pull requests change. When `summary (required)` passes,
+GitHub moves main to that tree; when it fails, the pull request comes out
+of the queue and the others are tested again without it. A merge group run
+is never cancelled by another run, and it does not write the Rust caches,
+because no other run can read them. So a pull request no longer needs to
+merge main in and run the gate again each time another one lands: it needs
+a green gate on its own changes, and the queue tests it on the newest
+main.
+
 ### Cost table
 
 `ci/costs.json` holds the measured seconds of every unit of every set. The
