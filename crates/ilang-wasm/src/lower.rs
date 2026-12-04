@@ -870,51 +870,33 @@ fn mark_later_entries(
     if later.is_empty() && tasks_types.is_empty() {
         return;
     }
-    let mut edges: std::collections::HashMap<DefId, BTreeSet<DefId>> =
-        std::collections::HashMap::new();
     let mut tasks = BTreeSet::new();
     for (mi, m) in program.modules.iter().enumerate() {
         let module = ModuleId(mi as u32);
         for b in &m.bindings {
-            let defs: BTreeSet<DefId> =
-                ilang_check::order::references(&b.binding.pattern, &b.binding.value)
-                    .into_iter()
-                    .map(|(d, _)| d)
-                    .collect();
             let needs_tasks = env_params(&b.binding).into_iter().any(|span| {
                 typed
                     .services
                     .get(&(module, span))
                     .is_some_and(|t| tasks_types.contains(t))
             });
-            for d in b.defs.iter().copied() {
-                edges.entry(d).or_default().extend(defs.iter().copied());
-                if needs_tasks {
-                    tasks.insert(d);
-                }
+            if needs_tasks {
+                tasks.extend(b.defs.iter().copied());
             }
         }
     }
+    // What each definition refers to, worked out once for all the entries.
+    let mut refers = HashMap::new();
     for (entry, stub) in stubs.iter_mut() {
         let Ok(stub) = stub else { continue };
-        let mut seen = BTreeSet::from([*entry]);
-        let mut queue = vec![*entry];
-        let mut found = false;
-        let mut found_tasks = false;
-        while let Some(d) = queue.pop() {
-            found |= later.contains(&d);
-            found_tasks |= tasks.contains(&d);
-            if found && found_tasks {
-                break;
-            }
-            if let Some(next) = edges.get(&d) {
-                for &n in next {
-                    if seen.insert(n) {
-                        queue.push(n);
-                    }
-                }
-            }
-        }
+        let reached = hir::reach([*entry], |d| {
+            refers
+                .entry(d)
+                .or_insert_with(|| hir::refers_to(program, d))
+                .clone()
+        });
+        let found = reached.iter().any(|d| later.contains(d));
+        let found_tasks = reached.iter().any(|d| tasks.contains(d));
         if found_tasks && !stub.tasks {
             stub.tasks = true;
             stub.is_async |= stub.target != platform::Target::Wasi;
@@ -1575,34 +1557,20 @@ impl<'a> Lowerer<'a> {
 
     /// Dependency closure of a selected root plus the initializers that every
     /// instance executes. An unused function does not create a host import.
-    fn tool_reachable(&self, target: DefId) -> HashSet<DefId> {
-        let mut seen = HashSet::new();
-        let mut work = vec![target];
+    fn tool_reachable(&self, target: DefId) -> BTreeSet<DefId> {
+        let mut roots = vec![target];
         for &binding in &self.program.order.init {
             if !self.included(binding.module) {
                 continue;
             }
             let b = &self.program.binding(binding).binding;
-            work.extend(
+            roots.extend(
                 ilang_check::order::references(&b.pattern, &b.value)
                     .into_iter()
                     .filter_map(|(d, inside)| (!b.direct || !inside).then_some(d)),
             );
         }
-        while let Some(id) = work.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            if let DefKind::Binding { binding, .. } = self.program.def(id).kind {
-                let b = &self.program.module(id.module).bindings[binding as usize].binding;
-                work.extend(
-                    ilang_check::order::references(&b.pattern, &b.value)
-                        .into_iter()
-                        .map(|(d, _)| d),
-                );
-            }
-        }
-        seen
+        hir::reachable(self.program, roots, |_| false)
     }
 
     /// `ilang_start`: the top-level values, each module after the modules it
