@@ -296,7 +296,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Gate G9 of docs/design/code-shape.md: no global state that changes in
       # the core crates and the host but the places on the allow list of
-      # scripts/check-shape (about 1 s, no build).
+      # scripts/check-shape, and no more allowed panics than
+      # scripts/check-shape-allows.json (about 1 s, no build). Clippy, in the
+      # lint step, denies the panics that have no allow.
       - name: Check the shape of the code
         if: fromJSON(needs.changes.outputs.changed).rust
         run: devenv shell -- ./scripts/checks shape

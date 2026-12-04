@@ -89,6 +89,11 @@ impl PartialEq for Datum {
 // call stack. Both copying quotes and disposing failed conversions must walk
 // the tree explicitly; a depth limit here would change the language contract.
 impl Clone for Datum {
+    #[allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "not yet total: datum clone has a root"
+    )]
     fn clone(&self) -> Self {
         enum Work<'a> {
             Visit(&'a Datum),
@@ -218,6 +223,10 @@ pub fn parse(source: &str) -> Result<Document, Vec<Diagnostic>> {
     parse_lexed(crate::lexer::lex_lisp(source))
 }
 
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn parse_lexed(lexed: crate::lexer::Lexed) -> Result<Document, Vec<Diagnostic>> {
     if !lexed.diagnostics.is_empty() {
         return Err(lexed.diagnostics);
@@ -274,6 +283,10 @@ impl Parser<'_> {
         &self.tokens[self.at]
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn datum(&mut self, mut quoted: bool) -> Result<Datum, Diagnostic> {
         enum Frame {
             Group {
@@ -402,6 +415,11 @@ impl Parser<'_> {
             }
         }
 
+        #[allow(
+            clippy::unreachable,
+            clippy::unwrap_used,
+            reason = "not yet total: a rule the types do not carry yet"
+        )]
         fn complete(frames: &mut Vec<Frame>, mut value: Datum, quoted: &mut bool) -> Option<Datum> {
             loop {
                 match frames.last_mut() {
@@ -496,6 +514,7 @@ impl Printable for syntax::Syntax {
     }
 }
 
+#[allow(clippy::expect_used, reason = "not yet total: writing to a String")]
 fn show_tree<T: Printable>(tree: &T) -> String {
     use std::fmt::Write;
     enum Task<'a, T> {

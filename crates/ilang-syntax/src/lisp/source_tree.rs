@@ -78,6 +78,10 @@ impl SourceTree {
         }
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: the source tree is not poisoned"
+    )]
     fn find(&self, span: Span, kind: Kind) -> Option<Syntax> {
         let mut module = self.module.lock().expect("the source tree is not poisoned");
         let mut find = Find {
@@ -114,6 +118,10 @@ impl SourceTree {
     }
 
     /// The written item with this span, as a datum (for its charge).
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: the source tree is not poisoned"
+    )]
     pub fn item_datum(&self, span: Span) -> Option<Datum> {
         let module = self.module.lock().expect("the source tree is not poisoned");
         let item: &Item = module.items.iter().find(|i| i.span.0 == span)?;
@@ -130,6 +138,10 @@ impl SourceTree {
 
     /// A written type definition, including a member absorbed into a sum
     /// by the transition lowering.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: the source tree is not poisoned"
+    )]
     pub fn definition(&self, name: &str) -> Option<(Item, Datum)> {
         let module = self.module.lock().expect("the source tree is not poisoned");
         let item = module.items.iter().find(|item| {
@@ -142,6 +154,10 @@ impl SourceTree {
 
     /// Visibility before sum members and their exports are absorbed into
     /// the sum item.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: the source tree is not poisoned"
+    )]
     pub fn definition_visibility(&self, name: &str) -> Option<(bool, bool)> {
         use crate::ast::{ItemKind, TypeKind, TypeRhs};
         let module = self.module.lock().expect("the source tree is not poisoned");

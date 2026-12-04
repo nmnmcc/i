@@ -67,6 +67,10 @@ pub fn compile(
 }
 
 /// [`compile`] for a caller that already owns a private copy of the graph.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub fn compile_owned(
     mut graph: ilang_package::PackageGraph,
     parsed: &[ilang_check::Parsed],

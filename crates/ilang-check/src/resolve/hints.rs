@@ -5,6 +5,10 @@ use super::*;
 
 /// Shared by ordinary resolution and the macro import-closure diagnostic.
 /// Only consult loaded modules; do not resolve or load any additional imports.
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub fn missing_module_message(
     graph: &PackageGraph,
     from: PackageId,
@@ -204,6 +208,10 @@ impl Resolver<'_> {
         missing_module_message(self.graph, here.package, here.kind, written)
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub(super) fn same_named_type_hint(&self, written: &Type) -> String {
         let TypeKind::Named {
             ty: TypeRef::Custom(id),

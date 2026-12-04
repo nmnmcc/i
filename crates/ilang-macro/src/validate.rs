@@ -10,6 +10,7 @@ use ilang_syntax::lisp::expansion;
 /// Checks all macro signatures and capabilities of one module under the full
 /// compiler environment available in item position. Dependencies must have
 /// completed expansion before this is called.
+#[allow(clippy::expect_used, reason = "not yet total: wrapper was appended")]
 pub fn module(
     graph: &PackageGraph,
     parsed: &[Parsed],

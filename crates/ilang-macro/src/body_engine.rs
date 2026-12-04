@@ -145,6 +145,10 @@ impl<'a> BodyEngine<'a> {
         })
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: wrapper module was added; successful run supplies its budget"
+    )]
     pub(crate) fn execute(
         &mut self,
         mac: &Macro,
@@ -525,6 +529,10 @@ impl Hook for BodyEngine<'_> {
                 .is_some_and(|mac| mac.definition.signature.is_none())
         }))
     }
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: body walker identified a call; source span overflow"
+    )]
     fn expand(&mut self, expression: &Expr, locals: &[Local], depth: u32) -> Result<Expr, Error> {
         let written = call::expression(expression).expect("body walker identified a call");
         let mac = self
@@ -563,6 +571,10 @@ impl Hook for BodyEngine<'_> {
                 .is_some()
         }))
     }
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: body walker identified a type call; source span overflow"
+    )]
     fn expand_type(&mut self, ty: &Type, locals: &[Local], depth: u32) -> Result<Type, Error> {
         let written = call::ty(ty).expect("body walker identified a type call");
         let mac = self

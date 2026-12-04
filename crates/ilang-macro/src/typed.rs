@@ -155,6 +155,11 @@ impl Expander for Driver {
     }
 }
 impl Driver {
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "not yet total: typed expression is a call; type parser wrapper"
+    )]
     fn expand_here(
         &self,
         call: Invocation<'_>,
@@ -512,6 +517,10 @@ impl Driver {
         })
     }
 }
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn check_dependencies(
     program: &Program,
     module: ModuleId,
@@ -893,6 +902,10 @@ pub fn wrapper(value: Expr, call: Span) -> Module {
 }
 
 /// The value of a [`wrapper`].
+#[allow(
+    clippy::unreachable,
+    reason = "not yet total: an output wrapper has one binding"
+)]
 pub fn unwrap(mut wrapper: Module) -> Expr {
     let Some(Item {
         kind: ItemKind::Bind(binding),

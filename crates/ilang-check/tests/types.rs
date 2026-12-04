@@ -32,7 +32,8 @@ fn output_with(graph: &PackageGraph, short: bool, library: bool, keep_needs: boo
         .any(|p| p.dir.as_ref().is_some_and(|d| d.ends_with("entry_checks")))
     {
         let (program, diags) = ilang_check::resolve_program(graph);
-        let p = program.as_ref().expect("entry fixture resolves");
+        let program = program.expect("entry fixture resolves");
+        let p = &program;
         let selected = p
             .modules
             .iter()

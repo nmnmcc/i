@@ -129,6 +129,11 @@ pub fn import_closure(
     })
 }
 
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "not yet total: loaded graph includes runtime module {path}; the standard library `i` is a dependency"
+)]
 pub(crate) fn import_indices(
     graph: &PackageGraph,
     parsed: &[Parsed],
@@ -266,6 +271,10 @@ pub enum MacroPosition {
 /// Adds a compiler-owned, host-compatible entry for a macro. The wrapper
 /// supplies compiler services, translates SyntaxError through the compiler
 /// context, and keeps all user code in its original module.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub fn add_wrapper(
     graph: &mut PackageGraph,
     parsed: &mut Vec<Parsed>,
@@ -393,6 +402,10 @@ pub fn placeholder(item: &Item) -> ItemKind {
 /// a typed macro is not part of it, the definitions lose their phase
 /// marker, and the quotes are lowered. The quotes that do not read are
 /// returned.
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub fn compiler_module(
     module: &mut Module,
     module_id: u32,

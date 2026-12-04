@@ -69,6 +69,10 @@ struct Encoder<'a, N, W> {
 }
 
 impl<N: FnMut(TypeRef) -> String, W: FnMut(V) -> String> Encoder<'_, N, W> {
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a function type is Ty::Fn"
+    )]
     fn node(&mut self, t: &Ty) -> usize {
         if let Some(i) = self.seen.get(t) {
             return *i;
@@ -131,6 +135,10 @@ impl<N: FnMut(TypeRef) -> String, W: FnMut(V) -> String> Encoder<'_, N, W> {
 
 /// Encode a type. `type_name` gives the stable identity of each named
 /// type; `variable` numbers scheme variables.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub(crate) fn encode(
     t: &Ty,
     type_name: &mut impl FnMut(TypeRef) -> String,

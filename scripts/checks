@@ -16,7 +16,9 @@
 #                             scripts/check-doc-modules, with their counterexamples)
 #   scripts/checks shape      the shape of the code (gate G9 of docs/design/code-shape.md):
 #                             no global state that changes in the core crates and the
-#                             host but the allowed places (scripts/check-shape and its tests)
+#                             host but the allowed places, and no more allowed panics in
+#                             the core crates than scripts/check-shape-allows.json has
+#                             (scripts/check-shape and its tests)
 #   scripts/checks i          the release `i`, and with it the i sources;
 #                             `scripts/dev-new-machine` proves that a copy of
 #                             that `i` still makes, checks, runs and tests a

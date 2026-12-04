@@ -7,15 +7,26 @@ once-cell), a `static mut` and a `thread_local!` are errors, other than the
 ones in ALLOWED, each with its reason. An entry of ALLOWED that is no longer
 in the code is an error too, so the list keeps true.
 
+Check 3, functions are total: Clippy denies `unwrap`, `expect`, `panic!` and
+`unreachable!` outside tests in the crates of TOTAL (their lib.rs says so). A
+place that keeps one has an `#[allow]` with its reason. The number of those
+allows in each crate is in ALLOWS_FILE; a number that goes up is an error.
+When it goes down, `scripts/check-shape --write` puts the new numbers in.
+
 Only the `src/` folder of each crate is read: tests and examples may keep
 their own state.
 """
+import json
 import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 CRATES = ('ilang-syntax', 'ilang-check', 'ilang-wasm', 'ilang-macro', 'ilang-host')
+TOTAL = ('ilang-syntax', 'ilang-check', 'ilang-wasm', 'ilang-macro')
+ALLOWS_FILE = 'scripts/check-shape-allows.json'
+PANICS = ('clippy::unwrap_used', 'clippy::expect_used', 'clippy::panic', 'clippy::unreachable')
+ALLOW = re.compile(r'#!?\[allow\(([^\]]*)\)\]', re.S)
 
 # The words of a type that is able to change behind a shared reference.
 INTERIOR = re.compile(
@@ -136,6 +147,30 @@ def judge(found, allowed):
     return errors
 
 
+def count_allows(text):
+    """The `#[allow]`s of a panic lint in the text of one file."""
+    text = strip_comments(text)
+    return sum(1 for m in ALLOW.finditer(text) if any(lint in m.group(1) for lint in PANICS))
+
+
+def judge_allows(counts, recorded):
+    """The errors and the notes of check 3, by crate."""
+    errors, notes = [], []
+    for crate in TOTAL:
+        now, before = counts.get(crate, 0), recorded.get(crate, 0)
+        if now > before:
+            errors.append(
+                f'{crate}: {now} allows of a panic, more than the {before} in {ALLOWS_FILE}; '
+                'make the function total (a Result, or a type that makes the case impossible)'
+            )
+        elif now < before:
+            notes.append(
+                f'{crate}: {now} allows of a panic, fewer than the {before} in {ALLOWS_FILE}; '
+                'run scripts/check-shape --write to keep the lower number'
+            )
+    return errors, notes
+
+
 def read(root):
     """The Rust sources of the crates, as (path, text)."""
     for crate in CRATES:
@@ -145,13 +180,27 @@ def read(root):
 
 def main():
     root = Path(__file__).resolve().parent.parent
-    found = [f for path, text in read(root) for f in scan(path, text)]
+    sources = list(read(root))
+    found = [f for path, text in sources for f in scan(path, text)]
+    counts = {}
+    for path, text in sources:
+        crate = path.split('/')[1]
+        if crate in TOTAL:
+            counts[crate] = counts.get(crate, 0) + count_allows(text)
+    if sys.argv[1:] == ['--write']:
+        (root / ALLOWS_FILE).write_text(json.dumps(counts, indent=2, sort_keys=True) + '\n')
+        print(f'check-shape: wrote {ALLOWS_FILE}')
+        return 0
+    recorded = json.loads((root / ALLOWS_FILE).read_text())
     errors = judge(found, ALLOWED)
-    for error in errors:
-        print(error, file=sys.stderr)
+    more, notes = judge_allows(counts, recorded)
+    errors += more
+    for line in errors + notes:
+        print(line, file=sys.stderr)
     if errors:
         return 1
     print(f'check-shape: {len(found)} places of global state, each on the allow list with its reason')
+    print('check-shape: allows of a panic: ' + ', '.join(f'{c} {counts.get(c, 0)}' for c in TOTAL))
     return 0
 
 

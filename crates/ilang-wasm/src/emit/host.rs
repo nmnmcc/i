@@ -654,6 +654,10 @@ pub(super) fn effects() -> String {
 impl<'p> Emitter<'p> {
     /// Starts an import of an async host service with a new request
     /// id from the request table, returning the cell immediately.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: request Owner is registered"
+    )]
     pub(super) fn host_start(
         &mut self,
         import: ImportId,

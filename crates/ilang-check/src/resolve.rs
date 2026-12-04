@@ -244,6 +244,11 @@ const MULTI: &str = "%multi";
 
 /// The shape that a group label of the normalized form writes: the number
 /// of positions, then each label after a comma.
+#[allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn shape_of_text(text: &str) -> ShapeId {
     let mut parts = text.split(',');
     let positions: u32 = parts
@@ -266,6 +271,7 @@ fn is_upper(name: &str) -> bool {
 }
 
 impl<'a> Resolver<'a> {
+    #[allow(clippy::expect_used, reason = "not yet total: five quote services")]
     fn resolved_quote(
         &mut self,
         template: Option<u32>,
@@ -434,6 +440,10 @@ impl<'a> Resolver<'a> {
     /// A marked top-level name must not shadow an ordinary name in its
     /// definition module: otherwise a name with marks could mean either the
     /// ordinary name or the generated one.
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn check_generated_collisions(&mut self) {
         let mut conflicts = Vec::new();
         for (m, values) in self.generated_values.iter().enumerate() {
@@ -1056,6 +1066,10 @@ impl<'a> Resolver<'a> {
         }
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn projectable_pattern(&self, pattern: &TypePattern, seen: &mut HashSet<TypeId>) -> bool {
         match pattern {
             TypePattern::Bind(_) | TypePattern::Skip | TypePattern::Error => true,
@@ -1842,6 +1856,10 @@ impl<'a> Resolver<'a> {
     /// other than the root and the library `i`. Inference keeps the
     /// functions among them.
     /// The host exports of a compiler program: its compiler wrappers.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn compiler_exports(&mut self) {
         let crate::Roots::Compiler(entries) = self.roots else {
             return;

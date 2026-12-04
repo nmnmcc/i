@@ -40,6 +40,12 @@ impl BodyEngine<'_> {
 
     /// Expands one outer item call, or one outer attribute call. A written type
     /// stays in the module; other attributed items are replaced by the result.
+    #[allow(
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable,
+        reason = "not yet total: an attributed item must encode as an attribute wrapper; source span overflow"
+    )]
     pub fn item_step(
         &mut self,
         mut item: Item,
@@ -374,6 +380,10 @@ fn expand_items_here(
     result
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: item snapshot epoch exhausted; definition audit lock poisoned"
+)]
 fn expand_items_inner(
     engine: &mut BodyEngine<'_>,
     module: &mut Module,
@@ -896,6 +906,10 @@ pub(crate) fn type_ready(engine: &mut BodyEngine<'_>, item: &Item) -> Result<boo
         fn is_macro(&mut self, _: &Expr, _: &[Local], _: u32) -> Result<bool, Found> {
             Ok(false)
         }
+        #[allow(
+            clippy::unreachable,
+            reason = "not yet total: type probe does not expand expressions"
+        )]
         fn expand(&mut self, _: &Expr, _: &[Local], _: u32) -> Result<Expr, Found> {
             unreachable!("type probe does not expand expressions")
         }
@@ -911,6 +925,10 @@ pub(crate) fn type_ready(engine: &mut BodyEngine<'_>, item: &Item) -> Result<boo
                 Err(error) => Err(Found::Error(error)),
             }
         }
+        #[allow(
+            clippy::unreachable,
+            reason = "not yet total: type probe stops before expansion"
+        )]
         fn expand_type(&mut self, _: &Type, _: &[Local], _: u32) -> Result<Type, Found> {
             unreachable!("type probe stops before expansion")
         }

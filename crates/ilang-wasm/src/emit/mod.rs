@@ -854,6 +854,10 @@ impl<'p> Emitter<'p> {
         out.push_str(&self.flush());
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: structured statements are scheduled by stmts"
+    )]
     fn stmt(&mut self, out: &mut String, s: &Stmt, frame: bool) {
         if self.metered {
             out.push_str("(call $macro_charge (i64.const 1) (i64.const 0))\n");
@@ -996,6 +1000,11 @@ impl<'p> Emitter<'p> {
     /// closure in the local `$cc{n}`, and `call_ref`. Any other value goes to
     /// the dispatcher with the shape of the call. At a
     /// tail site both paths are tail calls.
+    #[allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "not yet total: integer guards have a worker"
+    )]
     fn call(&mut self, callee: &Callee, args: &[Atom], tail: bool, env: &str) -> String {
         let n = args.len() as u32;
         self.arities.insert(n);
@@ -1088,6 +1097,7 @@ impl<'p> Emitter<'p> {
 
     /// A call of a function value where no local can be declared (an entry
     /// point): the dispatcher alone.
+    #[allow(clippy::expect_used, reason = "not yet total: a function value")]
     fn call_dispatched(&mut self, callee: &Callee, args: &[String], env: &str) -> String {
         let n = args.len() as u32;
         self.arities.insert(n);
@@ -1256,6 +1266,11 @@ impl<'p> Emitter<'p> {
     /// frame's slot and `$tail` at -1; the back edge does exactly that. The
     /// arguments are all worked out before any parameter is set, and the other
     /// locals get their entry values again.
+    #[allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "not yet total: in a self loop; integer guards have a worker"
+    )]
     fn self_tail(
         &mut self,
         callee: &Callee,
@@ -1457,6 +1472,10 @@ impl<'p> Emitter<'p> {
         }
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: proved Float operation; float operation"
+    )]
     fn value(&mut self, v: &Value) -> String {
         match v {
             Value::Atom(a) => self.atom(a),
@@ -1797,6 +1816,11 @@ impl<'p> Emitter<'p> {
         out
     }
 
+    #[allow(
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "not yet total: compound conditions are scheduled by cond"
+    )]
     fn cond_leaf(&mut self, c: &Cond) -> String {
         if let Cond::True(Atom::Local(local)) | Cond::Bool(Atom::Local(local), _) = c
             && self.numeric_plan.locals.get(local) == Some(&numeric::Repr::Bool)
@@ -2071,6 +2095,10 @@ impl<'p> Emitter<'p> {
         }
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: an export calls a function"
+    )]
     fn host_export(&mut self, name: &str, callee: &Callee, abi: &ExportAbi) {
         let (sig, converted) = export_params(abi);
         let n = abi.params.len() as u32;
@@ -2373,6 +2401,7 @@ fn self_tail_loop(id: FuncId, body: &[Stmt]) -> bool {
 
 /// The locals declared in a function's text so far (its header), with the
 /// value each has when the function is entered.
+#[allow(clippy::expect_used, reason = "not yet total: a local has a type")]
 fn local_resets(header: &str) -> Vec<(String, String)> {
     header
         .split("(local $")

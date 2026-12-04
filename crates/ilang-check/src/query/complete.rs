@@ -655,6 +655,10 @@ impl Query<'_> {
 
     /// The parameters of the function that `callee` names: their labels and
     /// types.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn callee_params(&self, m: ModuleId, callee: &Expr) -> Vec<(Option<String>, Option<String>)> {
         let p = self.program;
         match &callee.kind {
@@ -797,6 +801,7 @@ impl Query<'_> {
 
     /// The signature of the function of the innermost call around `offset`,
     /// with the parameter that the argument there goes to.
+    #[allow(clippy::unreachable, reason = "not yet total: a call")]
     pub fn signature_help(&self, m: ModuleId, offset: u32) -> Option<Signature> {
         let mut call: Option<&Expr> = None;
         visit_module(self.program, m, &mut |n| {

@@ -222,6 +222,10 @@ pub fn typed_output(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn typed_output_here(
     graph: &PackageGraph,
     parsed: &[Parsed],
@@ -529,6 +533,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
             .collect()
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a member of a sum is a data definition"
+    )]
     fn type_shape(&self, m: ModuleId, index: usize, def: &'t n::TypeDef) -> TypeShape<'t> {
         let modules = self.modules;
         let pre = &self.pre[m.0 as usize];
@@ -1036,6 +1044,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
     }
 
     /// The attributes `list` of an item.
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn attributes(&mut self, item: &n::Item, list: &[&n::Attribute]) -> Attrs {
         let mut out = Attrs::default();
         let mut seen = HashSet::new();
@@ -1364,6 +1376,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
 
     // ---- imports ----
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn imports(&mut self, m: ModuleId) {
         self.cur = m;
         let mi = m.0 as usize;
@@ -1423,6 +1439,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
 
     // ---- type definitions ----
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn type_defs(&mut self, m: ModuleId) {
         self.cur = m;
         let slots = self.slots[m.0 as usize].clone();
@@ -1613,6 +1633,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
         }
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn resolve_alias_pattern(&mut self, def: &n::TypeDef, shape: &TypeShape, pid: ProjectionId) {
         let ids = self.p.alias_patterns[pid.0 as usize].binders.clone();
         for id in &ids {
@@ -1674,6 +1698,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
         slot.source = source;
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn type_pattern(
         &mut self,
         t: &n::Type,
@@ -1738,6 +1766,10 @@ impl<'a, 't> NativeResolver<'a, 't> {
 
     // ---- Types ----
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn ty(&mut self, t: &n::Type) -> Type {
         use n::TypeKind as T;
         let span = t.span.0;
@@ -2267,6 +2299,12 @@ impl<'a, 't> NativeResolver<'a, 't> {
         }
     }
 
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "not yet total: a shape group has a label; checked by piped table"
+    )]
     fn expr(&mut self, e: &n::Expr) -> Expr {
         use n::ExprKind as E;
         let span = e.span.0;
@@ -3630,6 +3668,10 @@ impl NativeResolver<'_, '_> {
         }
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn selection_tables_native(&mut self) {
         let modules = self.modules;
         let mut aliases = Vec::new();
@@ -3716,6 +3758,10 @@ impl NativeResolver<'_, '_> {
         }
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn group_call_native(
         &mut self,
         table: &Table,

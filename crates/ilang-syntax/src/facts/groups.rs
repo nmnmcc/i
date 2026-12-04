@@ -81,6 +81,10 @@ struct Normalize<'a> {
     transition: &'a mut SourceFacts,
 }
 impl Normalize<'_> {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn binding(&mut self, b: n::Binding) -> Vec<n::Binding> {
         let (n::PatternKind::Var(name), n::ExprKind::Chain(fs)) = (&b.pattern.kind, &b.value.kind)
         else {
@@ -135,6 +139,10 @@ impl walk::Visitor for Normalize<'_> {
             })
             .collect();
     }
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn expr(&mut self, e: &mut n::Expr, enter: bool) {
         if !enter {
             return;
@@ -159,6 +167,11 @@ impl walk::Visitor for Normalize<'_> {
         }
     }
 }
+#[allow(
+    clippy::expect_used,
+    clippy::unreachable,
+    reason = "not yet total: only a named chain produces hidden groups; a binding keeps its public item"
+)]
 pub fn module(module: &n::Module, transition: &mut SourceFacts) -> n::Module {
     let mut module = module.clone();
     let mut normalize = Normalize { transition };

@@ -94,10 +94,18 @@ fn find(p: &Program, module: &str, name: &str) -> Option<TypeId> {
 
 /// The stub of `entry` for `target`, or the error for each service of its
 /// need that the platform does not give.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: the match guard has seen that the type has a host"
+)]
 pub fn stub(p: &Program, t: &Typed, entry: DefId, target: Target) -> Result<Stub, Vec<Diagnostic>> {
     stub_in(p, t, &Reach::new(p, t), entry, target)
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: the match guard has seen that the type has a host"
+)]
 fn stub_in(
     p: &Program,
     t: &Typed,

@@ -59,6 +59,11 @@ pub fn expand_all(graph: &mut PackageGraph) -> Result<Expanded, Vec<Diagnostic>>
     ilang_syntax::deep::deep(|| expand_here(graph, true))
 }
 
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "not yet total: registry was built; definition resolver must be installed before execution"
+)]
 fn expand_here(graph: &mut PackageGraph, all: bool) -> Result<Expanded, Vec<Diagnostic>> {
     let (mut parsed, mut diagnostics) = if all {
         // Tools see every module outside the library plus the library's usual
@@ -273,6 +278,10 @@ fn expand_here(graph: &mut PackageGraph, all: bool) -> Result<Expanded, Vec<Diag
         templates: Vec::new(),
     })
 }
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn notes<'a>(transactions: impl IntoIterator<Item = &'a Transaction>) -> Vec<Diagnostic> {
     transactions
         .into_iter()
@@ -355,6 +364,10 @@ pub fn check_for_tools(graph: &mut PackageGraph) -> ProjectChecked {
 }
 
 /// Expands and checks a package with all targets of one test collection as roots.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: checked target has a type scheme"
+)]
 pub fn check_tests(graph: &mut PackageGraph, collection: Option<&str>) -> ProjectChecked {
     let expanded = {
         let _stage = ilang_syntax::trace::stage("expand");
@@ -366,12 +379,10 @@ pub fn check_tests(graph: &mut PackageGraph, collection: Option<&str>) -> Projec
             let resolve = ilang_syntax::trace::stage("resolve");
             let (program, mut diags) = ilang_check::resolve_parsed(graph, &expanded.parsed);
             let mut entries = Vec::new();
-            if let Some(program) = &program
-                && !diags.iter().any(Diagnostic::is_error)
-            {
+            if !diags.iter().any(Diagnostic::is_error) {
                 match collections::resolve_with_types(
                     &expanded.parsed,
-                    program,
+                    &program,
                     None,
                     &expanded.transactions,
                 ) {
@@ -382,7 +393,6 @@ pub fn check_tests(graph: &mut PackageGraph, collection: Option<&str>) -> Projec
             let roots: Vec<_> = entries
                 .iter()
                 .filter(|e| {
-                    let program = program.as_ref().expect("resolved collection program");
                     let name = format!(
                         "{}.{}",
                         program.module(e.collection.module).path,

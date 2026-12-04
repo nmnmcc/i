@@ -6,6 +6,10 @@ use crate::span::Span;
 /// Mark only the original parameterized head of a query answer. A parameter
 /// taken out of it cannot bind in another head; copies of the whole head carry
 /// this identity and freshening changes it together with all its parameters.
+#[allow(
+    clippy::unreachable,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn mark_definition_head(definition: Syntax, answer: u64) -> Syntax {
     let mut cursor = definition;
     let mut wrappers = Vec::new();
@@ -62,6 +66,10 @@ pub fn builtin_definition_names() -> &'static [&'static str] {
 ///
 /// A sum answers `(= T (| C1 C2))` and each member answers its own item
 /// `(= C (, …))`; a type with one constructor of its own name is one item.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: compiler builtin definition must parse"
+)]
 pub fn builtin_definition(name: &str, scope: &Scope, at: Span, answer: u64) -> Option<Syntax> {
     // The item and its type parameters in the order of the head.
     let (source, parameters): (&str, &[&str]) = match name {
@@ -78,6 +86,10 @@ pub fn builtin_definition(name: &str, scope: &Scope, at: Span, answer: u64) -> O
         ),
         _ => return None,
     };
+    #[allow(
+        clippy::panic,
+        reason = "not yet total: invalid builtin definition datum"
+    )]
     fn convert(d: &Datum, scope: &Scope, at: Span, answer: u64, parameters: &[&str]) -> Syntax {
         let children = |xs: &[Datum]| {
             xs.iter()
@@ -122,6 +134,10 @@ pub fn tree_definition(item: &crate::ast::Item, scope: &Scope, answer: u64) -> S
 
 /// [`tree_definition`] for an item that is already a datum of the source rows:
 /// the written datum of a Lisp file, or the builder's output.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a parsed type definition has valid syntax"
+)]
 pub fn tree_definition_from_datum(datum: &Datum, scope: &Scope, answer: u64) -> Syntax {
     expanded_definition(&Syntax::from_datum(datum, scope), answer)
         .expect("a parsed type definition has valid syntax")
@@ -129,6 +145,10 @@ pub fn tree_definition_from_datum(datum: &Datum, scope: &Scope, answer: u64) -> 
 
 /// Freshen one copied definition's bound parameter identities as a unit.
 /// Names from other answers and builtin identities retain their identity.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: definition child was freshened first; definition was freshened"
+)]
 pub fn freshen_parameters(definition: &Syntax, old_answer: u64, new_answer: u64) -> Syntax {
     assert_ne!(
         old_answer, new_answer,
@@ -396,6 +416,10 @@ fn check_type_new(root: &Syntax) -> Result<(), SyntaxError> {
 /// is `Opaque`, a data type `(, …)`, or a type. Type groups `{ T }` are
 /// removed, except the one group of the item form that marks a name whose
 /// right side is a data type or `Opaque`.
+#[allow(
+    clippy::unreachable,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn expanded_definition_new(item: &Syntax, answer: u64) -> Result<Syntax, SyntaxError> {
     let not_a_definition = || SyntaxError {
         message: "definition expects a type definition".into(),
@@ -467,6 +491,10 @@ fn expanded_definition_new(item: &Syntax, answer: u64) -> Result<Syntax, SyntaxE
     /// Give the uses of the type parameters their identity and remove the
     /// type groups. The type parameters of a polymorphic function type
     /// `(-> [A] …)` shadow the definition's inside that type.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: group child; type transformation result"
+    )]
     fn ty(s: &Syntax, binders: &[Binder], answer: u64) -> Syntax {
         enum Task<'a> {
             Enter(&'a Syntax),
@@ -603,6 +631,10 @@ fn expanded_definition_new(item: &Syntax, answer: u64) -> Result<Syntax, SyntaxE
 /// Freshen repeated copies of a query-provided definition head within one
 /// item result. The caller supplies globally fresh answer identities.
 /// The head of a type definition is always the second part of `(= head right)`.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a single item result is present"
+)]
 pub fn freshen_duplicate_heads(result: &Syntax, mut fresh: impl FnMut() -> u64) -> Syntax {
     use std::collections::HashSet;
     fn owner(item: &Syntax) -> Option<u64> {
@@ -649,6 +681,10 @@ pub fn freshen_duplicate_heads(result: &Syntax, mut fresh: impl FnMut() -> u64) 
 }
 
 /// Answer a written native type definition with fresh parameter identities.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub fn source_definition(
     item: &crate::ast::Item,
     source: &str,
@@ -663,6 +699,10 @@ pub fn source_definition(
         .expect("written definition has its tree item");
     tree_definition_from_datum(&datum, scope, answer)
 }
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a written type definition remains valid"
+)]
 pub fn source_definition_from_syntax(
     _item: &crate::ast::Item,
     syntax: &Syntax,

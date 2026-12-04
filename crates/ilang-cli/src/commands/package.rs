@@ -675,18 +675,16 @@ fn report(graph: &PackageGraph) -> Result<Report> {
     let mut expanded = ilang_macro::project::expand(&mut expanded_graph)
         .map_err(|diags| problems(&expanded_graph, &diags))?;
     expanded.lower_quotes();
-    let (program, mut diags) = ilang_check::resolve_parsed(&expanded_graph, &expanded.parsed);
+    let (_, mut diags) = ilang_check::resolve_parsed(&expanded_graph, &expanded.parsed);
     diags.extend(expanded.diagnostics);
     let graph = &expanded_graph;
     if diags.iter().any(Diagnostic::is_error) {
         return Err(problems(graph, &diags));
     }
-    let _ = program.expect("resolved permission report");
     // Permission reports cover every module of the packages the program uses,
     // including modules that no root import reaches.
     let (scan_parsed, _) = ilang_check::parse_all(graph);
-    let (scan_program, _) = ilang_check::resolve_parsed(graph, &scan_parsed);
-    let program = scan_program.expect("resolved permission report");
+    let (program, _) = ilang_check::resolve_parsed(graph, &scan_parsed);
     let root = graph
         .root
         .ok_or_else(|| anyhow!("the package could not be read"))?;

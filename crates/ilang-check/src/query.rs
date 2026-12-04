@@ -912,6 +912,10 @@ impl<'a> Query<'a> {
         self.definition(owner, &target)
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn definition(&self, m: ModuleId, target: &Target) -> Option<Location> {
         let p = self.program;
         let at = |module: ModuleId, span: Span| {

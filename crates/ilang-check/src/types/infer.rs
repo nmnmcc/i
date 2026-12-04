@@ -315,6 +315,10 @@ impl<'a> Checker<'a> {
         self.run_selected(&[])
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: accepted numeric fact must coalesce"
+    )]
     pub fn run_selected(mut self, selected: &[(DefId, bool)]) -> (Typed, Vec<Diagnostic>) {
         let p = self.p;
         self.prepare_aliases();
@@ -801,6 +805,7 @@ impl<'a> Checker<'a> {
         }
     }
 
+    #[allow(clippy::expect_used, reason = "not yet total: query snapshot")]
     fn expand_typed_calls(&mut self, fixed: HashSet<super::V>) {
         let Some(expander) = self.p.typed_expander.clone() else {
             if let Some((module, span)) = self.pending_typed.first().map(|c| (c.module, c.span)) {
@@ -2586,6 +2591,10 @@ impl<'a> Checker<'a> {
     }
 
     /// Types a binary operator expression, including the pipe.
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn binary(&mut self, op: BinOp, lhs: &Expr, rhs: &Expr, span: Span) -> (Ty, Knowledge) {
         use BinOp::*;
         if op == Pipe {
@@ -2669,6 +2678,11 @@ impl<'a> Checker<'a> {
         (result.clone(), Knowledge::certain(result))
     }
 
+    #[allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "not yet total: data parameter; typed call arguments retained"
+    )]
     fn call(
         &mut self,
         callee: &Expr,
@@ -3042,6 +3056,11 @@ impl<'a> Checker<'a> {
     /// it is the function of that shape group. In every other place it has
     /// the type `{ B_g1 | … | B_gm } -> R_all` over its groups, and no
     /// known type.
+    #[allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "not yet total: data parameter"
+    )]
     fn multi(&mut self, gs: &[MultiGroup], expected: &Knowledge, span: Span) -> (Ty, Knowledge) {
         if let [Ty::Fn(want)] = known::members(&expected.hint).as_slice()
             && !groups::is_multi(want)
@@ -3488,6 +3507,10 @@ impl<'a> Checker<'a> {
     /// the known type `kv` of the value is data with
     /// that key, at one place in canonical order; the value has the union
     /// of those parts.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn data_part(
         &mut self,
         target: &Expr,

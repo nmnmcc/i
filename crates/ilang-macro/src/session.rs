@@ -70,6 +70,10 @@ impl Session {
     /// Expands one call and recursively expands its result while this run still
     /// occupies an expansion-depth frame. A retried call obtains a new mark.
     #[allow(clippy::too_many_arguments)]
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: macro mark space exhausted; typed answer marks"
+    )]
     pub fn run(
         &mut self,
         definition: &MacroDefinition,

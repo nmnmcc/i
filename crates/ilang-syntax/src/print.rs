@@ -916,6 +916,7 @@ impl Printer<'_> {
             .unwrap_or_else(|| string_literal(s))
     }
 
+    #[allow(clippy::expect_used, reason = "not yet total: a chain has a branch")]
     fn expr_raw(&mut self, e: &Expr) -> Doc {
         match &e.kind {
             ExprKind::Quote(d) => t(crate::lisp::show(&d.0)),
@@ -1076,6 +1077,10 @@ impl Printer<'_> {
     /// A call. A call whose call depth ([`call_depth`]) is greater than
     /// [`MAX_CALL_DEPTH`] is never on one line: its arguments go one per line
     /// (the layout of a call that does not fit the width).
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a delimited list with parts is a group; a delimited list is a sequence"
+    )]
     fn call(&mut self, e: &Expr, callee: &Expr, args: &[DItem]) -> Doc {
         let callee = self.callee(callee);
         if call_depth(e) <= MAX_CALL_DEPTH || args.is_empty() {

@@ -35,6 +35,11 @@ pub(super) fn show_as(d: &Datum, position: super::syntax::Position) -> Result<St
     }
 }
 
+#[allow(
+    clippy::expect_used,
+    clippy::unreachable,
+    reason = "not yet total: the part is a pattern; the format is set"
+)]
 fn show(d: &Datum, position: super::syntax::Position) -> Result<String> {
     use super::syntax::Position::*;
     use crate::ast::{self, ItemKind, Module};

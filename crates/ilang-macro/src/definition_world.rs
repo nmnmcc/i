@@ -81,6 +81,10 @@ impl DefinitionWorld {
         )
     }
     /// All modules in one project share the same answer identity allocator.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: parsed Lisp source remains valid"
+    )]
     pub fn new_shared(
         graph: &PackageGraph,
         parsed: Vec<Arc<Parsed>>,
@@ -135,6 +139,10 @@ impl DefinitionWorld {
         })
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn answer_id(&self) -> u64 {
         self.next_answer
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
@@ -184,6 +192,10 @@ impl DefinitionWorld {
             .find(|m| m.package == id && m.path == path && m.kind != ModuleKind::Prelude)
             .map(|m| m.source.0)
     }
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: generated type item retains its origin; import has a path"
+    )]
     fn build(&self, snapshot: &Snapshot) -> Index {
         let mut index = Index {
             entries: Vec::new(),
@@ -320,6 +332,10 @@ impl DefinitionWorld {
     }
 }
 
+#[allow(
+    clippy::unreachable,
+    reason = "not yet total: type query atoms are names"
+)]
 fn text(s: &Syntax) -> &str {
     match s.node() {
         Node::Up(s) | Node::Name(s) => s,
@@ -347,11 +363,20 @@ impl Definitions for DefinitionWorld {
     fn fresh_answer(&self) -> u64 {
         self.answer_id()
     }
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: definition index lock poisoned"
+    )]
     fn prepare(&self, snapshot: &Snapshot) {
         let index = Arc::new(self.build(snapshot));
         *self.current.lock().expect("definition index lock poisoned") =
             Some((snapshot.source, snapshot.epoch, index));
     }
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "not yet total: definition index lock poisoned; definition index was prepared"
+    )]
     fn resolve(
         &self,
         snapshot: &Snapshot,

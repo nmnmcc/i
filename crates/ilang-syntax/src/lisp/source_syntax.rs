@@ -26,6 +26,10 @@ pub fn written_lisp_syntax(span: Span, scope: &Scope, source: &str) -> Syntax {
     lisp_source(span, scope, source)
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: parsed Lisp source remains valid; AST node belongs to a Lisp datum"
+)]
 fn lisp_source(span: Span, scope: &Scope, source: &str) -> Syntax {
     let document = super::parse(source).expect("parsed Lisp source remains valid");
     let mut datum = document.iter().find_map(|x| find(x, span));
@@ -139,6 +143,10 @@ pub fn normalize_item(s: &Syntax) -> Syntax {
 // Normalize source datums of the source rows without consuming the
 // host stack on nested input.
 #[doc(hidden)]
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: group child; normalization produced a root"
+)]
 pub fn normalize(root: &Syntax, mode: Mode) -> Syntax {
     enum Task {
         Enter(Syntax, Mode),

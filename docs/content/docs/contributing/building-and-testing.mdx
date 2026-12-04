@@ -66,7 +66,7 @@ Product name: `The i Programming Language` when it stands alone (title, start of
 | Source formatting | `"$I" fmt --check lib stdlib bench examples` |
 | Compiler formatting/lint | `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Snippets | `scripts/check-snippets`; `python3 -I scripts/check-snippets-test` |
-| Global state in the core crates and the host | `./scripts/checks shape` |
+| Global state and allowed panics in the core crates | `./scripts/checks shape` |
 | Runtime smoke | `./scripts/wasi-smoke "$I"` |
 | Generated models | `./scripts/test-generation --mode short --binary "$I"` |
 | Corpus shard | `CHECKS_SHARD=K/N ./scripts/checks i`, or `./scripts/review-corpus run --binary "$I" --shard K/N --jobs 4` |
@@ -74,7 +74,7 @@ Product name: `The i Programming Language` when it stands alone (title, start of
 | Editor checks | `./scripts/checks editors` |
 | Dependencies, build scripts, or a change that may make the build slower | `./scripts/checks budget` |
 
-`rust-lint` runs formatting, lint, and snippets; `rust-test` runs the tests; `rust` combines them. Other accepted parts are `budget`, `snippets`, `shape`, `i`, `js`, `editors`; no argument selects `rust shape i js editors`. The `shape` part checks the shape of the code (gate G9 of release 1.0): a `static` with interior mutability, a `static mut` or a `thread_local!` in `ilang-syntax`, `ilang-check`, `ilang-wasm`, `ilang-macro` or `ilang-host` is an error unless `scripts/check-shape` has it on its allow list, with the reason. The `i` part tests `stdlib`, `examples/hello`, and `bench` at O0/O2, then smoke, corpus, and generated models. Smoke covers Wasmtime and Node; generated failures retain source/observations.
+`rust-lint` runs formatting, lint, and snippets; `rust-test` runs the tests; `rust` combines them. Other accepted parts are `budget`, `snippets`, `shape`, `i`, `js`, `editors`; no argument selects `rust shape i js editors`. The `shape` part checks the shape of the code (gate G9 of release 1.0): a `static` with interior mutability, a `static mut` or a `thread_local!` in `ilang-syntax`, `ilang-check`, `ilang-wasm`, `ilang-macro` or `ilang-host` is an error unless `scripts/check-shape` has it on its allow list, with the reason. In `ilang-syntax`, `ilang-check`, `ilang-wasm` and `ilang-macro`, Clippy denies `unwrap`, `expect`, `panic!` and `unreachable!` outside tests; a place that keeps one has an `#[allow(…, reason = "…")]`, and the part fails when a crate has more of those allows than `scripts/check-shape-allows.json` says. When a change takes some away, `scripts/check-shape --write` keeps the lower numbers. The `i` part tests `stdlib`, `examples/hello`, and `bench` at O0/O2, then smoke, corpus, and generated models. Smoke covers Wasmtime and Node; generated failures retain source/observations.
 
 `CHECKS_TEST_GROUP=targets` with `CHECKS_TEST_TARGETS="ilang-check:lib ilang-cli:http"` makes `rust-test` run exactly those Cargo targets: `lib`, `bin`, `doc`, or a file of the crate's `tests/`, one `cargo test --no-fail-fast` per crate in the order given. This is how a planned test shard runs. The hand-written groups (`check-heavy`, `check`, `spec`, `spec-K/N`, `cli-heavy`, `cli`, `rest`) still work. `CHECKS_SHARD=K/N` makes the `i` part run shard K of N of the review corpus instead of all of it, and `CHECKS_SKIP_CORPUS=1` leaves the corpus out. `CHECKS_BUDGET` (seconds, default 270) is the shard budget handed to the shard tooling.
 

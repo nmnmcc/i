@@ -614,6 +614,10 @@ impl Checker<'_> {
         b.map(|t| self.member_for_ty(q, t))
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn member_for_ty(&self, q: &Pattern, b: &Ty) -> Ty {
         let prim = |t| Head::Named(TypeRef::Builtin(t));
         let head = match &q.kind {
@@ -646,6 +650,10 @@ impl Checker<'_> {
     /// `b`; any other pattern takes the member of `b` with its type
     /// constructor, and its parts get the parts of that member. `x: T` gets
     /// `T`, whatever the value.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn fit_known(&mut self, q: &Pattern, b: &Knowledge, in_case: bool) {
         let prim = |t| Ty::named(TypeRef::Builtin(t), Vec::new());
         match &q.kind {
@@ -755,6 +763,10 @@ impl Checker<'_> {
     /// What is written in a value, as a known type: the known type
     /// of a name inside the value of its own binding, and of a top-level
     /// name of the same group. The body of a function is not looked at.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: negative literal; written known type produced no result"
+    )]
     pub fn written_known(&self, e: &Expr) -> Ty {
         enum Task<'a> {
             Visit(&'a Expr),
@@ -1096,6 +1108,10 @@ pub(super) fn hidden_inputs(s: &super::solve::Solver, f: &FnTy) -> Vec<V> {
 }
 
 /// A scalar singleton uses the same canonical text in inference and coverage.
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub(super) fn scalar_literal(b: BuiltinType, text: String) -> Ty {
     Ty::lit(b, ValueSet::only([text.into()]).unwrap())
 }

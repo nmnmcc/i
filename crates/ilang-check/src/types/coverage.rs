@@ -114,6 +114,10 @@ impl ScalarRows {
         }
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn add(&mut self, p: &Pat) -> bool {
         fn wild(p: &Pat) -> bool {
             match p {
@@ -558,6 +562,10 @@ impl Walk<'_> {
 
     /// The values of `v` when its search is closed: each variable reached is
     /// looked at once.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn closed_values(&mut self, v: V, mode: Mode) -> Vals {
         if let Some((vals, reached)) = self.found.memo.get(&(v, mode)) {
             let vals = vals.clone();
@@ -601,6 +609,10 @@ impl Walk<'_> {
 }
 
 impl Ctor {
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn head(&self) -> Head {
         match self {
             Ctor::Custom(c) => Head::Named(TypeRef::Custom(c.ty)),
@@ -898,6 +910,10 @@ impl Checker<'_> {
     }
 
     /// Listed values need their own specialization; cofinite rows only cover the default.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn useful_scalar(
         &mut self,
         rows: &[Vec<Pat>],
@@ -1156,6 +1172,10 @@ impl Checker<'_> {
                 _ => {}
             }
         }
+        #[allow(
+            clippy::unwrap_used,
+            reason = "not yet total: a rule the types do not carry yet"
+        )]
         fn go(
             ch: &mut Checker<'_>,
             w: &Pat,
@@ -1240,6 +1260,11 @@ impl Checker<'_> {
     // ---- Text ----
 
     /// The text of a witness, in the syntax of patterns.
+    #[allow(
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "not yet total: checked above"
+    )]
     pub(crate) fn show_pat(&self, p: &Pat) -> String {
         match p {
             Pat::Wild(_) => "_".into(),
@@ -1420,6 +1445,10 @@ pub(crate) fn list(items: Vec<Pat>, rest: bool) -> Pat {
 /// A pattern of a binding or a parameter, for "can not fail". `x: T`
 /// matches every value that comes to it there, because fitting makes the
 /// value a `T`, so it is a catch-all here.
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub(crate) fn fit_pat(p: &Program, q: &Pattern) -> Pat {
     if let Some(l) = literal(q) {
         return Pat::Ctor(Ctor::Lit(l), Vec::new());
@@ -1455,6 +1484,10 @@ fn scalar_head(h: Head) -> Option<BuiltinType> {
 }
 
 /// A runtime type-test pattern; used by narrowing and coverage together.
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub(crate) fn scalar_pat(t: &Ty) -> Pat {
     let h = t.head().unwrap();
     if t.values().is_all() {

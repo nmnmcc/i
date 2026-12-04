@@ -3,6 +3,20 @@
 //! its types.
 //!
 
+// Functions are total (gate G9, check 3, of release 1.0): outside tests a
+// panic, an `unwrap`, an `expect` or an `unreachable!` is an error. A place
+// that keeps one has an `#[allow]` with its reason, and `scripts/checks shape`
+// fails when the number of them goes up (scripts/check-shape-allows.json).
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable
+    )
+)]
+
 mod capabilities;
 pub mod hir;
 pub mod hygiene;
@@ -414,7 +428,7 @@ pub fn resolve_program(graph: &PackageGraph) -> (Option<hir::Program>, Vec<Diagn
         );
     }
     let (program, more) = resolve_parsed(graph, &parsed);
-    (program, diags.into_iter().chain(more).collect())
+    (Some(program), diags.into_iter().chain(more).collect())
 }
 
 /// Which bindings and functions a check keeps as the roots of the program:
@@ -463,12 +477,8 @@ impl Default for CheckOptions<'_> {
 
 /// Resolve an already parsed module set. The expansion driver uses this entry
 /// point after transforming syntax, keeping source identities and spans intact.
-pub fn resolve_parsed(
-    graph: &PackageGraph,
-    parsed: &[Parsed],
-) -> (Option<hir::Program>, Vec<Diagnostic>) {
-    let (program, diags) = resolve_parsed_with(graph, parsed, CheckOptions::default());
-    (Some(program), diags)
+pub fn resolve_parsed(graph: &PackageGraph, parsed: &[Parsed]) -> (hir::Program, Vec<Diagnostic>) {
+    resolve_parsed_with(graph, parsed, CheckOptions::default())
 }
 
 /// Resolves and orders the modules, with the capability checks of the roots.
@@ -685,11 +695,17 @@ pub fn check_parsed_for_tools(graph: &PackageGraph, parsed: &[Parsed]) -> Checke
 /// Type-checks a program of [`resolve_parsed`] with these targets as roots.
 pub fn check_resolved_selected(
     graph: &PackageGraph,
-    program: Option<hir::Program>,
+    program: hir::Program,
     diags: Vec<Diagnostic>,
     selected: &[(hir::DefId, bool)],
 ) -> Checked {
-    check_resolved_with(graph, program, diags, selected, CheckOptions::default())
+    check_resolved_with(
+        graph,
+        Some(program),
+        diags,
+        selected,
+        CheckOptions::default(),
+    )
 }
 
 fn check_resolved_with(
@@ -752,6 +768,10 @@ pub fn check_selected_many(
 
 /// Map diagnostics from the checker's virtual expansion text to written
 /// source. Warnings from templates are not emitted.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub fn map_expansion_diagnostics(
     program: &hir::Program,
     sources: &ilang_package::Sources,

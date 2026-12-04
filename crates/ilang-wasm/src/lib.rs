@@ -12,6 +12,20 @@
 //! Numeric emission can select local scalar encodings at O2/O3. The existing
 //! `ilang-binaryen` pipeline performs the remaining Wasm optimization.
 
+// Functions are total (gate G9, check 3, of release 1.0): outside tests a
+// panic, an `unwrap`, an `expect` or an `unreachable!` is an error. A place
+// that keeps one has an `#[allow]` with its reason, and `scripts/checks shape`
+// fails when the number of them goes up (scripts/check-shape-allows.json).
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::unreachable
+    )
+)]
+
 pub mod budget;
 pub mod control;
 pub mod emit;
@@ -124,6 +138,10 @@ pub fn compile_with_bindings_numeric(
     Ok((wasm, bindings))
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: service declaration; source module"
+)]
 fn add_provider_section(wasm: &mut Vec<u8>, bindings: &[serde_json::Value]) {
     let registrations: Vec<_> = bindings.iter().filter(|d| d["kind"] == "service").map(|d| {
         let declaration = d["declaration"].as_str().expect("service declaration");

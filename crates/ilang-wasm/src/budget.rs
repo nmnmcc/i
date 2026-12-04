@@ -197,6 +197,10 @@ pub struct StaticCharge {
     pub allocation: u64,
 }
 
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: invalid global array size"
+)]
 fn constant_i32(node: &Node, text: &str) -> u64 {
     assert_eq!(
         node.head(text),
@@ -211,6 +215,7 @@ fn constant_i32(node: &Node, text: &str) -> u64 {
     }
 }
 
+#[allow(clippy::expect_used, reason = "not yet total: array length")]
 fn charge_constants(node: &Node, text: &str, types: &Types, charge: &mut StaticCharge) {
     if !node.list {
         return;
@@ -261,6 +266,10 @@ fn charge_constants(node: &Node, text: &str, types: &Types, charge: &mut StaticC
 
 /// Cost of GC allocations in Wasm constant expressions. The host charges it
 /// before instantiation, because a Wasm initializer cannot call a hook.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: memory work overflow; memory size overflow"
+)]
 pub fn static_charge(text: &str) -> StaticCharge {
     let mut parser = Parser { text, at: 0 };
     let module = parser.node();
@@ -310,6 +319,10 @@ fn find_form<'a>(node: &'a Node, text: &str, kind: &str) -> Option<&'a Node> {
         .find_map(|child| find_form(child, text, kind))
 }
 
+#[allow(
+    clippy::panic,
+    reason = "not yet total: unknown WAT array storage type {other}"
+)]
 fn collect_types(node: &Node, text: &str, types: &mut Types) {
     if node.head(text) == Some("type") && node.children.len() >= 3 && !node.children[1].list {
         let name = node.children[1].atom(text);
@@ -354,6 +367,11 @@ fn collect_types(node: &Node, text: &str, types: &mut Types) {
     }
 }
 
+#[allow(
+    clippy::expect_used,
+    clippy::panic,
+    reason = "not yet total: missing array storage type; missing structure type"
+)]
 fn walk(node: &Node, text: &str, edits: &mut Inserts, types: &Types) {
     if !node.list {
         return;

@@ -36,6 +36,7 @@ pub struct InlayHint {
 impl Query<'_> {
     /// The edit that imports the module with the written `path` into `m`,
     /// with `name` put in by name when it is given.
+    #[allow(clippy::unreachable, reason = "not yet total: an import has a path")]
     pub fn import_edit(&self, m: ModuleId, path: &str, name: Option<&str>) -> Edit {
         let lisp = self.is_lisp(m);
         let source = self.source_of(m);
@@ -319,6 +320,7 @@ impl Query<'_> {
     /// The clauses that the match around `span` lacks: one for each
     /// constructor of the subject type that no clause without a guard
     /// covers, or `_` when the subject has no constructors.
+    #[allow(clippy::unreachable, reason = "not yet total: a case")]
     pub fn missing_clauses(&self, m: ModuleId, span: Span) -> Option<MissingClauses> {
         let p = self.program;
         let mut case: Option<&Expr> = None;

@@ -107,6 +107,10 @@ pub(crate) struct FnTy {
 
 impl FnTy {
     /// A function type whose parameter is a tuple of these parts.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn new(params: Vec<(Option<String>, Ty)>, ret: Ty, env: Ty) -> FnTy {
         // The normalized tree writes a multi-shape function type as one
         // parameter with the reserved label `%data`: its type is the
@@ -144,6 +148,10 @@ impl FnTy {
 }
 
 impl Ty {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn literal(v: &LitValue) -> Ty {
         let (b, text) = match v {
             LitValue::Int(n) => (crate::hir::BuiltinType::Int, n.to_string()),
@@ -184,6 +192,10 @@ impl Ty {
     }
 
     /// Replace a scalar's set, keeping empty distinct from All.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: only Int and String have value sets"
+    )]
     pub fn with_values(&self, values: Option<lits::ValueSet>) -> Ty {
         let b = self.scalar().expect("only Int and String have value sets");
         values.map_or(Ty::Never, |values| Ty::lit(b, values))

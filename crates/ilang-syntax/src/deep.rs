@@ -16,6 +16,10 @@ thread_local! {
 
 /// Runs `f` on a stack large enough for any tree a macro can build within
 /// its budget. A call inside another `deep` call runs `f` directly.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub fn deep<T: Send>(f: impl FnOnce() -> T + Send) -> T {
     if DEEP.with(Cell::get) {
         return f();

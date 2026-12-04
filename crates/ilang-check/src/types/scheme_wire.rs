@@ -30,6 +30,7 @@ pub(super) struct SchemeCatalog {
 }
 
 impl SchemeCatalog {
+    #[allow(clippy::expect_used, reason = "not yet total: scheme catalog")]
     fn external_ids(&self) -> &FxHashMap<V, usize> {
         self.externals.get_or_init(|| {
             let solver = self.solver.lock().expect("scheme catalog");
@@ -50,6 +51,7 @@ impl SchemeCatalog {
 
 impl SchemeArtifact {
     /// Identities in the enclosing interface shared with other schemes.
+    #[allow(clippy::expect_used, reason = "not yet total: scheme snapshot")]
     pub fn external_ids_used(&self) -> Vec<usize> {
         let ids = self.catalog.external_ids();
         let solver = self.catalog.solver.lock().expect("scheme snapshot");
@@ -65,6 +67,7 @@ impl SchemeArtifact {
     }
     /// Whether the scheme includes retained obligations whose meaning is
     /// not captured by its displayed type alone.
+    #[allow(clippy::expect_used, reason = "not yet total: scheme snapshot")]
     pub fn needs_semantic_comparison(&self) -> bool {
         let solver = self.catalog.solver.lock().expect("scheme snapshot");
         let (vars, _, roots) = scheme_roots(&solver, &self.scheme);
@@ -85,6 +88,7 @@ impl SchemeArtifact {
                     || !solver.vars[v.0 as usize].handled.is_empty()
             })
     }
+    #[allow(clippy::expect_used, reason = "not yet total: scheme snapshot")]
     pub fn text_with(&self, type_name: &mut impl FnMut(TypeRef) -> String) -> String {
         let external_ids = self.catalog.external_ids();
         encode(
@@ -252,6 +256,10 @@ fn scheme_roots(s: &Solver, scheme: &Scheme) -> (Vec<V>, FxHashMap<V, usize>, Ve
 
 /// Encode all roots together so a binder, node, or constraint shared between
 /// the visible type and its bounds has one identity in the bundle.
+#[allow(
+    clippy::expect_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 pub(super) fn encode(
     s: &Solver,
     scheme: &Scheme,
@@ -516,6 +524,11 @@ impl AliasArtifact {
     /// callbacks identify nominal types independently of each program's IDs.
     /// `None` means the representation can be reported as changed without
     /// claiming that the denoted sets differ.
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "not yet total: alias snapshot"
+    )]
     pub fn equivalent(
         &self,
         other: &Self,
@@ -956,6 +969,7 @@ impl SchemeArtifact {
         self.compare_impl(other, left_name, right_name, false)
     }
 
+    #[allow(clippy::expect_used, reason = "not yet total: scheme snapshot")]
     fn compare_impl(
         &self,
         other: &Self,
@@ -1413,6 +1427,7 @@ pub fn compare_scheme_group(
 /// Contract mutually constrained variables while preserving every bound and
 /// obligation. Only variables with compatible scope and row identities can be
 /// identified; external identities are contracted only in a closed group.
+#[allow(clippy::expect_used, reason = "not yet total: nonempty component")]
 fn collapse_equal_variables(
     solver: &mut Solver,
     root: &mut Ty,

@@ -300,6 +300,11 @@ struct Printer<'a> {
 impl Printer<'_> {
     /// Lay out node `id` starting at column `col`, followed on its last line
     /// by `suffix` columns of closing brackets or inline parts.
+    #[allow(
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "not yet total: an atom has a spelling"
+    )]
     fn layout(&mut self, id: usize, col: usize, suffix: usize) -> Rc<Layout> {
         if let Some(l) = self.memo.get(&(id, col, suffix)) {
             return l.clone();
@@ -400,6 +405,10 @@ impl Printer<'_> {
         layout
     }
 
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: blank lines are kept only at the top level"
+    )]
     fn arrange(
         &mut self,
         items: &[Item],

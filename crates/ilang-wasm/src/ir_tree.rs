@@ -52,6 +52,11 @@ pub fn each_stmt(stmts: &[Stmt]) -> impl Iterator<Item = &Stmt> {
 }
 
 impl Clone for Cond {
+    #[allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "not yet total: condition clone child; condition clone right"
+    )]
     fn clone(&self) -> Self {
         enum Work<'a> {
             Visit(&'a Cond),
@@ -261,6 +266,11 @@ impl Drop for Cond {
 }
 
 impl Clone for Stmt {
+    #[allow(
+        clippy::expect_used,
+        clippy::unwrap_used,
+        reason = "not yet total: if clone child count; block clone child count"
+    )]
     fn clone(&self) -> Self {
         enum Work<'a> {
             Visit(&'a Stmt),

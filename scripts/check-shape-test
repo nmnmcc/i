@@ -52,9 +52,24 @@ def main():
     if len(errors) != 2 or not all(e.startswith(w) for e, w in zip(errors, want)):
         failures += 1
         print(f'check-shape-test: judge gave {errors}', file=sys.stderr)
+    allows = [
+        ('#[allow(clippy::expect_used, reason = "r")]\nfn f() {}', 1),
+        ('#[allow(\n    clippy::panic,\n    clippy::unwrap_used,\n    reason = "r"\n)]\nfn f() {}', 1),
+        ('#[allow(clippy::too_many_arguments)]\nfn f() {}', 0),
+        ('// #[allow(clippy::panic)]\nfn f() {}', 0),
+    ]
+    for text, want in allows:
+        got = shape.count_allows(text)
+        if got != want:
+            failures += 1
+            print(f'check-shape-test: allows in {text!r}: want {want}, got {got}', file=sys.stderr)
+    errors, notes = shape.judge_allows({'ilang-check': 3, 'ilang-wasm': 1}, {'ilang-check': 2, 'ilang-wasm': 2})
+    if len(errors) != 1 or not errors[0].startswith('ilang-check: 3 allows') or len(notes) != 1:
+        failures += 1
+        print(f'check-shape-test: judge_allows gave {errors} {notes}', file=sys.stderr)
     if failures:
         return 1
-    print(f'check-shape-test: {len(CASES) + 1} cases pass')
+    print(f'check-shape-test: {len(CASES) + len(allows) + 2} cases pass')
     return 0
 
 

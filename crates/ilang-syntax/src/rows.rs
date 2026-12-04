@@ -419,6 +419,10 @@ fn segment<X>(s: &Segment<X>, f: impl Fn(&X) -> Datum) -> Datum {
     }
 }
 
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn function(f: &Function) -> Datum {
     let span = f.span.0;
     let head_end = f.body.span.0.start;
@@ -981,6 +985,10 @@ fn member(d: &Datum) -> Option<(Option<Ident>, Ident)> {
     }
 }
 
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn item(d: &Datum) -> R<Item> {
     let mut attributes = Vec::new();
     let mut cur = d;

@@ -199,6 +199,10 @@ impl Program {
     }
     /// The source location of expanded syntax. Template occurrences retain
     /// their definition location as well as the outermost written call.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn origin(&self, module: ModuleId, span: Span) -> Option<SourceOrigin<'_>> {
         let m = self.module(module);
         let scoped = m.scoped.as_ref()?;

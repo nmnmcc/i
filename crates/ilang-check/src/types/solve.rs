@@ -350,6 +350,7 @@ impl Solver {
         }
         (seen, bounds)
     }
+    #[allow(clippy::unreachable, reason = "not yet total: rigid endpoint")]
     fn rigid_constraint(&mut self, l: &Ty, r: &Ty, mode: Mode) -> bool {
         let mode = mode.max(self.mode(l)).max(self.mode(r));
         if !self.frozen(l) && !self.frozen(r) {
@@ -1543,6 +1544,10 @@ impl Solver {
     /// upper bounds of one type constructor, as a parameter used at many
     /// calls, would make a number of constraints that grows with the
     /// square of their number.
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn add_bound(&mut self, v: V, t: Ty, lower: bool, env: Mode) -> bool {
         assert!(
             (v.0 as usize) >= self.rigid_boundary,
@@ -1910,6 +1915,10 @@ impl Solver {
         }
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn known_need_form(&self, t: &Ty) -> Ty {
         let Ty::Con(h, values, args) = t else {
             return t.clone();
@@ -2415,6 +2424,10 @@ impl Solver {
         t
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn union_in(&mut self, ms: Vec<Ty>, mode: Mode) -> Ty {
         let env = mode != Mode::Value;
         let mut flat = Vec::new();
@@ -2476,6 +2489,11 @@ impl Solver {
         self.normalize_mode(Ty::Inter(ms), Mode::Value)
     }
 
+    #[allow(
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn inter_in(&mut self, ms: Vec<Ty>, mode: Mode) -> Ty {
         let mut flat = Vec::new();
         for m in ms {
@@ -2536,6 +2554,10 @@ impl Solver {
     /// Two members with one type constructor, as one: by union when `union`,
     /// and by intersection when not. A union of need entries instead takes
     /// the value intersection of the services.
+    #[allow(
+        clippy::unreachable,
+        reason = "not yet total: members of one head put together: {a:?} and {b:?}"
+    )]
     fn merge(&mut self, a: Ty, b: Ty, union: bool, mode: Mode) -> Ty {
         match (a, b) {
             (Ty::Con(h, values, xs), Ty::Con(_, other, ys))
@@ -3205,6 +3227,10 @@ struct Graph {
 }
 
 impl Graph {
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: the node is on the stack"
+    )]
     fn build(s: &Solver, roots: &[V]) -> Graph {
         let mut g = Graph {
             index: HashMap::default(),

@@ -54,6 +54,10 @@ pub struct ScopedSource {
 }
 
 impl ScopedSource {
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: source is too large for spans"
+    )]
     pub fn new(source: String) -> Self {
         let original_len = u32::try_from(source.len()).expect("source is too large for spans");
         Self {
@@ -152,6 +156,10 @@ impl ScopedSource {
     /// spans are occurrence spans, not the original nodes' source spans: two
     /// splices of one Syntax may expand independently. Each replacement target
     /// names the virtual root produced by the corresponding expansion.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: one rewritten syntax root"
+    )]
     pub fn rewrite_occurrences(
         &self,
         root: &Syntax,
@@ -225,6 +233,10 @@ impl ScopedSource {
 
     /// Attach this invocation and any enclosing invocations to every node in
     /// the newly appended result. Called after each successful conversion.
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn inherit_call_chain(&mut self, root: Span, invocation: Span, macro_name: &str) {
         let parent = self.origin(invocation).cloned();
         let current = self
@@ -249,6 +261,10 @@ impl ScopedSource {
         }
     }
 
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: expanded source exceeds span space"
+    )]
     fn position(&self) -> u32 {
         u32::try_from(self.text.len()).expect("expanded source exceeds span space")
     }
@@ -296,6 +312,11 @@ impl ScopedSource {
         Ok(())
     }
 
+    #[allow(
+        clippy::expect_used,
+        clippy::unreachable,
+        reason = "not yet total: quote has one child; only compound syntax has a finish task"
+    )]
     fn append(&mut self, syntax: &Syntax, call_site: &Syntax) -> Datum {
         enum Task<'a> {
             Enter(&'a Syntax, Option<u64>),
@@ -433,6 +454,10 @@ impl ScopedSource {
             "generated syntax starts must be unique"
         );
     }
+    #[allow(
+        clippy::expect_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn error(&self, error: crate::Diagnostic) -> ScopedError {
         let origin = self
             .origin(error.span)

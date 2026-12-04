@@ -56,6 +56,10 @@ impl ValueSet {
         Self::from_set(false, Set::from_items(items))
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn except(items: impl IntoIterator<Item = Arc<str>>) -> Self {
         Self::from_set(true, Set::from_items(items)).unwrap()
     }
@@ -87,6 +91,10 @@ impl ValueSet {
             .is_none_or(|l| l.0.items.contains(value) != l.0.except)
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn union(&self, other: &Self) -> Self {
         let (Some(a), Some(b)) = (&self.0, &other.0) else {
             return Self::ALL;
@@ -146,6 +154,10 @@ impl ValueSet {
     }
 
     /// Start with the largest set so adding singletons shares its tree.
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     pub fn join_all(sets: &[Self]) -> Self {
         if sets.is_empty() || sets.iter().any(Self::is_all) {
             // The empty union has no ValueSet representation. Callers only
@@ -302,6 +314,10 @@ impl Set {
         Arc::make_mut(root).insert(key);
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn remove(&mut self, key: &str) {
         if !self.contains(key) {
             return;
@@ -315,6 +331,10 @@ impl Set {
         }
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn combine(&self, other: &Self, op: Op) -> Self {
         let (small, large) = if self.len <= other.len {
             (self, other)
@@ -393,6 +413,10 @@ impl Set {
 }
 
 impl Node {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn from_sorted(
         keys: &mut impl Iterator<Item = Arc<str>>,
         len: usize,
@@ -427,6 +451,10 @@ impl Node {
         Arc::new(out)
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn split(&mut self, i: usize) {
         let child = Arc::make_mut(&mut self.children[i]);
         let right_keys = child.keys.split_off(DEGREE);
@@ -446,6 +474,10 @@ impl Node {
         );
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn insert(&mut self, key: Arc<str>) {
         let mut i = self.keys.binary_search(&key).unwrap_err();
         if self.children.is_empty() {
@@ -461,6 +493,10 @@ impl Node {
         Arc::make_mut(&mut self.children[i]).insert(key);
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn edge(&self, last: bool) -> Arc<str> {
         let mut node = self;
         while !node.children.is_empty() {
@@ -486,6 +522,10 @@ impl Node {
         left.children.extend(right.children.iter().cloned());
     }
 
+    #[allow(
+        clippy::unwrap_used,
+        reason = "not yet total: a rule the types do not carry yet"
+    )]
     fn remove(&mut self, key: &str) {
         match self.keys.binary_search_by(|v| v.as_ref().cmp(key)) {
             Ok(i) if self.children.is_empty() => {

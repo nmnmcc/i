@@ -111,7 +111,7 @@ pub fn selected(project: &Path, generated: bool) -> SelectedTests {
         "{:?}",
         graph.sources.render_all(&diags)
     );
-    let p = program.as_ref().unwrap();
+    let p = &program;
     let entries = ilang_macro::collections::resolve_with_types(
         &expanded.parsed,
         p,

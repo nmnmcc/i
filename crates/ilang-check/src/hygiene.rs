@@ -28,6 +28,10 @@ pub enum Lookup<T> {
 
 /// Marks select the definition scope of an identifier. Labels never use this
 /// function: they compare by written text instead.
+#[allow(
+    clippy::panic,
+    reason = "not yet total: hygienic lookup requires a name atom"
+)]
 pub fn lookup<T: Clone>(
     name: &Syntax,
     caller_module: u32,

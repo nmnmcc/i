@@ -162,6 +162,10 @@ fn same_candidate(x: &Pat, y: &Pat) -> bool {
 
 /// The values of the written pattern `a` that are values of the candidate
 /// `c`, as a pattern.
+#[allow(
+    clippy::unreachable,
+    reason = "not yet total: a candidate is a head or a literal"
+)]
 fn meet(a: &Pat, c: &Pat) -> Option<Pat> {
     if matches!(a, Pat::Wild(_)) {
         return Some(c.clone());
@@ -180,6 +184,10 @@ fn meet(a: &Pat, c: &Pat) -> Option<Pat> {
 
 /// The values of the type constructor `head` that the written pattern `a`
 /// has in its pattern type: every value for a constructor or a type test.
+#[allow(
+    clippy::unwrap_used,
+    reason = "not yet total: a rule the types do not carry yet"
+)]
 fn values_of(a: &Pat, head: Head) -> Option<super::lits::ValueSet> {
     if head_of(a) != Some(head) {
         return None;
@@ -322,6 +330,11 @@ impl Checker<'_> {
     }
 
     /// `K_k` and `W_k - T_k` are disjoint at the key `k` of the row.
+    #[allow(
+        clippy::unreachable,
+        clippy::unwrap_used,
+        reason = "not yet total: a candidate is a head or a literal"
+    )]
     fn key_disjoint(&mut self, choice: &[Pat], k: usize, earlier: &[Vec<Pat>], known: &Ty) -> bool {
         let members = known::members(known);
         if members.is_empty() || members.iter().any(|m| m.head().is_none()) {
