@@ -1693,7 +1693,7 @@
     ],
     "reason": "Render the witness test format template with its actual inferred function header; the other header is parsed separately."
   },
-  "crates/ilang-check/tests/row_schemes.rs:acd5972eba13e9a2": {
+  "crates/ilang-check/tests/row_schemes.rs:0e0bd89d8211e8a8": {
     "substitutions": [
       [
         "{{",
@@ -1706,6 +1706,10 @@
       [
         "{invariant_head}",
         "Dep = ()\nS(N) = (() <- N -> (), (N) -> ())\nT(N) = (() <- N -> ())\nAlias(N) = T(N)\n"
+      ],
+      [
+        "{alias}",
+        ""
       ],
       [
         "{row}",
