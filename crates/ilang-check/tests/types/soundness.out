@@ -5,8 +5,8 @@ k : () -> String
 use_int : (Cell(Int)) -> Int
 use_str : (Cell(String)) -> String
 pass : (Cell(String)) -> String
-through_var : (Cell(String)) -> Int
-through_top : (Cell(String)) -> Int
+through_var : (Never) -> Int
+through_top : (Never) -> Int
 arity : ({ (1) | (1, 2) } <- N -> A) <- N -> A
 use_state_int : () <- (State(Int)) -> 1
 use_state_str : () <- (State(String)) -> 1
@@ -24,8 +24,6 @@ not_string : String
 14:5: error[E0515]: `Reader(String)` and `Reader(Int)` do not agree: a service in an environment meets a need when it is a subtype of the needed form as a value, and two forms of one type constructor are one entry, so arguments whose parameter does not change must be equal
 16:29: error[E0515]: `Reader(String)` and `Reader(Int)` do not agree: a service in an environment meets a need when it is a subtype of the needed form as a value, and two forms of one type constructor are one entry, so arguments whose parameter does not change must be equal (the type at 16:20 needs it)
 16:5: error[E0515]: `Reader(String)` and `Reader(Int)` do not agree: a service in an environment meets a need when it is a subtype of the needed form as a value, and two forms of one type constructor are one entry, so arguments whose parameter does not change must be equal
-31:10: error[E0503]: `Int` and `String` must be equal: they are arguments of two forms of one type constructor whose parameter does not change, which are put together (the type at 31:2 needs it)
-36:10: error[E0503]: `Int` and `String` must be equal: they are arguments of two forms of one type constructor whose parameter does not change, which are put together (the type at 36:2 needs it)
 53:2: error[E0503]: `_` and `_` must be equal: they are arguments of two forms of one type constructor whose parameter does not change, which are put together
 62:12: error[E0501]: `String` is not a subtype of `Int`
 62:46: error[E0501]: `Int` is not a subtype of `String`

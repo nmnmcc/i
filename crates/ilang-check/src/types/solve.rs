@@ -1636,6 +1636,8 @@ impl Solver {
                     .filter_map(|w| self.var(*w).need_meet.clone().map(|forms| (*w, forms)))
                     .collect()
             };
+            // Upper bounds may meet in `Never`; then these need it.
+            let holders = if lower { Vec::new() } else { preds.clone() };
             let mut others = self.reach(preds, lower).1;
             for (meet, (left, right)) in marked {
                 let bounds = self.reach(vec![meet], false).1;
@@ -1653,9 +1655,21 @@ impl Solver {
                 let mut heads = HashSet::default();
                 others.retain(|b| heads.insert(b.head()));
             }
+            let mut empty = Vec::new();
             for a in &new {
                 for b in &others {
-                    self.compare(a, b, lower, env, level);
+                    if self.compare(a, b, lower, env, level) {
+                        empty.push(b.clone());
+                    }
+                }
+            }
+            // An upper bound `b` and the new one meet in `Never`, so
+            // each variable that has both may only have the value `Never`.
+            for b in empty {
+                for &w in &holders {
+                    if self.reach(vec![w], false).1.contains(&b) {
+                        self.constrain(&Ty::Var(w), &Ty::Never);
+                    }
                 }
             }
         }
@@ -1776,9 +1790,11 @@ impl Solver {
     }
 
     /// The checks of `add_bound` for two bounds on one side of a variable.
-    fn compare(&mut self, a: &Ty, b: &Ty, lower: bool, env: Mode, level: u32) {
+    /// Checks two bounds of one variable with one type constructor. Gives
+    /// whether they are upper bounds whose meet is `Never`.
+    fn compare(&mut self, a: &Ty, b: &Ty, lower: bool, env: Mode, level: u32) -> bool {
         if a == b || a.head() != b.head() {
-            return;
+            return false;
         }
         // Joins are made once for each pair; the other checks give their
         // problems at each place.
@@ -1786,6 +1802,7 @@ impl Solver {
             && self.compared.insert((a.clone(), b.clone(), lower, env));
         let is_lower_bound = lower;
         let lower = lower && first;
+        let mut empty = false;
         match (a, b) {
             (Ty::Fn(f), Ty::Fn(g)) => {
                 if lower {
@@ -1819,7 +1836,15 @@ impl Solver {
                     } else if env != Mode::Value {
                         self.equal(x, y, FailKind::EnvForms);
                     } else if var == Variance::Inv {
-                        self.equal(x, y, FailKind::Invariant);
+                        // Two upper bounds meet: with unequal invariant
+                        // arguments their meet is `Never`, which is not an
+                        // error. Two lower bounds join, and a join
+                        // needs them equal.
+                        if is_lower_bound || !self.known_unequal(x, y) {
+                            self.equal(x, y, FailKind::Invariant);
+                        } else {
+                            empty = true;
+                        }
                     } else if var == Variance::Co && lower {
                         self.join(x, y, level, row);
                     }
@@ -1827,6 +1852,7 @@ impl Solver {
             }
             _ => {}
         }
+        empty
     }
 
     /// A service form whose parameters all have a direction.
@@ -1976,6 +2002,23 @@ impl Solver {
         let w = Ty::Var(self.fresh_at(level));
         self.constrain_in(x, &w, env);
         self.constrain_in(y, &w, env);
+    }
+
+    /// Whether `x` and `y` have no type variable and are not equal: one is
+    /// not a subtype of the other.
+    fn known_unequal(&mut self, x: &Ty, y: &Ty) -> bool {
+        if x == y
+            || !super::typed_macro::variables(x).is_empty()
+            || !super::typed_macro::variables(y).is_empty()
+        {
+            return false;
+        }
+        let before = self.failures.len();
+        self.constrain(x, y);
+        self.constrain(y, x);
+        let unequal = self.failures.len() > before;
+        self.failures.truncate(before);
+        unequal
     }
 
     /// `x` and `y` must be equal, as arguments that do not change, or as the
@@ -2582,7 +2625,18 @@ impl Solver {
                     };
                     values
                 };
-                let vs = self.variances(h, xs.len());
+                let vs: Vec<Variance> = self.variances(h, xs.len()).collect();
+                // The meet of two forms with unequal invariant arguments is
+                // `Never`; only their join needs the arguments equal.
+                if !union
+                    && xs
+                        .iter()
+                        .zip(&ys)
+                        .zip(&vs)
+                        .any(|((x, y), v)| *v == Variance::Inv && self.known_unequal(x, y))
+                {
+                    return Ty::Never;
+                }
                 let rows = self.rows(h, xs.len());
                 let args = xs
                     .into_iter()
