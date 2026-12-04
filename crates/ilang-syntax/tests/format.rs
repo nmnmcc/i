@@ -288,6 +288,11 @@ fn content_hash(source: &str) -> String {
     hex
 }
 
+/// What a `parse` line records for a source that does not parse.
+fn skip_record(source: &str) -> String {
+    content_hash(source)
+}
+
 /// Parse the recorded `parse <path> <hash>` lines. A malformed line fails the
 /// test by itself: the list is written by this test, so it has one shape.
 fn skip_entries(text: &str) -> Vec<(String, String)> {
@@ -355,7 +360,7 @@ fn format_properties() {
     for (name, src) in &sources {
         let (_, diags) = parse_module(src);
         if !diags.is_empty() {
-            failing.push((name.clone(), content_hash(src)));
+            failing.push((name.clone(), skip_record(src)));
             continue;
         }
         checked += 1;
@@ -604,4 +609,18 @@ fn header_group_spacing() {
         check(source).unwrap();
         assert_eq!(format(source).unwrap(), source);
     }
+}
+
+/// A listed file that is meant not to parse keeps its entry when a line that
+/// does not change its errors is added, such as a header line of a spec case.
+#[test]
+fn a_header_edit_keeps_its_skip() {
+    let broken = "(";
+    let edited = "// spec: 1.6\n(";
+    assert!(!parse_module(broken).1.is_empty(), "{broken:?} parses");
+    assert!(!parse_module(edited).1.is_empty(), "{edited:?} parses");
+    let recorded = format!("parse case.i {}\n", skip_record(broken));
+    let failing = vec![("case.i".to_string(), skip_record(edited))];
+    let problems = skip_problems(&recorded, &failing);
+    assert!(problems.is_empty(), "{problems:?}");
 }
