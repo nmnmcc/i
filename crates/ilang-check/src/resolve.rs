@@ -960,12 +960,16 @@ impl<'a> Resolver<'a> {
             }
             TypeKind::Named { ty, .. } => SumKey::Named(*ty),
             TypeKind::Fn { .. } => SumKey::Function,
-            TypeKind::Data(items) if !items.is_empty() && items.iter().all(|(l, _)| l.is_none()) => {
+            TypeKind::Data(items)
+                if !items.is_empty() && items.iter().all(|(l, _)| l.is_none()) =>
+            {
                 SumKey::Positions(items.len())
             }
             TypeKind::Data(items) => {
-                let mut labels: Vec<String> =
-                    items.iter().filter_map(|(l, _)| l.as_ref().map(|l| l.name.clone())).collect();
+                let mut labels: Vec<String> = items
+                    .iter()
+                    .filter_map(|(l, _)| l.as_ref().map(|l| l.name.clone()))
+                    .collect();
                 labels.sort();
                 SumKey::Labels(labels)
             }
