@@ -1,4 +1,6 @@
 //// Source syntax values for compile-time programs and tests.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#41-marks-and-promises.
 (
 	i/fail
 )

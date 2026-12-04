@@ -1,4 +1,6 @@
 //// Functions for tuples of two parts, `(a, b)`.
+////
+//// Stability: stable. Since: 1.0.0.
 (
 	new
 	first
