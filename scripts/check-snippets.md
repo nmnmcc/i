@@ -20,11 +20,23 @@ templates, skipping comments. Source-shaped decoded literals are candidates;
 `scripts/check-snippets.json` records reviewed ambiguous literals, templates
 and assembly fragments. Non-i literals such as TOML manifests, ABI messages
 and source-position search strings have explicit reasons. They are also sent
-to the parser, but their parser result is not an i-source assertion. A changed
-or missing registered literal makes its entry stale and fails the check.
+to the parser, but their parser result is not an i-source assertion.
 Registered literals also force extraction of header-only replacements and
 other fragments that do not have the shape of a complete binding.
 The fixture application's source is read as `.i`, including its browser inputs.
+
+An entry is keyed by what names its one snippet and nothing else (`key()` in
+the script). A whole `.i` file is one snippet, so its key is its path. A
+snippet inside a host file (a Markdown fence, a Rust or JavaScript literal) has
+the key `<path>:<hash>`, the first 16 hex digits of the SHA-256 of the
+snippet's own text. So an edit elsewhere in a file (a header line, a comment,
+another snippet) leaves its entries as they are. An entry whose snippet is
+gone (a removed file or literal, or an edited snippet) is stale and fails the
+check. When the snippet was edited, `scripts/check-snippets --move` moves its
+entry to the edited snippet. It finds the old text in the git history of the
+file and takes the unregistered snippet of the same file that is most like it
+(at least 60% alike), and prints each move. The entry keeps its diagnostics, so
+the next run still fails when the edit changed them, and shows the new ones.
 
 The existing path-prefix exclusion for separately checked syntax sources also
 excludes `docs/scripts/run-examples-fixtures/`. Those Markdown files are runner
@@ -38,7 +50,7 @@ before a Rust or JS literal, or an HTML comment immediately before an i fence.
 The data entry contains the exact ordered codes **and messages** and explains
 why the fixture is invalid. The check requires both the adjacent declaration
 and the exact diagnostic result. Metadata comments in `.i` files are removed
-before calculating their identity and parsing, so they do not hide diagnostics
+before parsing, so they do not hide diagnostics
 inside an unterminated literal. The compiler and normal test suites still read
 the original files, including the comments.
 

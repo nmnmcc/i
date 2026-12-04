@@ -49,6 +49,10 @@ Use the filter shown on [building and testing](/docs/contributing/building-and-t
 
 A language change includes its spec text, `tests/spec` case, and an account of its effect on `tests/review`. Recorded output is an observation; O0/O2 agreement can preserve a shared defect. Change expectations only with the requiring spec paragraph, review the separate semantic requirement, and promote fixed known failures. [The testing guide](https://github.com/nmnmcc/i/blob/main/docs/testing.md) documents deliberate regeneration.
 
+## Dependencies
+
+A new external dependency needs a reason in the pull request, and the time it adds to a clean build (`cargo build --timings` before and after). Put it once in `[workspace.dependencies]` of the root `Cargo.toml`, with `default-features = false` and only the features you use; a crate takes it with `<name>.workspace = true`. Keep one version of each crate, and keep a heavy dependency in the crate that needs it. `./scripts/checks deps` runs `cargo deny check`, which checks versions, licenses and security advisories against [deny.toml](https://github.com/nmnmcc/i/blob/main/deny.toml). The [development guide](https://github.com/nmnmcc/i/blob/main/docs/development.md#dependencies) gives the full rules.
+
 ## Submission
 
 A branch must be up to date with `main` before it can merge; branch protection refuses the merge otherwise. Two branches that are each green can still fail together: one may use a form the other changed, as when a language change and a new library module written in the old form merge in either order. Sync before merging (`git merge origin/main`, or rebase) and run `i check --project stdlib`, which catches a language change that reaches the standard library.

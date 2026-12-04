@@ -1,6 +1,8 @@
 //// Lexical POSIX paths. Only `/` separates names; no function consults the
 //// filesystem, a current directory, or a platform's drive conventions.
 //// Unicode, NUL, backslashes, and percent escapes are ordinary characters.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#ipath.
 (
 	i/fail
 	list = i/list

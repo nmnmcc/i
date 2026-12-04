@@ -2,6 +2,8 @@
 ////
 //// Compare functions in `std` have the type `(a, a) -> Order`, for example
 //// `int.compare` and `string.compare`. `list.sort` takes such a function.
+////
+//// Stability: stable. Since: 1.0.0.
 (
 	Order(..)
 	negate

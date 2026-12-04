@@ -5,8 +5,9 @@
                     [--costs ci/costs.json] [--github-output <file>]
 
 --changed is the output of the job `changes` (scripts/ci/changes), for
-example {"rust": true, "docs": false, "editors": false}; that job already
-sets every filter for any event but pull_request.
+example {"rust": true, "docs": false, "editors": false, "daily": false};
+that job already sets every path filter for any event but pull_request, and
+`daily` for the daily run and a run started by hand.
 
 For each sharded job it runs `cargo run -q -p ilang-shard -- matrix` on its
 set of the cost table, and `keys` for every shard, and writes one GitHub
@@ -32,6 +33,8 @@ planned with an empty matrix.
 """
 
 import argparse
+import importlib.machinery
+import importlib.util
 import json
 import re
 import subprocess
@@ -59,7 +62,7 @@ SHARDED = [
     # (value_types: CHECKS_TEST_TARGETS is ilang-check:test:value_types in every shard.)
     ('cli_tests',     'ilang-cli-tests',   'ilang-cli',                 'test ({name})', 'rust', 'ilang-cli'),
     ('spec',          'spec-cases',        'spec',                      'test ({name})', 'rust', None),
-    ('corpus',        'corpus-cases',      'review',                    'corpus ({name})', 'rust', None),
+    ('corpus',        'corpus-cases',      'review',                    'corpus ({name})', 'daily', None),
     ('std',           'std-tests',         'i, std',                    'run ({name})',  'rust', None),
     ('std_workers',   'std-worker-tests',  'i, std, workers',           'run ({name})',  'rust', None),
 ]
@@ -71,6 +74,7 @@ JOBS = {
     'plan': ('plan', 'always'),
     'release': ('build (release i)', 'rust|docs|editors'),
     'misc': ('lint and test (rust, other crates)', 'always'),
+    'tests': ('build (test binaries)', 'rust'),
     'budget': ('build (compile-time budget)', 'rust'),
     'web': ('test (javascript, editors, docs)', 'rust|docs|editors'),
     'check_tests': 'check_tests',
@@ -82,7 +86,7 @@ JOBS = {
     'std_workers': 'std_workers',
 }
 
-FILTERS = ('rust', 'docs', 'editors')
+FILTERS = ('rust', 'docs', 'editors', 'daily')
 
 # What a key of each set is. A plan that mixes two kinds (spec `.i` paths in
 # the value-types test set, say) is a wrong list, not a wrong count: fail and
@@ -130,24 +134,31 @@ REGISTERED_TARGET_SETS = (
 UNPLANNED_TARGETS = frozenset({'spec'})
 
 
-def assert_test_targets_registered(table, path):
-    """Every test target of the two crates must have a key in its set.
+def crate_keys(crate):
+    """The test binaries of a crate (`lib`, `doc`, `bin:<name>`, `test:<name>`),
+    from scripts/ci/refresh-costs, which writes the key lists from it."""
+    loader = importlib.machinery.SourceFileLoader('refresh_costs', str(ROOT / 'scripts/ci/refresh-costs'))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+    loader.exec_module(module)
+    return module.crate_keys(crate)
 
-    The shards are planned from the key lists, so a target without a key never
+
+def assert_test_targets_registered(table, path):
+    """Every test binary of the two crates (its library, its doc tests, its
+    binaries and each file of tests/) must have a key in its set.
+
+    The shards are planned from the key lists, so a binary without a key never
     runs: the gate stays green while a test is dead. When this fails, run
     `scripts/ci/refresh-costs --sync-keys` and commit the table.
     """
     sets = table.get('sets', {})
     missing = []
     for crate, set_name in REGISTERED_TARGET_SETS:
-        keys = {
-            k[5:]
-            for k in sets.get(set_name, {}).get('keys', [])
-            if k.startswith('test:')
-        }
-        real = {p.stem for p in (ROOT / 'crates' / crate / 'tests').glob('*.rs')}
-        for name in sorted(real - keys - UNPLANNED_TARGETS):
-            missing.append(f'{set_name}: crates/{crate}/tests/{name}.rs')
+        keys = set(sets.get(set_name, {}).get('keys', []))
+        unplanned = {'test:' + name for name in UNPLANNED_TARGETS}
+        for key in crate_keys(crate):
+            if key not in keys and key not in unplanned:
+                missing.append(f'{set_name}: {key} of crates/{crate}')
     if missing:
         sys.exit(
             f'plan: {path}: test target(s) are never planned; run '
@@ -156,16 +167,25 @@ def assert_test_targets_registered(table, path):
         )
 
 
+# The keys that no shard runs. The doc tests are not test binaries: the job
+# that builds the test binaries runs them (scripts/ci/prebuilt-tests).
+DOC_KEY = 'doc'
+
+
 def costs_without_value_types(costs, out):
     """The cost table with ilang-check's value_types left out of
-    ilang-check-tests: it is a job of its own (set value-type-recovery-cases)."""
+    ilang-check-tests: it is a job of its own (set value-type-recovery-cases).
+    The doc tests are left out of both test sets: see DOC_KEY."""
     table = json.loads(costs.read_text())
     sets = table.get('sets', {})
     check = sets.get('ilang-check-tests')
     if not check or VALUE_TYPES_KEY not in check.get('keys', []):
         sys.exit(f'plan: {costs}: ilang-check-tests has no key {VALUE_TYPES_KEY}')
-    check['keys'] = [k for k in check['keys'] if k != VALUE_TYPES_KEY]
-    check.get('costs', {}).pop(VALUE_TYPES_KEY, None)
+    for set_name, left_out in (('ilang-check-tests', (VALUE_TYPES_KEY, DOC_KEY)), ('ilang-cli-tests', (DOC_KEY,))):
+        tests = sets.get(set_name, {})
+        tests['keys'] = [k for k in tests.get('keys', []) if k not in left_out]
+        for k in left_out:
+            tests.get('costs', {}).pop(k, None)
     path = (out / 'costs.json').resolve()
     path.write_text(json.dumps(table, indent=1) + '\n')
     return path

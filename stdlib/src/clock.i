@@ -1,4 +1,6 @@
 //// Clock observations and scheduler-friendly sleeps.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#iclock-and-irandom.
 (
 	i/request
 	i/fail
