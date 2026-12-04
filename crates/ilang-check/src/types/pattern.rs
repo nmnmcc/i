@@ -254,15 +254,10 @@ impl Checker<'_> {
                         .unwrap_or_default(),
                     _ => Vec::new(),
                 };
-                let unlabeled: Vec<usize> =
-                    (0..labels.len()).filter(|i| labels[*i].is_none()).collect();
+                let fields = part_fields(|i| labels[i].as_deref(), labels.len(), args);
                 let mut found = false;
-                for (j, arg) in args.iter().enumerate() {
-                    let field = unlabeled.get(j).copied().or_else(|| {
-                        let l = part_label(arg)?;
-                        labels.iter().position(|f| f.as_deref() == Some(l))
-                    });
-                    if let Some(i) = field {
+                for (arg, field) in args.iter().zip(fields) {
+                    if let Ok(i) = field {
                         let shared = shared || self.field_shared(*ctor, i);
                         found |= self.has_fitted_literal(arg, shared);
                     }
