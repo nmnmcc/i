@@ -294,11 +294,15 @@ jobs:
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # rust-lint takes in snippets and doc-paths; a change only to the docs
+      # runs those two parts.
       - name: Run the Rust lint
         if: fromJSON(needs.changes.outputs.changed).rust || fromJSON(needs.changes.outputs.changed).docs
         env:
-          PART: ${{ fromJSON(needs.changes.outputs.changed).rust && 'rust-lint' || 'snippets' }}
-        run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks "$PART"
+          PARTS: ${{ fromJSON(needs.changes.outputs.changed).rust && 'rust-lint' || 'snippets doc-paths' }}
+        run: |
+          read -ra parts <<< "$PARTS"
+          ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks "${parts[@]}"
       - name: Run the Rust tests
         if: fromJSON(needs.changes.outputs.changed).rust
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks rust-test

@@ -13,7 +13,9 @@
 #                             diagnostics (scripts/check-snippets and its own tests)
 #   scripts/checks doc-paths  every source path and library module the documentation
 #                             names exists (scripts/check-doc-paths and
-#                             scripts/check-doc-modules, with their counterexamples)
+#                             scripts/check-doc-modules, with their counterexamples),
+#                             and no committed link points out of the
+#                             repository (scripts/check-symlinks)
 #   scripts/checks i          the release `i`, and with it the i sources;
 #                             `scripts/dev-new-machine` proves that a copy of
 #                             that `i` still makes, checks, runs and tests a
@@ -86,6 +88,8 @@ snippets() {
 }
 
 doc-paths() {
+  python3 -I scripts/check-symlinks
+  python3 -I scripts/check-symlinks-test
   python3 -I scripts/check-doc-paths
   python3 -I scripts/check-doc-paths-test
   python3 -I scripts/check-doc-modules

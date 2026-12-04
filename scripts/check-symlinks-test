@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Counterexamples for scripts/check-symlinks."""
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+CHECK = Path(__file__).resolve().with_name('check-symlinks')
+
+
+def run(root):
+    return subprocess.run([sys.executable, '-I', str(CHECK), '--root', str(root)],
+                          capture_output=True, text=True)
+
+
+def commit(root, path, target):
+    link = root / path
+    link.parent.mkdir(parents=True, exist_ok=True)
+    os.symlink(target, link)
+    subprocess.run(['git', 'add', '--', path], cwd=root, check=True)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
+        (root / 'AGENTS.md').write_text('')
+        commit(root, 'CLAUDE.md', 'AGENTS.md')
+        commit(root, 'docs/up/link', '../../AGENTS.md')
+        result = run(root)
+        assert result.returncode == 0, result.stderr
+        assert '2 links, 0 out' in result.stdout, result.stdout
+
+        # A link that is not committed is not the repository's.
+        os.symlink('/nix/store/x-i', root / 'result')
+        assert run(root).returncode == 0
+
+        for path, target in (('result', '/nix/store/x-i'),
+                             ('docs/node_modules', '/tmp/docs/node_modules'),
+                             ('docs/away', '../../outside'),
+                             ('docs/parent', '../..')):
+            if (root / path).is_symlink():
+                os.remove(root / path)
+            commit(root, path, target)
+            result = run(root)
+            assert result.returncode == 1, (path, result.stdout)
+            assert f'{path} -> {target}: the link points out of the repository' in result.stderr, result.stderr
+            subprocess.run(['git', 'rm', '-q', '--cached', '--', path], cwd=root, check=True)
+            os.remove(root / path)
+    print('check-symlinks-test: ok')
+
+
+if __name__ == '__main__':
+    main()
