@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""The rendering check takes from the fence reader which fences are examples
+and what title each one has."""
+from contextlib import redirect_stderr, redirect_stdout
+import importlib.util
+import io
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS))
+spec = importlib.util.spec_from_file_location('rendering', SCRIPTS / 'check-example-rendering.py')
+rendering = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rendering)
+
+PAGE = '''# Page
+
+```i run title="src/main.i"
+main = print("hi")
+```
+
+A bare `i` fence is a fragment of the example above:
+
+```i
+main = print("hi")
+```
+'''
+
+
+def figure(title, code):
+    caption = f'<figcaption>{title}</figcaption>' if title else ''
+    return (f'<figure class="shiki">{caption}<pre><code>'
+            f'<span style="--shiki-light:#000">{code}</span></code></pre></figure>')
+
+
+class RenderingTests(unittest.TestCase):
+    def check(self, *figures):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            page = root / 'docs/content/docs/page.mdx'
+            page.parent.mkdir(parents=True)
+            page.write_text(PAGE)
+            html = root / 'docs/dist/docs/page/index.html'
+            html.parent.mkdir(parents=True)
+            html.write_text('<html><body>' + ''.join(figures) + '</body></html>')
+            errors = io.StringIO()
+            with patch.object(rendering, 'ROOT', root), redirect_stdout(io.StringIO()), redirect_stderr(errors):
+                failed = rendering.main()
+            return failed, errors.getvalue()
+
+    def test_a_fragment_renders_without_a_title(self):
+        failed, errors = self.check(figure('src/main.i', 'main = print("hi")'),
+                                    figure('', 'main = print("hi")'))
+        self.assertFalse(failed, errors)
+
+    def test_a_title_must_be_rendered(self):
+        failed, errors = self.check(figure('', 'main = print("hi")'),
+                                    figure('', 'main = print("hi")'))
+        self.assertTrue(failed)
+        self.assertIn("page.mdx:3: expected source with title='src/main.i'", errors)
+
+    def test_metadata_must_not_be_in_the_code(self):
+        failed, errors = self.check(figure('src/main.i', 'main = print("hi")'),
+                                    figure('', 'i\nmain = print("hi")'))
+        self.assertTrue(failed)
+        self.assertIn('page.mdx:9:', errors)
+
+
+if __name__ == '__main__':
+    unittest.main()
