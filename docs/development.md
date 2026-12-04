@@ -296,6 +296,44 @@ asserts that `i.toml` names that version; a broken redirect resolves the newest
 real tag instead and the assertion fails loudly, instead of passing on the
 released, older library.
 
+## Dependencies
+
+Every crate that we take from crates.io costs build time on every clean
+build, on every machine and in every CI job with a cold cache. So these are
+the rules, and `cargo deny check` (with [`deny.toml`](../deny.toml)) checks
+the ones a tool can check. It is in `./scripts/checks deps`, and CI runs it
+in the lint job.
+
+1. **Say why.** A pull request that adds an external dependency says why it
+   is needed, and how much time it adds to a clean build: compare
+   `cargo build --timings` before and after. Judge it by
+   build time, binary size and what it brings with it: a second TLS or
+   HTTP stack, procedural macros, a build script, or C and C++ code. The
+   release binary is static (see "Platform differences"), so a crate that
+   wants a shared library is not an answer.
+2. **One place.** Put it once in `[workspace.dependencies]` of the root
+   `Cargo.toml`, with `default-features = false` and only the features that
+   the workspace uses. A crate takes it with `<name>.workspace = true`, and
+   may add features (`tokio = { workspace = true, features = ["net"] }`).
+   A pinned version, such as Wasmtime's, is then in one line, not in one
+   line for each crate.
+3. **One version of each crate.** Two versions of a crate are compiled two
+   times. `cargo deny check bans` does not let a second version in. When an
+   upstream crate brings one that we are not able to take out, it goes under
+   `skip` in `deny.toml`, with the reason. `cargo tree -d` lists them.
+4. **Heavy dependencies stay in the crate that needs them**, so a change in
+   another crate does not rebuild them: Wasmtime, tokio and rustls are only
+   in `ilang-host` (and in the dev-dependencies of the tests that run Wasm),
+   and the LSP crates are only in `ilang-lsp`.
+5. **Licenses and advisories.** A dependency has one of the licenses in
+   `deny.toml`. `cargo deny check advisories` fails on a crate with a known
+   security advisory, or one that was yanked, on every pull request, not
+   only at release time. An advisory that cannot be fixed yet goes under
+   `ignore` in `deny.toml`, with the reason and when to take it away.
+
+`crates/ilang-syntax/examples/legacy` is a workspace of its own (the old
+syntax, for the migration tests), so it keeps its own dependency lines.
+
 ## Platform differences
 
 The release Linux binary is built for `<arch>-unknown-linux-musl` and linked
