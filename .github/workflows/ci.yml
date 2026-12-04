@@ -92,10 +92,14 @@ env:
 # the entries of pull requests pushed main's out, and jobs built cold. Now
 # every run reads one set, main's.
 #
-# Swatinem/rust-cache keeps the built dependencies and the ccache objects of
-# Binaryen, by job and Cargo.lock, for the jobs that compile: plan, release,
-# tests, misc, budget and web. A run reads the caches of its own branch and of
-# main (GitHub's cache scoping).
+# Swatinem/rust-cache keeps the built dependencies, by job and Cargo.lock,
+# for the jobs that compile: plan, release, tests, misc, budget and web. A
+# run reads the caches of its own branch and of main (GitHub's cache
+# scoping). ccache's objects of Binaryen's C++ are in one entry of their own
+# (./.github/actions/ccache), keyed on the Binaryen commit, the Devenv files
+# and the profile, so only a new Binaryen or compiler compiles it cold (about
+# 9 minutes). On main, release saves the release objects and tests the dev
+# ones.
 #
 # The action hashes the lockfiles itself and appends that hash after its restore
 # prefix, so a Cargo.lock change restores the previous artifacts and rebuilds
@@ -206,19 +210,25 @@ jobs:
           submodules: true
           fetch-tags: true
       - uses: ./.github/actions/devenv
+      - uses: ./.github/actions/ccache
+        id: ccache
+        with:
+          profile: release
       - uses: ./.github/actions/rust-cache
         with:
           key: release
           # Run rustc and cargo of the Devenv shell, not those of the runner.
           cmd-format: devenv shell -- {0}
-          # The objects of Binaryen's C++ (see CMAKE_CXX_COMPILER_LAUNCHER in
-          # devenv.nix).
-          cache-directories: ~/.cache/ccache
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the release i
         run: |
           devenv shell -- cargo build --release --locked -p ilang-cli
           df -h /
+      - uses: ./.github/actions/ccache
+        with:
+          profile: release
+          save: true
+          cache-hit: ${{ steps.ccache.outputs.cache-hit }}
       # The first step that reads types, so a library type error is reported
       # about four minutes into the run, not after the long i job.
       - name: Type check the standard library
@@ -263,15 +273,23 @@ jobs:
           submodules: true
           fetch-tags: true
       - uses: ./.github/actions/devenv
+      - uses: ./.github/actions/ccache
+        id: ccache
+        with:
+          profile: dev
       - uses: ./.github/actions/rust-cache
         with:
           key: tests
           cmd-format: devenv shell -- {0}
-          cache-directories: ~/.cache/ccache
           # Only main writes the caches (#132).
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the test binaries
         run: ./scripts/ci/retry-on -- devenv shell -- python3 -I scripts/ci/prebuilt-tests build --archive "$RUNNER_TEMP/test-binaries.tar.zst"
+      - uses: ./.github/actions/ccache
+        with:
+          profile: dev
+          save: true
+          cache-hit: ${{ steps.ccache.outputs.cache-hit }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-binaries
@@ -302,11 +320,14 @@ jobs:
           submodules: true
           fetch-tags: true
       - uses: ./.github/actions/devenv
+      - uses: ./.github/actions/ccache
+        id: ccache
+        with:
+          profile: dev
       - uses: ./.github/actions/rust-cache
         with:
           key: test-rest
           cmd-format: devenv shell -- {0}
-          cache-directories: ~/.cache/ccache
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The tests of the scripts (SCRIPT_TESTS in scripts/checks), about 6 s.
       # It fails first when a test file under scripts/ or docs/scripts/ is on
@@ -345,8 +366,8 @@ jobs:
   # The compile-time budget (scripts/budget, `scripts/checks budget`): a
   # clean debug build of the workspace, then the builds after a change to
   # crates/ilang-cli and to crates/ilang-syntax, each under its budget. The
-  # cache keeps only the registry and ccache (Binaryen's C++), not target/,
-  # so the clean build compiles every crate. Cargo's report of the time of
+  # Rust cache keeps only the registry, not target/, so the clean build
+  # compiles every crate. Cargo's report of the time of
   # each crate is the artifact cargo-timings.
   budget:
     name: build (compile-time budget)
@@ -359,11 +380,14 @@ jobs:
         with:
           submodules: true
       - uses: ./.github/actions/devenv
+      - uses: ./.github/actions/ccache
+        id: ccache
+        with:
+          profile: dev
       - uses: ./.github/actions/rust-cache
         with:
           key: budget
           cmd-format: devenv shell -- {0}
-          cache-directories: ~/.cache/ccache
           cache-targets: false
           # Only main writes the caches (#132).
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -573,11 +597,14 @@ jobs:
           submodules: true
           fetch-tags: true
       - uses: ./.github/actions/devenv
+      - uses: ./.github/actions/ccache
+        id: ccache
+        with:
+          profile: dev
       - uses: ./.github/actions/rust-cache
         with:
           key: web
           cmd-format: devenv shell -- {0}
-          cache-directories: ~/.cache/ccache
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the JavaScript tests
         if: fromJSON(needs.changes.outputs.changed).rust
