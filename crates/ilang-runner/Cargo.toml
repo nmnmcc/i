@@ -3,6 +3,7 @@ name = "ilang-runner"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 description = "The runner of native i packages: Wasmtime's runtime without a compiler, the standard host services and a program payload"
 
@@ -12,4 +13,4 @@ path = "src/main.rs"
 
 [dependencies]
 # Without the default `compiler` feature: no Cranelift (docs/design/native.md N2).
-ilang-host = { path = "../ilang-host", default-features = false }
+ilang-host = { workspace = true, default-features = false }

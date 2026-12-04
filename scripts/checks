@@ -9,6 +9,9 @@
 #   scripts/checks budget     the compile-time budget: a clean debug build of the workspace,
 #                             and the builds after a change to crates/ilang-cli and to
 #                             crates/ilang-syntax, each under its time (scripts/budget)
+#   scripts/checks deps       the dependency rules of deny.toml: one version of each crate,
+#                             the allowed licenses and sources, and no security advisory
+#                             (cargo deny check; it reads the advisory database from the network)
 #   scripts/checks snippets   every i snippet in the repository parses, or gives its registered
 #                             diagnostics (scripts/check-snippets and its own tests)
 #   scripts/checks doc-paths  every source path and library module the documentation
@@ -84,6 +87,10 @@ rust-lint() {
   cargo clippy --workspace --all-targets --locked -- -D warnings
   snippets
   doc-paths
+}
+
+deps() {
+  cargo deny check
 }
 
 budget() {
@@ -415,7 +422,7 @@ while [[ ${#parts[@]} -gt 0 ]]; do
   part="${parts[0]}"
   parts=("${parts[@]:1}")
   case "$part" in
-    rust | rust-lint | rust-test | budget | snippets | doc-paths | i | js | editors) "$part" ;;
+    rust | rust-lint | rust-test | budget | deps | snippets | doc-paths | i | js | editors) "$part" ;;
     script-tests)
       only=()
       while [[ ${#parts[@]} -ge 2 && "${parts[0]}" = --only ]]; do
@@ -424,6 +431,6 @@ while [[ ${#parts[@]} -gt 0 ]]; do
       done
       script-tests "${only[@]}"
       ;;
-    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, snippets, doc-paths, script-tests, i, js or editors)" >&2; exit 2 ;;
+    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, deps, snippets, doc-paths, script-tests, i, js or editors)" >&2; exit 2 ;;
   esac
 done
