@@ -17,6 +17,9 @@ checks module-header blank lines, then fenced i examples with the repository's
 parser and snippet registry, then executes complete examples against the tree's compiler.
 `npm run check:rendering` checks example and titled transcript blocks in the
 built site, including that execution metadata stays out of the displayed code.
+Each block is shown with the title it has, or with none: a bare `i` fragment
+has no title. The fence reader (`example_fences.i_info`) says which blocks are
+examples; the rendering check has no rule of its own for that.
 After building, `npm run check:placeholders` runs its negative-fixture tests
 and scans every HTML file in `dist`, including generated library pages.
 It rejects `to be written` without regard to case or intervening HTML whitespace,
