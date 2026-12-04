@@ -4112,6 +4112,7 @@
     "test:r2_performance",
     "test:r2_runtime",
     "test:rest_services",
+    "test:run_cpu_limit",
     "test:run_pipe",
     "test:spec_update",
     "test:syn3_fixtures",
