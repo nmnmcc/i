@@ -5,6 +5,8 @@
 //// tail calls; collection reverses once. Composition chains still add depth.
 //// Ordinary equality compares representation, not observations. There is no
 //// memoization, fusion guarantee, or implicit cleanup when a value is dropped.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#istream.
 (
 	i/fail
 	i/list

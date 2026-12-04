@@ -10,6 +10,8 @@
 ////
 //// `parse` reports a failure with `FloatError`, whose `offset` is a UTF-8
 //// byte offset into the text.
+////
+//// Stability: stable. Since: 1.0.0.
 (
 	i/fail
 	i/core

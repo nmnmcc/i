@@ -27,6 +27,8 @@
 //// No month/year addition policy is implicit. Conversion uses a fixed number
 //// of exact integer operations. Text scanning and assembly are linear apart
 //// from integer digit arithmetic; no suffix string is repeatedly rebuilt.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#icalendar.
 (
 	i/core
 	i/fail
