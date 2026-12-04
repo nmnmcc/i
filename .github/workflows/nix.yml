@@ -8,9 +8,15 @@ name: Nix
 # The three platform legs are independent matrix jobs: a slow macOS queue does
 # not hold the Linux legs, and a failure on one platform does not hide the
 # others (fail-fast is off; no continue-on-error).
+#
+# It runs once a day and when started by hand, not on pull requests: a leg
+# takes from minutes to hours, and the pull request gate is ci.yml. A pull
+# request that changes a build input of the flake is built by release.yml.
 
 on:
-  pull_request:
+  schedule:
+    - cron: '30 3 * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read

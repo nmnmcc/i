@@ -1,4 +1,6 @@
 //// HTTP/1.1 messages, incremental framing, clients and scoped servers.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#ihttp.
 (
 	i/fail
 	requests = i/request

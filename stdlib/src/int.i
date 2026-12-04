@@ -9,6 +9,8 @@
 //// is a UTF-8 byte offset into the text. The other failures keep `()`,
 //// because the operation itself names the domain and there is no input
 //// position to report.
+////
+//// Stability: stable. Since: 1.0.0.
 (
 	i/fail
 	i/core
