@@ -1,12 +1,9 @@
 //! TLS transport for the standard host.
 use crate::{BitArray, HostImports, ResourceContext, Value};
 use futures_util::future::{Either, select};
-use std::{
-    io::Cursor,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt, ReadHalf, WriteHalf},
@@ -17,7 +14,10 @@ use tokio_rustls::{
     TlsAcceptor, TlsConnector, TlsStream,
     rustls::{
         self,
-        pki_types::{CertificateDer, PrivateKeyDer, ServerName},
+        pki_types::{
+            CertificateDer, PrivateKeyDer, ServerName,
+            pem::{self, PemObject},
+        },
     },
 };
 
@@ -43,14 +43,15 @@ fn resource_error(e: crate::resources::ResourceError) -> Value {
     )
 }
 fn certs(pem: &[u8]) -> Result<Vec<CertificateDer<'static>>, Value> {
-    rustls_pemfile::certs(&mut Cursor::new(pem))
+    CertificateDer::pem_slice_iter(pem)
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| err("certificate", e))
 }
 fn key(pem: &[u8]) -> Result<PrivateKeyDer<'static>, Value> {
-    rustls_pemfile::private_key(&mut Cursor::new(pem))
-        .map_err(|e| err("certificate", e))?
-        .ok_or_else(|| err("certificate", "missing private key"))
+    PrivateKeyDer::from_pem_slice(pem).map_err(|e| match e {
+        pem::Error::NoItemsFound => err("certificate", "missing private key"),
+        e => err("certificate", e),
+    })
 }
 fn protocols(s: &str) -> Vec<Vec<u8>> {
     if s.is_empty() {
@@ -357,4 +358,58 @@ pub(super) fn register(imports: &mut HostImports) {
             }
         })
         .expect(super::ONE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CERT: &str = "-----BEGIN CERTIFICATE-----\nAAEC\n-----END CERTIFICATE-----\n";
+    const KEY: &str = "-----BEGIN PRIVATE KEY-----\nAwQF\n-----END PRIVATE KEY-----\n";
+
+    fn reason(v: Value) -> String {
+        match v {
+            Value::String(s) => s,
+            _ => panic!("the error is a string"),
+        }
+    }
+
+    #[test]
+    fn certs_reads_every_certificate_and_skips_other_items() {
+        let pem = format!("{CERT}{KEY}{CERT}");
+        let certs = certs(pem.as_bytes()).ok().unwrap();
+        assert_eq!(certs.len(), 2);
+        assert_eq!(certs[0].as_ref(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn certs_of_no_pem_is_empty() {
+        assert!(certs(b"").ok().unwrap().is_empty());
+    }
+
+    #[test]
+    fn key_is_found_after_a_certificate() {
+        let pem = format!("{CERT}{KEY}");
+        let key = key(pem.as_bytes()).ok().unwrap();
+        assert!(matches!(key, PrivateKeyDer::Pkcs8(_)));
+        assert_eq!(key.secret_der(), [3, 4, 5]);
+    }
+
+    #[test]
+    fn no_key_is_a_missing_private_key() {
+        assert_eq!(
+            reason(key(CERT.as_bytes()).err().unwrap()),
+            "certificate:missing private key"
+        );
+        assert_eq!(
+            reason(key(b"").err().unwrap()),
+            "certificate:missing private key"
+        );
+    }
+
+    #[test]
+    fn a_broken_pem_is_a_certificate_error() {
+        let broken = "-----BEGIN PRIVATE KEY-----\nAwQF\n";
+        assert!(reason(key(broken.as_bytes()).err().unwrap()).starts_with("certificate:"));
+    }
 }

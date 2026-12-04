@@ -54,6 +54,10 @@ pub(crate) fn part_fields<'l>(
         .collect()
 }
 
+/// What to write in place of a fitted literal pattern that would test a
+/// value.
+const LITERAL_PATTERN_HINT: &str = ". A literal in a pattern has its literal type, also where it is fitted (in a binding, or in a match with one branch and no guard), so it does not test a value there: to test it, write a match with a catch-all, as `s |> (\"a\") { 1 } & (_) { 0 }`";
+
 /// Each match place retains its own pattern domain for coverage.
 struct Place {
     /// `B`: the type of the values at this place.
@@ -99,7 +103,6 @@ pub(crate) struct PendingCase {
 
 /// What a clause pass needs while it visits patterns.
 struct Visit<'p> {
-    fitted: bool,
     clause: usize,
     choice: usize,
     unguarded: bool,
@@ -161,19 +164,23 @@ impl Checker<'_> {
     /// known, or are all made by `C`, `b <: Q` keeps the principal type.
     pub fn fit(&mut self, q: &Pattern, b: &Ty) {
         let Some(ctor) = top_ctor(q) else {
-            self.fit_in(q, b, false);
+            self.fit_in(q, b, false, false);
             return;
         };
         let head = Head::Named(TypeRef::Custom(ctor.ty));
         let (others, disjoint) = self.made_by_others(b, head);
         if !others {
-            self.fit_in(q, b, false);
+            self.fit_in(q, b, false, false);
             return;
         }
-        let t = self.pat(q, false);
+        let t = self.pat(q, false, false);
         let r = self.s.fresh();
         let rest = self.s.diff(r, vec![t.clone()]);
+        let before = self.diags.len();
         self.sub(b, &Ty::Union(vec![t, rest]), q.span);
+        if self.has_fitted_literal(q, false) {
+            self.literal_pattern_hint(before);
+        }
         if disjoint {
             let name = &self.p.ty(ctor.ty).name;
             self.warning(
@@ -184,9 +191,12 @@ impl Checker<'_> {
         }
     }
 
-    fn fit_in(&mut self, q: &Pattern, b: &Ty, in_case: bool) {
+    /// `shared`: the place of `q` has a type that is shared with another
+    /// place (a list item, or a field whose type parameter is in another
+    /// field too), so a literal there has the whole `Int` or `String`.
+    fn fit_in(&mut self, q: &Pattern, b: &Ty, in_case: bool, shared: bool) {
         if let PatternKind::Keyed { pattern, .. } = &q.kind {
-            self.fit_in(pattern, b, in_case);
+            self.fit_in(pattern, b, in_case, shared);
         } else if catch_all(q) {
             self.bind_catch_all(q, b, in_case);
         } else if let PatternKind::Tuple(ps) | PatternKind::Data { parts: ps, .. } = &q.kind
@@ -197,10 +207,10 @@ impl Checker<'_> {
             let parts: Vec<Ty> = ps.iter().map(|_| self.s.fresh()).collect();
             self.sub(b, &Ty::data(q.data_shape().unwrap(), parts.clone()), q.span);
             for (p, t) in ps.iter().zip(&parts) {
-                self.fit_in(p, t, in_case);
+                self.fit_in(p, t, in_case, shared);
             }
         } else {
-            let t = self.pat(q, in_case);
+            let t = self.pat(q, in_case, shared);
             // A constructor part whose known values are also made by other
             // constructors may fail (as in `fit`).
             let t = match top_ctor(q) {
@@ -210,7 +220,66 @@ impl Checker<'_> {
                 }
                 _ => t,
             };
+            let before = self.diags.len();
             self.sub(b, &t, q.span);
+            if !in_case && self.has_fitted_literal(q, shared) {
+                self.literal_pattern_hint(before);
+            }
+        }
+    }
+
+    /// Whether a fitted pattern has an `Int` or `String` literal at a place
+    /// that is not shared, which has its literal type.
+    fn has_fitted_literal(&mut self, q: &Pattern, shared: bool) -> bool {
+        match &q.kind {
+            PatternKind::Int { .. } | PatternKind::String(_) => !shared,
+            PatternKind::Keyed { pattern, .. } | PatternKind::Named { pattern, .. } => {
+                self.has_fitted_literal(pattern, shared)
+            }
+            PatternKind::Tuple(ps) | PatternKind::Data { parts: ps, .. } => {
+                ps.iter().any(|p| self.has_fitted_literal(p, shared))
+            }
+            PatternKind::Constructor { ctor, args, .. } => {
+                // The fields of the parts as `match_fields` finds them, with
+                // no diagnostics: a part with no field has no type to test.
+                let labels: Vec<Option<String>> = match &self.p.ty(ctor.ty).body {
+                    TypeBody::Custom(ctors) => ctors
+                        .get(ctor.index as usize)
+                        .map(|c| {
+                            c.fields
+                                .iter()
+                                .map(|f| f.label.as_ref().map(|l| l.name.clone()))
+                                .collect()
+                        })
+                        .unwrap_or_default(),
+                    _ => Vec::new(),
+                };
+                let unlabeled: Vec<usize> =
+                    (0..labels.len()).filter(|i| labels[*i].is_none()).collect();
+                let mut found = false;
+                for (j, arg) in args.iter().enumerate() {
+                    let field = unlabeled.get(j).copied().or_else(|| {
+                        let l = part_label(arg)?;
+                        labels.iter().position(|f| f.as_deref() == Some(l))
+                    });
+                    if let Some(i) = field {
+                        let shared = shared || self.field_shared(*ctor, i);
+                        found |= self.has_fitted_literal(arg, shared);
+                    }
+                }
+                found
+            }
+            _ => false,
+        }
+    }
+
+    /// Says what to write in place of a fitted literal pattern, on the type
+    /// errors reported since `before`.
+    fn literal_pattern_hint(&mut self, before: usize) {
+        for d in &mut self.diags[before..] {
+            if d.code == code::TYPE_MISMATCH && !d.message.ends_with(LITERAL_PATTERN_HINT) {
+                d.message.push_str(LITERAL_PATTERN_HINT);
+            }
         }
     }
 
@@ -227,27 +296,27 @@ impl Checker<'_> {
     /// The type of a parameter: a new variable for a catch-all,
     /// and else the pattern type.
     pub fn param(&mut self, q: &Pattern) -> Ty {
-        self.param_in(q, false)
+        self.param_in(q, false, false)
     }
 
-    fn param_in(&mut self, q: &Pattern, in_case: bool) -> Ty {
+    fn param_in(&mut self, q: &Pattern, in_case: bool, shared: bool) -> Ty {
         if catch_all(q) {
             let v = self.s.fresh();
             self.bind_catch_all(q, &v, in_case);
             v
         } else {
-            self.pat(q, in_case)
+            self.pat(q, in_case, shared)
         }
     }
 
     /// The pattern type `Q` of a pattern that is not a catch-all; its parts
     /// are fitted to the parts of `Q`.
-    fn pat(&mut self, q: &Pattern, in_case: bool) -> Ty {
+    fn pat(&mut self, q: &Pattern, in_case: bool, shared: bool) -> Ty {
         match &q.kind {
-            PatternKind::Keyed { pattern, .. } => self.param_in(pattern, in_case),
-            PatternKind::Var(_) | PatternKind::Discard => self.param_in(q, in_case),
+            PatternKind::Keyed { pattern, .. } => self.param_in(pattern, in_case, shared),
+            PatternKind::Var(_) | PatternKind::Discard => self.param_in(q, in_case, shared),
             PatternKind::Named { binder, pattern } => {
-                let t = self.param_in(pattern, in_case);
+                let t = self.param_in(pattern, in_case, shared);
                 self.bind(binder, t.clone(), in_case);
                 self.note_known(binder, pattern);
                 t
@@ -265,7 +334,8 @@ impl Checker<'_> {
                 let fields = self.ctor_fields(*ctor, &targs);
                 for (arg, i) in self.match_fields(q.span, &fields, args, *spread) {
                     let ft = fields[i].1.clone();
-                    self.fit_in(arg, &ft, in_case);
+                    let shared = shared || self.field_shared(*ctor, i);
+                    self.fit_in(arg, &ft, in_case, shared);
                 }
                 let t = Ty::named(TypeRef::Custom(ctor.ty), targs);
                 if in_case {
@@ -276,12 +346,14 @@ impl Checker<'_> {
             }
             PatternKind::Tuple(ps) | PatternKind::Data { parts: ps, .. } => Ty::data(
                 q.data_shape().unwrap(),
-                ps.iter().map(|x| self.param_in(x, in_case)).collect(),
+                ps.iter()
+                    .map(|x| self.param_in(x, in_case, shared))
+                    .collect(),
             ),
             PatternKind::List { items, rest } => {
                 let e = self.s.fresh();
                 for x in items {
-                    self.fit_in(x, &e, in_case);
+                    self.fit_in(x, &e, in_case, true);
                 }
                 let list = Ty::named(TypeRef::Builtin(BuiltinType::List), vec![e]);
                 if let Some(Some(b)) = rest {
@@ -289,7 +361,7 @@ impl Checker<'_> {
                 }
                 list
             }
-            _ => self.leaf(q, in_case, false),
+            _ => self.leaf(q, in_case, !shared),
         }
     }
 
@@ -377,7 +449,7 @@ impl Checker<'_> {
                     if catch_all(pattern) {
                         self.bind_catch_all(pattern, &ty, in_case);
                     } else {
-                        let actual = self.pat(pattern, in_case);
+                        let actual = self.pat(pattern, in_case, true);
                         self.sub(&ty, &actual, pattern.span);
                     }
                 }
@@ -406,7 +478,7 @@ impl Checker<'_> {
                     if catch_all(&s.value) {
                         self.bind_catch_all(&s.value, &ft, in_case);
                     } else {
-                        let t = self.pat(&s.value, in_case);
+                        let t = self.pat(&s.value, in_case, true);
                         self.sub(&ft, &t, s.value.span);
                     }
                 }
@@ -604,7 +676,6 @@ impl Checker<'_> {
         }];
         let mut rows: Vec<Vec<Pat>> = Vec::new();
         let mut v = Visit {
-            fitted,
             clause: 0,
             choice: 0,
             unguarded: true,
@@ -652,7 +723,11 @@ impl Checker<'_> {
             if fitted {
                 // Defer missing members to the coverage diagnostic below,
                 // avoiding a second subtype error for the same omission.
+                let before = self.diags.len();
                 self.sub_fitted_match(&b, &want, at);
+                if !places[i].shared && !places[i].scalar_seen.is_empty() {
+                    self.literal_pattern_hint(before);
+                }
             } else {
                 held.extend(self.sub_case(&b, &want, at));
             }
@@ -1274,7 +1349,7 @@ impl Checker<'_> {
                 (list, coverage::list(pats, rest.is_some()))
             }
             _ => {
-                let t = self.leaf(q, true, !v.fitted && !places[at].shared);
+                let t = self.leaf(q, true, !places[at].shared);
                 let k = places[at].known.clone();
                 self.fit_known(q, &k, true);
                 let pat = match coverage::literal(q) {
