@@ -12,6 +12,8 @@
 //// space; list children can require quadratic copying. Ancestors may remain
 //// reachable through closures. Generators store a draw function that is called
 //// with a non-negative size.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#iproperty.
 (
 	i/core
 	i/random

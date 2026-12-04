@@ -816,7 +816,20 @@ mod binding_tests {
     #[test]
     fn compiler_plan_preserves_coalesced_external_declarations() {
         let dir = tempfile::tempdir().unwrap();
-        std::fs::write(dir.path().join("i.toml"), "name = \"app\"\n").unwrap();
+        // Every root package depends on the standard library (E0641): this
+        // repository's stdlib/ by path, so nothing comes from the machine.
+        let library = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../stdlib")
+            .canonicalize()
+            .unwrap();
+        std::fs::write(
+            dir.path().join("i.toml"),
+            format!(
+                "name = \"app\"\n[dependencies]\ni = {{ path = {:?} }}\n",
+                library.to_str().unwrap()
+            ),
+        )
+        .unwrap();
         std::fs::create_dir(dir.path().join("src")).unwrap();
         std::fs::write(
             dir.path().join("src/main.i"),
