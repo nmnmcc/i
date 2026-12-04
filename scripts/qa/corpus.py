@@ -237,7 +237,7 @@ def without_library_positions(text):
 
 
 def invoke(binary, project, command, bound):
-    # The bound is CPU time of the process, so a busy machine does not turn a slow case into a
+    # The bound is CPU time, so a busy machine does not turn a slow case into a
     # timeout. Wall time is only a backstop for a process that waits without using the CPU.
     argv = [str(binary), *command, '--offline', '--project', str(project)]
     started = time.monotonic()
@@ -247,9 +247,16 @@ def invoke(binary, project, command, bound):
     env = dict(os.environ, NO_COLOR='1', TERM='dumb', RAYON_NUM_THREADS='1', BINARYEN_CORES='1')
     # A slower machine (a CI runner) scales every bound; the expectations were recorded locally.
     bound = bound * float(os.environ.get('CORPUS_BOUND_SCALE', '1'))
-    cpu = max(1, math.ceil(bound))
-    # `prlimit` sets the limit in the child; `preexec_fn` is not safe with the runner's threads.
-    argv = ['prlimit', f'--cpu={cpu}:{cpu + 1}', '--', *argv]
+    if command[0] in ('run', 'test'):
+        # A bound limits the program, not the compiler: `i` starts the limit
+        # after it has built and compiled the program (`I_RUN_CPU_LIMIT`).
+        # The build has only the wall backstop.
+        env['I_RUN_CPU_LIMIT'] = repr(bound)
+    else:
+        # The checker is what `check` observes, so its whole run is bounded.
+        # `prlimit` sets the limit in the child; `preexec_fn` is not safe with the runner's threads.
+        cpu = max(1, math.ceil(bound))
+        argv = ['prlimit', f'--cpu={cpu}:{cpu + 1}', '--', *argv]
     with subprocess.Popen(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as process:
         try:
             stdout, stderr = process.communicate(timeout=max(30, 6 * bound))

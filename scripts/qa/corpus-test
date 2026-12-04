@@ -111,6 +111,58 @@ class AtomicGoldenWrites(unittest.TestCase):
             self.assertEqual([entry.name for entry in Path(directory).iterdir()], ['expected.json'])
 
 
+class BoundsLimitTheProgram(unittest.TestCase):
+    """A bound limits the program, not the compiler: `i` starts the CPU limit
+    that the runner passes in `I_RUN_CPU_LIMIT` after the build. A stand-in
+    for `i` builds with CPU work, keeps that contract, and then runs a fast
+    or a looping program."""
+
+    STAND_IN = """#!/usr/bin/env python3
+import math, os, resource, sys, time
+def spin(seconds):
+    end = time.process_time() + seconds
+    while time.process_time() < end:
+        pass
+spin(float(os.environ['STAND_IN_BUILD']))
+limit = os.environ.get('I_RUN_CPU_LIMIT')
+if limit is not None:
+    used = time.process_time()
+    soft = math.ceil(used + float(limit))
+    resource.setrlimit(resource.RLIMIT_CPU, (soft, soft + 1))
+if os.environ['STAND_IN_PROGRAM'] == 'loop':
+    while True:
+        pass
+print('done')
+"""
+
+    def run_stand_in(self, build, program):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'i'
+            binary.write_text(self.STAND_IN)
+            binary.chmod(0o755)
+            old = {k: os.environ.get(k) for k in ('STAND_IN_BUILD', 'STAND_IN_PROGRAM', 'CORPUS_BOUND_SCALE')}
+            os.environ.update(STAND_IN_BUILD=str(build), STAND_IN_PROGRAM=program, CORPUS_BOUND_SCALE='1')
+            try:
+                result, _ = corpus.invoke(binary, Path(directory), ['run', '--opt', '2'], 1)
+            finally:
+                for k, v in old.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            return result
+
+    def test_a_slow_build_of_a_fast_program_passes(self):
+        result = self.run_stand_in(2.5, 'fast')
+        self.assertEqual((result['exit'], result['stdout']), (0, 'done\n'))
+
+    def test_a_fast_build_of_a_looping_program_times_out(self):
+        result = self.run_stand_in(0, 'loop')
+        self.assertEqual(result['exit'], 'timeout')
+
+
 class K4AuditGoldenWrites(unittest.TestCase):
     def test_failed_audit_keeps_both_outputs_and_reports_them(self):
         import contextlib
