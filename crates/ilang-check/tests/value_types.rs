@@ -65,7 +65,7 @@ fn annotation_instances_and_local_sharing() {
     );
     // a source parameter's one stored monotype is shared in its body.
     good(
-        "f = (xs : List(Int)) { acc : xs = []  acc }\nfitted = (s : String) { x = \"a\" = s  y : x = \"b\"  y }",
+        "f = (xs : List(Int)) { acc : xs = []  acc }\nfitted = (s : String) { [x = \"a\"] = [s]  y : x = \"b\"  y }",
     );
     bad("f = (x : Int) { y : x = \"s\"  y }", code::TYPE_MISMATCH);
     bad("id = (x) { x }\nSame = id", code::VALUE_TYPE_OPEN);
