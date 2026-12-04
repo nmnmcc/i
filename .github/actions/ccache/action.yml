@@ -1,0 +1,102 @@
+name: Binaryen ccache
+description: >-
+  Keeps ccache's objects of Binaryen's C++ (~/.cache/ccache) in one cache
+  entry of their own, shared by every job and every run.
+
+  The build script of ilang-binaryen runs CMake again in every job that
+  compiles, also when the Rust cache restored target/ (a fresh checkout gives
+  every file a new time). With the objects in ccache that takes about 20 s;
+  without them, about 9 minutes on the CI runner. The objects depend only on
+  the Binaryen sources (the submodule commit), the compiler (the Devenv
+  files) and the Cargo profile, so they are keyed on those, and not on
+  Cargo.lock or on the job, as the Rust cache is: only a new Binaryen or a
+  new compiler pays the cold build.
+
+  Use it two times in a job: with `save: false` before the build, and with
+  `save: true` and the `cache-hit` of the first one after it. The second one
+  writes a new entry only on main (pull requests and merge groups only read
+  the caches, see ci.yml) and only when the first one did not restore this
+  exact key, so a key is written once.
+inputs:
+  profile:
+    description: >-
+      The Cargo profile that builds Binaryen: dev (debug builds and tests) or
+      release. cc gives CMake the optimization level of the profile, so the
+      two have different objects.
+    required: true
+  save:
+    description: Save the objects (after the build) in place of restoring them.
+    required: false
+    default: "false"
+  cache-hit:
+    description: With `save`, the `cache-hit` output of the restore.
+    required: false
+    default: "false"
+outputs:
+  cache-hit:
+    description: Whether this exact key was restored.
+    value: ${{ steps.retry.outputs.cache-hit || steps.restore.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Name the key
+      id: key
+      shell: bash
+      run: |
+        # The commit of the submodule, from the tree: it needs no checkout of
+        # the submodule.
+        prefix="ccache-binaryen-${{ inputs.profile }}-"
+        commit="$(git rev-parse HEAD:crates/ilang-binaryen/binaryen)"
+        echo "prefix=$prefix" >> "$GITHUB_OUTPUT"
+        echo "commit=$prefix$commit-" >> "$GITHUB_OUTPUT"
+        echo "key=$prefix$commit-${{ hashFiles('devenv.nix', 'devenv.lock', 'devenv.yaml') }}" >> "$GITHUB_OUTPUT"
+
+    # A key that is not there yet restores the newest entry of the same
+    # Binaryen, else of any Binaryen: ccache then compiles only the files that
+    # changed.
+    - name: Restore
+      id: restore
+      if: inputs.save != 'true'
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/ccache
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: |
+          ${{ steps.key.outputs.commit }}
+          ${{ steps.key.outputs.prefix }}
+
+    # Nothing restored at all is most often HTTP 429 (see
+    # .github/actions/rust-cache): one retry after 45 s.
+    - name: Wait before the retry
+      if: inputs.save != 'true' && steps.restore.outputs.cache-matched-key == ''
+      shell: bash
+      run: |
+        echo "::warning::no ccache entry restored (likely a 429); retrying once after 45 s"
+        sleep 45
+    - name: Retry the restore
+      id: retry
+      if: inputs.save != 'true' && steps.restore.outputs.cache-matched-key == ''
+      continue-on-error: true
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/ccache
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: |
+          ${{ steps.key.outputs.commit }}
+          ${{ steps.key.outputs.prefix }}
+
+    # Objects that this build did not use (ccache gives a hit a new time)
+    # came from an older entry: leave them out of the new one.
+    - name: Take out the unused objects
+      if: inputs.save == 'true' && inputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      shell: bash
+      run: |
+        devenv shell -- ccache --evict-older-than 1d
+        devenv shell -- ccache --show-stats
+    - name: Save
+      if: inputs.save == 'true' && inputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+      continue-on-error: true
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      with:
+        path: ~/.cache/ccache
+        key: ${{ steps.key.outputs.key }}

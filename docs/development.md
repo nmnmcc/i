@@ -133,10 +133,21 @@ Most of the compile time comes from how the code is written:
 ## Checks
 
 `devenv test` runs `scripts/checks`, the local entry to what CI runs. It has
-four independent parts:
+five independent parts:
 
 - `rust`: the Rust formatting, Clippy, the snippet checks, and the workspace
   tests (`rust-lint` and `rust-test` run the two halves).
+- `script-tests`: the tests of the repository's scripts, from the list
+  `SCRIPT_TESTS` in `scripts/checks`. It fails first when a file under
+  `scripts/` or `docs/scripts/` whose name looks like a test (`test-*`,
+  `test_*`, `*-test`, `*_test`, with no extension or `.py`, `.mjs`, `.js` or
+  `.sh`) is neither on that list nor on `SCRIPT_TESTS_ELSEWHERE`, which names
+  the part or job that runs it. So a new test file goes on a list or CI
+  fails. A test that needs a built `i` takes `I_BIN` (else
+  `target/release/i`); without one it says so and skips. CI runs the part in
+  `lint and test (rust, other crates)`, and the tests that need `i` with
+  `--only NAME` in the jobs that have the release `i`:
+  `scripts/checks script-tests --only corpus-test`.
 - `i`: builds the release `i`, checks the formatting of the i sources
   (`i fmt --check lib stdlib bench examples`), runs the tests of `stdlib`,
   `examples/hello`, and `bench` with `i test` at `--opt 0` and `--opt 2`,
@@ -175,12 +186,22 @@ it runs: `build (…)`, `lint (…)`, `test (…)`, `run (…)`, `corpus (…)`,
   corpus (`scripts/review-corpus run --shard K/N --jobs 4`) instead of the
   whole corpus; `CHECKS_SKIP_CORPUS=1` leaves the corpus out.
 - `CHECKS_I_BINARY` gives the `i` part a built `i` instead of building one.
+- `CHECKS_TEST_BINARIES=1` makes `rust-test` (groups `targets` and
+  `spec-K/N`) run the test binaries that `scripts/ci/prebuilt-tests build`
+  put in an archive, unpacked at the root of the checkout, and compile
+  nothing. The doc tests are not binaries, so they run in that build.
 - `CHECKS_BUDGET` is the budget of one shard in seconds, for the shard
   tooling; it defaults to 270.
 
 ### CI on pull requests and on main
 
-Every push to main runs the full gate. A pull request runs the same gate except for the jobs whose inputs did not change (Rust, docs, editors); the run summary names what ran and what was skipped, and `summary (required)` fails if a planned job did not report. The wall time of
+Every push to main runs the full gate, but for the review corpus. A pull request runs the same gate except for the jobs whose inputs did not change (Rust, docs, editors); the run summary names what ran and what was skipped, and `summary (required)` fails if a planned job did not report. The review corpus (`corpus (…)`) and the
+Nix workflow (`.github/workflows/nix.yml`) run once a day and when started
+by hand, not on a pull request or a push: run the corpus yourself for a
+change to a message or to what a program does
+(`./scripts/review-corpus run --binary "$I" --jobs 2`). The Rust test shards
+compile nothing: the job `build (test binaries)` builds every test binary
+once (`scripts/ci/prebuilt-tests`), and the shards run them. The wall time of
 a run is in its job summary. When a run fails, open the first red job in the
 summary and start there.
 
