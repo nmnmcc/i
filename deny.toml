@@ -47,9 +47,9 @@ deny = [
 # Second versions that we cannot take out: each comes from an upstream crate.
 skip = [
   { crate = "bitflags@1.3.2", reason = "lsp-types 0.97 (and its fluent-uri); the rest of the tree is on bitflags 2" },
-  { crate = "getrandom@0.2.17", reason = "ring 0.17; ilang-host and tempfile are on getrandom 0.3" },
+  { crate = "getrandom@0.2.17", reason = "ring 0.17; ilang-host and tempfile are on getrandom 0.4" },
   { crate = "hashbrown@0.15.5", reason = "petgraph 0.8 (the newest); Wasmtime is on 0.16 and 0.17" },
-  { crate = "hashbrown@0.16.1", reason = "gimli 0.33, in Wasmtime 50; the rest of Wasmtime is on 0.17" },
+  { crate = "hashbrown@0.16.1", reason = "gimli 0.33, in Wasmtime 51; the rest of Wasmtime is on 0.17" },
   { crate = "foldhash@0.1.5", reason = "hashbrown 0.15, in petgraph 0.8" },
   { crate = "windows-sys@0.52.0", reason = "ring 0.17, on Windows only" },
 ]
