@@ -1,0 +1,60 @@
+# The dependency rules of the workspace, checked by `cargo deny check`
+# (scripts/checks deps, and the lint job of CI). See "Dependencies" in
+# docs/development.md. Reference: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+all-features = true
+
+[advisories]
+version = 2
+yanked = "deny"
+# An advisory that cannot be fixed yet goes here, with the reason and the
+# condition for taking it away:
+#   { id = "RUSTSEC-YYYY-NNNN", reason = "..." },
+ignore = []
+
+[licenses]
+version = 2
+confidence-threshold = 0.93
+# The allow list is a rule, not a list of the licenses we have now.
+unused-allowed-license = "allow"
+# i is under Apache-2.0, and the release binary is one static file. Only
+# licenses that let us give out such a binary under Apache-2.0 are allowed.
+allow = [
+  "0BSD",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "BSL-1.0",
+  "CC0-1.0",
+  "ISC",
+  "MIT",
+  "MPL-2.0",
+  "Unicode-3.0",
+  "Zlib",
+]
+
+[bans]
+# The same crate in two versions is compiled twice.
+multiple-versions = "deny"
+wildcards = "deny"
+allow-wildcard-paths = true
+deny = [
+  { crate = "openssl-sys", reason = "C build dependency that wants a shared library; TLS is rustls with the ring backend" },
+  { crate = "aws-lc-sys", reason = "needs cmake and clang, and is slow to build; TLS is rustls with the ring backend" },
+]
+# Second versions that we cannot take out: each comes from an upstream crate.
+skip = [
+  { crate = "bitflags@1.3.2", reason = "lsp-types 0.97 (and its fluent-uri); the rest of the tree is on bitflags 2" },
+  { crate = "getrandom@0.2.17", reason = "ring 0.17; ilang-host and tempfile are on getrandom 0.3" },
+  { crate = "hashbrown@0.15.5", reason = "petgraph 0.8 (the newest); Wasmtime is on 0.16 and 0.17" },
+  { crate = "hashbrown@0.16.1", reason = "gimli 0.33, in Wasmtime 50; the rest of Wasmtime is on 0.17" },
+  { crate = "foldhash@0.1.5", reason = "hashbrown 0.15, in petgraph 0.8" },
+  { crate = "windows-sys@0.52.0", reason = "ring 0.17, on Windows only" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

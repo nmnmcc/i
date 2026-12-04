@@ -3,6 +3,8 @@
 //// `&&` and `||` are operators and may not be used as values; `and` and
 //// `or` are the same as functions, for example for `list.fold`. They do
 //// both sides, because the arguments of a call are always worked out.
+////
+//// Stability: stable. Since: 1.0.0.
 (
 	i/core
 	order = (Order, Less, Equal, Greater) = i/order

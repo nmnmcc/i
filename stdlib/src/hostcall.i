@@ -25,6 +25,8 @@
 ////
 //// Every function here is a thin wrapper over `i/request`; there is no second
 //// implementation of the request table.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#41-marks-and-promises.
 (
 	req = i/request
 	i/core
