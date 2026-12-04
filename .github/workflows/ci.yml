@@ -716,12 +716,14 @@ jobs:
           CHECKS_I_PROJECTS: ${{ matrix.projects }}
           CHECKS_I_SHARD: ${{ matrix.shard }}
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks i
-      # The tests of the review corpus runner that run i (misc has none).
-      - name: Test the corpus runner with i
+      # The tests of the scripts that run i (misc has none): the review
+      # corpus runner, and the library tests built in two processes (about
+      # 3 minutes).
+      - name: Test the scripts that run i
         if: strategy.job-index == 0
         env:
           I_BIN: target/release/i
-        run: devenv shell -- ./scripts/checks script-tests --only corpus-test
+        run: devenv shell -- ./scripts/checks script-tests --only corpus-test --only determinism-test
       - uses: ./.github/actions/marker
         with:
           name: ${{ matrix.display }}

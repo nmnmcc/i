@@ -222,7 +222,9 @@ pub fn is_name(s: &str) -> bool {
 
 pub type PackageId = usize;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// The order of the kinds is the order of the modules of a package
+/// ([`Modules`]): `src/`, then `test/`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ModuleKind {
     /// A module under `src/`.
     Src,
@@ -233,12 +235,82 @@ pub enum ModuleKind {
     Prelude,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ModuleSource {
     /// The module path, as its own package names it.
     pub path: String,
     pub source: SourceId,
     pub kind: ModuleKind,
+}
+
+/// The modules of one package, always in one order: by kind (`src/` before
+/// `test/`), then by module path in the order of the sorted file paths
+/// (part by part, and a directory `a/` before the file `a.i`). This type is
+/// the one source of the order of the modules, and so of the ids that the
+/// compiler gives them: no way to make or change the list gives another
+/// order, so the order does not hang on how a directory was read.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Modules(Vec<ModuleSource>);
+
+impl Modules {
+    /// The modules, in the order of the package, whatever their order here.
+    pub fn new(mut modules: Vec<ModuleSource>) -> Modules {
+        modules.sort_by(Modules::order);
+        Modules(modules)
+    }
+
+    /// The order of two modules of a package. A module path `p/a/b` comes
+    /// from the file `a/b.i`: its parts are compared as the parts of that
+    /// path, where the last one is a file name. As the characters of a name
+    /// all come after `.`, that is the order of the names, but for a name
+    /// that is both a directory and the last part: the directory is first.
+    fn order(a: &ModuleSource, b: &ModuleSource) -> std::cmp::Ordering {
+        fn parts(path: &str) -> impl Iterator<Item = (&str, bool)> {
+            let last = path.matches('/').count();
+            path.split('/')
+                .enumerate()
+                .map(move |(n, part)| (part, n == last))
+        }
+        a.kind
+            .cmp(&b.kind)
+            .then_with(|| parts(&a.path).cmp(parts(&b.path)))
+    }
+
+    /// Adds a module at its place in the order.
+    pub fn insert(&mut self, module: ModuleSource) {
+        let at = self
+            .0
+            .partition_point(|m| Modules::order(m, &module).is_le());
+        self.0.insert(at, module);
+    }
+
+    /// Keeps the modules for which `keep` is true; the order stays.
+    pub fn retain(&mut self, keep: impl FnMut(&ModuleSource) -> bool) {
+        self.0.retain(keep);
+    }
+}
+
+impl std::ops::Deref for Modules {
+    type Target = [ModuleSource];
+
+    fn deref(&self) -> &[ModuleSource] {
+        &self.0
+    }
+}
+
+impl FromIterator<ModuleSource> for Modules {
+    fn from_iter<I: IntoIterator<Item = ModuleSource>>(modules: I) -> Modules {
+        Modules::new(modules.into_iter().collect())
+    }
+}
+
+impl<'a> IntoIterator for &'a Modules {
+    type Item = &'a ModuleSource;
+    type IntoIter = std::slice::Iter<'a, ModuleSource>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -255,7 +327,7 @@ pub struct Package {
     /// compiled ([`LoadOptions::tests`]), the names are here, but their
     /// packages are `None` and are not loaded.
     pub dev_dependencies: Vec<(String, Option<PackageId>)>,
-    pub modules: Vec<ModuleSource>,
+    pub modules: Modules,
     pub wasm_exports: Vec<WasmExport>,
     pub wasm_synchronous: Vec<WasmExport>,
     pub entries: Vec<(String, WasmExport)>,
@@ -660,7 +732,7 @@ impl Loader {
             manifest_source: Some(source),
             dependencies: Vec::new(),
             dev_dependencies: Vec::new(),
-            modules: Vec::new(),
+            modules: Modules::default(),
             wasm_exports: manifest.wasm_exports.clone(),
             wasm_synchronous: manifest.wasm_synchronous.clone(),
             entries: manifest
@@ -755,7 +827,7 @@ impl Loader {
             manifest_source: Some(source),
             dependencies: Vec::new(),
             dev_dependencies: Vec::new(),
-            modules: Vec::new(),
+            modules: Modules::default(),
             wasm_exports: Vec::new(),
             wasm_synchronous: Vec::new(),
             entries: Vec::new(),

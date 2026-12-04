@@ -349,7 +349,7 @@ _entry = ({parameters}) -> syntax.Syntax {{
     let source_id = graph.sources.add(format!("<compiler:{path}>"), source);
     graph.packages[package]
         .modules
-        .push(ilang_package::ModuleSource {
+        .insert(ilang_package::ModuleSource {
             path: path.clone(),
             source: source_id,
             kind: ilang_package::ModuleKind::Src,

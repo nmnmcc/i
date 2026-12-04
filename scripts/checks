@@ -129,6 +129,7 @@ doc-paths() {
 # run those tests with it (`--only`).
 SCRIPT_TESTS=(
   'scripts/qa/corpus-test i'           # the review corpus runner; one test runs i
+  'scripts/qa/determinism-test i'      # the library tests build the same in two processes
   'scripts/test-doc-comments.py -'
   'scripts/wat-diff-test -'
   'docs/scripts/run-examples-test i'   # the documentation example runner

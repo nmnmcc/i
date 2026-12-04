@@ -3,7 +3,7 @@
 //! from the package named `i` (`stdlib/`), a dependency of every package
 //! that is not itself `i` (see [`crate::code::NO_LIBRARY`]).
 
-use crate::{ModuleKind, ModuleSource, Package, PackageGraph};
+use crate::{ModuleKind, ModuleSource, Modules, Package, PackageGraph};
 
 /// The name of the built-in package. `$` is not in a name, so no
 /// dependency, and no import, can name it.
@@ -35,11 +35,11 @@ pub(crate) fn add(graph: &mut PackageGraph) {
         manifest_source: None,
         dependencies: Vec::new(),
         dev_dependencies: Vec::new(),
-        modules: vec![ModuleSource {
+        modules: Modules::new(vec![ModuleSource {
             path: path.to_string(),
             source,
             kind: ModuleKind::Prelude,
-        }],
+        }]),
         wasm_exports: Vec::new(),
         wasm_synchronous: Vec::new(),
         entries: Vec::new(),
