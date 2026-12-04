@@ -76,7 +76,7 @@ fn j1_value_reads_and_patterns_preserve_exact_literal_sets() {
 fn j1_j2_flow_facts_do_not_become_value_reads_through_access_or_calls() {
     // inferred access parts come from the bound forms, known parts separately.
     good(
-        "Box(A) = (value = A)\ncopy = (s : String) {\n\tx = \"a\" = s\n\tp = (Box(value = x), 0).0.value\n\tq : p = \"b\"\n\tq\n}\nanswer = () { copy(\"a\") }",
+        "Box(A) = (value = A)\ncopy = (s : String) {\n\t[x = \"a\"] = [s]\n\tp = (Box(value = x), 0).0.value\n\tq : p = \"b\"\n\tq\n}\nanswer = () { copy(\"a\") }",
     );
     good(
         "apply = <A, B>(x : A, f : (A) -> B) { f(x) }\nf = () {\n\tapply(\"a\", (x) {\n\t\ty : x = \"b\"\n\t\ty\n\t})\n}",

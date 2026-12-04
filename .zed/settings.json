@@ -12,6 +12,9 @@
     }
   },
   "lsp": {
-    "ilang": { "binary": { "path": "target/release/i" } }
+    "ilang": { "binary": { "path": "target/release/i" } },
+    "rust-analyzer": {
+      "initialization_options": { "cargo": { "targetDir": true } }
+    }
   }
 }
