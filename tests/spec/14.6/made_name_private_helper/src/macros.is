@@ -1,0 +1,9 @@
+(, (= syntax (/ i syntax)))
+
+(, get)
+
+(= secret 42)
+(@ macro
+  (= get
+    (-> (,) _
+      ((. syntax make) ((. syntax Node) ((. syntax Name) "secret")) `here))))

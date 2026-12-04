@@ -1,0 +1,4 @@
+(, get)
+
+(= secret 42)
+(@ macro (= get (-> (,) _ `secret)))

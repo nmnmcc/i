@@ -509,6 +509,7 @@ fn cmd_run(
             "the package has no program entry; define `main` in `src/main.i` or run or build a declared entry by name"
         );
     }
+    limit_run_cpu()?;
     let mut options = ilang_host::HostOptions::new(ilang_host::services::stdout_with_args(args));
     options
         .imports
@@ -639,6 +640,7 @@ fn cmd_test(args: TestOptions) -> anyhow::Result<ExitCode> {
     let stage = ilang_syntax::trace::stage("Wasmtime compile");
     let program = b.host_program_with_workers(workers)?;
     drop(stage);
+    limit_run_cpu()?;
     let mut failed = 0;
     let mut passed = 0;
     let mut skipped = 0;
@@ -847,6 +849,54 @@ fn shard_entries(
 
 /// The processor time of the process so far (user and system), where the
 /// system tells it: on a busy machine it is steadier than the time taken.
+/// With `I_RUN_CPU_LIMIT=<seconds>` (the review corpus sets it), the program
+/// may use that much processor time from when it is built and compiled, so
+/// a bound measures the program and not the compiler. Past it the process
+/// gets `SIGXCPU`, as with `prlimit --cpu`. Without the variable nothing is
+/// limited.
+fn limit_run_cpu() -> anyhow::Result<()> {
+    let Some(value) = std::env::var_os("I_RUN_CPU_LIMIT") else {
+        return Ok(());
+    };
+    let seconds = value
+        .to_str()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .ok_or_else(|| anyhow::anyhow!("I_RUN_CPU_LIMIT must be a positive number of seconds"))?;
+    #[cfg(unix)]
+    {
+        // SAFETY: `getrusage` and `getrlimit` write only to the given values,
+        // and `setrlimit` only reads its argument.
+        let mut usage = unsafe { std::mem::zeroed::<libc::rusage>() };
+        let mut limit = unsafe { std::mem::zeroed::<libc::rlimit>() };
+        if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } != 0
+            || unsafe { libc::getrlimit(libc::RLIMIT_CPU, &mut limit) } != 0
+        {
+            anyhow::bail!("I_RUN_CPU_LIMIT: {}", std::io::Error::last_os_error());
+        }
+        let time = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
+        let used = time(usage.ru_utime) + time(usage.ru_stime);
+        // Whole seconds, as the limit is kept; the hard limit one second
+        // later stops a process that ignores `SIGXCPU`. A lower limit that
+        // is already set stays.
+        let soft = (used + seconds).ceil() as libc::rlim_t;
+        let hard = limit.rlim_max.min(soft + 1);
+        let new = libc::rlimit {
+            rlim_cur: soft.min(hard),
+            rlim_max: hard,
+        };
+        if unsafe { libc::setrlimit(libc::RLIMIT_CPU, &new) } != 0 {
+            anyhow::bail!("I_RUN_CPU_LIMIT: {}", std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = seconds;
+        anyhow::bail!("I_RUN_CPU_LIMIT is only supported on Unix")
+    }
+}
+
 fn cpu_seconds() -> Option<f64> {
     // Fields 14 and 15 of /proc/self/stat, after the command name in
     // parentheses, in clock ticks of 1/100 s.
