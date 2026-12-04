@@ -45,7 +45,6 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | B12b | S2 | `User(name, age)` is accepted but `label = pattern` gives the label shorthand | §7.1 | check | open | `U(age, name)` binds by label |
 | HB1 | S1 | Host-boundary phase A (#81) is in the compiler but not in the standard: `Scheduler`, `Runner`, `Await`, `Owner` and `Root` are implicit services that a need may not name (E0325), so the needs written in §9.9, §9.11 and §10.2 are rejected; `@import(…, "now")`, `@host(…, "request")` and `i/hostcall` are not in the standard. Folded by host-boundary phase E, or by the SPEC lane before the 1.0 release candidate if phase E is not in by then, whichever comes first | §2.2, §9.7, §9.9, §9.11, §10.2 | spec | open | `work = () <- (s : task.Scheduler) { task.yield()  1 }` → E0325 |
 | B30 | S1 | A macro result containing an `@macro` item panics the compiler when the template is past the calling file's end | §14.5, §14.9 | macro | open | macro returning `@macro`; exit 101, `ilang-macro/src/project.rs:454` |
-| B31 | S1 | Macro-made code reaches a non-exported top-level name of the macro's module | §14.6 | macro | open | macro in `m.is` returns a name that `m` does not export; caller runs it |
 | B32 | S3 | An expanded result of the wrong form is reported at the template only, with no call location or note | §14.9 | macro | open | macro returns a non-expression in expression position |
 | B33 | S3 | A top-level binding whose value is a quote fails E0322 | §14.9 | macro | open | `.is` file: ``x = `a`` → E0322, also when unused |
 
