@@ -3234,7 +3234,7 @@
   "crates/ilang-cli/tests/multicore.rs:d49253b318b4c1ae": {
     "not_source": true
   },
-  "tests/spec/3/need_only_row_variable.i:6af8b554673d30db": {
+  "tests/spec/3/need_only_row_variable.i": {
     "reason": "A need that is only a row variable written `<- (..N)`: the specified error.",
     "diagnostics": [
       "E0107: a need that is only a row variable is written `<- N`, not `<- (..N)`"
