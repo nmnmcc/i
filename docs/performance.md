@@ -1416,3 +1416,68 @@ With a warm cache the `--opt 2` phases of the same corpus cases take 7.3 to
 8.1 s. The 31 `i/task` cases of the review corpus took 10.0 to 12.8 s per
 `--opt 2` phase cold, past the 10 s budget they had then; the budget now
 starts after the build (testing.md).
+
+## Release 1.0 budgets, G6 (2026-12-04)
+
+The rows of "Performance budgets" in
+[design/release-1.0.md](design/release-1.0.md), measured for gate G6 on the
+tree that the budgets are for: main at `6a60cc291` with the standard
+library W3 pull requests on it (the top of that stack, pull request #130 at
+`a89802ae1`). The machine is `nc1`: AMD EPYC-Genoa, 16 cores, 62 GiB. It
+was shared with other work: the 1-minute load was 11 to 26. So the time
+rows are given as user-space instruction counts as well (`perf stat -e
+instructions:u`), compared with the same count on main before W3. A count
+does not change with the load. Release build; one measure at a time.
+
+The three benchmark rows are checked against the instruction budgets of
+release-1.0.md (`list_sort` 18.4 G, `equality` 4.3 G, `dict_insert`
+5.6 G), which were made from main's counts below. One command, in the
+Devenv shell (which has `perf` on Linux), measures them, says whether each
+is under its budget, and exits with status 1 when one is over. Run it in
+the checkout to be measured: it builds `bench/` with that checkout's
+standard library.
+
+```sh
+scripts/bench-instructions budget
+```
+
+| Measure | Measured | Main before W3 | 1.0 budget | Under budget |
+|---|---:|---:|---:|---|
+| Peak RSS, `i test --project stdlib --opt 2` | 2.28 GiB | | 4 GiB | yes |
+| Peak RSS, `i test --project stdlib --opt 0` | 1.72 GiB | | 3 GiB | yes |
+| `list_sort`, 1M elements, `--opt 2` | 10.54 G instructions, 1.16 s | 10.53 G (+0.1%), 1.18 s | 18.4 G | yes |
+| `equality`, `--opt 2` | 1.306 G instructions, 0.16 s | 1.295 G (+0.8%), 0.16 s | 4.3 G | yes |
+| `dict_insert`, `--opt 2` | 4.234 G instructions, 0.96 s | 4.212 G (+0.5%), 0.97 s | 5.6 G | yes (over the old wall-time budget of 0.6 s; see below) |
+| Cold `i build` of `examples/hello`, `--opt 0`, native | 0.85 s (median of 5: 0.77 to 0.88; load 14.6) | | 2 s | yes |
+| Fixed cost of one accepted review corpus case at `--opt 0` | 1.84 s (median of 5: 1.77 to 1.95; load 14.2) | | 3 s | yes |
+
+How each row was measured:
+
+- Peak RSS: `I_CACHE=off ILANG_COMPILE_CACHE=0 time -v i test --project
+  stdlib --opt N`, "Maximum resident set size". 2260 tests passed at both
+  levels (6:52 wall at `--opt 2`, 5:25 at `--opt 0`).
+- The three benchmarks: `i test --project bench --opt 2 --time <name>`, with
+  the compile cache filled by one run first, then three counted runs. The
+  count of the whole process includes building the test program. A run with
+  a filter that matches no test (`zz_no_such_test`) counts that part only:
+  68.40 G on main and 69.84 G with W3. The table gives the count of a
+  benchmark minus that. The seconds are the `--time` value of the test, the
+  median of the three runs. `scripts/bench-instructions budget` does the
+  same.
+- Cold `i build`: `i build --opt 0 --target native` in `examples/hello`,
+  each time with a new, empty `I_CACHE_DIR`, `XDG_CACHE_HOME` and
+  `ILANG_CACHE`.
+- Corpus case: `review-k4d/_loose/p/r5` (the cheapest accepted case of a
+  1/25 shard) through `observe` of `scripts/qa/corpus.py`, at level 0 only,
+  `RAYON_NUM_THREADS=1`, after one run that fills the compile cache, as in
+  a corpus run. One case is `check --types` (0.34 to 0.45 s), `test --opt 0`
+  (0.78 to 0.86 s) and `run --opt 0` (0.63 to 0.69 s).
+
+**Why the benchmark budgets are instruction counts.** `dict_insert` was over
+its first budget, 0.6 s of wall time, on this machine, and so was main: W3
+adds 0.5% of instructions, and took 0.96 s against 0.97 s on main, at the
+same load. That budget came from 0.45 s, measured on a GitHub runner (the
+2026-11-19 table above), not on this machine. So the three budgets are now
+main's counts with the headroom that each wall-time budget had over its last
+recorded number (1.5 / 0.86, 0.3 / 0.09, 0.6 / 0.45): 18.4 G, 4.3 G and
+5.6 G. A count is the same on a busy machine and on a quiet one.

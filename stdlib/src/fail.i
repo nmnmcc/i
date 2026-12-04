@@ -16,6 +16,8 @@
 ////   do not run on it.
 //// - A `Fail` used after its `catch` has ended stops the program with
 ////   `control: boundary is not active`.
+////
+//// Stability: stable. Since: 1.0.0.
 (
 	i/control
 )

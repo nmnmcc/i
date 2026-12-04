@@ -2,6 +2,8 @@
 //// Digest inputs are bit strings (SHA padding uses their exact bit length).
 //// HMAC and KDF inputs must be whole bytes; failures use Fail(CryptoError).
 //// Hex codecs already live in i/bit_array.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#icrypto.
 (
 	i/core
 	i/fail
