@@ -24,8 +24,8 @@ Path = (Int, Int)
 Step = Split | Path
 State = (Int, Int)
 
-/// A generator of the SplitMix algorithm (§9.10 of the standard). These are
-/// its exact steps; they fix every value that this module gives.
+/// A generator of the SplitMix algorithm. These are its exact steps; they fix
+/// every value that this module gives.
 ///
 /// Let W = 2^64. Shifts are unsigned, and
 /// additions and multiplications reduce modulo W. M(x) applies xor-shift 33,
