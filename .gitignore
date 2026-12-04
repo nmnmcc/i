@@ -6,6 +6,7 @@
 /.env
 /node_modules/
 /build/
+/.worktrees/
 /examples/**/build/
 /tests/**/build/
 **/.ilang/
@@ -19,3 +20,6 @@ __pycache__/
 !/.vscode/*.json
 !/.zed/
 !/.zed/*.json
+
+# Nix build output link
+/result

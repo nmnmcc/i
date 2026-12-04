@@ -1,4 +1,6 @@
 //// One operation to pause a computation and go on with it later.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#32-language-support-and-native-effects--lane-a.
 (
 	boundary
 	suspend

@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Counterexamples for scripts/check-stability."""
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+CHECK = Path(__file__).resolve().with_name('check-stability')
+
+STABLE = '//// Stability: stable. Since: 1.0.0.\n'
+EXPERIMENTAL = '//// Stability: experimental. Since: 1.0.0. Tracking: docs/plan.md#later.\n'
+PRELUDE = '(\n\tBool(..)\n\tResult(..)\n)\n\nTrue = ()\nFalse = ()\nBool = True | False\n'
+
+
+def run(root, types=None):
+    command = [sys.executable, '-I', str(CHECK), '--root', str(root)]
+    if types is not None:
+        (root / 'types.txt').write_text(types)
+        command += ['--types', str(root / 'types.txt')]
+    return subprocess.run(command, capture_output=True, text=True)
+
+
+def library(root, modules):
+    for path in (root / 'stdlib/src').glob('*'):
+        path.unlink()
+    for name, text in modules.items():
+        (root / 'stdlib/src' / name).write_text(text)
+
+
+def expect(root, modules, error=None, types=None):
+    library(root, modules)
+    result = run(root, types)
+    if error is None:
+        assert result.returncode == 0, result.stderr
+    else:
+        assert result.returncode == 1, (error, result.stdout)
+        assert error in result.stderr, (error, result.stderr)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / 'stdlib/src').mkdir(parents=True)
+        (root / 'lib').mkdir()
+        (root / 'lib/prelude.i').write_text(PRELUDE)
+        (root / 'docs').mkdir()
+        (root / 'docs/plan.md').write_text('# Plan\n\n## Later\n')
+
+        later = '//// Later work.\n' + EXPERIMENTAL + '(\n\tLater(..)\n\tlater\n)\n\nLater = (Int)\nlater = () { Later(1) }\n'
+        later_types = 'i/later.later : () -> Later\n'
+
+        # Both marks, in their forms, pass.
+        expect(root, {'now.i': '//// Now.\n' + STABLE + '(\n\tnow\n)\n\nnow = () { 1 }\n',
+                      'later.i': later}, types=later_types + 'i/now.now : () -> Int\n')
+
+        # A module with no mark, or with two.
+        expect(root, {'now.i': '//// Now.\n(\n\tnow\n)\n\nnow = () { 1 }\n'},
+               'stdlib/src/now.i:1: the module has no "Stability:" line')
+        expect(root, {'now.i': '//// Now.\n' + STABLE + EXPERIMENTAL + '(\n\tnow\n)\n\nnow = () { 1 }\n'},
+               'stdlib/src/now.i:3: the module has more than one stability mark (first on line 2)')
+
+        # Marks in the wrong form.
+        expect(root, {'now.i': '//// Stability: stable. Since: next.\n(\n\tnow\n)\n\nnow = () { 1 }\n'},
+               'a stability mark must be')
+        expect(root, {'now.i': '//// Stability: stable.\n(\n\tnow\n)\n\nnow = () { 1 }\n'},
+               'a stability mark needs "Since: X.Y.Z."')
+        expect(root, {'now.i': '//// Stability: experimental. Since: 1.0.0.\n(\n\tnow\n)\n\nnow = () { 1 }\n'},
+               'an experimental mark needs "Tracking: path#part."')
+        expect(root, {'now.i': '//// Stability: stable. Since: 1.0.0. Tracking: docs/plan.md.\n(\n\tnow\n)\n\nnow = () { 1 }\n'},
+               'a stable mark has no Tracking')
+        expect(root, {'now.i': EXPERIMENTAL.replace('plan.md', 'gone.md') + '(\n\tnow\n)\n\nnow = () { 1 }\n'},
+               'Tracking path docs/gone.md is not there')
+        expect(root, {'now.i': EXPERIMENTAL.replace('#later', '#never') + '(\n\tnow\n)\n\nnow = () { 1 }\n'},
+               'Tracking part #never is not a heading of docs/plan.md')
+
+        # Item marks: only the other level, only on an export, only once.
+        item = '/// Stability: experimental. Since: 1.0.0. Tracking: docs/plan.md#later.\n'
+        expect(root, {'now.i': STABLE + '(\n\tnow\n)\n\n' + item + 'now = () { 1 }\n'})
+        expect(root, {'now.i': EXPERIMENTAL + '(\n\tnow\n)\n\n' + item + 'now = () { 1 }\n'},
+               'stdlib/src/now.i:6: now has the mark of its module')
+        expect(root, {'now.i': STABLE + '(\n\tnow\n)\n\nnow = () { 1 }\n\n' + item + 'inner = () { 2 }\n'},
+               'inner has a stability mark but is not exported')
+        expect(root, {'now.i': STABLE + '(\n\tnow\n)\n\n' + item + item + 'now = () { 1 }\n'},
+               'now has more than one stability mark')
+
+        # A stable value reaches an experimental type through its checked type:
+        # its result, a callback, or a need that a written head does not show.
+        now = '//// Now.\n' + STABLE + '(\n\ti/later\n)\n\n(\n\tnow\n)\n\nnow = () { 1 }\n'
+        for shown in ('() -> later.Later', '((Int) -> i/later.Later) -> Int',
+                      '() <- (Fail(later.Later)) -> Int'):
+            expect(root, {'now.i': now, 'later.i': later},
+                   'stdlib/src/now.i:11: the stable value now of i/now reaches i/later.Later, which is experimental',
+                   later_types + f'i/now.now : {shown}\n')
+        # A type imported by name is the same type.
+        expect(root, {'now.i': now.replace('\ti/later', '\t(Later) = i/later'), 'later.i': later},
+               'reaches i/later.Later', later_types + 'i/now.now : () -> Later\n')
+        # A type of a stable module marked experimental is not stable either.
+        inner = STABLE + '(\n\tInner\n\tnow\n)\n\n' + item.replace('Stability', 'Inner.\n///\n/// Stability') \
+            + 'Inner = (Int)\n\nnow = () { Inner(1) }\n'
+        expect(root, {'now.i': inner}, 'the stable value now of i/now reaches i/now.Inner, which is experimental',
+               'i/now.now : () -> Inner\n')
+
+        # A stable type reaches through its public body: an alias, a union, a
+        # constructor exported with (..), and the members of such a union.
+        types = '//// Types.\n' + STABLE + '(\n\ti/later\n)\n\n(\n\t{export}\n)\n\n{body}\n'
+        for export, body in (('Alias', 'Alias = later.Later'),
+                              ('Sum(..)', 'One = (Int)\nSum = One | later.Later'),
+                              ('Box(..)', 'Box = (later.Later)'),
+                              ('Sum(..)', 'One = (later.Later)\nSum = One | Two\nTwo = ()')):
+            expect(root, {'types.i': types.format(export=export, body=body), 'later.i': later},
+                   'reaches i/later.Later, which is experimental', later_types)
+        # A constructor that is not exported keeps its data private.
+        expect(root, {'types.i': types.format(export='Box', body='Box = (later.Later)'), 'later.i': later},
+               None, later_types)
+
+        # The check fails closed: an unknown name, and an export with no type.
+        expect(root, {'now.i': now, 'later.i': later}, 'uses Mystery, which is not a type this check knows',
+               later_types + 'i/now.now : () -> Mystery\n')
+        expect(root, {'now.i': now, 'later.i': later}, 'now is exported but has no type', later_types)
+    print('check-stability counterexamples passed.')
+
+
+if __name__ == '__main__':
+    main()

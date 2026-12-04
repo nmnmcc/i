@@ -72,6 +72,58 @@ class AtomicGoldenWrites(unittest.TestCase):
             self.assertEqual([entry.name for entry in Path(directory).iterdir()], ['expected.json'])
 
 
+class BoundsLimitTheProgram(unittest.TestCase):
+    """A bound limits the program, not the compiler: `i` starts the CPU limit
+    that the runner passes in `I_RUN_CPU_LIMIT` after the build. A stand-in
+    for `i` builds with CPU work, keeps that contract, and then runs a fast
+    or a looping program."""
+
+    STAND_IN = """#!/usr/bin/env python3
+import math, os, resource, sys, time
+def spin(seconds):
+    end = time.process_time() + seconds
+    while time.process_time() < end:
+        pass
+spin(float(os.environ['STAND_IN_BUILD']))
+limit = os.environ.get('I_RUN_CPU_LIMIT')
+if limit is not None:
+    used = time.process_time()
+    soft = math.ceil(used + float(limit))
+    resource.setrlimit(resource.RLIMIT_CPU, (soft, soft + 1))
+if os.environ['STAND_IN_PROGRAM'] == 'loop':
+    while True:
+        pass
+print('done')
+"""
+
+    def run_stand_in(self, build, program):
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            binary = Path(directory) / 'i'
+            binary.write_text(self.STAND_IN)
+            binary.chmod(0o755)
+            old = {k: os.environ.get(k) for k in ('STAND_IN_BUILD', 'STAND_IN_PROGRAM', 'CORPUS_BOUND_SCALE')}
+            os.environ.update(STAND_IN_BUILD=str(build), STAND_IN_PROGRAM=program, CORPUS_BOUND_SCALE='1')
+            try:
+                result, _ = corpus.invoke(binary, Path(directory), ['run', '--opt', '2'], 1)
+            finally:
+                for k, v in old.items():
+                    if v is None:
+                        os.environ.pop(k, None)
+                    else:
+                        os.environ[k] = v
+            return result
+
+    def test_a_slow_build_of_a_fast_program_passes(self):
+        result = self.run_stand_in(2.5, 'fast')
+        self.assertEqual((result['exit'], result['stdout']), (0, 'done\n'))
+
+    def test_a_fast_build_of_a_looping_program_times_out(self):
+        result = self.run_stand_in(0, 'loop')
+        self.assertEqual(result['exit'], 'timeout')
+
+
 class K4AuditGoldenWrites(unittest.TestCase):
     def test_failed_audit_keeps_both_outputs_and_reports_them(self):
         import contextlib
@@ -107,6 +159,95 @@ class K4AuditGoldenWrites(unittest.TestCase):
         self.assertIn('not updated:', message)
         self.assertIn('k4-integration.json', message)
         self.assertIn('k4-integration.md', message)
+
+
+class InventoryCases(unittest.TestCase):
+    """A preserved program in inventory.json names a case of manifest.json."""
+
+    def corpus_with(self, directory, rows, cases=('review-a/one', 'review-b/two')):
+        root = Path(directory)
+        (root / 'tests/review').mkdir(parents=True)
+        manifest = []
+        for identifier in cases:
+            project = 'tests/review/cases/' + identifier
+            (root / project / 'src').mkdir(parents=True)
+            (root / project / 'src/main.i').write_bytes(identifier.encode())
+            manifest.append({'id': identifier, 'project': project, 'origin': '/tmp/' + identifier, 'files': ['src/main.i']})
+        programs = [{'origin': '/tmp/' + identifier + '/src/main.i', 'sha256': corpus.sha(identifier.encode()),
+                     'source': 'test', 'case': identifier} for identifier in rows]
+        corpus.dump(root / 'tests/review/manifest.json', {'schema': 1, 'cases': manifest})
+        corpus.dump(root / 'tests/review/inventory.json', {'schema': 1, 'programs': programs, 'excluded': []})
+        return root
+
+    def integrity(self, root, text=''):
+        import argparse
+        import contextlib
+        import io
+        import os
+        from unittest import mock
+        out = io.StringIO()
+        with mock.patch.object(corpus, 'ROOT', root), mock.patch.object(corpus, 'CORPUS', root / 'tests/review'), \
+                mock.patch.dict(os.environ, {'UPDATE': '1'}), contextlib.redirect_stdout(out):
+            corpus.integrity(argparse.Namespace(filter=text, refresh=False))
+        return out.getvalue()
+
+    def test_a_row_for_a_case_that_is_gone_is_named(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.corpus_with(directory, ['review-a/one', 'review-a/std'])
+            with self.assertRaises(SystemExit) as stop:
+                self.integrity(root)
+            self.assertIn('review-a/std', str(stop.exception))
+            self.assertIn('manifest.json', str(stop.exception))
+
+    def test_a_gone_case_stops_every_selection(self):
+        import argparse
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.corpus_with(directory, ['review-a/one', 'review-a/std'])
+            with mock.patch.object(corpus, 'CORPUS', root / 'tests/review'):
+                with self.assertRaises(SystemExit) as stop:
+                    corpus.select(argparse.Namespace(filter='review-a/one'))
+            self.assertIn('review-a/std', str(stop.exception))
+
+    def test_a_filter_checks_only_the_rows_of_its_cases(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.corpus_with(directory, ['review-a/one', 'review-b/two'])
+            self.assertIn("{'preserved': 1}, 0 failures", self.integrity(root, 'review-b'))
+            self.assertIn("{'preserved': 2}, 0 failures", self.integrity(root))
+
+    def test_a_regenerated_case_keeps_the_corpus_whole(self):
+        import argparse
+        import contextlib
+        import io
+        import os
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.corpus_with(directory, ['review-a/one', 'review-b/two'])
+            corpus.dump(root / 'tests/review/requirements.json', {'requirements': []})
+            (root / 'i').write_bytes(b'binary')
+            (root / 'tests/review/cases/review-a/one/src/main.i').write_bytes(b'rewritten')
+            with self.assertRaises(SystemExit):
+                self.integrity(root)
+            outcome = {'check': {'exit': 0, 'stdout': '', 'stderr': '', 'command': ['i', 'check']}}
+            arguments = argparse.Namespace(binary=root / 'i', filter='review-a/one', case_list=None, timeout=1,
+                                           missing_only=False, keep_bounds=False, jobs=1, compile_cache=None,
+                                           shard=None, list=False)
+            with mock.patch.object(corpus, 'ROOT', root), mock.patch.object(corpus, 'CORPUS', root / 'tests/review'), \
+                    mock.patch.object(corpus, 'observe', return_value=(outcome, 0.0)), \
+                    mock.patch.object(corpus, 'git', return_value='0' * 40), \
+                    mock.patch.dict(os.environ, {'UPDATE': '1'}), contextlib.redirect_stdout(io.StringIO()):
+                corpus.run_corpus(arguments)
+            self.assertTrue((root / 'tests/review/cases/review-a/one/expected.json').exists())
+            self.assertIn("{'preserved': 2}, 0 failures", self.integrity(root))
+
+    def test_the_checked_in_inventory_names_only_cases_of_the_manifest(self):
+        cases, inventory = corpus.load_corpus()
+        identifiers = {case['id'] for case in cases}
+        self.assertEqual([row['origin'] for row in inventory['programs'] if 'case' in row and row['case'] not in identifiers], [])
 
 
 if __name__ == '__main__':

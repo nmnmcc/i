@@ -9,13 +9,13 @@
 Box(A) = (value = A)
 
 f = (s : String) {
-	x = "a" = s
+	[x = "a"] = [s]
 	t = (x, 0)
 	t.0
 }
 
 g = (s : String) {
-	x = "a" = s
+	[x = "a"] = [s]
 	Box(value = x).value
 }
 

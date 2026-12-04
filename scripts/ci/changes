@@ -3,8 +3,9 @@
 
     git diff --name-only HEAD^1 HEAD | scripts/ci/changes --event <name> [--github-output <file>]
 
-Reads one path per line and prints {"rust": .., "docs": .., "editors": ..}
-(and appends `changed=<that JSON>` to --github-output). The filters:
+Reads one path per line and prints {"rust": .., "docs": .., "editors": ..,
+"daily": ..} (and appends `changed=<that JSON>` to --github-output). The
+filters:
 
   rust     any file outside docs/ and editors/, and docs/spec.md (the Rust
            tests read it). Runs the Rust tests, the release build and every
@@ -17,13 +18,17 @@ Reads one path per line and prints {"rust": .., "docs": .., "editors": ..}
            with it) and the docs job.
   editors  a file under editors/, lib/, stdlib/ or examples/ (the tree-sitter
            queries parse those sources). Runs the editors job.
+  daily    not a path filter: true for the daily run (event schedule) and a
+           run started by hand (workflow_dispatch). Runs the review corpus.
 
 A change to the workflow, the Devenv shell, ci/, scripts/ci/ or
 scripts/checks sets every filter. The lint job runs on every change: it also
 checks the i snippets of every .md and .mdx file. No path at all (an empty
 diff) sets every filter too, so a run never plans less than it should.
 --event is github.event_name: on any event but pull_request every filter is
-set without reading the paths (every push runs the full gate).
+set without reading the paths. So every push and every merge group (the
+merge queue's tree, which is what lands on main) runs the full gate, but for
+the daily jobs.
 """
 
 import argparse
@@ -34,6 +39,10 @@ from pathlib import Path
 
 # The workflow, the shell and the CI scripts: a change here sets every filter.
 EVERYTHING = ('.github/', 'ci/', 'scripts/ci/', 'scripts/checks', 'devenv.nix', 'devenv.yaml', 'devenv.lock')
+
+
+# The events that run the daily jobs.
+DAILY = ('schedule', 'workflow_dispatch')
 
 
 def classify(paths):
@@ -59,6 +68,7 @@ def main():
     else:
         paths = []
         changed = {'rust': True, 'docs': True, 'editors': True}
+    changed['daily'] = a.event in DAILY
     text = json.dumps(changed, separators=(',', ':'))
     print(f'{a.event}: {len(paths)} changed path(s): {text}')
     if a.github_output:

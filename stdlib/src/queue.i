@@ -85,7 +85,7 @@
 //// with `panic: task: shared value is gone` when the resource scope ends,
 //// because the queue's release runs after its task scope has freed the ref.
 ////
-//// Stability: experimental. Tracking: docs/design/std-v3.md.
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#coordination-family.
 (
 	failure = i/fail
 	i/core

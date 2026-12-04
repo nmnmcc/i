@@ -16,6 +16,14 @@ use ilang_syntax::span::{LineIndex, Span};
 use num_traits::ToPrimitive;
 use std::collections::{HashMap, HashSet};
 
+/// The union `r` has a member with the type constructor of `l`.
+fn constructor_member(l: &Ty, r: &Ty) -> bool {
+    let mut members = Vec::new();
+    super::solve::flatten_union(std::slice::from_ref(r), &mut members);
+    l.head()
+        .is_some_and(|h| members.iter().any(|m| m.head() == Some(h)))
+}
+
 fn scalar_requirement(ty: &Ty) -> bool {
     match ty {
         Ty::Con(Head::Named(_), ..) | Ty::Fn(_) => true,
@@ -603,7 +611,7 @@ impl<'a> Checker<'a> {
             knowns.push(k);
             let before = self.diags.len();
             self.fit(&binding.pattern, &a);
-            if let Some(hint) = self.constructor_hint_value(&binding.value) {
+            if let Some(hint) = self.binding_hint(&binding.pattern, &binding.value) {
                 for diagnostic in &mut self.diags[before..] {
                     if diagnostic.code == code::TYPE_MISMATCH
                         && diagnostic.span == binding.pattern.span
@@ -1810,6 +1818,12 @@ impl<'a> Checker<'a> {
                     "`{l}` and `{r}` do not agree: a service in an environment meets a need when it is a subtype of the needed form as a value, and two forms of one type constructor are one entry, so arguments whose parameter does not change must be equal"
                 ),
             ),
+            FailKind::Ambiguous if constructor_member(&f.lhs, &f.rhs) => (
+                code::TYPE_AMBIGUOUS,
+                format!(
+                    "cannot infer a principal type: a value of `{l}` could go to the member of `{r}` with its type constructor or to a type variable of it, and the two give different types"
+                ),
+            ),
             FailKind::Ambiguous => (
                 code::TYPE_AMBIGUOUS,
                 format!("a value of `{l}` could go to more than one type variable of `{r}`"),
@@ -1844,6 +1858,58 @@ impl<'a> Checker<'a> {
         }
         self.fix_notes.clear();
         self.error(code, span, message);
+    }
+
+    /// The hint for a mismatch at a binding `pattern = value`.
+    fn binding_hint(&self, pattern: &Pattern, value: &Expr) -> Option<String> {
+        self.constructor_hint_value(value)
+            .or_else(|| self.chain_annotation_hint(pattern, value))
+    }
+
+    /// `k : ((B1) -> R1) & ((B2) -> R2) = (B1) { … } & (B2) { … }`. An
+    /// intersection of function types takes every parameter to every
+    /// result, so it is not the type of a chain: the type of a chain is
+    /// one function type, from the union of the parameters to the union of
+    /// the results.
+    fn chain_annotation_hint(&self, pattern: &Pattern, value: &Expr) -> Option<String> {
+        if !matches!(value.kind, ExprKind::Fn(_) | ExprKind::Multi(_)) {
+            return None;
+        }
+        let written = known::top_written(pattern)?;
+        let TypeKind::Inter(members) = &written.kind else {
+            return None;
+        };
+        let text = &self.sources.get(self.p.module(self.module).source).text;
+        let source = |span: Span| text.get(span.start as usize..span.end as usize);
+        let mut params = Vec::new();
+        let mut results = Vec::new();
+        for m in members {
+            // `((Up) -> 1)` is one-item data of a function: the grouping
+            // that was meant is `{ (Up) -> 1 }`.
+            let m = match &m.kind {
+                TypeKind::Tuple(items) if items.len() == 1 => &items[0],
+                _ => m,
+            };
+            let TypeKind::Fn {
+                params: ps,
+                ret,
+                err: None,
+                env: None,
+            } = &m.kind
+            else {
+                return None;
+            };
+            let [FnParamType { label: None, ty }] = ps.as_slice() else {
+                return None;
+            };
+            params.push(source(ty.span)?);
+            results.push(source(ret.span)?);
+        }
+        Some(format!(
+            ". An intersection of function types is not the type of a chain; write one function type: `({}) -> {{ {} }}`",
+            params.join(" | "),
+            results.join(" | ")
+        ))
     }
 
     /// The same hint for a value written as a bare zero-field constructor,
@@ -4238,9 +4304,9 @@ impl<'a> Checker<'a> {
             }
         }
         self.report_coalescing(b.pattern.span);
-        // `x : T = C` reports the mismatch at the binding: the value's bare
-        // constructor is still the function, so offer the call as well.
-        if let Some(hint) = self.constructor_hint_value(&b.value) {
+        // A mismatch at the binding may come from a form that is near the
+        // right one: offer that form as well.
+        if let Some(hint) = self.binding_hint(&b.pattern, &b.value) {
             for diagnostic in &mut self.diags[before..] {
                 if diagnostic.code == code::TYPE_MISMATCH && diagnostic.span == b.pattern.span {
                     diagnostic.message.push_str(&hint);

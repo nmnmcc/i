@@ -18,6 +18,8 @@
 //// the other trim functions take out the characters of Unicode
 //// Pattern_White_Space: U+0009 to U+000D, U+0020, U+0085, U+200E, U+200F,
 //// U+2028, and U+2029.
+////
+//// Stability: stable. Since: 1.0.0.
 (
 	i/fail
 	i/core

@@ -21,18 +21,14 @@ fn unpassed(
     options: Options,
     numeric: Numeric,
 ) -> ir::Program {
-    let mut all_stubs: Vec<_> = platform::stubs(program, typed, options.target.platform())
-        .into_iter()
-        .collect();
-    mark_later_entries(program, typed, &mut all_stubs);
-    let stubs = all_stubs
+    let stubs = platform::stubs(program, typed, options.target.platform())
         .into_iter()
         .filter(|(entry, _)| {
             program.module(entry.module).kind != ModuleKind::Test
                 || options.tests && options.target != ir::Target::Wasi
         })
         .map(|(entry, stub)| (entry, stub.expect("a spec case that checks has its stubs")))
-        .collect();
+        .collect::<std::collections::BTreeMap<_, _>>();
     let mut l = Lowerer::new(graph, program, typed, options, None);
     l.specialize_equality = numeric == Numeric::Scalars;
     l.install_stubs(stubs);

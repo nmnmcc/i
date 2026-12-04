@@ -10,6 +10,8 @@
 //// 32-bit hash are kept in the order they were put in, so two sets with the
 //// same members may differ under `==`. Use `same_elements` to compare
 //// members.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#iset.
 (
 	i/core
 	dict = (Dict) = i/dict
