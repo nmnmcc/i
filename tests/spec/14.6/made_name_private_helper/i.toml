@@ -1,0 +1,6 @@
+# spec: 14.6
+# expect: compile-error E0204
+name = "probe"
+
+[dependencies]
+i = { path = "../../../../stdlib" }
