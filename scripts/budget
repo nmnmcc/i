@@ -33,8 +33,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Seconds on the CI runner. See "Compile time" in docs/development.md.
-BUDGETS = {'clean': 1200, 'leaf': 120, 'low': 300}
+# Seconds on the CI runner: the times measured there (2026-12-04: 226 s, 2.5 s,
+# 13.9 s) times about 1.5, because runners differ by about a third. See
+# "Compile time" in docs/development.md.
+BUDGETS = {'clean': 340, 'leaf': 15, 'low': 30}
 
 # The file that each build after the first one makes look changed.
 CHANGED = {

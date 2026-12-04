@@ -47,6 +47,8 @@ The name filter selects execution; package checking can still include other modu
 
 [Development setup](https://github.com/nmnmcc/i/blob/main/docs/development.md) uses `git submodule update --init crates/ilang-binaryen/binaryen`, then `devenv shell`. The pinned shell supplies the toolchain, command runtimes, CMake, Wasmtime, wasm-tools, and matching Playwright browsers. Binaryen is built from source and linked into the CLI; its first build takes minutes, later builds reuse it.
 
+While you make changes, `cargo check -p <crate>` is faster than `cargo build`: it does no code generation. The editor settings in `.vscode/` and `.zed/` give rust-analyzer its own target directory, `target/rust-analyzer`, so a build on the command line does not wait for the editor.
+
 CI builds with `cargo build --release --locked -p ilang-cli`. Shared redesign worktrees route Cargo work through the heavy queue described in [testing.md](https://github.com/nmnmcc/i/blob/main/docs/testing.md).
 
 ## Check selection
