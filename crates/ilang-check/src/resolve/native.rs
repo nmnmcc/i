@@ -46,9 +46,12 @@ pub fn resolve(
     modules: &[n::Module],
     transitions: &[ilang_syntax::facts::SourceFacts],
     report_errors: bool,
+    facts: Option<&crate::syn3_facts::Facts>,
 ) -> (Program, Vec<Diagnostic>) {
     assert_eq!(parsed.len(), modules.len());
-    ilang_syntax::deep::deep(|| resolve_here(graph, parsed, modules, transitions, report_errors))
+    ilang_syntax::deep::deep(|| {
+        resolve_here(graph, parsed, modules, transitions, report_errors, facts)
+    })
 }
 
 fn pres(
@@ -78,6 +81,7 @@ fn resolve_here(
     modules: &[n::Module],
     transitions: &[ilang_syntax::facts::SourceFacts],
     report_errors: bool,
+    facts: Option<&crate::syn3_facts::Facts>,
 ) -> (Program, Vec<Diagnostic>) {
     let pre = pres(graph, parsed, modules, transitions);
     let mut diags = Vec::new();
@@ -121,6 +125,7 @@ fn resolve_here(
             def_tables: HashMap::new(),
             local_tables: HashMap::new(),
             checked_inputs: None,
+            facts,
         },
         modules,
         pre: &pre,
@@ -283,6 +288,7 @@ fn typed_output_here(
             def_tables: HashMap::new(),
             local_tables: HashMap::new(),
             checked_inputs: Some(checked),
+            facts: None,
         },
         modules: &modules,
         pre: &pre,
@@ -1892,8 +1898,8 @@ impl<'a, 't> NativeResolver<'a, 't> {
                         ty: self.ty(t),
                     }),
                     n::TItem::Label(l, t) => {
-                        if crate::syn3_facts::on() {
-                            crate::syn3_facts::record(crate::syn3_facts::Fact::FnTypeLabel {
+                        if let Some(facts) = self.facts {
+                            facts.record(crate::syn3_facts::Fact::FnTypeLabel {
                                 file: crate::syn3_facts::File::of(
                                     &self.graph.sources,
                                     self.p.module(self.cur).source,

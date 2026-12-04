@@ -3067,6 +3067,50 @@ fn bg_review_cleanup_failure_is_reported_without_replacing_a_success() {
     assert!(guest.unusable().is_none());
 }
 
+/// Two runs with their own default imports are apart: a cleanup failure of
+/// one is never seen, or taken away, by the other.
+#[test]
+fn a_cleanup_failure_stays_with_the_imports_of_its_run() {
+    struct PanicOnDrop;
+    impl Drop for PanicOnDrop {
+        fn drop(&mut self) {
+            panic!("request destructor failed");
+        }
+    }
+    let p = bg_lifecycle_program();
+    let mut failing = bg_lifecycle_imports(&p, |_| {});
+    failing
+        .functions
+        .remove(&("bg:work/v1".into(), "wait".into()));
+    failing
+        .context_async_service("bg:work/v1", "wait", |_, _| {
+            let guard = PanicOnDrop;
+            async move {
+                let _guard = guard;
+                std::future::pending().await
+            }
+        })
+        .unwrap();
+    let other = bg_lifecycle_program();
+    let second = other
+        .with_binding_plan(bg_plan(&p))
+        .unwrap()
+        .instantiate(HostOptions::new(bg_lifecycle_imports(&p, |_| {})))
+        .unwrap();
+    let plan = bg_plan(&p);
+    let mut first = p
+        .with_binding_plan(plan)
+        .unwrap()
+        .instantiate(HostOptions::new(failing))
+        .unwrap();
+    assert!(matches!(
+        block_on(first.call_async("leftover", &[])).unwrap(),
+        Outcome::Ok(Value::Unit)
+    ));
+    assert!(second.take_cleanup_errors().is_empty());
+    assert_eq!(first.take_cleanup_errors().len(), 1);
+}
+
 #[test]
 fn inline_ints_never_allocate_or_free_the_value_as_an_address() {
     let module = include_bytes!("../../../tests/browser/fixtures/inline-int.wasm");

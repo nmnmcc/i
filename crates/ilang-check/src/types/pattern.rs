@@ -552,14 +552,14 @@ impl Checker<'_> {
             };
             if j >= unlabeled.len()
                 && let Some(i) = field
-                && crate::syn3_facts::on()
+                && let Some(facts) = self.facts
                 && let PatternKind::Var(Binder { name, .. })
                 | PatternKind::Typed {
                     binder: Some(Binder { name, .. }),
                     ..
                 } = &a.kind
             {
-                crate::syn3_facts::record(crate::syn3_facts::Fact::PatternPart {
+                facts.record(crate::syn3_facts::Fact::PatternPart {
                     file: crate::syn3_facts::File::of(
                         self.sources,
                         self.p.module(self.module).source,

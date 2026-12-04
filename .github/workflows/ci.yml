@@ -294,6 +294,12 @@ jobs:
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Gate G9 of docs/design/code-shape.md: no global state that changes in
+      # the core crates and the host but the places on the allow list of
+      # scripts/check-shape (about 1 s, no build).
+      - name: Check the shape of the code
+        if: fromJSON(needs.changes.outputs.changed).rust
+        run: devenv shell -- ./scripts/checks shape
       - name: Run the Rust lint
         if: fromJSON(needs.changes.outputs.changed).rust || fromJSON(needs.changes.outputs.changed).docs
         env:

@@ -16,11 +16,14 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{
         Arc, Mutex, OnceLock,
-        atomic::{AtomicU32, AtomicU64, Ordering},
+        atomic::{AtomicU32, Ordering},
     },
 };
 
-static NEXT_SNAPSHOT: AtomicU64 = AtomicU64::new(1);
+/// The types a check has given to macros as opaque handles. `id` names the
+/// check among the others of its expansion session
+/// ([`Expander::next_snapshot`](crate::typed_macro::Expander::next_snapshot)),
+/// so that a handle of one check is not taken by another.
 #[derive(Clone)]
 pub(super) struct HandleArena {
     id: u64,
@@ -28,9 +31,9 @@ pub(super) struct HandleArena {
     pub types: BTreeMap<u32, Ty>,
 }
 impl HandleArena {
-    pub fn new() -> Self {
+    pub fn new(id: u64) -> Self {
         Self {
-            id: NEXT_SNAPSHOT.fetch_add(1, Ordering::Relaxed),
+            id,
             next: Arc::new(AtomicU32::new(0)),
             types: BTreeMap::new(),
         }
@@ -1153,7 +1156,7 @@ mod tests {
                 argument_order: Vec::new(),
                 substitution: HashMap::new(),
                 observed: HashSet::new(),
-                arena: HandleArena::new(),
+                arena: HandleArena::new(1),
                 answers: HashMap::new(),
                 program: Arc::new(program),
                 reads: super::super::value_types::Reads::default(),
@@ -1399,7 +1402,7 @@ mod tests {
                 substitution: HashMap::new(),
                 observed: HashSet::from([v]),
                 arena: {
-                    let mut arena = HandleArena::new();
+                    let mut arena = HandleArena::new(1);
                     arena.intern(&variable);
                     arena
                 },

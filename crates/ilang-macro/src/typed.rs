@@ -54,6 +54,8 @@ pub struct Driver {
     /// whole program for every typed call and type parse.
     scratch: Arc<Mutex<Vec<Parsed>>>,
     state: Mutex<State>,
+    /// The number of the last check of this session (`Expander::next_snapshot`).
+    snapshots: std::sync::atomic::AtomicU64,
 }
 impl std::fmt::Debug for Driver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -73,6 +75,7 @@ impl Driver {
                 scoped: HashMap::new(),
                 generated: HashMap::new(),
             }),
+            snapshots: std::sync::atomic::AtomicU64::new(0),
         }
     }
 }
@@ -147,6 +150,11 @@ impl Expander for Driver {
         query: Arc<TypedMacroQuery>,
     ) -> Result<Output, Vec<Diagnostic>> {
         ilang_syntax::deep::deep(|| self.expand_here(call, query))
+    }
+    fn next_snapshot(&self) -> u64 {
+        self.snapshots
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            + 1
     }
 }
 impl Driver {

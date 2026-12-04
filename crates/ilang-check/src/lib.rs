@@ -423,8 +423,16 @@ pub fn resolve_parsed(
     graph: &PackageGraph,
     parsed: &[Parsed],
 ) -> (Option<hir::Program>, Vec<Diagnostic>) {
+    resolve_parsed_recording(graph, parsed, None)
+}
+
+fn resolve_parsed_recording(
+    graph: &PackageGraph,
+    parsed: &[Parsed],
+    facts: Option<&syn3_facts::Facts>,
+) -> (Option<hir::Program>, Vec<Diagnostic>) {
     let mut diags = Vec::new();
-    let (mut program, more) = resolve::resolve(graph, parsed);
+    let (mut program, more) = resolve::resolve_recording(graph, parsed, facts);
     diags.extend(more);
     order::order(&mut program, &mut diags);
     capabilities::check(&program, graph, &mut diags);
@@ -478,7 +486,7 @@ pub fn check_compiler_exports(
             "a macro program cannot execute an external declaration outside package i",
         ));
     }
-    let mut checked = check_resolved_inner(graph, Some(program), diags, &[], false, false);
+    let mut checked = check_resolved_inner(graph, Some(program), diags, &[], false, false, None);
     if let (Some(program), Some(typed)) = (&checked.program, &checked.types) {
         for &entry in &program.host_exports {
             if typed
@@ -522,11 +530,23 @@ pub fn check_parsed(graph: &PackageGraph, parsed: &[Parsed]) -> Checked {
     check_resolved(graph, program, diags)
 }
 
+/// `check_parsed`, and the facts of the label migration
+/// (`migrate-syntax3-labels`) that the check found, in the order found.
+pub fn check_parsed_recording(
+    graph: &PackageGraph,
+    parsed: &[Parsed],
+) -> (Checked, Vec<syn3_facts::Fact>) {
+    let facts = syn3_facts::Facts::default();
+    let (program, diags) = resolve_parsed_recording(graph, parsed, Some(&facts));
+    let checked = check_resolved_inner(graph, program, diags, &[], true, false, Some(&facts));
+    (checked, facts.into_inner())
+}
+
 /// `check_parsed`, keeping the implicit services (`Await`, `Owner`, ...)
 /// in the shown types instead of hiding them (host-boundary 5.5 (5)).
 pub fn check_parsed_keeping_needs(graph: &PackageGraph, parsed: &[Parsed]) -> Checked {
     let (program, diags) = resolve_parsed(graph, parsed);
-    check_resolved_inner(graph, program, diags, &[], true, true)
+    check_resolved_inner(graph, program, diags, &[], true, true, None)
 }
 
 /// Resolve and infer a project for collection discovery, without selecting
@@ -557,7 +577,7 @@ pub fn check_resolved_selected(
     diags: Vec<Diagnostic>,
     selected: &[(hir::DefId, bool)],
 ) -> Checked {
-    check_resolved_inner(graph, program, diags, selected, true, false)
+    check_resolved_inner(graph, program, diags, selected, true, false, None)
 }
 
 fn check_resolved_inner(
@@ -567,6 +587,7 @@ fn check_resolved_inner(
     selected: &[(hir::DefId, bool)],
     ordinary: bool,
     keep_implicit: bool,
+    facts: Option<&syn3_facts::Facts>,
 ) -> Checked {
     // Compiler wrappers are checked by macro_sandbox above. Their module
     // initializers may construct shape dispatchers from compiler functions.
@@ -577,7 +598,7 @@ fn check_resolved_inner(
     let types = match &program {
         Some(p) if !diags.iter().any(Diagnostic::is_error) => {
             let (typed, more) =
-                types::check_selected_with_needs(p, &graph.sources, selected, keep_implicit);
+                types::check_recording(p, &graph.sources, selected, keep_implicit, facts);
             diags.extend(more);
             Some(typed)
         }

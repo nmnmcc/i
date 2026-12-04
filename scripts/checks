@@ -3,7 +3,7 @@
 # independent, so CI runs them as parallel jobs; with no arguments, all of
 # them run one after another.
 #
-#   scripts/checks            rust, i, js and editors
+#   scripts/checks            rust, shape, i, js and editors
 #   scripts/checks rust       Rust formatting, Clippy, snippets and the workspace tests
 #                             (rust-lint: formatting, Clippy and snippets; rust-test: the tests)
 #   scripts/checks budget     the compile-time budget: a clean debug build of the workspace,
@@ -14,6 +14,9 @@
 #   scripts/checks doc-paths  every source path and library module the documentation
 #                             names exists (scripts/check-doc-paths and
 #                             scripts/check-doc-modules, with their counterexamples)
+#   scripts/checks shape      the shape of the code (gate G9 of docs/design/code-shape.md):
+#                             no global state that changes in the core crates and the
+#                             host but the allowed places (scripts/check-shape and its tests)
 #   scripts/checks i          the release `i`, and with it the i sources;
 #                             `scripts/dev-new-machine` proves that a copy of
 #                             that `i` still makes, checks, runs and tests a
@@ -94,6 +97,11 @@ doc-paths() {
     python3 -I scripts/check-doc-examples
     python3 -I scripts/check-doc-examples-test
   fi
+}
+
+shape() {
+  python3 -I scripts/check-shape
+  python3 -I scripts/check-shape-test
 }
 
 # The slowest test targets of ilang-cli, which CI runs in a job of their own (cli-heavy);
@@ -303,10 +311,10 @@ editors() {
 }
 
 parts=("$@")
-if [[ ${#parts[@]} -eq 0 ]]; then parts=(rust i js editors); fi
+if [[ ${#parts[@]} -eq 0 ]]; then parts=(rust shape i js editors); fi
 for part in "${parts[@]}"; do
   case "$part" in
-    rust | rust-lint | rust-test | budget | snippets | doc-paths | i | js | editors) "$part" ;;
-    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, snippets, doc-paths, i, js or editors)" >&2; exit 2 ;;
+    rust | rust-lint | rust-test | budget | snippets | doc-paths | shape | i | js | editors) "$part" ;;
+    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, snippets, doc-paths, shape, i, js or editors)" >&2; exit 2 ;;
   esac
 done
