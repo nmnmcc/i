@@ -1,0 +1,6 @@
+# spec: 14.6
+# expect: pass
+name = "probe"
+
+[dependencies]
+i = { path = "../../../../stdlib" }
