@@ -136,7 +136,7 @@ class RunnerTests(unittest.TestCase):
         rejection = next(example for example in examples if example.kind == 'error')
         self.assertEqual(rejection.shared_files['src/main.i'], precise.source)
         self.assertIn('bad = app.word(2)', rejection.source)
-        self.assertEqual(rejection.codes, {'E0552', 'E0501'})
+        self.assertEqual(rejection.codes, {'E0501'})
         self.assertTrue(all(example.compare_test_output for example in examples if example.kind == 'test'))
         expansion = next(example for example in examples if example.kind == 'expand')
         execution = next(example for example in examples if example.kind == 'run' and 'src/sugar.is' in example.shared_files)

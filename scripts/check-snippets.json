@@ -528,13 +528,13 @@
   "editors/vscode/test/grammar.test.js:bbfcd4160a1e8674": {
     "not_source": "TextMate token scope assertion"
   },
-  "crates/ilang-check/tests/projects/package_deps/lib/test/broken.i:a3c8797f697e7e70": {
+  "crates/ilang-check/tests/projects/package_deps/lib/test/broken.i": {
     "reason": "Existing deliberately invalid syntax fixture",
     "diagnostics": [
       "E0101: expected an item: a type definition, or a binding `pattern = value`, found `this`"
     ]
   },
-  "crates/ilang-check/tests/projects/syntax_error/src/main.i:b950c7033562ad45": {
+  "crates/ilang-check/tests/projects/syntax_error/src/main.i": {
     "reason": "Existing deliberately invalid syntax fixture",
     "diagnostics": [
       "E0010: `(` is not closed",
@@ -634,20 +634,20 @@
   "crates/ilang-check/tests/value_types.rs:d46aee08cc49f6d1": {
     "not_source": "Diagnostic message substring, not i source"
   },
-  "tests/review/cases/review-a1/_loose/capture/original/.invalid/src/main.i:ce52e71b11ac93a4": {
+  "tests/review/cases/review-a1/_loose/capture/original/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `->`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/capture/original/.invalid/src/types.i:47b7331c670212b3": {
+  "tests/review/cases/review-a1/_loose/capture/original/.invalid/src/types.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/cases/03_mixed_headers/original/.invalid/src/main.i:a9d9b44168dfeedb": {
+  "tests/review/cases/review-a1/_loose/cases/03_mixed_headers/original/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0115: a group in `( )` that is not followed by `=` is the imports or the exports, which come first in a file",
@@ -655,148 +655,148 @@
       "E0101: expected an expression, found `->`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/cases/11_attributed_header/original/.invalid/src/main.i:b5e2e8844dc75630": {
+  "tests/review/cases/review-a1/_loose/cases/11_attributed_header/original/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0115: a group in `( )` that is not followed by `=` is the imports or the exports, which come first in a file"
     ]
   },
-  "tests/review/cases/review-a1/_loose/cases/17_old_unbound_fn_group/original/.invalid/src/main.i:c0c365581d9f9e49": {
+  "tests/review/cases/review-a1/_loose/cases/17_old_unbound_fn_group/original/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin. (valid in syntax three)"
   },
-  "tests/review/cases/review-a1/_loose/cases/20_old_alias_returns_fn/original/.invalid/src/main.i:aa26a225a69b2113": {
+  "tests/review/cases/review-a1/_loose/cases/20_old_alias_returns_fn/original/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0105: a block ends with an expression"
     ]
   },
-  "tests/review/cases/review-a1/_loose/cases/21_old_alias_typed_fn/original/.invalid/src/main.i:bd4205ecf70c889e": {
+  "tests/review/cases/review-a1/_loose/cases/21_old_alias_typed_fn/original/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0105: a block ends with an expression"
     ]
   },
-  "tests/review/cases/review-a1/_loose/cases/33_lower_constructor_pattern/original/.invalid/src/main.i:ddb34885a030720f": {
+  "tests/review/cases/review-a1/_loose/cases/33_lower_constructor_pattern/original/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `=`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/cases/53_new_tuple_clauses_joined/original/.invalid/src/main.i:5162b76efcb2dfae": {
+  "tests/review/cases/review-a1/_loose/cases/53_new_tuple_clauses_joined/original/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0111: the right side of `|>` must be a name, a call, or a chain of functions; `|>` is the weakest operator, so put anything else in a group: `{ x |> g } == 2`",
       "E0102: expected the function body, a `{` on the same line, found `->`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/confirmed/capture-from-old/once/.invalid/src/types.i:47b7331c670212b3": {
+  "tests/review/cases/review-a1/_loose/confirmed/capture-from-old/once/.invalid/src/types.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/confirmed/capture-from-old/original/.invalid/src/types.i:47b7331c670212b3": {
+  "tests/review/cases/review-a1/_loose/confirmed/capture-from-old/original/.invalid/src/types.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/confirmed/capture-keep-layout/once/.invalid/src/types.i:47b7331c670212b3": {
+  "tests/review/cases/review-a1/_loose/confirmed/capture-keep-layout/once/.invalid/src/types.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/confirmed/capture-keep-layout/original/.invalid/src/types.i:47b7331c670212b3": {
+  "tests/review/cases/review-a1/_loose/confirmed/capture-keep-layout/original/.invalid/src/types.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/confirmed/capture-plain/once/.invalid/src/types.i:47b7331c670212b3": {
+  "tests/review/cases/review-a1/_loose/confirmed/capture-plain/once/.invalid/src/types.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/confirmed/capture-plain/original/.invalid/src/types.i:47b7331c670212b3": {
+  "tests/review/cases/review-a1/_loose/confirmed/capture-plain/original/.invalid/src/types.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`"
     ]
   },
-  "tests/review/cases/review-a1/capture/.invalid/src/types.i:47b7331c670212b3": {
+  "tests/review/cases/review-a1/capture/.invalid/src/types.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`"
     ]
   },
-  "tests/review/cases/review-a1/cases/11_attributed_header/.invalid/src/main.i:b5e2e8844dc75630": {
+  "tests/review/cases/review-a1/cases/11_attributed_header/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0115: a group in `( )` that is not followed by `=` is the imports or the exports, which come first in a file"
     ]
   },
-  "tests/review/cases/review-a1/cases/21_old_alias_typed_fn/.invalid/src/main.i:bd4205ecf70c889e": {
+  "tests/review/cases/review-a1/cases/21_old_alias_typed_fn/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0105: a block ends with an expression"
     ]
   },
-  "tests/review/cases/review-a1/cases/33_lower_constructor_pattern/.invalid/src/main.i:ddb34885a030720f": {
+  "tests/review/cases/review-a1/cases/33_lower_constructor_pattern/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `=`"
     ]
   },
-  "tests/review/cases/review-a1/cases/53_new_tuple_clauses_joined/.invalid/src/main.i:5162b76efcb2dfae": {
+  "tests/review/cases/review-a1/cases/53_new_tuple_clauses_joined/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0111: the right side of `|>` must be a name, a call, or a chain of functions; `|>` is the weakest operator, so put anything else in a group: `{ x |> g } == 2`",
       "E0102: expected the function body, a `{` on the same line, found `->`"
     ]
   },
-  "tests/review/cases/review-a1/confirmed/capture-from-old/.invalid/src/types.i:47b7331c670212b3": {
+  "tests/review/cases/review-a1/confirmed/capture-from-old/.invalid/src/types.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`"
     ]
   },
-  "tests/review/cases/review-a1/confirmed/capture-keep-layout/.invalid/src/types.i:47b7331c670212b3": {
+  "tests/review/cases/review-a1/confirmed/capture-keep-layout/.invalid/src/types.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`"
     ]
   },
-  "tests/review/cases/review-a1/confirmed/capture-plain/.invalid/src/types.i:47b7331c670212b3": {
+  "tests/review/cases/review-a1/confirmed/capture-plain/.invalid/src/types.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`"
     ]
   },
-  "tests/review/cases/review-k4c/cases/plain_1/.invalid/src/main.i:bd5b9fa7651d1619": {
+  "tests/review/cases/review-k4c/cases/plain_1/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0105: a block ends with an expression"
     ]
   },
-  "tests/review/cases/review-k4c/cases/plain_3/.invalid/src/main.i:4bc4c5382ab708da": {
+  "tests/review/cases/review-k4c/cases/plain_3/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0105: a block ends with an expression"
     ]
   },
-  "tests/review/cases/review-native3/injection_control/.invalid/src/resource.i:681a205b48798d32": {
+  "tests/review/cases/review-native3/injection_control/.invalid/src/resource.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `)`",
@@ -806,7 +806,7 @@
       "E0101: expected `,`, `?` or `)`, found `!`"
     ]
   },
-  "tests/review/cases/review-rec/_loose/growth/.invalid/src/main.i:21150877805e373b": {
+  "tests/review/cases/review-rec/_loose/growth/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected an expression, found `..`",
@@ -854,7 +854,7 @@
     ],
     "track": "T3"
   },
-  "tests/review/cases/review-rec/_loose/probes/.invalid/src/main.i:aeecbdae1c142356": {
+  "tests/review/cases/review-rec/_loose/probes/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: expected `}`, found `:`",
@@ -866,7 +866,7 @@
     ],
     "track": "T3"
   },
-  "tests/review/cases/review-rec/_loose/schema-union/.invalid/src/main.i:5988d6050671f785": {
+  "tests/review/cases/review-rec/_loose/schema-union/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`",
@@ -877,7 +877,7 @@
     ],
     "track": "T3"
   },
-  "tests/review/cases/review-runtime/echo-types/.invalid/src/main.i:7359196926a3b5f2": {
+  "tests/review/cases/review-runtime/echo-types/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.",
     "diagnostics": [
       "E0110: an item by position may not come after an item by label",
@@ -927,31 +927,31 @@
     "not_source": true,
     "reason": "Host template, manifest, or partial assertion rather than a standalone i module."
   },
-  "tests/review/cases/review-a1/_loose/confirmed/capture-from-old/original/.invalid/src/main.i:0a893e968d3624cd": {
+  "tests/review/cases/review-a1/_loose/confirmed/capture-from-old/original/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0101: expected an expression, found `->`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/confirmed/capture-keep-layout/once/.invalid/src/main.i:0a893e968d3624cd": {
+  "tests/review/cases/review-a1/_loose/confirmed/capture-keep-layout/once/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0101: expected an expression, found `->`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/confirmed/capture-keep-layout/original/.invalid/src/main.i:0a893e968d3624cd": {
+  "tests/review/cases/review-a1/_loose/confirmed/capture-keep-layout/original/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0101: expected an expression, found `->`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/confirmed/capture-plain/original/.invalid/src/main.i:0a893e968d3624cd": {
+  "tests/review/cases/review-a1/_loose/confirmed/capture-plain/original/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0101: expected an expression, found `->`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/runtime-new/03/original/.invalid/src/main.i:0663c6ec83481901": {
+  "tests/review/cases/review-a1/_loose/runtime-new/03/original/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0115: a group in `( )` that is not followed by `=` is the imports or the exports, which come first in a file",
@@ -959,34 +959,34 @@
       "E0101: expected an expression, found `->`"
     ]
   },
-  "tests/review/cases/review-a1/_loose/runtime/17/original/.invalid/src/main.i:3a6d243c7248614a": {
+  "tests/review/cases/review-a1/_loose/runtime/17/original/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example. (valid in syntax three)"
   },
-  "tests/review/cases/review-a1/_loose/runtime/20/original/.invalid/src/main.i:90e56e02654c5bd4": {
+  "tests/review/cases/review-a1/_loose/runtime/20/original/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0105: a block ends with an expression"
     ]
   },
-  "tests/review/cases/review-a1/_loose/runtime/21/original/.invalid/src/main.i:dd7efdfe79d7c1f8": {
+  "tests/review/cases/review-a1/_loose/runtime/21/original/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0105: a block ends with an expression"
     ]
   },
-  "tests/review/cases/review-a1/runtime/21/.invalid/src/main.i:dd7efdfe79d7c1f8": {
+  "tests/review/cases/review-a1/runtime/21/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0105: a block ends with an expression"
     ]
   },
-  "tests/review/cases/review-native3/alias/.invalid/src/main.i:79753173e5d05fb8": {
+  "tests/review/cases/review-native3/alias/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example. (valid in syntax three)"
   },
-  "tests/review/cases/review-native3/direct/.invalid/src/main.i:9706d304a148858b": {
+  "tests/review/cases/review-native3/direct/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example. (valid in syntax three)"
   },
-  "tests/review/cases/review-native3/field/.invalid/src/main.i:9cca1d56794833b3": {
+  "tests/review/cases/review-native3/field/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0101: expected `,` or `)`, found `=`",
@@ -994,7 +994,7 @@
       "E0101: expected `,`, `?` or `)`, found `!`"
     ]
   },
-  "tests/review/cases/review-native3/injection_control/.invalid/src/main.i:abb9cd95ff009b02": {
+  "tests/review/cases/review-native3/injection_control/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0101: expected `,` or `)`, found `=`",
@@ -1004,42 +1004,42 @@
       "E0101: expected `,`, `?` or `)`, found `!`"
     ]
   },
-  "tests/review/cases/review-native3/positive/.invalid/src/main.i:70795c57667c54a7": {
+  "tests/review/cases/review-native3/positive/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0001: i has no `!` operator. To negate a Boolean `x`, import `i/core` and write `core.not(x)`.",
       "E0101: expected an expression, found `!`"
     ]
   },
-  "tests/review/cases/review-native3/raw_ctor/.invalid/src/main.i:1add8bba64fe41d6": {
+  "tests/review/cases/review-native3/raw_ctor/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example. (valid in syntax three)"
   },
-  "tests/spec/1.7/a1_same_line_negative.i:36a7b8aebe802235": {
+  "tests/spec/1.7/a1_same_line_negative.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0111: the right side of `|>` must be a name, a call, or a chain of functions; `|>` is the weakest operator, so put anything else in a group: `{ x |> g } == 2`",
       "E0101: expected an expression, found `->`"
     ]
   },
-  "tests/spec/2.2/a1_empty_header.i:8b67d8aab12b6772": {
+  "tests/spec/2.2/a1_empty_header.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0115: a file with nothing to import or export leaves the group out"
     ]
   },
-  "tests/spec/2.2/a1_header_order.i:019af1373dfc7268": {
+  "tests/spec/2.2/a1_header_order.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0115: the imports come before the exports"
     ]
   },
-  "tests/spec/2.2/a1_macro_attribute_same_line.i:7900668e308062c1": {
+  "tests/spec/2.2/a1_macro_attribute_same_line.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0101: expected an item: a type definition, or a binding `pattern = value`, found `=`"
     ]
   },
-  "tests/spec/6/syn2_mixed_tuple.i:4434f59aa351dc4c": {
+  "tests/spec/6/syn2_mixed_tuple.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0101: a label in data is written `label = value`; `:` only gives a type to a pattern"
@@ -1052,31 +1052,31 @@
   "crates/ilang-wasm/tests/control_lazy.rs:49ab064948281b07": {
     "not_source": "Rust diagnostic format string"
   },
-  "tests/spec/3/syn2_old_empty_record_type.i:8e197a393e555c9d": {
+  "tests/spec/3/syn2_old_empty_record_type.i": {
     "reason": "Intentional legacy migration or rejection fixture.",
     "diagnostics": [
       "E0101: expected a type, found `..`"
     ]
   },
-  "tests/spec/3/syn2_old_error_marker.i:ca4056111dd3ad33": {
+  "tests/spec/3/syn2_old_error_marker.i": {
     "reason": "Intentional legacy migration or rejection fixture.",
     "diagnostics": [
       "E0102: expected the function body, a `{` on the same line, found `?`"
     ]
   },
-  "tests/spec/3/syn2_old_record_type.i:4924b8a028d3910d": {
+  "tests/spec/3/syn2_old_record_type.i": {
     "reason": "Intentional legacy migration or rejection fixture.",
     "diagnostics": [
       "E0101: expected `}`, found `:`"
     ]
   },
-  "tests/spec/6/syn2_old_brace_record.i:abc6c48ae03110ce": {
+  "tests/spec/6/syn2_old_brace_record.i": {
     "reason": "Intentional legacy migration or rejection fixture.",
     "diagnostics": [
       "E0101: expected an expression, found `:`"
     ]
   },
-  "tests/spec/6/syn2_old_mixed_tuple.i:6d95780125acbe2f": {
+  "tests/spec/6/syn2_old_mixed_tuple.i": {
     "reason": "Intentional legacy migration or rejection fixture.",
     "diagnostics": [
       "E0101: a label in data is written `label = value`; `:` only gives a type to a pattern"
@@ -1088,7 +1088,7 @@
       "E0301: removed @main attribute"
     ]
   },
-  "tests/spec/2.2/syn2_old_main.i:2a545dca87420d92": {
+  "tests/spec/2.2/syn2_old_main.i": {
     "reason": "Spec case rejects the removed attribute.",
     "diagnostics": [
       "E0301: removed @main attribute"
@@ -1210,68 +1210,68 @@
       "E0002: this string is not closed"
     ]
   },
-  "tests/spec/6/interpolation_import.i:4f0a16bec973f449": {
+  "tests/spec/6/interpolation_import.i": {
     "reason": "STR negative case: literal-only context, malformed delimiter/indentation, or invalid string pattern.",
     "diagnostics": [
       "E0101: expected an UpName, found `a string`"
     ]
   },
-  "tests/spec/6/interpolation_literal_type.i:75bb4c7f93c42554": {
+  "tests/spec/6/interpolation_literal_type.i": {
     "reason": "STR negative case: literal-only context, malformed delimiter/indentation, or invalid string pattern.",
     "diagnostics": [
       "E0101: expected a type, found `a string`"
     ]
   },
-  "tests/spec/6/interpolation_pattern.i:de4fa7cdd34a3a60": {
+  "tests/spec/6/interpolation_pattern.i": {
     "reason": "STR negative case: literal-only context, malformed delimiter/indentation, or invalid string pattern.",
     "diagnostics": [
       "E0111: the right side of `|>` must be a name, a call, or a chain of functions; `|>` is the weakest operator, so put anything else in a group: `{ x |> g } == 2`",
       "E0101: expected an expression, found `->`"
     ]
   },
-  "tests/spec/6/interpolation_record_label.i:c340ae321091e242": {
+  "tests/spec/6/interpolation_record_label.i": {
     "reason": "STR negative case: literal-only context, malformed delimiter/indentation, or invalid string pattern.",
     "diagnostics": [
       "E0101: expected `,` or `)`, found `:`"
     ]
   },
-  "tests/spec/6/interpolation_type_label.i:45c2037bb33cc260": {
+  "tests/spec/6/interpolation_type_label.i": {
     "reason": "STR negative case: literal-only context, malformed delimiter/indentation, or invalid string pattern.",
     "diagnostics": [
       "E0101: expected a type, found `a string`"
     ]
   },
-  "tests/spec/6/multiline_close.i:5e7a109bf6e238cc": {
+  "tests/spec/6/multiline_close.i": {
     "reason": "STR negative case: literal-only context, malformed delimiter/indentation, or invalid string pattern.",
     "diagnostics": [
       "E0003: a multi-line string closing delimiter must be on its own line"
     ]
   },
-  "tests/spec/6/multiline_open.i:06d9a13f05bbdd4b": {
+  "tests/spec/6/multiline_open.i": {
     "reason": "STR negative case: literal-only context, malformed delimiter/indentation, or invalid string pattern.",
     "diagnostics": [
       "E0003: a multi-line string opening delimiter must be followed by a line break"
     ]
   },
-  "tests/spec/6/multiline_underindent.i:8dc3651f587c573b": {
+  "tests/spec/6/multiline_underindent.i": {
     "reason": "STR negative case: literal-only context, malformed delimiter/indentation, or invalid string pattern.",
     "diagnostics": [
       "E0003: a multi-line string line has less or different indentation than its closing delimiter"
     ]
   },
-  "tests/spec/6/raw_string_bad_escape.i:44b7be619631260e": {
+  "tests/spec/6/raw_string_bad_escape.i": {
     "reason": "STR negative case: literal-only context, malformed delimiter/indentation, or invalid string pattern.",
     "diagnostics": [
       "E0003: unknown escape"
     ]
   },
-  "tests/spec/6/raw_string_unterminated.i:cbe4abb5f33ac6c0": {
+  "tests/spec/6/raw_string_unterminated.i": {
     "reason": "STR negative case: literal-only context, malformed delimiter/indentation, or invalid string pattern.",
     "diagnostics": [
       "E0002: this string is not closed"
     ]
   },
-  "tests/spec/7/suffix_nonliteral.i:08a91b960c1bc656": {
+  "tests/spec/7/suffix_nonliteral.i": {
     "reason": "STR negative case: literal-only context, malformed delimiter/indentation, or invalid string pattern.",
     "diagnostics": [
       "E0111: the right side of `|>` must be a name, a call, or a chain of functions; `|>` is the weakest operator, so put anything else in a group: `{ x |> g } == 2`",
@@ -1362,19 +1362,19 @@
   "crates/ilang-cli/tests/value_type_performance.rs:217fe1a139ac8e12": {
     "not_source": "Rust format string for a type name"
   },
-  "tests/spec/1.7/a1_same_line_tuple.i:8c75136def717f74": {
+  "tests/spec/1.7/a1_same_line_tuple.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0106: a discard binds nothing, so it may not be used as a value"
     ]
   },
-  "tests/spec/6/a1_wrong_pattern.i:99d070a3bfa79a5c": {
+  "tests/spec/6/a1_wrong_pattern.i": {
     "reason": "Intentional negative syntax example.",
     "diagnostics": [
       "E0108: in a pattern, `-` comes before an int literal and `-.` before a float literal"
     ]
   },
-  "tests/spec/7/suffix_two_binders.i:4c3e608318a03133": {
+  "tests/spec/7/suffix_two_binders.i": {
     "reason": "STR negative case: literal-only context, malformed delimiter/indentation, or invalid string pattern.",
     "diagnostics": [
       "E0101: expected `,`, `?` or `)`, found `<>`"
@@ -1502,7 +1502,7 @@
   "crates/ilang-cli/tests/multicore.rs:7111383378a50a4c": {
     "not_source": "Delimiter used to split a fixture before its main declaration."
   },
-  "tests/review/cases/review-k4s/rand_mut_tmp/.invalid/src/main.i:d3ccfe824a0c255e": {
+  "tests/review/cases/review-k4s/rand_mut_tmp/.invalid/src/main.i": {
     "reason": "A provide operation has no expression on its left, retaining a service statement where an expression is required.",
     "diagnostics": [
       "E0101: expected an expression, found `<-`",
@@ -1511,19 +1511,19 @@
       "E0101: `|` no longer joins function values: join the branches with `&`"
     ]
   },
-  "tests/review/cases/review-k4d/_loose/fuzz/bad/typediff_41_16/.invalid/src/main.i:d002c42999d1aeab": {
+  "tests/review/cases/review-k4d/_loose/fuzz/bad/typediff_41_16/.invalid/src/main.i": {
     "reason": "Unsupported block-comment delimiters remain malformed; the diagnostic transcript is line-commented data, not executable old syntax.",
     "diagnostics": [
       "E0101: expected an expression, found `*`"
     ]
   },
-  "tests/review/cases/review-k4d/_loose/fuzz/bad/typediff_46_85/.invalid/src/main.i:7873c0df916a5c69": {
+  "tests/review/cases/review-k4d/_loose/fuzz/bad/typediff_46_85/.invalid/src/main.i": {
     "reason": "Unsupported block-comment delimiters remain malformed; the diagnostic transcript is line-commented data, not executable old syntax.",
     "diagnostics": [
       "E0101: expected an expression, found `*`"
     ]
   },
-  "tests/review/cases/review-k4s/outer_closure_direct/.invalid/src/main.i:092a75c9d22a25e0": {
+  "tests/review/cases/review-k4s/outer_closure_direct/.invalid/src/main.i": {
     "reason": "The block ends in a binding containing the original directly invoked outer closure, with no result expression; retains the original BlockEnd counterexample.",
     "diagnostics": [
       "E0105: a block ends with an expression"
@@ -1535,7 +1535,7 @@
       "E0101: expected an expression, found `=`; this is one binding, not two; to write two, put the second on its own line"
     ]
   },
-  "tests/spec/1.7/one_binding_function_error.i:b00b44846a80cdbf": {
+  "tests/spec/1.7/one_binding_function_error.i": {
     "reason": "Intentional §1.7 regression: a spaced lowercase call followed by a stray = remains E0101 and gains the one-binding explanation.",
     "diagnostics": [
       "E0101: expected an expression, found `=`; this is one binding, not two; to write two, put the second on its own line"
@@ -1968,37 +1968,37 @@
       "E0101: data with labels has only labelled items after an optional first `..base`; mixed positional and labelled items are not supported here"
     ]
   },
-  "tests/review/cases/review-a1/_loose/cases/18_old_expected_fn_group/original/.invalid/src/main.i:42b07aa0ae5bb3f1": {
+  "tests/review/cases/review-a1/_loose/cases/18_old_expected_fn_group/original/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin. (valid in syntax three)"
   },
-  "tests/review/cases/review-a1/_loose/runtime/18/original/.invalid/src/main.i:8508ca2b8d7ea338": {
+  "tests/review/cases/review-a1/_loose/runtime/18/original/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example. (valid in syntax three)"
   },
-  "tests/review/cases/review-a1/cases/18_old_expected_fn_group/.invalid/src/main.i:42b07aa0ae5bb3f1": {
+  "tests/review/cases/review-a1/cases/18_old_expected_fn_group/.invalid/src/main.i": {
     "reason": "Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin. (valid in syntax three)"
   },
-  "tests/review/cases/review-a1/runtime/18/.invalid/src/main.i:8508ca2b8d7ea338": {
+  "tests/review/cases/review-a1/runtime/18/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example. (valid in syntax three)"
   },
-  "tests/review/cases/review-native3/external/.invalid/src/main.i:4c5e4fdb6620342b": {
+  "tests/review/cases/review-native3/external/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example. (valid in syntax three)"
   },
-  "tests/review/cases/review-native3/int_assign/.invalid/src/main.i:afccf95798ef23ba": {
+  "tests/review/cases/review-native3/int_assign/.invalid/src/main.i": {
     "reason": "Intentional negative syntax example. (valid in syntax three)"
   },
-  "tests/review/cases/review-rec/_loose/probes/src/main.i:7c6c6f2310812bc2": {
+  "tests/review/cases/review-rec/_loose/probes/src/main.i": {
     "reason": "Preserve the closed-data negative fixture instead of erasing its illegal type spread. Syntax-three §2.3: a data type has no spread. Main E0541 is diagnosed earlier as parser E0107; removed-module/type errors are independently retained in checker tests.",
     "diagnostics": [
       "E0107: a data type has no spread; `..N` is written only in the needs of a function type, after `<-`"
     ]
   },
-  "tests/review/cases/review-s6/probe/src/main.i:85c0687292ba6d00": {
+  "tests/review/cases/review-s6/probe/src/main.i": {
     "reason": "Existing negative lowercase type-head fixture. Syntax three requires bare UpName parameters (§2.8, §3.2), so parsing reports E0101 before the former E0232 checker diagnostics.",
     "diagnostics": [
       "E0101: the head of a data type or an opaque type has only type parameters"
     ]
   },
-  "tests/review/cases/review-std1/variance/src/main.i:719c233a65047be5": {
+  "tests/review/cases/review-std1/variance/src/main.i": {
     "reason": "Existing negative lowercase type-head fixture. Syntax three requires bare UpName parameters (§2.8, §3.2), so parsing reports E0101 before the former E0232 checker diagnostics.",
     "diagnostics": [
       "E0101: the head of a data type or an opaque type has only type parameters",
@@ -2007,25 +2007,25 @@
       "E0101: the head of a data type or an opaque type has only type parameters"
     ]
   },
-  "tests/spec/1.7/annotation_pipe_declaration_error.i:6e6c1b7e0fe5f843": {
+  "tests/spec/1.7/annotation_pipe_declaration_error.i": {
     "diagnostics": [
       "E0101: expected an item: a type definition, or a binding `pattern = value`, found `|`"
     ],
     "reason": "Intentional new Annot boundary counter-example, spec §3 and §7.1; preserve the unbraced pipe."
   },
-  "tests/spec/7/annotation_pipe_binding_error.i:0d0649f5406efd7b": {
+  "tests/spec/7/annotation_pipe_binding_error.i": {
     "diagnostics": [
       "E0101: expected an item: a type definition, or a binding `pattern = value`, found `|`"
     ],
     "reason": "Intentional new Annot boundary counter-example, spec §3 and §7.1; preserve the unbraced pipe."
   },
-  "tests/spec/7/annotation_pipe_data_error.i:2c6dd3a7a430411f": {
+  "tests/spec/7/annotation_pipe_data_error.i": {
     "diagnostics": [
       "E0101: expected `,` or `)`, found `|`"
     ],
     "reason": "Intentional new Annot boundary counter-example, spec §3 and §7.1; preserve the unbraced pipe."
   },
-  "tests/spec/7/annotation_pipe_result_error.i:7629afddbfda0dcd": {
+  "tests/spec/7/annotation_pipe_result_error.i": {
     "diagnostics": [
       "E0101: expected an item: a type definition, or a binding `pattern = value`, found `|`"
     ],
@@ -2103,7 +2103,7 @@
   "crates/ilang-cli/tests/docfix_diagnostics.rs:fdf024a384e5141d": {
     "not_source": "Diagnostic-message assertion containing a filename and line/column; not i source."
   },
-  "tests/spec/4.6/written_poly_union.i:ffec57640d8b2422": {
+  "tests/spec/4.6/written_poly_union.i": {
     "track": true,
     "diagnostics": [
       "E0101: a function type with type parameters must be the type of a binding",
@@ -2111,7 +2111,7 @@
     ],
     "reason": "POLY1 (§4.6): intended quantified-union case remains in syn3-pending.txt until quantified types are implemented. Both written operands currently hit the same explicit gate."
   },
-  "tests/spec/7/keyed_data_order.i:505f9da399e30e6f": {
+  "tests/spec/7/keyed_data_order.i": {
     "diagnostics": [
       "E0110: an item by position may not come after an item by label",
       "E0101: an item by position may not come after an item by label"
@@ -2176,7 +2176,7 @@
       ]
     ]
   },
-  "tests/spec/4.6/written_poly_union_arity.i:003471a33db290d6": {
+  "tests/spec/4.6/written_poly_union_arity.i": {
     "track": true,
     "diagnostics": [
       "E0101: a function type with type parameters must be the type of a binding",
@@ -2837,7 +2837,7 @@
   "bindings/javascript/test/wasi.test.mjs:4f37ad713716b72e": {
     "not_source": "test source fragment or template"
   },
-  "editors/vscode/test/sample.i:629145b68f699f30": {
+  "editors/vscode/test/sample.i": {
     "diagnostics": [
       "E0101: a function type with type parameters must be the type of a binding",
       "E0003: unknown escape",
@@ -2845,7 +2845,7 @@
       "E0101: type parameters are written on the function, not on the name: `id = <A>(x: A) -> A { x }`, or in a written type, `id: <A>(A) -> A`"
     ]
   },
-  "tests/review/cases/review-std1/stream-positive/.invalid/src/stream.i:0653cdf628f7c589": {
+  "tests/review/cases/review-std1/stream-positive/.invalid/src/stream.i": {
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`",
@@ -2875,7 +2875,7 @@
       "E0001: `!` is not a symbol of i: errors and services are written after `<-`, as in `(String) <- (Db, Fail(NotFound)) -> User`"
     ]
   },
-  "tests/review/cases/review-std1/stream/.invalid/src/stream.i:0653cdf628f7c589": {
+  "tests/review/cases/review-std1/stream/.invalid/src/stream.i": {
     "diagnostics": [
       "E0101: expected an expression, found `)`",
       "E0101: a type definition is `Name = right side`; the constructor list `Name { … }` is removed: write each constructor as its own labelled type, `C = (…)`, and the sum as `Name = C1 | C2`",
@@ -3079,20 +3079,20 @@
   "crates/ilang-syntax/examples/constructor-sites.rs:a97c99df48a9bbf6": {
     "not_source": "the tool's output protocol, not i source"
   },
-  "tests/review/cases/review-runtime/echo-types/src/task.i:9c40e2df6883c033": {
+  "tests/review/cases/review-runtime/echo-types/src/task.i": {
     "reason": "Existing negative lowercase type-head fixture. Syntax three requires bare UpName parameters (§2.8, §3.2), so parsing reports E0101 before the former E0232 checker diagnostics.",
     "diagnostics": [
       "E0101: the head of a data type or an opaque type has only type parameters",
       "E0101: the head of a data type or an opaque type has only type parameters"
     ]
   },
-  "tests/review/cases/review-std1/factory/src/main.i:b5f83635540b9186": {
+  "tests/review/cases/review-std1/factory/src/main.i": {
     "reason": "Existing negative lowercase type-head fixture. Syntax three requires bare UpName parameters (§2.8, §3.2), so parsing reports E0101 before the former E0232 checker diagnostics.",
     "diagnostics": [
       "E0101: the head of a data type or an opaque type has only type parameters"
     ]
   },
-  "tests/review/cases/review-std1/tree/src/main.i:a07f1eebf4dc561b": {
+  "tests/review/cases/review-std1/tree/src/main.i": {
     "reason": "Existing negative lowercase type-head fixture. Syntax three requires bare UpName parameters (§2.8, §3.2), so parsing reports E0101 before the former E0232 checker diagnostics.",
     "diagnostics": [
       "E0101: the head of a data type or an opaque type has only type parameters"
@@ -3233,5 +3233,8 @@
   },
   "crates/ilang-cli/tests/multicore.rs:d49253b318b4c1ae": {
     "not_source": true
+  },
+  "crates/ilang-cli/src/lib.rs:a7950d32ca849f59": {
+    "not_source": "TOML manifest or manifest fragment"
   }
 }

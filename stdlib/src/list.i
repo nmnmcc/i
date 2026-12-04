@@ -10,6 +10,8 @@
 //// `at`, …). Functions that take a function as an argument have the errors
 //// and the needs of that function (`<- N`, including `Fail(E)`), so the argument may
 //// itself raise errors or need services.
+////
+//// Stability: stable. Since: 1.0.0.
 (
 	i/fail
 	dict = (Dict) = i/dict
@@ -194,6 +196,8 @@ index_of = <A>(list : List(A), item : A) -> Option(Int) {
 /// ```i
 /// list.group([1, 2, 3, 4], (x) { x % 2 })  // {1 -> [1, 3], 0 -> [2, 4]}
 /// ```
+///
+/// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#ilist.
 group = <V, K, N>(list : List(V), by : (V) <- N -> K) -> Dict(K, List(V)) {
 	dict.group(list, by)
 }

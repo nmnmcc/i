@@ -34,6 +34,8 @@
 //// Calendar days, months and years are not duration units. hours(24) is a
 //// fixed 86,400 seconds. Operations use O(1) integer operations; bit costs
 //// depend on integer size. Observation functions use i/clock.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#itime-and-itest_clock.
 (
 	i/fail
 	i/clock
