@@ -3,17 +3,26 @@
 # independent, so CI runs them as parallel jobs; with no arguments, all of
 # them run one after another.
 #
-#   scripts/checks            rust, i, js and editors
+#   scripts/checks            rust, script-tests, i, js and editors
 #   scripts/checks rust       Rust formatting, Clippy, snippets and the workspace tests
 #                             (rust-lint: formatting, Clippy and snippets; rust-test: the tests)
 #   scripts/checks budget     the compile-time budget: a clean debug build of the workspace,
 #                             and the builds after a change to crates/ilang-cli and to
 #                             crates/ilang-syntax, each under its time (scripts/budget)
+#   scripts/checks deps       the dependency rules of deny.toml: one version of each crate,
+#                             the allowed licenses and sources, and no security advisory
+#                             (cargo deny check; it reads the advisory database from the network)
 #   scripts/checks snippets   every i snippet in the repository parses, or gives its registered
 #                             diagnostics (scripts/check-snippets and its own tests)
 #   scripts/checks doc-paths  every source path and library module the documentation
 #                             names exists (scripts/check-doc-paths and
 #                             scripts/check-doc-modules, with their counterexamples)
+#   scripts/checks script-tests [--only NAME]...
+#                             the tests of the repository's scripts (SCRIPT_TESTS below),
+#                             or only those whose file is NAME; it first fails when a test
+#                             file under scripts/ or docs/scripts/ is on neither list.
+#                             A test that needs a built `i` (I_BIN, else target/release/i)
+#                             is skipped with a printed reason when there is none
 #   scripts/checks corpus-integrity
 #                             every review corpus program is the one its inventory
 #                             fingerprint names (scripts/review-corpus integrity); no `i`
@@ -40,6 +49,9 @@
 #   CHECKS_TEST_TARGETS=...   for CHECKS_TEST_GROUP=targets: `<crate>:<target>` words,
 #                             crate ilang-check or ilang-cli; target `lib`, `bin`, `doc`,
 #                             or the name of a file of the crate's tests/
+#   CHECKS_TEST_BINARIES=1    rust-test runs the test binaries that scripts/ci/prebuilt-tests
+#                             built in another job, and compiles nothing (groups targets
+#                             and spec-K/N only)
 #   CHECKS_BUDGET=seconds     the time budget of one shard, exported for the shard tooling
 #                             (i-shard --budget); default 270
 #
@@ -54,6 +66,7 @@
 #   lib, stdlib, bench, examples  i tests at --opt 0 and 2, formatting i
 #   scripts/qa/generate.py        generated programs                   i (scripts/test-generation)
 #   i snippets in .i/.rs/.js/.md  scripts/check-snippets               snippets
+#   scripts/**, docs/scripts/**   tests of the scripts                 script-tests (SCRIPT_TESTS)
 #   bindings/javascript, tests/browser                                 js
 #   editors/**                                                         editors
 # Measurements and one-off comparisons, not suites: scripts/bench, scripts/checker-bench,
@@ -80,6 +93,10 @@ rust-lint() {
   doc-paths
 }
 
+deps() {
+  cargo deny check
+}
+
 budget() {
   scripts/budget
 }
@@ -98,6 +115,80 @@ doc-paths() {
     python3 -I scripts/check-doc-examples
     python3 -I scripts/check-doc-examples-test
   fi
+}
+
+# The tests of the scripts. Every file under scripts/ or docs/scripts/ whose name looks like a
+# test (TEST_NAMES) is on one of these two lists, so that none is left that nothing runs:
+# script-tests fails when one is on neither. The word after a test of SCRIPT_TESTS says what it
+# needs: `i` is a built compiler (I_BIN, else target/release/i), and the CI jobs that have one
+# run those tests with it (`--only`).
+SCRIPT_TESTS=(
+  'scripts/qa/corpus-test i'           # the review corpus runner; one test runs i
+  'scripts/test-doc-comments.py -'
+  'scripts/wat-diff-test -'
+  'docs/scripts/run-examples-test i'   # the documentation example runner
+)
+# The tests that another part, job or command runs, and where.
+SCRIPT_TESTS_ELSEWHERE=(
+  'scripts/check-snippets-test snippets'
+  'scripts/check-doc-paths-test doc-paths'
+  'scripts/check-doc-modules-test doc-paths'
+  'scripts/check-doc-examples-test doc-paths'
+  'scripts/test-generation i'
+  'scripts/ci/plan-summary-test ci.yml:plan'
+  'docs/scripts/check-fonts-test docs:check:links'
+  'docs/scripts/check-placeholders-test docs:check:placeholders'
+  'docs/scripts/check-spec-links-test docs:check:links'
+  'docs/scripts/format-fences-test docs:check:examples'
+  'docs/scripts/generate-library-test docs:generate'
+  'docs/scripts/library-baseline-test docs:check:links'
+  'docs/scripts/home-selector-test.mjs docs:check:selector'
+  # A browser review: it needs docs/dist and CHROMIUM_BIN, and no CI job runs it.
+  'docs/scripts/home-layout-test.mjs docs:check:home-layout'
+)
+# A program whose name starts with test- or test_, or ends with -test or _test (no
+# extension, or .py, .mjs, .js or .sh: the fixtures they read are not tests).
+TEST_NAMES='(^|/)(test[-_][^/.]*|[^/.]*[-_]test)(\.(py|mjs|js|sh))?$'
+
+script-tests() {
+  local only=("$@") entry file needs listed=() status=0 i_binary="${I_BIN:-}"
+  for entry in "${SCRIPT_TESTS[@]}" "${SCRIPT_TESTS_ELSEWHERE[@]}"; do
+    file="${entry%% *}"
+    [[ -f "$file" ]] || { echo "script-tests: $file is listed but does not exist" >&2; status=1; }
+    listed+=("$file")
+  done
+  while IFS= read -r file; do
+    if ! printf '%s\n' "${listed[@]}" | grep -qxF -- "$file"; then
+      echo "script-tests: $file looks like a test but is not on SCRIPT_TESTS or SCRIPT_TESTS_ELSEWHERE in scripts/checks" >&2
+      status=1
+    fi
+  done < <(git ls-files --cached --others --exclude-standard -- scripts docs/scripts | grep -E "$TEST_NAMES")
+  [[ $status = 0 ]] || return 1
+  if [[ -z "$i_binary" && -x target/release/i ]]; then i_binary=target/release/i; fi
+  for entry in "${SCRIPT_TESTS[@]}"; do
+    file="${entry%% *}"
+    needs="${entry#* }"
+    if [[ ${#only[@]} -gt 0 ]] && ! printf '%s\n' "${only[@]}" | grep -qxF -- "$(basename -- "$file")"; then
+      continue
+    fi
+    if [[ "$needs" = i && -z "$i_binary" ]]; then
+      if [[ "$file" = scripts/qa/corpus-test ]]; then
+        echo "script-tests: $file without a built i (no I_BIN, no target/release/i): its tests that run i skip"
+      else
+        echo "script-tests: skip $file: it needs a built i (no I_BIN, no target/release/i)"
+        continue
+      fi
+    fi
+    echo "script-tests: $file"
+    local run=(python3 -I "$file")
+    case "$file" in *.mjs | *.js) run=(node "$file") ;; *.sh) run=(bash "$file") ;; esac
+    if [[ -n "$i_binary" ]]; then
+      I_BIN="$(realpath -- "$i_binary")" "${run[@]}" || status=1
+    else
+      "${run[@]}" || status=1
+    fi
+  done
+  return $status
 }
 
 corpus-integrity() {
@@ -174,7 +265,30 @@ test-targets() {
   return "$status"
 }
 
+# CHECKS_TEST_BINARIES=1: the test binaries are the ones that
+# `scripts/ci/prebuilt-tests build` made and another job unpacked at the root
+# (target/test-binaries.json lists them), so nothing is compiled. Only the
+# groups of the planned shards take it.
+prebuilt-tests() {
+  local words=()
+  # `cargo test` gets the dependencies before it runs a test, and a test may
+  # read them (ilang-cli's native tests run `cargo tree --offline`).
+  cargo fetch --locked
+  case "${CHECKS_TEST_GROUP:-}" in
+    targets)
+      read -r -a words <<<"${CHECKS_TEST_TARGETS:-}"
+      python3 -I scripts/ci/prebuilt-tests run "${words[@]}"
+      ;;
+    spec-*/*) I_SPEC_SHARD="${CHECKS_TEST_GROUP#spec-}" python3 -I scripts/ci/prebuilt-tests run ilang-cli:spec -- --test-threads=1 ;;
+    *) echo "checks: CHECKS_TEST_BINARIES=1 needs CHECKS_TEST_GROUP=targets or spec-K/N" >&2; exit 2 ;;
+  esac
+}
+
 rust-test() {
+  if [[ "${CHECKS_TEST_BINARIES:-}" = 1 ]]; then
+    prebuilt-tests
+    return
+  fi
   binaryen
   case "${CHECKS_TEST_GROUP:-}" in
     "") cargo test --workspace --locked ;;
@@ -316,10 +430,20 @@ editors() {
 }
 
 parts=("$@")
-if [[ ${#parts[@]} -eq 0 ]]; then parts=(rust i js editors); fi
-for part in "${parts[@]}"; do
+if [[ ${#parts[@]} -eq 0 ]]; then parts=(rust script-tests i js editors); fi
+while [[ ${#parts[@]} -gt 0 ]]; do
+  part="${parts[0]}"
+  parts=("${parts[@]:1}")
   case "$part" in
-    rust | rust-lint | rust-test | budget | snippets | doc-paths | corpus-integrity | i | js | editors) "$part" ;;
-    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, snippets, doc-paths, corpus-integrity, i, js or editors)" >&2; exit 2 ;;
+    rust | rust-lint | rust-test | budget | deps | snippets | doc-paths | corpus-integrity | i | js | editors) "$part" ;;
+    script-tests)
+      only=()
+      while [[ ${#parts[@]} -ge 2 && "${parts[0]}" = --only ]]; do
+        only+=("${parts[1]}")
+        parts=("${parts[@]:2}")
+      done
+      script-tests "${only[@]}"
+      ;;
+    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, deps, snippets, doc-paths, corpus-integrity, script-tests, i, js or editors)" >&2; exit 2 ;;
   esac
 done
