@@ -268,3 +268,37 @@ fn unselected_computed_entry_types_are_still_validated() {
     let err = build(dir.path(), options()).err().unwrap().to_string();
     assert!(err.contains("no parameters"), "{err}");
 }
+
+/// An entry that starts tasks runs inside `task.run`, so it waits for the
+/// host. `i deps` says what the built module says: both come from the one
+/// stub of the entry.
+#[test]
+fn deps_and_the_built_entry_agree_that_tasks_make_an_entry_async() {
+    let dir = project(
+        "name = \"app\"\n",
+        &[(
+            "src/main.i",
+            "(\n\ti/task\n)\n\nmain = () {\n\ttask.scope((s) { task.join(task.go(s, () { 1 })) })\n\t()\n}\n",
+        )],
+    );
+    let built = build_entry(dir.path(), options(), None).unwrap_or_else(|e| panic!("{e}"));
+    let program = built.host_program().unwrap();
+    let entry = program.abi().entry.as_ref().unwrap();
+    assert_eq!(entry.name, "app/main.main");
+    assert!(entry.is_async, "the built entry runs inside task.run");
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_i"))
+        .args(["deps", "--project"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        stdout.contains("entry app/main.main (native, async)"),
+        "{stdout}"
+    );
+}

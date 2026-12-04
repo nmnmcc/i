@@ -67,12 +67,12 @@ failing_patterns = () {
 	)
 	// Literals, lists, and nested patterns.
 	lit = (x) {
-		1 = x
+		[1] = [x]
 		x
 	}
 	check(
 		show(assertion.catch(() { lit(2) })),
-		"Error(AssertionFailure(message = \"pattern 1 did not match 2\"))",
+		"Error(AssertionFailure(message = \"pattern [1] did not match [2]\"))",
 	)
 	check(
 		show(assertion.catch(() { lit(1) })),

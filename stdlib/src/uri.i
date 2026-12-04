@@ -4,6 +4,8 @@
 //// are Result values. Parse offsets name bytes of the whole input; build and
 //// resolve offsets name bytes of the rejected field. Codec offsets name input
 //// bytes, including the whole query for forms. Scans and assembly are linear.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#iuri.
 (
 	i/fail
 	i/list

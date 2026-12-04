@@ -223,7 +223,7 @@ def import_reviews(args):
 
 
 def invoke(binary, project, command, bound):
-    # The bound is CPU time of the process, so a busy machine does not turn a slow case into a
+    # The bound is CPU time, so a busy machine does not turn a slow case into a
     # timeout. Wall time is only a backstop for a process that waits without using the CPU.
     argv = [str(binary), *command, '--offline', '--project', str(project)]
     started = time.monotonic()
@@ -233,9 +233,16 @@ def invoke(binary, project, command, bound):
     env = dict(os.environ, NO_COLOR='1', TERM='dumb', RAYON_NUM_THREADS='1', BINARYEN_CORES='1')
     # A slower machine (a CI runner) scales every bound; the expectations were recorded locally.
     bound = bound * float(os.environ.get('CORPUS_BOUND_SCALE', '1'))
-    cpu = max(1, math.ceil(bound))
-    # `prlimit` sets the limit in the child; `preexec_fn` is not safe with the runner's threads.
-    argv = ['prlimit', f'--cpu={cpu}:{cpu + 1}', '--', *argv]
+    if command[0] in ('run', 'test'):
+        # A bound limits the program, not the compiler: `i` starts the limit
+        # after it has built and compiled the program (`I_RUN_CPU_LIMIT`).
+        # The build has only the wall backstop.
+        env['I_RUN_CPU_LIMIT'] = repr(bound)
+    else:
+        # The checker is what `check` observes, so its whole run is bounded.
+        # `prlimit` sets the limit in the child; `preexec_fn` is not safe with the runner's threads.
+        cpu = max(1, math.ceil(bound))
+        argv = ['prlimit', f'--cpu={cpu}:{cpu + 1}', '--', *argv]
     with subprocess.Popen(argv, cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True) as process:
         try:
             stdout, stderr = process.communicate(timeout=max(30, 6 * bound))
@@ -338,8 +345,26 @@ def observe_in(binary, case, bound, runtime):
     return result, elapsed
 
 
-def select(args):
+def load_corpus():
+    """The cases and the inventory of the corpus.
+
+    A case is an entry of manifest.json and nothing else. A preserved program in
+    inventory.json names its case; a row that names no case was left behind when
+    its case was taken out, so it is an error here and not a key error later:
+    take the row out with its case, or move it to `excluded` with the reason."""
     cases = json.loads((CORPUS / 'manifest.json').read_text())['cases']
+    inventory = json.loads((CORPUS / 'inventory.json').read_text())
+    identifiers = {case['id'] for case in cases}
+    orphans = [f"{row['origin']} names {row['case']}" for row in inventory['programs']
+               if 'case' in row and row['case'] not in identifiers]
+    if orphans:
+        raise SystemExit('inventory.json has programs of cases that manifest.json does not have:\n  '
+                         + '\n  '.join(orphans))
+    return cases, inventory
+
+
+def select(args):
+    cases, _ = load_corpus()
     if getattr(args, 'case_list', None):
         names = json.loads(args.case_list.read_text())
         if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
@@ -503,6 +528,9 @@ def run_corpus(args):
     if update:
         # Publish nothing until every selected case has a complete outcome.
         commit_goldens(updates, not failures)
+        if not failures:
+            # A regenerated case is a deliberate change: its fingerprints follow it.
+            refresh_fingerprints({case['id']: case for case in cases})
     if failures:
         raise SystemExit(1)
 
@@ -536,7 +564,7 @@ def register_parses(args):
         target = project / stored
         target.parent.mkdir(parents=True, exist_ok=True)
         relative = str(target.relative_to(ROOT))
-        key = scanner['identity'](relative, source)
+        key = scanner['key'](dict(path=relative, source=source, kind='file'))
         config[key] = {'reason': 'Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.', 'diagnostics': diagnostics}
         if '/review-rec/' in relative:
             config[key]['track'] = 'T3'
@@ -562,8 +590,7 @@ def register_parses(args):
 
 
 def report(args):
-    inventory = json.loads((CORPUS / 'inventory.json').read_text())
-    manifest = json.loads((CORPUS / 'manifest.json').read_text())
+    cases, inventory = load_corpus()
     counts = collections.defaultdict(collections.Counter)
     incidents = []
     pairs = 0
@@ -572,7 +599,7 @@ def report(args):
         review = Path(entry['origin']).parts[2]
         counts[review]['source_occurrences'] += 1
         counts[review]['already_present' if 'existing' in entry else 'preserved'] += 1
-    for case in manifest['cases']:
+    for case in cases:
         p = ROOT / case['project'] / 'expected.json'
         review = case['id'].split('/')[0]
         counts[review]['projects'] += 1
@@ -610,7 +637,7 @@ def report(args):
     for requirement in requirements['requirements']:
         if not requirement.get('known_failure'):
             continue
-        lines += ['- ' + requirement['finding'], '  Required: ' + requirement['outcome'] + '.', '  Source: ' + requirement['source'], '  Cases: ' + ', '.join(c['id'] for c in manifest['cases'] if re.search(requirement['pattern'], c['id'])), '']
+        lines += ['- ' + requirement['finding'], '  Required: ' + requirement['outcome'] + '.', '  Source: ' + requirement['source'], '  Cases: ' + ', '.join(c['id'] for c in cases if re.search(requirement['pattern'], c['id'])), '']
     atomic_write(CORPUS / 'known-failures.md', '\n'.join(lines) + '\n')
     if args.checks_log:
         log = args.checks_log.read_text()
@@ -643,34 +670,50 @@ def snapshot(args):
     print(f'preserved {len(observations)} observations as {args.label}')
 
 
+def refresh_fingerprints(cases):
+    """Fingerprint again the files of these cases (a map from ID to case).
+
+    A deliberate change to a case (a syntax conversion, a regeneration) changes
+    a program's bytes but not which file holds it, so the inventory records the
+    file's new bytes. A program whose file is gone is an error, not a rewrite."""
+    _, inventory = load_corpus()
+    refreshed = 0
+    for entry in inventory['programs']:
+        if entry.get('case') not in cases:
+            continue
+        case = cases[entry['case']]
+        origin = entry['origin']
+        if origin.startswith(case['origin'].rstrip('/') + '/'):
+            logical = os.path.relpath(origin, case['origin'])
+        else:
+            spec_copy = re.fullmatch(r'tests_spec_[0-9.]+_(.+)\.i', Path(origin).name)
+            logical = 'test/' + spec_copy[1] + '.i' if spec_copy else 'src/main.i'
+        if logical not in case['files']:
+            raise SystemExit(f'{origin}: no file {logical} in case {case["id"]}; not a rewrite')
+        data = (ROOT / case['project'] / case.get('stored', {}).get(logical, logical)).read_bytes()
+        fingerprint = sha(data.split(b'\n', 1)[1] if data.startswith(b'// old-syntax-check: ') else data)
+        if fingerprint != entry['sha256'] and sha(data) != entry['sha256']:
+            entry['sha256'] = fingerprint
+            refreshed += 1
+    if refreshed:
+        dump(CORPUS / 'inventory.json', inventory)
+        print(f'refreshed {refreshed} fingerprints of rewritten case files')
+
+
 def integrity(args):
     """Check original payload fingerprints without depending on /tmp surviving."""
-    if os.environ.get('UPDATE') != '1':
-        raise SystemExit('integrity requires UPDATE=1')
-    inventory = json.loads((CORPUS / 'inventory.json').read_text())
+    if args.refresh and os.environ.get('UPDATE') != '1':
+        raise SystemExit('integrity --refresh requires UPDATE=1')
     cases = {case['id']: case for case in select(args)}
+    if args.refresh:
+        refresh_fingerprints(cases)
+    _, inventory = load_corpus()
     payloads, maintained = {}, {}
     counts = collections.Counter()
     failures = []
-    refreshed = 0
     for entry in inventory['programs']:
-        if 'case' in entry and args.refresh and entry['case'] in cases:
-            # A deliberate rewrite of the corpus (a syntax conversion) changes a
-            # program's bytes but not which file holds it: fingerprint that file again.
-            case = cases[entry['case']]
-            origin = entry['origin']
-            if origin.startswith(case['origin'].rstrip('/') + '/'):
-                logical = os.path.relpath(origin, case['origin'])
-            else:
-                spec_copy = re.fullmatch(r'tests_spec_[0-9.]+_(.+)\.i', Path(origin).name)
-                logical = 'test/' + spec_copy[1] + '.i' if spec_copy else 'src/main.i'
-            if logical not in case['files']:
-                raise SystemExit(f'{origin}: no file {logical} in case {case["id"]}; not a rewrite')
-            data = (ROOT / case['project'] / case.get('stored', {}).get(logical, logical)).read_bytes()
-            fingerprint = sha(data.split(b'\n', 1)[1] if data.startswith(b'// old-syntax-check: ') else data)
-            if fingerprint != entry['sha256'] and sha(data) != entry['sha256']:
-                entry['sha256'] = fingerprint
-                refreshed += 1
+        if 'case' in entry and entry['case'] not in cases:
+            continue  # a case that --filter did not select
         if 'case' in entry:
             identifier = entry['case']
             if identifier not in payloads:
@@ -694,14 +737,12 @@ def integrity(args):
             counts['mapped'] += 1
         if not matches:
             failures.append(entry['origin'])
-    if refreshed:
-        dump(CORPUS / 'inventory.json', inventory)
-        print(f'refreshed {refreshed} fingerprints of rewritten case files')
     dump(CORPUS / 'integrity.json', {'counts': dict(counts), 'failures': failures,
          'source': 'Original inventory fingerprints and recorded import revision; only the generated parser metadata prefix is excluded.'})
     print(f'Integrity: {dict(counts)}, {len(failures)} failures')
     if failures:
-        raise SystemExit(1)
+        raise SystemExit('A case file is not the one its fingerprint names. After a deliberate change, '
+                         'UPDATE=1 scripts/review-corpus run --filter <case> regenerates the case and its fingerprints.')
 
 
 def audit_w520(args):

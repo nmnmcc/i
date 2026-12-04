@@ -1,4 +1,6 @@
 //// Typed requests, cancellation groups and replaceable waits.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#32-language-support-and-native-effects--lane-a.
 (
 	i/resource
 )

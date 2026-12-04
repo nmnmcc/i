@@ -30,7 +30,7 @@
 //// cancelled, and a waiter cancelled before admission takes nothing and stops
 //// blocking the waiters behind it.
 ////
-//// Stability: experimental. Since: next. Tracking: docs/design/std-v3.md.
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#coordination-family.
 (
 	i/fail
 	i/list

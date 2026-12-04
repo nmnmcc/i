@@ -46,7 +46,7 @@
 //// come with it). Use a fake `clock.Clock` in tests to record the sleeps
 //// instead of waiting.
 ////
-//// Stability: experimental. Since: next. Tracking: docs/design/std-v3.md.
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#iconcurrent-and-ischedule--new.
 (
 	i/clock
 	i/fail

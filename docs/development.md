@@ -32,6 +32,19 @@ built from source with CMake and linked into `i` as a library, so users need
 nothing else installed. Its first build takes a few minutes; later builds
 reuse it.
 
+### Faster builds on your machine
+
+- While you make changes, use `cargo check -p <crate>`. It does no code
+  generation, so it is much faster than `cargo build`.
+- The linker is already a fast one. Rust 1.99 links with its own `rust-lld`
+  on x86_64 Linux, and the Devenv shell has that toolchain, so you do not
+  need to set a linker.
+- `.vscode/settings.json` and `.zed/settings.json` give rust-analyzer its own
+  target directory, `target/rust-analyzer`. With it, rust-analyzer does not
+  keep the lock on `target/debug`, so a `cargo build` or `cargo test` on the
+  command line does not wait for the editor. The cost is more disk space:
+  rust-analyzer builds the dependencies a second time.
+
 ### Keep the binary cache
 
 nixpkgs is used unmodified. An overlay that replaces a package changes the
@@ -64,13 +77,77 @@ substitutable — the same question for one path is
 cached and 404 when not. Prefer bumping nixpkgs to patching a package here, and
 do not replace a whole package to satisfy one check.
 
+## Compile time
+
+Compile time is a part of the product for the people who work on it. A
+pull request that goes over the compile-time budget fails, as one that
+fails a test does. `./scripts/checks budget` (it runs `scripts/budget`)
+times three debug builds of the whole workspace:
+
+| Build | Measured on the CI runner (2026-12-04) | Budget |
+| --- | ---: | ---: |
+| Clean build of the Rust code (Binaryen is built first, not timed) | 226 s | 340 s |
+| Build after a change to `crates/ilang-cli` | 2.5 s | 15 s |
+| Build after a change to `crates/ilang-syntax` | 13.9 s | 30 s |
+
+The budgets are for the CI runner (`ubuntu-24.04`, 4 cores), which runs
+without debug information and without incremental builds. They are the
+times measured there times about 1.5, because two runners of the same kind
+differ by about a third. When a change makes the builds faster, take the
+budgets down with it. CI runs the check in the job
+`build (compile-time budget)`, and keeps Cargo's report of the time of each
+crate as the artifact `cargo-timings`. On your machine the times are
+different; compare a change with `main` on the same machine, not with the
+table. `BUDGET_CLEAN`, `BUDGET_LEAF` and `BUDGET_LOW` give other budgets.
+
+When a change makes a build slower, find the cost before you change the
+budget:
+
+- `cargo build --timings` writes `target/cargo-timings/cargo-timing.html`,
+  with the time of each crate and what was waiting for it.
+- `cargo tree -d` lists the crates that are in the build in two versions.
+- `cargo llvm-lines -p <crate> --lib` (in the Devenv shell) lists the
+  functions that give the most LLVM code, most of the time generic
+  functions that are made again for each type.
+
+Most of the compile time comes from how the code is written:
+
+- **Generic functions do not spread.** Make the generic function a small
+  one that calls a function that is not generic (the inner-function form):
+
+  ```rust
+  pub fn read(path: impl AsRef<Path>) -> Result<Source> {
+      fn inner(path: &Path) -> Result<Source> { /* the real work */ }
+      inner(path.as_ref())
+  }
+  ```
+
+- **`dyn Trait` at the edge of a crate.** Do not take a type parameter
+  through the whole program when one trait object is enough.
+- **Few procedural macros.** Derive `serde` traits only on types that really
+  go to or come from text or bytes.
+- **No code generation in `build.rs`** when the output can be a committed
+  file. The two build scripts of the workspace build C++ (Binaryen) and the
+  native runner, which are not code we are able to commit.
+
 ## Checks
 
 `devenv test` runs `scripts/checks`, the local entry to what CI runs. It has
-four independent parts:
+five independent parts:
 
 - `rust`: the Rust formatting, Clippy, the snippet checks, and the workspace
   tests (`rust-lint` and `rust-test` run the two halves).
+- `script-tests`: the tests of the repository's scripts, from the list
+  `SCRIPT_TESTS` in `scripts/checks`. It fails first when a file under
+  `scripts/` or `docs/scripts/` whose name looks like a test (`test-*`,
+  `test_*`, `*-test`, `*_test`, with no extension or `.py`, `.mjs`, `.js` or
+  `.sh`) is neither on that list nor on `SCRIPT_TESTS_ELSEWHERE`, which names
+  the part or job that runs it. So a new test file goes on a list or CI
+  fails. A test that needs a built `i` takes `I_BIN` (else
+  `target/release/i`); without one it says so and skips. CI runs the part in
+  `lint and test (rust, other crates)`, and the tests that need `i` with
+  `--only NAME` in the jobs that have the release `i`:
+  `scripts/checks script-tests --only corpus-test`.
 - `i`: builds the release `i`, checks the formatting of the i sources
   (`i fmt --check lib stdlib bench examples`), runs the tests of `stdlib`,
   `examples/hello`, and `bench` with `i test` at `--opt 0` and `--opt 2`,
@@ -109,12 +186,22 @@ it runs: `build (…)`, `lint (…)`, `test (…)`, `run (…)`, `corpus (…)`,
   corpus (`scripts/review-corpus run --shard K/N --jobs 4`) instead of the
   whole corpus; `CHECKS_SKIP_CORPUS=1` leaves the corpus out.
 - `CHECKS_I_BINARY` gives the `i` part a built `i` instead of building one.
+- `CHECKS_TEST_BINARIES=1` makes `rust-test` (groups `targets` and
+  `spec-K/N`) run the test binaries that `scripts/ci/prebuilt-tests build`
+  put in an archive, unpacked at the root of the checkout, and compile
+  nothing. The doc tests are not binaries, so they run in that build.
 - `CHECKS_BUDGET` is the budget of one shard in seconds, for the shard
   tooling; it defaults to 270.
 
 ### CI on pull requests and on main
 
-Every push to main runs the full gate. A pull request runs the same gate except for the jobs whose inputs did not change (Rust, docs, editors); the run summary names what ran and what was skipped, and `summary (required)` fails if a planned job did not report. The wall time of
+Every push to main runs the full gate, but for the review corpus. A pull request runs the same gate except for the jobs whose inputs did not change (Rust, docs, editors); the run summary names what ran and what was skipped, and `summary (required)` fails if a planned job did not report. The review corpus (`corpus (…)`) and the
+Nix workflow (`.github/workflows/nix.yml`) run once a day and when started
+by hand, not on a pull request or a push: run the corpus yourself for a
+change to a message or to what a program does
+(`./scripts/review-corpus run --binary "$I" --jobs 2`). The Rust test shards
+compile nothing: the job `build (test binaries)` builds every test binary
+once (`scripts/ci/prebuilt-tests`), and the shards run them. The wall time of
 a run is in its job summary. When a run fails, open the first red job in the
 summary and start there.
 
@@ -131,6 +218,10 @@ because no other run can read them. So a pull request no longer needs to
 merge main in and run the gate again each time another one lands: it needs
 a green gate on its own changes, and the queue tests it on the newest
 main.
+
+Only main writes the CI caches (a push to main and the daily run). A pull
+request and a merge group only read main's caches, so the 10 GB that the
+repository has for caches holds one set that every run can use.
 
 ### Cost table
 
@@ -158,6 +249,12 @@ that is over the budget on its own and every unit that took the median. A
 stale table changes only how evenly the shards are loaded, never which units
 run. Refresh it from CI logs with `scripts/ci/refresh-costs --logs <dir>`, and
 with `--sync-keys` after adding or removing units.
+
+Dependabot (`.github/dependabot.yml`) opens pull requests for updates:
+every week for the GitHub Actions, and every month for the Cargo crates.
+Minor and patch updates come together in one pull request; a major update
+comes by itself, and is checked like a new dependency. They go through the
+same CI. A pinned version (`=x.y.z`, such as Wasmtime's) is taken up by hand.
 
 Release archives are built with `./scripts/dev-release`; see
 [release packaging](release.md).
@@ -198,6 +295,44 @@ release would take (the package parser accepts only `X.Y.Z`), and the smoke
 asserts that `i.toml` names that version; a broken redirect resolves the newest
 real tag instead and the assertion fails loudly, instead of passing on the
 released, older library.
+
+## Dependencies
+
+Every crate that we take from crates.io costs build time on every clean
+build, on every machine and in every CI job with a cold cache. So these are
+the rules, and `cargo deny check` (with [`deny.toml`](../deny.toml)) checks
+the ones a tool can check. It is in `./scripts/checks deps`, and CI runs it
+in the lint job.
+
+1. **Say why.** A pull request that adds an external dependency says why it
+   is needed, and how much time it adds to a clean build: compare
+   `cargo build --timings` before and after. Judge it by
+   build time, binary size and what it brings with it: a second TLS or
+   HTTP stack, procedural macros, a build script, or C and C++ code. The
+   release binary is static (see "Platform differences"), so a crate that
+   wants a shared library is not an answer.
+2. **One place.** Put it once in `[workspace.dependencies]` of the root
+   `Cargo.toml`, with `default-features = false` and only the features that
+   the workspace uses. A crate takes it with `<name>.workspace = true`, and
+   may add features (`tokio = { workspace = true, features = ["net"] }`).
+   A pinned version, such as Wasmtime's, is then in one line, not in one
+   line for each crate.
+3. **One version of each crate.** Two versions of a crate are compiled two
+   times. `cargo deny check bans` does not let a second version in. When an
+   upstream crate brings one that we are not able to take out, it goes under
+   `skip` in `deny.toml`, with the reason. `cargo tree -d` lists them.
+4. **Heavy dependencies stay in the crate that needs them**, so a change in
+   another crate does not rebuild them: Wasmtime, tokio and rustls are only
+   in `ilang-host` (and in the dev-dependencies of the tests that run Wasm),
+   and the LSP crates are only in `ilang-lsp`.
+5. **Licenses and advisories.** A dependency has one of the licenses in
+   `deny.toml`. `cargo deny check advisories` fails on a crate with a known
+   security advisory, or one that was yanked, on every pull request, not
+   only at release time. An advisory that cannot be fixed yet goes under
+   `ignore` in `deny.toml`, with the reason and when to take it away.
+
+`crates/ilang-syntax/examples/legacy` is a workspace of its own (the old
+syntax, for the migration tests), so it keeps its own dependency lines.
 
 ## Platform differences
 

@@ -89,7 +89,7 @@ def main():
         directory = Path(directory)
 
         print('docs-only')
-        docs = plan({'rust': False, 'docs': True, 'editors': False}, directory / 'docs')
+        docs = plan({'rust': False, 'docs': True, 'editors': False, 'daily': False}, directory / 'docs')
         for job in ('check_tests', 'value_types', 'cli_tests', 'spec', 'corpus', 'std', WORKERS_JOB):
             assert not by_job(docs, job)['runs'], f'{job} must be skipped by a docs-only change'
         workers = by_job(docs, WORKERS_JOB)
@@ -104,9 +104,10 @@ def main():
         assert 'but the path filters skip it' in failed.stdout, failed.stdout
 
         print('rust')
-        rust = plan({'rust': True, 'docs': False, 'editors': False}, directory / 'rust')
+        rust = plan({'rust': True, 'docs': False, 'editors': False, 'daily': False}, directory / 'rust')
         assert by_job(rust, WORKERS_JOB)['runs'], 'a rust change must run the std workers shards'
         assert by_job(rust, WORKERS_JOB)['names'] == WORKERS_NAMES
+        assert not by_job(rust, 'corpus')['runs'], 'the review corpus runs only in the daily run'
         passed = summary(rust, results_for(rust), markers_for(rust))
         assert passed.returncode == 0, passed.stdout + passed.stderr
 
@@ -122,17 +123,24 @@ def main():
         assert cancelled.returncode == 1, 'a cancelled dependency must fail the summary'
         assert 'job check_tests: result cancelled' in cancelled.stdout, cancelled.stdout
 
+        print('daily')
+        daily = plan({'rust': True, 'docs': True, 'editors': True, 'daily': True}, directory / 'daily')
+        assert by_job(daily, 'corpus')['runs'], 'the daily run must run the review corpus'
+        passed = summary(daily, results_for(daily), markers_for(daily))
+        assert passed.returncode == 0, passed.stdout + passed.stderr
+
         print('merge group')
         # The paths of a docs-only pull request: in a merge group they still
         # give the full gate, because the group is the tree that lands.
         assert changes('pull_request', ['docs/index.md'])['rust'] is False
         group = changes('merge_group', ['docs/index.md'])
         assert group == changes('push', []), group
-        assert all(group.values()), group
+        assert all(group[k] for k in ('rust', 'docs', 'editors')), group
+        assert not group['daily'], 'a merge group is not the daily run'
         full = plan(group, directory / 'merge-group')
         for e in full:
-            # (A filter `daily` may keep the review corpus for the daily run.)
-            assert e['runs'] or (e['job'] == 'corpus' and 'daily' in group), f'{e["job"]} must run in a merge group'
+            # The review corpus is kept for the daily run.
+            assert e['runs'] or e['job'] == 'corpus', f'{e["job"]} must run in a merge group'
         passed = summary(full, results_for(full), markers_for(full))
         assert passed.returncode == 0, passed.stdout + passed.stderr
 

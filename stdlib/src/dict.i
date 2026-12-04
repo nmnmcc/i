@@ -19,6 +19,8 @@
 //// hashes. It is the same every time for the same compiled program, but
 //// it is not sorted, and it is not fixed by this library. Sort the result
 //// of `to_list` when an order is needed.
+////
+//// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#idict.
 (
 	i/core
 	option = (Option, Some, None) = i/option

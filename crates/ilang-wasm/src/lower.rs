@@ -763,11 +763,7 @@ pub(crate) fn lower_tests_numeric(
     }
     let mut stubs = std::collections::BTreeMap::new();
     let mut errors = Vec::new();
-    let mut all_stubs: Vec<_> = platform::stubs(program, typed, options.target.platform())
-        .into_iter()
-        .collect();
-    mark_later_entries(program, typed, &mut all_stubs);
-    for (entry, stub) in all_stubs {
+    for (entry, stub) in platform::stubs(program, typed, options.target.platform()) {
         if program.module(entry.module).kind == ModuleKind::Test
             && (!options.tests || options.target == ir::Target::Wasi)
         {
@@ -822,116 +818,6 @@ pub(crate) fn lower_tests_numeric(
     }
 }
 
-/// Whether `later` is reachable from the entry through HIR references,
-/// including function bodies made in an activated body. The implicit
-/// services are ambient, so an entry's need does not show them: an entry
-/// that reaches a function needing `Runner` or `Scheduler` runs in
-/// `task.run`, as an entry that names them does.
-fn mark_later_entries(
-    program: &hir::Program,
-    typed: &Typed,
-    stubs: &mut [(DefId, Result<platform::Stub, Vec<Diagnostic>>)],
-) {
-    let mut later = BTreeSet::new();
-    for (mi, m) in program.modules.iter().enumerate() {
-        for (di, d) in m.defs.iter().enumerate() {
-            let id = DefId {
-                module: ModuleId(mi as u32),
-                index: di as u32,
-            };
-            match &d.kind {
-                DefKind::ServiceAccessor { ty }
-                    if program
-                        .ty(*ty)
-                        .import
-                        .as_ref()
-                        .is_some_and(|i| i.mode == hir::ImportMode::Later) =>
-                {
-                    later.insert(id);
-                }
-                DefKind::External { .. }
-                    if program
-                        .import_modes
-                        .get(&id)
-                        .is_some_and(|m| *m == hir::ImportMode::Later) =>
-                {
-                    later.insert(id);
-                }
-                _ => {}
-            }
-        }
-    }
-    let [_, _, _, runner, scheduler] = platform::request_types(program);
-    let tasks_types: Vec<TypeRef> = [runner, scheduler]
-        .into_iter()
-        .flatten()
-        .map(TypeRef::Custom)
-        .collect();
-    if later.is_empty() && tasks_types.is_empty() {
-        return;
-    }
-    let mut tasks = BTreeSet::new();
-    for (mi, m) in program.modules.iter().enumerate() {
-        let module = ModuleId(mi as u32);
-        for b in &m.bindings {
-            let needs_tasks = env_params(&b.binding).into_iter().any(|span| {
-                typed
-                    .services
-                    .get(&(module, span))
-                    .is_some_and(|t| tasks_types.contains(t))
-            });
-            if needs_tasks {
-                tasks.extend(b.defs.iter().copied());
-            }
-        }
-    }
-    // What each definition refers to, worked out once for all the entries.
-    let mut refers = HashMap::new();
-    for (entry, stub) in stubs.iter_mut() {
-        let Ok(stub) = stub else { continue };
-        let reached = hir::reach([*entry], |d| {
-            refers
-                .entry(d)
-                .or_insert_with(|| hir::refers_to(program, d))
-                .clone()
-        });
-        let found = reached.iter().any(|d| later.contains(d));
-        let found_tasks = reached.iter().any(|d| tasks.contains(d));
-        if found_tasks && !stub.tasks {
-            stub.tasks = true;
-            stub.is_async |= stub.target != platform::Target::Wasi;
-        }
-        if found || stub.is_async {
-            // An async entry opens the request root (`platform::stub`).
-            stub.is_async = true;
-            stub.root = true;
-            stub.owner = true;
-            stub.await_ = true;
-        }
-    }
-}
-
-/// The spans of the names of the environment parameters of the functions in
-/// a binding.
-fn env_params(b: &hir::Binding) -> Vec<Span> {
-    let mut out = Vec::new();
-    for root in [hir::Node::Pattern(&b.pattern), hir::Node::Expr(&b.value)] {
-        hir::walk(root, (), |node, ()| {
-            if let hir::Node::Expr(hir::Expr {
-                kind: hir::ExprKind::Fn(f),
-                ..
-            }) = node
-            {
-                out.extend(f.params.iter().filter_map(|p| match p {
-                    hir::Param::Env { name, .. } => Some(name.span),
-                    hir::Param::Pattern { .. } => None,
-                }));
-            }
-        });
-    }
-    out
-}
-
 /// Lower one consumer-selected collection target as the sole tool root.
 /// The target remains separate from program entries, tests and host exports.
 pub fn lower_selected_with_bindings(
@@ -975,10 +861,6 @@ pub(crate) fn lower_selected_numeric(
         Some((target, export.to_owned())),
     );
     let stub = platform::stub(program, typed, target, options.target.platform())?;
-    let mut pair = vec![(target, Ok(stub))];
-    mark_later_entries(program, typed, &mut pair);
-    let (_, stub) = pair.pop().expect("one stub");
-    let stub = stub.expect("the stub was Ok");
     l.specialize_equality = numeric == crate::Numeric::Scalars;
     l.install_stubs(std::collections::BTreeMap::from([(target, stub)]));
     l.run();
