@@ -669,8 +669,8 @@ mod tests {
         assert_eq!(ids, [a, b]);
     }
 
-    /// B1: a task whose final waits for an event that never comes, on
-    /// another worker. The pool sees only that the task is adopted and has
+    /// A task whose final waits for an event that never comes, on another
+    /// worker (B1). The pool sees only that the task is adopted and has
     /// not ended, the same as a task that computes; so `pending` alone may
     /// not be taken as progress, and the scheduler asks the state of the
     /// task (`remote_busy`, 686283493). Here that fact is fixed, so a change
