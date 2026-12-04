@@ -86,6 +86,20 @@ Censored stress entries report later completion without an unexpected-pass
 failure: crossing an observation budget is not a new numeric gate. When both
 observations complete, their full outputs must still match.
 
+A budget limits the program, not the compiler. For `check` it is the
+processor time of the whole `i check` (the checker is what it observes).
+For `run` and `test` it is the processor time of the program after it is
+built: the runner passes the budget in `I_RUN_CPU_LIMIT=<seconds>`, and
+`i run` and `i test` set the process's CPU limit to the time already used
+plus that budget once the program is built and compiled, so a program
+past it stops with `SIGXCPU`, which the runner records as a timeout. This
+variable is the runner's interface to `i`, not a user setting. The build
+has only the wall-time backstop (six times the budget, at least 30 s). So
+a phase does not time out because the build at `--opt 2` is slow, or
+because the compiled-code cache is cold for a new `i`: a small program that
+uses `i/task` takes about 10 s of processor time to build at `--opt 2` with
+a cold cache, and 0.03 s to run (performance.md).
+
 Regeneration is explicit and belongs in the final `Regenerate derived files`
 commit. `UPDATE=1 scripts/review-corpus import` reimports review sources;
 `UPDATE=1 scripts/review-corpus run` captures current outputs. Review semantic
