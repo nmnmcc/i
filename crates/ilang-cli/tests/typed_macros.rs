@@ -527,6 +527,19 @@ fn typed_macro_partial_argument_rebuild_retains_original_binders() {
 }
 
 #[test]
+fn typed_macro_partial_argument_rebuild_retains_body_binders() {
+    let m = declared(
+        "m (-> (, (-> (, Int) Int)) (-> (, Int) Int))",
+        "(-> (, value) _ (|> value (& (-> (, `(-> (, ~parameter) ~ret ~body)) _ `(-> (, ~parameter) ~ret ~body)) (-> (, _) _ value))))",
+    );
+    checked(
+        &m,
+        "(m = app/macros)\nmain = () { f = m.m((x) { y = x\n y }) assert(f(42) == 42) }",
+    )
+    .unwrap();
+}
+
+#[test]
 fn typed_macro_nested_queries_keep_parent_type_handles() {
     let macros = r#"(, (= syntax (/ i syntax)))
 (, outer)
