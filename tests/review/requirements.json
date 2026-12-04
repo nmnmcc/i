@@ -1521,14 +1521,17 @@
       "phase_source": "docs/spec.md §§4.4, 4.5 rule 6, 9.2: directed row parameters permit S(Never) | S(Dep)"
     },
     {
-      "outcome": "accept",
+      "outcome": "reject",
       "pattern": "^review\\-k4\\-lane/effect_row_alias$",
       "known_failure": false,
-      "finding": "K4 runtime migration: effect_row_alias",
-      "source": "docs/spec.md §9.2: “The merge of two needs is their intersection (§4.4).” docs/design/syntax-3.md §2.10 R4: “When a need has one constructor twice, the two are merged by direction”; docs/spec.md §4.4: “when they have the same one, it is that type constructor with each pair of arguments put together the other way round: `&` where the parameter goes in the same direction, `|` where it goes in the other direction, and equal where it does not change.” Never is permitted as either side of a meet; row parameters follow their definition (§4.5 rule 6).",
-      "origin": "tests/review/k4-migration.json",
+      "finding": "K4 runtime migration: effect_row_alias. The sum `Bad = S(Never) | S(Dep)` has two members with the type constructor `S`",
+      "source": "docs/spec.md §4.3: “the written members of a sum are checked before they are merged (§4.4): after names are expanded, every two of them must have different type constructors, or it is a compile error at the definition.”",
+      "origin": "tests/review/k4-migration.json; release-1.0.md decision 11 (SA8)",
+      "diagnostic_codes": [
+        "E0239"
+      ],
       "phase": "entry",
-      "phase_source": "docs/spec.md §§4.4, 4.5 rule 6, 9.2: directed row parameters permit S(Never) | S(Dep)"
+      "phase_source": "docs/spec.md §4.3: the error is at the definition, before entry execution"
     },
     {
       "outcome": "reject",

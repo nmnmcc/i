@@ -191,13 +191,29 @@ Alias(N) = T(N)
             // values belongs inside the ordinary Fail argument.
             format!("() <- (Fail({row})) -> ()"),
         ] {
-            let source =
-                format!("{invariant_head}Written = {row}\nuse = (x : {written}) {{ x }}\n");
+            // `S(Never) | S(Dep)` as a sum has two members with the type
+            // constructor `S`, which is its own error at the definition; the union is
+            // still written in place below.
+            let alias = if op == "|" {
+                String::new()
+            } else {
+                format!("Written = {row}\n")
+            };
+            let source = format!("{invariant_head}{alias}use = (x : {written}) {{ x }}\n");
             let (graph, _, _) = common::check_files(&[("src/main.i", &source)]);
             let checked = ilang_check::check(&graph);
             // Fail's argument is an ordinary value type in the need row. Its
-            // invariant union/intersection error is E0503, as elsewhere;
-            // the former separate error-row diagnostic no longer applies.
+            // invariant union error is E0503, as elsewhere; the former
+            // separate error-row diagnostic no longer applies. Its invariant
+            // intersection is `Never`, with no error.
+            if op == "&" && written.contains("Fail(") {
+                assert!(
+                    !checked.diags.iter().any(|d| d.code.starts_with('E')),
+                    "{source}: {:?}",
+                    graph.sources.render_all(&checked.diags)
+                );
+                continue;
+            }
             let expected = if op == "-" && written.contains("Fail(") {
                 // A difference in an ordinary error value requires value
                 // subtyping; this is no longer an error-row check.
@@ -214,10 +230,18 @@ Alias(N) = T(N)
             );
         }
     }
+    // A name for two forms of one service is a sum whose members share a
+    // type constructor: an error at the definition, not a merged need.
     let alias = "Dep = ()\nS(N) = (() <- N -> ())\nBad = { S(Never) | S(Dep) }\nuse = (body : () <- (Bad) -> ()) { body() }";
-    assert_eq!(
-        types(alias),
-        types(&alias.replace("S(Never) | S(Dep)", "S(Never)"))
+    let (graph, _, _) = common::check_files(&[("src/main.i", alias)]);
+    let checked = ilang_check::check(&graph);
+    assert!(
+        checked
+            .diags
+            .iter()
+            .any(|d| d.code == ilang_check::code::SUM_MEMBERS_SAME),
+        "{:?}",
+        graph.sources.render_all(&checked.diags)
     );
     // Value unions keep ordinary variance; distinct row constructors may
     // also coexist. Neither is a collision between two forms of one service type.
