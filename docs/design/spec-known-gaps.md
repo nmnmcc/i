@@ -72,6 +72,7 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | B34 | S4 | `i fmt --to is` swaps a doc comment and the preceding plain comment | §1.7 | fmt | open | format a block with those two comments |
 | B36 | S4 | A host-service error also gets a spurious W0501; macro stops show `probe/_compiler_macro_0` | §4.8, §11.7 | check | open | `@external("x", "y") f : () -> Int` used wrongly |
 | SA10 | S3 | An annotation that writes a chain as the intersection of its branch types gets E0501 with no hint to write `{ B1 \| B2 } -> { R1 \| R2 }` | §6.12 | check | open | `k : ((Up) -> 1) & ((Down) -> "a") = (Up()) { 1 } & (Down()) { "a" }` → E0501 only |
+| SA12 | S3 | A binding's shown type is not its written annotation: `i check --types` shows an inferred type, also after an annotation error | §4.7, §4.8 | check | open | `tests/review/cases/review-k4c/cases/annotation_1`: `diff : <A, B>(A) <- (S(B)) -> Int = wrap` is shown as `(A) <- (S(A)) -> Int` at `6a60cc291` (no error), and as `(A) <- (S(Never)) -> Int` after the annotation error of the checker lane |
 | SA11 | S2 | The errors of `i/int`, `i/float` and `i/bit_array` are still `(offset = Int, reason = String)`; `int.parse_base` is still there, and `list.strict_zip` raises `()` | §9.12 | stdlib | open | `int.parse("x")` raises `IntError(offset = 0, reason = "invalid digit")` |
 
 ## Rules ahead of the compiler (from earlier reviews)
@@ -89,7 +90,7 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | T14 | S2 | `List(A) - List(Int)` is accepted and adds constraints; the right side must be holes | §4.4 | check | open | `x : { List(Int) - List(1) } = [1]` → E0501 |
 | T15 | S3 | `Phantom(A) = ()` is rejected E0221; it must retain an unused invariant parameter | §4.5 | check | open | `Phantom(A) = ()` |
 | T16 | S3 | A well-formedness check is missing: `Bad = Thunk(1)` with `Thunk(N) = (run = () <- N -> ())` is accepted | §4.3 | check | open | the two definitions |
-| T23 | S3 | Polymorphic function types inside data are rejected at the syntax gate | §4.6, §4.7 | syntax | open | `T = (f = <A>(A) -> A)` → E0101 |
+| T23 | S3 | Polymorphic function types inside data and parameters are rejected at the syntax gate | §4.6, §4.7 | syntax | open | `T = (f = <A>(A) -> A)` → E0101; `f = (g : <A>(A) -> A) { g(1) }` → E0101 "a function type with type parameters must be the type of a binding" |
 | POLY1 | S3 | Written polymorphic unions are refused before name resolution | §4.6, §4.7 | syntax | open | `U = { <A>(A) -> A } \| { <B>(B) -> B }`, then `id : U = …` |
 | MP08 | S3 | Macro budget is charged on lowered statements/locals, not source nodes | §14.5 | macro | open | `depth(4000)` hits the frame limit |
 | DOC3 | S3 | `i build --target js/nodejs` writes no `.mjs`/`.d.ts`, no `ilang.js` section; `@js` is E0301 | §2.6.2, §B.6.1 | host | open | build one-file project for both targets |
