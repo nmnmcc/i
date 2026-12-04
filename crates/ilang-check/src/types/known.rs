@@ -822,11 +822,19 @@ impl Checker<'_> {
                 &expected.iter().map(|k| k.hint.clone()).collect::<Vec<_>>(),
                 body.hint,
             ),
-            fact: self.fn_known_ty(
-                f,
-                &expected.iter().map(|k| k.fact.clone()).collect::<Vec<_>>(),
-                body.fact,
-            ),
+            fact: {
+                let fact = self.fn_known_ty(
+                    f,
+                    &expected.iter().map(|k| k.fact.clone()).collect::<Vec<_>>(),
+                    body.fact,
+                );
+                // A result that is not written is the fact of the body.
+                if f.ret.is_some() {
+                    no_widened_facts(&fact)
+                } else {
+                    fact
+                }
+            },
         }
     }
 
@@ -866,7 +874,11 @@ impl Checker<'_> {
             Some(t) => self.kconv(t, &HashMap::new()),
             None => self.written_known(&b.value),
         };
-        self.fit_known(&b.pattern, &Knowledge::certain(k), false);
+        let k = Knowledge {
+            fact: no_widened_facts(&k),
+            hint: k,
+        };
+        self.fit_known(&b.pattern, &k, false);
     }
 
     /// The expected type of the value of a binding: `T` when the
@@ -875,6 +887,49 @@ impl Checker<'_> {
         Knowledge::certain(
             top_written(&b.pattern).map_or(Ty::Top, |t| self.kconv(t, &HashMap::new())),
         )
+    }
+}
+
+/// A written type with no facts in the results of its functions that
+/// come from a type variable. Inference may give a type variable in a
+/// result more values than the written type says (`<A>(x : A) -> A { 1 }`
+/// gives `1`), so such a part is `_`. A function whose type is inferred
+/// shows those values in its scheme.
+fn no_widened_facts(t: &Ty) -> Ty {
+    fn unknown_vars(t: &Ty) -> Ty {
+        match t {
+            Ty::Var(_) => Ty::Top,
+            Ty::Con(h, values, xs) => {
+                Ty::Con(*h, values.clone(), xs.iter().map(unknown_vars).collect())
+            }
+            Ty::Fn(f) => Ty::Fn(Box::new(FnTy {
+                param: unknown_vars(&f.param),
+                labels: f.labels.clone(),
+                ret: unknown_vars(&f.ret),
+                env: unknown_vars(&f.env),
+            })),
+            Ty::Union(ms) => Ty::Union(ms.iter().map(unknown_vars).collect()),
+            Ty::Inter(ms) => Ty::Inter(ms.iter().map(unknown_vars).collect()),
+            Ty::Diff(a, h) => Ty::Diff(Box::new(unknown_vars(a)), h.clone()),
+            Ty::Both(a, b) => Ty::Both(Box::new(unknown_vars(a)), Box::new(unknown_vars(b))),
+            Ty::Never | Ty::Top => t.clone(),
+        }
+    }
+    match t {
+        Ty::Fn(f) => Ty::Fn(Box::new(FnTy {
+            param: f.param.clone(),
+            labels: f.labels.clone(),
+            ret: unknown_vars(&f.ret),
+            env: f.env.clone(),
+        })),
+        Ty::Con(h, values, xs) => Ty::Con(
+            *h,
+            values.clone(),
+            xs.iter().map(no_widened_facts).collect(),
+        ),
+        Ty::Union(ms) => Ty::Union(ms.iter().map(no_widened_facts).collect()),
+        Ty::Inter(ms) => Ty::Inter(ms.iter().map(no_widened_facts).collect()),
+        t => t.clone(),
     }
 }
 
