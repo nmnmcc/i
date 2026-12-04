@@ -1,0 +1,33 @@
+# Dependency updates. Minor and patch updates come together in one pull
+# request for each ecosystem. A major update comes by itself, because it is
+# checked like a new dependency. The pull requests go through the same CI as
+# every other one.
+#
+# A pinned version (`=x.y.z` in a Cargo.toml, such as Wasmtime's) is a
+# choice: take it up by hand, with the tests and the contract it is pinned
+# for.
+
+version: 2
+
+updates:
+  - package-ecosystem: github-actions
+    # The workflows, and the composite actions that they use.
+    directories: ["/", "/.github/actions/*"]
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci:"
+
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 5
+    groups:
+      cargo:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: "deps:"
