@@ -3233,5 +3233,8 @@
   },
   "crates/ilang-cli/tests/multicore.rs:d49253b318b4c1ae": {
     "not_source": true
+  },
+  "crates/ilang-cli/tests/commands.rs:c3fd5c2ce9a23bcb": {
+    "not_source": "TOML manifest or manifest fragment"
   }
 }
