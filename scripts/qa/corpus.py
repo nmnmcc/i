@@ -543,7 +543,7 @@ def register_parses(args):
         target = project / stored
         target.parent.mkdir(parents=True, exist_ok=True)
         relative = str(target.relative_to(ROOT))
-        key = scanner['identity'](relative, source)
+        key = scanner['key'](dict(path=relative, source=source, kind='file'))
         config[key] = {'reason': 'Historical review input; exact parser diagnostics retained. See tests/review/inventory.json for origin.', 'diagnostics': diagnostics}
         if '/review-rec/' in relative:
             config[key]['track'] = 'T3'
