@@ -17,7 +17,7 @@ The `lazy_` functions are gone. `unwrap`, `or` and `break_tie` now take a label:
 
 Before (0.x):
 
-```i
+```i shown-unchecked title="src/main.i"
 nickname = option.unwrap(name, "guest")
 nickname = option.lazy_unwrap(name, () { "guest" })
 choice = option.or(first, second)
@@ -69,7 +69,7 @@ Less
 
 Before (0.x):
 
-```i
+```i shown-unchecked title="src/main.i"
 p = pair.new(1, "one")
 a = pair.first(p)
 b = pair.second(p)
@@ -104,7 +104,7 @@ one
 
 Before (0.x):
 
-```i
+```i shown-unchecked title="src/main.i"
 both = bool.and(a, b)
 either = bool.or(a, b)
 same = bool.exclusive_nor(a, b)
@@ -149,7 +149,7 @@ go
 
 Before (0.x):
 
-```i
+```i shown-unchecked title="src/main.i"
 pairs = list.strict_zip([1, 2], ["a"])
 groups = list.group(words, string.length)
 numbers = list.try_map(texts, parse)
@@ -205,7 +205,7 @@ Every failure of `i/int` raises `int.IntError`, and every failure of `i/float` r
 
 Before (0.x):
 
-```i
+```i shown-unchecked title="src/main.i"
 n = int.parse("x")  // raised IntError(offset = 0, reason = "invalid digit")
 m = int.parse_base("ff", 16)
 hex = int.to_base16(255)
@@ -287,7 +287,7 @@ not a digit at byte 2
 
 Before (0.x):
 
-```i
+```i shown-unchecked title="src/main.i"
 text = string.inspect([1, 2])
 name = string.to_option(input)
 c = string.utf_codepoint(55296)  // raised ()
@@ -336,7 +336,7 @@ aGk=
 
 Before (0.x):
 
-```i
+```i shown-unchecked title="src/main.i"
 text = json.pretty(value, 2)
 first = json.field(json.Object([("a", json.Integer(1)), ("a", json.Integer(2))]), "a")  // Some(Integer(1))
 ```
