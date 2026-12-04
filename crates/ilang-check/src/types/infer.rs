@@ -138,6 +138,30 @@ struct PendingTyped {
     known: HashMap<VarId, Knowledge>,
 }
 
+/// One part of written data, in the order written (`data_parts`).
+struct Part<'e> {
+    /// The label, or `None` for the next position.
+    key: Option<Ident>,
+    /// The written item, or `None` for a part of a spread.
+    written: Option<&'e Expr>,
+    /// The written item, or the spread.
+    span: Span,
+    /// The type and the known type, when they are known.
+    typed: Option<(Ty, Knowledge)>,
+    source: DataPart,
+}
+
+/// An argument of a call: the written item, its span, and its type when a
+/// spread gave it.
+type Argument<'e> = (Option<&'e Expr>, Span, Option<(Ty, Knowledge)>);
+
+/// The key of a written item of data.
+#[derive(Clone, Copy)]
+enum Key<'a> {
+    Position(u32),
+    Label(&'a str),
+}
+
 pub(crate) struct Checker<'a> {
     pub p: &'a Program,
     pub(super) sources: &'a Sources,
@@ -2236,43 +2260,90 @@ impl<'a> Checker<'a> {
             }
             _ => None,
         };
-        // The parts in written order: the key, the type, the known type,
-        // where the part comes from, and whether a label was written.
-        let mut keys: Vec<Option<String>> = Vec::new();
-        let mut types: Vec<Ty> = Vec::new();
-        let mut knowns: Vec<Knowledge> = Vec::new();
-        let mut sources: Vec<DataPart> = Vec::new();
-        let mut written: Vec<bool> = Vec::new();
+        // A written item gets the expected part at its key.
+        let Some(parts) = self.data_parts(items, |cx, x, key| {
+            let want = match (&expected_data, key) {
+                (Some((shape, xs)), Key::Position(i)) if i < shape.positions() => {
+                    xs.part(i as usize)
+                }
+                (Some((shape, xs)), Key::Label(l)) => shape
+                    .label_index(l)
+                    .map_or_else(Knowledge::unknown, |i| xs.part(i)),
+                _ => Knowledge::unknown(),
+            };
+            Some(cx.infer_k(x, &want))
+        }) else {
+            return (self.s.fresh(), Knowledge::unknown());
+        };
+        let keys: Vec<Option<String>> = parts
+            .iter()
+            .map(|p| p.key.as_ref().map(|k| k.name.clone()))
+            .collect();
+        let positions = keys.iter().filter(|k| k.is_none()).count() as u32;
+        let shape = super::ShapeId::new(positions, keys.iter().flatten().cloned());
+        // Canonical order: positions, then labels in byte order.
+        let mut order: Vec<usize> = (0..keys.len()).collect();
+        order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+        let typed: Vec<(Ty, Knowledge)> = parts
+            .iter()
+            .map(|p| {
+                p.typed
+                    .clone()
+                    .expect("data types its items where they are")
+            })
+            .collect();
+        let t = Ty::data(shape, order.iter().map(|&i| typed[i].0.clone()).collect());
+        let ordered: Vec<_> = order.iter().map(|&i| typed[i].1.clone()).collect();
+        let k = Knowledge {
+            hint: Ty::data(shape, ordered.iter().map(|k| k.hint.clone()).collect()),
+            fact: Ty::data(shape, ordered.iter().map(|k| k.fact.clone()).collect()),
+        };
+        self.out.data_plans.insert(
+            (self.module, span),
+            DataPlan {
+                shape,
+                parts: order.iter().map(|&i| parts[i].source).collect(),
+            },
+        );
+        (t, k)
+    }
+
+    /// The parts of written data, of data or of the data of a call, in the
+    /// order written. A written item is one part; `infer` types it
+    /// where it is met, or gives `None` to leave it to the caller. A spread
+    /// gives the parts of its value: its positions come next in the
+    /// numbering, and its labels are added. A label written after a spread
+    /// replaces that label of the spread; any other repeated label is an
+    /// error. The parts are all positions or all labels: `None` after the
+    /// error that says so.
+    fn data_parts<'e>(
+        &mut self,
+        items: &'e [DataItem],
+        mut infer: impl FnMut(&mut Self, &'e Expr, Key<'_>) -> Option<(Ty, Knowledge)>,
+    ) -> Option<Vec<Part<'e>>> {
+        let mut parts: Vec<Part<'e>> = Vec::new();
         let mut positions = 0u32;
         for (i, item) in items.iter().enumerate() {
             let at = i as u32;
             match item {
                 DataItem::Pos(x) => {
-                    let want = match &expected_data {
-                        Some((shape, xs)) if positions < shape.positions() => {
-                            xs.part(positions as usize)
-                        }
-                        _ => Knowledge::unknown(),
-                    };
-                    let (t, k) = self.infer_k(x, &want);
+                    let typed = infer(self, x, Key::Position(positions));
                     positions += 1;
-                    keys.push(None);
-                    types.push(t);
-                    knowns.push(k);
-                    sources.push(DataPart::Item(at));
-                    written.push(true);
+                    parts.push(Part {
+                        key: None,
+                        written: Some(x),
+                        span: x.span,
+                        typed,
+                        source: DataPart::Item(at),
+                    });
                 }
                 DataItem::Label(name, x) => {
-                    let want = match &expected_data {
-                        Some((shape, xs)) => shape
-                            .label_index(&name.name)
-                            .map_or_else(Knowledge::unknown, |i| xs.part(i)),
-                        None => Knowledge::unknown(),
-                    };
-                    let (t, k) = self.infer_k(x, &want);
-                    let key = Some(name.name.clone());
-                    match keys.iter().position(|k| *k == key) {
-                        Some(j) if written[j] => {
+                    let typed = infer(self, x, Key::Label(&name.name));
+                    match parts
+                        .iter()
+                        .position(|p| p.key.as_ref().is_some_and(|k| k.name == name.name))
+                    {
+                        Some(j) if parts[j].written.is_some() => {
                             self.error(
                                 code::DUPLICATE_RECORD_LABEL,
                                 name.span,
@@ -2282,42 +2353,25 @@ impl<'a> Checker<'a> {
                         }
                         // A label after a spread replaces that label of it.
                         Some(j) => {
-                            written.remove(j);
-                            keys.remove(j);
-                            types.remove(j);
-                            knowns.remove(j);
-                            sources.remove(j);
+                            parts.remove(j);
                         }
                         None => {}
                     }
-                    keys.push(key);
-                    types.push(t);
-                    knowns.push(k);
-                    sources.push(DataPart::Item(at));
-                    written.push(true);
+                    parts.push(Part {
+                        key: Some(name.clone()),
+                        written: Some(x),
+                        span: x.span,
+                        typed,
+                        source: DataPart::Item(at),
+                    });
                 }
                 DataItem::Spread(b) => {
-                    let (bt, bk) = self.infer_k(b, &Knowledge::unknown());
-                    let members = known::members(&bk.hint);
-                    let shape = match members.as_slice() {
-                        [Ty::Con(Head::Shape(shape), _, _)] => *shape,
-                        _ => {
-                            let k = display::show_known(&self.s, &bk.hint);
-                            self.error(
-                                code::NEEDS_KNOWN_TYPE,
-                                b.span,
-                                format!(
-                                    "a spread `..e` needs a known type for `e` with exactly one member, which is data, but it has `{k}`"
-                                ),
-                            );
-                            return (self.s.fresh(), Knowledge::unknown());
-                        }
-                    };
-                    let parts: Vec<Ty> = (0..shape.len()).map(|_| self.s.fresh()).collect();
-                    self.sub(&bt, &Ty::data(shape, parts.clone()), b.span);
-                    for (j, (key, t)) in shape.keys().into_iter().zip(parts).enumerate() {
+                    let spread = self.spread(b)?;
+                    for (j, (key, t, k)) in spread.into_iter().enumerate() {
                         if let Some(l) = &key
-                            && keys.iter().any(|k| k.as_ref() == Some(l))
+                            && parts
+                                .iter()
+                                .any(|p| p.key.as_ref().is_some_and(|k| k.name == *l))
                         {
                             self.error(
                                 code::DUPLICATE_RECORD_LABEL,
@@ -2329,45 +2383,103 @@ impl<'a> Checker<'a> {
                             continue;
                         }
                         positions += u32::from(key.is_none());
-                        keys.push(key);
-                        types.push(t);
-                        knowns.push(bk.part(j));
-                        sources.push(DataPart::Spread {
-                            item: at,
-                            part: j as u32,
+                        parts.push(Part {
+                            key: key.map(|name| Ident { name, span: b.span }),
+                            written: None,
+                            span: b.span,
+                            typed: Some((t, k)),
+                            source: DataPart::Spread {
+                                item: at,
+                                part: j as u32,
+                            },
                         });
-                        written.push(false);
                     }
                 }
             }
             // Each item has the kind of the items before it.
-            if positions > 0 && keys.iter().any(Option::is_some) {
+            if positions > 0 && parts.iter().any(|p| p.key.is_some()) {
                 self.error(
                     code::MIXED_DATA,
                     item.value().span,
                     "data has positions or labels, not both: a spread gives the parts of its value, which must be of the same kind as the other items",
                 );
-                return (self.s.fresh(), Knowledge::unknown());
+                return None;
             }
         }
-        let shape = super::ShapeId::new(positions, keys.iter().flatten().cloned());
-        // Canonical order: positions, then labels in byte order.
-        let mut order: Vec<usize> = (0..keys.len()).collect();
-        order.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
-        let t = Ty::data(shape, order.iter().map(|&i| types[i].clone()).collect());
-        let ordered: Vec<_> = order.iter().map(|&i| knowns[i].clone()).collect();
-        let k = Knowledge {
-            hint: Ty::data(shape, ordered.iter().map(|k| k.hint.clone()).collect()),
-            fact: Ty::data(shape, ordered.iter().map(|k| k.fact.clone()).collect()),
-        };
-        self.out.data_plans.insert(
-            (self.module, span),
-            DataPlan {
-                shape,
-                parts: order.iter().map(|&i| sources[i]).collect(),
+        Some(parts)
+    }
+
+    /// The parts of the value of a spread `..b`, with their keys, types and
+    /// known types. Its known type must have exactly one member: a data
+    /// type, or a labelled type, whose parts are the fields of its
+    /// constructor.
+    fn spread(&mut self, b: &Expr) -> Option<Vec<(Option<String>, Ty, Knowledge)>> {
+        let (bt, bk) = self.infer_k(b, &Knowledge::unknown());
+        let members = known::members(&bk.hint);
+        let labelled = match members.as_slice() {
+            [Ty::Con(Head::Named(TypeRef::Custom(id)), _, _)] => match &self.p.ty(*id).body {
+                TypeBody::Custom(cs) if cs.len() == 1 => Some(CtorRef { ty: *id, index: 0 }),
+                _ => None,
             },
-        );
-        (t, k)
+            _ => None,
+        };
+        if let Some(c) = self.known_ctor(b).or(labelled) {
+            // A name known to be made by `C` keeps the arguments of the
+            // pattern that made it known (as in `field`).
+            let args = match self.known_ctor(b) {
+                Some(known) if known == c => self.known_ctor_args(b),
+                _ => None,
+            };
+            let args = match args {
+                Some(args) => args,
+                None => {
+                    let args = self.fresh_args(c.ty);
+                    self.sub(&bt, &Ty::named(TypeRef::Custom(c.ty), args.clone()), b.span);
+                    args
+                }
+            };
+            // The known type of each field is that of the field of `b`.
+            let base = bk.member(Head::Named(TypeRef::Custom(c.ty)));
+            let fields = self.ctor_fields(c, &args);
+            return Some(
+                fields
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (key, t))| {
+                        let k = base.map(|m| match m {
+                            Ty::Con(_, _, xs) => self.field_known(c, i, Some(xs)),
+                            _ => Ty::Top,
+                        });
+                        (key, t, k)
+                    })
+                    .collect(),
+            );
+        }
+        let shape = match members.as_slice() {
+            [Ty::Con(Head::Shape(shape), _, _)] => *shape,
+            _ => {
+                let k = display::show_known(&self.s, &bk.hint);
+                self.error(
+                    code::NEEDS_KNOWN_TYPE,
+                    b.span,
+                    format!(
+                        "a spread `..e` needs a known type for `e` with exactly one member, which is data or a labelled type, but it has `{k}`"
+                    ),
+                );
+                return None;
+            }
+        };
+        let parts: Vec<Ty> = (0..shape.len()).map(|_| self.s.fresh()).collect();
+        self.sub(&bt, &Ty::data(shape, parts.clone()), b.span);
+        Some(
+            shape
+                .keys()
+                .into_iter()
+                .zip(parts)
+                .enumerate()
+                .map(|(j, (key, t))| (key, t, bk.part(j)))
+                .collect(),
+        )
     }
 
     pub fn ctor_fields(&mut self, c: CtorRef, targs: &[Ty]) -> Vec<(Option<String>, Ty)> {
@@ -2589,12 +2701,6 @@ impl<'a> Checker<'a> {
                 *index_span,
                 e.span,
             ),
-            ExprKind::RecordUpdate {
-                ctor,
-                ctor_span,
-                base,
-                fields,
-            } => self.record_update(*ctor, *ctor_span, base, fields),
             ExprKind::Unary { op, expr } => {
                 let want = self.prim(match op {
                     UnOp::Neg => BuiltinType::Int,
@@ -2703,7 +2809,7 @@ impl<'a> Checker<'a> {
         &mut self,
         callee: &Expr,
         first: Option<&Expr>,
-        args: &[Arg],
+        args: &[DataItem],
         span: Span,
     ) -> (Ty, Knowledge) {
         let was_callee = std::mem::replace(&mut self.in_callee, true);
@@ -2715,27 +2821,47 @@ impl<'a> Checker<'a> {
         };
         let typed_signature = f.clone();
         let kfn = known::one_fn(&kf.hint).filter(|k| !groups::is_multi(k));
+        // The arguments are the parts of the data of the call, after
+        // the left side of `|>`. A spread gives its parts here; the written
+        // items are typed below, each with its expected type.
+        let Some(parts) = self.data_parts(args, |_, _, _| None) else {
+            for a in args {
+                self.infer_k(a.value(), &Knowledge::unknown());
+            }
+            return (self.s.fresh(), Knowledge::unknown());
+        };
+        let spread = args.iter().any(|a| matches!(a, DataItem::Spread(_)));
+        if spread {
+            self.out.call_parts.insert(
+                (self.module, span),
+                parts
+                    .iter()
+                    .map(|p| super::CallPart {
+                        source: p.source,
+                        label: p.key.as_ref().map(|k| k.name.clone()),
+                    })
+                    .collect(),
+            );
+        }
+        let labelled = parts.iter().any(|p| p.key.is_some());
         // A call with labels through a value constrains
         // the argument data, whose shape is read from the call, against the
         // member of that shape.
-        if kfn.is_none()
-            && args.iter().any(|a| a.label.is_some())
-            && !matches!(callee.kind, ExprKind::Name(ValueRef::Ctor(_)))
-        {
-            return self.shaped_call(&f, first, args, span, typed_definition);
+        if kfn.is_none() && labelled && !matches!(callee.kind, ExprKind::Name(ValueRef::Ctor(_))) {
+            return self.shaped_call(&f, first, args, parts, span, typed_definition);
         }
         let skip = usize::from(first.is_some());
-        let n = skip + args.len();
+        let n = skip + parts.len();
         // The parameter that each argument goes to.
         let ctor = matches!(callee.kind, ExprKind::Name(ValueRef::Ctor(_)));
-        if !ctor && let Some(a) = args.iter().find_map(|a| a.label.as_ref()) {
+        if !ctor && let Some(a) = parts.iter().find_map(|p| p.key.as_ref()) {
             self.error(
                 code::CALL_LABELS,
                 a.span,
                 "an argument by label may only be given to a constructor; give the arguments of a function by position",
             );
         }
-        let to: Option<Vec<usize>> = if args.iter().any(|a| a.label.is_some()) {
+        let to: Option<Vec<usize>> = if labelled {
             match &kfn {
                 None if !ctor => None,
                 None => {
@@ -2752,7 +2878,7 @@ impl<'a> Checker<'a> {
                     let given: Vec<(Option<&Ident>, Span)> = first
                         .iter()
                         .map(|x| (None, x.span))
-                        .chain(args.iter().map(|a| (a.label.as_ref(), a.value.span)))
+                        .chain(parts.iter().map(|p| (p.key.as_ref(), p.span)))
                         .collect();
                     self.place(&labels, &given, span)
                 }
@@ -2776,11 +2902,12 @@ impl<'a> Checker<'a> {
             ),
             _ => None,
         };
-        let values: Vec<&Expr> = first
+        let values: Vec<Argument<'_>> = first
+            .map(|x| (Some(x), x.span, None))
             .into_iter()
-            .chain(args.iter().map(|a| &a.value))
+            .chain(parts.iter().map(|p| (p.written, p.span, p.typed.clone())))
             .collect();
-        let spans: Vec<Span> = values.iter().map(|a| a.span).collect();
+        let spans: Vec<Span> = values.iter().map(|a| a.1).collect();
         let mut typed: Vec<Option<(Ty, Knowledge)>> = vec![None; n];
         let mut sigma = known::Sigma::new();
         let mut fact_sigma = known::Sigma::new();
@@ -2792,8 +2919,9 @@ impl<'a> Checker<'a> {
             .as_ref()
             .map_or_else(Vec::new, |k| self.hidden_inputs(k));
         for later in [false, true] {
-            for (i, a) in values.iter().enumerate() {
-                if (params.is_some() && (known::open_fn(a) || self.selects(a))) != later {
+            for (i, (a, _, given)) in values.iter().enumerate() {
+                let deferred = a.is_some_and(|a| known::open_fn(a) || self.selects(a));
+                if (params.is_some() && deferred) != later {
                     continue;
                 }
                 let expected = match &params {
@@ -2822,7 +2950,11 @@ impl<'a> Checker<'a> {
                     && matches!((&f, &to), (Ty::Fn(ft), Some(to))
                         if ft.parts().and_then(|ps| ps.get(to[i]))
                             .is_some_and(|p| self.s.mode(p) == Mode::Env));
-                let (t, k) = self.infer_k(a, &expected);
+                let (t, k) = match (a, given) {
+                    (Some(a), _) => self.infer_k(a, &expected),
+                    (None, Some(given)) => given.clone(),
+                    (None, None) => unreachable!("a part of a spread has its type"),
+                };
                 self.row_value_allowed = saved_row;
                 if let (Some(ps), false) = (&params, later) {
                     self.match_k(&ps[i], &k.hint, &mut sigma, 0);
@@ -2842,6 +2974,7 @@ impl<'a> Checker<'a> {
             return (self.s.fresh(), Knowledge::unknown());
         };
         if crate::syn3_facts::on()
+            && !spread
             && let Some(k) = &kfn
         {
             self.syn3_call_fact(callee, first, args, span, ctor, k, &to);
@@ -2867,7 +3000,7 @@ impl<'a> Checker<'a> {
         // A direct call of a name with a selection
         // table has the type of the branches that the known types of the
         // arguments select.
-        let selection = if args.iter().all(|a| a.label.is_none()) {
+        let selection = if !labelled {
             let ks: Vec<Ty> = typed.iter().map(|x| x.1.fact.clone()).collect();
             self.select_at_call(callee, &ks, span)
         } else {
@@ -2958,8 +3091,8 @@ impl<'a> Checker<'a> {
         }
         if let Some(definition) = typed_definition {
             let mut input_spans = HashSet::new();
-            for value in &values {
-                let mut e = (*value).clone();
+            for value in first.into_iter().chain(args.iter().map(DataItem::value)) {
+                let mut e = value.clone();
                 visit_expr_mut(&mut e, &mut |e| {
                     input_spans.insert(e.span);
                     true
@@ -2989,7 +3122,8 @@ impl<'a> Checker<'a> {
         &mut self,
         f: &Ty,
         first: Option<&Expr>,
-        args: &[Arg],
+        args: &[DataItem],
+        parts: Vec<Part<'_>>,
         span: Span,
         typed_definition: Option<DefId>,
     ) -> (Ty, Knowledge) {
@@ -2998,18 +3132,17 @@ impl<'a> Checker<'a> {
         if let Some(first) = first {
             positions.push(self.infer_k(first, &Knowledge::unknown()).0);
         }
-        for a in args {
-            let t = self.infer_k(&a.value, &Knowledge::unknown()).0;
-            match &a.label {
+        let mut keys: Vec<Option<String>> = first.iter().map(|_| None).collect();
+        for p in parts {
+            let t = match (p.written, p.typed) {
+                (Some(x), _) => self.infer_k(x, &Knowledge::unknown()).0,
+                (None, Some((t, _))) => t,
+                (None, None) => unreachable!("a part of a spread has its type"),
+            };
+            keys.push(p.key.as_ref().map(|l| l.name.clone()));
+            match p.key {
                 None => positions.push(t),
-                Some(l) if labelled.iter().any(|(g, _)| *g == l.name) => {
-                    self.error(
-                        code::CALL_LABELS,
-                        l.span,
-                        format!("the label `{}` is given twice", l.name),
-                    );
-                }
-                Some(l) => labelled.push((l.name.clone(), t)),
+                Some(l) => labelled.push((l.name, t)),
             }
         }
         labelled.sort_by(|a, b| a.0.cmp(&b.0));
@@ -3024,13 +3157,9 @@ impl<'a> Checker<'a> {
         self.sub(f, &Ty::Fn(Box::new(want)), span);
         self.add_env(n);
         if let Some(definition) = typed_definition {
-            let values: Vec<_> = first
-                .into_iter()
-                .chain(args.iter().map(|a| &a.value))
-                .collect();
             let mut input_spans = HashSet::new();
-            for value in &values {
-                let mut expression = (*value).clone();
+            for value in first.into_iter().chain(args.iter().map(DataItem::value)) {
+                let mut expression = value.clone();
                 visit_expr_mut(&mut expression, &mut |e| {
                     input_spans.insert(e.span);
                     true
@@ -3039,15 +3168,7 @@ impl<'a> Checker<'a> {
                     input_spans.insert(binder.span);
                 }
             }
-            let mut order: Vec<_> = first
-                .into_iter()
-                .map(|_| None)
-                .chain(
-                    args.iter()
-                        .map(|a| a.label.as_ref().map(|l| l.name.as_str())),
-                )
-                .enumerate()
-                .collect();
+            let mut order: Vec<_> = keys.into_iter().enumerate().collect();
             order.sort_by(|(i, a), (j, b)| a.cmp(b).then(i.cmp(j)));
             self.out.args.insert(
                 (self.module, span),
@@ -3122,7 +3243,7 @@ impl<'a> Checker<'a> {
         &self,
         callee: &Expr,
         first: Option<&Expr>,
-        args: &[Arg],
+        args: &[DataItem],
         span: Span,
         ctor: bool,
         k: &FnTy,
@@ -3133,10 +3254,10 @@ impl<'a> Checker<'a> {
         let skip = usize::from(first.is_some());
         let wanted = if ctor {
             args.iter().enumerate().any(|(i, a)| {
-                a.label.is_none() && params.get(to[skip + i]).is_some_and(Option::is_some)
+                a.label().is_none() && params.get(to[skip + i]).is_some_and(Option::is_some)
             })
         } else {
-            args.iter().any(|a| a.label.is_some())
+            args.iter().any(|a| a.label().is_some())
         };
         if !wanted || to.len() != params.len() {
             return;
@@ -3151,9 +3272,9 @@ impl<'a> Checker<'a> {
             args: args
                 .iter()
                 .map(|a| ArgFact {
-                    label: a.label.as_ref().map(|l| l.span),
-                    value: a.value.span,
-                    direct: direct(&a.value),
+                    label: a.label().map(|l| l.span),
+                    value: a.value().span,
+                    direct: direct(a.value()),
                 })
                 .collect(),
             params,
@@ -3597,102 +3718,6 @@ impl<'a> Checker<'a> {
             .access
             .insert((self.module, span), super::Access::Part(index as u32));
         (self.union(parts, key_span), self.kunion_knowledge(kparts))
-    }
-
-    /// Types the record update `C(..base, f: e)`.
-    fn record_update(
-        &mut self,
-        ctor: CtorRef,
-        ctor_span: Span,
-        base: &Expr,
-        fields: &[(Ident, Expr)],
-    ) -> (Ty, Knowledge) {
-        let (bt, bk) = self.infer_k(base, &Knowledge::unknown());
-        let TypeBody::Custom(ctors) = &self.p.ty(ctor.ty).body else {
-            return (self.s.fresh(), Knowledge::unknown());
-        };
-        if ctors.len() != 1 && self.known_ctor(base) != Some(ctor) {
-            let cname = ctors[ctor.index as usize].name.clone();
-            self.error(
-                code::NOT_KNOWN_CTOR,
-                ctor_span,
-                format!(
-                    "`{cname}(..v, …)` needs `v` to be known to be made by `{cname}`: its type has other constructors, so `v` must be a name matched with `{cname}(…)`"
-                ),
-            );
-        }
-        // Inside a clause that makes the subject `v` known to be made by `C`,
-        // the value is in the pattern type of the clause, whose
-        // arguments are `old`; the type of `v` is not changed (as in
-        // `field`).
-        let narrowed = match self.known_ctor(base) {
-            Some(c) if c == ctor => self.known_ctor_args(base),
-            _ => None,
-        };
-        let new = self.fresh_args(ctor.ty);
-        let old = match narrowed {
-            Some(a) => a,
-            None => {
-                let old = self.fresh_args(ctor.ty);
-                self.sub(
-                    &bt,
-                    &Ty::named(TypeRef::Custom(ctor.ty), old.clone()),
-                    base.span,
-                );
-                old
-            }
-        };
-        let old_fields = self.ctor_fields(ctor, &old);
-        let new_fields = self.ctor_fields(ctor, &new);
-        let mut given: Vec<Option<Knowledge>> = vec![None; new_fields.len()];
-        for (label, e) in fields {
-            let (t, k) = self.infer_k(e, &Knowledge::unknown());
-            match new_fields
-                .iter()
-                .position(|f| f.0.as_deref() == Some(&label.name))
-            {
-                Some(i) if given[i].is_none() => {
-                    given[i] = Some(k);
-                    self.sub(&t, &new_fields[i].1, e.span);
-                }
-                Some(_) => self.error(
-                    code::CALL_LABELS,
-                    label.span,
-                    format!("the field `{}` is given more than once", label.name),
-                ),
-                None => self.error(
-                    code::NO_FIELD,
-                    label.span,
-                    format!(
-                        "the constructor has no field with the label `{}`",
-                        label.name
-                    ),
-                ),
-            }
-        }
-        for (i, g) in given.iter().enumerate() {
-            if g.is_none() {
-                self.sub(&old_fields[i].1, &new_fields[i].1, base.span);
-            }
-        }
-        // The known type of the call of `C` with the given fields and
-        // the other fields of `v`.
-        let base = bk.member(Head::Named(TypeRef::Custom(ctor.ty)));
-        let ks: Vec<Knowledge> = given
-            .into_iter()
-            .enumerate()
-            .map(|(i, g)| {
-                g.unwrap_or_else(|| {
-                    base.map(|t| match t {
-                        Ty::Con(_, _, xs) => self.field_known(ctor, i, Some(xs)),
-                        _ => Ty::Top,
-                    })
-                })
-            })
-            .collect();
-        let ctor_k = Knowledge::certain(self.ctor_known(ctor));
-        let k = self.call_known(&ctor_k, &ks);
-        (Ty::named(TypeRef::Custom(ctor.ty), new), k)
     }
 
     /// The type of the value of a segment.
@@ -4857,13 +4882,14 @@ fn has_no_effect(e: &Expr) -> bool {
         }
         ExprKind::Call { callee, args } => {
             matches!(callee.kind, ExprKind::Name(ValueRef::Ctor(_)))
-                && args.iter().all(|a| has_no_effect(&a.value))
+                && args.iter().all(|a| match a {
+                    DataItem::Pos(x) | DataItem::Label(_, x) => has_no_effect(x),
+                    DataItem::Spread(_) => false,
+                })
         }
-        ExprKind::BitArray(_)
-        | ExprKind::Block(_)
-        | ExprKind::Case { .. }
-        | ExprKind::RecordUpdate { .. }
-        | ExprKind::Error => false,
+        ExprKind::BitArray(_) | ExprKind::Block(_) | ExprKind::Case { .. } | ExprKind::Error => {
+            false
+        }
     }
 }
 

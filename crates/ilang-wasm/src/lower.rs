@@ -382,14 +382,11 @@ fn expression_values(e: &Expr) -> usize {
                 .unwrap_or(1),
         ),
         ExprKind::Call { callee, args } => {
-            pending_values(std::iter::once(callee.as_ref()).chain(args.iter().map(|a| &a.value)))
+            pending_values(std::iter::once(callee.as_ref()).chain(args.iter().map(DataItem::value)))
         }
         ExprKind::Field { target, .. }
         | ExprKind::TupleIndex { target, .. }
         | ExprKind::Unary { expr: target, .. } => expression_values(target),
-        ExprKind::RecordUpdate { base, fields, .. } => pending_values(
-            std::iter::once(base.as_ref()).chain(fields.iter().map(|(_, value)| value)),
-        ),
         ExprKind::Binary { lhs, rhs, .. } => pending_values([lhs.as_ref(), rhs.as_ref()]),
     }
 }
@@ -456,21 +453,21 @@ impl Walk {
                 }
             }
             ExprKind::Call { callee, args } => {
-                if let (ExprKind::Name(ValueRef::Def(d)), Some(first)) =
+                if let (ExprKind::Name(ValueRef::Def(d)), Some(DataItem::Pos(first))) =
                     (&callee.kind, args.first())
-                    && let ExprKind::Name(ValueRef::Local(v)) = first.value.kind
+                    && let ExprKind::Name(ValueRef::Local(v)) = first.kind
                 {
                     self.first_args.push((*d, v, e.span));
                 }
                 if self.depth == 0
-                    && args.iter().all(|a| a.label.is_none())
+                    && args.iter().all(|a| matches!(a, DataItem::Pos(_)))
                     && let ExprKind::Field { target, .. } = &callee.kind
                     && let ExprKind::Name(ValueRef::Local(v)) = target.kind
                 {
                     self.field_calls.push((v, callee.span));
                 }
                 self.expr(callee);
-                args.iter().for_each(|a| self.expr(&a.value));
+                args.iter().for_each(|a| self.expr(a.value()));
             }
             ExprKind::Binary {
                 op: BinOp::Pipe,
@@ -490,14 +487,10 @@ impl Walk {
                 }
                 self.expr(lhs);
                 self.expr(callee);
-                args.iter().for_each(|a| self.expr(&a.value));
+                args.iter().for_each(|a| self.expr(a.value()));
             }
             ExprKind::Field { target, .. } | ExprKind::TupleIndex { target, .. } => {
                 self.expr(target)
-            }
-            ExprKind::RecordUpdate { base, fields, .. } => {
-                self.expr(base);
-                fields.iter().for_each(|(_, x)| self.expr(x));
             }
             ExprKind::Unary { expr, .. } => self.expr(expr),
             ExprKind::Binary { lhs, rhs, .. } => {
@@ -518,10 +511,11 @@ impl Walk {
                     if let ExprKind::Call { callee, args } = &ungroup(value).kind
                         && let ExprKind::Name(ValueRef::Ctor(_)) = &ungroup(callee).kind
                         && args.iter().all(|a| {
-                            matches!(
-                                ungroup(&a.value).kind,
-                                ExprKind::Fn(_) | ExprKind::Name(ValueRef::Local(_))
-                            )
+                            !matches!(a, DataItem::Spread(_))
+                                && matches!(
+                                    ungroup(a.value()).kind,
+                                    ExprKind::Fn(_) | ExprKind::Name(ValueRef::Local(_))
+                                )
                         })
                     {
                         self.lazy_envs.push(*span);
@@ -3226,12 +3220,11 @@ impl<'a> Lowerer<'a> {
                 let s = self.expr(fx, out, subject);
                 return self.case(fx, out, s, clauses, tail);
             }
-            ExprKind::Call { callee, args } if args.iter().any(|a| a.label.is_some()) => {
+            ExprKind::Call { callee, args } if self.labelled(fx.module, e.span, args) => {
                 return self.labelled_call(fx, out, e.span, callee, None, args, tail);
             }
             ExprKind::Call { callee, args } => {
-                let args: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
-                return self.call(fx, out, e.span, callee, None, &args, tail);
+                return self.call(fx, out, e.span, callee, None, args, tail);
             }
             ExprKind::Field { target, .. } => {
                 let t = self.expr(fx, out, target);
@@ -3248,40 +3241,6 @@ impl<'a> Lowerer<'a> {
                     _ => u32::try_from(index).unwrap_or(0),
                 };
                 let_value(fx, out, Value::Field(t, k), None)
-            }
-            ExprKind::RecordUpdate {
-                ctor, base, fields, ..
-            } => {
-                let b = self.expr(fx, out, base);
-                let given: Vec<(String, Atom)> = fields
-                    .iter()
-                    .map(|(name, x)| (name.name.clone(), self.expr(fx, out, x)))
-                    .collect();
-                let info = self.ctors[ctor].clone();
-                let CtorRepr::Record { ctor, ty } = info.repr else {
-                    unreachable!("only records have fields")
-                };
-                let mut parts = Vec::new();
-                for (i, label) in info.labels.iter().enumerate() {
-                    let found = given
-                        .iter()
-                        .find(|(n, _)| Some(n) == label.as_ref())
-                        .map(|(_, a)| a.clone());
-                    parts.push(match found {
-                        Some(a) => a,
-                        None => let_value(fx, out, Value::Field(b.clone(), i as u32), None),
-                    });
-                }
-                let_value(
-                    fx,
-                    out,
-                    Value::Record {
-                        ctor,
-                        ty,
-                        fields: parts,
-                    },
-                    None,
-                )
             }
             ExprKind::Unary { op, expr } => match (op, &expr.kind) {
                 (UnOp::Neg, ExprKind::Int(n)) => Atom::Int(-BigInt::from(n.clone())),
@@ -3547,10 +3506,13 @@ impl<'a> Lowerer<'a> {
         ) {
             return false;
         }
-        let simple = args.iter().all(|a| match &ungroup(&a.value).kind {
-            ExprKind::Fn(f) => captures_of(f).iter().all(|v| names.contains(v)),
-            ExprKind::Name(ValueRef::Local(v)) => names.contains(v),
-            _ => false,
+        let simple = args.iter().all(|a| match a {
+            DataItem::Spread(_) => false,
+            DataItem::Pos(x) | DataItem::Label(_, x) => match &ungroup(x).kind {
+                ExprKind::Fn(f) => captures_of(f).iter().all(|v| names.contains(v)),
+                ExprKind::Name(ValueRef::Local(v)) => names.contains(v),
+                _ => false,
+            },
         });
         if !simple {
             return false;
@@ -3581,7 +3543,7 @@ impl<'a> Lowerer<'a> {
         if let [handle] = names.iter().copied().collect::<Vec<_>>()[..] {
             let written: Vec<Option<FuncId>> = args
                 .iter()
-                .map(|a| match &ungroup(&a.value).kind {
+                .map(|a| match &ungroup(a.value()).kind {
                     ExprKind::Fn(f) => {
                         let id = self.new_func();
                         let name = format!("{}:field{}", self.program.module(fx.module).path, id.0);
@@ -3834,12 +3796,11 @@ impl<'a> Lowerer<'a> {
         if op == BinOp::Pipe {
             // `a |> f` is `f(a)`, and `a |> f(b)` is `f(a, b)`.
             return match &rhs.kind {
-                ExprKind::Call { callee, args } if args.iter().any(|a| a.label.is_some()) => {
+                ExprKind::Call { callee, args } if self.labelled(fx.module, e.span, args) => {
                     self.labelled_call(fx, out, e.span, callee, Some(lhs), args, tail)
                 }
                 ExprKind::Call { callee, args } => {
-                    let args: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
-                    self.call(fx, out, e.span, callee, Some(lhs), &args, tail)
+                    self.call(fx, out, e.span, callee, Some(lhs), args, tail)
                 }
                 _ => self.call(fx, out, e.span, rhs, Some(lhs), &[], tail),
             };
@@ -3988,6 +3949,50 @@ impl<'a> Lowerer<'a> {
         }
     }
 
+    /// Whether the data of a call has a label, written or from a spread.
+    fn labelled(&self, module: ModuleId, span: Span, args: &[DataItem]) -> bool {
+        match self.typed.call_parts.get(&(module, span)) {
+            Some(parts) => parts.iter().any(|p| p.label.is_some()),
+            None => args.iter().any(|a| a.label().is_some()),
+        }
+    }
+
+    /// The arguments of a call from the data in its brackets, with their
+    /// labels: the items are worked out in the order written, a spread where
+    /// it is written, and a spread gives its parts (`Typed::call_parts`).
+    fn call_items(
+        &mut self,
+        fx: &mut Fx,
+        out: &mut Vec<Stmt>,
+        span: Span,
+        args: &[DataItem],
+    ) -> Vec<(Option<String>, Atom)> {
+        let values: Vec<Atom> = args.iter().map(|a| self.expr(fx, out, a.value())).collect();
+        match self.typed.call_parts.get(&(fx.module, span)) {
+            Some(parts) => parts
+                .clone()
+                .into_iter()
+                .map(|p| {
+                    let v = match p.source {
+                        DataPart::Item(i) => values[i as usize].clone(),
+                        DataPart::Spread { item, part } => let_value(
+                            fx,
+                            out,
+                            Value::Field(values[item as usize].clone(), part),
+                            None,
+                        ),
+                    };
+                    (p.label, v)
+                })
+                .collect(),
+            None => args
+                .iter()
+                .zip(values)
+                .map(|(a, v)| (a.label().map(|l| l.name.clone()), v))
+                .collect(),
+        }
+    }
+
     /// A call with labelled arguments of a function value: the arguments are
     /// worked out as written, then passed in the
     /// canonical order of their shape (positions, then labels in UTF-8
@@ -4001,12 +4006,11 @@ impl<'a> Lowerer<'a> {
         span: Span,
         callee: &Expr,
         first: Option<&Expr>,
-        args: &[hir::Arg],
+        args: &[DataItem],
         tail: bool,
     ) -> Option<Atom> {
         if matches!(callee.kind, ExprKind::Name(ValueRef::Ctor(_))) {
-            let args: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
-            return self.call(fx, out, span, callee, first, &args, tail);
+            return self.call(fx, out, span, callee, first, args, tail);
         }
         let mut positional = Vec::new();
         let mut labelled: Vec<(String, Atom)> = Vec::new();
@@ -4017,11 +4021,10 @@ impl<'a> Lowerer<'a> {
             positional.push(v);
         }
         let target = self.target(fx, out, callee);
-        for a in args {
-            let v = self.expr(fx, out, &a.value);
+        for (label, v) in self.call_items(fx, out, span, args) {
             written.push(v.clone());
-            match &a.label {
-                Some(l) => labelled.push((l.name.clone(), v)),
+            match label {
+                Some(l) => labelled.push((l, v)),
                 None => positional.push(v),
             }
         }
@@ -4061,14 +4064,18 @@ impl<'a> Lowerer<'a> {
         span: Span,
         callee: &Expr,
         first: Option<&Expr>,
-        args: &[&Expr],
+        args: &[DataItem],
         tail: bool,
     ) -> Option<Atom> {
-        if let Some(a) = self.light_boundary(fx, out, span, callee, first, args, tail) {
-            return a;
-        }
-        if let Some(a) = self.hostcall_call(fx, out, span, callee, first, args, tail) {
-            return a;
+        // These library calls take written arguments.
+        if !self.typed.call_parts.contains_key(&(fx.module, span)) {
+            let written: Vec<&Expr> = args.iter().map(DataItem::value).collect();
+            if let Some(a) = self.light_boundary(fx, out, span, callee, first, &written, tail) {
+                return a;
+            }
+            if let Some(a) = self.hostcall_call(fx, out, span, callee, first, &written, tail) {
+                return a;
+            }
         }
         let mut written = Vec::new();
         if let Some(a) = first {
@@ -4093,9 +4100,11 @@ impl<'a> Lowerer<'a> {
             Some(callee) => Target::Callee(callee),
             None => self.target(fx, out, callee),
         };
-        for a in args {
-            written.push(self.expr(fx, out, a));
-        }
+        written.extend(
+            self.call_items(fx, out, span, args)
+                .into_iter()
+                .map(|(_, v)| v),
+        );
         let args: Vec<Atom> = match self.typed.args.get(&(fx.module, span)) {
             Some(order) if order.len() == written.len() => {
                 order.iter().map(|&i| written[i as usize].clone()).collect()
@@ -4289,7 +4298,7 @@ impl<'a> Lowerer<'a> {
         let ExprKind::Call { callee, args } = &ungroup(body).kind else {
             return None;
         };
-        if args.iter().any(|a| a.label.is_some()) {
+        if args.iter().any(|a| !matches!(a, DataItem::Pos(_))) {
             return None;
         }
         let ExprKind::Field { target, .. } = &callee.kind else {
@@ -4308,7 +4317,7 @@ impl<'a> Lowerer<'a> {
         }
         self.program.ty(c.ty).import.as_ref()?;
         let (field, start) = self.service_field_start(c.ty, index)?;
-        let written: Vec<&Expr> = args.iter().map(|a| &a.value).collect();
+        let written: Vec<&Expr> = args.iter().map(DataItem::value).collect();
         let ordered = match typed.args.get(&(module, body.span)) {
             Some(order) if order.len() == written.len() => {
                 order.iter().map(|&i| written[i as usize]).collect()

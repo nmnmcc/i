@@ -477,7 +477,8 @@ fn is_constructor(e: &n::Expr) -> bool {
     matches!(&e.kind, n::ExprKind::Name { name, .. } if is_upper(&name.name))
 }
 
-/// The call is not a record update `C(..base, …)`.
+/// The first item of the call is not a spread: a call with a spread first
+/// is never a macro call (as in `ilang_macro::call`).
 fn plain_call(args: &[n::DItem]) -> bool {
     !matches!(args.first(), Some(n::DItem::Spread(_)))
 }
@@ -2340,19 +2341,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                     self.r.name(opt_id(module).as_ref(), &id(name))
                 }
             }
-            E::Data(items) => ExprKind::Data(
-                items
-                    .iter()
-                    .map(|i| match i {
-                        n::DItem::Pos(e) => DataItem::Pos(self.expr(e)),
-                        n::DItem::Label(label, e) => {
-                            self.check_data_label(&id(label), false);
-                            DataItem::Label(id(label), self.expr(e))
-                        }
-                        n::DItem::Spread(e) => DataItem::Spread(self.expr(e)),
-                    })
-                    .collect(),
-            ),
+            E::Data(items) => ExprKind::Data(self.data_items(items, true)),
             E::List { items, rest } => ExprKind::List {
                 items: items.iter().map(|x| self.expr(x)).collect(),
                 rest: rest.as_ref().map(|r| Box::new(self.expr(r))),
@@ -2391,55 +2380,18 @@ impl<'a, 't> NativeResolver<'a, 't> {
                     })
                     .collect(),
             ),
-            E::Call { callee, args } => match args.split_first() {
-                // `C(..base, f: e)`: a record update.
-                Some((n::DItem::Spread(base), rest)) => {
-                    let ctor = match &callee.kind {
-                        E::Name { module, name } => self.r.ctor(opt_id(module).as_ref(), &id(name)),
-                        _ => {
-                            self.error(
-                                code::NOT_A_CONSTRUCTOR,
-                                callee.span.0,
-                                "a record update starts with a constructor",
-                            );
-                            None
-                        }
-                    };
-                    let base = Box::new(self.expr(base));
-                    let fields = self.fields(rest);
-                    match ctor {
-                        Some(ctor) => ExprKind::RecordUpdate {
-                            ctor,
-                            ctor_span: callee.span.0,
-                            base,
-                            fields,
-                        },
-                        None => ExprKind::Error,
-                    }
+            // A call passes the data in its brackets: its items are data
+            // items, a spread too.
+            E::Call { callee, args } => {
+                let callee = self.expr(callee);
+                match self.table_of(&callee) {
+                    Some(table) => self.group_call_native(&table, &callee, None, args, span),
+                    None => ExprKind::Call {
+                        callee: Box::new(callee),
+                        args: self.data_items(args, false),
+                    },
                 }
-                _ => {
-                    let callee = self.expr(callee);
-                    match self.table_of(&callee) {
-                        Some(table) => self.group_call_native(&table, &callee, None, args, span),
-                        None => ExprKind::Call {
-                            callee: Box::new(callee),
-                            args: args
-                                .iter()
-                                .map(|a| match a {
-                                    n::DItem::Pos(e) | n::DItem::Spread(e) => Arg {
-                                        label: None,
-                                        value: self.expr(e),
-                                    },
-                                    n::DItem::Label(label, e) => Arg {
-                                        label: Some(id(label)),
-                                        value: self.expr(e),
-                                    },
-                                })
-                                .collect(),
-                        },
-                    }
-                }
-            },
+            }
             E::Provide { target, services } => {
                 let mut stmts = Vec::new();
                 self.flatten_provide(target, services, &mut stmts);
@@ -2528,16 +2480,22 @@ impl<'a, 't> NativeResolver<'a, 't> {
         Expr { kind, span }
     }
 
-    /// The labelled items of data with labels; the others are an error of
-    /// this representation.
-    fn fields(&mut self, items: &[n::DItem]) -> Vec<(o::Ident, Expr)> {
-        let mut out = Vec::new();
-        for i in items {
-            if let n::DItem::Label(l, e) = i {
-                out.push((id(l), self.expr(e)));
-            }
-        }
-        out
+    /// The items of written data, of data or of the data of a call, in the
+    /// order written. `labels` checks the labels of data as names of data.
+    fn data_items(&mut self, items: &[n::DItem], labels: bool) -> Vec<DataItem> {
+        items
+            .iter()
+            .map(|i| match i {
+                n::DItem::Pos(e) => DataItem::Pos(self.expr(e)),
+                n::DItem::Label(label, e) => {
+                    if labels {
+                        self.check_data_label(&id(label), false);
+                    }
+                    DataItem::Label(id(label), self.expr(e))
+                }
+                n::DItem::Spread(e) => DataItem::Spread(self.expr(e)),
+            })
+            .collect()
     }
 
     fn format(&mut self, f: Option<&n::Format>) -> Option<Format> {
@@ -3675,7 +3633,17 @@ impl NativeResolver<'_, '_> {
         for a in args {
             let (label, value) = match a {
                 n::DItem::Label(l, e) => (Some(l), e),
-                n::DItem::Pos(e) | n::DItem::Spread(e) => (None, e),
+                n::DItem::Pos(e) => (None, e),
+                // The shape of a group call is read from the call before
+                // types are known, so a spread has no keys here.
+                n::DItem::Spread(e) => {
+                    self.error(
+                        code::NO_SHAPE_GROUP,
+                        e.span.0,
+                        "a call of a function with more than one shape group takes its shape from the written items, so a spread is not taken here; write the items",
+                    );
+                    return ExprKind::Error;
+                }
             };
             written.push((label, self.expr(value)));
         }
@@ -3728,7 +3696,7 @@ impl NativeResolver<'_, '_> {
                 at
             })
             .collect();
-        let plain = |value: Expr| Arg { label: None, value };
+        let plain = DataItem::Pos;
         if places.iter().enumerate().all(|(i, at)| i == *at) {
             return ExprKind::Call {
                 callee,
@@ -3738,7 +3706,7 @@ impl NativeResolver<'_, '_> {
         // Written order is not canonical order: the arguments are bound in
         // written order first.
         let mut stmts = Vec::new();
-        let mut slots: Vec<Option<Arg>> = (0..written.len()).map(|_| None).collect();
+        let mut slots: Vec<Option<DataItem>> = (0..written.len()).map(|_| None).collect();
         for ((_, value), at) in written.into_iter().zip(places) {
             let var = self.new_var();
             let at_span = value.span;

@@ -615,7 +615,7 @@ impl Query<'_> {
         };
         let given: Vec<&str> = args
             .iter()
-            .filter_map(|a| a.label.as_ref().map(|l| l.name.as_str()))
+            .filter_map(|a| a.label().map(|l| l.name.as_str()))
             .collect();
         let lisp = self.is_lisp(m);
         self.callee_params(m, callee)
@@ -642,7 +642,7 @@ impl Query<'_> {
     }
 
     /// The call with this span in module `m`.
-    fn call_at(&self, m: ModuleId, span: Span) -> Option<(&Expr, &[Arg])> {
+    fn call_at(&self, m: ModuleId, span: Span) -> Option<(&Expr, &[DataItem])> {
         let mut found = None;
         visit_module(self.program, m, &mut |n| {
             if let Node::Expr(e) = n
@@ -873,9 +873,9 @@ impl Query<'_> {
         let mut active = None;
         let mut position = 0u32;
         for a in args {
-            let at = a.value.span.start <= offset && offset <= a.value.span.end
-                || a.label.as_ref().is_some_and(|l| contains(l.span, offset));
-            if let Some(l) = &a.label {
+            let at = a.value().span.start <= offset && offset <= a.value().span.end
+                || a.label().is_some_and(|l| contains(l.span, offset));
+            if let Some(l) = a.label() {
                 if at {
                     active = params
                         .iter()
@@ -885,17 +885,17 @@ impl Query<'_> {
             } else if at {
                 active = Some(position);
             }
-            if a.label.is_none() && a.value.span.end < offset {
+            if a.label().is_none() && a.value().span.end < offset {
                 position += 1;
             }
         }
         let active = active.or_else(|| {
             let text = self.text(m);
-            let after_last = args.last().map_or(callee.span.end, |a| a.value.span.end);
+            let after_last = args.last().map_or(callee.span.end, |a| a.value().span.end);
             let between = text
                 .get(after_last as usize..offset as usize)
                 .unwrap_or_default();
-            let positional = args.iter().filter(|a| a.label.is_none()).count() as u32;
+            let positional = args.iter().filter(|a| a.label().is_none()).count() as u32;
             Some(if args.is_empty() {
                 0
             } else if between.contains(',') || (self.is_lisp(m) && between.contains(' ')) {

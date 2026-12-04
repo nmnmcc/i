@@ -890,7 +890,7 @@ The type of `[e1, …, en]` is `List(T)`, where every part has the type `T`. `T`
 
 ### 6.6 Calls
 
-`f(…)` calls the function `f` with the data in the brackets. Every function is called in this way, whatever expression gives it. The data must have a shape that `f` takes (§4.6). There are no labels outside data and no default parameters: every key is given exactly once, by the data. `f()` passes `()`, and `f(x)` passes the one-position data `(x)`.
+`f(…)` calls the function `f` with the data in the brackets. Every function is called in this way, whatever expression gives it. The data must have a shape that `f` takes (§4.6). There are no labels outside data and no default parameters: every key is given exactly once, by the data. `f()` passes `()`, and `f(x)` passes the one-position data `(x)`. The data of a call may have spreads, as any data (§6.4), with one exception: a call of a name with more than one shape group takes its group from the written items (§6.12), so a spread in it is the compile error E0550.
 
 `f ()` is the same call as `f()`: spaces do not separate a callee from its call, and a `(` that follows an expression on the same line continues that expression. Only a new line starts a new statement. A unit value that is a statement of its own therefore begins a new line:
 
@@ -1011,7 +1011,7 @@ label = (opt) {
 
 **Selection.** A binding whose pattern is one name with no written type, and whose value is a chain or a name of a binding with a selection table, after removing groups, has a **selection table**: the branches of that chain, each with its shape, its written parameter pattern, its parameter type and its result type. A chain bound with a written type, put in data or a list, or passed as an argument, has no table. A call `f(d)`, `x |> f` or `x |> f(…)` of a name `f` with a table is typed by the branches it **selects**:
 
-1. The shape of the argument data is read from the call: its positions and labels, and the keys of each spread, which need a known shape. No group of that shape is a compile error that lists the shapes `f` has.
+1. The shape of the argument data is read from the written items of the call: its positions and labels. The group is chosen from them before any type is known, so when `f` has more than one shape group, a spread in the call is the compile error E0550; write the items. No group of that shape is the compile error E0550 too, and it lists the shapes `f` has.
 2. In that group, a branch is skipped when, at some key, the known type of that item of the data is disjoint (§4.5 rule 3) from the branch's pattern type at that key less what earlier unguarded branches of the group take there (§4.8 rule 12, applied at every place). An item with no known type is never disjoint from anything. Every branch that is not skipped is selected. When none is selected, it is a compile error that names the known types of the items.
 3. The call is typed as a call of the function type whose parameter is the union of the parameter types of the selected branches and whose result is the union of their results.
 

@@ -324,14 +324,10 @@ fn refs(e: &hir::Expr, out: &mut Refs) {
         }
         hir::ExprKind::Call { callee, args } => {
             refs(callee, out);
-            args.iter().for_each(|a| refs(&a.value, out));
+            args.iter().for_each(|a| refs(a.value(), out));
         }
         hir::ExprKind::Field { target, .. } | hir::ExprKind::TupleIndex { target, .. } => {
             refs(target, out)
-        }
-        hir::ExprKind::RecordUpdate { base, fields, .. } => {
-            refs(base, out);
-            fields.iter().for_each(|(_, v)| refs(v, out));
         }
         hir::ExprKind::Unary { expr, .. } => refs(expr, out),
         hir::ExprKind::Binary { lhs, rhs, .. } => {

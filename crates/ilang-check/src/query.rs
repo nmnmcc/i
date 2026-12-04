@@ -2193,7 +2193,7 @@ impl Walk<'_> {
                     && let Some(def) = self.q.ctor_def(*c)
                 {
                     for a in args {
-                        let Some(label) = &a.label else { continue };
+                        let Some(label) = a.label() else { continue };
                         if let Some(i) = def
                             .fields
                             .iter()
@@ -2204,7 +2204,7 @@ impl Walk<'_> {
                         }
                     }
                 }
-                args.iter().for_each(|a| self.expr(&a.value));
+                args.iter().for_each(|a| self.expr(a.value()));
             }
             ExprKind::Field { target, name } => {
                 self.expr(target);
@@ -2216,29 +2216,6 @@ impl Walk<'_> {
             }
             ExprKind::TupleIndex { target, .. } => self.expr(target),
             ExprKind::Multi(groups) => groups.iter().for_each(|g| self.expr(&g.value)),
-            ExprKind::RecordUpdate {
-                ctor,
-                ctor_span,
-                base,
-                fields,
-            } => {
-                self.occ
-                    .push((last_word(self.text, *ctor_span), Target::Ctor(*ctor)));
-                self.expr(base);
-                let def = self.q.ctor_def(*ctor);
-                for (label, value) in fields {
-                    let index = def.and_then(|d| {
-                        d.fields
-                            .iter()
-                            .position(|f| f.label.as_ref().is_some_and(|l| l.name == label.name))
-                    });
-                    if let Some(i) = index {
-                        self.occ
-                            .push((label.span, Target::Field(vec![(*ctor, i as u32)])));
-                    }
-                    self.expr(value);
-                }
-            }
             ExprKind::Unary { expr, .. } => self.expr(expr),
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);
@@ -2354,16 +2331,12 @@ impl Scope<'_> {
             ExprKind::BitArray(segs) => segs.iter().for_each(|s| self.expr(&s.value)),
             ExprKind::Call { callee, args } => {
                 self.expr(callee);
-                args.iter().for_each(|a| self.expr(&a.value));
+                args.iter().for_each(|a| self.expr(a.value()));
             }
             ExprKind::Field { target, .. } | ExprKind::TupleIndex { target, .. } => {
                 self.expr(target)
             }
             ExprKind::Multi(groups) => groups.iter().for_each(|g| self.expr(&g.value)),
-            ExprKind::RecordUpdate { base, fields, .. } => {
-                self.expr(base);
-                fields.iter().for_each(|(_, x)| self.expr(x));
-            }
             ExprKind::Unary { expr, .. } => self.expr(expr),
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.expr(lhs);

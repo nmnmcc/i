@@ -688,26 +688,28 @@ impl Cx {
         self.body(&f.body);
     }
 
+    /// The items of an attribute or of a macro item, which are read before
+    /// any type is known, so a spread has no keys there.
     fn args(&mut self, items: &[n::DItem]) {
         for i in items {
             match i {
                 n::DItem::Pos(e) | n::DItem::Label(_, e) => self.expr(e),
                 n::DItem::Spread(e) => {
-                    self.error(e.span.0, "`..` is the first item of a constructor call");
+                    self.error(
+                        e.span.0,
+                        "an attribute or a macro item takes written items, not a spread",
+                    );
                     self.expr(e);
                 }
             }
         }
     }
 
-    fn fields(&mut self, items: &[n::DItem]) {
+    /// The items of written data: of data, or of the data of a call.
+    fn data(&mut self, items: &[n::DItem]) {
         for i in items {
             match i {
-                n::DItem::Label(_, e) => self.expr(e),
-                n::DItem::Pos(e) | n::DItem::Spread(e) => self.error(
-                    e.span.0,
-                    "data with labels has only labelled items after an optional first `..base`; mixed positional and labelled items are not supported here",
-                ),
+                n::DItem::Pos(e) | n::DItem::Label(_, e) | n::DItem::Spread(e) => self.expr(e),
             }
         }
     }
@@ -735,15 +737,7 @@ impl Cx {
                     }
                 }
             }
-            n::ExprKind::Data(items) => {
-                for i in items {
-                    match i {
-                        n::DItem::Pos(e) | n::DItem::Label(_, e) | n::DItem::Spread(e) => {
-                            self.expr(e)
-                        }
-                    }
-                }
-            }
+            n::ExprKind::Data(items) => self.data(items),
             n::ExprKind::List { items, rest } => {
                 for i in items {
                     self.expr(i);
@@ -768,17 +762,11 @@ impl Cx {
                     n::DItem::Pos(e) | n::DItem::Label(_, e) | n::DItem::Spread(e) => self.expr(e),
                 }
             }
-            n::ExprKind::Call { callee, args } => match args.split_first() {
-                Some((n::DItem::Spread(base), rest)) => {
-                    self.expr(callee);
-                    self.expr(base);
-                    self.fields(rest);
-                }
-                _ => {
-                    self.expr(callee);
-                    self.args(args);
-                }
-            },
+            // A call passes the data in its brackets.
+            n::ExprKind::Call { callee, args } => {
+                self.expr(callee);
+                self.data(args);
+            }
             n::ExprKind::Provide { target, services } => self.provide(target, services),
             n::ExprKind::Field { .. } if is_core_never(self.out.core_free, e) => {
                 self.out.never.insert(addr(e));

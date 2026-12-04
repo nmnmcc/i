@@ -2495,7 +2495,7 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    /// A constructor in a pattern or a record update.
+    /// A constructor in a pattern.
     fn ctor(&mut self, module: Option<&Ident>, name: &Ident) -> Option<CtorRef> {
         if !is_upper(&name.name) {
             self.error(
