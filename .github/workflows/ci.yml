@@ -339,6 +339,12 @@ jobs:
       - name: Test the scripts
         if: fromJSON(needs.changes.outputs.changed).rust
         run: devenv shell -- ./scripts/checks script-tests
+      # Every review corpus program is the one its inventory fingerprint names.
+      # tests/review/ and scripts/qa/ are outside docs/ and editors/, so the
+      # rust filter covers them. No `i` is needed.
+      - name: Check the corpus fingerprints
+        if: fromJSON(needs.changes.outputs.changed).rust
+        run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks corpus-integrity
       - name: Run the Rust lint
         if: fromJSON(needs.changes.outputs.changed).rust || fromJSON(needs.changes.outputs.changed).docs
         env:
