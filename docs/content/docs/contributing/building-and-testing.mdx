@@ -71,10 +71,15 @@ Product name: `The i Programming Language` when it stands alone (title, start of
 | Corpus shard | `CHECKS_SHARD=K/N ./scripts/checks i`, or `./scripts/review-corpus run --binary "$I" --shard K/N --jobs 4` |
 | SDK/browser checks | `./scripts/checks js` |
 | Editor checks | `./scripts/checks editors` |
+| Dependencies, build scripts, or a change that may make the build slower | `./scripts/checks budget` |
 
-`rust-lint` runs formatting, lint, and snippets; `rust-test` runs the tests; `rust` combines them. Other accepted parts are `snippets`, `i`, `js`, `editors`; no argument selects `rust i js editors`. The `i` part tests `stdlib`, `examples/hello`, and `bench` at O0/O2, then smoke, corpus, and generated models. Smoke covers Wasmtime and Node; generated failures retain source/observations.
+`rust-lint` runs formatting, lint, and snippets; `rust-test` runs the tests; `rust` combines them. Other accepted parts are `budget`, `snippets`, `i`, `js`, `editors`; no argument selects `rust i js editors`. The `i` part tests `stdlib`, `examples/hello`, and `bench` at O0/O2, then smoke, corpus, and generated models. Smoke covers Wasmtime and Node; generated failures retain source/observations.
 
 `CHECKS_TEST_GROUP=targets` with `CHECKS_TEST_TARGETS="ilang-check:lib ilang-cli:http"` makes `rust-test` run exactly those Cargo targets: `lib`, `bin`, `doc`, or a file of the crate's `tests/`, one `cargo test --no-fail-fast` per crate in the order given. This is how a planned test shard runs. The hand-written groups (`check-heavy`, `check`, `spec`, `spec-K/N`, `cli-heavy`, `cli`, `rest`) still work. `CHECKS_SHARD=K/N` makes the `i` part run shard K of N of the review corpus instead of all of it, and `CHECKS_SKIP_CORPUS=1` leaves the corpus out. `CHECKS_BUDGET` (seconds, default 270) is the shard budget handed to the shard tooling.
+
+## Compile time
+
+A pull request that goes over the compile-time budget fails, as one that fails a test does. `./scripts/checks budget` times a clean debug build of the workspace, and the builds after a change to `crates/ilang-cli` and to `crates/ilang-syntax`. The budgets are for the CI runner; on your machine, compare your change with `main` on the same machine. `cargo build --timings`, `cargo tree -d` and `cargo llvm-lines` show where the time goes. The [development guide](https://github.com/nmnmcc/i/blob/main/docs/development.md#compile-time) gives the budgets and the ways to write code that compiles fast.
 
 ## Source comments
 

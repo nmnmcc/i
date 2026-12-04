@@ -6,6 +6,9 @@
 #   scripts/checks            rust, i, js and editors
 #   scripts/checks rust       Rust formatting, Clippy, snippets and the workspace tests
 #                             (rust-lint: formatting, Clippy and snippets; rust-test: the tests)
+#   scripts/checks budget     the compile-time budget: a clean debug build of the workspace,
+#                             and the builds after a change to crates/ilang-cli and to
+#                             crates/ilang-syntax, each under its time (scripts/budget)
 #   scripts/checks snippets   every i snippet in the repository parses, or gives its registered
 #                             diagnostics (scripts/check-snippets and its own tests)
 #   scripts/checks doc-paths  every source path and library module the documentation
@@ -71,6 +74,10 @@ rust-lint() {
   cargo clippy --workspace --all-targets --locked -- -D warnings
   snippets
   doc-paths
+}
+
+budget() {
+  scripts/budget
 }
 
 snippets() {
@@ -299,7 +306,7 @@ parts=("$@")
 if [[ ${#parts[@]} -eq 0 ]]; then parts=(rust i js editors); fi
 for part in "${parts[@]}"; do
   case "$part" in
-    rust | rust-lint | rust-test | snippets | doc-paths | i | js | editors) "$part" ;;
-    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, snippets, doc-paths, i, js or editors)" >&2; exit 2 ;;
+    rust | rust-lint | rust-test | budget | snippets | doc-paths | i | js | editors) "$part" ;;
+    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, snippets, doc-paths, i, js or editors)" >&2; exit 2 ;;
   esac
 done

@@ -77,6 +77,59 @@ substitutable — the same question for one path is
 cached and 404 when not. Prefer bumping nixpkgs to patching a package here, and
 do not replace a whole package to satisfy one check.
 
+## Compile time
+
+Compile time is a part of the product for the people who work on it. A
+pull request that goes over the compile-time budget fails, as one that
+fails a test does. `./scripts/checks budget` (it runs `scripts/budget`)
+times three debug builds of the whole workspace:
+
+| Build | Measured on the CI runner (2026-12-04) | Budget |
+| --- | ---: | ---: |
+| Clean build of the Rust code (Binaryen is built first, not timed) | 226 s | 340 s |
+| Build after a change to `crates/ilang-cli` | 2.5 s | 15 s |
+| Build after a change to `crates/ilang-syntax` | 13.9 s | 30 s |
+
+The budgets are for the CI runner (`ubuntu-24.04`, 4 cores), which runs
+without debug information and without incremental builds. They are the
+times measured there times about 1.5, because two runners of the same kind
+differ by about a third. When a change makes the builds faster, take the
+budgets down with it. CI runs the check in the job
+`build (compile-time budget)`, and keeps Cargo's report of the time of each
+crate as the artifact `cargo-timings`. On your machine the times are
+different; compare a change with `main` on the same machine, not with the
+table. `BUDGET_CLEAN`, `BUDGET_LEAF` and `BUDGET_LOW` give other budgets.
+
+When a change makes a build slower, find the cost before you change the
+budget:
+
+- `cargo build --timings` writes `target/cargo-timings/cargo-timing.html`,
+  with the time of each crate and what was waiting for it.
+- `cargo tree -d` lists the crates that are in the build in two versions.
+- `cargo llvm-lines -p <crate> --lib` (in the Devenv shell) lists the
+  functions that give the most LLVM code, most of the time generic
+  functions that are made again for each type.
+
+Most of the compile time comes from how the code is written:
+
+- **Generic functions do not spread.** Make the generic function a small
+  one that calls a function that is not generic (the inner-function form):
+
+  ```rust
+  pub fn read(path: impl AsRef<Path>) -> Result<Source> {
+      fn inner(path: &Path) -> Result<Source> { /* the real work */ }
+      inner(path.as_ref())
+  }
+  ```
+
+- **`dyn Trait` at the edge of a crate.** Do not take a type parameter
+  through the whole program when one trait object is enough.
+- **Few procedural macros.** Derive `serde` traits only on types that really
+  go to or come from text or bytes.
+- **No code generation in `build.rs`** when the output can be a committed
+  file. The two build scripts of the workspace build C++ (Binaryen) and the
+  native runner, which are not code we are able to commit.
+
 ## Checks
 
 `devenv test` runs `scripts/checks`, the local entry to what CI runs. It has
