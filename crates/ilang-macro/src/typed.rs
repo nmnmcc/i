@@ -30,7 +30,7 @@ use ilang_syntax::{
         syntax::{Node, Scope, Syntax},
     },
     span::Span,
-    walk::{self, Visitor},
+    walk::{self, Visit},
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -623,8 +623,8 @@ fn check_dependencies(
 }
 
 struct Expressions(HashMap<Span, Expr>);
-impl Visitor for Expressions {
-    fn expr(&mut self, e: &mut Expr, enter: bool) {
+impl Visit for Expressions {
+    fn expr(&mut self, e: &Expr, enter: bool) {
         if enter {
             self.0.insert(e.span.0, e.clone());
         }
@@ -634,28 +634,28 @@ impl Visitor for Expressions {
 /// Every expression of a module, by its span.
 pub fn module_expressions(module: &Module) -> HashMap<Span, Expr> {
     let mut expressions = Expressions(HashMap::new());
-    walk::module(&mut module.clone(), &mut expressions);
+    walk::visit::module(module, &mut expressions);
     expressions.0
 }
 
 /// Every expression inside an expression (and the expression), by its span.
 pub fn expressions(expression: &Expr) -> HashMap<Span, Expr> {
     let mut expressions = Expressions(HashMap::new());
-    walk::expr(&mut expression.clone(), &mut expressions);
+    walk::visit::expr(expression, &mut expressions);
     expressions.0
 }
 
 /// Visits the span of every expression inside an expression, outside-in.
 pub fn for_each_expression_span(expression: &Expr, visit: impl FnMut(Span)) {
     struct Spans<F>(F);
-    impl<F: FnMut(Span)> Visitor for Spans<F> {
-        fn expr(&mut self, e: &mut Expr, enter: bool) {
+    impl<F: FnMut(Span)> Visit for Spans<F> {
+        fn expr(&mut self, e: &Expr, enter: bool) {
             if enter {
                 (self.0)(e.span.0);
             }
         }
     }
-    walk::expr(&mut expression.clone(), &mut Spans(visit));
+    walk::visit::expr(expression, &mut Spans(visit));
 }
 
 /// Visits every span of an expression: of each expression, pattern, type,
@@ -703,8 +703,8 @@ pub fn for_each_span(expression: &Expr, visit: impl FnMut(Span)) {
             }
         }
     }
-    impl<F: FnMut(Span)> Visitor for Spans<F> {
-        fn expr(&mut self, e: &mut Expr, enter: bool) {
+    impl<F: FnMut(Span)> Visit for Spans<F> {
+        fn expr(&mut self, e: &Expr, enter: bool) {
             if !enter {
                 return;
             }
@@ -725,7 +725,7 @@ pub fn for_each_span(expression: &Expr, visit: impl FnMut(Span)) {
                 _ => {}
             }
         }
-        fn pattern(&mut self, p: &mut Pattern, enter: bool) {
+        fn pattern(&mut self, p: &Pattern, enter: bool) {
             if !enter {
                 return;
             }
@@ -754,7 +754,7 @@ pub fn for_each_span(expression: &Expr, visit: impl FnMut(Span)) {
                 _ => {}
             }
         }
-        fn ty(&mut self, t: &mut Type, enter: bool) {
+        fn ty(&mut self, t: &Type, enter: bool) {
             if !enter {
                 return;
             }
@@ -777,7 +777,7 @@ pub fn for_each_span(expression: &Expr, visit: impl FnMut(Span)) {
                 _ => {}
             }
         }
-        fn block(&mut self, b: &mut Block, enter: bool) {
+        fn block(&mut self, b: &Block, enter: bool) {
             if !enter {
                 return;
             }
@@ -789,7 +789,7 @@ pub fn for_each_span(expression: &Expr, visit: impl FnMut(Span)) {
             }
         }
     }
-    walk::expr(&mut expression.clone(), &mut Spans(visit));
+    walk::visit::expr(expression, &mut Spans(visit));
 }
 
 /// Whether an expression at one of the `holes` stands inside a function
@@ -808,8 +808,8 @@ pub fn hole_inside_function(expression: &Expr, mut is_hole: impl FnMut(Span) -> 
             matches!(e.kind, ExprKind::Chain(_)) && !self.matches.contains(&(e as *const Expr))
         }
     }
-    impl<F: FnMut(Span) -> bool> Visitor for Delayed<F> {
-        fn expr(&mut self, e: &mut Expr, enter: bool) {
+    impl<F: FnMut(Span) -> bool> Visit for Delayed<F> {
+        fn expr(&mut self, e: &Expr, enter: bool) {
             if enter {
                 if self.depth > 0 && (self.is_hole)(e.span.0) {
                     self.found = true;
@@ -843,7 +843,7 @@ pub fn hole_inside_function(expression: &Expr, mut is_hole: impl FnMut(Span) -> 
         matches: Vec::new(),
         found: false,
     };
-    walk::expr(&mut expression.clone(), &mut delayed);
+    walk::visit::expr(expression, &mut delayed);
     delayed.found
 }
 

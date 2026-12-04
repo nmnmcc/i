@@ -164,7 +164,7 @@ use crate::ast::{
     Attribute, Binding, ExprKind, Function, Item, ItemKind, Module, PatternKind, TItem, Type,
     TypeKind,
 };
-use crate::walk::{self, Visitor};
+use crate::walk::{self, Visit};
 
 fn is_macro(a: &Attribute) -> bool {
     a.module.is_none() && a.name.name == "macro"
@@ -194,13 +194,13 @@ pub fn clause_block(fs: &[Function]) -> bool {
 
 fn has_hole(ty: &Type) -> bool {
     struct Holes(bool);
-    impl Visitor for Holes {
-        fn ty(&mut self, t: &mut Type, _: bool) {
+    impl Visit for Holes {
+        fn ty(&mut self, t: &Type, _: bool) {
             self.0 |= matches!(t.kind, TypeKind::Hole);
         }
     }
     let mut holes = Holes(false);
-    walk::ty(&mut ty.clone(), &mut holes);
+    walk::visit::ty(ty, &mut holes);
     holes.0
 }
 
