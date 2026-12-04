@@ -2,7 +2,7 @@ pair : ((A, B)) -> A
 pair_written : ((Int, String)) -> String
 first : (Result(A, B)) <- (Assert) -> A
 annotated : () -> Int
-literal : (A & Int) <- (Assert) -> A
+literal : (A & 1) -> A
 single : (User) -> String
 only_ok : (Result(Int, Never)) -> Int
 nested : ((Result(Int, Never), Bool)) -> Int
@@ -19,7 +19,7 @@ type_var : (A) -> A
 param_tuple : ((A, B)) -> A
 param_user : (User) -> String
 param_ctor : (Result(A, B)) <- (Assert) -> A
-param_literal : (Int) <- (Assert) -> 1
+param_literal : (0) -> 1
 param_list : (List(A)) <- (Assert) -> 1
 6:1: warning[W0504]: top-level binding `pair` is not used
 11:1: warning[W0504]: top-level binding `pair_written` is not used

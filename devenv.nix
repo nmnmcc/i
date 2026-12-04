@@ -17,6 +17,7 @@
     pkgs.wasmtime
     pkgs.wasm-tools
     pkgs.cargo-deny # the dependency rules of deny.toml: scripts/checks deps
+    pkgs.cargo-llvm-lines # the functions that give the most code: docs/development.md
   ];
 
   env = {

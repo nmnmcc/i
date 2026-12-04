@@ -9,6 +9,10 @@ on:
   push:
     branches: [main, redesign]
   pull_request:
+  # The merge queue: the tree that lands on main (main with the pull requests
+  # of the group on it) runs the full gate, as a push to main does.
+  merge_group:
+    types: [checks_requested]
   workflow_dispatch:
     inputs:
       levels:
@@ -21,10 +25,13 @@ permissions:
 # One group per branch, plus main and schedule on their own. A newer commit on
 # a branch cancels that branch's older run; another branch can never cancel it,
 # so every pull request can still reach a finished gate. Main is never
-# cancelled (it deploys), and the daily run is never cancelled either.
+# cancelled (it deploys), and the daily run is never cancelled either. A merge
+# group has a branch of its own (gh-readonly-queue/main/...), so it is a group
+# of its own, and it is never cancelled here: the merge queue itself stops the
+# run of a group that it takes away.
 concurrency:
   group: ${{ github.workflow }}-${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') && 'main' || (github.event_name == 'schedule' && 'schedule' || format('branch-{0}', github.head_ref || github.ref_name)) }}
-  cancel-in-progress: ${{ github.event_name != 'schedule' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' && github.event_name != 'merge_group' && !(github.event_name == 'push' && github.ref == 'refs/heads/main') }}
 
 env:
   # No debug information in the dev and test builds (smaller target, faster
@@ -36,7 +43,8 @@ env:
 #
 #   changes   which inputs a pull request changes (scripts/ci/changes): the
 #             path filters rust, docs and editors. Every other event sets all
-#             three, so a push (main included) always runs the full gate.
+#             three, so a push (main included) and a merge group always run
+#             the full gate.
 #   plan      the shards of every sharded job, from the measured costs in
 #             ci/costs.json (scripts/ci/plan, which runs ilang-shard), and the
 #             list of jobs this run must have (expected.json).
@@ -48,7 +56,8 @@ env:
 #
 # Path filters, on pull requests only (see scripts/ci/changes):
 #   rust     a file outside docs/ and editors/, or docs/spec.md: the release
-#            build, the Rust and JavaScript tests, i, corpus and docs.
+#            build, the compile-time budget, the Rust and JavaScript tests, i,
+#            corpus and docs.
 #   docs     docs/, lib/ or stdlib/: the release build and docs.
 #   editors  editors/, lib/, stdlib/ or examples/: the editor checks.
 #   A change to .github/, ci/, scripts/ci/, scripts/checks or the Devenv files
@@ -69,18 +78,26 @@ env:
 # build. Roll back (restore the step, in the failing job only) when a job
 # fails with "No space left on device".
 #
+# Only main writes the caches (`save-if: github.ref == 'refs/heads/main'`: a
+# push to main and the daily run); pull requests and merge groups only read
+# them. An entry is readable only by its own ref and by the refs that branch
+# from it, so the entry of a pull request helps only that pull request, and
+# the repository has 10 GB of caches in all: when every run wrote (2e01c275d),
+# the entries of pull requests pushed main's out, and jobs built cold. Now
+# every run reads one set, main's.
+#
 # Swatinem/rust-cache keeps the built dependencies and the ccache objects of
-# Binaryen, by job and Cargo.lock. Pushes to main, redesign and ci/** write it;
-# a run reads the caches of its own branch, of main and, for a pull request, of
-# its base branch (GitHub's cache scoping).
+# Binaryen, by job and Cargo.lock. A run reads the caches of its own branch
+# and of main (GitHub's cache scoping).
 #
 # The action hashes the lockfiles itself and appends that hash after its restore
 # prefix, so a Cargo.lock change restores the previous artifacts and rebuilds
-# only what changed. Do not put hashFiles('Cargo.lock') in `key:`: that moves
+# only what changed: a pull request that changes Cargo.lock still restores
+# main's entry. Do not put hashFiles('Cargo.lock') in `key:`: that moves
 # the hash into the prefix and turns every lock change into a cold build.
 #
 # The cache steps go through ./.github/actions/rust-cache, which retries a
-# restore that did not hit once, after 15 s (the cache service answers a
+# restore that did not hit once, after 45 s (the cache service answers a
 # restore over its download quota with HTTP 429 and Retry-After 8-42 s). The
 # retry and its outcome are recorded in the job summary.
 
@@ -141,7 +158,7 @@ jobs:
       - uses: ./.github/actions/rust-cache
         with:
           key: plan
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # A failing ilang-shard command fails this job, and with it the run:
       # no matrix is ever empty.
       - name: Plan the shards
@@ -209,9 +226,7 @@ jobs:
           # The objects of Binaryen's C++ (see CMAKE_CXX_COMPILER_LAUNCHER in
           # devenv.nix).
           cache-directories: ~/.cache/ccache
-          # main and the long-lived work branches write the cache; every branch
-          # reads it.
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Build the release i
         run: |
           devenv shell -- cargo build --release --locked -p ilang-cli
@@ -278,7 +293,7 @@ jobs:
           key: test-rest
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the Rust lint
         if: fromJSON(needs.changes.outputs.changed).rust || fromJSON(needs.changes.outputs.changed).docs
         env:
@@ -307,6 +322,61 @@ jobs:
       - uses: ./.github/actions/marker
         with:
           name: lint and test (rust, other crates)
+          id: ${{ github.job }}-${{ strategy.job-index }}
+
+  # The compile-time budget (scripts/budget, `scripts/checks budget`): a
+  # clean debug build of the workspace, then the builds after a change to
+  # crates/ilang-cli and to crates/ilang-syntax, each under its budget. The
+  # cache keeps only the registry and ccache (Binaryen's C++), not target/,
+  # so the clean build compiles every crate. Cargo's report of the time of
+  # each crate is the artifact cargo-timings.
+  budget:
+    name: build (compile-time budget)
+    needs: changes
+    if: fromJSON(needs.changes.outputs.changed).rust
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            always-allow-substitutes = true
+            # A substituter that answers 418/429 must fail here, at once: the
+            # default falls back to building the closure from source, which
+            # turns a rate limit into a long build that dies elsewhere.
+            # scripts/ci/retry-on recognises those signatures.
+            fallback = false
+      - uses: DeterminateSystems/magic-nix-cache-action@84c0677f58dcedf3b91f8223ce36a9ea5b3c84b7 # v15
+        with:
+          use-gha-cache: enabled
+          source-revision: cd88146e8de45fc50afaee98634fea04249c3c13
+      - name: Install devenv
+        run: ./scripts/ci/retry nix profile install github:NixOS/nixpkgs/e513db7b0a65def6f6e17bb55195dfe510871944#devenv
+      - uses: ./.github/actions/rust-cache
+        with:
+          key: budget
+          cmd-format: devenv shell -- {0}
+          cache-directories: ~/.cache/ccache
+          cache-targets: false
+          # Only main writes the caches (#132).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check the compile-time budget
+        run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks budget
+      - name: Keep the time of each crate
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cargo-timings
+          path: target/cargo-timings/cargo-timing.html
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
+      - uses: ./.github/actions/marker
+        with:
+          name: build (compile-time budget)
           id: ${{ github.job }}-${{ strategy.job-index }}
 
   # ilang-check's test binaries but value_types, in the shards of the plan
@@ -354,7 +424,7 @@ jobs:
           key: test-check
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the Rust tests
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks rust-test
       - uses: ./.github/actions/marker
@@ -406,7 +476,7 @@ jobs:
           key: test-value-types
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the Rust tests
         env:
           CHECKS_TIMINGS: ${{ runner.temp }}/timings.jsonl
@@ -467,7 +537,7 @@ jobs:
           key: test-cli
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the Rust tests
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks rust-test
       - uses: ./.github/actions/marker
@@ -518,7 +588,7 @@ jobs:
           key: test-spec
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the spec suite
         env:
           CHECKS_TIMINGS: ${{ runner.temp }}/timings.jsonl
@@ -546,7 +616,9 @@ jobs:
     needs: [changes, release]
     if: fromJSON(needs.changes.outputs.changed).rust || fromJSON(needs.changes.outputs.changed).docs || fromJSON(needs.changes.outputs.changed).editors
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # The JavaScript tests build the debug i, with Binaryen when the cache
+    # misses: the job took 17 to 20 minutes on 2026-12-03.
+    timeout-minutes: 35
     env:
       I_BIN: ${{ github.workspace }}/target/release/i
     steps:
@@ -574,7 +646,7 @@ jobs:
           key: web
           cmd-format: devenv shell -- {0}
           cache-directories: ~/.cache/ccache
-          save-if: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Run the JavaScript tests
         if: fromJSON(needs.changes.outputs.changed).rust
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks js
@@ -815,7 +887,7 @@ jobs:
   # The one required check. See the comment at the top and scripts/ci/summary.
   summary:
     name: summary (required)
-    needs: [changes, plan, release, misc, check_tests, value_types, cli_tests, spec, std, std_workers, corpus, web]
+    needs: [changes, plan, release, misc, budget, check_tests, value_types, cli_tests, spec, std, std_workers, corpus, web]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
