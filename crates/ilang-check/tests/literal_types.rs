@@ -100,8 +100,8 @@ fn missing_values_report_coverage_and_later_constraints_are_kept() {
 }
 
 #[test]
-fn scalar_matches_infer_literals_but_fitting_keeps_whole_types() {
-    // A literal may narrow a match, while fitting must retain the full input type.
+fn scalar_matches_and_fitting_infer_literals() {
+    // A literal has its literal type in a match and where it is fitted.
     let (ds, lines) = check("kind = (\"a\") { 1 } & (\"b\") { 2 }\nfit = (\"a\") { 1 }\n");
     assert!(ds.is_empty(), "{ds:?}");
     assert!(
@@ -111,9 +111,7 @@ fn scalar_matches_infer_literals_but_fitting_keeps_whole_types() {
         "{lines:?}"
     );
     assert!(
-        lines
-            .iter()
-            .any(|l| l.ends_with("fit : (String) <- (Assert) -> 1")),
+        lines.iter().any(|l| l.ends_with("fit : (\"a\") -> 1")),
         "{lines:?}"
     );
 }
@@ -581,13 +579,12 @@ q = apply("a", ("a") { 1 } & ("b") { 2 }).1
 
 #[test]
 fn one_clause_choices_are_fitted_and_never_constructor_flow() {
-    // Literals stay whole when fitted; choices have no label.
+    // Literals have their literal types also when fitted; choices have no
+    // label.
     let (ds, lines) = check("f = (0 | 1) { 2 }\n");
     assert!(ds.is_empty(), "{ds:?}");
     assert!(
-        lines
-            .iter()
-            .any(|l| l.ends_with("f : (Int) <- (Assert) -> 2")),
+        lines.iter().any(|l| l.ends_with("f : (0 | 1) -> 2")),
         "{lines:?}"
     );
     // Fitting does not narrow the original subject to a constructor.
@@ -608,26 +605,35 @@ fn one_clause_choices_are_fitted_and_never_constructor_flow() {
 }
 
 #[test]
-fn fitted_choices_keep_the_deferred_binding_error() {
-    // a fitted group (one branch, no guard) is not checked for
-    // coverage, so this is never E0516. A written `-> Int` on a function
-    // literal leaves its needs to inference, and
-    // "a group with one branch and no guard ... when it may fail it reports
-    // to `Assert`", so `f` needs `Assert` instead of the old
-    // E0501. No value of the known type `"b"` matches `"a" | "c"`: "a branch
-    // that can never be used gives a compile warning", W0505.
-    let (ds, lines) = check("s = \"b\"\nf = () -> Int { s |> (\"a\" | \"c\") { 1 } }\n");
-    assert_eq!(
-        ds.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(),
-        ["W0505"],
+fn a_fitted_constructor_field_literal_says_to_write_a_match() {
+    // A field whose type parameter is in no other field is not shared, so
+    // its literal has its literal type, with or without other constructors.
+    let (ds, _) = check(
+        "One = (String)\nTwo = (Int)\nPick = One | Two\nf = (p : Pick) {\n\tOne(\"a\") = p\n\t1\n}\ng = (p : One) {\n\tOne(\"a\") = p\n\t1\n}\n",
+    );
+    let errors: Vec<_> = ds.iter().filter(|d| d.0.starts_with('E')).collect();
+    assert_eq!(errors.len(), 2, "{ds:?}");
+    assert!(
+        errors
+            .iter()
+            .all(|d| d.0 == "E0501" && d.1.contains("write a match")),
         "{ds:?}"
     );
-    assert!(
-        lines
-            .iter()
-            .any(|l| l.contains("f :") && l.contains("Assert")),
-        "{lines:?}"
+}
+
+#[test]
+fn fitted_choices_have_their_literal_types() {
+    // a fitted group (one branch, no guard) is not checked for coverage, so
+    // this is never E0516. Its literals have their literal types, so `"b"`
+    // is a type error, whose message says to write a match; no value of the
+    // known type `"b"` matches `"a" | "c"`, W0505.
+    let (ds, _) = check("s = \"b\"\nf = () -> Int { s |> (\"a\" | \"c\") { 1 } }\n");
+    assert_eq!(
+        ds.iter().map(|d| d.0.as_str()).collect::<Vec<_>>(),
+        ["E0501", "W0505"],
+        "{ds:?}"
     );
+    assert!(ds[0].1.contains("write a match"), "{ds:?}");
 }
 
 #[test]

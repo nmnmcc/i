@@ -32,6 +32,19 @@ built from source with CMake and linked into `i` as a library, so users need
 nothing else installed. Its first build takes a few minutes; later builds
 reuse it.
 
+### Faster builds on your machine
+
+- While you make changes, use `cargo check -p <crate>`. It does no code
+  generation, so it is much faster than `cargo build`.
+- The linker is already a fast one. Rust 1.99 links with its own `rust-lld`
+  on x86_64 Linux, and the Devenv shell has that toolchain, so you do not
+  need to set a linker.
+- `.vscode/settings.json` and `.zed/settings.json` give rust-analyzer its own
+  target directory, `target/rust-analyzer`. With it, rust-analyzer does not
+  keep the lock on `target/debug`, so a `cargo build` or `cargo test` on the
+  command line does not wait for the editor. The cost is more disk space:
+  rust-analyzer builds the dependencies a second time.
+
 ### Keep the binary cache
 
 nixpkgs is used unmodified. An overlay that replaces a package changes the
@@ -71,15 +84,17 @@ pull request that goes over the compile-time budget fails, as one that
 fails a test does. `./scripts/checks budget` (it runs `scripts/budget`)
 times three debug builds of the whole workspace:
 
-| Build | Budget on the CI runner |
-| --- | ---: |
-| Clean build of the Rust code (Binaryen is built first, not timed) | 1200 s |
-| Build after a change to `crates/ilang-cli` | 120 s |
-| Build after a change to `crates/ilang-syntax` | 300 s |
+| Build | Measured on the CI runner (2026-12-04) | Budget |
+| --- | ---: | ---: |
+| Clean build of the Rust code (Binaryen is built first, not timed) | 226 s | 340 s |
+| Build after a change to `crates/ilang-cli` | 2.5 s | 15 s |
+| Build after a change to `crates/ilang-syntax` | 13.9 s | 30 s |
 
 The budgets are for the CI runner (`ubuntu-24.04`, 4 cores), which runs
-without debug information and without incremental builds; they are the
-times measured there, with headroom. CI runs the check in the job
+without debug information and without incremental builds. They are the
+times measured there times about 1.5, because two runners of the same kind
+differ by about a third. When a change makes the builds faster, take the
+budgets down with it. CI runs the check in the job
 `build (compile-time budget)`, and keeps Cargo's report of the time of each
 crate as the artifact `cargo-timings`. On your machine the times are
 different; compare a change with `main` on the same machine, not with the
@@ -179,6 +194,24 @@ once (`scripts/ci/test-binaries`), and the shards run them. The wall time of
 a run is in its job summary. When a run fails, open the first red job in the
 summary and start there.
 
+When the merge queue is on, a pull request that is ready goes into the
+queue in place of being merged by hand. GitHub makes a merge group: a
+short-lived branch (`gh-readonly-queue/main/...`) with main and the pull
+requests of the group on it, which is the tree that will land. CI runs on
+it (the event `merge_group`) with the full gate, as for a push to main,
+whatever paths the pull requests change. When `summary (required)` passes,
+GitHub moves main to that tree; when it fails, the pull request comes out
+of the queue and the others are tested again without it. A merge group run
+is never cancelled by another run, and it does not write the Rust caches,
+because no other run can read them. So a pull request no longer needs to
+merge main in and run the gate again each time another one lands: it needs
+a green gate on its own changes, and the queue tests it on the newest
+main.
+
+Only main writes the CI caches (a push to main and the daily run). A pull
+request and a merge group only read main's caches, so the 10 GB that the
+repository has for caches holds one set that every run can use.
+
 ### Cost table
 
 `ci/costs.json` holds the measured seconds of every unit of every set. The
@@ -205,6 +238,12 @@ that is over the budget on its own and every unit that took the median. A
 stale table changes only how evenly the shards are loaded, never which units
 run. Refresh it from CI logs with `scripts/ci/refresh-costs --logs <dir>`, and
 with `--sync-keys` after adding or removing units.
+
+Dependabot (`.github/dependabot.yml`) opens pull requests for updates:
+every week for the GitHub Actions, and every month for the Cargo crates.
+Minor and patch updates come together in one pull request; a major update
+comes by itself, and is checked like a new dependency. They go through the
+same CI. A pinned version (`=x.y.z`, such as Wasmtime's) is taken up by hand.
 
 Release archives are built with `./scripts/dev-release`; see
 [release packaging](release.md).

@@ -1,6 +1,6 @@
 {
-  "compiler": "40bc529124abc412c03c86938d128017062a63c6",
-  "binary_sha256": "7ce07318fbd1c3f26778cc5f4344044034db392b695a04d6d10563d9ec31cf0a",
+  "compiler": "c5450e16397282e51a5a25af2bcc36510a94ce86",
+  "binary_sha256": "edd87f2c06e8a50976ee7bcc02cb73321acbea9bcd283f2f6667ed46eb66c780",
   "kind": "observation; semantic requirements are separate",
   "bound_seconds": 10,
   "outcome": {
@@ -9,49 +9,9 @@
         "check",
         "--types"
       ],
-      "exit": 0,
+      "exit": 1,
       "stdout": "app/main.f : (Int) <- (Assert) -> 7\napp/main.main : () <- (Assert) -> ()\n",
-      "stderr": ""
-    },
-    "test0": {
-      "command": [
-        "test",
-        "--opt",
-        "0"
-      ],
-      "exit": 0,
-      "stdout": "pass app/qa_corpus_runtime_test.qa_startup\n1 passed, 0 failed\n",
-      "stderr": ""
-    },
-    "run0": {
-      "command": [
-        "run",
-        "--opt",
-        "0"
-      ],
-      "exit": 0,
-      "stdout": "",
-      "stderr": ""
-    },
-    "test2": {
-      "command": [
-        "test",
-        "--opt",
-        "2"
-      ],
-      "exit": 0,
-      "stdout": "pass app/qa_corpus_runtime_test.qa_startup\n1 passed, 0 failed\n",
-      "stderr": ""
-    },
-    "run2": {
-      "command": [
-        "run",
-        "--opt",
-        "2"
-      ],
-      "exit": 0,
-      "stdout": "",
-      "stderr": ""
+      "stderr": "src/main.i:1:23: error[E0501]: `Int` is not a subtype of `42`. A literal in a pattern has its literal type, also where it is fitted (in a binding, or in a match with one branch and no guard), so it does not test a value there: to test it, write a match with a catch-all, as `s |> (\"a\") { 1 } & (_) { 0 }`\n1 error\n"
     }
   }
 }
