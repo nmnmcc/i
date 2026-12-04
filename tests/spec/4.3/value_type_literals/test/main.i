@@ -42,7 +42,7 @@ Box(A) = (value = A)
 
 test("inferred_access_is_distinct_from_known_facts", () {
 	copy = (s : String) {
-		x = "a" = s
+		[x = "a"] = [s]
 		p = (Box(value = x), 0).0.value
 		q : p = "b"
 		q

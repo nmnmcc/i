@@ -4,6 +4,8 @@
 //// In `std`, a function that may find nothing gives an `Option`, for
 //// example `list.first` and `dict.get`. A function that may fail, such as
 //// `int.parse`, gives a `Result`.
+////
+//// Stability: stable. Since: 1.0.0.
 (
 	Option(..)
 	is_some
