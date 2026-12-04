@@ -1704,48 +1704,48 @@ test("inspect_fifteen_bit_int_test", () {
 })
 
 test("byte_size_empty_test", () {
-	0 = string.byte_size("")
+	assert(string.byte_size("") == 0)
 	()
 })
 
 test("byte_size_one_test", () {
-	1 = string.byte_size("a")
+	assert(string.byte_size("a") == 1)
 	()
 })
 
 test("byte_size_two_test", () {
-	2 = string.byte_size("ab")
+	assert(string.byte_size("ab") == 2)
 	()
 })
 
 test("byte_size_three_test", () {
-	3 = string.byte_size("abc")
+	assert(string.byte_size("abc") == 3)
 	()
 })
 
 test("byte_size_unicode_a_test", () {
 	// Unicode graphemes. These will be multiple bytes.
-	1 = string.byte_size("a")
+	assert(string.byte_size("a") == 1)
 	()
 })
 
 test("byte_size_unicode_umlaut_test", () {
-	2 = string.byte_size("ä")
+	assert(string.byte_size("ä") == 2)
 	()
 })
 
 test("byte_size_unicode_emoji_test", () {
-	4 = string.byte_size("👩")
+	assert(string.byte_size("👩") == 4)
 	()
 })
 
 test("byte_size_unicode_skin_tone_test", () {
-	8 = string.byte_size("👩🏾")
+	assert(string.byte_size("👩🏾") == 8)
 	()
 })
 
 test("byte_size_unicode_complex_test", () {
-	15 = string.byte_size("👩🏾‍🦰")
+	assert(string.byte_size("👩🏾‍🦰") == 15)
 	()
 })
 

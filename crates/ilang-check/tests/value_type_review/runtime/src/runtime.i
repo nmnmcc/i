@@ -33,7 +33,7 @@ fresh_instances = () {
 
 inferred_not_known = () {
 	copy = (s : String) {
-		x = "a" = s
+		[x = "a"] = [s]
 		y : x = "b"
 		y
 	}
