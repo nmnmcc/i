@@ -976,11 +976,11 @@ assert_dict_matches_proplist = <K, V>(
 					"Get mismatch with seed " <>
 						int.to_string(seed) <>
 						": key=" <>
-						string.inspect(key) <>
+						core.inspect(key) <>
 						", value=" <>
-						string.inspect(value) <>
+						core.inspect(value) <>
 						", dict.get=" <>
-						string.inspect(got),
+						core.inspect(got),
 				)
 			}
 	})

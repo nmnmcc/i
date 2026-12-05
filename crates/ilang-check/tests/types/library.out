@@ -52,36 +52,45 @@ i/big.text_chunks : (List(Int), Int, Int, Int, List(String)) -> List(String)
 i/big.chunk_text : (Int, Int, Int, Bool, List(String)) -> List(String)
 i/big.digit_text : (Int) -> String
 i/bit_array.from_string : (String) -> BitArray
-i/bit_array._to_string_result : (BitArray) -> Result(String, ())
+i/bit_array.checked : (String, String, Result(A, BitProblem)) <- (Fail(BitArrayError)) -> A
+i/bit_array._to_string_result : (BitArray) -> Result(String, BitProblem)
+i/bit_array.utf8_error : (BitArray, Int) -> Int
+i/bit_array.within : (Int, Int, Int) -> Bool
+i/bit_array.follows : (Int) -> Bool
+i/bit_array.second_of_three : (Int, Int) -> Bool
+i/bit_array.second_of_four : (Int, Int) -> Bool
 i/bit_array.is_utf8 : (BitArray) -> Bool
 i/bit_array.bit_size : (BitArray) -> Int
 i/bit_array.byte_size : (BitArray) -> Int
 i/bit_array.append : (BitArray, BitArray) -> BitArray
 i/bit_array.concat : (List(BitArray)) -> BitArray
 i/bit_array.reverse : (List(A)) -> List(A)
-i/bit_array._slice_result : (BitArray, Int, Int) -> Result(BitArray, ())
+i/bit_array._slice_result : (BitArray, Int, Int) -> Result(BitArray, BitProblem)
 i/bit_array.starts_with : (BitArray, BitArray) -> Bool
 i/bit_array.pad_to_bytes : (BitArray) -> BitArray
 i/bit_array.compare : (BitArray, BitArray) -> Order
 i/bit_array.int_order : (Int, Int) -> Order
-i/bit_array.inspect : (BitArray) -> String
 i/bit_array.hex_digits : "0123456789ABCDEF"
 i/bit_array.char_at : (String, Int) -> String
 i/bit_array.base16_encode : (BitArray) -> String
 i/bit_array.hex_value : (Int) -> Int
-i/bit_array._base16_decode_result : (String) -> Result(BitArray, BitArrayError)
+i/bit_array._base16_decode_result : (String) -> Result(BitArray, BitProblem)
 i/bit_array.standard : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 i/bit_array.url_safe : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 i/bit_array.encode64 : (BitArray, String, Bool) -> String
-i/bit_array.base64_encode : (BitArray, Bool) -> String
-i/bit_array.base64_url_encode : (BitArray, Bool) -> String
+i/bit_array.base64_encode%g0 : (BitArray) -> String
+i/bit_array.base64_encode%g1 : (BitArray, Bool) -> String
+i/bit_array.base64_encode : { (BitArray) | (BitArray, Bool) } -> String
+i/bit_array.base64_url_encode%g0 : (BitArray) -> String
+i/bit_array.base64_url_encode%g1 : (BitArray, Bool) -> String
+i/bit_array.base64_url_encode : { (BitArray) | (BitArray, Bool) } -> String
 i/bit_array.value64 : (Int, Int, Int) -> Int
 i/bit_array.first_invalid : (Int, Int, Int, Int, Int) -> Int
-i/bit_array.decode64 : (String, Int, Int) -> Result(BitArray, BitArrayError)
-i/bit_array._base64_decode_result : (String) -> Result(BitArray, BitArrayError)
-i/bit_array._base64_url_decode_result : (String) -> Result(BitArray, BitArrayError)
-i/bit_array.to_string : (BitArray) <- (Fail(())) -> String
-i/bit_array.slice : (BitArray, Int, Int) <- (Fail(())) -> BitArray
+i/bit_array.decode64 : (String, Int, Int) -> Result(BitArray, BitProblem)
+i/bit_array._base64_decode_result : (String) -> Result(BitArray, BitProblem)
+i/bit_array._base64_url_decode_result : (String) -> Result(BitArray, BitProblem)
+i/bit_array.to_string : (BitArray) <- (Fail(BitArrayError)) -> String
+i/bit_array.slice : (BitArray, Int, Int) <- (Fail(BitArrayError)) -> BitArray
 i/bit_array.base16_decode : (String) <- (Fail(BitArrayError)) -> BitArray
 i/bit_array.base64_decode : (String) <- (Fail(BitArrayError)) -> BitArray
 i/bit_array.base64_url_decode : (String) <- (Fail(BitArrayError)) -> BitArray
@@ -1327,12 +1336,9 @@ i/string.pad_right : (String, Int, String) -> String
 i/string.to_codepoints : (String) -> List(UtfCodepoint)
 i/string.from_codepoints : (List(UtfCodepoint)) -> String
 i/string.to_codepoint_strings : (String) -> List(String)
-i/string._utf_codepoint_result : (Int) -> Result(UtfCodepoint, ())
 i/string.utf_codepoint_to_int : (UtfCodepoint) -> Int
 i/string.compare : (String, String) -> Order
 i/string.compare_bytes : (BitArray, BitArray) -> Order
-i/string.inspect : (A) -> String
-i/string.to_option : (String) -> Option(String)
 i/string.at : (String, Int) -> Option(String)
 i/string.scalar_prefix : (List(UtfCodepoint), List(UtfCodepoint)) -> Bool
 i/string.search_scalars : (List(UtfCodepoint), List(UtfCodepoint), Int, Bool) -> Option(Int)
@@ -1348,7 +1354,7 @@ i/string.words : (String) -> List(String)
 i/string.map : (String, (UtfCodepoint) <- N -> UtfCodepoint) <- N -> String
 i/string.filter : (String, (UtfCodepoint) <- N -> Bool) <- N -> String
 i/string.fold : (String, A, (A, UtfCodepoint) <- N -> A) <- N -> A
-i/string.utf_codepoint : (Int) <- (Fail(())) -> UtfCodepoint
+i/string.utf_codepoint : (Int) <- (Fail(InvalidScalar)) -> UtfCodepoint
 i/syntax.definition : (Syntax) <- (Definitions, Fail(SyntaxError)) -> Syntax
 i/syntax.raw_note : (String) -> ()
 i/syntax._diagnostics : () -> Diagnostics

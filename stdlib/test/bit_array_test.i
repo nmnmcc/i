@@ -9,6 +9,28 @@
 	order = (Less, Equal, Greater) = i/order
 )
 
+// The error of `bit_array.slice` for these arguments.
+slice_error = (from, at, take) {
+	Error(
+		bit_array.BitArrayError(
+			operation = "slice",
+			input = core.inspect((from, at, take)),
+			reason = bit_array.Bounds(),
+		),
+	)
+}
+
+// The error of `bit_array.to_string` for these bits.
+to_string_error = (bits, reason) {
+	Error(
+		bit_array.BitArrayError(
+			operation = "to_string",
+			input = core.inspect(bits),
+			reason = reason,
+		),
+	)
+}
+
 test("bit_size_empty_test", () {
 	assert(bit_array.bit_size(<<>>) == 0)
 	()
@@ -259,7 +281,8 @@ test("slice_empty_string_test", () {
 
 test("slice_out_of_bounds_test", () {
 	assert(
-		fail.catch(() { bit_array.slice(<<"hello":utf8>>, 6, 0) }) == Error(()),
+		fail.catch(() { bit_array.slice(<<"hello":utf8>>, 6, 0) }) ==
+			slice_error(<<"hello":utf8>>, 6, 0),
 	)
 	()
 })
@@ -267,7 +290,7 @@ test("slice_out_of_bounds_test", () {
 test("slice_invalid_negative_test", () {
 	assert(
 		fail.catch(() { bit_array.slice(<<"hello":utf8>>, 1, -2) }) ==
-			Error(()),
+			slice_error(<<"hello":utf8>>, 1, -2),
 	)
 	()
 })
@@ -282,7 +305,7 @@ test("slice_negative_start_test", () {
 				bit_array.slice(e4_call_arg_0, e4_call_arg_1, e4_call_arg_2)
 			})
 		} ==
-			Error(()),
+			slice_error(<<"hello":utf8>>, -1, 1),
 	)
 	()
 })
@@ -297,7 +320,7 @@ test("slice_length_too_long_test", () {
 				bit_array.slice(e4_call_arg_0, e4_call_arg_1, e4_call_arg_2)
 			})
 		} ==
-			Error(()),
+			slice_error(<<"hello":utf8>>, 1, 6),
 	)
 	()
 })
@@ -319,7 +342,8 @@ test("slice_chained_test", () {
 
 test("slice_unaligned_error_test", () {
 	assert(
-		fail.catch(() { bit_array.slice(<<0, 1, 2:u7>>, 0, 3) }) == Error(()),
+		fail.catch(() { bit_array.slice(<<0, 1, 2:u7>>, 0, 3) }) ==
+			slice_error(<<0, 1, 2:u7>>, 0, 3),
 	)
 	()
 })
@@ -333,7 +357,11 @@ test("slice_large_error_test", () {
 				12,
 			)
 		}) ==
-			Error(()),
+			slice_error(
+				<<0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15>>,
+				8,
+				12,
+			),
 	)
 	()
 })
@@ -361,13 +389,17 @@ test("to_string_unicode_test", () {
 })
 
 test("to_string_invalid_test", () {
-	assert(fail.catch(() { bit_array.to_string(<<255>>) }) == Error(()))
+	assert(
+		fail.catch(() { bit_array.to_string(<<255>>) }) ==
+			to_string_error(<<255>>, bit_array.InvalidUtf8(offset = 0)),
+	)
 	()
 })
 
 test("to_string_unaligned_error_test", () {
 	assert(
-		fail.catch(() { bit_array.to_string(<<"ø":utf8, 2:u4>>) }) == Error(()),
+		fail.catch(() { bit_array.to_string(<<"ø":utf8, 2:u4>>) }) ==
+			to_string_error(<<"ø":utf8, 2:u4>>, bit_array.Unaligned()),
 	)
 	()
 })
@@ -501,8 +533,9 @@ test("base64_decode_invalid_test", () {
 		fail.catch(() { bit_array.base64_decode(")!") }) ==
 			Error(
 				bit_array.BitArrayError(
-					offset = 0,
-					reason = "invalid character",
+					operation = "base64_decode",
+					input = ")!",
+					reason = bit_array.BadEncoding(offset = 0),
 				),
 			),
 	)
@@ -514,8 +547,9 @@ test("base64_decode_invalid_padding_test", () {
 		fail.catch(() { bit_array.base64_decode("=AAA") }) ==
 			Error(
 				bit_array.BitArrayError(
-					offset = 0,
-					reason = "invalid character",
+					operation = "base64_decode",
+					input = "=AAA",
+					reason = bit_array.BadEncoding(offset = 0),
 				),
 			),
 	)
@@ -582,8 +616,9 @@ test("base64_url_decode_invalid_test", () {
 		fail.catch(() { bit_array.base64_url_decode(")!") }) ==
 			Error(
 				bit_array.BitArrayError(
-					offset = 0,
-					reason = "invalid character",
+					operation = "base64_url_decode",
+					input = ")!",
+					reason = bit_array.BadEncoding(offset = 0),
 				),
 			),
 	)
@@ -599,8 +634,9 @@ test("base64_decode_crash_regression_1_test", () {
 		}) ==
 			Error(
 				bit_array.BitArrayError(
-					offset = 11,
-					reason = "invalid character",
+					operation = "base64_decode",
+					input = "aGktdGhlcmU.uWUWvrAleKQ2jsWcU97H-RPJ5qRRcE_s",
+					reason = bit_array.BadEncoding(offset = 11),
 				),
 			),
 	)
@@ -732,7 +768,11 @@ test("base16_decode_invalid_test", () {
 	assert(
 		fail.catch(() { bit_array.base16_decode("?") }) ==
 			Error(
-				bit_array.BitArrayError(offset = 0, reason = "invalid digit"),
+				bit_array.BitArrayError(
+					operation = "base16_decode",
+					input = "?",
+					reason = bit_array.BadEncoding(offset = 0),
+				),
 			),
 	)
 	()
@@ -742,12 +782,22 @@ test("decode_error_reasons_test", () {
 	assert(
 		fail.catch(() { bit_array.base16_decode("fz") }) ==
 			Error(
-				bit_array.BitArrayError(offset = 1, reason = "invalid digit"),
+				bit_array.BitArrayError(
+					operation = "base16_decode",
+					input = "fz",
+					reason = bit_array.BadEncoding(offset = 1),
+				),
 			),
 	)
 	assert(
 		fail.catch(() { bit_array.base64_decode("=") }) ==
-			Error(bit_array.BitArrayError(offset = 0, reason = "bad padding")),
+			Error(
+				bit_array.BitArrayError(
+					operation = "base64_decode",
+					input = "=",
+					reason = bit_array.BadEncoding(offset = 0),
+				),
+			),
 	)
 })
 
@@ -761,32 +811,32 @@ test("base16_decode_lowercase_test", () {
 })
 
 test("inspect_empty_test", () {
-	assert(bit_array.inspect(<<>>) == "<<>>")
+	assert(core.inspect(<<>>) == "<<>>")
 	()
 })
 
 test("inspect_single_byte_test", () {
-	assert(bit_array.inspect(<<80>>) == "<<80>>")
+	assert(core.inspect(<<80>>) == "<<80>>")
 	()
 })
 
 test("inspect_multiple_bytes_test", () {
-	assert(bit_array.inspect(<<0, 20, 0x20, 255>>) == "<<0, 20, 32, 255>>")
+	assert(core.inspect(<<0, 20, 0x20, 255>>) == "<<0, 20, 32, 255>>")
 	()
 })
 
 test("inspect_unaligned_test", () {
-	assert(bit_array.inspect(<<4:u5>>) == "<<4:u5>>")
+	assert(core.inspect(<<4:u5>>) == "<<4:u5>>")
 	()
 })
 
 test("inspect_unaligned_2_test", () {
-	assert(bit_array.inspect(<<100, 5:u3>>) == "<<100, 5:u3>>")
+	assert(core.inspect(<<100, 5:u3>>) == "<<100, 5:u3>>")
 	()
 })
 
 test("inspect_unaligned_3_test", () {
-	assert(bit_array.inspect(<<5:u3, 11:u4, 1:u2>>) == "<<182, 1:u1>>")
+	assert(core.inspect(<<5:u3, 11:u4, 1:u2>>) == "<<182, 1:u1>>")
 	()
 })
 
@@ -1027,8 +1077,9 @@ test("base64_invalid_test", () {
 		fail.catch(() { bit_array.base64_decode("Z") }) ==
 			Error(
 				bit_array.BitArrayError(
-					offset = 0,
-					reason = "incomplete group",
+					operation = "base64_decode",
+					input = "Z",
+					reason = bit_array.BadEncoding(offset = 0),
 				),
 			),
 	)
@@ -1036,21 +1087,29 @@ test("base64_invalid_test", () {
 		fail.catch(() { bit_array.base64_decode("Zm9v!") }) ==
 			Error(
 				bit_array.BitArrayError(
-					offset = 4,
-					reason = "invalid character",
+					operation = "base64_decode",
+					input = "Zm9v!",
+					reason = bit_array.BadEncoding(offset = 4),
 				),
 			),
 	)
 	assert(
 		fail.catch(() { bit_array.base64_decode("Zm=v") }) ==
-			Error(bit_array.BitArrayError(offset = 2, reason = "bad padding")),
+			Error(
+				bit_array.BitArrayError(
+					operation = "base64_decode",
+					input = "Zm=v",
+					reason = bit_array.BadEncoding(offset = 2),
+				),
+			),
 	)
 	assert(
 		fail.catch(() { bit_array.base64_decode("-_8") }) ==
 			Error(
 				bit_array.BitArrayError(
-					offset = 0,
-					reason = "invalid character",
+					operation = "base64_decode",
+					input = "-_8",
+					reason = bit_array.BadEncoding(offset = 0),
 				),
 			),
 	)
@@ -1076,13 +1135,21 @@ test("base16_more_test", () {
 	assert(
 		fail.catch(() { bit_array.base16_decode("f") }) ==
 			Error(
-				bit_array.BitArrayError(offset = 1, reason = "missing digit"),
+				bit_array.BitArrayError(
+					operation = "base16_decode",
+					input = "f",
+					reason = bit_array.BadEncoding(offset = 1),
+				),
 			),
 	)
 	assert(
 		fail.catch(() { bit_array.base16_decode("zz") }) ==
 			Error(
-				bit_array.BitArrayError(offset = 0, reason = "invalid digit"),
+				bit_array.BitArrayError(
+					operation = "base16_decode",
+					input = "zz",
+					reason = bit_array.BadEncoding(offset = 0),
+				),
 			),
 	)
 	assert(bit_array.base16_encode(<<15:u4>>) == "F0")
@@ -1100,6 +1167,31 @@ test("slice_negative_take_test", () {
 			Ok(<<2, 3>>),
 	)
 	assert(
-		fail.catch(() { bit_array.slice(<<1, 2, 3, 4>>, 1, -2) }) == Error(()),
+		fail.catch(() { bit_array.slice(<<1, 2, 3, 4>>, 1, -2) }) ==
+			slice_error(<<1, 2, 3, 4>>, 1, -2),
 	)
+})
+
+test("to_string_invalid_utf8_offset_test", () {
+	// An overlong form, a surrogate, a code point above U+10FFFF, a lone
+	// continuation byte, and a sequence that ends too soon.
+	list.each([
+		(<<104, 192, 175>>, 1),
+		(<<104, 105, 237, 160, 128>>, 2),
+		(<<244, 144, 128, 128>>, 0),
+		(<<"ø":utf8, 128>>, 2),
+		(<<"ok":utf8, 226, 130>>, 2),
+	], (case) {
+		(bits, offset) = case
+		assert(
+			fail.catch(() { bit_array.to_string(bits) }) ==
+				to_string_error(bits, bit_array.InvalidUtf8(offset = offset)),
+		)
+	})
+})
+
+test("base64_encode_default_padding_test", () {
+	assert(bit_array.base64_encode(<<"hi":utf8>>) == "aGk=")
+	assert(bit_array.base64_url_encode(<<255, 254>>) == "__4=")
+	assert(bit_array.base64_url_encode(<<255, 254>>, False()) == "__4")
 })
