@@ -99,6 +99,7 @@ fn binding_type_visitor_goes_into_quote_captures() {
         value: e(ExprKind::Error, 2),
         direct: false,
         ty_vars: vec![],
+        rigid: vec![],
         span: Span::default(),
     };
     let mut got = Vec::new();
@@ -130,6 +131,7 @@ fn expression_visitor_goes_into_block_binding_patterns() {
                 value: e(ExprKind::Error, 3),
                 direct: false,
                 ty_vars: vec![],
+                rigid: vec![],
                 span: Span::default(),
             })],
             span: Span::default(),
