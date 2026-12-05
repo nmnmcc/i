@@ -504,6 +504,15 @@
   "crates/ilang-syntax/tests/format.rs:201efef679a002c4": {
     "not_source": "Temporary golden file name in a Rust test"
   },
+  "crates/ilang-syntax/tests/format.rs:5e70d7ebdd3756ef": {
+    "reason": "A source with a string that is not closed, meant not to parse, in a Rust test",
+    "diagnostics": [
+      "E0002: this string is not closed"
+    ]
+  },
+  "crates/ilang-syntax/tests/format.rs:b1469d66588d8458": {
+    "not_source": "File name of a format skip entry in a Rust test"
+  },
   "crates/ilang-syntax/tests/lex.rs:bbfcd4160a1e8674": {
     "prefix": "x = ",
     "reason": "A name token tested by the lexer, in expression position"

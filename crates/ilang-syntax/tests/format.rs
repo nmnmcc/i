@@ -215,80 +215,22 @@ fn check(src: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// The first 12 hexadecimal digits of the SHA-256 of `source`, the same
-/// content key `scripts/check-doc-examples` uses. Written here so the skip
-/// list names the bytes it was recorded for without another dependency.
-fn content_hash(source: &str) -> String {
-    const K: [u32; 64] = [
-        0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,
-        0xab1c5ed5, 0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe,
-        0x9bdc06a7, 0xc19bf174, 0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f,
-        0x4a7484aa, 0x5cb0a9dc, 0x76f988da, 0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7,
-        0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967, 0x27b70a85, 0x2e1b2138, 0x4d2c6dfc,
-        0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85, 0xa2bfe8a1, 0xa81a664b,
-        0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070, 0x19a4c116,
-        0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-        0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7,
-        0xc67178f2,
-    ];
-    let mut state: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
-        0x5be0cd19,
-    ];
-    let mut message = source.as_bytes().to_vec();
-    let bits = (message.len() as u64) * 8;
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&bits.to_be_bytes());
-    for chunk in message.as_chunks::<64>().0 {
-        let mut w = [0u32; 64];
-        for (i, word) in chunk.as_chunks::<4>().0.iter().enumerate() {
-            w[i] = u32::from_be_bytes(*word);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ (!e & g);
-            let t1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
-        }
-        for (slot, value) in state.iter_mut().zip([a, b, c, d, e, f, g, h]) {
-            *slot = slot.wrapping_add(value);
-        }
-    }
-    let mut hex = String::with_capacity(64);
-    for word in state {
-        hex.push_str(&format!("{word:08x}"));
-    }
-    hex.truncate(12);
-    hex
+/// What a `parse` line records for a source that does not parse: the codes of
+/// its errors, sorted and each once. The file is named by its path, so an edit
+/// that keeps its errors (a header line, a comment) keeps its entry, and a new
+/// kind of error makes the entry stale.
+fn skip_record(source: &str) -> String {
+    let mut codes: Vec<&str> = parse_module(source)
+        .1
+        .iter()
+        .map(|d| d.code.as_str())
+        .collect();
+    codes.sort_unstable();
+    codes.dedup();
+    codes.join(",")
 }
 
-/// Parse the recorded `parse <path> <hash>` lines. A malformed line fails the
+/// Parse the recorded `parse <path> <codes>` lines. A malformed line fails the
 /// test by itself: the list is written by this test, so it has one shape.
 fn skip_entries(text: &str) -> Vec<(String, String)> {
     text.lines()
@@ -297,39 +239,39 @@ fn skip_entries(text: &str) -> Vec<(String, String)> {
             let mut parts = line.splitn(3, ' ');
             let kind = parts.next().unwrap_or_default();
             let path = parts.next().unwrap_or_default();
-            let hash = parts.next().unwrap_or_default();
+            let codes = parts.next().unwrap_or_default();
             assert_eq!(kind, "parse", "bad skip line: {line:?}");
             assert!(
-                !path.is_empty() && !hash.is_empty(),
+                !path.is_empty() && !codes.is_empty(),
                 "bad skip line: {line:?}"
             );
-            (path.to_string(), hash.to_string())
+            (path.to_string(), codes.to_string())
         })
         .collect()
 }
 
 /// The reasons the recorded skips no longer describe the current sources: an
-/// entry whose file parses now or whose content changed since it was written,
+/// entry whose file parses now or whose errors changed since it was written,
 /// and a source that fails to parse without an entry.
 fn skip_problems(recorded: &str, failing: &[(String, String)]) -> Vec<String> {
     let recorded = skip_entries(recorded);
     let mut problems = Vec::new();
-    for (path, hash) in &recorded {
+    for (path, codes) in &recorded {
         match failing.iter().find(|(name, _)| name == path) {
             None => problems.push(format!(
                 "stale skip: {path} parses now or is gone; remove its `parse` line"
             )),
-            Some((_, actual)) if actual != hash => problems.push(format!(
-                "stale skip: {path} changed since it was recorded (recorded {hash}, now {actual}); \
+            Some((_, actual)) if actual != codes => problems.push(format!(
+                "stale skip: the errors of {path} changed (recorded {codes}, now {actual}); \
                  remove or re-record its `parse` line"
             )),
             Some(_) => {}
         }
     }
-    for (path, hash) in failing {
+    for (path, codes) in failing {
         if !recorded.iter().any(|(name, _)| name == path) {
             problems.push(format!(
-                "missing skip: {path} does not parse (content {hash}) but has no `parse` line"
+                "missing skip: {path} does not parse ({codes}) but has no `parse` line"
             ));
         }
     }
@@ -355,7 +297,7 @@ fn format_properties() {
     for (name, src) in &sources {
         let (_, diags) = parse_module(src);
         if !diags.is_empty() {
-            failing.push((name.clone(), content_hash(src)));
+            failing.push((name.clone(), skip_record(src)));
             continue;
         }
         checked += 1;
@@ -366,7 +308,7 @@ fn format_properties() {
     }
     let mut expected: Vec<String> = failing
         .iter()
-        .map(|(name, hash)| format!("parse {name} {hash}"))
+        .map(|(name, codes)| format!("parse {name} {codes}"))
         .collect();
     expected.sort();
     let expected = expected.join("\n") + "\n";
@@ -395,84 +337,54 @@ fn format_properties() {
     assert!(failed.is_empty(), "{} failed: {failed:?}", failed.len());
 }
 
+/// A listed file that gets a new kind of error has a stale entry, and the
+/// test names that file only. Temp copies keep the repository's own list out
+/// of the test.
 #[test]
-fn content_hash_is_sha256() {
-    assert_eq!(content_hash(""), "e3b0c44298fc");
-    assert_eq!(content_hash("abc"), "ba7816bf8f01");
-    assert_eq!(
-        content_hash("The quick brown fox jumps over the lazy dog"),
-        "d7a8fbb307d7"
-    );
-}
-
-/// The counterexample for content-keyed skips: a listed file that does not
-/// parse stays skipped while its bytes are unchanged; adding a line changes
-/// the hash, so the entry is stale and the test fails, naming the file. Temp
-/// copies keep the repository's own list out of the test.
-#[test]
-fn a_changed_skip_goes_stale() {
+fn a_new_error_makes_a_skip_stale() {
     let dir = std::env::temp_dir().join(format!("ilang-format-skip-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let kept = dir.join("kept.i");
     let changed = dir.join("changed.i");
     let broken = "(";
-    let broken_later = "// an added line\n(";
+    let broken_later = /* old-syntax-check: E0002 */ "x = \"open";
     assert!(!parse_module(broken).1.is_empty(), "{broken:?} parses");
-    assert!(
-        !parse_module(broken_later).1.is_empty(),
-        "{broken_later:?} parses"
+    assert_ne!(
+        skip_record(broken),
+        skip_record(broken_later),
+        "the two sources have the same errors"
     );
     fs::write(&kept, broken).unwrap();
     fs::write(&changed, broken).unwrap();
-
-    let recorded_path = dir.join("format_skip.txt");
-    fs::write(
-        &recorded_path,
-        format!(
-            "parse {} {}\nparse {} {}\n",
-            kept.display(),
-            content_hash(broken),
-            changed.display(),
-            content_hash(broken),
-        ),
-    )
-    .unwrap();
-    let recorded = fs::read_to_string(&recorded_path).unwrap();
-    let failing = vec![
-        (
-            kept.display().to_string(),
-            content_hash(&fs::read_to_string(&kept).unwrap()),
-        ),
-        (
-            changed.display().to_string(),
-            content_hash(&fs::read_to_string(&changed).unwrap()),
-        ),
-    ];
-    let problems = skip_problems(&recorded, &failing);
+    let recorded = format!(
+        "parse {} {}\nparse {} {}\n",
+        kept.display(),
+        skip_record(broken),
+        changed.display(),
+        skip_record(broken),
+    );
+    let failing_now = || {
+        [&kept, &changed]
+            .iter()
+            .map(|p| {
+                (
+                    p.display().to_string(),
+                    skip_record(&fs::read_to_string(p).unwrap()),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let problems = skip_problems(&recorded, &failing_now());
     assert!(problems.is_empty(), "{problems:?}");
 
-    // The same path with one more line: the entry is stale, and only that one.
     fs::write(&changed, broken_later).unwrap();
-    let failing = vec![
-        (
-            kept.display().to_string(),
-            content_hash(&fs::read_to_string(&kept).unwrap()),
-        ),
-        (
-            changed.display().to_string(),
-            content_hash(&fs::read_to_string(&changed).unwrap()),
-        ),
-    ];
-    let problems = skip_problems(&recorded, &failing);
+    let problems = skip_problems(&recorded, &failing_now());
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(
         problems[0].contains(&changed.display().to_string()),
         "{problems:?}"
     );
-    assert!(
-        problems[0].contains("changed since it was recorded"),
-        "{problems:?}"
-    );
+    assert!(problems[0].contains("errors of"), "{problems:?}");
     assert!(
         !problems[0].contains(&kept.display().to_string()),
         "{problems:?}"
@@ -480,8 +392,6 @@ fn a_changed_skip_goes_stale() {
     fs::remove_dir_all(&dir).unwrap();
 }
 
-/// Golden tests of layout decisions: each `tests/format/*.i` is formatted and
-/// compared with the `.out` file next to it. `UPDATE=1` writes the files.
 #[test]
 fn format_golden() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/format");
@@ -604,4 +514,18 @@ fn header_group_spacing() {
         check(source).unwrap();
         assert_eq!(format(source).unwrap(), source);
     }
+}
+
+/// A listed file that is meant not to parse keeps its entry when a line that
+/// does not change its errors is added, such as a header line of a spec case.
+#[test]
+fn a_header_edit_keeps_its_skip() {
+    let broken = "(";
+    let edited = "// spec: 1.6\n(";
+    assert!(!parse_module(broken).1.is_empty(), "{broken:?} parses");
+    assert!(!parse_module(edited).1.is_empty(), "{edited:?} parses");
+    let recorded = format!("parse case.i {}\n", skip_record(broken));
+    let failing = vec![("case.i".to_string(), skip_record(edited))];
+    let problems = skip_problems(&recorded, &failing);
+    assert!(problems.is_empty(), "{problems:?}");
 }
