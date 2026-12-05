@@ -1,4 +1,4 @@
-// spec: 4.9, 9.7, 10.3
+// spec: 4.1, 9.7, 10.3
 // expect: compile-error E0320
 (
 	testlib = (test) = i/test

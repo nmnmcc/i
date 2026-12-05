@@ -1,4 +1,4 @@
-# spec: 10.4
+# spec: 9.7
 # expect: pass
 # host-boundary §5.3: `with_wait(w)` makes `w` the wait of every await in
 # the body and restores the ambient wait after it.
