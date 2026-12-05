@@ -97,6 +97,9 @@ pub(crate) struct VarState {
     /// function that is not known. Its lower bounds are then not all its
     /// values.
     pub input: bool,
+    /// The variable only names a rigid type (`Head::Rigid`): it has no
+    /// bounds, and it is shown with its written name.
+    pub rigid: bool,
     /// The variables that have this one as an upper bound: their values
     /// come to it too, but they are not among its lower bounds.
     pub from: Vec<V>,
@@ -335,6 +338,31 @@ impl Solver {
         snapshot.hidden_needs = self.hidden_needs.clone();
         snapshot
     }
+    /// Replace each type in the state of the variables for which `f`
+    /// gives a new one.
+    pub(super) fn map_states(&mut self, f: &dyn Fn(&Ty) -> Option<Ty>) {
+        for st in &mut self.vars {
+            for t in st
+                .lower
+                .iter_mut()
+                .chain(st.upper.iter_mut())
+                .chain(st.handled.iter_mut())
+                .chain(st.shadowed.iter_mut())
+            {
+                if let Some(new) = f(t) {
+                    *t = new;
+                }
+            }
+            if let Some((a, b)) = &mut st.need_meet {
+                if let Some(new) = f(a) {
+                    *a = new;
+                }
+                if let Some(new) = f(b) {
+                    *b = new;
+                }
+            }
+        }
+    }
     /// Discard inference caches: a cached solved goal is not a rigid proof.
     pub(super) fn freeze(&mut self) {
         self.rigid_boundary = self.vars.len();
@@ -556,6 +584,7 @@ impl Solver {
             upper: Vec::new(),
             name: None,
             input: false,
+            rigid: false,
             from: Vec::new(),
             into: Vec::new(),
         });
@@ -615,7 +644,7 @@ impl Solver {
             Head::Named(TypeRef::Builtin(b)) => {
                 ParamModes::from_slice(builtin_constraint_variance(b))
             }
-            Head::Shape(_) | Head::Fn => ParamModes::repeated(Variance::Co, n),
+            Head::Shape(_) | Head::Fn | Head::Rigid(_) => ParamModes::repeated(Variance::Co, n),
         }
     }
 

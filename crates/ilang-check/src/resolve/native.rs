@@ -748,6 +748,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                             },
                             direct: false,
                             ty_vars: Vec::new(),
+                            rigid: Vec::new(),
                             span: b.span.0,
                         },
                         defs,
@@ -2120,6 +2121,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
         type_params: &[o::Ident],
         top: bool,
     ) -> (Binding, Vec<Binder>) {
+        let pattern_source = pattern;
         let ty_vars = self.push_declared_frame(type_params);
         let direct = self.is_direct(value);
         let mut binders = Vec::new();
@@ -2156,12 +2158,34 @@ impl<'a, 't> NativeResolver<'a, 't> {
             self.reserved.pop();
             value
         };
+        // The type parameters of the polymorphic type written as the
+        // annotation are rigid in the check of the value.
+        let rigid = match pattern_source {
+            VPat::Pat(n::Pattern {
+                kind: n::PatternKind::Typed { ty, .. },
+                ..
+            }) => match &ty.kind {
+                n::TypeKind::Fn(f) => f
+                    .generics
+                    .iter()
+                    .filter_map(|g| {
+                        let key = self.name_key(&g.name, g.span.0);
+                        self.ty_frames
+                            .last()
+                            .and_then(|frame| frame.names.get(&key).copied())
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
         self.ty_frames.pop();
         let binding = Binding {
             pattern,
             value,
             direct,
             ty_vars,
+            rigid,
             span,
         };
         (binding, binders)
@@ -2759,6 +2783,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                         value,
                         direct: false,
                         ty_vars: vec![],
+                        rigid: vec![],
                         span: at,
                     }),
                     Stmt::Expr(body),
@@ -3802,6 +3827,7 @@ impl NativeResolver<'_, '_> {
                 value,
                 direct: false,
                 ty_vars: vec![],
+                rigid: vec![],
                 span: at_span,
             }));
             slots[at] = Some(plain(Expr {

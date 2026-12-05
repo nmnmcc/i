@@ -62,6 +62,7 @@ fn binding_type_visitor_preserves_order_across_mixed_nodes() {
         value,
         direct: false,
         ty_vars: vec![],
+        rigid: vec![],
         span: Span::default(),
     };
     let mut got = Vec::new();

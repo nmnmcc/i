@@ -21,6 +21,7 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | ID | Sev | One line | Rule | Owner | Status | Repro |
 |---|---|---|---|---|---|---|
 | B2 | S1 | A provided key that a rigid row variable may carry but does not state is accepted | §4.8 rule 5b, §9.2 | check | not reproduced (2026-12-04) | `i check` at `6a60cc291`: a rigid `N`, `f : <N>(() <- N -> Int) <- N -> Int = (body) { body() <- (Clock(now = () { 1 })) }`, gives E0515 (case `tests/spec/9/rigid_row_provide_unstated_key.i`). The old repro puts `<N>` on the function expression, where `N` is a type variable of that function (§4.7), not rigid; it checks as `(() <- N -> Int) <- (N - Clock) -> Int` |
+| RA2 | S2 | A row parameter written in an annotation is flexible, so a value whose need the row does not have is accepted; to fix before the release candidate (release-1.0.md decision 14), and B2's rule becomes a case of it | §4.6, §4.7, §9.2 | check | open | `f : <N>(() <- N -> Int) -> Int = (g) { g() }` → exit 0 |
 | B7 | S3 | `(..)` on a name whose expansion is not a local labelled type is accepted | §2.4 | check | open | `X = Int` and `(X(..))` → exit 0 |
 | B8 | S3 | Providing a non-service value is accepted | §9.2 | check | open | `main = () { 1 <- (5) }` → exit 0 |
 | B9 | S2 | The promised warning for an unneeded provided key and for a captured `Fail` does not exist | §9.2, §9.3 | check | open | `grab = () <- (f : Fail(String)) { () { f.raise("late") } }` → no warning; run → `control: boundary is not active` |
