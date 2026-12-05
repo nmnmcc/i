@@ -70,9 +70,12 @@ def main():
         parsed = CodeBlocks()
         parsed.feed(html.read_text())
         for block in blocks:
-            title = i_options(block.info)[1].get('title')
+            # i_info decides which fences are examples, and which of them need
+            # a title. Each one is rendered with the title it has, or none: a
+            # bare i fence is a fragment and has none.
+            title = i_options(block.info)[1].get('title', '')
             matches = [rendered for rendered in parsed.blocks
-                       if rendered['title'] == title and title
+                       if rendered['title'] == title
                        and rendered['code'].rstrip('\n') == block.source.rstrip('\n')
                        and (rendered['highlighted'] or block.info.split()[0] == 'text')]
             if not matches:

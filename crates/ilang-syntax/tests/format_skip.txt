@@ -14,6 +14,7 @@ parse tests/spec/1.7/one_binding_function_error.i 5d21e0454eed
 parse tests/spec/2.2/a1_empty_header.i 2c925e0810c7
 parse tests/spec/2.2/a1_header_order.i 52945d872b33
 parse tests/spec/2.2/a1_macro_attribute_same_line.i 55f0d1248542
+parse tests/spec/3/need_only_row_variable.i 4cbe9db9c501
 parse tests/spec/3/syn2_old_empty_record_type.i a26d7c6408ce
 parse tests/spec/3/syn2_old_error_marker.i a6dbc45b51be
 parse tests/spec/3/syn2_old_record_type.i b738ff1c09a6
@@ -23,7 +24,7 @@ parse tests/spec/6/a1_wrong_pattern.i 9ac1376f35bf
 parse tests/spec/6/interpolation_import.i a964c4fc0b44
 parse tests/spec/6/interpolation_literal_type.i 164194205e3a
 parse tests/spec/6/interpolation_pattern.i b0365b01c4e4
-parse tests/spec/6/interpolation_record_label.i 31829ad11685
+parse tests/spec/6/interpolation_record_label.i 422feec207a6
 parse tests/spec/6/interpolation_type_label.i 7dd804107558
 parse tests/spec/6/multiline_close.i 0b813138b881
 parse tests/spec/6/multiline_open.i ce1867af458d
@@ -39,3 +40,4 @@ parse tests/spec/7/annotation_pipe_result_error.i c4adeb2e5def
 parse tests/spec/7/keyed_data_order.i fe6edcbccc45
 parse tests/spec/7/suffix_nonliteral.i 5c1462754f1e
 parse tests/spec/7/suffix_two_binders.i c45cc2e8c208
+parse tests/spec/9/service_rest_twice.i 77731dec49a4

@@ -1586,7 +1586,9 @@ post = (url : String, body : BitArray) -> Response {
 }
 
 _body_text_result = (res : Response) -> Result(String, ()) {
-	fail.catch(() { bit_array.to_string(res.body) })
+	fail.catch(() { bit_array.to_string(res.body) }) |>
+		(Ok(text)) { Ok(text) }
+		& (Error(_)) { Error(()) }
 }
 
 follow = (pool : task.Ref(Pool), req : Request, count : Int) {

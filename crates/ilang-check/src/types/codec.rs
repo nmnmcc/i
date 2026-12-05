@@ -77,7 +77,7 @@ impl<N: FnMut(TypeRef) -> String, W: FnMut(V) -> String> Encoder<'_, N, W> {
         let node = match t {
             Ty::Never => WireNode::Never,
             Ty::Top => WireNode::Top,
-            Ty::Var(v) => WireNode::Var {
+            Ty::Var(v) | Ty::Con(Head::Rigid(v), _, _) => WireNode::Var {
                 name: (self.variable)(*v),
             },
             Ty::Con(Head::Named(r), values, args) => {

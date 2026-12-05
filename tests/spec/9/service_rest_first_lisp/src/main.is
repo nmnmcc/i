@@ -1,0 +1,3 @@
+(= Clock (, (= now (-> (,) Int))))
+(= f (-> [N] (,) (<- Int (, .. (: env N) (: c Clock))) ((. c now))))
+(= main (-> (,) _ { (= x (<- (f) (, (Clock (= now (-> (,) _ 7)))))) (assert (== x 7)) }))

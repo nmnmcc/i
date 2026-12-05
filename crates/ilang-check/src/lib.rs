@@ -19,6 +19,7 @@ mod unused;
 
 use ilang_package::{Diagnostic, ModuleKind, PackageGraph, PackageId, SourceId};
 use ilang_syntax::ast;
+use ilang_syntax::span::Span;
 
 /// The stable codes of the problems found by this crate.
 pub mod code {
@@ -180,7 +181,8 @@ impl Clone for Parsed {
 /// every module of the graph is parsed.
 ///
 /// The modules keep the order of the graph, whatever order they are reached
-/// in, so module ids and diagnostics are deterministic.
+/// in, so module ids and diagnostics are deterministic. An import circle in
+/// them is an error of this step, so no later step sees one.
 pub fn parse(graph: &PackageGraph) -> (Vec<Parsed>, Vec<Diagnostic>) {
     let Some(root) = graph.root else {
         return parse_all(graph);
@@ -271,17 +273,12 @@ pub fn parse(graph: &PackageGraph) -> (Vec<Parsed>, Vec<Diagnostic>) {
         }
         let m = &graph.packages[package].modules[i];
         let (parsed, errors) = parse_one(graph, package, m);
-        let mut targets = Vec::new();
-        for import in &parsed.ast.imports {
-            let Some(first) = import.path.first() else {
-                continue;
-            };
-            if let Some(target) = import_package(graph, package, m.kind, first.name.as_str()) {
-                let rest: Vec<&str> = import.path[1..].iter().map(|s| s.name.as_str()).collect();
-                let path = format!("{}/{}", graph.packages[target].name, rest.join("/"));
-                targets.push((target, path));
-            }
-        }
+        let mut targets: Vec<_> = parsed
+            .ast
+            .imports
+            .iter()
+            .filter_map(|import| import_module(graph, package, m.kind, &import.path))
+            .collect();
         if graph.sources.get(m.source).display.ends_with(".is") || has_macro(&parsed.ast) {
             for package in 0..graph.packages.len() {
                 if index.contains_key(&(package, "i/syntax")) {
@@ -308,6 +305,7 @@ pub fn parse(graph: &PackageGraph) -> (Vec<Parsed>, Vec<Diagnostic>) {
             }
         }
     }
+    diags.extend(import_circles(graph, &out));
     (out, diags)
 }
 
@@ -315,7 +313,8 @@ pub fn parse(graph: &PackageGraph) -> (Vec<Parsed>, Vec<Diagnostic>) {
 /// whether or not the program imports them.
 pub const CODEGEN_LIBRARY: &[&str] = &["i/fail", "i/request", "i/task", "i/syntax"];
 
-/// Parses every module of the graph, also those that no import reaches.
+/// Parses every module of the graph, also those that no import reaches,
+/// and reports import circles as [`parse`] does.
 pub fn parse_all(graph: &PackageGraph) -> (Vec<Parsed>, Vec<Diagnostic>) {
     let mut out = Vec::new();
     let mut diags = Vec::new();
@@ -326,17 +325,24 @@ pub fn parse_all(graph: &PackageGraph) -> (Vec<Parsed>, Vec<Diagnostic>) {
             diags.extend(errors);
         }
     }
+    diags.extend(import_circles(graph, &out));
     (out, diags)
 }
 
-fn import_package(
+/// The module that an import written in a module of `from` names: its
+/// package and its path. The first name is the package's own name or one of
+/// its dependency names; a dev-dependency only in a module under `test/`.
+/// `None` when the first name names no loaded package.
+pub fn import_module(
     graph: &PackageGraph,
     from: PackageId,
     kind: ModuleKind,
-    first: &str,
-) -> Option<PackageId> {
+    path: &[ast::Ident],
+) -> Option<(PackageId, String)> {
+    let (first, rest) = path.split_first()?;
     let pkg = &graph.packages[from];
-    if first == pkg.name {
+    let first = first.name.as_str();
+    let package = if first == pkg.name {
         Some(from)
     } else if let Some((_, id)) = pkg.dependencies.iter().find(|(n, _)| n == first) {
         *id
@@ -347,7 +353,79 @@ fn import_package(
             .and_then(|(_, id)| *id)
     } else {
         None
+    }?;
+    let rest: Vec<&str> = rest.iter().map(|s| s.name.as_str()).collect();
+    Some((
+        package,
+        format!("{}/{}", graph.packages[package].name, rest.join("/")),
+    ))
+}
+
+/// The imports of each module of `parsed` that name a module of `parsed`:
+/// the index of that module and the span of the import, in the written
+/// order. An import of a module under `test/` from a module under `src/` is
+/// not one; the resolver reports it.
+pub fn import_edges(graph: &PackageGraph, parsed: &[Parsed]) -> Vec<Vec<(usize, Span)>> {
+    let index: std::collections::HashMap<(PackageId, &str), usize> = parsed
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.kind != ModuleKind::Prelude)
+        .map(|(i, m)| ((m.package, m.path.as_str()), i))
+        .collect();
+    parsed
+        .iter()
+        .map(|module| {
+            module
+                .ast
+                .imports
+                .iter()
+                .filter_map(|import| {
+                    let (package, path) =
+                        import_module(graph, module.package, module.kind, &import.path)?;
+                    let &target = index.get(&(package, path.as_str()))?;
+                    (parsed[target].kind != ModuleKind::Test || module.kind == ModuleKind::Test)
+                        .then_some((target, import.span.0))
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// An error for each module in an import circle, at its first import into
+/// the circle. Nothing after parsing runs on such a program.
+fn import_circles(graph: &PackageGraph, parsed: &[Parsed]) -> Vec<Diagnostic> {
+    let edges = import_edges(graph, parsed);
+    let mut g = petgraph::graph::DiGraph::<usize, ()>::new();
+    let nodes: Vec<_> = (0..parsed.len()).map(|i| g.add_node(i)).collect();
+    for (from, targets) in edges.iter().enumerate() {
+        for &(to, _) in targets {
+            g.add_edge(nodes[from], nodes[to], ());
+        }
     }
+    let mut diags = Vec::new();
+    for scc in petgraph::algo::tarjan_scc(&g) {
+        let mut members: Vec<usize> = scc.iter().map(|n| g[*n]).collect();
+        members.sort();
+        let circle = members.len() > 1 || edges[members[0]].iter().any(|(to, _)| *to == members[0]);
+        if !circle {
+            continue;
+        }
+        let names: Vec<&str> = members.iter().map(|&m| parsed[m].path.as_str()).collect();
+        let names = names.join(", ");
+        for &m in &members {
+            let (_, span) = edges[m]
+                .iter()
+                .find(|(to, _)| members.contains(to))
+                .expect("a module in a circle imports a module of it");
+            diags.push(Diagnostic::error(
+                code::IMPORT_CIRCLE,
+                Some(parsed[m].source),
+                *span,
+                format!("these modules import one another in a circle: {names}"),
+            ));
+        }
+    }
+    diags
 }
 
 fn has_macro(ast: &ast::Module) -> bool {

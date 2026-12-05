@@ -136,13 +136,6 @@ fn resolve_here(
         r.imports(ModuleId(m));
     }
     r.check_generated_collisions();
-    r.import_circles_of(&|m| {
-        modules[m]
-            .imports
-            .iter()
-            .map(|i| (i.path.iter().map(|p| p.name.clone()).collect(), i.span.0))
-            .collect()
-    });
     for m in 0..count {
         r.type_defs(ModuleId(m));
     }
@@ -739,6 +732,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                             },
                             direct: false,
                             ty_vars: Vec::new(),
+                            rigid: Vec::new(),
                             span: b.span.0,
                         },
                         defs,
@@ -1983,6 +1977,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
         type_params: &[o::Ident],
         top: bool,
     ) -> (Binding, Vec<Binder>) {
+        let pattern_source = pattern;
         let ty_vars = self.push_declared_frame(type_params);
         let direct = self.is_direct(value);
         let mut binders = Vec::new();
@@ -2019,12 +2014,34 @@ impl<'a, 't> NativeResolver<'a, 't> {
             self.reserved.pop();
             value
         };
+        // The type parameters of the polymorphic type written as the
+        // annotation are rigid in the check of the value.
+        let rigid = match pattern_source {
+            VPat::Pat(n::Pattern {
+                kind: n::PatternKind::Typed { ty, .. },
+                ..
+            }) => match &ty.kind {
+                n::TypeKind::Fn(f) => f
+                    .generics
+                    .iter()
+                    .filter_map(|g| {
+                        let key = self.name_key(&g.name, g.span.0);
+                        self.ty_frames
+                            .last()
+                            .and_then(|frame| frame.names.get(&key).copied())
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            },
+            _ => Vec::new(),
+        };
         self.ty_frames.pop();
         let binding = Binding {
             pattern,
             value,
             direct,
             ty_vars,
+            rigid,
             span,
         };
         (binding, binders)
@@ -2622,6 +2639,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                         value,
                         direct: false,
                         ty_vars: vec![],
+                        rigid: vec![],
                         span: at,
                     }),
                     Stmt::Expr(body),
@@ -2720,8 +2738,8 @@ impl<'a, 't> NativeResolver<'a, 't> {
         let mark = self.locals.len();
         let mut stmts = Vec::new();
         struct Uses(HashMap<String, usize>);
-        impl nwalk::Visitor for Uses {
-            fn expr(&mut self, e: &mut n::Expr, enter: bool) {
+        impl nwalk::Visit for Uses {
+            fn expr(&mut self, e: &n::Expr, enter: bool) {
                 if enter && let n::ExprKind::Name { module: None, name } = &e.kind {
                     *self.0.entry(name.name.clone()).or_default() += 1;
                 }
@@ -2731,11 +2749,11 @@ impl<'a, 't> NativeResolver<'a, 't> {
         for s in &list {
             match s {
                 VStmt::Bind(b) => {
-                    nwalk::pattern(&mut b.pattern.clone(), &mut uses);
-                    nwalk::expr(&mut b.value.clone(), &mut uses);
+                    nwalk::visit::pattern(&b.pattern, &mut uses);
+                    nwalk::visit::expr(&b.value, &mut uses);
                 }
                 VStmt::Expr(e) | VStmt::Service(_, e) | VStmt::Env(_, e, ..) => {
-                    nwalk::expr(&mut (*e).clone(), &mut uses)
+                    nwalk::visit::expr(e, &mut uses)
                 }
             }
         }
@@ -2756,8 +2774,8 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 let contract = self.ty(ty);
                 let open = self.open_provider_contract(&contract);
                 struct Functions<'a>(&'a HashSet<Span>, bool);
-                impl nwalk::Visitor for Functions<'_> {
-                    fn expr(&mut self, e: &mut n::Expr, enter: bool) {
+                impl nwalk::Visit for Functions<'_> {
+                    fn expr(&mut self, e: &n::Expr, enter: bool) {
                         if enter {
                             self.1 |= self.0.contains(&e.span.0);
                         }
@@ -2765,7 +2783,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 }
                 let mut functions = Functions(&self.pre().functions, false);
                 if !open {
-                    nwalk::expr(&mut binding.value.clone(), &mut functions);
+                    nwalk::visit::expr(&binding.value, &mut functions);
                 }
                 if open || !functions.1 {
                     self.env_type(&contract);
@@ -3665,6 +3683,7 @@ impl NativeResolver<'_, '_> {
                 value,
                 direct: false,
                 ty_vars: vec![],
+                rigid: vec![],
                 span: at_span,
             }));
             slots[at] = Some(plain(Expr {

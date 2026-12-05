@@ -192,6 +192,13 @@ it runs: `build (…)`, `lint (…)`, `test (…)`, `run (…)`, `corpus (…)`,
   nothing. The doc tests are not binaries, so they run in that build.
 - `CHECKS_BUDGET` is the budget of one shard in seconds, for the shard
   tooling; it defaults to 270.
+- `CHECKS_NETWORK_TESTS=1` also runs the tests that reach a server outside
+  the machine: `examples/http-get` (native) and `examples/io-tls` (Node) dial
+  example.com. Only the daily run sets it. A test in the gate uses only
+  servers that it starts on 127.0.0.1 (the TLS tests use a test CA: the
+  Rust one makes it, the Node one is in
+  `bindings/javascript/test/fixtures/tls`), so the network of the machine
+  does not decide whether the gate passes.
 
 ### CI on pull requests and on main
 

@@ -1,4 +1,4 @@
-// spec: 4.9, 7.1
+// spec: 4.1, 7.1
 // expect: compile-error E0501
 (
 	main

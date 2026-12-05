@@ -1,0 +1,3 @@
+(= (: call (-> [N] (, (-> (,) (<- Int N))) (<- Int (, .. N)))) (-> (, g) _ (g)))
+(= main (-> (,) _ (,)))
+// parser-error: E0107: a need that is only a row variable is written `<- N`, not `<- (..N)`
