@@ -73,39 +73,25 @@ pub fn needs(program: &Program, m: ModuleId) -> Vec<(BTreeSet<u32>, BTreeSet<u32
     let mut out = Vec::with_capacity(n);
     for start in 0..n {
         // Full needs: reached by every use.
-        let full = reach(&used, start as u32, |_, _| true);
+        let full = reach(used[start].iter().map(|&(c, _)| c), |b| {
+            used[b as usize].iter().map(|&(c, _)| c)
+        });
         // Needs: from a direct binding, only uses outside function bodies,
         // until a binding that is not direct is reached; from there on, its
-        // full needs.
-        let mut needs = BTreeSet::new();
-        let mut stack = vec![(start as u32, false)];
-        let mut seen = BTreeSet::new();
-        while let Some((b, full_mode)) = stack.pop() {
-            if !seen.insert((b, full_mode)) {
-                continue;
-            }
-            let full_mode = full_mode || !direct[b as usize];
-            for &(c, inside) in &used[b as usize] {
-                if full_mode || !inside {
-                    needs.insert(c);
-                    stack.push((c, full_mode));
-                }
-            }
-        }
+        // full needs. A state is a binding and whether its full needs are
+        // taken.
+        let step = |(b, full): (u32, bool)| {
+            let full = full || !direct[b as usize];
+            used[b as usize]
+                .iter()
+                .filter(move |&&(_, inside)| full || !inside)
+                .map(move |&(c, _)| (c, full))
+        };
+        let needs = reach(step((start as u32, false)), step)
+            .into_iter()
+            .map(|(b, _)| b)
+            .collect();
         out.push((needs, full));
-    }
-    out
-}
-
-fn reach(used: &[Vec<(u32, bool)>], start: u32, take: impl Fn(u32, bool) -> bool) -> BTreeSet<u32> {
-    let mut out = BTreeSet::new();
-    let mut stack = vec![start];
-    while let Some(b) = stack.pop() {
-        for &(c, inside) in &used[b as usize] {
-            if take(c, inside) && out.insert(c) {
-                stack.push(c);
-            }
-        }
     }
     out
 }

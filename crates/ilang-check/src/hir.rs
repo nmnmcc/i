@@ -15,6 +15,7 @@ use ilang_package::{ModuleKind, PackageId, SourceId};
 use ilang_syntax::ast::{BinOp, UnOp, resolved::Ident};
 use ilang_syntax::span::Span;
 use num_bigint::BigUint;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ModuleId(pub u32);
@@ -1148,6 +1149,54 @@ pub fn walk<'a, S: Copy>(root: Node<'a>, state: S, mut f: impl FnMut(Node<'a>, S
         children(node, |c| work.push((c, inner)));
         work[first..].reverse();
     }
+}
+
+/// The nodes of a graph reached from `roots`, the roots among them: the one
+/// search of a graph, given what each node points to.
+pub fn reach<T: Ord + Copy, I: IntoIterator<Item = T>>(
+    roots: impl IntoIterator<Item = T>,
+    mut next: impl FnMut(T) -> I,
+) -> BTreeSet<T> {
+    let mut seen = BTreeSet::new();
+    let mut work: Vec<T> = roots.into_iter().collect();
+    while let Some(node) = work.pop() {
+        if seen.insert(node) {
+            work.extend(next(node));
+        }
+    }
+    seen
+}
+
+/// The definitions that a definition refers to: for a top-level binding,
+/// every definition named in its pattern and value, inside function bodies
+/// or not; for any other definition, none.
+pub fn refers_to(p: &Program, d: DefId) -> Vec<DefId> {
+    match p.def(d).kind {
+        DefKind::Binding { binding, .. } => {
+            let b = &p.module(d.module).bindings[binding as usize].binding;
+            crate::order::references(&b.pattern, &b.value)
+                .into_iter()
+                .map(|(d, _)| d)
+                .collect()
+        }
+        DefKind::External { .. } | DefKind::Runtime { .. } | DefKind::ServiceAccessor { .. } => {
+            Vec::new()
+        }
+    }
+}
+
+/// The definitions reached from `roots` by reference ([`refers_to`]), the
+/// roots among them. A definition for which `stop` is true is in the set,
+/// but nothing is reached through it.
+pub fn reachable(
+    p: &Program,
+    roots: impl IntoIterator<Item = DefId>,
+    stop: impl Fn(DefId) -> bool,
+) -> BTreeSet<DefId> {
+    reach(
+        roots,
+        |d| if stop(d) { Vec::new() } else { refers_to(p, d) },
+    )
 }
 
 /// The names that a pattern binds, in source order.

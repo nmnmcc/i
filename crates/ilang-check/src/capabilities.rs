@@ -2,35 +2,39 @@
 
 use crate::hir::*;
 use crate::{code, order};
-use ilang_package::{Diagnostic, ModuleKind, PackageGraph};
-use std::collections::{HashSet, VecDeque};
+use ilang_package::{Diagnostic, ModuleKind, PackageGraph, PackageId};
+use std::collections::BTreeSet;
 
+/// Whether a compiler-owned operation is reached from `initial`: an
+/// `i:compiler/` declaration, or a binding of `i/syntax`.
 fn reaches_compiler(program: &Program, initial: impl IntoIterator<Item = DefId>) -> bool {
-    let mut queue: VecDeque<_> = initial.into_iter().collect();
-    let mut visited = HashSet::new();
-    while let Some(id) = queue.pop_front() {
-        if !visited.insert(id) {
-            continue;
-        }
-        match &program.def(id).kind {
-            DefKind::External { module, .. } | DefKind::Runtime { module, .. }
-                if module.starts_with("i:compiler/") =>
-            {
-                return true;
+    let syntax = |id: DefId| {
+        matches!(program.def(id).kind, DefKind::Binding { .. })
+            && program.module(id.module).path == "i/syntax"
+    };
+    reachable(program, initial, syntax)
+        .into_iter()
+        .any(|id| match &program.def(id).kind {
+            DefKind::External { module, .. } | DefKind::Runtime { module, .. } => {
+                module.starts_with("i:compiler/")
             }
-            DefKind::Binding { .. } if program.module(id.module).path == "i/syntax" => return true,
-            DefKind::Binding { binding, .. } => {
-                let b = &program.module(id.module).bindings[*binding as usize].binding;
-                queue.extend(
-                    order::references(&b.pattern, &b.value)
-                        .into_iter()
-                        .map(|(id, _)| id),
-                );
-            }
-            _ => {}
-        }
-    }
-    false
+            DefKind::Binding { .. } => syntax(id),
+            DefKind::ServiceAccessor { .. } => false,
+        })
+}
+
+/// The packages of an ordinary build: the library and those reached from
+/// the root by dependency.
+fn build_packages(graph: &PackageGraph, root: PackageId) -> BTreeSet<PackageId> {
+    let mut packages = reach([root], |p| {
+        graph.packages[p]
+            .dependencies
+            .iter()
+            .filter_map(|(_, id)| *id)
+            .collect::<Vec<_>>()
+    });
+    packages.insert(graph.library);
+    packages
 }
 
 pub fn check(program: &Program, graph: &PackageGraph, diags: &mut Vec<Diagnostic>) {
@@ -67,18 +71,7 @@ pub fn check(program: &Program, graph: &PackageGraph, diags: &mut Vec<Diagnostic
             ));
         }
     }
-    let mut packages = HashSet::from([graph.library]);
-    let mut stack = vec![root];
-    while let Some(p) = stack.pop() {
-        if packages.insert(p) {
-            stack.extend(
-                graph.packages[p]
-                    .dependencies
-                    .iter()
-                    .filter_map(|(_, id)| *id),
-            );
-        }
-    }
+    let packages = build_packages(graph, root);
     for m in &program.modules {
         if !packages.contains(&m.package) || m.kind == ModuleKind::Test {
             continue;
@@ -121,18 +114,7 @@ pub fn check_selected(
         }
     }
     let Some(root) = program.root else { return };
-    let mut packages = HashSet::from([graph.library]);
-    let mut stack = vec![root];
-    while let Some(package) = stack.pop() {
-        if packages.insert(package) {
-            stack.extend(
-                graph.packages[package]
-                    .dependencies
-                    .iter()
-                    .filter_map(|(_, id)| *id),
-            );
-        }
-    }
+    let packages = build_packages(graph, root);
     for module in &program.modules {
         if !packages.contains(&module.package) || module.kind == ModuleKind::Test {
             continue;
