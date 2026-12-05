@@ -568,10 +568,8 @@ impl Cx {
                                 self.out.services.insert(addr(e), name);
                             }
                         }
-                        n::DItem::Label(l, _) => self.error(
-                            l.span.0,
-                            "a provided service has no label: it is keyed by its type",
-                        ),
+                        // The readers take the items by `crate::needs`.
+                        n::DItem::Label(_, e) => self.expr(e),
                     }
                 }
             }

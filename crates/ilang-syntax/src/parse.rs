@@ -763,13 +763,8 @@ impl Parser<'_> {
         let mut lhs = self.pipe()?;
         while self.eat(&T::LArrow) {
             let services = self.postfix()?;
-            if let ExprKind::Data(items) = &services.kind
-                && let Some(DItem::Label(label, _)) =
-                    items.iter().find(|i| matches!(i, DItem::Label(..)))
-            {
-                let msg = "provided services have no labels: each is keyed by its own type";
-                self.diags
-                    .push(Diagnostic::new(Code::Unexpected, label.span.0, msg));
+            if let ExprKind::Data(items) = &services.kind {
+                self.diags.extend(crate::needs::check_provided(items));
             }
             lhs = Expr::new(
                 ExprKind::Provide {
@@ -1127,19 +1122,8 @@ impl Parser<'_> {
                 let ty = p.named_type()?;
                 Ok(SItem { rest, name, ty })
             })?;
-            if items.is_empty() {
-                let msg =
-                    "an empty service pattern `<- ()` is not written: leave the `<-` part out";
-                self.diags
-                    .push(Diagnostic::new(Code::BadPattern, open, msg));
-            }
-            if let Some(i) = items.iter().position(|i| i.rest)
-                && i + 1 != items.len()
-            {
-                let msg = "the rest `..name: N` is the last item of a service pattern";
-                self.diags
-                    .push(Diagnostic::new(Code::BadSpread, items[i].name.span.0, msg));
-            }
+            self.diags
+                .extend(crate::needs::check_services(&items, open));
             Some(items)
         } else {
             None

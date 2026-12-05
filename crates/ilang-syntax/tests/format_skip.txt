@@ -40,3 +40,4 @@ parse tests/spec/7/annotation_pipe_result_error.i c4adeb2e5def
 parse tests/spec/7/keyed_data_order.i fe6edcbccc45
 parse tests/spec/7/suffix_nonliteral.i 5c1462754f1e
 parse tests/spec/7/suffix_two_binders.i c45cc2e8c208
+parse tests/spec/9/service_rest_twice.i 77731dec49a4

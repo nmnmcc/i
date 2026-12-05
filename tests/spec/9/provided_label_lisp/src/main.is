@@ -1,0 +1,4 @@
+(= Clock (, (= now (-> (,) Int))))
+(= f (-> (,) (<- Int (, (: c Clock))) ((. c now))))
+(= main (-> (,) _ { (<- (f) (, (= c (Clock (= now (-> (,) _ 7)))))) (,) }))
+// parser-error: E0101: provided services have no labels: each is keyed by its own type

@@ -1,0 +1,7 @@
+# spec: 6.8, 14.3
+# expect: compile-error E0107
+# In the Lisp surface too, a service pattern has at most one rest.
+name = "spec"
+
+[dependencies]
+i = { path = "../../../../stdlib" }
