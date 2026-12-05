@@ -13,7 +13,6 @@
 	max
 	min
 	break_tie
-	lazy_break_tie
 	is_less
 	is_equal
 	is_greater
@@ -73,21 +72,23 @@ min = (a : Order, b : Order) -> Order {
 	compare(a, b) |> (Greater()) { b } & (_) { a }
 }
 
-/// Gives `with` when `order` is `Equal`, and `order` when not. It puts
-/// comparisons together: compare by the first key, and break ties by the
-/// second.
+/// Puts comparisons together: compare by the first key, and break ties by
+/// the second. It gives `order` when it is not `Equal`. For `Equal`, it is
+/// `next`, or the value of `make()`. `make` is called only for `Equal`, and
+/// only once, so the second comparison is done only when it is needed.
 ///
 /// ```i
-/// order.break_tie(int.compare(1, 1), Less)  // Less
+/// order.break_tie(int.compare(1, 1), next = order.Less())  // Less
+/// order.break_tie(int.compare(1, 2), next = order.Greater())  // Less
+/// order.break_tie(int.compare(1, 1), make = () { string.compare("a", "b") })  // Less
 /// ```
-break_tie = (in : Order, with : Order) -> Order {
-	in |> (Equal()) { with } & (_) { in }
-}
-
-/// Like `break_tie`, but `with` is only called when it is needed.
-lazy_break_tie = <N>(in : Order, with : () <- N -> Order) -> Order {
-	in |> (Equal()) { with() } & (_) { in }
-}
+break_tie =
+	(order : Order, next = next : Order) -> Order {
+		order |> (Equal()) { next } & (_) { order }
+	}
+	& <N>(order : Order, make = make : () <- N -> Order) -> Order {
+		order |> (Equal()) { make() } & (_) { order }
+	}
 
 /// `True` for `Less`.
 is_less = (order : Order) -> Bool { order == Less() }

@@ -1,4 +1,4 @@
-# spec: 4.9, 6.7
+# spec: 4.1, 6.7
 # expect: pass
 name = "spec"
 

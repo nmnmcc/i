@@ -163,7 +163,7 @@ pub fn resolve_with_types(
                     .find(|p| p.source.0 == origin.source)
                     .and_then(|p| p.scoped.as_ref())
                     .and_then(|s| transaction.location.and_then(|(_, span)| s.origin(span)))
-                    .map_or_else(Vec::new, |o| o.call_chain.clone()),
+                    .map_or_else(Vec::new, |o| o.call_chain.to_vec()),
                 at: at.clone(),
                 origin: origin.clone(),
                 ordinal: ordinal as u32,

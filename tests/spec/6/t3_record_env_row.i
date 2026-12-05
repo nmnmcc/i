@@ -1,4 +1,4 @@
-// spec: 4.9, 9.2
+// spec: 4.1, 9.2
 // expect: compile-error E0228
 
 // A written need has each service once, also in the type of a field: the

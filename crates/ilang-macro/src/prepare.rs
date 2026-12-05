@@ -162,33 +162,14 @@ pub(crate) fn import_indices(
             continue;
         }
         let module = &parsed[index];
-        let package = &graph.packages[module.package];
         for import in &module.ast.imports {
             let first = import
                 .path
                 .first()
                 .expect("parser guarantees a nonempty import path");
-            let id = if first.name == package.name {
-                Some(module.package)
-            } else {
-                package
-                    .dependencies
-                    .iter()
-                    .find(|(name, _)| *name == first.name)
-                    .and_then(|(_, id)| *id)
-                    .or_else(|| {
-                        (module.kind == ilang_package::ModuleKind::Test)
-                            .then(|| {
-                                package
-                                    .dev_dependencies
-                                    .iter()
-                                    .find(|(name, _)| *name == first.name)
-                                    .and_then(|(_, id)| *id)
-                            })
-                            .flatten()
-                    })
-            };
-            let Some(id) = id else {
+            let target =
+                ilang_check::import_module(graph, module.package, module.kind, &import.path);
+            let Some((id, path)) = target else {
                 errors.push(Diagnostic::error(
                     ilang_check::code::UNKNOWN_PACKAGE,
                     Some(module.source),
@@ -210,14 +191,6 @@ pub(crate) fn import_indices(
                 ));
                 continue;
             };
-            let tail = import
-                .path
-                .iter()
-                .skip(1)
-                .map(|part| part.name.as_str())
-                .collect::<Vec<_>>()
-                .join("/");
-            let path = format!("{}/{tail}", graph.packages[id].name);
             let Some(target) = parsed.iter().position(|p| {
                 p.package == id && p.path == path && p.kind != ilang_package::ModuleKind::Prelude
             }) else {

@@ -888,17 +888,10 @@ pub struct ExpansionError {
     pub at: Syntax,
 }
 
-/// Validate the authority and datum restrictions on one macro result.
-/// The inputs must be the syntax arguments of that run. Mark changes preserve
-/// node origins; rebuilding even an identical attribute does not.
-pub fn validate_expansion(result: &Syntax, arguments: &[Syntax]) -> Result<(), SyntaxError> {
-    validate_expansion_at(result, arguments).map_err(|error| SyntaxError {
-        message: error.message,
-        span: error.at.span(),
-    })
-}
-
-/// [`validate_expansion`], reporting the offending node itself.
+/// Validate the authority and datum restrictions on one macro result, and
+/// give the offending node. The inputs must be the syntax arguments of that
+/// run. Mark changes preserve node origins; rebuilding even an identical
+/// attribute does not.
 pub fn validate_expansion_at(result: &Syntax, arguments: &[Syntax]) -> Result<(), ExpansionError> {
     use std::collections::{HashMap, HashSet};
     fn restricted(s: &Syntax) -> Option<&str> {
