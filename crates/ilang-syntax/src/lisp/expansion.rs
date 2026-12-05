@@ -1,41 +1,5 @@
-//! Per-expansion mark and depth management for syntax macro runs.
-use super::syntax::{Syntax, SyntaxError, flip_mark_all, validate_expansion};
-
-/// One expansion session owns its fresh marks and counts nested results.
-#[derive(Default)]
-pub struct ExpansionSession {
-    next_mark: u64,
-    depth: u16,
-}
-
-impl ExpansionSession {
-    /// Run a macro, validate and mark its result, then expand that result.
-    /// The continuation remains inside this run's expansion depth.
-    pub fn run(
-        &mut self,
-        arguments: &[Syntax],
-        call: &Syntax,
-        execute: impl FnOnce(&[Syntax], u64) -> Result<Syntax, SyntaxError>,
-        expand_result: impl FnOnce(&mut Self, Syntax) -> Result<Syntax, SyntaxError>,
-    ) -> Result<Syntax, SyntaxError> {
-        if self.depth == 256 {
-            return Err(SyntaxError {
-                message: "macro expansion exceeds depth 256".into(),
-                span: call.span(),
-            });
-        }
-        let mark = self.next_mark;
-        self.next_mark = mark.checked_add(1).expect("macro mark space exhausted");
-        let marked = flip_mark_all(arguments, mark);
-        self.depth += 1;
-        let result = execute(&marked, mark).and_then(|result| {
-            validate_expansion(&result, &marked)?;
-            expand_result(self, result.flip_mark(mark))
-        });
-        self.depth -= 1;
-        result
-    }
-}
+//! The written interface of syntax macros and the matching of call arguments.
+use super::syntax::{Syntax, SyntaxError};
 
 /// One ordinary parameter-data shape of a macro implementation.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -164,7 +128,7 @@ use crate::ast::{
     Attribute, Binding, ExprKind, Function, Item, ItemKind, Module, PatternKind, TItem, Type,
     TypeKind,
 };
-use crate::walk::{self, Visitor};
+use crate::walk::{self, Visit};
 
 fn is_macro(a: &Attribute) -> bool {
     a.module.is_none() && a.name.name == "macro"
@@ -194,13 +158,13 @@ pub fn clause_block(fs: &[Function]) -> bool {
 
 fn has_hole(ty: &Type) -> bool {
     struct Holes(bool);
-    impl Visitor for Holes {
-        fn ty(&mut self, t: &mut Type, _: bool) {
+    impl Visit for Holes {
+        fn ty(&mut self, t: &Type, _: bool) {
             self.0 |= matches!(t.kind, TypeKind::Hole);
         }
     }
     let mut holes = Holes(false);
-    walk::ty(&mut ty.clone(), &mut holes);
+    walk::visit::ty(ty, &mut holes);
     holes.0
 }
 

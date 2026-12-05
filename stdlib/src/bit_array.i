@@ -4,14 +4,13 @@
 //// that count bytes say so. The `base16` and `base64` functions work on
 //// whole bytes: they first fill the last byte with zero bits.
 ////
-//// Decoding text raises `BitArrayError`, whose `offset` is a UTF-8 byte
-//// offset into the text. `to_string` and `slice` keep `()`, because the
-//// decoder or the bounds name the failure and there is no useful position
-//// to report.
+//// Every failure raises one `BitArrayError` through `Fail(BitArrayError)`:
+//// the name of the function, its input, and a `BitProblem` that says what
+//// is wrong. A problem with a place in the input (`InvalidUtf8`,
+//// `BadEncoding`) has its byte offset; the others have no data.
 ////
 //// Stability: stable. Since: 1.0.0.
 (
-	i/fail
 	i/core
 	order = (Order, Less, Equal, Greater) = i/order
 )
@@ -20,6 +19,7 @@
 	from_string
 	to_string
 	BitArrayError(..)
+	BitProblem(..)
 	is_utf8
 	bit_size
 	byte_size
@@ -29,7 +29,6 @@
 	starts_with
 	pad_to_bytes
 	compare
-	inspect
 	base16_encode
 	base16_decode
 	base64_encode
@@ -41,20 +40,97 @@
 /// The UTF-8 bytes of a string.
 from_string = (string : String) -> BitArray { <<string:utf8>> }
 
-/// A failure to read bytes from text. `offset` is a UTF-8 byte offset into
-/// the text: the first byte that cannot be used, the start of a group that
-/// cannot be completed, or the end of base 16 text with a missing digit.
-/// `reason` is one of:
+Bounds = ()
+InvalidUtf8 = (offset = Int)
+BadEncoding = (offset = Int)
+Unaligned = ()
+/// What is wrong in a failed operation of `i/bit_array`:
 ///
-/// - `"invalid digit"`: a base 16 character that is not a hex digit.
-/// - `"missing digit"`: base 16 text with an odd number of digits.
-/// - `"invalid character"`: a base 64 character outside its alphabet.
-/// - `"incomplete group"`: base 64 text that ends part-way through a group.
-/// - `"bad padding"`: base 64 `=` in the wrong place or a wrong length.
-BitArrayError = (offset = Int, reason = String)
+/// - `Bounds`: `slice` was asked for bytes that are not all in the bit
+///   array.
+/// - `InvalidUtf8(offset)`: `to_string` found bytes that are not correct
+///   UTF-8. `offset` is the byte offset of the first sequence that is not.
+/// - `BadEncoding(offset)`: a decoder found text that is not in its
+///   encoding: a character outside its alphabet, a missing base 16 digit,
+///   base 64 text that ends part-way through a group, or `=` in the wrong
+///   place. `offset` is the UTF-8 byte offset of the first byte that cannot
+///   be used, the start of a group that cannot be completed, or the end of
+///   base 16 text with a missing digit.
+/// - `Unaligned`: `to_string` was given bits that are not whole bytes.
+BitProblem = Bounds | InvalidUtf8 | BadEncoding | Unaligned
 
-_to_string_result = (bits : BitArray) -> Result(String, ()) {
-	core.bit_array_to_string(bits)
+/// A failed operation of `i/bit_array`: the name of the function, its input
+/// (the text for a decoder, and else the arguments as `core.inspect` writes
+/// them), and what is wrong.
+BitArrayError = (operation = String, input = String, reason = BitProblem)
+
+// The value of `result`, or its problem raised as a `BitArrayError`.
+checked = <A>(
+	operation : String,
+	input : String,
+	result : Result(A, BitProblem)
+) <- (error : Fail(BitArrayError)) -> A {
+	result |>
+		(Ok(value)) { value }
+		& (Error(reason)) {
+			error.raise(
+				BitArrayError(
+					operation = operation,
+					input = input,
+					reason = reason,
+				),
+			)
+		}
+}
+
+_to_string_result = (bits : BitArray) -> Result(String, BitProblem) {
+	core.bit_array_to_string(bits) |>
+		(Ok(text)) { Ok(text) }
+		& (Error(_)) {
+			{ core.bit_size(bits) % 8 == 0 } |>
+				(True()) { Error(InvalidUtf8(offset = utf8_error(bits, 0))) }
+				& (False()) { Error(Unaligned()) }
+		}
+}
+
+// The byte offset of the first UTF-8 sequence in whole bytes that is not
+// correct (RFC 3629), counting from `at`, or the end when all are correct.
+utf8_error = (bytes : BitArray, at : Int) -> Int {
+	bytes |>
+		(<<>>) { at }
+		& (<<a, rest:bytes>> ? a < 128) { utf8_error(rest, at + 1) }
+		& (<<a, b, rest:bytes>> ? within(a, 194, 223) && follows(b)) {
+			utf8_error(rest, at + 2)
+		}
+		& (<<a, b, c, rest:bytes>> ? second_of_three(a, b) && follows(c)) {
+			utf8_error(rest, at + 3)
+		}
+		& (
+			<<a, b, c, d, rest:bytes>>
+			? second_of_four(a, b) && follows(c) && follows(d)
+		) { utf8_error(rest, at + 4) }
+		& (_) { at }
+}
+
+within = (x : Int, low : Int, high : Int) -> Bool { x >= low && x <= high }
+
+// A continuation byte, 0x80 to 0xBF.
+follows = (x : Int) -> Bool { within(x, 128, 191) }
+
+// The first two bytes of a correct three-byte sequence: no overlong form
+// after 0xE0 and no surrogate after 0xED.
+second_of_three = (a : Int, b : Int) -> Bool {
+	{ a == 224 && within(b, 160, 191) } ||
+		{ { within(a, 225, 236) || within(a, 238, 239) } && follows(b) } ||
+		{ a == 237 && within(b, 128, 159) }
+}
+
+// The first two bytes of a correct four-byte sequence: no overlong form
+// after 0xF0 and nothing above U+10FFFF after 0xF4.
+second_of_four = (a : Int, b : Int) -> Bool {
+	{ a == 240 && within(b, 144, 191) } ||
+		{ within(a, 241, 243) && follows(b) } ||
+		{ a == 244 && within(b, 128, 143) }
 }
 
 /// `True` when the bits are whole bytes of correct UTF-8.
@@ -98,17 +174,17 @@ reverse = <A>(list : List(A)) -> List(A) {
 
 _slice_result = (from : BitArray, at : Int, take : Int) -> Result(
 	BitArray,
-	(),
+	BitProblem,
 ) {
 	(start, length) = { take < 0 } |>
 		(True()) { (at + take, -take) }
 		& (False()) { (at, take) }
 	{ start < 0 || { start + length } * 8 > core.bit_size(from) } |>
-		(True()) { Error(()) }
+		(True()) { Error(Bounds()) }
 		& (False()) {
 			from |>
 				(<<_:bytes(start), part:bytes(length), _:bits>>) { Ok(part) }
-				& (_) { Error(()) }
+				& (_) { Error(Bounds()) }
 		}
 }
 
@@ -159,13 +235,6 @@ int_order = (a : Int, b : Int) -> Order {
 		}
 }
 
-/// The text form of the bit array.
-///
-/// ```i
-/// bit_array.inspect(<<1, 2:u2>>)  // "<<1, 2:u2>>"
-/// ```
-inspect = (bits : BitArray) -> String { core.inspect(bits) }
-
 hex_digits = "0123456789ABCDEF"
 
 char_at = (alphabet : String, i : Int) -> String {
@@ -209,7 +278,7 @@ hex_value = (byte : Int) -> Int {
 		}
 }
 
-_base16_decode_result = (input : String) -> Result(BitArray, BitArrayError) {
+_base16_decode_result = (input : String) -> Result(BitArray, BitProblem) {
 	go = (rest, acc, at) {
 		rest |>
 			(<<>>) { Ok(concat(reverse(acc))) }
@@ -220,37 +289,20 @@ _base16_decode_result = (input : String) -> Result(BitArray, BitArrayError) {
 					(True()) { go(more, [<<{ x * 16 + y }>>, ..acc], at + 2) }
 					& (False()) {
 						Error(
-							BitArrayError(
+							BadEncoding(
 								offset = { x < 0 } |>
 									(True()) { at }
 									& (False()) { at + 1 },
-								reason = "invalid digit",
 							),
 						)
 					}
 			}
 			& (<<a>>) {
 				{ hex_value(a) >= 0 } |>
-					(True()) {
-						Error(
-							BitArrayError(
-								offset = at + 1,
-								reason = "missing digit",
-							),
-						)
-					}
-					& (False()) {
-						Error(
-							BitArrayError(
-								offset = at,
-								reason = "invalid digit",
-							),
-						)
-					}
+					(True()) { Error(BadEncoding(offset = at + 1)) }
+					& (False()) { Error(BadEncoding(offset = at)) }
 			}
-			& (_) {
-				Error(BitArrayError(offset = at, reason = "invalid digit"))
-			}
+			& (_) { Error(BadEncoding(offset = at)) }
 	}
 	go(<<input:utf8>>, [], 0)
 }
@@ -283,20 +335,32 @@ encode64 = (bits : BitArray, alphabet : String, padding : Bool) -> String {
 }
 
 /// The bytes in base 64 (RFC 4648), with `+` and `/`. With `padding`, `=`
-/// is put at the end to make the length a multiple of 4.
+/// is put at the end to make the length a multiple of 4; with no `padding`
+/// argument, it is put there.
 ///
 /// ```i
-/// bit_array.base64_encode(<<"hi":utf8>>, True())  // "aGk="
+/// bit_array.base64_encode(<<"hi":utf8>>)  // "aGk="
+/// bit_array.base64_encode(<<"hi":utf8>>, False())  // "aGk"
 /// ```
-base64_encode = (input : BitArray, padding : Bool) -> String {
-	encode64(input, standard, padding)
-}
+base64_encode =
+	(input : BitArray) -> String { encode64(input, standard, True()) }
+	& (input : BitArray, padding : Bool) -> String {
+		encode64(input, standard, padding)
+	}
 
 /// Like `base64_encode`, with `-` and `_` in the place of `+` and `/`, so
-/// that the text may be used in a URL.
-base64_url_encode = (input : BitArray, padding : Bool) -> String {
-	encode64(input, url_safe, padding)
-}
+/// that the text may be used in a URL. With no `padding` argument, `=` is
+/// put at the end.
+///
+/// ```i
+/// bit_array.base64_url_encode(<<255, 254>>)  // "__4="
+/// bit_array.base64_url_encode(<<255, 254>>, False())  // "__4"
+/// ```
+base64_url_encode =
+	(input : BitArray) -> String { encode64(input, url_safe, True()) }
+	& (input : BitArray, padding : Bool) -> String {
+		encode64(input, url_safe, padding)
+	}
 
 // The value of a base 64 character, or -1. `62` and `63` are the characters
 // for 62 and 63 in this alphabet.
@@ -337,7 +401,7 @@ first_invalid = (a : Int, b : Int, c : Int, d : Int, at : Int) -> Int {
 
 decode64 = (input : String, c62 : Int, c63 : Int) -> Result(
 	BitArray,
-	BitArrayError,
+	BitProblem,
 ) {
 	v = (byte) { value64(byte, c62, c63) }
 	ok = (a, b) { a >= 0 && b >= 0 }
@@ -352,10 +416,7 @@ decode64 = (input : String, c62 : Int, c63 : Int) -> Result(
 					}
 					& (False()) {
 						Error(
-							BitArrayError(
-								offset = first_invalid(w, x, y, z, at),
-								reason = "invalid character",
-							),
+							BadEncoding(offset = first_invalid(w, x, y, z, at)),
 						)
 					}
 			}
@@ -368,10 +429,7 @@ decode64 = (input : String, c62 : Int, c63 : Int) -> Result(
 					}
 					& (False()) {
 						Error(
-							BitArrayError(
-								offset = first_invalid(w, x, y, 0, at),
-								reason = "invalid character",
-							),
+							BadEncoding(offset = first_invalid(w, x, y, 0, at)),
 						)
 					}
 			}
@@ -383,119 +441,89 @@ decode64 = (input : String, c62 : Int, c63 : Int) -> Result(
 					}
 					& (False()) {
 						Error(
-							BitArrayError(
-								offset = first_invalid(w, x, 0, 0, at),
-								reason = "invalid character",
-							),
+							BadEncoding(offset = first_invalid(w, x, 0, 0, at)),
 						)
 					}
 			}
-			& (<<61, _:bytes>>) {
-				Error(BitArrayError(offset = at, reason = "bad padding"))
-			}
-			& (<<_, 61, _:bytes>>) {
-				Error(BitArrayError(offset = at + 1, reason = "bad padding"))
-			}
-			& (<<_, _, 61, _:bytes>>) {
-				Error(BitArrayError(offset = at + 2, reason = "bad padding"))
-			}
-			& (<<_, _, _, 61, _:bytes>>) {
-				Error(BitArrayError(offset = at + 3, reason = "bad padding"))
-			}
+			& (<<61, _:bytes>>) { Error(BadEncoding(offset = at)) }
+			& (<<_, 61, _:bytes>>) { Error(BadEncoding(offset = at + 1)) }
+			& (<<_, _, 61, _:bytes>>) { Error(BadEncoding(offset = at + 2)) }
+			& (<<_, _, _, 61, _:bytes>>) { Error(BadEncoding(offset = at + 3)) }
 			& (<<a>>) {
 				{ v(a) < 0 } |>
-					(True()) {
-						Error(
-							BitArrayError(
-								offset = at,
-								reason = "invalid character",
-							),
-						)
-					}
-					& (False()) {
-						Error(
-							BitArrayError(
-								offset = at,
-								reason = "incomplete group",
-							),
-						)
-					}
+					(True()) { Error(BadEncoding(offset = at)) }
+					& (False()) { Error(BadEncoding(offset = at)) }
 			}
-			& (_) { Error(BitArrayError(offset = at, reason = "bad padding")) }
+			& (_) { Error(BadEncoding(offset = at)) }
 	}
 	go(<<input:utf8>>, [], 0)
 }
 
-_base64_decode_result = (encoded : String) -> Result(BitArray, BitArrayError) {
+_base64_decode_result = (encoded : String) -> Result(BitArray, BitProblem) {
 	decode64(encoded, 43, 47)
 }
 
-_base64_url_decode_result = (encoded : String) -> Result(
-	BitArray,
-	BitArrayError,
-) { decode64(encoded, 45, 95) }
+_base64_url_decode_result = (encoded : String) -> Result(BitArray, BitProblem) {
+	decode64(encoded, 45, 95)
+}
 
-/// The string, when the bits are whole bytes of correct UTF-8; otherwise
-/// raises `()`, because the UTF-8 decoder reports only success or failure
-/// and there is no position to report.
+/// The string, when the bits are whole bytes of correct UTF-8. Bits that
+/// are not whole bytes raise `Unaligned`, and bytes that are not correct
+/// UTF-8 raise `InvalidUtf8` with the offset of the first wrong sequence.
 ///
 /// ```i
 /// fail.catch(() { bit_array.to_string(<<104, 105>>) })  // Ok("hi")
-/// fail.catch(() { bit_array.to_string(<<255>>) })       // Error(())
+/// fail.catch(() { bit_array.to_string(<<104, 255>>) })  // Error(BitArrayError(input = "<<104, 255>>", operation = "to_string", reason = InvalidUtf8(offset = 1)))
 /// ```
-///
-/// Reports failure through `Fail(())`.
 to_string = (bits : BitArray) -> String {
-	fail.from_result(_to_string_result(bits))
+	checked("to_string", core.inspect(bits), _to_string_result(bits))
 }
 
 /// `take` bytes from byte `position`, counting from 0. A negative `take`
-/// takes the bytes before `position`. Raises `()` when they are not all in
-/// the bit array, because the bounds are the whole failure and there is no
-/// text position to report.
+/// takes the bytes before `position`. Bytes that are not all in the bit
+/// array raise `Bounds`.
 ///
 /// ```i
-/// fail.catch(() { bit_array.slice(<<1, 2, 3, 4>>, 1, 2) })   // Ok(<<2, 3>>)
+/// fail.catch(() { bit_array.slice(<<1, 2, 3, 4>>, 1, 2) })  // Ok(<<2, 3>>)
 /// fail.catch(() { bit_array.slice(<<1, 2, 3, 4>>, 3, -2) })  // Ok(<<2, 3>>)
 /// ```
-///
-/// Reports failure through `Fail(())`.
 slice = (from : BitArray, at : Int, take : Int) -> BitArray {
-	fail.from_result(_slice_result(from, at, take))
+	checked(
+		"slice",
+		core.inspect((from, at, take)),
+		_slice_result(from, at, take),
+	)
 }
 
 /// Reads base 16 text: two hex digits, upper or lower case, for each byte.
-/// Any other text raises `BitArrayError`, which gives the offset and the
-/// reason.
+/// Any other text raises `BadEncoding` with the byte offset.
 ///
 /// ```i
 /// fail.catch(() { bit_array.base16_decode("ff01") })  // Ok(<<255, 1>>)
-/// fail.catch(() { bit_array.base16_decode("zz") })    // Error(BitArrayError(offset = 0, reason = "invalid digit"))
+/// fail.catch(() { bit_array.base16_decode("zz") })  // Error(BitArrayError(input = "zz", operation = "base16_decode", reason = BadEncoding(offset = 0)))
 /// ```
-///
-/// Reports failure through `Fail(BitArrayError)`.
 base16_decode = (input : String) -> BitArray {
-	fail.from_result(_base16_decode_result(input))
+	checked("base16_decode", input, _base16_decode_result(input))
 }
 
 /// Reads base 64 text (RFC 4648), with `+` and `/`. The `=` padding at the
-/// end may be there or not. Any other text raises `BitArrayError`, which
-/// gives the offset and the reason.
+/// end may be there or not. Any other text raises `BadEncoding` with the
+/// byte offset.
 ///
 /// ```i
 /// fail.catch(() { bit_array.base64_decode("aGk=") })  // Ok(<<104, 105>>)
-/// fail.catch(() { bit_array.base64_decode("aGk") })   // Ok(<<104, 105>>)
-/// fail.catch(() { bit_array.base64_decode("!") })     // Error(BitArrayError(offset = 0, reason = "invalid character"))
+/// fail.catch(() { bit_array.base64_decode("aGk") })  // Ok(<<104, 105>>)
+/// fail.catch(() { bit_array.base64_decode("!") })  // Error(BitArrayError(input = "!", operation = "base64_decode", reason = BadEncoding(offset = 0)))
 /// ```
-///
-/// Reports failure through `Fail(BitArrayError)`.
 base64_decode = (encoded : String) -> BitArray {
-	fail.from_result(_base64_decode_result(encoded))
+	checked("base64_decode", encoded, _base64_decode_result(encoded))
 }
 
 /// Like `base64_decode`, with `-` and `_` in the place of `+` and `/`.
 ///
-/// Reports failure through `Fail(BitArrayError)`.
+/// ```i
+/// fail.catch(() { bit_array.base64_url_decode("__4") })  // Ok(<<255, 254>>)
+/// ```
 base64_url_decode = (encoded : String) -> BitArray {
-	fail.from_result(_base64_url_decode_result(encoded))
+	checked("base64_url_decode", encoded, _base64_url_decode_result(encoded))
 }

@@ -143,4 +143,29 @@ identical Wasm
 
 Identical local builds at one optimization level do not establish identical bytes across compiler versions, platforms, or levels. Macros have controlled compile-time services, fresh state per run, and portable `hash`; reuse requires identical inputs. Checked dependencies support repeatability without guaranteeing identical native executables across environments; release timestamps and archive normalization have separate rules in `docs/release.md`.
 
+## Interface files
+
+`i interface` writes the public interface of a package to a file: every export with its type, its needs and its errors, the constructors and fields that are exported, what the host must give, and the stability mark of each export. It changes nothing in the package.
+
+```sh
+i interface --version 1.0.0 --output interface-1.0.0.json
+```
+
+```text
+wrote the interface of guide_build 1.0.0 to interface-1.0.0.json
+```
+
+Later, `--against` compares the package with that file. It lists each change, and says the smallest version step that the changes need: a removed or changed export needs a new major version, a new export a new minor version, and no change a patch version.
+
+```sh
+i interface --against interface-1.0.0.json
+```
+
+```text
+the public interface is the same as in 1.0.0
+nothing changed since 1.0.0, so a new patch version is enough: 1.0.1
+```
+
+With `--version`, the command fails when that version is not a big enough step. The comparison is the one that `i publish` makes with the newest tag, so a file and a tag give the same answer. A stability mark is a line of the documentation of a module (`////`) or of one of its items (`///`), as `Stability: stable. Since: 1.0.0.` or `Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md.`; an export has the mark of its item, or else the mark of its module. An export that was stable and is not stable now needs a new major version too.
+
 [Lock records](/docs/standard/generated/chapter-2#section-2-8) · [Macro inputs](/docs/standard/generated/chapter-14#section-14-9) · [Compiler development](/docs/contributing/building-and-testing)

@@ -30,11 +30,21 @@
 )
 
 /// Ends the computation with `error`, through the current `Fail`.
+///
+/// ```i
+/// fail.catch(() { fail.raise("no") })  // Error("no")
+/// ```
 raise = <E>(error : E) <- (handler : Fail(E)) -> Never { handler.raise(error) }
 
 /// Gives `Ok(value)` when `body` ends with `value`, or `Error(error)` for the
 /// first `error` it raises through `Fail(E)`. It does not take `Assert`
-/// failures or a stop.
+/// failures or a stop. `body` is called once, and the needs of `body` other
+/// than `Fail(E)` are the needs of `catch`.
+///
+/// ```i
+/// fail.catch(() { 1 + 1 })  // Ok(2)
+/// fail.catch(() { [1, fail.raise("no")] })  // Error("no")
+/// ```
 catch = <A, E, N>(body : () <- (Fail(E), ..N) -> A) -> Result(A, E) {
 	control.boundary((b) {
 		Ok(body()) <- (
@@ -45,11 +55,22 @@ catch = <A, E, N>(body : () <- (Fail(E), ..N) -> A) -> Result(A, E) {
 
 /// The value of an `Ok`. For `Error(x)`, raises `x`: the way back from a
 /// stored outcome to `Fail(E)`.
+///
+/// ```i
+/// fail.catch(() { fail.from_result(Ok(1)) + 1 })  // Ok(2)
+/// fail.catch(() { fail.from_result(Error("bad")) })  // Error("bad")
+/// ```
 from_result = <A, E>(result : Result(A, E)) -> A {
 	result |> (Ok(value)) { value } & (Error(error)) { raise(error) }
 }
 
-/// Changes the errors.
+/// Changes the errors that `body` raises with `with`, and raises the new
+/// error. A value of `body` comes through as it is.
+///
+/// ```i
+/// fail.catch(() { fail.map_error(() { fail.raise(1) }, (n) { n + 1 }) })  // Error(2)
+/// fail.catch(() { fail.map_error(() { 5 }, (n) { n + 1 }) })  // Ok(5)
+/// ```
 map_error : <A, E, N, E2>(() <- (Fail(E), ..N) -> A, (E) <- N -> E2) <- (
 	Fail(E2),
 	..N,

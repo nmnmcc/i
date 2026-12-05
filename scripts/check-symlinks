@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Check that every committed symbolic link points into the repository.
+
+Git keeps a symbolic link as the text of its target. A link to an absolute
+path, or one that goes up out of the repository with `..`, points at
+something on the machine where it was made (a Nix store path, a node_modules
+folder in /tmp), and nowhere on another one. A tool such as `npm ci` then
+puts a folder in its place, and git sees that as a change. A build output
+link of that sort goes in .gitignore, not in git.
+"""
+import argparse
+import posixpath
+import subprocess
+import sys
+from pathlib import Path
+
+
+def links(root):
+    """Yield (path, target) for each symbolic link in the git index."""
+    listing = subprocess.run(['git', 'ls-files', '-s', '-z'], cwd=root,
+                             capture_output=True, check=True).stdout
+    for entry in filter(None, listing.split(b'\0')):
+        info, path = entry.split(b'\t', 1)
+        mode, blob, _ = info.split()
+        if mode == b'120000':
+            target = subprocess.run(['git', 'cat-file', 'blob', blob.decode()], cwd=root,
+                                    capture_output=True, check=True).stdout
+            yield path.decode(), target.decode()
+
+
+def outside(path, target):
+    """True when target, read from the folder of path, leaves the repository."""
+    if posixpath.isabs(target):
+        return True
+    resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+    return resolved == '..' or resolved.startswith('../')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('--root', type=Path, default=Path(__file__).resolve().parents[1])
+    root = parser.parse_args().root
+    found = list(links(root))
+    errors = [f'{path} -> {target}' for path, target in found if outside(path, target)]
+    for error in errors:
+        print(f'check-symlinks: {error}: the link points out of the repository; '
+              'take it out of git (git rm --cached) and put it in .gitignore', file=sys.stderr)
+    print(f'check-symlinks: {len(found)} links, {len(errors)} out of the repository.')
+    return 1 if errors else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

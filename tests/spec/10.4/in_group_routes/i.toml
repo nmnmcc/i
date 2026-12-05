@@ -1,4 +1,4 @@
-# spec: 10.4
+# spec: 9.7
 # expect: pass
 # host-boundary §5.3: `in_group(g)` makes `g` the group of a start in the
 # body, including one in a wrapper; closing `g` cancels it, and a start

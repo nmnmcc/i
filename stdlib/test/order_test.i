@@ -90,55 +90,57 @@ test("reverse_test", () {
 })
 
 test("break_tie_eq_lt_test", () {
-	assert(order.break_tie(Equal(), Less()) == Less())
+	assert(order.break_tie(Equal(), next = Less()) == Less())
 	()
 })
 
 test("break_tie_eq_gt_test", () {
-	assert(order.break_tie(Equal(), Greater()) == Greater())
+	assert(order.break_tie(Equal(), next = Greater()) == Greater())
 	()
 })
 
 test("break_tie_eq_eq_test", () {
-	assert(order.break_tie(Equal(), Equal()) == Equal())
+	assert(order.break_tie(Equal(), next = Equal()) == Equal())
 	()
 })
 
 test("break_tie_gt_lt_test", () {
-	assert(order.break_tie(Greater(), Less()) == Greater())
+	assert(order.break_tie(Greater(), next = Less()) == Greater())
 	()
 })
 
 test("break_tie_lt_gt_test", () {
-	assert(order.break_tie(Less(), Greater()) == Less())
+	assert(order.break_tie(Less(), next = Greater()) == Less())
 	()
 })
 
 test("lazy_break_tie_eq_lt_test", () {
-	assert(order.lazy_break_tie(Equal(), () { Less() }) == Less())
+	assert(order.break_tie(Equal(), make = () { Less() }) == Less())
 	()
 })
 
 test("lazy_break_tie_eq_gt_test", () {
-	assert(order.lazy_break_tie(Equal(), () { Greater() }) == Greater())
+	assert(order.break_tie(Equal(), make = () { Greater() }) == Greater())
 	()
 })
 
 test("lazy_break_tie_eq_eq_test", () {
-	assert(order.lazy_break_tie(Equal(), () { Equal() }) == Equal())
+	assert(order.break_tie(Equal(), make = () { Equal() }) == Equal())
 	()
 })
 
 test("lazy_break_tie_gt_lazy_test", () {
 	assert(
-		order.lazy_break_tie(Greater(), () { panic("unreachable") }) ==
+		order.break_tie(Greater(), make = () { panic("unreachable") }) ==
 			Greater(),
 	)
 	()
 })
 
 test("lazy_break_tie_lt_lazy_test", () {
-	assert(order.lazy_break_tie(Less(), () { panic("unreachable") }) == Less())
+	assert(
+		order.break_tie(Less(), make = () { panic("unreachable") }) == Less(),
+	)
 	()
 })
 
@@ -170,7 +172,7 @@ test("reverse_sort_test", () {
 test("break_tie_sort_test", () {
 	people = [("b", 2), ("a", 2), ("c", 1)]
 	by_age_then_name = (x : (String, Int), y : (String, Int)) {
-		order.break_tie(int.compare(x.1, y.1), string.compare(x.0, y.0))
+		order.break_tie(int.compare(x.1, y.1), next = string.compare(x.0, y.0))
 	}
 	assert(
 		list.sort(people, by_age_then_name) == [("c", 1), ("a", 2), ("b", 2)],

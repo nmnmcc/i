@@ -151,6 +151,9 @@ pub(crate) struct Checker<'a> {
     pub(super) recovery: bool,
     /// The solver variable of each type variable written in an annotation.
     pub tyvars: HashMap<TyVarId, Ty>,
+    /// The rigid types made for written type parameters, and their
+    /// parameters.
+    rigid_params: HashMap<super::V, TyVarId>,
     row_value_allowed: bool,
     row_lacks: HashMap<super::V, Vec<TypeRef>>,
     row_supplies: HashMap<(ModuleId, Span), super::V>,
@@ -262,6 +265,7 @@ impl<'a> Checker<'a> {
             reads: super::value_types::Reads::default(),
             recovery: false,
             tyvars: HashMap::new(),
+            rigid_params: HashMap::new(),
             row_value_allowed: false,
             row_lacks: HashMap::new(),
             row_supplies: HashMap::new(),
@@ -340,7 +344,7 @@ impl<'a> Checker<'a> {
                 if let Some((ty, ty_vars)) = declared {
                     self.check_places(ty, Pol::Pos, 0);
                     self.s.level = 1;
-                    self.new_tyvars(ty_vars);
+                    self.new_tyvars(ty_vars, &[]);
                     let t = self.conv(ty, &HashMap::new());
                     self.s.level = 0;
                     let id = DefId {
@@ -578,6 +582,7 @@ impl<'a> Checker<'a> {
         let direct = group.iter().all(|b| p.binding(*b).binding.direct);
         self.s.level = u32::from(direct);
         self.group_level = Some(self.s.level);
+        let outside = self.s.vars.len();
         let mut holders = Vec::new();
         self.group_defs = group
             .iter()
@@ -595,7 +600,7 @@ impl<'a> Checker<'a> {
         for b in group {
             self.set_module(b.module);
             let binding = &p.binding(*b).binding;
-            self.new_tyvars(&binding.ty_vars);
+            self.new_tyvars(&binding.ty_vars, &self.rigid_params(binding));
             self.own_known(binding);
         }
         let mut knowns = Vec::new();
@@ -611,6 +616,7 @@ impl<'a> Checker<'a> {
             knowns.push(k);
             let before = self.diags.len();
             self.fit(&binding.pattern, &a);
+            self.rigid_escapes(binding, outside);
             if let Some(hint) = self.binding_hint(&binding.pattern, &binding.value) {
                 for diagnostic in &mut self.diags[before..] {
                     if diagnostic.code == code::TYPE_MISMATCH
@@ -643,6 +649,9 @@ impl<'a> Checker<'a> {
             self.check_occurs(mark, binding.span);
         }
         self.s.level = 0;
+        for b in group {
+            self.release_rigid(&p.binding(*b).binding, u32::from(direct));
+        }
         // The names of the group are linked to their values, all of
         // them, before any is generalized.
         let mark = self.occurs_mark();
@@ -658,6 +667,9 @@ impl<'a> Checker<'a> {
                 .get(&var)
                 .map(|s| s.ty.clone())
                 .unwrap_or(Ty::Never);
+            // The value has been checked: outside, the written type
+            // parameters are type variables.
+            let t = self.end_rigid(&t);
             self.sub(&t, holder, span);
             types.push((*d, var, t, span));
         }
@@ -765,6 +777,10 @@ impl<'a> Checker<'a> {
         }
         self.case_tables.clear();
         for (b, k) in group.iter().zip(knowns) {
+            let k = Knowledge {
+                hint: self.end_rigid(&k.hint),
+                fact: self.end_rigid(&k.fact),
+            };
             self.out.generalized.insert(*b, direct);
             let top = p.binding(*b);
             self.set_module(b.module);
@@ -1425,8 +1441,130 @@ impl<'a> Checker<'a> {
         }
     }
 
-    pub fn new_tyvars(&mut self, ids: &[TyVarId]) {
+    /// The type parameters of the polymorphic type written as the
+    /// annotation of `b` that are rigid in the check of its value. A row
+    /// variable is not one of them.
+    fn rigid_params(&self, b: &Binding) -> Vec<TyVarId> {
+        let Some(written) = known::top_written(&b.pattern) else {
+            return Vec::new();
+        };
+        let mut modes = vec![Mode::Value; b.rigid.len()];
+        let table = |id: TypeId| self.s.row_params.get(&id).cloned().unwrap_or_default();
+        row_uses(written, Mode::Value, &b.rigid, &mut modes, &table);
+        b.rigid
+            .iter()
+            .zip(modes)
+            .filter(|(_, mode)| *mode == Mode::Value)
+            .map(|(v, _)| *v)
+            .collect()
+    }
+
+    /// A rigid type of the annotation of `b` may not come to a variable made
+    /// before the check of `b` (`outside`): the value would then use a type
+    /// from outside as the type parameter, which stands for every type.
+    fn rigid_escapes(&mut self, b: &Binding, outside: usize) {
+        let rigid: Vec<(super::V, TyVarId)> = self
+            .rigid_params(b)
+            .into_iter()
+            .filter_map(|id| match self.tyvars.get(&id) {
+                Some(Ty::Con(Head::Rigid(v), _, _)) => Some((*v, id)),
+                _ => None,
+            })
+            .collect();
+        if rigid.is_empty() {
+            return;
+        }
+        let mut reached = Vec::new();
+        for st in &self.s.vars[..outside] {
+            for t in st.lower.iter().chain(&st.upper) {
+                rigid_heads(t, &mut reached);
+            }
+        }
+        for (v, id) in rigid {
+            if !reached.contains(&v) {
+                continue;
+            }
+            let name = self
+                .p
+                .ty_var_names
+                .get(id.0 as usize)
+                .cloned()
+                .unwrap_or_default();
+            self.error(
+                code::TYPE_MISMATCH,
+                b.pattern.span,
+                format!(
+                    "the type parameter `{name}` of the written type stands for every type, but a value from outside this binding is used as an `{name}`: take that value as a parameter, or write its type in place of `{name}`"
+                ),
+            );
+        }
+    }
+
+    /// The value of `b` has been checked: from now on each rigid type of
+    /// its annotation is a type variable again, also in the state of the
+    /// solver, so that each use of the name instantiates it. A rigid type
+    /// that went outside has been reported; its type variable takes its
+    /// place there too, so it gives no more errors.
+    fn release_rigid(&mut self, b: &Binding, level: u32) {
+        let mut map = HashMap::new();
+        for id in self.rigid_params(b) {
+            let Some(Ty::Con(Head::Rigid(r), _, _)) = self.tyvars.get(&id).cloned() else {
+                continue;
+            };
+            let v = self.s.fresh_at(level);
+            self.s.vars[v.0 as usize].input = true;
+            self.s.vars[v.0 as usize].name = self.p.ty_var_names.get(id.0 as usize).cloned();
+            self.tyvars.insert(id, Ty::Var(v));
+            map.insert(r, Ty::Var(v));
+        }
+        if !map.is_empty() {
+            self.s.map_states(&|t| {
+                let mut found = Vec::new();
+                rigid_heads(t, &mut found);
+                found
+                    .iter()
+                    .any(|r| map.contains_key(r))
+                    .then(|| replace_rigid(t, &map))
+            });
+        }
+    }
+
+    /// `t` with each released rigid type replaced by the type variable of
+    /// its type parameter.
+    fn end_rigid(&self, t: &Ty) -> Ty {
+        let mut rigid = Vec::new();
+        rigid_heads(t, &mut rigid);
+        let map: HashMap<_, _> = rigid
+            .into_iter()
+            .filter_map(|r| {
+                let id = self.rigid_params.get(&r)?;
+                match self.tyvars.get(id)? {
+                    v @ Ty::Var(_) => Some((r, v.clone())),
+                    _ => None,
+                }
+            })
+            .collect();
+        if map.is_empty() {
+            return t.clone();
+        }
+        replace_rigid(t, &map)
+    }
+
+    /// The type variables written in a binding's annotations. Those of
+    /// `rigid` are rigid types until the value has been checked.
+    pub fn new_tyvars(&mut self, ids: &[TyVarId], rigid: &[TyVarId]) {
         for id in ids {
+            if rigid.contains(id) {
+                let v = self.s.fresh_at(self.s.level);
+                self.s.vars[v.0 as usize].name = self.p.ty_var_names.get(id.0 as usize).cloned();
+                self.s.vars[v.0 as usize].rigid = true;
+                self.rigid_params.insert(v, *id);
+                self.tyvars.insert(
+                    *id,
+                    Ty::Con(Head::Rigid(v), super::lits::ValueSet::ALL, Vec::new()),
+                );
+                continue;
+            }
             let v = self.s.fresh_at(self.s.level);
             self.s.vars[v.0 as usize].input = true;
             self.s.vars[v.0 as usize].name = self.p.ty_var_names.get(id.0 as usize).cloned();
@@ -4226,7 +4364,8 @@ impl<'a> Checker<'a> {
         }
         self.check_pattern_places(&b.pattern, Pol::Pos);
         let before = self.diags.len();
-        self.new_tyvars(&b.ty_vars);
+        let outside = self.s.vars.len();
+        self.new_tyvars(&b.ty_vars, &self.rigid_params(b));
         let mut binders = Vec::new();
         super::pattern::binders(&b.pattern, &mut binders);
         if direct {
@@ -4263,7 +4402,21 @@ impl<'a> Checker<'a> {
                 self.sub(&s.ty, &h, b.pattern.span);
             }
         }
+        self.rigid_escapes(b, outside);
         self.check_occurs(mark, b.pattern.span);
+        // The value has been checked: outside, the written type
+        // parameters are type variables.
+        self.release_rigid(b, self.s.level);
+        let k = Knowledge {
+            hint: self.end_rigid(&k.hint),
+            fact: self.end_rigid(&k.fact),
+        };
+        for v in &binders {
+            if let Some(s) = self.locals.get(v).cloned() {
+                let ty = self.end_rigid(&s.ty);
+                self.locals.insert(*v, Scheme { ty, ..s });
+            }
+        }
         self.fit_known(&b.pattern, &k, false);
         if let (
             PatternKind::Var(binder),
@@ -4546,63 +4699,67 @@ fn host_builtin(b: BuiltinType) -> bool {
     )
 }
 
+/// Raise the mode in `acc` of each of `params` that `t` uses as a row:
+/// where a need is written, or as an argument of a type whose parameter
+/// is a row (`table`).
+fn row_uses(
+    t: &Type,
+    row: Mode,
+    params: &[TyVarId],
+    acc: &mut [Mode],
+    table: &dyn Fn(TypeId) -> Vec<Mode>,
+) {
+    match &t.kind {
+        TypeKind::Var(v) if row != Mode::Value => {
+            if let Some(i) = params.iter().position(|x| x == v) {
+                acc[i] = acc[i].max(row);
+            }
+        }
+        TypeKind::Named { ty, args } => {
+            let modes = match ty {
+                TypeRef::Custom(id) => table(*id),
+                TypeRef::Builtin(BuiltinType::Continuation) => {
+                    vec![Mode::Value, Mode::Value, Mode::Env]
+                }
+                TypeRef::Builtin(BuiltinType::Boundary) => vec![Mode::Value, Mode::Env],
+                _ => vec![Mode::Value; args.len()],
+            };
+            for (a, mode) in args.iter().zip(modes) {
+                row_uses(a, mode, params, acc, table);
+            }
+        }
+        TypeKind::Fn {
+            params: ps,
+            ret,
+            err: _,
+            env,
+        } => {
+            for x in ps {
+                row_uses(&x.ty, Mode::Value, params, acc, table);
+            }
+            row_uses(ret, Mode::Value, params, acc, table);
+            if let Some(x) = env {
+                row_uses(x, Mode::Env, params, acc, table);
+            }
+        }
+        TypeKind::Tuple(ts) => {
+            for x in ts {
+                row_uses(x, Mode::Value, params, acc, table);
+            }
+        }
+        TypeKind::Union(ts) | TypeKind::Inter(ts) | TypeKind::Diff(ts) => {
+            for x in ts {
+                row_uses(x, row, params, acc, table);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// A parameter used as a need stays a row through
 /// other constructors and aliases. The finite mode table grows
 /// to a fixed point, independently of declaration order.
 fn row_parameters(p: &Program) -> HashMap<TypeId, Vec<Mode>> {
-    fn walk(
-        t: &Type,
-        row: Mode,
-        params: &[(String, TyVarId)],
-        acc: &mut [Mode],
-        table: &HashMap<TypeId, Vec<Mode>>,
-    ) {
-        match &t.kind {
-            TypeKind::Var(v) if row != Mode::Value => {
-                if let Some(i) = params.iter().position(|x| x.1 == *v) {
-                    acc[i] = acc[i].max(row);
-                }
-            }
-            TypeKind::Named { ty, args } => {
-                let modes = match ty {
-                    TypeRef::Custom(id) => table[id].clone(),
-                    TypeRef::Builtin(BuiltinType::Continuation) => {
-                        vec![Mode::Value, Mode::Value, Mode::Env]
-                    }
-                    TypeRef::Builtin(BuiltinType::Boundary) => vec![Mode::Value, Mode::Env],
-                    _ => vec![Mode::Value; args.len()],
-                };
-                for (a, mode) in args.iter().zip(modes) {
-                    walk(a, mode, params, acc, table);
-                }
-            }
-            TypeKind::Fn {
-                params: ps,
-                ret,
-                err: _,
-                env,
-            } => {
-                for x in ps {
-                    walk(&x.ty, Mode::Value, params, acc, table);
-                }
-                walk(ret, Mode::Value, params, acc, table);
-                if let Some(x) = env {
-                    walk(x, Mode::Env, params, acc, table);
-                }
-            }
-            TypeKind::Tuple(ts) => {
-                for x in ts {
-                    walk(x, Mode::Value, params, acc, table);
-                }
-            }
-            TypeKind::Union(ts) | TypeKind::Inter(ts) | TypeKind::Diff(ts) => {
-                for x in ts {
-                    walk(x, row, params, acc, table);
-                }
-            }
-            _ => {}
-        }
-    }
     let mut table: HashMap<_, _> = p
         .types
         .iter()
@@ -4617,15 +4774,17 @@ fn row_parameters(p: &Program) -> HashMap<TypeId, Vec<Mode>> {
             }
             let id = TypeId(i as u32);
             let mut acc = table[&id].clone();
+            let params: Vec<TyVarId> = t.params.iter().map(|x| x.1).collect();
+            let modes = |id: TypeId| table[&id].clone();
             match &t.body {
                 TypeBody::Custom(cs) => {
                     for c in cs {
                         for f in &c.fields {
-                            walk(&f.ty, Mode::Value, &t.params, &mut acc, &table);
+                            row_uses(&f.ty, Mode::Value, &params, &mut acc, &modes);
                         }
                     }
                 }
-                TypeBody::Alias(body) => walk(body, Mode::Value, &t.params, &mut acc, &table),
+                TypeBody::Alias(body) => row_uses(body, Mode::Value, &params, &mut acc, &modes),
             }
             if acc != table[&id] {
                 table.insert(id, acc);
@@ -4870,5 +5029,51 @@ fn numeric_fact(ty: &Ty) -> Option<super::NumericFact> {
             bounds.map(|(min, max)| NumericFact::SmallInt { min, max })
         }
         _ => None,
+    }
+}
+
+/// The rigid types in `t`.
+fn rigid_heads(t: &Ty, out: &mut Vec<super::V>) {
+    match t {
+        Ty::Con(Head::Rigid(id), _, _) => {
+            if !out.contains(id) {
+                out.push(*id);
+            }
+        }
+        Ty::Con(_, _, xs) | Ty::Union(xs) | Ty::Inter(xs) => {
+            xs.iter().for_each(|x| rigid_heads(x, out))
+        }
+        Ty::Fn(f) => [&f.param, &f.ret, &f.env]
+            .into_iter()
+            .for_each(|x| rigid_heads(x, out)),
+        Ty::Diff(a, hs) => {
+            rigid_heads(a, out);
+            hs.iter().for_each(|h| rigid_heads(h, out));
+        }
+        Ty::Both(a, b) => {
+            rigid_heads(a, out);
+            rigid_heads(b, out);
+        }
+        Ty::Var(_) | Ty::Never | Ty::Top => {}
+    }
+}
+
+/// `t` with each rigid type of `map` replaced by its type.
+fn replace_rigid(t: &Ty, map: &HashMap<super::V, Ty>) -> Ty {
+    let go = |x: &Ty| replace_rigid(x, map);
+    match t {
+        Ty::Con(Head::Rigid(r), _, _) => map.get(r).cloned().unwrap_or_else(|| t.clone()),
+        Ty::Con(h, values, xs) => Ty::Con(*h, values.clone(), xs.iter().map(go).collect()),
+        Ty::Union(xs) => Ty::Union(xs.iter().map(go).collect()),
+        Ty::Inter(xs) => Ty::Inter(xs.iter().map(go).collect()),
+        Ty::Fn(f) => Ty::Fn(Box::new(FnTy {
+            param: go(&f.param),
+            labels: f.labels.clone(),
+            ret: go(&f.ret),
+            env: go(&f.env),
+        })),
+        Ty::Diff(a, hs) => Ty::Diff(Box::new(go(a)), hs.iter().map(go).collect()),
+        Ty::Both(a, b) => Ty::Both(Box::new(go(a)), Box::new(go(b))),
+        Ty::Var(_) | Ty::Never | Ty::Top => t.clone(),
     }
 }

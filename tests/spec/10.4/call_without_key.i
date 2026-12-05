@@ -1,4 +1,4 @@
-// spec: 10.4
+// spec: 9.7
 // expect: compile-error E0323
 // host-boundary §5.1, §5.4 row 1: `call` is reached only through
 // `i/hostcall`, which needs the key.
