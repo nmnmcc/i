@@ -3236,5 +3236,8 @@
   },
   "crates/ilang-cli/src/lib.rs:a7950d32ca849f59": {
     "not_source": "TOML manifest or manifest fragment"
+  },
+  "crates/ilang-cli/tests/commands.rs:c3fd5c2ce9a23bcb": {
+    "not_source": "TOML manifest or manifest fragment"
   }
 }
