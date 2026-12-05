@@ -21,7 +21,7 @@ anyhow = { version = "1", default-features = false, features = ["std"] }
 clap = { version = "4", default-features = false, features = ["std", "color", "help", "usage", "error-context", "suggestions", "derive"] }
 crossbeam-channel = { version = "0.5", default-features = false, features = ["std"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["alloc"] }
-getrandom = { version = "0.3.4", default-features = false }
+getrandom = { version = "0.4.3", default-features = false }
 libc = { version = "0.2", default-features = false, features = ["std"] }
 lsp-server = { version = "0.10.0", default-features = false }
 lsp-types = { version = "0.97.0", default-features = false }
@@ -41,14 +41,14 @@ tokio = { version = "1.53.3", default-features = false, features = ["rt", "time"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 toml = { version = "1.1", default-features = false, features = ["std", "serde", "parse"] }
 toml_edit = { version = "0.25", default-features = false, features = ["parse", "display"] }
-# Wasmtime 50 reads Wasm with wasmparser 0.261 and writes it with
-# wasm-encoder 0.261. These two pins and wat 1.261 keep one version of each.
-wasmparser = { version = "=0.261.0", default-features = false, features = ["std", "validate", "features", "simd", "hash-collections"] }
-wat = { version = "=1.261.0", default-features = false }
+# Wasmtime 51 reads Wasm with wasmparser 0.263 and writes it with
+# wasm-encoder 0.263. These two pins and wat 1.263 keep one version of each.
+wasmparser = { version = "=0.263.0", default-features = false, features = ["std", "validate", "features", "simd", "hash-collections"] }
+wat = { version = "=1.263.0", default-features = false }
 # The runtime alone: the native runner (crates/ilang-runner) loads
 # precompiled code and has no compiler. ilang-host's `compiler` feature, and
 # the tests that compile Wasm, add Cranelift.
-wasmtime = { version = "=50.0.3", default-features = false, features = ["anyhow", "gc", "gc-drc", "runtime", "std"] }
+wasmtime = { version = "=51.0.0", default-features = false, features = ["anyhow", "gc", "gc-drc", "runtime", "std"] }
 # Build dependencies.
 cmake = { version = "0.1", default-features = false }
 ilang-syntax = { path = "crates/ilang-syntax" }
