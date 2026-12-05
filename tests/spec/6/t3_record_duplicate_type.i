@@ -1,4 +1,4 @@
-// spec: 3, 4.9
+// spec: 3, 4.1
 // expect: compile-error E0540
 (
 	main

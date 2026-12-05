@@ -201,28 +201,14 @@ impl Program {
     /// their definition location as well as the outermost written call.
     pub fn origin(&self, module: ModuleId, span: Span) -> Option<SourceOrigin<'_>> {
         let m = self.module(module);
-        let scoped = m.scoped.as_ref()?;
-        if !scoped.is_generated(span) {
-            return None;
-        }
-        let origin = scoped
-            .origin(span)
-            .expect("expanded span must have an origin");
-        let syntax = &origin.syntax;
-        let template = syntax.scope().module != m.source.0 || !syntax.scope().marks.is_empty();
-        let primary = if template {
-            origin
-                .call_chain
-                .first()
-                .map_or(&origin.call_site, |call| &call.syntax)
-        } else {
-            syntax
-        };
+        let place = m.scoped.as_ref()?.place(m.source.0, span)?;
         Some(SourceOrigin {
-            source: SourceId(primary.scope().module),
-            span: primary.span(),
-            template: template.then_some((SourceId(syntax.scope().module), syntax.span())),
-            expansion: origin,
+            source: SourceId(place.module),
+            span: place.span,
+            template: place
+                .template
+                .map(|(module, span)| (SourceId(module), span)),
+            expansion: place.origin,
         })
     }
 }
@@ -556,6 +542,10 @@ pub struct Binding {
     /// are not variables of an outer binding. They are generalized
     /// with it.
     pub ty_vars: Vec<TyVarId>,
+    /// The type parameters of a polymorphic type written as the
+    /// annotation of this binding (`f : <A>(A) -> A = …`). Its value is
+    /// checked with each of them as a rigid type.
+    pub rigid: Vec<TyVarId>,
     pub span: Span,
 }
 

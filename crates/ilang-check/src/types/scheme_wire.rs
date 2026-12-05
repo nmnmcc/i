@@ -159,6 +159,17 @@ struct Nominal {
     rows: Option<Vec<u8>>,
 }
 
+/// An alias template, its row modes, and the nominal facts it needs.
+#[derive(Serialize, Deserialize)]
+struct AliasBundle {
+    version: u32,
+    template: String,
+    params: usize,
+    slots: usize,
+    modes: Vec<u8>,
+    nominals: Vec<Nominal>,
+}
+
 fn mode_code(mode: Mode) -> u8 {
     match mode {
         Mode::Value => 0,
@@ -510,6 +521,90 @@ impl AliasArtifact {
             solver: Arc::new(Mutex::new(snapshot)),
             modes,
         }
+    }
+
+    /// The alias as text, to keep in a file and read again with
+    /// [`AliasArtifact::from_text`]. `type_name` gives the identity of each
+    /// named type, as for [`SchemeArtifact::text_with`].
+    pub fn text_with(&self, type_name: &mut impl FnMut(TypeRef) -> String) -> String {
+        let solver = self.solver.lock().expect("alias snapshot");
+        let mut ids = Vec::new();
+        named_types(&self.template.ty, &mut ids);
+        let mut nominals: Vec<_> = ids
+            .into_iter()
+            .map(|id| Nominal {
+                name: type_name(TypeRef::Custom(id)),
+                variance: solver
+                    .variance
+                    .get(&id)
+                    .map(|vs| vs.iter().copied().map(variance_code).collect()),
+                rows: solver
+                    .row_params
+                    .get(&id)
+                    .map(|ms| ms.iter().copied().map(mode_code).collect()),
+            })
+            .collect();
+        nominals.sort_by(|a, b| a.name.cmp(&b.name));
+        let template = codec::encode(&self.template.ty, type_name, &mut |v| v.0.to_string());
+        serde_json::to_string(&AliasBundle {
+            version: 1,
+            template,
+            params: self.template.params,
+            slots: self.template.slots,
+            modes: self.modes.iter().copied().map(mode_code).collect(),
+            nominals,
+        })
+        .expect("alias serialization")
+    }
+
+    /// Reads an alias written by [`AliasArtifact::text_with`]. `type_ref`
+    /// gives a type for each identity in the text.
+    pub fn from_text(
+        text: &str,
+        type_ref: &mut impl FnMut(&str) -> Option<TypeRef>,
+    ) -> Result<Self, String> {
+        let bundle: AliasBundle = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        if bundle.version != 1 || bundle.params > bundle.slots {
+            return Err("invalid alias version or slots".into());
+        }
+        let mut solver = Solver::new(HashMap::new(), Vec::new());
+        for nominal in &bundle.nominals {
+            let Some(TypeRef::Custom(id)) = type_ref(&nominal.name) else {
+                return Err("unknown nominal identity".into());
+            };
+            if let Some(values) = &nominal.variance {
+                let values = values.iter().copied().map(read_variance);
+                solver
+                    .variance
+                    .insert(id, values.collect::<Result<_, _>>()?);
+            }
+            if let Some(values) = &nominal.rows {
+                let values = values.iter().copied().map(read_mode);
+                solver
+                    .row_params
+                    .insert(id, values.collect::<Result<_, _>>()?);
+            }
+        }
+        let ty = codec::decode(&bundle.template, type_ref, &mut |name| {
+            name.parse::<u32>()
+                .ok()
+                .filter(|i| (*i as usize) < bundle.slots)
+                .map(V)
+        })?;
+        Ok(Self {
+            template: super::alias::Template {
+                has_algebra: super::alias::has_algebra(&ty),
+                ty,
+                params: bundle.params,
+                slots: bundle.slots,
+            },
+            solver: Arc::new(Mutex::new(solver)),
+            modes: bundle
+                .modes
+                .into_iter()
+                .map(read_mode)
+                .collect::<Result<_, _>>()?,
+        })
     }
 
     /// Compare denoted sets with the same rigid formal positions. The name

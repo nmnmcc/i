@@ -4,7 +4,8 @@ dist/
 .astro/
 
 # dependencies
-node_modules/
+# No slash at the end: this also matches a link named node_modules.
+node_modules
 
 # logs
 npm-debug.log*

@@ -1,7 +1,5 @@
 use super::syntax::SyntaxError;
-pub use syntax3::lisp::expansion::{
-    ExpansionSession, MacroArgument, MacroDefinition, MacroVariant,
-};
+pub use syntax3::lisp::expansion::{MacroArgument, MacroDefinition, MacroVariant};
 /// Find and validate source macro definitions. The type checker subsequently
 /// checks the Syntax argument, result, error, and environment types.
 pub fn definitions(

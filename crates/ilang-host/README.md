@@ -1,6 +1,6 @@
 # i Rust host
 
-`ilang-host` embeds Wasmtime 50 and runs i programs through the binary
+`ilang-host` embeds Wasmtime 51 and runs i programs through the binary
 interface version 3 of `docs/spec.md` (Appendix B). It enables the Wasm
 features that i needs: garbage collection, typed function references, tail
 calls, and exception handling with `exnref`.
