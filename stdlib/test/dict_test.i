@@ -349,7 +349,7 @@ test("fold_sum_test", () {
 test("fold_keys_test", () {
 	d = dict.from_list([("a", 0), ("b", 1), ("c", 2), ("d", 3)])
 
-	prepend = (acc, k, _) { list.prepend(acc, k) }
+	prepend = (acc, k, _) { [k, ..acc] }
 
 	assert(
 		{ d |> dict.fold([], prepend) |> list.sort(string.compare) } ==
@@ -942,7 +942,7 @@ test("random_operations_large_test", () {
 })
 
 range_dict = (size) {
-	int.range(size, 0, [], list.prepend)
+	int.range(size, 0, [], (acc, x) { [x, ..acc] })
 		|> list.map((x) { (x, x) })
 		|> dict.from_list
 }

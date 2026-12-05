@@ -873,7 +873,7 @@ test("range_empty_test", () {
 })
 
 test("range_with_list_prepend_test", () {
-	assert(int.range(1, -2, [], list.prepend) == [-1, 0, 1])
+	assert(int.range(1, -2, [], (acc, x) { [x, ..acc] }) == [-1, 0, 1])
 	()
 })
 
@@ -883,7 +883,7 @@ test("range_negative_to_positive_test", () {
 })
 
 test("range_single_element_test", () {
-	assert(int.range(0, 1, [], list.prepend) == [0])
+	assert(int.range(0, 1, [], (acc, x) { [x, ..acc] }) == [0])
 	()
 })
 
