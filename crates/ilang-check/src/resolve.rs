@@ -3156,8 +3156,8 @@ pub fn typed_output(
     // A multi-shape chain has a synthetic one-byte root in the normalized
     // tree. Keep checked inputs at that root as well as their native span.
     struct Inputs<'a>(&'a mut CheckedInputs);
-    impl ilang_syntax::walk::Visitor for Inputs<'_> {
-        fn expr(&mut self, e: &mut ilang_syntax::ast::Expr, enter: bool) {
+    impl ilang_syntax::walk::Visit for Inputs<'_> {
+        fn expr(&mut self, e: &ilang_syntax::ast::Expr, enter: bool) {
             use ilang_syntax::ast::ExprKind;
             // Only a multi-shape chain changes its root span. Computing
             // this from its head avoids lowering every forwarded subtree.
@@ -3186,7 +3186,7 @@ pub fn typed_output(
         binders: checked.binders.clone(),
     };
     ilang_syntax::deep::deep(|| {
-        ilang_syntax::walk::expr(&mut expression.clone(), &mut Inputs(&mut forwarded))
+        ilang_syntax::walk::visit::expr(expression, &mut Inputs(&mut forwarded))
     });
     native::typed_output(
         graph,

@@ -2875,8 +2875,8 @@ impl<'a, 't> NativeResolver<'a, 't> {
         let mark = self.locals.len();
         let mut stmts = Vec::new();
         struct Uses(HashMap<String, usize>);
-        impl nwalk::Visitor for Uses {
-            fn expr(&mut self, e: &mut n::Expr, enter: bool) {
+        impl nwalk::Visit for Uses {
+            fn expr(&mut self, e: &n::Expr, enter: bool) {
                 if enter && let n::ExprKind::Name { module: None, name } = &e.kind {
                     *self.0.entry(name.name.clone()).or_default() += 1;
                 }
@@ -2886,11 +2886,11 @@ impl<'a, 't> NativeResolver<'a, 't> {
         for s in &list {
             match s {
                 VStmt::Bind(b) => {
-                    nwalk::pattern(&mut b.pattern.clone(), &mut uses);
-                    nwalk::expr(&mut b.value.clone(), &mut uses);
+                    nwalk::visit::pattern(&b.pattern, &mut uses);
+                    nwalk::visit::expr(&b.value, &mut uses);
                 }
                 VStmt::Expr(e) | VStmt::Service(_, e) | VStmt::Env(_, e, ..) => {
-                    nwalk::expr(&mut (*e).clone(), &mut uses)
+                    nwalk::visit::expr(e, &mut uses)
                 }
             }
         }
@@ -2911,8 +2911,8 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 let contract = self.ty(ty);
                 let open = self.open_provider_contract(&contract);
                 struct Functions<'a>(&'a HashSet<Span>, bool);
-                impl nwalk::Visitor for Functions<'_> {
-                    fn expr(&mut self, e: &mut n::Expr, enter: bool) {
+                impl nwalk::Visit for Functions<'_> {
+                    fn expr(&mut self, e: &n::Expr, enter: bool) {
                         if enter {
                             self.1 |= self.0.contains(&e.span.0);
                         }
@@ -2920,7 +2920,7 @@ impl<'a, 't> NativeResolver<'a, 't> {
                 }
                 let mut functions = Functions(&self.pre().functions, false);
                 if !open {
-                    nwalk::expr(&mut binding.value.clone(), &mut functions);
+                    nwalk::visit::expr(&binding.value, &mut functions);
                 }
                 if open || !functions.1 {
                     self.env_type(&contract);
