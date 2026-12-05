@@ -144,7 +144,7 @@ pub(crate) fn function_result(d: &Datum) -> R<ResultPart> {
             let needs = match round(s, ",") {
                 Some(items) => match services_of(items) {
                     Some(services) => Needs::Services(services?),
-                    None => Needs::Type(Type::new(TypeKind::Data(titems_of(items, true)?), s.span)),
+                    None => Needs::Type(need_of(items, s)?),
                 },
                 None => Needs::Type(type_of(s)?),
             };

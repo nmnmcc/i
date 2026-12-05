@@ -14,6 +14,7 @@ parse tests/spec/1.7/one_binding_function_error.i 5d21e0454eed
 parse tests/spec/2.2/a1_empty_header.i 2c925e0810c7
 parse tests/spec/2.2/a1_header_order.i 52945d872b33
 parse tests/spec/2.2/a1_macro_attribute_same_line.i 55f0d1248542
+parse tests/spec/3/need_only_row_variable.i 4cbe9db9c501
 parse tests/spec/3/syn2_old_empty_record_type.i a26d7c6408ce
 parse tests/spec/3/syn2_old_error_marker.i a6dbc45b51be
 parse tests/spec/3/syn2_old_record_type.i b738ff1c09a6

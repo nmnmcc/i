@@ -1066,6 +1066,15 @@ fn item(d: &Datum) -> R<Item> {
 
 // Types.
 
+/// A written need `(, …)`, with the rule of its items.
+pub(crate) fn need_of(items: &[Datum], at: &Datum) -> R<Type> {
+    let items = titems_of(items, true)?;
+    if let Some(e) = crate::needs::check(&items, at.span).into_iter().next() {
+        return Err(e);
+    }
+    Ok(Type::new(TypeKind::Data(items), at.span))
+}
+
 fn titems_of(parts: &[Datum], services: bool) -> R<Vec<TItem>> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -1161,9 +1170,7 @@ fn type_of(d: &Datum) -> R<Type> {
                         let (ret, services) = match round(ret, "<-") {
                             Some([r, s]) => {
                                 let s = match round(s, ",") {
-                                    Some(items) => {
-                                        Type::new(TypeKind::Data(titems_of(items, true)?), s.span)
-                                    }
+                                    Some(items) => need_of(items, s)?,
                                     None => type_of(s)?,
                                 };
                                 (type_of(r)?, Some(s))

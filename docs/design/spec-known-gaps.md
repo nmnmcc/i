@@ -29,7 +29,6 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | B11 | S3 | A type may be named `Opaque` | §3, §4.3 | check | open | `Opaque = Int` → exit 0 |
 | B12c | S3 | A missing union member or a lone guard gives a subtype error and a coverage error | §7.4 | check | open | match `{A \| B \| C}` with no `C` branch |
 | SA5 | S2 | An alias pattern `T(P…) = v` is accepted; the head of a type definition may only be type parameters | §4.3 | syntax | open | `Codec(Size, _) = size` → exit 0 |
-| SA7 | S4 | `<- (..N)` with no other item is accepted, not an error that says to write `<- N` | §3 | syntax | open | `call : <N>(() <- N -> Int) <- (..N) -> Int = (g) { g() }` → exit 0 |
 | B12d | S4 | A type test in a bit-array segment gets `expected a name, found Int`, never mentioning formats | §8.1 | syntax | open | `<<x : Int>>` |
 | B15 | S3 | A line break inside a type-group `{ }` is accepted | §3 | syntax | open | `x : {` NL `Int` NL `} = 1` → exit 0 |
 | B20 | S4 | E0301/E0308 omit `@js` and `@macro` from the built-in attribute list | §2.2 | check | open | `@sync main = () { () }` → E0301 lists three attributes |
