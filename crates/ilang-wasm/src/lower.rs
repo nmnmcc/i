@@ -1439,34 +1439,20 @@ impl<'a> Lowerer<'a> {
 
     /// Dependency closure of a selected root plus the initializers that every
     /// instance executes. An unused function does not create a host import.
-    fn tool_reachable(&self, target: DefId) -> HashSet<DefId> {
-        let mut seen = HashSet::new();
-        let mut work = vec![target];
+    fn tool_reachable(&self, target: DefId) -> BTreeSet<DefId> {
+        let mut roots = vec![target];
         for &binding in &self.program.order.init {
             if !self.included(binding.module) {
                 continue;
             }
             let b = &self.program.binding(binding).binding;
-            work.extend(
+            roots.extend(
                 ilang_check::order::references(&b.pattern, &b.value)
                     .into_iter()
                     .filter_map(|(d, inside)| (!b.direct || !inside).then_some(d)),
             );
         }
-        while let Some(id) = work.pop() {
-            if !seen.insert(id) {
-                continue;
-            }
-            if let DefKind::Binding { binding, .. } = self.program.def(id).kind {
-                let b = &self.program.module(id.module).bindings[binding as usize].binding;
-                work.extend(
-                    ilang_check::order::references(&b.pattern, &b.value)
-                        .into_iter()
-                        .map(|(d, _)| d),
-                );
-            }
-        }
-        seen
+        hir::reachable(self.program, roots, |_| false)
     }
 
     /// `ilang_start`: the top-level values, each module after the modules it
@@ -4820,6 +4806,7 @@ impl<'a> Lowerer<'a> {
             Head::Shape(shape) if shape.is_empty() => Cond::Tag(v, 0),
             Head::Shape(shape) => Cond::Tuple(v, shape.positions()),
             Head::Fn => Cond::Tag(v, 7),
+            Head::Rigid(_) => unreachable!("a type test never has a rigid type"),
             Head::Named(TypeRef::Builtin(b)) => Cond::Tag(
                 v,
                 match b {

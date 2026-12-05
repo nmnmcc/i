@@ -182,13 +182,13 @@ pub fn run(
 /// Lisp surface can write.
 fn lisp_only(module: &ilang_syntax::ast::Module) -> bool {
     use ilang_syntax::ast::{Expr, ExprKind, Pattern, PatternKind};
-    use ilang_syntax::walk::{self, Visitor};
+    use ilang_syntax::walk::{self, Visit};
     struct Find(bool);
-    impl Visitor for Find {
-        fn expr(&mut self, e: &mut Expr, enter: bool) {
+    impl Visit for Find {
+        fn expr(&mut self, e: &Expr, enter: bool) {
             self.0 |= enter && matches!(e.kind, ExprKind::Quote(_));
         }
-        fn pattern(&mut self, p: &mut Pattern, enter: bool) {
+        fn pattern(&mut self, p: &Pattern, enter: bool) {
             self.0 |= enter && matches!(p.kind, PatternKind::Quote(_));
         }
     }
@@ -200,6 +200,6 @@ fn lisp_only(module: &ilang_syntax::ast::Module) -> bool {
         return true;
     }
     let mut find = Find(false);
-    ilang_syntax::deep::deep(|| walk::module(&mut module.clone(), &mut find));
+    ilang_syntax::deep::deep(|| walk::visit::module(module, &mut find));
     find.0
 }

@@ -1066,6 +1066,47 @@ fn item(d: &Datum) -> R<Item> {
 
 // Types.
 
+/// A service pattern `(, (: name T) .. (: env N) …)`, with the rule of its
+/// items.
+pub(crate) fn services_of(parts: &[Datum], at: &Datum) -> R<Vec<SItem>> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < parts.len() {
+        let rest = symbol(&parts[i]) == Some("..");
+        if rest {
+            i += 1;
+        }
+        let Some(p) = parts.get(i) else {
+            return err(at, "`..` needs `(: name N)` after it");
+        };
+        let Some([b, t]) = round(p, ":") else {
+            return err(p, "a service is written `(: name T)`");
+        };
+        out.push(SItem {
+            rest,
+            name: lower(b)?,
+            ty: type_of(t)?,
+        });
+        i += 1;
+    }
+    if let Some(e) = crate::needs::check_services(&out, at.span)
+        .into_iter()
+        .next()
+    {
+        return Err(e);
+    }
+    Ok(out)
+}
+
+/// A written need `(, …)`, with the rule of its items.
+pub(crate) fn need_of(items: &[Datum], at: &Datum) -> R<Type> {
+    let items = titems_of(items, true)?;
+    if let Some(e) = crate::needs::check(&items, at.span).into_iter().next() {
+        return Err(e);
+    }
+    Ok(Type::new(TypeKind::Data(items), at.span))
+}
+
 fn titems_of(parts: &[Datum], services: bool) -> R<Vec<TItem>> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -1161,9 +1202,7 @@ fn type_of(d: &Datum) -> R<Type> {
                         let (ret, services) = match round(ret, "<-") {
                             Some([r, s]) => {
                                 let s = match round(s, ",") {
-                                    Some(items) => {
-                                        Type::new(TypeKind::Data(titems_of(items, true)?), s.span)
-                                    }
+                                    Some(items) => need_of(items, s)?,
                                     None => type_of(s)?,
                                 };
                                 (type_of(r)?, Some(s))
@@ -1356,30 +1395,10 @@ fn function_of(d: &Datum) -> R<Function> {
     let params = items.iter().map(pitem_of).collect::<R<Vec<_>>>()?;
     let (ret, services) = match round(ret, "<-") {
         Some([r, s]) => {
-            let mut out = Vec::new();
             let Some(parts) = round(s, ",") else {
                 return err(s, "the service pattern of a function is `(, (: name T) …)`");
             };
-            let mut i = 0;
-            while i < parts.len() {
-                let rest = symbol(&parts[i]) == Some("..");
-                if rest {
-                    i += 1;
-                }
-                let Some(p) = parts.get(i) else {
-                    return err(s, "`..` needs `(: name N)` after it");
-                };
-                let Some([b, t]) = round(p, ":") else {
-                    return err(p, "a service is written `(: name T)`");
-                };
-                out.push(SItem {
-                    rest,
-                    name: lower(b)?,
-                    ty: type_of(t)?,
-                });
-                i += 1;
-            }
-            (r, Some(out))
+            (r, Some(services_of(parts, s)?))
         }
         Some(_) => return err(ret, "`(<- R S)` has two parts"),
         None => (ret, None),
@@ -1495,10 +1514,18 @@ fn expr_of(d: &Datum) -> R<Expr> {
                     _ => return err(d, "a pipe `(|> e f)` has two parts"),
                 },
                 Some("<-") => match rest {
-                    [e, s] => ExprKind::Provide {
-                        target: Box::new(expr_of(e)?),
-                        services: Box::new(expr_of(s)?),
-                    },
+                    [e, s] => {
+                        let services = expr_of(s)?;
+                        if let ExprKind::Data(items) = &services.kind
+                            && let Some(e) = crate::needs::check_provided(items).into_iter().next()
+                        {
+                            return Err(e);
+                        }
+                        ExprKind::Provide {
+                            target: Box::new(expr_of(e)?),
+                            services: Box::new(services),
+                        }
+                    }
                     _ => return err(d, "a provide `(<- e s)` has two parts"),
                 },
                 Some(".") => match rest {

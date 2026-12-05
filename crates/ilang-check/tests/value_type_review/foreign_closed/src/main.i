@@ -1,5 +1,5 @@
 (
 	(Box) = review/lib
 )
-Box(Item) = lib.v
-x : Item = 2
+Item = lib.v
+x : Item = lib.v

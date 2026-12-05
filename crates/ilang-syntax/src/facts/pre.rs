@@ -568,10 +568,8 @@ impl Cx {
                                 self.out.services.insert(addr(e), name);
                             }
                         }
-                        n::DItem::Label(l, _) => self.error(
-                            l.span.0,
-                            "a provided service has no label: it is keyed by its type",
-                        ),
+                        // The readers take the items by `crate::needs`.
+                        n::DItem::Label(_, e) => self.expr(e),
                     }
                 }
             }
@@ -950,11 +948,11 @@ impl Cx {
         match f.services.as_ref().map(|s| (&s.kind, s)) {
             None => {}
             Some((n::TypeKind::Data(items), _)) => {
+                // The readers take the items by `crate::needs`.
                 for item in items {
                     match item {
-                        n::TItem::Pos(t) | n::TItem::Spread(t) => self.ty(t),
-                        n::TItem::Label(label, _) => {
-                            self.error(label.span.0, "a need has no label: it is keyed by its type")
+                        n::TItem::Pos(t) | n::TItem::Spread(t) | n::TItem::Label(_, t) => {
+                            self.ty(t)
                         }
                     }
                 }

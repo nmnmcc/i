@@ -50,7 +50,7 @@ use std::collections::HashMap;
 
 /// A type variable of the solver.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct V(pub u32);
+pub struct V(pub u32);
 
 /// The type constructor of a member. All function types are one
 /// head, and so are the tuples of one size.
@@ -60,6 +60,10 @@ pub enum Head {
     /// Data of one shape: tuples, records and `()`.
     Shape(ShapeId),
     Fn,
+    /// A type parameter of a polymorphic type written as an annotation,
+    /// while the value is checked against it: a type that is equal only to
+    /// itself. The variable has no bounds; it keeps the written name.
+    Rigid(V),
 }
 
 /// A runtime type test, including the values of an Int or String member.

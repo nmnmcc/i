@@ -3,44 +3,13 @@
 # independent, so CI runs them as parallel jobs; with no arguments, all of
 # them run one after another.
 #
-#   scripts/checks            rust, script-tests, i, js and editors
-#   scripts/checks rust       Rust formatting, Clippy, snippets and the workspace tests
-#                             (rust-lint: formatting, Clippy, snippets, doc-paths and stability; rust-test: the tests)
-#   scripts/checks budget     the compile-time budget: a clean debug build of the workspace,
-#                             and the builds after a change to crates/ilang-cli and to
-#                             crates/ilang-syntax, each under its time (scripts/budget)
-#   scripts/checks deps       the dependency rules of deny.toml: one version of each crate,
-#                             the allowed licenses and sources, and no security advisory
-#                             (cargo deny check; it reads the advisory database from the network)
-#   scripts/checks snippets   every i snippet in the repository parses, or gives its registered
-#                             diagnostics (scripts/check-snippets and its own tests)
-#   scripts/checks doc-paths  every source path and library module the documentation
-#                             names exists (scripts/check-doc-paths and
-#                             scripts/check-doc-modules, with their counterexamples)
-#   scripts/checks script-tests [--only NAME]...
-#                             the tests of the repository's scripts (SCRIPT_TESTS below),
-#                             or only those whose file is NAME; it first fails when a test
-#                             file under scripts/ or docs/scripts/ is on neither list.
-#                             A test that needs a built `i` (I_BIN, else target/release/i)
-#                             is skipped with a printed reason when there is none
-#   scripts/checks corpus-integrity
-#                             every review corpus program is the one its inventory
-#                             fingerprint names (scripts/review-corpus integrity); no `i`
-#   scripts/checks stability  every module of stdlib/src has one stability mark in the
-#                             form of std-v3 §4.1 (scripts/check-stability, with its
-#                             counterexamples); the i part also checks that no stable
-#                             export reaches an experimental one, with the checked types
-#   scripts/checks i          the release `i`, and with it the i sources;
-#                             `scripts/dev-new-machine` proves that a copy of
-#                             that `i` still makes, checks, runs and tests a
-#                             package on a machine without the source tree,
-#                             including README's first two examples. It needs
-#                             unprivileged user namespaces or passwordless
-#                             sudo, and fails without either;
-#                             CHECKS_SKIP_NEW_MACHINE=1 skips it, which
-#                             is an error in CI
-#   scripts/checks editors    VS Code tests, tree-sitter tests and Zed build
-#   scripts/checks js         the JavaScript SDK and browser tests
+#   scripts/checks [part [--option value]...]...
+#
+# With no part, it runs the parts marked * in PARTS below, one after another.
+# PARTS is the one list of the parts: `scripts/checks --help` prints it, the
+# dispatch at the end takes a part only from it, and an unknown part is an
+# error that names every part in it. Each part is the function of the same
+# name. A part takes options only when its usage line in PARTS has them.
 #
 # For CI, which builds once and splits the slow sets into shards:
 #   CHECKS_I_BINARY=path      the i part uses this `i` instead of building it
@@ -55,7 +24,7 @@
 #                             or the name of a file of the crate's tests/
 #   CHECKS_TEST_BINARIES=1    rust-test runs the test binaries that scripts/ci/prebuilt-tests
 #                             built in another job, and compiles nothing (groups targets
-#                             and spec-K/N only)
+#                             and spec-K/N only); js runs the debug i of that archive
 #   CHECKS_BUDGET=seconds     the time budget of one shard, exported for the shard tooling
 #                             (i-shard --budget); default 270
 #
@@ -79,6 +48,52 @@
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 export CHECKS_BUDGET="${CHECKS_BUDGET:-270}"
+
+# The parts. A line that starts with a name (and its usage) is a part; the
+# lines under it, which start with spaces, are its help. A * after the usage
+# puts it in the parts that run with no argument.
+PARTS='
+rust *                  Rust formatting, Clippy, snippets and the workspace tests
+                        (rust-lint, then rust-test)
+rust-lint               formatting, Clippy, snippets, doc-paths and stability
+rust-test               the workspace tests (CHECKS_TEST_GROUP selects a group)
+budget                  the compile-time budget: a clean debug build of the workspace,
+                        and the builds after a change to crates/ilang-cli and to
+                        crates/ilang-syntax, each under its time (scripts/budget)
+deps                    the dependency rules of deny.toml: one version of each crate,
+                        the allowed licenses and sources, and no security advisory
+                        (cargo deny check; it reads the advisory database from the network)
+snippets                every i snippet in the repository parses, or gives its registered
+                        diagnostics (scripts/check-snippets and its own tests)
+doc-paths               every source path and library module the documentation
+                        names exists (scripts/check-doc-paths and
+                        scripts/check-doc-modules, with their counterexamples),
+                        and no committed link points out of the
+                        repository (scripts/check-symlinks)
+script-tests [--only NAME]... *
+                        the tests of the repository'"'"'s scripts (SCRIPT_TESTS below),
+                        or only those whose file is NAME; it first fails when a test
+                        file under scripts/ or docs/scripts/ is on neither list.
+                        A test that needs a built `i` (I_BIN, else target/release/i)
+                        is skipped with a printed reason when there is none
+corpus-integrity        every review corpus program is the one its inventory
+                        fingerprint names (scripts/review-corpus integrity); no `i`
+stability               every module of stdlib/src has one stability mark in the
+                        form of std-v3 §4.1 (scripts/check-stability, with its
+                        counterexamples); the i part also checks that no stable
+                        export reaches an experimental one, with the checked types
+i *                     the release `i`, and with it the i sources;
+                        `scripts/dev-new-machine` proves that a copy of
+                        that `i` still makes, checks, runs and tests a
+                        package on a machine without the source tree,
+                        including README'"'"'s first two examples. It needs
+                        unprivileged user namespaces or passwordless
+                        sudo, and fails without either;
+                        CHECKS_SKIP_NEW_MACHINE=1 skips it, which
+                        is an error in CI
+js *                    the JavaScript SDK and browser tests
+editors *               VS Code tests, tree-sitter tests and Zed build
+'
 
 binaryen() {
   git submodule update --init crates/ilang-binaryen/binaryen
@@ -112,6 +127,8 @@ snippets() {
 }
 
 doc-paths() {
+  python3 -I scripts/check-symlinks
+  python3 -I scripts/check-symlinks-test
   python3 -I scripts/check-doc-paths
   python3 -I scripts/check-doc-paths-test
   python3 -I scripts/check-doc-modules
@@ -132,6 +149,7 @@ SCRIPT_TESTS=(
   'scripts/test-doc-comments.py -'
   'scripts/wat-diff-test -'
   'docs/scripts/run-examples-test i'   # the documentation example runner
+  'scripts/checks-parts-test.sh -'     # the parts of this script come from PARTS
 )
 # The tests that another part, job or command runs, and where.
 SCRIPT_TESTS_ELSEWHERE=(
@@ -139,11 +157,13 @@ SCRIPT_TESTS_ELSEWHERE=(
   'scripts/check-doc-paths-test doc-paths'
   'scripts/check-doc-modules-test doc-paths'
   'scripts/check-doc-examples-test doc-paths'
+  'scripts/check-symlinks-test doc-paths'
   'scripts/check-stability-test stability'
   'scripts/test-generation i'
   'scripts/ci/plan-summary-test ci.yml:plan'
   'docs/scripts/check-fonts-test docs:check:links'
   'docs/scripts/check-placeholders-test docs:check:placeholders'
+  'docs/scripts/check-example-rendering-test docs:check:rendering'
   'docs/scripts/check-spec-links-test docs:check:links'
   'docs/scripts/format-fences-test docs:check:examples'
   'docs/scripts/generate-library-test docs:generate'
@@ -157,14 +177,34 @@ SCRIPT_TESTS_ELSEWHERE=(
 TEST_NAMES='(^|/)(test[-_][^/.]*|[^/.]*[-_]test)(\.(py|mjs|js|sh))?$'
 
 script-tests() {
-  local only=("$@") entry file needs listed=() status=0 i_binary="${I_BIN:-}"
+  local only=() entry file needs status=0 i_binary="${I_BIN:-}"
+  local -A listed=() wanted=()
+  # The dispatch gives only the options of the usage in PARTS: --only NAME.
+  while [[ $# -ge 2 ]]; do
+    only+=("$2")
+    shift 2
+  done
+  # The names --only may give: the file names of SCRIPT_TESTS, compared in
+  # bash, with no pipe that a first match could cut.
+  local -A names=()
+  for entry in "${SCRIPT_TESTS[@]}"; do
+    file="${entry%% *}"
+    names["${file##*/}"]=1
+  done
+  for file in "${only[@]}"; do
+    if [[ -z "${names[$file]:-}" ]]; then
+      echo "script-tests: --only $file names no test of SCRIPT_TESTS" >&2
+      return 2
+    fi
+    wanted["$file"]=1
+  done
   for entry in "${SCRIPT_TESTS[@]}" "${SCRIPT_TESTS_ELSEWHERE[@]}"; do
     file="${entry%% *}"
     [[ -f "$file" ]] || { echo "script-tests: $file is listed but does not exist" >&2; status=1; }
-    listed+=("$file")
+    listed["$file"]=1
   done
   while IFS= read -r file; do
-    if ! printf '%s\n' "${listed[@]}" | grep -qxF -- "$file"; then
+    if [[ -z "${listed[$file]:-}" ]]; then
       echo "script-tests: $file looks like a test but is not on SCRIPT_TESTS or SCRIPT_TESTS_ELSEWHERE in scripts/checks" >&2
       status=1
     fi
@@ -174,7 +214,7 @@ script-tests() {
   for entry in "${SCRIPT_TESTS[@]}"; do
     file="${entry%% *}"
     needs="${entry#* }"
-    if [[ ${#only[@]} -gt 0 ]] && ! printf '%s\n' "${only[@]}" | grep -qxF -- "$(basename -- "$file")"; then
+    if [[ ${#only[@]} -gt 0 && -z "${wanted[${file##*/}]:-}" ]]; then
       continue
     fi
     if [[ "$needs" = i && -z "$i_binary" ]]; then
@@ -410,8 +450,17 @@ i() {
 }
 
 js() {
-  binaryen
-  cargo build --locked -p ilang-cli
+  # CHECKS_TEST_BINARIES=1: the debug i is the one of the test binaries
+  # archive (scripts/ci/prebuilt-tests), unpacked at target/debug/i.
+  if [[ "${CHECKS_TEST_BINARIES:-}" = 1 ]]; then
+    if [[ ! -x target/debug/i ]]; then
+      echo "checks: CHECKS_TEST_BINARIES=1 needs target/debug/i from the test binaries archive" >&2
+      exit 2
+    fi
+  else
+    binaryen
+    cargo build --locked -p ilang-cli
+  fi
   npm ci --ignore-scripts
   npm test
   npm run test:browser
@@ -446,21 +495,67 @@ editors() {
   )
 }
 
+# From PARTS: the names of the parts, the usage of one part (its name and
+# options), and the parts marked * (the ones that run with no argument).
+part_names() {
+  awk '/^[a-z]/ { print $1 }' <<<"$PARTS"
+}
+part_usage() {
+  awk -v name="$1" '$1 == name { sub(/  .*/, ""); sub(/ \*$/, ""); print; exit }' <<<"$PARTS"
+}
+default_parts() {
+  awk '/^[a-z]/ { usage = $0; sub(/  .*/, "", usage); if (usage ~ / \*$/) print $1 }' <<<"$PARTS"
+}
+# Whether a word is a part, compared in bash (a pipe into `grep -q` may be
+# cut at the first match, and with pipefail that reads as no match).
+is_part() {
+  local name
+  for name in $(part_names); do
+    [[ "$name" = "$1" ]] && return 0
+  done
+  return 1
+}
+# The names of the parts, as a sentence: "a, b or c".
+names() {
+  local list
+  list="$(part_names | paste -sd, - | sed 's/,/, /g')"
+  echo "${list%, *} or ${list##*, }"
+}
+
+for name in $(part_names); do
+  if [[ "$(type -t "$name")" != function ]]; then
+    echo "checks: the part '$name' of PARTS has no function" >&2
+    exit 2
+  fi
+done
+
+case "${1:-}" in
+  -h | --help)
+    echo "usage: scripts/checks [part [--option value]...]..."
+    echo "With no part: $(default_parts | paste -sd' ' -)."
+    printf '%s\n' "$PARTS" | sed '/^$/d'
+    exit 0
+    ;;
+esac
+
 parts=("$@")
-if [[ ${#parts[@]} -eq 0 ]]; then parts=(rust script-tests i js editors); fi
+if [[ ${#parts[@]} -eq 0 ]]; then mapfile -t parts < <(default_parts); fi
 while [[ ${#parts[@]} -gt 0 ]]; do
   part="${parts[0]}"
   parts=("${parts[@]:1}")
-  case "$part" in
-    rust | rust-lint | rust-test | budget | deps | snippets | doc-paths | stability | corpus-integrity | i | js | editors) "$part" ;;
-    script-tests)
-      only=()
-      while [[ ${#parts[@]} -ge 2 && "${parts[0]}" = --only ]]; do
-        only+=("${parts[1]}")
-        parts=("${parts[@]:2}")
-      done
-      script-tests "${only[@]}"
-      ;;
-    *) echo "checks: unknown part '$part' (rust, rust-lint, rust-test, budget, deps, snippets, doc-paths, stability, corpus-integrity, script-tests, i, js or editors)" >&2; exit 2 ;;
-  esac
+  if ! is_part "$part"; then
+    echo "checks: unknown part '$part' ($(names))" >&2
+    exit 2
+  fi
+  # The options of the part: --name value pairs after it.
+  options=()
+  while [[ ${#parts[@]} -ge 2 && "${parts[0]}" = --* ]]; do
+    if [[ "$(part_usage "$part")" != *"[${parts[0]} "* ]]; then
+      echo "checks: the part '$part' has no option '${parts[0]}' (usage: $(part_usage "$part"))" >&2
+      exit 2
+    fi
+    options+=("${parts[0]}" "${parts[1]}")
+    parts=("${parts[@]:2}")
+  done
+  "$part" "${options[@]}"
 done

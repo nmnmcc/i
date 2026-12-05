@@ -52,36 +52,45 @@ i/big.text_chunks : (List(Int), Int, Int, Int, List(String)) -> List(String)
 i/big.chunk_text : (Int, Int, Int, Bool, List(String)) -> List(String)
 i/big.digit_text : (Int) -> String
 i/bit_array.from_string : (String) -> BitArray
-i/bit_array._to_string_result : (BitArray) -> Result(String, ())
+i/bit_array.checked : (String, String, Result(A, BitProblem)) <- (Fail(BitArrayError)) -> A
+i/bit_array._to_string_result : (BitArray) -> Result(String, BitProblem)
+i/bit_array.utf8_error : (BitArray, Int) -> Int
+i/bit_array.within : (Int, Int, Int) -> Bool
+i/bit_array.follows : (Int) -> Bool
+i/bit_array.second_of_three : (Int, Int) -> Bool
+i/bit_array.second_of_four : (Int, Int) -> Bool
 i/bit_array.is_utf8 : (BitArray) -> Bool
 i/bit_array.bit_size : (BitArray) -> Int
 i/bit_array.byte_size : (BitArray) -> Int
 i/bit_array.append : (BitArray, BitArray) -> BitArray
 i/bit_array.concat : (List(BitArray)) -> BitArray
 i/bit_array.reverse : (List(A)) -> List(A)
-i/bit_array._slice_result : (BitArray, Int, Int) -> Result(BitArray, ())
+i/bit_array._slice_result : (BitArray, Int, Int) -> Result(BitArray, BitProblem)
 i/bit_array.starts_with : (BitArray, BitArray) -> Bool
 i/bit_array.pad_to_bytes : (BitArray) -> BitArray
 i/bit_array.compare : (BitArray, BitArray) -> Order
 i/bit_array.int_order : (Int, Int) -> Order
-i/bit_array.inspect : (BitArray) -> String
 i/bit_array.hex_digits : "0123456789ABCDEF"
 i/bit_array.char_at : (String, Int) -> String
 i/bit_array.base16_encode : (BitArray) -> String
 i/bit_array.hex_value : (Int) -> Int
-i/bit_array._base16_decode_result : (String) -> Result(BitArray, BitArrayError)
+i/bit_array._base16_decode_result : (String) -> Result(BitArray, BitProblem)
 i/bit_array.standard : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 i/bit_array.url_safe : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 i/bit_array.encode64 : (BitArray, String, Bool) -> String
-i/bit_array.base64_encode : (BitArray, Bool) -> String
-i/bit_array.base64_url_encode : (BitArray, Bool) -> String
+i/bit_array.base64_encode%g0 : (BitArray) -> String
+i/bit_array.base64_encode%g1 : (BitArray, Bool) -> String
+i/bit_array.base64_encode : { (BitArray) | (BitArray, Bool) } -> String
+i/bit_array.base64_url_encode%g0 : (BitArray) -> String
+i/bit_array.base64_url_encode%g1 : (BitArray, Bool) -> String
+i/bit_array.base64_url_encode : { (BitArray) | (BitArray, Bool) } -> String
 i/bit_array.value64 : (Int, Int, Int) -> Int
 i/bit_array.first_invalid : (Int, Int, Int, Int, Int) -> Int
-i/bit_array.decode64 : (String, Int, Int) -> Result(BitArray, BitArrayError)
-i/bit_array._base64_decode_result : (String) -> Result(BitArray, BitArrayError)
-i/bit_array._base64_url_decode_result : (String) -> Result(BitArray, BitArrayError)
-i/bit_array.to_string : (BitArray) <- (Fail(())) -> String
-i/bit_array.slice : (BitArray, Int, Int) <- (Fail(())) -> BitArray
+i/bit_array.decode64 : (String, Int, Int) -> Result(BitArray, BitProblem)
+i/bit_array._base64_decode_result : (String) -> Result(BitArray, BitProblem)
+i/bit_array._base64_url_decode_result : (String) -> Result(BitArray, BitProblem)
+i/bit_array.to_string : (BitArray) <- (Fail(BitArrayError)) -> String
+i/bit_array.slice : (BitArray, Int, Int) <- (Fail(BitArrayError)) -> BitArray
 i/bit_array.base16_decode : (String) <- (Fail(BitArrayError)) -> BitArray
 i/bit_array.base64_decode : (String) <- (Fail(BitArrayError)) -> BitArray
 i/bit_array.base64_url_decode : (String) <- (Fail(BitArrayError)) -> BitArray
@@ -96,17 +105,11 @@ i/bits.write_little : (Int, Int, List(BitArray)) -> List(BitArray)
 i/bits.reverse : (List(BitArray), List(BitArray)) -> List(BitArray)
 i/bits.min : (Int, Int) -> Int
 i/bool.not : (Bool) -> Bool
-i/bool.and : (Bool, Bool) -> Bool
-i/bool.or : (Bool, Bool) -> Bool
 i/bool.xor : (Bool, Bool) -> Bool
-i/bool.nand : (Bool, Bool) -> Bool
-i/bool.nor : (Bool, Bool) -> Bool
-i/bool.exclusive_nor : (Bool, Bool) -> Bool
+i/bool.xnor : (Bool, Bool) -> Bool
 i/bool.to_string : (Bool) -> String
 i/bool.to_int : (Bool) -> Int
 i/bool.compare : (Bool, Bool) -> Order
-i/bool.guard : (Bool, A, () <- N -> A) <- N -> A
-i/bool.lazy_guard : (Bool, () <- N -> A, () <- N -> A) <- N -> A
 i/calendar.is_leap_year : (Int) -> Bool
 i/calendar._days_in_month_result : (Int, Int) -> Result(Int, CalendarError)
 i/calendar._date_result : (Int, Int, Int) -> Result(Date, CalendarError)
@@ -350,14 +353,14 @@ i/float.copy_sign : (Float, Float) -> Float
 i/float.fraction_unit : 4503599627370496
 i/float.significand_limit : 9007199254740992
 i/float.to_string : (Float) -> String
-i/float._parse_result : (String) -> Result(Float, FloatError)
+i/float.checked : (String, String, Result(A, FloatProblem)) <- (Fail(FloatError)) -> A
+i/float._parse_result : (String) -> Result(Float, FloatProblem)
 i/float.is_digit : (Int) -> Bool
-i/float.whole_reason : (Int, Int) -> String
-i/float.whole : (BitArray, Bool, Int, Int, Int, Int) -> Result(Float, FloatError)
-i/float.fraction : (BitArray, Bool, Int, Int, Int, Int) -> Result(Float, FloatError)
+i/float.whole : (BitArray, Bool, Int, Int, Int, Int) -> Result(Float, FloatProblem)
+i/float.fraction : (BitArray, Bool, Int, Int, Int, Int) -> Result(Float, FloatProblem)
 i/float.count_significant : (Int, Int) -> Int
-i/float.exponent : (BitArray, Int, Int, Int, Int) -> Result((Int, Int), FloatError)
-i/float.decimal : (Bool, Int, Int, Int, Int) -> Result(Float, FloatError)
+i/float.exponent : (BitArray, Int, Int, Int, Int) -> Result((Int, Int), FloatProblem)
+i/float.decimal : (Bool, Int, Int, Int, Int) -> Result(Float, FloatProblem)
 i/float.ratio_bits : (Int, Int) -> Result(Int, ())
 i/float.radix_order : (Int, Int, Int) -> Int
 i/float.order_factors : (Int, Int, Int, Int, List((Int, Int))) -> (Int, Int)
@@ -379,18 +382,15 @@ i/float.round_positive : (Float) -> Int
 i/float.truncate : (Float) -> Int
 i/float.is_integer : (Float) -> Bool
 i/float.to_precision : (Float, Int) -> Float
-i/float._power_result : (Float, Int) -> Result(Float, ())
-i/float._square_root_result : (Float) -> Result(Float, ())
+i/float._power_result : (Float, Int) -> Result(Float, FloatProblem)
+i/float._square_root_result : (Float) -> Result(Float, FloatProblem)
 i/float.sum : (List(Float)) -> Float
 i/float.product : (List(Float)) -> Float
-i/float._divide_result : (Float, Float) -> Result(Float, ())
-i/float._modulo_result : (Float, Float) -> Result(Float, ())
-i/float.add : (Float, Float) -> Float
-i/float.subtract : (Float, Float) -> Float
-i/float.multiply : (Float, Float) -> Float
-i/float._exponential_result : (Float) -> Result(Float, ())
-i/float._logarithm_result : (Float) -> Result(Float, ())
-i/float._real_power_result : (Float, Float) -> Result(Float, ())
+i/float._divide_result : (Float, Float) -> Result(Float, FloatProblem)
+i/float._modulo_result : (Float, Float) -> Result(Float, FloatProblem)
+i/float._exponential_result : (Float) -> Result(Float, FloatProblem)
+i/float._logarithm_result : (Float) -> Result(Float, FloatProblem)
+i/float._real_power_result : (Float, Float) -> Result(Float, FloatProblem)
 i/float.word : 4294967296
 i/float.mantissa_unit : 4503599627370496
 i/float.ln2_hi : Float
@@ -410,40 +410,40 @@ i/float.exp_finite : (Float) -> Float
 i/float.log_positive : (Float) -> Float
 i/float.log2_split : (Float) -> (Float, Float)
 i/float.log2_close_to_one : (Float) -> (Float, Float)
-i/float.pow : (Float, Float) -> Result(Float, ())
+i/float.pow : (Float, Float) -> Result(Float, FloatProblem)
 i/float.is_odd_whole : (Float) -> Bool
-i/float.pow_extreme : (Float, Float, Float) -> Result(Float, ())
-i/float.pow_exp2 : (Float, Float, Float, Float) -> Result(Float, ())
+i/float.pow_extreme : (Float, Float, Float) -> Result(Float, FloatProblem)
+i/float.pow_exp2 : (Float, Float, Float, Float) -> Result(Float, FloatProblem)
 i/float.asin_ratio : (Float) -> Float
-i/float._asin_result : (Float) -> Result(Float, ())
-i/float._acos_result : (Float) -> Result(Float, ())
+i/float._asin_result : (Float) -> Result(Float, FloatProblem)
+i/float._acos_result : (Float) -> Result(Float, FloatProblem)
 i/float.atan_kernel : (Float, Float, Float, Bool) -> Float
 i/float.atan : (Float) -> Float
 i/float.atan2 : (Float, Float) -> Float
 i/float.radians : (Float) -> Float
-i/float._degrees_result : (Float) -> Result(Float, ())
+i/float._degrees_result : (Float) -> Result(Float, FloatProblem)
 i/float.hypot_square : (Float) -> (Float, Float)
-i/float._hypot_result : (Float, Float) -> Result(Float, ())
+i/float._hypot_result : (Float, Float) -> Result(Float, FloatProblem)
 i/float.trig_reduce : (Float) -> (Int, Float, Float)
 i/float.trig_sin : (Float, Float) -> Float
 i/float.trig_cos : (Float, Float) -> Float
 i/float.sin : (Float) -> Float
 i/float.cos : (Float) -> Float
 i/float.trig_tan : (Float, Float, Bool) -> Float
-i/float._tan_result : (Float) -> Result(Float, ())
+i/float._tan_result : (Float) -> Result(Float, FloatProblem)
 i/float.parse : (String) <- (Fail(FloatError)) -> Float
-i/float.power : (Float, Int) <- (Fail(())) -> Float
-i/float.square_root : (Float) <- (Fail(())) -> Float
-i/float.divide : (Float, Float) <- (Fail(())) -> Float
-i/float.modulo : (Float, Float) <- (Fail(())) -> Float
-i/float.exponential : (Float) <- (Fail(())) -> Float
-i/float.logarithm : (Float) <- (Fail(())) -> Float
-i/float.real_power : (Float, Float) <- (Fail(())) -> Float
-i/float.asin : (Float) <- (Fail(())) -> Float
-i/float.acos : (Float) <- (Fail(())) -> Float
-i/float.degrees : (Float) <- (Fail(())) -> Float
-i/float.hypot : (Float, Float) <- (Fail(())) -> Float
-i/float.tan : (Float) <- (Fail(())) -> Float
+i/float.power : (Float, Int) <- (Fail(FloatError)) -> Float
+i/float.square_root : (Float) <- (Fail(FloatError)) -> Float
+i/float.divide : (Float, Float) <- (Fail(FloatError)) -> Float
+i/float.modulo : (Float, Float) <- (Fail(FloatError)) -> Float
+i/float.exponential : (Float) <- (Fail(FloatError)) -> Float
+i/float.logarithm : (Float) <- (Fail(FloatError)) -> Float
+i/float.real_power : (Float, Float) <- (Fail(FloatError)) -> Float
+i/float.asin : (Float) <- (Fail(FloatError)) -> Float
+i/float.acos : (Float) <- (Fail(FloatError)) -> Float
+i/float.degrees : (Float) <- (Fail(FloatError)) -> Float
+i/float.hypot : (Float, Float) <- (Fail(FloatError)) -> Float
+i/float.tan : (Float) <- (Fail(FloatError)) -> Float
 i/float_text.to_string : (Float) -> String
 i/float_text.positive : (Int, Int) -> List(String)
 i/float_text.floor_divide : (Int, Int) -> Int
@@ -618,7 +618,7 @@ i/http.read_progress : ((read = (65536) <- N -> BitArray, write = A), Method, Bi
 i/http._body_json_result : (Response) -> Result(json.Json, BodyError)
 i/http._body_decode_result : (Response, schema.Schema(A, schema.SchemaError)) -> Result(A, BodyError)
 i/http.send_with : ((Request) <- N -> Response, Request) <- N -> Response
-i/http.send_timeout : ((Request) <- (Fail(A | HttpError), { Fail(Never) | N } & { Fail(A) | N }) -> Response, Request, Int) <- (Fail(A | HttpError | clock.ClockError), clock.Clock, ..N) -> Response
+i/http.send_timeout : ((Request) <- (Fail(A | HttpError), ..N) -> Response, Request, Int) <- (Fail(A | HttpError | clock.ClockError), clock.Clock, ..N) -> Response
 i/http.route : (Method, String, Request) -> Option(List((String, String)))
 i/http.match_segments : (List(String), List(String)) -> Option(List((String, String)))
 i/http.net_transport : (net.Stream) -> (read = (Int) <- (Fail(Connect), net.Net) -> BitArray, write = (BitArray) <- (Fail(Connect), net.Net) -> ())
@@ -628,19 +628,16 @@ i/http.parse_query : (String) <- (Fail(uri.CodecError)) -> List((String, String)
 i/http.body_text : (Response) <- (Fail(())) -> String
 i/http.body_json : (Response) <- (Fail(BodyError)) -> json.Json
 i/http.body_decode : (Response, schema.Schema(A, schema.SchemaError)) <- (Fail(BodyError)) -> A
+i/int.checked : (String, String, Result(A, IntProblem)) <- (Fail(IntError)) -> A
 i/int.to_string : (Int) -> String
-i/int._parse_result : (String) -> Result(Int, IntError)
-i/int._parse_base_result : (String, Int) -> Result(Int, IntError)
-i/int.parse_digits : (BitArray, Int, Int, Bool, Int) -> Result(Int, IntError)
+i/int._parse_result : (String, Int) -> Result(Int, IntProblem)
+i/int.parse_digits : (BitArray, Int, Int, Bool, Int) -> Result(Int, IntProblem)
 i/int.digit_value : (Int) -> Int
-i/int._to_base_result : (Int, Int) -> Result(String, ())
+i/int._to_base_result : (Int, Int) -> Result(String, IntProblem)
 i/int.base_string : (Int, Int) -> String
 i/int.digit_char : (Int) -> String
-i/int.to_base2 : (Int) -> String
-i/int.to_base8 : (Int) -> String
-i/int.to_base16 : (Int) -> String
-i/int.to_base36 : (Int) -> String
-i/int.to_float : (Int) -> Float
+i/int.float_limit : 179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792
+i/int.to_float : (Int) <- (Fail(IntError)) -> Float
 i/int.abs : (Int) -> Int
 i/int.negate : (Int) -> Int
 i/int.min : (Int, Int) -> Int
@@ -649,38 +646,36 @@ i/int.clamp : (Int, Int, Int) -> Int
 i/int.compare : (Int, Int) -> Order
 i/int.is_even : (Int) -> Bool
 i/int.is_odd : (Int) -> Bool
-i/int._power_result : (Int, Int) -> Result(Int, ())
+i/int._power_result : (Int, Int) -> Result(Int, IntProblem)
 i/int.int_power : (Int, Int, Int) -> Int
-i/int._square_root_result : (Int) -> Result(Float, ())
+i/int._square_root_result : (Int) -> Result(Float, IntProblem)
 i/int.sum : (List(Int)) -> Int
 i/int.product : (List(Int)) -> Int
-i/int._digits_result : (Int, Int) -> Result(List(Int), ())
-i/int._undigits_result : (List(Int), Int) -> Result(Int, ())
-i/int._divide_result : (Int, Int) -> Result(Int, ())
-i/int._remainder_result : (Int, Int) -> Result(Int, ())
-i/int._modulo_result : (Int, Int) -> Result(Int, ())
-i/int._floor_divide_result : (Int, Int) -> Result(Int, ())
-i/int.add : (Int, Int) -> Int
-i/int.subtract : (Int, Int) -> Int
-i/int.multiply : (Int, Int) -> Int
-i/int.bitwise_and : (Int, Int) -> Int
-i/int.bitwise_or : (Int, Int) -> Int
-i/int.bitwise_xor : (Int, Int) -> Int
-i/int.bitwise_not : (Int) -> Int
-i/int.bitwise_shift_left : (Int, Int) -> Int
-i/int.bitwise_shift_right : (Int, Int) -> Int
+i/int._digits_result : (Int, Int) -> Result(List(Int), IntProblem)
+i/int._undigits_result : (List(Int), Int) -> Result(Int, IntProblem)
+i/int._divide_result : (Int, Int) -> Result(Int, IntProblem)
+i/int._remainder_result : (Int, Int) -> Result(Int, IntProblem)
+i/int._modulo_result : (Int, Int) -> Result(Int, IntProblem)
+i/int._floor_divide_result : (Int, Int) -> Result(Int, IntProblem)
+i/int.bit_and : (Int, Int) -> Int
+i/int.bit_or : (Int, Int) -> Int
+i/int.bit_xor : (Int, Int) -> Int
+i/int.bit_not : (Int) -> Int
+i/int.shift_left : (Int, Int) -> Int
+i/int.shift_right : (Int, Int) -> Int
 i/int.range : (Int, Int, A, (A, Int) <- N -> A) <- N -> A
-i/int.parse : (String) <- (Fail(IntError)) -> Int
-i/int.parse_base : (String, Int) <- (Fail(IntError)) -> Int
-i/int.to_base : (Int, Int) <- (Fail(())) -> String
-i/int.power : (Int, Int) <- (Fail(())) -> Int
-i/int.square_root : (Int) <- (Fail(())) -> Float
-i/int.digits : (Int, Int) <- (Fail(())) -> List(Int)
-i/int.undigits : (List(Int), Int) <- (Fail(())) -> Int
-i/int.divide : (Int, Int) <- (Fail(())) -> Int
-i/int.remainder : (Int, Int) <- (Fail(())) -> Int
-i/int.modulo : (Int, Int) <- (Fail(())) -> Int
-i/int.floor_divide : (Int, Int) <- (Fail(())) -> Int
+i/int.parse%g0 : (String) <- (Fail(IntError)) -> Int
+i/int.parse%g1 : (String, Int) <- (Fail(IntError)) -> Int
+i/int.parse : { (String) | (String, Int) } <- (Fail(IntError)) -> Int
+i/int.to_base : (Int, Int) <- (Fail(IntError)) -> String
+i/int.power : (Int, Int) <- (Fail(IntError)) -> Int
+i/int.square_root : (Int) <- (Fail(IntError)) -> Float
+i/int.digits : (Int, Int) <- (Fail(IntError)) -> List(Int)
+i/int.undigits : (List(Int), Int) <- (Fail(IntError)) -> Int
+i/int.divide : (Int, Int) <- (Fail(IntError)) -> Int
+i/int.remainder : (Int, Int) <- (Fail(IntError)) -> Int
+i/int.modulo : (Int, Int) <- (Fail(IntError)) -> Int
+i/int.floor_divide : (Int, Int) <- (Fail(IntError)) -> Int
 i/io.make_io : () -> Io
 i/json._parse_result : (String) -> Result(Json, JsonError)
 i/json.whitespace : (List(Int), Int) -> (List(Int), Int)
@@ -707,8 +702,9 @@ i/json.as_float : (Json) -> Option(Float)
 i/json.as_string : (Json) -> Option(String)
 i/json.as_array : (Json) -> Option(List(Json))
 i/json.as_object : (Json) -> Option(List((String, Json)))
-i/json.print : (Json) -> String
-i/json.pretty : (Json, Int) -> String
+i/json.print%g0 : (Json) -> String
+i/json.print%g1 : (Json, Int) -> String
+i/json.print : { (Json) | (Json, Int) } -> String
 i/json.render : (Json, String, Int, Bool) -> String
 i/json.collection : (String, String, List(String), String, Int, Bool) -> String
 i/json.quote : (String) -> String
@@ -729,33 +725,27 @@ i/list.rest : (List(A)) -> Option(List(A))
 i/list.last : (List(A)) -> Option(A)
 i/list.at : (List(A), Int) -> Option(A)
 i/list.index_of : (List(A), B) -> Option(Int)
-i/list.group : (List(A), (A) <- N -> B) <- N -> Dict(B, List(A))
 i/list.filter : (List(A), (A) <- N -> Bool) <- N -> List(A)
 i/list.filter_map : (List(A), (A) <- N -> Option(B)) <- N -> List(B)
 i/list.map : (List(A), (A) <- N -> B) <- N -> List(B)
 i/list.map2 : (List(A), List(B), (A, B) <- N -> C) <- N -> List(C)
 i/list.map_fold : (List(A), B, (B, A) <- N -> (B, C)) <- N -> (B, List(C))
 i/list.index_map : (List(A), (A, Int) <- N -> B) <- N -> List(B)
-i/list.try_map : (List(A), (A) <- N -> Result(B, C)) <- N -> Result(List(B), C)
 i/list.drop : (List(A), Int) -> List(A)
 i/list.take : (List(A), Int) -> List(A)
-i/list.new : () -> List(Never)
-i/list.wrap : (A) -> List(A)
+i/list.singleton : (A) -> List(A)
 i/list.append : (List(A), List(A)) -> List(A)
-i/list.prepend : (List(A), A) -> List(A)
 i/list.concat : (List(List(A))) -> List(A)
 i/list.flat_map : (List(A), (A) <- N -> List(B)) <- N -> List(B)
 i/list.fold : (List(A), B, (B, A) <- N -> B) <- N -> B
 i/list.fold_right : (List(A), B, (B, A) <- N -> B) <- N -> B
 i/list.index_fold : (List(A), B, (B, A, Int) <- N -> B) <- N -> B
-i/list.try_fold : (List(A), B, (B, A) <- N -> Result(B, C)) <- N -> Result(B, C)
 i/list.fold_until : (List(A), B, (B, A) <- N -> ContinueOrStop(B)) <- N -> B
 i/list.find : (List(A), (A) <- N -> Bool) <- N -> Option(A)
 i/list.find_map : (List(A), (A) <- N -> Option(B)) <- N -> Option(B)
 i/list.all : (List(A), (A) <- N -> Bool) <- N -> Bool
 i/list.any : (List(A), (A) <- N -> Bool) <- N -> Bool
 i/list.zip : (List(A), List(B)) -> List((A, B))
-i/list._strict_zip_result : (List(A), List(B)) -> Result(List((A, B)), ())
 i/list.unzip : (List((A, B))) -> (List(A), List(B))
 i/list.intersperse : (List(A), A) -> List(A)
 i/list.unique : (List(A)) -> List(A)
@@ -780,7 +770,6 @@ i/list.key_filter : (List((A, B)), C) -> List(B)
 i/list.key_pop : (List((A, B)), A) -> Option((B, List((A, B))))
 i/list.key_set : (List((A, B)), A, B) -> List((A, B))
 i/list.each : (List(A), (A) <- N -> B) <- N -> ()
-i/list.try_each : (List(A), (A) <- N -> Result(B, C)) <- N -> Result((), C)
 i/list.partition : (List(A), (A) <- N -> Bool) <- N -> (List(A), List(A))
 i/list.permutations : (List(A)) -> List(List(A))
 i/list.window : (List(A), Int) -> List(List(A))
@@ -788,7 +777,7 @@ i/list.window_by_2 : (List(A)) -> List((A, A))
 i/list.drop_while : (List(A), (A) <- N -> Bool) <- N -> List(A)
 i/list.take_while : (List(A), (A) <- N -> Bool) <- N -> List(A)
 i/list.chunk : (List(A), (A) <- N -> B) <- N -> List(List(A))
-i/list.sized_chunk : (List(A), Int) -> List(List(A))
+i/list.chunks : (List(A), Int) -> List(List(A))
 i/list.reduce : (List(A), (A, A) <- N -> A) <- N -> Option(A)
 i/list.scan : (List(A), B, (B, A) <- N -> B) <- N -> List(B)
 i/list.combinations : (List(A), Int) -> List(List(A))
@@ -797,7 +786,7 @@ i/list.interleave : (List(List(A))) -> List(A)
 i/list.transpose : (List(List(A))) -> List(List(A))
 i/list.max : (List(A), (A, A) <- N -> Order) <- N -> Option(A)
 i/list.min : (List(A), (A, A) <- N -> Order) <- N -> Option(A)
-i/list.strict_zip : (List(A), List(B)) <- (Fail(())) -> List((A, B))
+i/list.zip_exact : (List(A), List(B)) <- (Fail(UnequalLengths)) -> List((A, B))
 i/log.make : ((Level) -> Bool, (Entry) <- (Fail(A), ..N) -> ()) -> Sink(A, N)
 i/log.silent : () -> Sink(Never, A)
 i/log.filter : (Sink(A, B), (Level) -> Bool) -> Sink(A, B)
@@ -843,10 +832,12 @@ i/option.is_none : (Option(A)) -> Bool
 i/option.map : (Option(A), (A) <- N -> B) <- N -> Option(B)
 i/option.then : (Option(A), (A) <- N -> Option(B)) <- N -> Option(B)
 i/option.flatten : (Option(Option(A))) -> Option(A)
-i/option.unwrap : (Option(A), A) -> A
-i/option.lazy_unwrap : (Option(A), () <- N -> A) <- N -> A
-i/option.or : (Option(A), Option(A)) -> Option(A)
-i/option.lazy_or : (Option(A), () <- N -> Option(A)) <- N -> Option(A)
+i/option.unwrap%g0 : (Option(A), A) -> A
+i/option.unwrap%g1 : (Option(A), () <- N -> A) <- N -> A
+i/option.unwrap : { (Option(A), default = A) | (Option(A), make = () <- N -> A) } <- N -> A
+i/option.or%g0 : (Option(A), Option(A)) -> Option(A)
+i/option.or%g1 : (Option(A), () <- N -> Option(A)) <- N -> Option(A)
+i/option.or : { (Option(A), other = Option(A)) | (Option(B), make = () <- N -> Option(B)) } <- N -> Option(A | B)
 i/option.to_result : (Option(A), B) -> Result(A, B)
 i/option.from_result : (Result(A, B)) -> Option(A)
 i/option.all : (List(Option(A))) -> Option(List(A))
@@ -860,14 +851,12 @@ i/order.to_int : (Order) -> Int
 i/order.compare : (Order, Order) -> Order
 i/order.max : (Order, Order) -> Order
 i/order.min : (Order, Order) -> Order
-i/order.break_tie : (Order, Order) -> Order
-i/order.lazy_break_tie : (Order, () <- N -> Order) <- N -> Order
+i/order.break_tie%g0 : (Order, Order) -> Order
+i/order.break_tie%g1 : (Order, () <- N -> Order) <- N -> Order
+i/order.break_tie : { (Order, next = Order) | (Order, make = () <- N -> Order) } <- N -> Order
 i/order.is_less : (Order) -> Bool
 i/order.is_equal : (Order) -> Bool
 i/order.is_greater : (Order) -> Bool
-i/pair.new : (A, B) -> (A, B)
-i/pair.first : ((A, B)) -> A
-i/pair.second : ((A, B)) -> B
 i/pair.swap : ((A, B)) -> (B, A)
 i/pair.map_first : ((A, B), (A) <- N -> C) <- N -> (C, B)
 i/pair.map_second : ((A, B), (B) <- N -> C) <- N -> (A, C)
@@ -1135,12 +1124,14 @@ i/result.map : (Result(A, B), (A) <- N -> C) <- N -> Result(C, B)
 i/result.map_error : (Result(A, B), (B) <- N -> C) <- N -> Result(A, C)
 i/result.then : (Result(A, B), (A) <- N -> Result(C, B)) <- N -> Result(C, B)
 i/result.flatten : (Result(Result(A, B), B)) -> Result(A, B)
-i/result.unwrap : (Result(A, B), A) -> A
-i/result.lazy_unwrap : (Result(A, B), () <- N -> A) <- N -> A
+i/result.unwrap%g0 : (Result(A, B), A) -> A
+i/result.unwrap%g1 : (Result(A, B), () <- N -> A) <- N -> A
+i/result.unwrap : { (Result(A, B), default = A) | (Result(A, C), make = () <- N -> A) } <- N -> A
 i/result.unwrap_error : (Result(A, B), B) -> B
 i/result.unwrap_both : (Result(A, A)) -> A
-i/result.or : (Result(A, B), Result(A, B)) -> Result(A, B)
-i/result.lazy_or : (Result(A, B), () <- N -> Result(A, B)) <- N -> Result(A, B)
+i/result.or%g0 : (Result(A, B), Result(A, B)) -> Result(A, B)
+i/result.or%g1 : (Result(A, B), () <- N -> Result(A, B)) <- N -> Result(A, B)
+i/result.or : { (Result(A, B), other = Result(A, B)) | (Result(C, D), make = () <- N -> Result(C, D)) } <- N -> Result(A | C, B | D)
 i/result.all : (List(Result(A, B))) -> Result(List(A), B)
 i/result.partition : (List(Result(A, B))) -> (List(A), List(B))
 i/result.values : (List(Result(A, B))) -> List(A)
@@ -1346,12 +1337,9 @@ i/string.pad_right : (String, Int, String) -> String
 i/string.to_codepoints : (String) -> List(UtfCodepoint)
 i/string.from_codepoints : (List(UtfCodepoint)) -> String
 i/string.to_codepoint_strings : (String) -> List(String)
-i/string._utf_codepoint_result : (Int) -> Result(UtfCodepoint, ())
 i/string.utf_codepoint_to_int : (UtfCodepoint) -> Int
 i/string.compare : (String, String) -> Order
 i/string.compare_bytes : (BitArray, BitArray) -> Order
-i/string.inspect : (A) -> String
-i/string.to_option : (String) -> Option(String)
 i/string.at : (String, Int) -> Option(String)
 i/string.scalar_prefix : (List(UtfCodepoint), List(UtfCodepoint)) -> Bool
 i/string.search_scalars : (List(UtfCodepoint), List(UtfCodepoint), Int, Bool) -> Option(Int)
@@ -1367,7 +1355,7 @@ i/string.words : (String) -> List(String)
 i/string.map : (String, (UtfCodepoint) <- N -> UtfCodepoint) <- N -> String
 i/string.filter : (String, (UtfCodepoint) <- N -> Bool) <- N -> String
 i/string.fold : (String, A, (A, UtfCodepoint) <- N -> A) <- N -> A
-i/string.utf_codepoint : (Int) <- (Fail(())) -> UtfCodepoint
+i/string.utf_codepoint : (Int) <- (Fail(InvalidScalar)) -> UtfCodepoint
 i/syntax.definition : (Syntax) <- (Definitions, Fail(SyntaxError)) -> Syntax
 i/syntax.raw_note : (String) -> ()
 i/syntax._diagnostics : () -> Diagnostics
@@ -1507,7 +1495,7 @@ i/task.add_task : (State, TaskState) -> State
 i/task.set_scope : (State, ScopeState) -> State
 i/task.guarded : (Scheduler, Maybe(Address), () -> Completion) -> Completion
 i/task.complete : (() <- (Fail(B), ..N) -> A, Key(Result(A, B)), Key(B), Bool) <- N -> Completion
-i/task.make_start : (() <- (Fail(B), N & { Fail(Never) | N2 }) -> A, Key(Result(A, B)), Key(B), Bool) <- (..N, ..N2) -> Start
+i/task.make_start : (() <- (Fail(B), ..N) -> A, Key(Result(A, B)), Key(B), Bool) <- N -> Start
 i/task.worker_enabled : () -> Bool
 i/task.worker_publish : (Job) -> Int
 i/task.worker_claim : (Int) -> Bool
@@ -1624,8 +1612,8 @@ i/task.loop : (State) -> RunReply
 i/task.scope_call_body : ((Group(A)) <- (Fail(A), ..N) -> B, Witness, Mode, Scheduler) <- (Fail(A), ..N) -> ScopeResult(B)
 i/task.scope : ((Group(A)) <- (Fail(A), ..N) -> B) <- (Fail(A), ..N) -> B
 i/task.local_scope : ((Group(A)) <- (Fail(A), ..N) -> B) <- (Fail(A), ..N) -> B
-i/task.go_key : (Group(A), () <- (Fail(A), N & { Fail(Never) | N2 }) -> B, Key(Result(B, A))) <- (..N, ..N2) -> Task(B, A)
-i/task.go : (Group(A), () <- (Fail(A), N & { Fail(A) | { Fail(Never) | N } & N }) -> B) <- N -> Task(B, A)
+i/task.go_key : (Group(A), () <- (Fail(A), ..N) -> B, Key(Result(B, A))) <- N -> Task(B, A)
+i/task.go : (Group(A), () <- (Fail(A), ..N) -> B) <- N -> Task(B, A)
 i/task.branch_at : (List(Branch(A, B, C)), Int) -> Branch(A, B, C)
 i/task.sync_body : (Event(A, B, C), Scheduler) <- (Fail(B), ..C) -> A
 i/task.always : (A) -> Event(A, Never, Never)
@@ -1648,16 +1636,16 @@ i/task.keep : ((A) <- (Fail(C), ..N) -> B) <- N -> (A) <- (Fail(C)) -> B
 i/task.ref : (A) -> Ref(A)
 i/task.update : (Ref(A), (A) -> (A, B)) -> B
 i/task.both : (() <- (Fail(B), ..N) -> A, () <- (Fail(B), ..N) -> C) <- (Fail(B), ..N) -> (A, C)
-i/task.race : (() <- (Fail(B), { Fail(Never) | N } & { Fail(B) | N }) -> A, () <- (Fail(B), { Fail(Never) | N } & { Fail(B) | N }) -> A) <- (Fail(B), ..N) -> A
+i/task.race : (() <- (Fail(B), ..N) -> A, () <- (Fail(B), ..N) -> A) <- (Fail(B), ..N) -> A
 i/task.spawn_values : (Group(A), List(B), (B) <- (Fail(A), ..N) -> C) <- N -> List(Task(C, A))
 i/task.join_values : (List(Task(A, B & C))) <- (Fail(C)) -> List(A)
 i/task.map_concurrently : (List(A), (A) <- (Fail(C), ..N) -> B) <- (Fail(C), ..N) -> List(B)
-i/task.execute_body : (() <- (Fail(B), N & { Fail(B) | N2 & { Fail(Never) | N3 } }) -> A, Runner, rng.Generator, Policy) <- (..N, ..N2, ..N3) -> Result(Result(A, B), NotRunnable)
+i/task.execute_body : (() <- (Fail(B), ..N) -> A, Runner, rng.Generator, Policy) <- N -> Result(Result(A, B), NotRunnable)
 i/task.run : (() <- N -> A) <- N -> A
-i/task.test : (rng.Generator, List(List(Int)), () <- (Fail(B), N & { Fail(B) | { Fail(B) | { Fail(Never) | N2 } & { N2 | Fail(Never) } } & { N2 | Fail(Never) } }) -> A) <- (Fail(B | NotRunnable), ..N, ..N2) -> A
+i/task.test : (rng.Generator, List(List(Int)), () <- (Fail(B), ..N) -> A) <- (Fail(B | NotRunnable), ..N) -> A
 i/task._entry : (() <- N -> A) <- N -> A
 i/task.scope_call : ((Group(A)) <- (Fail(A), ..N) -> B, Witness, Mode, Scheduler) <- (Fail(A), ..N) -> ScopeResult(B)
-i/task.execute : (() <- (Fail(B), N & { Fail(B) | { Fail(B) | { Fail(Never) | N2 } & { N2 | Fail(Never) } } & { N2 | Fail(Never) } }) -> A, Runner, rng.Generator, Policy) <- (..N, ..N2) -> Result(Result(A, B), NotRunnable)
+i/task.execute : (() <- (Fail(B), ..N) -> A, Runner, rng.Generator, Policy) <- N -> Result(Result(A, B), NotRunnable)
 i/task.sync : (Event(A, B, C | Fail(B))) <- (Fail(B), ..C) -> A
 i/task.root_active : (Key(()), Active) -> ContinueRun
 i/task.cause_allowed : (State, TaskState, Cause) -> Bool
@@ -1719,7 +1707,7 @@ i/time.sleep : (Duration) <- (Fail(clock.ClockError), clock.Clock) -> ()
 i/time.measure : (() <- N -> A) <- (Fail(clock.ClockError), clock.Clock, ..N) -> (A, Duration)
 i/time.divide : (Duration, Int) <- (Fail(DivisionByZero)) -> Duration
 i/time.max_timeout : 9223372036854775807
-i/time.timeout : (Duration, () <- (Fail(B), { Fail(Never) | N } & { Fail(B) | N }) -> A) <- (Fail(BadDeadline | Timeout | B | clock.ClockError), clock.Clock, ..N) -> A
+i/time.timeout : (Duration, () <- (Fail(B), ..N) -> A) <- (Fail(BadDeadline | Timeout | B | clock.ClockError), clock.Clock, ..N) -> A
 i/tls.options : () -> (alpn = List(String), cert = BitArray, key = BitArray, roots = BitArray)
 i/tls.identity : (BitArray, BitArray) -> (cert = BitArray, key = BitArray)
 i/tls.join : (List(String)) -> String

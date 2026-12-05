@@ -182,8 +182,8 @@ pub(super) fn from_ast(tree: &n::Module, lisp: bool) -> Module {
         });
     }
     struct Calls(Vec<Call>);
-    impl ilang_syntax::walk::Visitor for Calls {
-        fn expr(&mut self, e: &mut n::Expr, enter: bool) {
+    impl ilang_syntax::walk::Visit for Calls {
+        fn expr(&mut self, e: &n::Expr, enter: bool) {
             if !enter {
                 return;
             }
@@ -210,7 +210,7 @@ pub(super) fn from_ast(tree: &n::Module, lisp: bool) -> Module {
         }
     }
     let mut calls = Calls(Vec::new());
-    ilang_syntax::walk::module(&mut tree.clone(), &mut calls);
+    ilang_syntax::walk::visit::module(tree, &mut calls);
     out.calls = calls.0;
     out
 }

@@ -21,11 +21,9 @@
 	then
 	flatten
 	unwrap
-	lazy_unwrap
 	unwrap_error
 	unwrap_both
 	or
-	lazy_or
 	all
 	partition
 	values
@@ -78,15 +76,21 @@ flatten = <A, E>(result : Result(Result(A, E), E)) -> Result(A, E) {
 	result |> (Ok(inner)) { inner } & (Error(error)) { Error(error) }
 }
 
-/// The value of an `Ok`, or `or` for an `Error`.
-unwrap = <A, E>(result : Result(A, E), or : A) -> A {
-	result |> (Ok(value)) { value } & (Error(_)) { or }
-}
-
-/// The value of an `Ok`, or the value of `or()` for an `Error`.
-lazy_unwrap = <A, E, N>(result : Result(A, E), or : () <- N -> A) -> A {
-	result |> (Ok(value)) { value } & (Error(_)) { or() }
-}
+/// The value of an `Ok`. For an `Error`, it is `default`, or the value of
+/// `make()`. `make` is called only for an `Error`, and only once.
+///
+/// ```i
+/// result.unwrap(Ok(1), default = 0)  // 1
+/// result.unwrap(Error("no"), default = 0)  // 0
+/// result.unwrap(Error("no"), make = () { 2 })  // 2
+/// ```
+unwrap =
+	<A, E>(result : Result(A, E), default = value : A) -> A {
+		result |> (Ok(inner)) { inner } & (Error(_)) { value }
+	}
+	& <A, E, N>(result : Result(A, E), make = make : () <- N -> A) -> A {
+		result |> (Ok(inner)) { inner } & (Error(_)) { make() }
+	}
 
 /// The error of an `Error`, or `or` for an `Ok`.
 unwrap_error = <A, E>(result : Result(A, E), or : E) -> E {
@@ -99,16 +103,23 @@ unwrap_both = <A>(result : Result(A, A)) -> A {
 	result |> (Ok(value)) { value } & (Error(error)) { error }
 }
 
-/// The first result when it is `Ok`, and the second when not.
-or = <A, E>(first : Result(A, E), second : Result(A, E)) -> Result(A, E) {
-	first |> (Ok(_)) { first } & (Error(_)) { second }
-}
-
-/// The first result when it is `Ok`, and the value of `second()` when not.
-lazy_or = <A, E, N>(
-	first : Result(A, E),
-	second : () <- N -> Result(A, E)
-) -> Result(A, E) { first |> (Ok(_)) { first } & (Error(_)) { second() } }
+/// The result when it is `Ok`. For an `Error`, it is `other`, or the value
+/// of `make()`. `make` is called only for an `Error`, and only once.
+///
+/// ```i
+/// result.or(Ok(1), other = Ok(2))  // Ok(1)
+/// result.or(Error("no"), other = Ok(2))  // Ok(2)
+/// result.or(Error("no"), make = () { Ok(3) })  // Ok(3)
+/// ```
+or =
+	<A, E>(result : Result(A, E), other = other : Result(A, E)) -> Result(
+		A,
+		E,
+	) { result |> (Ok(_)) { result } & (Error(_)) { other } }
+	& <A, E, N>(
+		result : Result(A, E),
+		make = make : () <- N -> Result(A, E)
+	) -> Result(A, E) { result |> (Ok(_)) { result } & (Error(_)) { make() } }
 
 /// `Ok` with all the values when every result is `Ok`, or the first `Error`.
 ///

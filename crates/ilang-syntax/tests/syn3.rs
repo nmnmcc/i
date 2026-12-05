@@ -709,7 +709,12 @@ keep = <S, A, N>(f : (S) <- N -> A) <- (..env : N) -> (S) -> A { (x) { f(x) <- e
     bad("f = (x) <- N -> Int { x }", "bare row variable");
     bad("f = (x) <- (Db) { x }", "written `name: Type`");
     bad("f = (x) <- () { x }", "leave the `<-` part out");
-    bad("f = (x) <- (..env : N, db : Db) { x }", "is the last item");
+    // The rest of a service pattern may be on any item, at most once.
+    ok("f = (x) <- (..env : N, db : Db) { x }\n");
+    bad(
+        "f = (x) <- (..a : M, db : Db, ..b : N) { x }",
+        "at most one rest",
+    );
     bad("f : (Int) <- (db = Db) -> Int", "a need has no label");
     bad("f : (Int) <- (..N, ..M) -> Int", "at most one row variable");
     // `d = db_layer() <- s` provides to the call.

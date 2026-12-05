@@ -1,6 +1,6 @@
 {
-  "compiler": "46a4e532081f102fc0cc59415798d8dfa25d6c1a",
-  "binary_sha256": "7ce07318fbd1c3f26778cc5f4344044034db392b695a04d6d10563d9ec31cf0a",
+  "compiler": "333da5738b4dfd37e0f7c5bbbc4da12ac585dbac",
+  "binary_sha256": "ac2e94076714daea1050b636c04bf37f79427c6bbd29ca9a9dedb3644bb3ba69",
   "kind": "observation; semantic requirements are separate",
   "bound_seconds": 10,
   "outcome": {
@@ -10,7 +10,7 @@
         "--types"
       ],
       "exit": 0,
-      "stdout": "review/main.result : (Int, Int, String)\nreview/main.parts : (Int, String)\nreview/main.v : Int\n",
+      "stdout": "review/main.result : (Int, (Int, String))\nreview/main.parts : (Int, String)\nreview/main.v : Int\n",
       "stderr": "src/main.i:3:1: warning[W0504]: top-level binding `result` is not used\n"
     },
     "test0": {

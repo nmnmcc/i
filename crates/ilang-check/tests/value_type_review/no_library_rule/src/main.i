@@ -1,9 +1,9 @@
 (
 	(Schema, make) = review/lib
 )
-user = make(
+user : Schema((String, Int), (String, Int)) = make(
 	(s : String) -> (String, Int) { (s, 1) },
 	(v : (String, Int)) -> String { v.0 },
 )
-Schema(User, _) = user
-x : User = ("s", 1)
+UserSchema = user
+x : UserSchema = user

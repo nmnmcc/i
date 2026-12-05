@@ -1,5 +1,4 @@
 {
-  "stdlib/src/bool.i:d3160dc09ffc": "context: the block uses names or types declared in the surrounding text",
   "stdlib/src/dict.i:3f0af990a9f5": "context: the block uses names or types declared in the surrounding text",
   "stdlib/src/float_text.i:23aeb6eb8f7a": "context: the block depends on surrounding declarations",
   "stdlib/src/fs.i:0b3e497e382b": "context: the block uses names or types declared in the surrounding text",
@@ -19,7 +18,6 @@
   "stdlib/src/option.i:69ce457b28c9": "context: the block uses names or types declared in the surrounding text",
   "stdlib/src/option.i:98b93d20d9f4": "context: the block uses names or types declared in the surrounding text",
   "stdlib/src/option.i:a92475b0f9d1": "context: the block uses names or types declared in the surrounding text",
-  "stdlib/src/order.i:a6271f6bd17e": "context: the block uses names or types declared in the surrounding text",
   "stdlib/src/process.i:91bbc269886d": "context: the block depends on surrounding declarations",
   "stdlib/src/time.i:a9d077be96ca": "context: the block uses names or types declared in the surrounding text"
 }

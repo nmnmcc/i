@@ -149,36 +149,7 @@ impl DefinitionWorld {
             .map(AsRef::as_ref)
     }
     fn target(&self, p: &Parsed, import: &ilang_syntax::ast::Import) -> Option<u32> {
-        let package = &self.graph.packages[p.package];
-        let first = &import.path.first()?.name;
-        let id = if first == &package.name {
-            Some(p.package)
-        } else {
-            package
-                .dependencies
-                .iter()
-                .find(|(name, _)| name == first)
-                .and_then(|(_, id)| *id)
-                .or_else(|| {
-                    (p.kind == ModuleKind::Test)
-                        .then(|| {
-                            package
-                                .dev_dependencies
-                                .iter()
-                                .find(|(name, _)| name == first)
-                                .and_then(|(_, id)| *id)
-                        })
-                        .flatten()
-                })
-        }?;
-        let tail = import
-            .path
-            .iter()
-            .skip(1)
-            .map(|part| part.name.as_str())
-            .collect::<Vec<_>>()
-            .join("/");
-        let path = format!("{}/{tail}", self.graph.packages[id].name);
+        let (id, path) = ilang_check::import_module(&self.graph, p.package, p.kind, &import.path)?;
         self.parsed
             .iter()
             .find(|m| m.package == id && m.path == path && m.kind != ModuleKind::Prelude)

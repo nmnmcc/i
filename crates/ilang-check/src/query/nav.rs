@@ -458,11 +458,8 @@ impl Query<'_> {
             let Some(origin) = scoped.origin(span) else {
                 return;
             };
-            let from_call = origin
-                .call_chain
-                .first()
-                .is_some_and(|c| c.syntax.span() == call)
-                || origin.call_site.span() == call;
+            let from_call =
+                origin.call_chain[0].syntax.span() == call || origin.call_site().span() == call;
             if from_call && best.is_none_or(|b| span.end - span.start > b.end - b.start) {
                 best = Some(span);
             }

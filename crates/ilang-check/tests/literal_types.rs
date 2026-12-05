@@ -160,7 +160,7 @@ f = () {
 	{
 		assert(cur(0) == 5)
 		assert(make(0)((n) { n + 1 }) == 1)
-		assert(result.unwrap(Ok(1), 50) == 1)
+		assert(result.unwrap(Ok(1), default = 50) == 1)
 		assert(
 			list.fold(
 				[1, 2, 3, 4],

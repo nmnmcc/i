@@ -1,6 +1,6 @@
 {
-  "compiler": "46a4e532081f102fc0cc59415798d8dfa25d6c1a",
-  "binary_sha256": "7ce07318fbd1c3f26778cc5f4344044034db392b695a04d6d10563d9ec31cf0a",
+  "compiler": "38ffeaea09501a4c874449ad16ff4a862128a979",
+  "binary_sha256": "8f88c9792cd2c1a1d6fa34d097637a2db74c3501dc5203ea3d0c804513e9c631",
   "kind": "observation; semantic requirements are separate",
   "bound_seconds": 10,
   "outcome": {
@@ -11,7 +11,7 @@
       ],
       "exit": 1,
       "stdout": "app/main.ask : () <- (Svc(A)) -> A\napp/main.tell : (Int) -> \"other\" | \"two\"\napp/main.main : () <- (Fail(Never), Io) -> ()\n",
-      "stderr": "src/main.i:12:3: error[E0515]: the type hides the environment statement's obligation for `Svc(String)`: every instance must use the same service form\nsrc/main.i:22:15: error[E0515]: `Svc(_)` and `Svc(String)` do not agree: a service in an environment meets a need when it is a subtype of the needed form as a value, and two forms of one type constructor are one entry, so arguments whose parameter does not change must be equal (the type at 22:9 needs it)\nsrc/main.i:24:8: error[E0515]: `Svc(String)` and `Svc(Int)` do not agree: a service in an environment meets a need when it is a subtype of the needed form as a value, and two forms of one type constructor are one entry, so arguments whose parameter does not change must be equal\n3 errors\n"
+      "stderr": "src/main.i:12:3: error[E0515]: the need's row `N` has no entry for `Svc`, so providing `Svc` here would silently replace a `Svc` that the caller passes in `N`: state the entry, as `(..N, Svc)`\n1 error\n"
     },
     "run0": {
       "command": [
@@ -21,7 +21,7 @@
       ],
       "exit": 1,
       "stdout": "",
-      "stderr": "src/main.i:12:3: error[E0515]: the type hides the environment statement's obligation for `Svc(String)`: every instance must use the same service form\nsrc/main.i:22:15: error[E0515]: `Svc(_)` and `Svc(String)` do not agree: a service in an environment meets a need when it is a subtype of the needed form as a value, and two forms of one type constructor are one entry, so arguments whose parameter does not change must be equal (the type at 22:9 needs it)\nsrc/main.i:24:8: error[E0515]: `Svc(String)` and `Svc(Int)` do not agree: a service in an environment meets a need when it is a subtype of the needed form as a value, and two forms of one type constructor are one entry, so arguments whose parameter does not change must be equal\n3 errors\n"
+      "stderr": "src/main.i:12:3: error[E0515]: the need's row `N` has no entry for `Svc`, so providing `Svc` here would silently replace a `Svc` that the caller passes in `N`: state the entry, as `(..N, Svc)`\n1 error\n"
     },
     "run2": {
       "command": [
@@ -31,7 +31,7 @@
       ],
       "exit": 1,
       "stdout": "",
-      "stderr": "src/main.i:12:3: error[E0515]: the type hides the environment statement's obligation for `Svc(String)`: every instance must use the same service form\nsrc/main.i:22:15: error[E0515]: `Svc(_)` and `Svc(String)` do not agree: a service in an environment meets a need when it is a subtype of the needed form as a value, and two forms of one type constructor are one entry, so arguments whose parameter does not change must be equal (the type at 22:9 needs it)\nsrc/main.i:24:8: error[E0515]: `Svc(String)` and `Svc(Int)` do not agree: a service in an environment meets a need when it is a subtype of the needed form as a value, and two forms of one type constructor are one entry, so arguments whose parameter does not change must be equal\n3 errors\n"
+      "stderr": "src/main.i:12:3: error[E0515]: the need's row `N` has no entry for `Svc`, so providing `Svc` here would silently replace a `Svc` that the caller passes in `N`: state the entry, as `(..N, Svc)`\n1 error\n"
     }
   }
 }

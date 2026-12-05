@@ -19,9 +19,9 @@
 //! One worker keeps the FIFO fast path: no queue, no encoding.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::HashMap,
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Condvar, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
     thread::JoinHandle,
@@ -76,70 +76,18 @@ pub(crate) fn id_prefix(worker: usize, generation: u64) -> i64 {
     (((worker as u64 + 1) << 56) | ((generation & 0xffff) << 40)) as i64
 }
 
-type ShareKey = (i64, i64, i64);
+mod decide;
 
-/// A published record: its bytes, and the worker its tokens bind it to.
-struct Record {
-    bytes: Vec<u8>,
-    affinity: Option<usize>,
-}
-
-/// A task that a worker other than 0 claimed.
-struct Away {
-    worker: usize,
-    slot: Option<i32>,
-    serial: Option<i64>,
-    /// Its last message ends it.
-    ended: bool,
-    /// Messages to worker 0 not yet taken (at most one outstanding step).
-    messages: VecDeque<Vec<u8>>,
-}
-
-#[derive(Default)]
-struct PoolState {
-    queue: VecDeque<u64>,
-    ready: HashMap<u64, Record>,
-    away: HashMap<u64, Away>,
-    by_serial: HashMap<i64, u64>,
-    /// Records worker 0 started as tasks away from it: record → task serial.
-    adopted: HashMap<u64, i64>,
-    /// Workers that have their instance.
-    running: usize,
-    /// Records adopted by worker 0 with a message waiting.
-    inbox: VecDeque<u64>,
-    /// The message worker 0 took last (`mc_message`).
-    current: Option<Vec<u8>>,
-    /// Answers for each worker: (record, bytes).
-    answers: Vec<VecDeque<(u64, Vec<u8>)>>,
-    /// Closed groups (0) and Roots (1) for each worker to close in its
-    /// mirrors: (key id, kind).
-    closes: Vec<Vec<(i64, i32)>>,
-    next: u64,
-    threads: Vec<JoinHandle<()>>,
-    spawned: usize,
-    shutdown: bool,
-    broken: bool,
-    /// The first stop of a task on a worker.
-    stop: Option<String>,
-    /// Steps run per worker: index 0 is worker 0.
-    ran: Vec<u64>,
-    /// Tasks started per worker.
-    started: Vec<u64>,
-    /// Tasks a worker holds now.
-    live: Vec<usize>,
-    published: u64,
-    shares: HashMap<ShareKey, Arc<Vec<u8>>>,
-}
-
-impl PoolState {
-    /// Workers that hold no task now (also those still starting).
-    fn empty(&self) -> usize {
-        (1..=self.spawned).filter(|w| self.live[*w] == 0).count()
-    }
-}
+use decide::{Effect, Job, Next, PoolState, RecordId, Serial, ShareKey, Step};
 
 pub(crate) struct Pool {
+    /// The decisions of the pool ([`decide`]); everything else here runs
+    /// their effects.
     state: Mutex<PoolState>,
+    /// The threads of the workers other than 0. Only `publish` adds one (its
+    /// `Published::spawn`), while `state` is locked, so the shutdown joins
+    /// every one.
+    threads: Mutex<Vec<JoinHandle<()>>>,
     results: Condvar,
     engine: Engine,
     module: Module,
@@ -147,11 +95,13 @@ pub(crate) struct Pool {
     options: HostOptions,
     /// The resource context of the live invocation, shared by all workers.
     resources: Mutex<Option<ResourceContext>>,
-    remote: usize,
     abandon: Arc<AtomicBool>,
     ticker: Mutex<Option<JoinHandle<()>>>,
     /// Wakes worker w (index w - 1) for a job, an answer or the end.
     wake: Vec<Arc<tokio::sync::Notify>>,
+    /// `I_WORKERS_TRACE` was set when the pool was made: the pool says on
+    /// stderr what it does.
+    trace: bool,
 }
 
 impl Pool {
@@ -163,32 +113,37 @@ impl Pool {
         options: HostOptions,
     ) -> Arc<Self> {
         Arc::new(Self {
-            state: Mutex::new(PoolState {
-                next: 1,
-                ran: vec![0; workers],
-                started: vec![0; workers],
-                live: vec![0; workers],
-                answers: (0..workers).map(|_| VecDeque::new()).collect(),
-                closes: vec![Vec::new(); workers],
-                ..PoolState::default()
-            }),
+            state: Mutex::new(PoolState::new(workers)),
+            threads: Mutex::new(Vec::new()),
             results: Condvar::new(),
             engine,
             module,
             abi,
             options,
             resources: Mutex::new(None),
-            remote: workers - 1,
             abandon: Arc::new(AtomicBool::new(false)),
             ticker: Mutex::new(None),
             wake: (1..workers.max(2))
                 .map(|_| Arc::new(tokio::sync::Notify::new()))
                 .collect(),
+            trace: std::env::var_os("I_WORKERS_TRACE").is_some(),
         })
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, PoolState> {
+    fn lock(&self) -> MutexGuard<'_, PoolState> {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Runs the effects of an event, after the state is unlocked.
+    fn run(self: &Arc<Self>, effects: Vec<Effect>) {
+        for effect in effects {
+            match effect {
+                Effect::Ticker => self.ensure_ticker(),
+                Effect::Wake(worker) => self.wake[worker - 1].notify_one(),
+                Effect::WakeAll => self.wake_all(),
+                Effect::Notify => self.results.notify_all(),
+            }
+        }
     }
 
     /// The epoch ticker lets shutdown stop a worker that computes.
@@ -206,7 +161,7 @@ impl Pool {
                     loop {
                         std::thread::sleep(Duration::from_millis(1));
                         let Some(pool) = pool.upgrade() else { return };
-                        if pool.lock().shutdown {
+                        if pool.lock().is_shut_down() {
                             return;
                         }
                         engine.increment_epoch();
@@ -216,19 +171,17 @@ impl Pool {
         );
     }
 
-    fn spawn_worker(self: &Arc<Self>, state: &mut PoolState) {
-        if state.spawned >= self.remote {
-            return;
-        }
-        state.spawned += 1;
-        let index = state.spawned;
+    fn spawn_worker(self: &Arc<Self>, index: usize) {
         let pool = Arc::clone(self);
         if let Ok(thread) = std::thread::Builder::new()
             .name(format!("ilang-worker-{index}"))
             .stack_size(THREAD_STACK)
             .spawn(move || pool.worker(index))
         {
-            state.threads.push(thread);
+            self.threads
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .push(thread);
         }
     }
 
@@ -239,29 +192,16 @@ impl Pool {
         resources: &ResourceContext,
     ) -> i64 {
         *self.resources.lock().unwrap_or_else(|e| e.into_inner()) = Some(resources.clone());
-        let mut state = self.lock();
-        if state.broken || state.shutdown || state.stop.is_some() {
-            return 0;
-        }
-        let affinity = usize::try_from(affinity).ok();
-        // Tokens of worker 0 itself never reach a published record.
-        if affinity == Some(0) {
-            return 0;
-        }
-        let id = state.next;
-        state.next += 1;
-        state.published += 1;
-        state.ready.insert(id, Record { bytes, affinity });
-        state.queue.push_back(id);
-        // A new worker when every worker holds tasks (Go starts a spinning M
-        // when no P is idle).
-        if state.empty() < state.queue.len() {
-            self.spawn_worker(&mut state);
-        }
-        drop(state);
-        self.ensure_ticker();
-        self.wake_all();
-        id as i64
+        let published = {
+            let mut state = self.lock();
+            let published = state.publish(bytes, usize::try_from(affinity).ok());
+            if let Some(index) = published.spawn {
+                self.spawn_worker(index);
+            }
+            published
+        };
+        self.run(published.effects);
+        published.id.map_or(0, |id| id.0 as i64)
     }
 
     fn wake_all(&self) {
@@ -270,86 +210,30 @@ impl Pool {
         }
     }
 
-    /// The maker takes its own record when no worker has claimed it, no
-    /// worker's token binds it elsewhere, and no other worker is free for it
-    /// (Go's runnext stays with its P only when no P spins).
     pub(crate) fn claim(&self, id: u64) -> bool {
-        let mut state = self.lock();
-        let free = state.empty();
-        match state.ready.get(&id) {
-            Some(record) if record.affinity.is_none() && free == 0 => {
-                state.ready.remove(&id);
-                if let Some(at) = state.queue.iter().position(|x| *x == id) {
-                    state.queue.remove(at);
-                }
-                state.started[0] += 1;
-                true
-            }
-            Some(_) => false,
-            None => !state.away.contains_key(&id),
-        }
+        self.lock().claim(RecordId(id))
     }
 
-    /// Worker 0 starts the task of a record a worker claimed: from now on
-    /// its messages are delivered.
     pub(crate) fn adopt(&self, id: u64, serial: i64) {
-        let mut state = self.lock();
-        state.by_serial.insert(serial, id);
-        state.adopted.insert(id, serial);
-        if let Some(away) = state.away.get_mut(&id) {
-            away.serial = Some(serial);
-            if !away.messages.is_empty() {
-                state.inbox.push_back(id);
-            }
-        }
+        self.lock().adopt(RecordId(id), Serial(serial));
     }
 
     /// The task serial of the next message, or 0.
     pub(crate) fn inbox(&self) -> Result<i64, String> {
-        let mut state = self.lock();
-        if let Some(stop) = &state.stop {
-            return Err(stop.clone());
-        }
-        let Some(id) = state.inbox.pop_front() else {
-            return Ok(0);
-        };
-        let away = state.away.get_mut(&id).expect("an inbox record is away");
-        let message = away
-            .messages
-            .pop_front()
-            .expect("an inbox record has a message");
-        let serial = away.serial.expect("an inbox record is adopted");
-        if !away.messages.is_empty() {
-            state.inbox.push_back(id);
-        } else if away.ended {
-            state.away.remove(&id);
-            state.by_serial.remove(&serial);
-            state.adopted.remove(&id);
-        }
-        state.current = Some(message);
-        Ok(serial)
+        Ok(self.lock().inbox()?.map_or(0, |serial| serial.0))
     }
 
-    pub(crate) fn message(&self) -> Vec<u8> {
-        self.lock()
-            .current
-            .take()
-            .expect("mc_message after mc_inbox")
+    pub(crate) fn message(&self) -> Option<Vec<u8>> {
+        self.lock().message()
     }
 
-    /// Whether a task runs on another worker: worker 0 then waits for its
-    /// message instead of a deadlock.
     pub(crate) fn pending(&self) -> Result<bool, String> {
-        let state = self.lock();
-        if let Some(stop) = &state.stop {
-            return Err(stop.clone());
-        }
-        Ok(!state.inbox.is_empty() || !state.adopted.is_empty())
+        self.lock().pending()
     }
 
     pub(crate) fn wait(&self) {
         let state = self.lock();
-        if state.inbox.is_empty() && state.stop.is_none() {
+        if state.must_wait() {
             let _ = self
                 .results
                 .wait_timeout(state, Duration::from_millis(2))
@@ -358,59 +242,36 @@ impl Pool {
     }
 
     /// The answer to the step of a task on another worker.
-    pub(crate) fn send(&self, serial: i64, bytes: Vec<u8>) {
-        let mut state = self.lock();
-        let id = *state
-            .by_serial
-            .get(&serial)
-            .unwrap_or_else(|| panic!("mc_send to task {serial}, which is not away"));
-        let worker = state.away[&id].worker;
-        state.answers[worker].push_back((id, bytes));
-        drop(state);
-        self.wake[worker - 1].notify_one();
+    pub(crate) fn send(self: &Arc<Self>, serial: i64, bytes: Vec<u8>) -> Result<(), String> {
+        let effects = self.lock().send(Serial(serial), bytes)?;
+        self.run(effects);
+        Ok(())
     }
 
-    /// A worker closed a group or Root it made. Every other worker that
-    /// ran a task may hold a mirror of it with requests of its tasks in it.
-    pub(crate) fn closed(&self, id: i64, root: i32) {
-        let mut state = self.lock();
-        if state.published == 0 {
-            return;
-        }
-        let mut woken = Vec::new();
-        for worker in 1..=state.spawned {
-            if state.started[worker] > 0 {
-                state.closes[worker].push((id, root));
-                woken.push(worker);
-            }
-        }
-        drop(state);
-        for worker in woken {
-            self.wake[worker - 1].notify_one();
-        }
+    pub(crate) fn closed(self: &Arc<Self>, id: i64, root: i32) {
+        let effects = self.lock().closed((id, root));
+        self.run(effects);
     }
 
     pub(crate) fn share_put(&self, key: ShareKey, bytes: Vec<u8>) {
-        self.lock().shares.insert(key, Arc::new(bytes));
+        self.lock().share_put(key, bytes);
     }
 
     pub(crate) fn share_drop(&self, key: ShareKey) {
-        self.lock().shares.remove(&key);
+        self.lock().share_drop(key);
     }
 
     fn share_get(&self, key: ShareKey) -> Option<Arc<Vec<u8>>> {
-        self.lock().shares.get(&key).cloned()
+        self.lock().share_get(key)
     }
 
     pub(crate) fn stop_message(&self) -> Option<String> {
-        self.lock().stop.clone()
+        self.lock().stop().map(str::to_owned)
     }
 
-    pub(crate) fn stopped(&self, message: String) -> String {
-        let mut state = self.lock();
-        let first = state.stop.get_or_insert(message).clone();
-        drop(state);
-        self.results.notify_all();
+    pub(crate) fn stopped(self: &Arc<Self>, message: String) -> String {
+        let (first, effects) = self.lock().stopped(message);
+        self.run(effects);
         first
     }
 
@@ -418,21 +279,17 @@ impl Pool {
     pub(crate) fn shutdown(&self) {
         let threads = {
             let mut state = self.lock();
-            if state.shutdown {
+            let Some(summary) = state.shut_down() else {
                 return;
-            }
-            state.shutdown = true;
+            };
             self.abandon.store(true, Ordering::SeqCst);
-            if std::env::var_os("I_WORKERS_TRACE").is_some() && state.published > 0 {
+            if self.trace && summary.published > 0 {
                 eprintln!(
                     "i: workers {} published {} started {:?} steps {:?}",
-                    self.remote + 1,
-                    state.published,
-                    state.started,
-                    state.ran
+                    summary.workers, summary.published, summary.started, summary.ran
                 );
             }
-            std::mem::take(&mut state.threads)
+            std::mem::take(&mut *self.threads.lock().unwrap_or_else(|e| e.into_inner()))
         };
         self.wake_all();
         self.results.notify_all();
@@ -454,60 +311,19 @@ impl Pool {
             Ok(worker) => worker,
             Err(_) => {
                 // A worker that cannot start (its start-up calls the host,
-                // D7): the maker keeps every record it can claim.
-                self.lock().broken = true;
+                // D7).
+                self.lock().broken();
                 return;
             }
         };
-        self.lock().running += 1;
         let wake = Arc::clone(&self.wake[index - 1]);
-        let mut slots: HashMap<i32, u64> = HashMap::new();
+        let mut slots: HashMap<i32, RecordId> = HashMap::new();
         runtime.block_on(async {
             loop {
-                enum Job {
-                    Begin(u64, Vec<u8>),
-                    Resume(u64, Vec<u8>),
-                    Close(Vec<(i64, i32)>),
-                }
-                let job = {
-                    let mut state = self.lock();
-                    if state.shutdown || state.stop.is_some() {
-                        return;
-                    }
-                    if !state.closes[index].is_empty() {
-                        Some(Job::Close(std::mem::take(&mut state.closes[index])))
-                    } else if let Some((id, bytes)) = state.answers[index].pop_front() {
-                        Some(Job::Resume(id, bytes))
-                    } else if let Some(at) = state.queue.iter().position(|id| {
-                        let affinity = state.ready[id].affinity;
-                        // A worker that holds tasks leaves new ones to idle
-                        // workers (tokio and Go hand work to idle Ps first).
-                        let free = state.empty();
-                        affinity == Some(index)
-                            || affinity.is_none() && (state.live[index] == 0 || free == 0)
-                    }) {
-                        let id = state.queue.remove(at).expect("a queued record");
-                        let record = state.ready.remove(&id).expect("a ready record");
-                        let serial = state.adopted.get(&id).copied();
-                        state.away.insert(
-                            id,
-                            Away {
-                                worker: index,
-                                slot: None,
-                                serial,
-                                ended: false,
-                                messages: VecDeque::new(),
-                            },
-                        );
-                        state.started[index] += 1;
-                        state.live[index] += 1;
-                        if std::env::var_os("I_WORKERS_TRACE").is_some() {
-                            eprintln!("i: worker {index} started a task");
-                        }
-                        Some(Job::Begin(id, record.bytes))
-                    } else {
-                        None
-                    }
+                let job = match self.lock().next_job(index) {
+                    Next::Exit => return,
+                    Next::Idle => None,
+                    Next::Run(job) => Some(job),
                 };
                 let Some(job) = job else {
                     // Wait for a job, an answer, or a request of a task here.
@@ -547,37 +363,29 @@ impl Pool {
                         }
                         continue;
                     }
-                    Job::Begin(id, bytes) => (id, worker.begin(&bytes)),
-                    Job::Resume(id, bytes) => {
-                        let slot = self.lock().away[&id]
-                            .slot
-                            .expect("a started task has a slot");
-                        (
-                            id,
-                            worker
-                                .resume(slot, &bytes)
-                                .map(|(ended, message)| (slot, ended, message)),
-                        )
+                    Job::Begin(id, bytes) => {
+                        if self.trace {
+                            eprintln!("i: worker {index} started a task");
+                        }
+                        (id, worker.begin(&bytes))
                     }
+                    Job::Resume(id, slot, bytes) => (
+                        id,
+                        worker
+                            .resume(slot, &bytes)
+                            .map(|(ended, message)| (slot, ended, message)),
+                    ),
                 };
                 match outcome {
                     Ok((slot, ended, message)) => {
                         slots.insert(slot, id);
-                        let mut state = self.lock();
-                        state.ran[index] += 1;
-                        let away = state.away.get_mut(&id).expect("a running task is away");
-                        away.slot = Some(slot);
-                        away.ended = ended;
-                        away.messages.push_back(message);
-                        let deliver = away.serial.is_some() && away.messages.len() == 1;
-                        if deliver {
-                            state.inbox.push_back(id);
-                        }
-                        if ended {
-                            state.live[index] -= 1;
-                        }
-                        drop(state);
-                        self.results.notify_all();
+                        let step = Step {
+                            slot,
+                            ended,
+                            message,
+                        };
+                        let effects = self.lock().stepped(index, id, step);
+                        self.run(effects);
                     }
                     Err(error) => {
                         self.fail(&mut worker, error);
@@ -590,27 +398,26 @@ impl Pool {
 
     /// Hands the `Woken` messages of tasks of this worker to worker 0.
     fn wake_tasks(
-        &self,
-        slots: &HashMap<i32, u64>,
+        self: &Arc<Self>,
+        slots: &HashMap<i32, RecordId>,
         woken: Result<Vec<(i32, Vec<u8>)>>,
     ) -> Result<()> {
-        let woken = woken?;
-        let mut state = self.lock();
-        for (slot, message) in woken {
-            let id = slots[&slot];
-            let away = state.away.get_mut(&id).expect("a waiting task is away");
-            away.messages.push_back(message);
-            if away.serial.is_some() && away.messages.len() == 1 {
-                state.inbox.push_back(id);
-            }
-        }
-        drop(state);
-        self.results.notify_all();
+        let messages = woken?
+            .into_iter()
+            .map(|(slot, message)| {
+                let id = slots.get(&slot).with_context(|| {
+                    format!("a woken task in slot {slot} that no task of this worker has")
+                })?;
+                Ok((*id, message))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let effects = self.lock().woken(messages);
+        self.run(effects);
         Ok(())
     }
 
-    fn fail(&self, worker: &mut Worker, error: anyhow::Error) {
-        if std::env::var_os("I_WORKERS_TRACE").is_some() {
+    fn fail(self: &Arc<Self>, worker: &mut Worker, error: anyhow::Error) {
+        if self.trace {
             eprintln!("i: worker failed: {error:?}");
         }
         let message = worker
@@ -619,9 +426,8 @@ impl Pool {
             .stop_message
             .take()
             .unwrap_or_else(|| format!("{error:#}"));
-        if !self.lock().shutdown {
-            self.stopped(message);
-        }
+        let effects = self.lock().failed(message);
+        self.run(effects);
     }
 }
 
@@ -979,8 +785,8 @@ pub(crate) fn define_home(linker: &mut Linker<State>) -> Result<()> {
             let bytes = bridge
                 .read(&caller, ptr as u32, len as u32)
                 .map_err(wasmtime::Error::from_anyhow)?;
-            pool.send(serial, bytes);
-            Ok(())
+            pool.send(serial, bytes)
+                .map_err(|message| wasmtime::Error::from_anyhow(anyhow!(message)))
         },
     )?;
     linker.func_wrap(
@@ -998,7 +804,10 @@ pub(crate) fn define_home(linker: &mut Linker<State>) -> Result<()> {
         "mc_message",
         |mut caller: Caller<'_, State>| -> wasmtime::Result<i64> {
             let pool = pool(&caller).expect("mc_message with workers");
-            let bytes = pool.message();
+            let bytes = pool
+                .message()
+                .context("mc_message with no mc_inbox before it")
+                .map_err(wasmtime::Error::from_anyhow)?;
             let bridge = Bridge::from_caller(&mut caller);
             let ptr = bridge
                 .write(&mut caller, &bytes, &mut Vec::new())

@@ -832,10 +832,9 @@ fn hover_on_a_local_name_names_one_sided_variables_as_the_scheme() {
 
 #[test]
 fn t2_nested_pattern_heads_support_hover_and_definition_in_recovery() {
-    // Every pattern head targets its existing type, at every depth.
-    let source = include_str!("../../ilang-check/tests/value_type_review/nested/src/main.i")
-        .replace("x : Item = 2", "x : Item = 1");
-    let source = source.as_str();
+    // Every pattern head targets its existing type, at every depth: here
+    // a constructor head inside a tuple pattern of a block binding.
+    let source = "Box(A) = (A)\nv = (Box(1), \"s\")\nitem = {\n\t(Box(i), _) = v\n\ti\n}\nItem = item\nx : Item = 1\n";
     let dir = tempfile::tempdir().unwrap();
     package(dir.path(), &[("src/main.i", source)]);
     let main = file_uri(&dir.path().join("src/main.i"));
@@ -851,7 +850,7 @@ fn t2_nested_pattern_heads_support_hover_and_definition_in_recovery() {
             c.change(&main, 2, text);
             assert!(!c.diagnostics(&main).is_empty());
         }
-        let (line, col) = find(text, "Box(Item)", 0);
+        let (line, col) = find(text, "Box(i)", 0);
         let hover = c.request::<lsp::request::HoverRequest>(position_params(&main, line, col));
         assert!(
             hover["contents"]["value"]

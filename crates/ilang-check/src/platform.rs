@@ -95,13 +95,13 @@ fn find(p: &Program, module: &str, name: &str) -> Option<TypeId> {
 /// The stub of `entry` for `target`, or the error for each service of its
 /// need that the platform does not give.
 pub fn stub(p: &Program, t: &Typed, entry: DefId, target: Target) -> Result<Stub, Vec<Diagnostic>> {
-    stub_in(p, t, &Reach::new(p, t), entry, target)
+    stub_in(p, t, &mut Reach::new(p, t), entry, target)
 }
 
 fn stub_in(
     p: &Program,
     t: &Typed,
-    reach: &Reach,
+    reach: &mut Reach,
     entry: DefId,
     target: Target,
 ) -> Result<Stub, Vec<Diagnostic>> {
@@ -181,11 +181,11 @@ pub fn stubs(
     t: &Typed,
     target: Target,
 ) -> BTreeMap<DefId, Result<Stub, Vec<Diagnostic>>> {
-    let reach = Reach::new(p, t);
+    let mut reach = Reach::new(p, t);
     t.entry_services
         .keys()
         .filter(|&&e| entry_is_eligible(p, e, target))
-        .map(|&e| (e, stub_in(p, t, &reach, e, target)))
+        .map(|&e| (e, stub_in(p, t, &mut reach, e, target)))
         .collect()
 }
 
@@ -193,14 +193,16 @@ pub fn stubs(
 /// through function bodies: the definitions that start a host service that
 /// answers later, and those with a function that needs `Runner` or
 /// `Scheduler`.
-struct Reach {
+struct Reach<'a> {
+    p: &'a Program,
     later: BTreeSet<DefId>,
     tasks: BTreeSet<DefId>,
-    edges: HashMap<DefId, BTreeSet<DefId>>,
+    /// What each definition refers to, worked out once for all the entries.
+    refers: HashMap<DefId, Vec<DefId>>,
 }
 
-impl Reach {
-    fn new(p: &Program, t: &Typed) -> Self {
+impl<'a> Reach<'a> {
+    fn new(p: &'a Program, t: &Typed) -> Self {
         let mut later = BTreeSet::new();
         for (mi, m) in p.modules.iter().enumerate() {
             for (di, d) in m.defs.iter().enumerate() {
@@ -231,120 +233,65 @@ impl Reach {
             .flatten()
             .map(TypeRef::Custom)
             .collect();
-        let mut edges: HashMap<DefId, BTreeSet<DefId>> = HashMap::new();
         let mut tasks = BTreeSet::new();
         for (mi, m) in p.modules.iter().enumerate() {
             let module = ModuleId(mi as u32);
             for b in &m.bindings {
-                let mut set = Refs::default();
-                refs(&b.binding.value, &mut set);
-                let needs_tasks = set.envs.iter().any(|span| {
+                let needs_tasks = env_params(&b.binding).into_iter().any(|span| {
                     t.services
-                        .get(&(module, *span))
+                        .get(&(module, span))
                         .is_some_and(|t| tasks_types.contains(t))
                 });
-                for d in b.defs.iter().copied() {
-                    edges.entry(d).or_default().extend(set.defs.iter().copied());
-                    if needs_tasks {
-                        tasks.insert(d);
-                    }
+                if needs_tasks {
+                    tasks.extend(b.defs.iter().copied());
                 }
             }
         }
         Reach {
+            p,
             later,
             tasks,
-            edges,
+            refers: HashMap::new(),
         }
     }
 
     /// Whether `entry` reaches a later host service, and whether it
     /// reaches a function that needs `Runner` or `Scheduler`.
-    fn from(&self, entry: DefId) -> (bool, bool) {
-        let mut seen = BTreeSet::from([entry]);
-        let mut queue = vec![entry];
-        let (mut later, mut tasks) = (false, false);
-        while let Some(d) = queue.pop() {
-            later |= self.later.contains(&d);
-            tasks |= self.tasks.contains(&d);
-            if later && tasks {
-                break;
-            }
-            for &n in self.edges.get(&d).into_iter().flatten() {
-                if seen.insert(n) {
-                    queue.push(n);
-                }
-            }
-        }
-        (later, tasks)
+    fn from(&mut self, entry: DefId) -> (bool, bool) {
+        let p = self.p;
+        let refers = &mut self.refers;
+        let reached = hir::reach([entry], |d| {
+            refers
+                .entry(d)
+                .or_insert_with(|| hir::refers_to(p, d))
+                .clone()
+        });
+        (
+            reached.iter().any(|d| self.later.contains(d)),
+            reached.iter().any(|d| self.tasks.contains(d)),
+        )
     }
 }
 
-/// What a top-level value refers to: the definitions it names, and the
-/// spans of the names of the environment parameters of its functions.
-#[derive(Default)]
-struct Refs {
-    defs: BTreeSet<DefId>,
-    envs: Vec<Span>,
-}
-
-fn refs_block(b: &hir::Block, out: &mut Refs) {
-    for s in &b.stmts {
-        match s {
-            hir::Stmt::Bind(b) => refs(&b.value, out),
-            hir::Stmt::Env { value, .. } | hir::Stmt::Expr(value) => refs(value, out),
-        }
-    }
-}
-
-fn refs(e: &hir::Expr, out: &mut Refs) {
-    match &e.kind {
-        hir::ExprKind::Name(hir::ValueRef::Def(d)) => {
-            out.defs.insert(*d);
-        }
-        hir::ExprKind::Tuple(ts) | hir::ExprKind::List { items: ts, .. } => {
-            ts.iter().for_each(|t| refs(t, out))
-        }
-        hir::ExprKind::Record { base, fields } => {
-            base.iter().for_each(|b| refs(b, out));
-            fields.iter().for_each(|(_, v)| refs(v, out));
-        }
-        hir::ExprKind::BitArray(segs) => segs.iter().for_each(|s| refs(&s.value, out)),
-        hir::ExprKind::Block(b) => refs_block(b, out),
-        hir::ExprKind::Fn(f) => {
-            for p in &f.params {
-                if let hir::Param::Env { name, .. } = p {
-                    out.envs.push(name.span);
-                }
+/// The spans of the names of the environment parameters of the functions in
+/// a binding.
+fn env_params(b: &hir::Binding) -> Vec<Span> {
+    let mut out = Vec::new();
+    for root in [hir::Node::Pattern(&b.pattern), hir::Node::Expr(&b.value)] {
+        hir::walk(root, (), |node, ()| {
+            if let hir::Node::Expr(hir::Expr {
+                kind: hir::ExprKind::Fn(f),
+                ..
+            }) = node
+            {
+                out.extend(f.params.iter().filter_map(|p| match p {
+                    hir::Param::Env { name, .. } => Some(name.span),
+                    hir::Param::Pattern { .. } => None,
+                }));
             }
-            refs_block(&f.body, out)
-        }
-        hir::ExprKind::Multi(gs) => gs.iter().for_each(|g| refs(&g.value, out)),
-        hir::ExprKind::Case { subject, clauses } => {
-            refs(subject, out);
-            for c in clauses {
-                c.guard.iter().for_each(|g| refs(g, out));
-                refs(&c.body, out);
-            }
-        }
-        hir::ExprKind::Call { callee, args } => {
-            refs(callee, out);
-            args.iter().for_each(|a| refs(&a.value, out));
-        }
-        hir::ExprKind::Field { target, .. } | hir::ExprKind::TupleIndex { target, .. } => {
-            refs(target, out)
-        }
-        hir::ExprKind::RecordUpdate { base, fields, .. } => {
-            refs(base, out);
-            fields.iter().for_each(|(_, v)| refs(v, out));
-        }
-        hir::ExprKind::Unary { expr, .. } => refs(expr, out),
-        hir::ExprKind::Binary { lhs, rhs, .. } => {
-            refs(lhs, out);
-            refs(rhs, out);
-        }
-        _ => {}
+        });
     }
+    out
 }
 
 /// The type ids of the services that the stub provides by i code.

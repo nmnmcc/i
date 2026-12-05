@@ -1,0 +1,5 @@
+name = "tls_local"
+hostcall = true
+
+[dependencies]
+i = { path = "@STDLIB@" }

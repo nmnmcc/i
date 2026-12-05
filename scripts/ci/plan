@@ -4,10 +4,12 @@
     scripts/ci/plan --changed <json> --out <dir>
                     [--costs ci/costs.json] [--github-output <file>]
 
---changed is the output of the job `changes` (scripts/ci/changes), for
-example {"rust": true, "docs": false, "editors": false, "daily": false};
-that job already sets every path filter for any event but pull_request, and
-`daily` for the daily run and a run started by hand.
+--changed is the output of scripts/ci/changes (the first step of the job
+`plan`), for example {"rust": true, "check": true, "build": true,
+"runtime": false, "docs": false, "editors": false, "daily": false}; it
+already sets every path filter for any event but pull_request, and `daily`
+for the daily run and a run started by hand. Without `runtime`, std runs
+its projects at O0 only (the keys `<project>@0`).
 
 For each sharded job it runs `cargo run -q -p ilang-shard -- matrix` on its
 set of the cost table, and `keys` for every shard, and writes one GitHub
@@ -57,25 +59,24 @@ VALUE_TYPES_KEY = 'test:value_types'
 # that decides whether it runs, and the package of its Rust test targets.
 SHARDED = [
     # output          set                  prefix                       display          filter  package
-    ('check_tests',   'ilang-check-tests', 'ilang-check',               'test ({name})', 'rust', 'ilang-check'),
-    ('value_types',   'value-type-recovery-cases',  'ilang-check, value types recovery cases',  'test ({name})', 'rust', None),
+    ('check_tests',   'ilang-check-tests', 'ilang-check',               'test ({name})', 'check', 'ilang-check'),
+    ('value_types',   'value-type-recovery-cases',  'ilang-check, value types recovery cases',  'test ({name})', 'check', None),
     # (value_types: CHECKS_TEST_TARGETS is ilang-check:test:value_types in every shard.)
     ('cli_tests',     'ilang-cli-tests',   'ilang-cli',                 'test ({name})', 'rust', 'ilang-cli'),
     ('spec',          'spec-cases',        'spec',                      'test ({name})', 'rust', None),
     ('corpus',        'corpus-cases',      'review',                    'corpus ({name})', 'daily', None),
     ('std',           'std-tests',         'i, std',                    'run ({name})',  'rust', None),
-    ('std_workers',   'std-worker-tests',  'i, std, workers',           'run ({name})',  'rust', None),
+    ('std_workers',   'std-worker-tests',  'i, std, workers',           'run ({name})',  'runtime', None),
 ]
 
 # Every job id of ci.yml but `summary`: the output of a sharded job above,
 # or a display name and filter of a single job. `always` runs on every event.
 JOBS = {
-    'changes': ('changes', 'always'),
     'plan': ('plan', 'always'),
-    'release': ('build (release i)', 'rust|docs|editors'),
+    'release': ('build (release i)', 'rust|docs'),
     'misc': ('lint and test (rust, other crates)', 'always'),
     'tests': ('build (test binaries)', 'rust'),
-    'budget': ('build (compile-time budget)', 'rust'),
+    'budget': ('build (compile-time budget)', 'build'),
     'web': ('test (javascript, editors, docs)', 'rust|docs|editors'),
     'check_tests': 'check_tests',
     'value_types': 'value_types',
@@ -86,7 +87,7 @@ JOBS = {
     'std_workers': 'std_workers',
 }
 
-FILTERS = ('rust', 'docs', 'editors', 'daily')
+FILTERS = ('rust', 'check', 'build', 'runtime', 'docs', 'editors', 'daily')
 
 # What a key of each set is. A plan that mixes two kinds (spec `.i` paths in
 # the value-types test set, say) is a wrong list, not a wrong count: fail and
@@ -172,12 +173,22 @@ def assert_test_targets_registered(table, path):
 DOC_KEY = 'doc'
 
 
-def costs_without_value_types(costs, out):
+# The std projects at O2 (keys `<project>@2`): a change without the filter
+# runtime does not change what O2 does to a checked program.
+O2_SUFFIX = '@2'
+
+
+def planned_costs(costs, out, changed):
     """The cost table with ilang-check's value_types left out of
     ilang-check-tests: it is a job of its own (set value-type-recovery-cases).
-    The doc tests are left out of both test sets: see DOC_KEY."""
+    The doc tests are left out of both test sets: see DOC_KEY. Without the
+    filter runtime, the O2 projects are left out of std-tests."""
     table = json.loads(costs.read_text())
     sets = table.get('sets', {})
+    if not changed['runtime']:
+        std = sets.get('std-tests', {})
+        std['keys'] = [k for k in std.get('keys', []) if not k.endswith(O2_SUFFIX)]
+        std['costs'] = {k: c for k, c in std.get('costs', {}).items() if not k.endswith(O2_SUFFIX)}
     check = sets.get('ilang-check-tests')
     if not check or VALUE_TYPES_KEY not in check.get('keys', []):
         sys.exit(f'plan: {costs}: ilang-check-tests has no key {VALUE_TYPES_KEY}')
@@ -232,12 +243,12 @@ def main():
     a.out.mkdir(parents=True, exist_ok=True)
     costs = (ROOT / a.costs) if not a.costs.is_absolute() else a.costs
     assert_test_targets_registered(json.loads(costs.read_text()), costs)
-    planned_costs = costs_without_value_types(costs, a.out)
+    planned = planned_costs(costs, a.out, changed)
 
     outputs = {'max_parallel': str(MAX_PARALLEL), 'changed': json.dumps(changed, separators=(',', ':'))}
     sharded = {}
     for output, set_name, prefix, display, rule, package in SHARDED:
-        entries = matrix(planned_costs, set_name, prefix, display, package)
+        entries = matrix(planned, set_name, prefix, display, package)
         sharded[output] = (entries, rule)
         outputs[output] = json.dumps(entries, separators=(',', ':'))
 

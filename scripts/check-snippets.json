@@ -2217,7 +2217,7 @@
     ],
     "reason": "One assembled suspension-point binding, inside its function context; stress tests generate the full sequence"
   },
-  "crates/ilang-cli/tests/tls.rs:21114513b8e1a882": {
+  "crates/ilang-cli/tests/tls.rs:f986b080539a918a": {
     "substitutions": [
       [
         "{server:?}",
@@ -3243,7 +3243,22 @@
   "crates/ilang-cli/tests/multicore.rs:d49253b318b4c1ae": {
     "not_source": true
   },
+  "tests/spec/3/need_only_row_variable.i": {
+    "reason": "A need that is only a row variable written `<- (..N)`: the specified error.",
+    "diagnostics": [
+      "E0107: a need that is only a row variable is written `<- N`, not `<- (..N)`"
+    ]
+  },
+  "tests/spec/9/service_rest_twice.i": {
+    "reason": "A service pattern with two rests: the specified error.",
+    "diagnostics": [
+      "E0107: a service pattern has at most one rest `..name: N`"
+    ]
+  },
   "crates/ilang-cli/src/lib.rs:a7950d32ca849f59": {
+    "not_source": "TOML manifest or manifest fragment"
+  },
+  "crates/ilang-cli/tests/commands.rs:c3fd5c2ce9a23bcb": {
     "not_source": "TOML manifest or manifest fragment"
   }
 }

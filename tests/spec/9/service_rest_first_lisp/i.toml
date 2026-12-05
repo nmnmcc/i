@@ -1,0 +1,8 @@
+# spec: 6.8, 9.2, 14.3
+# expect: pass
+# In the Lisp surface too, `.. (: env N)` may be any item of a service
+# pattern.
+name = "spec"
+
+[dependencies]
+i = { path = "../../../../stdlib" }

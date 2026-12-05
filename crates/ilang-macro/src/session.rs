@@ -5,9 +5,7 @@ use ilang_host::syntax::{
     DefinitionAbort, DefinitionContext, DefinitionReply, ItemContext, ItemRequest,
 };
 use ilang_syntax::lisp::expansion::{MacroArgument, MacroDefinition};
-use ilang_syntax::lisp::syntax::{
-    ExpansionError, Syntax, SyntaxError, flip_mark_all, validate_expansion_at,
-};
+use ilang_syntax::lisp::syntax::{ExpansionError, Syntax, flip_mark_all, validate_expansion_at};
 
 use crate::prepare::MacroPosition;
 use crate::run::{MacroProgram, RunOutcome};
@@ -39,7 +37,10 @@ pub struct Expanded {
 
 #[derive(Debug)]
 pub enum Failure {
-    Syntax(SyntaxError),
+    /// The call itself is wrong, so the error is at the call. Only the
+    /// caller has the place of the call in its own file: the span of a call
+    /// that a template made is in the template's file.
+    Call(String),
     /// A returned result breaks a restriction at this node, which may come
     /// from a template in another module.
     Expansion(ExpansionError),
@@ -90,15 +91,12 @@ impl Session {
         ) -> Result<Expanded, Failure>,
     ) -> Result<Expanded, Failure> {
         if self.depth == 256 {
-            return Err(Failure::Syntax(SyntaxError {
-                message: "macro expansion exceeds depth 256".into(),
-                span: call.span(),
-            }));
+            return Err(Failure::Call("macro expansion exceeds depth 256".into()));
         }
         let budget = ilang_host::macro_budget::MacroBudget::default();
         let arguments = definition
             .arguments(arguments, item, call)
-            .map_err(Failure::Syntax)?;
+            .map_err(|error| Failure::Call(error.message))?;
         let mark = self.next_mark;
         self.next_mark = mark.checked_add(1).expect("macro mark space exhausted");
         for argument in &arguments {

@@ -15,6 +15,7 @@ use ilang_package::{ModuleKind, PackageId, SourceId};
 use ilang_syntax::ast::{BinOp, UnOp, resolved::Ident};
 use ilang_syntax::span::Span;
 use num_bigint::BigUint;
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ModuleId(pub u32);
@@ -77,7 +78,6 @@ pub struct Program {
     pub failed_type_groups: std::collections::HashSet<BindingRef>,
     /// Written value reads and structural extraction items.
     pub of_sites: Vec<OfSite>,
-    pub alias_patterns: Vec<AliasPattern>,
     /// Direct alias dependencies and their reverse closure, computed once.
     pub alias_dependencies: Vec<Vec<TypeId>>,
     pub alias_sources: Vec<Vec<OfId>>,
@@ -201,28 +201,14 @@ impl Program {
     /// their definition location as well as the outermost written call.
     pub fn origin(&self, module: ModuleId, span: Span) -> Option<SourceOrigin<'_>> {
         let m = self.module(module);
-        let scoped = m.scoped.as_ref()?;
-        if !scoped.is_generated(span) {
-            return None;
-        }
-        let origin = scoped
-            .origin(span)
-            .expect("expanded span must have an origin");
-        let syntax = &origin.syntax;
-        let template = syntax.scope().module != m.source.0 || !syntax.scope().marks.is_empty();
-        let primary = if template {
-            origin
-                .call_chain
-                .first()
-                .map_or(&origin.call_site, |call| &call.syntax)
-        } else {
-            syntax
-        };
+        let place = m.scoped.as_ref()?.place(m.source.0, span)?;
         Some(SourceOrigin {
-            source: SourceId(primary.scope().module),
-            span: primary.span(),
-            template: template.then_some((SourceId(syntax.scope().module), syntax.span())),
-            expansion: origin,
+            source: SourceId(place.module),
+            span: place.span,
+            template: place
+                .template
+                .map(|(module, span)| (SourceId(module), span)),
+            expansion: place.origin,
         })
     }
 }
@@ -504,7 +490,6 @@ pub enum TypeKind {
     Of {
         value: ValueRef,
         site: OfId,
-        projection: Option<ProjectionId>,
     },
     /// A named type with the right number of arguments. An alias is kept as
     /// itself; it is not expanded.
@@ -556,6 +541,10 @@ pub struct Binding {
     /// are not variables of an outer binding. They are generalized
     /// with it.
     pub ty_vars: Vec<TyVarId>,
+    /// The type parameters of a polymorphic type written as the
+    /// annotation of this binding (`f : <A>(A) -> A = …`). Its value is
+    /// checked with each of them as a rigid type.
+    pub rigid: Vec<TyVarId>,
     pub span: Span,
 }
 
@@ -834,37 +823,15 @@ pub struct Order {
 /// One written read, retained for readiness and diagnostics, never a solver head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OfId(pub u32);
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ProjectionId(pub u32);
 #[derive(Clone, Debug)]
 pub struct OfSite {
     pub module: ModuleId,
     pub span: Span,
     pub value: ValueRef,
-    pub projection: Option<ProjectionId>,
     pub permanent: bool,
 }
-#[derive(Clone, Debug)]
-pub struct AliasPattern {
-    pub heads: Vec<(Span, TypeRef)>,
-    pub head_span: Span,
-    pub module: ModuleId,
-    pub span: Span,
-    pub source: Type,
-    pub pattern: TypePattern,
-    pub binders: Vec<TypeId>,
-}
-#[derive(Clone, Debug)]
-pub enum TypePattern {
-    Bind(TypeId),
-    Skip,
-    Named(TypeRef, Vec<TypePattern>),
-    Tuple(Vec<TypePattern>),
-    Exact(Type),
-    Error,
-}
-
 /// Visits every type node, preserving value-reference provenance.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn walk_type(t: &Type, f: &mut impl FnMut(&Type)) {
     f(t);
     match &t.kind {
@@ -1019,11 +986,15 @@ pub enum Node<'a> {
     Expr(&'a Expr),
     Pattern(&'a Pattern),
     Block(&'a Block),
+    /// A written type. It is a leaf here: [`walk_type`] goes inside it.
+    Type(&'a Type),
 }
 
-/// The expressions, patterns and blocks directly inside `node`, in source
-/// order. Types are not nodes; neither are environment parameters nor the
-/// rest binder of a list pattern, which bind names but hold no value tree.
+/// The expressions, patterns, blocks and written types directly inside
+/// `node`, in source order. Environment parameters and the rest binder of a
+/// list pattern bind names but hold no value tree, so they are not nodes;
+/// the type of an environment parameter is.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn children<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
     match node {
         Node::Expr(e) => match &e.kind {
@@ -1053,9 +1024,16 @@ pub fn children<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
             ExprKind::Block(b) => f(Node::Block(b)),
             ExprKind::Fn(fun) => {
                 for p in &fun.params {
-                    if let Param::Pattern { pattern, .. } = p {
-                        f(Node::Pattern(pattern));
+                    match p {
+                        Param::Pattern { pattern, .. } => f(Node::Pattern(pattern)),
+                        Param::Env { ty, .. } => f(Node::Type(ty)),
                     }
+                }
+                if let Some(ret) = &fun.ret {
+                    [Some(&ret.value), ret.err.as_ref(), ret.env.as_ref()]
+                        .into_iter()
+                        .flatten()
+                        .for_each(|t| f(Node::Type(t)));
                 }
                 f(Node::Block(&fun.body));
             }
@@ -1105,9 +1083,9 @@ pub fn children<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
                     }
                 }
             }
+            PatternKind::Typed { ty, .. } => f(Node::Type(ty)),
             PatternKind::Var(_)
             | PatternKind::Discard
-            | PatternKind::Typed { .. }
             | PatternKind::Prefix { .. }
             | PatternKind::Int { .. }
             | PatternKind::Float { .. }
@@ -1120,20 +1098,101 @@ pub fn children<'a>(node: Node<'a>, mut f: impl FnMut(Node<'a>)) {
                         f(Node::Pattern(&b.pattern));
                         f(Node::Expr(&b.value));
                     }
-                    Stmt::Env { value, .. } | Stmt::Expr(value) => f(Node::Expr(value)),
+                    Stmt::Env { ty, value, .. } => {
+                        f(Node::Type(ty));
+                        f(Node::Expr(value));
+                    }
+                    Stmt::Expr(value) => f(Node::Expr(value)),
                 }
             }
+        }
+        Node::Type(_) => {}
+    }
+}
+
+/// Calls `f` with `root` and with every node inside it, each before the nodes
+/// inside it, in source order: the one walk of a value tree. `f` gives the
+/// state for the nodes directly inside the node it is given, so a rule can
+/// know, for example, whether a node is in a function body. The work is on
+/// a stack of its own, as a resolved macro tree may be deeper than the
+/// host's stack.
+pub fn walk<'a, S: Copy>(root: Node<'a>, state: S, mut f: impl FnMut(Node<'a>, S) -> S) {
+    let mut work = vec![(root, state)];
+    while let Some((node, state)) = work.pop() {
+        let inner = f(node, state);
+        let first = work.len();
+        children(node, |c| work.push((c, inner)));
+        work[first..].reverse();
+    }
+}
+
+/// The nodes of a graph reached from `roots`, the roots among them: the one
+/// search of a graph, given what each node points to.
+pub fn reach<T: Ord + Copy, I: IntoIterator<Item = T>>(
+    roots: impl IntoIterator<Item = T>,
+    mut next: impl FnMut(T) -> I,
+) -> BTreeSet<T> {
+    let mut seen = BTreeSet::new();
+    let mut work: Vec<T> = roots.into_iter().collect();
+    while let Some(node) = work.pop() {
+        if seen.insert(node) {
+            work.extend(next(node));
+        }
+    }
+    seen
+}
+
+/// The definitions that a definition refers to: for a top-level binding,
+/// every definition named in its pattern and value, inside function bodies
+/// or not; for any other definition, none.
+pub fn refers_to(p: &Program, d: DefId) -> Vec<DefId> {
+    match p.def(d).kind {
+        DefKind::Binding { binding, .. } => {
+            let b = &p.module(d.module).bindings[binding as usize].binding;
+            crate::order::references(&b.pattern, &b.value)
+                .into_iter()
+                .map(|(d, _)| d)
+                .collect()
+        }
+        DefKind::External { .. } | DefKind::Runtime { .. } | DefKind::ServiceAccessor { .. } => {
+            Vec::new()
         }
     }
 }
 
+/// The definitions reached from `roots` by reference ([`refers_to`]), the
+/// roots among them. A definition for which `stop` is true is in the set,
+/// but nothing is reached through it.
+pub fn reachable(
+    p: &Program,
+    roots: impl IntoIterator<Item = DefId>,
+    stop: impl Fn(DefId) -> bool,
+) -> BTreeSet<DefId> {
+    reach(
+        roots,
+        |d| if stop(d) { Vec::new() } else { refers_to(p, d) },
+    )
+}
+
 /// The names that a pattern binds, in source order.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn pattern_binders<'a>(p: &'a Pattern, f: &mut impl FnMut(&'a Binder)) {
     match &p.kind {
         PatternKind::Var(b) | PatternKind::Named { binder: b, .. } => f(b),
         PatternKind::Typed { binder, .. } => binder.iter().for_each(&mut *f),
         PatternKind::Prefix { rest, .. } => rest.iter().for_each(&mut *f),
-        _ => {}
+        PatternKind::Quote { .. }
+        | PatternKind::Discard
+        | PatternKind::Keyed { .. }
+        | PatternKind::Int { .. }
+        | PatternKind::Float { .. }
+        | PatternKind::String(_)
+        | PatternKind::Constructor { .. }
+        | PatternKind::Tuple(_)
+        | PatternKind::Data { .. }
+        | PatternKind::List { .. }
+        | PatternKind::BitArray(_)
+        | PatternKind::Error(_) => {}
     }
     children(Node::Pattern(p), |c| {
         if let Node::Pattern(c) = c {
@@ -1149,145 +1208,22 @@ pub fn pattern_binders<'a>(p: &'a Pattern, f: &mut impl FnMut(&'a Binder)) {
     }
 }
 
-/// All written types in a binding, including nested bodies and patterns.
-/// Runtime-use analysis deliberately does not call this visitor.
+/// All written types in a binding, including nested bodies and patterns, in
+/// source order. Runtime-use analysis deliberately does not call this
+/// visitor.
 pub fn binding_types(b: &Binding, f: &mut impl FnMut(&Type)) {
-    fn pattern(p: &Pattern, f: &mut impl FnMut(&Type)) {
-        match &p.kind {
-            PatternKind::Typed { ty, .. } => f(ty),
-            PatternKind::Named { pattern: p, .. } | PatternKind::Keyed { pattern: p, .. } => {
-                pattern(p, f)
+    for root in [Node::Pattern(&b.pattern), Node::Expr(&b.value)] {
+        walk(root, (), |node, ()| {
+            if let Node::Type(t) = node {
+                f(t);
             }
-            PatternKind::Constructor { args, .. }
-            | PatternKind::Tuple(args)
-            | PatternKind::Data { parts: args, .. }
-            | PatternKind::Error(args) => {
-                for p in args {
-                    pattern(p, f);
-                }
-            }
-            PatternKind::List { items, .. } => {
-                for p in items {
-                    pattern(p, f);
-                }
-            }
-            PatternKind::BitArray(segs) => {
-                for seg in segs {
-                    pattern(&seg.value, f);
-                    if let Some(arg) = seg.format.as_ref().and_then(|s| s.arg.as_deref()) {
-                        expr(arg, f);
-                    }
-                }
-            }
-            _ => {}
-        }
+        });
     }
-    fn block(b: &Block, f: &mut impl FnMut(&Type)) {
-        for s in &b.stmts {
-            match s {
-                Stmt::Bind(b) => binding_types(b, f),
-                Stmt::Env { ty, value, .. } => {
-                    f(ty);
-                    expr(value, f);
-                }
-                Stmt::Expr(e) => expr(e, f),
-            }
-        }
-    }
-    fn expr(e: &Expr, f: &mut impl FnMut(&Type)) {
-        match &e.kind {
-            ExprKind::Fn(fun) => {
-                for p in &fun.params {
-                    match p {
-                        Param::Pattern { pattern: p, .. } => pattern(p, f),
-                        Param::Env { ty, .. } => f(ty),
-                    }
-                }
-                if let Some(ret) = &fun.ret {
-                    for t in [Some(&ret.value), ret.err.as_ref(), ret.env.as_ref()]
-                        .into_iter()
-                        .flatten()
-                    {
-                        f(t);
-                    }
-                }
-                block(&fun.body, f);
-            }
-            ExprKind::Block(b) => block(b, f),
-            ExprKind::Case { subject, clauses } => {
-                expr(subject, f);
-                for c in clauses {
-                    for p in &c.patterns {
-                        pattern(p, f);
-                    }
-                    if let Some(g) = &c.guard {
-                        expr(g, f);
-                    }
-                    expr(&c.body, f);
-                }
-            }
-            ExprKind::Tuple(ts) => {
-                for e in ts {
-                    expr(e, f);
-                }
-            }
-            ExprKind::Record { base, fields } => {
-                if let Some(base) = base {
-                    expr(base, f);
-                }
-                for (_, value) in fields {
-                    expr(value, f);
-                }
-            }
-            ExprKind::List { items, rest } => {
-                for e in items.iter().chain(rest.as_deref()) {
-                    expr(e, f);
-                }
-            }
-            ExprKind::Call { callee, args } => {
-                expr(callee, f);
-                for a in args {
-                    expr(&a.value, f);
-                }
-            }
-            ExprKind::Field { target, .. } | ExprKind::TupleIndex { target, .. } => expr(target, f),
-            ExprKind::Multi(groups) => {
-                for g in groups {
-                    expr(&g.value, f);
-                }
-            }
-            ExprKind::RecordUpdate { base, fields, .. } => {
-                expr(base, f);
-                for (_, e) in fields {
-                    expr(e, f);
-                }
-            }
-            ExprKind::Unary { expr: e, .. } => expr(e, f),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                expr(lhs, f);
-                expr(rhs, f);
-            }
-            ExprKind::BitArray(segs) => {
-                for seg in segs {
-                    expr(&seg.value, f);
-                    if let Some(arg) = seg.format.as_ref().and_then(|s| s.arg.as_deref()) {
-                        expr(arg, f);
-                    }
-                }
-            }
-            ExprKind::Int(_)
-            | ExprKind::Float(_)
-            | ExprKind::String(_)
-            | ExprKind::Name(_)
-            | ExprKind::Error => {}
-        }
-    }
-    pattern(&b.pattern, f);
-    expr(&b.value, f);
 }
 
 /// Visit expressions in evaluation syntax order; returning false preserves a
 /// checked hole.
+#[deny(clippy::wildcard_enum_match_arm)]
 pub fn visit_expr_mut(e: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> bool) {
     if !visit(e) {
         return;
@@ -1295,7 +1231,10 @@ pub fn visit_expr_mut(e: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> bool) {
     fn block(b: &mut Block, f: &mut impl FnMut(&mut Expr) -> bool) {
         for s in &mut b.stmts {
             match s {
-                Stmt::Bind(b) => visit_expr_mut(&mut b.value, f),
+                Stmt::Bind(b) => {
+                    pattern(&mut b.pattern, f);
+                    visit_expr_mut(&mut b.value, f);
+                }
                 Stmt::Env { value, .. } | Stmt::Expr(value) => visit_expr_mut(value, f),
             }
         }
@@ -1327,7 +1266,13 @@ pub fn visit_expr_mut(e: &mut Expr, visit: &mut impl FnMut(&mut Expr) -> bool) {
                     }
                 }
             }
-            _ => {}
+            PatternKind::Var(_)
+            | PatternKind::Discard
+            | PatternKind::Typed { .. }
+            | PatternKind::Int { .. }
+            | PatternKind::Float { .. }
+            | PatternKind::String(_)
+            | PatternKind::Prefix { .. } => {}
         }
     }
     match &mut e.kind {
@@ -1419,9 +1364,8 @@ pub fn expression_binders(expression: &Expr) -> Vec<Binder> {
         pattern_binders(p, &mut |b| out.push(b.clone()));
     }
     let mut out = Vec::new();
-    let mut e = expression.clone();
-    visit_expr_mut(&mut e, &mut |e| {
-        match &e.kind {
+    walk(Node::Expr(expression), (), |node, ()| match node {
+        Node::Expr(e) => match &e.kind {
             ExprKind::Fn(f) => {
                 for p in &f.params {
                     match p {
@@ -1434,13 +1378,6 @@ pub fn expression_binders(expression: &Expr) -> Vec<Binder> {
                     }
                 }
             }
-            ExprKind::Block(b) => {
-                for s in &b.stmts {
-                    if let Stmt::Bind(b) = s {
-                        pattern(&b.pattern, &mut out);
-                    }
-                }
-            }
             ExprKind::Case { clauses, .. } => {
                 for c in clauses {
                     for p in &c.patterns {
@@ -1449,8 +1386,16 @@ pub fn expression_binders(expression: &Expr) -> Vec<Binder> {
                 }
             }
             _ => {}
+        },
+        // Every block: a block expression, and the body of a function.
+        Node::Block(b) => {
+            for s in &b.stmts {
+                if let Stmt::Bind(b) = s {
+                    pattern(&b.pattern, &mut out);
+                }
+            }
         }
-        true
+        Node::Pattern(_) | Node::Type(_) => {}
     });
     out
 }

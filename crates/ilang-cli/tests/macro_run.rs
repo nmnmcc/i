@@ -883,6 +883,93 @@ fn separate_runs_get_fresh_marks_and_leave_argument_scope_unchanged() {
     assert_eq!(b[0].scope().marks.len(), 1);
 }
 
+/// An answer of `Definitions` gets the mark of the run, and the mark comes off
+/// again on the way out: a macro that returns the answer gives it back with
+/// its own scope and as an answer.
+#[test]
+fn a_returned_definition_answer_keeps_its_scope_and_provenance() {
+    use ilang_host::syntax::DefinitionReply;
+    use ilang_macro::session::{Expanded, Session};
+    use ilang_syntax::lisp::expansion::{MacroArgument, MacroDefinition};
+    use std::sync::Arc;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("i.toml"),
+        format!(
+            "name = \"app\"\nhostcall = true\nlibrary-rows = true\n{}",
+            library_dependencies()
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("src/macros.is"),
+        "(, (= syntax (/ i syntax)))\n(, ask)\n(@ macro (= ask (-> (, x) _ ((. syntax definition) x))))\n",
+    )
+    .unwrap();
+    let (mut graph, diagnostics) = ilang_cli::load(dir.path(), false, true);
+    assert!(diagnostics.is_empty());
+    let (parsed, diagnostics) = ilang_check::parse(&graph);
+    assert!(diagnostics.is_empty());
+    let source = parsed
+        .iter()
+        .find(|m| m.path == "app/macros")
+        .unwrap()
+        .source;
+    let mut parsed = ilang_macro::prepare::import_closure(&graph, &parsed, source).unwrap();
+    let prepared = ilang_macro::prepare::prepare(&graph, &mut parsed).unwrap();
+    let (path, name) = ilang_macro::prepare::add_wrapper(
+        &mut graph,
+        &mut parsed,
+        &prepared.bindings[0],
+        ilang_macro::prepare::MacroPosition::Expression,
+    );
+    let built = ilang_macro::run::compile(&graph, &parsed, &[(&path, &name)]).unwrap();
+    let definition = MacroDefinition {
+        signature: None,
+        variants: Vec::new(),
+        item: 0,
+        name: "ask".into(),
+        parameters: vec!["x".into()],
+        labels: vec![None],
+    };
+    let scope = Scope {
+        module: 7,
+        marks: BTreeSet::new(),
+    };
+    let query = Syntax::from_datum(&parse("T").unwrap()[0], &scope);
+    let answer = Syntax::from_datum(&parse("(= T Int)").unwrap()[0], &scope).as_answer();
+    let reply = answer.clone();
+    let resolver: Arc<ilang_macro::session::DefinitionResolver> =
+        Arc::new(move |_, _budget| DefinitionReply::Answer(reply.clone()));
+    let result = Session::default()
+        .run(
+            &definition,
+            &[MacroArgument {
+                label: None,
+                syntax: query.clone(),
+            }],
+            None,
+            &query,
+            ilang_macro::prepare::MacroPosition::Expression,
+            &built,
+            &format!("{path}.{name}"),
+            prepared.templates.into(),
+            resolver,
+            |_, syntax, _budget| {
+                Ok(Expanded {
+                    syntax,
+                    transactions: Vec::new(),
+                })
+            },
+        )
+        .unwrap()
+        .syntax;
+    assert!(result.same_code(&answer));
+    assert_eq!(result.scope(), answer.scope());
+    assert_eq!(result.provenance(), answer.provenance());
+}
+
 #[test]
 fn macro_registry_respects_imports_exports_and_scoped_shadowing() {
     use ilang_check::hygiene::Binding;
@@ -963,10 +1050,18 @@ fn macro_registry_respects_imports_exports_and_scoped_shadowing() {
     let mut scoped =
         ilang_syntax::lisp::scoped::ScopedSource::new(graph.sources.get(caller).text.clone());
     let generated = Syntax::from_datum(&parse("(= exported 1)").unwrap()[0], &scope).flip_mark(99);
-    module
-        .ast
-        .items
-        .extend(scoped.items(&generated, &exported).unwrap());
+    module.ast.items.extend(
+        scoped
+            .items(
+                &generated,
+                &ilang_syntax::lisp::scoped::Call {
+                    syntax: &exported,
+                    at: ilang_syntax::span::Span::new(0, 0),
+                    macro_name: "m",
+                },
+            )
+            .unwrap(),
+    );
     module.scoped = Some(scoped);
     let registry = ilang_macro::registry::Registry::new(&graph, &expanded).unwrap();
     assert!(registry.resolve(caller, None, &exported, &[]).is_some());
@@ -1404,7 +1499,8 @@ fn macro_modules_expand_in_import_order_and_reject_cycles() {
     std::fs::write(dir.path().join("src/a.i"), "(c = app/c)\na = 1\n").unwrap();
     let (graph, _) = ilang_cli::load(dir.path(), false, true);
     let (parsed, diagnostics) = ilang_check::parse(&graph);
-    assert!(diagnostics.is_empty());
+    let codes: Vec<_> = diagnostics.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["E0214"; 3], "{diagnostics:?}");
     assert!(ilang_macro::module_order::order(&graph, &parsed).is_err());
 }
 
@@ -2595,12 +2691,17 @@ fn a_macro_cannot_be_used_in_its_defining_module() {
     );
 }
 
-/// An item macro whose output defines a macro is a form error. The
-/// generated `@macro` lies in the virtual suffix of the caller file; the error
-/// must be reported at the call, with the template as a note, and the compiler
-/// must not panic.
-#[test]
-fn macro_defined_by_an_expansion_is_reported_at_the_call_site() {
+/// The error of a macro result whose template is in `macros.is`: it is
+/// reported at the written call `call` of `main.i`, with a note at
+/// `template` in `macros.is`. The template comes after a long
+/// comment, so its position is past the end of the caller's text.
+fn template_error_is_at_the_call(
+    macros: &str,
+    main: &str,
+    message: &str,
+    call: &str,
+    template: &str,
+) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("i.toml"),
@@ -2611,35 +2712,121 @@ fn macro_defined_by_an_expansion_is_reported_at_the_call_site() {
     )
     .unwrap();
     std::fs::create_dir(dir.path().join("src")).unwrap();
-    let template_text = "(, gen)\n(@ macro (= gen (-> (,) _ `(@ macro (= inner (-> (,) _ 1))))))\n";
-    std::fs::write(dir.path().join("src/macros.is"), template_text).unwrap();
-    let source_text = "((gen) = app/macros)\ngen()\n";
-    std::fs::write(dir.path().join("src/main.i"), source_text).unwrap();
+    let template_text = format!("// {}\n{macros}", "padding ".repeat(40));
+    std::fs::write(dir.path().join("src/macros.is"), &template_text).unwrap();
+    std::fs::write(dir.path().join("src/main.i"), main).unwrap();
     let (mut graph, diagnostics) = ilang_cli::load(dir.path(), false, true);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let (parsed, _) = ilang_check::parse(&graph);
     let source_of = |path: &str| parsed.iter().find(|p| p.path == path).unwrap().source;
-    let (main, macros) = (source_of("app/main"), source_of("app/macros"));
+    let (main_id, macros_id) = (source_of("app/main"), source_of("app/macros"));
     let checked = ilang_macro::project::check(&mut graph);
     let error = checked
         .diags
         .iter()
-        .find(|d| d.is_error() && d.message.contains("cannot define a macro"))
+        .find(|d| d.is_error() && d.message.contains(message))
         .unwrap_or_else(|| panic!("{:?}", checked.diags));
-    assert_eq!(error.source, Some(main));
-    // The primary span is the call `gen()` in the written caller text, not
-    // the template's position reinterpreted in the caller file.
-    let call = source_text.find("gen()").unwrap();
-    assert_eq!(error.span.start as usize, call, "{error:?}");
-    assert!((error.span.end as usize) <= source_text.len(), "{error:?}");
+    assert_eq!(error.source, Some(main_id), "{error:?}");
+    assert_eq!(
+        error.span.start as usize,
+        main.find(call).unwrap(),
+        "{error:?}"
+    );
+    assert!((error.span.end as usize) <= main.len(), "{error:?}");
     let note = error
         .related
         .iter()
         .find(|n| n.message.contains("template"))
         .unwrap_or_else(|| panic!("{error:?}"));
-    assert_eq!(note.source, macros);
-    let template = template_text.find("(@ macro (= inner").unwrap();
-    assert_eq!(note.span.start as usize, template, "{note:?}");
+    assert_eq!(note.source, macros_id, "{note:?}");
+    assert_eq!(
+        note.span.start as usize,
+        template_text.find(template).unwrap(),
+        "{note:?}"
+    );
+    assert!(
+        error
+            .related
+            .iter()
+            .all(|n| !n.message.contains("not recorded")),
+        "{error:?}"
+    );
+}
+
+/// An item macro whose output defines a macro is a form error.
+#[test]
+fn macro_defined_by_an_expansion_is_reported_at_the_call_site() {
+    template_error_is_at_the_call(
+        "(, gen)\n(@ macro (= gen (-> (,) _ `(@ macro (= inner (-> (,) _ 1))))))\n",
+        "((gen) = app/macros)\ngen()\n",
+        "cannot define a macro",
+        "gen()",
+        "(@ macro (= inner",
+    );
+}
+
+/// A call in a template that does not fit the parameters of its macro is
+/// reported at the written call, not at the template's position read in the
+/// caller's file.
+#[test]
+fn a_template_call_with_the_wrong_arguments_is_reported_at_the_call_site() {
+    template_error_is_at_the_call(
+        "(, outer inner)\n(@ macro (= inner (-> (, x) _ x)))\n(@ macro (= outer (-> (,) _ `(inner 1 2))))\n",
+        "(m = app/macros)\nmain = () { m.outer() }\n",
+        "does not match its parameters",
+        "m.outer()",
+        "(inner 1 2)",
+    );
+}
+
+/// A result of the wrong form for its position is reported at the call.
+#[test]
+fn a_template_of_the_wrong_form_is_reported_at_the_call_site() {
+    template_error_is_at_the_call(
+        "(, bad)\n(@ macro (= bad (-> (,) _ `(= x 1))))\n",
+        "(m = app/macros)\nmain = () { m.bad() }\n",
+        "is not an expression form",
+        "m.bad()",
+        "(= x 1)",
+    );
+}
+
+/// A result of the wrong form from a call that a template made is reported
+/// at the outermost written call, as every other error of that call is.
+#[test]
+fn a_nested_template_of_the_wrong_form_is_reported_at_the_written_call() {
+    template_error_is_at_the_call(
+        "(, outer bad)\n(@ macro (= bad (-> (,) _ `(= x 1))))\n(@ macro (= outer (-> (,) _ `(bad))))\n",
+        "(m = app/macros)\nmain = () { m.outer() }\n",
+        "is not an expression form",
+        "m.outer()",
+        "(= x 1)",
+    );
+}
+
+/// Nested expansion stops at depth 256, at the written call.
+#[test]
+fn expansion_past_depth_256_is_reported_at_the_written_call() {
+    template_error_is_at_the_call(
+        "(, again)\n(@ macro (= again (-> (,) _ `(again))))\n",
+        "(m = app/macros)\nmain = () { m.again() }\n",
+        "exceeds depth 256",
+        "m.again()",
+        "(again)",
+    );
+}
+
+/// An export request for a name that the template made is reported at the
+/// call.
+#[test]
+fn a_template_name_in_an_export_request_is_reported_at_the_call_site() {
+    template_error_is_at_the_call(
+        "(, (= syntax (/ i syntax)))\n(, publish)\n(@ macro (= publish (-> (, item) (<- _ (, (: items (. syntax Items)))) {((. items expose) `hidden) item})))\n",
+        "(m = app/macros)\n@m.publish\nx = 1\nmain = () { () }\n",
+        "an export request needs",
+        "@m.publish",
+        "hidden",
+    );
 }
 
 #[test]
