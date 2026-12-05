@@ -17,7 +17,6 @@
 	JsonError(..)
 	parse
 	print
-	pretty
 	field
 	index
 	as_bool
@@ -28,6 +27,9 @@
 	as_object
 )
 
+/// A JSON value. `Integer` is a number written with no fraction and no
+/// exponent, kept exact; `Number` is any other number. `Object` keeps the
+/// order of its entries, and entries with the same key.
 Null = ()
 
 Boolean = (Bool)
@@ -37,6 +39,8 @@ Text = (String)
 Array = (List(Json))
 Object = (List((String, Json)))
 Json = Null | Boolean | Integer | Number | Text | Array | Object
+/// A failure to read JSON text: the UTF-8 byte offset of the first byte
+/// that cannot be used, and the reason.
 JsonError = (offset = Int, reason = String)
 
 _parse_result = (text : String) -> Result(Json, JsonError) {
@@ -422,50 +426,109 @@ text_bytes = (xs : List(Int)) -> String {
 		& (Error(_)) { panic("json: invalid internal text") }
 }
 
+/// The value of the last entry with this key in an object, or `None`.
+///
+/// ```i
+/// json.field(json.Object([("a", json.Integer(1)), ("a", json.Integer(2))]), "a")  // Some(Integer(2))
+/// json.field(json.Integer(1), "a")  // None
+/// ```
 field = (json : Json, key : String) -> Option(Json) {
 	json |>
 		(Object(xs)) {
-			list.find_map(xs, (pair) {
+			list.fold(xs, None(), (found, pair) {
 				(k, v) = pair
-				{ k == key } |> (True()) { Some(v) } & (False()) { None() }
+				{ k == key } |> (True()) { Some(v) } & (False()) { found }
 			})
 		}
 		& (_) { None() }
 }
 
+/// The item at this index of an array, counting from 0, or `None`.
+///
+/// ```i
+/// json.index(json.Array([json.Null(), json.Boolean(True())]), 1)  // Some(Boolean(True))
+/// ```
 index = (json : Json, at : Int) -> Option(Json) {
 	json |> (Array(xs)) { list.at(xs, at) } & (_) { None() }
 }
 
+/// The data of a `Boolean`, or `None` for any other value.
+///
+/// ```i
+/// json.as_bool(json.Boolean(True()))  // Some(True)
+/// json.as_bool(json.Null())  // None
+/// ```
 as_bool = (json : Json) -> Option(Bool) {
 	json |> (Boolean(x)) { Some(x) } & (_) { None() }
 }
 
+/// The data of a `Integer`, or `None` for any other value.
+///
+/// ```i
+/// json.as_int(json.Integer(7))  // Some(7)
+/// json.as_int(json.Null())  // None
+/// ```
 as_int = (json : Json) -> Option(Int) {
 	json |> (Integer(x)) { Some(x) } & (_) { None() }
 }
 
+/// The data of a `Number`, or `None` for any other value.
+///
+/// ```i
+/// json.as_float(json.Number(1.5))  // Some(1.5)
+/// json.as_float(json.Null())  // None
+/// ```
 as_float = (json : Json) -> Option(Float) {
 	json |> (Number(x)) { Some(x) } & (_) { None() }
 }
 
+/// The data of a `Text`, or `None` for any other value.
+///
+/// ```i
+/// json.as_string(json.Text("hi"))  // Some("hi")
+/// json.as_string(json.Null())  // None
+/// ```
 as_string = (json : Json) -> Option(String) {
 	json |> (Text(x)) { Some(x) } & (_) { None() }
 }
 
+/// The data of a `Array`, or `None` for any other value.
+///
+/// ```i
+/// json.as_array(json.Array([]))  // Some([])
+/// json.as_array(json.Null())  // None
+/// ```
 as_array = (json : Json) -> Option(List(Json)) {
 	json |> (Array(x)) { Some(x) } & (_) { None() }
 }
 
+/// The data of a `Object`, or `None` for any other value.
+///
+/// ```i
+/// json.as_object(json.Object([]))  // Some([])
+/// json.as_object(json.Null())  // None
+/// ```
 as_object = (json : Json) -> Option(List((String, Json))) {
 	json |> (Object(x)) { Some(x) } & (_) { None() }
 }
 
-print = (json : Json) -> String { render(json, "", 0, False()) }
-
-pretty = (json : Json, indent : Int) -> String {
-	render(json, string.repeat(" ", indent), 0, True())
-}
+/// JSON text for the value. With no `indent`, or an `indent` of 0 or less,
+/// the text is compact, with no spaces. With a positive `indent`, each item
+/// of an array or object is on its own line, `indent` spaces in for each
+/// level. Objects keep the order of their entries, and an `Integer` stays
+/// a number with no fraction.
+///
+/// ```i
+/// json.print(json.Object([("a", json.Array([json.Integer(1)]))]))  // "{\"a\":[1]}"
+/// json.print(json.Array([json.Integer(1)]), 2)  // "[\n  1\n]"
+/// ```
+print =
+	(json : Json) -> String { render(json, "", 0, False()) }
+	& (json : Json, indent : Int) -> String {
+		{ indent > 0 } |>
+			(True()) { render(json, string.repeat(" ", indent), 0, True()) }
+			& (False()) { render(json, "", 0, False()) }
+	}
 
 render = (
 	json : Json,
@@ -567,5 +630,13 @@ hex_char = (n : Int) -> Int {
 	{ n < 10 } |> (True()) { n + 48 } & (False()) { n + 87 }
 }
 
-/// Reports failure through `Fail(JsonError)`.
+/// Reads JSON text (RFC 8259): one value, with whitespace around it and
+/// nothing else. A number with no fraction and no exponent is an exact
+/// `Integer`; any other number must be a finite Float. Text that is not
+/// JSON raises `JsonError` with the byte offset and the reason.
+///
+/// ```i
+/// fail.catch(() { json.parse("[1, 2.5]") })  // Ok(Array([Integer(1), Number(2.5)]))
+/// fail.catch(() { json.parse("[1,]") })  // Error(JsonError(offset = 3, reason = "expected value"))
+/// ```
 parse = (text : String) -> Json { fail.from_result(_parse_result(text)) }

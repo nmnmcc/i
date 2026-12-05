@@ -36,7 +36,7 @@ test("json_values", () {
 		)
 		assert(
 			{
-				e4_call_arg_0 = json.pretty(v, 2)
+				e4_call_arg_0 = json.print(v, 2)
 				fail.catch(() { json.parse(e4_call_arg_0) })
 			} ==
 				Ok(v),
@@ -190,7 +190,7 @@ test("json_generated_strings", () {
 			)
 			assert(
 				{
-					e4_call_arg_0 = json.pretty(value, 2)
+					e4_call_arg_0 = json.print(value, 2)
 					fail.catch(() { json.parse(e4_call_arg_0) })
 				} ==
 					Ok(value),
@@ -898,4 +898,20 @@ test("e4_json_parse_fail", () {
 		fail.catch(() { json.parse("{") }) ==
 			Error(json.JsonError(offset = 1, reason = "expected object key")),
 	)
+})
+
+test("field_takes_the_last_entry_test", () {
+	value = json.Object(
+		[("a", json.Integer(1)), ("b", json.Null()), ("a", json.Integer(2))],
+	)
+	assert(json.field(value, "a") == Some(json.Integer(2)))
+	assert(json.field(value, "c") == None())
+})
+
+test("print_indent_test", () {
+	value = json.Object([("a", json.Array([json.Integer(1), json.Null()]))])
+	assert(json.print(value) == "{\"a\":[1,null]}")
+	assert(json.print(value, 0) == json.print(value))
+	assert(json.print(value, -2) == json.print(value))
+	assert(json.print(value, 2) == "{\n  \"a\": [\n    1,\n    null\n  ]\n}")
 })

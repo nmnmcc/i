@@ -702,8 +702,9 @@ i/json.as_float : (Json) -> Option(Float)
 i/json.as_string : (Json) -> Option(String)
 i/json.as_array : (Json) -> Option(List(Json))
 i/json.as_object : (Json) -> Option(List((String, Json)))
-i/json.print : (Json) -> String
-i/json.pretty : (Json, Int) -> String
+i/json.print%g0 : (Json) -> String
+i/json.print%g1 : (Json, Int) -> String
+i/json.print : { (Json) | (Json, Int) } -> String
 i/json.render : (Json, String, Int, Bool) -> String
 i/json.collection : (String, String, List(String), String, Int, Bool) -> String
 i/json.quote : (String) -> String
