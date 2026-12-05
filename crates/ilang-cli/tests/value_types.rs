@@ -15,10 +15,10 @@ fn library_dependencies() -> String {
 }
 
 #[test]
-fn completed_aliases_and_projections_do_not_change_wat() {
+fn completed_aliases_do_not_change_wat() {
     // Keep executable source positions equal: call-site metadata is part of WAT.
     let base = "(\n\trun\n)\nsource : Int = 1\nparts : (Int, String) = (1, \"a\")\nrun = (n : Int) { n + source }\n\nmain = () {\n\t_ = run(1)\n\t()\n}\n";
-    let typed = "(\n\trun\n)\nsource : Int = 1\nparts : (Int, String) = (1, \"a\")\nrun = (n : Num) { n + source }\n\nmain = () {\n\t_ = run(1)\n\t()\n}\nNum = source\nPair(A, B) = { (A, B) }\nPair(First, Second) = parts\n";
+    let typed = "(\n\trun\n)\nsource : Int = 1\nparts : (Int, String) = (1, \"a\")\nrun = (n : Num) { n + source }\n\nmain = () {\n\t_ = run(1)\n\t()\n}\nNum = source\nParts = parts\n";
     let compile = |source: &str, tests, target| {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(

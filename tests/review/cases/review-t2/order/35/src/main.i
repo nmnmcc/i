@@ -1,5 +1,5 @@
 Pair(A, B) = { (A, B) }
-parts : (Int, String) = (1, "s")
-result : (v, Left, Right) = (2, 3, "ok")
-Pair(Left, Right) = parts
+parts : Pair(Int, String) = (1, "s")
+result : (v, Parts) = (2, (3, "ok"))
+Parts = parts
 v : Int = 1

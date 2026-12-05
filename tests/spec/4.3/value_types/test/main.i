@@ -15,11 +15,15 @@ port : Int = 8080
 
 Port = port
 
-Pair(A, B) = { (A, B) }
-
 parts : (Int, String) = (1, "a")
 
-Pair(Number, Text) = parts
+number = parts.0
+
+Number = number
+
+text = parts.1
+
+Text = text
 
 Composite(A) = { (A, port) }
 
@@ -36,7 +40,9 @@ size = id(
 	),
 )
 
-Codec(Size, _) = size
+empty_size = size.decode("")
+
+Size = empty_size
 
 test("annotation_instance", () { assert(twice(id, 3) == 3) })
 

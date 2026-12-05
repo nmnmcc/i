@@ -1,6 +1,7 @@
 (
 	Codec
 	size
+	one
 )
 
 Codec(D, E) = (decode = (String) -> D, encode = (E) -> String)
@@ -15,4 +16,8 @@ size : Codec(Int, Int) = id(
 	make((s : String) -> Int { 1 }, (n : Int) -> String { "" }),
 )
 
-Codec(LocalSize, _) = size
+decode = size.decode
+
+LocalSize = decode
+
+one = size.decode("1")

@@ -37,34 +37,30 @@ fn alias(c: &Checked, name: &str) -> String {
 }
 
 #[test]
-fn j1_value_reads_and_patterns_preserve_exact_literal_sets() {
+fn j1_value_reads_and_block_bindings_preserve_exact_literal_sets() {
     // No reconstruction defaults an existing Con's set to All.
     let (_, c) = good(
-        "v = \"GET\"\nx : v = \"GET\"\nMethod = v\nBox(A) = (value = A)\nboxed = Box(value = 8080)\nBox(Port) = boxed\nPair(A, B) = { (A, B) }\nparts = (\"GET\", 8080)\nPair(Verb, Number) = parts\nchoice = True() |> (True()) { Box(value = 1) } & (False()) { Box(value = 2) }\nBox(Choice) = choice\nConfig(A, B) = (method = A, port = B)\nconfig = Config(method = \"GET\", port = 8080)\nConfigType = config\nagain : ConfigType = Config(method = \"GET\", port = 8080)",
+        "v = \"GET\"\nx : v = \"GET\"\nMethod = v\nBox(A) = (value = A)\nboxed = Box(value = 8080)\nport = {\n\tBox(value = p) = boxed\n\tp\n}\nPort = port\nparts = (\"GET\", 8080)\nverb = {\n\t(x, _) = parts\n\tx\n}\nVerb = verb\nnumber = {\n\t(_, n) = parts\n\tn\n}\nNumber = number\nchoice = True() |> (True()) { Box(value = 1) } & (False()) { Box(value = 2) }\nChoice = choice\nConfig(A, B) = (method = A, port = B)\nconfig = Config(method = \"GET\", port = 8080)\nConfigType = config\nagain : ConfigType = Config(method = \"GET\", port = 8080)",
     );
     for (name, want) in [
         ("Method", "\"GET\""),
         ("Port", "8080"),
         ("Verb", "\"GET\""),
         ("Number", "8080"),
-        ("Choice", "1 | 2"),
+        ("Choice", "Box(1 | 2)"),
         ("ConfigType", "Config(\"GET\", 8080)"),
     ] {
         assert_eq!(alias(&c, name), want);
     }
-    let (_, c) = good("Header(A) = { (A, \"GET\") }\nv = (8080, \"GET\")\nHeader(Port) = v");
+    let (_, c) = good("v = (8080, \"GET\")\nport = {\n\t(p, _) = v\n\tp\n}\nPort = port");
     assert_eq!(alias(&c, "Port"), "8080");
-    bad(
-        "Header(A) = { (A, \"GET\") }\nv = (8080, \"POST\")\nHeader(Port) = v",
-        code::TYPE_PATTERN_MISMATCH,
-    );
     bad("v=\"GET\"\nx : v=\"POST\"", code::TYPE_MISMATCH);
     bad(
-        "Box(A) = (A)\nv = Box(1)\nBox(Item) = v\nx : Item = 2",
+        "Box(A) = (A)\nv = Box(1)\nitem = {\n\tBox(i) = v\n\ti\n}\nItem = item\nx : Item = 2",
         code::TYPE_MISMATCH,
     );
     bad(
-        "Box(A) = (A)\nv = True() |> (True()) { Box(1) } & (False()) { Box(2) }\nBox(Item) = v\nx : Item = 3",
+        "Box(A) = (A)\nv = True() |> (True()) { Box(1) } & (False()) { Box(2) }\nitem = {\n\tBox(i) = v\n\ti\n}\nItem = item\nx : Item = 3",
         code::TYPE_MISMATCH,
     );
     let (_, c) = good("v : Int - 0=1\nNonzero=v\nx : Nonzero=2");
@@ -121,9 +117,9 @@ fn j4_literal_fixation_orders_completion_and_rejects_later_widening() {
     // An annotation demand must survive completion even for a known literal.
     good("id=(x){x}\nv=id(1)\nx : v=1");
     bad("id=(x){x}\nv=id(1)\nx : v=2", code::TYPE_MISMATCH);
-    let source = "Box(A) = (A)\nid=(x){x}\nx : Both=(1,2)\nBoth={(First,Second)}\nBox(Second)=b\nb=id(Box(2))\nFirst=a\na=id(1)";
+    let source = "Box(A) = (A)\nid=(x){x}\nx : Both=(1,Box(2))\nBoth={(First,Second)}\nSecond=b\nb=id(Box(2))\nFirst=a\na=id(1)";
     let (g, c) = good(source);
-    assert_eq!(alias(&c, "Both"), "(1, 2)");
+    assert_eq!(alias(&c, "Both"), "(1, Box(2))");
     let (p, ds) = ilang_check::resolve_program(&g);
     assert!(!ds.iter().any(Diagnostic::is_error));
     let mut p = p.unwrap();
@@ -197,18 +193,18 @@ fn j7_invariant_scheme_reads_keep_fresh_instances_and_weak_sharing() {
 }
 
 #[test]
-fn joint_queries_keep_full_literal_aliases_and_nested_head_targets() {
-    let source = "Box(A) = (A)\nv = Box(\"GET\")\nBox(Method) = v\nx : Method = \"GET\"";
+fn joint_queries_keep_full_literal_aliases_and_name_targets() {
+    let source = "Box(A) = (A)\nv = Box(\"GET\")\nmethod = {\n\tBox(m) = v\n\tm\n}\nMethod = method\nx : Method = \"GET\"";
     let (g, c) = good(source);
     let p = c.program.as_ref().unwrap();
     let m = common::module(p, "app/main");
     let q = query::Query::new(&g, p, c.types.as_ref());
-    let pos = source.find("Method) = v").unwrap() as u32;
+    let pos = source.find("Method = method").unwrap() as u32;
     assert!(q.type_at(m, pos).unwrap().code.contains("\"GET\""));
     let pos = source.find("x : Method").unwrap() as u32 + "x : ".len() as u32;
     assert_eq!(
         q.definition_at(m, pos).unwrap().span.start as usize,
-        source.find("Method) = v").unwrap()
+        source.find("Method = method").unwrap()
     );
 }
 

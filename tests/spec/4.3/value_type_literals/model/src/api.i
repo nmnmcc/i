@@ -17,9 +17,8 @@ Method = method
 port = 8080
 Port = port
 
-Box(A) = (A)
-boxed = True() |> (True()) { Box(1) } & (False()) { Box(2) }
-Box(Number) = boxed
+number = True() |> (True()) { 1 } & (False()) { 2 }
+Number = number
 
 methods : { "GET" | "POST" } = "GET"
 Methods = methods

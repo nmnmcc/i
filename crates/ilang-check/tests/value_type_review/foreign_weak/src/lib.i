@@ -8,4 +8,4 @@ make = <D, E>(d : (String) -> D, e : (E) -> String) {
 	Codec(decode = d, encode = e)
 }
 size = make((s : String) -> Int { 1 }, (n : Int) -> String { "" })
-Codec(Local, _) = size
+Local = size

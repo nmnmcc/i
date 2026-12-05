@@ -100,28 +100,42 @@ fn pending_scopes_and_identity_shadowing() {
 }
 
 #[test]
-fn closed_aliases_and_patterns_complete_eagerly() {
-    // a closed scalar is read exactly; permanent binders are aliases.
+fn closed_aliases_complete_eagerly() {
+    // a closed scalar is read exactly; a part is named over a key read.
     let (_, c) = good(
-        "value : Int = 1\nRead = value\nPair(A, B) = { (A, B) }\np : (Int, String) = (1, \"a\")\nPair(Left, Right) = p\nComposite(A) = { (A, value) }\nuse = (x : Read, y : Left) { x + y }",
+        "value : Int = 1\nRead = value\np : (Int, String) = (1, \"a\")\nleft = p.0\nLeft = left\nright = p.1\nRight = right\nComposite(A) = { (A, value) }\nuse = (x : Read, y : Left) { x + y }",
     );
     assert_eq!(alias(&c, "Read"), "Int");
     assert_eq!(alias(&c, "Left"), "Int");
     assert_eq!(alias(&c, "Right"), "String");
     assert_eq!(alias(&c, "Composite"), "(A, Int)");
-    // P5 checks even a pattern binding nothing.
-    bad(
+}
+
+#[test]
+fn a_written_alias_pattern_is_one_error() {
+    // `T(P1, …) = v` is not in the language: one error, which says
+    // what to write, and no more errors at the uses of its names.
+    for src in [
         "Box(A) = (A)\nv : Int = 1\nBox(_) = v",
-        code::TYPE_PATTERN_MISMATCH,
-    );
-    bad(
         "Box(A) = (A)\nv : Box(Int) = Box(1)\nBox(Int) = v",
-        code::TYPE_PATTERN_BINDER_IS_TYPE,
-    );
-    bad(
-        "Box(A) = (A)\nv = Box(1)\nBox(Foo, Foo) = v",
-        code::DEFINED_TWICE,
-    );
+        "Box(A) = (A)\nv = Box(1)\nBox(Foo, Foo) = v\nx : Foo = 1",
+        "Pair(A, B) = { (A, B) }\np : (Int, String) = (1, \"a\")\nPair(Left, Right) = p\nuse = (x : Left, y : Right) { x }",
+    ] {
+        let (g, c) = checked(&[("src/main.i", src)]);
+        let errors: Vec<_> = c.diags.iter().filter(|d| d.is_error()).collect();
+        assert_eq!(
+            errors.len(),
+            1,
+            "{src}: {:?}",
+            g.sources.render_all(&c.diags)
+        );
+        assert_eq!(errors[0].code, code::TYPE_PATTERN_FORM);
+        assert!(
+            errors[0].message.contains("`T = v`"),
+            "{}",
+            errors[0].message
+        );
+    }
 }
 
 #[test]
@@ -167,27 +181,27 @@ fn early_contexts_preserve_dependency_provenance() {
 #[test]
 fn source_module_alias_is_the_foreign_closed_read_boundary() {
     // library completion may fix decode while leaving encode live.
-    let lib = "(\n\tCodec\n\tsize\n)\nCodec(D, E) = (decode = (String) -> D, encode = (E) -> String)\nmake = <D, E>(d : (String) -> D, e : (E) -> String) {\n\tCodec(decode = d, encode = e)\n}\nid = (x) { x }\nsize = id(make((s : String) -> Int { 1 }, (n : Int) -> String { \"\" }))\nCodec(LocalSize, _) = size";
-    let client = "((Codec) = app/lib)\nCodec(RemoteSize,_) = lib.size";
+    let lib = "(\n\tCodec\n\tsize\n)\nCodec(D, E) = (decode = (String) -> D, encode = (E) -> String)\nmake = <D, E>(d : (String) -> D, e : (E) -> String) {\n\tCodec(decode = d, encode = e)\n}\nid = (x) { x }\nsize = id(make((s : String) -> Int { 1 }, (n : Int) -> String { \"\" }))\ndecode = size.decode\nLocalSize = decode";
+    let client = "((Codec) = app/lib)\nRemoteSize = lib.size";
     recovery_order_invariant(&[("src/lib.i", lib), ("src/client.i", client)]);
     let (g, c) = checked(&[("src/lib.i", lib), ("src/client.i", client)]);
     assert!(
         c.diags.iter().any(|d| d.code == code::VALUE_TYPE_NOT_FIXED
-            && d.message.contains("lib.LocalSize")
+            && d.message.contains("lib.size")
             && d.message.contains("export")),
         "{:?}",
         g.sources.render_all(&c.diags)
     );
-    // later written patterns are still original completion demands.
+    // later reads are still original completion demands.
     let own = [
         lib,
-        "\nuse = (value : LocalSize) {value}\nCodec(Again,_) = size",
+        "\nuse = (value : LocalSize) {value}\nagain = size.decode\nAgain = again",
     ]
     .concat();
     recovery_order_invariant(&[("src/main.i", &own)]);
     let (_, c) = good(&own);
-    assert_eq!(alias(&c, "LocalSize"), "Int");
-    assert_eq!(alias(&c, "Again"), "Int");
+    assert_eq!(alias(&c, "LocalSize"), "(String) -> Int");
+    assert_eq!(alias(&c, "Again"), "(String) -> Int");
     let whole = [own, "\nwhole = (value : size) {value}".into()].concat();
     recovery_order_invariant(&[("src/main.i", &whole)]);
     bad(&whole, code::VALUE_TYPE_NOT_FIXED);
@@ -200,7 +214,7 @@ fn source_module_alias_is_the_foreign_closed_read_boundary() {
     let closed_wrapped = lib.replace("size = id", "size : Codec(Int,Int) = id");
     let (_, c) = checked(&[("src/lib.i", &closed_wrapped), ("src/client.i", client)]);
     assert!(!c.diags.iter().any(Diagnostic::is_error), "{:?}", c.diags);
-    assert_eq!(alias(&c, "RemoteSize"), "Int");
+    assert_eq!(alias(&c, "RemoteSize"), "Codec(Int, Int)");
     recovery_order_invariant(&[("src/lib.i", &closed_wrapped), ("src/client.i", client)]);
     let (g, c) = checked(&[
         ("src/lib.i", &lib),
@@ -225,23 +239,6 @@ fn source_module_alias_is_the_foreign_closed_read_boundary() {
     let p = c.program.as_ref().unwrap();
     let (_, ds) = types::check(p, &g.sources);
     assert!(!ds.iter().any(Diagnostic::is_error));
-    // Inference guidance should prefer an exported transitive alias over a private one.
-    let lib = [
-        lib.replace(
-            "(\n\tCodec\n\tsize\n\tLocalSize\n)",
-            "(\n\tCodec\n\tsize\n\tPublicSize\n)",
-        ),
-        "\nPublicSize = LocalSize".into(),
-    ]
-    .concat();
-    let (_, c) = checked(&[("src/lib.i", &lib), ("src/client.i", client)]);
-    assert!(
-        c.diags.iter().any(|d| d.code == code::VALUE_TYPE_NOT_FIXED
-            && d.message.contains("use lib.PublicSize")
-            && !d.message.contains("; export")),
-        "{:?}",
-        c.diags
-    );
 }
 
 #[test]
@@ -257,7 +254,7 @@ fn query_recovery_keeps_unrelated_results() {
 }
 
 #[test]
-fn expanded_places_and_constant_head_alias_parts() {
+fn expanded_places_check_the_whole_annotation() {
     // checking only each Of misses the union surrounding two local holders.
     bad(
         "pick = <A, B>(a : A, b : B, c : Bool) {\n\tresult = c |> (True()) { a } & (False()) { b }\n\t(result, a, b)\n}\nuse = (f : pick) { f }",
@@ -267,25 +264,12 @@ fn expanded_places_and_constant_head_alias_parts() {
         "f = (a,b) { g = (x : List(a | b)) { x }  g }",
         code::TYPE_PLACE,
     );
-    // exact constants are observations; they cannot fill a source hole.
-    good("Tail(A) = { (A, Int) }\np : (String, Int) = (\"a\", 1)\nTail(Text) = p");
-    bad(
-        "Tail(A) = { (A, Int) }\np : (String, String) = (\"a\", \"b\")\nTail(Text) = p",
-        code::TYPE_PATTERN_MISMATCH,
-    );
-    bad(
-        "Dup(A) = { (A, A) }\np : (Int, Int) = (1, 2)\nDup(Text) = p",
-        code::TYPE_PATTERN_FORM,
-    );
-    bad(
-        "Fn(A) = (A) -> A\nf = (x : Int) {x}\nFn(Text) = f",
-        code::TYPE_PATTERN_FORM,
-    );
 }
 
 #[test]
-fn imported_pattern_binders_are_never_reclassified() {
-    // an imported User changes the collision, never the item kind.
+fn an_imported_name_never_reclassifies_an_alias_pattern() {
+    // an imported User does not change the item kind: it is still an
+    // alias pattern, and so an error.
     let files = [
         ("src/types.i", "(\n\tUser\n)\nUser = Opaque"),
         (
@@ -295,9 +279,7 @@ fn imported_pattern_binders_are_never_reclassified() {
     ];
     let (g, c) = checked(&files);
     assert!(
-        c.diags
-            .iter()
-            .any(|d| d.code == code::TYPE_PATTERN_BINDER_IS_TYPE),
+        c.diags.iter().any(|d| d.code == code::TYPE_PATTERN_FORM),
         "{:?}",
         g.sources.render_all(&c.diags)
     );
@@ -310,7 +292,7 @@ fn imported_pattern_binders_are_never_reclassified() {
 
 #[test]
 fn eager_alias_dependencies_and_reverse_ties() {
-    let src = "Wrap(A) = (A)\nComposite = List(Item)\nv : Wrap(Int) = Wrap(1)\nWrap(Item) = v\nleft : Int = 1\nright : String = \"x\"\nL = left\nR = right\nuse = (x : Composite) { x }";
+    let src = "Wrap(A) = (A)\nComposite = List(Item)\nv : Wrap(Int) = Wrap(1)\nItem = v\nleft : Int = 1\nright : String = \"x\"\nL = left\nR = right\nuse = (x : Composite) { x }";
     let (g, c) = good(src);
     let mut p = c.program.unwrap();
     let first = c.types.unwrap().alias_types;
@@ -333,8 +315,8 @@ fn eager_alias_dependencies_and_reverse_ties() {
 
 #[test]
 fn r7_closed_source_annotations_and_direct_roots() {
-    let base = "(\n\tCodec\n\tsize\n\tLocalSize\n)\nCodec(D, E) = (decode = (String) -> D, encode = (E) -> String)\nmake = <D, E>(d : (String) -> D, e : (E) -> String) {\n\tCodec(decode = d, encode = e)\n}\nsize = make((s : String) -> Int { 1 }, (n : Int) -> String { \"\" })\nCodec(LocalSize, _) = size\nlater = () { size.encode(2) }";
-    let client = "((Codec) = app/lib)\nCodec(RemoteSize,_) = lib.size";
+    let base = "(\n\tCodec\n\tsize\n\tLocalSize\n)\nCodec(D, E) = (decode = (String) -> D, encode = (E) -> String)\nmake = <D, E>(d : (String) -> D, e : (E) -> String) {\n\tCodec(decode = d, encode = e)\n}\nsize = make((s : String) -> Int { 1 }, (n : Int) -> String { \"\" })\ndecode = size.decode\nLocalSize = decode\nlater = () { size.encode(2) }";
+    let client = "((Codec) = app/lib)\nRemoteSize = lib.size";
     recovery_order_invariant(&[("src/lib.i", base), ("src/client.i", client)]);
     // R7 gates both a direct constructor-shaped root and a weak wrapped root.
     let (g, c) = checked(&[("src/lib.i", base), ("src/client.i", client)]);
@@ -351,7 +333,7 @@ fn r7_closed_source_annotations_and_direct_roots() {
         "{:?}",
         g.sources.render_all(&c.diags)
     );
-    assert_eq!(alias(&c, "RemoteSize"), "Int");
+    assert_eq!(alias(&c, "RemoteSize"), "Codec(Int, Int)");
 }
 
 #[test]
@@ -369,25 +351,23 @@ fn exported_aliases_cannot_leak_private_nominal_types() {
 }
 
 #[test]
-fn query_sources_heads_binders_and_outline() {
-    // each written role has a different navigation target.
-    let src = "Pair(A, B) = { (A, B) }\nvalue : (Int, String) = (1, \"a\")\nPair(Left, Right) = value\nuse = (x : Left) { x }";
+fn query_sources_names_and_outline() {
+    // the source of a value-dependent name leads to its value.
+    let src =
+        "value : (Int, String) = (1, \"a\")\nleft = value.0\nLeft = left\nuse = (x : Left) { x }";
     let (g, c) = good(src);
     let p = c.program.as_ref().unwrap();
     let m = common::module(p, "app/main");
     let q = query::Query::new(&g, p, c.types.as_ref());
-    let head = src.find("Pair(Left").unwrap() as u32;
-    assert_eq!(q.definition_at(m, head).unwrap().span.start, 0);
-    let source = src.find("= value").unwrap() as u32 + 2;
+    let source = src.find("= left").unwrap() as u32 + 2;
     assert_eq!(
         q.definition_at(m, source).unwrap().span.start,
-        src.find("value :").unwrap() as u32
+        src.find("left = value.0").unwrap() as u32
     );
-    let left = src.find("Left, Right").unwrap() as u32;
-    assert!(q.type_at(m, left).unwrap().code.contains("Left = Int"));
+    let name = src.find("Left = left").unwrap() as u32;
+    assert!(q.type_at(m, name).unwrap().code.contains("Left = Int"));
     let symbols = q.symbols(m);
     assert!(symbols.iter().any(|s| s.name == "Left"));
-    assert!(symbols.iter().any(|s| s.name == "Right"));
 }
 
 #[test]
@@ -967,48 +947,17 @@ fn invalid_components_fail_dependents_without_cascading_diagnostics() {
 }
 
 #[test]
-fn skipped_quantifiers_and_constant_parts_do_not_choose_instances() {
-    // a skip can leave a quantified part alone only at own completion.
-    let (_, c) = good(
-        "id = (x) { x }\nPair(A, B) = { (A, B) }\none : Int = 1\nv = (id, one)\nPair(_, Number) = v",
-    );
+fn key_reads_and_whole_reads_do_not_choose_instances() {
+    // a key read leaves a quantified part alone.
+    let (_, c) =
+        good("id = (x) { x }\none : Int = 1\nv = (id, one)\nnumber = v.1\nNumber = number");
     assert_eq!(alias(&c, "Number"), "Int");
     let lib = "(v)\nid = (x) {x}\nv = (id,1)";
     let (_, c) = checked(&[
         ("src/lib.i", lib),
-        (
-            "src/main.i",
-            "(\n\tapp/lib\n)\nPair(A, B) = { (A, B) }\nPair(_, Number) = lib.v",
-        ),
+        ("src/main.i", "(\n\tapp/lib\n)\nWhole = lib.v"),
     ]);
     assert!(c.diags.iter().any(|d| d.code == code::VALUE_TYPE_OPEN));
-    let (_, c) = checked(&[
-        ("src/lib.i", lib),
-        (
-            "src/main.i",
-            "(\n\tapp/lib\n)\nPair(A, B) = { (A, B) }\nPair(_, _) = lib.v",
-        ),
-    ]);
-    assert!(c.diags.iter().any(|d| d.code == code::VALUE_TYPE_OPEN));
-    // Completion cannot discard the () alternative to find a convenient named head.
-    bad(
-        "Box(A) = (A)\nv : { Box(Int) | () } = Box(1)\nBox(_) = v",
-        code::TYPE_PATTERN_MISMATCH,
-    );
-    // A constant part introduced by a head alias compares after closing.
-    bad(
-        "Tagged(A) = { (Int, A) }\nv : (String, Int) = (\"s\", 1)\nTagged(_) = v",
-        code::TYPE_PATTERN_MISMATCH,
-    );
-    bad(
-        "id = (x) { x }\nTagged(A) = { (Int, A) }\nv = id((id(id), 1))\nTagged(_) = v",
-        code::VALUE_TYPE_NOT_FIXED,
-    );
-    // A closed function constant is permitted inside an otherwise linear head.
-    let (_, c) = good(
-        "Fixed(A) = { (() -> Int, A) }\nv : (() -> Int, String) = (() { 1 }, \"s\")\nFixed(Text) = v",
-    );
-    assert_eq!(alias(&c, "Text"), "String");
 }
 
 #[test]
@@ -1062,7 +1011,7 @@ fn independent_review_reproducers() {
             }
         }
         if name == "same_type_explicit" {
-            assert_eq!(alias(&c, "Item"), "Int");
+            assert_eq!(alias(&c, "Item"), "Box(Int)");
         }
         if name == "fix_location" {
             let d = c
@@ -1078,18 +1027,15 @@ fn independent_review_reproducers() {
 }
 
 #[test]
-fn normalized_shapes_preserve_skips_and_nested_heads() {
+fn normalized_shapes_of_whole_reads() {
     let (_, c) = good(
-        "Box(A) = (A)\nleft : Int = 1\nright : Int = 2\nv = True() |> (True()) { Box(left) } & (False()) { Box(right) }\nBox(Item) = v",
+        "Box(A) = (A)\nleft : Int = 1\nright : Int = 2\nv = True() |> (True()) { Box(left) } & (False()) { Box(right) }\nItem = v",
     );
-    assert_eq!(alias(&c, "Item"), "Int");
+    assert_eq!(alias(&c, "Item"), "Box(Int)");
     let (_, c) = good(
-        "Outer(A) = (A)\nBox(A) = (A)\nleft : Int = 1\nright : Int = 2\nv = True() |> (True()) { Outer(Box(left)) } & (False()) { Outer(Box(right)) }\nOuter(Box(Item)) = v",
+        "Outer(A) = (A)\nBox(A) = (A)\nleft : Int = 1\nright : Int = 2\nv = True() |> (True()) { Outer(Box(left)) } & (False()) { Outer(Box(right)) }\nItem = v",
     );
-    assert_eq!(alias(&c, "Item"), "Int");
-    good(
-        "Cell(A) = (get = () -> A, set = (A) -> ())\ncell = <A>(x : A) { Cell(get = () { x }, set = (y : A) { () }) }\nput = <A>(c : Cell(A), x : A) { c.set(x) }\nPair(A, B) = { (A, B) }\npack = <A>(a : Cell(A), b : Bool) {\n\t(a, b |> (True()) { (1, a) } & (False()) { (2, a) })\n}\n(a, v) = pack(cell(1), True())\nPair(Item, _) = v\nlater = () { put(a, \"s\") }",
-    );
+    assert_eq!(alias(&c, "Item"), "Outer(Box(Int))");
 }
 
 #[test]
@@ -1104,73 +1050,10 @@ fn cached_templates_preserve_hole_sharing_and_deferred_constraints() {
 }
 
 #[test]
-fn nested_pattern_heads_have_hover_and_definition_targets() {
-    let src = "Pair(A, B) = { (A, B) }\nBox(A) = (A)\nv = (Box(1), \"s\")\nPair(Box(Item), _) = v\nx : Item = 1";
-    let (g, c) = good(src);
-    let p = c.program.as_ref().unwrap();
-    let m = common::module(p, "app/main");
-    let q = query::Query::new(&g, p, c.types.as_ref());
-    let pos = src.find("Box(Item)").unwrap() as u32;
-    let hover = q.type_at(m, pos).unwrap();
-    assert!(hover.code.contains("Box"));
-    let target = q.definition_at(m, pos).unwrap();
-    assert_eq!(target.span.start as usize, src.find("Box(A)").unwrap());
-    for bad_src in [
-        src.replace("v = (Box(1), \"s\")", "v = 1"),
-        src.replace("= v\nx : Item", "= missing\nx : Item"),
-    ] {
-        let (g, _) = checked(&[("src/main.i", &bad_src)]);
-        let c = query::check_for_queries(&g);
-        let p = c.program.as_ref().unwrap();
-        let q = query::Query::new(&g, p, c.types.as_ref());
-        let m = common::module(p, "app/main");
-        let pos = bad_src.find("Box(Item)").unwrap() as u32;
-        assert!(q.type_at(m, pos).unwrap().code.contains("Box"));
-        assert_eq!(
-            q.definition_at(m, pos).unwrap().span.start as usize,
-            bad_src.find("Box(A)").unwrap()
-        );
-    }
-}
-
-#[test]
 fn annotation_demands_fix_weak_sources_and_keep_generalized_instances() {
     good("id=(x){x}\nv=id(1)\nx : v=1");
     good("id=(x){x}\nv : Int=id(1)\nx : v=2");
     bad("id=(x){x}\nv=id(1)\nx : v=\"s\"", code::TYPE_MISMATCH);
     good("id=(x){x}\nx : id=(n : Int){n}\ny : id=(s : String){s}");
     recovery_order_invariant(&[("src/main.i", "id=(x){x}\nv=id(1)\nx : v=1")]);
-}
-
-#[test]
-fn qualified_exact_heads_expand_through_named_and_tuple_aliases() {
-    let main = "(\n\tapp/lib\n)\nBox(A) = (A)\nv : Box(Int) = Box(1)\nBox(lib.Scalar) = v\nw : (Int, String) = (1, \"s\")\nPair(A, B) = { (A, B) }\nPair(lib.Scalar, lib.Text) = w\np : Box((Int, String)) = Box((1, \"s\"))\nBox(lib.Parts) = p";
-    let (g, c) = checked(&[
-        (
-            "src/lib.i",
-            "(\n\tScalar\n\tText\n\tParts\n)\nBase = Int\nScalar = Base\nText = String\nParts = { (Int, String) }",
-        ),
-        ("src/main.i", main),
-    ]);
-    assert!(
-        !c.diags.iter().any(Diagnostic::is_error),
-        "{:?}",
-        g.sources.render_all(&c.diags)
-    );
-    good("Head(A) = { (A, () -> Int) }\nv : (Int, () -> Int) = (1, () { 2 })\nHead(Item) = v");
-    for body in ["()->Int", "Int|String"] {
-        let lib = "(Bad)\nBad=()->Int".replace("()->Int", body);
-        let (_, c) = checked(&[
-            ("src/lib.i", &lib),
-            (
-                "src/main.i",
-                "(\n\tapp/lib\n)\nBox(A) = (A)\nv : Box(Int) = Box(1)\nBox(lib.Bad) = v",
-            ),
-        ]);
-        assert!(
-            c.diags.iter().any(|d| d.code == code::TYPE_PATTERN_FORM),
-            "{:?}",
-            c.diags
-        );
-    }
 }

@@ -78,7 +78,6 @@ pub struct Program {
     pub failed_type_groups: std::collections::HashSet<BindingRef>,
     /// Written value reads and structural extraction items.
     pub of_sites: Vec<OfSite>,
-    pub alias_patterns: Vec<AliasPattern>,
     /// Direct alias dependencies and their reverse closure, computed once.
     pub alias_dependencies: Vec<Vec<TypeId>>,
     pub alias_sources: Vec<Vec<OfId>>,
@@ -491,7 +490,6 @@ pub enum TypeKind {
     Of {
         value: ValueRef,
         site: OfId,
-        projection: Option<ProjectionId>,
     },
     /// A named type with the right number of arguments. An alias is kept as
     /// itself; it is not expanded.
@@ -825,36 +823,13 @@ pub struct Order {
 /// One written read, retained for readiness and diagnostics, never a solver head.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OfId(pub u32);
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ProjectionId(pub u32);
 #[derive(Clone, Debug)]
 pub struct OfSite {
     pub module: ModuleId,
     pub span: Span,
     pub value: ValueRef,
-    pub projection: Option<ProjectionId>,
     pub permanent: bool,
 }
-#[derive(Clone, Debug)]
-pub struct AliasPattern {
-    pub heads: Vec<(Span, TypeRef)>,
-    pub head_span: Span,
-    pub module: ModuleId,
-    pub span: Span,
-    pub source: Type,
-    pub pattern: TypePattern,
-    pub binders: Vec<TypeId>,
-}
-#[derive(Clone, Debug)]
-pub enum TypePattern {
-    Bind(TypeId),
-    Skip,
-    Named(TypeRef, Vec<TypePattern>),
-    Tuple(Vec<TypePattern>),
-    Exact(Type),
-    Error,
-}
-
 /// Visits every type node, preserving value-reference provenance.
 #[deny(clippy::wildcard_enum_match_arm)]
 pub fn walk_type(t: &Type, f: &mut impl FnMut(&Type)) {

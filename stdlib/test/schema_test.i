@@ -441,7 +441,7 @@ test("tag_error", () {
 
 user = user_schema()
 
-Schema(DecodedUser, _) = user
+DecodedUser = User
 
 test("alias_type", () {
 	x : DecodedUser = User(name = "A", addresses = [], role = Admin())
