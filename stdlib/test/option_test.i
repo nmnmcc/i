@@ -67,22 +67,22 @@ test("from_result_error_test", () {
 })
 
 test("unwrap_some_test", () {
-	assert(option.unwrap(Some(1), 0) == 1)
+	assert(option.unwrap(Some(1), default = 0) == 1)
 	()
 })
 
 test("unwrap_none_test", () {
-	assert(option.unwrap(None(), 0) == 0)
+	assert(option.unwrap(None(), default = 0) == 0)
 	()
 })
 
 test("lazy_unwrap_some_test", () {
-	assert(option.lazy_unwrap(Some(1), () { 0 }) == 1)
+	assert(option.unwrap(Some(1), make = () { 0 }) == 1)
 	()
 })
 
 test("lazy_unwrap_none_test", () {
-	assert(option.lazy_unwrap(None(), () { 0 }) == 0)
+	assert(option.unwrap(None(), make = () { 0 }) == 0)
 	()
 })
 
@@ -132,42 +132,42 @@ test("then_none_test", () {
 })
 
 test("or_some_some_test", () {
-	assert(option.or(Some(1), Some(2)) == Some(1))
+	assert(option.or(Some(1), other = Some(2)) == Some(1))
 	()
 })
 
 test("or_some_none_test", () {
-	assert(option.or(Some(1), None()) == Some(1))
+	assert(option.or(Some(1), other = None()) == Some(1))
 	()
 })
 
 test("or_none_some_test", () {
-	assert(option.or(None(), Some(2)) == Some(2))
+	assert(option.or(None(), other = Some(2)) == Some(2))
 	()
 })
 
 test("or_none_none_test", () {
-	assert(option.or(None(), None()) == None())
+	assert(option.or(None(), other = None()) == None())
 	()
 })
 
 test("lazy_or_some_some_test", () {
-	assert(option.lazy_or(Some(1), () { Some(2) }) == Some(1))
+	assert(option.or(Some(1), make = () { Some(2) }) == Some(1))
 	()
 })
 
 test("lazy_or_some_none_test", () {
-	assert(option.lazy_or(Some(1), () { None() }) == Some(1))
+	assert(option.or(Some(1), make = () { None() }) == Some(1))
 	()
 })
 
 test("lazy_or_none_some_test", () {
-	assert(option.lazy_or(None(), () { Some(2) }) == Some(2))
+	assert(option.or(None(), make = () { Some(2) }) == Some(2))
 	()
 })
 
 test("lazy_or_none_none_test", () {
-	assert(option.lazy_or(None(), () { None() }) == None())
+	assert(option.or(None(), make = () { None() }) == None())
 	()
 })
 
@@ -197,9 +197,9 @@ test("map2_test", () {
 })
 
 test("labels_test", () {
-	assert(option.unwrap(None(), 5) == 5)
+	assert(option.unwrap(None(), default = 5) == 5)
 	assert(option.map(Some(1), (x) { x * 10 }) == Some(10))
-	assert(option.lazy_unwrap(None(), () { 7 }) == 7)
+	assert(option.unwrap(None(), make = () { 7 }) == 7)
 })
 
 test("all_long_test", () {
@@ -234,4 +234,16 @@ test("effects_test", () {
 		fail.catch(() { option.map(None(), (_) { fail.raise("boom") }) }) ==
 			Ok(None()),
 	)
+})
+
+test("make_is_called_only_for_none_test", () {
+	assert(option.unwrap(Some(1), make = () { panic("unreachable") }) == 1)
+	assert(option.or(Some(1), make = () { panic("unreachable") }) == Some(1))
+})
+
+test("make_keeps_the_needs_of_its_function_test", () {
+	raised : Result(Int, String) = fail.catch(() {
+		option.unwrap(None(), make = () { fail.raise("none") })
+	})
+	assert(raised == Error("none"))
 })
