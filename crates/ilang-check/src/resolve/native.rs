@@ -136,13 +136,6 @@ fn resolve_here(
         r.imports(ModuleId(m));
     }
     r.check_generated_collisions();
-    r.import_circles_of(&|m| {
-        modules[m]
-            .imports
-            .iter()
-            .map(|i| (i.path.iter().map(|p| p.name.clone()).collect(), i.span.0))
-            .collect()
-    });
     for m in 0..count {
         r.type_defs(ModuleId(m));
     }

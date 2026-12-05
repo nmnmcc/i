@@ -3,7 +3,7 @@
 //!
 //! The work is done in phases, each over all modules:
 //! 1. collect the top-level definitions, attributes, and exports;
-//! 2. resolve the imports, and find import circles;
+//! 2. resolve the imports (parsing has found import circles);
 //! 3. resolve the type definitions, and find alias circles;
 //! 4. resolve the declarations and bindings;
 //! 5. check that exported definitions use only exported types;
@@ -811,68 +811,6 @@ impl<'a> Resolver<'a> {
                     code::NO_MEMBER,
                     n.span,
                     format!("`{module}` has no `{}`", n.name),
-                );
-            }
-        }
-    }
-
-    /// `imports` gives the written imports of a module: the path and the
-    /// span of each.
-    fn import_circles_of(&mut self, imports: &dyn Fn(usize) -> Vec<(Vec<String>, Span)>) {
-        let mut g = petgraph::graph::DiGraph::<u32, ()>::new();
-        let nodes: Vec<_> = (0..self.p.modules.len() as u32)
-            .map(|i| g.add_node(i))
-            .collect();
-        for (i, m) in self.p.modules.iter().enumerate() {
-            for t in &m.imports {
-                g.add_edge(nodes[i], nodes[t.0 as usize], ());
-            }
-        }
-        for scc in petgraph::algo::tarjan_scc(&g) {
-            let mut members: Vec<u32> = scc.iter().map(|n| g[*n]).collect();
-            members.sort();
-            let self_loop = members.len() == 1
-                && self.p.modules[members[0] as usize]
-                    .imports
-                    .contains(&ModuleId(members[0]));
-            if members.len() < 2 && !self_loop {
-                continue;
-            }
-            let names: Vec<&str> = members
-                .iter()
-                .map(|&m| self.p.modules[m as usize].path.as_str())
-                .collect();
-            let names = names.join(", ");
-            for &m in &members {
-                self.cur = ModuleId(m);
-                // Report at the first import that goes into the circle.
-                let written = imports(m as usize);
-                let item = written.iter().find(|(path, _)| {
-                    let me = self.p.module(ModuleId(m));
-                    let first = &path[0];
-                    let pkg = &self.graph.packages[me.package];
-                    let package = if *first == pkg.name {
-                        Some(me.package)
-                    } else {
-                        pkg.dependencies
-                            .iter()
-                            .chain(&pkg.dev_dependencies)
-                            .find(|(n, _)| n == first)
-                            .and_then(|(_, id)| *id)
-                    };
-                    let rest: Vec<&str> = path[1..].iter().map(|p| p.as_str()).collect();
-                    package.is_some_and(|p| {
-                        let path = format!("{}/{}", self.graph.packages[p].name, rest.join("/"));
-                        self.by_path
-                            .get(&(p, path))
-                            .is_some_and(|t| members.contains(&t.0))
-                    })
-                });
-                let span = item.map_or(Span::default(), |i| i.1);
-                self.error(
-                    code::IMPORT_CIRCLE,
-                    span,
-                    format!("these modules import one another in a circle: {names}"),
                 );
             }
         }

@@ -1404,7 +1404,8 @@ fn macro_modules_expand_in_import_order_and_reject_cycles() {
     std::fs::write(dir.path().join("src/a.i"), "(c = app/c)\na = 1\n").unwrap();
     let (graph, _) = ilang_cli::load(dir.path(), false, true);
     let (parsed, diagnostics) = ilang_check::parse(&graph);
-    assert!(diagnostics.is_empty());
+    let codes: Vec<_> = diagnostics.iter().map(|d| d.code).collect();
+    assert_eq!(codes, ["E0214"; 3], "{diagnostics:?}");
     assert!(ilang_macro::module_order::order(&graph, &parsed).is_err());
 }
 
