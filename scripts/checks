@@ -144,6 +144,7 @@ SCRIPT_TESTS_ELSEWHERE=(
   'scripts/ci/plan-summary-test ci.yml:plan'
   'docs/scripts/check-fonts-test docs:check:links'
   'docs/scripts/check-placeholders-test docs:check:placeholders'
+  'docs/scripts/check-example-rendering-test docs:check:rendering'
   'docs/scripts/check-spec-links-test docs:check:links'
   'docs/scripts/format-fences-test docs:check:examples'
   'docs/scripts/generate-library-test docs:generate'
