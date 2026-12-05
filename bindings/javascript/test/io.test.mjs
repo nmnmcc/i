@@ -33,15 +33,24 @@ for (const name of ['io-clock', 'io-fs', 'io-net', 'io-udp', 'io-process']) {
 // The Node host's TLS, against a server in the same program on 127.0.0.1,
 // with the test CA of fixtures/tls (valid to 2126). The project is
 // fixtures/tls with the paths and the PEM text put in.
-test('tls round trip on a local server', { timeout: 120000 }, () => {
+function tlsProject(main) {
   const fixtures = resolve(import.meta.dirname, 'fixtures/tls');
   const pem = file => JSON.stringify(readFileSync(join(fixtures, file), 'utf8')).slice(1, -1);
   const project = mkdtempSync(join(tmpdir(), 'i-tls-'));
   mkdirSync(join(project, 'src'));
   writeFileSync(join(project, 'i.toml'), readFileSync(join(fixtures, 'i.toml'), 'utf8').replace('@STDLIB@', resolve(root, 'stdlib')));
-  writeFileSync(join(project, 'src/main.i'), readFileSync(join(fixtures, 'main.i'), 'utf8')
+  writeFileSync(join(project, 'src/main.i'), readFileSync(join(fixtures, main), 'utf8')
     .replace('@SERVER_PEM@', pem('server.pem')).replace('@SERVER_KEY@', pem('server.key')).replace('@CA_PEM@', pem('ca.pem')));
-  assert.equal(run(build('tls-local', project)).trimEnd().split('\n').at(-1), 'tls ok');
+  return project;
+}
+test('tls round trip on a local server', { timeout: 120000 }, () => {
+  assert.equal(run(build('tls-local', tlsProject('main.i'))).trimEnd().split('\n').at(-1), 'tls ok');
+});
+// A client that does not trust the server goes away during the handshake:
+// its dial fails with a certificate error, and the server's accept must fail
+// too, not wait for ever.
+test('tls accept fails when the client goes away in the handshake', { timeout: 120000 }, () => {
+  assert.equal(run(build('tls-local', tlsProject('untrusted.i'))).trimEnd().split('\n').at(-1), 'client certificate, server handshake');
 });
 // examples/io-tls shows a real TLS connection: it dials example.com. A test in
 // CI must not depend on an outside server, so here it is only built; the daily
