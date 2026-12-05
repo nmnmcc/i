@@ -35,6 +35,7 @@
 //// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#ilog.
 (
 	i/core
+	i/fail
 	i/stdio
 	i/request
 	i/fs
@@ -177,9 +178,11 @@ escape = (codepoint : UtfCodepoint) -> String {
 		& (13) { "\\r" }
 		& (9) { "\\t" }
 		& (n ? n < 32 || { n >= 127 && n <= 159 } || n == 8232 || n == 8233) {
-			core.concat(
-				["\\u{", core.to_lower(int.to_base16(n)), "}"],
-			)
+			// Base 16 is in range, so `to_base` raises nothing here.
+			hex = fail.catch(() { int.to_base(n, 16) }) |>
+				(Ok(digits)) { digits }
+				& (Error(_)) { "" }
+			core.concat(["\\u{", core.to_lower(hex), "}"])
 		}
 		& (_) { core.from_codepoints([codepoint]) }
 }

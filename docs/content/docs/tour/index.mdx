@@ -26,7 +26,7 @@ tour/main.read_count : (Int) <- (Fail(int.IntError), Input) -> Int
 
 - `(Int)` says the argument is an integer.
 - `Input` after `<-` names the service used to read text.
-- `Fail(int.IntError)` says invalid text raises `int.IntError`, an offset and a reason, through a service in that same list.
+- `Fail(int.IntError)` says invalid text raises `int.IntError` (the function, its input and what is wrong) through a service in that same list.
 - `-> Int` says the result is an integer.
 
 ## Tour pages
@@ -116,7 +116,7 @@ main = () <- (io : Io) {
 
 ```text
 Ok(42)
-Error(IntError(offset = 0, reason = "invalid digit"))
+Error(IntError(input = "oops", operation = "parse", reason = BadText(offset = 0)))
 ```
 
 `fail.catch` supplies `Fail` while the callback runs.

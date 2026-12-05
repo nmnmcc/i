@@ -245,27 +245,27 @@ test("map_tco_test", () {
 })
 
 test("map2_empty_second_test", () {
-	assert(list.map2([1, 2, 3], [], int.add) == [])
+	assert(list.map2([1, 2, 3], [], (a, b) { a + b }) == [])
 	()
 })
 
 test("map2_empty_first_test", () {
-	assert(list.map2([], [1, 2, 3], int.add) == [])
+	assert(list.map2([], [1, 2, 3], (a, b) { a + b }) == [])
 	()
 })
 
 test("map2_both_empty_test", () {
-	assert(list.map2([], [], int.add) == [])
+	assert(list.map2([], [], (a, b) { a + b }) == [])
 	()
 })
 
 test("map2_shorter_second_test", () {
-	assert(list.map2([1, 2, 3], [4, 5], int.add) == [5, 7])
+	assert(list.map2([1, 2, 3], [4, 5], (a, b) { a + b }) == [5, 7])
 	()
 })
 
 test("map2_equal_length_test", () {
-	assert(list.map2([1, 2, 3], [4, 5, 6], int.add) == [5, 7, 9])
+	assert(list.map2([1, 2, 3], [4, 5, 6], (a, b) { a + b }) == [5, 7, 9])
 	()
 })
 
@@ -280,7 +280,7 @@ test("map2_pair_test", () {
 test("map2_tco_test", () {
 	// TCO test
 	xs = list.repeat(0, recursion_test_cycles)
-	list.map2(xs, xs, int.add)
+	list.map2(xs, xs, (a, b) { a + b })
 	()
 })
 
@@ -1397,7 +1397,7 @@ test("scan_list_test", () {
 test("scan_tco_test", () {
 	assert(
 		list.last(
-			list.scan(list.repeat(1, big), 0, int.add),
+			list.scan(list.repeat(1, big), 0, (a, b) { a + b }),
 		) ==
 			Some(big),
 	)
@@ -1776,7 +1776,7 @@ test("dict_group_tco_test", () {
 })
 
 test("labels_test", () {
-	assert(list.fold([1, 2, 3], 0, int.add) == 6)
+	assert(list.fold([1, 2, 3], 0, (a, b) { a + b }) == 6)
 	assert(list.map([1], (x) { x + 1 }) == [2])
 	assert(list.filter([1, 2, 3, 4], int.is_odd) == [1, 3])
 	assert(list.find([1, 2, 3], (x) { x > 1 }) == Some(2))

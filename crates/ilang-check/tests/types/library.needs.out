@@ -344,14 +344,14 @@ i/float.copy_sign : (Float, Float) -> Float
 i/float.fraction_unit : 4503599627370496
 i/float.significand_limit : 9007199254740992
 i/float.to_string : (Float) -> String
-i/float._parse_result : (String) -> Result(Float, FloatError)
+i/float.checked : (String, String, Result(A, FloatProblem)) <- (Fail(FloatError)) -> A
+i/float._parse_result : (String) -> Result(Float, FloatProblem)
 i/float.is_digit : (Int) -> Bool
-i/float.whole_reason : (Int, Int) -> String
-i/float.whole : (BitArray, Bool, Int, Int, Int, Int) -> Result(Float, FloatError)
-i/float.fraction : (BitArray, Bool, Int, Int, Int, Int) -> Result(Float, FloatError)
+i/float.whole : (BitArray, Bool, Int, Int, Int, Int) -> Result(Float, FloatProblem)
+i/float.fraction : (BitArray, Bool, Int, Int, Int, Int) -> Result(Float, FloatProblem)
 i/float.count_significant : (Int, Int) -> Int
-i/float.exponent : (BitArray, Int, Int, Int, Int) -> Result((Int, Int), FloatError)
-i/float.decimal : (Bool, Int, Int, Int, Int) -> Result(Float, FloatError)
+i/float.exponent : (BitArray, Int, Int, Int, Int) -> Result((Int, Int), FloatProblem)
+i/float.decimal : (Bool, Int, Int, Int, Int) -> Result(Float, FloatProblem)
 i/float.ratio_bits : (Int, Int) -> Result(Int, ())
 i/float.radix_order : (Int, Int, Int) -> Int
 i/float.order_factors : (Int, Int, Int, Int, List((Int, Int))) -> (Int, Int)
@@ -373,18 +373,15 @@ i/float.round_positive : (Float) -> Int
 i/float.truncate : (Float) -> Int
 i/float.is_integer : (Float) -> Bool
 i/float.to_precision : (Float, Int) -> Float
-i/float._power_result : (Float, Int) -> Result(Float, ())
-i/float._square_root_result : (Float) -> Result(Float, ())
+i/float._power_result : (Float, Int) -> Result(Float, FloatProblem)
+i/float._square_root_result : (Float) -> Result(Float, FloatProblem)
 i/float.sum : (List(Float)) -> Float
 i/float.product : (List(Float)) -> Float
-i/float._divide_result : (Float, Float) -> Result(Float, ())
-i/float._modulo_result : (Float, Float) -> Result(Float, ())
-i/float.add : (Float, Float) -> Float
-i/float.subtract : (Float, Float) -> Float
-i/float.multiply : (Float, Float) -> Float
-i/float._exponential_result : (Float) -> Result(Float, ())
-i/float._logarithm_result : (Float) -> Result(Float, ())
-i/float._real_power_result : (Float, Float) -> Result(Float, ())
+i/float._divide_result : (Float, Float) -> Result(Float, FloatProblem)
+i/float._modulo_result : (Float, Float) -> Result(Float, FloatProblem)
+i/float._exponential_result : (Float) -> Result(Float, FloatProblem)
+i/float._logarithm_result : (Float) -> Result(Float, FloatProblem)
+i/float._real_power_result : (Float, Float) -> Result(Float, FloatProblem)
 i/float.word : 4294967296
 i/float.mantissa_unit : 4503599627370496
 i/float.ln2_hi : Float
@@ -404,40 +401,40 @@ i/float.exp_finite : (Float) -> Float
 i/float.log_positive : (Float) -> Float
 i/float.log2_split : (Float) -> (Float, Float)
 i/float.log2_close_to_one : (Float) -> (Float, Float)
-i/float.pow : (Float, Float) -> Result(Float, ())
+i/float.pow : (Float, Float) -> Result(Float, FloatProblem)
 i/float.is_odd_whole : (Float) -> Bool
-i/float.pow_extreme : (Float, Float, Float) -> Result(Float, ())
-i/float.pow_exp2 : (Float, Float, Float, Float) -> Result(Float, ())
+i/float.pow_extreme : (Float, Float, Float) -> Result(Float, FloatProblem)
+i/float.pow_exp2 : (Float, Float, Float, Float) -> Result(Float, FloatProblem)
 i/float.asin_ratio : (Float) -> Float
-i/float._asin_result : (Float) -> Result(Float, ())
-i/float._acos_result : (Float) -> Result(Float, ())
+i/float._asin_result : (Float) -> Result(Float, FloatProblem)
+i/float._acos_result : (Float) -> Result(Float, FloatProblem)
 i/float.atan_kernel : (Float, Float, Float, Bool) -> Float
 i/float.atan : (Float) -> Float
 i/float.atan2 : (Float, Float) -> Float
 i/float.radians : (Float) -> Float
-i/float._degrees_result : (Float) -> Result(Float, ())
+i/float._degrees_result : (Float) -> Result(Float, FloatProblem)
 i/float.hypot_square : (Float) -> (Float, Float)
-i/float._hypot_result : (Float, Float) -> Result(Float, ())
+i/float._hypot_result : (Float, Float) -> Result(Float, FloatProblem)
 i/float.trig_reduce : (Float) -> (Int, Float, Float)
 i/float.trig_sin : (Float, Float) -> Float
 i/float.trig_cos : (Float, Float) -> Float
 i/float.sin : (Float) -> Float
 i/float.cos : (Float) -> Float
 i/float.trig_tan : (Float, Float, Bool) -> Float
-i/float._tan_result : (Float) -> Result(Float, ())
+i/float._tan_result : (Float) -> Result(Float, FloatProblem)
 i/float.parse : (String) <- (Fail(FloatError)) -> Float
-i/float.power : (Float, Int) <- (Fail(())) -> Float
-i/float.square_root : (Float) <- (Fail(())) -> Float
-i/float.divide : (Float, Float) <- (Fail(())) -> Float
-i/float.modulo : (Float, Float) <- (Fail(())) -> Float
-i/float.exponential : (Float) <- (Fail(())) -> Float
-i/float.logarithm : (Float) <- (Fail(())) -> Float
-i/float.real_power : (Float, Float) <- (Fail(())) -> Float
-i/float.asin : (Float) <- (Fail(())) -> Float
-i/float.acos : (Float) <- (Fail(())) -> Float
-i/float.degrees : (Float) <- (Fail(())) -> Float
-i/float.hypot : (Float, Float) <- (Fail(())) -> Float
-i/float.tan : (Float) <- (Fail(())) -> Float
+i/float.power : (Float, Int) <- (Fail(FloatError)) -> Float
+i/float.square_root : (Float) <- (Fail(FloatError)) -> Float
+i/float.divide : (Float, Float) <- (Fail(FloatError)) -> Float
+i/float.modulo : (Float, Float) <- (Fail(FloatError)) -> Float
+i/float.exponential : (Float) <- (Fail(FloatError)) -> Float
+i/float.logarithm : (Float) <- (Fail(FloatError)) -> Float
+i/float.real_power : (Float, Float) <- (Fail(FloatError)) -> Float
+i/float.asin : (Float) <- (Fail(FloatError)) -> Float
+i/float.acos : (Float) <- (Fail(FloatError)) -> Float
+i/float.degrees : (Float) <- (Fail(FloatError)) -> Float
+i/float.hypot : (Float, Float) <- (Fail(FloatError)) -> Float
+i/float.tan : (Float) <- (Fail(FloatError)) -> Float
 i/float_text.to_string : (Float) -> String
 i/float_text.positive : (Int, Int) -> List(String)
 i/float_text.floor_divide : (Int, Int) -> Int
@@ -622,19 +619,16 @@ i/http.parse_query : (String) <- (Fail(uri.CodecError)) -> List((String, String)
 i/http.body_text : (Response) <- (Fail(())) -> String
 i/http.body_json : (Response) <- (Fail(BodyError)) -> json.Json
 i/http.body_decode : (Response, schema.Schema(A, schema.SchemaError)) <- (Fail(BodyError)) -> A
+i/int.checked : (String, String, Result(A, IntProblem)) <- (Fail(IntError)) -> A
 i/int.to_string : (Int) -> String
-i/int._parse_result : (String) -> Result(Int, IntError)
-i/int._parse_base_result : (String, Int) -> Result(Int, IntError)
-i/int.parse_digits : (BitArray, Int, Int, Bool, Int) -> Result(Int, IntError)
+i/int._parse_result : (String, Int) -> Result(Int, IntProblem)
+i/int.parse_digits : (BitArray, Int, Int, Bool, Int) -> Result(Int, IntProblem)
 i/int.digit_value : (Int) -> Int
-i/int._to_base_result : (Int, Int) -> Result(String, ())
+i/int._to_base_result : (Int, Int) -> Result(String, IntProblem)
 i/int.base_string : (Int, Int) -> String
 i/int.digit_char : (Int) -> String
-i/int.to_base2 : (Int) -> String
-i/int.to_base8 : (Int) -> String
-i/int.to_base16 : (Int) -> String
-i/int.to_base36 : (Int) -> String
-i/int.to_float : (Int) -> Float
+i/int.float_limit : 179769313486231580793728971405303415079934132710037826936173778980444968292764750946649017977587207096330286416692887910946555547851940402630657488671505820681908902000708383676273854845817711531764475730270069855571366959622842914819860834936475292719074168444365510704342711559699508093042880177904174497792
+i/int.to_float : (Int) <- (Fail(IntError)) -> Float
 i/int.abs : (Int) -> Int
 i/int.negate : (Int) -> Int
 i/int.min : (Int, Int) -> Int
@@ -643,38 +637,36 @@ i/int.clamp : (Int, Int, Int) -> Int
 i/int.compare : (Int, Int) -> Order
 i/int.is_even : (Int) -> Bool
 i/int.is_odd : (Int) -> Bool
-i/int._power_result : (Int, Int) -> Result(Int, ())
+i/int._power_result : (Int, Int) -> Result(Int, IntProblem)
 i/int.int_power : (Int, Int, Int) -> Int
-i/int._square_root_result : (Int) -> Result(Float, ())
+i/int._square_root_result : (Int) -> Result(Float, IntProblem)
 i/int.sum : (List(Int)) -> Int
 i/int.product : (List(Int)) -> Int
-i/int._digits_result : (Int, Int) -> Result(List(Int), ())
-i/int._undigits_result : (List(Int), Int) -> Result(Int, ())
-i/int._divide_result : (Int, Int) -> Result(Int, ())
-i/int._remainder_result : (Int, Int) -> Result(Int, ())
-i/int._modulo_result : (Int, Int) -> Result(Int, ())
-i/int._floor_divide_result : (Int, Int) -> Result(Int, ())
-i/int.add : (Int, Int) -> Int
-i/int.subtract : (Int, Int) -> Int
-i/int.multiply : (Int, Int) -> Int
-i/int.bitwise_and : (Int, Int) -> Int
-i/int.bitwise_or : (Int, Int) -> Int
-i/int.bitwise_xor : (Int, Int) -> Int
-i/int.bitwise_not : (Int) -> Int
-i/int.bitwise_shift_left : (Int, Int) -> Int
-i/int.bitwise_shift_right : (Int, Int) -> Int
+i/int._digits_result : (Int, Int) -> Result(List(Int), IntProblem)
+i/int._undigits_result : (List(Int), Int) -> Result(Int, IntProblem)
+i/int._divide_result : (Int, Int) -> Result(Int, IntProblem)
+i/int._remainder_result : (Int, Int) -> Result(Int, IntProblem)
+i/int._modulo_result : (Int, Int) -> Result(Int, IntProblem)
+i/int._floor_divide_result : (Int, Int) -> Result(Int, IntProblem)
+i/int.bit_and : (Int, Int) -> Int
+i/int.bit_or : (Int, Int) -> Int
+i/int.bit_xor : (Int, Int) -> Int
+i/int.bit_not : (Int) -> Int
+i/int.shift_left : (Int, Int) -> Int
+i/int.shift_right : (Int, Int) -> Int
 i/int.range : (Int, Int, A, (A, Int) <- N -> A) <- N -> A
-i/int.parse : (String) <- (Fail(IntError)) -> Int
-i/int.parse_base : (String, Int) <- (Fail(IntError)) -> Int
-i/int.to_base : (Int, Int) <- (Fail(())) -> String
-i/int.power : (Int, Int) <- (Fail(())) -> Int
-i/int.square_root : (Int) <- (Fail(())) -> Float
-i/int.digits : (Int, Int) <- (Fail(())) -> List(Int)
-i/int.undigits : (List(Int), Int) <- (Fail(())) -> Int
-i/int.divide : (Int, Int) <- (Fail(())) -> Int
-i/int.remainder : (Int, Int) <- (Fail(())) -> Int
-i/int.modulo : (Int, Int) <- (Fail(())) -> Int
-i/int.floor_divide : (Int, Int) <- (Fail(())) -> Int
+i/int.parse%g0 : (String) <- (Fail(IntError)) -> Int
+i/int.parse%g1 : (String, Int) <- (Fail(IntError)) -> Int
+i/int.parse : { (String) | (String, Int) } <- (Fail(IntError)) -> Int
+i/int.to_base : (Int, Int) <- (Fail(IntError)) -> String
+i/int.power : (Int, Int) <- (Fail(IntError)) -> Int
+i/int.square_root : (Int) <- (Fail(IntError)) -> Float
+i/int.digits : (Int, Int) <- (Fail(IntError)) -> List(Int)
+i/int.undigits : (List(Int), Int) <- (Fail(IntError)) -> Int
+i/int.divide : (Int, Int) <- (Fail(IntError)) -> Int
+i/int.remainder : (Int, Int) <- (Fail(IntError)) -> Int
+i/int.modulo : (Int, Int) <- (Fail(IntError)) -> Int
+i/int.floor_divide : (Int, Int) <- (Fail(IntError)) -> Int
 i/io.make_io : () -> Io
 i/json._parse_result : (String) -> Result(Json, JsonError)
 i/json.whitespace : (List(Int), Int) -> (List(Int), Int)

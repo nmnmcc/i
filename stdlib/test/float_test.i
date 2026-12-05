@@ -54,7 +54,13 @@ test("parse_scientific_negative_exponent_test", () {
 test("parse_empty_test", () {
 	assert(
 		fail.catch(() { float.parse("") }) ==
-			Error(float.FloatError(offset = 0, reason = "empty")),
+			Error(
+				float.FloatError(
+					operation = "parse",
+					input = "",
+					reason = float.BadText(offset = 0),
+				),
+			),
 	)
 	()
 })
@@ -62,7 +68,13 @@ test("parse_empty_test", () {
 test("parse_invalid_test", () {
 	assert(
 		fail.catch(() { float.parse("what") }) ==
-			Error(float.FloatError(offset = 0, reason = "invalid character")),
+			Error(
+				float.FloatError(
+					operation = "parse",
+					input = "what",
+					reason = float.BadText(offset = 0),
+				),
+			),
 	)
 	()
 })
@@ -70,7 +82,13 @@ test("parse_invalid_test", () {
 test("parse_integer_test", () {
 	assert(
 		fail.catch(() { float.parse("1") }) ==
-			Error(float.FloatError(offset = 1, reason = "missing point")),
+			Error(
+				float.FloatError(
+					operation = "parse",
+					input = "1",
+					reason = float.BadText(offset = 1),
+				),
+			),
 	)
 	()
 })
@@ -538,20 +556,47 @@ test("power_negative_base_fractional_exponent_error_test", () {
 	// float.real_power(-.1.0, 0.5) is equivalent to float.square_root(-.1.0)
 	// and should return an error as an imaginary number would otherwise
 	// have to be returned
-	assert(fail.catch(() { float.real_power(-.1.0, 0.5) }) == Error(()))
+	assert(
+		fail.catch(() { float.real_power(-.1.0, 0.5) }) ==
+			Error(
+				float.FloatError(
+					operation = "real_power",
+					input = core.inspect((-.1.0, 0.5)),
+					reason = float.Domain(),
+				),
+			),
+	)
 	()
 })
 
 test("power_negative_base_fractional_exponent_error_2_test", () {
 	// Check another case with a negative base and fractional exponent
-	assert(fail.catch(() { float.real_power(-.1.5, 1.5) }) == Error(()))
+	assert(
+		fail.catch(() { float.real_power(-.1.5, 1.5) }) ==
+			Error(
+				float.FloatError(
+					operation = "real_power",
+					input = core.inspect((-.1.5, 1.5)),
+					reason = float.Domain(),
+				),
+			),
+	)
 	()
 })
 
 test("power_zero_base_negative_exponent_error_test", () {
 	// float.real_power(0.0, -.1.0) is equivalent to 1. /. 0 and is expected
 	// to be an error
-	assert(fail.catch(() { float.real_power(0.0, -.1.0) }) == Error(()))
+	assert(
+		fail.catch(() { float.real_power(0.0, -.1.0) }) ==
+			Error(
+				float.FloatError(
+					operation = "real_power",
+					input = core.inspect((0.0, -.1.0)),
+					reason = float.ZeroDivisor(),
+				),
+			),
+	)
 	()
 })
 
@@ -578,7 +623,16 @@ test("square_root_zero_test", () {
 })
 
 test("square_root_negative_error_test", () {
-	assert(fail.catch(() { float.square_root(-.4.0) }) == Error(()))
+	assert(
+		fail.catch(() { float.square_root(-.4.0) }) ==
+			Error(
+				float.FloatError(
+					operation = "square_root",
+					input = core.inspect(-.4.0),
+					reason = float.Domain(),
+				),
+			),
+	)
 	()
 })
 
@@ -625,7 +679,16 @@ test("product_multiple_test", () {
 })
 
 test("modulo_by_zero_test", () {
-	assert(fail.catch(() { float.modulo(13.3, 0.0) }) == Error(()))
+	assert(
+		fail.catch(() { float.modulo(13.3, 0.0) }) ==
+			Error(
+				float.FloatError(
+					operation = "modulo",
+					input = core.inspect((13.3, 0.0)),
+					reason = float.ZeroDivisor(),
+				),
+			),
+	)
 	()
 })
 
@@ -671,7 +734,16 @@ test("divide_by_self_test", () {
 })
 
 test("divide_by_zero_test", () {
-	assert(fail.catch(() { float.divide(1.0, 0.0) }) == Error(()))
+	assert(
+		fail.catch(() { float.divide(1.0, 0.0) }) ==
+			Error(
+				float.FloatError(
+					operation = "divide",
+					input = core.inspect((1.0, 0.0)),
+					reason = float.ZeroDivisor(),
+				),
+			),
+	)
 	()
 })
 
@@ -681,42 +753,16 @@ test("divide_zero_by_one_test", () {
 })
 
 test("divide_one_by_zero_test", () {
-	assert(fail.catch(() { float.divide(1.0, 0.0) }) == Error(()))
-	()
-})
-
-test("add_test", () {
-	assert(float.add(1.0, 2.0) == 3.0)
-	()
-})
-
-test("add_larger_test", () {
-	assert(float.add(3.0, 2.0) == 5.0)
-	()
-})
-
-test("multiply_test", () {
-	assert(float.multiply(2.0, 4.0) == 8.0)
-	()
-})
-
-test("multiply_larger_test", () {
-	assert(float.multiply(3.0, 2.0) == 6.0)
-	()
-})
-
-test("subtract_test", () {
-	assert(float.subtract(3.0, 1.0) == 2.0)
-	()
-})
-
-test("subtract_smaller_test", () {
-	assert(float.subtract(3.0, 2.0) == 1.0)
-	()
-})
-
-test("subtract_negative_result_test", () {
-	assert(float.subtract(2.0, 3.0) == -.1.0)
+	assert(
+		fail.catch(() { float.divide(1.0, 0.0) }) ==
+			Error(
+				float.FloatError(
+					operation = "divide",
+					input = core.inspect((1.0, 0.0)),
+					reason = float.ZeroDivisor(),
+				),
+			),
+	)
 	()
 })
 
@@ -775,22 +821,58 @@ test("logarithm_tenth_test", () {
 })
 
 test("logarithm_zero_error_test", () {
-	assert(fail.catch(() { float.logarithm(0.0) }) == Error(()))
+	assert(
+		fail.catch(() { float.logarithm(0.0) }) ==
+			Error(
+				float.FloatError(
+					operation = "logarithm",
+					input = core.inspect(0.0),
+					reason = float.Domain(),
+				),
+			),
+	)
 	()
 })
 
 test("logarithm_negative_one_error_test", () {
-	assert(fail.catch(() { float.logarithm(-.1.0) }) == Error(()))
+	assert(
+		fail.catch(() { float.logarithm(-.1.0) }) ==
+			Error(
+				float.FloatError(
+					operation = "logarithm",
+					input = core.inspect(-.1.0),
+					reason = float.Domain(),
+				),
+			),
+	)
 	()
 })
 
 test("logarithm_negative_hundred_error_test", () {
-	assert(fail.catch(() { float.logarithm(-.100.0) }) == Error(()))
+	assert(
+		fail.catch(() { float.logarithm(-.100.0) }) ==
+			Error(
+				float.FloatError(
+					operation = "logarithm",
+					input = core.inspect(-.100.0),
+					reason = float.Domain(),
+				),
+			),
+	)
 	()
 })
 
 test("logarithm_negative_tenth_error_test", () {
-	assert(fail.catch(() { float.logarithm(-.0.1) }) == Error(()))
+	assert(
+		fail.catch(() { float.logarithm(-.0.1) }) ==
+			Error(
+				float.FloatError(
+					operation = "logarithm",
+					input = core.inspect(-.0.1),
+					reason = float.Domain(),
+				),
+			),
+	)
 	()
 })
 
@@ -981,23 +1063,53 @@ test("parse_invalid_forms_test", () {
 test("parse_error_reasons_test", () {
 	assert(
 		fail.catch(() { float.parse("") }) ==
-			Error(float.FloatError(offset = 0, reason = "empty")),
+			Error(
+				float.FloatError(
+					operation = "parse",
+					input = "",
+					reason = float.BadText(offset = 0),
+				),
+			),
 	)
 	assert(
 		fail.catch(() { float.parse("1e") }) ==
-			Error(float.FloatError(offset = 1, reason = "missing point")),
+			Error(
+				float.FloatError(
+					operation = "parse",
+					input = "1e",
+					reason = float.BadText(offset = 1),
+				),
+			),
 	)
 	assert(
 		fail.catch(() { float.parse("1.0e") }) ==
-			Error(float.FloatError(offset = 4, reason = "missing digits")),
+			Error(
+				float.FloatError(
+					operation = "parse",
+					input = "1.0e",
+					reason = float.BadText(offset = 4),
+				),
+			),
 	)
 	assert(
 		fail.catch(() { float.parse("1.0e400") }) ==
-			Error(float.FloatError(offset = 7, reason = "overflow")),
+			Error(
+				float.FloatError(
+					operation = "parse",
+					input = "1.0e400",
+					reason = float.NonFinite(),
+				),
+			),
 	)
 	assert(
 		fail.catch(() { float.parse("1.0x") }) ==
-			Error(float.FloatError(offset = 3, reason = "invalid character")),
+			Error(
+				float.FloatError(
+					operation = "parse",
+					input = "1.0x",
+					reason = float.BadText(offset = 3),
+				),
+			),
 	)
 })
 
@@ -1047,8 +1159,26 @@ test("power_int_test", () {
 	assert(fail.catch(() { float.power(-.2.0, -1) }) == Ok(-.0.5))
 	assert(fail.catch(() { float.power(0.0, 0) }) == Ok(1.0))
 	assert(fail.catch(() { float.power(0.0, 3) }) == Ok(0.0))
-	assert(fail.catch(() { float.power(0.0, -1) }) == Error(()))
-	assert(fail.catch(() { float.power(10.0, 400) }) == Error(()))
+	assert(
+		fail.catch(() { float.power(0.0, -1) }) ==
+			Error(
+				float.FloatError(
+					operation = "power",
+					input = core.inspect((0.0, -1)),
+					reason = float.ZeroDivisor(),
+				),
+			),
+	)
+	assert(
+		fail.catch(() { float.power(10.0, 400) }) ==
+			Error(
+				float.FloatError(
+					operation = "power",
+					input = core.inspect((10.0, 400)),
+					reason = float.NonFinite(),
+				),
+			),
+	)
 	assert(fail.catch(() { float.power(10.0, -400) }) == Ok(0.0))
 	assert(
 		fail.catch(() { float.power(-.1.0, 1_000_000_000_000_000_000_001) }) ==
@@ -1065,9 +1195,36 @@ test("real_power_test", () {
 	assert(
 		fail.catch(() { float.real_power(8.0, 1.5) }) == Ok(22.62741699796952),
 	)
-	assert(fail.catch(() { float.real_power(-.8.0, 0.5) }) == Error(()))
-	assert(fail.catch(() { float.real_power(0.0, -.0.5) }) == Error(()))
-	assert(fail.catch(() { float.real_power(2.0, 1024.0) }) == Error(()))
+	assert(
+		fail.catch(() { float.real_power(-.8.0, 0.5) }) ==
+			Error(
+				float.FloatError(
+					operation = "real_power",
+					input = core.inspect((-.8.0, 0.5)),
+					reason = float.Domain(),
+				),
+			),
+	)
+	assert(
+		fail.catch(() { float.real_power(0.0, -.0.5) }) ==
+			Error(
+				float.FloatError(
+					operation = "real_power",
+					input = core.inspect((0.0, -.0.5)),
+					reason = float.ZeroDivisor(),
+				),
+			),
+	)
+	assert(
+		fail.catch(() { float.real_power(2.0, 1024.0) }) ==
+			Error(
+				float.FloatError(
+					operation = "real_power",
+					input = core.inspect((2.0, 1024.0)),
+					reason = float.NonFinite(),
+				),
+			),
+	)
 	assert(fail.catch(() { float.real_power(2.0, -.1074.0) }) == Ok(5.0e-324))
 	assert(fail.catch(() { float.real_power(2.0, 0.0) }) == Ok(1.0))
 })
@@ -1075,14 +1232,32 @@ test("real_power_test", () {
 test("exponential_logarithm_test", () {
 	assert(fail.catch(() { float.exponential(0.0) }) == Ok(1.0))
 	assert(fail.catch(() { float.exponential(1.0) }) == Ok(2.718281828459045))
-	assert(fail.catch(() { float.exponential(710.0) }) == Error(()))
+	assert(
+		fail.catch(() { float.exponential(710.0) }) ==
+			Error(
+				float.FloatError(
+					operation = "exponential",
+					input = core.inspect(710.0),
+					reason = float.NonFinite(),
+				),
+			),
+	)
 	assert(fail.catch(() { float.exponential(-.1000.0) }) == Ok(0.0))
 	assert(fail.catch(() { float.logarithm(1.0) }) == Ok(0.0))
 	assert(fail.catch(() { float.logarithm(2.718281828459045) }) == Ok(1.0))
 	assert(
 		fail.catch(() { float.logarithm(5.0e-324) }) == Ok(-.744.4400719213812),
 	)
-	assert(fail.catch(() { float.logarithm(-.1.0) }) == Error(()))
+	assert(
+		fail.catch(() { float.logarithm(-.1.0) }) ==
+			Error(
+				float.FloatError(
+					operation = "logarithm",
+					input = core.inspect(-.1.0),
+					reason = float.Domain(),
+				),
+			),
+	)
 	Ok(x) = fail.catch(() { float.logarithm(10.0) })
 	assert(fail.catch(() { float.exponential(x) }) == Ok(10.000000000000002))
 })
@@ -1363,8 +1538,26 @@ test("acos_reference_12_test", () {
 })
 
 test("inverse_trig_domain_test", () {
-	assert(fail.catch(() { float.asin(1.0000000000000002) }) == Error(()))
-	assert(fail.catch(() { float.acos(-.1.0000000000000002) }) == Error(()))
+	assert(
+		fail.catch(() { float.asin(1.0000000000000002) }) ==
+			Error(
+				float.FloatError(
+					operation = "asin",
+					input = core.inspect(1.0000000000000002),
+					reason = float.Domain(),
+				),
+			),
+	)
+	assert(
+		fail.catch(() { float.acos(-.1.0000000000000002) }) ==
+			Error(
+				float.FloatError(
+					operation = "acos",
+					input = core.inspect(-.1.0000000000000002),
+					reason = float.Domain(),
+				),
+			),
+	)
 })
 
 test("atan_reference_0_test", () {
@@ -1915,7 +2108,13 @@ test("inverse_and_norm_special_values_test", () {
 	assert(fail.catch(() { float.acos(-.1.0) }) == Ok(float.pi))
 	assert(
 		fail.catch(() { float.hypot(float.max_finite, float.max_finite) }) ==
-			Error(()),
+			Error(
+				float.FloatError(
+					operation = "hypot",
+					input = core.inspect((float.max_finite, float.max_finite)),
+					reason = float.NonFinite(),
+				),
+			),
 	)
 	assert(fail.catch(() { float.hypot(negative_zero, 0.0) }) == Ok(0.0))
 	assert(float.atan2(0.0, negative_zero) == float.pi)
@@ -1926,7 +2125,16 @@ test("inverse_and_norm_special_values_test", () {
 	)
 	Ok(d) = fail.catch(() { float.degrees(negative_zero) })
 	assert(core.float_to_bits(d) == core.float_to_bits(negative_zero))
-	assert(fail.catch(() { float.degrees(float.max_finite) }) == Error(()))
+	assert(
+		fail.catch(() { float.degrees(float.max_finite) }) ==
+			Error(
+				float.FloatError(
+					operation = "degrees",
+					input = core.inspect(float.max_finite),
+					reason = float.NonFinite(),
+				),
+			),
+	)
 })
 
 test("hypot_symmetry_property", () {

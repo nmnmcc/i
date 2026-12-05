@@ -303,7 +303,7 @@ test("set_map_filter_test", () {
 	s = set.from_list([1, 2, 3, 4])
 	assert(set.map(s, (x) { x % 2 }) == set.from_list([0, 1]))
 	assert(set.filter(s, int.is_even) == set.from_list([2, 4]))
-	assert(set.fold(s, 0, int.add) == 10)
+	assert(set.fold(s, 0, (a, b) { a + b }) == 10)
 })
 
 test("same_elements_test", () {
