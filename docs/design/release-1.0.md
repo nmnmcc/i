@@ -14,7 +14,8 @@ Undocumented performance is not part of the promise.
 The order of work follows from that. Things that cannot change after 1.0
 without a major version come first: syntax, typing rules, the names, shapes
 and errors of stable library items, and value representations that equality
-or the host ABI can observe. Things that can change in a 1.x patch or minor come
+can observe. The binary interface between a module and its host is not in the
+promise (decision 16). Things that can change in a 1.x patch or minor come
 last or after 1.0: speed, diagnostics wording, new modules and new functions.
 
 ## Decisions
@@ -127,6 +128,28 @@ editing this section. Work starts on the defaults.
     set from the audit of the code against that section, in
     [code-shape.md](code-shape.md).
 
+16. **The host ABI is not in the 1.0 promise (decided 2026-12-05).** The
+    binary interface of Appendix B (the `ilang:*` imports, the
+    `ilang_resume:…` and `ilang_result:…` exports, the status codes, the
+    worker transport) and the artifacts of `--target host` may change in a
+    1.x minor version. What 1.0 promises at the edge is that a program built
+    with `i build` for `native`, `nodejs`, `wasi` or `js` runs as documented;
+    a host is given with i (`i run`, the native executable, the JavaScript
+    SDK), not written against the raw interface. The reason: the standard
+    Wasm forms for this interface are not done. The plan is to move to them
+    when all three of these are true, and not before:
+    1. the Component Model is 1.0;
+    2. its canonical ABI for Wasm GC values is done in Wasmtime;
+    3. shared-everything threads is at phase 4 and Wasmtime has it.
+
+    Then `--target wasip3` makes a component: the split of functions that
+    may suspend (`crates/ilang-wasm/src/control.rs`) maps to the callback
+    form of async exports, the host services map to `wasi:*`, and the
+    workers share one GC heap in place of the byte transport. Until then
+    there is no partial move: WASI 0.3 gives concurrency on one thread, not
+    more cores, and a bridge of shared linear memory would still need a host
+    to start the threads.
+
 ## Gates
 
 1.0 is released when every gate is green on one commit of main.
@@ -189,6 +212,7 @@ integration branch: a module's change merges on its own.
 ## Not 1.0 work
 
 - New modules (decision 3) and new functions in existing modules.
+- A WASI 0.3 component target and a new host ABI (decision 16).
 - S3 and S4 rows of spec-known-gaps.
 - Performance work on a measure under its budget.
 - The std-v3 behavior notes file and the generated API list beyond what G3
