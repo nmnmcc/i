@@ -15,7 +15,7 @@ use ilang_syntax::ast::{DItem, Expr, ExprKind, Ident, Item, Pattern, Stmt, Type}
 use ilang_syntax::lisp::{
     Datum,
     expansion::MacroArgument,
-    scoped::{MeteredError, ScopedError, ScopedSource},
+    scoped::{Call as ScopedCall, MeteredError, ScopedError, ScopedSource},
     syntax::{Scope, Syntax},
 };
 use ilang_syntax::span::Span;
@@ -553,19 +553,17 @@ impl Hook for BodyEngine<'_> {
             None,
             MacroPosition::Expression,
         )?;
-        let start = u32::try_from(self.scoped.text().len() + 1).expect("source span overflow");
+        let made_by = ScopedCall {
+            syntax: &call,
+            at: invocation_span,
+            macro_name: &mac.definition.name,
+        };
         let expression = self
             .scoped
-            .expression_metered(&result, &call, |work, words| {
+            .expression_metered(&result, &made_by, |work, words| {
                 budget.charge(work, words).map_err(|e| Box::new(e) as _)
             })
             .map_err(|error| metered_error(error, &mac.definition.name, &call, invocation_span))?;
-        let end = u32::try_from(self.scoped.text().len()).expect("source span overflow");
-        self.scoped.inherit_call_chain(
-            Span::new(start, end),
-            invocation_span,
-            &mac.definition.name,
-        );
         self.transactions.extend(transactions);
         Ok(expression)
     }
@@ -592,16 +590,17 @@ impl Hook for BodyEngine<'_> {
         let call = self.node_syntax(ty);
         let (result, budget, transactions) =
             self.execute(&mac, args, &call, old_span, None, MacroPosition::Type)?;
-        let start = u32::try_from(self.scoped.text().len() + 1).expect("source span overflow");
+        let made_by = ScopedCall {
+            syntax: &call,
+            at: old_span,
+            macro_name: &mac.definition.name,
+        };
         let ty = self
             .scoped
-            .ty_metered(&result, &call, |work, words| {
+            .ty_metered(&result, &made_by, |work, words| {
                 budget.charge(work, words).map_err(|e| Box::new(e) as _)
             })
             .map_err(|error| metered_error(error, &mac.definition.name, &call, old_span))?;
-        let end = u32::try_from(self.scoped.text().len()).expect("source span overflow");
-        self.scoped
-            .inherit_call_chain(Span::new(start, end), old_span, &mac.definition.name);
         self.type_replacements.push((old_span, ty.span.0, result));
         self.transactions.extend(transactions);
         self.item_replacements.push((old_span, ty.span.0, budget));

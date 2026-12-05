@@ -363,8 +363,12 @@ mod expansion_source_tests {
             },
         );
         let mut scoped = ScopedSource::new(source.into());
-        let expanded = scoped.expression(&result, &call).unwrap();
-        scoped.inherit_call_chain(expanded.span.0, last.span.0, "fake");
+        let made_by = ilang_syntax::lisp::scoped::Call {
+            syntax: &call,
+            at: last.span.0,
+            macro_name: "fake",
+        };
+        let expanded = scoped.expression(&result, &made_by).unwrap();
         *last = expanded;
         graph.sources.set_text(id, scoped.text().into());
         module.scoped = Some(scoped);
