@@ -1340,9 +1340,8 @@ pub fn expression_binders(expression: &Expr) -> Vec<Binder> {
         pattern_binders(p, &mut |b| out.push(b.clone()));
     }
     let mut out = Vec::new();
-    walk(Node::Expr(expression), (), |node, ()| {
-        let Node::Expr(e) = node else { return };
-        match &e.kind {
+    walk(Node::Expr(expression), (), |node, ()| match node {
+        Node::Expr(e) => match &e.kind {
             ExprKind::Fn(f) => {
                 for p in &f.params {
                     match p {
@@ -1355,13 +1354,6 @@ pub fn expression_binders(expression: &Expr) -> Vec<Binder> {
                     }
                 }
             }
-            ExprKind::Block(b) => {
-                for s in &b.stmts {
-                    if let Stmt::Bind(b) = s {
-                        pattern(&b.pattern, &mut out);
-                    }
-                }
-            }
             ExprKind::Case { clauses, .. } => {
                 for c in clauses {
                     for p in &c.patterns {
@@ -1370,7 +1362,16 @@ pub fn expression_binders(expression: &Expr) -> Vec<Binder> {
                 }
             }
             _ => {}
+        },
+        // Every block: a block expression, and the body of a function.
+        Node::Block(b) => {
+            for s in &b.stmts {
+                if let Stmt::Bind(b) = s {
+                    pattern(&b.pattern, &mut out);
+                }
+            }
         }
+        Node::Pattern(_) | Node::Type(_) => {}
     });
     out
 }
