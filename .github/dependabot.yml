@@ -1,11 +1,15 @@
-# Dependency updates. Minor and patch updates come together in one pull
-# request for each ecosystem. A major update comes by itself, because it is
-# checked like a new dependency. The pull requests go through the same CI as
-# every other one.
+# Dependency updates: at most one pull request a week for each ecosystem.
+# Every update of the week, minor, patch or major, comes in that one pull
+# request, and goes through the same CI as every other change.
 #
-# A pinned version (`=x.y.z` in a Cargo.toml, such as Wasmtime's) is a
-# choice: take it up by hand, with the tests and the contract it is pinned
-# for.
+# Cargo: the Wasmtime crates, wasmparser, wasm-encoder and wat move together
+# (Wasmtime reads and writes Wasm with its own wasmparser and wasm-encoder,
+# and the workspace pins the same versions, so that there is one version of
+# each). With one group for every crate they cannot come in two pull
+# requests. A pin (`=x.y.z` in the root Cargo.toml) is updated like the rest;
+# the tests check the contract it is pinned for. When an update makes two
+# versions of a crate, `cargo deny check` (deny.toml) fails: the pull request
+# then waits, or takes that crate out (`ignore` below, with the reason).
 
 version: 2
 
@@ -24,10 +28,15 @@ updates:
   - package-ecosystem: cargo
     directory: /
     schedule:
-      interval: monthly
-    open-pull-requests-limit: 5
+      interval: weekly
     groups:
       cargo:
-        update-types: [minor, patch]
+        patterns: ["*"]
+    ignore:
+      # Cranelift (Wasmtime 51) is on sha2 0.10; sha2 0.11 would make two
+      # versions of sha2, digest, block-buffer, crypto-common and
+      # cpufeatures. Take it out of this list when Wasmtime moves.
+      - dependency-name: sha2
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
     commit-message:
       prefix: "deps:"
