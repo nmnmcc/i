@@ -33,30 +33,28 @@ fn uses(program: &Program, m: ModuleId, b: &Binding) -> Vec<(u32, bool)> {
 pub fn references(pattern: &Pattern, value: &Expr) -> Vec<(DefId, bool)> {
     let mut out = Vec::new();
     // `inside`: the node is in a function body (or its parameters).
-    let mut work = vec![(Node::Expr(value), false), (Node::Pattern(pattern), false)];
-    while let Some((node, inside)) = work.pop() {
-        match node {
-            Node::Expr(Expr {
-                kind: ExprKind::Name(ValueRef::Def(d)),
-                ..
-            }) => out.push((*d, inside)),
-            Node::Pattern(Pattern {
-                kind: PatternKind::Quote { functions, .. },
-                ..
-            }) => out.extend(functions.iter().map(|f| (*f, inside))),
-            _ => {}
-        }
-        let inside = inside
-            || matches!(
-                node,
+    for root in [Node::Pattern(pattern), Node::Expr(value)] {
+        walk(root, false, |node, inside| {
+            match node {
                 Node::Expr(Expr {
-                    kind: ExprKind::Fn(_),
+                    kind: ExprKind::Name(ValueRef::Def(d)),
                     ..
-                })
-            );
-        let first = work.len();
-        children(node, |c| work.push((c, inside)));
-        work[first..].reverse();
+                }) => out.push((*d, inside)),
+                Node::Pattern(Pattern {
+                    kind: PatternKind::Quote { functions, .. },
+                    ..
+                }) => out.extend(functions.iter().map(|f| (*f, inside))),
+                _ => {}
+            }
+            inside
+                || matches!(
+                    node,
+                    Node::Expr(Expr {
+                        kind: ExprKind::Fn(_),
+                        ..
+                    })
+                )
+        });
     }
     out
 }
