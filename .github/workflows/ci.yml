@@ -63,7 +63,8 @@ env:
 #   editors  editors/, lib/, stdlib/ or examples/: the editor checks.
 #   A change to .github/, ci/, scripts/ci/, scripts/checks or the Devenv files
 #   sets all three. lint always runs (on a change without rust, only its
-#   snippet check, which reads every .md and .mdx file).
+#   snippet check, which reads every .md and .mdx file, and doc-paths, which
+#   also finds a committed link out of the repository).
 #
 # The release `i` is built once, in `release`; std, std_workers, corpus and
 # docs download it. The test binaries of ilang-check and ilang-cli are built
@@ -345,11 +346,16 @@ jobs:
       - name: Check the corpus fingerprints
         if: fromJSON(needs.changes.outputs.changed).rust
         run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks corpus-integrity
+      # rust-lint takes in snippets and doc-paths. Every other change runs
+      # those two parts: the snippets of every .md file, the paths the docs
+      # name, and no committed link out of the repository, which a change
+      # anywhere (editors/ too) can break.
       - name: Run the Rust lint
-        if: fromJSON(needs.changes.outputs.changed).rust || fromJSON(needs.changes.outputs.changed).docs
         env:
-          PART: ${{ fromJSON(needs.changes.outputs.changed).rust && 'rust-lint' || 'snippets' }}
-        run: ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks "$PART"
+          PARTS: ${{ fromJSON(needs.changes.outputs.changed).rust && 'rust-lint' || 'snippets doc-paths' }}
+        run: |
+          read -ra parts <<< "$PARTS"
+          ./scripts/ci/retry-on -- devenv shell -- ./scripts/checks "${parts[@]}"
       # One version of each crate, the allowed licenses and no known
       # advisory (deny.toml). The advisories change when the database does,
       # so this can fail on a pull request that changed no dependency.
