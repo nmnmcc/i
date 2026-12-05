@@ -48,7 +48,7 @@ wat = { version = "=1.263.0", default-features = false }
 # The runtime alone: the native runner (crates/ilang-runner) loads
 # precompiled code and has no compiler. ilang-host's `compiler` feature, and
 # the tests that compile Wasm, add Cranelift.
-wasmtime = { version = "=51.0.0", default-features = false, features = ["anyhow", "gc", "gc-drc", "runtime", "std"] }
+wasmtime = { version = "=51.0.1", default-features = false, features = ["anyhow", "gc", "gc-drc", "runtime", "std"] }
 # Build dependencies.
 cmake = { version = "0.1", default-features = false }
 ilang-syntax = { path = "crates/ilang-syntax" }
