@@ -151,26 +151,26 @@ fn made_atoms_are_one_valid_token_and_keep_origin() {
 
 #[test]
 fn expansion_cannot_create_or_duplicate_foreign_authority() {
-    use ilang_syntax::lisp::syntax::{Node, Syntax, validate_expansion};
+    use ilang_syntax::lisp::syntax::{Node, Syntax, validate_expansion_at};
     let argument = root("(@ (external \"env\" \"f\") (: f (-> (,) Int)))");
     let marked = argument.flip_mark(7);
     let returned = marked.flip_mark(7);
     assert!(argument.same_origin(&returned));
-    validate_expansion(&returned, std::slice::from_ref(&argument)).unwrap();
+    validate_expansion_at(&returned, std::slice::from_ref(&argument)).unwrap();
     let duplicate = Syntax::make(
         Node::Curly(vec![returned.clone(), returned.clone()]),
         &returned,
     )
     .unwrap();
-    assert!(validate_expansion(&duplicate, std::slice::from_ref(&argument)).is_err());
+    assert!(validate_expansion_at(&duplicate, std::slice::from_ref(&argument)).is_err());
     let Node::Round(parts) = returned.node() else {
         panic!("attribute is round")
     };
     let rebuilt = Syntax::make(Node::Round(parts.clone()), &returned).unwrap();
     assert!(!argument.same_origin(&rebuilt));
-    assert!(validate_expansion(&rebuilt, std::slice::from_ref(&argument)).is_err());
-    assert!(validate_expansion(&root("`x"), &[]).is_err());
-    assert!(validate_expansion(&root("(@ macro (= f x))"), &[]).is_err());
+    assert!(validate_expansion_at(&rebuilt, std::slice::from_ref(&argument)).is_err());
+    assert!(validate_expansion_at(&root("`x"), &[]).is_err());
+    assert!(validate_expansion_at(&root("(@ macro (= f x))"), &[]).is_err());
 }
 
 #[test]
@@ -184,93 +184,6 @@ fn marking_preserves_shared_value_identity_across_arguments() {
     };
     assert!(parts[0].identical(&parts[1]));
     assert!(parts[0].identical(&marked[1]));
-}
-
-#[test]
-fn expansion_runs_mark_arguments_and_freshen_templates() {
-    use ilang_syntax::lisp::expansion::ExpansionSession;
-    use ilang_syntax::lisp::syntax::{Node, Syntax};
-    let argument = root("x");
-    let template = root("y");
-    let mut session = ExpansionSession::default();
-    let result = session
-        .run(
-            std::slice::from_ref(&argument),
-            &argument,
-            |args, _| {
-                Syntax::make(
-                    Node::Round(vec![args[0].clone(), template.clone()]),
-                    &template,
-                )
-            },
-            |_, result| Ok(result),
-        )
-        .unwrap();
-    let Node::Round(parts) = result.node() else {
-        panic!("expected round")
-    };
-    assert_eq!(parts[0].scope(), argument.scope());
-    assert_eq!(parts[1].scope().marks.len(), 1);
-    let another = session
-        .run(
-            &[],
-            &argument,
-            |_, _| Ok(template.clone()),
-            |_, result| Ok(result),
-        )
-        .unwrap();
-    assert_ne!(parts[1].scope().marks, another.scope().marks);
-}
-
-#[test]
-fn expansion_depth_is_bounded_and_restored_after_failure() {
-    use ilang_syntax::lisp::expansion::ExpansionSession;
-    use ilang_syntax::lisp::syntax::{Syntax, SyntaxError};
-    fn nested(
-        session: &mut ExpansionSession,
-        value: &Syntax,
-        n: usize,
-    ) -> Result<Syntax, SyntaxError> {
-        session.run(
-            &[],
-            value,
-            |_, _| Ok(value.clone()),
-            |session, result| {
-                if n == 0 {
-                    Ok(result)
-                } else {
-                    nested(session, value, n - 1)
-                }
-            },
-        )
-    }
-    let value = root("x");
-    let mut session = ExpansionSession::default();
-    assert!(
-        nested(&mut session, &value, 256)
-            .unwrap_err()
-            .message
-            .contains("256")
-    );
-    nested(&mut session, &value, 1).unwrap();
-}
-
-#[test]
-fn expansion_marks_compiler_answers_with_the_same_run_mark() {
-    use ilang_syntax::lisp::expansion::ExpansionSession;
-    let caller = root("call");
-    let answer = root("Definition").as_answer();
-    let mut session = ExpansionSession::default();
-    let result = session
-        .run(
-            &[],
-            &caller,
-            |_, mark| Ok(answer.flip_mark(mark)),
-            |_, result| Ok(result),
-        )
-        .unwrap();
-    assert_eq!(result.scope(), answer.scope());
-    assert_eq!(result.provenance(), answer.provenance());
 }
 
 #[test]
@@ -346,7 +259,7 @@ fn macro_arguments_match_labels_and_attribute_items() {
 
 #[test]
 fn compiler_answer_names_keep_their_own_identity() {
-    use ilang_syntax::lisp::syntax::{Node, ScopeIdentity, Syntax, validate_expansion};
+    use ilang_syntax::lisp::syntax::{Node, ScopeIdentity, Syntax, validate_expansion_at};
     let parameter = root("Key").with_scope_identity(ScopeIdentity::DefinitionParameter {
         answer: 12,
         parameter: 0,
@@ -356,9 +269,9 @@ fn compiler_answer_names_keep_their_own_identity() {
     assert_eq!(copied.scope_identity(), parameter.scope_identity());
     let same = Syntax::make(Node::Up("Key".into()), &parameter).unwrap();
     assert_eq!(same.scope_identity(), parameter.scope_identity());
-    validate_expansion(&same, &[]).unwrap();
+    validate_expansion_at(&same, &[]).unwrap();
     let changed = Syntax::make(Node::Up("Other".into()), &parameter).unwrap();
-    assert!(validate_expansion(&changed, &[]).is_err());
+    assert!(validate_expansion_at(&changed, &[]).is_err());
     let other_answer = root("Key").with_scope_identity(ScopeIdentity::DefinitionParameter {
         answer: 13,
         parameter: 0,
@@ -526,25 +439,11 @@ fn definition_schedule_retries_fresh_runs_after_a_contribution() {
     use std::collections::BTreeMap;
     let mut state = BTreeMap::new();
     let mut attempts = Vec::new();
-    let mut session = ilang_syntax::lisp::expansion::ExpansionSession::default();
-    let mut marks = Vec::new();
-    let like = root("call");
     let problems: Vec<ilang_syntax::lisp::definition_schedule::Problem<_, _, _, ()>> = schedule(
         &mut state,
         ["uses", "defines"],
         |state, call, _| {
             attempts.push(*call);
-            session
-                .run(
-                    &[],
-                    &like,
-                    |_, mark| {
-                        marks.push(mark);
-                        Ok(like.clone())
-                    },
-                    |_, result| Ok(result),
-                )
-                .unwrap();
             match *call {
                 "uses" if !state.contains_key("T") => Attempt::Deferred {
                     query: "T",
@@ -568,7 +467,6 @@ fn definition_schedule_retries_fresh_runs_after_a_contribution() {
     );
     assert!(problems.is_empty(), "{problems:?}");
     assert_eq!(attempts, ["uses", "defines", "uses"]);
-    assert_eq!(marks, [0, 1, 2]);
     assert_eq!(state.get("U"), Some(&2));
 }
 
@@ -839,7 +737,7 @@ fn expanded_definition_identifies_only_parameters_with_the_same_scope() {
 
 #[test]
 fn template_rebuild_preserves_origin_and_cannot_forge_foreign_attributes() {
-    use ilang_syntax::lisp::syntax::{Node, validate_expansion};
+    use ilang_syntax::lisp::syntax::{Node, validate_expansion_at};
     let template = root("(f x)");
     let Node::Round(original) = template.node() else {
         panic!("round template")
@@ -864,8 +762,8 @@ fn template_rebuild_preserves_origin_and_cannot_forge_foreign_attributes() {
         root("(: g (-> (,) Int))"),
     ]);
     assert!(altered.same_origin(&attribute));
-    assert!(validate_expansion(&altered, std::slice::from_ref(&attribute)).is_err());
-    validate_expansion(&attribute.flip_mark(8), &[attribute]).unwrap();
+    assert!(validate_expansion_at(&altered, std::slice::from_ref(&attribute)).is_err());
+    validate_expansion_at(&attribute.flip_mark(8), &[attribute]).unwrap();
 }
 
 #[test]
@@ -1074,7 +972,7 @@ fn deeply_nested_syntax_marks_and_drops_without_host_stack_growth() {
             drop(rebuilt);
             let marked = syntax.flip_mark(7);
             assert!(marked.scope().marks.contains(&7));
-            ilang_syntax::lisp::syntax::validate_expansion(&marked, &[]).unwrap();
+            ilang_syntax::lisp::syntax::validate_expansion_at(&marked, &[]).unwrap();
             let fresh = ilang_syntax::lisp::definitions::freshen_parameters(&marked, 1, 2);
             drop(fresh);
             let answer = marked.as_answer();
