@@ -3,6 +3,7 @@
 	testlib = (test) = i/test
 	i/core
 	int = i/int
+	float = i/float
 	string = i/string
 	list = i/list
 	order = (Less, Equal, Greater) = i/order
@@ -77,7 +78,13 @@ test("parse_leading_zero_test", () {
 test("parse_empty_test", () {
 	assert(
 		fail.catch(() { int.parse("") }) ==
-			Error(int.IntError(offset = 0, reason = "empty")),
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "",
+					reason = int.BadText(offset = 0),
+				),
+			),
 	)
 	()
 })
@@ -85,7 +92,13 @@ test("parse_empty_test", () {
 test("parse_invalid_test", () {
 	assert(
 		fail.catch(() { int.parse("what") }) ==
-			Error(int.IntError(offset = 0, reason = "invalid digit")),
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "what",
+					reason = int.BadText(offset = 0),
+				),
+			),
 	)
 	()
 })
@@ -93,44 +106,63 @@ test("parse_invalid_test", () {
 test("parse_float_test", () {
 	assert(
 		fail.catch(() { int.parse("1.23") }) ==
-			Error(int.IntError(offset = 1, reason = "invalid digit")),
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "1.23",
+					reason = int.BadText(offset = 1),
+				),
+			),
 	)
 	()
 })
 
 test("base_parse_hex_test", () {
-	assert(fail.catch(() { int.parse_base("100", 16) }) == Ok(256))
+	assert(fail.catch(() { int.parse("100", 16) }) == Ok(256))
 	()
 })
 
 test("base_parse_hex_negative_test", () {
-	assert(fail.catch(() { int.parse_base("-100", 16) }) == Ok(-256))
+	assert(fail.catch(() { int.parse("-100", 16) }) == Ok(-256))
 	()
 })
 
-test("base_parse_base_1_test", () {
+test("parse_with_base_1_test", () {
 	assert(
-		fail.catch(() { int.parse_base("100", 1) }) ==
-			Error(int.IntError(offset = 0, reason = "base out of range")),
+		fail.catch(() { int.parse("100", 1) }) ==
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "100",
+					reason = int.BadRadix(),
+				),
+			),
 	)
 	()
 })
 
-test("base_parse_base_37_test", () {
+test("parse_with_base_37_test", () {
 	assert(
-		fail.catch(() { int.parse_base("100", 37) }) ==
-			Error(int.IntError(offset = 0, reason = "base out of range")),
+		fail.catch(() { int.parse("100", 37) }) ==
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "100",
+					reason = int.BadRadix(),
+				),
+			),
 	)
 	()
 })
 
 test("base_parse_invalid_hex_test", () {
 	assert(
-		fail.catch(() { int.parse_base("AG", 16) }) ==
+		fail.catch(() { int.parse("AG", 16) }) ==
 			Error(
 				int.IntError(
-					offset = 1,
-					reason = "digit out of range for base",
+					operation = "parse",
+					input = "AG",
+					reason = int.BadDigit(offset = 1),
 				),
 			),
 	)
@@ -148,82 +180,100 @@ test("to_base_string_hex_negative_test", () {
 })
 
 test("to_base_string_base_1_test", () {
-	assert(fail.catch(() { int.to_base(100, 1) }) == Error(()))
+	assert(
+		fail.catch(() { int.to_base(100, 1) }) ==
+			Error(
+				int.IntError(
+					operation = "to_base",
+					input = "(100, 1)",
+					reason = int.BadRadix(),
+				),
+			),
+	)
 	()
 })
 
 test("to_base_string_base_37_test", () {
-	assert(fail.catch(() { int.to_base(100, 37) }) == Error(()))
+	assert(
+		fail.catch(() { int.to_base(100, 37) }) ==
+			Error(
+				int.IntError(
+					operation = "to_base",
+					input = "(100, 37)",
+					reason = int.BadRadix(),
+				),
+			),
+	)
 	()
 })
 
-test("to_base2_positive_test", () {
-	assert(int.to_base2(100) == "1100100")
+test("to_base_2_positive_test", () {
+	assert(fail.catch(() { int.to_base(100, 2) }) == Ok("1100100"))
 	()
 })
 
-test("to_base2_negative_test", () {
-	assert(int.to_base2(-100) == "-1100100")
+test("to_base_2_negative_test", () {
+	assert(fail.catch(() { int.to_base(-100, 2) }) == Ok("-1100100"))
 	()
 })
 
-test("to_base8_positive_test", () {
-	assert(int.to_base8(100) == "144")
+test("to_base_8_positive_test", () {
+	assert(fail.catch(() { int.to_base(100, 8) }) == Ok("144"))
 	()
 })
 
-test("to_base8_negative_test", () {
-	assert(int.to_base8(-100) == "-144")
+test("to_base_8_negative_test", () {
+	assert(fail.catch(() { int.to_base(-100, 8) }) == Ok("-144"))
 	()
 })
 
-test("to_base16_positive_test", () {
-	assert(int.to_base16(100) == "64")
+test("to_base_16_positive_test", () {
+	assert(fail.catch(() { int.to_base(100, 16) }) == Ok("64"))
 	()
 })
 
-test("to_base16_negative_test", () {
-	assert(int.to_base16(-100) == "-64")
+test("to_base_16_negative_test", () {
+	assert(fail.catch(() { int.to_base(-100, 16) }) == Ok("-64"))
 	()
 })
 
-test("to_base16_large_test", () {
-	assert(int.to_base16(43_981) == "ABCD")
+test("to_base_16_large_test", () {
+	assert(fail.catch(() { int.to_base(43_981, 16) }) == Ok("ABCD"))
 	()
 })
 
-test("to_base16_large_negative_test", () {
-	assert(int.to_base16(-43_981) == "-ABCD")
+test("to_base_16_large_negative_test", () {
+	assert(fail.catch(() { int.to_base(-43_981, 16) }) == Ok("-ABCD"))
 	()
 })
 
-test("to_base36_positive_test", () {
-	assert(int.to_base36(100) == "2S")
+test("to_base_36_positive_test", () {
+	assert(fail.catch(() { int.to_base(100, 36) }) == Ok("2S"))
 	()
 })
 
-test("to_base36_negative_test", () {
-	assert(int.to_base36(-100) == "-2S")
+test("to_base_36_negative_test", () {
+	assert(fail.catch(() { int.to_base(-100, 36) }) == Ok("-2S"))
 	()
 })
 
 test("to_float_one_test", () {
-	assert(int.to_float(1) == 1.0)
+	assert(fail.catch(() { int.to_float(1) }) == Ok(1.0))
 	()
 })
 
 test("to_float_five_test", () {
-	assert(int.to_float(5) == 5.0)
+	assert(fail.catch(() { int.to_float(5) }) == Ok(5.0))
 	()
 })
 
 test("to_float_zero_test", () {
-	assert(int.to_float(0) == 0.0)
+	assert(fail.catch(() { int.to_float(0) }) == Ok(0.0))
 	()
 })
 
 test("to_float_negative_test", () {
-	assert(int.to_float(-5) == -.5.0)
+	assert(fail.catch(() { int.to_float(-5) }) == Ok(-.5.0))
 	()
 })
 
@@ -417,7 +467,16 @@ test("square_root_zero_test", () {
 })
 
 test("square_root_negative_error_test", () {
-	assert(fail.catch(() { int.square_root(-4) }) == Error(()))
+	assert(
+		fail.catch(() { int.square_root(-4) }) ==
+			Error(
+				int.IntError(
+					operation = "square_root",
+					input = "-4",
+					reason = int.NegativeRoot(),
+				),
+			),
+	)
 	()
 })
 
@@ -467,7 +526,16 @@ test("divide_by_self_test", () {
 })
 
 test("divide_by_zero_test", () {
-	assert(fail.catch(() { int.divide(1, 0) }) == Error(()))
+	assert(
+		fail.catch(() { int.divide(1, 0) }) ==
+			Error(
+				int.IntError(
+					operation = "divide",
+					input = "(1, 0)",
+					reason = int.ZeroDivisor(),
+				),
+			),
+	)
 	()
 })
 
@@ -477,7 +545,16 @@ test("divide_zero_by_one_test", () {
 })
 
 test("divide_one_by_zero_test", () {
-	assert(fail.catch(() { int.divide(1, 0) }) == Error(()))
+	assert(
+		fail.catch(() { int.divide(1, 0) }) ==
+			Error(
+				int.IntError(
+					operation = "divide",
+					input = "(1, 0)",
+					reason = int.ZeroDivisor(),
+				),
+			),
+	)
 	()
 })
 
@@ -497,7 +574,16 @@ test("remainder_basic_test", () {
 })
 
 test("remainder_by_zero_test", () {
-	assert(fail.catch(() { int.remainder(1, 0) }) == Error(()))
+	assert(
+		fail.catch(() { int.remainder(1, 0) }) ==
+			Error(
+				int.IntError(
+					operation = "remainder",
+					input = "(1, 0)",
+					reason = int.ZeroDivisor(),
+				),
+			),
+	)
 	()
 })
 
@@ -532,7 +618,16 @@ test("modulo_basic_test", () {
 })
 
 test("modulo_by_zero_test", () {
-	assert(fail.catch(() { int.modulo(1, 0) }) == Error(()))
+	assert(
+		fail.catch(() { int.modulo(1, 0) }) ==
+			Error(
+				int.IntError(
+					operation = "modulo",
+					input = "(1, 0)",
+					reason = int.ZeroDivisor(),
+				),
+			),
+	)
 	()
 })
 
@@ -567,7 +662,16 @@ test("floor_divide_by_self_test", () {
 })
 
 test("floor_divide_by_zero_test", () {
-	assert(fail.catch(() { int.floor_divide(1, 0) }) == Error(()))
+	assert(
+		fail.catch(() { int.floor_divide(1, 0) }) ==
+			Error(
+				int.IntError(
+					operation = "floor_divide",
+					input = "(1, 0)",
+					reason = int.ZeroDivisor(),
+				),
+			),
+	)
 	()
 })
 
@@ -577,7 +681,16 @@ test("floor_divide_zero_by_one_test", () {
 })
 
 test("floor_divide_one_by_zero_test", () {
-	assert(fail.catch(() { int.floor_divide(1, 0) }) == Error(()))
+	assert(
+		fail.catch(() { int.floor_divide(1, 0) }) ==
+			Error(
+				int.IntError(
+					operation = "floor_divide",
+					input = "(1, 0)",
+					reason = int.ZeroDivisor(),
+				),
+			),
+	)
 	()
 })
 
@@ -601,259 +714,224 @@ test("floor_divide_negative_small_test", () {
 	()
 })
 
-test("add_test", () {
-	assert(int.add(1, 2) == 3)
+test("bit_and_test", () {
+	assert(int.bit_and(9, 3) == 1)
 	()
 })
 
-test("add_larger_test", () {
-	assert(int.add(3, 2) == 5)
-	()
-})
-
-test("multiply_test", () {
-	assert(int.multiply(2, 4) == 8)
-	()
-})
-
-test("multiply_larger_test", () {
-	assert(int.multiply(3, 2) == 6)
-	()
-})
-
-test("subtract_test", () {
-	assert(int.subtract(3, 1) == 2)
-	()
-})
-
-test("subtract_smaller_test", () {
-	assert(int.subtract(3, 2) == 1)
-	()
-})
-
-test("subtract_negative_result_test", () {
-	assert(int.subtract(2, 3) == -1)
-	()
-})
-
-test("bitwise_and_test", () {
-	assert(int.bitwise_and(9, 3) == 1)
-	()
-})
-
-test("bitwise_and_32bit_test", () {
+test("bit_and_32bit_test", () {
 	// To check compatibility with JavaScript, try a 32 bit unsigned integer
 	// (signed integers are in the range -2147483648 to +2147483647, while
 	//  32 bit unsigned integers are in the range 0 to +4294967295).
-	assert(int.bitwise_and(2_147_483_648, 2_147_483_648) == 2_147_483_648)
+	assert(int.bit_and(2_147_483_648, 2_147_483_648) == 2_147_483_648)
 	()
 })
 
-test("bitwise_not_test", () {
-	assert(int.bitwise_not(2) == -3)
+test("bit_not_test", () {
+	assert(int.bit_not(2) == -3)
 	()
 })
 
-test("bitwise_not_32bit_test", () {
+test("bit_not_32bit_test", () {
 	// To check compatibility with JavaScript, try a 32 bit unsigned integer.
-	assert(int.bitwise_not(2_147_483_648) == -2_147_483_649)
+	assert(int.bit_not(2_147_483_648) == -2_147_483_649)
 	()
 })
 
-test("bitwise_or_test", () {
-	assert(int.bitwise_or(9, 3) == 11)
+test("bit_or_test", () {
+	assert(int.bit_or(9, 3) == 11)
 	()
 })
 
-test("bitwise_or_32bit_test", () {
+test("bit_or_32bit_test", () {
 	// To check compatibility with JavaScript, try a 32 bit unsigned integer.
-	assert(int.bitwise_or(1, 2_147_483_648) == 2_147_483_649)
+	assert(int.bit_or(1, 2_147_483_648) == 2_147_483_649)
 	()
 })
 
-test("bitwise_exclusive_or_test", () {
-	assert(int.bitwise_xor(9, 3) == 10)
+test("bit_exclusive_or_test", () {
+	assert(int.bit_xor(9, 3) == 10)
 	()
 })
 
-test("bitwise_exclusive_or_32bit_test", () {
+test("bit_exclusive_or_32bit_test", () {
 	// To check compatibility with JavaScript, try a 32 bit unsigned integer.
-	assert(int.bitwise_xor(0, 2_147_483_648) == 2_147_483_648)
+	assert(int.bit_xor(0, 2_147_483_648) == 2_147_483_648)
 	()
 })
 
-test("bitwise_shift_left_positive_test", () {
-	assert(int.bitwise_shift_left(1, 2) == 4)
+test("shift_left_positive_test", () {
+	assert(int.shift_left(1, 2) == 4)
 	()
 })
 
-test("bitwise_shift_left_negative_shift_test", () {
-	assert(int.bitwise_shift_left(1, -2) == 0)
+test("shift_left_negative_shift_test", () {
+	assert(int.shift_left(1, -2) == 0)
 	()
 })
 
-test("bitwise_shift_left_negative_value_test", () {
-	assert(int.bitwise_shift_left(-1, 2) == -4)
+test("shift_left_negative_value_test", () {
+	assert(int.shift_left(-1, 2) == -4)
 	()
 })
 
-test("bitwise_shift_left_both_negative_test", () {
-	assert(int.bitwise_shift_left(-1, -2) == -1)
+test("shift_left_both_negative_test", () {
+	assert(int.shift_left(-1, -2) == -1)
 	()
 })
 
-test("bitwise_shift_right_positive_test", () {
-	assert(int.bitwise_shift_right(1, 2) == 0)
+test("shift_right_positive_test", () {
+	assert(int.shift_right(1, 2) == 0)
 	()
 })
 
-test("bitwise_shift_right_negative_shift_test", () {
-	assert(int.bitwise_shift_right(1, -2) == 4)
+test("shift_right_negative_shift_test", () {
+	assert(int.shift_right(1, -2) == 4)
 	()
 })
 
-test("bitwise_shift_right_negative_value_test", () {
-	assert(int.bitwise_shift_right(-1, 2) == -1)
+test("shift_right_negative_value_test", () {
+	assert(int.shift_right(-1, 2) == -1)
 	()
 })
 
-test("bitwise_shift_right_both_negative_test", () {
-	assert(int.bitwise_shift_right(-1, -2) == -4)
+test("shift_right_both_negative_test", () {
+	assert(int.shift_right(-1, -2) == -4)
 	()
 })
 
-test("bitwise_and_zero_test", () {
-	assert(int.bitwise_and(0, 0) == 0)
+test("bit_and_zero_test", () {
+	assert(int.bit_and(0, 0) == 0)
 	()
 })
 
-test("bitwise_and_identity_test", () {
-	assert(int.bitwise_and(0xFF, 0xFF) == 0xFF)
+test("bit_and_identity_test", () {
+	assert(int.bit_and(0xFF, 0xFF) == 0xFF)
 	()
 })
 
-test("bitwise_and_clear_test", () {
-	assert(int.bitwise_and(0xFF, 0) == 0)
+test("bit_and_clear_test", () {
+	assert(int.bit_and(0xFF, 0) == 0)
 	()
 })
 
-test("bitwise_and_large_numbers_test", () {
+test("bit_and_large_numbers_test", () {
 	// Test with numbers larger than 32 bits
-	assert(int.bitwise_and(0x123456789, 0xFFFF) == 0x6789)
+	assert(int.bit_and(0x123456789, 0xFFFF) == 0x6789)
 	()
 })
 
-test("bitwise_or_zero_test", () {
-	assert(int.bitwise_or(0, 0) == 0)
+test("bit_or_zero_test", () {
+	assert(int.bit_or(0, 0) == 0)
 	()
 })
 
-test("bitwise_or_identity_test", () {
-	assert(int.bitwise_or(0xFF, 0) == 0xFF)
+test("bit_or_identity_test", () {
+	assert(int.bit_or(0xFF, 0) == 0xFF)
 	()
 })
 
-test("bitwise_or_combine_test", () {
-	assert(int.bitwise_or(0xF0, 0x0F) == 0xFF)
+test("bit_or_combine_test", () {
+	assert(int.bit_or(0xF0, 0x0F) == 0xFF)
 	()
 })
 
-test("bitwise_or_large_numbers_test", () {
+test("bit_or_large_numbers_test", () {
 	// Test with numbers larger than 32 bits
-	assert(int.bitwise_or(0x100000000, 0xFF) == 0x1000000FF)
+	assert(int.bit_or(0x100000000, 0xFF) == 0x1000000FF)
 	()
 })
 
-test("bitwise_exclusive_or_zero_test", () {
-	assert(int.bitwise_xor(0, 0) == 0)
+test("bit_exclusive_or_zero_test", () {
+	assert(int.bit_xor(0, 0) == 0)
 	()
 })
 
-test("bitwise_exclusive_or_identity_test", () {
-	assert(int.bitwise_xor(0xFF, 0) == 0xFF)
+test("bit_exclusive_or_identity_test", () {
+	assert(int.bit_xor(0xFF, 0) == 0xFF)
 	()
 })
 
-test("bitwise_exclusive_or_invert_test", () {
-	assert(int.bitwise_xor(0xF0, 0x0F) == 0xFF)
+test("bit_exclusive_or_invert_test", () {
+	assert(int.bit_xor(0xF0, 0x0F) == 0xFF)
 	()
 })
 
-test("bitwise_exclusive_or_self_test", () {
-	assert(int.bitwise_xor(0xAB, 0xAB) == 0)
+test("bit_exclusive_or_self_test", () {
+	assert(int.bit_xor(0xAB, 0xAB) == 0)
 	()
 })
 
-test("bitwise_not_zero_test", () {
-	assert(int.bitwise_not(0) == -1)
+test("bit_not_zero_test", () {
+	assert(int.bit_not(0) == -1)
 	()
 })
 
-test("bitwise_not_negative_one_test", () {
-	assert(int.bitwise_not(-1) == 0)
+test("bit_not_negative_one_test", () {
+	assert(int.bit_not(-1) == 0)
 	()
 })
 
-test("bitwise_not_large_number_test", () {
+test("bit_not_large_number_test", () {
 	// Test with number larger than 32 bits
-	assert(int.bitwise_not(0x123456789) == -4_886_718_346)
+	assert(int.bit_not(0x123456789) == -4_886_718_346)
 	()
 })
 
-test("bitwise_shift_left_zero_shift_test", () {
-	assert(int.bitwise_shift_left(0xFF, 0) == 0xFF)
+test("shift_left_zero_shift_test", () {
+	assert(int.shift_left(0xFF, 0) == 0xFF)
 	()
 })
 
-test("bitwise_shift_left_large_shift_test", () {
-	assert(int.bitwise_shift_left(1, 32) == 4_294_967_296)
+test("shift_left_large_shift_test", () {
+	assert(int.shift_left(1, 32) == 4_294_967_296)
 	()
 })
 
-test("bitwise_shift_left_large_number_test", () {
-	assert(int.bitwise_shift_left(0x1000, 4) == 0x10000)
+test("shift_left_large_number_test", () {
+	assert(int.shift_left(0x1000, 4) == 0x10000)
 	()
 })
 
-test("bitwise_shift_right_zero_shift_test", () {
-	assert(int.bitwise_shift_right(0xFF, 0) == 0xFF)
+test("shift_right_zero_shift_test", () {
+	assert(int.shift_right(0xFF, 0) == 0xFF)
 	()
 })
 
-test("bitwise_shift_right_large_shift_test", () {
-	assert(int.bitwise_shift_right(0xFFFFFFFF, 16) == 0xFFFF)
+test("shift_right_large_shift_test", () {
+	assert(int.shift_right(0xFFFFFFFF, 16) == 0xFFFF)
 	()
 })
 
-test("bitwise_shift_right_preserves_sign_test", () {
-	assert(int.bitwise_shift_right(-1, 16) == -1)
+test("shift_right_preserves_sign_test", () {
+	assert(int.shift_right(-1, 16) == -1)
 	()
 })
 
-test("bitwise_shift_right_large_number_test", () {
-	assert(int.bitwise_shift_right(0x123456789, 16) == 0x12345)
+test("shift_right_large_number_test", () {
+	assert(int.shift_right(0x123456789, 16) == 0x12345)
 	()
 })
 
-test("bitwise_operations_with_max_safe_integer_test", () {
+test("bit_operations_with_max_safe_integer_test", () {
 	// Test with maximum safe integer
-	assert(int.bitwise_and(9_007_199_254_740_991, 0xFFFF) == 65_535)
+	assert(int.bit_and(9_007_199_254_740_991, 0xFFFF) == 65_535)
 	()
 })
 
-test("bitwise_operations_with_boundary_values_test", () {
+test("bit_operations_with_boundary_values_test", () {
 	// Test around 32-bit boundaries
-	assert(int.bitwise_or(2_147_483_647, 1) == 2_147_483_647)
+	assert(int.bit_or(2_147_483_647, 1) == 2_147_483_647)
 	// MAX_INT32 | 1 = MAX_INT32
-	assert(int.bitwise_and(2_147_483_648, 4_294_967_295) == 2_147_483_648)
+	assert(int.bit_and(2_147_483_648, 4_294_967_295) == 2_147_483_648)
 	// 2^31 & 0xFFFFFFFF = 2^31
 	()
 })
 
-test("bitwise_shift_edge_cases_test", () {
+test("shift_edge_cases_test", () {
 	// Test edge cases for shifts
-	assert(int.bitwise_shift_left(1, 63) == 9_223_372_036_854_775_808)
-	assert(int.bitwise_shift_right(9_223_372_036_854_775_808, 63) == 1)
+	assert(int.shift_left(1, 63) == 9_223_372_036_854_775_808)
+	assert(int.shift_right(9_223_372_036_854_775_808, 63) == 1)
 	()
 })
 
@@ -873,7 +951,7 @@ test("range_empty_test", () {
 })
 
 test("range_with_list_prepend_test", () {
-	assert(int.range(1, -2, [], list.prepend) == [-1, 0, 1])
+	assert(int.range(1, -2, [], (acc, x) { [x, ..acc] }) == [-1, 0, 1])
 	()
 })
 
@@ -883,12 +961,12 @@ test("range_negative_to_positive_test", () {
 })
 
 test("range_single_element_test", () {
-	assert(int.range(0, 1, [], list.prepend) == [0])
+	assert(int.range(0, 1, [], (acc, x) { [x, ..acc] }) == [0])
 	()
 })
 
 test("range_sum_test", () {
-	assert(int.range(1, 5, 0, int.add) == 10)
+	assert(int.range(1, 5, 0, (a, b) { a + b }) == 10)
 	()
 })
 
@@ -917,7 +995,16 @@ test("power_big_test", () {
 })
 
 test("power_negative_exponent_test", () {
-	assert(fail.catch(() { int.power(2, -1) }) == Error(()))
+	assert(
+		fail.catch(() { int.power(2, -1) }) ==
+			Error(
+				int.IntError(
+					operation = "power",
+					input = "(2, -1)",
+					reason = int.BadExponent(),
+				),
+			),
+	)
 })
 
 test("power_pipe_test", () {
@@ -935,63 +1022,118 @@ test("parse_more_test", () {
 	)
 	assert(
 		fail.catch(() { int.parse("") }) ==
-			Error(int.IntError(offset = 0, reason = "empty")),
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "",
+					reason = int.BadText(offset = 0),
+				),
+			),
 	)
 	assert(
 		fail.catch(() { int.parse("-") }) ==
-			Error(int.IntError(offset = 1, reason = "missing digits")),
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "-",
+					reason = int.BadText(offset = 1),
+				),
+			),
 	)
 	assert(
 		fail.catch(() { int.parse("1_000") }) ==
-			Error(int.IntError(offset = 1, reason = "invalid digit")),
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "1_000",
+					reason = int.BadText(offset = 1),
+				),
+			),
 	)
 	assert(
 		fail.catch(() { int.parse(" 1") }) ==
-			Error(int.IntError(offset = 0, reason = "invalid digit")),
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = " 1",
+					reason = int.BadText(offset = 0),
+				),
+			),
 	)
 	assert(
 		fail.catch(() { int.parse("1e3") }) ==
-			Error(int.IntError(offset = 1, reason = "invalid digit")),
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "1e3",
+					reason = int.BadText(offset = 1),
+				),
+			),
 	)
 	assert(
 		fail.catch(() { int.parse("٣") }) ==
-			Error(int.IntError(offset = 0, reason = "invalid digit")),
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "٣",
+					reason = int.BadText(offset = 0),
+				),
+			),
 	)
 })
 
 test("parse_error_reasons_test", () {
 	assert(
 		fail.catch(() { int.parse("nope") }) ==
-			Error(int.IntError(offset = 0, reason = "invalid digit")),
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "nope",
+					reason = int.BadText(offset = 0),
+				),
+			),
 	)
 	assert(fail.catch(() { int.parse("-42") }) == Ok(-42))
 	assert(
 		core.inspect(fail.catch(() { int.parse("12x") })) ==
-			"Error(IntError(offset = 2, reason = \"invalid digit\"))",
+			"Error(IntError(input = \"12x\", operation = \"parse\", reason = BadText(offset = 2)))",
 	)
 })
 
-test("parse_base_more_test", () {
-	assert(fail.catch(() { int.parse_base("ff", 16) }) == Ok(255))
-	assert(fail.catch(() { int.parse_base("FF", 16) }) == Ok(255))
-	assert(fail.catch(() { int.parse_base("-101", 2) }) == Ok(-5))
-	assert(fail.catch(() { int.parse_base("z", 36) }) == Ok(35))
+test("parse_with_base_more_test", () {
+	assert(fail.catch(() { int.parse("ff", 16) }) == Ok(255))
+	assert(fail.catch(() { int.parse("FF", 16) }) == Ok(255))
+	assert(fail.catch(() { int.parse("-101", 2) }) == Ok(-5))
+	assert(fail.catch(() { int.parse("z", 36) }) == Ok(35))
 	assert(
-		fail.catch(() { int.parse_base("2", 2) }) ==
+		fail.catch(() { int.parse("2", 2) }) ==
 			Error(
 				int.IntError(
-					offset = 0,
-					reason = "digit out of range for base",
+					operation = "parse",
+					input = "2",
+					reason = int.BadDigit(offset = 0),
 				),
 			),
 	)
 	assert(
-		fail.catch(() { int.parse_base("1", 1) }) ==
-			Error(int.IntError(offset = 0, reason = "base out of range")),
+		fail.catch(() { int.parse("1", 1) }) ==
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "1",
+					reason = int.BadRadix(),
+				),
+			),
 	)
 	assert(
-		fail.catch(() { int.parse_base("1", 37) }) ==
-			Error(int.IntError(offset = 0, reason = "base out of range")),
+		fail.catch(() { int.parse("1", 37) }) ==
+			Error(
+				int.IntError(
+					operation = "parse",
+					input = "1",
+					reason = int.BadRadix(),
+				),
+			),
 	)
 })
 
@@ -1000,21 +1142,32 @@ test("to_base_more_test", () {
 	assert(fail.catch(() { int.to_base(-5, 2) }) == Ok("-101"))
 	assert(fail.catch(() { int.to_base(0, 7) }) == Ok("0"))
 	assert(fail.catch(() { int.to_base(35, 36) }) == Ok("Z"))
-	assert(fail.catch(() { int.to_base(1, 37) }) == Error(()))
-	assert(fail.catch(() { int.to_base(1, 1) }) == Error(()))
+	assert(
+		fail.catch(() { int.to_base(1, 37) }) ==
+			Error(
+				int.IntError(
+					operation = "to_base",
+					input = "(1, 37)",
+					reason = int.BadRadix(),
+				),
+			),
+	)
+	assert(
+		fail.catch(() { int.to_base(1, 1) }) ==
+			Error(
+				int.IntError(
+					operation = "to_base",
+					input = "(1, 1)",
+					reason = int.BadRadix(),
+				),
+			),
+	)
 	big = 1267650600228229401496703205376
 	assert(
 		fail.catch(() { int.to_base(big, 2) }) ==
 			Ok("1" <> string.repeat("0", 100)),
 	)
-	assert(
-		{
-			e4_call_arg_0 = int.to_base16(big)
-			e4_call_arg_1 = 16
-			fail.catch(() { int.parse_base(e4_call_arg_0, e4_call_arg_1) })
-		} ==
-			Ok(big),
-	)
+	assert(fail.catch(() { int.parse(int.to_base(big, 16), 16) }) == Ok(big))
 })
 
 test("digits_more_test", () {
@@ -1022,16 +1175,43 @@ test("digits_more_test", () {
 	assert(fail.catch(() { int.digits(-234, 10) }) == Ok([2, 3, 4]))
 	assert(fail.catch(() { int.digits(0, 10) }) == Ok([0]))
 	assert(fail.catch(() { int.digits(5, 2) }) == Ok([1, 0, 1]))
-	assert(fail.catch(() { int.digits(5, 1) }) == Error(()))
+	assert(
+		fail.catch(() { int.digits(5, 1) }) ==
+			Error(
+				int.IntError(
+					operation = "digits",
+					input = "(5, 1)",
+					reason = int.BadRadix(),
+				),
+			),
+	)
 	assert(fail.catch(() { int.undigits([1, 0, 1], 2) }) == Ok(5))
-	assert(fail.catch(() { int.undigits([1, 2], 2) }) == Error(()))
+	assert(
+		fail.catch(() { int.undigits([1, 2], 2) }) ==
+			Error(
+				int.IntError(
+					operation = "undigits",
+					input = "([1, 2], 2)",
+					reason = int.OutOfRange(),
+				),
+			),
+	)
 	assert(fail.catch(() { int.undigits([], 10) }) == Ok(0))
 })
 
 test("division_more_test", () {
 	assert(fail.catch(() { int.divide(7, 2) }) == Ok(3))
 	assert(fail.catch(() { int.divide(-7, 2) }) == Ok(-3))
-	assert(fail.catch(() { int.divide(7, 0) }) == Error(()))
+	assert(
+		fail.catch(() { int.divide(7, 0) }) ==
+			Error(
+				int.IntError(
+					operation = "divide",
+					input = "(7, 0)",
+					reason = int.ZeroDivisor(),
+				),
+			),
+	)
 	assert(fail.catch(() { int.remainder(-13, 3) }) == Ok(-1))
 	assert(fail.catch(() { int.remainder(13, -3) }) == Ok(1))
 	assert(fail.catch(() { int.modulo(-13, 3) }) == Ok(2))
@@ -1041,7 +1221,16 @@ test("division_more_test", () {
 	assert(fail.catch(() { int.floor_divide(-7, 2) }) == Ok(-4))
 	assert(fail.catch(() { int.floor_divide(7, -2) }) == Ok(-4))
 	assert(fail.catch(() { int.floor_divide(-8, 2) }) == Ok(-4))
-	assert(fail.catch(() { int.floor_divide(1, 0) }) == Error(()))
+	assert(
+		fail.catch(() { int.floor_divide(1, 0) }) ==
+			Error(
+				int.IntError(
+					operation = "floor_divide",
+					input = "(1, 0)",
+					reason = int.ZeroDivisor(),
+				),
+			),
+	)
 })
 
 test("big_numbers_test", () {
@@ -1061,5 +1250,40 @@ test("sum_product_long_test", () {
 })
 
 test("range_long_test", () {
-	assert(int.range(0, 1_000_000, 0, int.add) == 499_999_500_000)
+	assert(int.range(0, 1_000_000, 0, (a, b) { a + b }) == 499_999_500_000)
+})
+
+test("to_float_out_of_range_test", () {
+	limit = fail.catch(() { int.power(2, 1024) - int.power(2, 970) }) |>
+		(Ok(n)) { n }
+		& (Error(_)) { panic("test limit") }
+	assert(fail.catch(() { int.to_float(limit - 1) }) == Ok(float.max_finite))
+	assert(
+		fail.catch(() { int.to_float(-limit + 1) }) == Ok(-.float.max_finite),
+	)
+	assert(
+		fail.catch(() { int.to_float(limit) }) ==
+			Error(
+				int.IntError(
+					operation = "to_float",
+					input = core.inspect(limit),
+					reason = int.OutOfRange(),
+				),
+			),
+	)
+	()
+})
+
+test("undigits_bad_digit_test", () {
+	assert(
+		fail.catch(() { int.undigits([1, 2, 9], 8) }) ==
+			Error(
+				int.IntError(
+					operation = "undigits",
+					input = "([1, 2, 9], 8)",
+					reason = int.OutOfRange(),
+				),
+			),
+	)
+	()
 })

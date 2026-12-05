@@ -13,14 +13,14 @@
 ////
 //// Stability: stable. Since: 1.0.0.
 (
-	i/fail
-	dict = (Dict) = i/dict
+	dict = i/dict
 	option = (Option, Some, None) = i/option
 	order = (Order, Less, Equal, Greater) = i/order
 )
 
 (
 	ContinueOrStop(..)
+	ListError(..)
 	length
 	count
 	reverse
@@ -31,33 +31,28 @@
 	last
 	at
 	index_of
-	group
 	filter
 	filter_map
 	map
 	map2
 	map_fold
 	index_map
-	try_map
 	drop
 	take
-	new
-	wrap
+	singleton
 	append
-	prepend
 	concat
 	flat_map
 	fold
 	fold_right
 	index_fold
-	try_fold
 	fold_until
 	find
 	find_map
 	all
 	any
 	zip
-	strict_zip
+	zip_exact
 	unzip
 	intersperse
 	unique
@@ -71,7 +66,6 @@
 	key_pop
 	key_set
 	each
-	try_each
 	partition
 	permutations
 	window
@@ -79,7 +73,7 @@
 	drop_while
 	take_while
 	chunk
-	sized_chunk
+	chunks
 	reduce
 	scan
 	combinations
@@ -95,6 +89,12 @@ Stop(A) = (A)
 /// What `fold_until` does next: go on with the new accumulator, or stop
 /// with it.
 ContinueOrStop(A) = Continue(A) | Stop(A)
+
+/// The two lists of `zip_exact` have different lengths: `left` is the
+/// length of the first list, and `right` of the second.
+UnequalLengths = (left = Int, right = Int)
+/// The errors of `i/list`.
+ListError = UnequalLengths
 
 /// The number of elements. It walks the whole list.
 ///
@@ -188,18 +188,6 @@ index_of = <A>(list : List(A), item : A) -> Option(Int) {
 			}
 	}
 	go(list, 0)
-}
-
-/// Puts the elements into groups by a key function, in a dict. Each group
-/// keeps the elements in the order of the list.
-///
-/// ```i
-/// list.group([1, 2, 3, 4], (x) { x % 2 })  // {1 -> [1, 3], 0 -> [2, 4]}
-/// ```
-///
-/// Stability: experimental. Since: 1.0.0. Tracking: docs/design/std-v3.md#ilist.
-group = <V, K, N>(list : List(V), by : (V) <- N -> K) -> Dict(K, List(V)) {
-	dict.group(list, by)
 }
 
 /// Keeps the elements for which the function gives `True`, in order.
@@ -306,29 +294,6 @@ index_map = <A, B, N>(list : List(A), with : (A, Int) <- N -> B) -> List(B) {
 	go(list, 0, [])
 }
 
-/// Calls a function that gives a result on every element. Gives `Ok` with
-/// all the values, or the first `Error`; after an `Error`, the function is
-/// not called again.
-///
-/// ```i
-/// list.try_map(["1", "2"], (e4_arg_0) { fail.catch(() { int.parse(e4_arg_0) }) })  // Ok([1, 2])
-/// ```
-try_map = <A, B, F, N>(
-	over : List(A),
-	with : (A) <- N -> Result(B, F)
-) -> Result(List(B), F) {
-	go = (rest, acc) {
-		rest |>
-			([]) { Ok(reverse(acc)) }
-			& ([x, ..xs]) {
-				with(x) |>
-					(Ok(y)) { go(xs, [y, ..acc]) }
-					& (Error(error)) { Error(error) }
-			}
-	}
-	go(over, [])
-}
-
 /// The list without its first `up_to` elements. When the list is shorter,
 /// the empty list.
 ///
@@ -361,11 +326,12 @@ take = <A>(from : List(A), up_to : Int) -> List(A) {
 	go(from, up_to, [])
 }
 
-/// The empty list.
-new = <A>() -> List(A) { [] }
-
 /// A list of one element.
-wrap = <A>(item : A) -> List(A) { [item] }
+///
+/// ```i
+/// list.singleton(1)  // [1]
+/// ```
+singleton = <A>(item : A) -> List(A) { [item] }
 
 /// The elements of `first`, then the elements of `second`.
 ///
@@ -375,9 +341,6 @@ wrap = <A>(item : A) -> List(A) { [item] }
 append = <A>(first : List(A), second : List(A)) -> List(A) {
 	reverse_onto(reverse(first), second)
 }
-
-/// Puts an element in front of a list.
-prepend = <A>(to : List(A), this : A) -> List(A) { [this, ..to] }
 
 /// The elements of all the lists, one list after the other.
 ///
@@ -446,26 +409,6 @@ index_fold = <A, Acc, N>(
 		rest |> ([]) { acc } & ([x, ..xs]) { go(xs, with(acc, x, i), i + 1) }
 	}
 	go(over, from, 0)
-}
-
-/// Like `fold`, but the function gives a result. The fold stops at the
-/// first `Error`.
-///
-/// ```i
-/// list.try_fold([1, 2, 3], 0, (acc, x) { Ok(acc + x) })  // Ok(6)
-/// ```
-try_fold = <A, Acc, F, N>(
-	over : List(A),
-	from : Acc,
-	with : (Acc, A) <- N -> Result(Acc, F)
-) -> Result(Acc, F) {
-	over |>
-		([]) { Ok(from) }
-		& ([x, ..xs]) {
-			with(from, x) |>
-				(Ok(next)) { try_fold(xs, next, with) }
-				& (Error(error)) { Error(error) }
-		}
 }
 
 /// Like `fold`, but the function says whether to go on (`Continue`) or to
@@ -539,19 +482,6 @@ zip = <A, B>(list : List(A), with : List(B)) -> List((A, B)) {
 		(xs, ys) |>
 			(([x, ..xs], [y, ..ys])) { go(xs, ys, [(x, y), ..acc]) }
 			& (_) { reverse(acc) }
-	}
-	go(list, with, [])
-}
-
-_strict_zip_result = <A, B>(list : List(A), with : List(B)) -> Result(
-	List((A, B)),
-	(),
-) {
-	go = (xs, ys, acc) {
-		(xs, ys) |>
-			(([], [])) { Ok(reverse(acc)) }
-			& (([x, ..xs], [y, ..ys])) { go(xs, ys, [(x, y), ..acc]) }
-			& (_) { Error(()) }
 	}
 	go(list, with, [])
 }
@@ -919,21 +849,6 @@ each = <A, B, N>(list : List(A), with : (A) <- N -> B) -> () {
 		}
 }
 
-/// Calls a function that gives a result on every element, in order, and
-/// stops at the first `Error`.
-try_each = <A, B, F, N>(
-	over : List(A),
-	with : (A) <- N -> Result(B, F)
-) -> Result((), F) {
-	over |>
-		([]) { Ok(()) }
-		& ([x, ..xs]) {
-			with(x) |>
-				(Ok(_)) { try_each(xs, with) }
-				& (Error(error)) { Error(error) }
-		}
-}
-
 /// The elements for which the function gives `True`, and the others, each
 /// in order.
 ///
@@ -1076,9 +991,9 @@ chunk = <A, K, N>(in : List(A), by : (A) <- N -> K) -> List(List(A)) {
 /// shorter. When `into` is 0 or less, the empty list.
 ///
 /// ```i
-/// list.sized_chunk([1, 2, 3, 4, 5], 2)  // [[1, 2], [3, 4], [5]]
+/// list.chunks([1, 2, 3, 4, 5], 2)  // [[1, 2], [3, 4], [5]]
 /// ```
-sized_chunk = <A>(in : List(A), into : Int) -> List(List(A)) {
+chunks = <A>(in : List(A), into : Int) -> List(List(A)) {
 	{ into <= 0 } |>
 		(True()) { [] }
 		& (False()) {
@@ -1230,11 +1145,25 @@ min = <A, N>(over : List(A), with : (A, A) <- N -> Order) -> Option(A) {
 		}
 }
 
-/// Like `zip`, but raises `()` when the lists have different lengths. The
-/// two lengths are the whole failure, so there is no position in either list
-/// to report.
+/// Like `zip`, but raises `UnequalLengths` with the two lengths when the
+/// lists have different lengths.
 ///
-/// Reports failure through `Fail(())`.
-strict_zip = <A, B>(list : List(A), with : List(B)) -> List((A, B)) {
-	fail.from_result(_strict_zip_result(list, with))
+/// ```i
+/// list.zip_exact([1, 2], ["a", "b"])  // [(1, "a"), (2, "b")]
+/// fail.catch(() { list.zip_exact([1, 2], ["a"]) })  // Error(UnequalLengths(left = 2, right = 1))
+/// ```
+zip_exact = <A, B>(list : List(A), with : List(B)) <- (
+	error : Fail(ListError),
+) -> List((A, B)) {
+	go = (xs, ys, acc) {
+		(xs, ys) |>
+			(([], [])) { reverse(acc) }
+			& (([x, ..xs], [y, ..ys])) { go(xs, ys, [(x, y), ..acc]) }
+			& (_) {
+				error.raise(
+					UnequalLengths(left = length(list), right = length(with)),
+				)
+			}
+	}
+	go(list, with, [])
 }

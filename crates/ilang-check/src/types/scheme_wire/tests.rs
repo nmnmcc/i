@@ -448,3 +448,67 @@ fn deferred_need_meets_survive_transfer_and_instantiation() {
             .any(|f| f.kind == super::super::solve::FailKind::NeedMeet)
     );
 }
+
+/// An alias read back from its text is the same alias: the comparison with
+/// the one it was written from finds no difference, and a changed field
+/// type is still a change. The nominal facts go with it.
+#[test]
+fn alias_text_round_trip_keeps_the_comparison() {
+    let boxed = TypeId(3);
+    let alias = |field: BuiltinType| {
+        let mut solver = Solver::new(HashMap::new(), Vec::new());
+        solver.variance.insert(boxed, vec![Variance::Inv]);
+        solver.row_params.insert(TypeId(9), vec![Mode::Value]);
+        let template = super::super::alias::Template {
+            ty: Ty::data(
+                crate::types::ShapeId::new(0, ["key".to_string(), "value".to_string()]),
+                vec![
+                    Ty::named(TypeRef::Custom(boxed), vec![Ty::Var(V(0))]),
+                    Ty::named(TypeRef::Builtin(field), vec![]),
+                ],
+            ),
+            params: 1,
+            slots: 1,
+            has_algebra: false,
+        };
+        AliasArtifact::new(template, &solver, TypeId(9))
+    };
+    let name = |t: TypeRef| match t {
+        TypeRef::Builtin(b) => format!("builtin:{}", b.name()),
+        TypeRef::Custom(_) => "nominal:api.Box".to_string(),
+    };
+    let original = alias(BuiltinType::Int);
+    let text = original.text_with(&mut |t| name(t));
+    let read = AliasArtifact::from_text(&text, &mut |n| match n {
+        "builtin:Int" => Some(TypeRef::Builtin(BuiltinType::Int)),
+        "nominal:api.Box" => Some(TypeRef::Custom(TypeId(40))),
+        _ => None,
+    })
+    .unwrap();
+    let read_name = |t: TypeRef| match t {
+        TypeRef::Builtin(b) => b.name().to_string(),
+        TypeRef::Custom(_) => "api.Box".to_string(),
+    };
+    let original_name = |t: TypeRef| match t {
+        TypeRef::Builtin(b) => b.name().to_string(),
+        TypeRef::Custom(_) => "api.Box".to_string(),
+    };
+    assert_eq!(read.modes, [Mode::Value]);
+    assert_eq!(
+        read.solver.lock().unwrap().variance[&TypeId(40)],
+        [Variance::Inv]
+    );
+    assert_eq!(
+        read.equivalent(&original, &mut |t| read_name(t), &mut |t| original_name(t)),
+        Ok(Some(true))
+    );
+    assert_eq!(
+        read.equivalent(
+            &alias(BuiltinType::String),
+            &mut |t| read_name(t),
+            &mut |t| original_name(t)
+        ),
+        Ok(Some(false))
+    );
+    assert!(AliasArtifact::from_text(&text, &mut |_| None).is_err());
+}

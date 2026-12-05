@@ -23,7 +23,7 @@ parse tests/spec/6/a1_wrong_pattern.i 9ac1376f35bf
 parse tests/spec/6/interpolation_import.i a964c4fc0b44
 parse tests/spec/6/interpolation_literal_type.i 164194205e3a
 parse tests/spec/6/interpolation_pattern.i b0365b01c4e4
-parse tests/spec/6/interpolation_record_label.i 31829ad11685
+parse tests/spec/6/interpolation_record_label.i 422feec207a6
 parse tests/spec/6/interpolation_type_label.i 7dd804107558
 parse tests/spec/6/multiline_close.i 0b813138b881
 parse tests/spec/6/multiline_open.i ce1867af458d

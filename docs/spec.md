@@ -2891,6 +2891,8 @@ Opaque identities include functions, keys, boundaries, continuations, lazy value
 
 ## Appendix B. The binary interface
 
+This appendix is not part of the compatibility promise of a major version (§2.7): a minor version may change it. A program that is built with `i build` for a target other than `host` and run by the host that i gives does not depend on it.
+
 ### B.1 The module
 
 A compiled program is one Wasm module. It needs the Wasm features garbage collection, typed function references, tail calls, and exception handling with `exnref`. Exceptions are used only inside the module: its tags are not exported, every export catches them, and an import must not throw one into the module. It exports:

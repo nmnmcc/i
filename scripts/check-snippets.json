@@ -2208,7 +2208,7 @@
     ],
     "reason": "One assembled suspension-point binding, inside its function context; stress tests generate the full sequence"
   },
-  "crates/ilang-cli/tests/tls.rs:21114513b8e1a882": {
+  "crates/ilang-cli/tests/tls.rs:f986b080539a918a": {
     "substitutions": [
       [
         "{server:?}",
@@ -3235,6 +3235,9 @@
     "not_source": true
   },
   "crates/ilang-cli/src/lib.rs:a7950d32ca849f59": {
+    "not_source": "TOML manifest or manifest fragment"
+  },
+  "crates/ilang-cli/tests/commands.rs:c3fd5c2ce9a23bcb": {
     "not_source": "TOML manifest or manifest fragment"
   }
 }

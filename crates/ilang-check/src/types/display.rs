@@ -391,7 +391,10 @@ fn rigid(s: &Solver, keep: Option<u32>, v: V) -> bool {
 pub(crate) fn show(s: &Solver, t: &Ty) -> String {
     render(
         &fold_aliases(s, &both(t)),
-        &mut |_| "_".to_string(),
+        &mut |v| match &s.vars[v.0 as usize] {
+            st if st.rigid => st.name.clone().unwrap_or_else(|| "_".to_string()),
+            _ => "_".to_string(),
+        },
         &s.type_names,
     )
 }
@@ -2232,6 +2235,7 @@ pub(crate) fn tree_with(t: &Ty, name: &mut dyn FnMut(V) -> ShownType) -> ShownTy
             }
         }
         Ty::Con(Head::Named(r), _, args) => ShownType::Named(*r, all(args, name)),
+        Ty::Con(Head::Rigid(v), _, _) => name(*v),
         Ty::Con(Head::Shape(shape), _, parts) if shape.has_labels() => {
             ShownType::Record(shape.keys(), all(parts, name))
         }
