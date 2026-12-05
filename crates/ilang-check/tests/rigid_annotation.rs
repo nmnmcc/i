@@ -141,8 +141,14 @@ fn a_type_parameter_in_a_written_need_is_rigid() {
 }
 
 #[test]
-fn a_parameter_used_as_a_row_through_a_type_argument_is_not_rigid() {
-    // `N` is a row of `S`, so in `S(N)` it is a row variable too.
+fn a_row_parameter_is_rigid() {
+    // The body needs `N`, and the written type has no need.
+    rejected(
+        "f : <N>(() <- N -> Int) -> Int = (g) { g() }\nmain = () { () }\n",
+        "E0501",
+    );
+    // `N` is a row of `S`, so in `S(N)` it is a row too; `f()` needs `N`,
+    // which the written need does not have.
     let errors = errors(
         "S(N) = (() <- N -> Int)\n\
          bad : <N>() <- (Fail(Never), S(N)) -> Int = () <- (s : S(N)) -> Int {\n\
@@ -152,8 +158,14 @@ fn a_parameter_used_as_a_row_through_a_type_argument_is_not_rigid() {
          main = () { () }\n",
     );
     assert!(
-        errors.iter().all(|e| !e.contains("`N` is not a subtype")),
+        errors
+            .iter()
+            .any(|e| e.starts_with("E0501: `N` is not a subtype")),
         "{errors:?}"
+    );
+    accepted(
+        "run : <N>(() <- N -> Int) <- N -> Int = (g) { g() }\n\
+         main = () { () }\n",
     );
 }
 

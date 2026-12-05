@@ -454,8 +454,7 @@ fn a_directed_handler_restriction_without_a_stated_entry_is_hidden() {
     let checked = ilang_check::check(&graph);
     assert!(
         checked.diags.iter().any(|d| d.code == "E0515"
-            && d.message.contains("hides")
-            && d.message.contains("Svc")
+            && d.message.contains("row `N` has no entry for `Svc`")
             && d.source
                 .is_some_and(|id| graph.sources.get(id).text == source)),
         "{:?}",

@@ -4200,7 +4200,7 @@ _entry = <A, N>(body : () <- N -> A) <- (root : request.Root) -> A {
 }
 
 scope_call : <A, E, N>(
-	(Group(E)) <- (Fail(E), ..N) -> A,
+	(Group(E)) <- (Fail(E), request.Owner, ..N) -> A,
 	Witness,
 	Mode,
 	Scheduler,
