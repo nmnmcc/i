@@ -2596,12 +2596,17 @@ fn a_macro_cannot_be_used_in_its_defining_module() {
     );
 }
 
-/// An item macro whose output defines a macro is a form error. The
-/// generated `@macro` lies in the virtual suffix of the caller file; the error
-/// must be reported at the call, with the template as a note, and the compiler
-/// must not panic.
-#[test]
-fn macro_defined_by_an_expansion_is_reported_at_the_call_site() {
+/// The error of a macro result whose template is in `macros.is`: it is
+/// reported at the written call `call` of `main.i`, with a note at
+/// `template` in `macros.is`. The template comes after a long
+/// comment, so its position is past the end of the caller's text.
+fn template_error_is_at_the_call(
+    macros: &str,
+    main: &str,
+    message: &str,
+    call: &str,
+    template: &str,
+) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(
         dir.path().join("i.toml"),
@@ -2612,35 +2617,96 @@ fn macro_defined_by_an_expansion_is_reported_at_the_call_site() {
     )
     .unwrap();
     std::fs::create_dir(dir.path().join("src")).unwrap();
-    let template_text = "(, gen)\n(@ macro (= gen (-> (,) _ `(@ macro (= inner (-> (,) _ 1))))))\n";
-    std::fs::write(dir.path().join("src/macros.is"), template_text).unwrap();
-    let source_text = "((gen) = app/macros)\ngen()\n";
-    std::fs::write(dir.path().join("src/main.i"), source_text).unwrap();
+    let template_text = format!("// {}\n{macros}", "padding ".repeat(40));
+    std::fs::write(dir.path().join("src/macros.is"), &template_text).unwrap();
+    std::fs::write(dir.path().join("src/main.i"), main).unwrap();
     let (mut graph, diagnostics) = ilang_cli::load(dir.path(), false, true);
     assert!(diagnostics.is_empty(), "{diagnostics:?}");
     let (parsed, _) = ilang_check::parse(&graph);
     let source_of = |path: &str| parsed.iter().find(|p| p.path == path).unwrap().source;
-    let (main, macros) = (source_of("app/main"), source_of("app/macros"));
+    let (main_id, macros_id) = (source_of("app/main"), source_of("app/macros"));
     let checked = ilang_macro::project::check(&mut graph);
     let error = checked
         .diags
         .iter()
-        .find(|d| d.is_error() && d.message.contains("cannot define a macro"))
+        .find(|d| d.is_error() && d.message.contains(message))
         .unwrap_or_else(|| panic!("{:?}", checked.diags));
-    assert_eq!(error.source, Some(main));
-    // The primary span is the call `gen()` in the written caller text, not
-    // the template's position reinterpreted in the caller file.
-    let call = source_text.find("gen()").unwrap();
-    assert_eq!(error.span.start as usize, call, "{error:?}");
-    assert!((error.span.end as usize) <= source_text.len(), "{error:?}");
+    assert_eq!(error.source, Some(main_id), "{error:?}");
+    assert_eq!(
+        error.span.start as usize,
+        main.find(call).unwrap(),
+        "{error:?}"
+    );
+    assert!((error.span.end as usize) <= main.len(), "{error:?}");
     let note = error
         .related
         .iter()
         .find(|n| n.message.contains("template"))
         .unwrap_or_else(|| panic!("{error:?}"));
-    assert_eq!(note.source, macros);
-    let template = template_text.find("(@ macro (= inner").unwrap();
-    assert_eq!(note.span.start as usize, template, "{note:?}");
+    assert_eq!(note.source, macros_id, "{note:?}");
+    assert_eq!(
+        note.span.start as usize,
+        template_text.find(template).unwrap(),
+        "{note:?}"
+    );
+    assert!(
+        error
+            .related
+            .iter()
+            .all(|n| !n.message.contains("not recorded")),
+        "{error:?}"
+    );
+}
+
+/// An item macro whose output defines a macro is a form error.
+#[test]
+fn macro_defined_by_an_expansion_is_reported_at_the_call_site() {
+    template_error_is_at_the_call(
+        "(, gen)\n(@ macro (= gen (-> (,) _ `(@ macro (= inner (-> (,) _ 1))))))\n",
+        "((gen) = app/macros)\ngen()\n",
+        "cannot define a macro",
+        "gen()",
+        "(@ macro (= inner",
+    );
+}
+
+/// A call in a template that does not fit the parameters of its macro is
+/// reported at the written call, not at the template's position read in the
+/// caller's file.
+#[test]
+fn a_template_call_with_the_wrong_arguments_is_reported_at_the_call_site() {
+    template_error_is_at_the_call(
+        "(, outer inner)\n(@ macro (= inner (-> (, x) _ x)))\n(@ macro (= outer (-> (,) _ `(inner 1 2))))\n",
+        "(m = app/macros)\nmain = () { m.outer() }\n",
+        "does not match its parameters",
+        "m.outer()",
+        "(inner 1 2)",
+    );
+}
+
+/// A result of the wrong form for its position is reported at the call.
+#[test]
+fn a_template_of_the_wrong_form_is_reported_at_the_call_site() {
+    template_error_is_at_the_call(
+        "(, bad)\n(@ macro (= bad (-> (,) _ `(= x 1))))\n",
+        "(m = app/macros)\nmain = () { m.bad() }\n",
+        "is not an expression form",
+        "m.bad()",
+        "(= x 1)",
+    );
+}
+
+/// An export request for a name that the template made is reported at the
+/// call.
+#[test]
+fn a_template_name_in_an_export_request_is_reported_at_the_call_site() {
+    template_error_is_at_the_call(
+        "(, (= syntax (/ i syntax)))\n(, publish)\n(@ macro (= publish (-> (, item) (<- _ (, (: items (. syntax Items)))) {((. items expose) `hidden) item})))\n",
+        "(m = app/macros)\n@m.publish\nx = 1\nmain = () { () }\n",
+        "an export request needs",
+        "@m.publish",
+        "hidden",
+    );
 }
 
 #[test]

@@ -469,41 +469,21 @@ fn map_failure(
     mut diagnostics: Vec<Diagnostic>,
 ) -> Vec<Diagnostic> {
     for diagnostic in &mut diagnostics {
-        if diagnostic.source != Some(source) || !scoped.is_generated(diagnostic.span) {
+        if diagnostic.source != Some(source) {
             continue;
         }
-        let Some(origin) = scoped.origin(diagnostic.span) else {
-            // No expansion recorded this span, so it names no text of this
-            // file. Keep the error, at the end of the written text, rather
-            // than abort or point at text the user never wrote.
-            let end = scoped.original_len();
-            diagnostic.span = ilang_syntax::span::Span::new(end, end);
-            diagnostic.related.push(ilang_package::DiagnosticNote {
-                source,
-                span: diagnostic.span,
-                message: "the error lies in macro-generated code whose location was not recorded"
-                    .into(),
-            });
+        let Some(place) = scoped.place(source.0, diagnostic.span) else {
             continue;
         };
-        let syntax = &origin.syntax;
-        let template = syntax.scope().module != source.0 || !syntax.scope().marks.is_empty();
-        if template {
-            let primary = origin
-                .call_chain
-                .first()
-                .map_or(&origin.call_site, |call| &call.syntax);
+        if let Some((module, span)) = place.template {
             diagnostic.related.push(ilang_package::DiagnosticNote {
-                source: SourceId(syntax.scope().module),
-                span: syntax.span(),
+                source: SourceId(module),
+                span,
                 message: "expanded from this template".into(),
             });
-            diagnostic.source = Some(SourceId(primary.scope().module));
-            diagnostic.span = primary.span();
-        } else {
-            diagnostic.source = Some(SourceId(syntax.scope().module));
-            diagnostic.span = syntax.span();
         }
+        diagnostic.source = Some(SourceId(place.module));
+        diagnostic.span = place.span;
     }
     diagnostics
 }
