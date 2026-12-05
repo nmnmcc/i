@@ -14,6 +14,7 @@ parse tests/spec/1.7/one_binding_function_error.i E0101
 parse tests/spec/2.2/a1_empty_header.i E0115
 parse tests/spec/2.2/a1_header_order.i E0115
 parse tests/spec/2.2/a1_macro_attribute_same_line.i E0101
+parse tests/spec/3/need_only_row_variable.i E0107
 parse tests/spec/3/syn2_old_empty_record_type.i E0101
 parse tests/spec/3/syn2_old_error_marker.i E0102
 parse tests/spec/3/syn2_old_record_type.i E0101
@@ -39,3 +40,4 @@ parse tests/spec/7/annotation_pipe_result_error.i E0101
 parse tests/spec/7/keyed_data_order.i E0101,E0110
 parse tests/spec/7/suffix_nonliteral.i E0101,E0111
 parse tests/spec/7/suffix_two_binders.i E0101
+parse tests/spec/9/service_rest_twice.i E0107
