@@ -1,59 +1,19 @@
 //! Deterministic dependency order for expansion of parsed modules.
 use ilang_check::Parsed;
-use ilang_package::{ModuleKind, PackageGraph, SourceId};
-use std::collections::{HashMap, VecDeque};
+use ilang_package::{PackageGraph, SourceId};
+use std::collections::VecDeque;
 
-/// Dependencies precede importers. An import cycle is left to the ordinary
-/// resolver, which owns its source-located diagnostic. Missing imports are
-/// similarly left to the resolver; they are not invented as graph vertices.
+/// Dependencies precede importers. Parsing reports an import circle, and
+/// nothing is expanded then; `ImportCycle` is for a module set that did not
+/// come from parsing.
 pub fn order(graph: &PackageGraph, parsed: &[Parsed]) -> Result<Vec<SourceId>, ImportCycle> {
-    let paths = parsed
-        .iter()
-        .enumerate()
-        .filter(|(_, m)| m.kind != ModuleKind::Prelude)
-        .map(|(index, module)| ((module.package, module.path.as_str()), index))
-        .collect::<HashMap<_, _>>();
     let mut outgoing = vec![Vec::new(); parsed.len()];
     let mut remaining = vec![0usize; parsed.len()];
-    for (index, module) in parsed.iter().enumerate() {
-        let package = &graph.packages[module.package];
-        for import in &module.ast.imports {
-            let first = &import.path[0].name;
-            let id = if *first == package.name {
-                Some(module.package)
-            } else {
-                package
-                    .dependencies
-                    .iter()
-                    .find(|(name, _)| name == first)
-                    .and_then(|(_, id)| *id)
-                    .or_else(|| {
-                        (module.kind == ModuleKind::Test)
-                            .then(|| {
-                                package
-                                    .dev_dependencies
-                                    .iter()
-                                    .find(|(name, _)| name == first)
-                                    .and_then(|(_, id)| *id)
-                            })
-                            .flatten()
-                    })
-            };
-            let Some(id) = id else { continue };
-            let rest = import
-                .path
-                .iter()
-                .skip(1)
-                .map(|part| part.name.as_str())
-                .collect::<Vec<_>>()
-                .join("/");
-            let path = format!("{}/{rest}", graph.packages[id].name);
-            let Some(&dependency) = paths.get(&(id, path.as_str())) else {
-                continue;
-            };
-            if parsed[dependency].kind == ModuleKind::Test && module.kind != ModuleKind::Test {
-                continue;
-            }
+    for (index, imports) in ilang_check::import_edges(graph, parsed)
+        .into_iter()
+        .enumerate()
+    {
+        for (dependency, _) in imports {
             if !outgoing[dependency].contains(&index) {
                 outgoing[dependency].push(index);
                 remaining[index] += 1;

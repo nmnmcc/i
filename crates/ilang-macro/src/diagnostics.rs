@@ -2,6 +2,8 @@
 use crate::{body_engine::Error, session::Failure};
 use ilang_host::syntax::DefinitionAbort;
 use ilang_package::{Diagnostic, DiagnosticNote, SourceId};
+use ilang_syntax::lisp::syntax::Syntax;
+use ilang_syntax::span::Span;
 
 pub fn body(source: SourceId, error: Error) -> Vec<Diagnostic> {
     let code = ilang_check::code::MACRO_RESERVED;
@@ -24,10 +26,16 @@ pub fn body(source: SourceId, error: Error) -> Vec<Diagnostic> {
         )],
         Error::Conversion(error) => vec![Diagnostic::error(
             error.code.as_str(),
-            Some(SourceId(error.origin.syntax.scope().module)),
-            error.origin.syntax.span(),
+            Some(source),
+            error.span,
             error.message,
         )],
+        Error::Request { at, call, message } => {
+            let (span, related) = place(source, call, &at);
+            let mut diagnostic = Diagnostic::error(code, Some(source), span, message);
+            diagnostic.related = related;
+            vec![diagnostic]
+        }
         Error::Resource {
             error,
             macro_name,
@@ -47,22 +55,11 @@ pub fn body(source: SourceId, error: Error) -> Vec<Diagnostic> {
         } => {
             let mut related = Vec::new();
             let (location, span, message) = match failure {
-                Failure::Syntax(error) => (source, error.span, error.message),
-                // A form error in a result belongs to the call; a template
-                // node, from another module or made by this run, is a note.
-                // Its span is only meaningful in the template's own file.
+                Failure::Call(message) => (source, invocation_span, message),
                 Failure::Expansion(error) => {
-                    let scope = error.at.scope();
-                    if scope.module != source.0 || !scope.marks.is_empty() {
-                        related.push(DiagnosticNote {
-                            source: SourceId(scope.module),
-                            span: error.at.span(),
-                            message: "expanded from this template".into(),
-                        });
-                        (source, invocation_span, error.message)
-                    } else {
-                        (source, error.at.span(), error.message)
-                    }
+                    let (span, notes) = place(source, invocation_span, &error.at);
+                    related = notes;
+                    (source, span, error.message)
                 }
                 Failure::Aborted(DefinitionAbort::Deferred { at }) => (
                     SourceId(at.scope().module),
@@ -99,4 +96,21 @@ pub fn body(source: SourceId, error: Error) -> Vec<Diagnostic> {
             vec![diagnostic]
         }
     }
+}
+
+/// The place in `source` of a node of a macro's output. A node written in
+/// `source` has its own place there. Any other node, from a template or made
+/// by a run, has its span only in the file of its scope: it is reported at
+/// the call, with the node as a note.
+fn place(source: SourceId, call: Span, node: &Syntax) -> (Span, Vec<DiagnosticNote>) {
+    let scope = node.scope();
+    if scope.module == source.0 && scope.marks.is_empty() {
+        return (node.span(), Vec::new());
+    }
+    let note = DiagnosticNote {
+        source: SourceId(scope.module),
+        span: node.span(),
+        message: "expanded from this template".into(),
+    };
+    (call, vec![note])
 }

@@ -121,10 +121,10 @@ main = () <- (io : Io) {
 
 ```text
 42
-Error(IntError(offset = 0, reason = "invalid digit"))
+Error(IntError(input = "oops", operation = "parse", reason = BadText(offset = 0)))
 ```
 
-`int.parse` returns an integer and raises `int.IntError` through `Fail(int.IntError)` for invalid input. The error gives the byte offset and the reason. `fail.catch` turns success or failure into a built-in `Result` value.
+`int.parse` returns an integer and raises `int.IntError` through `Fail(int.IntError)` for invalid input. The error gives the name of the function, the input, and the reason, here `BadText` with the byte offset. `fail.catch` turns success or failure into a built-in `Result` value.
 
 ## Missing values
 

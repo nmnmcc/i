@@ -764,34 +764,104 @@ fn run_gives_the_standard_services() {
     );
 }
 
+const RAISING_TEST: &str = " (\n\ttestlib = (test) = i/test\n\ti/fail)\n\nf = (n) { fail.raise(n) }\n\n\ntest(\"raises\", () {\n  f(\"oops\")\n  ()\n})\n";
+
+/// The stop message of the one test of the package in `dir`.
+fn stop_message(dir: &Path, opt: Level) -> String {
+    let (built, _) = ilang_cli::build_tests(
+        dir,
+        BuildOptions {
+            tests: true,
+            opt,
+            offline: false,
+            target: Default::default(),
+        },
+        Some("i/test.tests"),
+    )
+    .unwrap();
+    let program = Program::from_bytes(&built.wasm).unwrap();
+    match ilang_cli::run_test(&program, "i.tool.0") {
+        ilang_host::TestResult::Stopped(stop) => stop.message.unwrap(),
+        other => panic!("{other:?}"),
+    }
+}
+
 #[test]
 fn an_error_stops_a_test() {
     let dir = package(&[
         ("i.toml", "name = \"app\"\n"),
-        (
-            "test/app_test.i",
-            " (\n\ttestlib = (test) = i/test\n\ti/fail)\n\nf = (n) { fail.raise(n) }\n\n\ntest(\"raises\", () {\n  f(\"oops\")\n  ()\n})\n",
-        ),
+        ("test/app_test.i", RAISING_TEST),
     ]);
     for opt in [Level::O0, Level::O2] {
-        let (built, _) = ilang_cli::build_tests(
-            dir.path(),
-            BuildOptions {
-                tests: true,
-                opt,
-                offline: false,
-                target: Default::default(),
-            },
-            Some("i/test.tests"),
-        )
-        .unwrap();
-        let program = Program::from_bytes(&built.wasm).unwrap();
-        match ilang_cli::run_test(&program, "i.tool.0") {
-            ilang_host::TestResult::Stopped(stop) => assert_eq!(
-                stop.message.as_deref(),
-                Some("error: \"oops\"\napp/app_test:8:1\nexpanded from i/test:18:17")
-            ),
-            other => panic!("{other:?}"),
+        // The position in the test file is exact; the one in the library
+        // is only the module, so a doc line in i/test does not change it.
+        assert_eq!(
+            test_project::without_library_positions(&stop_message(dir.path(), opt)),
+            "error: \"oops\"\napp/app_test:8:1\nexpanded from i/test"
+        );
+    }
+}
+
+/// A blank line at the top of `stdlib/src/test.is` moves every position in
+/// it; the compared message stays the same.
+#[test]
+fn a_library_line_does_not_change_a_compared_message() {
+    let library = tempfile::tempdir().unwrap();
+    let copy = library.path().join("stdlib");
+    copy_dir(&test_project::library_dir(), &copy);
+    let test_is = copy.join("src/test.is");
+    let text = std::fs::read_to_string(&test_is).unwrap();
+    std::fs::write(&test_is, format!("\n{text}")).unwrap();
+    let moved = tempfile::tempdir().unwrap();
+    std::fs::write(
+        moved.path().join("i.toml"),
+        format!(
+            "name = \"app\"\n[test]\ncollection = \"i/test.tests\"\n[dependencies]\ni = {{ path = {:?} }}\n",
+            copy.to_str().unwrap()
+        ),
+    )
+    .unwrap();
+    std::fs::create_dir_all(moved.path().join("test")).unwrap();
+    std::fs::write(moved.path().join("test/app_test.i"), RAISING_TEST).unwrap();
+    let dir = package(&[
+        ("i.toml", "name = \"app\"\n"),
+        ("test/app_test.i", RAISING_TEST),
+    ]);
+    let before = stop_message(dir.path(), Level::O0);
+    let after = stop_message(moved.path(), Level::O0);
+    // The copy is what the second build used: its raw position moved.
+    assert_ne!(before, after);
+    assert_eq!(
+        test_project::without_library_positions(&before),
+        test_project::without_library_positions(&after)
+    );
+}
+
+/// Only positions inside the library lose their line and column.
+#[test]
+fn library_positions_lose_line_and_column() {
+    let strip = test_project::without_library_positions;
+    assert_eq!(strip("expanded from i/test:13:17"), "expanded from i/test");
+    assert_eq!(
+        strip("  ../../stdlib/src/test.is:15:18: note: expanded"),
+        "  ../../stdlib/src/test.is: note: expanded"
+    );
+    assert_eq!(strip("src/main.i:11:7: error"), "src/main.i:11:7: error");
+    assert_eq!(strip("app/app_test:8:1"), "app/app_test:8:1");
+    assert_eq!(strip("ui/a.i:3:4"), "ui/a.i:3:4");
+    assert_eq!(strip("`i/process` has no `Fs`"), "`i/process` has no `Fs`");
+    assert_eq!(strip("error: \"x:1:2\""), "error: \"x:1:2\"");
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
         }
     }
 }

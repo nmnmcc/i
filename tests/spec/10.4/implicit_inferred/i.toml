@@ -1,4 +1,4 @@
-# spec: 10.4
+# spec: 9.7
 # expect: pass
 # host-boundary §5.5 rule 1: with the needs left out, inference carries
 # `Await`, `Owner` and `Root`, and a value parameter `root : Root` stays.

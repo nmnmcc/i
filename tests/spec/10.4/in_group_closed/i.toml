@@ -1,4 +1,4 @@
-# spec: 10.4
+# spec: 9.7
 # expect: stop "panic: hostcall: group closed"
 # host-boundary §5.4 row 5: `in_group` on a closed group panics.
 name = "app"

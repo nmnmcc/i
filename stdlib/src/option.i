@@ -14,9 +14,7 @@
 	then
 	flatten
 	unwrap
-	lazy_unwrap
 	or
-	lazy_or
 	to_result
 	from_result
 	all
@@ -64,25 +62,37 @@ flatten = <A>(option : Option(Option(A))) -> Option(A) {
 	option |> (Some(inner)) { inner } & (None()) { None() }
 }
 
-/// The value in a `Some`, or `or` for `None`.
-unwrap = <A>(option : Option(A), or : A) -> A {
-	option |> (Some(value)) { value } & (None()) { or }
-}
+/// The value in a `Some`. For `None`, it is `default`, or the value of
+/// `make()`. `make` is called only for `None`, and only once.
+///
+/// ```i
+/// option.unwrap(option.Some(1), default = 0)  // 1
+/// option.unwrap(option.None(), default = 0)  // 0
+/// option.unwrap(option.None(), make = () { 2 })  // 2
+/// ```
+unwrap =
+	<A>(option : Option(A), default = value : A) -> A {
+		option |> (Some(inner)) { inner } & (None()) { value }
+	}
+	& <A, N>(option : Option(A), make = make : () <- N -> A) -> A {
+		option |> (Some(inner)) { inner } & (None()) { make() }
+	}
 
-/// The value in a `Some`, or the value of `or()` for `None`.
-lazy_unwrap = <A, N>(option : Option(A), or : () <- N -> A) -> A {
-	option |> (Some(value)) { value } & (None()) { or() }
-}
-
-/// The first option when it is `Some`, and the second when not.
-or = <A>(first : Option(A), second : Option(A)) -> Option(A) {
-	first |> (Some(_)) { first } & (None()) { second }
-}
-
-/// The first option when it is `Some`, and the value of `second()` when not.
-lazy_or = <A, N>(first : Option(A), second : () <- N -> Option(A)) -> Option(
-	A,
-) { first |> (Some(_)) { first } & (None()) { second() } }
+/// The option when it is `Some`. For `None`, it is `other`, or the value of
+/// `make()`. `make` is called only for `None`, and only once.
+///
+/// ```i
+/// option.or(option.Some(1), other = option.Some(2))  // Some(1)
+/// option.or(option.None(), other = option.Some(2))  // Some(2)
+/// option.or(option.None(), make = () { option.Some(3) })  // Some(3)
+/// ```
+or =
+	<A>(option : Option(A), other = other : Option(A)) -> Option(A) {
+		option |> (Some(_)) { option } & (None()) { other }
+	}
+	& <A, N>(option : Option(A), make = make : () <- N -> Option(A)) -> Option(
+		A,
+	) { option |> (Some(_)) { option } & (None()) { make() } }
 
 /// `Ok` with the value of a `Some`, or `Error(error)` for `None`.
 to_result = <A, E>(option : Option(A), error : E) -> Result(A, E) {

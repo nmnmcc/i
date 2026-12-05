@@ -54,7 +54,7 @@ pub const TRAILER: usize = 8 + 8 + 32 + MAGIC.len();
 /// Cargo.toml pins exactly this version, in `[workspace.dependencies]`, for
 /// every crate; a test checks that the two are the same. Other code and
 /// tests take the version from here.
-pub const WASMTIME: &str = "50.0.3";
+pub const WASMTIME: &str = "51.0.0";
 
 /// The CPU features that compiled code may use, beyond those of the target
 /// architecture itself: x86-64-v2 (SSE3, SSSE3, SSE4.1, SSE4.2, POPCNT) on

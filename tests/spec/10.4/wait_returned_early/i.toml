@@ -1,4 +1,4 @@
-# spec: 10.4
+# spec: 9.7
 # expect: stop "panic: hostcall: wait returned early"
 # host-boundary §5.4 row 10: a custom wait that returns while the Call waits.
 name = "app"

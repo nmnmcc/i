@@ -1,4 +1,4 @@
-// spec: 10.4
+// spec: 9.7
 // expect: compile-error E0323
 // host-boundary §5.1: `i/request` is gated by the same switch.
 (

@@ -50,19 +50,25 @@ impl Clone for Output {
 }
 
 /// Install checked output without re-inferring the caller or its schemes.
+/// Only the modules with an expansion are walked, and only an expression
+/// that is changed is kept as an original.
 pub fn apply(program: &mut Program, typed: &crate::types::Typed) {
+    if typed.typed_expansions.is_empty() {
+        return;
+    }
     for module_index in 0..program.modules.len() {
         let module = ModuleId(module_index as u32);
+        if !typed.typed_expansions.keys().any(|(m, _)| *m == module) {
+            continue;
+        }
         let mut originals = Vec::new();
         for b in &mut program.modules[module_index].bindings {
             crate::hir::visit_expr_mut(&mut b.binding.value, &mut |e| {
-                let original = e.clone();
-                let mut changed = false;
-                while let Some(output) = typed.typed_expansions.get(&(module, e.span)) {
-                    *e = output.expression.clone();
-                    changed = true;
-                }
-                if changed {
+                if let Some(output) = typed.typed_expansions.get(&(module, e.span)) {
+                    let original = std::mem::replace(e, output.expression.clone());
+                    while let Some(output) = typed.typed_expansions.get(&(module, e.span)) {
+                        *e = output.expression.clone();
+                    }
                     originals.push(((module, e.span), original));
                 }
                 true
@@ -109,11 +115,17 @@ pub fn apply(program: &mut Program, typed: &crate::types::Typed) {
 }
 pub fn restore(program: &mut Program) {
     let originals = std::mem::take(&mut program.typed_originals);
-    let changed = !originals.is_empty();
+    if originals.is_empty() {
+        return;
+    }
     for (i, module) in program.modules.iter_mut().enumerate() {
+        let i = ModuleId(i as u32);
+        if !originals.keys().any(|(m, _)| *m == i) {
+            continue;
+        }
         for b in &mut module.bindings {
             crate::hir::visit_expr_mut(&mut b.binding.value, &mut |e| {
-                if let Some(original) = originals.get(&(ModuleId(i as u32), e.span)) {
+                if let Some(original) = originals.get(&(i, e.span)) {
                     *e = original.clone();
                     return false;
                 }
@@ -121,14 +133,12 @@ pub fn restore(program: &mut Program) {
             });
         }
     }
-    if changed {
-        let mut diagnostics = Vec::new();
-        crate::order::order(program, &mut diagnostics);
-        assert!(
-            !diagnostics.iter().any(Diagnostic::is_error),
-            "restored typed caller lost its original dependency order"
-        );
-    }
+    let mut diagnostics = Vec::new();
+    crate::order::order(program, &mut diagnostics);
+    assert!(
+        !diagnostics.iter().any(Diagnostic::is_error),
+        "restored typed caller lost its original dependency order"
+    );
 }
 
 impl Output {

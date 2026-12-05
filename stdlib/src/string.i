@@ -21,7 +21,6 @@
 ////
 //// Stability: stable. Since: 1.0.0.
 (
-	i/fail
 	i/core
 	list = i/list
 	option = (Option, Some, None) = i/option
@@ -64,11 +63,10 @@
 	to_codepoints
 	from_codepoints
 	to_codepoint_strings
+	StringError(..)
 	utf_codepoint
 	utf_codepoint_to_int
 	compare
-	inspect
-	to_option
 	at
 	index_of
 	last_index_of
@@ -479,9 +477,11 @@ to_codepoint_strings = (string : String) -> List(String) {
 	list.map(core.codepoints(string), (c) { core.from_codepoints([c]) })
 }
 
-_utf_codepoint_result = (value : Int) -> Result(UtfCodepoint, ()) {
-	core.int_to_codepoint(value)
-}
+/// `utf_codepoint` was given a number that is not a Unicode scalar value.
+InvalidScalar = (value = Int)
+
+/// The errors of `i/string`.
+StringError = InvalidScalar
 
 /// The number of a codepoint.
 utf_codepoint_to_int = (codepoint : UtfCodepoint) -> Int {
@@ -513,19 +513,6 @@ compare_bytes = (a : BitArray, b : BitArray) -> Order {
 		& ((<<>>, <<>>)) { Equal() }
 		& ((<<>>, _)) { Less() }
 		& (_) { Greater() }
-}
-
-/// The text form of any value, as i source.
-///
-/// ```i
-/// string.inspect([1, 2])  // "[1, 2]"
-/// string.inspect("a")     // "\"a\""
-/// ```
-inspect = <A>(term : A) -> String { core.inspect(term) }
-
-/// `None` for `""`, and `Some(string)` for any other string.
-to_option = (string : String) -> Option(String) {
-	string |> ("") { None() } & (_) { Some(string) }
 }
 
 /// One scalar as a string. Negative indexes count from the end; indexes
@@ -780,10 +767,15 @@ fold = <A, N>(
 	with : (A, UtfCodepoint) <- N -> A
 ) -> A { list.fold(core.codepoints(string), from, with) }
 
-/// The codepoint with this number, raising `()` when it is not a Unicode
-/// scalar value (0 to 0x10FFFF, but not 0xD800 to 0xDFFF).
+/// The codepoint with this number. A number that is not a Unicode scalar
+/// value (0 to 0x10FFFF, but not 0xD800 to 0xDFFF) raises `InvalidScalar`.
 ///
-/// Reports failure through `Fail(())`.
-utf_codepoint = (value : Int) -> UtfCodepoint {
-	fail.from_result(_utf_codepoint_result(value))
+/// ```i
+/// fail.catch(() { string.utf_codepoint_to_int(string.utf_codepoint(97)) })  // Ok(97)
+/// fail.catch(() { string.utf_codepoint(55296) })  // Error(InvalidScalar(value = 55296))
+/// ```
+utf_codepoint = (value : Int) <- (error : Fail(StringError)) -> UtfCodepoint {
+	core.int_to_codepoint(value) |>
+		(Ok(codepoint)) { codepoint }
+		& (Error(_)) { error.raise(InvalidScalar(value = value)) }
 }

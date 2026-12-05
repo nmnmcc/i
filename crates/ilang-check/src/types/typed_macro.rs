@@ -260,6 +260,7 @@ fn member_key(program: &Program, t: &Ty) -> MemberKey {
                 }
                 Head::Shape(shape) => MemberKey::Data(shape.keys(), args),
                 Head::Fn => unreachable!("functions have Ty::Fn"),
+                Head::Rigid(v) => MemberKey::Variable(v.0),
             }
         }
         Ty::Fn(f) => MemberKey::Function(
