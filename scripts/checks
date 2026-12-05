@@ -57,7 +57,7 @@
 #                             or the name of a file of the crate's tests/
 #   CHECKS_TEST_BINARIES=1    rust-test runs the test binaries that scripts/ci/prebuilt-tests
 #                             built in another job, and compiles nothing (groups targets
-#                             and spec-K/N only)
+#                             and spec-K/N only); js runs the debug i of that archive
 #   CHECKS_BUDGET=seconds     the time budget of one shard, exported for the shard tooling
 #                             (i-shard --budget); default 270
 #
@@ -416,8 +416,17 @@ i() {
 }
 
 js() {
-  binaryen
-  cargo build --locked -p ilang-cli
+  # CHECKS_TEST_BINARIES=1: the debug i is the one of the test binaries
+  # archive (scripts/ci/prebuilt-tests), unpacked at target/debug/i.
+  if [[ "${CHECKS_TEST_BINARIES:-}" = 1 ]]; then
+    if [[ ! -x target/debug/i ]]; then
+      echo "checks: CHECKS_TEST_BINARIES=1 needs target/debug/i from the test binaries archive" >&2
+      exit 2
+    fi
+  else
+    binaryen
+    cargo build --locked -p ilang-cli
+  fi
   npm ci --ignore-scripts
   npm test
   npm run test:browser
