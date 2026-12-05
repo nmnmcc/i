@@ -4,7 +4,7 @@
 mod ilang_syntax;
 use ilang_syntax::lisp::{
     parse,
-    syntax::{Node, Position, Scope, Syntax, TypeHandle, validate_expansion},
+    syntax::{Node, Position, Scope, Syntax, TypeHandle, validate_expansion_at},
 };
 use std::collections::BTreeSet;
 
@@ -573,7 +573,7 @@ fn show_as_refuses_what_a_position_does_not_read() {
     }
 }
 
-/// `validate_expansion` and `match_quote` do not read rows: they see the
+/// `validate_expansion_at` and `match_quote` do not read rows: they see the
 /// attribute form and the brackets, which the source syntax keeps. These are the
 /// counterparts of the cases in `lisp_syntax`.
 #[test]
@@ -608,12 +608,12 @@ fn quotes_and_expansion_checks_work_on_the_rows_of_syntax_three() {
     assert!(root("`(-> (, ~..ps x) _ ~b)").match_quote(&value).is_err());
 
     let argument = root("(@ (external \"env\" \"f\") (: f (-> (, Int) Int)))");
-    validate_expansion(&argument, std::slice::from_ref(&argument)).unwrap();
+    validate_expansion_at(&argument, std::slice::from_ref(&argument)).unwrap();
     let rebuilt = root("(@ (external \"env\" \"f\") (: f (-> (, Int) Int)))");
-    assert!(validate_expansion(&rebuilt, std::slice::from_ref(&argument)).is_err());
-    assert!(validate_expansion(&root("(@ macro (= f (-> (,) _ x)))"), &[]).is_err());
-    assert!(validate_expansion(&root("(-> (, x) _ `x)"), &[]).is_err());
-    validate_expansion(&root("(= f (-> (, x) (<- _ (, (: db Db))) x))"), &[]).unwrap();
+    assert!(validate_expansion_at(&rebuilt, std::slice::from_ref(&argument)).is_err());
+    assert!(validate_expansion_at(&root("(@ macro (= f (-> (,) _ x)))"), &[]).is_err());
+    assert!(validate_expansion_at(&root("(-> (, x) _ `x)"), &[]).is_err());
+    validate_expansion_at(&root("(= f (-> (, x) (<- _ (, (: db Db))) x))"), &[]).unwrap();
 }
 
 #[test]

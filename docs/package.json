@@ -16,7 +16,7 @@
     "check:links": "npm run check:spec-links && npm run check:fonts && npm run check:selector && python3 scripts/check-links.py && python3 ../scripts/check-doc-modules-test && python3 scripts/library-baseline-test && python3 ../scripts/check-doc-examples-test",
     "check:spec-links": "python3 scripts/check-spec-links-test && python3 scripts/check-spec-links.py",
     "check:placeholders": "python3 scripts/check-placeholders-test && python3 scripts/check-placeholders.py",
-    "check:rendering": "python3 scripts/check-example-rendering.py",
+    "check:rendering": "python3 scripts/check-example-rendering-test && python3 scripts/check-example-rendering.py",
     "check:format": "python3 scripts/format-fences-test && python3 scripts/format-fences.py",
     "check:examples": "npm run check:format && python3 scripts/check-examples.py && python3 scripts/run-examples.py --no-placeholders",
     "check:fonts": "python3 scripts/check-fonts-test && python3 scripts/check-fonts.py",

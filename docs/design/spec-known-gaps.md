@@ -46,8 +46,6 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | B12b | S2 | `User(name, age)` is accepted but `label = pattern` gives the label shorthand | §7.1 | check | open | `U(age, name)` binds by label |
 | SA9 | S1 | `..env : N` that is not the last item of a service pattern is rejected | §6.8 | syntax | open | `f = <N>() <- (..env : N, c : Clock) { c.now() }` → E0107 |
 | HB1 | S1 | Host-boundary phase A (#81) is in the compiler but not in the standard: `Scheduler`, `Runner`, `Await`, `Owner` and `Root` are implicit services that a need may not name (E0325), so the needs written in §9.9, §9.11 and §10.2 are rejected; `@import(…, "now")`, `@host(…, "request")` and `i/hostcall` are not in the standard. Folded by host-boundary phase E, or by the SPEC lane before the 1.0 release candidate if phase E is not in by then, whichever comes first | §2.2, §9.7, §9.9, §9.11, §10.2 | spec | open | `work = () <- (s : task.Scheduler) { task.yield()  1 }` → E0325 |
-| B30 | S1 | A macro result containing an `@macro` item panics the compiler when the template is past the calling file's end | §14.5, §14.9 | macro | open | macro returning `@macro`; exit 101, `ilang-macro/src/project.rs:454` |
-| B32 | S3 | An expanded result of the wrong form is reported at the template only, with no call location or note | §14.9 | macro | open | macro returns a non-expression in expression position |
 | B33 | S3 | A top-level binding whose value is a quote fails E0322 | §14.9 | macro | open | `.is` file: ``x = `a`` → E0322, also when unused |
 
 ## Silence or wrong result at run time
@@ -57,7 +55,6 @@ acceptance or an unusable rule; `S3` misleading diagnostic; `S4` wording.
 | B4 | S2 | `i check` passes an entry whose need nobody provides; only build/run reports E0523 | §9.2 | check | open | `main` calls a function needing `Clock`; `i check` exit 0, `i run` E0523 |
 | B5 | S3 | Negative floats print `-1.5`/`-0.0` instead of `-.1.5`/`-.0.0` | §11.8 | runtime | open | `core.inspect(-.1.5)` → `-1.5` (this is SX16) |
 | B6 | S3 | `.0` on a labelled value is E0512 | §6.7 | check | open | `Pair = (Int, Int)`; `Pair(1, 2).0` → E0512 |
-| B13 | S1 | An import cycle also prints ~20 unrelated errors inside `stdlib/src/test.is` with a wrong old-syntax hint | §2.1 | package | open | two modules importing each other in a package with `std` |
 | B16 | S4 | `{ Int } -> Int` checks, and the form error becomes a later subtype error | §3 | check | open | `h : { Int } -> Int = (x : Int) { 1 }` → E0501 |
 | B17 | S4 | Positional duplicate parameters also emit a label E0219 | §6.11 | check | open | `f = (x, x) { x }` → E0218 + E0219 |
 | B18 | S4 | W0501 lands on the first branch and blames an "earlier clause" when the subject type kills it | §6.12 | check | open | `(3, 4) \|> ((0, y)) { y } & ((x, _)) { x }` |

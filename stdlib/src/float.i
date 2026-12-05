@@ -2,18 +2,16 @@
 ////
 //// A Float operation whose result is not finite stops the program,
 //// so a Float is never infinite or NaN. `a /. 0.0` is `0.0`;
-//// `divide` raises `()` for a zero divisor instead. Functions here
+//// `divide` raises `ZeroDivisor` for a zero divisor instead. Functions here
 //// that could give a result that is not finite, such as `power`, raise
-//// `()` in its place; handle these errors with `fail.catch`. These
-//// arithmetic failures keep `()`, because the operation itself names the
-//// domain and there is no input position to report.
+//// `NonFinite` in its place; handle these errors with `fail.catch`.
 ////
-//// `parse` reports a failure with `FloatError`, whose `offset` is a UTF-8
-//// byte offset into the text.
+//// Every failure raises one `FloatError` through `Fail(FloatError)`: the
+//// name of the function, its input, and a `FloatProblem` that says what is
+//// wrong. Only `BadText` has a place in the input, its UTF-8 byte offset.
 ////
 //// Stability: stable. Since: 1.0.0.
 (
-	i/fail
 	i/core
 	order = (Order, Less, Equal, Greater) = i/order
 )
@@ -21,6 +19,7 @@
 (
 	parse
 	FloatError(..)
+	FloatProblem(..)
 	to_string
 	compare
 	loosely_compare
@@ -44,9 +43,6 @@
 	product
 	divide
 	modulo
-	add
-	subtract
-	multiply
 	is_integer
 	max_finite
 	min_positive
@@ -105,18 +101,47 @@ significand_limit = 9007199254740992
 /// ```
 to_string = (x : Float) -> String { core.inspect(x) }
 
-/// A failure to read a Float. `offset` is a UTF-8 byte offset into the text:
-/// the first byte that cannot be used, or the end of the text when digits
-/// are missing or the number is too big. `reason` is one of:
+BadText = (offset = Int)
+Domain = ()
+NonFinite = ()
+ZeroDivisor = ()
+/// What is wrong in a failed operation of `i/float`:
 ///
-/// - `"empty"`: the text is empty.
-/// - `"missing digits"`: a sign, `.`, or exponent marker with no digits.
-/// - `"missing point"`: digits before a `.` that is required and absent.
-/// - `"invalid character"`: a byte that cannot continue the number.
-/// - `"overflow"`: the number is too big for a Float.
-FloatError = (offset = Int, reason = String)
+/// - `BadText(offset)`: `parse` found text that is not a Float: empty text,
+///   a sign, `.` or exponent marker with no digits, digits with no `.`, or a
+///   byte that cannot go on the number. `offset` is the UTF-8 byte offset of
+///   that byte, or the end of the text when something is missing.
+/// - `Domain`: an input for which the function has no value, such as the
+///   square root of a negative number.
+/// - `NonFinite`: a result too big for a Float, or a pole of `tan`.
+/// - `ZeroDivisor`: a divisor of `0.0`, and `0.0` to a negative power.
+FloatProblem = BadText | Domain | NonFinite | ZeroDivisor
 
-_parse_result = (text : String) -> Result(Float, FloatError) {
+/// A failed operation of `i/float`: the name of the function, its input (the
+/// text for `parse`, and else the arguments as `core.inspect` writes them),
+/// and what is wrong.
+FloatError = (operation = String, input = String, reason = FloatProblem)
+
+// The value of `result`, or its problem raised as a `FloatError`.
+checked = <A>(
+	operation : String,
+	input : String,
+	result : Result(A, FloatProblem)
+) <- (error : Fail(FloatError)) -> A {
+	result |>
+		(Ok(value)) { value }
+		& (Error(reason)) {
+			error.raise(
+				FloatError(
+					operation = operation,
+					input = input,
+					reason = reason,
+				),
+			)
+		}
+}
+
+_parse_result = (text : String) -> Result(Float, FloatProblem) {
 	<<text:utf8>> |>
 		(<<45, rest:bytes>>) { whole(rest, True(), 0, 0, 0, 1) }
 		& (<<43, rest:bytes>>) { whole(rest, False(), 0, 0, 0, 1) }
@@ -124,15 +149,6 @@ _parse_result = (text : String) -> Result(Float, FloatError) {
 }
 
 is_digit = (byte : Int) -> Bool { byte >= 48 && byte <= 57 }
-
-// The reason for text that ends before the number is complete.
-whole_reason = (count : Int, at : Int) -> String {
-	{ count > 0 } |>
-		(True()) { "missing point" }
-		& (False()) {
-			{ at == 0 } |> (True()) { "empty" } & (False()) { "missing digits" }
-		}
-}
 
 // The digits before the point.
 whole = (
@@ -142,7 +158,7 @@ whole = (
 	significant : Int,
 	count : Int,
 	at : Int
-) -> Result(Float, FloatError) {
+) -> Result(Float, FloatProblem) {
 	bytes |>
 		(<<d, rest:bytes>> ? is_digit(d)) {
 			whole(
@@ -157,17 +173,13 @@ whole = (
 		& (<<46, rest:bytes>> ? count > 0) {
 			fraction(rest, negative, coefficient, significant, 0, at + 1)
 		}
-		& (<<46, _:bytes>> ? count == 0) {
-			Error(FloatError(offset = at, reason = "missing digits"))
-		}
-		& (<<>>) {
-			Error(FloatError(offset = at, reason = whole_reason(count, at)))
-		}
+		& (<<46, _:bytes>> ? count == 0) { Error(BadText(offset = at)) }
+		& (<<>>) { Error(BadText(offset = at)) }
 		& (
 			<<marker, _:bytes>>
 			? { marker == 69 || marker == 101 } && count > 0
-		) { Error(FloatError(offset = at, reason = "missing point")) }
-		& (_) { Error(FloatError(offset = at, reason = "invalid character")) }
+		) { Error(BadText(offset = at)) }
+		& (_) { Error(BadText(offset = at)) }
 }
 
 // The digits after the point.
@@ -178,7 +190,7 @@ fraction = (
 	significant : Int,
 	digits : Int,
 	at : Int
-) -> Result(Float, FloatError) {
+) -> Result(Float, FloatProblem) {
 	bytes |>
 		(<<d, rest:bytes>> ? is_digit(d)) {
 			fraction(
@@ -193,7 +205,7 @@ fraction = (
 		& (<<>> ? digits > 0) {
 			decimal(negative, coefficient, significant, -digits, at)
 		}
-		& (<<>>) { Error(FloatError(offset = at, reason = "missing digits")) }
+		& (<<>>) { Error(BadText(offset = at)) }
 		& (
 			<<marker, rest:bytes>>
 			? digits > 0 && { marker == 69 || marker == 101 }
@@ -218,7 +230,7 @@ fraction = (
 					)
 				}
 		}
-		& (_) { Error(FloatError(offset = at, reason = "invalid character")) }
+		& (_) { Error(BadText(offset = at)) }
 }
 
 // The number of significant digits, not counting zeros at the start.
@@ -237,7 +249,7 @@ exponent = (
 	count : Int,
 	limit : Int,
 	at : Int
-) -> Result((Int, Int), FloatError) {
+) -> Result((Int, Int), FloatProblem) {
 	bytes |>
 		(<<d, rest:bytes>> ? is_digit(d)) {
 			next = { value > limit } |>
@@ -246,8 +258,8 @@ exponent = (
 			exponent(rest, next, count + 1, limit, at + 1)
 		}
 		& (<<>> ? count > 0) { Ok((value, at)) }
-		& (<<>>) { Error(FloatError(offset = at, reason = "missing digits")) }
-		& (_) { Error(FloatError(offset = at, reason = "invalid character")) }
+		& (<<>>) { Error(BadText(offset = at)) }
+		& (_) { Error(BadText(offset = at)) }
 }
 
 // The Float nearest to `coefficient` × 10^`exponent`.
@@ -257,14 +269,14 @@ decimal = (
 	digits : Int,
 	exponent : Int,
 	at : Int
-) -> Result(Float, FloatError) {
+) -> Result(Float, FloatProblem) {
 	sign = negative |> (True()) { sign_mask } & (False()) { 0 }
 	magnitude = digits + exponent - 1
 	{ coefficient == 0 } |>
 		(True()) { Ok(core.float_from_bits(sign)) }
 		& (False()) {
 			{ magnitude > 308 } |>
-				(True()) { Error(FloatError(offset = at, reason = "overflow")) }
+				(True()) { Error(NonFinite()) }
 				& (False()) {
 					{ magnitude < -324 } |>
 						(True()) { Ok(core.float_from_bits(sign)) }
@@ -280,14 +292,7 @@ decimal = (
 								(Ok(bits)) {
 									Ok(core.float_from_bits(sign + bits))
 								}
-								& (Error(_)) {
-									Error(
-										FloatError(
-											offset = at,
-											reason = "overflow",
-										),
-									)
-								}
+								& (Error(_)) { Error(NonFinite()) }
 						}
 				}
 		}
@@ -516,9 +521,9 @@ to_precision = (x : Float, precision : Int) -> Float {
 		}
 }
 
-_power_result = (base : Float, of : Int) -> Result(Float, ()) {
+_power_result = (base : Float, of : Int) -> Result(Float, FloatProblem) {
 	{ base == 0.0 && of < 0 } |>
-		(True()) { Error(()) }
+		(True()) { Error(ZeroDivisor()) }
 		& (False()) {
 			// Beyond 2^62 only the sign and the parity of the exponent matter.
 			limit = 4611686018427387904
@@ -539,8 +544,10 @@ _power_result = (base : Float, of : Int) -> Result(Float, ()) {
 		}
 }
 
-_square_root_result = (x : Float) -> Result(Float, ()) {
-	{ x <. 0.0 } |> (True()) { Error(()) } & (False()) { Ok(core.sqrt(x)) }
+_square_root_result = (x : Float) -> Result(Float, FloatProblem) {
+	{ x <. 0.0 } |>
+		(True()) { Error(Domain()) }
+		& (False()) { Ok(core.sqrt(x)) }
 }
 
 /// The sum of the Floats. The sum of no Floats is `0.0`. A sum that is not
@@ -557,28 +564,21 @@ product = (numbers : List(Float)) -> Float {
 	go(numbers, 1.0)
 }
 
-_divide_result = (a : Float, by : Float) -> Result(Float, ()) {
-	{ by == 0.0 } |> (True()) { Error(()) } & (False()) { Ok(a /. by) }
+_divide_result = (a : Float, by : Float) -> Result(Float, FloatProblem) {
+	{ by == 0.0 } |>
+		(True()) { Error(ZeroDivisor()) }
+		& (False()) { Ok(a /. by) }
 }
 
-_modulo_result = (a : Float, by : Float) -> Result(Float, ()) {
+_modulo_result = (a : Float, by : Float) -> Result(Float, FloatProblem) {
 	{ by == 0.0 } |>
-		(True()) { Error(()) }
+		(True()) { Error(ZeroDivisor()) }
 		& (False()) { Ok(a -. core.floor(a /. by) *. by) }
 }
 
-/// `a +. b`, as a function.
-add = (a : Float, b : Float) -> Float { a +. b }
-
-/// `a -. b`, as a function.
-subtract = (a : Float, b : Float) -> Float { a -. b }
-
-/// `a *. b`, as a function.
-multiply = (a : Float, b : Float) -> Float { a *. b }
-
-_exponential_result = (x : Float) -> Result(Float, ()) {
+_exponential_result = (x : Float) -> Result(Float, FloatProblem) {
 	{ x >. 7.09782712893383973096e2 } |>
-		(True()) { Error(()) }
+		(True()) { Error(NonFinite()) }
 		& (False()) {
 			{ x <. -.7.4513321910194110842e2 } |>
 				(True()) { Ok(0.0) }
@@ -590,15 +590,21 @@ _exponential_result = (x : Float) -> Result(Float, ()) {
 		}
 }
 
-_logarithm_result = (x : Float) -> Result(Float, ()) {
-	{ x <=. 0.0 } |> (True()) { Error(()) } & (False()) { Ok(log_positive(x)) }
+_logarithm_result = (x : Float) -> Result(Float, FloatProblem) {
+	{ x <=. 0.0 } |>
+		(True()) { Error(Domain()) }
+		& (False()) { Ok(log_positive(x)) }
 }
 
-_real_power_result = (base : Float, of : Float) -> Result(Float, ()) {
+_real_power_result = (base : Float, of : Float) -> Result(Float, FloatProblem) {
 	fractional = core.ceiling(of) -. of >. 0.0
-	{ { base <. 0.0 && fractional } || { base == 0.0 && of <. 0.0 } } |>
-		(True()) { Error(()) }
-		& (False()) { pow(base, of) }
+	{ base <. 0.0 && fractional } |>
+		(True()) { Error(Domain()) }
+		& (False()) {
+			{ base == 0.0 && of <. 0.0 } |>
+				(True()) { Error(ZeroDivisor()) }
+				& (False()) { pow(base, of) }
+		}
 }
 
 // The algorithms of `exponential`, `logarithm`, and `real_power` are those
@@ -875,7 +881,7 @@ log2_close_to_one = (x : Float) -> (Float, Float) {
 }
 
 // `base` to the power `exponent`. A negative base has a whole exponent.
-pow = (base : Float, exponent : Float) -> Result(Float, ()) {
+pow = (base : Float, exponent : Float) -> Result(Float, FloatProblem) {
 	exponent |>
 		(0.0) { Ok(1.0) }
 		& (1.0) { Ok(base) }
@@ -931,12 +937,12 @@ is_odd_whole = (x : Float) -> Bool {
 
 pow_extreme = (base : Float, exponent : Float, direction : Float) -> Result(
 	Float,
-	(),
+	FloatProblem,
 ) {
 	{
 		{ base >. 1.0 && exponent >. 0.0 } || { base <. 1.0 && exponent <. 0.0 }
 	} |>
-		(True()) { Error(()) }
+		(True()) { Error(NonFinite()) }
 		& (False()) { Ok(direction *. 0.0) }
 }
 
@@ -945,7 +951,7 @@ pow_exp2 = (
 	log_hi : Float,
 	log_lo : Float,
 	direction : Float
-) -> Result(Float, ()) {
+) -> Result(Float, FloatProblem) {
 	y_hi = without_low(exponent)
 	p_lo = { exponent -. y_hi } *. log_hi +. exponent *. log_lo
 	p_hi0 = y_hi *. log_hi
@@ -954,7 +960,7 @@ pow_exp2 = (
 		z0 >. 1024.0 ||
 			{ z0 == 1024.0 && p_lo +. 8.0085662595372944372e-17 >. z0 -. p_hi0 }
 	} |>
-		(True()) { Error(()) }
+		(True()) { Error(NonFinite()) }
 		& (False()) {
 			{ z0 <. -.1075.0 || { z0 == -.1075.0 && p_lo <=. z0 -. p_hi0 } } |>
 				(True()) { Ok(direction *. 0.0) }
@@ -1025,10 +1031,10 @@ asin_ratio = (z : Float) -> Float {
 	p /. q
 }
 
-_asin_result = (x : Float) -> Result(Float, ()) {
+_asin_result = (x : Float) -> Result(Float, FloatProblem) {
 	a = abs(x)
 	{ a >. 1.0 } |>
-		(True()) { Error(()) }
+		(True()) { Error(Domain()) }
 		& (False()) {
 			{ a == 1.0 } |>
 				(True()) { Ok(copy_sign(1.5707963267948966, x)) }
@@ -1077,10 +1083,10 @@ _asin_result = (x : Float) -> Result(Float, ()) {
 		}
 }
 
-_acos_result = (x : Float) -> Result(Float, ()) {
+_acos_result = (x : Float) -> Result(Float, FloatProblem) {
 	a = abs(x)
 	{ a >. 1.0 } |>
-		(True()) { Error(()) }
+		(True()) { Error(Domain()) }
 		& (False()) {
 			{ a == 1.0 } |>
 				(True()) {
@@ -1287,9 +1293,9 @@ atan2 = (y : Float, x : Float) -> Float {
 /// Convert degrees to radians.
 radians = (degrees : Float) -> Float { degrees *. 0.017453292519943295 }
 
-_degrees_result = (radians : Float) -> Result(Float, ()) {
+_degrees_result = (radians : Float) -> Result(Float, FloatProblem) {
 	{ abs(radians) >. 3.1375664143845866e306 } |>
-		(True()) { Error(()) }
+		(True()) { Error(NonFinite()) }
 		& (False()) { Ok(radians *. 57.29577951308232) }
 }
 
@@ -1303,7 +1309,7 @@ hypot_square = (x : Float) -> (Float, Float) {
 	(hi, lo)
 }
 
-_hypot_result = (x : Float, y : Float) -> Result(Float, ()) {
+_hypot_result = (x : Float, y : Float) -> Result(Float, FloatProblem) {
 	a = max(abs(x), abs(y))
 	b = min(abs(x), abs(y))
 	ex = core.float_to_bits(a) / mantissa_unit
@@ -1334,7 +1340,7 @@ _hypot_result = (x : Float, y : Float) -> Result(Float, ()) {
 			(hy, ly) = hypot_square(sy)
 			root = core.sqrt(ly +. lx +. hy +. hx)
 			{ factor >. 1.0 && root >. max_finite /. factor } |>
-				(True()) { Error(()) }
+				(True()) { Error(NonFinite()) }
 				& (False()) { Ok(factor *. root) }
 		}
 }
@@ -1551,7 +1557,7 @@ trig_tan = (input : Float, tail : Float, odd : Bool) -> Float {
 		}
 }
 
-_tan_result = (x : Float) -> Result(Float, ()) {
+_tan_result = (x : Float) -> Result(Float, FloatProblem) {
 	a = abs(x)
 	{ a <. 0.7853981633974483 } |>
 		(True()) {
@@ -1563,7 +1569,7 @@ _tan_result = (x : Float) -> Result(Float, ()) {
 			(n, hi, lo) = trig_reduce(a)
 			odd = n % 2 == 1
 			{ odd && abs(hi +. lo) <=. 5.562684646268003e-309 } |>
-				(True()) { Error(()) }
+				(True()) { Error(NonFinite()) }
 				& (False()) {
 					v = trig_tan(hi, lo, odd)
 					Ok({ sign_bit(x) } |> (True()) { -.v } & (False()) { v })
@@ -1575,141 +1581,139 @@ _tan_result = (x : Float) -> Result(Float, ()) {
 /// more digits, and then an optional exponent: `e` or `E`, an optional `-`
 /// or `+`, and one or more digits. The result is the nearest Float, with
 /// ties to even, worked out with exact integers. Text that is not in this
-/// form, or a number too big for a Float, raises `FloatError`, which gives
-/// the offset and the reason. A number too small for a Float gives `0.0`
+/// form raises `BadText` with the byte offset, and a number too big for a
+/// Float raises `NonFinite`. A number too small for a Float gives `0.0`
 /// with its sign.
 ///
 /// ```i
-/// fail.catch(() { float.parse("1.5") })      // Ok(1.5)
+/// fail.catch(() { float.parse("1.5") })  // Ok(1.5)
 /// fail.catch(() { float.parse("-2.0e-3") })  // Ok(-0.002)
-/// fail.catch(() { float.parse("1") })        // Error(FloatError(offset = 1, reason = "missing point"))
+/// fail.catch(() { float.parse("1") })  // Error(FloatError(input = "1", operation = "parse", reason = BadText(offset = 1)))
 /// ```
-///
-/// Reports failure through `Fail(FloatError)`.
-parse = (text : String) -> Float { fail.from_result(_parse_result(text)) }
+parse = (text : String) -> Float { checked("parse", text, _parse_result(text)) }
 
 /// `base` to the power of a whole number. A negative exponent gives the
-/// inverse: `power(2.0, -1)` is `0.5`. `0.0` with a negative exponent, and a
-/// result too big for a Float, raise `()`, because the operation itself
-/// names the domain and there is no input position to report. The result is
-/// within one unit in the last place of the exact power, and exact when the
-/// exact power is a Float.
+/// inverse: `power(2.0, -1)` is `0.5`. `0.0` with a negative exponent raises
+/// `ZeroDivisor`, and a result too big for a Float raises `NonFinite`. The
+/// result is within one unit in the last place of the exact power, and exact
+/// when the exact power is a Float.
 ///
 /// ```i
 /// fail.catch(() { float.power(2.0, 10) })  // Ok(1024.0)
 /// fail.catch(() { float.power(-.2.0, -1) })  // Ok(-.0.5)
 /// ```
-///
-/// Reports failure through `Fail(())`.
 power = (base : Float, of : Int) -> Float {
-	fail.from_result(_power_result(base, of))
+	checked("power", core.inspect((base, of)), _power_result(base, of))
 }
 
-/// The square root. A negative number raises `()`, because the operation
-/// itself names the domain and there is no input position to report.
+/// The square root. A negative number raises `Domain`.
 ///
 /// ```i
-/// fail.catch(() { float.square_root(4.0) })   // Ok(2.0)
-/// fail.catch(() { float.square_root(-.1.0) })  // Error(())
+/// fail.catch(() { float.square_root(4.0) })  // Ok(2.0)
+/// fail.catch(() { float.square_root(-.1.0) })  // Error(FloatError(input = "-1.0", operation = "square_root", reason = Domain))
 /// ```
-///
-/// Reports failure through `Fail(())`.
-square_root = (x : Float) -> Float { fail.from_result(_square_root_result(x)) }
+square_root = (x : Float) -> Float {
+	checked("square_root", core.inspect(x), _square_root_result(x))
+}
 
-/// `a /. by`, raising `()` when `by` is `0.0`, because the operation itself
-/// names the domain and there is no input position to report.
+/// `a /. by`. A divisor of `0.0` raises `ZeroDivisor`.
 ///
-/// Reports failure through `Fail(())`.
+/// ```i
+/// fail.catch(() { float.divide(1.0, 4.0) })  // Ok(0.25)
+/// ```
 divide = (a : Float, by : Float) -> Float {
-	fail.from_result(_divide_result(a, by))
+	checked("divide", core.inspect((a, by)), _divide_result(a, by))
 }
 
 /// The remainder of `a` divided by `by`, rounded down, with the sign of
-/// `by`, raising `()` when `by` is `0.0`, because the operation itself names
-/// the domain and there is no input position to report.
+/// `by`. A divisor of `0.0` raises `ZeroDivisor`.
 ///
 /// ```i
 /// fail.catch(() { float.modulo(13.3, 3.3) })  // Ok(0.10000000000000053)
 /// ```
-///
-/// Reports failure through `Fail(())`.
 modulo = (a : Float, by : Float) -> Float {
-	fail.from_result(_modulo_result(a, by))
+	checked("modulo", core.inspect((a, by)), _modulo_result(a, by))
 }
 
-/// `e` to the power `x`. A result too big for a Float raises `()`; that is
-/// for `x` greater than about 709.78. The operation itself names the domain
-/// and there is no input position to report.
+/// `e` to the power `x`. A result too big for a Float raises `NonFinite`;
+/// that is for `x` greater than about 709.78.
 ///
 /// ```i
 /// fail.catch(() { float.exponential(1.0) })  // Ok(2.718281828459045)
 /// ```
-///
-/// Reports failure through `Fail(())`.
-exponential = (x : Float) -> Float { fail.from_result(_exponential_result(x)) }
+exponential = (x : Float) -> Float {
+	checked("exponential", core.inspect(x), _exponential_result(x))
+}
 
-/// The natural logarithm (base `e`). `0.0` and negative numbers raise `()`,
-/// because the operation itself names the domain and there is no input
-/// position to report.
+/// The natural logarithm (base `e`). `0.0` and negative numbers raise
+/// `Domain`.
 ///
 /// ```i
 /// fail.catch(() { float.logarithm(1.0) })  // Ok(0.0)
-/// fail.catch(() { float.logarithm(0.0) })  // Error(())
+/// fail.catch(() { float.logarithm(0.0) })  // Error(FloatError(input = "0.0", operation = "logarithm", reason = Domain))
 /// ```
-///
-/// Reports failure through `Fail(())`.
-logarithm = (x : Float) -> Float { fail.from_result(_logarithm_result(x)) }
+logarithm = (x : Float) -> Float {
+	checked("logarithm", core.inspect(x), _logarithm_result(x))
+}
 
-/// `base` to the power `of`, for any Float exponent. A negative base with
-/// an exponent that is not a whole number, `0.0` with a negative exponent,
-/// and a result too big for a Float raise `()`, because the operation itself
-/// names the domain and there is no input position to report. The result is
-/// within one unit in the last place of the exact power.
+/// `base` to the power `of`, for any Float exponent. A negative base with an
+/// exponent that is not a whole number raises `Domain`, `0.0` with a
+/// negative exponent raises `ZeroDivisor`, and a result too big for a Float
+/// raises `NonFinite`. The result is within one unit in the last place of
+/// the exact power.
 ///
 /// ```i
 /// fail.catch(() { float.real_power(16.0, 0.5) })  // Ok(4.0)
-/// fail.catch(() { float.real_power(-.8.0, 1.0 /. 3.0) })  // Error(())
+/// fail.catch(() { float.real_power(-.8.0, 1.0 /. 3.0) })  // Error(FloatError(input = "(-8.0, 0.3333333333333333)", operation = "real_power", reason = Domain))
 /// ```
-///
-/// Reports failure through `Fail(())`.
 real_power = (base : Float, of : Float) -> Float {
-	fail.from_result(_real_power_result(base, of))
+	checked(
+		"real_power",
+		core.inspect((base, of)),
+		_real_power_result(base, of),
+	)
 }
 
-/// The arcsine in radians; inputs outside [-1, 1] raise `()`, because the
-/// operation itself names the domain and there is no input position to
-/// report.
+/// The arcsine in radians. An input outside [-1, 1] raises `Domain`.
 ///
-/// Reports failure through `Fail(())`.
-asin = (x : Float) -> Float { fail.from_result(_asin_result(x)) }
+/// ```i
+/// fail.catch(() { float.asin(1.0) })  // Ok(1.5707963267948966)
+/// ```
+asin = (x : Float) -> Float {
+	checked("asin", core.inspect(x), _asin_result(x))
+}
 
-/// The arccosine in radians; inputs outside [-1, 1] raise `()`, because the
-/// operation itself names the domain and there is no input position to
-/// report.
+/// The arccosine in radians. An input outside [-1, 1] raises `Domain`.
 ///
-/// Reports failure through `Fail(())`.
-acos = (x : Float) -> Float { fail.from_result(_acos_result(x)) }
+/// ```i
+/// fail.catch(() { float.acos(1.0) })  // Ok(0.0)
+/// ```
+acos = (x : Float) -> Float {
+	checked("acos", core.inspect(x), _acos_result(x))
+}
 
-/// Convert radians to degrees, returning an error if the result overflows.
-/// The operation itself names the domain and there is no input position to
-/// report, so the error is `()`.
+/// Radians to degrees. A result too big for a Float raises `NonFinite`.
 ///
-/// Reports failure through `Fail(())`.
+/// ```i
+/// fail.catch(() { float.degrees(float.pi) })  // Ok(180.0)
+/// ```
 degrees = (radians : Float) -> Float {
-	fail.from_result(_degrees_result(radians))
+	checked("degrees", core.inspect(radians), _degrees_result(radians))
 }
 
-/// The Euclidean length of (x, y), returning an error on overflow. The
-/// operation itself names the domain and there is no input position to
-/// report, so the error is `()`.
+/// The Euclidean length of (x, y). A result too big for a Float raises
+/// `NonFinite`.
 ///
-/// Reports failure through `Fail(())`.
+/// ```i
+/// fail.catch(() { float.hypot(3.0, 4.0) })  // Ok(5.0)
+/// ```
 hypot = (x : Float, y : Float) -> Float {
-	fail.from_result(_hypot_result(x, y))
+	checked("hypot", core.inspect((x, y)), _hypot_result(x, y))
 }
 
-/// Tangent of an angle in radians. A pole raises `()`, because the operation
-/// itself names the domain and there is no input position to report.
+/// Tangent of an angle in radians. A pole raises `NonFinite`.
 ///
-/// Reports failure through `Fail(())`.
-tan = (x : Float) -> Float { fail.from_result(_tan_result(x)) }
+/// ```i
+/// fail.catch(() { float.tan(0.0) })  // Ok(0.0)
+/// ```
+tan = (x : Float) -> Float { checked("tan", core.inspect(x), _tan_result(x)) }

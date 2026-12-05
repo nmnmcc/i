@@ -103,7 +103,7 @@ test("folds", () {
 		}) ==
 			Some((4, 7)),
 	)
-	assert(result.unwrap(Ok(1), 50) == 1)
+	assert(result.unwrap(Ok(1), default = 50) == 1)
 })
 
 // Decision 7: a service argument and a parameter of a parameter are hidden.

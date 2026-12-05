@@ -1,5 +1,5 @@
 //! The commands for packages: `i new`, `i add`, `i remove`,
-//! `i update`, `i publish`, and `i deps`.
+//! `i update`, `i publish`, `i interface`, and `i deps`.
 //!
 //! These are tools, not rules of the language. `i.toml` is changed with
 //! `toml_edit`, so its formatting and comments are kept, and then the
@@ -83,6 +83,26 @@ pub enum PackageCommand {
         #[arg(long, default_value = ".")]
         project: PathBuf,
     },
+    /// Write the public interface of the package to a file, with the
+    /// stability mark of each export; or compare the package with such a
+    /// file, and say the version step that the changes need. The comparison
+    /// is the one of `i publish`. Nothing in the package is changed.
+    Interface {
+        /// With no `--against`: the version of the package now, as `1.0.0`.
+        /// With `--against`: the next version, which must be a big enough
+        /// step from the version of the file.
+        #[arg(long, required_unless_present = "against")]
+        version: Option<String>,
+        /// An interface file written by `i interface`, to compare with.
+        #[arg(long, conflicts_with = "output")]
+        against: Option<PathBuf>,
+        /// The file to write; by default the interface goes to the standard
+        /// output.
+        #[arg(long)]
+        output: Option<PathBuf>,
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+    },
     /// Print the packages that the program uses, and the host services and
     /// external functions that each one can use.
     Deps {
@@ -111,6 +131,17 @@ pub fn run(command: PackageCommand) -> Result<ExitCode> {
             dry_run,
             project,
         } => publish(&project, &version, dry_run),
+        PackageCommand::Interface {
+            version,
+            against,
+            output,
+            project,
+        } => interface(
+            &project,
+            version.as_deref(),
+            against.as_deref(),
+            output.as_deref(),
+        ),
         PackageCommand::Deps { project, target } => {
             deps(&project, target.map(ilang_wasm::Target::from))
         }
@@ -1208,15 +1239,7 @@ fn compare_with(
     version: Version,
     now: &Interface,
 ) -> Result<()> {
-    let earlier = earlier_interface(project, tag)?;
-    let step = if version.major > previous.major {
-        Step::Major
-    } else if version.minor > previous.minor {
-        Step::Minor
-    } else {
-        Step::Patch
-    };
-    let (needed, why) = match &earlier {
+    let (needed, why) = match earlier_interface(project, tag)? {
         None => {
             outln!("ok: {tag} has no package here, so there is nothing to compare with");
             return Ok(());
@@ -1229,33 +1252,41 @@ fn compare_with(
             )
         }
         Some(Ok(old)) => {
-            let diff = Diff::new(old, now)?;
+            let diff = Diff::new(&old, now)?;
             diff.print(tag);
             diff.version_step()
         }
     };
+    check_step(tag, previous, version, needed, why)
+}
+
+/// Fails when `version` is not a big enough step from `previous` (the
+/// version of `since`) for changes that need a `needed` step, for the
+/// reason `why`.
+fn check_step(
+    since: &str,
+    previous: Version,
+    version: Version,
+    needed: Step,
+    why: &str,
+) -> Result<()> {
+    let step = if version.major > previous.major {
+        Step::Major
+    } else if version.minor > previous.minor {
+        Step::Minor
+    } else {
+        Step::Patch
+    };
     if step < needed {
-        let least = match needed {
-            Step::Major => Version {
-                major: previous.major + 1,
-                minor: 0,
-                patch: 0,
-            },
-            Step::Minor => Version {
-                major: previous.major,
-                minor: previous.minor + 1,
-                patch: 0,
-            },
-            Step::Patch => previous,
-        };
         bail!(
-            "{why} since {tag}, so the version must be a new {} version, at least {least}; {version} is a {} version",
+            "{why} since {since}, so the version must be a new {} version, at least {}; {version} is a {} version",
             needed.name(),
+            needed.least(previous),
             step.name()
         );
     }
     outln!(
-        "ok: {why} since {tag}, and {version} is a new {} version",
+        "ok: {why} since {since}, and {version} is a new {} version",
         step.name()
     );
     Ok(())
@@ -1274,6 +1305,26 @@ impl Step {
             Step::Patch => "patch",
             Step::Minor => "minor",
             Step::Major => "major",
+        }
+    }
+
+    /// The first version after `previous` that is a step this big.
+    fn least(self, previous: Version) -> Version {
+        match self {
+            Step::Major => Version {
+                major: previous.major + 1,
+                minor: 0,
+                patch: 0,
+            },
+            Step::Minor => Version {
+                major: previous.major,
+                minor: previous.minor + 1,
+                patch: 0,
+            },
+            Step::Patch => Version {
+                patch: previous.patch + 1,
+                ..previous
+            },
         }
     }
 }
@@ -1372,6 +1423,368 @@ fn earlier_interface(project: &Path, tag: &str) -> Result<Option<Result<Interfac
     Ok(Some(interface_of(&dir, false)?))
 }
 
+// ---- i interface ----
+
+/// The form of an interface file. A file of another form is not read: it
+/// is refused with its form, never compared as a change. Raise it when what
+/// an entry holds changes, such as the fingerprint of a macro.
+const INTERFACE_FORMAT: u32 = 1;
+
+/// An interface file: the interface of a package at a version, with the
+/// facts that the comparison of `i publish` uses, so that a later version is
+/// compared with it as with an earlier tag.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct InterfaceFile {
+    format: u32,
+    /// The version of `i` that wrote the file.
+    compiler: String,
+    package: String,
+    version: String,
+    entries: BTreeMap<String, SavedEntry>,
+}
+
+/// An [`Entry`] in a file. A named type is written as `builtin:Name` or
+/// `nominal:<canonical name>`.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedEntry {
+    shown: String,
+    canonical: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stability: Option<Mark>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scheme: Option<SavedScheme>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alias: Option<serde_json::Value>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedScheme {
+    import: String,
+    scheme: serde_json::Value,
+}
+
+/// `i interface`: writes the interface of the package, or compares the
+/// package with an interface file.
+fn interface(
+    project: &Path,
+    version: Option<&str>,
+    against: Option<&Path>,
+    output: Option<&Path>,
+) -> Result<ExitCode> {
+    let version = version.map(read_version).transpose()?;
+    let manifest: DocumentMut = std::fs::read_to_string(project.join("i.toml"))
+        .with_context(|| format!("there is no package in `{}`", project.display()))?
+        .parse()?;
+    let name = manifest
+        .get("name")
+        .and_then(Item::as_str)
+        .ok_or_else(|| anyhow!("the package has no name in its i.toml"))?
+        .to_string();
+    let now = interface_of(project, false)?
+        .map_err(|e| e.context("the interface of the package could not be worked out"))?;
+    let Some(file) = against else {
+        let version = version.ok_or_else(|| anyhow!("give the version with --version"))?;
+        let text = interface_text(&name, version, &now)?;
+        match output {
+            Some(path) => {
+                std::fs::write(path, text)
+                    .with_context(|| format!("`{}` could not be written", path.display()))?;
+                outln!(
+                    "wrote the interface of {name} {version} to {}",
+                    path.display()
+                );
+            }
+            None => outln!("{}", text.trim_end()),
+        }
+        return Ok(ExitCode::SUCCESS);
+    };
+    let (saved, previous, old) = read_interface(file)?;
+    if saved != name {
+        bail!(
+            "`{}` is the interface of the package {saved}, not of {name}",
+            file.display()
+        );
+    }
+    let since = previous.to_string();
+    let diff = Diff::new(&old, &now)?;
+    diff.print(&since);
+    let (needed, why) = diff.version_step();
+    match version {
+        Some(version) if version <= previous => {
+            bail!("the version {version} must be newer than {previous}, the version of the file")
+        }
+        Some(version) => check_step(&since, previous, version, needed, why)?,
+        None if needed == Step::Patch => outln!(
+            "{why} since {since}, so a new patch version is enough: {}",
+            needed.least(previous)
+        ),
+        None => outln!(
+            "{why} since {since}, so the next version must be a new {} version, at least {}",
+            needed.name(),
+            needed.least(previous)
+        ),
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn read_version(text: &str) -> Result<Version> {
+    parse_version(text.strip_prefix('v').unwrap_or(text))
+        .ok_or_else(|| anyhow!("`{text}` is not a version `major.minor.patch`"))
+}
+
+/// The name of a named type in an interface file.
+fn saved_type_name(t: TypeRef, names: &[String]) -> String {
+    match t {
+        TypeRef::Builtin(b) => format!("builtin:{}", b.name()),
+        TypeRef::Custom(id) => format!("nominal:{}", names[id.0 as usize]),
+    }
+}
+
+/// The interface file of the package `name` at `version`.
+fn interface_text(name: &str, version: Version, interface: &Interface) -> Result<String> {
+    let wire = |text: String| -> Result<serde_json::Value> {
+        serde_json::from_str(&text).context("internal compiler error: a type is not JSON")
+    };
+    let mut entries = BTreeMap::new();
+    for (key, entry) in interface {
+        let scheme = match &entry.scheme {
+            Some((scheme, names, import)) => Some(SavedScheme {
+                import: import.clone(),
+                scheme: wire(scheme.text_with(&mut |t| saved_type_name(t, names)))?,
+            }),
+            None => None,
+        };
+        let alias = match &entry.alias {
+            Some((alias, names)) => {
+                Some(wire(alias.text_with(&mut |t| saved_type_name(t, names)))?)
+            }
+            None => None,
+        };
+        entries.insert(
+            key.clone(),
+            SavedEntry {
+                shown: entry.shown.clone(),
+                canonical: entry.canonical.clone(),
+                stability: entry.stability.clone(),
+                scheme,
+                alias,
+            },
+        );
+    }
+    let file = InterfaceFile {
+        format: INTERFACE_FORMAT,
+        compiler: env!("CARGO_PKG_VERSION").to_string(),
+        package: name.to_string(),
+        version: version.to_string(),
+        entries,
+    };
+    Ok(serde_json::to_string_pretty(&file)? + "\n")
+}
+
+/// Reads an interface file: the package, its version, and its interface.
+/// The types of the interface are read together, so that a type variable
+/// that several exports share is one variable again.
+fn read_interface(path: &Path) -> Result<(String, Version, Interface)> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("`{}` could not be read", path.display()))?;
+    let bad = || {
+        format!(
+            "`{}` is not an interface file of `i interface`",
+            path.display()
+        )
+    };
+    let file: InterfaceFile = serde_json::from_str(&text).with_context(bad)?;
+    if file.format != INTERFACE_FORMAT {
+        bail!(
+            "`{}` is an interface file of the form {}; this `i` reads the form {INTERFACE_FORMAT}",
+            path.display(),
+            file.format
+        );
+    }
+    let version = read_version(&file.version).with_context(bad)?;
+    let mut names: Vec<String> = Vec::new();
+    let mut ids: BTreeMap<String, hir::TypeId> = BTreeMap::new();
+    let mut type_ref = |text: &str| -> Option<TypeRef> {
+        if let Some(name) = text.strip_prefix("builtin:") {
+            return hir::BuiltinType::ALL
+                .into_iter()
+                .find(|b| b.name() == name)
+                .map(TypeRef::Builtin);
+        }
+        let name = text.strip_prefix("nominal:")?;
+        let id = *ids.entry(name.to_string()).or_insert_with(|| {
+            names.push(name.to_string());
+            hir::TypeId(names.len() as u32 - 1)
+        });
+        Some(TypeRef::Custom(id))
+    };
+    let mut schemes = ilang_check::types::SchemeEnvironment::default();
+    let mut read = Vec::new();
+    for (key, saved) in file.entries {
+        let scheme = match &saved.scheme {
+            Some(s) => Some((
+                schemes
+                    .read(&s.scheme.to_string(), &mut type_ref)
+                    .map_err(|e| anyhow!("{e}"))
+                    .with_context(|| format!("the type of {key} could not be read"))
+                    .with_context(bad)?,
+                s.import.clone(),
+            )),
+            None => None,
+        };
+        let alias = match &saved.alias {
+            Some(a) => Some(
+                ilang_check::types::AliasArtifact::from_text(&a.to_string(), &mut type_ref)
+                    .map_err(|e| anyhow!("{e}"))
+                    .with_context(|| format!("the alias {key} could not be read"))
+                    .with_context(bad)?,
+            ),
+            None => None,
+        };
+        read.push((key, saved, scheme, alias));
+    }
+    let names = std::sync::Arc::new(names);
+    let interface = read
+        .into_iter()
+        .map(|(key, saved, scheme, alias)| {
+            let entry = Entry {
+                shown: saved.shown,
+                canonical: saved.canonical,
+                alias: alias.map(|a| (a, names.clone())),
+                scheme: scheme.map(|(s, import)| (s, names.clone(), import)),
+                stability: saved.stability,
+            };
+            (key, entry)
+        })
+        .collect();
+    Ok((file.package, version, interface))
+}
+
+// ---- Stability marks ----
+
+/// A stability mark, written in the documentation of a module (`////`) or
+/// of an item (`///`) as
+/// `Stability: stable. Since: 1.0.0.` or
+/// `Stability: experimental. Since: 1.0.0. Tracking: docs/design/x.md#part.`
+/// (the stability policy of `docs/design/std-v3.md`). Where marks must be is
+/// checked by the standard library's own check; here they are only read.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct Mark {
+    level: Level,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    since: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tracking: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Level {
+    Stable,
+    Experimental,
+}
+
+/// The mark in the lines `doc` of a documentation comment, if it has one.
+fn mark_in(doc: &[String], whose: &str) -> Result<Option<Mark>> {
+    let mut marks = doc
+        .iter()
+        .map(|line| line.trim())
+        .filter(|line| line.starts_with("Stability:"));
+    let Some(line) = marks.next() else {
+        return Ok(None);
+    };
+    if marks.next().is_some() {
+        bail!("{whose} has more than one stability mark");
+    }
+    read_mark(line).map(Some).ok_or_else(|| {
+        anyhow!(
+            "the stability mark of {whose} is not `Stability: stable.` or `Stability: experimental.`, with `Since: X.Y.Z.` and `Tracking: path.` after it: `{line}`"
+        )
+    })
+}
+
+fn read_mark(line: &str) -> Option<Mark> {
+    let mut words = line.strip_prefix("Stability:")?.split_whitespace();
+    let level = match words.next()? {
+        "stable." => Level::Stable,
+        "experimental." => Level::Experimental,
+        _ => return None,
+    };
+    let mut mark = Mark {
+        level,
+        since: None,
+        tracking: None,
+    };
+    while let Some(key) = words.next() {
+        let value = words.next()?.strip_suffix('.')?.to_string();
+        let place = match key {
+            "Since:" => &mut mark.since,
+            "Tracking:" => &mut mark.tracking,
+            _ => return None,
+        };
+        if place.replace(value).is_some() {
+            return None;
+        }
+    }
+    Some(mark)
+}
+
+/// The name that a top-level item defines, if it defines one by its name.
+fn item_name(item: &ilang_syntax::ast::Item) -> Option<&str> {
+    use ilang_syntax::ast::{ItemKind, PatternKind};
+    match &item.kind {
+        ItemKind::TypeDef(t) => Some(t.name.name.as_str()),
+        ItemKind::Bind(b) => match &b.pattern.kind {
+            PatternKind::Var(name) => Some(name.as_str()),
+            PatternKind::Typed { binder, .. } => Some(binder.name.as_str()),
+            _ => None,
+        },
+        ItemKind::Decl { name, .. } => Some(name.name.as_str()),
+        ItemKind::Macro { .. } => None,
+    }
+}
+
+/// Gives each export of `out` its stability mark: the mark of its item, or
+/// else the mark of its module.
+fn stability_marks(
+    graph: &PackageGraph,
+    parsed_modules: &[ilang_check::Parsed],
+    out: &mut Interface,
+) -> Result<()> {
+    let mut modules = BTreeMap::new();
+    for parsed in parsed_modules {
+        if Some(parsed.package) != graph.root || parsed.kind != ModuleKind::Src {
+            continue;
+        }
+        let path = inner_path(&parsed.path);
+        let module = mark_in(&parsed.ast.doc, &format!("the module {}", parsed.path))?;
+        let mut items = BTreeMap::new();
+        for item in &parsed.ast.items {
+            if let Some(name) = item_name(item)
+                && let Some(mark) = mark_in(&item.doc, &format!("{path}.{name}"))?
+            {
+                items.insert(name, mark);
+            }
+        }
+        modules.insert(path, (module, items));
+    }
+    for (key, entry) in out.iter_mut() {
+        let Some((kind, item)) = key.split_once(' ') else {
+            continue;
+        };
+        if !matches!(kind, "value" | "type" | "constructors" | "macro") {
+            continue;
+        }
+        let Some((path, name)) = item.rsplit_once('.') else {
+            continue;
+        };
+        if let Some((module, items)) = modules.get(path) {
+            entry.stability = items.get(name).or(module.as_ref()).cloned();
+        }
+    }
+    Ok(())
+}
+
 // ---- The public interface ----
 
 /// One part of the public interface: how it is shown, and its canonical
@@ -1395,6 +1808,17 @@ struct Entry {
         std::sync::Arc<Vec<String>>,
         String,
     )>,
+    /// The stability mark of an export: its own, or the one of its
+    /// module. What the host must give is no export and has none.
+    stability: Option<Mark>,
+}
+
+impl Entry {
+    fn stable(&self) -> bool {
+        self.stability
+            .as_ref()
+            .is_some_and(|mark| mark.level == Level::Stable)
+    }
 }
 
 /// The public interface of the `src/` modules of a package: for each
@@ -1413,22 +1837,37 @@ struct Entry {
 /// of `i/io`, as `host "namespace"` with the fields of its constructor.
 type Interface = BTreeMap<String, Entry>;
 
-/// The interface of the package in `dir`, checked without its tests. The
-/// outer error is a problem of the tool; the inner one says that the
-/// package does not check.
 /// An unrestricted transformer can inspect syntax and call compile-time code.
 /// Its ordinary function type cannot prove client compatibility. Fingerprint
-/// the defining module and import closure, including module initializers.
-fn macro_contracts(graph: &PackageGraph, out: &mut Interface) -> Result<()> {
-    let (parsed_modules, _) = ilang_check::parse(graph);
-    for parsed in &parsed_modules {
+/// the defining module and import closure, including module initializers:
+/// the code that compile time can run. Each module is put in by
+/// [`macro_syntax`], so that a change no client can see is no change.
+/// The syntax of a module that decides what a macro expands to: its tree,
+/// written in the Lisp surface, with no comment, no documentation and no
+/// position. Two sources that differ only in comments, documentation or
+/// layout give the same text.
+fn macro_syntax(ast: &ilang_syntax::ast::Module) -> String {
+    let mut ast = ast.clone();
+    ast.doc.clear();
+    for item in &mut ast.items {
+        item.doc.clear();
+    }
+    ilang_syntax::deep::deep(|| ilang_syntax::rows::to_lisp(&ast))
+}
+
+fn macro_contracts(
+    graph: &PackageGraph,
+    parsed_modules: &[ilang_check::Parsed],
+    out: &mut Interface,
+) -> Result<()> {
+    for parsed in parsed_modules {
         if Some(parsed.package) != graph.root || parsed.kind != ModuleKind::Src {
             continue;
         }
         let lisp = graph.sources.get(parsed.source).display.ends_with(".is");
         let definitions = ilang_syntax::lisp::expansion::definitions(&parsed.ast, lisp)
             .map_err(|_| anyhow!("invalid macro interface"))?;
-        let closure = ilang_macro::prepare::import_closure(graph, &parsed_modules, parsed.source)
+        let closure = ilang_macro::prepare::import_closure(graph, parsed_modules, parsed.source)
             .map_err(|ds| problems(graph, &ds))?;
         let files = closure
             .iter()
@@ -1437,7 +1876,7 @@ fn macro_contracts(graph: &PackageGraph, out: &mut Interface) -> Result<()> {
                 ilang_package::lock::PackageFile {
                     path: format!("{identity:?}/{}", inner_path(&module.path)),
                     kind: ilang_package::lock::FileKind::Regular,
-                    bytes: graph.sources.get(module.source).text.as_bytes().to_vec(),
+                    bytes: macro_syntax(&module.ast).into_bytes(),
                 }
             })
             .collect::<Vec<_>>();
@@ -1465,6 +1904,7 @@ fn macro_contracts(graph: &PackageGraph, out: &mut Interface) -> Result<()> {
             out.insert(
                 format!("macro {}.{}", inner_path(&parsed.path), definition.name),
                 Entry {
+                    stability: None,
                     shown: contract.clone(),
                     canonical: contract,
                     alias: None,
@@ -1476,6 +1916,9 @@ fn macro_contracts(graph: &PackageGraph, out: &mut Interface) -> Result<()> {
     Ok(())
 }
 
+/// The interface of the package in `dir`, checked without its tests. The
+/// outer error is a problem of the tool; the inner one says that the
+/// package does not check.
 fn interface_of(dir: &Path, write_lock: bool) -> Result<Result<Interface>> {
     let (mut graph, mut diags) = ilang_package::load_with(
         dir,
@@ -1561,6 +2004,7 @@ fn interface_of(dir: &Path, write_lock: bool) -> Result<Result<Interface>> {
             out.insert(
                 format!("value {path}.{}", d.name),
                 Entry {
+                    stability: None,
                     shown: format!("{import}{ty}"),
                     canonical: format!("{import}{canonical}"),
                     alias: None,
@@ -1607,6 +2051,7 @@ fn interface_of(dir: &Path, write_lock: bool) -> Result<Result<Interface>> {
             out.insert(
                 format!("type {path}.{}", def.name),
                 Entry {
+                    stability: None,
                     shown: match typed.alias_types.get(&t) {
                         Some(body) => shown.completed_head(body),
                         None => shown.head(),
@@ -1633,6 +2078,7 @@ fn interface_of(dir: &Path, write_lock: bool) -> Result<Result<Interface>> {
                 out.insert(
                     format!("constructors {path}.{}", def.name),
                     Entry {
+                        stability: None,
                         shown: all(&shown),
                         canonical: all(&canonical),
                         alias: None,
@@ -1647,6 +2093,7 @@ fn interface_of(dir: &Path, write_lock: bool) -> Result<Result<Interface>> {
         out.insert(
             key,
             Entry {
+                stability: None,
                 shown: join(shown),
                 canonical: join(canonical),
                 alias: None,
@@ -1654,7 +2101,9 @@ fn interface_of(dir: &Path, write_lock: bool) -> Result<Result<Interface>> {
             },
         );
     }
-    macro_contracts(&graph, &mut out)?;
+    let (parsed_modules, _) = ilang_check::parse(&graph);
+    macro_contracts(&graph, &parsed_modules, &mut out)?;
+    stability_marks(&graph, &parsed_modules, &mut out)?;
     Ok(Ok(out))
 }
 
@@ -1936,12 +2385,15 @@ impl<'a> TypeShow<'a> {
     }
 }
 
-/// The differences between two interfaces, by their canonical forms.
+/// The differences between two interfaces, by their canonical forms, and
+/// the exports in both that lost or got a stable mark.
 struct Diff {
     removed: Vec<(String, Entry)>,
     changed: Vec<(String, Entry, Entry)>,
     representation: Vec<(String, Entry, Entry)>,
     added: Vec<(String, Entry)>,
+    no_longer_stable: Vec<(String, Entry)>,
+    now_stable: Vec<(String, Entry)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2005,8 +2457,12 @@ impl Diff {
             (Step::Major, "something was removed or changed")
         } else if !self.representation.is_empty() {
             (Step::Major, "an interface representation changed")
+        } else if !self.no_longer_stable.is_empty() {
+            (Step::Major, "an export is no longer stable")
         } else if !self.added.is_empty() {
             (Step::Minor, "something was added")
+        } else if !self.now_stable.is_empty() {
+            (Step::Minor, "an export is now stable")
         } else {
             (Step::Patch, "nothing changed")
         }
@@ -2018,6 +2474,8 @@ impl Diff {
             changed: Vec::new(),
             representation: Vec::new(),
             added: Vec::new(),
+            no_longer_stable: Vec::new(),
+            now_stable: Vec::new(),
         };
         let mut correspondences: Vec<Vec<Vec<(usize, usize)>>> = Vec::new();
         let mut correspondence_keys = Vec::new();
@@ -2124,6 +2582,11 @@ impl Diff {
                     } else if !equal {
                         d.changed.push((k.clone(), v.clone(), n.clone()))
                     }
+                    if v.stable() && !n.stable() {
+                        d.no_longer_stable.push((k.clone(), n.clone()));
+                    } else if !v.stable() && n.stable() {
+                        d.now_stable.push((k.clone(), n.clone()));
+                    }
                 }
             }
         }
@@ -2146,6 +2609,8 @@ impl Diff {
             && self.changed.is_empty()
             && self.representation.is_empty()
             && self.added.is_empty()
+            && self.no_longer_stable.is_empty()
+            && self.now_stable.is_empty()
         {
             outln!("the public interface is the same as in {tag}");
             return;
@@ -2171,6 +2636,12 @@ impl Diff {
         }
         for (k, v) in &self.added {
             outln!("  added {k}: {}", v.shown);
+        }
+        for (k, v) in &self.no_longer_stable {
+            outln!("  no longer stable {k}: {}", v.shown);
+        }
+        for (k, v) in &self.now_stable {
+            outln!("  now stable {k}: {}", v.shown);
         }
     }
 }
@@ -2424,6 +2895,8 @@ mod value_type_interfaces {
             changed: vec![],
             representation: vec![("value api.f".into(), entry.clone(), entry)],
             added: vec![],
+            no_longer_stable: vec![],
+            now_stable: vec![],
         };
         assert_eq!(
             diff.version_step(),
@@ -2780,6 +3253,89 @@ mod value_type_interfaces {
         assert!(Diff::new(&a, &b).unwrap().changed.is_empty());
         let reordered = interface("(a, b)\nmake = (f) { (f, f) }\n(b, a) = make((x) { x })\n");
         assert!(Diff::new(&a, &reordered).unwrap().changed.is_empty());
+    }
+
+    /// The interface as an interface file of `i interface` gives, read
+    /// again.
+    fn saved(interface: &Interface) -> Interface {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("interface.json");
+        let version = Version {
+            major: 1,
+            minor: 0,
+            patch: 0,
+        };
+        fs::write(&path, interface_text("app", version, interface).unwrap()).unwrap();
+        let (name, read, saved) = read_interface(&path).unwrap();
+        assert_eq!((name.as_str(), read), ("app", version));
+        saved
+    }
+
+    /// Read from its file, an interface is compared as it was: its shared
+    /// variables, record schemes and record aliases too, on either side.
+    #[test]
+    fn a_saved_interface_compares_as_the_interface_it_was() {
+        let sources = [
+            "(a, b)\nmake = (f) { (f, f) }\n(a, b) = make((x) { x })\n",
+            "(f)\nf = <Old, Keep, K, V>(r : (item = Old, keep = Keep), key : K, value : V) -> (item = V, keep = Keep) { (..r, item = value) }",
+            "(\n\tPoint\n\tmove\n)\nPoint = { (x = Int, y = Int) }\nmove = (p : Point) { (x = p.x + 1, y = p.y) }\n",
+            "(\n\tT\n)\nT(A, B) = { (a = A, b = B) }",
+        ];
+        for source in sources {
+            let now = interface(source);
+            let read = saved(&now);
+            assert_eq!(
+                read.keys().collect::<Vec<_>>(),
+                now.keys().collect::<Vec<_>>()
+            );
+            for (old, new) in [(&read, &now), (&now, &read), (&read, &read)] {
+                let diff = Diff::new(old, new).unwrap();
+                assert_eq!(
+                    diff.version_step(),
+                    (Step::Patch, "nothing changed"),
+                    "{source}"
+                );
+            }
+        }
+        // A change is still a change.
+        let old = saved(&interface(
+            "(a, b)\nmake = (f) { (f, f) }\n(a, b) = make((x) { x })\n",
+        ));
+        let new = interface("(a, b)\nmake = (f) { f }\na = make((x) { x })\nb = make((x) { x })\n");
+        assert_eq!(Diff::new(&old, &new).unwrap().version_step().0, Step::Major);
+        let now = interface("(\n\tPoint\n)\nPoint = { (x = Int, y = Int) }\n");
+        assert!(now["type api.Point"].alias.is_some());
+        let new = interface("(\n\tPoint\n)\nPoint = { (x = Int, y = String) }\n");
+        assert_eq!(
+            Diff::new(&saved(&now), &new).unwrap().version_step().0,
+            Step::Major
+        );
+        let old = saved(&interface("(\n\tT\n)\nT(A, B) = { (a = A, b = B) }"));
+        let swapped = interface("(\n\tT\n)\nT(X, Y) = { (a = Y, b = X) }");
+        assert!(!Diff::new(&old, &swapped).unwrap().changed.is_empty());
+    }
+
+    #[test]
+    fn stability_marks_are_read_in_their_one_form() {
+        let mark =
+            read_mark("Stability: experimental. Since: 1.0.0. Tracking: docs/a.md#b.").unwrap();
+        assert_eq!(mark.level, Level::Experimental);
+        assert_eq!(mark.since.as_deref(), Some("1.0.0"));
+        assert_eq!(mark.tracking.as_deref(), Some("docs/a.md#b"));
+        assert_eq!(read_mark("Stability: stable.").unwrap().since, None);
+        for bad in [
+            "Stability: stable",
+            "Stability: frozen.",
+            "Stability: stable. Since: 1.0.0",
+            "Stability: stable. Since: 1.0.0. Since: 1.1.0.",
+            "Stability: stable. Until: 2.0.0.",
+        ] {
+            assert_eq!(read_mark(bad), None, "{bad}");
+        }
+        let doc = |lines: &[&str]| lines.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        assert!(mark_in(&doc(&[" Stability: stable.", " Stability: stable."]), "x").is_err());
+        assert!(mark_in(&doc(&[" Stability: frozen."]), "x").is_err());
+        assert_eq!(mark_in(&doc(&[" One."]), "x").unwrap(), None);
     }
 
     #[test]

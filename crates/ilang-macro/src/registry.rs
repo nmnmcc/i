@@ -95,39 +95,13 @@ impl Registry {
     /// Rebuilds every module's import layer from the current own entries.
     fn link(&mut self, graph: &PackageGraph, parsed: &[Parsed]) {
         for p in parsed {
-            let package = &graph.packages[p.package];
             let mut layer: HashMap<String, (Value, bool)> = HashMap::new();
             for import in &p.ast.imports {
-                let first = &import.path[0].name;
-                let id = if *first == package.name {
-                    Some(p.package)
-                } else {
-                    package
-                        .dependencies
-                        .iter()
-                        .find(|(n, _)| n == first)
-                        .and_then(|(_, id)| *id)
-                        .or_else(|| {
-                            (p.kind == ModuleKind::Test)
-                                .then(|| {
-                                    package
-                                        .dev_dependencies
-                                        .iter()
-                                        .find(|(n, _)| n == first)
-                                        .and_then(|(_, id)| *id)
-                                })
-                                .flatten()
-                        })
+                let Some((id, path)) =
+                    ilang_check::import_module(graph, p.package, p.kind, &import.path)
+                else {
+                    continue;
                 };
-                let Some(id) = id else { continue };
-                let tail = import
-                    .path
-                    .iter()
-                    .skip(1)
-                    .map(|p| p.name.as_str())
-                    .collect::<Vec<_>>()
-                    .join("/");
-                let path = format!("{}/{tail}", graph.packages[id].name);
                 let Some(target) = parsed
                     .iter()
                     .find(|m| m.package == id && m.path == path && m.kind != ModuleKind::Prelude)

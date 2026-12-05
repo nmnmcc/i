@@ -1,7 +1,7 @@
 //! Stop sites in expanded code point to the call and the template.
 use ilang_syntax::lisp::{
     Datum, DatumKind,
-    scoped::ScopedSource,
+    scoped::{Call, ScopedSource},
     syntax::{Scope, Syntax},
 };
 use std::collections::BTreeSet;
@@ -90,8 +90,12 @@ fn template_sites_keep_call_and_template_locations() {
         },
     );
     let mut scoped = ScopedSource::new(main.into());
-    let expanded = scoped.expression(&generated, &call).unwrap();
-    scoped.inherit_call_chain(expanded.span.0, call_span, "fake");
+    let made_by = Call {
+        syntax: &call,
+        at: call_span,
+        macro_name: "fake",
+    };
+    let expanded = scoped.expression(&generated, &made_by).unwrap();
     *last = expanded;
     graph.sources.set_text(ms, scoped.text().into());
     module.scoped = Some(scoped);
