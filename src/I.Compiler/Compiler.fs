@@ -61,6 +61,9 @@ let private standard =
                   let number = -10 - index
                   yield path, { Number = number; File = lazy Parser.parseModule number text; Regions = regions } ]
 
+/// The module that runs programs [5.1].
+let private hostModule = "std/host"
+
 /// What every module imports without writing it.
 let private preludeImports = lazy standard.Value["std/prelude"].File.Value.Imports
 
@@ -123,7 +126,18 @@ let private checkStatements (outer: Stmt list list) (statements: Stmt list) (fin
     let _, lastNeed = checker.Expr(last, scope, None)
     let need = algebra.Merge(need, lastNeed, None)
     if need <> noNeed then
-        raise (CompileError("4.14", $"No provider for {algebra.ShowNeed need} at the top level.", None))
+        // The place of the first value that uses a service. Writing a function uses none.
+        let position =
+            statements |> List.tryPick (function
+                | Let(_, _, Expr(_, Fn _))
+                | TypeDef _ -> None
+                | Let(p, _, value)
+                | Do(p, value) ->
+                    try if snd (checker.Expr(value, scope, None)) <> noNeed then Some p else None
+                    with :? CompileError -> None)
+        let message =
+            $"A top-level value cannot use a service, but this needs {algebra.ShowNeed need}. Use the service in a function."
+        raise (CompileError("4.14", message, position))
     let wellKnown =
         dict [ for statement in prelude do
                    match statement with
@@ -149,8 +163,8 @@ let private emit name (configuration: Configuration) (sources: Source list) (c: 
 
 type private Program =
     { Statements: Stmt list
-      /// The name of the entry point [5.1].
-      Main: string
+      /// The names of the entry point and of the function of 'std/host' that runs it, if the program has one [5.1].
+      Entry: (string * string) option
       Resolve: TypeX -> TypeX }
 
 /// The names that every program can use. A definition that uses other names can only use the program's own.
@@ -162,11 +176,12 @@ let private builtinNames () =
               | TypeDef(_, n, _, _) -> n
               | Do _ -> () ]
 
+/// Whether every program has a name. Operators and the hidden names of the parser are not identifiers.
+let private isBuiltin (builtins: Set<string>) (name: string) =
+    builtins.Contains name || not (Char.IsAsciiLetter name[0] || name[0] = '#')
+
 /// The statements that can be checked without the definitions after them: each uses only names that the list defines.
 let private selfContained (builtins: Set<string>) (statements: Stmt list) : Stmt list =
-    // Operators and the hidden names of the parser are not identifiers.
-    let isBuiltin (n: string) =
-        builtins.Contains n || not (Char.IsAsciiLetter n[0] || n[0] = '#')
     let rec shrink (statements: Stmt list) =
         let defined =
             set [ for s in statements do
@@ -177,7 +192,7 @@ let private selfContained (builtins: Set<string>) (statements: Stmt list) : Stmt
         let kept =
             statements
             |> List.filter (function
-                | Let(_, _, e) | Do(_, e) -> Ast.free e |> Set.forall (fun n -> defined.Contains n || isBuiltin n)
+                | Let(_, _, e) | Do(_, e) -> Ast.free e |> Set.forall (fun n -> defined.Contains n || isBuiltin builtins n)
                 | TypeDef _ -> true)
         if kept.Length = statements.Length then kept else shrink kept
     shrink statements
@@ -185,7 +200,9 @@ let private selfContained (builtins: Set<string>) (statements: Stmt list) : Stmt
 let private foreignName = Text.RegularExpressions.Regex("^[a-z][a-z0-9_]*$")
 
 /// A region that calls i functions names the class of them.
-let private callsImports = Text.RegularExpressions.Regex(@"\bI\s*\.\s*@?([A-Za-z][A-Za-z0-9]*)?")
+/// A call of an i function from a region, such as 'I.Name'. The namespace 'I.Runtime' is not one.
+let private callsImports =
+    Text.RegularExpressions.Regex(@"(?<![\w.:]|\busing\s+|\bstatic\s+|\bopen\s+)I\s*\.\s*@?([A-Za-z][A-Za-z0-9]*)?")
 
 /// Compiles the regions of one file and returns the statements that stand for them [6.4].
 let private weave
@@ -229,16 +246,21 @@ let private weave
                     match Languages.Find name with
                     | Some l -> l
                     | None -> fail "6.4" pos $"The language '{name}' is not known."
-                let prefix = previous @ (place own |> List.filter (fun s -> line s < region.Line))
-                let prefix = selfContained (builtinNames ()) prefix
                 let candidates = visible @ [ for n in names -> n, rename n ]
                 let imports, classes =
                     // Typing the definitions above a region takes time, so do it only for a region that calls them or
                     // names one of their nominal types.
+                    // A qualified name, such as 'System.Console', is not the class of '#Console'.
                     let uses (name: string) =
-                        name.StartsWith '#' && Text.RegularExpressions.Regex.IsMatch(region.Text, $@"\b{name.Substring 1}\b")
+                        name.StartsWith '#'
+                        && Text.RegularExpressions.Regex.IsMatch(region.Text, $@"(?<![\w.]){name.Substring 1}\b")
                     let refers = callsImports.IsMatch region.Text || candidates |> List.exists (fst >> uses)
-                    if prefix.IsEmpty || not refers then [], []
+                    let prefix =
+                        if not refers then []
+                        else
+                            previous @ (place own |> List.filter (fun s -> line s < region.Line))
+                            |> selfContained (builtinNames ())
+                    if prefix.IsEmpty then [], []
                     else
                         let checked' = checkStatements outer (expand prefix) (fun _ _ -> Expr(builtinPos, Data []))
                         let checker = Checker(checked'.Algebra, Facts())
@@ -366,48 +388,83 @@ let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
             Modules.withPrelude preludeImports.Value (usedNames text regions) m)
     // The modules of the standard library that the program imports, directly or through one another.
     let library = Collections.Generic.List<Modules.ModuleSource>()
-    let rec need (import: Import) =
-        match standard.Value.TryGetValue import.Path with
-        | true, m when not (files.ContainsKey import.Path) ->
-            files[import.Path] <- (m.Number, m.Regions)
-            library.Add { Module = import.Path; Packages = [ "std" ]; File = m.File.Value }
-            List.iter need m.File.Value.Imports
+    let rec need (path: string) =
+        match standard.Value.TryGetValue path with
+        | true, m when not (files.ContainsKey path) ->
+            files[path] <- (m.Number, m.Regions)
+            library.Add { Module = path; Packages = [ "std" ]; File = m.File.Value }
+            for import in m.File.Value.Imports do need import.Path
         | _ -> ()
-    for m in written do List.iter need m.File.Imports
-    let weave path previous own visible rename =
-        let number, regions = files[path]
-        weave outer expand references regions number previous own visible rename
-    let statements, linked = Modules.link weave (written @ List.ofSeq library)
     // The entry point is in the module of a program that is one file, and otherwise in the 'main' module of the
     // first package, which is the package of the program.
     let root =
         match sources.Head.Module with
         | "" -> ""
         | path -> path.Split('/')[0] + "/main"
+    let definesMain =
+        written |> List.exists (fun m ->
+            m.Module = root
+            && m.File.Statements |> List.exists (function
+                | Let(_, pattern, _) -> List.contains "main" (Ast.patNames pattern)
+                | _ -> false))
+    for m in written do
+        for import in m.File.Imports do need import.Path
+    // Only a program with an entry point needs what runs it.
+    if definesMain then need hostModule
+    let builtins = builtinNames ()
+    let pruned =
+        Modules.prune
+            (isBuiltin builtins)
+            (if definesMain then [ hostModule, "run" ] else [])
+            written
+            [ for m in library ->
+                let calls =
+                    [ for region in snd files[m.Module] do
+                          for call in callsImports.Matches region.Text do
+                              if call.Groups[1].Success then yield Names.fromDotNet call.Groups[1].Value ]
+                { Source = m; Calls = calls; HasRegions = not (snd files[m.Module]).IsEmpty } ]
+    for m in pruned do
+        if not m.HasRegions then files[m.Source.Module] <- (fst files[m.Source.Module], [])
+    let weave path previous own visible rename =
+        let number, regions = files[path]
+        weave outer expand references regions number previous own visible rename
+    let statements, linked = Modules.link weave (written @ [ for m in pruned -> m.Source ])
     { Statements = expand statements
-      Main = (match linked.TryFind root with Some m -> m.Rename "main" | None -> "%none")
+      Entry = (if definesMain then Some(linked[root].Rename "main", linked[hostModule].Rename "run") else None)
       Resolve = (match linked.TryFind root with Some m -> m.Resolve | None -> id) }
 
 let private unitValue = Expr(builtinPos, Data [])
 
-/// The entry point is 'main', if the program defines it [5.1].
+/// Running a program calls 'std/host.run(main)' [5.1]. The parameter of 'run' states what 'main' can be: what it
+/// returns, and which services it can need.
 let private entry (program: Program) (scope: Env) (checker: Checker) : Expr =
-    let position =
-        program.Statements |> List.tryPick (function
-            | Let(p, pattern, _) when List.contains program.Main (Ast.patNames pattern) -> Some p
-            | _ -> None)
-    match scope.Names.TryGetValue program.Main with
-    | true, t ->
+    match program.Entry with
+    | None -> unitValue
+    | Some(main, run) ->
+        let position =
+            program.Statements |> List.tryPick (function
+                | Let(p, pattern, _) when List.contains main (Ast.patNames pattern) -> Some p
+                | _ -> None)
         let algebra = checker.Algebra
+        let host =
+            match algebra.Members scope.Names[run] with
+            | [ FunctionType(_, [ { Input = Con(_, _, [ FunctionType(_, [ parameter ]) ]) } ]) ] -> parameter.Needs.Services
+            | _ -> invalidOp "The parameter of 'std/host.run' is not a function."
+        let t = scope.Names[main]
         let result =
             match algebra.Members t with
             | [ FunctionType _ as f ] -> algebra.Apply(f, unitType)
             | _ -> None
+        let fail message = raise (CompileError("5.1", message, position))
         match result with
-        | Some(r, need) when need = noNeed && algebra.Fits(r, Union [ unitType; tInt ]) -> ()
-        | _ -> raise (CompileError("5.1", $"'main' must have the type () -> () or () -> Int, but it is {algebra.Show t}.", position))
-        Expr(builtinPos, Call(Expr(builtinPos, Var program.Main), unitValue))
-    | _ -> unitValue
+        | Some(r, need) when need.Variables.IsEmpty && algebra.Fits(r, Union [ unitType; tInt ]) ->
+            match need.Services |> List.tryFind (fun (service, _) -> not (List.exists (fst >> (=) service) host)) with
+            | Some(_, service) ->
+                let offered = host |> List.map (fun (service, _) -> $"#{service.Name}") |> String.concat ", "
+                fail $"'main' cannot need {algebra.Show service}. The host provides only {offered}."
+            | None -> ()
+        | _ -> fail $"'main' must have the type () -> () or () -> Int, but it is {algebra.Show t}."
+        Expr(builtinPos, Call(Expr(builtinPos, Var run), Expr(builtinPos, Data [ Elem(Expr(builtinPos, Var main)) ])))
 
 let private build (outer: Source list) (sources: Source list) =
     let outer = outer |> List.map (fun s -> Parser.parseFile -3 s.Text)

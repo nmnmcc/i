@@ -7,10 +7,10 @@ numbers as a service, so that no function passes the generator along by hand. Th
 | Module | Contents |
 |---|---|
 | [`vectors`](src/vectors.i) | vectors and the operations on them |
-| [`chance`](src/chance.i) | random numbers that the caller provides |
+| [`chance`](src/chance.i) | random points |
 | [`scene`](src/scene.i) | what is in the picture, and how light meets it |
 | [`picture`](src/picture.i) | the rays of the camera |
-| [`main`](src/main.i) | the entry point, which provides the generator |
+| [`main`](src/main.i) | the entry point, which provides a seeded generator |
 
 ```console
 $ i run examples/raytracer

@@ -5,5 +5,5 @@
 (raytracer/picture)
 
 main = () {
-	states.run(random.seed(1), () <- (generator : #State(#Random)) { picture.render() }).0
+	random.seeded(1, () { picture.render() })
 }

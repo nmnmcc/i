@@ -247,9 +247,14 @@ It is a package of modules that the linker joins with yours, checked by the same
 same regions:
 
 ```
-{ predefined; { modules of the library; your modules; main() } }
+{ predefined; { modules of the library; your modules; run(main) } }
 ```
 
+The last expression calls `main` through [`std/host`](../../std/src/host.i), an ordinary module whose signature says
+which services `main` can need. That is the whole entry point.
+
 A module imports what [`std/prelude`](../../std/src/prelude.i) imports without writing it. The front end adds only the
-items that the module mentions, so a program pays for the modules that it uses: `print("hello")` links `io` and
-`options`. Each region is compiled once and cached.
+items that the module mentions, and then [`Modules.prune`](Modules.fs) leaves out of the library every function that
+nothing reaches, with the regions that only those functions use. So a program pays for what it uses:
+`print("hello")` compiles two regions, the one that runs `main` and the one behind `raise`. Each region is compiled
+once and cached.

@@ -169,6 +169,98 @@ let private definitions (statements: Stmt list) =
     let types = set [ for s in statements do match s with TypeDef(_, n, _, _) -> n | _ -> () ]
     values, types
 
+let private aliasOf (import: Import) = defaultArg import.Alias (Seq.last (import.Path.Split '/'))
+
+/// A module of the standard library, before and after what no program can reach is left out.
+type LibrarySource =
+    { Source: ModuleSource
+      /// The i functions that the regions of the module call.
+      Calls: string list
+      /// The module has regions that are to be compiled.
+      HasRegions: bool }
+
+/// Leaves of each module of the standard library only what the program can reach, so that a program pays for what it
+/// uses: the functions and values that nothing mentions are not checked, and a region that defines none of the names
+/// that are mentioned is not compiled. Types stay, because they cost little. 'builtin' tells the names that need no
+/// definition, and 'roots' are names that the compiler itself mentions.
+let prune
+    (builtin: string -> bool)
+    (roots: (string * string) list)
+    (program: ModuleSource list)
+    (library: LibrarySource list)
+    : LibrarySource list =
+    let modules = dict [ for m in library -> m.Source.Module, m ]
+    let bindings =
+        dict [ for m in library ->
+                 m.Source.Module,
+                 Map [ for s in m.Source.File.Statements do
+                           match s with
+                           | Let(_, pattern, value) ->
+                               for name in Ast.patNames pattern -> name, value
+                           | _ -> () ] ]
+    let types = dict [ for m in library -> m.Source.Module, snd (definitions m.Source.File.Statements) ]
+    let reachable = System.Collections.Generic.HashSet<struct (string * string)>()
+    let regions = System.Collections.Generic.HashSet<string>()
+    let pending = System.Collections.Generic.Stack<string * string>()
+    let reach (path: string) (name: string) =
+        if reachable.Add(struct (path, name)) then pending.Push((path, name))
+    /// Reaches what a name that module 'm' mentions denotes there.
+    let mention (m: ModuleSource) =
+        let aliases = Map [ for import in m.File.Imports -> aliasOf import, import.Path ]
+        let imported = Map [ for import in m.File.Imports do for name in import.Names -> name, import.Path ]
+        fun (name: string) ->
+            match name.Split '.' with
+            | [| alias; name |] -> reach aliases[alias] name
+            | _ when builtin name || Ast.isNominal name || aliases.ContainsKey name -> ()
+            | _ -> reach (defaultArg (imported.TryFind name) m.Module) name
+    let mentions (m: ModuleSource) (value: Expr) =
+        let aliases = set [ for import in m.File.Imports -> aliasOf import ]
+        Seq.iter (mention m) (Ast.uses aliases.Contains value)
+    for path, name in roots do reach path name
+    for m in program do
+        for import in m.File.Imports do
+            for name in import.Names do
+                if not (Ast.isNominal name) then reach import.Path name
+        for statement in m.File.Statements do
+            match statement with
+            | Let(_, _, value)
+            | Do(_, value) -> mentions m value
+            | TypeDef _ -> ()
+    while pending.Count > 0 do
+        let path, name = pending.Pop()
+        match modules.TryGetValue path with
+        | true, m ->
+            match bindings[path].TryFind name with
+            | Some value -> mentions m.Source value
+            // A name that the module does not bind is one of its regions.
+            | None when m.HasRegions && not (types[path].Contains name) ->
+                if regions.Add path then List.iter (mention m.Source) m.Calls
+            | None -> ()
+        | _ -> ()
+    let kept (path: string) (name: string) =
+        match types.TryGetValue path with
+        | true, names ->
+            names.Contains name
+            || reachable.Contains(struct (path, name))
+            || (regions.Contains path && not (bindings[path].ContainsKey name))
+        | _ -> true
+    [ for m in library ->
+        let path = m.Source.Module
+        let file = m.Source.File
+        let statements =
+            file.Statements
+            |> List.filter (function
+                | Let(_, pattern, _) ->
+                    let names = Ast.patNames pattern
+                    names.IsEmpty || names |> List.exists (fun name -> reachable.Contains(struct (path, name)))
+                | _ -> true)
+        let file =
+            { Imports =
+                [ for import in file.Imports -> { import with Names = List.filter (kept import.Path) import.Names } ]
+              Exports = file.Exports |> List.filter (fun export -> kept path export.Name)
+              Statements = statements }
+        { m with Source = { m.Source with File = file }; HasRegions = regions.Contains path } ]
+
 /// Orders modules so that each follows the modules that it imports.
 let private order (modules: ModuleSource list) : ModuleSource list =
     let byPath = dict [ for m in modules -> m.Module, m ]
@@ -195,7 +287,6 @@ let private order (modules: ModuleSource list) : ModuleSource list =
 /// import of the module hides an item of the prelude.
 let withPrelude (prelude: Import list) (used: Set<string>) (m: ModuleSource) : ModuleSource =
     let values, types = definitions m.File.Statements
-    let aliasOf (import: Import) = defaultArg import.Alias (Seq.last (import.Path.Split '/'))
     let taken =
         Set.unionMany
             [ values

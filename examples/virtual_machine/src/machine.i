@@ -6,7 +6,7 @@
 
 (
 	#Push(..), #Load(..), #Store(..), #Apply(..), #JumpIfZero(..), #Jump(..), #Output(..), Instruction,
-	#Console(..), #DivisionByZero(..), run,
+	#DivisionByZero(..), run,
 )
 
 #Push = (Int)
@@ -21,7 +21,6 @@ Instruction = #Push | #Load | #Store | #Apply | #JumpIfZero | #Jump | #Output
 #DivisionByZero = ()
 
 #Machine = (next = Int, stack = List(Int), slots = #Map(Int, Int))
-#Console = (write = (Int) -> ())
 
 apply = (#Add(), a : Int, b : Int) { a + b }
 & (#Subtract(), a : Int, b : Int) { a - b }
@@ -40,7 +39,7 @@ step = (instruction : Instruction, m : #Machine) <- (console : #Console, fail : 
 	}
 	& ((#Jump(count), _)) { #Machine(..m, next = m.next + count) }
 	& ((#Output(), #Cons(value, rest))) {
-		console.write(value)
+		print("output " <> show(value))
 		#Machine(..m, stack = rest)
 	}
 	& (_) { panic("The stack is empty, so the compiler has a defect.") }

@@ -4,7 +4,6 @@
 
 (
 	(#Vec) = raytracer/vectors,
-	(uniform) = raytracer/chance,
 	(#Ray, #Hit, world, intersect, scatter) = raytracer/scene,
 )
 
@@ -34,8 +33,8 @@ trace = (ray : #Ray, bounces : Int) -> Float {
 // The character for one cell of the picture: the average over random points of the cell.
 cell = (column : Int, row : Int) {
 	light = arrays.init(samples, (_) {
-		u = { to_float(column) + uniform() } / to_float(width)
-		v = { to_float(row) + uniform() } / to_float(height)
+		u = { to_float(column) + random.float() } / to_float(width)
+		v = { to_float(row) + random.float() } / to_float(height)
 		// A character is about twice as high as it is wide. The camera looks slightly down.
 		direction = #Vec({ u - 0.5 } * to_float(width) / to_float(height), { 0.4 - v } * 2.0, -1.4)
 		trace(#Ray(origin = #Vec(0.0, 0.0, 0.0), direction = direction), 6)

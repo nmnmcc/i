@@ -455,7 +455,9 @@ let private block: P<Expr> =
     >>= fun (p, body) ->
         match List.rev body with
         | Do(_, last) :: rest -> preturn (Expr(p, Block(List.rev rest, last)))
-        | _ -> reject "3.12" p "A block must end with an expression."
+        | statement :: _ ->
+            reject "3.12" (Ast.stmtPos statement) "A block must end with an expression, and this is a definition."
+        | [] -> reject "3.12" p "A block must end with an expression."
 
 // ---- expressions ----
 

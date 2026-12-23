@@ -5,15 +5,14 @@
 (
 	(#Number, #Name, #Binary, #Let, #IfZero, #Print, Expression,
 		#Add, #Subtract, #Multiply, #Divide) = virtual_machine/language,
-	(#Console, #DivisionByZero, run) = virtual_machine/machine,
+	(#DivisionByZero, run) = virtual_machine/machine,
 	(#UnknownName, compile) = virtual_machine/compiler,
 )
 
 // Compiles and runs a program. 'catch' receives the failures of both steps, so the compiler checks that each of
 // them is handled.
 execute = (program : Expression) -> () {
-	console = #Console(write = (value) { print("output " <> show(value)) })
-	catch(() { run(compile(program)) <- (console) })
+	catch(() { run(compile(program)) })
 	|> (#Ok(value)) { print("result " <> show(value)) }
 	& (#Error(#UnknownName(name))) { print("error: unknown name " <> name) }
 	& (#Error(#DivisionByZero())) { print("error: division by zero") }

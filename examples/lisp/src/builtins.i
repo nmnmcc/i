@@ -52,11 +52,11 @@ call = (name : String, arguments : List(Value)) -> Value {
 	& (("equal?", #Cons(x, #Cons(y, #Nil())))) { x == y }
 	& (("not", #Cons(x, #Nil()))) { x == #False() }
 	& (("display", #Cons(x, #Nil()))) {
-		io.write(printer.display(x))
+		console.write(printer.display(x))
 		#Void()
 	}
 	& (("write", #Cons(x, #Nil()))) {
-		io.write(printer.write(x))
+		console.write(printer.write(x))
 		#Void()
 	}
 	& (("newline", #Nil())) {

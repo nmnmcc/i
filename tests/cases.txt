@@ -1,7 +1,7 @@
 Each example: == rule ok|err description, followed by a program. err=4.12 means that when this rule does
 not hold, rule 4.12 reports the error. 'stop=text' means that the program compiles and terminates with an error
 that contains the text. In an ok example, '//: name : Type' is a type that must be inferred.
-Every example can use the standard library and the type #Clock.
+Every example can use the standard library and the type #Timer.
 
 == 3.1 ok A comment
 x = 1 // Any text is allowed here.
@@ -340,22 +340,22 @@ b = a(2)
 == 4.5 err Both operands of addition must have the same type
 a = 1 + 1.5
 == 4.6 ok Requirements propagate upward automatically
-now = () <- (c : #Clock) { c.now() }
+now = () <- (c : #Timer) { c.now() }
 later = (n : Int) { now() + n }
-//: later : (Int) <- (#Clock) -> Int
+//: later : (Int) <- (#Timer) -> Int
 == 4.6 ok Two kinds of failure combine
 f = (n : Int) { n < 0 |> (#True()) { raise("neg") } & (#False()) { raise(n) } }
 //: f : (Int) <- (#Fail(String | Int)) -> Never
 == 4.6 ok A function with requirements can declare more, but not fewer
-f : () <- (#Clock) -> Int = () { 1 }
+f : () <- (#Timer) -> Int = () { 1 }
 == 4.6 err=4.12 A requirement is missing from the type
-f : () -> Int = () <- (c : #Clock) { c.now() }
+f : () -> Int = () <- (c : #Timer) { c.now() }
 == 4.6 err A type parameter cannot be both a type and a set of requirements
 f : <A>(A) <- (..A) -> Int = <A>(x : A) { 1 }
 == 4.6 err A set of requirements declared without Clock cannot contain Clock
 #Wide = (f = () -> Int)
-run = <N>(a : () <- (#Clock, ..N) -> Int, b : () <- (..N) -> Int) { a() + b() }
-now = () <- (c : #Clock) { c.now() }
+run = <N>(a : () <- (#Timer, ..N) -> Int, b : () <- (..N) -> Int) { a() + b() }
+now = () <- (c : #Timer) { c.now() }
 x = () { run(now, now) }
 == 4.7 ok Handled cases are removed, and the rest reach the last branch
 f = (o : Option(Option(Int))) {
@@ -450,10 +450,10 @@ x = same("s", (n : Int) { n })
 fact = (0) { 1 } & (n : Int) { n * fact(n - 1) }
 even = (0) { #True() } & (n : Int) { odd(n - 1) }
 odd = (0) { #False() } & (n : Int) { even(n - 1) }
-wait = (n : Int) <- (c : #Clock) { c.now() > n |> (#True()) { n } & (#False()) { wait(n) } }
+wait = (n : Int) <- (c : #Timer) { c.now() > n |> (#True()) { n } & (#False()) { wait(n) } }
 //: fact : (Int) -> Int
 //: even : (Int) -> Bool
-//: wait : (Int) <- (#Clock) -> Int
+//: wait : (Int) <- (#Timer) -> Int
 == 4.11 ok Writing the result type is enough
 Nest = #End | #Deep
 #End = ()
@@ -491,26 +491,26 @@ f = (x : Option((Int))) { x.0 }
 == 4.13 err The value is not data
 a = (..1)
 == 4.14 ok A provided service is no longer required
-now = () <- (c : #Clock) { c.now() }
-a = now() <- (#Clock(now = () { 40 }))
+now = () <- (c : #Timer) { c.now() }
+a = now() <- (#Timer(now = () { 40 }))
 r = catch(() { raise("x") })
-s = catch(() { now() < 3 |> (#True()) { raise(1) } & (#False()) { "ok" } }) <- (#Clock(now = () { 4 }))
+s = catch(() { now() < 3 |> (#True()) { raise(1) } & (#False()) { "ok" } }) <- (#Timer(now = () { 4 }))
 //: a : Int
 //: r : #Error(String)
 //: s : #Ok(String) | #Error(Int)
 == 4.14 ok Some services are provided, and the others propagate
-f = (g : () <- (#Clock, #Fail(String)) -> Int) { catch(g) }
-//: f : (() <- (#Clock, #Fail(String)) -> Int) <- (#Clock) -> #Ok(Int) | #Error(String)
+f = (g : () <- (#Timer, #Fail(String)) -> Int) { catch(g) }
+//: f : (() <- (#Timer, #Fail(String)) -> Int) <- (#Timer) -> #Ok(Int) | #Error(String)
 == 4.14 err The provided value does not fit
 f = () { raise("x") }
 a = f() <- (#Fail(raise = (n : Int) { panic("no") }))
 == 4.14 err The provided value is not a service
 a = 1 <- (5)
 == 4.14 err Nothing provides a service at the top level
-now = () <- (c : #Clock) { c.now() }
+now = () <- (c : #Timer) { c.now() }
 a = now()
 == 4.14 err The set of requirements may already contain Clock
-f = <N>(g : () <- (..N) -> Int) { g() <- (#Clock(now = () { 1 })) }
+f = <N>(g : () <- (..N) -> Int) { g() <- (#Timer(now = () { 1 })) }
 == 4.15 err Values that can have no common value are never equal
 even = (n : Int) { (n % 2) == 0 }
 == 4.15 err A number is not compared with a string
@@ -534,15 +534,26 @@ f = (n : Int ? n) { 1 } & (n : Int) { 2 }
 main = () -> Int { 0 }
 == 5.1 err The entry point takes no arguments
 main = (n : Int) { () }
-== 5.1 err The entry point cannot have requirements
-#Clock = (now = () -> Int)
-main = () <- (c : #Clock) { _ = c.now(); () }
-== 5.2 ok A function receives the services of its caller
-#Clock = (now = () -> Int)
-read = () <- (c : #Clock) { c.now() }
-inner = () { read() <- (#Clock(now = () { 2 })) }
+== 5.1 ok The entry point can need the services of the host
 main = () {
-	{ inner() <- (#Clock(now = () { 1 })) } == 2 |> (#True()) { () } & (#False()) { panic("wrong service") }
+	_ = clock.now()
+	_ = random.int(0, 2)
+	log.info("started")
+	print("done")
+}
+== 5.1 err The entry point can need only the services of the host
+#Timer = (now = () -> Int)
+main = () <- (c : #Timer) { _ = c.now(); () }
+== 5.1 stop=#NotFound("missing") A failure that nothing handles ends the program
+main = () { print(files.read("missing")) }
+== 5.1 err=4.12 A function that needs a service says so in its type
+greet : (String) -> () = (name : String) { print(name) }
+== 5.2 ok A function receives the services of its caller
+#Timer = (now = () -> Int)
+read = () <- (c : #Timer) { c.now() }
+inner = () { read() <- (#Timer(now = () { 2 })) }
+main = () {
+	{ inner() <- (#Timer(now = () { 1 })) } == 2 |> (#True()) { () } & (#False()) { panic("wrong service") }
 }
 == 5.2 stop=first Items are evaluated from left to right
 f = (a : Int, b : Int) { a }
@@ -599,8 +610,22 @@ half = (n : Int) { n % 2 == 0 |> (#True()) { n / 2 } & (#False()) { raise("odd")
 main = () {
 	(catch(() { half(4) }), catch(() { half(3) })) == (#Ok(2), #Error("odd")) |> (#True()) { () } & (#False()) { panic("catch") }
 }
-== 5.5 err=5.1 An unhandled failure cannot reach the entry point
-main = () { raise("x") }
+== 5.5 stop=boom A failure that reaches the entry point ends the program
+main = () { raise("boom") }
+== 5.5 ok A cleanup runs after a failure
+main = () {
+	result = console.capture("", () { catch(() { ensure(() { raise("x") }, () { print("cleanup") }) }) })
+	result.output == "cleanup\n" && result.value == #Error("x") |> (#True()) { () } & (#False()) { panic("ensure") }
+}
+== 5.5 stop=boom A cleanup does not run when the program stops
+main = () { ensure(() { panic("boom") }, () { panic("the cleanup ran") }) }
+== 5.5 err=4.7 Each failure that can be raised must be matched
+#Low = ()
+#High = ()
+check = (n : Int) {
+	n < 0 |> (#True()) { raise(#Low()) } & (#False()) { n > 9 |> (#True()) { raise(#High()) } & (#False()) { n } }
+}
+main = () { catch(() { check(1) }) |> (#Ok(_)) { () } & (#Error(#Low())) { () } }
 == 6.1 ok .NET is reached through a region
 --- C#
 public static long Twice(long x) => x * 2;
@@ -715,11 +740,11 @@ main = () { second(["a", "b"]) == "b" |> (#True()) { () } & (#False()) { panic("
 using System;
 public static R[] Twice<T, R>(T item, Func<T, R> change) => new[] { change(item), change(item) };
 --- i
-add = (n : Int) <- (clock : #Clock) { twice(n, (x : Int) { x + clock.now() }) }
-later = (n : Int) <- (clock : #Clock) { twice(n, now) }
-now = (x : Int) <- (c : #Clock) { x + c.now() }
+add = (n : Int) <- (clock : #Timer) { twice(n, (x : Int) { x + clock.now() }) }
+later = (n : Int) <- (clock : #Timer) { twice(n, now) }
+now = (x : Int) <- (c : #Timer) { x + c.now() }
 main = () {
-	given = #Clock(now = () { 10 })
+	given = #Timer(now = () { 10 })
 	(add(1) <- (given), later(2) <- (given)) == ([11, 11], [12, 12]) |> (#True()) { () } & (#False()) { panic("needs") }
 }
 == 6.4 err A type parameter of an exported function has no constraint
@@ -730,29 +755,29 @@ public static T Make<T>() where T : new() => new T();
 first = <A>(a : A, b : A) { a }
 head = <A>(items : Array(A)) { arrays.slice(items, 0, 1) }
 apply = (f : (Int) -> Int, n : Int) { f(n) }
-stamp = (m : String) <- (clock : #Clock) { show(clock.now()) <> " " <> m }
+stamp = (m : String) <- (clock : #Timer) { show(clock.now()) <> " " <> m }
 norm = (p : #Point) { p.x * p.x + p.y * p.y }
 --- C#
 public static long Sum() => I.First(1L, 2L) + I.Head(new[] { 10L })[0] + I.Apply(n => n * 3, 4);
 public static string Text() => I.First("a", "b") + (I.First(true, false) ? "y" : "n");
-public static string Stamped([Need] Clock clock) => I.Stamp("x", clock) + I.Stamp("y", new Clock(() => 7));
+public static string Stamped([Need] Timer clock) => I.Stamp("x", clock) + I.Stamp("y", new Timer(() => 7));
 public static long Square(Point p) => I.Norm(p);
 public static Point Flip(Point p) => new Point(p.Y, p.X);
 public static System.Func<long, long> Adder(long n) => m => m + n;
 --- i
 main = () {
-	r = (sum(), text(), stamped() <- (#Clock(now = () { 5 })), square(#Point(x = 3, y = 4)), flip(#Point(x = 1, y = 2)), adder(1)(2))
+	r = (sum(), text(), stamped() <- (#Timer(now = () { 5 })), square(#Point(x = 3, y = 4)), flip(#Point(x = 1, y = 2)), adder(1)(2))
 	ok = r == (23, "ay", "5 x7 y", 25, #Point(x = 2, y = 1), 3)
 	ok |> (#True()) { () } & (#False()) { panic(show(r)) }
 }
 == 6.4 ok An F# region declares a need
-#Clock2 = (now = () -> Int)
+#Timer2 = (now = () -> Int)
 identity = <A>(a : A) { a }
 --- F#
-let read (n: int64, [<Need>] clock: Clock2) = I.identity (n + clock.Now.Invoke())
+let read (n: int64, [<Need>] clock: Timer2) = I.identity (n + clock.Now.Invoke())
 --- i
 main = () {
-	r = read(1) <- (#Clock2(now = () { 2 }))
+	r = read(1) <- (#Timer2(now = () { 2 }))
 	r == 3 |> (#True()) { () } & (#False()) { panic("need") }
 }
 == 6.4 ok A region calls a function that needs a range of services
@@ -762,9 +787,9 @@ public static long Twelve() => I.Twice(n => n * 2, 3);
 --- i
 main = () { twelve() == 12 |> (#True()) { () } & (#False()) { panic("range") } }
 == 6.4 err A need of an exported function comes last
-#Clock = (now = () -> Int)
+#Timer = (now = () -> Int)
 --- C#
-public static long Read([Need] Clock clock, long n) => n;
+public static long Read([Need] Timer clock, long n) => n;
 == 6.4 err A need of an exported function is a nominal type
 --- C#
 public static long Read([Need] long n) => n;

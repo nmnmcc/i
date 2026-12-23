@@ -581,7 +581,23 @@ There are also the types `Int`, `Float`, `String`, `Never`, and `Array(A)`. Ever
 ### 5.1.  The Entry Point
 
 If a file defines `main` at the top level, running the program evaluates the definitions in order and then calls
-`main`. Its type MUST be `() -> ()` or `() -> Int`; an `Int` result is the exit status. It MUST NOT have needs.
+`run(main)` of the module `std/host`. `run` is an ordinary function, and its parameter states what `main` can be:
+
+- `main` MUST accept `()` and return `()` or `Int`. An `Int` result is the exit status, and `()` is status 0.
+- `main` can need the services that the parameter of `run` lists, and no others. `run` provides them.
+
+| Service | Module | Provides access to |
+|---|---|---|
+| `#Console` | `std/console` | standard input, output, and error |
+| `#Files` | `std/files` | the file system |
+| `#Clock` | `std/clock` | the time of day, elapsed time, and waiting |
+| `#Random` | `std/random` | pseudo-random numbers |
+| `#Process` | `std/process` | arguments, environment variables, and the exit status |
+| `#Log` | `std/log` | diagnostic messages, on standard error |
+| `#Fail(E)` | predefined | a failure that nothing handled: it is written to standard error, and the status is 1 |
+
+A service is otherwise like any other (Section 4.14): a program can provide its own `#Files` to a part of itself, and
+then that part does not reach the file system. This is how a program states what it does, and how it is tested.
 
 ### 5.2.  Evaluation
 
@@ -636,6 +652,16 @@ start : <O, I, A, N>(((O) -> I) <- (..N) -> A) <- (..N) -> Step(O, I, A)
 raise : <E>(E) <- (#Fail(E)) -> Never
 catch : <A, E, N>(() <- (..N, #Fail(E)) -> A) <- (..N) -> #Ok(A) | #Error(E)
 ```
+
+`std/failures` also defines:
+
+```
+ensure : <A, N, M>(() <- (..N) -> A, () <- (..M) -> ()) <- (..N, ..M) -> A
+```
+
+`ensure(body, cleanup)` calls `body`, then `cleanup`, and yields the result of `body`. It also calls `cleanup` when a
+failure leaves `body`; the failure then continues. It MUST NOT call `cleanup` when the program terminates
+(Section 5.3).
 
 `raise(e)` calls the `#Fail` service of the caller. `catch(body)` provides a `#Fail` service whose `raise` abandons
 `body` and returns `#Error(e)`; if `body` returns `a`, the result is `#Ok(a)`. The behavior of `catch` MUST be that of

@@ -8,7 +8,7 @@
 //         arrays.each([1, 2, 3], (n : Int) { count.put(count.get() + n) })
 //     })
 
-(#State, run)
+(#State(..), run, cell)
 
 --- C#
 using System;
@@ -20,6 +20,9 @@ public static R Cell<T, R>(T initial, Func<Func<T>, Action<T>, R> body)
 }
 
 --- i
+// The region also defines 'cell(initial, body)', which calls 'body' with a function that reads a variable and one that
+// sets it. 'run' provides the same two functions as a service; use it unless you are writing a service of your own.
+
 #State(S) = (get = () -> S, put = (S) -> ())
 
 // Runs 'body' with a state that starts as 'initial'. The result is that of 'body' and the final state.

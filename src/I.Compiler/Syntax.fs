@@ -160,11 +160,13 @@ module Ast =
         | Macro(_, args)
         | Bind(_, args) -> args
 
-    /// Returns the names that an expression uses but does not bind [3.10].
-    let free (expression: Expr) : Set<string> =
+    /// Returns the names that an expression uses but does not bind [3.10]. 'module_' tells which names denote
+    /// modules, so that a qualified name such as 'm.x' is returned whole.
+    let uses (module_: string -> bool) (expression: Expr) : Set<string> =
         let rec go (bound: Set<string>) (acc: Set<string>) (Expr(_, n) as e) =
             match n with
             | Var v -> if bound.Contains v then acc else acc.Add v
+            | Get(Expr(_, Var m), KLab name) when not (bound.Contains m) && module_ m -> acc.Add $"{m}.{name}"
             | Macro(f, args) ->
                 let acc = if bound.Contains f then acc else acc.Add f
                 List.fold (go bound) acc args
@@ -188,3 +190,6 @@ module Ast =
                 go inner acc last
             | _ -> List.fold (go bound) acc (children e)
         go Set.empty Set.empty expression
+
+    /// Returns the names that an expression uses but does not bind, without regard to modules.
+    let free (expression: Expr) : Set<string> = uses (fun _ -> false) expression

@@ -82,19 +82,56 @@ services = () {
 		yield(2) })))
 	step = start((pause : (Int) -> Int) { pause(1) + pause(2) })
 	print(show(coroutines.drive(step, (n : Int) { n * 10 })))
-	(a, r) = random.int(random.seed(1), 0, 100)
-	(b, _) = random.int(r, 0, 100)
-	(shuffled, _) = random.shuffle(random.seed(7), [1, 2, 3, 4, 5])
-	print(show((a, b, shuffled)))
+	print(show(random.seeded(1, () { (random.int(0, 100), random.int(0, 100)) })))
+	print(show(random.seeded(7, () { random.shuffle([1, 2, 3, 4, 5]) })))
 	print(show((results.collect([#Ok(1), #Ok(2)]), results.collect([#Ok(1), #Error("x"), #Error("y")]))))
 	print(show((options.map(#Some(2), (x : Int) { x + 1 }), options.default_value(#None(), 5))))
-	catch(() { io.read_file("no/such/file") })
+	catch(() { files.read("no/such/file") })
 	|> (#Ok(_)) { print("read") } & (#Error(_)) { print("cannot read") }
 	print(show(testing.raises(() { raise(7) })))
 	testing.equal(lists.to_array(lists.reverse(lists.of_array([1, 2]))), [2, 1])
 }
 
+// Every service of the host has another value that needs nothing from the host, so a test is exact and fast.
+fakes = () {
+	captured = console.capture("first\nsecond", () {
+		console.read_line() |> (#Some(line)) { print("read " <> line) } & (#None()) { () }
+		console.write(console.read_all())
+		console.print_error("warned")
+		console.read_line()
+	})
+	print(show(captured))
+	kept = files.memory([("notes/a.txt", "one")], () {
+		files.write("notes/b.txt", "two")
+		files.append("notes/a.txt", " more")
+		files.delete("no/such/file")
+		(files.list("notes"), files.read_lines("notes/a.txt"), files.exists("notes/b.txt"), files.exists("notes"))
+	})
+	print(show(kept))
+	missing = files.memory([], () { catch(() { files.read("gone") }) })
+	print(show(missing))
+	print(show(clock.fixed(1000, () { clock.elapsed(() { clock.sleep(250)
+		clock.now() }) })))
+	print(show(log.capture(() {
+		log.prefixed("db: ", () { log.warn("slow") })
+		log.debug("details")
+	})))
+	print(show(log.silent(() { log.error("unheard")
+		1 })))
+	print(show(process.fixed(["x"], [("HOME", "/h")], () {
+		(process.arguments(), process.variable("HOME"), process.variable("NO"))
+	})))
+}
+
+// A cleanup runs when its body returns and when it raises.
+cleanups = () {
+	ensure(() { print("body") }, () { print("cleanup") })
+	print(show(catch(() { ensure(() { raise("boom") }, () { print("cleanup after a failure") }) })))
+}
+
 main = () {
+	fakes()
+	cleanups()
 	core_functions()
 	array_functions()
 	string_functions()

@@ -14,7 +14,8 @@ main = () {
 ```
 
 - **Types are sets of values.** Unions need no declaration, and missing cases are reported by name.
-- **Functions state what they need.** Dependencies and failures are inferred and checked.
+- **Functions state what they need.** Dependencies, failures, and effects such as reading a file or the time are
+  inferred and checked, so a test provides its own console, files, or clock. See [`std`](std#effects).
 - **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.
 - **The standard library has no privileges.** [`std`](std) is i and C#, written as you would write them.
 - **Macros are functions** from syntax to syntax.

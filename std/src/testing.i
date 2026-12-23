@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Assertions, for the functions that 'i test' runs: every top-level function whose name starts with 'test_'. A
-// failed assertion stops the test with a message and the place of the call.
+// Assertions, for tests. A failed assertion stops the program with a message and the place of the call.
 
 (
 	(show) = std/core,

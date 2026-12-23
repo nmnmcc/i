@@ -45,7 +45,7 @@ for i, e in Array.indexed examples do
     numbers.Add(i, $"{e.Rule} {e.Title}")
 
 /// Definitions that the examples can use, in addition to the library.
-let private harness : Compiler.Source list = [ Compiler.script "harness.i" "#Clock = (now = () -> Int)" ]
+let private harness : Compiler.Source list = [ Compiler.script "harness.i" "#Timer = (now = () -> Int)" ]
 
 /// A line '//module package/name' starts a module. Every module can import every package of the example.
 let private sourcesOf (text: string) : Compiler.Source list =

@@ -6,7 +6,7 @@
 (
 	(area, #Circle, #Rectangle) = tour/shapes,
 	tour/recursion,
-	(#Clock, stamp, half) = tour/services,
+	(#Greeting, stamp, greet, half) = tour/services,
 )
 
 main = () {
@@ -16,8 +16,10 @@ main = () {
 	print(show(recursion.sum(10000000, 0)))
 	print(show(recursion.even(1000001)))
 
-	// The caller provides the clock.
-	print(stamp("started") <- (#Clock(now = () { 42 })))
+	// 'main' receives the console, so this program can print. It provides a clock of its own, which reads 42, instead of
+	// the real one, so the program prints the same in every run.
+	print(clock.fixed(42, () { stamp("started") }))
+	print(greet("i") <- (#Greeting(word = "Hello")))
 
 	// 'catch' provides the failure service, and returns what happened.
 	print(show(catch(() { half(10) })))

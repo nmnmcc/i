@@ -4,7 +4,49 @@ The library of i is an ordinary package. It is written in i, and where it needs 
 are the same regions that any program can write. It has no access that a program lacks, so it is also the largest
 example of how to write an i library.
 
-The compiler carries these files as resources. A program needs no `i.toml` entry and, for most names, no import.
+The compiler carries these files as resources. A program needs no `i.toml` entry and, for most names, no import. It
+pays only for what it uses: functions that nothing mentions are not checked, and their regions are not compiled.
+
+## Effects
+
+A function that reads a file, the time, or a random number says so in its type, because it **needs** a service:
+
+```
+greet = (name : String) { print("Hello, " <> name <> "!") }   // (String) <- (#Console) -> ()
+```
+
+The compiler infers this, so you write it only when you write the whole type of a function. `main` can need the
+services of the real world, which [`host`](src/host.i) provides. Any other caller can provide something else:
+
+```
+test_greeting = () {
+	result = console.capture("", () { greet("i") })      // no console is touched
+	testing.equal(result.output, "Hello, i!\n")
+}
+```
+
+There is nothing new to learn here. A service is data whose fields are functions, and a need is what a function lacks
+(Section 4 of the [specification](../SPEC.md)). The ideas of effect systems, such as those of
+[Effect](https://github.com/Effect-TS/effect), are those of the language:
+
+| Idea | In i |
+|---|---|
+| What a program requires | needs |
+| Typed errors | `#Fail(E)`, where `E` is a union of nominal types |
+| Handling one error and passing on the rest | match on `#Error(...)`, and `raise` what is left |
+| A layer that provides a service | a function that takes a function, such as `clock.fixed` |
+| A wrapper around a service | a function that needs a service and provides it, such as `log.prefixed` |
+| Releasing a resource | `ensure(body, cleanup)` |
+| A test double | another value of the service type |
+
+| Service | Real world | Without it |
+|---|---|---|
+| `#Console` | standard input, output, and error | `console.capture`, `console.silent` |
+| `#Files` | the file system | `files.memory` |
+| `#Clock` | the time, and waiting | `clock.fixed` |
+| `#Random` | numbers that differ in every run | `random.seeded` |
+| `#Process` | arguments, environment variables, exit status | `process.fixed` |
+| `#Log` | messages on standard error | `log.capture`, `log.silent` |
 
 ## Modules
 
@@ -13,17 +55,22 @@ The compiler carries these files as resources. A program needs no `i.toml` entry
 | [`core`](src/core.i) | `@if`, `not`, `show`, `compare`, `hash`, `to_float`, `to_int` | every name |
 | [`options`](src/options.i) | values that may be absent | `Option`, `#Some`, `#None`, `options.map` |
 | [`results`](src/results.i) | outcomes that succeed or fail | `Result`, `#Ok`, `#Error`, `results.collect` |
-| [`failures`](src/failures.i) | `raise` and `catch` | both |
+| [`failures`](src/failures.i) | `raise`, `catch`, and `ensure` | all |
+| [`console`](src/console.i) | standard input, output, and error | `print`, `console.read_line` |
+| [`files`](src/files.i) | files and directories | `files.read`, `#Files` |
+| [`clock`](src/clock.i) | the time, and waiting | `clock.sleep`, `#Clock` |
+| [`random`](src/random.i) | pseudo-random numbers | `random.int`, `#Random` |
+| [`process`](src/process.i) | arguments, environment variables, exit status | `process.arguments` |
+| [`log`](src/log.i) | messages about what a program does | `log.info`, `#Log` |
+| [`host`](src/host.i) | what runs `main` | |
 | [`arrays`](src/arrays.i) | arrays: transform, search, sort, group | `arrays.map` |
 | [`lists`](src/lists.i) | linked lists | `List`, `#Cons`, `#Nil`, `lists.fold` |
 | [`maps`](src/maps.i) | immutable ordered maps | `#Map`, `maps.insert` |
 | [`sets`](src/sets.i) | immutable ordered sets | `#Set`, `sets.union` |
 | [`strings`](src/strings.i) | text and number parsing | `strings.split` |
 | [`math`](src/math.i) | numbers and bits | `math.sqrt` |
-| [`random`](src/random.i) | seeded pseudo-random numbers | `#Random`, `random.int` |
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |
 | [`coroutines`](src/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |
-| [`io`](src/io.i) | console, files, arguments, environment | `print`, `io.read_line` |
 | [`testing`](src/testing.i) | assertions | `testing.equal` |
 
 [`prelude.i`](src/prelude.i) is the list of what every module imports without writing it. A module that defines or
@@ -35,7 +82,12 @@ imports a name hides the one of the library (Section 3.14 of the [specification]
   `xs |> arrays.filter((x) { x > 0 }) |> arrays.map((x) { x * x })`.
 - **The same word means the same thing** in every module: `map`, `filter`, `fold`, `find`, `contains`, `of_array`,
   `to_array`, `is_empty`.
-- **A module is the plural of its type**, so it does not take the name that a variable wants: `maps`, not `map`.
+- **A module is the plural of its type**, so it does not take the name that a variable wants: `maps`, not `map`. A
+  module of a service is named after what it reaches: `console`, `clock`, `log`.
+- **Reaching the world is a need.** Only [`host`](src/host.i) does input and output. A module of a service has the
+  service type, a function for each operation, and a value of the service that needs nothing from the host.
+- **A failure has a type**, a union of nominal types, so that a caller can handle each case: `files.FileError` is
+  `#NotFound | #Denied | #IoError`.
 - **Absence is an `Option`**, a failure that a program can handle is a `#Fail` service, and a mistake of the program
   stops it. `arrays.get` returns an `Option`; `arrays.at` stops the program.
 - **A function that only matches its argument is its branches**, without a parameter and a match around them:

@@ -6,7 +6,7 @@
 (
 	(#Ok, #Error) = std/results,
 )
-(raise, catch)
+(raise, catch, ensure)
 
 --- C#
 using System;
@@ -37,6 +37,24 @@ public static R Escape<E, X, R>(Func<Func<E, X>, R> body, Func<E, R> handle)
     }
 }
 
+// Runs 'cleanup' after 'body', also when a failure leaves 'body'. A program that stops runs no more code, so a
+// failure is the only exception that 'cleanup' sees.
+public static R Protect<R>(Func<R> body, Action cleanup)
+{
+    R result;
+    try
+    {
+        result = body();
+    }
+    catch (Escaped)
+    {
+        cleanup();
+        throw;
+    }
+    cleanup();
+    return result;
+}
+
 --- i
 // Calls the '#Fail' service of the caller, which does not return.
 raise = <E>(error : E) <- (fail : #Fail(E)) { fail.raise(error) }
@@ -47,3 +65,12 @@ catch = <A, E, N>(body : () <- (..N, #Fail(E)) -> A) -> #Ok(A) | #Error(E) {
 		(exit : (E) -> Never) -> #Ok(A) | #Error(E) { #Ok(body() <- (#Fail(raise = exit))) },
 		(error : E) -> #Ok(A) | #Error(E) { #Error(error) })
 }
+
+// Runs 'cleanup' after 'body', whether 'body' returns or raises. The result is that of 'body'. It is how a resource is
+// released:
+//
+//     connection = open()
+//     ensure(() { use(connection) }, () { close(connection) })
+//
+// 'cleanup' does not run when the program stops, or when 'body' is a coroutine that is never resumed.
+ensure = <A, N, M>(body : () <- (..N) -> A, cleanup : () <- (..M) -> ()) -> A { protect(body, cleanup) }
