@@ -928,13 +928,16 @@ type private Emitter
             il.Emit(OpCodes.Castclass, typeof<Data>)
             let data = il.DeclareLocal typeof<Data>
             il.Emit(OpCodes.Stloc, data)
-            for index, (_, _, toClr, _) in List.indexed fields do
+            let constructor = nonNull (Array.exactlyOne (clr.GetConstructors()))
+            for parameter in constructor.GetParameters() do
+                let index = fields |> List.findIndex (fun (_, field, _, _) -> field.Name = string parameter.Name)
+                let _, _, toClr, _ = fields[index]
                 il.Emit(OpCodes.Ldloc, data)
                 il.Emit(OpCodes.Callvirt, Member.getter typeof<Data> "Fields")
                 ldint il index
                 il.Emit OpCodes.Ldelem_Ref
                 x.ToClr(il, toClr, services)
-            il.Emit(OpCodes.Newobj, nonNull (Array.exactlyOne (clr.GetConstructors())))
+            il.Emit(OpCodes.Newobj, constructor)
         | Interop.MFunction(delegateType, parameters, result, needs) ->
             // A class that holds the i function. Its method is the target of the delegate.
             let t = newClass "Callback" typeof<obj>

@@ -332,7 +332,11 @@ Shape = #Circle | #Square      // an alias of a union
 The number of arguments MUST match at each use. A type can refer to itself, with two restrictions: an alias MUST
 NOT refer to itself without passing through data, an array, or a function; and within a group of mutually referring
 definitions, each argument of a reference into the group MUST be either exactly a parameter of the current
-definition or contain none of its parameters.
+definition or contain none of its parameters. A reference that passes through the argument of another alias has not
+passed through anything.
+
+A definition inside a function MUST NOT use a type parameter of the function, because a definition makes one type,
+not one for each use of the function. It can declare a parameter of its own.
 
 ```abnf
 type          = [ type-params ] function-type *( "&" function-type ) / union
@@ -370,6 +374,8 @@ Two types are **separable** when they certainly have no common value. For member
 
 - A type parameter is not separable from any non-empty member. Two functions, two arrays, or two .NET types are not
   separable.
+- A .NET type is not separable from an i type whose values it can hold. Every value of i is a .NET object
+  (Section 6.2), so `System.Object` holds every value, and `System.IComparable` holds numbers and strings.
 - Data and constructors are separable if their constructors differ, their keys differ, or they are separable at
   some key.
 - Other members of different kinds are separable.
@@ -448,7 +454,8 @@ branches, and their needs are combined. A binding `p = e` is checked as if it ha
 When pattern `p` matches type `T`, its names receive these types:
 
 - `x`: `T`. `x : U`: `U`, but every member of `T` MUST fit `U` or be separable from it; otherwise the two cannot be
-  told apart at run time.
+  told apart at run time. This applies to every value that reaches the pattern: in a function with several branches,
+  that is the inputs of all the branches, without what earlier branches take.
 - `C(...)`, `(...)`: take the members of `T` that may match, and match each subpattern against the union of their
   types at that key.
 
@@ -699,7 +706,7 @@ Types correspond as follows, in addition to the table of Section 6.2:
 | i | .NET |
 |---|---|
 | a function without labels | a delegate, such as `Func` or `Action` |
-| a nominal data type without type parameters, `#T = (label = X, ...)` | a class `T` with a public field for each label, and a constructor that takes them in order |
+| a nominal data type without type parameters, `#T = (label = X, ...)` | a class `T` with a public field for each label, and a constructor that takes them in the order of the definition |
 | the need of a nominal type `#T` | a last parameter of the class `T`, marked `Need` |
 
 The class of a nominal type exists for a region when the type is defined above it and every field has a .NET type.

@@ -18,10 +18,12 @@ type Def =
       Params: Var list
       /// The right side is a data type, so the definition creates a new type and a constructor [4.2].
       mutable IsNominal: bool
-      mutable Body: Ty option }
+      mutable Body: Ty option
+      /// The keys of a nominal type in the order of the definition. 'Body' has them sorted.
+      mutable Written: Key list }
 
     static member Create(name, parameters) =
-        { Id = Id.next (); Name = name; Params = parameters; IsNominal = false; Body = None }
+        { Id = Id.next (); Name = name; Params = parameters; IsNominal = false; Body = None; Written = [] }
 
     override x.Equals y =
         match y with
@@ -133,7 +135,7 @@ module TypeConstructors =
     let needHasFlexible n = needVars n |> Set.exists (fun v -> v.Flexible)
 
 /// The operations on types. An instance caches results, so use one instance for one compilation.
-type Algebra() =
+type Algebra(holds: string -> Ty -> bool) =
     let proven = HashSet<struct (Ty * Ty)>()
     let refuted = HashSet<struct (Ty * Ty)>()
 
@@ -207,6 +209,9 @@ type Algebra() =
                        | ArrayOf _, ArrayOf _
                        // .NET types can be related by inheritance, so they are not separable.
                        | Foreign _, Foreign _ -> true
+                       // Every i value is a .NET object, which a .NET type can hold.
+                       | Foreign n, other
+                       | other, Foreign n -> holds n other
                        | Atom m, Atom n -> m = n
                        | Con(d, k, ps), Con(e, l, qs) ->
                            d = e && k = l && List.forall2 (fun r s -> x.MeetsIn(r, s, seen)) ps qs

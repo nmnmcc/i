@@ -446,7 +446,12 @@ type Checker(algebra: Algebra, facts: Facts) =
         if result |> Seq.forall (fun (_, t, c) -> algebra.IsEmpty c && not (algebra.IsEmpty t)) then
             fail "4.7" branches.Head.BPos "No input is certain to be handled."
         let domain = algebra.UnionOf [ for _, t, _ in result -> t ]
-        for p, _, _ in result do x.Reaches(p, domain)
+        // A branch is chosen by testing the value, so what reaches a pattern must be told apart at run time [4.8].
+        let mutable rest = domain
+        for branch, (p, _, _) in Seq.zip branches result do
+            x.Reaches(p, domain)
+            let remaining = x.Minus(rest, p)
+            if branch.Guard.IsNone then rest <- remaining
         List.ofSeq result
 
     member private x.Function(e: Expr, env: Env, hint: Ty option, domainOnly: bool) : Ty =
@@ -843,11 +848,15 @@ type Checker(algebra: Algebra, facts: Facts) =
                     | Some(Con(_, keys, parts)) ->
                         // A class can have a field of another class, so record it before its fields.
                         facts.Records[clr] <- (d, [])
-                        let fields = clr.GetFields(Reflection.BindingFlags.Public ||| Reflection.BindingFlags.Instance)
                         facts.Records[clr] <-
                             (d,
-                             [ for index, (key, part) in List.indexed (List.zip keys parts) do
-                                   let field = fields[index]
+                             // In the order of the data, which the fields of the class need not have.
+                             [ for key, part in List.zip keys parts do
+                                   let spelled =
+                                       match key with
+                                       | KLab l -> Names.pascal l
+                                       | KPos n -> $"Item{n + 1}"
+                                   let field = nonNull (clr.GetField spelled)
                                    x.UseClasses(field.FieldType, env, pos)
                                    let shape = x.ShapeOf(part, None, pos)
                                    match Interop.marshal shape field.FieldType, Interop.marshalFrom shape field.FieldType with
@@ -1154,6 +1163,14 @@ type Checker(algebra: Algebra, facts: Facts) =
             let definition = own[name]
             List.iter2 (fun n v -> inner.Types[n] <- Parameter v) parameters definition.Params
             let t = x.Type(body, inner)
+            match body with
+            | TypeX(_, TData items) -> definition.Written <- [ for key, _ in items -> key ]
+            | _ -> ()
+            // Each instance of the function would need a type of its own, but a definition makes one type.
+            match Set.toList (Set.difference (typeVars t) (set definition.Params)) with
+            | v :: _ ->
+                fail "4.2" p $"'{name}' uses the type parameter '{v.Name}' of a function. Give '{name}' a parameter of its own."
+            | [] -> ()
             definition.Body <-
                 Some(
                     match t with
@@ -1162,14 +1179,24 @@ type Checker(algebra: Algebra, facts: Facts) =
             if definition.Params |> List.exists (fun v -> v.Kind = Some NeedKind) then
                 fail "4.6" p $"The parameters of '{name}' must be types."
         for _, p, name, _, _ in parts do
-            let rec dive (t: Ty) (path: Set<Def>) =
+            // Follows the members of a union that no data, array, or function guards. An alias can pass an argument
+            // through to such a place, so its parameters stand for their arguments.
+            let rec dive (t: Ty) (path: Set<Def * Ty list>) (arguments: Map<Var, Ty>) =
                 match t with
-                | Union xs -> for y in xs do dive y path
-                | App(d, _) when not d.IsNominal ->
-                    if path.Contains d then fail "4.2" p $"'{name}' is defined as itself."
-                    d.Body |> Option.iter (fun b -> dive b (path.Add d))
+                | Union xs -> for y in xs do dive y path arguments
+                | TVar v ->
+                    match arguments.TryFind v with
+                    | Some a -> dive a path Map.empty
+                    | None -> ()
+                | App(d, given) when not d.IsNominal ->
+                    let given =
+                        given |> List.map (fun a -> algebra.Subst (Map [ for pair in arguments -> pair.Key, TypeArgument pair.Value ]) a)
+                    if path |> Set.exists (fun (e, earlier) -> e = d && (earlier = given || path.Count > 64)) then
+                        fail "4.2" p $"'{name}' is defined as itself."
+                    let bound = if given.Length = d.Params.Length then Map(List.zip d.Params given) else Map.empty
+                    d.Body |> Option.iter (fun b -> dive b (path.Add((d, given))) bound)
                 | _ -> ()
-            dive (App(own[name], [])) Set.empty
+            dive (App(own[name], [ for v in own[name].Params -> TVar v ])) Set.empty Map.empty
         for pair in own do
             let d = pair.Value
             if d.IsNominal then

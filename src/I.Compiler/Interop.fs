@@ -81,6 +81,22 @@ let findType (name: string) : Type option =
         |> Seq.tryPick (fun a ->
             try inAssembly (Assembly.Load(AssemblyName a)) with :? IOException -> None))
 
+/// Whether an i value of the kind of a type can be an instance of a .NET type, which the run time would not tell
+/// apart. An i value is an 'Object', and can be what its own class is.
+let holds (name: string) (kind: Ty) : bool =
+    let representation =
+        match kind with
+        | Atom "Int" -> Some typeof<int64>
+        | Atom "Float" -> Some typeof<double>
+        | Atom _ -> Some typeof<string>
+        | ArrayOf _ -> Some typeof<obj[]>
+        | FunctionType _ -> Some typeof<I.Runtime.Function>
+        | Con _ -> Some typeof<I.Runtime.Data>
+        | _ -> None
+    match findType name, representation with
+    | Some clr, Some representation -> clr.IsAssignableFrom representation
+    | _ -> false
+
 /// The conversion of an i value of a shape to a .NET type.
 let rec marshal (shape: Shape) (clr: Type) : Marshal option =
     match shape with

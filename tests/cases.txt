@@ -260,6 +260,24 @@ x = (p : Point) { p }((1.0, 2.0))
 #Meter = (Int)
 Meter = #Meter | Int
 a : Meter = #Meter(1)
+== 4.2 err A type that is itself through the argument of another alias
+Same(A) = A
+Loop = Same(Loop) | Int
+f = (x : Loop) { 1 }
+== 4.2 err A local type uses a type parameter of the function
+box = <A>(x : A) {
+	#Box = (A)
+	#Box(v) = #Box(x)
+	v
+}
+== 4.2 ok A local type takes a parameter of its own
+box = <A>(x : A) {
+	#Box(T) = (T)
+	#Box(v) = #Box(x)
+	v
+}
+x = box(1)
+//: x : Int
 == 4.2 err A nominal type that is not defined as data
 #Number = Int
 == 4.2 err=3.10 An alias has no constructor
@@ -293,6 +311,12 @@ f = (x : L) -> Odd | () { x }
 == 4.4 ok Different constructors are always separable
 f = (x : Int | String) { x |> (n : Int) { n } & (s : String) { 0 } }
 //: f : (Int | String) -> Int
+== 4.4 err=4.8 A .NET type that can hold a number is not separable from it
+Object = "System.Object"
+f = (n : Int) { 1 } & (o : Object) { 2 }
+== 4.4 ok A .NET type that cannot hold a number is separable from it
+Builder = "System.Text.StringBuilder"
+f = (n : Int) { 1 } & (b : Builder) { 2 }
 == 4.4 err=4.8 Two function types are not separable
 f = (x : { (Int) -> Int } | { (String) -> Int }) { x |> (g : { (Int) -> Int }) { 1 } & (h) { 2 } }
 == 4.5 ok Inputs compare in reverse, and outputs compare forward
@@ -367,6 +391,12 @@ f = (#Some(a, b)) { a }
 f = <A>(x : A | #Some(Int)) { x |> (#Some(n)) { n } & (_) { 0 } }
 == 4.8 err The element type of an array cannot be tested
 f = (x : Array(Int) | Array(String)) { x |> (a : Array(Int)) { 1 } & (_) { 2 } }
+== 4.8 err A branch of a function cannot test the element type of an array
+f = (xs : Array(Int)) { 1 } & (ys : Array(String)) { 2 }
+== 4.8 err A branch of a function cannot test the type of a function
+f = (g : (Int) -> Int) { 1 } & (h : (Int) -> String) { 2 }
+== 4.8 ok A branch takes what the earlier branches leave
+f = (n : Int) { n } & (x : Int | String) { 0 }
 == 4.9 ok Types come from inside or from outside
 area = (#Some(n : Int)) { n }
 b = arrays.map([1, 2], (n) { n < 2 })
@@ -577,6 +607,13 @@ render = (b : Builder) { contents(push(b, 7)) }
 main = () { render(create()) == "7" |> (#True()) { () } & (#False()) { panic("builder") } }
 == 6.3 err The .NET type does not exist
 Missing = "No.Such.Type"
+== 6.4 ok A region uses the class of a nominal type without calling i functions
+#Range = (start = Int, finish = Int)
+--- C#
+public static long Length() { var r = new Range(1, 9); return r.Finish - r.Start; }
+--- i
+x = length()
+//: x : Int
 == 6.4 ok A C# region and i call each other
 twice = (n : Int) { n * 2 }
 --- C#
@@ -708,6 +745,9 @@ public static long Read([Need] long n) => n;
 == 7.1 ok A macro receives syntax and returns syntax
 first = (a : #Syntax, b : #Syntax) { a }
 main = () { @first((), panic("not evaluated")) }
+== 7.1 err A macro cannot require services
+m = () <- (f : #Fail(String)) { f.raise("no"); `1 }
+x = @m()
 == 7.1 err The macro is not defined
 main = () { @missing() }
 == 7.2 ok Templates and insertions

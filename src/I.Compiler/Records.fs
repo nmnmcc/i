@@ -59,7 +59,12 @@ let declare (name: string) (fields: (string * Type) list) : Record =
     let directory = Path.Combine(Path.GetTempPath(), "i-types")
     Directory.CreateDirectory directory |> ignore
     let path = Path.Combine(directory, assemblyName + ".dll")
-    if not (File.Exists path) then File.WriteAllBytes(path, image)
+    // Other compilations can write the same class at the same time, so the file appears whole or not at all.
+    if not (File.Exists path) then
+        let temporary = Path.Combine(directory, Path.GetRandomFileName())
+        File.WriteAllBytes(temporary, image)
+        try File.Move(temporary, path)
+        with :? IOException when File.Exists path -> File.Delete temporary
     let record =
         { Type = nonNull ((Languages.Load image).GetType(className name))
           Name = name

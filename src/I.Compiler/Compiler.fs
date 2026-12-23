@@ -107,7 +107,7 @@ let private builtinPos = { File = -1; Line = 1; Column = 1 }
 
 /// Checks definitions, and then a final expression in their scope. 'outer' adds blocks between the library and the files.
 let private checkStatements (outer: Stmt list list) (statements: Stmt list) (final: Env -> Checker -> Expr) : Checked =
-    let algebra = Algebra()
+    let algebra = Algebra Interop.holds
     let facts = Facts()
     let checker = Checker(algebra, facts)
     let prelude = preludeStatements ()
@@ -233,8 +233,12 @@ let private weave
                 let prefix = selfContained (builtinNames ()) prefix
                 let candidates = visible @ [ for n in names -> n, rename n ]
                 let imports, classes =
-                    // Typing the definitions above a region takes time, so do it only for a region that calls them.
-                    if candidates.IsEmpty || prefix.IsEmpty || not (callsImports.IsMatch region.Text) then [], []
+                    // Typing the definitions above a region takes time, so do it only for a region that calls them or
+                    // names one of their nominal types.
+                    let uses (name: string) =
+                        name.StartsWith '#' && Text.RegularExpressions.Regex.IsMatch(region.Text, $@"\b{name.Substring 1}\b")
+                    let refers = callsImports.IsMatch region.Text || candidates |> List.exists (fst >> uses)
+                    if prefix.IsEmpty || not refers then [], []
                     else
                         let checked' = checkStatements outer (expand prefix) (fun _ _ -> Expr(builtinPos, Data []))
                         let checker = Checker(checked'.Algebra, Facts())
@@ -277,7 +281,11 @@ let private weave
                                     if (List.distinct spelled).Length < spelled.Length then
                                         fail "6.4" pos $"Two labels of '{Modules.display d.Name}' have the same .NET name."
                                     if List.forall Option.isSome fields then
-                                        let record = Records.declare d.Name (List.choose id fields)
+                                        // The constructor takes the labels in the order of the definition.
+                                        let written = List.zip keys (List.choose id fields)
+                                        let ordered =
+                                            d.Written |> List.map (fun key -> written |> List.find (fst >> (=) key) |> snd)
+                                        let record = Records.declare d.Name ordered
                                         classes[d.Name] <- Some record
                                         Some record.Type
                                     else None
@@ -337,7 +345,14 @@ let private usedNames (text: string) (regions: Region list) =
 /// block.
 let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
     let evaluate (needed: Stmt list) (value: Expr) =
-        checkStatements outer needed (fun _ _ -> value) |> emit ("Macro" + Guid.NewGuid().ToString "N") Release []
+        let checkNeeds (scope: Env) (checker: Checker) =
+            // The value is the function that runs the macro, whose needs would have no provider.
+            match checker.Algebra.Members(fst (checker.Expr(value, scope, None))) with
+            | [ FunctionType(_, [ signature ]) ] when signature.Needs <> noNeed ->
+                let needs = checker.Algebra.ShowNeed signature.Needs
+                raise (CompileError("7.1", $"A macro cannot require services, but this one requires {needs}.", Some(Ast.exprPos value)))
+            | _ -> value
+        checkStatements outer needed checkNeeds |> emit ("Macro" + Guid.NewGuid().ToString "N") Release []
     let expand = Macro.expand evaluate
     let references = Interop.referencePaths ()
     let files = Dictionary<string, int * Region list>()
