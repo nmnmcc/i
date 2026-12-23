@@ -83,7 +83,7 @@ let ``An example behaves as the specification says`` (index: int, name: string) 
         Assert.NotEqual(0, code)
         Assert.Contains(message, errors)
     | Rejected ->
-        let error = Assert.Throws<CompileError>(fun () -> Compiler.compile "test" harness sources |> ignore)
+        let error = Assert.Throws<CompileError>(fun () -> Compiler.compile Compiler.Debug "test" harness sources |> ignore)
         match error :> exn with
         | CompileError(rule, message, _) -> Assert.True((example.Code = rule), $"{rule}: {message}")
         | _ -> failwith "Unexpected exception."

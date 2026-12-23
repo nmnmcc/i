@@ -6,6 +6,8 @@ namespace I.Runtime
 
 open System
 open System.Collections.Concurrent
+open System.Diagnostics
+open System.IO
 open System.Globalization
 open System.Runtime.ExceptionServices
 open System.Text
@@ -70,10 +72,28 @@ type Services(constructorId: int, value: obj, next: Services) =
             result <- Services((field :?> Data).Shape.ConstructorId, field, result)
         result
 
-/// A function value. A call passes the arguments as one data value, and the services of the caller.
+module private Arguments =
+    let private shapes = Array.init 4 (fun n -> Shape.Get(0, "", n, ""))
+
+    let pack (values: obj[]) = Data(shapes[values.Length], values)
+
+/// A function value. A call passes the services of the caller, and either the arguments as one data value, or, for
+/// up to three positional arguments, the arguments themselves, which avoids the data value.
 [<AbstractClass>]
 type Function() =
     abstract Invoke: arguments: Data * services: Services -> obj
+
+    abstract Apply0: services: Services -> obj
+    default this.Apply0 services = this.Invoke(Arguments.pack [||], services)
+
+    abstract Apply1: a: obj * services: Services -> obj
+    default this.Apply1(a, services) = this.Invoke(Arguments.pack [| a |], services)
+
+    abstract Apply2: a: obj * b: obj * services: Services -> obj
+    default this.Apply2(a, b, services) = this.Invoke(Arguments.pack [| a; b |], services)
+
+    abstract Apply3: a: obj * b: obj * c: obj * services: Services -> obj
+    default this.Apply3(a, b, c, services) = this.Invoke(Arguments.pack [| a; b; c |], services)
 
 type private Lambda(body: Func<Data, Services, obj>) =
     inherit Function()
@@ -179,8 +199,30 @@ type Operations private () =
         | :? int64 as x -> Operations.Bool(x >= (b :?> int64))
         | _ -> Operations.Bool((a :?> double) >= (b :?> double))
 
+    // Literal patterns compare without the general equality. A value of another type does not match.
+    static member IsInt(value: obj, literal: int64) : bool =
+        match value with
+        | :? int64 as x -> x = literal
+        | _ -> false
+
+    static member IsFloat(value: obj, literal: double) : bool =
+        match value with
+        | :? double as x -> x = literal
+        | _ -> false
+
+    static member IsString(value: obj, literal: string) : bool =
+        match value with
+        | :? string as x -> String.Equals(x, literal, StringComparison.Ordinal)
+        | _ -> false
+
     /// Structural equality. Functions and .NET objects compare with Object.Equals [5.2].
     static member AreEqual(a: obj, b: obj) : bool =
+        match a with
+        | :? int64 as x -> Operations.IsInt(b, x)
+        | :? string as x -> Operations.IsString(b, x)
+        | _ -> Operations.AreStructurallyEqual(a, b)
+
+    static member private AreStructurallyEqual(a: obj, b: obj) : bool =
         // Use an explicit stack, so that long lists do not exhaust the call stack.
         let pending = Collections.Generic.Stack<struct (obj * obj)>()
         pending.Push(struct (a, b))
@@ -385,12 +427,11 @@ type private Continuation(coroutine: Coroutine, drive: unit -> obj) =
 
 /// The functions that '@extern("i.name")' names.
 module private Intrinsics =
-    let private tuple (values: obj[]) = Data(Shape.Get(0, "", values.Length, ""), values)
-
     let private define (body: obj[] -> Services -> obj) : Function =
         Lambda(Func<Data, Services, obj>(fun arguments services -> body arguments.Fields services))
 
-    let private call (f: obj) (services: Services) (values: obj[]) = (f :?> Function).Invoke(tuple values, services)
+    let private call1 (f: obj) (services: Services) (a: obj) = (f :?> Function).Apply1(a, services)
+    let private call2 (f: obj) (services: Services) (a: obj) (b: obj) = (f :?> Function).Apply2(a, b, services)
 
     let private items (v: obj) = v :?> obj[]
     let private integer (v: obj) = v :?> int64
@@ -404,8 +445,8 @@ module private Intrinsics =
     let private escape (a: obj[]) (services: Services) =
         let tag = obj ()
         let exit = define (fun a _ -> raise (EscapeException(tag, a[0])))
-        try call a[0] services [| boxed exit |]
-        with :? EscapeException as e when obj.ReferenceEquals(e.Tag, tag) -> call a[1] services [| e.Value |]
+        try call1 a[0] services exit
+        with :? EscapeException as e when obj.ReferenceEquals(e.Tag, tag) -> call1 a[1] services e.Value
 
     /// coroutine(body, done, wait): runs body until it pauses or returns.
     let private coroutine (a: obj[]) (services: Services) =
@@ -420,17 +461,17 @@ module private Intrinsics =
                 self.Suspend())
         let rec drive () : obj =
             match self.Receive() with
-            | Returned value -> call finished services [| value |]
+            | Returned value -> call1 finished services value
             | Yielded value ->
                 let resume = Continuation(self, drive)
-                call waiting services [| value; boxed resume |]
+                call2 waiting services value resume
             | Failed error ->
                 error.Throw()
                 Operations.Unit
         let run () =
             Coroutine.Current <- self
             try
-                try self.Send(Returned(call body services [| boxed pause |]))
+                try self.Send(Returned(call1 body services pause))
                 with
                 | :? AbandonedException -> ()
                 | e -> self.Send(Failed(ExceptionDispatchInfo.Capture e))
@@ -445,11 +486,11 @@ module private Intrinsics =
         dict [
             "i.escape", define escape
             "i.coroutine", define coroutine
-            "i.map", define (fun a sv -> boxed (items a[0] |> Array.map (fun x -> call a[1] sv [| x |])))
+            "i.map", define (fun a sv -> boxed (items a[0] |> Array.map (call1 a[1] sv)))
             "i.fold",
             define (fun a sv ->
                 let mutable state = a[1]
-                for x in items a[0] do state <- call a[2] sv [| state; x |]
+                for x in items a[0] do state <- call2 a[2] sv state x
                 state)
             "i.length", define (fun a _ -> Operations.Int(int64 (items a[0]).Length))
             "i.at", define (fun a _ -> let xs = items a[0] in xs[index a[1] xs.Length])
@@ -491,6 +532,30 @@ type Runtime private () =
 
     static member Show(value: obj) : string = Show.value value
 
+    /// The places in i source files at which an exception passed, innermost first.
+    static member private Places(error: exn) : string list =
+        let places =
+            [ for frame in StackTrace(error, true).GetFrames() do
+                  match frame.GetFileName() with
+                  | null -> ()
+                  | file when file.EndsWith(".i", StringComparison.Ordinal) ->
+                      let relative = Path.GetRelativePath(Environment.CurrentDirectory, file)
+                      let shown = if relative.StartsWith("..", StringComparison.Ordinal) then file else relative
+                      yield $"{shown}({frame.GetFileLineNumber()},{frame.GetFileColumnNumber()})"
+                  | _ -> () ]
+        // A recursion repeats one place many times.
+        places |> List.fold (fun kept place -> if List.tryHead kept = Some place then kept else place :: kept) [] |> List.rev
+
+    static member Report(error: exn) =
+        let message =
+            match error with
+            | :? InsufficientExecutionStackException -> "The recursion is too deep."
+            | e -> e.Message
+        eprintfn "Unhandled error: %s" message
+        let places = Runtime.Places error
+        for place in List.truncate 10 places do eprintfn "    at %s" place
+        if places.Length > 10 then eprintfn "    ... and %d more places" (places.Length - 10)
+
     /// Runs the program on a thread with a large stack, because recursion is the only loop.
     static member Run(body: Func<obj>) : int =
         let mutable code = 0
@@ -500,7 +565,7 @@ type Runtime private () =
                 | :? int64 as n -> code <- int n
                 | _ -> ()
             with e ->
-                eprintfn "Unhandled error: %s" e.Message
+                Runtime.Report e
                 code <- 134
         Console.OutputEncoding <- Encoding.UTF8
         let thread = Thread(run, 256 * 1024 * 1024)

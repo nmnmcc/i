@@ -23,6 +23,31 @@ let ``A program produces the expected output`` (program: string) =
     if Environment.GetEnvironmentVariable "I_ACCEPT" = "1" then File.WriteAllText(expected, actual)
     else Assert.Equal(File.ReadAllText expected, actual)
 
+/// Compiles a program in the release configuration, which must behave as the debug one does.
+[<Theory; MemberData(nameof programs)>]
+let ``A release build produces the expected output`` (program: string) =
+    Support.register ()
+    let source = Compiler.load (Support.pathOf program)
+    let image = Compiler.compile Compiler.Release Verifier.AssemblyName [] [ source ]
+    Assert.Empty(Verifier.verify image)
+    let code, output, errors = Support.run image
+    let actual = output + errors + (if code = 0 then "" else $"exit {code}\n")
+    Assert.Equal(File.ReadAllText(string (Path.ChangeExtension(Support.pathOf program, ".out"))), actual)
+
+/// A runtime error names the places in the source, also in a function that has been called often.
+[<Fact>]
+let ``A runtime error names its places`` () =
+    let text =
+        "divide = (a : Int, b : Int) -> Int {\n\tq = a / b\n\tq\n}\n"
+        + "count = (n : Int, total : Int) -> Int {\n\tv = divide(100, n)\n\tcount(n - 1, total + v)\n}\n"
+        + "main = () { print(show(count(100000, 0))) }\n"
+    let code, _, errors = Support.run (Support.compileValid [] [ Compiler.script "loop.i" text ])
+    Assert.NotEqual(0, code)
+    Assert.Contains("Attempted to divide by zero.", errors)
+    Assert.Contains("loop.i(2,", errors)
+    Assert.Contains("loop.i(6,", errors)
+    Assert.Contains("loop.i(9,", errors)
+
 [<Fact>]
 let ``A project compiles the modules of its packages`` () =
     let project = Project.load (Support.pathOf "examples/project")
@@ -53,7 +78,7 @@ let ``MSBuild builds a project`` () =
 [<Fact>]
 let ``A diagnostic has the MSBuild format`` () =
     let sources = [ Compiler.script "a.i" "x = 1\ny = x + \"s\"" ]
-    let error = Assert.Throws<CompileError>(fun () -> Compiler.compile "test" [] sources |> ignore)
+    let error = Assert.Throws<CompileError>(fun () -> Compiler.compile Compiler.Debug "test" [] sources |> ignore)
     match error :> exn with
     | CompileError(rule, message, pos) ->
         Assert.StartsWith("a.i(2,7): error I0405: ", Compiler.render sources rule message pos)

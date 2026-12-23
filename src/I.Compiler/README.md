@@ -180,13 +180,23 @@ every value is an `object` (see the [runtime](../I.Runtime/README.md)).
 | a function | a class derived from `Function`, with a field for each captured variable |
 | a function called where it is written, as in `x \|> (...) {...}` | branches inline, no closure |
 | `a + b` | a call of `Operations.Add` |
-| a call in tail position | `tail. callvirt`, so loops written as recursion use no stack |
+| a call of a definition by its name | a direct call of a method that has one parameter for each argument |
+| a tail call of a definition to itself | assignments to the parameters and a jump, so it is a loop |
+| any other call in tail position | `tail.`, so loops written as recursion use no stack |
+| a call of a constructor | the data value, allocated in place |
 | `e <- s` | a new services list, used while emitting `e` |
 
 The second row matters most: it is how i spells `if` and `match`, so it must cost nothing extra.
 
-Mutual recursion needs a small trick. Closures in a block can refer to each other, so all of them are created first
-and their fields are filled in afterwards.
+The fourth row is why the arguments of a call are usually not a data value at run time, although in the language they
+are one. A definition whose branches all take the same number of positional arguments gets a method such as
+`sum(object n, object total, Services services)`. The class still overrides `Invoke`, for the places that pass the
+function as a value: it unpacks the data value and calls the method. For up to three arguments, `Function` also has
+`Apply0` to `Apply3`, so that calling an unknown function allocates nothing either.
+
+Definitions at the top level are evaluated once, so they are static fields, and their methods are static. Only
+functions inside functions are closures. Mutual recursion between closures needs a small trick: all closures of a
+block are created first and their fields are filled in afterwards.
 
 One thing cannot be erased. A pattern such as `n : Int` on a value of type `Int | String` must be decided at run
 time. `test t u` generates a method that answers "this value is known to be in `t`; is it in `u`?", looking only as
@@ -194,6 +204,10 @@ deep as needed to tell the two apart. The checker has already rejected cases tha
 
 The result is written with `PersistedAssemblyBuilder`, so `i run` loads it from memory and `i build` writes the same
 bytes to a file. The test suite runs every accepted example through the IL verifier.
+
+The assembly carries a portable PDB, so a runtime error lists places in `.i` files and a .NET debugger can set
+breakpoints in them. The JIT of .NET loses most of those places when it optimizes, so a debug build, the default,
+turns its optimizer off for i code. `--release` turns it on. The runtime library is optimized either way.
 
 ## 5. Macros
 

@@ -13,6 +13,10 @@ check    type check only
 types    print the type of each top-level definition
 ```
 
+`build` and `run` accept `--release`, as the configurations of .NET do. Without it, a runtime error lists the places
+in the source that it passed. With it, the JIT optimizes the program, which is up to twice as fast and names fewer
+places.
+
 A file is a whole program. Without a file, the command works on the project in the current directory: an `i.toml`
 file, and the modules under `src`. See [`examples/project`](../../examples/project).
 
@@ -83,7 +87,13 @@ at the first error.
 | 2 | the command line or a file is wrong |
 | 134 | the program stopped with an unhandled error |
 
-With `run`, a `main` that returns an `Int` chooses the status itself.
+With `run`, a `main` that returns an `Int` chooses the status itself. An unhandled error lists where it happened:
+
+```
+Unhandled error: Attempted to divide by zero.
+    at game.i(2,2)
+    at game.i(6,2)
+```
 
 ## The stack
 

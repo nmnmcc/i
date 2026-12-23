@@ -63,11 +63,14 @@ let private generate (project: Project.Project) (output: string) : string =
   <!-- A language provides this target. The sources have no embedded resources. -->
   <Target Name="CreateManifestResourceNames" />
   <Target Name="CoreCompile" Inputs="@(ICompile);@(ReferencePath)" Outputs="@(IntermediateAssembly)">
+    <PropertyGroup>
+      <IOptions Condition="'$(Configuration)' == 'Release'">--release</IOptions>
+    </PropertyGroup>
     <ItemGroup>
       <IReference Include="@(ReferenceCopyLocalPaths)" Condition="'%%(Extension)' == '.dll'" />
     </ItemGroup>
     <WriteLinesToFile File="$(MSBuildThisFileDirectory)references.txt" Lines="@(IReference->'%%(FullPath)')" Overwrite="true" />
-    <Exec Command="dotnet &quot;{escape compiler}&quot; build --assembly &quot;@(IntermediateAssembly->'%%(FullPath)')&quot; -o &quot;$(OutDir.TrimEnd('\\/'))&quot; @(IReference->'-r &quot;%%(FullPath)&quot;', ' ')"
+    <Exec Command="dotnet &quot;{escape compiler}&quot; build $(IOptions) --assembly &quot;@(IntermediateAssembly->'%%(FullPath)')&quot; -o &quot;$(OutDir.TrimEnd('\\/'))&quot; @(IReference->'-r &quot;%%(FullPath)&quot;', ' ')"
           WorkingDirectory="{escape project.Directory}" />
   </Target>
 </Project>
@@ -82,14 +85,14 @@ let private dotnet (arguments: string list) : int =
         raise (IOException "The .NET SDK was not found. Install it and make sure that 'dotnet' is on the path.")
 
 /// Builds the project into a directory. Returns the path of the assembly, or the exit code of a failed build.
-let build (project: Project.Project) (output: string) : Result<string, int> =
+let build (project: Project.Project) (configuration: Compiler.Configuration) (output: string) : Result<string, int> =
     let output = Path.GetFullPath(output, project.Directory)
     let intermediate = Path.Combine(project.Directory, "obj")
     Directory.CreateDirectory intermediate |> ignore
     let file = Path.Combine(intermediate, project.Name + ".iproj")
     let content = generate project output
     if not (File.Exists file) || File.ReadAllText file <> content then File.WriteAllText(file, content)
-    match dotnet [ "msbuild"; file; "-restore"; "-nologo"; "-verbosity:quiet"; "-tl:off" ] with
+    match dotnet [ "msbuild"; file; "-restore"; "-nologo"; "-verbosity:quiet"; "-tl:off"; $"-p:Configuration={configuration}" ] with
     | 0 -> Ok(Path.Combine(output, project.Name + ".dll"))
     | _ -> Error 1
 

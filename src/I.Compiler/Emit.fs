@@ -2,29 +2,68 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 /// Generates IL. Types are erased: every i value is an object, and services are passed as one hidden argument.
+///
+/// A function value is an instance of a class that derives from 'Function'. When every branch of a definition takes
+/// the same number of positional arguments, the class also has a method with one parameter for each argument, and a
+/// call that names the definition uses that method directly.
 module I.Compiler.Emit
 
 open System
 open System.Collections.Generic
+open System.Diagnostics
+open System.Diagnostics.SymbolStore
 open System.Reflection
 open System.Reflection.Emit
 open System.Reflection.Metadata
 open System.Reflection.Metadata.Ecma335
 open System.Reflection.PortableExecutable
+open System.Runtime.CompilerServices
 open I.Compiler.Check
 open I.Runtime
 
 type private Loc =
     | Local of LocalBuilder
-    /// A field of the current closure that holds a captured value.
+    | Argument of int
+    /// A field of the closure, which is argument 0.
     | Captured of FieldBuilder
-    /// The services argument of a closure.
-    | ServicesArgument
+    /// A static field that holds a top-level definition.
+    | Global of FieldBuilder
+
+/// What the emitter knows about the value of a name, so that a call needs no function value.
+type private Known =
+    /// A method of a definition. The method of a closure needs the closure, which is the value of the name.
+    | Method of arity: int * method': MethodBuilder * closure: TypeBuilder option
+    | Construct of shape: FieldBuilder * arity: int
+
+type private Binding = { Loc: Loc; Known: Known option }
+
+/// The method that is being emitted. Its tail calls to itself become jumps.
+type private Frame =
+    { Method: MethodBuilder
+      Start: Label
+      /// The index of the first argument.
+      First: int }
 
 type private Ctx =
     { IL: ILGenerator
-      Env: Map<string, Loc>
-      Services: Loc }
+      Globals: Map<string, Binding>
+      Locals: Map<string, Binding>
+      Services: Loc
+      Frame: Frame option }
+
+/// A function class whose method bodies are not yet emitted.
+type private Shell =
+    { Class: TypeBuilder
+      Constructor: ConstructorBuilder
+      /// The definition name, or None for a function written in place.
+      Name: string option
+      /// The class holds the values that the function uses from the enclosing functions.
+      Captured: (string * FieldBuilder) list
+      Static: bool
+      /// The method with one parameter for each argument.
+      Direct: (int * MethodBuilder) option
+      Invoke: MethodBuilder
+      Source: Expr }
 
 /// Reflection lookups. A missing member is a compiler defect, not a program error.
 module private Member =
@@ -45,25 +84,47 @@ let private operators =
            "<", "Less"; "<=", "LessOrEqual"; ">", "Greater"; ">=", "GreaterOrEqual"
            "==", "Equal"; "!=", "NotEqual"; "<>", "Concat" ]
 
+/// The methods of 'Function' that take their arguments separately, by arity.
+let private applies = [| "Apply0"; "Apply1"; "Apply2"; "Apply3" |]
+
 let private publicStatic = MethodAttributes.Public ||| MethodAttributes.Static ||| MethodAttributes.HideBySig
+let private publicVirtual = MethodAttributes.Public ||| MethodAttributes.Virtual ||| MethodAttributes.HideBySig
 let private staticClass = TypeAttributes.Public ||| TypeAttributes.Abstract ||| TypeAttributes.Sealed
 
-type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IReadOnlyDictionary<Def, int>) =
+/// The positional arguments of a call, if it has only those.
+let private positional (items: Item list) =
+    if items |> List.forall (function Elem _ -> true | _ -> false) then
+        Some [| for item in items do match item with Elem a -> a | _ -> () |]
+    else None
+
+type private Emitter
+    (name: string, facts: Facts, algebra: Algebra, wellKnown: IReadOnlyDictionary<Def, int>, sources: string list, optimize: bool) =
     let assembly = PersistedAssemblyBuilder(AssemblyName name, typeof<obj>.Assembly)
     let moduleBuilder = assembly.DefineDynamicModule name
+    let documents: ISymbolDocumentWriter[] = [| for path in sources -> moduleBuilder.DefineDocument(path, Guid.Empty) |]
     let shapesType = moduleBuilder.DefineType("$Shapes", staticClass)
     let testsType = moduleBuilder.DefineType("$Tests", staticClass)
+    let globalsType = moduleBuilder.DefineType("$Globals", staticClass)
     let programType = moduleBuilder.DefineType("$Program", staticClass)
     let types = List<TypeBuilder>()
     let shapes = Dictionary<struct (int * string * int * string), FieldBuilder>()
+    /// Data without elements is immutable, so there is one value of each such shape.
+    let empties = Dictionary<FieldBuilder, FieldBuilder>(HashIdentity.Reference)
     let tests = Dictionary<struct (Ty * Ty), MethodBuilder>()
     let mutable classes = 0
+    let mutable globals = 0
+    /// The offset of the last sequence point of each method.
+    let marked = Dictionary<ILGenerator, int>(HashIdentity.Reference)
 
     let newClass (kind: string) (parent: Type) =
         classes <- classes + 1
-        let t = moduleBuilder.DefineType($"{kind}{classes}", TypeAttributes.Public ||| TypeAttributes.Sealed, parent)
+        let t = moduleBuilder.DefineType($"{kind}~{classes}", TypeAttributes.Public ||| TypeAttributes.Sealed, parent)
         types.Add t
         t
+
+    let newGlobal (name: string) =
+        globals <- globals + 1
+        globalsType.DefineField($"{Modules.display name}~{globals}", typeof<obj>, FieldAttributes.Public ||| FieldAttributes.Static)
 
     let constructorId (d: Def option) =
         match d with
@@ -91,14 +152,28 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
     let load (ctx: Ctx) (loc: Loc) =
         match loc with
         | Local l -> ctx.IL.Emit(OpCodes.Ldloc, l)
+        | Argument i -> ctx.IL.Emit(OpCodes.Ldarg, int16 i)
         | Captured f ->
             ctx.IL.Emit OpCodes.Ldarg_0
             ctx.IL.Emit(OpCodes.Ldfld, f)
-        | ServicesArgument -> ctx.IL.Emit OpCodes.Ldarg_2
+        | Global f -> ctx.IL.Emit(OpCodes.Ldsfld, f)
+
+    /// Stores the value on the stack.
+    let save (ctx: Ctx) (loc: Loc) =
+        match loc with
+        | Local l -> ctx.IL.Emit(OpCodes.Stloc, l)
+        | Global f -> ctx.IL.Emit(OpCodes.Stsfld, f)
+        | Argument _
+        | Captured _ -> failwith "A definition is stored in a local or a static field."
+
+    let tryLookup (ctx: Ctx) (n: string) =
+        match ctx.Locals.TryFind n with
+        | Some b -> Some b
+        | None -> ctx.Globals.TryFind n
 
     let lookup (ctx: Ctx) (n: string) =
-        match ctx.Env.TryFind n with
-        | Some loc -> loc
+        match tryLookup ctx n with
+        | Some b -> b
         | None -> failwith $"The name '{n}' has no location."
 
     /// Stores the value on the stack in a new local.
@@ -106,6 +181,17 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
         let local = ctx.IL.DeclareLocal t
         ctx.IL.Emit(OpCodes.Stloc, local)
         Local local
+
+    /// Records the source position of the next instruction, for stack traces and debuggers. A portable PDB cannot
+    /// hold two sequence points at one offset.
+    let mark (ctx: Ctx) (pos: Pos) =
+        if pos.File >= 0 && pos.File < documents.Length then
+            let il = ctx.IL
+            match marked.TryGetValue il with
+            | true, offset when offset = il.ILOffset -> ()
+            | _ ->
+                marked[il] <- il.ILOffset
+                il.MarkSequencePoint(documents[pos.File], pos.Line, pos.Column, pos.Line, pos.Column + 1)
 
     let literal (il: ILGenerator) (l: Lit) =
         match l with
@@ -131,9 +217,19 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
             il.Emit OpCodes.Stelem_Ref
 
     let newData (ctx: Ctx) (shapeField: FieldBuilder) (length: int) (element: int -> unit) =
-        ctx.IL.Emit(OpCodes.Ldsfld, shapeField)
-        newObjectArray ctx length element
-        ctx.IL.Emit(OpCodes.Newobj, Member.ctor typeof<Data> [| typeof<Shape>; typeof<obj[]> |])
+        if length = 0 then
+            let field =
+                match empties.TryGetValue shapeField with
+                | true, f -> f
+                | _ ->
+                    let f = shapesType.DefineField($"E{empties.Count}", typeof<Data>, FieldAttributes.Public ||| FieldAttributes.Static)
+                    empties[shapeField] <- f
+                    f
+            ctx.IL.Emit(OpCodes.Ldsfld, field)
+        else
+            ctx.IL.Emit(OpCodes.Ldsfld, shapeField)
+            newObjectArray ctx length element
+            ctx.IL.Emit(OpCodes.Newobj, Member.ctor typeof<Data> [| typeof<Shape>; typeof<obj[]> |])
 
     // ---- run-time type tests [4.8] ----
 
@@ -226,14 +322,28 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
     /// Jumps to fail if the value does not match. Returns the context with the bound names.
     let rec matchPattern (ctx: Ctx) (p: Pat) (value: Loc) (fail: Label) : Ctx =
         let il = ctx.IL
-        let bind n = { ctx with Env = ctx.Env.Add(n, value) }
+        let bind (n: string) =
+            match value with
+            | Local l when not (n.StartsWith '%') -> l.SetLocalSymInfo(Modules.display n)
+            | _ -> ()
+            { ctx with Locals = ctx.Locals.Add(n, { Loc = value; Known = None }) }
         match p.Shape with
         | Name n -> bind n
         | Wildcard -> ctx
         | Literal l ->
             load ctx value
-            literal il l
-            il.Emit(OpCodes.Call, op "AreEqual")
+            let test =
+                match l with
+                | LInt n ->
+                    il.Emit(OpCodes.Ldc_I8, n)
+                    "IsInt"
+                | LFloat f ->
+                    il.Emit(OpCodes.Ldc_R8, f)
+                    "IsFloat"
+                | LStr s ->
+                    il.Emit(OpCodes.Ldstr, s)
+                    "IsString"
+            il.Emit(OpCodes.Call, op test)
             il.Emit(OpCodes.Brfalse, fail)
             ctx
         | Annotated(n, u) ->
@@ -284,6 +394,32 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
         il.Emit(OpCodes.Call, op "NoMatch")
         il.Emit OpCodes.Throw
 
+    /// The number of arguments, if every branch takes that many positional arguments.
+    let arityOf (branches: Branch list) : int option =
+        let one (branch: Branch) =
+            match facts.Patterns[branch.Pat].Shape with
+            | Fields(None, subs, false) when subs |> List.forall (fun (k, _) -> match k with KPos _ -> true | _ -> false) ->
+                Some subs.Length
+            | _ -> None
+        match branches |> List.map one |> List.distinct with
+        | [ n ] -> n
+        | _ -> None
+
+    /// A function definition, or the method of a region, which is a function too.
+    let isDefinition statement =
+        match statement with
+        | Let(_, Pattern(_, (PName _ | PAnn(Some _, _))), Expr(_, (Fn _ | External _))) -> true
+        | _ -> false
+
+    let definedName statement =
+        match statement with
+        | Let(_, pattern, _) -> List.head (Ast.patNames pattern)
+        | _ -> failwith "The statement is not a definition."
+
+    let known (shell: Shell) =
+        shell.Direct
+        |> Option.map (fun (arity, method') -> Method(arity, method', (if shell.Static then None else Some shell.Class)))
+
     // ---- expressions ----
 
     /// Leaves the value on the stack, or returns it if the expression is in tail position.
@@ -291,16 +427,16 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
         let il = ctx.IL
         let finish () = if tail then il.Emit OpCodes.Ret
         let value inner = x.Emit(ctx, false, inner)
-        let (Expr(_, node)) = e
+        let (Expr(pos, node)) = e
         match node with
         | Lit l ->
             literal il l
             finish ()
         | Var n ->
-            load ctx (lookup ctx n)
+            load ctx (lookup ctx n).Loc
             finish ()
         | Data items ->
-            x.EmitData(ctx, items)
+            x.EmitData(ctx, None, items)
             finish ()
         | Arr elements ->
             let elements = Array.ofList elements
@@ -323,35 +459,40 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
             il.Emit(OpCodes.Call, Member.method' typeof<Services> "Provide")
             let provided = store ctx typeof<Services>
             x.Emit({ ctx with Services = provided }, tail, body)
-        | Block(statements, last) -> x.EmitBlock(ctx, tail, statements, last)
+        | Block(statements, last) ->
+            let inner = x.EmitLocals(ctx, statements)
+            mark inner (Ast.exprPos last)
+            x.Emit(inner, tail, last)
         | Fn _ ->
-            let closure, captured = x.Closure(ctx, e)
-            for n, field in captured do
-                load ctx closure
-                load ctx (lookup ctx n)
+            let shell = x.Declare(ctx, None, false, e)
+            x.Define(ctx, shell)
+            x.Instantiate(ctx, shell)
+            for n, field in shell.Captured do
+                il.Emit OpCodes.Dup
+                load ctx (lookup ctx n).Loc
                 il.Emit(OpCodes.Stfld, field)
-            load ctx closure
             finish ()
         | Call(Expr(_, Var o), Expr(_, Data items)) when operators.ContainsKey o ->
             for item in items do
                 match item with
                 | Elem a -> value a
                 | _ -> failwith "An operator takes positional arguments."
+            mark ctx pos
             il.Emit(OpCodes.Call, op operators[o])
             finish ()
         | Call(Expr(_, Fn([], branches)), argument) -> x.EmitMatch(ctx, tail, branches, argument)
-        | Call(f, argument) ->
-            value f
-            il.Emit(OpCodes.Castclass, typeof<Function>)
-            value argument
-            castData il
-            load ctx ctx.Services
-            if tail then il.Emit OpCodes.Tailcall
-            il.Emit(OpCodes.Callvirt, Member.method' typeof<Function> "Invoke")
-            finish ()
-        | Extern _
+        | Call(f, argument) -> x.EmitCall(ctx, tail, pos, f, argument)
+        | Extern _ ->
+            match facts.Externs[e] with
+            | Interop.Intrinsic n ->
+                il.Emit(OpCodes.Ldstr, n)
+                il.Emit(OpCodes.Call, Member.method' typeof<Runtime> "Intrinsic")
+                finish ()
+            | Interop.Call _ -> failwith "A method of a region is not an intrinsic."
         | External _ ->
-            x.EmitExtern(ctx, facts.Externs[e])
+            let shell = x.Declare(ctx, None, false, e)
+            x.Define(ctx, shell)
+            x.Instantiate(ctx, shell)
             finish ()
         | Bind(method', functions) ->
             for function', marshal in List.zip functions facts.Binds[e] do
@@ -364,10 +505,65 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
         | Unquote _
         | Macro _ -> failwith "Macros are expanded before code generation."
 
-    member private x.EmitData(ctx: Ctx, items: Item list) =
+    member private x.EmitCall(ctx: Ctx, tail: bool, pos: Pos, f: Expr, argument: Expr) =
         let il = ctx.IL
         let value inner = x.Emit(ctx, false, inner)
-        if items.IsEmpty then il.Emit(OpCodes.Call, Member.getter typeof<Operations> "Unit")
+        let items =
+            match argument with
+            | Expr(_, Data items) -> items
+            | _ -> failwith "A call argument is not data."
+        let arguments = positional items
+        let target =
+            match f with
+            | Expr(_, Var n) -> tryLookup ctx n
+            | _ -> None
+        let finish () = if tail then il.Emit OpCodes.Ret
+        let call (opcode: OpCode) (method': MethodInfo) =
+            mark ctx pos
+            if tail then il.Emit OpCodes.Tailcall
+            il.Emit(opcode, method')
+            // A place where the JIT can relate the return address to the statement of the call, for stack traces.
+            if not tail then il.Emit OpCodes.Nop
+            finish ()
+        match target, arguments with
+        | Some({ Known = Some(Method(arity, method', closure)) } as binding), Some arguments when arguments.Length = arity ->
+            match ctx.Frame with
+            // A tail call of a function to itself assigns the parameters and jumps, so it is a loop.
+            | Some frame when tail && obj.ReferenceEquals(frame.Method, method') ->
+                Array.iter value arguments
+                load ctx ctx.Services
+                for i in arity .. -1 .. 0 do il.Emit(OpCodes.Starg, int16 (frame.First + i))
+                il.Emit(OpCodes.Br, frame.Start)
+            | _ ->
+                closure |> Option.iter (fun t ->
+                    load ctx binding.Loc
+                    il.Emit(OpCodes.Castclass, t))
+                Array.iter value arguments
+                load ctx ctx.Services
+                call OpCodes.Call method'
+        | Some { Known = Some(Construct(shapeField, arity)) }, _ when (items |> List.forall (function Spread _ -> false | _ -> true)) && items.Length = arity ->
+            x.EmitData(ctx, Some shapeField, items)
+            finish ()
+        | _ ->
+            value f
+            il.Emit(OpCodes.Castclass, typeof<Function>)
+            match arguments with
+            | Some arguments when arguments.Length < applies.Length ->
+                Array.iter value arguments
+                load ctx ctx.Services
+                call OpCodes.Callvirt (Member.method' typeof<Function> applies[arguments.Length])
+            | _ ->
+                value argument
+                castData il
+                load ctx ctx.Services
+                call OpCodes.Callvirt (Member.method' typeof<Function> "Invoke")
+
+    /// Creates a data value. A constructor gives its own shape.
+    member private x.EmitData(ctx: Ctx, constructor: FieldBuilder option, items: Item list) =
+        let il = ctx.IL
+        let value inner = x.Emit(ctx, false, inner)
+        let shapeOr (keys: unit -> Key list) = match constructor with Some s -> s | None -> shape None (keys ())
+        if items.IsEmpty && constructor.IsNone then il.Emit(OpCodes.Call, Member.getter typeof<Operations> "Unit")
         elif items |> List.exists (function Spread _ -> true | _ -> false) then
             il.Emit(OpCodes.Newobj, Member.ctor typeof<DataBuilder> [||])
             let builder = store ctx typeof<DataBuilder>
@@ -399,10 +595,10 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
                               yield l, store ctx typeof<obj>
                           | _ -> failwith "Mixed data." ]
                 let sorted = values |> List.sortWith (fun (a, _) (b, _) -> String.CompareOrdinal(a, b)) |> Array.ofList
-                newData ctx (shape None [ for l, _ in sorted -> KLab l ]) sorted.Length (fun i -> load ctx (snd sorted[i]))
+                newData ctx (shapeOr (fun () -> [ for l, _ in sorted -> KLab l ])) sorted.Length (fun i -> load ctx (snd sorted[i]))
             | _ ->
                 let elements = items |> List.map (function Elem a -> a | _ -> failwith "Mixed data.") |> Array.ofList
-                newData ctx (shape None [ for i in 0 .. elements.Length - 1 -> KPos i ]) elements.Length (fun i -> value elements[i])
+                newData ctx (shapeOr (fun () -> [ for i in 0 .. elements.Length - 1 -> KPos i ])) elements.Length (fun i -> value elements[i])
 
     /// Tries each branch in order. 'start' matches the pattern of a branch and returns its context.
     member private x.EmitBranches(ctx: Ctx, tail: bool, branches: Branch list, start: Pat -> Label -> Ctx) =
@@ -415,9 +611,10 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
                 load ctx ctx.Services
                 ldint il (constructorId (Some definition))
                 il.Emit(OpCodes.Call, Member.method' typeof<Services> "Find")
-                inner <- { inner with Env = inner.Env.Add(n, store ctx typeof<obj>) }
+                inner <- { inner with Locals = inner.Locals.Add(n, { Loc = store ctx typeof<obj>; Known = None }) }
             match branch.Guard with
             | Some guard ->
+                mark inner (Ast.exprPos guard)
                 x.Emit(inner, false, guard)
                 il.Emit(OpCodes.Call, op "IsTrue")
                 il.Emit(OpCodes.Brfalse, next)
@@ -428,137 +625,299 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
         throwNoMatch il
         il.MarkLabel finished
 
+    /// Matches branches that take positional arguments against the locations of those arguments.
+    member private x.EmitPositional(ctx: Ctx, tail: bool, branches: Branch list, values: Loc[]) =
+        x.EmitBranches(ctx, tail, branches, fun p fail ->
+            match p.Shape with
+            | Fields(_, subs, _) ->
+                subs |> List.indexed |> List.fold (fun c (i, (_, q)) -> matchPattern c q values[i] fail) ctx
+            | _ -> failwith "A branch has no data pattern.")
+
     /// A call of a function that is written in place needs no closure.
     member private x.EmitMatch(ctx: Ctx, tail: bool, branches: Branch list, argument: Expr) =
         let elements =
             match argument with
-            | Expr(_, Data items) when items |> List.forall (function Elem _ -> true | _ -> false) ->
-                Some(items |> List.map (function Elem a -> a | _ -> failwith "Mixed data.") |> Array.ofList)
+            | Expr(_, Data items) -> positional items
             | _ -> None
-        let positional (count: int) (branch: Branch) =
-            match facts.Patterns[branch.Pat].Shape with
-            | Fields(None, subs, false) when subs.Length = count ->
-                subs |> List.forall (fun (k, _) -> match k with KPos _ -> true | _ -> false)
-            | _ -> false
-        match elements with
-        | Some elements when List.forall (positional elements.Length) branches ->
+        match elements, arityOf branches with
+        | Some elements, Some arity when elements.Length = arity ->
             // Match the arguments directly, without creating a data value.
             let values =
                 [| for a in elements do
                        x.Emit(ctx, false, a)
                        yield store ctx typeof<obj> |]
-            x.EmitBranches(ctx, tail, branches, fun p fail ->
-                match p.Shape with
-                | Fields(_, subs, _) ->
-                    subs |> List.indexed |> List.fold (fun c (i, (_, q)) -> matchPattern c q values[i] fail) ctx
-                | _ -> failwith "A branch has no data pattern.")
+            x.EmitPositional(ctx, tail, branches, values)
         | _ ->
             x.Emit(ctx, false, argument)
             let value = store ctx typeof<obj>
             x.EmitBranches(ctx, tail, branches, fun p fail -> matchPattern ctx p value fail)
 
-    /// Creates a closure class and an instance. The caller stores the captured values in the returned fields.
-    member private x.Closure(ctx: Ctx, e: Expr) : Loc * (string * FieldBuilder) list =
-        let branches =
-            match e with
-            | Expr(_, Fn(_, branches)) -> branches
-            | _ -> invalidArg "e" "The expression is not a function."
-        let t = newClass "Closure" typeof<Function>
+    // ---- function definitions ----
+
+    /// Creates the class of a function and the signatures of its methods, so that code can call it before its body
+    /// exists. A static function is a top-level definition, which captures nothing.
+    member private x.Declare(ctx: Ctx, name: string option, isStatic: bool, source: Expr) : Shell =
+        let shown = match name with Some n -> Modules.display n | None -> "lambda"
+        let t = newClass shown typeof<Function>
         let constructor = t.DefineDefaultConstructor MethodAttributes.Public
         let captured =
-            [ for n in Ast.free e do
-                  if ctx.Env.ContainsKey n then yield n, t.DefineField(n, typeof<obj>, FieldAttributes.Public) ]
-        let invoke =
-            t.DefineMethod(
-                "Invoke",
-                MethodAttributes.Public ||| MethodAttributes.Virtual ||| MethodAttributes.HideBySig,
-                typeof<obj>,
-                [| typeof<Data>; typeof<Services> |])
+            [ for n in Ast.free source do
+                  if Some n <> name && ctx.Locals.ContainsKey n then
+                      yield n, t.DefineField(n, typeof<obj>, FieldAttributes.Public) ]
+        let arity =
+            match source with
+            | Expr(_, Fn(_, branches)) -> arityOf branches
+            | Expr(_, External _) ->
+                match facts.Externs[source] with
+                | Interop.Call m -> Some m.Parameters.Length
+                | Interop.Intrinsic _ -> failwith "A method of a region is not an intrinsic."
+            | _ -> invalidArg "source" "The expression is not a function."
+        let direct =
+            arity
+            |> Option.map (fun arity ->
+                let parameters = Array.append (Array.create arity typeof<obj>) [| typeof<Services> |]
+                let attributes = if isStatic then publicStatic else MethodAttributes.Public ||| MethodAttributes.HideBySig
+                arity, t.DefineMethod(shown, attributes, typeof<obj>, parameters))
+        let invoke = t.DefineMethod("Invoke", publicVirtual, typeof<obj>, [| typeof<Data>; typeof<Services> |])
         t.DefineMethodOverride(invoke, Member.method' typeof<Function> "Invoke")
-        let il = invoke.GetILGenerator()
-        let inner =
-            { IL = il
-              Env = Map.ofList [ for n, f in captured -> n, Captured f ]
-              Services = ServicesArgument }
-        il.Emit OpCodes.Ldarg_1
-        let arguments = store inner typeof<obj>
-        x.EmitBranches(inner, true, branches, fun p fail -> matchPattern inner p arguments fail)
-        ctx.IL.Emit(OpCodes.Newobj, constructor)
-        store ctx t, captured
+        { Class = t
+          Constructor = constructor
+          Name = name
+          Captured = captured
+          Static = isStatic
+          Direct = direct
+          Invoke = invoke
+          Source = source }
 
-    member private x.EmitBlock(ctx: Ctx, tail: bool, statements: Stmt list, last: Expr) =
+    /// Creates the function value. The captured values are stored later.
+    member private _.Instantiate(ctx: Ctx, shell: Shell) =
+        ctx.IL.Emit(OpCodes.Newobj, shell.Constructor)
+
+    /// The methods of 'Function' forward to the method that takes the arguments separately.
+    member private _.Forward(shell: Shell, arity: int, direct: MethodBuilder) =
+        let forward (il: ILGenerator) (argument: int -> unit) (services: int) =
+            if not shell.Static then il.Emit OpCodes.Ldarg_0
+            for i in 0 .. arity - 1 do argument i
+            il.Emit(OpCodes.Ldarg, int16 services)
+            il.Emit OpCodes.Tailcall
+            il.Emit(OpCodes.Call, direct)
+            il.Emit OpCodes.Ret
+        let il = shell.Invoke.GetILGenerator()
+        forward il (fun i ->
+            il.Emit OpCodes.Ldarg_1
+            il.Emit(OpCodes.Callvirt, fields)
+            ldint il i
+            il.Emit OpCodes.Ldelem_Ref) 2
+        if arity < applies.Length then
+            let parameters = Array.append (Array.create arity typeof<obj>) [| typeof<Services> |]
+            let apply = shell.Class.DefineMethod(applies[arity], publicVirtual, typeof<obj>, parameters)
+            shell.Class.DefineMethodOverride(apply, Member.method' typeof<Function> applies[arity])
+            let il = apply.GetILGenerator()
+            forward il (fun i -> il.Emit(OpCodes.Ldarg, int16 (i + 1))) (arity + 1)
+
+    /// Emits the methods of a function.
+    member private x.Define(ctx: Ctx, shell: Shell) =
+        let captured =
+            Map.ofList [ for n, field in shell.Captured -> n, { Loc = Captured field; Known = (lookup ctx n).Known } ]
+        // A closure refers to itself through its first argument.
+        let captured =
+            match shell.Name with
+            | Some n when not shell.Static -> captured.Add(n, { Loc = Argument 0; Known = known shell })
+            | _ -> captured
+        let body (method': MethodBuilder) (first: int) (services: int) (selfCalls: bool) =
+            let il = method'.GetILGenerator()
+            // A recursion that is too deep must end with an error that names the place.
+            il.Emit(OpCodes.Call, Member.method' typeof<RuntimeHelpers> "EnsureSufficientExecutionStack")
+            let start = il.DefineLabel()
+            il.MarkLabel start
+            { IL = il
+              Globals = ctx.Globals
+              Locals = captured
+              Services = Argument services
+              Frame = if selfCalls then Some { Method = method'; Start = start; First = first } else None }
+        match shell.Direct with
+        | Some(arity, direct) ->
+            x.Forward(shell, arity, direct)
+            let first = if shell.Static then 0 else 1
+            let inner = body direct first (first + arity) true
+            match shell.Source with
+            | Expr(_, Fn(_, branches)) ->
+                // Name the parameters after the first branch, for debuggers.
+                match facts.Patterns[branches.Head.Pat].Shape with
+                | Fields(_, subs, _) ->
+                    for i, (_, q) in List.indexed subs do
+                        match q.Shape with
+                        | Name n
+                        | Annotated(Some n, _) ->
+                            direct.DefineParameter(i + 1, ParameterAttributes.None, Modules.display n) |> ignore
+                        | _ -> ()
+                | _ -> ()
+                x.EmitPositional(inner, true, branches, Array.init arity (fun i -> Argument(first + i)))
+            | _ -> x.EmitExternal(inner, shell.Source, Array.init arity (fun i -> Argument(first + i)))
+        | None ->
+            match shell.Source with
+            | Expr(_, Fn(_, branches)) ->
+                let inner = body shell.Invoke 1 2 false
+                x.EmitBranches(inner, true, branches, fun p fail -> matchPattern inner p (Argument 1) fail)
+            | _ -> failwith "A method of a region takes positional arguments."
+
+    /// Calls the method of a foreign region [6.4].
+    member private x.EmitExternal(ctx: Ctx, source: Expr, arguments: Loc[]) =
+        let il = ctx.IL
+        match facts.Externs[source] with
+        | Interop.Call m ->
+            for i, marshal in List.indexed m.Parameters do
+                load ctx arguments[i]
+                x.ToClr(il, marshal)
+            for service in m.Services do
+                let d, _ = facts.Records[service]
+                load ctx ctx.Services
+                ldint il (constructorId (Some d))
+                il.Emit(OpCodes.Call, Member.method' typeof<Services> "Find")
+                x.ToClr(il, Interop.MRecord service)
+            il.Emit(OpCodes.Call, m.Method)
+            x.FromClr(il, m.Result, m.Method.ReturnType)
+            il.Emit OpCodes.Ret
+        | Interop.Intrinsic _ -> failwith "A method of a region is not an intrinsic."
+
+    // ---- blocks [3.10] [3.11] ----
+
+    /// The constructor that a type definition defines, with its shape and number of elements.
+    member private _.Constructor(statement: Stmt) =
+        match statement with
+        | TypeDef(_, n, _, _) ->
+            let d = facts.TypeDefs[statement]
+            if not d.IsNominal then None
+            else
+                match d.Body with
+                | Some(Con(_, keys, _)) -> Some(n, shape (Some d) keys, keys.Length)
+                | _ -> failwith "A constructed type has no data."
+        | _ -> None
+
+    /// Evaluates a binding whose right side is not a function, and stores the names that it defines.
+    member private x.EmitBinding(ctx: Ctx, pattern: Pattern, body: Expr, targets: IReadOnlyDictionary<string, Loc>) =
+        let il = ctx.IL
+        mark ctx (Ast.patPos pattern)
+        x.Emit(ctx, false, body)
+        let value = store ctx typeof<obj>
+        let failed = il.DefineLabel()
+        let matched = il.DefineLabel()
+        let bound = matchPattern ctx facts.Patterns[pattern] value failed
+        for n in Ast.patNames pattern do
+            load bound (lookup bound n).Loc
+            save ctx targets[n]
+        il.Emit(OpCodes.Br, matched)
+        il.MarkLabel failed
+        throwNoMatch il
+        il.MarkLabel matched
+
+    /// Emits the statements of a block inside a function. Returns the context in which its value is computed.
+    member private x.EmitLocals(ctx: Ctx, statements: Stmt list) : Ctx =
         let il = ctx.IL
         let mutable ctx = ctx
         for statement in statements do
-            match statement with
-            | TypeDef(_, n, _, _) ->
-                let d = facts.TypeDefs[statement]
-                if d.IsNominal then
-                    match d.Body with
-                    | Some(Con(_, keys, _)) ->
-                        il.Emit(OpCodes.Ldsfld, shape (Some d) keys)
-                        il.Emit(OpCodes.Call, op "Constructor")
-                        ctx <- { ctx with Env = ctx.Env.Add(n, store ctx typeof<Function>) }
-                    | _ -> failwith "A constructed type has no data."
-            | _ -> ()
+            match x.Constructor statement with
+            | Some(n, shapeField, arity) ->
+                il.Emit(OpCodes.Ldsfld, shapeField)
+                il.Emit(OpCodes.Call, op "Constructor")
+                let binding = { Loc = store ctx typeof<obj>; Known = Some(Construct(shapeField, arity)) }
+                ctx <- { ctx with Locals = ctx.Locals.Add(n, binding) }
+            | None -> ()
         // Declare every name first, so that functions can refer to each other.
-        let names =
-            statements |> List.collect (function Let(_, p, _) -> Ast.patNames p | _ -> [])
-        let locals = dict [ for n in names -> n, il.DeclareLocal typeof<obj> ]
-        for n in names do ctx <- { ctx with Env = ctx.Env.Add(n, Local locals[n]) }
-        let isFunction statement =
-            match statement with
-            | Let(_, Pattern(_, (PName _ | PAnn(Some _, _))), Expr(_, Fn _)) -> true
-            | _ -> false
-        let functions =
+        let targets =
+            readOnlyDict [ for statement in statements do
+                               match statement with
+                               | Let(_, p, _) ->
+                                   for n in Ast.patNames p ->
+                                       let local = il.DeclareLocal typeof<obj>
+                                       local.SetLocalSymInfo(Modules.display n)
+                                       n, Local local
+                               | _ -> () ]
+        for pair in targets do
+            ctx <- { ctx with Locals = ctx.Locals.Add(pair.Key, { Loc = pair.Value; Known = None }) }
+        let shells =
             [ for statement in statements do
                   match statement with
-                  | Let(_, pattern, body) when isFunction statement ->
-                      let n = List.head (Ast.patNames pattern)
-                      let closure, captured = x.Closure(ctx, body)
-                      load ctx closure
-                      il.Emit(OpCodes.Stloc, locals[n])
-                      yield closure, captured
+                  | Let(_, _, body) when isDefinition statement ->
+                      let n = definedName statement
+                      yield n, x.Declare(ctx, Some n, false, body)
                   | _ -> () ]
-        let pending = HashSet<string>(names)
-        for statement in statements do
-            if isFunction statement then
-                match statement with
-                | Let(_, pattern, _) -> pending.Remove(List.head (Ast.patNames pattern)) |> ignore
-                | _ -> ()
+        for n, shell in shells do
+            ctx <- { ctx with Locals = ctx.Locals.Add(n, { Loc = targets[n]; Known = known shell }) }
+        for n, shell in shells do
+            x.Instantiate(ctx, shell)
+            save ctx targets[n]
+        for _, shell in shells do x.Define(ctx, shell)
+        let pending = HashSet<string>(targets.Keys)
+        for n, _ in shells do pending.Remove n |> ignore
         // Stores the values that are now available in the functions that capture them.
         let capture (available: string -> bool) =
-            for closure, captured in functions do
-                for n, field in captured do
+            for owner, shell in shells do
+                for n, field in shell.Captured do
                     if available n then
-                        load ctx closure
-                        load ctx (lookup ctx n)
+                        load ctx targets[owner]
+                        il.Emit(OpCodes.Castclass, shell.Class)
+                        load ctx (lookup ctx n).Loc
                         il.Emit(OpCodes.Stfld, field)
         capture (pending.Contains >> not)
         for statement in statements do
             match statement with
-            | Do(_, e) ->
+            | Do(pos, e) ->
+                mark ctx pos
                 x.Emit(ctx, false, e)
                 il.Emit OpCodes.Pop
-            | Let(_, pattern, body) when not (isFunction statement) ->
-                x.Emit(ctx, false, body)
-                let value = store ctx typeof<obj>
-                let failed = il.DefineLabel()
-                let matched = il.DefineLabel()
-                let bound = matchPattern ctx facts.Patterns[pattern] value failed
+            | Let(_, pattern, body) when not (isDefinition statement) ->
+                x.EmitBinding(ctx, pattern, body, targets)
                 let defined = Ast.patNames pattern
-                for n in defined do
-                    load bound (lookup bound n)
-                    il.Emit(OpCodes.Stloc, locals[n])
-                il.Emit(OpCodes.Br, matched)
-                il.MarkLabel failed
-                throwNoMatch il
-                il.MarkLabel matched
                 capture (fun n -> List.contains n defined)
             | _ -> ()
-        x.Emit(ctx, tail, last)
+        ctx
 
-    // ---- .NET [4] ----
+    /// Emits the statements of a top-level block. Each definition is a static field, because it is evaluated once.
+    member private x.EmitGlobals(ctx: Ctx, statements: Stmt list) : Ctx =
+        let il = ctx.IL
+        let mutable ctx = ctx
+        for statement in statements do
+            match x.Constructor statement with
+            | Some(n, shapeField, arity) ->
+                let field = newGlobal n
+                il.Emit(OpCodes.Ldsfld, shapeField)
+                il.Emit(OpCodes.Call, op "Constructor")
+                il.Emit(OpCodes.Stsfld, field)
+                let binding = { Loc = Global field; Known = Some(Construct(shapeField, arity)) }
+                ctx <- { ctx with Globals = ctx.Globals.Add(n, binding) }
+            | None -> ()
+        let targets =
+            readOnlyDict [ for statement in statements do
+                               match statement with
+                               | Let(_, p, _) -> for n in Ast.patNames p -> n, Global(newGlobal n)
+                               | _ -> () ]
+        for pair in targets do
+            ctx <- { ctx with Globals = ctx.Globals.Add(pair.Key, { Loc = pair.Value; Known = None }) }
+        let shells =
+            [ for statement in statements do
+                  match statement with
+                  | Let(_, _, body) when isDefinition statement ->
+                      let n = definedName statement
+                      yield n, x.Declare(ctx, Some n, true, body)
+                  | _ -> () ]
+        for n, shell in shells do
+            ctx <- { ctx with Globals = ctx.Globals.Add(n, { Loc = targets[n]; Known = known shell }) }
+        for n, shell in shells do
+            x.Define(ctx, shell)
+            x.Instantiate(ctx, shell)
+            save ctx targets[n]
+        for statement in statements do
+            match statement with
+            | Do(pos, e) ->
+                mark ctx pos
+                x.Emit(ctx, false, e)
+                il.Emit OpCodes.Pop
+            | Let(_, pattern, body) when not (isDefinition statement) -> x.EmitBinding(ctx, pattern, body, targets)
+            | _ -> ()
+        ctx
+
+    // ---- .NET [6.4] ----
 
     member private x.ToClr(il: ILGenerator, marshal: Interop.Marshal) =
         match marshal with
@@ -596,7 +955,7 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
             let body = method'.GetILGenerator()
             body.Emit OpCodes.Ldarg_0
             body.Emit(OpCodes.Ldfld, target)
-            let inner = { IL = body; Env = Map.empty; Services = ServicesArgument }
+            let inner = { IL = body; Globals = Map.empty; Locals = Map.empty; Services = Argument 0; Frame = None }
             let argument (i: int) =
                 body.Emit(OpCodes.Ldarg, int16 (i + 1))
                 x.FromClr(body, parameters[i], types[i])
@@ -630,7 +989,7 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
             let record = il.DeclareLocal clr
             il.Emit(OpCodes.Stloc, record)
             let keys = [ for key, _, _, _ in fields -> key ]
-            let inner = { IL = il; Env = Map.empty; Services = ServicesArgument }
+            let inner = { IL = il; Globals = Map.empty; Locals = Map.empty; Services = Argument 0; Frame = None }
             newData inner (shape (Some d) keys) fields.Length (fun i ->
                 let _, field, _, fromClr = fields[i]
                 il.Emit(OpCodes.Ldloc, record)
@@ -641,45 +1000,6 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
             if clr.IsValueType then il.Emit(OpCodes.Box, clr)
             il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "FromClr")
 
-    member private x.EmitExtern(ctx: Ctx, binding: Interop.Binding) =
-        let il = ctx.IL
-        match binding with
-        | Interop.Intrinsic n ->
-            il.Emit(OpCodes.Ldstr, n)
-            il.Emit(OpCodes.Call, Member.method' typeof<Runtime> "Intrinsic")
-        | Interop.Call m ->
-            x.EmitFunction(ctx, fun body ->
-                for i, marshal in List.indexed m.Parameters do
-                    body.Emit OpCodes.Ldarg_1
-                    body.Emit(OpCodes.Callvirt, fields)
-                    ldint body i
-                    body.Emit OpCodes.Ldelem_Ref
-                    x.ToClr(body, marshal)
-                for service in m.Services do
-                    let d, _ = facts.Records[service]
-                    body.Emit OpCodes.Ldarg_2
-                    ldint body (constructorId (Some d))
-                    body.Emit(OpCodes.Call, Member.method' typeof<Services> "Find")
-                    x.ToClr(body, Interop.MRecord service)
-                body.Emit(OpCodes.Call, m.Method)
-                x.FromClr(body, m.Result, m.Method.ReturnType))
-
-    /// Creates a function value whose body is emitted by 'emit', which leaves the result on the stack.
-    member private _.EmitFunction(ctx: Ctx, emit: ILGenerator -> unit) =
-        let t = newClass "Extern" typeof<Function>
-        let constructor = t.DefineDefaultConstructor MethodAttributes.Public
-        let invoke =
-            t.DefineMethod(
-                "Invoke",
-                MethodAttributes.Public ||| MethodAttributes.Virtual ||| MethodAttributes.HideBySig,
-                typeof<obj>,
-                [| typeof<Data>; typeof<Services> |])
-        t.DefineMethodOverride(invoke, Member.method' typeof<Function> "Invoke")
-        let il = invoke.GetILGenerator()
-        emit il
-        il.Emit OpCodes.Ret
-        ctx.IL.Emit(OpCodes.Newobj, constructor)
-
     /// Emits the program. The expression is the body of the static method '$Program.Run'.
     member x.Build(root: Expr, predefined: (string * (ILGenerator -> unit)) list) : byte[] =
         let run = programType.DefineMethod("Run", publicStatic, typeof<obj>, Type.EmptyTypes)
@@ -687,11 +1007,20 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
         il.Emit OpCodes.Ldnull
         let services = il.DeclareLocal typeof<Services>
         il.Emit(OpCodes.Stloc, services)
-        let mutable ctx = { IL = il; Env = Map.empty; Services = Local services }
+        let mutable ctx = { IL = il; Globals = Map.empty; Locals = Map.empty; Services = Local services; Frame = None }
         for n, value in predefined do
+            let field = newGlobal n
             value il
-            ctx <- { ctx with Env = ctx.Env.Add(n, store ctx typeof<obj>) }
-        x.Emit(ctx, false, root)
+            il.Emit(OpCodes.Stsfld, field)
+            ctx <- { ctx with Globals = ctx.Globals.Add(n, { Loc = Global field; Known = None }) }
+        // The blocks that enclose the program are evaluated once, so their names are global.
+        let rec enter (ctx: Ctx) (e: Expr) =
+            match e with
+            | Expr(_, Block(statements, last)) -> enter (x.EmitGlobals(ctx, statements)) last
+            | _ ->
+                mark ctx (Ast.exprPos e)
+                x.Emit(ctx, false, e)
+        enter ctx root
         il.Emit OpCodes.Ret
 
         let main = programType.DefineMethod("Main", publicStatic, typeof<int>, [| typeof<string[]> |])
@@ -712,14 +1041,38 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
             s.Emit(OpCodes.Ldstr, labels)
             s.Emit(OpCodes.Call, Member.method' typeof<Shape> "Get")
             s.Emit(OpCodes.Stsfld, pair.Value)
+        for pair in empties do
+            s.Emit(OpCodes.Ldsfld, pair.Key)
+            s.Emit(OpCodes.Ldc_I4_0)
+            s.Emit(OpCodes.Newarr, typeof<obj>)
+            s.Emit(OpCodes.Newobj, Member.ctor typeof<Data> [| typeof<Shape>; typeof<obj[]> |])
+            s.Emit(OpCodes.Stsfld, pair.Value)
         s.Emit OpCodes.Ret
+
+        // What the C# compiler states for each configuration. Optimized code loses the places of most calls, so the
+        // JIT optimizes i code only in a release build.
+        let modes =
+            if optimize then DebuggableAttribute.DebuggingModes.IgnoreSymbolStoreSequencePoints
+            else
+                DebuggableAttribute.DebuggingModes.Default
+                ||| DebuggableAttribute.DebuggingModes.DisableOptimizations
+        let debuggable = Member.ctor typeof<DebuggableAttribute> [| typeof<DebuggableAttribute.DebuggingModes> |]
+        assembly.SetCustomAttribute(CustomAttributeBuilder(debuggable, [| box modes |]))
 
         shapesType.CreateType() |> ignore
         testsType.CreateType() |> ignore
+        globalsType.CreateType() |> ignore
         for t in types do t.CreateType() |> ignore
         programType.CreateType() |> ignore
 
-        let metadata, ilStream, data = assembly.GenerateMetadata()
+        let metadata, ilStream, data, symbols = assembly.GenerateMetadata()
+        let entryPoint = MetadataTokens.MethodDefinitionHandle main.MetadataToken
+        let pdb = BlobBuilder()
+        let pdbBuilder = PortablePdbBuilder(symbols, metadata.GetRowCounts(), entryPoint)
+        let id = pdbBuilder.Serialize pdb
+        let debug = DebugDirectoryBuilder()
+        debug.AddCodeViewEntry(name + ".pdb", id, pdbBuilder.FormatVersion)
+        debug.AddEmbeddedPortablePdbEntry(pdb, pdbBuilder.FormatVersion)
         let header = PEHeaderBuilder(imageCharacteristics = Characteristics.ExecutableImage)
         let pe =
             ManagedPEBuilder(
@@ -727,13 +1080,23 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
                 MetadataRootBuilder metadata,
                 ilStream,
                 mappedFieldData = data,
-                entryPoint = MetadataTokens.MethodDefinitionHandle main.MetadataToken)
+                debugDirectoryBuilder = debug,
+                entryPoint = entryPoint)
         let blob = BlobBuilder()
         pe.Serialize blob |> ignore
         blob.ToArray()
 
-/// Generates an assembly whose '$Program.Run' method returns the value of the root expression.
-let assembly (name: string) (facts: Facts) (algebra: Algebra) (wellKnown: IReadOnlyDictionary<Def, int>) (root: Expr) : byte[] =
+/// Generates an assembly whose '$Program.Run' method returns the value of the root expression. 'sources' are the
+/// paths of the source files, by their numbers in positions. Without 'optimize', the JIT keeps the source places.
+let assembly
+    (name: string)
+    (facts: Facts)
+    (algebra: Algebra)
+    (wellKnown: IReadOnlyDictionary<Def, int>)
+    (sources: string list)
+    (optimize: bool)
+    (root: Expr)
+    : byte[] =
     let predefined : (string * (ILGenerator -> unit)) list =
         let constructor (id: int) (typeName: string) (positions: int) (il: ILGenerator) =
             il.Emit(OpCodes.Ldc_I4, id)
@@ -746,4 +1109,4 @@ let assembly (name: string) (facts: Facts) (algebra: Algebra) (wellKnown: IReadO
           "%True", constructor 1 "#True" 0
           "%False", constructor 2 "#False" 0
           "%Syntax", constructor 3 "#Syntax" 3 ]
-    Emitter(name, facts, algebra, wellKnown).Build(root, predefined)
+    Emitter(name, facts, algebra, wellKnown, sources, optimize).Build(root, predefined)

@@ -54,7 +54,7 @@ Run the tests with `dotnet test`.
 
 ## Limitations
 
-- Values are boxed and most calls allocate; performance has not been optimized.
+- Values are boxed. i is meant to be fast enough, not the fastest.
 - Each live coroutine uses a thread.
 - Dependencies between packages are directories on the same computer.
 - Foreign regions cannot export generic methods, and unions do not cross to .NET.

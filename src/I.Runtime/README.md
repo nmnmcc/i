@@ -38,16 +38,19 @@ program has. Field access by label is a search of a small array of strings.
 
 ## Functions and services
 
-Every function has one signature:
+A function is a subclass of `Function`:
 
 ```fsharp
 abstract Invoke: arguments: Data * services: Services -> obj
+abstract Apply1: a: obj * services: Services -> obj        // also Apply0, Apply2, and Apply3
 ```
 
 The arguments are one data value, because in i they are one: `f(a, b)` passes the data `(a, b)`, and a function can
-receive it whole or spread it into another call.
+receive it whole or spread it into another call. Allocating that value for every call would be wasteful, so a call
+with up to three positional arguments uses `Apply0` to `Apply3`, which by default build the value and call `Invoke`.
+Compiled functions override them and never build it.
 
-The second parameter is how `<-` works. `Services` is an immutable linked list:
+The last parameter is how `<-` works. `Services` is an immutable linked list:
 
 ```
 Services(#Fail) ──► Services(#Clock) ──► Services(Console) ──► null
@@ -120,7 +123,9 @@ Overflow, division by zero, `panic`, a .NET exception, and misuse of a continuat
 values and no i code can intercept them; a failure that a program is meant to handle is a `#Fail` service instead.
 
 `Runtime.Run` is the outermost frame. It runs the program on a thread with a 256 MB stack, because recursion is the
-only way to repeat, prints an unhandled error, and returns the exit status.
+only way to repeat, prints an unhandled error with the places in the i source, and returns the exit status. Each
+compiled function first calls `RuntimeHelpers.EnsureSufficientExecutionStack`, so a recursion that is too deep is an
+error with a message instead of a crash of the process.
 
 ## Operations
 

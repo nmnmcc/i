@@ -113,14 +113,13 @@ Follow `area` through the pipeline:
 3. **Checking.** Nothing outside says what `area` receives, so the patterns do: the first branch takes a `#Circle`,
    the second a `#Square`. In the first, `r` is a `Float` because the definition of `#Circle` says so. Both blocks
    yield `Float`. The result is `(#Circle | #Square) -> Float`.
-4. **Code generation.** `area` becomes a class with an `Invoke` method that tests the shape of its argument.
-   Written as C#, it is roughly this:
+4. **Code generation.** `area` becomes a method that tests the shape of its argument. Written as C#, it is roughly
+   this:
 
    ```csharp
-   object Invoke(Data arguments, Services services) {
-       object a = arguments;
-       if (Position(a, 0) is Data { Shape: CircleShape } c) { object r = Label(c, "radius"); return ...; }
-       if (Position(a, 0) is Data { Shape: SquareShape } s) { object x = Label(s, "side");   return ...; }
+   static object area(object a, Services services) {
+       if (a is Data { Shape: CircleShape } c) { object r = Label(c, "radius"); return ...; }
+       if (a is Data { Shape: SquareShape } s) { object x = Label(s, "side");   return ...; }
        throw NoMatch();   // unreachable: the checker proved that the branches are exhaustive
    }
    ```
@@ -139,13 +138,13 @@ follow.
 ## What this implementation is not
 
 It is the implementation that exists before the language can compile itself, and it chooses clarity over speed.
-Every value is a .NET object, so integers are boxed; most calls allocate their arguments; a coroutine costs an
-operating system thread. Measured on an Apple silicon Mac in December 2026, including runtime startup:
+Every value is a .NET object, so integers are boxed, and a coroutine costs an operating system thread. Measured on
+an Apple M5 Pro in December 2026 with .NET 11, including runtime startup:
 
-| Program | Time |
-|---|---|
-| naive `fib(32)` | 0.41 s |
-| a tail-recursive loop of 100 million iterations | 3.48 s |
-| 1,000 entities updated for 600 frames | 0.32 s |
+| Program | Debug (the default) | `--release` |
+|---|---|---|
+| naive `fib(32)` | 0.18 s | 0.17 s |
+| a tail-recursive loop of 100 million iterations | 1.4 s | 0.72 s |
+| 100 binary trees of depth 16, built and counted | 0.74 s | 0.59 s |
 
 Those numbers are the baseline that a future compiler has to beat.

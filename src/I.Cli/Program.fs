@@ -13,6 +13,7 @@ type private SourceArguments =
     | [<MainCommand>] Files of file: string list
     | [<AltCommandLine("-r")>] Reference of assembly: string
     | [<AltCommandLine("-l")>] Language of assembly: string
+    | [<Unique>] Release
 
     interface IArgParserTemplate with
         member this.Usage =
@@ -20,6 +21,7 @@ type private SourceArguments =
             | Files _ -> "A source file that is a whole program. Without it, the project in the current directory."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
             | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
+            | Release -> "Optimize the program. Runtime errors then name fewer places."
 
 type private BuildArguments =
     | [<MainCommand>] Files of file: string list
@@ -27,6 +29,7 @@ type private BuildArguments =
     | [<AltCommandLine("-o"); Unique>] Output of directory: string
     | [<Unique; Hidden>] Assembly of path: string
     | [<AltCommandLine("-l")>] Language of assembly: string
+    | [<Unique>] Release
 
     interface IArgParserTemplate with
         member this.Usage =
@@ -36,6 +39,7 @@ type private BuildArguments =
             | Output _ -> "The output directory. The default is 'out' for a file and 'bin' for a project."
             | Assembly _ -> "Used by MSBuild: compile the project in the current directory to one assembly."
             | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
+            | Release -> "Optimize the program. Runtime errors then name fewer places."
 
 type private Arguments =
     | [<CliPrefix(CliPrefix.None)>] Run of ParseResults<SourceArguments>
@@ -64,14 +68,16 @@ type private Invocation =
     { Command: Command
       Files: string list
       References: string list
-      Languages: string list }
+      Languages: string list
+      Configuration: Compiler.Configuration }
 
 let private invocation (arguments: ParseResults<Arguments>) : Invocation =
     let sources command (a: ParseResults<SourceArguments>) =
         { Command = command
           Files = a.GetResult(<@ SourceArguments.Files @>, [])
           References = a.GetResults <@ SourceArguments.Reference @>
-          Languages = a.GetResults <@ SourceArguments.Language @> }
+          Languages = a.GetResults <@ SourceArguments.Language @>
+          Configuration = if a.Contains <@ SourceArguments.Release @> then Compiler.Release else Compiler.Debug }
     match arguments.GetSubCommand() with
     | Lsp -> failwith "The language server has no sources."
     | Run a -> sources Running a
@@ -84,7 +90,8 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
             | None -> Building(a.TryGetResult <@ BuildArguments.Output @>)
           Files = a.GetResult(<@ BuildArguments.Files @>, [])
           References = a.GetResults <@ BuildArguments.Reference @>
-          Languages = a.GetResults <@ BuildArguments.Language @> }
+          Languages = a.GetResults <@ BuildArguments.Language @>
+          Configuration = if a.Contains <@ BuildArguments.Release @> then Compiler.Release else Compiler.Debug }
 
 /// 0: success. 1: the program has errors. 2: the command line or a file is wrong.
 let private execute (invocation: Invocation) : int =
@@ -95,7 +102,7 @@ let private execute (invocation: Invocation) : int =
         List.iter Languages.RegisterFrom invocation.Languages
         let compile name references =
             List.iter Interop.addReference references
-            Compiler.compile name [] sources
+            Compiler.compile invocation.Configuration name [] sources
         let inspect references =
             List.iter Interop.addReference references
             match invocation.Command with
@@ -144,14 +151,14 @@ let private execute (invocation: Invocation) : int =
                     2
             | Building output ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
-                match Build.build project (defaultArg output "bin") with
+                match Build.build project invocation.Configuration (defaultArg output "bin") with
                 | Ok assembly ->
                     printfn "%s" assembly
                     0
                 | Error code -> code
             | Running ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
-                match Build.build project "bin" with
+                match Build.build project invocation.Configuration "bin" with
                 | Ok assembly -> Build.run assembly
                 | Error code -> code
     with

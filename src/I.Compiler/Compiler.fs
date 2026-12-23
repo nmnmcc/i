@@ -68,6 +68,10 @@ type Checked =
       /// The program as one expression: the prelude, then the library, then the files.
       Root: Expr }
 
+/// The paths of the source files, by their numbers in positions, for the debugging information.
+let private paths (sources: Source list) =
+    [ for s in sources -> if s.Path = "" then "" else Path.GetFullPath s.Path ]
+
 let private builtinPos = { File = -1; Line = 1; Column = 1 }
 
 /// Checks definitions, and then a final expression in their scope. 'outer' adds blocks between the library and the files.
@@ -105,7 +109,13 @@ let private checkStatements (outer: Stmt list list) (statements: Stmt list) (fin
       Scope = scope
       Root = nested }
 
-let private emit name (c: Checked) = Emit.assembly name c.Facts c.Algebra c.WellKnown c.Root
+/// Debug code keeps the source places of runtime errors. Release code is optimized by the JIT.
+type Configuration =
+    | Debug
+    | Release
+
+let private emit name (configuration: Configuration) (sources: Source list) (c: Checked) =
+    Emit.assembly name c.Facts c.Algebra c.WellKnown (paths sources) (configuration = Release) c.Root
 
 type private Program =
     { Statements: Stmt list
@@ -285,7 +295,7 @@ let private weave
 /// block.
 let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
     let evaluate (needed: Stmt list) (value: Expr) =
-        checkStatements outer needed (fun _ _ -> value) |> emit ("Macro" + Guid.NewGuid().ToString "N")
+        checkStatements outer needed (fun _ _ -> value) |> emit ("Macro" + Guid.NewGuid().ToString "N") Release []
     let expand = Macro.expand evaluate
     let split = [ for s in sources -> Regions.split s.Path s.Text ]
     let references = Interop.referencePaths ()
@@ -343,7 +353,8 @@ let private build (outer: Source list) (sources: Source list) =
 let check (outer: Source list) (sources: Source list) : Checked = build outer sources
 
 /// Compiles a program to an assembly image.
-let compile (name: string) (outer: Source list) (sources: Source list) : byte[] = build outer sources |> emit name
+let compile (configuration: Configuration) (name: string) (outer: Source list) (sources: Source list) : byte[] =
+    build outer sources |> emit name configuration sources
 
 /// Returns each top-level name with its type, in order of definition. A name in a module has the module path.
 let types (sources: Source list) : (string * string) list =
