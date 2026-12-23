@@ -516,7 +516,10 @@ let private entry (program: Program) (scope: Env) (checker: Checker) : Expr =
                 fail $"'main' cannot need {algebra.Show service}. The host provides only {offered}."
             | None -> ()
         | _ -> fail $"'main' must have the type () -> () or () -> Int, but it is {algebra.Show t}."
-        Expr(builtinPos, Call(Expr(builtinPos, Var run), Expr(builtinPos, Set [ Elem(Expr(builtinPos, Var main)) ])))
+        // The call has the position of 'main', so that a report of an error that 'main' raises in a tail call, which
+        // leaves no frame of its own, points at 'main' rather than at the last definition that ran before it.
+        let at = defaultArg position builtinPos
+        Expr(at, Call(Expr(at, Var run), Expr(at, Set [ Elem(Expr(at, Var main)) ])))
 
 let private build (outer: Source list) (sources: Source list) =
     let outer = outer |> List.map (fun s -> Parser.parseFile -3 s.Text)

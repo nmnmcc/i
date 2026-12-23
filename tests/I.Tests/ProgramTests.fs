@@ -57,6 +57,15 @@ let ``A runtime error names its places`` () =
     Assert.Contains("loop.i(6,", errors)
     Assert.Contains("loop.i(9,", errors)
 
+/// The frame of 'main' is gone when the last thing that it does is a call, so the call of 'main' has its place.
+[<Fact>]
+let ``An error in the last call of main points at main`` () =
+    let text = "a = 1\n\nb = a + 1\n\nmain = () {\n\tprint(show(b))\n\tpanic(\"stop\")\n}\n"
+    let code, _, errors = Support.run (Support.compileValid [] [ Compiler.script "tail.i" text ])
+    Assert.NotEqual(0, code)
+    Assert.Contains("tail.i(5,", errors)
+    Assert.DoesNotContain("tail.i(3,", errors)
+
 /// An example is a project that explains itself and states what it prints.
 [<Fact>]
 let ``Every example is a project`` () =
