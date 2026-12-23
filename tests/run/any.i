@@ -6,7 +6,7 @@
 Chain = () | (Int, Chain)
 
 describe : (Any) -> String =
-	(n : Int) { "integer " <> show(n) }
+	  (n : Int) { "integer " <> show(n) }
 	& (f : Float) { "float " <> show(f) }
 	& (s : String) { "string " <> s }
 	& (#True()) { "true" }

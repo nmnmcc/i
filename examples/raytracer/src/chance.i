@@ -2,9 +2,13 @@
 
 // Random points, for surfaces that scatter light.
 
-((#Vec, dot) = raytracer/vectors)
+(
+	(#Vec, dot) = raytracer/vectors,
+)
 
-(random_in_ball)
+(
+	random_in_ball,
+)
 
 // A point in the unit ball: points of the surrounding cube are tried until one is inside.
 random_in_ball = () {

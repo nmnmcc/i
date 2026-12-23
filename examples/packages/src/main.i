@@ -2,7 +2,9 @@
 
 // Uses a type and a function of another package.
 
-((area, #Square) = geometry/shapes)
+(
+	(#Square, area) = geometry/shapes,
+)
 
 main = () {
 	square = #Square(side = 2.0)

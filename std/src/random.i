@@ -9,10 +9,19 @@
 //     random.seeded(42, () { arrays.of(roll(), roll()) })  // the same two numbers in every run
 
 (
-	(cell) = std/states,
 	std/arrays,
+	(cell) = std/states,
 )
-(#Random(..), int, float, bool, shuffle, pick, seeded)
+
+(
+	#Random(..),
+	int,
+	float,
+	bool,
+	shuffle,
+	pick,
+	seeded,
+)
 
 --- C#
 using System;

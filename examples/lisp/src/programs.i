@@ -3,7 +3,9 @@
 // The Scheme programs that the interpreter runs, each with a title. A string literal cannot span lines, so a
 // program is an array of lines.
 
-(all)
+(
+	all,
+)
 
 all = arrays.of(
 	("recursion", arrays.of(
@@ -13,7 +15,7 @@ all = arrays.of(
 		"(define (fib n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2)))))",
 		"(fib 20)",
 		"(define (count n total) (if (= n 0) total (count (- n 1) (+ total 1))))",
-		"(count 10000 0)  ; recursion is the loop"
+		"(count 10000 0)  ; recursion is the loop",
 	)),
 	("higher-order procedures", arrays.of(
 		"(define (map f xs) (if (null? xs) '() (cons (f (car xs)) (map f (cdr xs)))))",
@@ -24,7 +26,7 @@ all = arrays.of(
 		"(define (range a b) (if (>= a b) '() (cons a (range (+ a 1) b))))",
 		"(map (lambda (x) (* x x)) (range 1 8))",
 		"(filter (lambda (n) (= (remainder n 2) 0)) (range 1 20))",
-		"(apply + (range 1 101))"
+		"(apply + (range 1 101))",
 	)),
 	("state and scope", arrays.of(
 		"(define (make-counter)",
@@ -44,7 +46,7 @@ all = arrays.of(
 		"(list (quotient 17 -5) (remainder -7 2) (modulo -7 2) (/ 10 4) (/ 10 5))",
 		"(list (and 1 2) (or #f 'yes) (equal? '(1 (2)) (list 1 (list 2))) (cons 1 2))",
 		"(let ((x 2)) (let ((x 7) (y x)) (* x y)))",
-		"(begin (define rest (lambda arguments arguments)) (rest 1 2 3))"
+		"(begin (define rest (lambda arguments arguments)) (rest 1 2 3))",
 	)),
 	("an evaluator in Scheme", arrays.of(
 		"(define (second x) (car (cdr x)))",
@@ -76,7 +78,7 @@ all = arrays.of(
 		"                       (lambda (x) (make (lambda (n) ((x x) n))))))",
 		"        (lambda (self) (lambda (n) (if0 n 1 (* n (self (- n 1)))))))",
 		"       10)",
-		"     global)"
+		"     global)",
 	)),
 	("errors", arrays.of(
 		"(undefined-procedure 1 2)",
@@ -87,9 +89,9 @@ all = arrays.of(
 		"(quotient 1 0)",
 		"(if)",
 		"(error \"custom failure\" 42)",
-		"'still-running"
+		"'still-running",
 	)),
 	("unclosed list", arrays.of("(define x (+ 1 2)")),
 	("stray parenthesis", arrays.of(")")),
-	("unclosed string", arrays.of("(display \"abc)"))
+	("unclosed string", arrays.of("(display \"abc)")),
 )

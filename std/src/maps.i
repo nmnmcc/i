@@ -8,12 +8,34 @@
 // only on its keys, so '==' compares maps by their contents.
 
 (
-	(not, compare, hash) = std/core,
 	std/arrays,
+	(compare, hash, not) = std/core,
 	std/coroutines,
-	(Option, #Some, #None) = std/options,
+	(#None, #Some, Option) = std/options,
 )
-(#Map, empty, is_empty, size, get, get_or, contains_key, insert, remove, update, of_array, to_array, keys, values, fold, map_values, filter, union, min, max)
+
+(
+	#Map,
+	empty,
+	is_empty,
+	size,
+	get,
+	get_or,
+	contains_key,
+	insert,
+	remove,
+	update,
+	of_array,
+	to_array,
+	keys,
+	values,
+	fold,
+	map_values,
+	filter,
+	union,
+	min,
+	max,
+)
 
 #Leaf = ()
 #Branch = [K, V](key = K, value = V, priority = Int, size = Int, left = Tree[K, V], right = Tree[K, V])
@@ -111,11 +133,11 @@ max = [K, V](map : #Map[K, V]) -> Option[(K, V)] { rightmost(map.root) }
 walk = [K, V](tree : Tree[K, V], visit : ((K, V)) -> ()) -> () {
 	tree
 	|> (#Leaf()) { () }
-	& (node : #Branch[K, V]) {
+	 & (node : #Branch[K, V]) {
 		walk(node.left, visit)
 		visit((node.key, node.value))
 		walk(node.right, visit)
-	}
+	 }
 }
 
 tree_size : [K, V](Tree[K, V]) -> Int = (#Leaf()) { 0 } & (#Branch(size = n, ..)) { n }
@@ -132,7 +154,8 @@ join = [K, V](node : #Branch[K, V], left : Tree[K, V], right : Tree[K, V]) -> Tr
 		priority = node.priority,
 		size     = tree_size(left) + tree_size(right) + 1,
 		left     = left,
-		right = right)
+		right    = right,
+	)
 }
 
 // Whether the first node belongs above the second. Keys decide between equal priorities.
@@ -143,19 +166,19 @@ above = [K, V](first : #Branch[K, V], second : #Branch[K, V]) -> Bool {
 find = [K, V](tree : Tree[K, V], key : K) -> Option[V] {
 	tree
 	|> (#Leaf()) { #None() }
-	& (#Branch(key = k, value = v, left = l, right = r, ..)) {
+	 & (#Branch(key = k, value = v, left = l, right = r, ..)) {
 		order = compare(key, k)
 		order == 0 |> (#True()) { #Some(v) } & (#False()) {
 			order < 0 |> (#True()) { find(l, key) } & (#False()) { find(r, key) }
 		}
-	}
+	 }
 }
 
 // The nodes with keys below 'key', the value of 'key', and the nodes with keys above it.
 split = [K, V](tree : Tree[K, V], key : K) -> (Tree[K, V], Option[V], Tree[K, V]) {
 	tree
 	|> (#Leaf()) { (#Leaf(), #None(), #Leaf()) }
-	& (node : #Branch[K, V]) {
+	 & (node : #Branch[K, V]) {
 		order = compare(key, node.key)
 		order == 0 |> (#True()) { (node.left, #Some(node.value), node.right) } & (#False()) {
 			order < 0 |> (#True()) {
@@ -166,26 +189,26 @@ split = [K, V](tree : Tree[K, V], key : K) -> (Tree[K, V], Option[V], Tree[K, V]
 				(join(node, node.left, less), found, more)
 			}
 		}
-	}
+	 }
 }
 
 // Joins two trees, where every key of the first is below every key of the second.
 merge = [K, V](low : Tree[K, V], high : Tree[K, V]) -> Tree[K, V] {
 	(low, high)
 	|> ((#Leaf(), t : Tree[K, V])) { t }
-	& ((t : #Branch[K, V], #Leaf())) { t }
-	& ((a : #Branch[K, V], b : #Branch[K, V])) {
+	 & ((t : #Branch[K, V], #Leaf())) { t }
+	 & ((a : #Branch[K, V], b : #Branch[K, V])) {
 		above(a, b)
 		|> (#True()) { join(a, a.left, merge(a.right, b)) }
-		& (#False()) { join(b, merge(a, b.left), b.right) }
-	}
+		 & (#False()) { join(b, merge(a, b.left), b.right) }
+	 }
 }
 
 unite = [K, V](first : Tree[K, V], second : Tree[K, V]) -> Tree[K, V] {
 	(first, second)
 	|> ((#Leaf(), t : Tree[K, V])) { t }
-	& ((t : #Branch[K, V], #Leaf())) { t }
-	& ((a : #Branch[K, V], b : #Branch[K, V])) {
+	 & ((t : #Branch[K, V], #Leaf())) { t }
+	 & ((a : #Branch[K, V], b : #Branch[K, V])) {
 		above(a, b)
 		|> (#True()) {
 			(less, found, more) = split(second, a.key)
@@ -193,47 +216,47 @@ unite = [K, V](first : Tree[K, V], second : Tree[K, V]) -> Tree[K, V] {
 			node : #Branch[K, V] = #Branch(key = a.key, value = value, priority = a.priority, size = 0, left = #Leaf(), right = #Leaf())
 			join(node, unite(a.left, less), unite(a.right, more))
 		}
-		& (#False()) {
+		 & (#False()) {
 			(less, _, more) = split(first, b.key)
 			join(b, unite(less, b.left), unite(more, b.right))
-		}
-	}
+		 }
+	 }
 }
 
 map_tree = [K, V, W, N](tree : Tree[K, V], change : (V) <- (..N) -> W) -> Tree[K, W] {
 	tree
 	|> (#Leaf()) { #Leaf() }
-	& (node : #Branch[K, V]) {
+	 & (node : #Branch[K, V]) {
 		left = map_tree(node.left, change)
 		value = change(node.value)
 		right = map_tree(node.right, change)
 		#Branch(key = node.key, value = value, priority = node.priority, size = node.size, left = left, right = right)
-	}
+	 }
 }
 
 filter_tree = [K, V, N](tree : Tree[K, V], keep : (K, V) <- (..N) -> Bool) -> Tree[K, V] {
 	tree
 	|> (#Leaf()) { #Leaf() }
-	& (node : #Branch[K, V]) {
+	 & (node : #Branch[K, V]) {
 		left = filter_tree(node.left, keep)
 		kept = keep(node.key, node.value)
 		right = filter_tree(node.right, keep)
 		kept |> (#True()) { join(node, left, right) } & (#False()) { merge(left, right) }
-	}
+	 }
 }
 
 leftmost = [K, V](tree : Tree[K, V]) -> Option[(K, V)] {
 	tree
 	|> (#Leaf()) { #None() }
-	& (node : #Branch[K, V]) {
+	 & (node : #Branch[K, V]) {
 		node.left |> (#Leaf()) { #Some((node.key, node.value)) } & (rest : #Branch[K, V]) { leftmost(rest) }
-	}
+	 }
 }
 
 rightmost = [K, V](tree : Tree[K, V]) -> Option[(K, V)] {
 	tree
 	|> (#Leaf()) { #None() }
-	& (node : #Branch[K, V]) {
+	 & (node : #Branch[K, V]) {
 		node.right |> (#Leaf()) { #Some((node.key, node.value)) } & (rest : #Branch[K, V]) { rightmost(rest) }
-	}
+	 }
 }

@@ -2,7 +2,9 @@
 
 // Invokes the macros of the control module.
 
-((unless, twice, power) = macros/control)
+(
+	(power, twice, unless) = macros/control,
+)
 
 main = () {
 	@unless(1 > 2, print("1 is not greater than 2"))

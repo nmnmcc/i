@@ -3,7 +3,12 @@
 // A function asks its caller for what it needs, and its type says what that is. Reading the time is such a need, and so
 // are writing to the console and failing. A program can also define services of its own.
 
-(#Greeting(..), stamp, greet, half)
+(
+	#Greeting(..),
+	stamp,
+	greet,
+	half,
+)
 
 #Greeting = (word = String)
 

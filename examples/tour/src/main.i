@@ -4,9 +4,9 @@
 // 'recursion.sum', unless the import lists the name.
 
 (
-	(area, #Circle, #Rectangle) = tour/shapes,
 	tour/recursion,
-	(#Greeting, stamp, greet, half) = tour/services,
+	(#Greeting, greet, half, stamp) = tour/services,
+	(#Circle, #Rectangle, area) = tour/shapes,
 )
 
 main = () {

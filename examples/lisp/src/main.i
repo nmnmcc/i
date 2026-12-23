@@ -3,12 +3,12 @@
 // A small Scheme interpreter. It runs each program in 'programs' and prints the value of each form that has one.
 
 (
-	(Value, Error, #Void) = lisp/values,
 	lisp/evaluator,
 	lisp/machine,
 	lisp/printer,
 	lisp/programs,
 	lisp/reader,
+	(#Void, Error, Value) = lisp/values,
 )
 
 main = () {
@@ -22,7 +22,7 @@ interpret = (title : String, source : String) {
 		evaluator.install()
 		catch(() { reader.read(source) })
 		|> (#Ok(forms)) { lists.each(forms, run_form) }
-		& (#Error(error)) { report(error) }
+		 & (#Error(error)) { report(error) }
 	})
 	()
 }
@@ -31,8 +31,8 @@ interpret = (title : String, source : String) {
 run_form = (form : Value) {
 	catch(() { evaluator.top_level(form) })
 	|> (#Ok(#Void())) { () }
-	& (#Ok(value)) { print("=> " <> printer.write(value)) }
-	& (#Error(error)) { report(error) }
+	 & (#Ok(value)) { print("=> " <> printer.write(value)) }
+	 & (#Error(error)) { report(error) }
 }
 
 report = (error : Error) { print("error: " <> printer.describe(error)) }

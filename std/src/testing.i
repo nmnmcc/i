@@ -5,10 +5,17 @@
 
 (
 	(show) = std/core,
-	(#Error, #Ok) = std/results,
 	(catch) = std/failures,
+	(#Error, #Ok) = std/results,
 )
-(equal, not_equal, check, fail, raises)
+
+(
+	equal,
+	not_equal,
+	check,
+	fail,
+	raises,
+)
 
 // The two values are equal by '=='.
 equal = [A](actual : A, expected : A) -> () {

@@ -5,11 +5,28 @@
 // compares sets by their elements.
 
 (
-	(not) = std/core,
 	std/arrays,
+	(not) = std/core,
 	std/maps,
 )
-(#Set, empty, is_empty, size, contains, add, remove, of_array, to_array, fold, filter, union, intersect, difference, is_subset)
+
+(
+	#Set,
+	empty,
+	is_empty,
+	size,
+	contains,
+	add,
+	remove,
+	of_array,
+	to_array,
+	fold,
+	filter,
+	union,
+	intersect,
+	difference,
+	is_subset,
+)
 
 #Set = [A](items = maps.#Map[A, ()])
 

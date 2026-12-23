@@ -3,11 +3,13 @@
 // A camera that looks at the world, one character for each cell of the picture.
 
 (
+	(#Hit, #Ray, intersect, scatter, world) = raytracer/scene,
 	(#Vec) = raytracer/vectors,
-	(#Ray, #Hit, world, intersect, scatter) = raytracer/scene,
 )
 
-(render)
+(
+	render,
+)
 
 width = 72
 height = 18
@@ -21,13 +23,13 @@ trace = (ray : #Ray, bounces : Int) -> Float {
 	hits = arrays.choose(world, (sphere) { intersect(sphere, ray) })
 	arrays.min_by(hits, (hit : #Hit) { hit.distance })
 	|> (#None()) { 1.0 } // the white sky, the only source of light
-	& (#Some(hit)) {
+	 & (#Some(hit)) {
 		@if(bounces == 0, 0.0, {
 			scatter(hit.material, ray, hit)
 			|> (#None()) { 0.0 }
-			& (#Some((albedo, next))) { albedo * trace(next, bounces - 1) }
+			 & (#Some((albedo, next))) { albedo * trace(next, bounces - 1) }
 		})
-	}
+	 }
 }
 
 // The character for one cell of the picture: the average over random points of the cell.

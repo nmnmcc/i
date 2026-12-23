@@ -2,15 +2,24 @@
 
 // The ways in which an expression can fail to have a type.
 
-((Type, render_together) = type_inference/types)
+(
+	(Type, render_together) = type_inference/types,
+)
 
-(#Unbound(..), #Mismatch(..), #Infinite(..), TypeError, describe)
+(
+	#Unbound(..),
+	#Mismatch(..),
+	#Infinite(..),
+	TypeError,
+	describe,
+)
 
 #Unbound = (String)
 #Mismatch = (Type, Type)
 #Infinite = (Type, Type) // a variable and a type that contains it
 TypeError = #Unbound | #Mismatch | #Infinite
 
-describe = (#Unbound(name)) { "unbound name " <> name }
-& (#Mismatch(a, b)) { "cannot unify " <> strings.join(render_together(arrays.of(a, b)), " with ") }
-& (#Infinite(a, b)) { "infinite type " <> strings.join(render_together(arrays.of(a, b)), " = ") }
+describe =
+	  (#Unbound(name)) { "unbound name " <> name }
+	& (#Mismatch(a, b)) { "cannot unify " <> strings.join(render_together(arrays.of(a, b)), " with ") }
+	& (#Infinite(a, b)) { "infinite type " <> strings.join(render_together(arrays.of(a, b)), " = ") }

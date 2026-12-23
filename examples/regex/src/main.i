@@ -15,7 +15,7 @@ show_matches = (pattern : String, texts : Array[String]) {
 		(yes, no) = arrays.partition(texts, (text) { matches(program, text) })
 		print(label <> " matches " <> show(yes) <> ", not " <> show(no))
 	}
-	& (#Error(message)) { print(label <> " error: " <> message) }
+	 & (#Error(message)) { print(label <> " error: " <> message) }
 }
 
 // Prints the lines that contain a match.
@@ -49,7 +49,7 @@ main = () {
 			"net timeout after 30 s",
 			"cpu: warning, 90 C",
 			"disk error at block 4096",
-			"net: link up"
+			"net: link up",
 		))
 	}))
 }

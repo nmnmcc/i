@@ -3,11 +3,17 @@
 // From a syntax tree to the program of a small machine.
 
 (
-	(#Class, #Sequence, #Choice, #Star, #Plus, #Optional, Node) = regex/syntax,
 	(parse) = regex/parser,
+	(#Choice, #Class, #Optional, #Plus, #Sequence, #Star, Node) = regex/syntax,
 )
 
-(#Read(..), #Split(..), #Jump(..), Instruction, regex)
+(
+	#Read(..),
+	#Split(..),
+	#Jump(..),
+	Instruction,
+	regex,
+)
 
 // A program for a machine whose threads are positions in it. Jumps are relative, so that programs can be joined
 // without being rewritten. A thread that reaches the end of its program has matched.
@@ -18,7 +24,7 @@ Instruction = #Read | #Split | #Jump
 
 // Thompson's construction.
 compile : (Node) -> Array[Instruction] =
-	(class : #Class) { arrays.of(#Read(class)) }
+	  (class : #Class) { arrays.of(#Read(class)) }
 	& (#Sequence(parts)) { arrays.flat_map(parts, compile) }
 	& (#Choice(a, b)) {
 		first = compile(a)
@@ -27,7 +33,7 @@ compile : (Node) -> Array[Instruction] =
 			arrays.of(#Split(1, arrays.length(first) + 2)),
 			first,
 			arrays.of(#Jump(arrays.length(second) + 1)),
-			second
+			second,
 		))
 	}
 	& (#Star(a)) {

@@ -3,8 +3,8 @@
 // Calls what the two other modules export.
 
 (
-	interop/dotnet,
 	(#Clock) = interop/callbacks,
+	interop/dotnet,
 )
 
 main = () {

@@ -6,10 +6,24 @@
 // stops with a message, which the compiler reports at the call.
 
 (
-	(show) = std/core,
 	std/arrays,
+	(show) = std/core,
 )
-(var, fresh, text, set, labeled, get, call, fields, elements, name_of, text_of, unbraced)
+
+(
+	var,
+	fresh,
+	text,
+	set,
+	labeled,
+	get,
+	call,
+	fields,
+	elements,
+	name_of,
+	text_of,
+	unbraced,
+)
 
 // The name of a variable.
 var = (name : String) -> #Syntax { #Syntax("Var", name, arrays.of()) }
@@ -40,16 +54,18 @@ call = (f : #Syntax, arguments : Array[#Syntax]) -> #Syntax { node("Call", f, se
 // The labels and values of a set with labels, such as '(a = x, b = y)'.
 fields = (syntax : #Syntax) -> Array[(String, #Syntax)] {
 	arrays.map(items(syntax), (item : #Syntax) -> (String, #Syntax) {
-		item |> (#Syntax("Field", _, _)) { (child(item, 0).1, child(item, 1)) }
-		& (_) { panic("Expected a set with labels, such as '(name = value)'.") }
+		item
+		|> (#Syntax("Field", _, _)) { (child(item, 0).1, child(item, 1)) }
+		 & (_) { panic("Expected a set with labels, such as '(name = value)'.") }
 	})
 }
 
 // The values of a set with positions, such as '(a, b)'.
 elements = (syntax : #Syntax) -> Array[#Syntax] {
 	arrays.map(items(syntax), (item : #Syntax) -> #Syntax {
-		item |> (#Syntax("Elem", _, _)) { child(item, 0) }
-		& (_) { panic("Expected a set with positions, such as '(a, b)'.") }
+		item
+		|> (#Syntax("Elem", _, _)) { child(item, 0) }
+		 & (_) { panic("Expected a set with positions, such as '(a, b)'.") }
 	})
 }
 

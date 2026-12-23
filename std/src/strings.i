@@ -5,9 +5,48 @@
 // is a String of one unit, or its code as an Int. Comparisons are by code unit, without regard to a culture.
 
 (
-	(Option, #Some, #None) = std/options,
+	(#None, #Some, Option) = std/options,
 )
-(length, is_empty, at, get, code_at, codes, from_codes, chars, slice, take, skip, split, lines, words, join, concat, contains, starts_with, ends_with, index_of, last_index_of, replace, trim, trim_start, trim_end, to_upper, to_lower, pad_start, pad_end, repeat, reverse, parse_int, parse_float, format, is_digit, is_letter, is_whitespace)
+
+(
+	length,
+	is_empty,
+	at,
+	get,
+	code_at,
+	codes,
+	from_codes,
+	chars,
+	slice,
+	take,
+	skip,
+	split,
+	lines,
+	words,
+	join,
+	concat,
+	contains,
+	starts_with,
+	ends_with,
+	index_of,
+	last_index_of,
+	replace,
+	trim,
+	trim_start,
+	trim_end,
+	to_upper,
+	to_lower,
+	pad_start,
+	pad_end,
+	repeat,
+	reverse,
+	parse_int,
+	parse_float,
+	format,
+	is_digit,
+	is_letter,
+	is_whitespace,
+)
 
 --- C#
 using System;

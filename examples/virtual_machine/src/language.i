@@ -3,8 +3,18 @@
 // The source language: an expression is a tree.
 
 (
-	#Number(..), #Name(..), #Binary(..), #Let(..), #IfZero(..), #Print(..), Expression,
-	#Add(..), #Subtract(..), #Multiply(..), #Divide(..), Operator,
+	#Number(..),
+	#Name(..),
+	#Binary(..),
+	#Let(..),
+	#IfZero(..),
+	#Print(..),
+	Expression,
+	#Add(..),
+	#Subtract(..),
+	#Multiply(..),
+	#Divide(..),
+	Operator,
 )
 
 #Number = (Int)

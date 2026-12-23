@@ -2,7 +2,15 @@
 
 // The lambda calculus with let.
 
-(#Integer(..), #Boolean(..), #Name(..), #Lambda(..), #Apply(..), #Let(..), Expression)
+(
+	#Integer(..),
+	#Boolean(..),
+	#Name(..),
+	#Lambda(..),
+	#Apply(..),
+	#Let(..),
+	Expression,
+)
 
 #Integer = (Int)
 #Boolean = (Bool)

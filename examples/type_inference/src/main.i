@@ -3,11 +3,11 @@
 // Infers the types of some expressions.
 
 (
-	(#Integer, #Boolean, #Name, #Lambda, #Apply, #Let, Expression) = type_inference/syntax,
-	(variables, render) = type_inference/types,
 	(describe) = type_inference/errors,
-	(#Inference, resolve) = type_inference/unify,
 	(infer) = type_inference/infer,
+	(#Apply, #Boolean, #Integer, #Lambda, #Let, #Name, Expression) = type_inference/syntax,
+	(render, variables) = type_inference/types,
+	(#Inference, resolve) = type_inference/unify,
 )
 
 // The principal type of a closed expression, or the first type error.
@@ -18,14 +18,16 @@ type_of = (expression : Expression) -> String {
 		t
 	})
 	|> (#Ok(t)) { render(t, arrays.distinct(variables(t))) }
-	& (#Error(error)) { "error: " <> describe(error) }
+	 & (#Error(error)) { "error: " <> describe(error) }
 }
 
 main = () {
 	identity = #Lambda("x", #Name("x"))
 	// fun f g x -> f x (g x)
-	s_combinator = #Lambda("f", #Lambda("g", #Lambda("x",
-		#Apply(#Apply(#Name("f"), #Name("x")), #Apply(#Name("g"), #Name("x"))))))
+	s_combinator = #Lambda("f", #Lambda("g", #Lambda(
+		"x",
+		#Apply(#Apply(#Name("f"), #Name("x")), #Apply(#Name("g"), #Name("x"))),
+	)))
 	// id id 1, which needs 'id' at two different types
 	self_application = #Apply(#Apply(#Name("id"), #Name("id")), #Integer(1))
 
@@ -36,8 +38,10 @@ main = () {
 		("fun f -> let g = f in g 3", #Lambda("f", #Let("g", #Name("f"), #Apply(#Name("g"), #Integer(3))))),
 		("let id = fun x -> x in id id 1", #Let("id", identity, self_application)),
 		("(fun id -> id id 1) (fun x -> x)", #Apply(#Lambda("id", self_application), identity)),
-		("fun f -> let y = f true in f 1", #Lambda("f",
-			#Let("y", #Apply(#Name("f"), #Boolean(#True())), #Apply(#Name("f"), #Integer(1))))),
+		("fun f -> let y = f true in f 1", #Lambda(
+			"f",
+			#Let("y", #Apply(#Name("f"), #Boolean(#True())), #Apply(#Name("f"), #Integer(1))),
+		)),
 		("1 2", #Apply(#Integer(1), #Integer(2))),
 		("missing", #Name("missing")),
 	)

@@ -3,7 +3,14 @@
 
 // Coroutines [5.4]: a function that can pause, and continue where it paused.
 
-(Step, #Done(..), #Wait(..), start, collect, drive)
+(
+	Step,
+	#Done(..),
+	#Wait(..),
+	start,
+	collect,
+	drive,
+)
 
 --- C#
 using System;
@@ -146,12 +153,13 @@ start = [O, I, A, N](body : ((O) -> I) <- (..N) -> A) -> Step[O, I, A] {
 	run(
 		body,
 		(value : A) -> Step[O, I, A] { #Done(value) },
-		(output : O, resume : (I) -> Step[O, I, A]) -> Step[O, I, A] { #Wait(output, resume) })
+		(output : O, resume : (I) -> Step[O, I, A]) -> Step[O, I, A] { #Wait(output, resume) },
+	)
 }
 
 // Answers every pause of a coroutine with 'answer' until it returns.
 drive = [O, I, A, N](step : Step[O, I, A], answer : (O) <- (..N) -> I) -> A {
 	step
 	|> (#Done(value)) { value }
-	& (#Wait(output, resume)) { drive(resume(answer(output)), answer) }
+	 & (#Wait(output, resume)) { drive(resume(answer(output)), answer) }
 }

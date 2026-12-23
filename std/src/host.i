@@ -6,17 +6,20 @@
 // place where those services reach .NET. It is ordinary i: a test can provide the same services differently.
 
 (
-	(#Console) = std/console,
-	(#Files, FileError, #NotFound, #Denied, #IoError) = std/files,
 	(#Clock) = std/clock,
-	(#Random) = std/random,
-	(#Process) = std/process,
-	(#Log) = std/log,
-	(Option, #Some, #None) = std/options,
+	(#Console) = std/console,
 	(catch) = std/failures,
-	(#Ok, #Error) = std/results,
+	(#Denied, #Files, #IoError, #NotFound, FileError) = std/files,
+	(#Log) = std/log,
+	(#None, #Some, Option) = std/options,
+	(#Process) = std/process,
+	(#Random) = std/random,
+	(#Error, #Ok) = std/results,
 )
-(run)
+
+(
+	run,
+)
 
 --- C#
 using System;
@@ -162,11 +165,11 @@ run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail
 	)
 	catch(() <- (fail : #Fail[E]) { main() <- (console, disk(), clock, random, process, log, fail) })
 	|> (#Ok(status : Int)) { status }
-	& (#Ok(_)) { 0 }
-	& (#Error(failure)) {
+	 & (#Ok(_)) { 0 }
+	 & (#Error(failure)) {
 		write_error("error: " <> describe(failure) <> "\n")
 		1
-	}
+	 }
 }
 
 disk = () -> #Files {

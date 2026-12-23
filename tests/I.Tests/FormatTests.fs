@@ -51,39 +51,106 @@ let layouts =
         "f = (xs) {"
         "total = xs"
         "|> sum"
-        "xs"
-        "|> (#Nil()) { total }"
+        "xs |> (#Nil()) { total }"
         "& (_) {"
         "0"
         "}"
         "}"
         "g : (Int) -> Int ="
         "(0) { 1 } & (n) { n }" ],
-      [ "area = (#Circle(r)) { r }"
-        "& (#Square(s)) { s }"
+      [ "area ="
+        "\t  (#Circle(r)) { r }"
+        "\t& (#Square(s)) { s }"
+        ""
         "f = (xs) {"
         "\ttotal = xs"
         "\t\t|> sum"
         "\txs"
         "\t|> (#Nil()) { total }"
-        "\t& (_) {"
+        "\t & (_) {"
         "\t\t0"
-        "\t}"
+        "\t }"
         "}"
+        ""
         "g : (Int) -> Int ="
         "\t(0) { 1 } & (n) { n }" ]
+      "branches that follow one another on a line",
+      [ "f = (o) { o |> (#Some(v)) {"
+        "v } & (#None()) { 0 } }" ],
+      [ "f = (o) {"
+        "\to |> (#Some(v)) {"
+        "\t\tv"
+        "\t} & (#None()) { 0 }"
+        "}" ]
+      "a chain of branches among the items of a list",
+      [ "a = fold(xs, (0) { 1 }"
+        "& (n) { n })" ],
+      [ "a = fold("
+        "\txs,"
+        "\t  (0) { 1 }"
+        "\t& (n) { n },"
+        ")" ]
       "brackets that share a line indent once",
       [ "f = (x) { x +"
         "x }"
-        "g = () { h(k(1,"
-        "2),"
-        "3)"
-        "}" ],
-      [ "f = (x) { x +"
-        "\tx }"
-        "g = () { h(k(1,"
-        "\t2),"
-        "\t3)"
+        "g = () { h((a) {"
+        "a }) }" ],
+      [ "f = (x) {"
+        "\tx +"
+        "\t\tx"
+        "}"
+        ""
+        "g = () {"
+        "\th((a) {"
+        "\t\ta"
+        "\t})"
+        "}" ]
+      "a list is on one line or has one item on each line",
+      [ "a = (1, 2,)"
+        "b = (1,"
+        "2, 3)"
+        "c = f[Int,"
+        "String](x = 1"
+        ")"
+        "d = (x ? x > 0"
+        ") { x }"
+        "e = ("
+        ")" ],
+      [ "a = (1, 2)"
+        ""
+        "b = ("
+        "\t1,"
+        "\t2,"
+        "\t3,"
+        ")"
+        ""
+        "c = f["
+        "\tInt,"
+        "\tString,"
+        "]("
+        "\tx = 1,"
+        ")"
+        ""
+        "d = ("
+        "\tx ? x > 0"
+        ") { x }"
+        ""
+        "e = ()" ]
+      "one statement on each line",
+      [ "a = 1; b = 2;"
+        "f = () { a; b }"
+        "g = () { h(); -1 }" ],
+      [ "a = 1"
+        "b = 2"
+        ""
+        "f = () {"
+        "\ta"
+        "\tb"
+        "}"
+        ""
+        "g = () {"
+        "\th();"
+        "\t-1"
         "}" ]
       "aligned labels and comments",
       [ "r = () {"
@@ -96,7 +163,9 @@ let layouts =
         "b = 3,"
         "cc = 4"
         ")"
-        "}" ],
+        "}"
+        "s = (host : String,"
+        "port : Int) { host }" ],
       [ "r = () {"
         "\t("
         "\t\ta      = 1,  // one"
@@ -105,9 +174,40 @@ let layouts =
         "\t\t\tn"
         "\t\t},"
         "\t\tb  = 3,"
-        "\t\tcc = 4"
+        "\t\tcc = 4,"
         "\t)"
-        "}" ]
+        "}"
+        ""
+        "s = ("
+        "\thost : String,"
+        "\tport : Int,"
+        ") { host }" ]
+      "imports and exports",
+      [ "// A."
+        "(strings = std/strings, (not, compare) = std/core, // order"
+        "std/arrays,"
+        ""
+        "  // Local."
+        "  geometry/shapes)"
+        "(main, #T(..), helper)"
+        "main = () { print(show(4 / 2)) }" ],
+      [ "// A."
+        "("
+        "\tstd/arrays,"
+        "\t(compare, not) = std/core, // order"
+        "\tstrings = std/strings,"
+        ""
+        "\t// Local."
+        "\tgeometry/shapes,"
+        ")"
+        ""
+        "("
+        "\tmain,"
+        "\t#T(..),"
+        "\thelper,"
+        ")"
+        ""
+        "main = () { print(show(4 / 2)) }" ]
       "blank lines and comments on their own lines",
       [ ""
         ""
@@ -131,13 +231,6 @@ let layouts =
         "\ta"
         "\t// B."
         "}" ]
-      "module paths",
-      [ "( arrays = std / arrays , ( show ) = std/core )"
-        "(main)"
-        "main = () { print(show(4 / 2)) }" ],
-      [ "(arrays = std/arrays, (show) = std/core)"
-        "(main)"
-        "main = () { print(show(4 / 2)) }" ]
       "foreign regions are kept",
       [ "a=1"
         "--- C#   "
@@ -180,7 +273,7 @@ let ``A source file of the repository is formatted`` (file: string) =
     let text = File.ReadAllText(Support.pathOf file)
     Assert.Equal(text, format text)
 
-/// The layout depends on the line breaks of the author and on no other white space.
+/// Spaces, tabs, and indentation of the author do not change the layout.
 [<Theory; MemberData(nameof files)>]
 let ``The layout does not depend on the spaces of the author`` (file: string) =
     let text = File.ReadAllText(Support.pathOf file)
@@ -207,6 +300,19 @@ let ``Every example of the specification can be formatted`` () =
             // Some examples are rejected because they do not parse.
             with :? CompileError -> () ]
     Assert.NotEmpty formatted
+
+/// Formatting moves tokens between lines, so what a program means must not depend on that.
+[<Fact>]
+let ``A formatted example of the specification is accepted or rejected as before`` () =
+    let formatted (source: Compiler.Source) =
+        // Some examples are rejected because they do not parse.
+        try Some { source with Text = format source.Text }
+        with :? CompileError -> None
+    let changed =
+        [ for title, rejected, code, rule in ExampleTests.outcomes formatted do
+              let expected = if rejected then Some code else None
+              if rule <> expected then yield title, rule ]
+    Assert.Empty changed
 
 [<Fact>]
 let ``The command formats files and checks them`` () =

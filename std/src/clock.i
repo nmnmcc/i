@@ -7,7 +7,15 @@
 (
 	(cell) = std/states,
 )
-(#Clock(..), now, ticks, sleep, elapsed, fixed)
+
+(
+	#Clock(..),
+	now,
+	ticks,
+	sleep,
+	elapsed,
+	fixed,
+)
 
 #Clock = (
 	now   = () -> Int,

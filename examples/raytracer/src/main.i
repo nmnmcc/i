@@ -2,7 +2,9 @@
 
 // The same seed gives the same picture.
 
-(raytracer/picture)
+(
+	raytracer/picture,
+)
 
 main = () {
 	random.seeded(1, () { picture.render() })

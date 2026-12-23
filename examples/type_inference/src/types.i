@@ -3,9 +3,17 @@
 // Types, and type schemes for what let binds.
 
 (
-	#IntType(..), #BoolType(..), #Variable(..), #Arrow(..), Type,
-	#Scheme(..), Environment,
-	variables, free, render, render_together,
+	#IntType(..),
+	#BoolType(..),
+	#Variable(..),
+	#Arrow(..),
+	Type,
+	#Scheme(..),
+	Environment,
+	variables,
+	free,
+	render,
+	render_together,
 )
 
 #IntType = ()
@@ -19,9 +27,10 @@ Type = #IntType | #BoolType | #Variable | #Arrow
 Environment = #Map[String, #Scheme]
 
 // The variables of a type, from left to right.
-variables : (Type) -> Array[Int] = (#Variable(v)) { arrays.of(v) }
-& (#Arrow(parameter, result)) { arrays.append(variables(parameter), variables(result)) }
-& (_) { arrays.of() }
+variables : (Type) -> Array[Int] =
+	  (#Variable(v)) { arrays.of(v) }
+	& (#Arrow(parameter, result)) { arrays.append(variables(parameter), variables(result)) }
+	& (_) { arrays.of() }
 
 free = (t : Type) { sets.of_array(variables(t)) }
 
@@ -29,17 +38,17 @@ free = (t : Type) { sets.of_array(variables(t)) }
 render = (t : Type, order : Array[Int]) -> String {
 	t
 	|> (#IntType()) { "Int" }
-	& (#BoolType()) { "Bool" }
-	& (#Variable(v)) {
+	 & (#BoolType()) { "Bool" }
+	 & (#Variable(v)) {
 		position = options.get(arrays.find_index(order, (w) { w == v }))
 		strings.at("abcdefghijklmnopqrstuvwxyz", position)
-	}
-	& (#Arrow(parameter, result)) {
+	 }
+	 & (#Arrow(parameter, result)) {
 		left = parameter
 			|> (#Arrow(_, _)) { "(" <> render(parameter, order) <> ")" }
-			& (_) { render(parameter, order) }
+			 & (_) { render(parameter, order) }
 		left <> " -> " <> render(result, order)
-	}
+	 }
 }
 
 // Renders types that belong together, so that a variable has the same name in each of them.

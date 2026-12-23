@@ -3,11 +3,13 @@
 // Runs all the threads of a program side by side, one character at a time.
 
 (
+	(#Jump, #Read, #Split, Instruction) = regex/compiler,
 	(#Class) = regex/syntax,
-	(#Read, #Split, #Jump, Instruction) = regex/compiler,
 )
 
-(matches)
+(
+	matches,
+)
 
 // Adds a thread, and every thread that it leads to without reading a character.
 follow = (program : Array[Instruction], threads : #Set[Int], at : Int) -> #Set[Int] {
@@ -15,8 +17,8 @@ follow = (program : Array[Instruction], threads : #Set[Int], at : Int) -> #Set[I
 		seen = sets.add(threads, at)
 		arrays.get(program, at)
 		|> (#Some(#Split(x, y))) { follow(program, follow(program, seen, at + x), at + y) }
-		& (#Some(#Jump(x))) { follow(program, seen, at + x) }
-		& (_) { seen }
+		 & (#Some(#Jump(x))) { follow(program, seen, at + x) }
+		 & (_) { seen }
 	})
 }
 
@@ -30,7 +32,7 @@ step = (program : Array[Instruction], threads : #Set[Int], c : String) {
 	sets.fold(threads, sets.empty(), (next : #Set[Int], at : Int) {
 		arrays.get(program, at)
 		|> (#Some(#Read(class))) { @if(accepts(class, c), follow(program, next, at + 1), next) }
-		& (_) { next }
+		 & (_) { next }
 	})
 }
 

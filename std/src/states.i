@@ -8,7 +8,11 @@
 //         arrays.each(arrays.of(1, 2, 3), (n : Int) { count.put(count.get() + n) })
 //     })
 
-(#State(..), run, cell)
+(
+	#State(..),
+	run,
+	cell,
+)
 
 --- C#
 using System;

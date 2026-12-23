@@ -2,9 +2,13 @@
 
 // A parser that follows the grammar, function by function.
 
-((#Class, #Sequence, #Choice, #Star, #Plus, #Optional, Node, literal) = regex/syntax)
+(
+	(#Choice, #Class, #Optional, #Plus, #Sequence, #Star, Node, literal) = regex/syntax,
+)
 
-(parse)
+(
+	parse,
+)
 
 // A parser takes the characters that are left, and returns a tree with the characters that it did not use.
 Parsed = (Node, List[String])
@@ -24,15 +28,15 @@ parse_sequence = (input : List[String], parts : Array[Node]) -> Parsed {
 		(part, end) = parse_postfix(atom, after)
 		parse_sequence(end, arrays.append(parts, arrays.of(part)))
 	}
-	& (_) { (#Sequence(parts), input) }
+	 & (_) { (#Sequence(parts), input) }
 }
 
 // The first argument is the next character. The written type gives every branch the types of its names.
 parse_atom : (String, List[String]) <- (#Fail[String]) -> Parsed =
-	("(", input) {
+	  ("(", input) {
 		(inner, rest) = parse_choice(input)
 		rest |> (#Cons(")", more)) { (inner, more) } & (_) { raise("missing ')'") }
-	}
+	  }
 	& (".", rest) { (#Class(#True(), arrays.of()), rest) }
 	& ("[", #Cons("^", rest)) { parse_class(#True(), arrays.of(), rest) }
 	& ("[", rest) { parse_class(#False(), arrays.of(), rest) }
@@ -44,19 +48,19 @@ parse_atom : (String, List[String]) <- (#Fail[String]) -> Parsed =
 parse_class = (negated : Bool, ranges : Array[(String, String)], input : List[String]) -> Parsed {
 	input
 	|> (#Nil()) { raise("missing ']'") }
-	& (#Cons("]", rest)) { (#Class(negated, ranges), rest) }
-	& (#Cons(low, #Cons("-", #Cons(high, rest))) ? high != "]") {
+	 & (#Cons("]", rest)) { (#Class(negated, ranges), rest) }
+	 & (#Cons(low, #Cons("-", #Cons(high, rest))) ? high != "]") {
 		parse_class(negated, arrays.append(ranges, arrays.of((low, high))), rest)
-	}
-	& (#Cons(c, rest)) { parse_class(negated, arrays.append(ranges, arrays.of((c, c))), rest) }
+	 }
+	 & (#Cons(c, rest)) { parse_class(negated, arrays.append(ranges, arrays.of((c, c))), rest) }
 }
 
 parse_postfix = (atom : Node, input : List[String]) -> Parsed {
 	input
 	|> (#Cons("*", rest)) { parse_postfix(#Star(atom), rest) }
-	& (#Cons("+", rest)) { parse_postfix(#Plus(atom), rest) }
-	& (#Cons("?", rest)) { parse_postfix(#Optional(atom), rest) }
-	& (_) { (atom, input) }
+	 & (#Cons("+", rest)) { parse_postfix(#Plus(atom), rest) }
+	 & (#Cons("?", rest)) { parse_postfix(#Optional(atom), rest) }
+	 & (_) { (atom, input) }
 }
 
 parse = (pattern : String) {

@@ -2,7 +2,10 @@
 
 // A script: it waits for an answer before it continues.
 
-(greet, answer)
+(
+	greet,
+	answer,
+)
 
 greet = (ask : (String) -> String) {
 	name = ask("Name?")
@@ -13,9 +16,9 @@ greet = (ask : (String) -> String) {
 answer = (step : Step[String, String, String], replies : List[String]) -> () {
 	(step, replies)
 	|> ((#Done(result), _)) { print(result) }
-	& ((#Wait(question, resume), #Cons(reply, rest))) {
+	 & ((#Wait(question, resume), #Cons(reply, rest))) {
 		print(question <> " " <> reply)
 		answer(resume(reply), rest)
-	}
-	& ((#Wait(question, _), #Nil())) { print("No reply to: " <> question) }
+	 }
+	 & ((#Wait(question, _), #Nil())) { print("No reply to: " <> question) }
 }

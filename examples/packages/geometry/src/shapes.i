@@ -2,7 +2,10 @@
 
 // Shapes. Other packages can construct a square, and match one with a pattern.
 
-(area, #Square(..))
+(
+	area,
+	#Square(..),
+)
 
 #Square = (side = Float)
 

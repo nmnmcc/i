@@ -3,10 +3,26 @@
 // Scheme values, the errors that a Scheme program can make, and conversion between Scheme lists and i lists.
 
 (
-	Value, Env, Error,
-	#Integer(..), #Real(..), #Text(..), #Symbol(..), #Null(..), #Pair(..), #Closure(..), #Primitive(..), #Void(..),
-	#Unbound(..), #BadArguments(..), #NotAProcedure(..), #BadSyntax(..), #Arity(..), #Unreadable(..),
-	of_list, to_list
+	Value,
+	Env,
+	Error,
+	#Integer(..),
+	#Real(..),
+	#Text(..),
+	#Symbol(..),
+	#Null(..),
+	#Pair(..),
+	#Closure(..),
+	#Primitive(..),
+	#Void(..),
+	#Unbound(..),
+	#BadArguments(..),
+	#NotAProcedure(..),
+	#BadSyntax(..),
+	#Arity(..),
+	#Unreadable(..),
+	of_list,
+	to_list,
 )
 
 #Integer = (Int)
@@ -41,6 +57,7 @@ of_list = (items : List[Value]) -> Value {
 }
 
 // The elements of a Scheme list.
-to_list = (#Null()) { #Nil() }
-& (#Pair(head, tail)) { #Cons(head, to_list(tail)) }
-& (value : Value) { raise(#BadSyntax("list", value)) }
+to_list =
+	  (#Null()) { #Nil() }
+	& (#Pair(head, tail)) { #Cons(head, to_list(tail)) }
+	& (value : Value) { raise(#BadSyntax("list", value)) }

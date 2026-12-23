@@ -5,13 +5,23 @@
 // 'main' receives the real console; a test provides another one, such as 'capture'.
 
 (
-	(Option, #Some, #None) = std/options,
-	(cell) = std/states,
 	std/arrays,
-	(List, #Nil, #Cons, to_array) = std/lists,
+	(#Cons, #Nil, List, to_array) = std/lists,
+	(#None, #Some, Option) = std/options,
+	(cell) = std/states,
 	std/strings,
 )
-(#Console(..), print, write, print_error, read_line, read_all, capture, silent)
+
+(
+	#Console(..),
+	print,
+	write,
+	print_error,
+	read_line,
+	read_all,
+	capture,
+	silent,
+)
 
 #Console = (
 	write       = (String) -> (),

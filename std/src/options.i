@@ -3,7 +3,22 @@
 
 // Values that may be absent.
 
-(Option, #None(..), #Some(..), is_some, is_none, get, default_value, default_with, map, bind, filter, or_else, each, to_array)
+(
+	Option,
+	#None(..),
+	#Some(..),
+	is_some,
+	is_none,
+	get,
+	default_value,
+	default_with,
+	map,
+	bind,
+	filter,
+	or_else,
+	each,
+	to_array,
+)
 
 #None = ()
 #Some = [A](A)
@@ -42,7 +57,7 @@ bind = [A, B, N](option : Option[A], next : (A) <- (..N) -> Option[B]) -> Option
 filter = [A, N](option : Option[A], keep : (A) <- (..N) -> Bool) -> Option[A] {
 	option
 	|> (#Some(value)) { keep(value) |> (#True()) { #Some(value) } & (#False()) { #None() } }
-	& (#None()) { #None() }
+	 & (#None()) { #None() }
 }
 
 // The first option if it has a value, and the second otherwise.

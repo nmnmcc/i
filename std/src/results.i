@@ -7,9 +7,27 @@
 (
 	std/arrays,
 	(show) = std/core,
-	(Option, #Some, #None) = std/options,
+	(#None, #Some, Option) = std/options,
 )
-(Result, #Ok(..), #Error(..), is_ok, is_error, get, get_error, default_value, default_with, map, map_error, bind, to_option, of_option, or_raise, collect)
+
+(
+	Result,
+	#Ok(..),
+	#Error(..),
+	is_ok,
+	is_error,
+	get,
+	get_error,
+	default_value,
+	default_with,
+	map,
+	map_error,
+	bind,
+	to_option,
+	of_option,
+	or_raise,
+	collect,
+)
 
 #Ok = [A](A)
 #Error = [E](E)
@@ -69,5 +87,5 @@ or_raise = [A, E](result : Result[A, E]) <- (fail : #Fail[E]) -> A {
 collect = [A, E](results : Array[Result[A, E]]) -> Result[Array[A], E] {
 	arrays.find(results, (result : Result[A, E]) -> Bool { is_error(result) })
 	|> (#Some(failed)) { #Error(get_error(failed)) }
-	& (#None()) { #Ok(arrays.map(results, (result : Result[A, E]) -> A { get(result) })) }
+	 & (#None()) { #Ok(arrays.map(results, (result : Result[A, E]) -> A { get(result) })) }
 }

@@ -2,7 +2,15 @@
 
 // Vectors in three dimensions.
 
-(#Vec(..), add, sub, scale, dot, unit, reflect)
+(
+	#Vec(..),
+	add,
+	sub,
+	scale,
+	dot,
+	unit,
+	reflect,
+)
 
 #Vec = (Float, Float, Float)
 

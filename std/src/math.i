@@ -4,7 +4,47 @@
 // Numbers. Int arithmetic is checked, so a result outside its range stops the program. 'wrapping_' functions and the
 // bit operations use all 64 bits.
 
-(pi, e, infinity, nan, max_int, min_int, abs, sign, min, max, clamp, gcd, power, sqrt, pow, exp, log, log2, log10, sin, cos, tan, asin, acos, atan, atan2, floor, ceil, round, is_nan, is_infinite, bit_and, bit_or, bit_xor, bit_not, shift_left, shift_right, wrapping_add, wrapping_multiply)
+(
+	pi,
+	e,
+	infinity,
+	nan,
+	max_int,
+	min_int,
+	abs,
+	sign,
+	min,
+	max,
+	clamp,
+	gcd,
+	power,
+	sqrt,
+	pow,
+	exp,
+	log,
+	log2,
+	log10,
+	sin,
+	cos,
+	tan,
+	asin,
+	acos,
+	atan,
+	atan2,
+	floor,
+	ceil,
+	round,
+	is_nan,
+	is_infinite,
+	bit_and,
+	bit_or,
+	bit_xor,
+	bit_not,
+	shift_left,
+	shift_right,
+	wrapping_add,
+	wrapping_multiply,
+)
 
 --- C#
 using System;
@@ -94,16 +134,19 @@ abs = (value : Int) -> Int { abs_int(value) } & (value : Float) -> Float { abs_f
 sign = (value : Int) -> Int { sign_int(value) } & (value : Float) -> Int { sign_float(value) }
 
 // The lesser of two values.
-min = (a : Int, b : Int) -> Int { b < a |> (#True()) { b } & (#False()) { a } }
-& (a : Float, b : Float) -> Float { b < a |> (#True()) { b } & (#False()) { a } }
+min =
+	  (a : Int, b : Int) -> Int { b < a |> (#True()) { b } & (#False()) { a } }
+	& (a : Float, b : Float) -> Float { b < a |> (#True()) { b } & (#False()) { a } }
 
 // The greater of two values.
-max = (a : Int, b : Int) -> Int { b > a |> (#True()) { b } & (#False()) { a } }
-& (a : Float, b : Float) -> Float { b > a |> (#True()) { b } & (#False()) { a } }
+max =
+	  (a : Int, b : Int) -> Int { b > a |> (#True()) { b } & (#False()) { a } }
+	& (a : Float, b : Float) -> Float { b > a |> (#True()) { b } & (#False()) { a } }
 
 // The value, moved into the range from 'low' to 'high'.
-clamp = (value : Int, low : Int, high : Int) -> Int { min(max(value, low), high) }
-& (value : Float, low : Float, high : Float) -> Float { min(max(value, low), high) }
+clamp =
+	  (value : Int, low : Int, high : Int) -> Int { min(max(value, low), high) }
+	& (value : Float, low : Float, high : Float) -> Float { min(max(value, low), high) }
 
 // The greatest common divisor, which is not negative.
 gcd = (a : Int, b : Int) -> Int {
@@ -112,8 +155,9 @@ gcd = (a : Int, b : Int) -> Int {
 
 // 'base' to the power of 'exponent', which must not be negative.
 power = (base : Int, exponent : Int) -> Int {
-	exponent >= 0 |> (#True()) { power_from(base, exponent, 1) }
-	& (#False()) { panic("math.power: the exponent must not be negative.") }
+	exponent >= 0
+	|> (#True()) { power_from(base, exponent, 1) }
+	 & (#False()) { panic("math.power: the exponent must not be negative.") }
 }
 
 power_from = (base : Int, exponent : Int, result : Int) -> Int {

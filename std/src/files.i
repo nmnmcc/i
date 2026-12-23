@@ -8,13 +8,29 @@
 // 'main' receives the real file system; a test provides another one, such as 'memory'. Paths are separated by '/'.
 
 (
-	(Option, #Some, #None) = std/options,
-	(cell) = std/states,
 	std/arrays,
 	(#Map) = std/maps,
+	(#None, #Some, Option) = std/options,
+	(cell) = std/states,
 	std/strings,
 )
-(#Files(..), FileError, #NotFound(..), #Denied(..), #IoError(..), read, read_lines, write, append, delete, exists, list, create_directory, memory)
+
+(
+	#Files(..),
+	FileError,
+	#NotFound(..),
+	#Denied(..),
+	#IoError(..),
+	read,
+	read_lines,
+	write,
+	append,
+	delete,
+	exists,
+	list,
+	create_directory,
+	memory,
+)
 
 // There is no file or directory at the path.
 #NotFound = (String)
@@ -97,5 +113,6 @@ entries = (paths : Array[String], directory : String) -> Array[String] {
 		|> arrays.map((path : String) -> String {
 			rest = strings.slice(path, strings.length(prefix), strings.length(path))
 			strings.index_of(rest, "/") |> (#None()) { rest } & (#Some(end)) { strings.slice(rest, 0, end) }
-		}))
+		}),
+	)
 }

@@ -56,22 +56,63 @@ $ i fmt
 src/main.i
 ```
 
-A line break can end a statement, so the line breaks are yours, and the formatter decides everything else:
+You choose where a long line breaks, and so whether a set, a block, a pipeline, or a chain of branches stands on one
+line. The formatter decides everything else.
 
-| Rule | Example |
-|---|---|
-| One tab for each level of brackets; brackets that one line opens indent once | `f(g(` indents its items by one tab |
-| A line that continues an expression is indented once more | the second line of `a +` / `b` |
-| A branch `&` aligns with what it continues | `& (#Nil()) { 0 }` under the first branch |
-| A pipeline `\|>` in a definition is indented once | `total = xs` / `\|> sum` |
-| Operators, `=`, `:`, and arrows have a space on each side; nothing stands between a function and `(` | `f = (x : Int) { g(x) + -x }` |
-| In a set written one item to a line, the `=` of neighboring labels align | `now   = get,` above `sleep = wait,` |
-| Comments at the ends of neighboring lines align, with spaces | |
-| At most one blank line stands between lines, and none at the ends of a bracket | |
+Where lines start:
 
-The formatter does not reorder imports, add or remove commas or parentheses, or break long lines. Foreign regions are
-kept as they are written. [`Format.fs`](../I.Compiler/Format.fs) works on tokens, because the syntax tree has no
-comments, and it refuses to write a result whose tokens, comments, or line structure differ from the source.
+| Rule |
+|---|
+| Imports and exports are written one item to a line, with a `,` after the last, and a blank line follows each group. Imports are sorted by path, and the names in `( ) =` by name; blank lines in the group of imports separate runs that are sorted on their own |
+| A set or a list `( )` or `[ ]` is on one line, or has each item on its own line and a `,` after the last |
+| A block `{ }` is on one line, or starts after `{` and ends with `}` on its own line |
+| Each statement has its own line. A `;` remains only where a line break would not end the statement |
+| The steps `\|>` of a pipeline all start lines, or none does, and so do the branches `&` of a chain. A chain whose branches start lines begins on a line of its own after `=`, and after `\|>` on the same line |
+| A top-level definition that takes more than one line has a blank line before and after it |
+
+Where lines stand:
+
+| Rule |
+|---|
+| One tab for each level of brackets; brackets that one line opens indent once |
+| A line that continues an expression is indented once more |
+| Spaces put the `(` of each branch below that of the first, so `&` under `\|>` is indented by one space |
+| Operators, `=`, `:`, and arrows have a space on each side; nothing stands between a function and `(` |
+| In a set or a list with one item to a line, the `=` and the `:` of neighboring lines align |
+| Comments at the ends of neighboring lines align, with spaces |
+| At most one blank line stands between lines, and none at the ends of a bracket |
+
+```i
+(
+	std/arrays,
+	(#None, #Some, Option) = std/options,
+)
+
+(
+	area,
+	find,
+)
+
+#Circle = (radius = Float)
+#Square = (side = Float)
+
+area =
+	  (#Circle(radius = r)) { 3.14 * r * r }
+	& (#Square(side = s)) { s * s }
+
+find = (items : Array[Int], wanted : Int) -> Option[Int] {
+	arrays.find_index(items, (item : Int) { item == wanted })
+	|> (#None()) { #None() }
+	 & (#Some(index)) {
+		#Some(index + 1)
+	 }
+}
+```
+
+The formatter does not add or remove parentheses, and does not break long lines. Foreign regions are kept as they are
+written. [`Format.fs`](../I.Compiler/Format.fs) works on tokens, because the syntax tree has no comments, and it
+refuses to write a result in which the tokens, the ends of the statements, the comments, or the foreign regions differ
+from the source.
 
 The language server formats on request, and the Visual Studio Code extension formats on save. The compiler accepts
 any layout.

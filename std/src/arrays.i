@@ -5,10 +5,66 @@
 // 'appends' returns a new array, which takes time in proportion to its length.
 
 (
-	(not, compare) = std/core,
-	(Option, #Some, #None) = std/options,
+	(compare, not) = std/core,
+	(#None, #Some, Option) = std/options,
 )
-(of, length, is_empty, get, at, first, last, init, repeat, range, map, map_indexed, filter, choose, flat_map, fold, fold_back, scan, reduce, each, each_indexed, find, find_index, contains, exists, forall, count, append, concat, slice, take, skip, take_while, skip_while, reverse, set, sort, sort_by, sort_with, sort_descending, distinct, group_by, partition, zip, unzip, indexed, chunks, windows, sum, sum_float, min, max, min_by, max_by)
+
+(
+	of,
+	length,
+	is_empty,
+	get,
+	at,
+	first,
+	last,
+	init,
+	repeat,
+	range,
+	map,
+	map_indexed,
+	filter,
+	choose,
+	flat_map,
+	fold,
+	fold_back,
+	scan,
+	reduce,
+	each,
+	each_indexed,
+	find,
+	find_index,
+	contains,
+	exists,
+	forall,
+	count,
+	append,
+	concat,
+	slice,
+	take,
+	skip,
+	take_while,
+	skip_while,
+	reverse,
+	set,
+	sort,
+	sort_by,
+	sort_with,
+	sort_descending,
+	distinct,
+	group_by,
+	partition,
+	zip,
+	unzip,
+	indexed,
+	chunks,
+	windows,
+	sum,
+	sum_float,
+	min,
+	max,
+	min_by,
+	max_by,
+)
 
 --- C#
 using System;
@@ -290,14 +346,14 @@ skip = [A](items : Array[A], number : Int) -> Array[A] { slice(items, number, le
 take_while = [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) -> Array[A] {
 	find_index(items, (item : A) -> Bool { not(keep(item)) })
 	|> (#Some(index)) { take(items, index) }
-	& (#None()) { items }
+	 & (#None()) { items }
 }
 
 // The elements from the first one that does not satisfy 'drop'.
 skip_while = [A, N](items : Array[A], drop : (A) <- (..N) -> Bool) -> Array[A] {
 	find_index(items, (item : A) -> Bool { not(drop(item)) })
 	|> (#Some(index)) { skip(items, index) }
-	& (#None()) { of() }
+	 & (#None()) { of() }
 }
 
 // The elements in the order of 'compare'. Equal elements keep their order.
@@ -341,17 +397,19 @@ indexed = [A](items : Array[A]) -> Array[(Int, A)] {
 
 // Consecutive parts of 'size' elements. The last part can be shorter. 'size' must be positive.
 chunks = [A](items : Array[A], size : Int) -> Array[Array[A]] {
-	size > 0 |> (#True()) { init({ length(items) + size - 1 } / size, (index : Int) { slice(items, index * size, size) }) }
-	& (#False()) { panic("arrays.chunks: the size must be positive.") }
+	size > 0
+	|> (#True()) { init({ length(items) + size - 1 } / size, (index : Int) { slice(items, index * size, size) }) }
+	 & (#False()) { panic("arrays.chunks: the size must be positive.") }
 }
 
 // Every run of 'size' consecutive elements. 'size' must be positive.
 windows = [A](items : Array[A], size : Int) -> Array[Array[A]] {
-	size > 0 |> (#True()) {
+	size > 0
+	|> (#True()) {
 		number = length(items) - size + 1
 		init(number > 0 |> (#True()) { number } & (#False()) { 0 }, (index : Int) { slice(items, index, size) })
 	}
-	& (#False()) { panic("arrays.windows: the size must be positive.") }
+	 & (#False()) { panic("arrays.windows: the size must be positive.") }
 }
 
 // The least element by 'compare', if there is one.

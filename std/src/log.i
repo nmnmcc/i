@@ -6,11 +6,21 @@
 // them or discard them.
 
 (
-	(cell) = std/states,
 	std/arrays,
-	(List, #Nil, #Cons, to_array) = std/lists,
+	(#Cons, #Nil, List, to_array) = std/lists,
+	(cell) = std/states,
 )
-(#Log(..), debug, info, warn, error, prefixed, silent, capture)
+
+(
+	#Log(..),
+	debug,
+	info,
+	warn,
+	error,
+	prefixed,
+	silent,
+	capture,
+)
 
 #Log = (
 	debug = (String) -> (),

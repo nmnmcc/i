@@ -2,7 +2,12 @@
 
 // Sets, and functions with one branch for each kind of it.
 
-(#Circle(..), #Rectangle(..), Shape, area)
+(
+	#Circle(..),
+	#Rectangle(..),
+	Shape,
+	area,
+)
 
 #Circle = (radius = Float)
 #Rectangle = (width = Float, height = Float)

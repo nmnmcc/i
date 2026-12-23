@@ -3,8 +3,8 @@
 // Runs the generator, and answers the script.
 
 (
+	(answer, greet) = coroutines/dialogs,
 	(count, print_all) = coroutines/generators,
-	(greet, answer) = coroutines/dialogs,
 )
 
 main = () {

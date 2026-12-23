@@ -2,7 +2,19 @@
 
 // .NET through a C# region.
 
-(sqrt, max, pi, upper, split, join, builder, append, contents, disposable, dispose)
+(
+	sqrt,
+	max,
+	pi,
+	upper,
+	split,
+	join,
+	builder,
+	append,
+	contents,
+	disposable,
+	dispose,
+)
 
 --- C#
 using System;

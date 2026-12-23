@@ -2,7 +2,18 @@
 
 // Regions that call the i functions above them.
 
-(#Clock(..), quadruple, sum, repeat, greet, pick, log, shout, clamped, page)
+(
+	#Clock(..),
+	quadruple,
+	sum,
+	repeat,
+	greet,
+	pick,
+	log,
+	shout,
+	clamped,
+	page,
+)
 
 twice = (n : Int) { n * 2 }
 

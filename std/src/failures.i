@@ -4,9 +4,14 @@
 // Failures [5.5].
 
 (
-	(#Ok, #Error) = std/results,
+	(#Error, #Ok) = std/results,
 )
-(raise, catch, ensure)
+
+(
+	raise,
+	catch,
+	ensure,
+)
 
 --- C#
 using System;
@@ -63,7 +68,8 @@ raise = [E](error : E) <- (fail : #Fail[E]) { fail.raise(error) }
 catch = [A, E, N](body : () <- (..N, #Fail[E]) -> A) -> #Ok[A] | #Error[E] {
 	escape(
 		(exit : (E) -> Never) -> #Ok[A] | #Error[E] { #Ok(body() <- (#Fail(raise = exit))) },
-		(error : E) -> #Ok[A] | #Error[E] { #Error(error) })
+		(error : E) -> #Ok[A] | #Error[E] { #Error(error) },
+	)
 }
 
 // Runs 'cleanup' after 'body', whether 'body' returns or raises. The result is that of 'body'. It is how a resource is

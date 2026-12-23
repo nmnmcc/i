@@ -139,7 +139,7 @@ Statements are separated by `;`. A `;` is inserted between two adjacent tokens `
 between them when all of the following hold:
 
 - the innermost bracket around them is `{`, or there is none;
-- `a` is a name, a type name, `_`, a number, a string, `)`, or `}`;
+- `a` is a name, a type name, `_`, a number, a string, `)`, `]`, or `}`;
 - `b` is not one of `= : ; , . .. -> <- ? | |> & ) } ] + - * / % < <= > >= == != && || <>`.
 
 Therefore a line that starts with an operator continues the previous line, and a line that starts with `(` or `{`

@@ -78,8 +78,10 @@ services = () {
 		total.get()
 	})
 	print(show((result, final)))
-	print(show(coroutines.collect((yield : (Int) -> ()) { yield(1)
-		yield(2) })))
+	print(show(coroutines.collect((yield : (Int) -> ()) {
+		yield(1)
+		yield(2)
+	})))
 	step = start((pause : (Int) -> Int) { pause(1) + pause(2) })
 	print(show(coroutines.drive(step, (n : Int) { n * 10 })))
 	print(show(random.seeded(1, () { (random.int(0, 100), random.int(0, 100)) })))
@@ -110,14 +112,20 @@ fakes = () {
 	print(show(kept))
 	missing = files.memory(arrays.of(), () { catch(() { files.read("gone") }) })
 	print(show(missing))
-	print(show(clock.fixed(1000, () { clock.elapsed(() { clock.sleep(250)
-		clock.now() }) })))
+	print(show(clock.fixed(1000, () {
+		clock.elapsed(() {
+			clock.sleep(250)
+			clock.now()
+		})
+	})))
 	print(show(log.capture(() {
 		log.prefixed("db: ", () { log.warn("slow") })
 		log.debug("details")
 	})))
-	print(show(log.silent(() { log.error("unheard")
-		1 })))
+	print(show(log.silent(() {
+		log.error("unheard")
+		1
+	})))
 	print(show(process.fixed(arrays.of("x"), arrays.of(("HOME", "/h")), () {
 		(process.arguments(), process.variable("HOME"), process.variable("NO"))
 	})))

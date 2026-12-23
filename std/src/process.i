@@ -4,11 +4,18 @@
 // The process of the program: its arguments, its environment, and how it ends.
 
 (
-	(Option, #Some, #None) = std/options,
-	(show) = std/core,
 	std/arrays,
+	(show) = std/core,
+	(#None, #Some, Option) = std/options,
 )
-(#Process(..), arguments, variable, exit, fixed)
+
+(
+	#Process(..),
+	arguments,
+	variable,
+	exit,
+	fixed,
+)
 
 #Process = (
 	arguments = () -> Array[String],

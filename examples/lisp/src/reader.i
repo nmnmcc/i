@@ -2,8 +2,13 @@
 
 // The reader: source text to tokens, and tokens to the values that the evaluator runs.
 
-((Value, #Integer, #Real, #Text, #Symbol, #Null, #Pair, #Unreadable) = lisp/values)
-(read)
+(
+	(#Integer, #Null, #Pair, #Real, #Symbol, #Text, #Unreadable, Value) = lisp/values,
+)
+
+(
+	read,
+)
 
 #Open = ()
 #Close = ()
@@ -21,23 +26,23 @@ read = (source : String) {
 tokenize = (chars : List[String], found : List[Token]) -> List[Token] {
 	chars
 	|> (#Nil()) { lists.reverse(found) }
-	& (#Cons("(", rest)) { tokenize(rest, #Cons(#Open(), found)) }
-	& (#Cons(")", rest)) { tokenize(rest, #Cons(#Close(), found)) }
-	& (#Cons("'", rest)) { tokenize(rest, #Cons(#Tick(), found)) }
-	& (#Cons(";", rest)) { tokenize(skip_comment(rest), found) }
-	& (#Cons("\"", rest)) {
+	 & (#Cons("(", rest)) { tokenize(rest, #Cons(#Open(), found)) }
+	 & (#Cons(")", rest)) { tokenize(rest, #Cons(#Close(), found)) }
+	 & (#Cons("'", rest)) { tokenize(rest, #Cons(#Tick(), found)) }
+	 & (#Cons(";", rest)) { tokenize(skip_comment(rest), found) }
+	 & (#Cons("\"", rest)) {
 		(content, after) = quoted(rest, "")
 		tokenize(after, #Cons(#Quoted(content), found))
-	}
-	& (#Cons(c, rest) ? strings.is_whitespace(c)) { tokenize(rest, found) }
-	& (#Cons(c, rest)) {
+	 }
+	 & (#Cons(c, rest) ? strings.is_whitespace(c)) { tokenize(rest, found) }
+	 & (#Cons(c, rest)) {
 		(text, after) = word(rest, c)
 		tokenize(after, #Cons(#Word(text), found))
-	}
+	 }
 }
 
 skip_comment : (List[String]) -> List[String] =
-	(#Nil()) { #Nil() }
+	  (#Nil()) { #Nil() }
 	& (#Cons("\n", rest)) { rest }
 	& (#Cons(_, rest)) { skip_comment(rest) }
 
@@ -45,9 +50,9 @@ skip_comment : (List[String]) -> List[String] =
 quoted = (chars : List[String], content : String) -> (String, List[String]) {
 	chars
 	|> (#Nil()) { raise(#Unreadable("unterminated string")) }
-	& (#Cons("\"", rest)) { (content, rest) }
-	& (#Cons("\\", #Cons(c, rest))) { quoted(rest, content <> unescape(c)) }
-	& (#Cons(c, rest)) { quoted(rest, content <> c) }
+	 & (#Cons("\"", rest)) { (content, rest) }
+	 & (#Cons("\\", #Cons(c, rest))) { quoted(rest, content <> unescape(c)) }
+	 & (#Cons(c, rest)) { quoted(rest, content <> c) }
 }
 
 unescape = ("n") { "\n" } & ("t") { "\t" } & (other : String) { other }
@@ -56,7 +61,7 @@ unescape = ("n") { "\n" } & ("t") { "\t" } & (other : String) { other }
 word = (chars : List[String], found : String) -> (String, List[String]) {
 	chars
 	|> (#Cons(c, rest) ? not(is_delimiter(c))) { word(rest, found <> c) }
-	& (_) { (found, chars) }
+	 & (_) { (found, chars) }
 }
 
 is_delimiter = (c : String) { strings.contains("()';\"", c) || strings.is_whitespace(c) }
@@ -71,7 +76,7 @@ parse = (tokens : List[Token], found : List[Value]) -> List[Value] {
 
 // One datum, and the tokens after it.
 datum : (List[Token]) <- (#Fail[#Unreadable]) -> (Value, List[Token]) =
-	(#Nil()) { raise(#Unreadable("unexpected end of input")) }
+	  (#Nil()) { raise(#Unreadable("unexpected end of input")) }
 	& (#Cons(#Open(), rest)) { elements(rest) }
 	& (#Cons(#Close(), _)) { raise(#Unreadable("unexpected ')'")) }
 	& (#Cons(#Tick(), rest)) {
@@ -83,20 +88,21 @@ datum : (List[Token]) <- (#Fail[#Unreadable]) -> (Value, List[Token]) =
 
 // The rest of a list, up to its ')'.
 elements : (List[Token]) <- (#Fail[#Unreadable]) -> (Value, List[Token]) =
-	(#Cons(#Close(), rest)) { (#Null(), rest) }
+	  (#Cons(#Close(), rest)) { (#Null(), rest) }
 	& (tokens) {
 		(head, after) = datum(tokens)
 		(tail, rest) = elements(after)
 		(#Pair(head, tail), rest)
 	}
 
-atom = ("#t") { #True() }
-& ("#f") { #False() }
-& (text : String) {
-	integer = strings.parse_int(text) |> options.map(#Integer)
-	// 'parse_float' also reads words such as "nan", which are symbols in Scheme.
-	real = strings.parse_float(text)
-		|> options.filter((x) { not(math.is_nan(x) || math.is_infinite(x)) })
-		|> options.map(#Real)
-	integer |> options.or_else(real) |> options.default_value(#Symbol(text))
-}
+atom =
+	  ("#t") { #True() }
+	& ("#f") { #False() }
+	& (text : String) {
+		integer = strings.parse_int(text) |> options.map(#Integer)
+		// 'parse_float' also reads words such as "nan", which are symbols in Scheme.
+		real = strings.parse_float(text)
+			|> options.filter((x) { not(math.is_nan(x) || math.is_infinite(x)) })
+			|> options.map(#Real)
+		integer |> options.or_else(real) |> options.default_value(#Symbol(text))
+	}

@@ -3,7 +3,15 @@
 
 // What nearly every program uses: the conditional, values as text, order, and conversion between numbers.
 
-(if, not, show, compare, hash, to_float, to_int)
+(
+	if,
+	not,
+	show,
+	compare,
+	hash,
+	to_float,
+	to_int,
+)
 
 --- C#
 using System;

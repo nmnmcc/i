@@ -63,6 +63,20 @@ let private sourcesOf (text: string) : Compiler.Source list =
 /// The modules of every example, for the tests of other tools.
 let allSources () = examples |> Seq.collect (fun e -> sourcesOf e.Source) |> List.ofSeq
 
+/// Compiles the sources of every example, after a change to each of them, and returns the rule that rejected each.
+let outcomes (change: Compiler.Source -> Compiler.Source option) =
+    Support.register ()
+    [ for e in examples do
+          let changed = sourcesOf e.Source |> List.map change
+          if List.forall Option.isSome changed then
+              let rule =
+                  try
+                      Compiler.compile Compiler.Debug "test" harness (List.map Option.get changed) |> ignore
+                      None
+                  with CompileError(rule, _, _) ->
+                      Some rule
+              yield e.Title, e.Kind.IsRejected, e.Code, rule ]
+
 [<Theory; MemberData(nameof numbers)>]
 let ``An example behaves as the specification says`` (index: int, name: string) =
     ignore name

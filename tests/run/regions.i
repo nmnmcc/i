@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Values of a nominal type cross into a region and back.
-(describe, older)
+(
+	describe,
+	older,
+)
 
 #Person = (name = String, age = Int)
 

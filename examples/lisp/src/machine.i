@@ -3,8 +3,19 @@
 // The mutable state of the interpreter: a heap of locations, and the locations of the global names. The state is a
 // service, so the types show which functions read or change it.
 
-((Value, Env) = lisp/values)
-(Memory, empty, allocate, load, save, define, global)
+(
+	(Env, Value) = lisp/values,
+)
+
+(
+	Memory,
+	empty,
+	allocate,
+	load,
+	save,
+	define,
+	global,
+)
 
 Memory = (globals = Env, heap = #Map[Int, Value])
 

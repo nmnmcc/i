@@ -7,9 +7,45 @@
 (
 	std/arrays,
 	std/coroutines,
-	(Option, #Some, #None) = std/options,
+	(#None, #Some, Option) = std/options,
 )
-(List, #Nil(..), #Cons(..), length, is_empty, head, tail, get, of_array, to_array, range, map, filter, choose, flat_map, fold, fold_back, each, reverse, append, concat, find, exists, forall, contains, count, sort, sort_by, sort_with, partition, take, skip, zip, sum)
+
+(
+	List,
+	#Nil(..),
+	#Cons(..),
+	length,
+	is_empty,
+	head,
+	tail,
+	get,
+	of_array,
+	to_array,
+	range,
+	map,
+	filter,
+	choose,
+	flat_map,
+	fold,
+	fold_back,
+	each,
+	reverse,
+	append,
+	concat,
+	find,
+	exists,
+	forall,
+	contains,
+	count,
+	sort,
+	sort_by,
+	sort_with,
+	partition,
+	take,
+	skip,
+	zip,
+	sum,
+)
 
 #Nil = ()
 #Cons = [A](A, List[A])
@@ -30,7 +66,7 @@ tail : [A](List[A]) -> Option[List[A]] = (#Nil()) { #None() } & (#Cons(_, rest))
 get = [A](list : List[A], index : Int) -> Option[A] {
 	list
 	|> (#Nil()) { #None() }
-	& (#Cons(first, rest)) { index == 0 |> (#True()) { #Some(first) } & (#False()) { get(rest, index - 1) } }
+	 & (#Cons(first, rest)) { index == 0 |> (#True()) { #Some(first) } & (#False()) { get(rest, index - 1) } }
 }
 
 // The elements of an array, in order.
@@ -110,7 +146,7 @@ concat = [A](lists : List[List[A]]) -> List[A] {
 find = [A, N](list : List[A], wanted : (A) <- (..N) -> Bool) -> Option[A] {
 	list
 	|> (#Nil()) { #None() }
-	& (#Cons(first, rest)) { wanted(first) |> (#True()) { #Some(first) } & (#False()) { find(rest, wanted) } }
+	 & (#Cons(first, rest)) { wanted(first) |> (#True()) { #Some(first) } & (#False()) { find(rest, wanted) } }
 }
 
 // Whether some element satisfies 'wanted'.
@@ -157,16 +193,16 @@ take = [A](list : List[A], number : Int) -> List[A] { reverse(take_onto(list, nu
 take_onto = [A](list : List[A], number : Int, found : List[A]) -> List[A] {
 	list
 	|> (#Nil()) { found }
-	& (#Cons(first, rest)) {
+	 & (#Cons(first, rest)) {
 		number <= 0 |> (#True()) { found } & (#False()) { take_onto(rest, number - 1, #Cons(first, found)) }
-	}
+	 }
 }
 
 // The list without its first 'number' elements.
 skip = [A](list : List[A], number : Int) -> List[A] {
 	list
 	|> (#Nil()) { #Nil() }
-	& (#Cons(_, rest)) { number <= 0 |> (#True()) { list } & (#False()) { skip(rest, number - 1) } }
+	 & (#Cons(_, rest)) { number <= 0 |> (#True()) { list } & (#False()) { skip(rest, number - 1) } }
 }
 
 // The pairs of elements at the same position. The longer list is cut off.

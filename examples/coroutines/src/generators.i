@@ -2,7 +2,10 @@
 
 // A generator: the body pauses with each number.
 
-(count, print_all)
+(
+	count,
+	print_all,
+)
 
 count = (from : Int, to : Int, yield : (Int) -> ()) {
 	from > to |> (#True()) { () } & (#False()) {
