@@ -199,15 +199,9 @@ let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
             | Give(a, b) -> Give(go a, go b)
             | Get(a, k) -> Get(go a, k)
             | Fn(names, branches) ->
-                let rec pattern (Pattern(at, node) as p) =
-                    match node with
-                    | PInsert x -> Pattern(at, PInsert(go x))
-                    | PCon(name, q) -> Pattern(at, PCon(name, pattern q))
-                    | PData(subs, more) -> Pattern(at, PData([ for k, q in subs -> k, pattern q ], more))
-                    | _ -> p
                 Fn(names,
                    [ for b in branches ->
-                       { b with Pat = pattern b.Pat; Guard = Option.map go b.Guard; Body = go b.Body } ])
+                       { b with Pat = mapPattern f b.Pat; Guard = Option.map go b.Guard; Body = go b.Body } ])
             | Block(statements, last) -> Block(List.map (mapStmt f) statements, go last)
             | Quote a -> Quote(go a)
             | Unquote a -> Unquote(go a)
@@ -217,8 +211,15 @@ let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
 and private mapStmt f s =
     match s with
     | TypeDef _ -> s
-    | Let(p, pattern, e) -> Let(p, pattern, map f e)
+    | Let(p, pattern, e) -> Let(p, mapPattern f pattern, map f e)
     | Do(p, e) -> Do(p, map f e)
+
+and private mapPattern f (Pattern(at, node) as p) =
+    match node with
+    | PInsert x -> Pattern(at, PInsert(map f x))
+    | PCon(name, q) -> Pattern(at, PCon(name, mapPattern f q))
+    | PData(subs, more) -> Pattern(at, PData([ for k, q in subs -> k, mapPattern f q ], more))
+    | _ -> p
 
 /// Replaces each template with the expression that constructs its syntax.
 let rec private lowerQuotes (e: Expr) : Expr =

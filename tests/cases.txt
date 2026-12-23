@@ -842,6 +842,9 @@ apply = <A, B>(f : (A) -> B, a : A) { f(a) }
 main = () {
 	@with(total, 20 + 22, total) == 42 |> (#True()) { () } & (#False()) { panic("insertion") }
 }
+== 7.2 ok A template inserts the pattern of a binding
+bind = (name : #Syntax) { `{ { ~name = 20; { ~name } * 2 } } }
+main = () { @bind(x) == 40 |> (#True()) { () } & (#False()) { panic("binding") } }
 == 7.2 err=7.2 An insertion into a pattern outside a template
 main = () {
 	(~x) = 1
