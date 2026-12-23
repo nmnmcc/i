@@ -45,13 +45,26 @@ for i, e in Array.indexed examples do
     numbers.Add(i, $"{e.Rule} {e.Title}")
 
 /// Definitions that the examples can use, in addition to the library.
-let private harness : Compiler.Source list = [ { Path = "harness.i"; Text = "#Clock = (now = () -> Int)" } ]
+let private harness : Compiler.Source list = [ Compiler.script "harness.i" "#Clock = (now = () -> Int)" ]
+
+/// A line '//module package/name' starts a module. Every module can import every package of the example.
+let private sourcesOf (text: string) : Compiler.Source list =
+    match Regex.Split(text, "(?m)^//module ") with
+    | [| script |] -> [ Compiler.script "example.i" script ]
+    | parts ->
+        let modules =
+            [ for part in Array.skip 1 parts ->
+                let newline = part.IndexOf '\n'
+                part.Substring(0, newline).Trim(), part.Substring(newline + 1) ]
+        let packages = [ for name, _ in modules -> name.Split('/')[0] ] |> List.distinct
+        [ for name, body in modules ->
+            { Path = name + ".i"; Text = body; Module = name; Packages = packages } ]
 
 [<Theory; MemberData(nameof numbers)>]
 let ``An example behaves as the specification says`` (index: int, name: string) =
     ignore name
     let example = examples[index]
-    let sources : Compiler.Source list = [ { Path = "example.i"; Text = example.Source } ]
+    let sources = sourcesOf example.Source
     match example.Kind with
     | Accepted ->
         let image = Support.compileValid harness sources

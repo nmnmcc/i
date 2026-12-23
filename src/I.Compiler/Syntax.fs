@@ -96,6 +96,26 @@ and Stmt =
     | Let of Pos * Pattern * Expr
     | Do of Pos * Expr
 
+/// One item of the imports of a module [3.14].
+type Import =
+    { Pos: Pos
+      Alias: string option
+      /// Exported names that are also used without the module name.
+      Names: string list
+      Path: string }
+
+/// One item of the exports of a module [3.14].
+type Export =
+    { Pos: Pos
+      Name: string
+      /// The name is followed by '(..)'.
+      Constructor: bool }
+
+type SourceFile =
+    { Imports: Import list
+      Exports: Export list
+      Statements: Stmt list }
+
 module Ast =
     /// A name that starts with '#' denotes a nominal type and its constructor [4.2].
     let isNominal (name: string) = name.StartsWith '#'

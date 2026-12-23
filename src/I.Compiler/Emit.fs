@@ -77,7 +77,7 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
         let positions = keys |> List.filter (function KPos _ -> true | _ -> false) |> List.length
         let labels = keys |> List.choose (function KLab l -> Some l | _ -> None) |> List.sortWith (fun a b -> String.CompareOrdinal(a, b)) |> String.concat "\n"
         let id = constructorId d
-        let shapeName = match d with Some d -> d.Name | None -> ""
+        let shapeName = match d with Some d -> Modules.display d.Name | None -> ""
         let key = struct (id, shapeName, positions, labels)
         match shapes.TryGetValue key with
         | true, f -> f

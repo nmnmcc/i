@@ -18,6 +18,7 @@ main = () {
 - **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.
 - **Macros are functions** from syntax to syntax.
 - **.NET is available** through one declaration per member.
+- **Files are modules.** A project is an `i.toml` file and a `src` directory.
 - **No keywords.**
 
 This is a redesign of the original i, implemented in F# as the step before self-hosting. It is experimental.
@@ -52,7 +53,7 @@ Run the tests with `dotnet test`.
 
 - Values are boxed and most calls allocate; performance has not been optimized.
 - Each live coroutine uses a thread.
-- There are no modules or packages: the files of a program form one block.
+- Dependencies between packages are directories on the same computer.
 - .NET generic methods, delegates, events, and class inheritance are not supported.
 - A program cannot yet be given command-line arguments by `i run`.
 - The compiler stops at the first error.

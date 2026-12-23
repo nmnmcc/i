@@ -24,8 +24,14 @@ let ``A program produces the expected output`` (program: string) =
     else Assert.Equal(File.ReadAllText expected, actual)
 
 [<Fact>]
+let ``A project compiles the modules of its packages`` () =
+    let project = Project.load (Support.pathOf "examples/project")
+    let code, output, errors = Support.run (Support.compileValid [] project.Sources)
+    Assert.Equal((0, "12.0\n#Square(side = 2.0)\n", ""), (code, output, errors))
+
+[<Fact>]
 let ``A diagnostic has the MSBuild format`` () =
-    let sources : Compiler.Source list = [ { Path = "a.i"; Text = "x = 1\ny = x + \"s\"" } ]
+    let sources = [ Compiler.script "a.i" "x = 1\ny = x + \"s\"" ]
     let error = Assert.Throws<CompileError>(fun () -> Compiler.compile "test" [] sources |> ignore)
     match error :> exn with
     | CompileError(rule, message, pos) ->

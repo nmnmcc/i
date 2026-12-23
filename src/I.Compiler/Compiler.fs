@@ -9,7 +9,17 @@ open System.IO
 open System.Text
 open I.Compiler.Check
 
-type Source = { Path: string; Text: string }
+type Source =
+    { Path: string
+      Text: string
+      /// The module path [3.13], or an empty string for a file that is a whole program.
+      Module: string
+      /// The packages whose modules this file can import.
+      Packages: string list }
+
+/// A file that is a whole program.
+let script (path: string) (text: string) =
+    { Path = path; Text = text; Module = ""; Packages = [] }
 
 /// Reads a source file, which must be valid UTF-8 [3.1].
 let load (path: string) : Source =
@@ -17,12 +27,13 @@ let load (path: string) : Source =
     let bytes = File.ReadAllBytes path
     try
         let start = if bytes.Length >= 3 && bytes[0] = 0xEFuy && bytes[1] = 0xBBuy && bytes[2] = 0xBFuy then 3 else 0
-        { Path = path; Text = encoding.GetString(bytes, start, bytes.Length - start) }
+        script path (encoding.GetString(bytes, start, bytes.Length - start))
     with :? DecoderFallbackException ->
         raise (CompileError("3.1", $"'{path}' is not valid UTF-8.", None))
 
 /// Formats a diagnostic in the form that MSBuild and editors recognize.
 let render (sources: Source list) (rule: string) (message: string) (pos: Pos option) : string =
+    let message = Modules.display message
     let id =
         match rule.Split '.' with
         | [| chapter; number |] -> $"I{int chapter:D2}{int number:D2}"
@@ -96,22 +107,38 @@ let private checkStatements (outer: Stmt list list) (statements: Stmt list) (fin
 
 let private emit name (c: Checked) = Emit.assembly name c.Facts c.Algebra c.WellKnown c.Root
 
-/// Parses the files of a program and expands their macros. The files form one block.
-let private frontEnd (outer: Stmt list list) (sources: Source list) : Stmt list =
-    let statements = sources |> List.mapi (fun i s -> Parser.parseFile i s.Text) |> List.concat
+type private Program =
+    { Statements: Stmt list
+      /// The name of the entry point [5.1].
+      Main: string }
+
+/// Parses the files of a program, links its modules, and expands its macros. The result is one block.
+let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
+    let statements, main =
+        match sources with
+        | [ { Module = "" } ] -> Parser.parseFile 0 sources.Head.Text, "main"
+        | _ ->
+            let modules : Modules.ModuleSource list =
+                sources
+                |> List.mapi (fun i s ->
+                    { Module = s.Module; Packages = s.Packages; File = Parser.parseModule i s.Text })
+            let statements, rename = Modules.link modules
+            // The entry point is in the 'main' module of the first package, which is the package of the program.
+            let root = sources.Head.Module.Split('/')[0] + "/main"
+            statements, (match rename.TryFind root with Some r -> r "main" | None -> "%none")
     let evaluate (needed: Stmt list) (value: Expr) =
         checkStatements outer needed (fun _ _ -> value) |> emit ("Macro" + Guid.NewGuid().ToString "N")
-    Macro.expand evaluate statements
+    { Statements = Macro.expand evaluate statements; Main = main }
 
 let private unitValue = Expr(builtinPos, Data [])
 
 /// The entry point is 'main', if the program defines it [5.1].
-let private entry (statements: Stmt list) (scope: Env) (checker: Checker) : Expr =
+let private entry (program: Program) (scope: Env) (checker: Checker) : Expr =
     let position =
-        statements |> List.tryPick (function
-            | Let(p, pattern, _) when List.contains "main" (Ast.patNames pattern) -> Some p
+        program.Statements |> List.tryPick (function
+            | Let(p, pattern, _) when List.contains program.Main (Ast.patNames pattern) -> Some p
             | _ -> None)
-    match scope.Names.TryGetValue "main" with
+    match scope.Names.TryGetValue program.Main with
     | true, t ->
         let algebra = checker.Algebra
         let result =
@@ -121,25 +148,28 @@ let private entry (statements: Stmt list) (scope: Env) (checker: Checker) : Expr
         match result with
         | Some(r, need) when need = noNeed && algebra.Fits(r, Union [ unitType; tInt ]) -> ()
         | _ -> raise (CompileError("5.1", $"'main' must have the type () -> () or () -> Int, but it is {algebra.Show t}.", position))
-        Expr(builtinPos, Call(Expr(builtinPos, Var "main"), unitValue))
+        Expr(builtinPos, Call(Expr(builtinPos, Var program.Main), unitValue))
     | _ -> unitValue
 
-/// Parses, expands, and checks a program.
-let check (outer: Source list) (sources: Source list) : Checked =
+let private build (outer: Source list) (sources: Source list) =
     let outer = outer |> List.map (fun s -> Parser.parseFile -3 s.Text)
-    let statements = frontEnd outer sources
-    checkStatements outer statements (entry statements)
+    let program = frontEnd outer sources
+    checkStatements outer program.Statements (entry program)
+
+/// Parses, expands, and checks a program.
+let check (outer: Source list) (sources: Source list) : Checked = build outer sources
 
 /// Compiles a program to an assembly image.
-let compile (name: string) (outer: Source list) (sources: Source list) : byte[] =
-    let outer = outer |> List.map (fun s -> Parser.parseFile -3 s.Text)
-    let statements = frontEnd outer sources
-    checkStatements outer statements (entry statements) |> emit name
+let compile (name: string) (outer: Source list) (sources: Source list) : byte[] = build outer sources |> emit name
 
-/// Returns each top-level name with its type, in order of definition.
+/// Returns each top-level name with its type, in order of definition. A name in a module has the module path.
 let types (sources: Source list) : (string * string) list =
     let result = check [] sources
-    [ for pair in result.Scope.Names -> pair.Key, result.Algebra.Show pair.Value ]
+    let qualify (name: string) =
+        match name.Split '~' with
+        | [| n; number |] -> $"{sources[int number].Module}.{n}"
+        | _ -> name
+    [ for pair in result.Scope.Names -> qualify pair.Key, Modules.display (result.Algebra.Show pair.Value) ]
 
 /// Writes the assembly and the files that 'dotnet' needs to run it. Returns the path of the assembly.
 let write (directory: string) (name: string) (image: byte[]) (references: string list) : string =

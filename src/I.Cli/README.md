@@ -5,7 +5,7 @@ unions for [Argu](https://fsprojects.github.io/Argu/), calls the [compiler](../I
 what happened.
 
 ```
-i <command> [options] <file>...
+i <command> [options] [<file>]
 
 run      compile into memory and execute
 build    write an assembly that 'dotnet' can run
@@ -13,7 +13,18 @@ check    type check only
 types    print the type of each top-level definition
 ```
 
-Several files form one program. They share one top-level block, so there are no imports.
+A file is a whole program. Without a file, the command works on the project in the current directory: an `i.toml`
+file, and the modules under `src`. See [`examples/project`](../../examples/project).
+
+```toml
+name = "game"
+
+[dependencies]
+shapes = { path = "shapes" }        # another project
+
+[references]
+assemblies = ["lib/Library.dll"]    # .NET assemblies
+```
 
 ## Commands are prefixes of one pipeline
 

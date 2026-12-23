@@ -4,6 +4,8 @@
 |---|---|
 | [`Syntax.fs`](Syntax.fs) | the syntax tree and diagnostics |
 | [`Parser.fs`](Parser.fs) | text to syntax tree |
+| [`Modules.fs`](Modules.fs) | linking modules into one block |
+| [`Project.fs`](Project.fs) | reading `i.toml` |
 | [`Types.fs`](Types.fs) | the algebra of types |
 | [`Interop.fs`](Interop.fs) | finding .NET members |
 | [`Check.fs`](Check.fs) | names, types, and needs |

@@ -229,7 +229,8 @@ and provision (`e <- s`). Section 6 adds external definitions.
 
 ### 3.10.  Names
 
-A name defined in a block is visible in the whole block, including inner blocks; a file is a block. An inner
+A name defined in a block is visible in the whole block, including inner blocks; a file is a block, and a module sees
+only its own names and the names that it imports (Section 3.14). An inner
 definition hides an outer one with the same name. The predefined names are outermost. Values and types have
 separate names. The definition of a nominal type (Section 4.2) also defines a value with the same name, its constructor.
 
@@ -251,6 +252,39 @@ earlier statement. Therefore only functions can refer to themselves.
 
 The last statement of a block MUST be an expression, which is the value of the block. The top level of a file
 contains only definitions.
+
+### 3.13.  Modules
+
+A **package** is a named set of source files. Each file is a **module**, whose path is the name of its package, then
+the path of the file under the source directory of the package without the extension, with `/` between the parts.
+A module can import modules of its own package and of the packages that its package depends on. Modules MUST NOT
+import one another in a circle. A module is evaluated after the modules that it imports. The entry point (Section
+5.1) is in the module `main` of the package of the program.
+
+A program that is one file is not a module of a package, and it has no imports or exports.
+
+### 3.14.  Imports and Exports
+
+A module can start with a group of imports, and then a group of exports. A group in `( )` that `=` follows is a
+binding instead. An item of the imports group contains a module path.
+
+```abnf
+module      = [ imports ] [ exports ] statements
+imports     = "(" list-of-import ")"
+import      = [ name "=" ] [ "(" list-of-imported ")" "=" ] module-path
+imported    = name / type-name
+module-path = name 1*( "/" name )
+exports     = "(" list-of-export ")"
+export      = name / type-name [ "(" ".." ")" ]
+```
+
+An import names the module by the last part of its path, or by the name before `=`. In `(a, #B) = path`, the
+exported names `a` and `#B` can also be used without the module name. A qualified name `m.x` denotes the export `x`
+of the module named `m`, as a value, as a type, or as a constructor in a pattern.
+
+A top-level name that is not exported can only be used in its module. `#T` exports the nominal type, so that other
+modules cannot construct it or match it with a pattern. `#T(..)` also exports the constructor. Importing a name that
+the module does not export is an error.
 
 ## 4.  Types
 
@@ -675,8 +709,9 @@ unless = (condition : #Syntax, body : #Syntax) {
 ### 7.3.  Hygiene
 
 A name that a template binds MUST be renamed in every expansion, so that it cannot capture a name in an inserted
-expression, and code outside the template cannot refer to it. A name that a template uses but does not bind refers
-to whatever that name denotes where the macro is invoked.
+expression, and code outside the template cannot refer to it. In a module, a name that a template uses and that
+denotes a top-level or imported name of the module of the macro refers to that definition. Any other name that a
+template uses but does not bind refers to whatever that name denotes where the macro is invoked.
 
 ## 8.  Security Considerations
 

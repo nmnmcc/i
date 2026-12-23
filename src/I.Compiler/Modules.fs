@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/// Sections 3.13 and 3.14 of SPEC.md. Every top-level name of a module is rewritten to a name that is unique in
+/// the program, and the modules are concatenated after the modules that they import. The checker and the back end
+/// see one block. Because templates are rewritten too, their names denote what they denote where the macro is defined.
+module I.Compiler.Modules
+
+open System.Text.RegularExpressions
+
+/// Separates a name from the number of its module. It cannot occur in a source name.
+let private separator = '~'
+
+/// Removes module numbers from a name or a message.
+let display (text: string) = Regex.Replace(text, @"~\d+", "")
+
+type ModuleSource =
+    { /// The package name, then the path under 'src', without the extension.
+      Module: string
+      /// The packages whose modules this module can import: its own and its direct dependencies.
+      Packages: string list
+      File: SourceFile }
+
+/// What a module shows to its importers, as internal names.
+type private Surface =
+    { Values: Map<string, string>
+      Types: Map<string, string>
+      /// Exported types whose constructor is not exported.
+      Opaque: Set<string> }
+
+type private Scope =
+    { Values: Map<string, string>
+      Types: Map<string, string>
+      Modules: Map<string, Surface>
+      Opaque: Set<string>
+      /// Value names that an inner scope binds.
+      Bound: Set<string>
+      /// Type names that an inner scope binds.
+      BoundTypes: Set<string> }
+
+let private find (table: Map<string, string>) (bound: Set<string>) (name: string) =
+    if bound.Contains name then name else defaultArg (table.TryFind name) name
+
+let private member' (scope: Scope) pos (alias: string) (name: string) (table: Surface -> Map<string, string>) =
+    match scope.Modules.TryFind alias with
+    | None -> fail "3.14" pos $"'{alias}' is not an imported module."
+    | Some surface ->
+        match (table surface).TryFind name with
+        | Some internalName -> internalName
+        | None -> fail "3.14" pos $"The module '{alias}' does not export '{name}'."
+
+let private typeName (scope: Scope) pos (name: string) =
+    match name.Split '.' with
+    | [| alias; name |] -> member' scope pos alias name (fun s -> s.Types)
+    | _ -> find scope.Types scope.BoundTypes name
+
+let rec private typeX (scope: Scope) (TypeX(p, node)) : TypeX =
+    let go = typeX scope
+    TypeX(
+        p,
+        match node with
+        | TName(name, arguments) -> TName(typeName scope p name, List.map go arguments)
+        | TData elements -> TData [ for k, t in elements -> k, go t ]
+        | TOr members -> TOr(List.map go members)
+        | TGroup t -> TGroup(go t)
+        | TForeign name -> TForeign name
+        | TFn(parameters, arrows) ->
+            let inner = { scope with BoundTypes = Set.union scope.BoundTypes (set parameters) }
+            TFn(
+                parameters,
+                [ for a in arrows ->
+                    { a with
+                        Input = typeX inner a.Input
+                        Needs = List.map (typeX inner) a.Needs
+                        Output = typeX inner a.Output } ])
+    )
+
+/// 'binder' renames the names that a top-level pattern defines. Inner patterns keep their names.
+let rec private pattern (scope: Scope) (binder: string -> string) (Pattern(p, node)) : Pattern =
+    Pattern(
+        p,
+        match node with
+        | PName n -> PName(binder n)
+        | PAnn(n, t) -> PAnn(Option.map binder n, typeX scope t)
+        | PWild
+        | PLit _ -> node
+        | PCon(name, inner) ->
+            let target =
+                match name.Split '.' with
+                | [| alias; name |] ->
+                    // A constructor is a value and a type with one name.
+                    member' scope p alias name (fun s -> s.Values)
+                | _ ->
+                    let target = find scope.Types scope.BoundTypes name
+                    if scope.Opaque.Contains target then
+                        fail "3.14" p $"The constructor of '{name}' is not exported."
+                    target
+            PCon(target, pattern scope binder inner)
+        | PData(elements, more) -> PData([ for k, q in elements -> k, pattern scope binder q ], more)
+    )
+
+let rec private expression (scope: Scope) (Expr(p, node) as e) : Expr =
+    let go = expression scope
+    let at node = Expr(p, node)
+    match node with
+    | Lit _
+    | Extern _ -> e
+    | Var v -> at (Var(find scope.Values scope.Bound v))
+    | Get(Expr(_, Var alias), KLab name) when
+        scope.Modules.ContainsKey alias && not (scope.Bound.Contains alias) && not (scope.Values.ContainsKey alias)
+        ->
+        at (Var(member' scope p alias name (fun s -> s.Values)))
+    | Get(a, k) -> at (Get(go a, k))
+    | Data items -> at (Data(List.map (item scope) items))
+    | Arr xs -> at (Arr(List.map go xs))
+    | Call(f, a) -> at (Call(go f, go a))
+    | Give(a, b) -> at (Give(go a, go b))
+    | Quote a -> at (Quote(go a))
+    | Unquote a -> at (Unquote(go a))
+    | Macro(name, arguments) -> at (Macro(find scope.Values scope.Bound name, List.map go arguments))
+    | Fn(parameters, branches) ->
+        let scope = { scope with BoundTypes = Set.union scope.BoundTypes (set parameters) }
+        at (Fn(parameters, List.map (branch scope) branches))
+    | Block(statements, last) ->
+        let values, types =
+            statements
+            |> List.fold (fun (values, types) statement ->
+                match statement with
+                | Let(_, q, _) -> Set.union values (set (Ast.patNames q)), types
+                | TypeDef(_, n, _, _) ->
+                    (if Ast.isNominal n then Set.add n values else values), Set.add n types
+                | Do _ -> values, types) (scope.Bound, scope.BoundTypes)
+        let inner = { scope with Bound = values; BoundTypes = types }
+        at (Block(List.map (statement inner id) statements, expression inner last))
+
+and private item (scope: Scope) (i: Item) : Item =
+    match i with
+    | Elem e -> Elem(expression scope e)
+    | Field(l, e) -> Field(l, expression scope e)
+    | Spread e -> Spread(expression scope e)
+
+and private branch (scope: Scope) (b: Branch) : Branch =
+    let services = [ for name, t in b.Services -> name, typeX scope t ]
+    let pat = pattern scope id b.Pat
+    let inner = { scope with Bound = Set.union scope.Bound (set (Ast.patNames b.Pat @ List.map fst b.Services)) }
+    { b with
+        Pat = pat
+        Services = services
+        Result = Option.map (typeX scope) b.Result
+        Guard = Option.map (expression inner) b.Guard
+        Body = expression inner b.Body }
+
+and private statement (scope: Scope) (binder: string -> string) (s: Stmt) : Stmt =
+    match s with
+    | Let(p, q, e) -> Let(p, pattern scope binder q, expression scope e)
+    | Do(p, e) -> Do(p, expression scope e)
+    | TypeDef(p, name, parameters, body) ->
+        let inner = { scope with BoundTypes = Set.union scope.BoundTypes (set parameters) }
+        TypeDef(p, binder name, parameters, typeX inner body)
+
+/// The names that the top level of a file defines.
+let private definitions (statements: Stmt list) =
+    let values =
+        set [ for s in statements do
+                  match s with
+                  | Let(_, q, _) -> yield! Ast.patNames q
+                  | TypeDef(_, n, _, _) when Ast.isNominal n -> n
+                  | _ -> () ]
+    let types = set [ for s in statements do match s with TypeDef(_, n, _, _) -> n | _ -> () ]
+    values, types
+
+/// Orders modules so that each follows the modules that it imports.
+let private order (modules: ModuleSource list) : ModuleSource list =
+    let byPath = dict [ for m in modules -> m.Module, m ]
+    let done' = System.Collections.Generic.HashSet<string>()
+    let result = System.Collections.Generic.List<ModuleSource>()
+    let rec visit (chain: string list) (m: ModuleSource) =
+        if not (done'.Contains m.Module) then
+            for import in m.File.Imports do
+                let package = import.Path.Split('/')[0]
+                if not (List.contains package m.Packages) then
+                    fail "3.13" import.Pos $"The package '{package}' is not a dependency of this package."
+                match byPath.TryGetValue import.Path with
+                | true, target ->
+                    if target.Module = m.Module || List.contains target.Module chain then
+                        fail "3.13" import.Pos $"The modules import one another: '{import.Path}'."
+                    visit (m.Module :: chain) target
+                | _ -> fail "3.13" import.Pos $"The module '{import.Path}' was not found."
+            done'.Add m.Module |> ignore
+            result.Add m
+    List.iter (visit []) modules
+    List.ofSeq result
+
+/// Returns the statements of the program, and the internal name of each module's top-level names.
+let link (modules: ModuleSource list) : Stmt list * Map<string, string -> string> =
+    let surfaces = System.Collections.Generic.Dictionary<string, Surface>()
+    let numbers = dict [ for i, m in List.indexed modules -> m.Module, i ]
+    let rename (path: string) (name: string) = $"{name}{separator}{numbers[path]}"
+    let statements =
+        [ for m in order modules do
+              let values, types = definitions m.File.Statements
+              let own (names: Set<string>) = Map [ for n in names -> n, rename m.Module n ]
+              let mutable scope =
+                  { Values = own values
+                    Types = own types
+                    Modules = Map.empty
+                    Opaque = Set.empty
+                    Bound = Set.empty
+                    BoundTypes = Set.empty }
+              let taken = System.Collections.Generic.HashSet<string>(Seq.append values types)
+              for import in m.File.Imports do
+                  let surface = surfaces[import.Path]
+                  let alias = defaultArg import.Alias (Seq.last (import.Path.Split '/'))
+                  if scope.Modules.ContainsKey alias || values.Contains alias then
+                      fail "3.10" import.Pos $"'{alias}' is defined more than once."
+                  scope <-
+                      { scope with
+                          Modules = scope.Modules.Add(alias, surface)
+                          Opaque = Set.union scope.Opaque surface.Opaque }
+                  for name in import.Names do
+                      let value, type' = surface.Values.TryFind name, surface.Types.TryFind name
+                      if value.IsNone && type'.IsNone then
+                          fail "3.14" import.Pos $"The module '{import.Path}' does not export '{name}'."
+                      if not (taken.Add name) then fail "3.10" import.Pos $"'{name}' is defined more than once."
+                      value |> Option.iter (fun v -> scope <- { scope with Values = scope.Values.Add(name, v) })
+                      type' |> Option.iter (fun t -> scope <- { scope with Types = scope.Types.Add(name, t) })
+              let mutable surface : Surface = { Values = Map.empty; Types = Map.empty; Opaque = Set.empty }
+              for export in m.File.Exports do
+                  let name = export.Name
+                  if types.Contains name then
+                      surface <- { surface with Types = surface.Types.Add(name, rename m.Module name) }
+                      if export.Constructor then
+                          if not (Ast.isNominal name) then fail "3.14" export.Pos $"'{name}' has no constructor."
+                          surface <- { surface with Values = surface.Values.Add(name, rename m.Module name) }
+                      elif Ast.isNominal name then
+                          surface <- { surface with Opaque = surface.Opaque.Add(rename m.Module name) }
+                  elif values.Contains name && not export.Constructor then
+                      surface <- { surface with Values = surface.Values.Add(name, rename m.Module name) }
+                  else fail "3.14" export.Pos $"'{name}' is not defined in this module."
+              surfaces[m.Module] <- surface
+              for s in m.File.Statements -> statement scope (rename m.Module) s ]
+    statements, Map [ for m in modules -> m.Module, rename m.Module ]

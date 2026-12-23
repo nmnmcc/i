@@ -16,7 +16,7 @@ type private SourceArguments =
     interface IArgParserTemplate with
         member this.Usage =
             match this with
-            | Files _ -> "The source files of the program."
+            | Files _ -> "A source file that is a whole program. Without it, the project in the current directory."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
 
 type private BuildArguments =
@@ -27,7 +27,7 @@ type private BuildArguments =
     interface IArgParserTemplate with
         member this.Usage =
             match this with
-            | Files _ -> "The source files of the program."
+            | Files _ -> "A source file that is a whole program. Without it, the project in the current directory."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
             | Output _ -> "The output directory. The default is 'out'."
 
@@ -74,9 +74,16 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
 let private execute (invocation: Invocation) : int =
     let mutable sources = []
     try
-        List.iter Interop.addReference invocation.References
-        sources <- List.map Compiler.load invocation.Files
-        let name = string (Path.GetFileNameWithoutExtension(List.last invocation.Files))
+        let name, references =
+            match invocation.Files with
+            | [] ->
+                let project = Project.load "."
+                sources <- project.Sources
+                project.Name, project.References @ invocation.References
+            | files ->
+                sources <- List.map Compiler.load files
+                string (Path.GetFileNameWithoutExtension files.Head), invocation.References
+        List.iter Interop.addReference references
         match invocation.Command with
         | Checking ->
             Compiler.check [] sources |> ignore
@@ -86,7 +93,7 @@ let private execute (invocation: Invocation) : int =
             0
         | Building output ->
             let image = Compiler.compile name [] sources
-            printfn "%s" (Compiler.write output name image invocation.References)
+            printfn "%s" (Compiler.write output name image references)
             0
         | Running ->
             let image = Compiler.compile name [] sources
@@ -110,8 +117,11 @@ let main argv =
         // Without arguments, display the help.
         let argv = if argv.Length = 0 then [| "--help" |] else argv
         match invocation (parser.ParseCommandLine(argv, raiseOnUsage = true)) with
-        | { Files = [] } ->
-            eprintfn "error: No source files were specified."
+        | { Files = _ :: _ :: _ } ->
+            eprintfn "error: Specify one file. A program of several files is a project with an 'i.toml' file."
+            2
+        | { Files = [] } when not (File.Exists Project.FileName) ->
+            eprintfn "error: No source file was specified, and the current directory has no 'i.toml' file."
             2
         // Argu reads an option that it does not know as a file name.
         | { Files = files } when files |> List.exists (fun f -> f.StartsWith '-') ->

@@ -2,18 +2,21 @@
   <ItemGroup>
     <Compile Include="Syntax.fs" />
     <Compile Include="Parser.fs" />
+    <Compile Include="Modules.fs" />
     <Compile Include="Types.fs" />
     <Compile Include="Interop.fs" />
     <Compile Include="Check.fs" />
     <Compile Include="Emit.fs" />
     <Compile Include="Macro.fs" />
     <Compile Include="Compiler.fs" />
+    <Compile Include="Project.fs" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Library.i" LogicalName="Library.i" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FParsec" />
+    <PackageReference Include="Tomlyn" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../I.Runtime/I.Runtime.fsproj" />

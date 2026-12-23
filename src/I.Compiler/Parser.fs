@@ -304,9 +304,12 @@ let private dataType: P<TypeX> =
                 |> List.mapi (fun n (label, t) -> (match label with Some l -> KLab l | None -> KPos n), t)
             preturn (TypeX(p, TData keyed))
 
+let private qualifier = attempt (lowerName .>> sym ".")
+
 let private primaryType: P<TypeX> =
+    let qualifiedName = (qualifier .>>. typeName |>> fun (m, n) -> m + "." + n) <|> typeName
     let named =
-        pipe3 position typeName (opt (sameLine >>. sym "(" >>. items ")" typeSyntax)) (fun p name arguments ->
+        pipe3 position qualifiedName (opt (sameLine >>. sym "(" >>. items ")" typeSyntax)) (fun p name arguments ->
             TypeX(p, TName(name, defaultArg arguments [])))
     let grouped = position .>> sym "{" .>>. typeSyntax .>> sym "}" |>> fun (p, t) -> TypeX(p, TGroup t)
     choice [ named; grouped; dataType ] <?> "a type"
@@ -386,11 +389,16 @@ patternRef.Value <-
     let constructed p =
         typeName .>>. (position .>> sym "(")
         >>= fun (name, open') -> dataPattern open' noGuard |>> fun (q, _) -> Pattern(p, PCon(name, q))
+    let qualified p =
+        qualifier .>>. typeName .>>. (position .>> sym "(")
+        >>= fun ((m, name), open') ->
+            dataPattern open' noGuard |>> fun (q, _) -> Pattern(p, PCon(m + "." + name, q))
     position
     >>= fun p ->
         choice
             [ literal |>> fun l -> Pattern(p, PLit l)
               attempt (sym "-" >>. number) |>> fun l -> Pattern(p, PLit(negative l))
+              qualified p
               lowerName >>= fun n -> annotated p (Some n)
               wildcard >>= fun _ -> annotated p None
               constructed p
@@ -524,7 +532,7 @@ postfixRef.Value <-
                     | true, n -> preturn (KPos n)
                     | _ -> reject "3.5" p "Expected a key after '.'."
         token false true read
-    let key = (lowerName |>> KLab) <|> index <?> "a key"
+    let key = (lowerName <|> typeName |>> KLab) <|> index <?> "a key"
     let suffix =
         (call |>> fun (p, arguments) e -> Expr(p, Call(e, arguments)))
         <|> (position .>> sym "." .>>. key |>> fun (p, k) e -> Expr(p, Get(e, k)))
@@ -605,12 +613,32 @@ expressionRef.Value <-
 
 // ---- entry points ----
 
+/// A group of imports or exports at the start of a file. A group that '=' follows is a binding instead.
+let private headerGroup (item: P<'a>) : P<'a list> =
+    let group = sym "(" >>. sepEndBy1 item (sym ",") .>> sym ")" .>> notFollowedBy (exactly "=")
+    skipMany separator >>. (attempt group <|> preturn [])
+
+let private importItem: P<Import> =
+    let path =
+        lowerName .>>. many1 (sym "/" >>. lowerName) |>> fun (first, rest) -> String.Join("/", first :: rest)
+    let names = sym "(" >>. items ")" (lowerName <|> typeName) .>> sym "="
+    pipe4 position (opt (attempt (lowerName .>> sym "="))) (opt names) path (fun p alias names path ->
+        { Pos = p; Alias = alias; Names = defaultArg names []; Path = path })
+
+let private exportItem: P<Export> =
+    let all = opt (sym "(" >>. sym ".." >>. sym ")")
+    pipe3 position (lowerName <|> typeName) all (fun p name all -> { Pos = p; Name = name; Constructor = all.IsSome })
+
 let private file: P<Stmt list> =
     statements eof
     >>= fun body ->
         match body |> List.tryPick (function Do(p, _) -> Some p | _ -> None) with
         | Some p -> reject "3.12" p "Only definitions can appear at the top level of a file."
         | None -> preturn body
+
+let private moduleFile: P<SourceFile> =
+    pipe3 (headerGroup importItem) (headerGroup exportItem) file (fun imports exports body ->
+        { Imports = imports; Exports = exports; Statements = body })
 
 /// Describes the text at an index, for a diagnostic.
 let private found (source: string) (index: int) =
@@ -659,6 +687,9 @@ let private run (parser: P<'a>) (fileNumber: int) (source: string) : 'a =
 
 /// Parses a source file, which contains only definitions.
 let parseFile (fileNumber: int) (source: string) : Stmt list = run file fileNumber source
+
+/// Parses a source file that can import and export names.
+let parseModule (fileNumber: int) (source: string) : SourceFile = run moduleFile fileNumber source
 
 /// Parses a type, as written in a test expectation.
 let parseType (source: string) : TypeX = run typeSyntax 0 source
