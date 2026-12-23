@@ -682,8 +682,10 @@ Names are respelled when they cross, so each side follows its own conventions:
 
 The public fields of the class of a nominal type are its labels, spelled as in C#. Type names are the same on both
 sides. An exported name MUST be an i name after it is respelled. It is an error when two names that a region sees have
-the same spelling, such as `a1` and `a_1`, or when a C# method has the spelling of an i function that the region can
-call. The argument of an `HTML` region is an i name and is not respelled.
+the same spelling, such as `a1` and `a_1`. The argument of an `HTML` region is an i name and is not respelled.
+
+A region calls the i functions as members of `I`, such as `I.HttpGet()` in C# and `I.httpGet ()` in F#, so their
+names hide no name of .NET. C# cannot call a function named `i`.
 
 The type of an exported function follows from its .NET signature. A language MUST report an exported function that is
 overloaded, generic, or of an unsupported type. A region can call a function that a definition above it binds. Such a

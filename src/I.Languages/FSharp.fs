@@ -41,29 +41,31 @@ module private FSharpSource =
             | Value t -> typeName t
             | Generic n -> "'" + n
             | GenericArray n -> $"('{n})[]"
-        for n, i in List.indexed imports do
-            let generics =
-                if i.Generics.IsEmpty then ""
-                else $"""<{String.Join(", ", [ for g in i.Generics -> "'" + g ])}>"""
-            let declared =
-                if i.Parameters.IsEmpty then "()"
-                else String.Join(" ", [ for m, t in List.indexed i.Parameters -> $"(a{m}: {written t})" ])
-            let passed =
-                String.Join(", ", [ for m, t in List.indexed i.Parameters ->
-                                      match t with
-                                      | Value _ -> $"a{m}"
-                                      | _ -> $"box a{m}" ])
-            let call = $"iImport{n}.Invoke({passed})"
-            let result =
-                match i.Result with
-                | Value _ -> call
-                | _ -> $"unbox<{written i.Result}> (global.I.Runtime.Conversions.ToClr({call}, typeof<{written i.Result}>))"
-            line $"let mutable private iImport{n} = Unchecked.defaultof<{delegateType i}>"
-            line $"let ``{Names.camel i.Name}``{generics} {declared} = {result}"
+        // The i functions are members of 'I', so their names cannot hide the names of .NET.
         if not imports.IsEmpty then
+            line "module I ="
+            for n, i in List.indexed imports do
+                let generics =
+                    if i.Generics.IsEmpty then ""
+                    else $"""<{String.Join(", ", [ for g in i.Generics -> "'" + g ])}>"""
+                let declared =
+                    if i.Parameters.IsEmpty then "()"
+                    else String.Join(" ", [ for m, t in List.indexed i.Parameters -> $"(a{m}: {written t})" ])
+                let passed =
+                    String.Join(", ", [ for m, t in List.indexed i.Parameters ->
+                                          match t with
+                                          | Value _ -> $"a{m}"
+                                          | _ -> $"box a{m}" ])
+                let call = $"iImport{n}.Invoke({passed})"
+                let result =
+                    match i.Result with
+                    | Value _ -> call
+                    | _ -> $"unbox<{written i.Result}> (global.I.Runtime.Conversions.ToClr({call}, typeof<{written i.Result}>))"
+                line $"    let mutable internal iImport{n} = Unchecked.defaultof<{delegateType i}>"
+                line $"    let ``{Names.camel i.Name}``{generics} {declared} = {result}"
             let declared = String.Join(", ", [ for n, i in List.indexed imports -> $"a{n}: {delegateType i}" ])
             line $"let iBind ({declared}) ="
-            for n in 0 .. imports.Length - 1 do line $"    iImport{n} <- a{n}"
+            for n in 0 .. imports.Length - 1 do line $"    I.iImport{n} <- a{n}"
         if directive then line $"# {region.Line} \"{region.Path}\""
         let before = source.ToString().Split('\n').Length - 1
         line region.Text
@@ -100,7 +102,7 @@ type FSharp() =
                     let inRegion = Path.GetFileName error.Range.FileName = Path.GetFileName region.Path
                     let line, column = if inRegion then error.StartLine, error.StartColumn + 1 else region.Line, 1
                     raise (RegionError($"{error.ErrorNumberText}: {error.Message.ReplaceLineEndings(String.Empty)}", line, column))
-                | None -> Host.compiled (File.ReadAllBytes output) moduleName [ for i in imports -> Names.camel i.Name ]
+                | None -> Host.compiled (File.ReadAllBytes output) moduleName (not imports.IsEmpty)
             finally directory.Delete(recursive = true)
 
     /// Checks the source of a region, and passes the results with the line of the cursor in that source.

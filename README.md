@@ -20,7 +20,7 @@ main = () {
 - **C#, F#, and HTML can be written inline**, after a divider line. See [`examples/regions.i`](examples/regions.i).
 - **Files are modules.** A project is an `i.toml` file and a `src` directory.
 - **One spelling for names.** Values are `snake_case` and types are `PascalCase`. Names are respelled at the boundary
-  with C# and F#.
+  with C# and F#, where the i functions are members of `I`.
 - **No keywords.**
 
 This is a redesign of the original i, implemented in F# as the step before self-hosting. It is experimental.

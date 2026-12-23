@@ -11,7 +11,7 @@ stamp = (message : String) <- (clock : #Clock) { show(clock.now()) <> " " <> mes
 --- C#
 using System.Linq;
 
-public static long Quadruple(long n) => Twice(Twice(n));
+public static long Quadruple(long n) => I.Twice(I.Twice(n));
 public static long Sum(long[] items) => items.Sum();
 public static void Repeat(long times, System.Action<long> body)
 {
@@ -20,14 +20,14 @@ public static void Repeat(long times, System.Action<long> body)
 private static string Hidden() => "not exported";
 public static string Greet(string name) => $"Hello, {name}!";
 
-public static string Pick() => First("a", "b") + First(1L, 2L);
-public static string Log([Need] Clock clock) => Stamp("started", clock);
+public static string Pick() => I.First("a", "b") + I.First(1L, 2L);
+public static string Log([Need] Clock clock) => I.Stamp("started", clock);
 
 --- F#
 open System
 
 let shout (text: string) = text.ToUpperInvariant()
-let clamped (n: int64) = Math.Clamp(quadruple n, 0L, 100L)
+let clamped (n: int64) = Math.Clamp(I.quadruple n, 0L, 100L)
 
 --- HTML page
 <h1>Hello</h1>

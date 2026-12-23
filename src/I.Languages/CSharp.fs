@@ -61,20 +61,24 @@ module private CSharpSource =
             | Value t -> typeName t
             | Generic n -> n
             | GenericArray n -> n + "[]"
-        for n, i in List.indexed imports do
-            let generics = if i.Generics.IsEmpty then "" else $"""<{String.Join(", ", i.Generics)}>"""
-            let declared = String.Join(", ", [ for m, t in List.indexed i.Parameters -> $"{written t} a{m}" ])
-            let passed = String.Join(", ", [ for m in 0 .. i.Parameters.Length - 1 -> $"a{m}" ])
-            let call = $"iImport{n}({passed})"
-            let result =
-                match i.Result with
-                | Value _ -> call
-                | _ -> $"({written i.Result})global::I.Runtime.Conversions.ToClr({call}, typeof({written i.Result}))"
-            line $"    private static {delegateType i} iImport{n};"
-            line $"    public static {written i.Result} @{Names.pascal i.Name}{generics}({declared}) => {result};"
+        // The i functions are members of 'I', so their names cannot hide the types of .NET.
         if not imports.IsEmpty then
+            line "    private static class I"
+            line "    {"
+            for n, i in List.indexed imports do
+                let generics = if i.Generics.IsEmpty then "" else $"""<{String.Join(", ", i.Generics)}>"""
+                let declared = String.Join(", ", [ for m, t in List.indexed i.Parameters -> $"{written t} a{m}" ])
+                let passed = String.Join(", ", [ for m in 0 .. i.Parameters.Length - 1 -> $"a{m}" ])
+                let call = $"iImport{n}({passed})"
+                let result =
+                    match i.Result with
+                    | Value _ -> call
+                    | _ -> $"({written i.Result})global::I.Runtime.Conversions.ToClr({call}, typeof({written i.Result}))"
+                line $"        internal static {delegateType i} iImport{n};"
+                line $"        public static {written i.Result} @{Names.pascal i.Name}{generics}({declared}) => {result};"
+            line "    }"
             let declared = String.Join(", ", [ for n, i in List.indexed imports -> $"{delegateType i} a{n}" ])
-            let assignments = String.Join(" ", [ for n in 0 .. imports.Length - 1 -> $"iImport{n} = a{n};" ])
+            let assignments = String.Join(" ", [ for n in 0 .. imports.Length - 1 -> $"I.iImport{n} = a{n};" ])
             line $"    public static void iBind({declared}) {{ {assignments} }}"
         at (region.Line + header.Length)
         for l in Array.skip header.Length lines do user l
@@ -87,6 +91,8 @@ type CSharp() =
         member _.Name = "C#"
 
         member _.Compile(region, imports, references) =
+            if imports |> List.exists (fun i -> Names.pascal i.Name = "I") then
+                failHere "6.4" "An i function named 'i' cannot be called from C#, because 'I' is the class of the i functions."
             let signature = [ for i in imports -> $"%A{i}" ]
             let id = Host.identifier ([ region.Path; string region.Line; region.Text ] @ signature @ references)
             let className = "Region" + id
@@ -107,7 +113,7 @@ type CSharp() =
                 let at = location.StartLinePosition
                 let line, column = if location.Path = region.Path then at.Line + 1, at.Character + 1 else region.Line, 1
                 raise (RegionError($"{error.Id}: {error.GetMessage Globalization.CultureInfo.InvariantCulture}", line, column))
-            Host.compiled (stream.ToArray()) className [ for i in imports -> Names.pascal i.Name ]
+            Host.compiled (stream.ToArray()) className (not imports.IsEmpty)
 
     /// Opens the source of a region as a document of a workspace, and passes it with the position of the cursor.
     member private _.Edit

@@ -17,6 +17,9 @@ once for all regions by [`Records.fs`](../I.Compiler/Records.fs).
 | [`CSharp.fs`](CSharp.fs) | C#, compiled by Roslyn |
 | [`FSharp.fs`](FSharp.fs) | F#, compiled by FSharp.Compiler.Service |
 
+A region calls them as members of a class or module `I`, so that an i function named `math` does not hide
+`System.Math`.
+
 Names are respelled at the boundary by `Names` in [`Language.fs`](../I.Compiler/Language.fs): the compiler turns a
 .NET name into an i name, and a language chooses how it spells an i name.
 
