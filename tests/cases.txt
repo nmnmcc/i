@@ -558,6 +558,30 @@ main = () {
 == 6.4 err A method has no implementation
 Comparable = "System.IComparable"
 comparable : (()) -> Comparable = @extern("implement System.IComparable")
+== 6.5 ok A C# region and i call each other
+twice = (n : Int) { n * 2 }
+--- C#
+public static long Quadruple(long n) => twice(twice(n));
+--- i
+main = () { quadruple(3) == 12 |> (#True()) { () } & (#False()) { panic("region") } }
+== 6.5 ok An F# region and an HTML region
+--- F#
+let length (text: string) = int64 text.Length
+--- HTML page
+<p></p>
+--- i
+main = () { length(page) == 7 |> (#True()) { () } & (#False()) { panic("page") } }
+== 6.5 err The language is not known
+x = 1
+--- COBOL
+MOVE 1 TO X.
+== 6.5 err A region does not compile
+--- C#
+public static long Bad() => "text";
+== 6.5 err=3.11 A value is used above its region
+x = one()
+--- C#
+public static long One() => 1;
 == 7.1 ok A macro receives syntax and returns syntax
 first = (a : #Syntax, b : #Syntax) { a }
 main = () { @first((), panic("not evaluated")) }

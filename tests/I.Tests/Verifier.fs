@@ -22,6 +22,8 @@ type private Resolver(assembly: byte[]) =
 
     let load name : PEReader | null =
         if name = AssemblyName then new PEReader(new MemoryStream(assembly))
+        elif (I.Compiler.Languages.TryImage name).IsSome then
+            new PEReader(new MemoryStream((I.Compiler.Languages.TryImage name).Value))
         else
             let path =
                 if name = "I.Runtime" then typeof<I.Runtime.Data>.Assembly.Location

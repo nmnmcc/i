@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/// Section 6.5 of SPEC.md: foreign regions, and the interface that a language of a region implements.
+namespace I.Compiler
+
+open System
+open System.Collections.Generic
+open System.IO
+open System.Reflection
+open System.Runtime.Loader
+open System.Text.RegularExpressions
+
+/// The lines between a divider and the next one.
+type Region =
+    { Language: string
+      /// The text after the language on the divider line.
+      Argument: string
+      Text: string
+      Path: string
+      /// The line of the first line of the text.
+      Line: int }
+
+/// An error in a region, at a line and column of its file.
+exception RegionError of message: string * line: int * column: int
+
+/// A definition above a region that the region can call.
+type ImportedFunction =
+    { Name: string
+      Parameters: Type list
+      /// 'typeof&lt;Void&gt;' for a function that returns '()'.
+      Result: Type }
+
+type ForeignExport =
+    /// A public static method.
+    | Function of name: string * MethodInfo
+    /// A constant.
+    | Text of name: string * value: string
+
+type Compiled =
+    { Exports: ForeignExport list
+      /// A static method that receives a delegate for each import, in order. It is absent when there are no imports.
+      Binder: MethodInfo option }
+
+type ILanguage =
+    /// The name that a divider line uses.
+    abstract Name: string
+    /// Compiles one region. 'references' are the paths of the assemblies that the program uses. Report an error in
+    /// the region with 'RegionError'.
+    abstract Compile: region: Region * imports: ImportedFunction list * references: string list -> Compiled
+
+/// The languages of regions, and the assemblies that they generate.
+[<AbstractClass; Sealed>]
+type Languages private () =
+    static let languages = Dictionary<string, ILanguage>(StringComparer.Ordinal)
+    static let images = Dictionary<string, byte[]>()
+    static let loaded = Dictionary<string, Assembly>()
+
+    static do
+        AssemblyLoadContext.Default.add_Resolving (fun _ name ->
+            match loaded.TryGetValue(string name.Name) with
+            | true, assembly -> assembly
+            | _ -> null)
+
+    static member Register(language: ILanguage) =
+        lock languages (fun () -> languages[language.Name] <- language)
+
+    /// Registers every language that an assembly defines.
+    static member RegisterFrom(path: string) =
+        for t in Assembly.LoadFrom(Path.GetFullPath path).GetExportedTypes() do
+            if typeof<ILanguage>.IsAssignableFrom t && not t.IsAbstract then
+                Languages.Register(nonNull (Activator.CreateInstance t) :?> ILanguage)
+
+    static member internal Find(name: string) =
+        lock languages (fun () ->
+            match languages.TryGetValue name with
+            | true, language -> Some language
+            | _ -> None)
+
+    /// Loads an assembly that a language generated, so that programs can reference it.
+    static member Load(image: byte[]) : Assembly =
+        lock images (fun () ->
+            let assembly = Assembly.Load image
+            let name = string (assembly.GetName().Name)
+            match loaded.TryGetValue name with
+            | true, existing -> existing
+            | _ ->
+                images[name] <- image
+                loaded[name] <- assembly
+                assembly)
+
+    /// The image of a generated assembly.
+    static member TryImage(name: string) : byte[] option =
+        lock images (fun () ->
+            match images.TryGetValue name with
+            | true, image -> Some image
+            | _ -> None)
+
+module Regions =
+    let private divider = Regex(@"^---[ \t]+(\S+)(?:[ \t]+(.*?))?[ \t]*\r?$")
+
+    /// Splits a file into its i text, in which the lines of foreign regions are blank, and its regions.
+    let split (path: string) (text: string) : string * Region list =
+        let lines = text.Split '\n'
+        let regions = List<Region>()
+        let body = List<string>()
+        let mutable current : (string * string * int) option = None
+        let close () =
+            match current with
+            | Some(language, argument, first) ->
+                regions.Add
+                    { Language = language
+                      Argument = argument
+                      Text = String.Join("\n", body)
+                      Path = path
+                      Line = first }
+            | None -> ()
+            body.Clear()
+        let remaining =
+            [| for index in 0 .. lines.Length - 1 do
+                   let m = divider.Match lines[index]
+                   if m.Success then
+                       close ()
+                       current <-
+                           if m.Groups[1].Value = "i" then None
+                           else Some(m.Groups[1].Value, m.Groups[2].Value, index + 2)
+                       ""
+                   elif current.IsSome then
+                       body.Add(lines[index].TrimEnd '\r')
+                       ""
+                   else lines[index] |]
+        close ()
+        String.Join("\n", remaining), List.ofSeq regions

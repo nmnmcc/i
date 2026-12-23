@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../I.Compiler/I.Compiler.fsproj" />
+    <ProjectReference Include="../I.Languages/I.Languages.fsproj" />
   </ItemGroup>
 </Project>

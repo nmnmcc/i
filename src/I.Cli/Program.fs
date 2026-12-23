@@ -12,18 +12,21 @@ open I.Compiler
 type private SourceArguments =
     | [<MainCommand>] Files of file: string list
     | [<AltCommandLine("-r")>] Reference of assembly: string
+    | [<AltCommandLine("-l")>] Language of assembly: string
 
     interface IArgParserTemplate with
         member this.Usage =
             match this with
             | Files _ -> "A source file that is a whole program. Without it, the project in the current directory."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
+            | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
 
 type private BuildArguments =
     | [<MainCommand>] Files of file: string list
     | [<AltCommandLine("-r")>] Reference of assembly: string
     | [<AltCommandLine("-o"); Unique>] Output of directory: string
     | [<Unique; Hidden>] Assembly of path: string
+    | [<AltCommandLine("-l")>] Language of assembly: string
 
     interface IArgParserTemplate with
         member this.Usage =
@@ -32,6 +35,7 @@ type private BuildArguments =
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
             | Output _ -> "The output directory. The default is 'out' for a file and 'bin' for a project."
             | Assembly _ -> "Used by MSBuild: compile the project in the current directory to one assembly."
+            | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
 
 type private Arguments =
     | [<CliPrefix(CliPrefix.None)>] Run of ParseResults<SourceArguments>
@@ -50,20 +54,22 @@ type private Arguments =
 type private Command =
     | Running
     | Building of output: string option
-    | Compiling of assembly: string
+    | Compiling of assembly: string * output: string option
     | Checking
     | ShowingTypes
 
 type private Invocation =
     { Command: Command
       Files: string list
-      References: string list }
+      References: string list
+      Languages: string list }
 
 let private invocation (arguments: ParseResults<Arguments>) : Invocation =
     let sources command (a: ParseResults<SourceArguments>) =
         { Command = command
           Files = a.GetResult(<@ SourceArguments.Files @>, [])
-          References = a.GetResults <@ SourceArguments.Reference @> }
+          References = a.GetResults <@ SourceArguments.Reference @>
+          Languages = a.GetResults <@ SourceArguments.Language @> }
     match arguments.GetSubCommand() with
     | Run a -> sources Running a
     | Check a -> sources Checking a
@@ -71,15 +77,19 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
     | Build a ->
         { Command =
             match a.TryGetResult <@ BuildArguments.Assembly @> with
-            | Some path -> Compiling path
+            | Some path -> Compiling(path, a.TryGetResult <@ BuildArguments.Output @>)
             | None -> Building(a.TryGetResult <@ BuildArguments.Output @>)
           Files = a.GetResult(<@ BuildArguments.Files @>, [])
-          References = a.GetResults <@ BuildArguments.Reference @> }
+          References = a.GetResults <@ BuildArguments.Reference @>
+          Languages = a.GetResults <@ BuildArguments.Language @> }
 
 /// 0: success. 1: the program has errors. 2: the command line or a file is wrong.
 let private execute (invocation: Invocation) : int =
     let mutable sources = []
     try
+        Languages.Register(I.Languages.CSharp())
+        Languages.Register(I.Languages.FSharp())
+        List.iter Languages.RegisterFrom invocation.Languages
         let compile name references =
             List.iter Interop.addReference references
             Compiler.compile name [] sources
@@ -112,9 +122,14 @@ let private execute (invocation: Invocation) : int =
             let project = Project.load "."
             sources <- project.Sources
             match invocation.Command with
-            | Compiling path ->
+            | Compiling(path, outputDirectory) ->
                 // MSBuild passes every reference, including those of the project.
-                File.WriteAllBytes(path, compile project.Name invocation.References)
+                let image = compile project.Name invocation.References
+                File.WriteAllBytes(path, image)
+                outputDirectory
+                |> Option.iter (fun directory ->
+                    Directory.CreateDirectory directory |> ignore
+                    Compiler.writeGenerated directory image)
                 0
             | Checking
             | ShowingTypes ->

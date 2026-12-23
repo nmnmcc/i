@@ -103,7 +103,8 @@ let rec private expression (scope: Scope) (Expr(p, node) as e) : Expr =
     let at node = Expr(p, node)
     match node with
     | Lit _
-    | Extern _ -> e
+    | Extern _
+    | External _ -> e
     | Var v -> at (Var(find scope.Values scope.Bound v))
     | Get(Expr(_, Var alias), KLab name) when
         scope.Modules.ContainsKey alias && not (scope.Bound.Contains alias) && not (scope.Values.ContainsKey alias)
@@ -190,13 +191,22 @@ let private order (modules: ModuleSource list) : ModuleSource list =
     List.iter (visit []) modules
     List.ofSeq result
 
+/// The foreign regions of a module, compiled: the names that they define, and how to place their statements.
+type Woven =
+    { Names: Set<string>
+      Place: Stmt list -> Stmt list }
+
+/// Compiles the regions of a module, given its number, the statements of the modules before it, its own resolved
+/// statements, the names that can be visible to a region, and the renaming of its names.
+type Weave = int -> Stmt list -> Stmt list -> (string * string) list -> (string -> string) -> Woven
+
 /// Returns the statements of the program, and the internal name of each module's top-level names.
-let link (modules: ModuleSource list) : Stmt list * Map<string, string -> string> =
+let link (weave: Weave) (modules: ModuleSource list) : Stmt list * Map<string, string -> string> =
     let surfaces = System.Collections.Generic.Dictionary<string, Surface>()
     let numbers = dict [ for i, m in List.indexed modules -> m.Module, i ]
     let rename (path: string) (name: string) = $"{name}{separator}{numbers[path]}"
-    let statements =
-        [ for m in order modules do
+    let program = System.Collections.Generic.List<Stmt>()
+    for m in order modules do
               let values, types = definitions m.File.Statements
               let own (names: Set<string>) = Map [ for n in names -> n, rename m.Module n ]
               let mutable scope =
@@ -223,6 +233,13 @@ let link (modules: ModuleSource list) : Stmt list * Map<string, string -> string
                       if not (taken.Add name) then fail "3.10" import.Pos $"'{name}' is defined more than once."
                       value |> Option.iter (fun v -> scope <- { scope with Values = scope.Values.Add(name, v) })
                       type' |> Option.iter (fun t -> scope <- { scope with Types = scope.Types.Add(name, t) })
+              let resolve (scope: Scope) = [ for s in m.File.Statements -> statement scope (rename m.Module) s ]
+              let woven =
+                  weave numbers[m.Module] (List.ofSeq program) (resolve scope) (Map.toList scope.Values) (rename m.Module)
+              let values = Set.union values woven.Names
+              scope <-
+                  { scope with
+                      Values = woven.Names |> Set.fold (fun table n -> table.Add(n, rename m.Module n)) scope.Values }
               let mutable surface : Surface = { Values = Map.empty; Types = Map.empty; Opaque = Set.empty }
               for export in m.File.Exports do
                   let name = export.Name
@@ -237,5 +254,5 @@ let link (modules: ModuleSource list) : Stmt list * Map<string, string -> string
                       surface <- { surface with Values = surface.Values.Add(name, rename m.Module name) }
                   else fail "3.14" export.Pos $"'{name}' is not defined in this module."
               surfaces[m.Module] <- surface
-              for s in m.File.Statements -> statement scope (rename m.Module) s ]
-    statements, Map [ for m in modules -> m.Module, rename m.Module ]
+              program.AddRange(woven.Place(resolve scope))
+    List.ofSeq program, Map [ for m in modules -> m.Module, rename m.Module ]

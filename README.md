@@ -17,7 +17,7 @@ main = () {
 - **Functions state what they need.** Dependencies and failures are inferred and checked.
 - **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.
 - **Macros are functions** from syntax to syntax.
-- **.NET is available** through one declaration per member.
+- **C#, F#, and HTML can be written inline**, after a divider line. See [`examples/regions.i`](examples/regions.i).
 - **Files are modules.** A project is an `i.toml` file and a `src` directory.
 - **No keywords.**
 
@@ -54,7 +54,7 @@ Run the tests with `dotnet test`.
 - Values are boxed and most calls allocate; performance has not been optimized.
 - Each live coroutine uses a thread.
 - Dependencies between packages are directories on the same computer.
-- .NET generic methods, delegates, events, and class inheritance are not supported.
+- Foreign regions cannot export generic methods, and cannot call generic i functions or functions with needs.
 - A program cannot yet be given command-line arguments by `i run`.
 - The compiler stops at the first error.
 

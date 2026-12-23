@@ -112,23 +112,149 @@ type private Program =
       /// The name of the entry point [5.1].
       Main: string }
 
-/// Parses the files of a program, links its modules, and expands its macros. The result is one block.
+/// The names that every program can use. A definition that uses other names can only use the program's own.
+let private builtinNames () =
+    set [ "panic"
+          for statement in preludeStatements () @ libraryStatements () do
+              match statement with
+              | Let(_, p, _) -> yield! Ast.patNames p
+              | TypeDef(_, n, _, _) -> n
+              | Do _ -> () ]
+
+/// The statements that can be checked without the definitions after them: each uses only names that the list defines.
+let private selfContained (builtins: Set<string>) (statements: Stmt list) : Stmt list =
+    // Operators and the hidden names of the parser are not identifiers.
+    let isBuiltin (n: string) =
+        builtins.Contains n || not (Char.IsAsciiLetter n[0] || n[0] = '#')
+    let rec shrink (statements: Stmt list) =
+        let defined =
+            set [ for s in statements do
+                      match s with
+                      | Let(_, p, _) -> yield! Ast.patNames p
+                      | TypeDef(_, n, _, _) -> n
+                      | Do _ -> () ]
+        let kept =
+            statements
+            |> List.filter (function
+                | Let(_, _, e) | Do(_, e) -> Ast.free e |> Set.forall (fun n -> defined.Contains n || isBuiltin n)
+                | TypeDef _ -> true)
+        if kept.Length = statements.Length then kept else shrink kept
+    shrink statements
+
+let private foreignName = Text.RegularExpressions.Regex("^[a-z][A-Za-z0-9_]*$")
+
+/// Compiles the regions of one file and returns the statements that stand for them [6.5].
+let private weave
+    (outer: Stmt list list)
+    (expand: Stmt list -> Stmt list)
+    (references: string list)
+    (regions: Region list)
+    (file: int)
+    (previous: Stmt list)
+    (own: Stmt list)
+    (visible: (string * string) list)
+    (rename: string -> string)
+    : Modules.Woven =
+    let inserted = Collections.Generic.List<int * Stmt list>()
+    let names = Collections.Generic.List<string>()
+    let line statement = (Ast.stmtPos statement).Line
+    /// Places the statements of each region after the statements above it.
+    let place (statements: Stmt list) =
+        let mutable remaining = statements
+        [ for at, added in inserted do
+              let above, below = remaining |> List.partition (fun s -> line s < at)
+              remaining <- below
+              yield! above
+              yield! added
+          yield! remaining ]
+    for region in regions do
+        let pos = { File = file; Line = region.Line - 1; Column = 1 }
+        let add (name: string) =
+            if not (foreignName.IsMatch name) then fail "6.5" pos $"'{name}' is not a valid name."
+            if names.Contains name then fail "3.10" pos $"'{name}' is defined more than once."
+            names.Add name
+        let generated =
+            match region.Language with
+            | "HTML" ->
+                if not (foreignName.IsMatch region.Argument) then
+                    fail "6.5" pos "An HTML region needs a name, as in '--- HTML page'."
+                add region.Argument
+                [ Let(pos, Pattern(pos, PName(rename region.Argument)), Expr(pos, Lit(LStr region.Text))) ]
+            | name ->
+                let language =
+                    match Languages.Find name with
+                    | Some l -> l
+                    | None -> fail "6.5" pos $"The language '{name}' is not known."
+                let prefix = previous @ (place own |> List.filter (fun s -> line s < region.Line))
+                let prefix = selfContained (builtinNames ()) prefix
+                let candidates = visible @ [ for n in names -> n, rename n ]
+                let imports =
+                    if candidates.IsEmpty || prefix.IsEmpty then []
+                    else
+                        let checked' = checkStatements outer (expand prefix) (fun _ _ -> Expr(builtinPos, Data []))
+                        let checker = Checker(checked'.Algebra, Facts())
+                        [ for source, target in candidates do
+                              if foreignName.IsMatch source then
+                                  match checked'.Scope.TryName target with
+                                  | Some t ->
+                                      match checker.ForeignSignature t with
+                                      | Some(parameters, result) ->
+                                          yield { Name = source; Parameters = parameters; Result = result }, target
+                                      | None -> ()
+                                  | None -> () ]
+                let compiled =
+                    try language.Compile(region, List.map fst imports, references) with
+                    | RegionError(message, line, column) ->
+                        raise (CompileError("6.5", message, Some { File = file; Line = line; Column = column }))
+                    | CompileError(rule, message, None) -> raise (CompileError(rule, message, Some pos))
+                [ match compiled.Binder with
+                  | Some binder ->
+                      let arguments = [ for _, target in imports -> Elem(Expr(pos, Var target)) ]
+                      let call = Call(Expr(pos, External binder), Expr(pos, Data arguments))
+                      yield Let(pos, Pattern(pos, PWild), Expr(pos, call))
+                  | None -> ()
+                  for export in compiled.Exports do
+                      match export with
+                      | Function(name, method') ->
+                          add name
+                          yield Let(pos, Pattern(pos, PName(rename name)), Expr(pos, External method'))
+                      | Text(name, value) ->
+                          add name
+                          yield Let(pos, Pattern(pos, PName(rename name)), Expr(pos, Lit(LStr value))) ]
+        inserted.Add((region.Line, generated))
+    { Names = Set.ofSeq names; Place = place }
+
+/// Parses the files of a program, links its modules, compiles their regions, and expands macros. The result is one
+/// block.
 let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
-    let statements, main =
-        match sources with
-        | [ { Module = "" } ] -> Parser.parseFile 0 sources.Head.Text, "main"
-        | _ ->
-            let modules : Modules.ModuleSource list =
-                sources
-                |> List.mapi (fun i s ->
-                    { Module = s.Module; Packages = s.Packages; File = Parser.parseModule i s.Text })
-            let statements, rename = Modules.link modules
-            // The entry point is in the 'main' module of the first package, which is the package of the program.
-            let root = sources.Head.Module.Split('/')[0] + "/main"
-            statements, (match rename.TryFind root with Some r -> r "main" | None -> "%none")
     let evaluate (needed: Stmt list) (value: Expr) =
         checkStatements outer needed (fun _ _ -> value) |> emit ("Macro" + Guid.NewGuid().ToString "N")
-    { Statements = Macro.expand evaluate statements; Main = main }
+    let expand = Macro.expand evaluate
+    let split = [ for s in sources -> Regions.split s.Path s.Text ]
+    let references = Interop.referencePaths ()
+    let weave file previous own visible rename =
+        weave outer expand references (snd split[file]) file previous own visible rename
+    match sources with
+    | [ { Module = "" } ] ->
+        let text, _ = split.Head
+        let statements = expand (Parser.parseFile 0 text)
+        // A file that is a whole program has no imports, so a region can see every definition above it.
+        let visible =
+            [ for s in statements do
+                  match s with
+                  | Let(_, p, _) -> for n in Ast.patNames p -> n, n
+                  | TypeDef(_, n, _, _) when Ast.isNominal n -> yield n, n
+                  | _ -> () ]
+        { Statements = (weave 0 [] statements visible id).Place statements; Main = "main" }
+    | _ ->
+        let modules : Modules.ModuleSource list =
+            sources
+            |> List.mapi (fun i s ->
+                { Module = s.Module; Packages = s.Packages; File = Parser.parseModule i (fst split[i]) })
+        let statements, rename = Modules.link weave modules
+        // The entry point is in the 'main' module of the first package, which is the package of the program.
+        let root = sources.Head.Module.Split('/')[0] + "/main"
+        { Statements = expand statements; Main = (match rename.TryFind root with Some r -> r "main" | None -> "%none") }
 
 let private unitValue = Expr(builtinPos, Data [])
 
@@ -171,6 +297,16 @@ let types (sources: Source list) : (string * string) list =
         | _ -> name
     [ for pair in result.Scope.Names -> qualify pair.Key, Modules.display (result.Algebra.Show pair.Value) ]
 
+/// Writes the assemblies of the regions that a program references.
+let writeGenerated (directory: string) (image: byte[]) : unit =
+    use stream = new MemoryStream(image)
+    use reader = new Reflection.PortableExecutable.PEReader(stream)
+    let metadata = Reflection.Metadata.PEReaderExtensions.GetMetadataReader reader
+    for handle in metadata.AssemblyReferences do
+        let reference = metadata.GetString((metadata.GetAssemblyReference handle).Name)
+        Languages.TryImage reference
+        |> Option.iter (fun generated -> File.WriteAllBytes(Path.Combine(directory, reference + ".dll"), generated))
+
 /// Writes the assembly and the files that 'dotnet' needs to run it. Returns the path of the assembly.
 let write (directory: string) (name: string) (image: byte[]) (references: string list) : string =
     Directory.CreateDirectory directory |> ignore
@@ -179,6 +315,7 @@ let write (directory: string) (name: string) (image: byte[]) (references: string
     let libraries =
         [ typeof<I.Runtime.Data>.Assembly.Location
           typeof<list<int>>.Assembly.Location ]
+    writeGenerated directory image
     for file in libraries @ references do
         File.Copy(file, Path.Combine(directory, string (Path.GetFileName file)), true)
     let version = Environment.Version

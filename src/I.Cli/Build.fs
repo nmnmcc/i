@@ -51,6 +51,8 @@ let private generate (project: Project.Project) (output: string) : string =
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <DebugType>none</DebugType>
+    <!-- Without it, 'dotnet' loads every assembly beside the program, including those of foreign regions. -->
+    <GenerateDependencyFile>false</GenerateDependencyFile>
   </PropertyGroup>
   <ItemGroup>
 {lines reference references}
@@ -65,7 +67,7 @@ let private generate (project: Project.Project) (output: string) : string =
       <IReference Include="@(ReferenceCopyLocalPaths)" Condition="'%%(Extension)' == '.dll'" />
     </ItemGroup>
     <WriteLinesToFile File="$(MSBuildThisFileDirectory)references.txt" Lines="@(IReference->'%%(FullPath)')" Overwrite="true" />
-    <Exec Command="dotnet &quot;{escape compiler}&quot; build --assembly &quot;@(IntermediateAssembly->'%%(FullPath)')&quot; @(IReference->'-r &quot;%%(FullPath)&quot;', ' ')"
+    <Exec Command="dotnet &quot;{escape compiler}&quot; build --assembly &quot;@(IntermediateAssembly->'%%(FullPath)')&quot; -o &quot;$(OutDir.TrimEnd('\\/'))&quot; @(IReference->'-r &quot;%%(FullPath)&quot;', ' ')"
           WorkingDirectory="{escape project.Directory}" />
   </Target>
 </Project>

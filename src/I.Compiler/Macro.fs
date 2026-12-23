@@ -184,7 +184,8 @@ let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
             match node with
             | Lit _
             | Var _
-            | Extern _ -> node
+            | Extern _
+            | External _ -> node
             | Data items ->
                 Node.Data(items |> List.map (function
                     | Elem x -> Elem(go x)

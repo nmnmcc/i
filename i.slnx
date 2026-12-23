@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/I.Cli/I.Cli.fsproj" />
     <Project Path="src/I.Compiler/I.Compiler.fsproj" />
+    <Project Path="src/I.Languages/I.Languages.fsproj" />
     <Project Path="src/I.Runtime/I.Runtime.fsproj" />
   </Folder>
   <Folder Name="/tests/">

@@ -19,6 +19,8 @@ type Marshal =
     | MUnit
     | MArray of Marshal * element: Type
     | MObject of Type
+    /// An i function as a delegate, which .NET code calls.
+    | MFunction of delegate': Type * parameters: Marshal list * result: Marshal
 
 /// The shape of an i type, as far as interop is concerned.
 type Shape =
@@ -29,6 +31,7 @@ type Shape =
     | SUnit
     | SArray of Shape
     | SForeign of string
+    | SFunction of Shape list * result: Shape
 
 type Method =
     { Member: MethodBase
@@ -54,10 +57,16 @@ type Binding =
 
 /// The assemblies that the program references in addition to .NET.
 let private references = List<Assembly>()
+let private paths = List<string>()
+
+/// The paths of the referenced assemblies.
+let referencePaths () = lock references (fun () -> List.ofSeq paths)
 
 let addReference (path: string) =
     let assembly = Assembly.LoadFrom(Path.GetFullPath path)
-    lock references (fun () -> references.Add assembly)
+    lock references (fun () ->
+        references.Add assembly
+        paths.Add(Path.GetFullPath path))
 
 let private platform =
     lazy
@@ -89,6 +98,18 @@ let rec private convert (shape: Shape) (clr: Type) : (Marshal * int) option =
     | SString when clr = typeof<string> -> Some(MString, 0)
     | SBool when clr = typeof<bool> -> Some(MBoolean, 0)
     | SUnit when clr = typeof<Void> -> Some(MUnit, 0)
+    | SFunction(arguments, result) when typeof<Delegate>.IsAssignableFrom clr && not clr.IsAbstract ->
+        let invoke = nonNull (clr.GetMethod "Invoke")
+        let parameters = invoke.GetParameters()
+        if parameters.Length <> arguments.Length then None
+        else
+            // Arguments flow from .NET to i, and the result flows from i to .NET.
+            let inward =
+                List.map2 (fun a (p: ParameterInfo) -> data a p.ParameterType) arguments (List.ofArray parameters)
+            match convert result invoke.ReturnType with
+            | Some(r, cost) when List.forall Option.isSome inward ->
+                Some(MFunction(clr, List.choose id inward, r), cost)
+            | _ -> None
     | SArray element when clr.IsSZArray ->
         let item = nonNull (clr.GetElementType())
         convert element item |> Option.map (fun (m, cost) -> MArray(m, item), cost)
@@ -98,6 +119,57 @@ let rec private convert (shape: Shape) (clr: Type) : (Marshal * int) option =
         | Some t when clr.IsAssignableFrom t || t.IsAssignableFrom clr -> Some(MObject clr, 2)
         | _ -> None
     | _ -> None
+
+/// A value that .NET passes to i. Functions cannot pass in this direction.
+and private data (shape: Shape) (clr: Type) : Marshal option =
+    match shape with
+    | SFunction _ -> None
+    | SForeign name ->
+        match findType name with
+        | Some t when t.IsAssignableFrom clr -> Some(MObject clr)
+        | _ -> None
+    | _ -> convert shape clr |> Option.map fst
+
+/// The i shape of a .NET type of a foreign region.
+let rec shapeOf (clr: Type) : Shape option =
+    if clr = typeof<int64> then Some SInt
+    elif clr = typeof<double> then Some SFloat
+    elif clr = typeof<string> then Some SString
+    elif clr = typeof<bool> then Some SBool
+    elif clr = typeof<Void> then Some SUnit
+    elif clr.IsSZArray then shapeOf (nonNull (clr.GetElementType())) |> Option.map SArray
+    elif typeof<Delegate>.IsAssignableFrom clr then
+        let invoke = nonNull (clr.GetMethod "Invoke")
+        let parameters = [ for p in invoke.GetParameters() -> shapeOf p.ParameterType ]
+        match shapeOf invoke.ReturnType with
+        | Some result when List.forall Option.isSome parameters -> Some(SFunction(List.choose id parameters, result))
+        | _ -> None
+    elif integers |> List.contains clr || clr = typeof<single> || clr.IsGenericType || clr.IsByRef || clr.IsPointer then None
+    else clr.FullName |> Option.ofObj |> Option.map SForeign
+
+/// The .NET type that a value of an i shape has in a foreign region.
+let rec clrType (shape: Shape) : Type option =
+    match shape with
+    | SInt -> Some typeof<int64>
+    | SFloat -> Some typeof<double>
+    | SString -> Some typeof<string>
+    | SBool -> Some typeof<bool>
+    | SUnit -> Some typeof<Void>
+    | SArray element ->
+        match element with
+        | SUnit
+        | SFunction _ -> None
+        | _ -> clrType element |> Option.map (fun t -> t.MakeArrayType())
+    | SForeign name -> findType name
+    | SFunction(arguments, result) ->
+        let parameters = List.map clrType arguments
+        if List.exists Option.isNone parameters || List.contains SUnit arguments then None
+        else
+            let parameters = Array.ofList (List.choose id parameters)
+            match result with
+            | SUnit when parameters.Length = 0 -> Some typeof<Action>
+            | SUnit -> Some(Linq.Expressions.Expression.GetActionType parameters)
+            | _ -> clrType result |> Option.map (fun r -> Linq.Expressions.Expression.GetFuncType(Array.append parameters [| r |]))
 
 let private convertAll (shapes: Shape list) (parameters: ParameterInfo[]) =
     if shapes.Length <> parameters.Length then None
@@ -109,13 +181,7 @@ let private convertAll (shapes: Shape list) (parameters: ParameterInfo[]) =
         else None
 
 /// A result converts in the opposite direction, so a .NET base class does not satisfy a derived i type.
-let private convertResult (shape: Shape) (clr: Type) =
-    match shape with
-    | SForeign name ->
-        match findType name with
-        | Some t when t.IsAssignableFrom clr -> Some(MObject clr)
-        | _ -> None
-    | _ -> convert shape clr |> Option.map fst
+let private convertResult (shape: Shape) (clr: Type) = data shape clr
 
 let private error message = failHere "6.2" message
 
@@ -179,6 +245,12 @@ let bind (target: string) (arguments: Shape list) (result: Shape) : Binding =
             | Some m -> ReadField(field, m)
             | None -> error $"The type of the field '{target}' does not match."
         | _ -> Call(choose target matches)
+
+/// Binds a static method of a foreign region, whose parameter types determine the i types.
+let foreign (method': MethodInfo) (arguments: Shape list) (result: Shape) : Binding option =
+    match convertAll arguments (method'.GetParameters()), data result method'.ReturnType with
+    | Some(parameters, _), Some r -> Some(Call { Member = method'; Instance = false; Parameters = parameters; Result = r })
+    | _ -> None
 
 /// The label that implements a .NET method. Labels start with a lowercase letter.
 let labelOf (methodName: string) = string (Char.ToLowerInvariant methodName[0]) + methodName.Substring 1

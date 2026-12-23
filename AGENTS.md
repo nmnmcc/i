@@ -20,8 +20,10 @@ The test suite fails if a rule has no examples. Diagnostic identifiers come from
 ## Changing the implementation
 
 - `dotnet test` must pass. Warnings are errors.
-- Use an established library of the .NET and F# ecosystem before you write your own. The compiler uses FParsec, the
-  command line uses Argu, and the tests use xunit and ILVerify.
+- Use an established library of the .NET and F# ecosystem before you write your own. The compiler uses FParsec and
+  Tomlyn, the languages of foreign regions use Roslyn and FSharp.Compiler.Service, the command line uses Argu, and the
+  tests use xunit and ILVerify.
+- `I.Compiler` does not reference a foreign language. Languages implement `ILanguage`.
 - `I.Runtime` depends only on .NET and `FSharp.Core`, because it ships with users' programs.
 - Programs in `examples/` and `tests/run/` have expected output in `.out` files. Set `I_ACCEPT=1` to update them,
   and review the difference.

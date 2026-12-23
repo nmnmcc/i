@@ -349,7 +349,8 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
             if tail then il.Emit OpCodes.Tailcall
             il.Emit(OpCodes.Callvirt, Member.method' typeof<Function> "Invoke")
             finish ()
-        | Extern _ ->
+        | Extern _
+        | External _ ->
             x.EmitExtern(ctx, facts.Externs[e])
             finish ()
         | Quote _
@@ -552,7 +553,7 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
 
     // ---- .NET [4] ----
 
-    member private _.ToClr(il: ILGenerator, marshal: Interop.Marshal) =
+    member private x.ToClr(il: ILGenerator, marshal: Interop.Marshal) =
         match marshal with
         | Interop.MInteger t ->
             il.Emit(OpCodes.Unbox_Any, typeof<int64>)
@@ -575,6 +576,34 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
             il.Emit(OpCodes.Call, Member.method' typeof<Type> "GetTypeFromHandle")
             il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "ToClr")
             il.Emit(OpCodes.Castclass, target)
+        | Interop.MFunction(delegateType, parameters, result) ->
+            // A class that holds the i function. Its method is the target of the delegate.
+            let t = newClass "Callback" typeof<obj>
+            let target = t.DefineField("function", typeof<Function>, FieldAttributes.Public)
+            let constructor = t.DefineDefaultConstructor MethodAttributes.Public
+            let invoke = nonNull (delegateType.GetMethod "Invoke")
+            let types = [| for p in invoke.GetParameters() -> p.ParameterType |]
+            let method' = t.DefineMethod("Invoke", MethodAttributes.Public ||| MethodAttributes.HideBySig, invoke.ReturnType, types)
+            let body = method'.GetILGenerator()
+            body.Emit OpCodes.Ldarg_0
+            body.Emit(OpCodes.Ldfld, target)
+            let inner = { IL = body; Env = Map.empty; Services = ServicesArgument }
+            newData inner (shape None [ for i in 0 .. types.Length - 1 -> KPos i ]) types.Length (fun i ->
+                body.Emit(OpCodes.Ldarg, int16 (i + 1))
+                x.FromClr(body, parameters[i], types[i]))
+            body.Emit OpCodes.Ldnull
+            body.Emit(OpCodes.Callvirt, Member.method' typeof<Function> "Invoke")
+            x.ToClr(body, result)
+            body.Emit OpCodes.Ret
+            il.Emit(OpCodes.Castclass, typeof<Function>)
+            let function' = il.DeclareLocal typeof<Function>
+            il.Emit(OpCodes.Stloc, function')
+            il.Emit(OpCodes.Newobj, constructor)
+            il.Emit OpCodes.Dup
+            il.Emit(OpCodes.Ldloc, function')
+            il.Emit(OpCodes.Stfld, target)
+            il.Emit(OpCodes.Ldftn, method')
+            il.Emit(OpCodes.Newobj, nonNull (delegateType.GetConstructor [| typeof<obj>; typeof<nativeint> |]))
         | Interop.MObject t ->
             if t.IsValueType then il.Emit(OpCodes.Unbox_Any, t)
             elif t <> typeof<obj> then il.Emit(OpCodes.Castclass, t)

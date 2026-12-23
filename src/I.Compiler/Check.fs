@@ -566,6 +566,7 @@ type Checker(algebra: Algebra, facts: Facts) =
         | Give(body, services) -> x.Give(body, services, env, hint, pos)
         | Call(f, argument) -> x.Invoke(f, argument, env, hint, pos)
         | Extern target -> x.Extern(e, target, hint, pos), noNeed
+        | External method' -> x.ForeignMethod(e, method', env, pos), noNeed
         | Quote _
         | Unquote _
         | Macro _ -> failwith "Macros are expanded before type checking."
@@ -787,6 +788,9 @@ type Checker(algebra: Algebra, facts: Facts) =
         | [ Atom "String" ] -> Interop.SString
         | [ Foreign name ] -> Interop.SForeign name
         | [ ArrayOf e ] -> Interop.SArray(x.ShapeOf(e, env, pos))
+        | [ FunctionType _ ] ->
+            let arguments, result = x.Signature(t, pos)
+            Interop.SFunction(arguments, result)
         | [ Con(None, [], []) ] -> Interop.SUnit
         | [ Con(Some a, [], []); Con(Some b, [], []) ] when set [ a.Name; b.Name ] = set [ "#True"; "#False" ] -> Interop.SBool
         | _ -> unsupported ()
@@ -799,6 +803,60 @@ type Checker(algebra: Algebra, facts: Facts) =
                 [ for p in parts -> x.ShapeOf(p, None, pos) ], x.ShapeOf(a.Output, None, pos)
             | _ -> fail "6.2" pos "The parameters of an extern function must be positional."
         | _ -> fail "6.2" pos "An extern member needs one function type without type parameters or requirements."
+
+    member private x.TypeOfShape(shape: Interop.Shape, env: Env) : Ty =
+        match shape with
+        | Interop.SInt -> tInt
+        | Interop.SFloat -> tFloat
+        | Interop.SString -> tString
+        | Interop.SBool ->
+            match env.TryType "%Bool" with
+            | Some(Builtin t) -> t
+            | _ -> failwith "The prelude does not define Bool."
+        | Interop.SUnit -> unitType
+        | Interop.SArray e -> ArrayOf(x.TypeOfShape(e, env))
+        | Interop.SForeign name -> Foreign name
+        | Interop.SFunction(arguments, result) ->
+            let input =
+                data [ for i in 0 .. arguments.Length - 1 -> KPos i ] [ for a in arguments -> x.TypeOfShape(a, env) ]
+            FunctionType([], [ { Input = input; Needs = noNeed; Output = x.TypeOfShape(result, env) } ])
+
+    /// The type of a method of a foreign region follows from its signature [6.5].
+    member private x.ForeignMethod(e: Expr, method': Reflection.MethodInfo, env: Env, pos: Pos) : Ty =
+        let shape (t: Type) =
+            match Interop.shapeOf t with
+            | Some s -> s
+            | None -> fail "6.5" pos $"'{method'.Name}' uses the .NET type '{t.Name}', which has no i equivalent."
+        let types = [ for p in method'.GetParameters() -> p.ParameterType ]
+        let arguments = List.map shape types
+        let result = shape method'.ReturnType
+        match Interop.foreign method' arguments result with
+        | Some binding -> facts.Externs[e] <- binding
+        | None -> fail "6.5" pos $"'{method'.Name}' has a signature that i cannot call."
+        x.TypeOfShape(Interop.SFunction(arguments, result), env)
+
+    /// The .NET signature with which a foreign region can call a value of a type, if it can.
+    member x.ForeignSignature(t: Ty) : (Type list * Type) option =
+        try
+            match algebra.Members t with
+            | [ FunctionType([], [ a ]) ] when a.Needs = noNeed ->
+                let arguments, result = x.Signature(t, { File = 0; Line = 1; Column = 1 })
+                let parameters = List.map Interop.clrType arguments
+                // A region passes values to i. It cannot pass a function, and i cannot return one to a region.
+                let isValue shape =
+                    match shape with
+                    | Interop.SFunction _ -> false
+                    | _ -> true
+                match Interop.clrType result with
+                | Some r when
+                    List.forall Option.isSome parameters
+                    && List.forall isValue (result :: arguments)
+                    && not (List.contains Interop.SUnit arguments)
+                    ->
+                    Some(List.choose id parameters, r)
+                | _ -> None
+            | _ -> None
+        with CompileError _ -> None
 
     /// The type of an extern is the written type [6.1].
     member private x.Extern(e: Expr, target: string, hint: Ty option, pos: Pos) : Ty =

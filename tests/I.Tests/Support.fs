@@ -17,8 +17,17 @@ let private root =
 
 let pathOf (relative: string) = Path.Combine(root, relative)
 
+let private languages =
+    lazy
+        Languages.Register(I.Languages.CSharp())
+        Languages.Register(I.Languages.FSharp())
+
+/// Registers the languages of foreign regions.
+let register () = languages.Force()
+
 /// Compiles a program that must be valid, and verifies the IL.
 let compileValid (outer: Compiler.Source list) (sources: Compiler.Source list) : byte[] =
+    register ()
     let image = Compiler.compile Verifier.AssemblyName outer sources
     Assert.Empty(Verifier.verify image)
     image

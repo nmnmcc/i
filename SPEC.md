@@ -674,6 +674,27 @@ types.
 interface. Each method of the interface MUST have a function whose label is the method name with a lowercase first
 letter. The functions MUST NOT have needs. Classes cannot be inherited.
 
+### 6.5.  Foreign Regions
+
+A line that starts with `---`, then spaces and the name of a language, is a **divider**. The lines after it, up to
+the next divider or the end of the file, are a **region** of that language. The name `i` returns to i. The text after
+the name is the argument of the region. A language is provided by the implementation or by a plug-in.
+
+A region defines the public functions that its language exports, each under its name with a lowercase first letter,
+as if the definitions stood where the region is. Section 3.11 applies, so a value MUST NOT be used above its region.
+The type of an exported function follows from its .NET signature by the table of Section 6.2. An exported function
+has no needs. A language MUST report an exported function that is overloaded, generic, or of an unsupported type.
+
+A region can call a function that a definition above it binds, if the type of the function has no type parameters or
+needs, and its parameters and result are types of the table of Section 6.2 other than functions. Such a region cannot
+call a macro, and a macro cannot call a region.
+
+| Language | A region contains | Exports |
+|---|---|---|
+| `C#` | `using` directives, then members of a static class | `public static` methods |
+| `F#` | the declarations of a module | functions that are not `private` |
+| `HTML` | any text | one `String`, whose name is the argument |
+
 ## 7.  Macros
 
 ### 7.1.  Invocation
@@ -718,6 +739,9 @@ template uses but does not bind refers to whatever that name denotes where the m
 **Compiling a program runs code.** A macro is executed by the compiler, with the permissions of the compiler, and
 can use any .NET member through `@extern`. Compiling untrusted source code is as dangerous as running it. The same
 applies to any tool that expands macros, such as an editor service.
+
+**Regions and plug-ins run code.** A language plug-in runs in the compiler. The code of a region has the access of
+the program.
 
 **Programs are not sandboxed.** `@extern` gives a program access to everything that .NET exposes to the process.
 Needs (Section 4.6) describe what a function requires from its caller. They are a means of composition, not a

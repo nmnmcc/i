@@ -63,6 +63,7 @@ let private sourcesOf (text: string) : Compiler.Source list =
 [<Theory; MemberData(nameof numbers)>]
 let ``An example behaves as the specification says`` (index: int, name: string) =
     ignore name
+    Support.register ()
     let example = examples[index]
     let sources = sourcesOf example.Source
     match example.Kind with
