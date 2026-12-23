@@ -69,7 +69,9 @@ type private Invocation =
       Files: string list
       References: string list
       Languages: string list
-      Configuration: Compiler.Configuration }
+      Configuration: Compiler.Configuration
+      /// What follows '--' on the command line.
+      Arguments: string[] }
 
 let private invocation (arguments: ParseResults<Arguments>) : Invocation =
     let sources command (a: ParseResults<SourceArguments>) =
@@ -77,7 +79,8 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
           Files = a.GetResult(<@ SourceArguments.Files @>, [])
           References = a.GetResults <@ SourceArguments.Reference @>
           Languages = a.GetResults <@ SourceArguments.Language @>
-          Configuration = if a.Contains <@ SourceArguments.Release @> then Compiler.Release else Compiler.Debug }
+          Configuration = if a.Contains <@ SourceArguments.Release @> then Compiler.Release else Compiler.Debug
+          Arguments = [||] }
     match arguments.GetSubCommand() with
     | Lsp -> failwith "The language server has no sources."
     | Run a -> sources Running a
@@ -91,7 +94,8 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
           Files = a.GetResult(<@ BuildArguments.Files @>, [])
           References = a.GetResults <@ BuildArguments.Reference @>
           Languages = a.GetResults <@ BuildArguments.Language @>
-          Configuration = if a.Contains <@ BuildArguments.Release @> then Compiler.Release else Compiler.Debug }
+          Configuration = if a.Contains <@ BuildArguments.Release @> then Compiler.Release else Compiler.Debug
+          Arguments = [||] }
 
 /// 0: success. 1: the program has errors. 2: the command line or a file is wrong.
 let private execute (invocation: Invocation) : int =
@@ -127,6 +131,7 @@ let private execute (invocation: Invocation) : int =
             | Running ->
                 let image = compile name invocation.References
                 let entry = nonNull (Assembly.Load image).EntryPoint
+                I.Runtime.Runtime.Arguments <- invocation.Arguments
                 unbox (entry.Invoke(null, [| box Array.empty<string> |]))
         | _ ->
             let project = Project.load "."
@@ -159,7 +164,7 @@ let private execute (invocation: Invocation) : int =
             | Running ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
                 match Build.build project invocation.Configuration "bin" with
-                | Ok assembly -> Build.run assembly
+                | Ok assembly -> Build.run assembly invocation.Arguments
                 | Error code -> code
     with
     | CompileError(rule, message, pos) ->
@@ -178,13 +183,21 @@ let main argv =
     try
         // Without arguments, display the help.
         let argv = if argv.Length = 0 then [| "--help" |] else argv
+        // What follows '--' belongs to the program that runs.
+        let argv, given =
+            match Array.tryFindIndex ((=) "--") argv with
+            | Some at -> argv[.. at - 1], argv[at + 1 ..]
+            | None -> argv, [||]
         let parsed = parser.ParseCommandLine(argv, raiseOnUsage = true)
         if parsed.Contains <@ Lsp @> then
             Languages.Register(I.Languages.CSharp())
             Languages.Register(I.Languages.FSharp())
             LanguageServer.serve ()
         else
-        match invocation parsed with
+        match { invocation parsed with Arguments = given } with
+        | { Command = command; Arguments = arguments } when command <> Running && arguments.Length > 0 ->
+            eprintfn "error: Only 'i run' passes arguments after '--' to a program."
+            2
         | { Files = _ :: _ :: _ } ->
             eprintfn "error: Specify one file. A program of several files is a project with an 'i.toml' file."
             2

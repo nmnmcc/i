@@ -26,8 +26,8 @@ main = () {
 	print(stamp("started") <- (#Clock(now = () { 42 })))
 	print(show(catch(() { half(10) })))
 	print(show(catch(() { half(7) })))
-	squares = array.map(array.range(0, 6), (n) { n * n })
+	squares = arrays.map(arrays.range(0, 6), (n) { n * n })
 	print(show(squares))
-	print(show(array.fold(squares, 0, (a, b) { a + b })))
-	print(show(array.get(squares, 10)))
+	print(show(arrays.fold(squares, 0, (a, b) { a + b })))
+	print(show(arrays.get(squares, 10)))
 }

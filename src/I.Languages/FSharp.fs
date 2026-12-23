@@ -77,33 +77,38 @@ type FSharp() =
     interface ILanguage with
         member _.Name = "F#"
 
-        member _.Compile(region, imports, references) =
-            let signature = [ for i in imports -> $"%A{i}" ]
-            let id = Host.identifier ([ region.Path; string region.Line; region.Text ] @ signature @ references)
+        member this.Compile(region, imports, references) =
+            let id = Host.identifier region imports references
             let moduleName = "Region" + id
-            let directory = Directory.CreateTempSubdirectory "i-fsharp-"
-            try
-                let source = Path.Combine(directory.FullName, moduleName + ".fs")
-                let output = Path.Combine(directory.FullName, "i.fsharp." + id + ".dll")
-                File.WriteAllText(source, fst (FSharpSource.generate true region imports moduleName))
-                let arguments =
-                    [| yield "fsc.dll"
-                       yield "--noframework"
-                       yield "--target:library"
-                       yield "--optimize+"
-                       yield "--deterministic+"
-                       yield "--nologo"
-                       yield "-o:" + output
-                       for path in Host.references references -> "-r:" + path
-                       yield source |]
-                let diagnostics, _ = checker.Value.Compile arguments |> Async.RunSynchronously
-                match diagnostics |> Array.tryFind (fun d -> d.Severity = FSharpDiagnosticSeverity.Error) with
-                | Some error ->
-                    let inRegion = Path.GetFileName error.Range.FileName = Path.GetFileName region.Path
-                    let line, column = if inRegion then error.StartLine, error.StartColumn + 1 else region.Line, 1
-                    raise (RegionError($"{error.ErrorNumberText}: {error.Message.ReplaceLineEndings(String.Empty)}", line, column))
-                | None -> Host.compiled (File.ReadAllBytes output) moduleName (not imports.IsEmpty)
-            finally directory.Delete(recursive = true)
+            let image = Host.image ("i.fsharp." + id) (fun () -> this.Emit(region, imports, references, id, moduleName))
+            Host.compiled image moduleName (not imports.IsEmpty)
+
+    member private _.Emit
+        (region: Region, imports: ImportedFunction list, references: string list, id: string, moduleName: string)
+        : byte[] =
+        let directory = Directory.CreateTempSubdirectory "i-fsharp-"
+        try
+            let source = Path.Combine(directory.FullName, moduleName + ".fs")
+            let output = Path.Combine(directory.FullName, "i.fsharp." + id + ".dll")
+            File.WriteAllText(source, fst (FSharpSource.generate true region imports moduleName))
+            let arguments =
+                [| yield "fsc.dll"
+                   yield "--noframework"
+                   yield "--target:library"
+                   yield "--optimize+"
+                   yield "--deterministic+"
+                   yield "--nologo"
+                   yield "-o:" + output
+                   for path in Host.references references -> "-r:" + path
+                   yield source |]
+            let diagnostics, _ = checker.Value.Compile arguments |> Async.RunSynchronously
+            match diagnostics |> Array.tryFind (fun d -> d.Severity = FSharpDiagnosticSeverity.Error) with
+            | Some error ->
+                let inRegion = Path.GetFileName error.Range.FileName = Path.GetFileName region.Path
+                let line, column = if inRegion then error.StartLine, error.StartColumn + 1 else region.Line, 1
+                raise (RegionError($"{error.ErrorNumberText}: {error.Message.ReplaceLineEndings(String.Empty)}", line, column))
+            | None -> File.ReadAllBytes output
+        finally directory.Delete(recursive = true)
 
     /// Checks the source of a region, and passes the results with the line of the cursor in that source.
     member private _.Edit

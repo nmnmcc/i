@@ -31,6 +31,39 @@ let load (path: string) : Source =
     with :? DecoderFallbackException ->
         raise (CompileError("3.1", $"'{path}' is not valid UTF-8.", None))
 
+let private readResource (name: string) =
+    use stream = nonNull (Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream name)
+    use reader = new StreamReader(stream)
+    reader.ReadToEnd()
+
+// Negative file numbers mark the sources that are built in.
+let private preludeStatements () = Parser.parseFile -1 Check.preludeSource
+
+/// A module of the standard library, which is an ordinary package that is built into the compiler.
+type private LibraryModule =
+    { Number: int
+      File: Lazy<SourceFile>
+      Regions: Region list }
+
+/// The modules of the standard library by their paths, such as 'std/arrays'.
+let private standard =
+    lazy
+        let names =
+            Reflection.Assembly.GetExecutingAssembly().GetManifestResourceNames()
+            |> Array.filter (fun n -> n.StartsWith("std/", StringComparison.Ordinal))
+            |> Array.sortWith (fun a b -> String.CompareOrdinal(a, b))
+        readOnlyDict
+            [ for index, name in Array.indexed names do
+                  let path = name.Substring(0, name.Length - 2)
+                  // The path of a region does not end in '.i', so that runtime errors name places of the program only.
+                  let text, regions = Regions.split (path.Replace('/', ':')) (readResource name)
+                  // Negative numbers, so that no diagnostic or debugging information refers to a file of the program.
+                  let number = -10 - index
+                  yield path, { Number = number; File = lazy Parser.parseModule number text; Regions = regions } ]
+
+/// What every module imports without writing it.
+let private preludeImports = lazy standard.Value["std/prelude"].File.Value.Imports
+
 /// Formats a diagnostic in the form that MSBuild and editors recognize.
 let render (sources: Source list) (rule: string) (message: string) (pos: Pos option) : string =
     let message = Modules.display message
@@ -48,16 +81,12 @@ let render (sources: Source list) (rule: string) (message: string) (pos: Pos opt
             let margin = String(line |> Seq.truncate (p.Column - 1) |> Seq.map (fun c -> if c = '\t' then '\t' else ' ') |> Array.ofSeq)
             $"{header}{Environment.NewLine}    {line}{Environment.NewLine}    {margin}^"
         else header
-    | _ -> $"error {id}: {message}"
-
-let private readResource (name: string) =
-    use stream = nonNull (Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream name)
-    use reader = new StreamReader(stream)
-    reader.ReadToEnd()
-
-// Negative file numbers mark the sources that are built in.
-let private preludeStatements () = Parser.parseFile -1 Check.preludeSource
-let private libraryStatements () = Parser.parseFile -2 (readResource "Library.i")
+    | Some p ->
+        // A diagnostic in the standard library means that the compiler is wrong, so say where.
+        match standard.Value |> Seq.tryFind (fun m -> m.Value.Number = p.File) with
+        | Some m -> $"{m.Key}.i({p.Line},{p.Column}): error {id}: {message}"
+        | None -> $"error {id}: {message}"
+    | None -> $"error {id}: {message}"
 
 type Checked =
     { Facts: Facts
@@ -65,6 +94,8 @@ type Checked =
       WellKnown: IReadOnlyDictionary<Def, int>
       /// The scope of the top-level definitions of the program.
       Scope: Env
+      /// A type as the program writes it in its entry module, with the names that 'Scope' knows.
+      Resolve: TypeX -> TypeX
       /// The program as one expression: the prelude, then the library, then the files.
       Root: Expr }
 
@@ -80,12 +111,10 @@ let private checkStatements (outer: Stmt list list) (statements: Stmt list) (fin
     let facts = Facts()
     let checker = Checker(algebra, facts)
     let prelude = preludeStatements ()
-    let library = libraryStatements ()
     let root = Check.prelude checker prelude
     root.Names["%Syntax"] <- root.Names["#Syntax"]
-    let blocks = library :: outer
     let enclosing =
-        blocks
+        outer
         |> List.fold (fun env block ->
             let inner, _, _ = checker.Block(block, None, env, None)
             inner) root
@@ -102,11 +131,12 @@ let private checkStatements (outer: Stmt list list) (statements: Stmt list) (fin
                        yield facts.TypeDefs[statement], (match n with "#True" -> 1 | "#False" -> 2 | _ -> 3)
                    | _ -> () ]
     let nested =
-        List.foldBack (fun block inner -> Expr(builtinPos, Block(block, inner))) (prelude :: blocks @ [ statements ]) last
+        List.foldBack (fun block inner -> Expr(builtinPos, Block(block, inner))) (prelude :: outer @ [ statements ]) last
     { Facts = facts
       Algebra = algebra
       WellKnown = Collections.ObjectModel.ReadOnlyDictionary wellKnown
       Scope = scope
+      Resolve = id
       Root = nested }
 
 /// Debug code keeps the source places of runtime errors. Release code is optimized by the JIT.
@@ -120,12 +150,13 @@ let private emit name (configuration: Configuration) (sources: Source list) (c: 
 type private Program =
     { Statements: Stmt list
       /// The name of the entry point [5.1].
-      Main: string }
+      Main: string
+      Resolve: TypeX -> TypeX }
 
 /// The names that every program can use. A definition that uses other names can only use the program's own.
 let private builtinNames () =
     set [ "panic"
-          for statement in preludeStatements () @ libraryStatements () do
+          for statement in preludeStatements () do
               match statement with
               | Let(_, p, _) -> yield! Ast.patNames p
               | TypeDef(_, n, _, _) -> n
@@ -152,6 +183,9 @@ let private selfContained (builtins: Set<string>) (statements: Stmt list) : Stmt
     shrink statements
 
 let private foreignName = Text.RegularExpressions.Regex("^[a-z][a-z0-9_]*$")
+
+/// A region that calls i functions names the class of them.
+let private callsImports = Text.RegularExpressions.Regex(@"\bI\s*\.\s*@?([A-Za-z][A-Za-z0-9]*)?")
 
 /// Compiles the regions of one file and returns the statements that stand for them [6.4].
 let private weave
@@ -199,7 +233,8 @@ let private weave
                 let prefix = selfContained (builtinNames ()) prefix
                 let candidates = visible @ [ for n in names -> n, rename n ]
                 let imports, classes =
-                    if candidates.IsEmpty || prefix.IsEmpty then [], []
+                    // Typing the definitions above a region takes time, so do it only for a region that calls them.
+                    if candidates.IsEmpty || prefix.IsEmpty || not (callsImports.IsMatch region.Text) then [], []
                     else
                         let checked' = checkStatements outer (expand prefix) (fun _ _ -> Expr(builtinPos, Data []))
                         let checker = Checker(checked'.Algebra, Facts())
@@ -291,37 +326,52 @@ let private weave
         inserted.Add((region.Line, generated))
     { Names = Set.ofSeq names; Place = place }
 
+/// The names that occur in a module, and that its regions call. They decide which items of the prelude it imports.
+let private usedNames (text: string) (regions: Region list) =
+    set [ for m in Text.RegularExpressions.Regex.Matches(text, "#?[A-Za-z][A-Za-z0-9_]*") -> m.Value
+          for region in regions do
+              for call in callsImports.Matches region.Text do
+                  if call.Groups[1].Success then yield Names.fromDotNet call.Groups[1].Value ]
+
 /// Parses the files of a program, links its modules, compiles their regions, and expands macros. The result is one
 /// block.
 let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
     let evaluate (needed: Stmt list) (value: Expr) =
         checkStatements outer needed (fun _ _ -> value) |> emit ("Macro" + Guid.NewGuid().ToString "N") Release []
     let expand = Macro.expand evaluate
-    let split = [ for s in sources -> Regions.split s.Path s.Text ]
     let references = Interop.referencePaths ()
-    let weave file previous own visible rename =
-        weave outer expand references (snd split[file]) file previous own visible rename
-    match sources with
-    | [ { Module = "" } ] ->
-        let text, _ = split.Head
-        let statements = expand (Parser.parseFile 0 text)
-        // A file that is a whole program has no imports, so a region can see every definition above it.
-        let visible =
-            [ for s in statements do
-                  match s with
-                  | Let(_, p, _) -> for n in Ast.patNames p -> n, n
-                  | TypeDef(_, n, _, _) when Ast.isNominal n -> yield n, n
-                  | _ -> () ]
-        { Statements = (weave 0 [] statements visible id).Place statements; Main = "main" }
-    | _ ->
-        let modules : Modules.ModuleSource list =
-            sources
-            |> List.mapi (fun i s ->
-                { Module = s.Module; Packages = s.Packages; File = Parser.parseModule i (fst split[i]) })
-        let statements, rename = Modules.link weave modules
-        // The entry point is in the 'main' module of the first package, which is the package of the program.
-        let root = sources.Head.Module.Split('/')[0] + "/main"
-        { Statements = expand statements; Main = (match rename.TryFind root with Some r -> r "main" | None -> "%none") }
+    let files = Dictionary<string, int * Region list>()
+    let written =
+        sources
+        |> List.mapi (fun i s ->
+            let text, regions = Regions.split s.Path s.Text
+            files[s.Module] <- (i, regions)
+            let m : Modules.ModuleSource =
+                { Module = s.Module; Packages = "std" :: s.Packages; File = Parser.parseModule i text }
+            Modules.withPrelude preludeImports.Value (usedNames text regions) m)
+    // The modules of the standard library that the program imports, directly or through one another.
+    let library = Collections.Generic.List<Modules.ModuleSource>()
+    let rec need (import: Import) =
+        match standard.Value.TryGetValue import.Path with
+        | true, m when not (files.ContainsKey import.Path) ->
+            files[import.Path] <- (m.Number, m.Regions)
+            library.Add { Module = import.Path; Packages = [ "std" ]; File = m.File.Value }
+            List.iter need m.File.Value.Imports
+        | _ -> ()
+    for m in written do List.iter need m.File.Imports
+    let weave path previous own visible rename =
+        let number, regions = files[path]
+        weave outer expand references regions number previous own visible rename
+    let statements, linked = Modules.link weave (written @ List.ofSeq library)
+    // The entry point is in the module of a program that is one file, and otherwise in the 'main' module of the
+    // first package, which is the package of the program.
+    let root =
+        match sources.Head.Module with
+        | "" -> ""
+        | path -> path.Split('/')[0] + "/main"
+    { Statements = expand statements
+      Main = (match linked.TryFind root with Some m -> m.Rename "main" | None -> "%none")
+      Resolve = (match linked.TryFind root with Some m -> m.Resolve | None -> id) }
 
 let private unitValue = Expr(builtinPos, Data [])
 
@@ -347,7 +397,7 @@ let private entry (program: Program) (scope: Env) (checker: Checker) : Expr =
 let private build (outer: Source list) (sources: Source list) =
     let outer = outer |> List.map (fun s -> Parser.parseFile -3 s.Text)
     let program = frontEnd outer sources
-    checkStatements outer program.Statements (entry program)
+    { checkStatements outer program.Statements (entry program) with Resolve = program.Resolve }
 
 /// Parses, expands, and checks a program.
 let check (outer: Source list) (sources: Source list) : Checked = build outer sources
@@ -356,14 +406,20 @@ let check (outer: Source list) (sources: Source list) : Checked = build outer so
 let compile (configuration: Configuration) (name: string) (outer: Source list) (sources: Source list) : byte[] =
     build outer sources |> emit name configuration sources
 
-/// Returns each top-level name with its type, in order of definition. A name in a module has the module path.
+/// Returns each top-level name of the program with its type, in order of definition. A name in a module has the
+/// module path.
 let types (sources: Source list) : (string * string) list =
     let result = check [] sources
     let qualify (name: string) =
         match name.Split '~' with
-        | [| n; number |] -> $"{sources[int number].Module}.{n}"
-        | _ -> name
-    [ for pair in result.Scope.Names -> qualify pair.Key, Modules.display (result.Algebra.Show pair.Value) ]
+        | [| n |] -> Some n
+        // The modules of the program come first. Those of the standard library are not listed.
+        | [| n; number |] when int number < sources.Length -> Some $"{sources[int number].Module}.{n}"
+        | _ -> None
+    [ for pair in result.Scope.Names do
+          match qualify pair.Key with
+          | Some name -> yield name, Modules.display (result.Algebra.Show pair.Value)
+          | None -> () ]
 
 /// Writes the generated assemblies that a program references, directly or through one another.
 let writeGenerated (directory: string) (image: byte[]) : unit =

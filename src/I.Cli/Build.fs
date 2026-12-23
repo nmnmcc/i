@@ -96,4 +96,4 @@ let build (project: Project.Project) (configuration: Compiler.Configuration) (ou
     | 0 -> Ok(Path.Combine(output, project.Name + ".dll"))
     | _ -> Error 1
 
-let run (assembly: string) : int = dotnet [ assembly ]
+let run (assembly: string) (arguments: string[]) : int = dotnet (assembly :: List.ofArray arguments)

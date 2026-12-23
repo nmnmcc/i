@@ -14,7 +14,8 @@
     <Compile Include="Project.fs" />
   </ItemGroup>
   <ItemGroup>
-    <EmbeddedResource Include="Library.i" LogicalName="Library.i" />
+    <!-- The standard library. It is an ordinary package of i, which the compiler carries. -->
+    <EmbeddedResource Include="../../std/src/*.i" LogicalName="std/%(Filename).i" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FParsec" />

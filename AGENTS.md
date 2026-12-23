@@ -24,6 +24,8 @@ The test suite fails if a rule has no examples. Diagnostic identifiers come from
   Tomlyn, the languages of foreign regions use Roslyn and FSharp.Compiler.Service, the command line uses Argu and StreamJsonRpc, and the
   tests use xunit and ILVerify.
 - `I.Compiler` does not reference a foreign language. Languages implement `ILanguage`.
+- The standard library in `std/` is an ordinary package. It reaches .NET only through foreign regions, and every
+  public function has a comment. See [`std/README.md`](std/README.md).
 - `I.Runtime` depends only on .NET and `FSharp.Core`, because it ships with users' programs.
 - Programs in `examples/` and `tests/run/` have expected output in `.out` files. Set `I_ACCEPT=1` to update them,
   and review the difference.

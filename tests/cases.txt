@@ -1,7 +1,7 @@
 Each example: == rule ok|err description, followed by a program. err=4.12 means that when this rule does
 not hold, rule 4.12 reports the error. 'stop=text' means that the program compiles and terminates with an error
 that contains the text. In an ok example, '//: name : Type' is a type that must be inferred.
-Every example can use the types List, Option, #Ok, #Error, and #Clock, and the values array, raise, and catch.
+Every example can use the standard library and the type #Clock.
 
 == 3.1 ok A comment
 x = 1 // Any text is allowed here.
@@ -181,6 +181,22 @@ main = () {
 #Square = (side = Float)
 Shape = #Circle | #Square
 area = (#Circle(radius = r)) { 3.0 * r * r } & (#Square(side = s)) { s * s }
+== 3.14 ok The library needs no import
+main = () {
+	total = arrays.fold([1, 2], 0, (sum : Int, n : Int) { sum + n })
+	#Some(total) == maps.get(maps.of_array([("t", 3)]), "t") |> (#True()) { () } & (#False()) { panic("library") }
+}
+== 3.14 ok A definition hides a name of the library
+print = (n : Int) { n + 1 }
+arrays = [print(1)]
+x = arrays
+//: x : Array(Int)
+== 3.14 ok A program that is one file imports the library
+(
+	table = std/maps,
+)
+x = table.size(table.of_array([(1, 2)]))
+//: x : Int
 == 3.14 err A name that is not exported
 //module app/main
 (
@@ -353,7 +369,7 @@ f = <A>(x : A | #Some(Int)) { x |> (#Some(n)) { n } & (_) { 0 } }
 f = (x : Array(Int) | Array(String)) { x |> (a : Array(Int)) { 1 } & (_) { 2 } }
 == 4.9 ok Types come from inside or from outside
 area = (#Some(n : Int)) { n }
-b = array.map([1, 2], (n) { n < 2 })
+b = arrays.map([1, 2], (n) { n < 2 })
 c : (Int, String) -> Int = (n, _) { n }
 //: area : (#Some(Int)) -> Int
 //: b : Array(Bool)
@@ -364,11 +380,11 @@ f = (n : Int) { g = (x) { x }; g(n) }
 == 4.10 ok The arguments determine the type parameter
 pair = <A>(a : A, b : A) { [a, b] }
 x = pair(1, "s")
-y = array.map([#None(), #Some(1)], (o) { o })
+y = arrays.map([#None(), #Some(1)], (o) { o })
 //: x : Array(Int | String)
 //: y : Array(Option(Int))
 == 4.10 ok A generic function can be passed directly
-a = array.map([1, 2], #Some)
+a = arrays.map([1, 2], #Some)
 //: a : Array(#Some(Int))
 == 4.10 ok The order of arguments does not matter
 use = <A, B>(f : (A) -> B, x : A) { f(x) }
@@ -401,7 +417,7 @@ nest = (n : Int) -> Nest { n == 0 |> (#True()) { #End() } & (#False()) { #Deep(n
 == 4.11 err The type grows without bound
 grow = (n : Int) { n == 0 |> (#True()) { 0 } & (#False()) { [grow(n - 1)] } }
 == 4.11 ok A type parameter whose first estimate grows
-last = array.fold([1, 2], #None(), (_, x) { #Some(x) })
+last = arrays.fold([1, 2], #None(), (_, x) { #Some(x) })
 //: last : #None | #Some(Int)
 == 4.12 ok The written type is the type
 a : Option(Int) = #Some(1)
@@ -529,13 +545,15 @@ main = () {
 }
 == 5.5 err=5.1 An unhandled failure cannot reach the entry point
 main = () { raise("x") }
-== 6.1 ok A runtime intrinsic with a written type
+== 6.1 ok .NET is reached through a region
+--- C#
+public static long Twice(long x) => x * 2;
+--- i
+main = () { twice(21) == 42 |> (#True()) { () } & (#False()) { panic("region") } }
+== 6.1 err=7.1 No form names a function of the runtime
 size : <A>(Array(A)) -> Int = @extern("i.length")
-main = () { size([1, 2]) == 2 |> (#True()) { () } & (#False()) { panic("intrinsic") } }
-== 6.1 err An external definition needs a written type
-size = @extern("i.length")
-== 6.1 err A .NET member cannot be bound
-sqrt : (Float) -> Float = @extern("System.Math.Sqrt")
+== 6.1 err=4.12 A .NET member is not named by a string
+sqrt : (Float) -> Float = "System.Math.Sqrt"
 == 6.2 ok Values cross in both directions
 --- C#
 public static string Join(string separator, string[] items) => string.Join(separator, items);
@@ -616,10 +634,38 @@ public static long Bad() => "text";
 x = one()
 --- C#
 public static long One() => 1;
+== 6.4 ok A region exports generic functions
+--- C#
+public static T Choose<T>(bool first, T a, T b) => first ? a : b;
+public static T Last<T>(T[] items) => items[items.Length - 1];
+--- i
+main = () {
+	(choose(#False(), "a", "b"), last([1, 2])) == ("b", 2) |> (#True()) { () } & (#False()) { panic("generic") }
+}
+== 6.4 ok An F# region exports a generic function
+--- F#
+let second (items: 'a[]) = items[1]
+--- i
+main = () { second(["a", "b"]) == "b" |> (#True()) { () } & (#False()) { panic("generic") } }
+== 6.4 ok A function that a region receives keeps its services
+--- C#
+using System;
+public static R[] Twice<T, R>(T item, Func<T, R> change) => new[] { change(item), change(item) };
+--- i
+add = (n : Int) <- (clock : #Clock) { twice(n, (x : Int) { x + clock.now() }) }
+later = (n : Int) <- (clock : #Clock) { twice(n, now) }
+now = (x : Int) <- (c : #Clock) { x + c.now() }
+main = () {
+	given = #Clock(now = () { 10 })
+	(add(1) <- (given), later(2) <- (given)) == ([11, 11], [12, 12]) |> (#True()) { () } & (#False()) { panic("needs") }
+}
+== 6.4 err A type parameter of an exported function has no constraint
+--- C#
+public static T Make<T>() where T : new() => new T();
 == 6.4 ok A region calls generic functions, functions with needs, and higher-order functions
 #Point = (x = Int, y = Int)
 first = <A>(a : A, b : A) { a }
-head = <A>(items : Array(A)) { array.slice(items, 0, 1) }
+head = <A>(items : Array(A)) { arrays.slice(items, 0, 1) }
 apply = (f : (Int) -> Int, n : Int) { f(n) }
 stamp = (m : String) <- (clock : #Clock) { show(clock.now()) <> " " <> m }
 norm = (p : #Point) { p.x * p.x + p.y * p.y }

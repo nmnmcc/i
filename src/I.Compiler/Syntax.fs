@@ -42,7 +42,6 @@ and Node =
     | Get of Expr * Key
     | Give of Expr * Expr
     /// A .NET member or a runtime intrinsic [6.1].
-    | Extern of string
     /// A public static method of a foreign region [6.4]. The linker creates it after macro expansion.
     | External of System.Reflection.MethodInfo
     /// Gives a region the i functions that it calls [6.4]. The linker creates it.
@@ -147,7 +146,6 @@ module Ast =
         match n with
         | Lit _
         | Var _
-        | Extern _
         | External _ -> []
         | Data items -> items |> List.map (function Elem e | Field(_, e) | Spread e -> e)
         | Arr xs -> xs

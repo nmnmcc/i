@@ -23,10 +23,52 @@ let references (program: string list) : string list =
         | _ -> []
     platform @ [ typeof<I.Runtime.Data>.Assembly.Location; typeof<list<int>>.Assembly.Location ] @ program
 
-/// A name for the type and the assembly of a region, so that equal regions have equal names.
-let identifier (parts: string list) =
+/// The builds of the assemblies that decide what a region compiles to.
+let private generator =
+    [ typeof<Compiled>.Assembly; typeof<I.Runtime.Data>.Assembly; Assembly.GetExecutingAssembly() ]
+    |> List.map (fun a -> string a.ManifestModule.ModuleVersionId)
+
+/// A name for all that decides the content of a region, so that equal regions have equal names.
+let identifier (region: Region) (imports: ImportedFunction list) (program: string list) =
+    let referenced =
+        [ for path in program ->
+              let file = FileInfo path
+              $"{path} {file.Length} {file.LastWriteTimeUtc.Ticks}" ]
+    let parts =
+        [ region.Language; region.Path; string region.Line; region.Argument; region.Text; string Environment.Version ]
+        @ [ for i in imports -> $"%A{i}" ]
+        @ generator
+        @ referenced
     let bytes = SHA256.HashData(Encoding.UTF8.GetBytes(String.Join("\000", parts)))
-    Convert.ToHexString(bytes, 0, 8)
+    Convert.ToHexString(bytes, 0, 12)
+
+/// Compiled regions are kept, so that a region is compiled once. 'I_CACHE' names the directory.
+let private cache =
+    lazy
+        match Environment.GetEnvironmentVariable "I_CACHE" with
+        | null
+        | "" -> Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.LocalApplicationData, "i", "regions")
+        | directory -> directory
+
+/// The assembly of a region, from the cache or from the compiler of its language. The cache is optional, so a failure
+/// to read or write it is not an error.
+let image (name: string) (compile: unit -> byte[]) : byte[] =
+    let path = Path.Combine(cache.Value, name + ".dll")
+    try File.ReadAllBytes path
+    with
+    | :? IOException
+    | :? UnauthorizedAccessException ->
+        let bytes = compile ()
+        try
+            Directory.CreateDirectory cache.Value |> ignore
+            // Another process can write the same file, so write it completely before it gets its name.
+            let temporary = $"{path}.{Environment.ProcessId}"
+            File.WriteAllBytes(temporary, bytes)
+            File.Move(temporary, path, true)
+        with
+        | :? IOException
+        | :? UnauthorizedAccessException -> ()
+        bytes
 
 /// Exports the public static methods of the type of a region. The methods of nested types are not exported.
 let compiled (image: byte[]) (typeName: string) (hasImports: bool) : Compiled =
@@ -35,9 +77,6 @@ let compiled (image: byte[]) (typeName: string) (hasImports: bool) : Compiled =
         t.GetMethods(BindingFlags.Public ||| BindingFlags.Static ||| BindingFlags.DeclaredOnly)
         |> Array.filter (fun m -> not m.IsSpecialName && m.Name <> "iBind")
     let exports =
-        [ for m in methods do
-              if m.IsGenericMethodDefinition then
-                  failHere "6.4" $"'{m.Name}' is generic. State the types of its parameters."
-              yield Function(m.Name, m) ]
+        [ for m in methods -> Function(m.Name, m) ]
     { Exports = exports
       Binder = if hasImports then Some(nonNull (t.GetMethod "iBind")) else None }

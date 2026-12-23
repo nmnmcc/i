@@ -241,6 +241,39 @@ type Operations private () =
             | _ -> equal <- Object.Equals(x, y)
         equal
 
+    /// A number that equal values share. It is the same in every run.
+    static member Hash(value: obj) : int64 =
+        // SplitMix64, so that consecutive inputs give unrelated numbers.
+        let mix (x: uint64) =
+            let x = (x ^^^ (x >>> 30)) * 0xBF58476D1CE4E5B9UL
+            let x = (x ^^^ (x >>> 27)) * 0x94D049BB133111EBUL
+            x ^^^ (x >>> 31)
+        let mutable result = 0x9E3779B97F4A7C15UL
+        let add (x: uint64) = result <- mix (result + x)
+        // FNV-1a, because .NET gives a string another hash code in every run.
+        let text (s: string) =
+            let mutable h = 0xCBF29CE484222325UL
+            for c in s do h <- (h ^^^ uint64 c) * 0x100000001B3UL
+            add h
+        let pending = Collections.Generic.Stack<obj>()
+        pending.Push value
+        while pending.Count > 0 do
+            match pending.Pop() with
+            | :? int64 as n -> add (uint64 n)
+            // Zero and negative zero are equal.
+            | :? double as d -> add (if d = 0.0 then 0UL else uint64 (BitConverter.DoubleToInt64Bits d))
+            | :? string as s -> text s
+            | :? Data as d ->
+                add (uint64 d.Shape.ConstructorId)
+                add (uint64 d.Shape.Positions)
+                for label in d.Shape.Labels do text label
+                for field in d.Fields do pending.Push field
+            | :? (obj[]) as items ->
+                add (uint64 items.Length)
+                for item in items do pending.Push item
+            | other -> add (uint64 (other.GetHashCode()))
+        int64 result
+
     static member Equal(a: obj, b: obj) : obj = Operations.Bool(Operations.AreEqual(a, b))
     static member NotEqual(a: obj, b: obj) : obj = Operations.Bool(not (Operations.AreEqual(a, b)))
     static member Concat(a: obj, b: obj) : obj = boxed (String.Concat(a :?> string, b :?> string))
@@ -274,6 +307,8 @@ type NeedAttribute() =
 /// Converts arrays between i and .NET. Arrays are copied, because i values cannot change.
 type Conversions =
     static member ToClr(value: obj, target: Type) : obj =
+        if target = typeof<obj> then value
+        else
         match value with
         | :? int64 as n when target <> typeof<int64> -> Convert.ChangeType(n, target, Globalization.CultureInfo.InvariantCulture)
         | :? double as d when target = typeof<single> -> boxed (single d)
@@ -285,9 +320,18 @@ type Conversions =
             boxed result
         | _ -> value
 
+    /// A value of a type parameter, which is an i value already.
+    static member Opaque(value: objnull) : obj =
+        match value with
+        | null -> raise (ProgramStoppedException "A .NET member returned null.")
+        | v -> v
+
     static member FromClr(value: objnull) : obj =
         match value with
         | null -> raise (ProgramStoppedException "A .NET member returned null.")
+        // The arrays that are common need no reflection.
+        | :? (int64[]) as items -> boxed (Array.map (fun n -> Operations.Int n) items)
+        | :? (string[]) as items -> boxed (Array.map (fun (s: string) -> Conversions.Opaque s) items)
         | :? bool as b -> Operations.Bool b
         | :? int as n -> Operations.Int(int64 n)
         | :? int16 as n -> Operations.Int(int64 n)
@@ -307,6 +351,29 @@ type Conversions =
 /// A delegate that .NET code passes to i.
 and private DelegateFunction(target: Delegate) =
     inherit Function()
+
+    let result (value: objnull) : obj =
+        match value with
+        | :? (obj[]) as items -> boxed items
+        | other -> Conversions.FromClr other
+
+    override _.Apply0 services =
+        match target with
+        | :? Func<obj> as f -> result (f.Invoke())
+        | _ -> base.Apply0 services
+
+    override _.Apply1(a, services) =
+        match target with
+        | :? Func<obj, obj> as f -> result (f.Invoke a)
+        | :? Action<obj> as f ->
+            f.Invoke a
+            Operations.Unit
+        | _ -> base.Apply1(a, services)
+
+    override _.Apply2(a, b, services) =
+        match target with
+        | :? Func<obj, obj, obj> as f -> result (f.Invoke(a, b))
+        | _ -> base.Apply2(a, b, services)
 
     override _.Invoke(arguments, _) =
         let invoke = nonNull (target.GetType().GetMethod "Invoke")
@@ -334,203 +401,53 @@ module private Show =
             | _ -> result.Append c |> ignore
         result.Append('"').ToString()
 
-    let rec value (v: obj) : string =
-        match v with
-        | :? int64 as n -> n.ToString CultureInfo.InvariantCulture
-        | :? double as d ->
-            let text = d.ToString("R", CultureInfo.InvariantCulture)
-            if Double.IsFinite d && text.IndexOfAny([| '.'; 'E' |]) < 0 then text + ".0" else text
-        | :? string as s -> escape s
-        | :? (obj[]) as items -> "[" + String.Join(", ", Array.map value items) + "]"
-        | :? Data as data ->
-            let shape = data.Shape
-            let elements =
-                [ for i in 0 .. shape.Positions - 1 -> value data.Fields[i]
-                  for i in 0 .. shape.Labels.Length - 1 -> $"{shape.Labels[i]} = {value data.Fields[shape.Positions + i]}" ]
-            shape.Name + "(" + String.Join(", ", elements) + ")"
-        | :? Function -> "<function>"
-        | other -> other.ToString() |> Option.ofObj |> Option.defaultValue ""
+    /// A part of the result: a value to write, or text to write as it is.
+    [<Struct>]
+    type private Part =
+        | Value of item: obj
+        | Text of text: string
 
-// ---- control transfer [5.4] [5.5] ----
-
-type private EscapeException(tag: obj, value: obj) =
-    inherit Exception()
-    member _.Tag = tag
-    member _.Value = value
-
-/// Unwinds the thread of a coroutine whose continuation can never be resumed.
-type private AbandonedException() =
-    inherit Exception()
-
-type private Signal =
-    | Returned of obj
-    | Yielded of obj
-    | Failed of ExceptionDispatchInfo
-
-/// A coroutine runs on its own thread. Control moves between the thread and its resumer, never in parallel.
-[<Sealed; AllowNullLiteral>]
-type private Coroutine() =
-    [<ThreadStatic; DefaultValue>]
-    static val mutable private current: Coroutine
-
-    let toCoroutine = new SemaphoreSlim(0)
-    let toResumer = new SemaphoreSlim(0)
-    let mutable signal = Returned Operations.Unit
-    let mutable resumeValue: obj = Operations.Unit
-    let mutable abandoned = false
-
-    static member Current
-        with get () = Coroutine.current
-        and set v = Coroutine.current <- v
-
-    /// The coroutine that last resumed this one.
-    member val Parent: Coroutine = null with get, set
-
-    member _.Send(s: Signal) =
-        signal <- s
-        toResumer.Release() |> ignore
-
-    /// Blocks the resumer until the coroutine yields or ends.
-    member _.Receive() =
-        toResumer.Wait()
-        signal
-
-    member _.Resume(value: obj) =
-        resumeValue <- value
-        toCoroutine.Release() |> ignore
-
-    member _.Abandon() =
-        abandoned <- true
-        toCoroutine.Release() |> ignore
-
-    /// Blocks the coroutine until it is resumed.
-    member _.Suspend() =
-        toCoroutine.Wait()
-        if abandoned then raise (AbandonedException())
-        resumeValue
-
-/// A one-shot continuation. When it is collected without being resumed, the coroutine thread ends.
-type private Continuation(coroutine: Coroutine, drive: unit -> obj) =
-    inherit Function()
-    let mutable used = 0
-
-    override this.Invoke(arguments, _) =
-        if Interlocked.Exchange(&used, 1) <> 0 then
-            raise (ProgramStoppedException "A continuation can be resumed only once.")
-        GC.SuppressFinalize this
-        coroutine.Parent <- Coroutine.Current
-        coroutine.Resume arguments.Fields[0]
-        drive ()
-
-    override _.Finalize() =
-        if used = 0 then coroutine.Abandon()
-
-/// The functions that '@extern("i.name")' names.
-module private Intrinsics =
-    let private define (body: obj[] -> Services -> obj) : Function =
-        Lambda(Func<Data, Services, obj>(fun arguments services -> body arguments.Fields services))
-
-    let private call1 (f: obj) (services: Services) (a: obj) = (f :?> Function).Apply1(a, services)
-    let private call2 (f: obj) (services: Services) (a: obj) (b: obj) = (f :?> Function).Apply2(a, b, services)
-
-    let private items (v: obj) = v :?> obj[]
-    let private integer (v: obj) = v :?> int64
-
-    let private index (value: obj) (length: int) =
-        let i = integer value
-        if i < 0L || i >= int64 length then raise (ProgramStoppedException $"Index {i} is out of range.")
-        int i
-
-    /// escape(body, handle): runs body with an exit function. Calling it ends body, and handle receives the value.
-    let private escape (a: obj[]) (services: Services) =
-        let tag = obj ()
-        let exit = define (fun a _ -> raise (EscapeException(tag, a[0])))
-        try call1 a[0] services exit
-        with :? EscapeException as e when obj.ReferenceEquals(e.Tag, tag) -> call1 a[1] services e.Value
-
-    /// coroutine(body, done, wait): runs body until it pauses or returns.
-    let private coroutine (a: obj[]) (services: Services) =
-        let body, finished, waiting = a[0], a[1], a[2]
-        let self = Coroutine()
-        let pause =
-            define (fun a _ ->
-                let mutable c = Coroutine.Current
-                while not (isNull c) && not (obj.ReferenceEquals(c, self)) do c <- c.Parent
-                if isNull c then raise (ProgramStoppedException "'pause' was called outside its coroutine.")
-                self.Send(Yielded a[0])
-                self.Suspend())
-        let rec drive () : obj =
-            match self.Receive() with
-            | Returned value -> call1 finished services value
-            | Yielded value ->
-                let resume = Continuation(self, drive)
-                call2 waiting services value resume
-            | Failed error ->
-                error.Throw()
-                Operations.Unit
-        let run () =
-            Coroutine.Current <- self
-            try
-                try self.Send(Returned(call1 body services pause))
-                with
-                | :? AbandonedException -> ()
-                | e -> self.Send(Failed(ExceptionDispatchInfo.Capture e))
-            finally Coroutine.Current <- null
-        self.Parent <- Coroutine.Current
-        let thread = Thread(run, 16 * 1024 * 1024)
-        thread.IsBackground <- true
-        thread.Start()
-        drive ()
-
-    let private table =
-        dict [
-            "i.escape", define escape
-            "i.coroutine", define coroutine
-            "i.map", define (fun a sv -> boxed (items a[0] |> Array.map (call1 a[1] sv)))
-            "i.fold",
-            define (fun a sv ->
-                let mutable state = a[1]
-                for x in items a[0] do state <- call2 a[2] sv state x
-                state)
-            "i.length", define (fun a _ -> Operations.Int(int64 (items a[0]).Length))
-            "i.at", define (fun a _ -> let xs = items a[0] in xs[index a[1] xs.Length])
-            "i.append", define (fun a _ -> boxed (Array.append (items a[0]) (items a[1])))
-            "i.range",
-            define (fun a _ ->
-                let first, last = integer a[0], integer a[1]
-                if last <= first then boxed (Array.empty<obj>)
-                else
-                    if Checked.(-) last first > int64 Array.MaxLength then
-                        raise (ProgramStoppedException "The range is too long.")
-                    boxed (Array.init (int (last - first)) (fun i -> Operations.Int(first + int64 i))))
-            "i.slice",
-            define (fun a _ ->
-                let xs = items a[0]
-                let start = Math.Clamp(integer a[1], 0L, int64 xs.Length)
-                let count = Math.Clamp(integer a[2], 0L, int64 xs.Length - start)
-                boxed (Array.sub xs (int start) (int count)))
-            "i.show", define (fun a _ -> boxed (Show.value a[0]))
-            "i.print",
-            define (fun a _ ->
-                Console.WriteLine(a[0] :?> string)
-                Operations.Unit)
-            "i.text",
-            define (fun a _ -> boxed (String(items a[0] |> Array.map (fun c -> Checked.uint16 (integer c) |> char))))
-            "i.code", define (fun a _ -> boxed ((a[0] :?> string) |> Seq.map (fun c -> Operations.Int(int64 c)) |> Seq.toArray))
-            "i.to_int", define (fun a _ -> Operations.Int(Checked.int64 (a[0] :?> double)))
-            "i.to_float", define (fun a _ -> boxed (double (integer a[0])))
-        ]
-
-    let get name = table[name]
+    let value (root: obj) : string =
+        let result = StringBuilder()
+        let pending = Collections.Generic.Stack<Part>()
+        pending.Push(Value root)
+        /// Pushes the elements of data or of an array, so that they are written in order.
+        let enclose (opening: string) (closing: string) (count: int) (label: int -> string) (element: int -> obj) =
+            pending.Push(Text closing)
+            for i in count - 1 .. -1 .. 0 do
+                pending.Push(Value(element i))
+                pending.Push(Text(label i))
+                if i > 0 then pending.Push(Text ", ")
+            result.Append opening |> ignore
+        while pending.Count > 0 do
+            match pending.Pop() with
+            | Text text -> result.Append text |> ignore
+            | Value v ->
+                match v with
+                | :? int64 as n -> result.Append(n.ToString CultureInfo.InvariantCulture) |> ignore
+                | :? double as d ->
+                    let text = d.ToString("R", CultureInfo.InvariantCulture)
+                    result.Append text |> ignore
+                    if Double.IsFinite d && text.IndexOfAny([| '.'; 'E' |]) < 0 then result.Append ".0" |> ignore
+                | :? string as s -> result.Append(escape s) |> ignore
+                | :? (obj[]) as items -> enclose "[" "]" items.Length (fun _ -> "") (fun i -> items[i])
+                | :? Data as data ->
+                    let shape = data.Shape
+                    let label i = if i < shape.Positions then "" else shape.Labels[i - shape.Positions] + " = "
+                    enclose (shape.Name + "(") ")" shape.Count label (fun i -> data.Fields[i])
+                | :? Function -> result.Append "<function>" |> ignore
+                | other -> result.Append(other.ToString()) |> ignore
+        result.ToString()
 
 [<AbstractClass; Sealed>]
 type Runtime private () =
-    static member Intrinsic(name: string) : Function = Intrinsics.get name
-
     static member Panic() : Function =
         Lambda(Func<Data, Services, obj>(fun a _ -> Operations.Panic(a.Fields[0] :?> string)))
 
     static member Show(value: obj) : string = Show.value value
+
+    /// The arguments of the program, after its name. A host that runs a program in its own process sets them.
+    static member val Arguments: string[] = Array.skip 1 (Environment.GetCommandLineArgs()) with get, set
 
     /// The places in i source files at which an exception passed, innermost first.
     static member private Places(error: exn) : string list =

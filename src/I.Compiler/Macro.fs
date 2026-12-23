@@ -184,7 +184,6 @@ let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
             match node with
             | Lit _
             | Var _
-            | Extern _
             | External _
             | Bind _ -> node
             | Data items ->

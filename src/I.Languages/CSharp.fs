@@ -93,27 +93,32 @@ type CSharp() =
         member _.Compile(region, imports, references) =
             if imports |> List.exists (fun i -> Names.pascal i.Name = "I") then
                 failHere "6.4" "An i function named 'i' cannot be called from C#, because 'I' is the class of the i functions."
-            let signature = [ for i in imports -> $"%A{i}" ]
-            let id = Host.identifier ([ region.Path; string region.Line; region.Text ] @ signature @ references)
+            let id = Host.identifier region imports references
             let className = "Region" + id
-            let text, _ = CSharpSource.generate true region imports className
-            let metadata =
-                [ for path in Host.references references -> MetadataReference.CreateFromFile path :> MetadataReference ]
-            let compilation =
-                CSharpCompilation.Create(
-                    "i.csharp." + id,
-                    [ CSharpSyntaxTree.ParseText text ],
-                    metadata,
-                    CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel = OptimizationLevel.Release))
-            use stream = new MemoryStream()
-            let result = compilation.Emit stream
-            if not result.Success then
-                let error = result.Diagnostics |> Seq.find (fun d -> d.Severity = DiagnosticSeverity.Error)
-                let location = error.Location.GetMappedLineSpan()
-                let at = location.StartLinePosition
-                let line, column = if location.Path = region.Path then at.Line + 1, at.Character + 1 else region.Line, 1
-                raise (RegionError($"{error.Id}: {error.GetMessage Globalization.CultureInfo.InvariantCulture}", line, column))
-            Host.compiled (stream.ToArray()) className (not imports.IsEmpty)
+            let image = Host.image ("i.csharp." + id) (fun () -> CSharp.Emit(region, imports, references, id, className))
+            Host.compiled image className (not imports.IsEmpty)
+
+    static member private Emit
+        (region: Region, imports: ImportedFunction list, references: string list, id: string, className: string)
+        : byte[] =
+        let text, _ = CSharpSource.generate true region imports className
+        let metadata =
+            [ for path in Host.references references -> MetadataReference.CreateFromFile path :> MetadataReference ]
+        let compilation =
+            CSharpCompilation.Create(
+                "i.csharp." + id,
+                [ CSharpSyntaxTree.ParseText text ],
+                metadata,
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel = OptimizationLevel.Release))
+        use stream = new MemoryStream()
+        let result = compilation.Emit stream
+        if not result.Success then
+            let error = result.Diagnostics |> Seq.find (fun d -> d.Severity = DiagnosticSeverity.Error)
+            let location = error.Location.GetMappedLineSpan()
+            let at = location.StartLinePosition
+            let line, column = if location.Path = region.Path then at.Line + 1, at.Character + 1 else region.Line, 1
+            raise (RegionError($"{error.Id}: {error.GetMessage Globalization.CultureInfo.InvariantCulture}", line, column))
+        stream.ToArray()
 
     /// Opens the source of a region as a document of a workspace, and passes it with the position of the cursor.
     member private _.Edit

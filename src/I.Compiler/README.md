@@ -13,7 +13,7 @@
 | [`Emit.fs`](Emit.fs) | IL generation |
 | [`Macro.fs`](Macro.fs) | syntax as data, and expansion |
 | [`Compiler.fs`](Compiler.fs) | the pipeline that joins them |
-| [`Library.i`](Library.i) | the standard library |
+| [`../../std`](../../std) | the standard library, which is built into the compiler |
 
 This page follows the data: parsing, then types, then checking, then code generation, then the two features that
 reach outside (macros and .NET).
@@ -126,7 +126,7 @@ downward only, and it is only ever used to type a function or data that could no
 
 ### Where an input type comes from
 
-- **From outside.** In `array.map(numbers, (n) { n + 1 })`, the signature of `map` says what `n` is. `Cases`
+- **From outside.** In `arrays.map(numbers, (n) { n + 1 })`, the signature of `map` says what `n` is. `Cases`
   checks each branch against the expected input.
 - **From inside.** In `area = (#Circle(radius = r)) {...}`, nothing outside says anything, so `Heads` reads the
   patterns.
@@ -242,12 +242,14 @@ to delegates, and nominal data types to the classes that [`Records.fs`](Records.
 
 ## The pipeline
 
-[`Compiler.fs`](Compiler.fs) joins the stages. One idea there is worth stealing: the predefined types, the standard
-library, and your files are nested blocks of **one expression**.
+[`Compiler.fs`](Compiler.fs) joins the stages. One idea there is worth stealing: the standard library is not special.
+It is a package of modules that the linker joins with yours, checked by the same checker, reaching .NET through the
+same regions:
 
 ```
-{ predefined; { library; { your files; main() } } }
+{ predefined; { modules of the library; your modules; main() } }
 ```
 
-So the library needs no import mechanism, your names can shadow library names by the ordinary scoping rule, and the
-library is checked by the same checker as your code.
+A module imports what [`std/prelude`](../../std/src/prelude.i) imports without writing it. The front end adds only the
+items that the module mentions, so a program pays for the modules that it uses: `print("hello")` links `io` and
+`options`. Each region is compiled once and cached.

@@ -7,6 +7,13 @@ splits files and checks types; a language only turns a region into .NET methods,
 - it receives the text, the functions that the region can call with their .NET signatures, and the references;
 - it returns the public static methods that the region exports, and a method that receives the i functions.
 
+A region can export generic methods. The compiler instantiates them with `Object`, which is what every i value is, so
+a generic method receives i values and arrays as they are.
+
+A region is compiled once. [`Host.fs`](Host.fs) keeps the assembly under a name that is the hash of everything that
+decides it: the text, the place, the functions that it calls, the references, and the builds of the compiler. The
+cache is in the local application data directory, or where `I_CACHE` says; deleting it is always safe.
+
 The i functions arrive as delegates, so the generated assembly does not reference the assembly of the program. A
 generic i function arrives as a delegate over `Object`, and the language writes a generic method around it that
 converts the result. A need is a parameter marked `I.Runtime.NeedAttribute`. The classes of nominal types are declared

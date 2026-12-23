@@ -16,6 +16,7 @@ main = () {
 - **Types are sets of values.** Unions need no declaration, and missing cases are reported by name.
 - **Functions state what they need.** Dependencies and failures are inferred and checked.
 - **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.
+- **The standard library has no privileges.** [`std`](std) is i and C#, written as you would write them.
 - **Macros are functions** from syntax to syntax.
 - **C#, F#, and HTML can be written inline**, after a divider line. See [`examples/regions.i`](examples/regions.i).
 - **Files are modules.** A project is an `i.toml` file and a `src` directory.
@@ -47,6 +48,7 @@ Run the tests with `dotnet test`.
 | Read | For |
 |---|---|
 | [`examples/`](examples) | the language by example |
+| [`std/`](std) | the standard library |
 | [`SPEC.md`](SPEC.md) | the specification |
 | [`src/README.md`](src/README.md) | how the implementation works, written to be learned from |
 | [`editors/vscode`](editors/vscode) | the Visual Studio Code extension, a client of `i lsp` |
@@ -57,8 +59,7 @@ Run the tests with `dotnet test`.
 - Values are boxed. i is meant to be fast enough, not the fastest.
 - Each live coroutine uses a thread.
 - Dependencies between packages are directories on the same computer.
-- Foreign regions cannot export generic methods, and unions do not cross to .NET.
-- A program cannot yet be given command-line arguments by `i run`.
+- Unions do not cross to .NET.
 - The compiler stops at the first error.
 
 ## License

@@ -19,7 +19,7 @@ power = (base : #Syntax, exponent : #Syntax) {
 unroll = (base : #Syntax, n : Int) -> #Syntax {
 	n == 1 |> (#True()) { base } & (#False()) { `{ ~base * ~{ unroll(base, n - 1) } } }
 }
-number = (digits : String) { array.fold(text.codes(digits), 0, (total, c) { total * 10 + c - 48 }) }
+number = (digits : String) { arrays.fold(strings.codes(digits), 0, (total, c) { total * 10 + c - 48 }) }
 
 main = () {
 	@unless(1 > 2, print("1 is not greater than 2"))

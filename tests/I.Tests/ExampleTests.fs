@@ -75,7 +75,8 @@ let ``An example behaves as the specification says`` (index: int, name: string) 
         let result = Compiler.check harness sources
         let checker = Check.Checker(result.Algebra, Check.Facts())
         for m in Regex.Matches(example.Source, @"(?m)^//: (\w+) : (.*)$") do
-            let expected = checker.Type(Parser.parseType (m.Groups[2].Value.TrimEnd()), result.Scope)
+            let written = result.Resolve(Parser.parseType (m.Groups[2].Value.TrimEnd()))
+            let expected = checker.Type(written, result.Scope)
             let actual = result.Scope.Names[m.Groups[1].Value]
             Assert.True(result.Algebra.Same(actual, expected), $"{m.Groups[1].Value} : {result.Algebra.Show actual}")
     | Stops message ->

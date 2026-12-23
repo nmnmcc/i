@@ -513,8 +513,6 @@ primaryRef.Value <-
         let arguments = (sym "(" >>. items ")" expression) <|> reject "7.1" p "A macro invocation requires '('."
         name .>>. arguments
         >>= function
-            | "extern", [ Expr(_, Lit(LStr target)) ] -> preturn (Expr(p, Extern target))
-            | "extern", _ -> reject "6.1" p "'@extern' requires one string literal."
             | name, arguments -> preturn (Expr(p, Macro(name, arguments)))
     let template p =                                                                   // [7.2]
         sym "`" >>. quoted 1 >>. primary .>> quoted -1 |>> fun t -> Expr(p, Quote t)

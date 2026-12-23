@@ -103,7 +103,6 @@ let rec private expression (scope: Scope) (Expr(p, node) as e) : Expr =
     let at node = Expr(p, node)
     match node with
     | Lit _
-    | Extern _
     | External _
     | Bind _ -> e
     | Var v -> at (Var(find scope.Values scope.Bound v))
@@ -192,20 +191,52 @@ let private order (modules: ModuleSource list) : ModuleSource list =
     List.iter (visit []) modules
     List.ofSeq result
 
+/// Adds the imports of the prelude that a module uses, given the names that occur in its text. A definition or an
+/// import of the module hides an item of the prelude.
+let withPrelude (prelude: Import list) (used: Set<string>) (m: ModuleSource) : ModuleSource =
+    let values, types = definitions m.File.Statements
+    let aliasOf (import: Import) = defaultArg import.Alias (Seq.last (import.Path.Split '/'))
+    let taken =
+        Set.unionMany
+            [ values
+              types
+              set [ for import in m.File.Imports do
+                        yield aliasOf import
+                        yield! import.Names ] ]
+    let added =
+        [ for import in prelude do
+              let alias = aliasOf import
+              let names = import.Names |> List.filter (fun n -> used.Contains n && not (taken.Contains n))
+              let aliased = used.Contains alias && not (taken.Contains alias)
+              if aliased || not names.IsEmpty then
+                  // A name that no source can write, when the module uses the alias for something else.
+                  let alias = if aliased then alias else "%" + alias
+                  yield { import with Names = names; Alias = Some alias } ]
+    { m with File = { m.File with Imports = m.File.Imports @ added } }
+
 /// The foreign regions of a module, compiled: the names that they define, and how to place their statements.
 type Woven =
     { Names: Set<string>
       Place: Stmt list -> Stmt list }
 
-/// Compiles the regions of a module, given its number, the statements of the modules before it, its own resolved
+/// Compiles the regions of a module, given its path, the statements of the modules before it, its own resolved
 /// statements, the names that can be visible to a region, and the renaming of its names.
-type Weave = int -> Stmt list -> Stmt list -> (string * string) list -> (string -> string) -> Woven
+type Weave = string -> Stmt list -> Stmt list -> (string * string) list -> (string -> string) -> Woven
 
-/// Returns the statements of the program, and the internal name of each module's top-level names.
-let link (weave: Weave) (modules: ModuleSource list) : Stmt list * Map<string, string -> string> =
+/// The names of a module after linking.
+type Linked =
+    { /// The internal name of a name that the module defines.
+      Rename: string -> string
+      /// A type as the module writes it, with internal names.
+      Resolve: TypeX -> TypeX }
+
+/// Returns the statements of the program, and the names of each module. The names of a program that is one file,
+/// whose module path is empty, do not change.
+let link (weave: Weave) (modules: ModuleSource list) : Stmt list * Map<string, Linked> =
     let surfaces = System.Collections.Generic.Dictionary<string, Surface>()
     let numbers = dict [ for i, m in List.indexed modules -> m.Module, i ]
-    let rename (path: string) (name: string) = $"{name}{separator}{numbers[path]}"
+    let rename (path: string) (name: string) = if path = "" then name else $"{name}{separator}{numbers[path]}"
+    let linked = System.Collections.Generic.Dictionary<string, Linked>()
     let program = System.Collections.Generic.List<Stmt>()
     for m in order modules do
               let values, types = definitions m.File.Statements
@@ -236,7 +267,7 @@ let link (weave: Weave) (modules: ModuleSource list) : Stmt list * Map<string, s
                       type' |> Option.iter (fun t -> scope <- { scope with Types = scope.Types.Add(name, t) })
               let resolve (scope: Scope) = [ for s in m.File.Statements -> statement scope (rename m.Module) s ]
               let woven =
-                  weave numbers[m.Module] (List.ofSeq program) (resolve scope) (Map.toList scope.Values) (rename m.Module)
+                  weave m.Module (List.ofSeq program) (resolve scope) (Map.toList scope.Values) (rename m.Module)
               let values = Set.union values woven.Names
               scope <-
                   { scope with
@@ -255,5 +286,7 @@ let link (weave: Weave) (modules: ModuleSource list) : Stmt list * Map<string, s
                       surface <- { surface with Values = surface.Values.Add(name, rename m.Module name) }
                   else fail "3.14" export.Pos $"'{name}' is not defined in this module."
               surfaces[m.Module] <- surface
+              let final = scope
+              linked[m.Module] <- { Rename = rename m.Module; Resolve = typeX final }
               program.AddRange(woven.Place(resolve scope))
-    List.ofSeq program, Map [ for m in modules -> m.Module, rename m.Module ]
+    List.ofSeq program, Map [ for pair in linked -> pair.Key, pair.Value ]

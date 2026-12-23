@@ -8,11 +8,6 @@ open System
 open System.Collections.Generic
 open I.Compiler
 
-/// The intrinsics of the runtime library that '@extern' can name.
-let intrinsics =
-    set [ "i.coroutine"; "i.escape"; "i.map"; "i.fold"; "i.length"; "i.at"; "i.append"; "i.range"; "i.slice"
-          "i.show"; "i.text"; "i.code"; "i.to_int"; "i.to_float"; "i.print" ]
-
 /// A pattern whose types and constructors are resolved.
 type Pat =
     { Pos: Pos
@@ -36,7 +31,7 @@ type Facts() =
     member val TypeDefs = Dictionary<Stmt, Def>(HashIdentity.Reference)
     /// The services that a branch receives.
     member val Services = Dictionary<Branch, (string * Def) list>(HashIdentity.Reference)
-    member val Externs = Dictionary<Expr, Interop.Binding>(HashIdentity.Reference)
+    member val Externs = Dictionary<Expr, Interop.Method>(HashIdentity.Reference)
     /// The i functions that each 'Bind' passes to a region, converted to delegates.
     member val Binds = Dictionary<Expr, Interop.Marshal list>(HashIdentity.Reference)
     /// The nominal type of each class that a region uses, with its fields.
@@ -570,7 +565,6 @@ type Checker(algebra: Algebra, facts: Facts) =
             x.Build(items, types, pos), need
         | Give(body, services) -> x.Give(body, services, env, hint, pos)
         | Call(f, argument) -> x.Invoke(f, argument, env, hint, pos)
-        | Extern target -> x.Extern(e, target, hint, pos), noNeed
         | External method' -> x.ForeignMethod(e, method', env, pos), noNeed
         | Bind(method', functions) -> x.BindFunctions(e, method', functions, env, pos), noNeed
         | Quote _
@@ -811,7 +805,7 @@ type Checker(algebra: Algebra, facts: Facts) =
             | _ -> fail "6.2" pos "The parameters of a function that crosses to .NET must be positional."
         | _ -> fail "6.2" pos "A function that crosses to .NET cannot have type parameters or needs."
 
-    member private x.TypeOfShape(shape: Interop.Shape, env: Env) : Ty =
+    member private x.TypeOfShape(shape: Interop.Shape, env: Env, parameters: Map<string, Var>) : Ty =
         match shape with
         | Interop.SInt -> tInt
         | Interop.SFloat -> tFloat
@@ -821,7 +815,8 @@ type Checker(algebra: Algebra, facts: Facts) =
             | Some(Builtin t) -> t
             | _ -> failwith "The prelude does not define Bool."
         | Interop.SUnit -> unitType
-        | Interop.SArray e -> ArrayOf(x.TypeOfShape(e, env))
+        | Interop.SArray e -> ArrayOf(x.TypeOfShape(e, env, parameters))
+        | Interop.SParam name -> TVar parameters[name]
         | Interop.SForeign name -> Foreign name
         | Interop.SRecord name ->
             match env.TryType name with
@@ -829,8 +824,10 @@ type Checker(algebra: Algebra, facts: Facts) =
             | _ -> failwith $"The type '{name}' is not in scope."
         | Interop.SFunction(arguments, result) ->
             let input =
-                data [ for i in 0 .. arguments.Length - 1 -> KPos i ] [ for a in arguments -> x.TypeOfShape(a, env) ]
-            FunctionType([], [ { Input = input; Needs = noNeed; Output = x.TypeOfShape(result, env) } ])
+                data
+                    [ for i in 0 .. arguments.Length - 1 -> KPos i ]
+                    [ for a in arguments -> x.TypeOfShape(a, env, parameters) ]
+            FunctionType([], [ { Input = input; Needs = noNeed; Output = x.TypeOfShape(result, env, parameters) } ])
 
     /// Records how to convert each class in a .NET type, which nominal types in scope stand for.
     member private x.UseClasses(clr: Type, env: Env, pos: Pos) : unit =
@@ -862,6 +859,17 @@ type Checker(algebra: Algebra, facts: Facts) =
 
     /// The type of a method of a foreign region follows from its signature [6.4].
     member private x.ForeignMethod(e: Expr, method': Reflection.MethodInfo, env: Env, pos: Pos) : Ty =
+        let generics =
+            if method'.IsGenericMethodDefinition then List.ofArray (method'.GetGenericArguments()) else []
+        for t in generics do
+            let special =
+                t.GenericParameterAttributes &&& Reflection.GenericParameterAttributes.SpecialConstraintMask
+            if t.GetGenericParameterConstraints().Length > 0 || special <> Reflection.GenericParameterAttributes.None then
+                fail "6.4" pos $"'{method'.Name}' constrains its type parameter '{t.Name}', which i cannot satisfy."
+        // Every i value is an 'Object', so one instance of a generic method serves every type.
+        let called =
+            if generics.IsEmpty then method'
+            else method'.MakeGenericMethod(Array.create generics.Length typeof<obj>)
         let shape (t: Type) =
             match Interop.shapeOf t with
             | Some s ->
@@ -880,14 +888,26 @@ type Checker(algebra: Algebra, facts: Facts) =
                   | Interop.SRecord _ -> yield fst facts.Records[p.ParameterType], p.ParameterType
                   | _ -> fail "6.4" pos $"The need '{p.Name}' of '{method'.Name}' must be a nominal type." ]
         if (List.distinctBy fst services).Length < services.Length then fail "4.6" pos "A service is listed twice."
-        match Interop.foreign method' arguments (List.map snd services) result with
+        match Interop.foreign called arguments (List.map snd services) result with
         | Some binding -> facts.Externs[e] <- binding
         | None -> fail "6.4" pos $"'{method'.Name}' has a signature that i cannot call."
-        match x.TypeOfShape(Interop.SFunction(arguments, result), env) with
-        | FunctionType(bound, [ signature ]) ->
-            let need = needOf [ for d, _ in services -> d, App(d, []) ] Set.empty
-            FunctionType(bound, [ { signature with Needs = need } ])
-        | t -> t
+        let typeParameters =
+            Map [ for t in generics -> t.Name, { Var.Create(Names.pascal t.Name) with Kind = Some TypeKind } ]
+        // A function that the region receives keeps its services, and the region calls it with those of the call.
+        let passed =
+            if not (arguments |> List.exists (function Interop.SFunction _ -> true | _ -> false)) then None
+            else
+                Some { Var.Create "N" with Kind = Some NeedKind; Lacks = set (List.map fst services) }
+        let variables = match passed with Some v -> Set.singleton v | None -> Set.empty
+        let parameterType (s: Interop.Shape) =
+            match x.TypeOfShape(s, env, typeParameters), s with
+            | FunctionType(bound, [ signature ]), Interop.SFunction _ ->
+                FunctionType(bound, [ { signature with Needs = needOf [] variables } ])
+            | t, _ -> t
+        let input = data [ for i in 0 .. arguments.Length - 1 -> KPos i ] (List.map parameterType arguments)
+        let need = needOf [ for d, _ in services -> d, App(d, []) ] variables
+        let bound = [ for pair in typeParameters -> pair.Value ] @ Option.toList passed
+        FunctionType(bound, [ { Input = input; Needs = need; Output = x.TypeOfShape(result, env, typeParameters) } ])
 
     /// Converts each i function to the delegate that the region expects. The compiler chose the delegate types from
     /// the types of the functions, so they are not checked again.
@@ -964,16 +984,6 @@ type Checker(algebra: Algebra, facts: Facts) =
                 | _ -> None
             | _ -> None
         with CompileError _ -> None
-
-    /// The type of an intrinsic is the written type [6.1].
-    member private x.Extern(e: Expr, target: string, hint: Ty option, pos: Pos) : Ty =
-        let written =
-            match hint with
-            | Some t when not (hasFlexible t) -> t
-            | _ -> fail "6.1" pos "'@extern' needs a written type, as in 'name : Type = @extern(\"i.name\")'."
-        if not (intrinsics.Contains target) then fail "6.1" pos $"'{target}' is not a runtime intrinsic."
-        facts.Externs[e] <- Interop.Intrinsic target
-        written
 
     // ---- blocks [3.10] [3.11] [4.11] [4.12] ----
 

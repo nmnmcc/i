@@ -226,7 +226,7 @@ the right denote the predefined ones of Section 4.15, regardless of definitions 
 | `a \|> f`, where `f` does not end with a call | `f(a)` |
 
 After expansion there are nine kinds of expression: literal, name, data, array, call, function, block, key access,
-and provision (`e <- s`). Section 6 adds external definitions.
+and provision (`e <- s`). Section 6 adds foreign regions, whose exports are definitions.
 
 ### 3.10.  Names
 
@@ -262,7 +262,8 @@ A module can import modules of its own package and of the packages that its pack
 import one another in a circle. A module is evaluated after the modules that it imports. The entry point (Section
 5.1) is in the module `main` of the package of the program.
 
-A program that is one file is not a module of a package, and it has no imports or exports.
+A program that is one file is a module without a path. It can import modules of the standard library, and its exports
+have no effect.
 
 ### 3.14.  Imports and Exports
 
@@ -286,6 +287,11 @@ of the module named `m`, as a value, as a type, or as a constructor in a pattern
 A top-level name that is not exported can only be used in its module. `#T` exports the nominal type, so that other
 modules cannot construct it or match it with a pattern. `#T(..)` also exports the constructor. Importing a name that
 the module does not export is an error.
+
+The **standard library** is the package `std`, which every package depends on; a package cannot have that name. A
+module of a program also imports what the module `std/prelude` imports, as if it wrote these imports, with two
+differences: an item that the module defines or imports itself is not imported, and nothing is imported that the module
+does not mention. A definition in a module therefore hides a name of the library.
 
 ## 4.  Types
 
@@ -556,7 +562,8 @@ negation     : (Int) -> Int & (Float) -> Float
 panic        : (String) -> Never
 ```
 
-There are also the types `Int`, `Float`, `String`, `Never`, and `Array(A)`. Everything else is in the library.
+There are also the types `Int`, `Float`, `String`, `Never`, and `Array(A)`. Everything else is in the standard library
+(Section 3.14), which is written in i and in foreign regions.
 
 ## 5.  Execution
 
@@ -564,9 +571,6 @@ There are also the types `Int`, `Float`, `String`, `Never`, and `Array(A)`. Ever
 
 If a file defines `main` at the top level, running the program evaluates the definitions in order and then calls
 `main`. Its type MUST be `() -> ()` or `() -> Int`; an `Int` result is the exit status. It MUST NOT have needs.
-
-The files of a program form one block. The standard library is a block that encloses it, so a definition in a file
-hides a library definition of the same name.
 
 ### 5.2.  Evaluation
 
@@ -585,14 +589,16 @@ The program MUST terminate with a nonzero status, and no i code can intervene, w
 - `Int` arithmetic overflows, or an integer is divided by zero;
 - `panic` is called;
 - a .NET member throws an exception or returns null;
-- a primitive accesses an array out of range;
+- an array or a string is accessed outside its range, or a function of the standard library cannot do what its
+  documentation says it does;
 - a continuation is misused (Section 5.4).
 
 Exhausting the stack also terminates the program.
 
 ### 5.4.  Coroutines
 
-There is one primitive for transferring control: a one-shot coroutine. The library defines it as follows.
+There is one primitive for transferring control: a one-shot coroutine. The module `std/coroutines` defines it as
+follows.
 
 ```
 #Done(A) = (A)
@@ -622,19 +628,15 @@ catch : <A, E, N>(() <- (..N, #Fail(E)) -> A) <- (..N) -> #Ok(A) | #Error(E)
 
 `raise(e)` calls the `#Fail` service of the caller. `catch(body)` provides a `#Fail` service whose `raise` abandons
 `body` and returns `#Error(e)`; if `body` returns `a`, the result is `#Ok(a)`. The behavior of `catch` MUST be that of
-`start` with a `pause` that is never resumed.
+`start` with a `pause` that is never resumed. A `#Fail` service of a `catch` that has returned terminates the program
+when it is called.
 
 ## 6.  Interoperation with .NET
 
-### 6.1.  External Definitions
+### 6.1.  Access to .NET
 
-`@extern("i.name")` denotes a primitive of the runtime. It MUST be the right side of a binding with a written type,
-which is its type. The implementation does not infer it. External definitions are reserved for the standard library.
-A program reaches .NET through foreign regions (Section 6.4).
-
-```
-length : <A>(Array(A)) -> Int = @extern("i.length")
-```
+A program reaches .NET only through foreign regions (Section 6.4). i has no other form of external definition, and the
+standard library uses none: it is a package like any other, with the same regions that a program can write.
 
 ### 6.2.  Types
 
@@ -649,6 +651,7 @@ Values that cross to .NET have these types:
 | `()` as a result | `void` |
 | `Array(T)` | `T[]`, copied in both directions |
 | a .NET type (Section 6.3) | that type |
+| a type parameter of an exported function (Section 6.4) | a type parameter of the method |
 
 Other integer types, `Single`, and generic types have no i equivalent.
 
@@ -688,14 +691,14 @@ A region calls the i functions as members of `I`, such as `I.HttpGet()` in C# an
 names hide no name of .NET. C# cannot call a function named `i`.
 
 The type of an exported function follows from its .NET signature. A language MUST report an exported function that is
-overloaded, generic, or of an unsupported type. A region can call a function that a definition above it binds. Such a
+overloaded or of an unsupported type. A region can call a function that a definition above it binds. Such a
 region cannot call a macro, and a macro cannot call a region.
 
 Types correspond as follows, in addition to the table of Section 6.2:
 
 | i | .NET |
 |---|---|
-| a function without needs or labels | a delegate, such as `Func` or `Action` |
+| a function without labels | a delegate, such as `Func` or `Action` |
 | a nominal data type without type parameters, `#T = (label = X, ...)` | a class `T` with a public field for each label, and a constructor that takes them in order |
 | the need of a nominal type `#T` | a last parameter of the class `T`, marked `Need` |
 
@@ -709,6 +712,20 @@ services for `N`. A function whose type has no .NET signature cannot be called.
 
 An exported function has the needs that its `Need` parameters state. They MUST come last, and each MUST be the class
 of a nominal type, so the caller provides them as for any function.
+
+An exported method can be generic. Its type parameters are the type parameters of the function, and they MUST NOT have
+constraints. A value of such a type crosses unchanged, and so does an array of them: the method receives the array of
+i, which it MUST NOT change.
+
+A function that an exported method receives can have needs. The exported function has them too, as `..N`, and the
+method calls what it receives with the services of its own call. In this example, `change` can raise:
+
+```
+--- C#
+public static B[] Map<A, B>(A[] items, System.Func<A, B> change) => ...
+--- i
+// map : <A, B, N>(Array(A), (A) <- (..N) -> B) <- (..N) -> Array(B)
+```
 
 `raise` and coroutines unwind the stack with .NET exceptions. A region that catches every exception intercepts them,
 so it SHOULD rethrow the exceptions that it does not handle.

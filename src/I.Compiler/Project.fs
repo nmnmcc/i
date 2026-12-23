@@ -57,6 +57,7 @@ let load (directory: string) : Project =
             | _ -> error path "'name' is required."
         if not (Regex.IsMatch(name, "^[a-z][A-Za-z0-9_]*$")) then
             error path $"'{name}' is not a valid package name. A name starts with a lowercase letter."
+        if name = "std" then error path "The name 'std' is that of the standard library."
         match expected with
         | Some e when e <> name -> error path $"The package is named '{name}', but the dependency is named '{e}'."
         | _ -> ()

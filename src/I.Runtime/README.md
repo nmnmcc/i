@@ -68,7 +68,14 @@ Notice that the list is passed by the **caller**. A function value does not reme
 available where it was written. Compare a closure, which does remember the variables around it. i has both, and they
 are deliberately different.
 
-## Pausing a function
+## What is not here
+
+Arrays, strings, files, `raise`, and coroutines are the business of the [standard library](../../std), which reaches
+.NET through C# regions like any program. The runtime holds only what compiled code itself needs: values, functions,
+services, the operators, `show`, hashing, and the conversions at the boundary of a region. A good test of a language
+design is how short that list can be.
+
+### Pausing a function
 
 `start(body)` must let `body` stop in the middle, at any depth of calls, and continue later. .NET has no
 continuations, so there are two honest choices:
@@ -76,22 +83,23 @@ continuations, so there are two honest choices:
 1. rewrite every function that might pause into a state machine, as `async` methods are rewritten; or
 2. give the paused code its own stack, which is what a thread is.
 
-The first is faster and changes the whole code generator. This runtime takes the second: about eighty lines.
+The first is faster and changes the whole code generator. The library takes the second, in
+[`std/coroutines`](../../std/src/coroutines.i): about a hundred lines of C#.
 
-A `Coroutine` owns two semaphores, one to wake itself and one to wake whoever resumed it. Control is handed back and
+A coroutine owns two semaphores, one to wake itself and one to wake whoever resumed it. Control is handed back and
 forth like a baton, so only one of the two threads ever runs:
 
 ```
 resumer                          coroutine thread
 ───────                          ────────────────
 start ──────────────────────────► run body
-Receive() (blocked)                 │
-                                    │ pause(o): Send(Yielded o); Suspend()
+Wait() (blocked)                    │
+                                    │ pause(o): signal; wait
 ◄──────────────────────────────────┘
 returns #Wait(o, resume)          (blocked)
 resume(i) ──────────────────────► pause returns i, body continues
-Receive() (blocked)                 │
-                                    │ body returns a: Send(Returned a)
+Wait() (blocked)                    │
+                                    │ body returns a: signal
 ◄──────────────────────────────────┘
 returns #Done(a)
 ```
@@ -104,18 +112,12 @@ Four details make it correct:
   own coroutine is not on it, it was called from outside, and the program stops.
 - **Failures.** An exception on the coroutine thread is captured and rethrown by the resumer, so a `raise` crosses
   coroutines like any call.
-- **Abandonment.** A `#Wait` that is never resumed would leave a thread blocked forever. The continuation has a
+- **Abandonment.** A `#Wait` that is never resumed would leave a thread blocked forever. What `resume` holds has a
   finalizer: when the garbage collector finds it unreachable, it wakes the thread with an exception that unwinds it.
-  In a test, creating and abandoning 100,000 coroutines took about 6 seconds, roughly 60 microseconds each.
 
-`catch` does not need any of this. Its continuation is never resumed, so `i.escape` implements it as a .NET
-exception with a unique tag: much cheaper, and indistinguishable from the outside.
-
-## Primitives
-
-`Intrinsics` is a table of the functions that the standard library reaches with `@extern("i.name")`: array
-operations, `show`, text conversion, and the two control primitives. Everything else in the library is written in
-i, in [`Library.i`](../I.Compiler/Library.i). A good test of a language design is how short that table can be.
+`catch` does not need any of this. Its continuation is never resumed, so
+[`std/failures`](../../std/src/failures.i) implements it as a .NET exception with a unique tag: much cheaper, and
+indistinguishable from the outside.
 
 ## Stopping
 

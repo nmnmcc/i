@@ -482,13 +482,6 @@ type private Emitter
             finish ()
         | Call(Expr(_, Fn([], branches)), argument) -> x.EmitMatch(ctx, tail, branches, argument)
         | Call(f, argument) -> x.EmitCall(ctx, tail, pos, f, argument)
-        | Extern _ ->
-            match facts.Externs[e] with
-            | Interop.Intrinsic n ->
-                il.Emit(OpCodes.Ldstr, n)
-                il.Emit(OpCodes.Call, Member.method' typeof<Runtime> "Intrinsic")
-                finish ()
-            | Interop.Call _ -> failwith "A method of a region is not an intrinsic."
         | External _ ->
             let shell = x.Declare(ctx, None, false, e)
             x.Define(ctx, shell)
@@ -497,7 +490,7 @@ type private Emitter
         | Bind(method', functions) ->
             for function', marshal in List.zip functions facts.Binds[e] do
                 value function'
-                x.ToClr(il, marshal)
+                x.ToClr(il, marshal, None)
             il.Emit(OpCodes.Call, method')
             il.Emit(OpCodes.Call, Member.getter typeof<Operations> "Unit")
             finish ()
@@ -667,10 +660,7 @@ type private Emitter
         let arity =
             match source with
             | Expr(_, Fn(_, branches)) -> arityOf branches
-            | Expr(_, External _) ->
-                match facts.Externs[source] with
-                | Interop.Call m -> Some m.Parameters.Length
-                | Interop.Intrinsic _ -> failwith "A method of a region is not an intrinsic."
+            | Expr(_, External _) -> Some facts.Externs[source].Parameters.Length
             | _ -> invalidArg "source" "The expression is not a function."
         let direct =
             arity
@@ -764,21 +754,21 @@ type private Emitter
     /// Calls the method of a foreign region [6.4].
     member private x.EmitExternal(ctx: Ctx, source: Expr, arguments: Loc[]) =
         let il = ctx.IL
-        match facts.Externs[source] with
-        | Interop.Call m ->
-            for i, marshal in List.indexed m.Parameters do
-                load ctx arguments[i]
-                x.ToClr(il, marshal)
-            for service in m.Services do
-                let d, _ = facts.Records[service]
-                load ctx ctx.Services
-                ldint il (constructorId (Some d))
-                il.Emit(OpCodes.Call, Member.method' typeof<Services> "Find")
-                x.ToClr(il, Interop.MRecord service)
-            il.Emit(OpCodes.Call, m.Method)
-            x.FromClr(il, m.Result, m.Method.ReturnType)
-            il.Emit OpCodes.Ret
-        | Interop.Intrinsic _ -> failwith "A method of a region is not an intrinsic."
+        let m = facts.Externs[source]
+        // A function that the region receives runs with the services of this call.
+        let services () = load ctx ctx.Services
+        for i, marshal in List.indexed m.Parameters do
+            load ctx arguments[i]
+            x.ToClr(il, marshal, Some services)
+        for service in m.Services do
+            let d, _ = facts.Records[service]
+            load ctx ctx.Services
+            ldint il (constructorId (Some d))
+            il.Emit(OpCodes.Call, Member.method' typeof<Services> "Find")
+            x.ToClr(il, Interop.MRecord service, None)
+        il.Emit(OpCodes.Call, m.Method)
+        x.FromClr(il, m.Result, m.Method.ReturnType)
+        il.Emit OpCodes.Ret
 
     // ---- blocks [3.10] [3.11] ----
 
@@ -919,7 +909,8 @@ type private Emitter
 
     // ---- .NET [6.4] ----
 
-    member private x.ToClr(il: ILGenerator, marshal: Interop.Marshal) =
+    /// Converts the i value on the stack. 'services' pushes the services that a converted function runs with.
+    member private x.ToClr(il: ILGenerator, marshal: Interop.Marshal, services: (unit -> unit) option) =
         match marshal with
         | Interop.MInt -> il.Emit(OpCodes.Unbox_Any, typeof<int64>)
         | Interop.MFloat -> il.Emit(OpCodes.Unbox_Any, typeof<double>)
@@ -942,12 +933,13 @@ type private Emitter
                 il.Emit(OpCodes.Callvirt, Member.getter typeof<Data> "Fields")
                 ldint il index
                 il.Emit OpCodes.Ldelem_Ref
-                x.ToClr(il, toClr)
+                x.ToClr(il, toClr, services)
             il.Emit(OpCodes.Newobj, nonNull (Array.exactlyOne (clr.GetConstructors())))
         | Interop.MFunction(delegateType, parameters, result, needs) ->
             // A class that holds the i function. Its method is the target of the delegate.
             let t = newClass "Callback" typeof<obj>
             let target = t.DefineField("function", typeof<Function>, FieldAttributes.Public)
+            let captured = t.DefineField("services", typeof<Services>, FieldAttributes.Public)
             let constructor = t.DefineDefaultConstructor MethodAttributes.Public
             let invoke = nonNull (delegateType.GetMethod "Invoke")
             let types = [| for p in invoke.GetParameters() -> p.ParameterType |]
@@ -960,14 +952,18 @@ type private Emitter
                 body.Emit(OpCodes.Ldarg, int16 (i + 1))
                 x.FromClr(body, parameters[i], types[i])
             let arguments = types.Length - needs
-            newData inner (shape None [ for i in 0 .. arguments - 1 -> KPos i ]) arguments argument
-            if needs = 0 then body.Emit OpCodes.Ldnull
-            else
-                body.Emit OpCodes.Ldnull
+            // Up to three arguments are passed as they are, without a data value.
+            let direct = arguments < applies.Length
+            if direct then
+                for i in 0 .. arguments - 1 do argument i
+            else newData inner (shape None [ for i in 0 .. arguments - 1 -> KPos i ]) arguments argument
+            body.Emit OpCodes.Ldarg_0
+            body.Emit(OpCodes.Ldfld, captured)
+            if needs > 0 then
                 newData inner (shape None [ for i in 0 .. needs - 1 -> KPos i ]) needs (fun i -> argument (arguments + i))
                 body.Emit(OpCodes.Call, Member.method' typeof<Services> "Provide")
-            body.Emit(OpCodes.Callvirt, Member.method' typeof<Function> "Invoke")
-            x.ToClr(body, result)
+            body.Emit(OpCodes.Callvirt, Member.method' typeof<Function> (if direct then applies[arguments] else "Invoke"))
+            x.ToClr(body, result, None)
             body.Emit OpCodes.Ret
             il.Emit(OpCodes.Castclass, typeof<Function>)
             let function' = il.DeclareLocal typeof<Function>
@@ -976,11 +972,19 @@ type private Emitter
             il.Emit OpCodes.Dup
             il.Emit(OpCodes.Ldloc, function')
             il.Emit(OpCodes.Stfld, target)
+            match services with
+            | Some push ->
+                il.Emit OpCodes.Dup
+                push ()
+                il.Emit(OpCodes.Stfld, captured)
+            | None -> ()
             il.Emit(OpCodes.Ldftn, method')
             il.Emit(OpCodes.Newobj, nonNull (delegateType.GetConstructor [| typeof<obj>; typeof<nativeint> |]))
         | Interop.MObject t ->
             if t.IsValueType then il.Emit(OpCodes.Unbox_Any, t)
             elif t <> typeof<obj> then il.Emit(OpCodes.Castclass, t)
+        | Interop.MOpaque t ->
+            if t <> typeof<obj> then il.Emit(OpCodes.Castclass, t)
 
     member private x.FromClr(il: ILGenerator, marshal: Interop.Marshal, clr: Type) =
         match marshal with
@@ -996,6 +1000,7 @@ type private Emitter
                 il.Emit(OpCodes.Ldfld, field)
                 x.FromClr(il, fromClr, field.FieldType))
         | Interop.MUnit -> il.Emit(OpCodes.Call, Member.getter typeof<Operations> "Unit")
+        | Interop.MOpaque _ -> il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "Opaque")
         | _ ->
             if clr.IsValueType then il.Emit(OpCodes.Box, clr)
             il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "FromClr")

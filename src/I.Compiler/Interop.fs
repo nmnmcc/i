@@ -24,6 +24,8 @@ type Marshal =
     | MFunction of delegate': Type * parameters: Marshal list * result: Marshal * needs: int
     /// A nominal type to or from its .NET class.
     | MRecord of Type
+    /// A value of a type parameter, or an array of them, which crosses unchanged.
+    | MOpaque of Type
 
 /// The shape of an i type, as far as interop is concerned.
 type Shape =
@@ -37,6 +39,8 @@ type Shape =
     | SFunction of Shape list * result: Shape
     /// A nominal type, by its internal name.
     | SRecord of string
+    /// A type parameter of an exported method.
+    | SParam of string
 
 /// A static method of a foreign region.
 type Method =
@@ -45,11 +49,6 @@ type Method =
       Result: Marshal
       /// The classes of the services that the method receives after its arguments [6.4].
       Services: Type list }
-
-type Binding =
-    /// A function of the runtime library.
-    | Intrinsic of string
-    | Call of Method
 
 /// The assemblies that the program references in addition to .NET.
 let private references = List<Assembly>()
@@ -90,6 +89,9 @@ let rec marshal (shape: Shape) (clr: Type) : Marshal option =
     | SString when clr = typeof<string> -> Some MString
     | SBool when clr = typeof<bool> -> Some MBoolean
     | SUnit when clr = typeof<Void> -> Some MUnit
+    // A generic method is instantiated with 'Object', which is what an i value is.
+    | SParam _ when clr = typeof<obj> -> Some(MOpaque clr)
+    | SArray(SParam _) when clr = typeof<obj[]> -> Some(MOpaque clr)
     | SFunction(arguments, result) when typeof<Delegate>.IsAssignableFrom clr && not clr.IsAbstract ->
         let invoke = nonNull (clr.GetMethod "Invoke")
         let parameters = invoke.GetParameters()
@@ -127,6 +129,7 @@ let rec shapeOf (clr: Type) : Shape option =
     elif clr = typeof<bool> then Some SBool
     elif (Records.tryFind clr).IsSome then Some(SRecord (Records.tryFind clr).Value.Name)
     elif clr = typeof<Void> then Some SUnit
+    elif clr.IsGenericParameter then Some(SParam clr.Name)
     elif clr.IsSZArray then shapeOf (nonNull (clr.GetElementType())) |> Option.map SArray
     elif typeof<Delegate>.IsAssignableFrom clr then
         let invoke = nonNull (clr.GetMethod "Invoke")
@@ -152,7 +155,8 @@ let rec clrType (shape: Shape) : Type option =
         | _ -> clrType element |> Option.map (fun t -> t.MakeArrayType())
     | SForeign name -> findType name
     // The caller declares the class of a nominal type.
-    | SRecord _ -> None
+    | SRecord _
+    | SParam _ -> None
     | SFunction(arguments, result) ->
         let parameters = List.map clrType arguments
         if List.exists Option.isNone parameters || List.contains SUnit arguments then None
@@ -164,10 +168,10 @@ let rec clrType (shape: Shape) : Type option =
             | _ -> clrType result |> Option.map (fun r -> Linq.Expressions.Expression.GetFuncType(Array.append parameters [| r |]))
 
 /// Binds a static method of a foreign region, whose parameter types determine the i types.
-let foreign (method': MethodInfo) (arguments: Shape list) (services: Type list) (result: Shape) : Binding option =
+let foreign (method': MethodInfo) (arguments: Shape list) (services: Type list) (result: Shape) : Method option =
     let parameters = method'.GetParameters() |> Array.truncate arguments.Length |> List.ofArray
     let parameters = List.map2 (fun s (p: ParameterInfo) -> marshal s p.ParameterType) arguments parameters
     match marshalFrom result method'.ReturnType with
     | Some r when List.forall Option.isSome parameters ->
-        Some(Call { Method = method'; Parameters = List.choose id parameters; Result = r; Services = services })
+        Some { Method = method'; Parameters = List.choose id parameters; Result = r; Services = services }
     | _ -> None
