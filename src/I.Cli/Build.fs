@@ -7,6 +7,7 @@ module I.Cli.Build
 open System
 open System.Diagnostics
 open System.IO
+open System.Runtime.InteropServices
 open System.Reflection
 open System.Security
 open I.Compiler
@@ -131,10 +132,23 @@ let build (project: Project.Project) (configuration: Compiler.Configuration) (ou
         eprintf "%s" result.StandardError
     if succeeded then Ok(Path.Combine(output, project.Name + ".dll")) else Error 1
 
-/// Runs a program that was built, with the console of this process.
+/// Replaces this process with another one. It returns only if that fails.
+[<DllImport("libc")>]
+extern int private execvp(string file, string[] arguments)
+
+/// Runs a program that was built, with the console of this process. Where the system can, the program takes the place
+/// of this process, so that a signal that is sent to it, such as by a service manager that stops it, reaches the
+/// program.
 let run (assembly: string) (arguments: string[]) : int =
+    if not (OperatingSystem.IsWindows()) then
+        Console.Out.Flush()
+        Console.Error.Flush()
+        // The array of arguments that C expects ends with a null pointer.
+        execvp ("dotnet", [| "dotnet"; assembly; yield! arguments; Unchecked.defaultof<string> |]) |> ignore
+    // Windows sends Ctrl+C to every process of the console, so this one only waits for the program.
     assembly :: List.ofArray arguments
     |> dotnet (fun start ->
         use child = nonNull (Process.Start start)
+        use _ = Console.CancelKeyPress.Subscribe(fun press -> press.Cancel <- true)
         child.WaitForExit()
         child.ExitCode)

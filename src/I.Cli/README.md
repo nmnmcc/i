@@ -41,6 +41,9 @@ In a project, `build` and `run` use MSBuild, so that NuGet restores the packages
 `obj/<name>.iproj` from `i.toml`; its `CoreCompile` target calls the compiler. Do not edit the generated file. This
 requires the .NET SDK, which `i` does not install. A single file is compiled without MSBuild.
 
+`run` runs a single file in the process of `i`. For a project it replaces `i` with the program that was built, where
+the system can, so that a signal that is sent to `i`, such as by a service manager, reaches the program.
+
 MSBuild keeps only the first line of each error of a compiler that it runs. So the compiler also writes its errors to
 `obj/diagnostics.txt`, and when a build fails, `i` shows that file. A project and a single file report errors alike.
 

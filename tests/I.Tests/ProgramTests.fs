@@ -66,6 +66,36 @@ let ``An error in the last call of main points at main`` () =
     Assert.Contains("tail.i(5,", errors)
     Assert.DoesNotContain("tail.i(3,", errors)
 
+/// A service manager signals the process that it started, which must therefore be the one that runs the program.
+[<Fact>]
+let ``A signal to 'i run' reaches the program of a project`` () =
+    if not (OperatingSystem.IsWindows()) then
+        let directory = Directory.CreateTempSubdirectory "i-signal-test-"
+        try
+            IO.Directory.CreateDirectory(Path.Combine(directory.FullName, "src")) |> ignore
+            File.WriteAllText(Path.Combine(directory.FullName, "i.toml"), "name = \"signalled\"\n")
+            File.WriteAllText(
+                Path.Combine(directory.FullName, "src", "main.i"),
+                "main = () {\n\tserver.listen((_ : #Request) { http.empty() }, 0)\n\tprint(\"stopped\")\n}\n")
+            let start =
+                Diagnostics.ProcessStartInfo(
+                    "dotnet", [ Path.Combine(AppContext.BaseDirectory, "i.dll"); "run"; directory.FullName ],
+                    RedirectStandardOutput = true, RedirectStandardError = true)
+            use program = nonNull (Diagnostics.Process.Start start)
+            let output = program.StandardOutput.ReadToEndAsync()
+            let mutable listening = false
+            while not listening do
+                match program.StandardError.ReadLine() with
+                | null -> Assert.Fail $"The program ended early: {output.Result}"
+                | line -> listening <- line.Contains "Listening on"
+            program.Signal Runtime.InteropServices.PosixSignal.SIGTERM |> ignore
+            let ended = program.WaitForExit 20000
+            if not ended then program.Kill()
+            Assert.True(ended, "The program did not end.")
+            Assert.Equal((0, "stopped\n"), (program.ExitCode, output.Result))
+        finally
+            directory.Delete true
+
 /// An example is a project that explains itself and states what it prints.
 [<Fact>]
 let ``Every example is a project`` () =
