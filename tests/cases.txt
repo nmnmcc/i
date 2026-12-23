@@ -813,6 +813,27 @@ main = () {
 }
 == 7.2 err An insertion outside a template
 x = ~1
+== 7.2 ok A template inserts a pattern, which binds a name of the caller
+with = (name : #Syntax, value : #Syntax, body : #Syntax) { `{ apply((~name) { ~body }, ~value) } }
+apply = <A, B>(f : (A) -> B, a : A) { f(a) }
+main = () {
+	@with(total, 20 + 22, total) == 42 |> (#True()) { () } & (#False()) { panic("insertion") }
+}
+== 7.2 err=7.2 An insertion into a pattern outside a template
+main = () {
+	(~x) = 1
+	()
+}
+== 7.3 ok A fresh name is bound and used by the macro only
+twice = (e : #Syntax) {
+	it = syntax.fresh("it")
+	`{ apply((~it) { ~it + ~it }, ~e) }
+}
+apply = <A, B>(f : (A) -> B, a : A) { f(a) }
+main = () {
+	it = 100
+	@twice(it + 1) == 202 |> (#True()) { () } & (#False()) { panic("captured") }
+}
 == 7.3 ok A binding in a template does not capture a name of the caller
 add_ten = (e : #Syntax) {
 	`{

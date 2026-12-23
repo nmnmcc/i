@@ -79,6 +79,7 @@ let rec private pattern (scope: Scope) (binder: string -> string) (Pattern(p, no
     Pattern(
         p,
         match node with
+        | PInsert e -> PInsert(expression scope e)
         | PName n -> PName(binder n)
         | PAnn(n, t) -> PAnn(Option.map binder n, typeX scope t)
         | PWild
@@ -98,7 +99,7 @@ let rec private pattern (scope: Scope) (binder: string -> string) (Pattern(p, no
         | PData(elements, more) -> PData([ for k, q in elements -> k, pattern scope binder q ], more)
     )
 
-let rec private expression (scope: Scope) (Expr(p, node) as e) : Expr =
+and private expression (scope: Scope) (Expr(p, node) as e) : Expr =
     let go = expression scope
     let at node = Expr(p, node)
     match node with

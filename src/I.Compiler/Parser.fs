@@ -380,6 +380,9 @@ let private dataPattern (p: Pos) (guard: P<Expr option>) : P<Pattern * Expr opti
 
 let private noGuard: P<Expr option> = preturn None
 
+/// Set where the expressions are defined: what follows '~' [7.2].
+let private insertion, private insertionRef = createParserForwardedToRef<Expr, State> ()
+
 patternRef.Value <-
     let negative = function
         | LInt n -> LInt -n
@@ -402,7 +405,8 @@ patternRef.Value <-
     position
     >>= fun p ->
         choice
-            [ literal |>> fun l -> Pattern(p, PLit l)
+            [ insertion |>> fun e -> Pattern(p, PInsert e)
+              literal |>> fun l -> Pattern(p, PLit l)
               attempt (sym "-" >>. number) |>> fun l -> Pattern(p, PLit(negative l))
               qualified p
               lowerName >>= fun n -> annotated p (Some n)
@@ -518,14 +522,18 @@ primaryRef.Value <-
             | name, arguments -> preturn (Expr(p, Macro(name, arguments)))
     let template p =                                                                   // [7.2]
         sym "`" >>. quoted 1 >>. primary .>> quoted -1 |>> fun t -> Expr(p, Quote t)
-    let insertion p =
-        let inside =
-            getUserState
-            >>= fun u -> if u.Quote = 0 then reject "7.2" p "'~' is valid only inside a template." else preturn ()
-        sym "~" >>. inside >>. quoted -1 >>. postfix .>> quoted 1 |>> fun e -> Expr(p, Unquote e)
+    let unquote p = insertion |>> fun e -> Expr(p, Unquote e)
     position
-    >>= fun p -> choice [ atom p; block; array p; fn p; dataLiteral; invocation p; template p; insertion p ]
+    >>= fun p -> choice [ atom p; block; array p; fn p; dataLiteral; invocation p; template p; unquote p ]
     <?> "an expression"
+
+insertionRef.Value <-
+    let inside =
+        position .>>. getUserState
+        >>= fun (p, u) ->
+            if u.Quote = 0 then reject "7.2" p "'~' is valid only inside a template." else preturn ()
+    // Looks for the symbol before it asks whether it is in a template, so that other text is not rejected.
+    followedBy (sym "~") >>. inside >>. sym "~" >>. quoted -1 >>. postfix .>> quoted 1
 
 postfixRef.Value <-
     let call = position .>> sameLine .>>. dataElements >>= fun (p, elements) -> data p elements |>> fun d -> p, d

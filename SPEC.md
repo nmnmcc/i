@@ -432,6 +432,7 @@ nothing; the needs of its body plus the services that it lists become the needs 
 
 ```abnf
 pattern       = name [ ":" type ] / "_" [ ":" type ] / literal
+              / "~" postfix                            ; in a template, Section 7.2
               / type-name "(" pattern-items ")" / "(" pattern-items ")"
 literal       = string / [ "-" ] int / [ "-" ] float
 pattern-items = list-of-subpattern [ ".." ]
@@ -797,7 +798,8 @@ implementation, for example:
 | `f(a)` | `#Syntax("Call", "", [f, #Syntax("Data", "", [#Syntax("List", "", [#Syntax("Elem", "", [a])])])])` |
 
 `` `e `` is a **template**: its value is the syntax of the primary expression `e`. Inside a template, `~x` inserts
-the syntax value `x`. `~` outside a template is an error.
+the syntax value `x`, where an expression or a pattern can appear. A value that is inserted as a pattern MUST be the
+syntax of a pattern, or of a name, which then binds that name. `~` outside a template is an error.
 
 ```
 unless = (condition : #Syntax, body : #Syntax) {
@@ -808,7 +810,9 @@ unless = (condition : #Syntax, body : #Syntax) {
 ### 7.3.  Hygiene
 
 A name that a template binds MUST be renamed in every expansion, so that it cannot capture a name in an inserted
-expression, and code outside the template cannot refer to it. In a module, a name that a template uses and that
+expression, and code outside the template cannot refer to it. A template does not bind the names that an inserted
+pattern binds: they are those of the value that is inserted, and are not renamed. `std/syntax` defines `fresh`, which
+yields the syntax of a name that no source can write, for a binding that a macro introduces for its own use. In a module, a name that a template uses and that
 denotes a top-level or imported name of the module of the macro refers to that definition. Any other name that a
 template uses but does not bind refers to whatever that name denotes where the macro is invoked.
 
@@ -905,6 +909,7 @@ service       = name ":" type
 
 ; patterns
 pattern       = name [ ":" type ] / "_" [ ":" type ] / literal
+              / "~" postfix                            ; in a template, Section 7.2
               / type-name "(" pattern-items ")" / "(" pattern-items ")"
 literal       = string / [ "-" ] int / [ "-" ] float
 pattern-items = list-of-subpattern [ ".." ]

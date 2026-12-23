@@ -5,7 +5,8 @@ are the same regions that any program can write. It has no access that a program
 example of how to write an i library.
 
 The compiler carries these files as resources. A program needs no `i.toml` entry and, for most names, no import. It
-pays only for what it uses: functions that nothing mentions are not checked, and their regions are not compiled.
+pays only for what it uses: functions that nothing mentions are not checked, and their regions are not compiled. The
+[roadmap](ROADMAP.md) says what is planned.
 
 ## Effects
 
@@ -71,6 +72,7 @@ There is nothing new to learn here. A service is data whose fields are functions
 | [`math`](src/math.i) | numbers and bits | `math.sqrt` |
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |
 | [`coroutines`](src/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |
+| [`syntax`](src/syntax.i) | syntax for macros | `syntax.record`, `syntax.fresh` |
 | [`testing`](src/testing.i) | assertions | `testing.equal` |
 
 [`prelude.i`](src/prelude.i) is the list of what every module imports without writing it. A module that defines or

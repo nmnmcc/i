@@ -207,6 +207,7 @@ type Checker(algebra: Algebra, facts: Facts) =
         let (Pattern(p, node)) = source
         let shape =
             match node with
+            | PInsert _ -> failwith "Templates are expanded before types are checked."
             | PName n -> Name n
             | PWild -> Wildcard
             | PLit l -> Literal l

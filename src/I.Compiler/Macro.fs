@@ -49,8 +49,9 @@ let rec private encode (value: obj) (t: Type) : Syntax =
         | LFloat f -> Node("Float", f.ToString("R", CultureInfo.InvariantCulture), [])
         | LStr s -> Node("String", s, [])
     elif t = typeof<Pattern> then
-        let (Pattern(_, node)) = value :?> Pattern
-        encode (box node) typeof<PatNode>
+        match value :?> Pattern with
+        | Pattern(_, PInsert inserted) -> Insert inserted
+        | Pattern(_, node) -> encode (box node) typeof<PatNode>
     elif t = typeof<TypeX> then
         let (TypeX(_, node)) = value :?> TypeX
         encode (box node) typeof<TypeNode>
@@ -117,6 +118,8 @@ let rec private decode (pos: Pos) (t: Type) (syntax: Syntax) : obj =
     elif t = typeof<Node> && (kind = "Int" || kind = "Float" || kind = "String") then
         box (Node.Lit(decode pos typeof<Lit> syntax :?> Lit))
     elif t = typeof<Expr> then box (Expr(pos, decode pos typeof<Node> syntax :?> Node))
+    // A name inserted into a pattern is the pattern that binds it.
+    elif t = typeof<Pattern> && kind = "Var" then box (Pattern(pos, PName text))
     elif t = typeof<Pattern> then box (Pattern(pos, decode pos typeof<PatNode> syntax :?> PatNode))
     elif t = typeof<TypeX> then box (TypeX(pos, decode pos typeof<TypeNode> syntax :?> TypeNode))
     elif isList t then
@@ -196,7 +199,15 @@ let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
             | Give(a, b) -> Give(go a, go b)
             | Get(a, k) -> Get(go a, k)
             | Fn(names, branches) ->
-                Fn(names, [ for b in branches -> { b with Guard = Option.map go b.Guard; Body = go b.Body } ])
+                let rec pattern (Pattern(at, node) as p) =
+                    match node with
+                    | PInsert x -> Pattern(at, PInsert(go x))
+                    | PCon(name, q) -> Pattern(at, PCon(name, pattern q))
+                    | PData(subs, more) -> Pattern(at, PData([ for k, q in subs -> k, pattern q ], more))
+                    | _ -> p
+                Fn(names,
+                   [ for b in branches ->
+                       { b with Pat = pattern b.Pat; Guard = Option.map go b.Guard; Body = go b.Body } ])
             | Block(statements, last) -> Block(List.map (mapStmt f) statements, go last)
             | Quote a -> Quote(go a)
             | Unquote a -> Unquote(go a)

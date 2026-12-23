@@ -69,6 +69,8 @@ and Branch =
 and Pattern = Pattern of Pos * PatNode
 
 and PatNode =
+    /// An insertion into a pattern of a template [7.2].
+    | PInsert of Expr
     | PName of string
     | PWild
     | PAnn of string option * TypeX
@@ -141,6 +143,14 @@ module Ast =
         | PData(subs, _) -> subs |> List.collect (snd >> patNames)
         | _ -> []
 
+    /// Returns the expressions that a template inserts into a pattern [7.2].
+    let rec patInsertions (Pattern(_, p)) : Expr list =
+        match p with
+        | PInsert e -> [ e ]
+        | PCon(_, q) -> patInsertions q
+        | PData(subs, _) -> subs |> List.collect (snd >> patInsertions)
+        | _ -> []
+
     /// Returns the direct subexpressions, without regard to scope.
     let children (Expr(_, n)) : Expr list =
         match n with
@@ -151,7 +161,8 @@ module Ast =
         | Arr xs -> xs
         | Call(a, b)
         | Give(a, b) -> [ a; b ]
-        | Fn(_, branches) -> branches |> List.collect (fun b -> Option.toList b.Guard @ [ b.Body ])
+        | Fn(_, branches) ->
+            branches |> List.collect (fun b -> patInsertions b.Pat @ Option.toList b.Guard @ [ b.Body ])
         | Block(statements, last) ->
             (statements |> List.choose (function Let(_, _, x) | Do(_, x) -> Some x | TypeDef _ -> None)) @ [ last ]
         | Get(a, _)
@@ -173,6 +184,8 @@ module Ast =
             | Fn(_, branches) ->
                 branches
                 |> List.fold (fun acc b ->
+                    // An insertion is evaluated outside the branch.
+                    let acc = List.fold (go bound) acc (patInsertions b.Pat)
                     let inner = Set.union bound (Set.ofList (patNames b.Pat @ List.map fst b.Services))
                     let acc = match b.Guard with Some g -> go inner acc g | None -> acc
                     go inner acc b.Body) acc

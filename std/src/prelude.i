@@ -23,4 +23,5 @@
 	std/strings,
 	std/math,
 	std/testing,
+	std/syntax,
 )
