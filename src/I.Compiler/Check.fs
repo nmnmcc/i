@@ -1,0 +1,1068 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+/// Section 4 of SPEC.md applied to programs: names, evaluation order, patterns, inference, and requirements.
+module I.Compiler.Check
+
+open System
+open System.Collections.Generic
+
+/// The intrinsics of the runtime library that '@extern' can name.
+let intrinsics =
+    set [ "i.coroutine"; "i.escape"; "i.map"; "i.fold"; "i.length"; "i.at"; "i.append"; "i.range"; "i.slice"
+          "i.show"; "i.text"; "i.code"; "i.toInt"; "i.toFloat" ]
+
+/// A pattern whose types and constructors are resolved.
+type Pat =
+    { Pos: Pos
+      Source: Pattern
+      Shape: PatShape }
+
+and PatShape =
+    | Name of string
+    | Wildcard
+    | Literal of Lit
+    | Annotated of string option * Ty
+    /// A data or constructor pattern.
+    | Fields of Def option * (Key * Pat) list * more: bool
+
+/// What the checker learns that the back end needs.
+type Facts() =
+    /// The constructor or type of each pattern.
+    member val Patterns = Dictionary<Pattern, Pat>(HashIdentity.Reference)
+    /// The types of the values that can reach a pattern with a type annotation.
+    member val Domains = Dictionary<Pattern, HashSet<Ty>>(HashIdentity.Reference)
+    member val TypeDefs = Dictionary<Stmt, Def>(HashIdentity.Reference)
+    /// The services that a branch receives.
+    member val Services = Dictionary<Branch, (string * Def) list>(HashIdentity.Reference)
+    member val Externs = Dictionary<Expr, Interop.Binding>(HashIdentity.Reference)
+
+type TypeEntry =
+    | Named of Def
+    | Builtin of Ty
+    | Parameter of Var
+    | ArrayName
+
+[<AllowNullLiteral>]
+type Env(up: Env) =
+    let names = Dictionary<string, Ty>()
+    let types = Dictionary<string, TypeEntry>()
+    member _.Up = up
+    member _.Names = names
+    member _.Types = types
+
+    member x.TryName(n: string) : Ty option =
+        match names.TryGetValue n with
+        | true, t -> Some t
+        | _ -> if isNull up then None else up.TryName n
+
+    member x.TryType(n: string) : TypeEntry option =
+        match types.TryGetValue n with
+        | true, t -> Some t
+        | _ -> if isNull up then None else up.TryType n
+
+let private literalType lit =
+    match lit with
+    | LInt _ -> tInt
+    | LFloat _ -> tFloat
+    | LStr _ -> tString
+
+/// Groups nodes that use each other (Tarjan). A group follows the groups that it uses.
+let private groups (nodes: 'a list) (edges: 'a -> 'a seq) : 'a list list =
+    let index = Dictionary<'a, int>()
+    let low = Dictionary<'a, int>()
+    let stack = Stack<'a>()
+    let result = List<'a list>()
+    let rec go v =
+        index[v] <- index.Count
+        low[v] <- index[v]
+        stack.Push v
+        for w in Seq.sort (edges v) do
+            if not (index.ContainsKey w) then
+                go w
+                low[v] <- min low[v] low[w]
+            elif stack.Contains w then low[v] <- min low[v] index[w]
+        if low[v] = index[v] then
+            let group = List<'a>()
+            while group.Count = 0 || group[group.Count - 1] <> v do
+                group.Add(stack.Pop())
+            result.Add(group |> Seq.sort |> List.ofSeq)
+    for v in nodes do
+        if not (index.ContainsKey v) then go v
+    List.ofSeq result
+
+let rec private mentions (TypeX(_, t)) (parameters: string list) : bool =
+    match t with
+    | TName(n, arguments) -> List.contains n parameters || arguments |> List.exists (fun a -> mentions a parameters)
+    | TOr xs -> xs |> List.exists (fun a -> mentions a parameters)
+    | TGroup x -> mentions x parameters
+    | TData xs -> xs |> List.exists (fun (_, a) -> mentions a parameters)
+    | TFn(_, arrows) ->
+        arrows |> List.exists (fun a -> a.Input :: a.Output :: a.Needs |> List.exists (fun y -> mentions y parameters))
+    | TForeign _ -> false
+
+/// The type of a branch body and what it requires.
+type private Outcome = Ty * Need
+
+type Checker(algebra: Algebra, facts: Facts) =
+    // While inference repeats, only the final pass reports unreachable branches [4.11].
+    let mutable final = true
+    // A definition and a type parameter keep their identity when the checker visits them again.
+    let parameterCache = Dictionary<Expr, Var list>(HashIdentity.Reference)
+    let typeParameterCache = Dictionary<TypeX, Var list>(HashIdentity.Reference)
+    let definitionCache = Dictionary<Stmt, Def>(HashIdentity.Reference)
+
+    let cached (cache: Dictionary<'k, 'v>) key (make: unit -> 'v) =
+        match cache.TryGetValue key with
+        | true, v -> v
+        | _ ->
+            let v = make ()
+            cache[key] <- v
+            v
+
+    let show t = algebra.Show t
+    let merge a b pos = algebra.Merge(a, b, Some pos)
+
+    member _.Algebra = algebra
+    member _.Facts = facts
+
+    // ---- type syntax to types ----
+
+    member x.Type(syntax: TypeX, env: Env) : Ty =
+        let (TypeX(p, node)) = syntax
+        match node with
+        | TGroup t -> x.Type(t, env)
+        | TForeign name ->
+            if (Interop.findType name).IsNone then fail "6.3" p $"The .NET type '{name}' was not found."
+            Foreign name
+        | TOr members ->
+            Union(members |> List.collect (fun m -> match x.Type(m, env) with Union ys -> ys | y -> [ y ]))
+        | TData elements ->
+            let sorted = elements |> List.sortBy fst
+            data (List.map fst sorted) [ for _, t in sorted -> x.Type(t, env) ]
+        | TName(name, arguments) ->
+            match env.TryType name with
+            | None -> fail "3.10" p $"The type '{name}' is not defined."
+            | Some entry ->
+                let expected =
+                    match entry with
+                    | Parameter _
+                    | Builtin _ -> 0
+                    | ArrayName -> 1
+                    | Named d -> d.Params.Length
+                if expected <> arguments.Length then
+                    fail "4.2" p $"The type '{name}' takes {expected} type arguments, but {arguments.Length} were given."
+                match entry with
+                | Builtin t -> t
+                | Parameter v -> TVar(x.SetKind(v, TypeKind, p))
+                | ArrayName -> ArrayOf(x.Type(arguments.Head, env))
+                | Named d -> App(d, [ for a in arguments -> x.Type(a, env) ])
+        | TFn(names, arrows) ->
+            let inner = Env env
+            let variables = cached typeParameterCache syntax (fun () -> List.map Var.Create names)
+            List.iter2 (fun n v -> inner.Types[n] <- Parameter v) names variables
+            let signatures =
+                [ for a in arrows ->
+                    let input = x.Type(a.Input, inner)
+                    let needs = x.Requirements(a, inner, p)
+                    { Input = input; Needs = needs; Output = x.Type(a.Output, inner) } ]
+            FunctionType(variables, signatures)
+
+    member private _.SetKind(v: Var, kind: VarKind, p: Pos) : Var =                  // [4.6]
+        match v.Kind with
+        | Some k when k <> kind -> fail "4.6" p $"'{v.Name}' cannot be both a type and a set of requirements."
+        | _ ->
+            v.Kind <- Some kind
+            v
+
+    member private x.Requirements(a: Arrow, env: Env, p: Pos) : Need =
+        let services = [ for s in a.Needs -> x.Service(s, env) ]
+        if (services |> List.map fst |> List.distinct).Length < services.Length then
+            fail "4.6" p "A service is listed twice."
+        let variables =
+            [ for name in a.NeedVars ->
+                match env.TryType name with
+                | Some(Parameter v) ->
+                    let v = x.SetKind(v, NeedKind, p)
+                    for d, _ in services do v.Lacks <- v.Lacks.Add d
+                    v
+                | _ -> fail "4.6" p $"'..{name}' is not a type parameter." ]
+        needOf services (Set.ofList variables)
+
+    member private x.Service(syntax: TypeX, env: Env) : Def * Ty =
+        let (TypeX(p, _)) = syntax
+        let t = x.Type(syntax, env)
+        let members =
+            match t with
+            | App(d, _) when d.Body.IsNone -> [ Con(Some d, [], []) ]
+            | _ -> algebra.Members t
+        match members with
+        | [ Con(Some d, _, _) ] -> d, t
+        | _ -> fail "4.6" p $"'{show t}' is not a constructed type, so it cannot be a service."
+
+    // ---- patterns ----
+
+    /// Resolves the types and constructors in a pattern.
+    member x.Resolve(source: Pattern, env: Env) : Pat =
+        let (Pattern(p, node)) = source
+        let shape =
+            match node with
+            | PName n -> Name n
+            | PWild -> Wildcard
+            | PLit l -> Literal l
+            | PAnn(n, t) -> Annotated(n, x.Type(t, env))
+            | PData(subs, more) -> Fields(None, [ for k, q in subs -> k, x.Resolve(q, env) ], more)
+            | PCon(name, inner) ->
+                let definition =
+                    match env.TryType name with
+                    | Some(Named d) when d.IsNominal -> d
+                    | _ -> fail "3.10" p $"The constructor '{name}' is not defined."
+                let (Pattern(_, innerNode)) = inner
+                let subs, more =
+                    match innerNode with
+                    | PData(subs, more) -> [ for k, q in subs -> k, x.Resolve(q, env) ], more
+                    | _ -> failwith "A constructor pattern has no data pattern."
+                let keys = set (List.map fst subs)
+                let expected, body =
+                    match definition.Body with
+                    | Some(Con(_, ks, _) as body) -> set ks, body
+                    | _ -> failwith "A constructed type has no data."
+                if not (if more then keys.IsSubsetOf expected else keys = expected) then
+                    fail "4.8" p $"The data of '{name}' is {show body}, which does not match the shape of the pattern."
+                Fields(Some definition, subs, more)
+        let pattern = { Pos = p; Source = source; Shape = shape }
+        facts.Patterns[source] <- pattern
+        pattern
+
+    /// Determines the type of a pattern from the pattern alone [4.9].
+    member private x.Intrinsic(p: Pat, expected: Ty option) : Ty =
+        match p.Shape, expected with
+        | Annotated(_, t), _ -> t
+        | Literal l, _ -> literalType l
+        | (Name _ | Wildcard), Some t -> t
+        | Fields(None, _, true), Some t -> t
+        | Name n, None -> fail "4.9" p.Pos $"The type of '{n}' is unknown. Add a type annotation."
+        | (Wildcard | Fields(None, _, true)), None -> fail "4.9" p.Pos "The type of this pattern is unknown. Add a type annotation."
+        | Fields(d, subs, _), _ ->
+            let keys, known =
+                match d with
+                | Some d ->
+                    match d.Body with
+                    | Some(Con(_, ks, parts)) -> ks, [ for t in parts -> if (typeVars t).IsEmpty then Some t else None ]
+                    | _ -> failwith "A constructed type has no data."
+                | None ->
+                    let ks = subs |> List.map fst |> List.sort
+                    ks, [ for _ in ks -> None ]
+            let parts =
+                List.map2 (fun k expected ->
+                    let sub =
+                        match subs |> List.tryFind (fun (j, _) -> j = k) with
+                        | Some(_, q) -> q
+                        | None -> { p with Shape = Wildcard }
+                    x.Intrinsic(sub, expected)) keys known
+            Con(d, keys, parts)
+
+    /// Determines the part of a type that a pattern is certain to match.
+    member private x.Covers(p: Pat, t: Ty) : Ty =
+        match p.Shape, t with
+        | Literal _, _ -> never
+        | Fields(_, subs, _), Con(d, keys, parts) ->
+            let parts =
+                List.map2 (fun k part ->
+                    match subs |> List.tryFind (fun (j, _) -> j = k) with
+                    | Some(_, q) -> x.Covers(q, part)
+                    | None -> part) keys parts
+            Con(d, keys, parts)
+        | _ -> t
+
+    /// Determines whether some value in t can match p.
+    member private x.CanMatch(p: Pat, t: Ty) : bool =
+        match p.Shape with
+        | Name _
+        | Wildcard -> not (algebra.IsEmpty t)
+        | Annotated(_, u) -> algebra.Meets(t, u)
+        | Literal l ->
+            let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
+            members |> List.exists (function TVar _ -> true | m -> m = literalType l)
+        | Fields _ ->
+            let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
+            members |> List.exists (function TVar _ -> true | m -> x.CanMatchMember(p, m))
+
+    member private x.CanMatchMember(p: Pat, m: Ty) : bool =
+        match p.Shape, m with
+        | Fields(d, subs, more), Con(e, keys, parts) ->
+            let names = set (List.map fst subs)
+            let present = set keys
+            d = e
+            && (if more then names.IsSubsetOf present else names = present)
+            && List.forall2 (fun k part ->
+                match subs |> List.tryFind (fun (j, _) -> j = k) with
+                | Some(_, q) -> x.CanMatch(q, part)
+                | None -> true) keys parts
+        | _ -> false
+
+    /// Removes from t the values that p is certain to match [4.7].
+    member private x.Minus(t: Ty, p: Pat) : Ty =
+        let remaining =
+            [ for m in algebra.Members t do
+                  match p.Shape with
+                  | Name _
+                  | Wildcard -> ()
+                  | _ when algebra.IsEmpty m -> ()
+                  | Literal _ -> yield m
+                  | Annotated(_, u) ->
+                      if not (algebra.Fits(m, u)) then
+                          if algebra.Meets(m, u) then
+                              fail "4.8" p.Pos $"Whether {show m} is {show u} cannot be determined at run time."
+                          yield m
+                  | Fields(_, subs, _) ->
+                      if not (x.CanMatchMember(p, m)) then yield m
+                      else
+                          match m with
+                          | Con(d, keys, parts) ->
+                              for i, k in List.indexed keys do
+                                  match subs |> List.tryFind (fun (j, _) -> j = k) with
+                                  | Some(_, q) ->
+                                      yield Con(d, keys, parts |> List.mapi (fun j part -> if i = j then x.Minus(part, q) else part))
+                                  | None -> ()
+                          | _ -> () ]
+        algebra.UnionOf remaining
+
+    /// Gives each name in a pattern its type [4.8].
+    member private x.Bind(p: Pat, t: Ty, names: IDictionary<string, Ty>) =
+        match p.Shape with
+        | Name n -> names[n] <- t
+        | Wildcard
+        | Literal _ -> ()
+        | Annotated(n, u) ->
+            x.Minus(t, p) |> ignore
+            n |> Option.iter (fun n -> names[n] <- u)
+        | Fields(_, subs, _) ->
+            let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
+            if members |> List.exists (function TVar _ -> true | _ -> false) && not (Ast.patNames p.Source).IsEmpty then
+                fail "4.8" p.Pos "A value of a type parameter is opaque, so no name can be bound from it."
+            let matching = members |> List.filter (fun m -> x.CanMatchMember(p, m))
+            for k, q in subs do
+                let part =
+                    matching |> List.map (function
+                        | Con(_, keys, parts) -> parts[List.findIndex ((=) k) keys]
+                        | _ -> never)
+                x.Bind(q, algebra.UnionOf part, names)
+
+    /// Records the values that can reach a pattern, for run-time type tests.
+    member private x.Reaches(p: Pat, t: Ty) =
+        match p.Shape with
+        | Annotated _ ->
+            match facts.Domains.TryGetValue p.Source with
+            | true, set -> set.Add t |> ignore
+            | _ -> facts.Domains[p.Source] <- HashSet<Ty>([ t ])
+        | Fields(d, subs, _) ->
+            let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
+            for k, q in subs do
+                let parts =
+                    members |> List.choose (function
+                        | Con(e, keys, parts) when e = d ->
+                            List.tryFindIndex ((=) k) keys |> Option.map (fun i -> parts[i])
+                        | _ -> None)
+                x.Reaches(q, algebra.UnionOf parts)
+        | _ -> ()
+
+    /// Writes a missing value as a pattern.
+    member private x.ShowMissing(t: Ty, depth: int) : string =
+        match algebra.Members t |> List.filter (algebra.IsEmpty >> not) with
+        | [ Con(d, keys, parts) ] when depth > 0 ->
+            let body =
+                List.map2 (fun k part ->
+                    let inner = x.ShowMissing(part, depth - 1)
+                    match k with
+                    | KLab l -> $"{l} = {inner}"
+                    | KPos _ -> inner) keys parts
+                |> String.concat ", "
+            let name = match d with Some d -> d.Name | None -> ""
+            $"{name}({body})"
+        | _ -> "_"
+
+    // ---- functions ----
+
+    member private x.Body(branch: Branch, bindings: Dictionary<string, Ty>, env: Env, hint: Ty option) : Outcome =
+        let inner = Env env
+        for pair in bindings do inner.Names[pair.Key] <- pair.Value
+        let services =
+            [ for name, t in branch.Services do
+                  let definition, service = x.Service(t, env)
+                  inner.Names[name] <- service
+                  yield name, definition, service ]
+        if (services |> List.map (fun (_, d, _) -> d) |> List.distinct).Length < services.Length then
+            fail "4.6" (Ast.patPos branch.Pat) "A service is listed twice."
+        facts.Services[branch] <- [ for name, d, _ in services -> name, d ]
+        let mutable need = needOf [ for _, d, t in services -> d, t ] Set.empty
+        match branch.Guard with
+        | Some guard ->
+            let t, m = x.Expr(guard, inner, None)
+            need <- merge need m (Ast.exprPos guard)
+            let boolean = match env.TryType "%Bool" with Some(Builtin b) -> b | _ -> failwith "Bool is not defined."
+            if not (algebra.Fits(t, boolean)) then
+                fail "4.7" (Ast.exprPos guard) $"A guard must be Bool, but this one is {show t}."
+        | None -> ()
+        let written = branch.Result |> Option.map (fun t -> x.Type(t, env))
+        let t, m = x.Expr(branch.Body, inner, (match written with Some w -> Some w | None -> hint))
+        match written with
+        | Some w when not (algebra.Fits(t, w)) ->
+            fail "4.12" (Ast.exprPos branch.Body) $"The result is {show t}, which does not fit {show w}."
+        | _ -> ()
+        defaultArg written t, merge need m (Ast.exprPos branch.Body)
+
+    /// Checks branches whose input type is known, and removes what each one handles [4.7].
+    member private x.Cases(branches: Branch list, input: Ty, env: Env, hint: Ty option, pos: Pos) : Outcome =
+        let mutable rest = input
+        let outputs = List<Ty>()
+        let mutable need = noNeed
+        for branch in branches do
+            let p = x.Resolve(branch.Pat, env)
+            x.Reaches(p, input)
+            let bindings = Dictionary<string, Ty>()
+            if x.CanMatch(p, rest) then x.Bind(p, rest, bindings)
+            else
+                if final && not (algebra.IsEmpty input) then fail "4.7" p.Pos "This branch is unreachable."
+                x.Bind(p, never, bindings)
+            let t, m = x.Body(branch, bindings, env, hint)
+            outputs.Add t
+            need <- merge need m pos
+            if branch.Guard.IsNone then rest <- x.Minus(rest, p)
+        if not (algebra.IsEmpty rest) then
+            fail "4.7" pos $"The patterns are not exhaustive. Missing: {x.ShowMissing(rest, 3)}."
+        algebra.UnionOf(List.ofSeq outputs), need
+
+    /// Determines the inputs from the patterns alone [4.9].
+    member private x.Heads(branches: Branch list, env: Env) : (Pat * Ty * Ty) list =
+        let result = List<Pat * Ty * Ty>()
+        for branch in branches do
+            let p = x.Resolve(branch.Pat, env)
+            let t = x.Intrinsic(p, None)
+            let certain = if branch.Guard.IsSome then never else x.Covers(p, t)
+            if final && algebra.Fits(t, Union [ for _, _, c in result -> c ]) then
+                fail "4.7" p.Pos "This branch is unreachable."
+            result.Add((p, t, certain))
+        if result |> Seq.forall (fun (_, t, c) -> algebra.IsEmpty c && not (algebra.IsEmpty t)) then
+            fail "4.7" branches.Head.BPos "No input is certain to be handled."
+        let domain = algebra.UnionOf [ for _, t, _ in result -> t ]
+        for p, _, _ in result do x.Reaches(p, domain)
+        List.ofSeq result
+
+    member private x.Function(e: Expr, env: Env, hint: Ty option, domainOnly: bool) : Ty =
+        let names, branches =
+            match e with
+            | Expr(_, Fn(names, branches)) -> names, branches
+            | _ -> invalidArg "e" "The expression is not a function."
+        let pos = Ast.exprPos e
+        let env = Env env
+        let variables = cached parameterCache e (fun () -> List.map Var.Create names)
+        List.iter2 (fun n v -> env.Types[n] <- Parameter v) names variables
+        let expected =
+            match hint with
+            | Some h -> algebra.Members h |> List.choose (function FunctionType(_, arrows) -> Some arrows | _ -> None)
+            | None -> []
+        match expected with
+        // From outside [4.9].
+        | [ arrows ] when variables.IsEmpty && not (arrows |> List.exists (fun a -> hasFlexible a.Input)) ->
+            let signatures =
+                [ for a in arrows ->
+                    let t, n =
+                        if domainOnly then never, noNeed
+                        else
+                            let hint = if hasFlexible a.Output then None else Some a.Output
+                            x.Cases(branches, a.Input, env, hint, pos)
+                    { Input = a.Input; Needs = n; Output = t } ]
+            FunctionType([], signatures)
+        | _ ->
+            let heads = x.Heads(branches, env)
+            let bodies =
+                [ for branch, (p, t, _) in List.zip branches heads ->
+                    if domainOnly then never, noNeed
+                    else
+                        let bindings = Dictionary<string, Ty>()
+                        x.Bind(p, t, bindings)
+                        x.Body(branch, bindings, env, None) ]
+            let heads = Array.ofList heads
+            let bodies = Array.ofList bodies
+            let arrows =
+                [ for j in 0 .. heads.Length - 1 do
+                      let _, _, certain = heads[j]
+                      if not (algebra.IsEmpty certain) then
+                          let hits =
+                              [ for i in 0..j do
+                                    let _, t, _ = heads[i]
+                                    if algebra.Meets(t, certain) then yield bodies[i] ]
+                          let need = hits |> List.fold (fun acc (_, n) -> merge acc n pos) noNeed
+                          yield { Input = certain; Needs = need; Output = algebra.UnionOf(List.map fst hits) } ]
+            FunctionType(variables, algebra.JoinArrows arrows)
+
+    // ---- expressions ----
+
+    /// Returns the type and the requirements of an expression. The hint is the type that the context expects [4.9].
+    member x.Expr(e: Expr, env: Env, hint: Ty option) : Outcome =
+        try x.Visit(e, env, hint)
+        with CompileError(rule, message, None) -> raise (CompileError(rule, message, Some(Ast.exprPos e)))
+
+    member private x.Visit(e: Expr, env: Env, hint: Ty option) : Outcome =
+        let (Expr(pos, node)) = e
+        match node with
+        | Lit l -> literalType l, noNeed
+        | Var n ->
+            match env.TryName n with
+            | Some t -> t, noNeed
+            | None -> fail "3.10" pos $"The name '{n}' is not defined."
+        | Fn _ -> x.Function(e, env, hint, false), noNeed
+        | Block(statements, last) ->
+            let _, t, need = x.Block(statements, Some last, env, hint)
+            t.Value, need
+        | Arr elements ->
+            let expected =
+                match hint with
+                | Some h -> algebra.Members h |> List.choose (function ArrayOf t -> Some t | _ -> None)
+                | None -> []
+            let expected = match expected with [ t ] -> Some t | _ -> None
+            let mutable need = noNeed
+            let types =
+                [ for element in elements ->
+                    let t, m = x.Expr(element, env, expected)
+                    need <- merge need m (Ast.exprPos element)
+                    t ]
+            ArrayOf(algebra.UnionOf types), need
+        | Get(target, key) ->                                                         // [4.13]
+            let t, need = x.Expr(target, env, None)
+            let parts =
+                [ for m in algebra.Members t do
+                      if not (algebra.IsEmpty m) then
+                          match m with
+                          | Con(_, keys, parts) when List.contains key keys ->
+                              yield parts[List.findIndex ((=) key) keys]
+                          | _ ->
+                              let name = match key with KLab l -> l | KPos i -> string i
+                              fail "4.13" pos $"{show m} has no key '{name}'." ]
+            algebra.UnionOf parts, need
+        | Data items ->
+            let expected =
+                match hint with
+                | Some h ->
+                    algebra.Members h |> List.choose (function Con(None, keys, parts) -> Some(List.zip keys parts) | _ -> None)
+                | None -> []
+            let expected = match expected with [ pairs ] -> Map.ofList pairs | _ -> Map.empty
+            let mutable need = noNeed
+            let mutable position = 0
+            let types =
+                [ for item in items ->
+                    let inner, key, spread =
+                        match item with
+                        | Elem inner ->
+                            position <- position + 1
+                            inner, KPos(position - 1), false
+                        | Field(l, inner) -> inner, KLab l, false
+                        | Spread inner -> inner, KPos position, true
+                    let t, m = x.Expr(inner, env, (if spread then None else expected.TryFind key))
+                    need <- merge need m (Ast.exprPos inner)
+                    t ]
+            x.Build(items, types, pos), need
+        | Give(body, services) -> x.Give(body, services, env, hint, pos)
+        | Call(f, argument) -> x.Invoke(f, argument, env, hint, pos)
+        | Extern target -> x.Extern(e, target, hint, pos), noNeed
+        | Quote _
+        | Unquote _
+        | Macro _ -> failwith "Macros are expanded before type checking."
+
+    /// Builds the type of a data value from the types of its items [4.13].
+    member private _.Build(items: Item list, types: Ty list, pos: Pos) : Ty =
+        // A row is the elements so far, the next position, and whether a spread value is empty.
+        let mutable rows: (Map<Key, Ty> * int * bool) list = [ Map.empty, 0, false ]
+        for item, t in List.zip items types do
+            rows <-
+                [ for elements, next, empty in rows do
+                      match item with
+                      | Elem _ -> yield elements.Add(KPos next, t), next + 1, empty
+                      | Field(l, _) -> yield elements.Add(KLab l, t), next, empty
+                      | Spread inner ->
+                          for m in algebra.Members t do
+                              if algebra.IsEmpty m then yield elements, next, true
+                              else
+                                  match m with
+                                  | Con(_, keys, parts) ->
+                                      let mutable out = elements
+                                      let mutable j = next
+                                      for k, v in List.zip keys parts do
+                                          let k =
+                                              match k with
+                                              | KPos _ ->
+                                                  j <- j + 1
+                                                  KPos(j - 1)
+                                              | label -> label
+                                          out <- out.Add(k, v)
+                                      yield out, j, empty
+                                  | _ -> fail "4.13" (Ast.exprPos inner) $"{show m} is not a data value and cannot be spread." ]
+        let results =
+            [ for elements, _, empty in rows ->
+                if empty || elements |> Map.exists (fun _ v -> algebra.IsEmpty v) then never
+                else
+                    let keys = elements |> Map.toList |> List.map fst
+                    let positional = keys |> List.exists (function KPos _ -> true | _ -> false)
+                    let labeled = keys |> List.exists (function KLab _ -> true | _ -> false)
+                    if positional && labeled then
+                        fail "3.8" pos "A data value cannot have both positional and labeled elements."
+                    data keys [ for k in keys -> elements[k] ] ]
+        match results with
+        | [ one ] when one <> never -> one
+        | _ -> algebra.UnionOf results
+
+    member private x.Give(body: Expr, services: Expr, env: Env, hint: Ty option, pos: Pos) : Outcome =   // [4.14]
+        let t, need = x.Expr(body, env, hint)
+        let given, givenNeed = x.Expr(services, env, None)
+        let at = Ast.exprPos services
+        let parts =
+            match algebra.Members given with
+            | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) -> parts
+            | _ -> fail "4.14" at $"The right side of '<-' must be a list of services, but it is {show given}."
+        let have = Dictionary<Def, Ty>()
+        for part in parts do
+            match algebra.Members part with
+            | [ Con(Some d, _, _) ] ->
+                if have.ContainsKey d then fail "4.14" at $"'{d.Name}' is provided twice."
+                have[d] <- part
+            | _ -> fail "4.14" at $"{show part} is not a service."
+        let required = dict need.Services
+        for pair in have do
+            match required.TryGetValue pair.Key with
+            | true, expected ->
+                if not (algebra.Fits(pair.Value, expected)) then
+                    fail "4.14" at $"{show expected} is required, but {show pair.Value} is provided."
+            | _ ->
+                if need.Variables |> Set.exists (fun v -> not (v.Lacks.Contains pair.Key)) then
+                    fail "4.14" at $"'..N' may already contain '{pair.Key.Name}'. State that in the type."
+        let remaining = needOf (need.Services |> List.filter (fun (d, _) -> not (have.ContainsKey d))) need.Variables
+        t, merge remaining givenNeed pos
+
+    member private x.Invoke(f: Expr, argument: Expr, env: Env, hint: Ty option, pos: Pos) : Outcome =    // [4.5] [4.9] [4.10]
+        match f with
+        // A function that is written in place takes the type of the argument as its expected input.
+        | Expr(fpos, Fn([], branches)) ->
+            let q, need = x.Expr(argument, env, None)
+            let t, m = x.Cases(branches, q, env, hint, fpos)
+            t, (if algebra.IsEmpty q then need else merge need m pos)
+        | _ ->
+            let ft, need = x.Expr(f, env, None)
+            let functions = algebra.Members ft |> List.filter (algebra.IsEmpty >> not)
+            for m in functions do
+                match m with
+                | FunctionType _ -> ()
+                | _ -> fail "4.5" (Ast.exprPos f) $"{show m} is not a function."
+            let input, argumentNeed = x.Arguments(argument, functions, env)
+            let mutable need = merge need argumentNeed pos
+            let outputs =
+                [ for g in functions ->
+                    match algebra.Apply(g, input) with
+                    | None -> fail "4.5" pos $"The argument is {show input}, but the function is {show g}."
+                    | Some(output, m) ->
+                        need <- merge need m pos
+                        output ]
+            algebra.UnionOf outputs, need
+
+    member private x.Arguments(argument: Expr, functions: Ty list, env: Env) : Outcome =
+        let items =
+            match argument with
+            | Expr(_, Data items) -> Array.ofList items
+            | _ -> failwith "A call argument is not data."
+        let pos = Ast.exprPos argument
+        let inner i =
+            match items[i] with
+            | Elem e
+            | Field(_, e)
+            | Spread e -> e
+        let types: Ty option[] = Array.create items.Length None
+        let needs = Array.create items.Length noNeed
+        let bounds, inputs =
+            match functions with
+            | [ FunctionType(parameters, arrows) ] ->
+                let bounds = Bounds(algebra, parameters)
+                bounds, [ for a in arrows -> bounds.InstantiateType a.Input ]
+            | _ -> Bounds(algebra, []), []
+        let visit i hint =
+            let t, m = x.Expr(inner i, env, hint)
+            types[i] <- Some t
+            needs[i] <- m
+        let isSpread i = match items[i] with Spread _ -> true | _ -> false
+        for i in 0 .. items.Length - 1 do
+            if isSpread i then visit i None
+        // The key of item i, counting the elements of earlier spread values.
+        let keyOf i =
+            let mutable position = 0
+            let mutable known = true
+            for j in 0 .. i - 1 do
+                match items[j] with
+                | Elem _ -> position <- position + 1
+                | Spread _ ->
+                    let counts =
+                        algebra.Members types[j].Value
+                        |> List.choose (function
+                            | Con(_, keys, _) -> Some(keys |> List.filter (function KPos _ -> true | _ -> false) |> List.length)
+                            | _ -> None)
+                        |> List.distinct
+                    match counts with
+                    | [ n ] -> position <- position + n
+                    | _ -> known <- false
+                | Field _ -> ()
+            match items[i] with
+            | Field(l, _) -> Some(KLab l)
+            | _ when not known -> None
+            | _ -> Some(KPos position)
+        let keys = [| for i in 0 .. items.Length - 1 -> if isSpread i then None else keyOf i |]
+        // What item i is expected to be. This is known only when one branch remains.
+        let expected i =
+            let anySpread = Seq.exists isSpread (seq { 0 .. items.Length - 1 })
+            let candidates =
+                [ for input in inputs do
+                      for m in algebra.Members input do
+                          match m with
+                          | Con(_, ks, parts) ->
+                              let present = keys |> Array.forall (function Some k -> List.contains k ks | None -> true)
+                              let count = items.Length = ks.Length || anySpread
+                              let compatible () =
+                                  Array.forall2 (fun (t: Ty option) (k: Key option) ->
+                                      match t, k with
+                                      | Some t, Some k -> algebra.Meets(t, parts[List.findIndex ((=) k) ks])
+                                      | _ -> true) types keys
+                              if present && count && compatible () then yield ks, parts
+                          | _ -> () ]
+            match candidates, keys[i] with
+            | [ ks, parts ], Some k -> Some parts[List.findIndex ((=) k) ks]
+            | _ -> None
+        let flow i (hint: Ty option) =
+            hint |> Option.iter (fun h -> bounds.Flow(types[i].Value, h))
+        let late = List<int>()
+        for i in 0 .. items.Length - 1 do
+            if not (isSpread i) then
+                let hint =
+                    if functions.IsEmpty then Some(FunctionType([], [ { Input = never; Needs = noNeed; Output = never } ]))
+                    else expected i
+                try
+                    visit i hint
+                    flow i hint
+                with CompileError("4.9", _, _) when (match hint with Some h -> hasFlexible h | None -> false) ->
+                    late.Add i
+        if late.Count > 0 then                                                       // [4.11]
+            let keep = final
+            final <- false
+            try
+                let same (a: Argument) (b: Argument) =
+                    match a, b with
+                    | TypeArgument p, TypeArgument q -> p = q || algebra.Same(p, q)
+                    | NeedArgument p, NeedArgument q -> p = q || (algebra.NeedFits(p, q) && algebra.NeedFits(q, p))
+                    | _ -> false
+                let mutable stable = false
+                let mutable round = 0
+                while not stable do
+                    if round = bounds.Count + 2 then
+                        fail "4.11" pos "Inference does not converge. Write the types explicitly."
+                    round <- round + 1
+                    let before = bounds.Known()
+                    for i in late do
+                        let h = expected i
+                        visit i (h |> Option.map (algebra.Subst (bounds.Known())))
+                        flow i h
+                    let after = bounds.Known()
+                    stable <-
+                        before.Count = after.Count
+                        && after |> Map.forall (fun k v -> match before.TryFind k with Some u -> same u v | None -> false)
+            finally
+                final <- keep
+            for i in late do
+                visit i (expected i |> Option.map (algebra.Subst (bounds.Known())))
+        let need = needs |> Array.fold (fun acc n -> merge acc n pos) noNeed
+        x.Build(List.ofArray items, [ for t in types -> t.Value ], pos), need
+
+    // ---- .NET ----
+
+    member private x.ShapeOf(t: Ty, env: Env option, pos: Pos) : Interop.Shape =
+        let unsupported () = fail "6.2" pos $"{show t} has no .NET equivalent."
+        match algebra.Members t with
+        | [ Atom "Int" ] -> Interop.SInt
+        | [ Atom "Float" ] -> Interop.SFloat
+        | [ Atom "String" ] -> Interop.SString
+        | [ Foreign name ] -> Interop.SForeign name
+        | [ ArrayOf e ] -> Interop.SArray(x.ShapeOf(e, env, pos))
+        | [ Con(None, [], []) ] -> Interop.SUnit
+        | [ Con(Some a, [], []); Con(Some b, [], []) ] when set [ a.Name; b.Name ] = set [ "True"; "False" ] -> Interop.SBool
+        | _ -> unsupported ()
+
+    member private x.Signature(t: Ty, pos: Pos) : Interop.Shape list * Interop.Shape =
+        match algebra.Members t with
+        | [ FunctionType([], [ a ]) ] when a.Needs = noNeed ->
+            match algebra.Members a.Input with
+            | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) ->
+                [ for p in parts -> x.ShapeOf(p, None, pos) ], x.ShapeOf(a.Output, None, pos)
+            | _ -> fail "6.2" pos "The parameters of an extern function must be positional."
+        | _ -> fail "6.2" pos "An extern member needs one function type without type parameters or requirements."
+
+    /// The type of an extern is the written type [6.1].
+    member private x.Extern(e: Expr, target: string, hint: Ty option, pos: Pos) : Ty =
+        let written =
+            match hint with
+            | Some t when not (hasFlexible t) -> t
+            | _ -> fail "6.1" pos "'@extern' needs a written type, as in 'name : Type = @extern(\"...\")'."
+        let binding =
+            if target.StartsWith("i.", StringComparison.Ordinal) then
+                if not (intrinsics.Contains target) then fail "6.1" pos $"'{target}' is not a runtime intrinsic."
+                Interop.Intrinsic target
+            elif target.StartsWith("implement ", StringComparison.Ordinal) then
+                let malformed () =
+                    fail "6.4" pos "An implementation needs the type '((label = function, ...)) -> Interface'."
+                match algebra.Members written with
+                | [ FunctionType([], [ a ]) ] ->
+                    match algebra.Members a.Input, algebra.Members a.Output with
+                    | [ Con(None, [ KPos 0 ], [ record ]) ], [ Foreign name ] when name = target.Substring 10 ->
+                        match algebra.Members record with
+                        | [ Con(None, keys, parts) ] ->
+                            let methods =
+                                [ for k, part in List.zip keys parts do
+                                      match k with
+                                      | KLab label ->
+                                          let arguments, result = x.Signature(part, pos)
+                                          yield label, arguments, result
+                                      | KPos _ -> malformed () ]
+                            Interop.implement name methods
+                        | _ -> malformed ()
+                    | _ -> malformed ()
+                | _ -> malformed ()
+            else
+                let arguments, result = x.Signature(written, pos)
+                Interop.bind target arguments result
+        facts.Externs[e] <- binding
+        written
+
+    // ---- blocks [3.10] [3.11] [4.11] [4.12] ----
+
+    /// Checks the statements of a block. Returns the scope, the type of the last expression, and the requirements.
+    member x.Block(statements: Stmt list, last: Expr option, up: Env, hint: Ty option) : Env * Ty option * Need =
+        let env = Env up
+        x.TypeDefinitions(statements |> List.filter (function TypeDef _ -> true | _ -> false), env)
+        let lets = statements |> List.filter (function TypeDef _ -> false | _ -> true) |> Array.ofList
+        let owner = Dictionary<string, int>()
+        let mutable need = noNeed
+        for i, s in Array.indexed lets do
+            match s with
+            | Let(p, pattern, _) ->
+                for v in Ast.patNames pattern do
+                    if owner.ContainsKey v then fail "3.10" p $"'{v}' is defined more than once in the same block."
+                    owner[v] <- i
+            | _ -> ()
+        let right s =
+            match s with
+            | Let(_, _, e)
+            | Do(_, e) -> e
+            | TypeDef _ -> failwith "A type definition has no expression."
+        let uses =
+            [| for s in lets ->
+                Ast.free (right s)
+                |> Seq.choose (fun v -> match owner.TryGetValue v with | true, i -> Some i | _ -> None)
+                |> Set.ofSeq |]
+        // A definition whose right side is written as a function [3.11].
+        let isFunction =
+            [| for s in lets ->
+                match s with
+                | Let(_, Pattern(_, (PName _ | PAnn(Some _, _))), Expr(_, Fn _)) -> true
+                | _ -> false |]
+        let early (used: Set<int>) (i: int) (p: Pos) =
+            let todo = Stack<int>(used)
+            let seen = HashSet<int>()
+            while todo.Count > 0 do
+                let j = todo.Pop()
+                if seen.Add j then
+                    if isFunction[j] then
+                        for k in uses[j] do todo.Push k
+                    elif j >= i then
+                        let name = match lets[j] with Let(_, q, _) -> List.head (Ast.patNames q) | _ -> ""
+                        fail "3.11" p $"'{name}' is used before it has a value."
+        for i, s in Array.indexed lets do
+            if not isFunction[i] then early uses[i] i (Ast.stmtPos s)
+        let patterns =
+            [| for s in lets ->
+                match s with
+                | Let(_, pattern, _) -> Some(x.Resolve(pattern, env))
+                | _ -> None |]
+        let annotated =
+            patterns
+            |> Array.indexed
+            |> Array.choose (fun (i, p) ->
+                match p with
+                | Some { Shape = Annotated(name, t) } ->
+                    name |> Option.iter (fun n -> env.Names[n] <- t)
+                    Some i
+                | _ -> None)
+            |> Set.ofArray
+        for group in groups [ 0 .. lets.Length - 1 ] (fun i -> Set.difference uses[i] annotated) do
+            let first = group.Head
+            if group.Length > 1 || (Set.difference uses[first] annotated).Contains first then
+                // A recursive group without written types [4.11].
+                let name i =
+                    match patterns[i] with
+                    | Some { Shape = Name n } -> n
+                    | _ -> failwith "A recursive definition has no name."
+                for i in group do
+                    if not isFunction[i] then fail "3.11" (Ast.stmtPos lets[i]) "Only a function can refer to itself."
+                    env.Names[name i] <- x.Function(right lets[i], env, None, true)
+                let keep = final
+                final <- false
+                try
+                    let mutable stable = false
+                    let mutable round = 0
+                    while not stable do
+                        if round = group.Length + 2 then
+                            fail "4.11" (Ast.stmtPos lets[first]) $"The type of '{name first}' does not converge. Write its result type with '->'."
+                        round <- round + 1
+                        let next = [ for i in group -> i, x.Function(right lets[i], env, None, false) ]
+                        stable <- next |> List.forall (fun (i, t) -> algebra.Fits(t, env.Names[name i]))
+                        for i, t in next do env.Names[name i] <- t
+                finally
+                    final <- keep
+                for i in group do x.Function(right lets[i], env, None, false) |> ignore
+            else
+                let i = first
+                let statement = lets[i]
+                let pos = Ast.stmtPos statement
+                let expected =
+                    match patterns[i] with
+                    | Some { Shape = Annotated(_, t) } -> Some t
+                    | _ -> None
+                let t, m = x.Expr(right statement, env, expected)
+                need <- merge need m pos
+                match patterns[i] with
+                | None ->
+                    if not (algebra.Fits(t, unitType)) then fail "4.12" pos $"The value of type {show t} is discarded."
+                | Some({ Shape = Annotated(_, u) } as p) ->
+                    if not (algebra.Fits(t, u)) then fail "4.12" pos $"The value is {show t}, which does not fit {show u}."
+                    x.Reaches(p, u)
+                | Some p ->
+                    if not (algebra.IsEmpty t) && not (x.CanMatch(p, t)) then
+                        fail "4.7" p.Pos $"{show t} cannot match this pattern."
+                    let rest = x.Minus(t, p)
+                    if not (algebra.IsEmpty rest) then
+                        fail "4.7" p.Pos $"The patterns are not exhaustive. Missing: {x.ShowMissing(rest, 3)}."
+                    x.Reaches(p, t)
+                    x.Bind(p, t, env.Names)
+        match last with
+        | None -> env, None, need
+        | Some e ->
+            let t, m = x.Expr(e, env, hint)
+            env, Some t, merge need m (Ast.exprPos e)
+
+    member private x.TypeDefinitions(definitions: Stmt list, env: Env) =              // [4.2]
+        let own = Dictionary<string, Def>()
+        let parts =
+            definitions |> List.map (fun s ->
+                match s with
+                | TypeDef(p, name, parameters, body) -> s, p, name, parameters, body
+                | _ -> failwith "Expected a type definition.")
+        for statement, p, name, parameters, (TypeX(_, node)) in parts do
+            if own.ContainsKey name then fail "3.10" p $"'{name}' is defined more than once in the same block."
+            let definition =
+                cached definitionCache statement (fun () -> Def.Create(name, List.map Var.Create parameters))
+            definition.IsNominal <- (match node with TData _ -> true | _ -> false)
+            own[name] <- definition
+            env.Types[name] <- Named definition
+            facts.TypeDefs[statement] <- definition
+        // Find the references within this group of definitions.
+        let references = Dictionary<string, List<string * TypeX list * Pos>>()
+        for _, _, name, parameters, body in parts do
+            references[name] <- List()
+            let rec scan (TypeX(p, node)) =
+                match node with
+                | TName(n, arguments) ->
+                    if own.ContainsKey n && not (List.contains n parameters) then references[name].Add((n, arguments, p))
+                    List.iter scan arguments
+                | TOr xs -> List.iter scan xs
+                | TGroup t -> scan t
+                | TData xs -> xs |> List.iter (snd >> scan)
+                | TFn(_, arrows) ->
+                    for a in arrows do
+                        List.iter scan (a.Input :: a.Output :: a.Needs)
+                | TForeign _ -> ()
+            scan body
+        let order = groups [ for _, _, name, _, _ in parts -> name ] (fun n -> [ for target, _, _ in references[n] -> target ])
+        for group in order do
+            for name in group do
+                let parameters = [ for v in own[name].Params -> v.Name ]
+                for target, arguments, p in references[name] do
+                    let changes a =
+                        mentions a parameters
+                        && match a with
+                           | TypeX(_, TName(n, [])) -> not (List.contains n parameters)
+                           | _ -> true
+                    if List.contains target group && arguments |> List.exists changes then
+                        fail "4.2" p $"In a recursive reference from '{name}', '{target}' can only take the original type parameters."
+        for _, p, name, parameters, body in parts do
+            let inner = Env env
+            let definition = own[name]
+            List.iter2 (fun n v -> inner.Types[n] <- Parameter v) parameters definition.Params
+            let t = x.Type(body, inner)
+            definition.Body <-
+                Some(
+                    match t with
+                    | Con(_, keys, elements) when definition.IsNominal -> Con(Some definition, keys, elements)
+                    | _ -> t)
+            if definition.Params |> List.exists (fun v -> v.Kind = Some NeedKind) then
+                fail "4.6" p $"The parameters of '{name}' must be types."
+        for _, p, name, _, _ in parts do
+            let rec dive (t: Ty) (path: Set<Def>) =
+                match t with
+                | Union xs -> for y in xs do dive y path
+                | App(d, _) when not d.IsNominal ->
+                    if path.Contains d then fail "4.2" p $"'{name}' is defined as itself."
+                    d.Body |> Option.iter (fun b -> dive b (path.Add d))
+                | _ -> ()
+            dive (App(own[name], [])) Set.empty
+        for pair in own do
+            let d = pair.Value
+            if d.IsNominal then
+                match d.Body with
+                | Some(Con(_, keys, elements)) ->
+                    let result = App(d, [ for v in d.Params -> TVar v ])
+                    env.Names[pair.Key] <-
+                        FunctionType(d.Params, [ { Input = Con(None, keys, elements); Needs = noNeed; Output = result } ])
+                | _ -> failwith "A constructed type has no data."
+
+// ---- the predefined names [4.15] ----
+
+let preludeSource =
+    """True = ()
+False = ()
+Bool = True | False
+Fail(E) = (raise = (E) -> Never)
+Syntax = (String, String, Array(Syntax))"""
+
+let private numeric = "(Int, Int) -> Int & (Float, Float) -> Float"
+let private comparison = "(Int, Int) -> Bool & (Float, Float) -> Bool"
+
+let private operators =
+    [ for o in [ "+"; "-"; "*"; "/"; "%" ] do yield o, numeric
+      for o in [ "<"; "<="; ">"; ">=" ] do yield o, comparison
+      yield "==", "<A>(A, A) -> Bool"
+      yield "!=", "<A>(A, A) -> Bool"
+      yield "<>", "(String, String) -> String"
+      yield "%neg", "(Int) -> Int & (Float) -> Float"
+      yield "panic", "(String) -> Never" ]
+
+/// Checks the prelude and returns the outermost scope.
+let prelude (checker: Checker) (statements: Stmt list) : Env =
+    let root = Env null
+    for name, t in [ "Int", tInt; "Float", tFloat; "String", tString; "Never", never ] do
+        root.Types[name] <- Builtin t
+    root.Types["Array"] <- ArrayName
+    let env, _, _ = checker.Block(statements, None, root, None)
+    let named n =
+        match env.Types[n] with
+        | Named d -> d
+        | _ -> failwith $"'{n}' is not defined."
+    env.Types["%Bool"] <- Builtin(App(named "Bool", []))
+    for n in [ "True"; "False" ] do
+        env.Types["%" + n] <- env.Types[n]
+        env.Names["%" + n] <- env.Names[n]
+    for name, t in operators do
+        env.Names[name] <- checker.Type(Parser.parseType t, env)
+    env

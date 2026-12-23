@@ -1,0 +1,69 @@
+# i
+
+A small, statically typed language for .NET, in which a program is data and functions.
+
+```i
+Circle = (radius = Float)
+Square = (side = Float)
+
+area = (Circle(radius = r)) { 3.14 * r * r } & (Square(side = s)) { s * s }
+
+main = () {
+	print(show(area(Circle(radius = 1.0))))
+}
+```
+
+- **Types are sets of values.** Unions need no declaration, and missing cases are reported by name.
+- **Functions state what they need.** Dependencies and failures are inferred and checked.
+- **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.
+- **Macros are functions** from syntax to syntax.
+- **.NET is available** through one declaration per member.
+- **No keywords.**
+
+This is a redesign of the original i, implemented in F# as the step before self-hosting. It is experimental.
+
+## Getting started
+
+With [devenv](https://devenv.sh):
+
+```console
+$ devenv shell
+$ i run examples/tour.i
+```
+
+With the .NET 11 SDK alone:
+
+```console
+$ dotnet run --project src/I.Cli -c Release -- run examples/tour.i
+```
+
+Run the tests with `dotnet test`.
+
+## Documentation
+
+| Read | For |
+|---|---|
+| [`examples/`](examples) | the language by example |
+| [`SPEC.md`](SPEC.md) | the specification |
+| [`src/README.md`](src/README.md) | how the implementation works, written to be learned from |
+| [`AGENTS.md`](AGENTS.md) | how to contribute |
+
+## Limitations
+
+- Values are boxed and most calls allocate; performance has not been optimized.
+- Each live coroutine uses a thread.
+- There are no modules or packages: the files of a program form one block.
+- .NET generic methods, delegates, events, and class inheritance are not supported.
+- A program cannot yet be given command-line arguments by `i run`.
+- The compiler stops at the first error.
+
+## License
+
+i is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE) as published by the Free Software Foundation, either version 3 of the License,
+or (at your option) any later version. It is distributed in the hope that it will be useful, but without any
+warranty; without even the implied warranty of merchantability or fitness for a particular purpose.
+
+**Your programs are yours.** The [i Runtime Exception](RUNTIME-EXCEPTION) is an additional permission: the programs
+that you write and compile, including the parts of i that end up in them, can be distributed under terms of your
+choice. Changes that you make to those parts of i remain free software.

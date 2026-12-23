@@ -1,0 +1,232 @@
+# I.Compiler: from text to a .NET assembly
+
+| File | Role |
+|---|---|
+| [`Syntax.fs`](Syntax.fs) | the syntax tree and diagnostics |
+| [`Parser.fs`](Parser.fs) | text to syntax tree |
+| [`Types.fs`](Types.fs) | the algebra of types |
+| [`Interop.fs`](Interop.fs) | finding .NET members |
+| [`Check.fs`](Check.fs) | names, types, and needs |
+| [`Emit.fs`](Emit.fs) | IL generation |
+| [`Macro.fs`](Macro.fs) | syntax as data, and expansion |
+| [`Compiler.fs`](Compiler.fs) | the pipeline that joins them |
+| [`Library.i`](Library.i) | the standard library |
+
+This page follows the data: parsing, then types, then checking, then code generation, then the two features that
+reach outside (macros and .NET).
+
+## 1. Parsing a language without keywords
+
+The tree has very few kinds of expression: literal, name, data, array, call, function, block, key access, and
+`<-`. Operators, `&&`, `||`, and `|>` are turned into calls by the parser, so no later stage knows they exist. That
+is the cheapest possible place to remove a feature.
+
+**Lexing** takes the longest symbol first, so `<-` is never read as `<` and `-`.
+
+**Separators.** i programs have no `;`. After lexing, one short loop inserts them: between two tokens on different
+lines, when the first one can end a statement and the second cannot continue one. So a line that starts with `|>`
+or `+` continues the line above, and a line that starts with `(` begins something new. The whole rule is ten lines,
+and you can predict it without reading them.
+
+**Two places need lookahead.** Without keywords, `(a, b)` might be data or the start of a function:
+
+```i
+(x, y)              // data
+(x, y) { x }        // a function
+```
+
+`IsFunction` jumps to the matching `)` and looks at the next token. Similarly, `x : T = e` is a binding but `x` alone
+is an expression; `Statement` tries to read a pattern, and if `=` does not follow, rewinds and reads an expression.
+
+## 2. Types as sets
+
+[`Types.fs`](Types.fs) is the mathematical core. It knows nothing about programs.
+
+```fsharp
+type Ty =
+    | Atom of string                       // Int, Float, String
+    | Con of Def option * Key list * Ty list   // data, made by a constructor or not
+    | ArrayOf of Ty
+    | Union of Ty list                     // Union [] is Never
+    | FunctionType of Var list * Signature list
+    | App of Def * Ty list                 // a named type, not yet expanded
+    | TVar of Var
+    | Foreign of string
+```
+
+Everything the checker asks is one of a few set questions.
+
+### Is A a subset of B? (`Fits`)
+
+For `Int` or `String` it is membership. For data it is subtle. Consider pairs:
+
+> Does `(Bool, Bool)` fit `(True, Bool) | (False, Bool)`?
+
+Yes: together the two rows cover every pair. Now:
+
+> Does `(Bool, Bool)` fit `(True, True) | (False, False)`?
+
+No: `(False, True)` is in neither. Comparing key by key is not enough, since each key of the left side *is* covered
+by the union of the rows. The method `Covered` turns the search for a counterexample around. A value outside every
+row must, for each row, miss it at *some* key. So it tries every way of assigning each row to a key. If one
+assignment leaves every key uncovered, picking a missing value at each key builds a counterexample. In the second
+question, assign the first row to the first key and the second row to the second key: the first key can be `False`,
+the second `True`.
+
+The search is exponential in the worst case. In programs the rows are few, rows that cannot overlap are dropped
+first, and the search stops as soon as a key is covered.
+
+### Recursive types
+
+```i
+List(A) = Nil | Cons(A)
+Cons(A) = (A, List(A))
+```
+
+Asking whether one list type fits another asks the same question again, one level down. The answer is to **assume
+it is true** while proving it: if no counterexample turns up, none exists, because values are finite. `FitsIn` keeps
+these assumptions on a *trail*. Results are cached only when the outermost question succeeds, because an inner
+success may rest on an assumption that later fails. Failures can be cached at once: an assumption only ever helps a
+proof, so what fails with it fails without it.
+
+`IsEmpty` and `Meets` ("might these overlap?") recurse the same way, with the opposite default.
+
+### Functions and needs
+
+A function type is a list of branches `input <- needs -> output` that all hold. `Apply` answers "what comes out if I
+put this in?": the input must fit the union of the branch inputs, and the result is the union of the outputs of the
+branches that could be selected. Function subtyping is then one sentence, "`f` fits `g` if applying `f` to each
+input of `g` gives something that fits", and the familiar rule that inputs compare in reverse follows by itself.
+
+A `Need` is a set of services plus variables such as `..N`. `Merge` combines the needs of two pieces of code. If both
+require `Fail`, it requires `Fail` of the union of the error types, which is how error types accumulate without
+being declared.
+
+## 3. Checking
+
+[`Check.fs`](Check.fs) walks the tree. Its central method is
+
+```fsharp
+Expr(e, environment, hint) : type * needs
+```
+
+It returns a type and what evaluating the expression requires. The `hint` is what the context expects. It flows
+downward only, and it is only ever used to type a function or data that could not type itself. This is
+**bidirectional checking**, and it is why most programs need few annotations while error messages stay local.
+
+### Where an input type comes from
+
+- **From outside.** In `array.map(numbers, (n) { n + 1 })`, the signature of `map` says what `n` is. `Cases`
+  checks each branch against the expected input.
+- **From inside.** In `area = (Circle(radius = r)) {...}`, nothing outside says anything, so `Heads` reads the
+  patterns.
+
+### Exhaustiveness is subtraction
+
+`Cases` keeps `rest`, initially the input type. For each branch: if nothing in `rest` can match, the branch is
+unreachable. Otherwise bind the names, check the block, and remove what the pattern is *certain* to match
+(`Minus`). A literal or a guard removes nothing, since neither is certain. If anything remains at the end, it is
+the missing case, and it is printed.
+
+### Recursion
+
+The block checker first records which definitions mention which, and groups the ones that are mutually recursive
+with Tarjan's algorithm. A group without written types is solved by **iteration from the bottom**. Take
+
+```i
+fact = (0) { 1 } & (n : Int) { n * fact(n - 1) }
+```
+
+Round 0 assumes `fact : (Int) -> Never`. In round 1 the first branch yields `1`; the second multiplies `n` by
+something of type `Never`, which contributes nothing. So the result is `Int`. Round 2 assumes `(Int) -> Int`, finds
+`Int` again, and stops. If a group does not settle within a few rounds, the compiler asks for a written type rather
+than looping.
+
+The same grouping enforces evaluation order: using a value before it exists is a compile-time error.
+
+### Type parameters
+
+For `first = <A>(items : Array(A), d : A) {...}`, a call `first([1, 2], "none")` collects what `A` receives, `Int`
+and then `String`, and unites them: `A = Int | String`. `Bounds` records lower and upper bounds, and `Arguments`
+decides in which order to check the arguments, so that one argument can inform the next (a list before the function
+that is mapped over it).
+
+Inference here is a guess, and guesses may be wrong. That is safe, because the call is then verified with `Apply`
+like any other: a poor guess produces an error, never an unsound program.
+
+### Facts
+
+The checker does not build a second, typed tree. It writes the few things the code generator needs into side tables
+(`Facts`), keyed by the identity of the syntax nodes: which constructor a pattern names, which types can reach a
+type test, which services a branch receives.
+
+## 4. Generating IL
+
+[`Emit.fs`](Emit.fs) receives a program that is known to be correct, and can therefore be simple. Types are erased:
+every value is an `object` (see the [runtime](../I.Runtime/README.md)).
+
+| Source | Generated |
+|---|---|
+| a function | a class derived from `Function`, with a field for each captured variable |
+| a function called where it is written, as in `x \|> (...) {...}` | branches inline, no closure |
+| `a + b` | a call of `Operations.Add` |
+| a call in tail position | `tail. callvirt`, so loops written as recursion use no stack |
+| `e <- s` | a new services list, used while emitting `e` |
+
+The second row matters most: it is how i spells `if` and `match`, so it must cost nothing extra.
+
+Mutual recursion needs a small trick. Closures in a block can refer to each other, so all of them are created first
+and their fields are filled in afterwards.
+
+One thing cannot be erased. A pattern such as `n : Int` on a value of type `Int | String` must be decided at run
+time. `test t u` generates a method that answers "this value is known to be in `t`; is it in `u`?", looking only as
+deep as needed to tell the two apart. The checker has already rejected cases that no run-time test could decide.
+
+The result is written with `PersistedAssemblyBuilder`, so `i run` loads it from memory and `i build` writes the same
+bytes to a file. The test suite runs every accepted example through the IL verifier.
+
+## 5. Macros
+
+A macro is an ordinary i function from syntax to syntax. There is no macro language.
+
+```i
+unless = (condition : Syntax, body : Syntax) {
+	`{ ~condition |> (True()) { () } & (False()) { ~body } }
+}
+```
+
+Three steps make this work.
+
+1. **Syntax is data.** `encode` and `decode` translate between the F# syntax tree and `Syntax(kind, text,
+   children)` by reflection over the types in `Syntax.fs`. A new node in the tree is visible to macros without any
+   further code.
+2. **A template is construction.** `` `{ ... } `` is rewritten into nested calls of the `Syntax` constructor, with
+   `~x` left as the expression `x`. After this step no later stage knows that templates existed.
+3. **Expansion is compilation.** To run `@unless(...)`, the compiler gathers the definitions that `unless` uses,
+   compiles them with the pipeline you have just read, loads the assembly, and calls the function.
+
+**Hygiene.** A name that a template binds gets a suffix containing `#`, which no source program can write, and a
+fresh number in every expansion. So a macro's `value` can never capture yours.
+
+## 6. Calling .NET
+
+```i
+sqrt : (Float) -> Float = @extern("System.Math.Sqrt")
+```
+
+The written type is the whole declaration. [`Interop.fs`](Interop.fs) reduces it to a tiny set of shapes, looks for
+.NET members with that name, keeps those whose parameters can be converted, and picks the cheapest. `Emit` then
+generates a `Function` class around the member, so an extern is a value like any other function. Implementing an
+interface is the reverse: a generated class whose methods call i functions taken from a data value.
+
+## The pipeline
+
+[`Compiler.fs`](Compiler.fs) joins the stages. One idea there is worth stealing: the predefined types, the standard
+library, and your files are nested blocks of **one expression**.
+
+```
+{ predefined; { library; { your files; main() } } }
+```
+
+So the library needs no import mechanism, your names can shadow library names by the ordinary scoping rule, and the
+library is checked by the same checker as your code.

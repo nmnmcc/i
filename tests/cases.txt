@@ -1,0 +1,495 @@
+Each example: == rule ok|err description, followed by a program. err=4.12 means that when this rule does
+not hold, rule 4.12 reports the error. 'stop=text' means that the program compiles and terminates with an error
+that contains the text. In an ok example, '//: name : Type' is a type that must be inferred.
+Every example can use the types List, Option, Ok, Error, and Clock, and the values array, raise, and catch.
+
+== 3.1 ok A comment
+x = 1 // Any text is allowed here.
+//: x : Int
+== 3.1 err A character that is not allowed
+x = 1 # 2
+== 3.2 ok Numbers
+a = 9223372036854775807
+b = 1.5e-3
+c = 0 - 9223372036854775807 - 1
+//: b : Float
+== 3.2 err The integer is too large
+a = 9223372036854775808
+== 3.2 err Letters follow a number
+a = 12px
+== 3.2 err A name starts with an underscore
+_a = 1
+== 3.3 ok Escape sequences
+s = "a\n\u{1F600}\"\\"
+//: s : String
+== 3.3 err The string is not terminated
+s = "abc
+== 3.3 err A surrogate is not a character
+s = "\u{D800}"
+== 3.4 ok A line that starts with an operator continues the previous line
+a = 1
+	+ 2
+	- 3
+b = {
+	x = 1; y = 2
+	x + y
+}
+//: a : Int
+== 3.4 ok A parenthesis on a new line starts a new statement
+f = () { 8 }
+g = () {
+	k = f
+	(k(), 1)
+}
+//: g : () -> (Int, Int)
+== 3.4 err=3.5 The brace of a function body cannot be on a new line
+f = (x : Int)
+{ x }
+== 3.5 ok Precedence
+a = 1 + 2 * 3 < 10 && True()
+//: a : Bool
+== 3.5 err Comparisons cannot be chained
+a = 1 < 2 < 3
+== 3.5 err The brackets do not match
+a = (1, 2]
+== 3.6 ok Parentheses followed by a brace are a function
+f = (x : Int) { (x, x) }
+//: f : (Int) -> (Int, Int)
+== 3.6 err=3.5 A parameter must be a pattern
+f = (1 + 2) { 3 }
+== 3.7 ok The three kinds of statement
+P = (Int, Int)
+P(a, b) = P(1, 2)
+c = a + b
+//: c : Int
+== 3.7 err=3.5 The right side of a type definition must be a type
+P = 1
+== 3.8 ok Positions or labels
+a = (1, "x")
+b = (y = 1, x = "s")
+//: b : (x = String, y = Int)
+== 3.8 err Mixed keys
+a = (1, x = 2)
+== 3.8 err A repeated label
+a = (x = 1, x = 2)
+== 3.8 err Mixed keys after a spread
+a = (x = 1)
+b = (..a, 2)
+== 3.9 ok The pipeline passes the left side as the first argument
+sub = (a : Int, b : Int) { a - b }
+a = 5 |> sub(3)
+b = 5 |> (n) { n * 2 }
+//: b : Int
+== 3.9 err=3.8 The pipeline cannot pass into a call with labels
+f = (x = a : Int) { a }
+b = 1 |> f(x = 2)
+== 3.10 ok Names are visible in the whole block, and inner blocks can hide them
+a = { f = () { g() }; g = () { 1 }; f() }
+b = { a = "s"; a }
+//: b : String
+== 3.10 err The name does not exist
+a = b
+== 3.10 err A name is defined twice in one block
+a = 1
+a = 2
+== 3.10 err A name is repeated in one pattern
+f = (x : Int, x : Int) { x }
+== 3.10 ok A type can also be defined in a block
+f = (n : Int) {
+	Box = (Int)
+	Box(n) |> (Box(m)) { m }
+}
+//: f : (Int) -> Int
+== 3.11 ok A function can be used before its definition
+a = () { b }
+b = 1
+c = a()
+//: c : Int
+== 3.11 err The value is not computed yet
+a = b
+b = 1
+== 3.11 err The same applies through a function
+f = () { b }
+a = f()
+b = 1
+== 3.11 err A value cannot refer to itself
+x : Int = x + 1
+== 3.12 ok The value of a block is its last expression
+a = { x = 1; x + 1 }
+//: a : Int
+== 3.12 err A block cannot end with a definition
+a = { x = 1 }
+== 3.12 err The top level of a file contains only definitions
+1 + 1
+
+== 4.1 ok An empty element makes the whole data type empty
+f = (n : Int) { (n, panic("x")) }
+//: f : (Int) -> Never
+== 4.1 ok A smaller type is absorbed by a larger one
+f = (b : Bool, o : Option(Int)) { b |> (True()) { o } & (False()) { Some(1) } }
+//: f : (Bool, Option(Int)) -> Option(Int)
+== 4.1 err=4.12 A string is not an integer
+a : Int = "s"
+== 4.2 ok A data right side creates a new type; any other right side is an alias
+Meter = (Int)
+Num = Int
+a : Num = 3
+b = Meter(a)
+//: b : Meter
+== 4.2 err=4.12 A new type differs from the data inside it
+Meter = (Int)
+a : Meter = 3
+== 4.2 err A type that is directly itself
+T = T | Int
+== 4.2 err Recursion changes the type argument
+T(A) = None | (A, T((A, A)))
+== 4.2 err The wrong number of type arguments
+a : Option = None()
+== 4.3 ok Comparison continues to the innermost type
+a : Array(Array(Some(Some(Int)))) = [[Some(Some(1))]]
+b : Array(Array(Option(Option(Int)))) = a
+== 4.3 ok Several types together can cover one data type
+f = (p : (Bool, Int)) -> { (True, Int) | (False, Int) } { p }
+== 4.3 ok Recursive types
+Leaf = ()
+Node = (Tree, Int, Tree)
+Tree = Leaf | Node
+One = (Leaf, Int, Leaf)
+f = (t : (Leaf, Int, Leaf)) -> (Tree, Int, Tree) { t }
+== 4.3 err=4.12 The reverse direction does not hold
+f = (a : Array(Option(Int))) -> Array(Some(Int)) { a }
+== 4.3 err=4.12 The pairing of the two elements must be kept
+f = (p : (Bool, Bool)) -> { (True, False) | (False, True) } { p }
+== 4.3 ok A list of any length has odd or even length
+L = () | (Int, L)
+Odd = { (Int, Even) }
+Even = () | (Int, Odd)
+f = (x : L) -> Odd | Even { x }
+== 4.3 err=4.12 A list of any length is not necessarily odd or empty
+L = () | (Int, L)
+Odd = { (Int, Even) }
+Even = () | (Int, Odd)
+f = (x : L) -> Odd | () { x }
+== 4.4 ok Different constructors are always separable
+f = (x : Int | String) { x |> (n : Int) { n } & (s : String) { 0 } }
+//: f : (Int | String) -> Int
+== 4.4 err=4.8 Two function types are not separable
+f = (x : { (Int) -> Int } | { (String) -> Int }) { x |> (g : { (Int) -> Int }) { 1 } & (h) { 2 } }
+== 4.5 ok Inputs compare in reverse, and outputs compare forward
+f : (Some(Int)) -> Option(Int) = (o : Option(Int)) { Some(1) }
+== 4.5 ok Overloads give the result of the branch that applies
+f = (n : Int) { n } & (s : String) { s }
+a = f(1)
+b = f("x")
+c = (x : Int | String) { f(x) }
+//: a : Int
+//: b : String
+//: c : (Int | String) -> Int | String
+== 4.5 err=4.7 The input cannot be reversed
+f : (Option(Int)) -> Int = (o : Some(Int)) { 1 }
+== 4.5 err An argument is missing
+f = (a : Int, b : Int) { a }
+x = f(1)
+== 4.5 err The value is not a function
+a = 1
+b = a(2)
+== 4.5 err Both operands of addition must have the same type
+a = 1 + 1.5
+== 4.6 ok Requirements propagate upward automatically
+now = () <- (c : Clock) { c.now() }
+later = (n : Int) { now() + n }
+//: later : (Int) <- (Clock) -> Int
+== 4.6 ok Two kinds of failure combine
+f = (n : Int) { n < 0 |> (True()) { raise("neg") } & (False()) { raise(n) } }
+//: f : (Int) <- (Fail(String | Int)) -> Never
+== 4.6 ok A function with requirements can declare more, but not fewer
+f : () <- (Clock) -> Int = () { 1 }
+== 4.6 err=4.12 A requirement is missing from the type
+f : () -> Int = () <- (c : Clock) { c.now() }
+== 4.6 err A type parameter cannot be both a type and a set of requirements
+f : <A>(A) <- (..A) -> Int = <A>(x : A) { 1 }
+== 4.6 err A set of requirements declared without Clock cannot contain Clock
+Wide = (f = () -> Int)
+run = <N>(a : () <- (Clock, ..N) -> Int, b : () <- (..N) -> Int) { a() + b() }
+now = () <- (c : Clock) { c.now() }
+x = () { run(now, now) }
+== 4.7 ok Handled cases are removed, and the rest reach the last branch
+f = (o : Option(Option(Int))) {
+	o |> (Some(Some(n))) { n } & (None()) { 0 } & (rest) { rest }
+}
+//: f : (Option(Option(Int))) -> Int | Some(None)
+== 4.7 err A case is missing
+f = (o : Option(Option(Int))) { o |> (Some(Some(n))) { n } & (None()) { 0 } }
+== 4.7 err Only one number is handled
+f = (n : Int) { n |> (0) { 1 } }
+== 4.7 err A branch with a guard does not count as handled
+f = (n : Int) { n |> (x ? x > 0) { 1 } }
+== 4.7 err An unreachable branch
+f = (b : Bool) { b |> (_) { 1 } & (True()) { 2 } }
+== 4.7 err A binding must also be exhaustive
+f = (o : Option(Int)) { Some(x) = o; x }
+== 4.8 ok A name receives only the values that can reach it
+f = (p : (Int, True) | (String, False)) { p |> ((n, True())) { n } & ((s, False())) { s } }
+//: f : ((Int, True) | (String, False)) -> Int | String
+== 4.8 ok If several branches of a type match, all of them count
+f = (x : Some(Int) | Some(String)) { x |> (Some(v)) { v } }
+//: f : (Some(Int) | Some(String)) -> Int | String
+== 4.12 ok An earlier branch can match first, so its result counts too
+f = (0) { "zero" } & (n : Int) { n }
+//: f : (Int) -> String | Int
+== 4.8 ok Other keys are ignored
+P = (name = String, age = Int)
+f = (P(age = n, ..)) { n }
+//: f : (P) -> Int
+== 4.8 err The shape does not match
+f = (Some(a, b)) { a }
+== 4.8 err A value of a type parameter cannot be inspected
+f = <A>(x : A | Some(Int)) { x |> (Some(n)) { n } & (_) { 0 } }
+== 4.8 err The element type of an array cannot be tested
+f = (x : Array(Int) | Array(String)) { x |> (a : Array(Int)) { 1 } & (_) { 2 } }
+== 4.9 ok Types come from inside or from outside
+area = (Some(n : Int)) { n }
+b = array.map([1, 2], (n) { n < 2 })
+c : (Int, String) -> Int = (n, _) { n }
+//: area : (Some(Int)) -> Int
+//: b : Array(Bool)
+== 4.9 err Neither inside nor outside
+f = (x) { x }
+== 4.9 err The same applies to local functions
+f = (n : Int) { g = (x) { x }; g(n) }
+== 4.10 ok The arguments determine the type parameter
+pair = <A>(a : A, b : A) { [a, b] }
+x = pair(1, "s")
+y = array.map([None(), Some(1)], (o) { o })
+//: x : Array(Int | String)
+//: y : Array(Option(Int))
+== 4.10 ok A generic function can be passed directly
+a = array.map([1, 2], Some)
+//: a : Array(Some(Int))
+== 4.10 ok The order of arguments does not matter
+use = <A, B>(f : (A) -> B, x : A) { f(x) }
+a = use((n) { n + 1 }, 2)
+//: a : Int
+== 4.10 ok Inference over two steps
+compose = <A, B, C>(x : A, f : (A) -> B, g : (B) -> C) { g(f(x)) }
+a = compose(1, (n) { Some(n) }, (Some(m)) { m < 0 })
+//: a : Bool
+== 4.10 err The type parameter is ambiguous
+f = <A, B>(x : A | B) { 1 }
+a = f(1)
+== 4.5 err The argument does not fit after the parameter is determined
+same = <A>(a : A, f : (A) -> Int) { f(a) }
+x = same("s", (n : Int) { n })
+== 4.11 ok The result and requirements of recursive functions are inferred
+fact = (0) { 1 } & (n : Int) { n * fact(n - 1) }
+even = (0) { True() } & (n : Int) { odd(n - 1) }
+odd = (0) { False() } & (n : Int) { even(n - 1) }
+wait = (n : Int) <- (c : Clock) { c.now() > n |> (True()) { n } & (False()) { wait(n) } }
+//: fact : (Int) -> Int
+//: even : (Int) -> Bool
+//: wait : (Int) <- (Clock) -> Int
+== 4.11 ok Writing the result type is enough
+Nest = End | Deep
+End = ()
+Deep = (Nest)
+nest = (n : Int) -> Nest { n == 0 |> (True()) { End() } & (False()) { Deep(nest(n - 1)) } }
+//: nest : (Int) -> Nest
+== 4.11 err The type grows without bound
+grow = (n : Int) { n == 0 |> (True()) { 0 } & (False()) { [grow(n - 1)] } }
+== 4.11 ok A type parameter whose first estimate grows
+last = array.fold([1, 2], None(), (_, x) { Some(x) })
+//: last : None | Some(Int)
+== 4.12 ok The written type is the type
+a : Option(Int) = Some(1)
+f = (n : Int) -> Int | String { n }
+//: a : Option(Int)
+//: f : (Int) -> Int | String
+== 4.12 err The result does not match
+f = (n : Int) -> String { n }
+== 4.12 err An unused result
+a = { 1; 2 }
+== 4.13 ok Field access and spread
+E = (pos = (Int, Int), hp = Int)
+e = E(pos = (1, 2), hp = 3)
+h = E(..e, hp = e.hp - 1)
+x = h.pos.0
+//: h : E
+//: x : Int
+== 4.13 ok Every possibility has the key
+A = (k = Int)
+B = (k = String, z = Int)
+f = (x : A | B) { x.k }
+//: f : (A | B) -> Int | String
+== 4.13 err One possibility lacks the key
+f = (x : Option((Int))) { x.0 }
+== 4.13 err The value is not data
+a = (..1)
+== 4.14 ok A provided service is no longer required
+now = () <- (c : Clock) { c.now() }
+a = now() <- (Clock(now = () { 40 }))
+r = catch(() { raise("x") })
+s = catch(() { now() < 3 |> (True()) { raise(1) } & (False()) { "ok" } }) <- (Clock(now = () { 4 }))
+//: a : Int
+//: r : Error(String)
+//: s : Ok(String) | Error(Int)
+== 4.14 ok Some services are provided, and the others propagate
+f = (g : () <- (Clock, Fail(String)) -> Int) { catch(g) }
+//: f : (() <- (Clock, Fail(String)) -> Int) <- (Clock) -> Ok(Int) | Error(String)
+== 4.14 err The provided value does not fit
+f = () { raise("x") }
+a = f() <- (Fail(raise = (n : Int) { panic("no") }))
+== 4.14 err The provided value is not a service
+a = 1 <- (5)
+== 4.14 err Nothing provides a service at the top level
+now = () <- (c : Clock) { c.now() }
+a = now()
+== 4.14 err The set of requirements may already contain Clock
+f = <N>(g : () <- (..N) -> Int) { g() <- (Clock(now = () { 1 })) }
+== 4.15 ok The predefined names
+a = 7 % 2 == 1 || "a" <> "b" == "ab"
+b = -1.5 * 2.0
+//: a : Bool
+//: b : Float
+== 4.15 err=4.5 Strings cannot be added
+a = "a" + "b"
+== 4.7 err A guard must be Bool
+f = (n : Int ? n) { 1 } & (n : Int) { 2 }
+== 5.1 ok The entry point can return an exit code
+main = () -> Int { 0 }
+== 5.1 err The entry point takes no arguments
+main = (n : Int) { () }
+== 5.1 err The entry point cannot have requirements
+Clock = (now = () -> Int)
+main = () <- (c : Clock) { _ = c.now(); () }
+== 5.2 ok A function receives the services of its caller
+Clock = (now = () -> Int)
+read = () <- (c : Clock) { c.now() }
+inner = () { read() <- (Clock(now = () { 2 })) }
+main = () {
+	{ inner() <- (Clock(now = () { 1 })) } == 2 |> (True()) { () } & (False()) { panic("wrong service") }
+}
+== 5.2 stop=first Items are evaluated from left to right
+f = (a : Int, b : Int) { a }
+main = () {
+	_ = f(panic("first"), panic("second"))
+	()
+}
+== 5.3 ok The smallest integer has remainder zero
+main = () {
+	{ 0 - 9223372036854775807 - 1 } % -1 == 0 |> (True()) { () } & (False()) { panic("remainder") }
+}
+== 5.3 stop=overflow Integer overflow terminates the program
+main = () {
+	_ = 9223372036854775807 + 1
+	()
+}
+== 5.3 stop=divide Integer division by zero terminates the program
+zero = () { 0 }
+main = () {
+	_ = 1 / zero()
+	()
+}
+== 5.4 ok A coroutine pauses and resumes
+main = () {
+	step = start((pause : (Int) -> Int) { pause(1) + 1 })
+	step |> (Done(_)) { panic("done too early") } & (Wait(n, resume)) {
+		resume(n + 40) |> (Done(v)) { v == 42 |> (True()) { () } & (False()) { panic("value") } } & (Wait(_, _)) { panic("paused again") }
+	}
+}
+== 5.4 ok A failure crosses a coroutine
+main = () {
+	result = catch(() {
+		start((pause : (Int) -> ()) { pause(1); 1 > 0 |> (True()) { raise("inside") } & (False()) { () } }) |> (Done(_)) { 0 } & (Wait(_, resume)) {
+			resume(()) |> (Done(_)) { 1 } & (Wait(_, _)) { 2 }
+		}
+	})
+	result == Error("inside") |> (True()) { () } & (False()) { panic("not caught") }
+}
+== 5.4 stop=once A continuation cannot be resumed twice
+main = () {
+	start((pause : (Int) -> ()) { pause(1) }) |> (Done(_)) { () } & (Wait(_, resume)) {
+		_ = resume(())
+		_ = resume(())
+		()
+	}
+}
+== 5.4 stop=outside A pause function cannot be used after its coroutine ended
+Saved = ((Int) -> ())
+main = () {
+	start((pause : (Int) -> ()) { Saved(pause) }) |> (Done(Saved(p))) { p(1) } & (Wait(_, _)) { () }
+}
+== 5.5 ok Catch returns the value or the failure
+half = (n : Int) { n % 2 == 0 |> (True()) { n / 2 } & (False()) { raise("odd") } }
+main = () {
+	(catch(() { half(4) }), catch(() { half(3) })) == (Ok(2), Error("odd")) |> (True()) { () } & (False()) { panic("catch") }
+}
+== 5.5 err=5.1 An unhandled failure cannot reach the entry point
+main = () { raise("x") }
+== 6.1 ok A .NET method with a written type
+sqrt : (Float) -> Float = @extern("System.Math.Sqrt")
+main = () { sqrt(4.0) == 2.0 |> (True()) { () } & (False()) { panic("sqrt") } }
+== 6.1 err An external definition needs a written type
+sqrt = @extern("System.Math.Sqrt")
+== 6.2 ok Members and arrays
+join : (String, Array(String)) -> String = @extern("System.String.Join")
+length : (String) -> Int = @extern("System.String.Length")
+pi : () -> Float = @extern("System.Math.PI")
+main = () {
+	(join("-", ["a", "b"]), length("abc"), pi() > 3.0) == ("a-b", 3, True()) |> (True()) { () } & (False()) { panic("members") }
+}
+== 6.2 err No member has this type
+sqrt : (String) -> Float = @extern("System.Math.Sqrt")
+== 6.3 ok A .NET type
+Builder = "System.Text.StringBuilder"
+create : () -> Builder = @extern("new System.Text.StringBuilder")
+append : (Builder, Int) -> Builder = @extern("System.Text.StringBuilder.Append")
+text_of : (Builder) -> String = @extern("System.Text.StringBuilder.ToString")
+main = () { text_of(append(create(), 7)) == "7" |> (True()) { () } & (False()) { panic("builder") } }
+== 6.3 err The .NET type does not exist
+Missing = "No.Such.Type"
+== 6.4 ok An implementation of an interface
+Object = "System.Object"
+Comparable = "System.IComparable"
+comparable : ((compareTo = (Object) -> Int)) -> Comparable = @extern("implement System.IComparable")
+main = () {
+	_ = comparable((compareTo = (other) { 0 }))
+	()
+}
+== 6.4 err A method has no implementation
+Comparable = "System.IComparable"
+comparable : (()) -> Comparable = @extern("implement System.IComparable")
+== 7.1 ok A macro receives syntax and returns syntax
+first = (a : Syntax, b : Syntax) { a }
+main = () { @first((), panic("not evaluated")) }
+== 7.1 err The macro is not defined
+main = () { @missing() }
+== 7.2 ok Templates and insertions
+unless = (condition : Syntax, body : Syntax) {
+	`{ ~condition |> (True()) { () } & (False()) { ~body } }
+}
+kind = (Syntax(k, _, _)) {
+	k == "Int" |> (True()) { `"Int" } & (False()) { `"other" }
+}
+main = () {
+	@unless(@kind(1) == "Int", panic("kind"))
+}
+== 7.2 err An insertion outside a template
+x = ~1
+== 7.3 ok A binding in a template does not capture a name of the caller
+add_ten = (e : Syntax) {
+	`{
+		x = 10
+		(y : Int) { x + y }(~e)
+	}
+}
+main = () {
+	x = 1
+	@add_ten(x) == 11 |> (True()) { () } & (False()) { panic("captured") }
+}
+== 7.3 err=3.10 A binding in a template is not visible outside it
+define = () { `{ hidden = 1; () } }
+main = () {
+	@define()
+	_ = hidden + 1
+	()
+}

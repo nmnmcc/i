@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/I.Cli/I.Cli.fsproj" />
+    <Project Path="src/I.Compiler/I.Compiler.fsproj" />
+    <Project Path="src/I.Runtime/I.Runtime.fsproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/I.Tests/I.Tests.fsproj" />
+  </Folder>
+</Solution>

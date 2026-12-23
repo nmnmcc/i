@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/// The syntax tree and diagnostics. Macros observe these unions (see the encoding in Macro.fs),
+/// so the case names are part of the language.
+namespace I.Compiler
+
+type Pos = { File: int; Line: int; Column: int }
+
+/// A violation of a rule in SPEC.md. The rule number determines the diagnostic ID.
+exception CompileError of rule: string * message: string * pos: Pos option
+
+[<AutoOpen>]
+module Errors =
+    let fail rule pos message : 'a = raise (CompileError(rule, message, Some pos))
+    /// Reports an error whose position the caller supplies later.
+    let failHere rule message : 'a = raise (CompileError(rule, message, None))
+
+/// The key of a data element: a position or a label [3.8]. Positions order before labels.
+[<CustomEquality; CustomComparison>]
+type Key =
+    | KPos of int
+    | KLab of string
+
+    member private x.Order(y: Key) =
+        match x, y with
+        | KPos a, KPos b -> compare a b
+        | KPos _, KLab _ -> -1
+        | KLab _, KPos _ -> 1
+        | KLab a, KLab b -> System.String.CompareOrdinal(a, b)
+
+    override x.Equals y =
+        match y with
+        | :? Key as k -> x.Order k = 0
+        | _ -> false
+
+    override x.GetHashCode() =
+        match x with
+        | KPos i -> i
+        | KLab s -> s.GetHashCode()
+
+    interface System.IComparable with
+        member x.CompareTo y =
+            match y with
+            | :? Key as k -> x.Order k
+            | _ -> invalidArg "y" "The value is not a key."
+
+type Lit =
+    | LInt of int64
+    | LFloat of float
+    | LStr of string
+
+// ---- expressions, patterns, and type syntax [3.5] ----
+// Every node is a distinct object. The checker records information for the back end by object identity.
+
+type Expr = Expr of Pos * Node
+
+and Node =
+    | Lit of Lit
+    | Var of string
+    | Data of Item list
+    | Arr of Expr list
+    /// The second expression is always a Data node.
+    | Call of Expr * Expr
+    | Fn of string list * Branch list
+    | Block of Stmt list * Expr
+    | Get of Expr * Key
+    | Give of Expr * Expr
+    /// A .NET member or a runtime intrinsic [6.1].
+    | Extern of string
+    /// A syntax template [7.2].
+    | Quote of Expr
+    /// An insertion into a template [7.2].
+    | Unquote of Expr
+    /// A macro invocation [7.1].
+    | Macro of string * Expr list
+
+and Item =
+    | Elem of Expr
+    | Field of string * Expr
+    | Spread of Expr
+
+and Branch =
+    { BPos: Pos
+      Pat: Pattern
+      Guard: Expr option
+      Services: (string * TypeX) list
+      Result: TypeX option
+      Body: Expr }
+
+and Pattern = Pattern of Pos * PatNode
+
+and PatNode =
+    | PName of string
+    | PWild
+    | PAnn of string option * TypeX
+    | PLit of Lit
+    | PCon of string * Pattern
+    /// The subpatterns, and whether the pattern ends with `..`.
+    | PData of (Key * Pattern) list * bool
+
+and TypeX = TypeX of Pos * TypeNode
+
+and TypeNode =
+    | TName of string * TypeX list
+    | TData of (Key * TypeX) list
+    | TOr of TypeX list
+    | TFn of string list * Arrow list
+    | TGroup of TypeX
+    /// A .NET type [6.3].
+    | TForeign of string
+
+and Arrow =
+    { Input: TypeX
+      Needs: TypeX list
+      NeedVars: string list
+      Output: TypeX }
+
+and Stmt =
+    | TypeDef of Pos * string * string list * TypeX
+    | Let of Pos * Pattern * Expr
+    | Do of Pos * Expr
+
+module Ast =
+    let exprPos (Expr(p, _)) = p
+    let patPos (Pattern(p, _)) = p
+
+    let stmtPos statement =
+        match statement with
+        | TypeDef(p, _, _, _)
+        | Let(p, _, _)
+        | Do(p, _) -> p
+
+    /// Returns the names that a pattern defines.
+    let rec patNames (Pattern(_, p)) : string list =
+        match p with
+        | PName n -> [ n ]
+        | PAnn(Some n, _) -> [ n ]
+        | PCon(_, q) -> patNames q
+        | PData(subs, _) -> subs |> List.collect (snd >> patNames)
+        | _ -> []
+
+    /// Returns the direct subexpressions, without regard to scope.
+    let children (Expr(_, n)) : Expr list =
+        match n with
+        | Lit _
+        | Var _
+        | Extern _ -> []
+        | Data items -> items |> List.map (function Elem e | Field(_, e) | Spread e -> e)
+        | Arr xs -> xs
+        | Call(a, b)
+        | Give(a, b) -> [ a; b ]
+        | Fn(_, branches) -> branches |> List.collect (fun b -> Option.toList b.Guard @ [ b.Body ])
+        | Block(statements, last) ->
+            (statements |> List.choose (function Let(_, _, x) | Do(_, x) -> Some x | TypeDef _ -> None)) @ [ last ]
+        | Get(a, _)
+        | Quote a
+        | Unquote a -> [ a ]
+        | Macro(_, args) -> args
+
+    /// Returns the names that an expression uses but does not bind [3.10].
+    let free (expression: Expr) : Set<string> =
+        let rec go (bound: Set<string>) (acc: Set<string>) (Expr(_, n) as e) =
+            match n with
+            | Var v -> if bound.Contains v then acc else acc.Add v
+            | Macro(f, args) ->
+                let acc = if bound.Contains f then acc else acc.Add f
+                List.fold (go bound) acc args
+            | Fn(_, branches) ->
+                branches
+                |> List.fold (fun acc b ->
+                    let inner = Set.union bound (Set.ofList (patNames b.Pat @ List.map fst b.Services))
+                    let acc = match b.Guard with Some g -> go inner acc g | None -> acc
+                    go inner acc b.Body) acc
+            | Block(statements, last) ->
+                let names =
+                    statements
+                    |> List.collect (function
+                        | Let(_, p, _) -> patNames p
+                        | TypeDef(_, n, _, TypeX(_, TData _)) -> [ n ]
+                        | _ -> [])
+                let inner = Set.union bound (Set.ofList names)
+                let acc =
+                    statements
+                    |> List.fold (fun acc s -> match s with Let(_, _, x) | Do(_, x) -> go inner acc x | TypeDef _ -> acc) acc
+                go inner acc last
+            | _ -> List.fold (go bound) acc (children e)
+        go Set.empty Set.empty expression

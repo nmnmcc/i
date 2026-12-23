@@ -1,0 +1,21 @@
+# Devenv
+.devenv*
+devenv.local.nix
+devenv.local.yaml
+
+# direnv
+.direnv
+
+# pre-commit
+.pre-commit-config.yaml
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# .NET
+bin/
+obj/
+TestResults/
+
+# i build output
+out/

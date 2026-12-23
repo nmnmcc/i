@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/// Section 7 of SPEC.md: syntax as data, templates, and macro expansion. Expansion precedes type checking.
+module I.Compiler.Macro
+
+// The F# reflection functions represent None as null, so this file cannot satisfy the nullness checker.
+#nowarn "3261" "3262" "3264"
+
+open System
+open System.Collections.Generic
+open System.Globalization
+open System.Reflection
+open Microsoft.FSharp.Reflection
+
+[<Literal>]
+let private Fresh = "#?"
+
+/// A syntax tree in the form that a macro sees, or an expression that a template inserts.
+type private Syntax =
+    | Node of kind: string * text: string * kids: Syntax list
+    | Insert of Expr
+
+// ---- the encoding, derived from the unions in Syntax.fs ----
+
+let private isList (t: Type) = t.IsGenericType && t.GetGenericTypeDefinition() = typedefof<int list>
+
+let private cases = Collections.Concurrent.ConcurrentDictionary<Type, UnionCaseInfo[]>()
+let private casesOf t = cases.GetOrAdd(t, fun t -> FSharpType.GetUnionCases t)
+
+let rec private encode (value: obj) (t: Type) : Syntax =
+    let fields (kind: string) (values: (obj * Type) list) =
+        Node(kind, "", [ for v, vt in values do if vt <> typeof<Pos> then yield encode v vt ])
+    if t = typeof<string> then Node("String", value :?> string, [])
+    elif t = typeof<int> then Node("Int", string (value :?> int), [])
+    elif t = typeof<int64> then Node("Int", string (value :?> int64), [])
+    elif t = typeof<double> then Node("Float", (value :?> double).ToString("R", CultureInfo.InvariantCulture), [])
+    elif t = typeof<bool> then Node("Bool", string (value :?> bool), [])
+    elif t = typeof<Expr> then
+        match value :?> Expr with
+        | Expr(_, Unquote inserted) -> Insert inserted
+        | Expr(_, node) -> encode (box node) typeof<Node>
+    // A literal is a single node: Syntax("Int", "1", []).
+    elif t = typeof<Node> && (FSharpValue.GetUnionFields(value, t) |> fst).Name = "Lit" then
+        let values = snd (FSharpValue.GetUnionFields(value, t))
+        encode values[0] typeof<Lit>
+    elif t = typeof<Lit> then
+        match value :?> Lit with
+        | LInt n -> Node("Int", string n, [])
+        | LFloat f -> Node("Float", f.ToString("R", CultureInfo.InvariantCulture), [])
+        | LStr s -> Node("String", s, [])
+    elif t = typeof<Pattern> then
+        let (Pattern(_, node)) = value :?> Pattern
+        encode (box node) typeof<PatNode>
+    elif t = typeof<TypeX> then
+        let (TypeX(_, node)) = value :?> TypeX
+        encode (box node) typeof<TypeNode>
+    elif isList t then
+        let element = t.GetGenericArguments()[0]
+        Node("List", "", [ for item in (value :?> Collections.IEnumerable) -> encode item element ])
+    elif FSharpType.IsTuple t then
+        fields "Tuple" (List.zip (List.ofArray (FSharpValue.GetTupleFields value)) (List.ofArray (FSharpType.GetTupleElements t)))
+    elif FSharpType.IsRecord t then
+        let types = [ for p in FSharpType.GetRecordFields t -> p.PropertyType ]
+        fields t.Name (List.zip (List.ofArray (FSharpValue.GetRecordFields value)) types)
+    else
+        // An option is a union too. F# represents None as null.
+        let case, values =
+            if isNull value then (casesOf t)[0], [||] else FSharpValue.GetUnionFields(value, t)
+        match values, case.GetFields() with
+        // A case that holds one string, such as Var, keeps it in the text of the node.
+        | [| :? string as s |], [| p |] when p.PropertyType = typeof<string> -> Node(case.Name, s, [])
+        | _ -> fields case.Name [ for v, p in Seq.zip values (case.GetFields()) -> v, p.PropertyType ]
+
+exception private Malformed
+
+let rec private decode (pos: Pos) (t: Type) (syntax: Syntax) : obj =
+    let kind, text, kids =
+        match syntax with
+        | Node(k, x, c) -> k, x, c
+        | Insert _ -> raise Malformed
+    let expect k = if kind <> k then raise Malformed
+    let fields (types: Type list) =
+        let wanted = types |> List.filter ((<>) typeof<Pos>)
+        if wanted.Length <> kids.Length then raise Malformed
+        let mutable rest = kids
+        [| for ft in types do
+               if ft = typeof<Pos> then yield box pos
+               else
+                   yield decode pos ft rest.Head
+                   rest <- rest.Tail |]
+    let number (parse: string -> bool * 'a) =
+        match parse text with
+        | true, v -> box v
+        | _ -> raise Malformed
+    if t = typeof<string> then
+        expect "String"
+        box text
+    elif t = typeof<int> then
+        expect "Int"
+        number Int32.TryParse
+    elif t = typeof<int64> then
+        expect "Int"
+        number Int64.TryParse
+    elif t = typeof<double> then
+        expect "Float"
+        number (fun s -> Double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture))
+    elif t = typeof<bool> then
+        expect "Bool"
+        number Boolean.TryParse
+    elif t = typeof<Lit> then
+        box (
+            match kind with
+            | "Int" -> LInt(number Int64.TryParse :?> int64)
+            | "Float" -> LFloat(number (fun s -> Double.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture)) :?> double)
+            | "String" -> LStr text
+            | _ -> raise Malformed)
+    elif t = typeof<Node> && (kind = "Int" || kind = "Float" || kind = "String") then
+        box (Node.Lit(decode pos typeof<Lit> syntax :?> Lit))
+    elif t = typeof<Expr> then box (Expr(pos, decode pos typeof<Node> syntax :?> Node))
+    elif t = typeof<Pattern> then box (Pattern(pos, decode pos typeof<PatNode> syntax :?> PatNode))
+    elif t = typeof<TypeX> then box (TypeX(pos, decode pos typeof<TypeNode> syntax :?> TypeNode))
+    elif isList t then
+        expect "List"
+        let element = t.GetGenericArguments()[0]
+        let union = casesOf t
+        let empty = FSharpValue.MakeUnion(union[0], [||])
+        List.foldBack (fun item tail -> FSharpValue.MakeUnion(union[1], [| decode pos element item; tail |])) kids empty
+    elif FSharpType.IsTuple t then
+        expect "Tuple"
+        FSharpValue.MakeTuple(fields (List.ofArray (FSharpType.GetTupleElements t)), t)
+    elif FSharpType.IsRecord t then
+        expect t.Name
+        FSharpValue.MakeRecord(t, fields [ for p in FSharpType.GetRecordFields t -> p.PropertyType ])
+    else
+        match casesOf t |> Array.tryFind (fun c -> c.Name = kind) with
+        | Some case ->
+            match case.GetFields() with
+            | [| p |] when p.PropertyType = typeof<string> -> FSharpValue.MakeUnion(case, [| box text |])
+            | ps -> FSharpValue.MakeUnion(case, fields [ for p in ps -> p.PropertyType ])
+        | None -> raise Malformed
+
+// ---- templates [7.2] ----
+
+/// Returns the names that the template itself binds. They must not capture names of the caller [7.3].
+let rec private bound (s: Syntax) : string seq =
+    match s with
+    | Insert _ -> Seq.empty
+    | Node(kind, text, kids) ->
+        seq {
+            match kind, kids with
+            | "PName", _ -> yield text
+            | "PAnn", Node("Some", n, _) :: _ -> yield n
+            | _ -> ()
+            for k in kids do yield! bound k
+        }
+
+let rec private rename (names: HashSet<string>) (s: Syntax) : Syntax =
+    match s with
+    | Insert _ -> s
+    | Node(("Var" | "PName") as kind, name, []) when names.Contains name -> Node(kind, name + Fresh, [])
+    | Node("PAnn", text, [ Node("Some", name, []); typeSyntax ]) when names.Contains name ->
+        Node("PAnn", text, [ Node("Some", name + Fresh, []); typeSyntax ])
+    | Node(kind, text, kids) -> Node(kind, text, List.map (rename names) kids)
+
+/// Builds the expression that constructs the syntax of a template.
+let rec private build (lower: Expr -> Expr) (pos: Pos) (s: Syntax) : Expr =
+    match s with
+    | Insert e -> lower e
+    | Node(kind, text, kids) ->
+        let literal (v: string) = Elem(Expr(pos, Lit(LStr v)))
+        let kids = Expr(pos, Arr [ for k in kids -> build lower pos k ])
+        Expr(pos, Call(Expr(pos, Var "%Syntax"), Expr(pos, Data [ literal kind; literal text; Elem kids ])))
+
+// ---- a walk over the tree ----
+
+/// Rebuilds a tree. 'f' replaces an expression, or returns None to visit its parts.
+let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
+    match f e with
+    | Some replacement -> replacement
+    | None ->
+        let (Expr(p, node)) = e
+        let go = map f
+        let node =
+            match node with
+            | Lit _
+            | Var _
+            | Extern _ -> node
+            | Data items ->
+                Node.Data(items |> List.map (function
+                    | Elem x -> Elem(go x)
+                    | Field(l, x) -> Field(l, go x)
+                    | Spread x -> Spread(go x)))
+            | Arr xs -> Arr(List.map go xs)
+            | Call(a, b) -> Call(go a, go b)
+            | Give(a, b) -> Give(go a, go b)
+            | Get(a, k) -> Get(go a, k)
+            | Fn(names, branches) ->
+                Fn(names, [ for b in branches -> { b with Guard = Option.map go b.Guard; Body = go b.Body } ])
+            | Block(statements, last) -> Block(List.map (mapStmt f) statements, go last)
+            | Quote a -> Quote(go a)
+            | Unquote a -> Unquote(go a)
+            | Macro(n, args) -> Macro(n, List.map go args)
+        Expr(p, node)
+
+and private mapStmt f s =
+    match s with
+    | TypeDef _ -> s
+    | Let(p, pattern, e) -> Let(p, pattern, map f e)
+    | Do(p, e) -> Do(p, map f e)
+
+/// Replaces each template with the expression that constructs its syntax.
+let rec private lowerQuotes (e: Expr) : Expr =
+    e
+    |> map (fun (Expr(p, node)) ->
+        match node with
+        | Quote template ->
+            let syntax = encode (box template) typeof<Expr>
+            let names = HashSet<string>(bound syntax)
+            Some(build lowerQuotes p (rename names syntax))
+        | _ -> None)
+
+// ---- expansion [7.1] ----
+
+let private syntaxShape = I.Runtime.Shape.Get(3, "Syntax", 3, "")
+
+let rec private toValue (s: Syntax) : obj =
+    match s with
+    | Node(kind, text, kids) -> box (I.Runtime.Data(syntaxShape, [| box kind; box text; box [| for k in kids -> toValue k |] |]))
+    | Insert _ -> failwith "Syntax values have no insertions."
+
+let rec private ofValue (serial: int) (value: obj) : Syntax =
+    let data = value :?> I.Runtime.Data
+    let text = (data.Fields[1] :?> string).Replace(Fresh, "#" + string serial)
+    Node(data.Fields[0] :?> string, text, [ for k in (data.Fields[2] :?> obj[]) -> ofValue serial k ])
+
+/// Checks the properties that the parser guarantees and that later passes rely on.
+let rec private validate (pos: Pos) (e: Expr) =
+    let (Expr(_, node)) = e
+    let invalid () = fail "7.1" pos "The macro returned syntax that is not a valid expression."
+    match node with
+    | Quote _
+    | Unquote _ -> invalid ()
+    | Fn(_, branches) ->
+        if branches.IsEmpty then invalid ()
+        for b in branches do
+            match b.Pat with
+            | Pattern(_, PData _) -> ()
+            | _ -> invalid ()
+    | Call(_, argument) ->
+        match argument with
+        | Expr(_, Data _) -> ()
+        | _ -> invalid ()
+    | _ -> ()
+    List.iter (validate pos) (Ast.children e)
+
+/// Compiles the definitions that a macro needs, followed by the given expression, and returns its value.
+type Evaluate = Stmt list -> Expr -> byte[]
+
+type private Expander(statements: Stmt list, evaluate: Evaluate) =
+    let definitions =
+        dict [ for s in statements do
+                   match s with
+                   | Let(_, p, _) -> for n in Ast.patNames p -> n, s
+                   | _ -> () ]
+    let macros = Dictionary<struct (string * int), I.Runtime.Function>()
+    let expanded = Dictionary<Stmt, Stmt>(HashIdentity.Reference)
+    let expanding = HashSet<Stmt>(HashIdentity.Reference)
+    let mutable serial = 0
+    let mutable depth = 0
+
+    member x.Statement(s: Stmt) : Stmt =
+        match expanded.TryGetValue s with
+        | true, result -> result
+        | _ ->
+            if not (expanding.Add s) then
+                fail "7.1" (Ast.stmtPos s) "A macro cannot depend on a definition that uses that macro."
+            let result = mapStmt (x.Replace) s
+            expanding.Remove s |> ignore
+            expanded[s] <- result
+            result
+
+    member private x.Replace(Expr(p, node)) : Expr option =
+        match node with
+        | Macro(name, arguments) -> Some(x.Invoke(p, name, arguments))
+        | _ -> None
+
+    /// Returns the definitions that a name needs, in source order, with their macros expanded.
+    member private x.Needed(name: string) : Stmt list =
+        let needed = HashSet<Stmt>(HashIdentity.Reference)
+        let pending = Stack<string>([ name ])
+        while pending.Count > 0 do
+            match definitions.TryGetValue(pending.Pop()) with
+            | true, s when not (needed.Contains s) ->
+                needed.Add s |> ignore
+                match x.Statement s with
+                | Let(_, _, e) -> for n in Ast.free e do pending.Push n
+                | _ -> ()
+            | _ -> ()
+        [ for s in statements do
+              match s with
+              | TypeDef _ -> yield s
+              | _ when needed.Contains s -> yield x.Statement s
+              | _ -> () ]
+
+    member private x.Load(name: string, arity: int, pos: Pos) : I.Runtime.Function =
+        match macros.TryGetValue(struct (name, arity)) with
+        | true, f -> f
+        | _ ->
+            // (p0 : Syntax, ...) -> Syntax { name(p0, ...) }, so that the type checker checks the macro.
+            let syntax = TypeX(pos, TName("Syntax", []))
+            let parameters = [ for i in 0 .. arity - 1 -> $"p#{i}" ]
+            let pattern =
+                Pattern(pos, PData([ for i, n in List.indexed parameters -> KPos i, Pattern(pos, PAnn(Some n, syntax)) ], false))
+            let arguments = Expr(pos, Data [ for n in parameters -> Elem(Expr(pos, Var n)) ])
+            let body = Expr(pos, Call(Expr(pos, Var name), arguments))
+            let branch =
+                { BPos = pos; Pat = pattern; Guard = None; Services = []; Result = Some syntax; Body = Expr(pos, Block([], body)) }
+            let image = evaluate (x.Needed name) (Expr(pos, Fn([], [ branch ])))
+            let program = nonNull ((Assembly.Load image).GetType "$Program")
+            let run = nonNull (program.GetMethod "Run")
+            let f = run.Invoke(null, null) :?> I.Runtime.Function
+            macros[struct (name, arity)] <- f
+            f
+
+    member private x.Invoke(pos: Pos, name: string, arguments: Expr list) : Expr =
+        if not (definitions.ContainsKey name) then fail "7.1" pos $"The macro '{name}' is not defined at the top level."
+        depth <- depth + 1
+        if depth > 200 then fail "7.1" pos $"The expansion of '@{name}' does not terminate."
+        let f = x.Load(name, arguments.Length, pos)
+        let values = [| for a in arguments -> toValue (encode (box a) typeof<Expr>) |]
+        let shape = I.Runtime.Shape.Get(0, "", values.Length, "")
+        let result =
+            try f.Invoke(I.Runtime.Data(shape, values), null)
+            with e -> fail "7.1" pos $"The macro '{name}' failed: {e.Message}"
+        serial <- serial + 1
+        let expression =
+            try decode pos typeof<Expr> (ofValue serial result) :?> Expr
+            with Malformed -> fail "7.1" pos $"The macro '{name}' returned syntax that is not a valid expression."
+        validate pos expression
+        let final = map x.Replace expression
+        depth <- depth - 1
+        final
+
+/// Expands the templates and macro invocations in the definitions of a program.
+let expand (evaluate: Evaluate) (statements: Stmt list) : Stmt list =
+    let lowered = statements |> List.map (mapStmt (fun e -> Some(lowerQuotes e)))
+    let expander = Expander(lowered, evaluate)
+    lowered |> List.map expander.Statement

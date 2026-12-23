@@ -1,0 +1,20 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <AnalysisMode>Recommended</AnalysisMode>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <InvariantGlobalization>true</InvariantGlobalization>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectExtension)' == '.fsproj'">
+    <!-- FS1182 reports unused variables. FS3390 reports invalid XML documentation comments. -->
+    <WarnOn>$(WarnOn);FS1182;FS3390</WarnOn>
+    <!-- FS3886 reports lists that intentionally contain a single tuple. -->
+    <NoWarn>$(NoWarn);FS3886</NoWarn>
+  </PropertyGroup>
+  <!-- The SDK does not reference FSharp.Core implicitly when package versions are managed centrally. -->
+  <ItemGroup Condition="'$(MSBuildProjectExtension)' == '.fsproj'">
+    <PackageReference Include="FSharp.Core" />
+  </ItemGroup>
+</Project>

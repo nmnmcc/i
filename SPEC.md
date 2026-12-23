@@ -1,0 +1,776 @@
+```
+i Project                                                  December 2026
+Category: Experimental
+```
+
+# The i Programming Language
+
+## Abstract
+
+i is a small, statically typed programming language in which a program consists of data and functions. Types are
+sets of values, data is immutable, and a function states what it requires from its caller. This document specifies
+the text, the types, and the execution of i programs, their interoperation with .NET, and their macros.
+
+## Status of This Memo
+
+This is not an Internet Standards Track document, and it is not a publication of the IETF. It follows the structure
+of an RFC (RFC 7322) so that readers know where to look. It is a draft, maintained in the repository of the
+reference implementation, and it can change in any way.
+
+## Copyright Notice
+
+This document is distributed under the GNU
+General Public License, version 3 or any later version. Implementing this specification does not make an
+implementation or a program subject to that license.
+
+## Table of Contents
+
+- [1. Introduction](#1--introduction)
+- [2. Conventions and Terminology](#2--conventions-and-terminology)
+- [3. Text and Syntax](#3--text-and-syntax)
+- [4. Types](#4--types)
+- [5. Execution](#5--execution)
+- [6. Interoperation with .NET](#6--interoperation-with-net)
+- [7. Macros](#7--macros)
+- [8. Security Considerations](#8--security-considerations)
+- [9. IANA Considerations](#9--iana-considerations)
+- [10. References](#10--references)
+- [Appendix A. Collected ABNF](#appendix-a--collected-abnf)
+
+## 1.  Introduction
+
+The language has six concepts:
+
+| Concept | Meaning |
+|---|---|
+| Data | a finite map from positions or labels to values |
+| Function | a list of branches, each a pattern and a block |
+| Immutability | a value never changes |
+| Need | a service that a function requires from its caller |
+| Type | a set of values |
+| Macro | a function from syntax to syntax, run while the program compiles |
+
+There are no statements other than definitions and expressions, no loops other than recursion, and no keywords.
+Exceptions, generators, and asynchronous code are library functions built on one primitive (Section 5.4).
+
+The type system can be stated in three sentences:
+
+1. A type is a set of values. `A` can be used as `B` when nothing remains after `B` is removed from `A`.
+2. A type comes from inside or from outside. If it comes from neither, it is written.
+3. What a function lacks, it requires from its caller.
+
+## 2.  Conventions and Terminology
+
+### 2.1.  Requirements Language
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED",
+"NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119]
+[RFC8174] when, and only when, they appear in all capitals, as shown here.
+
+### 2.2.  Rules and Diagnostics
+
+Each subsection of Sections 3 through 7 is a **rule**, identified by its section number. An **implementation** is a
+program that accepts i source text and either rejects it or produces its behavior.
+
+Where this document says that something **is an error**, an implementation MUST reject the program before running
+it. An implementation MUST also reject any program that the rules do not permit. A diagnostic SHOULD name the
+violated rule. The reference implementation forms the identifier `I` followed by the section and subsection numbers
+with two digits each, so that `I0407` refers to Section 4.7.
+
+The file `tests/cases.txt` of the reference implementation contains at least one accepted and one rejected example
+for every rule. A disagreement between this document, the examples, and the implementation is a defect.
+
+### 2.3.  Notation
+
+Grammar is written in ABNF [RFC5234]. In type rules, "`A` fits `B`" means that `A` can be used as `B`.
+
+## 3.  Text and Syntax
+
+### 3.1.  Characters
+
+A source file MUST be UTF-8 [RFC3629] text; a leading byte order mark is ignored. A line break is LF or CR LF.
+Spaces, tabs, line breaks, and comments separate tokens and have no other meaning, except as described in Section
+3.4. A comment extends from `//` to the end of the line. Outside strings and comments, only the ASCII characters
+that the tokens of Section 3.2 use can appear.
+
+### 3.2.  Tokens
+
+Text is split from left to right, and the longest token is taken.
+
+```abnf
+name        = lower *word                 ; a value name or a label
+up-name     = upper *word                 ; a type name or a constructor
+wildcard    = "_"
+int         = 1*DIGIT
+float       = 1*DIGIT "." 1*DIGIT [ %x65 [ "-" ] 1*DIGIT ]
+word        = ALPHA / DIGIT / "_"
+lower       = %x61-7A
+upper       = %x41-5A
+symbol      = "=" / ":" / ";" / "," / "." / ".." / "->" / "<-" / "?" / "|" / "|>"
+            / "&" / "@" / "`" / "~" / "(" / ")" / "{" / "}" / "[" / "]"
+            / "+" / "-" / "*" / "/" / "%" / "<" / "<=" / ">" / ">="
+            / "==" / "!=" / "&&" / "||" / "<>"
+```
+
+A name MUST NOT start with `_`. The largest integer literal is 2^63 - 1. A float literal takes the nearest IEEE 754
+binary64 value; a value out of range is an error. A letter, digit, or `_` MUST NOT immediately follow a number.
+The digits after `.` are always an integer, so `t.0.1` is `(t.0).1`.
+
+There are no keywords.
+
+### 3.3.  Strings
+
+A string extends from `"` to the next `"` and MUST NOT cross a line. The only escape sequences are `\n`, `\t`,
+`\r`, `\"`, `\\`, and `\u{H}`, where `H` is 1 to 6 hexadecimal digits that denote a Unicode scalar value.
+
+```abnf
+string      = DQUOTE *( plain / escape ) DQUOTE
+plain       = %x20-21 / %x23-5B / %x5D-10FFFF / HTAB
+escape      = "\" ( %x6E / %x74 / %x72 / DQUOTE / "\" / ( %x75 "{" 1*6HEXDIG "}" ) )
+```
+
+### 3.4.  Statement Separators
+
+Statements are separated by `;`. A `;` is inserted between two adjacent tokens `a` and `b` that have a line break
+between them when all of the following hold:
+
+- the innermost bracket around them is `{`, or there is none;
+- `a` is a name, `_`, a number, a string, `)`, `]`, or `}`;
+- `b` is not one of `= : ; , . .. -> <- ? | |> & ) } ] + - * / % < <= > >= == != && || <>`.
+
+Therefore a line that starts with an operator continues the previous line, and a line that starts with `(` or `{`
+starts a new statement. The `{` of a function body MUST be on the same line as what precedes it.
+
+### 3.5.  Grammar
+
+The grammar applies to the token sequence that results from Section 3.4. A rule written as `list-of-x` stands for
+`[ x *( "," x ) [ "," ] ]`. Brackets MUST match. The complete grammar is collected in Appendix A.
+
+```abnf
+file        = statements                       ; only definitions, Section 3.12
+statements  = *";" [ statement *( 1*";" statement ) *";" ]
+statement   = type-def / binding / expression
+type-def    = up-name [ "(" list-of-up-name ")" ] "=" ( type / string )
+binding     = pattern "=" expression
+block       = "{" statements "}"
+
+expression  = pipe *( "<-" postfix )
+pipe        = or *( "|>" postfix )
+or          = and *( "||" and )
+and         = comparison *( "&&" comparison )
+comparison  = concat [ compare-op concat ]     ; comparisons do not chain
+compare-op  = "==" / "!=" / "<" / "<=" / ">" / ">="
+concat      = sum *( "<>" sum )
+sum         = product *( ( "+" / "-" ) product )
+product     = negation *( ( "*" / "/" / "%" ) negation )
+negation    = "-" negation / postfix
+postfix     = primary *( data / "." ( name / int ) )
+primary     = int / float / string / name / up-name / data / array / block / function
+            / invocation / "`" primary / "~" postfix
+invocation  = "@" name "(" list-of-expression ")"
+data        = "(" list-of-item ")"
+item        = expression / name "=" expression / ".." expression
+array       = "[" list-of-expression "]"
+function    = [ type-params ] branch *( "&" branch )
+type-params = "<" up-name *( "," up-name ) [ "," ] ">"
+branch      = "(" list-of-subpattern [ ".." ] [ "?" expression ] ")"
+              [ "<-" "(" list-of-service ")" ] [ "->" result-type ] block
+service     = name ":" type
+```
+
+A "," separates `..` from the subpatterns before it. A line break MUST NOT precede the `(` of `data` in `postfix`.
+
+### 3.6.  Functions and Data
+
+At a `(` in primary position, find the matching `)`. If `<-` and a parenthesized group follow it, skip them. If the
+next token is `{` or `->`, the `(` starts a function; otherwise it starts data. In a type, a `(` starts a function
+type when `->` or `<-` follows the matching `)`.
+
+### 3.7.  Kinds of Statement
+
+The kind of a statement is decided in this order:
+
+1. A statement that starts with `UpName =`, or with `UpName(` containing only one or more up-names followed by
+   `) =`, is a type definition.
+2. If a pattern can be read from the start and `=` immediately follows, the statement is a binding. A statement
+   that starts with `name :` or `_ :` is always a binding.
+3. Anything else is an expression.
+
+Therefore a constructor without data is written with parentheses in a pattern: `None()`.
+
+### 3.8.  Data
+
+The keys of a data value are either all positions 0, 1, 2, ... or all labels. They MUST NOT be mixed, and a label
+MUST NOT repeat. This applies to data, patterns, and types alike. `()` is the data value without keys. `(e)` is data
+with one position and is not equal to `e`; `{ e }` groups.
+
+Items are placed from left to right: `e` takes the next position; `k = e` takes the label `k`; `..e` adds all keys
+of `e`, and positions continue counting. A later label overrides the same label from `..`.
+
+### 3.9.  Shorthand
+
+These forms have no meaning of their own. Each MUST behave as the form on the right. `True` and the other names on
+the right denote the predefined ones of Section 4.15, regardless of definitions with the same name.
+
+| Form | Equals |
+|---|---|
+| `a + b` and other binary operators | a call of the operator with `(a, b)` |
+| `-a` | a call of negation with `(a)` |
+| `a && b` | `a \|> (True()) { b } & (False()) { False() }` |
+| `a \|\| b` | `a \|> (True()) { True() } & (False()) { b }` |
+| `a \|> f(b, ...)` | `f(a, b, ...)` |
+| `a \|> f`, where `f` does not end with a call | `f(a)` |
+
+After expansion there are nine kinds of expression: literal, name, data, array, call, function, block, key access,
+and provision (`e <- s`). Section 6 adds external definitions.
+
+### 3.10.  Names
+
+A name defined in a block is visible in the whole block, including inner blocks; a file is a block. An inner
+definition hides an outer one with the same name. The predefined names are outermost. Values and types have
+separate names. A type definition that creates a constructor (Section 4.2) also defines a value with the same name.
+
+The names in the patterns and services of a branch are visible in the guard and block of that branch. The type
+parameters of a function are visible in the whole function.
+
+Defining a name twice in one block or one branch is an error. Using an undefined name is an error.
+
+### 3.11.  Order
+
+The statements of a block are evaluated in order. A binding whose right side is written as a function, as in
+`x = function` or `x : T = function`, is a **function definition**.
+
+A statement uses the names that it mentions, and also, transitively, the names that the bodies of the function
+definitions among them mention. Every used name that is not a function definition MUST have been computed by an
+earlier statement. Therefore only functions can refer to themselves.
+
+### 3.12.  Block Values
+
+The last statement of a block MUST be an expression, which is the value of the block. The top level of a file
+contains only definitions.
+
+## 4.  Types
+
+### 4.1.  A Type Is a Set of Values
+
+| Type | Values |
+|---|---|
+| `Int`, `Float`, `String` | 64-bit integers; binary64 numbers; .NET strings |
+| `(T0, T1)`, `(k = T)` | data with exactly these keys, each value in the corresponding type |
+| `C(...)`, where `C` is a constructor | data made by `C`, within the definition of `C` |
+| `Array(T)` | arrays whose elements are all in `T`, including the empty array |
+| function type | see Section 4.5 |
+| `A \| B` | the values of `A` and the values of `B` |
+| `Never` | none |
+| type parameter | unknown values |
+
+If the type at some key is empty, the whole data type is empty. Values of recursive types are finite; a recursive
+type that cannot produce a value is empty.
+
+When types are combined, empty members and members that fit another member are removed, and two plain data types
+with the same keys that differ at only one key are merged. This does not change the set of values.
+
+### 4.2.  Type Definitions
+
+In a definition `N(A, ...) = right`:
+
+- If the right side is directly a data type, it defines a **new type** and a constructor of the same name. The
+  constructor is a function `<A, ...>data -> N(A, ...)`. Types from different definitions have no common value.
+- Any other right side, including `{ data-type }`, is an **alias**, identical to the right side.
+
+The number of arguments MUST match at each use. A type can refer to itself, with two restrictions: an alias MUST
+NOT refer to itself without passing through data, an array, or a function; and within a group of mutually referring
+definitions, each argument of a reference into the group MUST be either exactly a parameter of the current
+definition or contain none of its parameters.
+
+```abnf
+type          = [ type-params ] function-type *( "&" function-type ) / union
+result-type   = [ type-params ] function-type / union
+function-type = data-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
+need          = type / ".." up-name
+union         = single *( "|" single )
+single        = up-name [ "(" list-of-type ")" ] / data-type / "{" type "}"
+data-type     = "(" ( list-of-type / list-of-field-type ) ")"
+field-type    = name "=" type
+```
+
+In a type, `{ }` only groups. A line break MUST NOT precede the `(` after `up-name`.
+
+### 4.3.  Fits
+
+`A` fits `B` when every value of `A` is a value of `B`. `Never` fits every type. After aliases are expanded, every
+non-empty member `m` of `A` MUST satisfy:
+
+- `Int`, `Float`, `String`, type parameter: `B` has the same member.
+- `Array(T)`: `B` has `Array(U)`, and `T` fits `U`.
+- Function: `B` has a function type that it fits by Section 4.5.
+- Data or constructor with `P1 ... Pk` at its keys: take the members of `B` with the same constructor and keys.
+  Assign each of them to one key. For every possible assignment, there MUST be a key `i` such that `Pi` fits the
+  union of the types at key `i` of the members assigned to it. With no keys, it suffices that `B` has such a member.
+
+The last rule is removal: if some assignment leaves every key uncovered, picking one missing value at each key
+builds a value that is not in `B`.
+
+When the same question arises again while it is being answered, the answer is yes.
+
+### 4.4.  Separable
+
+Two types are **separable** when they certainly have no common value. For members:
+
+- A type parameter is not separable from any non-empty member. Two functions, two arrays, or two .NET types are not
+  separable.
+- Data and constructors are separable if their constructors differ, their keys differ, or they are separable at
+  some key.
+- Other members of different kinds are separable.
+
+When the same question arises again while it is being answered, the answer is that they are separable.
+
+### 4.5.  Functions
+
+A function type consists of one or more branches `input <- needs -> output`, all of which hold. To **apply** `f` to
+an input `Q`:
+
+1. If `Q` is empty, the output is `Never` and there are no needs.
+2. If `f` has type parameters, they are first determined from `Q` by Section 4.10.
+3. `Q` MUST fit the union of the inputs of the branches.
+4. The output is the union of the outputs of the branches that are not separable from `Q`, and the needs are their
+   needs combined (Section 4.6).
+
+A function `f` fits a function type `g` when, for every branch `Q <- N -> R` of `g`, applying `f` to `Q` yields an
+output that fits `R` and needs that do not exceed `N`. The type parameters of `g` are treated as unknown types.
+Thus inputs compare in reverse and outputs compare forward; this is not an additional rule.
+
+For a call `f(...)`, every non-empty member of the type of `f` MUST be a function that can be applied to the data of
+the arguments; the results are combined. Branches with equal needs and output can be merged by uniting their inputs.
+
+### 4.6.  Needs
+
+A **need** is a set of services plus any number of `..N`. A service is a value of a constructed type; services are
+distinguished by constructor, and there is at most one of each.
+
+- **Combining.** When both sides have the same service, both MUST be satisfied: data is combined key by key, and
+  functions combine their branches. An empty combination is an error. Thus `Fail(A)` and `Fail(B)` combine into
+  `Fail(A | B)`.
+- **Not exceeding.** `N` does not exceed `M` when `M` has every service of `N`, the one in `M` fits the one in `N`,
+  and every `..X` of `N` is in `M`.
+- A type parameter is used either as a type or in `..N`, not both. The parameters of a type definition can only be
+  used as types.
+- `(C, ..N)` states that `N` does not contain `C`. This holds for every use of `N`: when parameters are determined,
+  the needs placed into `N` MUST NOT contain `C`, or an `..X` that may contain `C`.
+
+The needs of an expression are the needs of the parts that it evaluates, combined. Writing a function needs
+nothing; the needs of its body plus the services that it lists become the needs of the branch.
+
+### 4.7.  Branches and Removal
+
+**Removing** a pattern `p` from a type `T` removes the values of `T` that are certain to match `p`. For each member
+`m` of `T`:
+
+| `p` | Result |
+|---|---|
+| name, `_` | all removed |
+| literal | unchanged |
+| `x : U`, `_ : U` | removed if `m` fits `U`; unchanged if separable; otherwise an error by Section 4.8 |
+| `C(...)`, `(...)` | unchanged if the constructor or keys differ; otherwise, for each subpattern, replace that key by "it minus the subpattern", keep the other keys, and unite the results |
+
+```abnf
+pattern       = name [ ":" type ] / "_" [ ":" type ] / literal
+              / up-name "(" pattern-items ")" / "(" pattern-items ")"
+literal       = string / [ "-" ] int / [ "-" ] float
+pattern-items = list-of-subpattern [ ".." ]
+subpattern    = [ name "=" ] pattern
+```
+
+When the input type `T` is known, starting with the first branch:
+
+1. If no value of the remaining type can match the branch and `T` is not empty, the branch is unreachable, which is
+   an error.
+2. The names are given their types by Section 4.8, and the guard and the block are checked. A guard MUST fit
+   `Bool`.
+3. The pattern of a branch without a guard is removed from the remaining type.
+
+The type that remains at the end MUST be empty. The output of the function is the union of the outputs of the
+branches, and their needs are combined. A binding `p = e` is checked as if it had one branch.
+
+### 4.8.  Names in Patterns
+
+When pattern `p` matches type `T`, its names receive these types:
+
+- `x`: `T`. `x : U`: `U`, but every member of `T` MUST fit `U` or be separable from it; otherwise the two cannot be
+  told apart at run time.
+- `C(...)`, `(...)`: take the members of `T` that may match, and match each subpattern against the union of their
+  types at that key.
+
+The keys of `C(...)` MUST be those of the definition of `C`; with `..`, some can be omitted. When `T` has a type
+parameter member, `C(...)` and `(...)` MUST NOT bind names, because a value of a type parameter cannot be
+inspected.
+
+### 4.9.  Where Types Come From
+
+The input type of a function is determined in this order:
+
+1. **From outside.** The expected type has exactly one function type whose inputs contain no undetermined type
+   parameter, and the function has no type parameters. The branches are then checked against each expected input by
+   Section 4.7.
+2. **From inside.** Each branch looks only at its pattern: a written type; the type of a literal; data and
+   constructors built from their subpatterns, using the parts of the constructor definition that contain no type
+   parameter when a subpattern has no written type. Section 4.12 yields the function type.
+3. Otherwise it is an error.
+
+The expectation comes from a type written on a binding or result, from the position of an argument in a call
+(Section 4.10), and, for a direct call of a function written in place, from the type of the argument itself. It
+passes inward: a block gives it to its last statement, a function to the blocks of its branches, data and arrays to
+their items, and `e <- s` to `e`. The expectation is used only for this purpose and changes no other type.
+
+### 4.10.  Determining Type Parameters
+
+The arguments are "placed into" the input type, and each type parameter records what it receives. To make `a` fit
+`b`:
+
+| Case | Action |
+|---|---|
+| `b` is an undetermined parameter | it receives `a`; multiple receipts are united |
+| `a` is an undetermined parameter | record that it cannot exceed `b` |
+| neither contains an undetermined parameter | nothing |
+| otherwise | for each member of `a`, find a member of `b` of the same kind (same constructor and keys, or both arrays or functions), and repeat on the parts; function inputs go in reverse. If there is none, place the member into the undetermined parameter in `b`; more than one such parameter is an error |
+
+Needs work the same way: corresponding services go in reverse, and the excess goes into `..N`. When `a` is a
+function with type parameters, it is first applied to the input of `b`.
+
+The value of a parameter is what it received; otherwise, the recorded bound that fits all other bounds, and it is
+an error if there is none; otherwise `Never` or the empty need. The result is then checked by Section 4.5, so a
+wrong choice causes an error and never an unsound acceptance.
+
+**Order of checking arguments** (the evaluation order remains the written order): first the `..e` items, then the
+other items from left to right. When only one branch of the function matches the keys and is not separable from the
+known items, that branch gives each item its expectation. An item that fails by Section 4.9 while its expectation
+contains an undetermined parameter is set aside. Finally, the items set aside are checked repeatedly by Section
+4.11, each time with the parameters known so far.
+
+### 4.11.  Repeated Inference
+
+Two cases require inference that repeats from smaller to larger types: a group of mutually referring function
+definitions without written types, and the items set aside by Section 4.10.
+
+- A function definition starts with its input from inside by Section 4.9, the output `Never`, and no needs. Each
+  round checks the whole group again with the types of the previous round.
+- Inference stops when the new result does not exceed the previous one.
+- At most as many rounds as the number of names (or type parameters) plus 2 are performed. If inference has not
+  stopped, it is an error.
+
+Unreachable branches are not reported during the rounds; a full check follows the last round.
+
+### 4.12.  Function Types, Written Types, and Statements
+
+**The function type from inside.** Branch `j` has an input `Sj` from its pattern. The part `Cj` that it is certain
+to handle is `Sj` with the positions of literals replaced by `Never`, and is `Never` if the branch has a guard. If
+`Cj` is not empty, there is a branch `Cj -> R`, where `R` is the union of the outputs of branches 1 to `j` whose `S`
+is not separable from `Cj`; needs are combined the same way. Branch `j` is unreachable (Section 4.7) if `Sj` fits
+the union of the preceding `C`s. A function type with no branch is an error by Section 4.7.
+
+**Written types.** In `x : T = e`, `e` MUST fit `T`. When a branch writes `-> R`, the block MUST fit `R`.
+Afterwards the type is the written one.
+
+**Statements.** An expression that is not last in a block MUST fit `()`.
+
+### 4.13.  Key Access and Data
+
+For `e.k`, every non-empty member of `e` MUST be data or a constructed value with the key `k`; the result is the
+union of the types at that key.
+
+The type of a data value is assembled from its items by Section 3.8. Every non-empty member of `..e` MUST be data or
+a constructed value; with several members, each is assembled separately and the results are united.
+
+### 4.14.  Providing Services
+
+In `e <- s`, `s` MUST be positional data whose every element is a distinct constructed type; these are the services
+provided.
+
+- A service that `e` needs MUST be fitted by the provided one, and is then removed from the needs. An unused
+  service is not an error.
+- If the needs of `e` contain `..N`, and a provided `C` is neither in the needs nor certain to be absent from `N`
+  (Section 4.6), it is an error.
+- The type of the result is the type of `e`; its needs are the remaining ones combined with those of `s`.
+
+The top-level definitions of a file MUST NOT have needs.
+
+### 4.15.  Predefined Names
+
+```
+True = ()
+False = ()
+Bool = True | False
+Fail(E) = (raise = (E) -> Never)
+Syntax = (String, String, Array(Syntax))                      see Section 7.2
+
++ - * / %    : (Int, Int) -> Int & (Float, Float) -> Float
+negation     : (Int) -> Int & (Float) -> Float
+< <= > >=    : (Int, Int) -> Bool & (Float, Float) -> Bool
+== !=        : <A>(A, A) -> Bool
+<>           : (String, String) -> String
+panic        : (String) -> Never
+```
+
+There are also the types `Int`, `Float`, `String`, `Never`, and `Array(A)`. Everything else is in the library.
+
+## 5.  Execution
+
+### 5.1.  The Entry Point
+
+If a file defines `main` at the top level, running the program evaluates the definitions in order and then calls
+`main`. Its type MUST be `() -> ()` or `() -> Int`; an `Int` result is the exit status. It MUST NOT have needs.
+
+The files of a program form one block. The standard library is a block that encloses it, so a definition in a file
+hides a library definition of the same name.
+
+### 5.2.  Evaluation
+
+- The items of data and arrays, and a called function and then its arguments, are evaluated from left to right.
+- A function receives the services of its **caller**. `e <- s` evaluates `s`, then evaluates `e` with these
+  services added.
+- A call in tail position MUST NOT consume stack space. Recursion is the only form of repetition.
+- `==` compares data and arrays by structure, and functions and .NET objects with `Object.Equals`. Float comparison
+  follows IEEE 754.
+- Values are immutable.
+
+### 5.3.  Termination
+
+The program MUST terminate with a nonzero status, and no i code can intervene, when:
+
+- `Int` arithmetic overflows, or an integer is divided by zero;
+- `panic` is called;
+- a .NET member throws an exception or returns null;
+- a primitive accesses an array out of range;
+- a continuation is misused (Section 5.4).
+
+Exhausting the stack also terminates the program.
+
+### 5.4.  Coroutines
+
+There is one primitive for transferring control: a one-shot coroutine. The library defines it as follows.
+
+```
+Done(A) = (A)
+Wait(O, I, A) = (O, (I) -> Step(O, I, A))
+Step(O, I, A) = Done(A) | Wait(O, I, A)
+
+start : <O, I, A, N>(((O) -> I) <- (..N) -> A) <- (..N) -> Step(O, I, A)
+```
+
+`start(body)` calls `body` with a function, here named `pause`.
+
+- If `body` returns `a`, the result is `Done(a)`.
+- When `body` calls `pause(o)`, the result is `Wait(o, resume)`. A later `resume(i)` makes that call of `pause`
+  return `i`, and yields the next `Step`.
+- `resume` MUST be called at most once. A second call terminates the program.
+- `pause` MUST only be called while its coroutine is running, directly or inside coroutines that it started.
+  Otherwise the program terminates.
+- The body runs with the services that were available to `start`. Resuming needs nothing.
+- An implementation SHOULD reclaim the resources of a continuation that is never resumed.
+
+### 5.5.  Failures
+
+```
+raise : <E>(E) <- (Fail(E)) -> Never
+catch : <A, E, N>(() <- (..N, Fail(E)) -> A) <- (..N) -> Ok(A) | Error(E)
+```
+
+`raise(e)` calls the `Fail` service of the caller. `catch(body)` provides a `Fail` service whose `raise` abandons
+`body` and returns `Error(e)`; if `body` returns `a`, the result is `Ok(a)`. The behavior of `catch` MUST be that of
+`start` with a `pause` that is never resumed.
+
+## 6.  Interoperation with .NET
+
+### 6.1.  External Definitions
+
+`@extern("target")` denotes a .NET member or a primitive of the runtime. It MUST be the right side of a binding
+with a written type, which is its type. The implementation does not infer it.
+
+```
+sqrt : (Float) -> Float = @extern("System.Math.Sqrt")
+```
+
+Targets that start with `i.` name runtime primitives and are reserved for the standard library.
+
+### 6.2.  Members and Types
+
+| Target | Member |
+|---|---|
+| `Namespace.Type.Member` | a static method, property, or field; or, if the first parameter is of `Type`, an instance method or property |
+| `new Namespace.Type` | a constructor |
+
+The written type MUST be one function type without type parameters or needs, whose parameters are positional.
+Generic methods cannot be bound. The parameter types select the overload. When several match, an exact `Int` to
+`Int64` and `Float` to `Double` match is preferred; if none is best, it is an error.
+
+| i | .NET |
+|---|---|
+| `Int` | `Int64`, or a smaller integer type with a range check |
+| `Float` | `Double`, or `Single` |
+| `String` | `String` |
+| `Bool` | `Boolean` |
+| `()` as a result | `void` |
+| `Array(T)` | `T[]`, copied in both directions |
+| a .NET type (Section 6.3) | that type |
+
+### 6.3.  .NET Types
+
+A type definition whose right side is a string names a .NET type:
+
+```
+StringBuilder = "System.Text.StringBuilder"
+```
+
+The type MUST exist in the referenced assemblies. It has no subtypes in i, and it is not separable from other .NET
+types.
+
+### 6.4.  Implementing Interfaces
+
+`@extern("implement Namespace.IInterface")` has the type `((label = function, ...)) -> I`, where `I` names the
+interface. Each method of the interface MUST have a function whose label is the method name with a lowercase first
+letter. The functions MUST NOT have needs. Classes cannot be inherited.
+
+## 7.  Macros
+
+### 7.1.  Invocation
+
+`@name(e, ...)` calls the function `name`, which MUST be defined at the top level, while the program compiles. Each
+argument is passed as its syntax, not its value, and the result is syntax that replaces the invocation. The result
+is expanded again. Expansion precedes type checking; a macro cannot observe types.
+
+The macro and the definitions that it uses are compiled first. A macro MUST NOT depend on a definition that invokes
+it. The type of the macro MUST accept `Syntax` arguments and return `Syntax`, without needs. A macro that
+terminates abnormally is an error. An implementation MAY limit the depth of expansion.
+
+### 7.2.  Syntax and Templates
+
+Syntax is ordinary data: `Syntax(kind, text, children)`. Kinds are the names of the syntax tree of the reference
+implementation, for example:
+
+| Source | Value |
+|---|---|
+| `1`, `1.5`, `"a"` | `Syntax("Int", "1", [])`, `Syntax("Float", "1.5", [])`, `Syntax("String", "a", [])` |
+| `x` | `Syntax("Var", "x", [])` |
+| `f(a)` | `Syntax("Call", "", [f, Syntax("Data", "", [Syntax("List", "", [Syntax("Elem", "", [a])])])])` |
+
+`` `e `` is a **template**: its value is the syntax of the primary expression `e`. Inside a template, `~x` inserts
+the syntax value `x`. `~` outside a template is an error.
+
+```
+unless = (condition : Syntax, body : Syntax) {
+	`{ ~condition |> (True()) { () } & (False()) { ~body } }
+}
+```
+
+### 7.3.  Hygiene
+
+A name that a template binds MUST be renamed in every expansion, so that it cannot capture a name in an inserted
+expression, and code outside the template cannot refer to it. A name that a template uses but does not bind refers
+to whatever that name denotes where the macro is invoked.
+
+## 8.  Security Considerations
+
+**Compiling a program runs code.** A macro is executed by the compiler, with the permissions of the compiler, and
+can use any .NET member through `@extern`. Compiling untrusted source code is as dangerous as running it. The same
+applies to any tool that expands macros, such as an editor service.
+
+**Programs are not sandboxed.** `@extern` gives a program access to everything that .NET exposes to the process.
+Needs (Section 4.6) describe what a function requires from its caller. They are a means of composition, not a
+security boundary, because an external definition has no needs.
+
+**Resource exhaustion.** Neither type checking nor macro expansion bounds time or memory in general. A hostile
+source file can make compilation consume large amounts of either.
+
+## 9.  IANA Considerations
+
+This document has no IANA actions.
+
+## 10.  References
+
+### 10.1.  Normative References
+
+- [RFC2119] Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, March 1997.
+- [RFC3629] Yergeau, F., "UTF-8, a transformation format of ISO 10646", STD 63, RFC 3629, November 2003.
+- [RFC5234] Crocker, D., Ed., and P. Overell, "Augmented BNF for Syntax Specifications: ABNF", STD 68, RFC 5234,
+  January 2008.
+- [RFC8174] Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May 2017.
+- [IEEE754] IEEE, "IEEE Standard for Floating-Point Arithmetic", IEEE 754-2019.
+- [ECMA335] Ecma International, "Common Language Infrastructure (CLI)", ECMA-335.
+
+### 10.2.  Informative References
+
+- [RFC7322] Flanagan, H. and S. Ginoza, "RFC Style Guide", RFC 7322, September 2014.
+- Frisch, A., Castagna, G., and V. Benzaken, "Semantic subtyping", Journal of the ACM 55(4), 2008.
+- Plotkin, G. and M. Pretnar, "Handlers of algebraic effects", ESOP 2009.
+
+## Appendix A.  Collected ABNF
+
+This appendix repeats the rules of Sections 3.2, 3.3, 3.5, 4.2, and 4.7 in one place. `ALPHA`, `DIGIT`, `HEXDIG`,
+`DQUOTE`, and `HTAB` are the core rules of [RFC5234]. Each `list-of-x` is `[ x *( "," x ) [ "," ] ]`.
+
+```abnf
+; tokens
+name          = lower *word
+up-name       = upper *word
+int           = 1*DIGIT
+float         = 1*DIGIT "." 1*DIGIT [ %x65 [ "-" ] 1*DIGIT ]
+word          = ALPHA / DIGIT / "_"
+lower         = %x61-7A
+upper         = %x41-5A
+string        = DQUOTE *( plain / escape ) DQUOTE
+plain         = %x20-21 / %x23-5B / %x5D-10FFFF / HTAB
+escape        = "\" ( %x6E / %x74 / %x72 / DQUOTE / "\" / ( %x75 "{" 1*6HEXDIG "}" ) )
+
+; statements
+file          = statements
+statements    = *";" [ statement *( 1*";" statement ) *";" ]
+statement     = type-def / binding / expression
+type-def      = up-name [ "(" list-of-up-name ")" ] "=" ( type / string )
+binding       = pattern "=" expression
+block         = "{" statements "}"
+
+; expressions
+expression    = pipe *( "<-" postfix )
+pipe          = or *( "|>" postfix )
+or            = and *( "||" and )
+and           = comparison *( "&&" comparison )
+comparison    = concat [ compare-op concat ]
+compare-op    = "==" / "!=" / "<" / "<=" / ">" / ">="
+concat        = sum *( "<>" sum )
+sum           = product *( ( "+" / "-" ) product )
+product       = negation *( ( "*" / "/" / "%" ) negation )
+negation      = "-" negation / postfix
+postfix       = primary *( data / "." ( name / int ) )
+primary       = int / float / string / name / up-name / data / array / block / function
+              / invocation / "`" primary / "~" postfix
+invocation    = "@" name "(" list-of-expression ")"
+data          = "(" list-of-item ")"
+item          = expression / name "=" expression / ".." expression
+array         = "[" list-of-expression "]"
+function      = [ type-params ] branch *( "&" branch )
+type-params   = "<" up-name *( "," up-name ) [ "," ] ">"
+branch        = "(" list-of-subpattern [ ".." ] [ "?" expression ] ")"
+                [ "<-" "(" list-of-service ")" ] [ "->" result-type ] block
+service       = name ":" type
+
+; patterns
+pattern       = name [ ":" type ] / "_" [ ":" type ] / literal
+              / up-name "(" pattern-items ")" / "(" pattern-items ")"
+literal       = string / [ "-" ] int / [ "-" ] float
+pattern-items = list-of-subpattern [ ".." ]
+subpattern    = [ name "=" ] pattern
+
+; types
+type          = [ type-params ] function-type *( "&" function-type ) / union
+result-type   = [ type-params ] function-type / union
+function-type = data-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
+need          = type / ".." up-name
+union         = single *( "|" single )
+single        = up-name [ "(" list-of-type ")" ] / data-type / "{" type "}"
+data-type     = "(" ( list-of-type / list-of-field-type ) ")"
+field-type    = name "=" type
+```
+
+## Authors' Addresses
+
+The i Project: https://github.com/nmnmcc/i

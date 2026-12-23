@@ -1,0 +1,584 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/// Section 4 of SPEC.md: types as sets of values, "fits", "separable", functions, and type arguments.
+namespace I.Compiler
+
+open System.Collections.Generic
+open System.Threading
+
+module private Id =
+    let mutable private counter = 0
+    let next () = Interlocked.Increment &counter
+
+/// A type definition. Two definitions are different types even if their names are equal.
+[<CustomEquality; CustomComparison>]
+type Def =
+    { Id: int
+      Name: string
+      Params: Var list
+      /// The right side is a data type, so the definition creates a new type and a constructor [4.2].
+      mutable IsNominal: bool
+      mutable Body: Ty option }
+
+    static member Create(name, parameters) =
+        { Id = Id.next (); Name = name; Params = parameters; IsNominal = false; Body = None }
+
+    override x.Equals y =
+        match y with
+        | :? Def as d -> d.Id = x.Id
+        | _ -> false
+
+    override x.GetHashCode() = x.Id
+
+    interface System.IComparable with
+        member x.CompareTo y =
+            match y with
+            | :? Def as d ->
+                match System.String.CompareOrdinal(x.Name, d.Name) with
+                | 0 -> compare x.Id d.Id
+                | c -> c
+            | _ -> invalidArg "y" "The value is not a type definition."
+
+and VarKind =
+    | TypeKind
+    | NeedKind
+
+/// A type parameter.
+and [<CustomEquality; CustomComparison>] Var =
+    { Id: int
+      Name: string
+      /// The variable is being solved [4.10].
+      Flexible: bool
+      /// A parameter is used either as a type or as a set of requirements [4.6].
+      mutable Kind: VarKind option
+      /// The services that a set of requirements cannot contain [4.6].
+      mutable Lacks: Set<Def> }
+
+    static member Create name =
+        { Id = Id.next (); Name = name; Flexible = false; Kind = None; Lacks = Set.empty }
+
+    member x.Instantiate() = { x with Id = Id.next (); Flexible = true }
+
+    override x.Equals y =
+        match y with
+        | :? Var as v -> v.Id = x.Id
+        | _ -> false
+
+    override x.GetHashCode() = x.Id
+
+    interface System.IComparable with
+        member x.CompareTo y =
+            match y with
+            | :? Var as v -> compare x.Id v.Id
+            | _ -> invalidArg "y" "The value is not a type parameter."
+
+and Ty =
+    /// Int, Float, or String.
+    | Atom of string
+    /// A .NET type [6.3].
+    | Foreign of string
+    /// A data value: the constructor (none for plain data), the sorted keys, and the type of each element.
+    | Con of Def option * Key list * Ty list
+    /// A named type with arguments, not yet expanded.
+    | App of Def * Ty list
+    | ArrayOf of Ty
+    | Union of Ty list
+    | FunctionType of Var list * Signature list
+    | TVar of Var
+
+and Signature = { Input: Ty; Needs: Need; Output: Ty }
+
+/// Services, sorted by definition, plus requirement parameters.
+and Need =
+    { Services: (Def * Ty) list
+      Variables: Set<Var> }
+
+/// The value of a type parameter.
+type Argument =
+    | TypeArgument of Ty
+    | NeedArgument of Need
+
+[<AutoOpen>]
+module TypeConstructors =
+    let tInt = Atom "Int"
+    let tFloat = Atom "Float"
+    let tString = Atom "String"
+    let never = Union []
+    let unitType = Con(None, [], [])
+    let noNeed = { Services = []; Variables = Set.empty }
+    let needOf (services: seq<Def * Ty>) (variables: Set<Var>) =
+        { Services = services |> Seq.sortBy fst |> List.ofSeq; Variables = variables }
+    let data keys parts = Con(None, keys, parts)
+
+    let rec typeVars (t: Ty) : Set<Var> =
+        match t with
+        | TVar v -> Set.singleton v
+        | FunctionType(bound, arrows) ->
+            let inner =
+                arrows
+                |> List.map (fun a -> Set.unionMany [ typeVars a.Input; needVars a.Needs; typeVars a.Output ])
+                |> Set.unionMany
+            Set.difference inner (Set.ofList bound)
+        | Atom _
+        | Foreign _ -> Set.empty
+        | ArrayOf x -> typeVars x
+        | Union xs
+        | App(_, xs)
+        | Con(_, _, xs) -> xs |> List.fold (fun acc x -> Set.union acc (typeVars x)) Set.empty
+
+    and needVars (n: Need) =
+        n.Services |> List.fold (fun acc (_, t) -> Set.union acc (typeVars t)) n.Variables
+
+    let hasFlexible t = typeVars t |> Set.exists (fun v -> v.Flexible)
+    let needHasFlexible n = needVars n |> Set.exists (fun v -> v.Flexible)
+
+/// The operations on types. An instance caches results, so use one instance for one compilation.
+type Algebra() =
+    let proven = HashSet<struct (Ty * Ty)>()
+    let refuted = HashSet<struct (Ty * Ty)>()
+
+    member x.Subst (m: Map<Var, Argument>) (t: Ty) : Ty =
+        if m.IsEmpty || not (typeVars t |> Set.exists m.ContainsKey) then t
+        else
+            match t with
+            | TVar v ->
+                match m[v] with
+                | TypeArgument r -> r
+                | NeedArgument _ -> t
+            | FunctionType(bound, arrows) -> FunctionType(bound, arrows |> List.map (x.SubstArrow m))
+            | ArrayOf e -> ArrayOf(x.Subst m e)
+            | Union xs ->
+                Union(xs |> List.collect (fun y -> match x.Subst m y with Union zs -> zs | z -> [ z ]))
+            | Con(d, keys, parts) -> Con(d, keys, parts |> List.map (x.Subst m))
+            | App(d, arguments) -> App(d, arguments |> List.map (x.Subst m))
+            | Atom _
+            | Foreign _ -> t
+
+    member x.SubstNeed (m: Map<Var, Argument>) (n: Need) : Need =
+        if m.IsEmpty then n
+        else
+            let services = n.Services |> List.map (fun (d, t) -> d, x.Subst m t)
+            let kept = n.Variables |> Set.filter (m.ContainsKey >> not)
+            n.Variables
+            |> Set.fold (fun acc v ->
+                match m.TryFind v with
+                | Some(NeedArgument r) -> x.Merge(acc, r, None)
+                | _ -> acc) (needOf services kept)
+
+    member x.SubstArrow m (a: Signature) =
+        { Input = x.Subst m a.Input
+          Needs = x.SubstNeed m a.Needs
+          Output = x.Subst m a.Output }
+
+    /// Expands names and returns the members of a union [4.2].
+    member x.Members(t: Ty) : Ty list =
+        match t with
+        | App(d, arguments) -> x.Members(x.Subst (Map.ofList (List.zip d.Params (List.map TypeArgument arguments))) d.Body.Value)
+        | Union xs -> xs |> List.collect x.Members
+        | _ -> [ t ]
+
+    member x.IsEmpty(t: Ty) : bool = x.IsEmptyIn(t, Set.empty)
+
+    member private x.IsEmptyIn(t: Ty, seen: Set<Ty>) : bool =                         // [4.1]
+        if seen.Contains t then true
+        else
+            let seen = seen.Add t
+            match t with
+            | App _
+            | Union _ -> x.Members t |> List.forall (fun m -> x.IsEmptyIn(m, seen))
+            | Con(_, _, parts) -> parts |> List.exists (fun p -> x.IsEmptyIn(p, seen))
+            | _ -> false
+
+    /// Determines whether two types may have a common value. Types that do not are separable [4.4].
+    member x.Meets(a: Ty, b: Ty) : bool = x.MeetsIn(a, b, Set.empty)
+
+    member private x.MeetsIn(a: Ty, b: Ty, seen: Set<Ty * Ty>) : bool =
+        if seen.Contains((a, b)) then false
+        else
+            let seen = seen.Add((a, b))
+            x.Members a |> List.exists (fun p ->
+                not (x.IsEmpty p)
+                && x.Members b |> List.exists (fun q ->
+                    not (x.IsEmpty q)
+                    && match p, q with
+                       | TVar _, _
+                       | _, TVar _ -> true
+                       | FunctionType _, FunctionType _
+                       | ArrayOf _, ArrayOf _
+                       // .NET types can be related by inheritance, so they are not separable.
+                       | Foreign _, Foreign _ -> true
+                       | Atom m, Atom n -> m = n
+                       | Con(d, k, ps), Con(e, l, qs) ->
+                           d = e && k = l && List.forall2 (fun r s -> x.MeetsIn(r, s, seen)) ps qs
+                       | _ -> false))
+
+    /// Determines whether every value of a is a value of b [4.3].
+    member x.Fits(a: Ty, b: Ty) : bool = x.FitsIn(a, b, List())
+
+    member private x.FitsIn(a: Ty, b: Ty, trail: List<struct (Ty * Ty)>) : bool =
+        let normal =
+            match b with
+            | Union ms -> Union(ms |> List.distinct |> List.sort)
+            | _ -> b
+        let key = struct (a, normal)
+        if a = b || proven.Contains key || trail.Contains key then true
+        elif refuted.Contains key then false
+        else
+            let mark = trail.Count
+            // Assume that the question holds. It does if no counterexample exists.
+            trail.Add key
+            if x.Members a |> List.forall (fun m -> x.IsEmpty m || x.MemberFits(m, x.Members b, trail)) then
+                // Conclusions are final when the outermost question succeeds.
+                if mark = 0 then
+                    for k in trail do proven.Add k |> ignore
+                true
+            else
+                // The assumption failed, so discard every conclusion that depends on it.
+                trail.RemoveRange(mark, trail.Count - mark)
+                refuted.Add key |> ignore
+                false
+
+    member private x.MemberFits(m: Ty, bs: Ty list, trail: List<struct (Ty * Ty)>) : bool =
+        match m with
+        | Atom _
+        | Foreign _
+        | TVar _ -> List.contains m bs
+        | Con(d, keys, parts) ->
+            let rows =
+                bs |> List.choose (function
+                    | Con(e, l, qs) when e = d && l = keys -> Some qs
+                    | _ -> None)
+            x.Covered(parts, rows, trail)
+        | ArrayOf e -> bs |> List.exists (function ArrayOf f -> x.FitsIn(e, f, trail) | _ -> false)
+        | FunctionType _ -> bs |> List.exists (function FunctionType _ as g -> x.FunctionFits(m, g, trail) | _ -> false) // [4.5]
+        | App _
+        | Union _ -> failwith "A member of a union is not expanded."
+
+    /// For every assignment of rows to keys, some key is covered by the rows assigned to it [4.3].
+    member private x.Covered(parts: Ty list, rows: Ty list list, trail) : bool =
+        let parts = Array.ofList parts
+        let rows =
+            rows
+            |> List.distinct
+            |> List.filter (fun r -> Seq.forall2 (fun p q -> x.Meets(p, q)) parts r)
+            |> Array.ofList
+        let rec go i (assigned: Ty list[]) =
+            Seq.exists2 (fun p (a: Ty list) -> not a.IsEmpty && x.FitsIn(p, Union a, trail)) parts assigned
+            || i < rows.Length
+               && seq { 0 .. parts.Length - 1 }
+                  |> Seq.forall (fun k ->
+                      let copy = Array.copy assigned
+                      copy[k] <- copy[k] @ [ rows[i][k] ]
+                      go (i + 1) copy)
+        go 0 (Array.create parts.Length [])
+
+    member private x.FunctionFits(f: Ty, g: Ty, trail) : bool =
+        match g with
+        | FunctionType(_, arrows) ->
+            arrows |> List.forall (fun a ->
+                match x.ApplyIn(f, a.Input, trail) with
+                | Some(output, need) -> x.FitsIn(output, a.Output, trail) && x.NeedFitsIn(need, a.Needs, trail)
+                | None -> false)
+        | _ -> false
+
+    /// Determines whether code that requires n can run where m is available [4.6].
+    member x.NeedFits(n: Need, m: Need) = x.NeedFitsIn(n, m, List())
+
+    member private x.NeedFitsIn(n: Need, m: Need, trail) =
+        Set.isSubset n.Variables m.Variables
+        && n.Services |> List.forall (fun (d, t) ->
+            m.Services |> List.exists (fun (e, u) -> e = d && x.FitsIn(u, t, trail)))
+
+    /// Joins types, dropping empty members and members that fit another member [4.1].
+    member x.UnionOf(types: Ty list) : Ty =
+        let result = List<Ty>()
+        let todo = LinkedList<Ty>(types)
+        while todo.Count > 0 do
+            let t = (nonNull todo.First).Value
+            todo.RemoveFirst()
+            match t with
+            | Union inner ->
+                for y in List.rev inner do todo.AddFirst y |> ignore
+            | _ when x.IsEmpty t || result.Exists(fun o -> x.Fits(t, o)) -> ()
+            | _ ->
+                result.RemoveAll(fun o -> x.Fits(o, t)) |> ignore
+                // Two plain data types that differ at only one key become one type.
+                let merged =
+                    match t with
+                    | Con(None, keys, parts) ->
+                        result
+                        |> Seq.tryPick (fun o ->
+                            match o with
+                            | Con(None, other, otherParts) when other = keys ->
+                                match
+                                    List.zip otherParts parts
+                                    |> List.indexed
+                                    |> List.filter (fun (_, (p, q)) -> p <> q)
+                                with
+                                | [ index, (p, q) ] ->
+                                    let joined = parts |> List.mapi (fun i part -> if i = index then x.UnionOf [ p; q ] else part)
+                                    Some(o, Con(None, keys, joined))
+                                | _ -> None
+                            | _ -> None)
+                    | _ -> None
+                match merged with
+                | Some(old, replacement) ->
+                    result.Remove old |> ignore
+                    todo.AddFirst replacement |> ignore
+                | None -> result.Add t
+        if result.Count = 1 then result[0] else Union(List.ofSeq result)
+
+    /// Returns a type whose values satisfy both types [4.6].
+    member x.Both(a: Ty, b: Ty) : Ty =
+        if x.Fits(a, b) then a
+        elif x.Fits(b, a) then b
+        else
+            x.UnionOf [
+                for p in x.Members a do
+                    for q in x.Members b do
+                        match p, q with
+                        | Con(d, k, ps), Con(e, l, qs) when d = e && k = l -> yield Con(d, k, List.map2 (fun r s -> x.Both(r, s)) ps qs)
+                        | ArrayOf r, ArrayOf s -> yield ArrayOf(x.Both(r, s))
+                        | FunctionType([], f), FunctionType([], g) -> yield FunctionType([], x.JoinArrows(f @ g))
+                        | _ -> ()
+            ]
+
+    /// Combines branches that have equal requirements and output [4.5].
+    member x.JoinArrows(arrows: Signature list) : Signature list =
+        let result = List<Signature>()
+        for a in arrows do
+            match result.FindIndex(fun z -> z.Needs = a.Needs && z.Output = a.Output) with
+            | -1 -> result.Add a
+            | i -> result[i] <- { result[i] with Input = x.UnionOf [ result[i].Input; a.Input ] }
+        List.ofSeq result
+
+    /// Combines two sets of requirements [4.6].
+    member x.Merge(a: Need, b: Need, pos: Pos option) : Need =
+        if b.Services.IsEmpty && b.Variables.IsEmpty then a
+        else
+            let services = Dictionary<Def, Ty>()
+            for d, t in a.Services do services[d] <- t
+            for d, t in b.Services do
+                match services.TryGetValue d with
+                | true, u ->
+                    let joined = x.Both(u, t)
+                    if x.IsEmpty joined then
+                        raise (CompileError("4.6", $"The requirements for '{d.Name}' contradict each other.", pos))
+                    services[d] <- joined
+                | _ -> services[d] <- t
+            needOf [ for pair in services -> pair.Key, pair.Value ] (Set.union a.Variables b.Variables)
+
+    /// Applies a function type to an input. Returns None if the input is not accepted [4.5].
+    member x.Apply(f: Ty, input: Ty) : (Ty * Need) option = x.ApplyIn(f, input, List())
+
+    member private x.ApplyIn(f: Ty, input: Ty, trail: List<struct (Ty * Ty)>) : (Ty * Need) option =
+        if x.IsEmpty input then Some(never, noNeed)
+        else
+            match f with
+            | FunctionType(parameters, arrows) ->
+                let arrows =
+                    if parameters.IsEmpty then arrows
+                    else
+                        let bounds = Bounds(x, parameters)
+                        let instances = arrows |> List.map bounds.Instantiate
+                        for a in instances do
+                            if x.Meets(input, a.Input) then bounds.Flow(input, a.Input)
+                        let solution = bounds.All()
+                        instances |> List.map (x.SubstArrow solution)
+                if not (x.FitsIn(input, Union [ for a in arrows -> a.Input ], trail)) then None
+                else
+                    let chosen = arrows |> List.filter (fun a -> x.Meets(a.Input, input))
+                    let need = chosen |> List.fold (fun acc a -> x.Merge(acc, a.Needs, None)) noNeed
+                    Some(x.UnionOf [ for a in chosen -> a.Output ], need)
+            | _ -> invalidArg "f" "The type is not a function type."
+
+    member x.Same(a, b) = x.Fits(a, b) && x.Fits(b, a)
+
+    // ---- display ----
+
+    member x.Show(t: Ty) : string = x.ShowIn(t, true)
+
+    member private x.ShowIn(t: Ty, top: bool) : string =
+        let element key (text: string) =
+            match key with
+            | KLab l -> $"{l} = {text}"
+            | KPos _ -> text
+        match t with
+        | Atom name
+        | Foreign name -> name
+        | TVar v -> v.Name
+        | ArrayOf e -> $"Array({x.Show e})"
+        | App(d, []) -> d.Name
+        | App(d, arguments) -> let list = arguments |> List.map x.Show |> String.concat ", " in $"{d.Name}({list})"
+        | Union [] -> "Never"
+        | Union xs -> xs |> List.map (fun y -> x.ShowIn(y, false)) |> String.concat " | "
+        | Con(d, keys, parts) ->
+            let body = List.map2 (fun k p -> element k (x.Show p)) keys parts |> String.concat ", "
+            match d with
+            | None -> $"({body})"
+            | Some d ->
+                // Write the constructor type as `Name(arguments)` when the arguments can be recovered.
+                let bounds = Bounds(x, d.Params)
+                let own = App(d, d.Params |> List.map TVar)
+                let shape = (x.Members own).Head
+                bounds.Flow(t, bounds.InstantiateType shape)
+                let named =
+                    try
+                        let r = x.Subst (bounds.All()) (bounds.InstantiateType own)
+                        if x.Same(r, t) then Some(x.Show r) else None
+                    with CompileError _ -> None
+                match named with
+                | Some s -> s
+                | None -> d.Name + "{" + body + "}"
+        | FunctionType(parameters, arrows) ->
+            let arrow a =
+                let needs = if a.Needs = noNeed then "" else " <- " + x.ShowNeed a.Needs
+                x.Show a.Input + needs + " -> " + x.ShowIn(a.Output, false)
+            let text = arrows |> List.map arrow |> String.concat " & "
+            let text =
+                if parameters.IsEmpty then text
+                else
+                    let names = parameters |> List.map (fun v -> v.Name) |> String.concat ", "
+                    $"<{names}>{text}"
+            if top then text else "{ " + text + " }"
+
+    member x.ShowNeed(n: Need) : string =
+        let services = [ for _, t in n.Services -> x.Show t ]
+        let variables = [ for v in n.Variables -> ".." + v.Name ] |> List.sort
+        "(" + String.concat ", " (services @ variables) + ")"
+
+/// The bounds of the type parameters that are being solved [4.10].
+and Bounds(algebra: Algebra, parameters: Var list) =
+    let instances = parameters |> List.map (fun v -> v, v.Instantiate())
+    let lower = Dictionary<Var, Argument>()
+    let upper = Dictionary<Var, List<Argument>>()
+
+    let substitution =
+        instances
+        |> List.map (fun (v, f) ->
+            v,
+            if v.Kind = Some NeedKind then NeedArgument(needOf [] (Set.singleton f))
+            else TypeArgument(TVar f))
+        |> Map.ofList
+
+    let flexible t =
+        match t with
+        | TVar v when v.Flexible -> Some v
+        | _ -> None
+
+    let addUpper v bound =
+        match upper.TryGetValue v with
+        | true, list -> list.Add bound
+        | _ -> upper[v] <- List<Argument>([ bound ])
+
+    let addLower (v: Var) (bound: Argument) =
+        lower[v] <-
+            match lower.TryGetValue v, bound with
+            | (true, TypeArgument old), TypeArgument t -> TypeArgument(algebra.UnionOf [ old; t ])
+            | (true, NeedArgument old), NeedArgument n -> NeedArgument(algebra.Merge(old, n, None))
+            | _ -> bound
+
+    let value (v: Var) : Argument =
+        let result =
+            match lower.TryGetValue v, upper.TryGetValue v with
+            | (true, r), _ -> r
+            | _, (true, bounds) ->
+                let below a b =
+                    match a, b with
+                    | TypeArgument p, TypeArgument q -> algebra.Fits(p, q)
+                    | NeedArgument p, NeedArgument q -> algebra.NeedFits(p, q)
+                    | _ -> false
+                match Seq.tryFind (fun u -> Seq.forall (below u) bounds) bounds with
+                | Some r -> r
+                | None -> failHere "4.10" $"No type satisfies the constraints on '{v.Name}'."
+            | _ -> if v.Kind = Some NeedKind then NeedArgument noNeed else TypeArgument never
+        match result with
+        | NeedArgument n ->
+            for d in v.Lacks do
+                if n.Services |> List.exists (fun (e, _) -> e = d) || n.Variables |> Set.exists (fun w -> not (w.Lacks.Contains d)) then
+                    failHere "4.6" $"'..{v.Name}' cannot contain '{d.Name}'."
+        | TypeArgument _ -> ()
+        result
+
+    member _.IsEmpty = instances.IsEmpty
+    member _.Count = instances.Length
+    member _.InstantiateType t = algebra.Subst substitution t
+    member _.Instantiate(a: Signature) = algebra.SubstArrow substitution a
+
+    /// Returns the arguments of the parameters that have a bound.
+    member _.Known() : Map<Var, Argument> =
+        instances
+        |> List.choose (fun (_, f) -> if lower.ContainsKey f || upper.ContainsKey f then Some(f, value f) else None)
+        |> Map.ofList
+
+    member _.All() : Map<Var, Argument> = instances |> List.map (fun (_, f) -> f, value f) |> Map.ofList
+
+    /// Makes a usable as b.
+    member x.Flow(a: Ty, b: Ty) = x.FlowIn(a, b, Set.empty)
+
+    member private x.FlowIn(a: Ty, b: Ty, seen: Set<Ty * Ty>) =
+        if not (seen.Contains((a, b))) && (hasFlexible a || hasFlexible b) then
+            let seen = seen.Add((a, b))
+            match flexible b, flexible a with
+            | Some v, _ -> addLower v (TypeArgument a)
+            | None, Some v -> addUpper v (TypeArgument b)
+            | None, None ->
+                let targets = algebra.Members b
+                let variables = targets |> List.choose flexible
+                let concrete = targets |> List.filter (fun t -> (flexible t).IsNone)
+                for m in algebra.Members a do
+                    if not (algebra.IsEmpty m) then
+                        match flexible m with
+                        | Some v -> addUpper v (TypeArgument b)
+                        | None ->
+                            let similar =
+                                concrete |> List.filter (fun t ->
+                                    match m, t with
+                                    | ArrayOf _, ArrayOf _
+                                    | FunctionType _, FunctionType _ -> true
+                                    | Atom p, Atom q
+                                    | Foreign p, Foreign q -> p = q
+                                    | Con(d, k, _), Con(e, l, _) -> d = e && k = l
+                                    | _ -> false)
+                            for t in similar do
+                                match m, t with
+                                | Con(_, _, ps), Con(_, _, qs) -> List.iter2 (fun p q -> x.FlowIn(p, q, seen)) ps qs
+                                | ArrayOf p, ArrayOf q -> x.FlowIn(p, q, seen)
+                                | FunctionType _, FunctionType _ -> x.FlowFunction(m, t, seen)
+                                | _ -> ()
+                            if similar.IsEmpty then
+                                match variables with
+                                | [] -> ()
+                                | [ v ] -> addLower v (TypeArgument m)
+                                | _ -> failHere "4.10" "The value matches more than one type parameter."
+
+    member private x.FlowFunction(f: Ty, g: Ty, seen) =
+        match f, g with
+        | FunctionType(parameters, arrows), FunctionType(_, targets) ->
+            for target in targets do
+                let candidates =
+                    if not parameters.IsEmpty then
+                        let input = algebra.Subst (x.Known()) target.Input
+                        match algebra.Apply(f, input) with
+                        | Some(output, need) when not (hasFlexible input) -> [ { Input = input; Needs = need; Output = output } ]
+                        | _ -> []
+                    else arrows |> List.filter (fun a -> algebra.Meets(a.Input, target.Input))
+                for c in candidates do
+                    x.FlowIn(target.Input, c.Input, seen)
+                    x.FlowIn(c.Output, target.Output, seen)
+                    let rows = target.Needs.Variables |> Set.toList |> List.filter (fun v -> v.Flexible)
+                    for service, t in c.Needs.Services do
+                        match target.Needs.Services |> List.tryFind (fun (d, _) -> d = service) with
+                        | Some(_, u) -> x.FlowIn(u, t, seen)
+                        | None ->
+                            match rows with
+                            | row :: _ -> addLower row (NeedArgument(needOf [ service, t ] Set.empty))
+                            | [] -> ()
+                    let extra = Set.difference c.Needs.Variables target.Needs.Variables
+                    match rows with
+                    | row :: _ when not extra.IsEmpty ->
+                        addLower row (NeedArgument(needOf [] (extra |> Set.filter (fun v -> not v.Flexible))))
+                    | _ -> ()
+                    for v in c.Needs.Variables do
+                        if v.Flexible then addUpper v (NeedArgument target.Needs)
+        | _ -> ()

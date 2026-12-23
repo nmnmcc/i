@@ -1,0 +1,66 @@
+# I.Cli: the command line
+
+[`Program.fs`](Program.fs) is deliberately thin. It reads arguments, calls the
+[compiler](../I.Compiler/README.md), and reports what happened.
+
+```
+i <command> [options] <file>...
+
+run      compile into memory and execute
+build    write an assembly that 'dotnet' can run
+check    type check only
+types    print the type of each top-level definition
+```
+
+Several files form one program. They share one top-level block, so there are no imports.
+
+## Commands are prefixes of one pipeline
+
+| Command | Parse | Expand | Check | Emit | Run |
+|---|---|---|---|---|---|
+| `check`, `types` | yes | yes | yes | | |
+| `build` | yes | yes | yes | yes | |
+| `run` | yes | yes | yes | yes | yes |
+
+"Expand" runs macros, so even `check` executes code from the program. Do not check source that you would not run.
+
+`types` is the best way to learn the language: write a function without annotations, and ask what it is.
+
+`run` does not start a second process. It loads the image with `Assembly.Load` and invokes its entry point. `build`
+writes the same image, copies the runtime and `FSharp.Core` beside it, and adds a `runtimeconfig.json`:
+
+```console
+$ i build hello.i -o out
+out/hello.dll
+$ dotnet out/hello.dll
+Hello, world
+```
+
+## Diagnostics
+
+```
+missing.i(7,7): error I0407: The patterns are not exhaustive. Missing: (Triangle(base = _)).
+    	s |> (Circle(radius = r)) { 3.14 * r * r } & (Square(side = a)) { a * a }
+    	     ^
+```
+
+The first line has the form that MSBuild and most editors already recognize, so no plug-in is needed to jump to the
+location. The number is the rule: `I0407` is [Section 4.7](../../SPEC.md) of the specification. The compiler stops
+at the first error.
+
+## Exit status
+
+| Status | Meaning |
+|---|---|
+| 0 | success |
+| 1 | the program has errors |
+| 2 | the command line or a file is wrong |
+| 134 | the program stopped with an unhandled error |
+
+With `run`, a `main` that returns an `Int` chooses the status itself.
+
+## The stack
+
+Both the compiler and compiled programs run on threads with 256 MB stacks. The parser and checker are recursive
+descent over the tree, and i programs repeat by recursion. Tail calls use no stack; other recursion, such as
+`1 + depth(rest)`, does, and this gives it room for hundreds of thousands of frames or more.

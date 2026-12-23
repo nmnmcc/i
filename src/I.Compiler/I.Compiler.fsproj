@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <ItemGroup>
+    <Compile Include="Syntax.fs" />
+    <Compile Include="Parser.fs" />
+    <Compile Include="Types.fs" />
+    <Compile Include="Interop.fs" />
+    <Compile Include="Check.fs" />
+    <Compile Include="Emit.fs" />
+    <Compile Include="Macro.fs" />
+    <Compile Include="Compiler.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Library.i" LogicalName="Library.i" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../I.Runtime/I.Runtime.fsproj" />
+  </ItemGroup>
+</Project>

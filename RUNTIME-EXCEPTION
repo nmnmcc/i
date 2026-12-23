@@ -1,0 +1,42 @@
+i RUNTIME EXCEPTION, version 1.0
+
+This is an additional permission under section 7 of the GNU General Public License, version 3 ("GPLv3"). It applies
+to the Runtime Material of i, which is licensed under GPLv3 or any later version.
+
+The intent is simple: a program that you write in i, or that you build with i, is yours. You can license it as you
+choose. i itself remains free software.
+
+1. Definitions.
+
+"Runtime Material" means:
+
+  (a) the runtime library (the files in src/I.Runtime);
+  (b) the standard library (src/I.Compiler/Library.i);
+  (c) the predefined declarations that the compiler embeds (in src/I.Compiler/Check.fs); and
+  (d) any code that the compiler generates or copies into its output.
+
+"Your Program" means a work that you write in i or in any other language and that is compiled with, references, or
+runs on the Runtime Material. It does not include the Runtime Material, and a work that is a modified version of the
+i compiler or of the Runtime Material is not Your Program merely because it is written in i.
+
+"Output" means an assembly or other file that the compiler produces from Your Program, together with the files that
+it copies beside that assembly so that the assembly can run.
+
+2. Grant.
+
+You have permission to convey Output, and to convey the Runtime Material in object code form as part of or together
+with Your Program, under terms of your choice. The GPLv3 requirements do not apply to Your Program because of that
+combination, and you do not need to provide source code of Your Program or of unmodified Runtime Material.
+
+3. Modified Runtime Material.
+
+If you convey object code of Runtime Material that you have modified, you must make the source code of your
+modifications available under GPLv3 or any later version, with or without this exception. This does not require you
+to provide the source code of Your Program.
+
+Conveying the source code of the Runtime Material remains subject to GPLv3.
+
+4. No Effect on Other Parts.
+
+This exception does not apply to the compiler or the command-line tool, except for the parts of them that are Runtime
+Material. You may remove this exception from your copy of a file when you convey it, as section 7 of GPLv3 allows.
