@@ -3,13 +3,13 @@
 A small, statically typed language for .NET, in which a program is data and functions.
 
 ```i
-Circle = (radius = Float)
-Square = (side = Float)
+#Circle = (radius = Float)
+#Square = (side = Float)
 
-area = (Circle(radius = r)) { 3.14 * r * r } & (Square(side = s)) { s * s }
+area = (#Circle(radius = r)) { 3.14 * r * r } & (#Square(side = s)) { s * s }
 
 main = () {
-	print(show(area(Circle(radius = 1.0))))
+	print(show(area(#Circle(radius = 1.0))))
 }
 ```
 

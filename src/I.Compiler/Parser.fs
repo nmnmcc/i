@@ -130,7 +130,21 @@ let private word (accept: char -> bool) (label: string) : P<string> =
     token false true (attempt read <?> label)
 
 let private lowerName = word isAsciiLower "a name"
+/// The name of a type parameter or an alias.
 let private upperName = word isAsciiUpper "a type name"
+
+/// The name of a nominal type and its constructor, which starts with '#' [3.2].
+let private nominalName: P<string> =
+    let read =
+        position .>> skipChar '#' .>>. opt (many1Satisfy2L isAsciiUpper isWord "an uppercase letter")
+        >>= fun (p, w) ->
+            match w with
+            | Some w -> preturn ("#" + w)
+            | None -> Errors.fail "3.2" p "An uppercase letter must follow '#'."
+    token false true (read <?> "a type name")
+
+/// A name that a type definition can introduce: nominal, or an alias.
+let private typeName = nominalName <|> upperName
 let private wildcard = word ((=) '_') "'_'"
 
 let private noLetterFollows (p: Pos) : P<unit> =
@@ -292,7 +306,7 @@ let private dataType: P<TypeX> =
 
 let private primaryType: P<TypeX> =
     let named =
-        pipe3 position upperName (opt (sameLine >>. sym "(" >>. items ")" typeSyntax)) (fun p name arguments ->
+        pipe3 position typeName (opt (sameLine >>. sym "(" >>. items ")" typeSyntax)) (fun p name arguments ->
             TypeX(p, TName(name, defaultArg arguments [])))
     let grouped = position .>> sym "{" .>>. typeSyntax .>> sym "}" |>> fun (p, t) -> TypeX(p, TGroup t)
     choice [ named; grouped; dataType ] <?> "a type"
@@ -370,7 +384,7 @@ patternRef.Value <-
             | None, Some n -> Pattern(p, PName n)
             | None, None -> Pattern(p, PWild)
     let constructed p =
-        upperName .>>. (position .>> sym "(")
+        typeName .>>. (position .>> sym "(")
         >>= fun (name, open') -> dataPattern open' noGuard |>> fun (q, _) -> Pattern(p, PCon(name, q))
     position
     >>= fun p ->
@@ -399,7 +413,7 @@ let private separator: P<unit> =
 
 let private statement: P<Stmt> =                                                       // [3.7]
     let parameters = sym "(" >>. sepBy1 upperName (sym ",") .>> sym ")"
-    let header = upperName .>>. opt parameters .>> sym "="
+    let header = typeName .>>. opt parameters .>> sym "="
     let foreign = position .>>. stringLiteral |>> fun (p, s) -> TypeX(p, TForeign s)
     let typeDefinition =
         position .>>. speculate header .>>. (foreign <|> typeSyntax)
@@ -471,7 +485,7 @@ primaryRef.Value <-
     let atom p =
         choice
             [ literal |>> fun l -> Expr(p, Lit l)
-              lowerName <|> upperName |>> fun n -> Expr(p, Var n) ]
+              lowerName <|> typeName |>> fun n -> Expr(p, Var n) ]
     let array p = sym "[" >>. items "]" expression |>> fun xs -> Expr(p, Arr xs)
     let fn p =
         let branches = sepBy1 branch (sym "&")
@@ -602,7 +616,8 @@ let private file: P<Stmt list> =
 let private found (source: string) (index: int) =
     if index >= source.Length then "the end of the file"
     else
-        let length = source |> Seq.skip index |> Seq.takeWhile isWord |> Seq.length
+        let sigil = if source[index] = '#' then 1 else 0
+        let length = sigil + (source |> Seq.skip (index + sigil) |> Seq.takeWhile isWord |> Seq.length)
         let symbol = symbols |> Array.tryFind (fun s -> String.CompareOrdinal(source, index, s, 0, s.Length) = 0)
         match symbol with
         | _ when length > 0 -> $"'{source.Substring(index, length)}'"
@@ -616,6 +631,7 @@ let private report (fileNumber: int) (source: string) (error: ParserError) =
     let startsToken =
         index >= source.Length
         || isWord source[index]
+        || source[index] = '#'
         || source[index] = '"'
         || symbols |> Array.exists (fun s -> String.CompareOrdinal(source, index, s, 0, s.Length) = 0)
     if not startsToken then Errors.fail "3.1" pos $"Unexpected character U+{int source[index]:X4}."

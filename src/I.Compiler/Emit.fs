@@ -762,7 +762,7 @@ let assembly (name: string) (facts: Facts) (algebra: Algebra) (wellKnown: IReadO
             il.Emit(OpCodes.Call, Member.method' typeof<Shape> "Get")
             il.Emit(OpCodes.Call, op "Constructor")
         [ "panic", fun il -> il.Emit(OpCodes.Call, Member.method' typeof<Runtime> "Panic")
-          "%True", constructor 1 "True" 0
-          "%False", constructor 2 "False" 0
-          "%Syntax", constructor 3 "Syntax" 3 ]
+          "%True", constructor 1 "#True" 0
+          "%False", constructor 2 "#False" 0
+          "%Syntax", constructor 3 "#Syntax" 3 ]
     Emitter(name, facts, algebra, wellKnown).Build(root, predefined)

@@ -45,7 +45,7 @@ for i, e in Array.indexed examples do
     numbers.Add(i, $"{e.Rule} {e.Title}")
 
 /// Definitions that the examples can use, in addition to the library.
-let private harness : Compiler.Source list = [ { Path = "harness.i"; Text = "Clock = (now = () -> Int)" } ]
+let private harness : Compiler.Source list = [ { Path = "harness.i"; Text = "#Clock = (now = () -> Int)" } ]
 
 [<Theory; MemberData(nameof numbers)>]
 let ``An example behaves as the specification says`` (index: int, name: string) =

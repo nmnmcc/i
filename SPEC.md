@@ -99,7 +99,9 @@ Text is split from left to right, and the longest token is taken.
 
 ```abnf
 name        = lower *word                 ; a value name or a label
-up-name     = upper *word                 ; a type name or a constructor
+up-name     = upper *word                 ; a type parameter or an alias
+nominal     = "#" up-name                 ; a nominal type and its constructor
+type-name   = up-name / nominal
 wildcard    = "_"
 int         = 1*DIGIT
 float       = 1*DIGIT "." 1*DIGIT [ %x65 [ "-" ] 1*DIGIT ]
@@ -112,7 +114,8 @@ symbol      = "=" / ":" / ";" / "," / "." / ".." / "->" / "<-" / "?" / "|" / "|>
             / "==" / "!=" / "&&" / "||" / "<>"
 ```
 
-A name MUST NOT start with `_`. The largest integer literal is 2^63 - 1. A float literal takes the nearest IEEE 754
+A name MUST NOT start with `_`. An uppercase letter MUST follow `#`, which is part of the name: `#A` and `A` are
+different names. The largest integer literal is 2^63 - 1. A float literal takes the nearest IEEE 754
 binary64 value; a value out of range is an error. A letter, digit, or `_` MUST NOT immediately follow a number.
 The digits after `.` are always an integer, so `t.0.1` is `(t.0).1`.
 
@@ -135,7 +138,7 @@ Statements are separated by `;`. A `;` is inserted between two adjacent tokens `
 between them when all of the following hold:
 
 - the innermost bracket around them is `{`, or there is none;
-- `a` is a name, `_`, a number, a string, `)`, `]`, or `}`;
+- `a` is a name, a type name, `_`, a number, a string, `)`, `]`, or `}`;
 - `b` is not one of `= : ; , . .. -> <- ? | |> & ) } ] + - * / % < <= > >= == != && || <>`.
 
 Therefore a line that starts with an operator continues the previous line, and a line that starts with `(` or `{`
@@ -150,7 +153,7 @@ The grammar applies to the token sequence that results from Section 3.4. A rule 
 file        = statements                       ; only definitions, Section 3.12
 statements  = *";" [ statement *( 1*";" statement ) *";" ]
 statement   = type-def / binding / expression
-type-def    = up-name [ "(" list-of-up-name ")" ] "=" ( type / string )
+type-def    = type-name [ "(" list-of-up-name ")" ] "=" ( type / string )
 binding     = pattern "=" expression
 block       = "{" statements "}"
 
@@ -165,7 +168,7 @@ sum         = product *( ( "+" / "-" ) product )
 product     = negation *( ( "*" / "/" / "%" ) negation )
 negation    = "-" negation / postfix
 postfix     = primary *( data / "." ( name / int ) )
-primary     = int / float / string / name / up-name / data / array / block / function
+primary     = int / float / string / name / type-name / data / array / block / function
             / invocation / "`" primary / "~" postfix
 invocation  = "@" name "(" list-of-expression ")"
 data        = "(" list-of-item ")"
@@ -190,13 +193,13 @@ type when `->` or `<-` follows the matching `)`.
 
 The kind of a statement is decided in this order:
 
-1. A statement that starts with `UpName =`, or with `UpName(` containing only one or more up-names followed by
-   `) =`, is a type definition.
+1. A statement that starts with a type name followed by `=`, or followed by `(`, one or more up-names, and `) =`,
+   is a type definition.
 2. If a pattern can be read from the start and `=` immediately follows, the statement is a binding. A statement
    that starts with `name :` or `_ :` is always a binding.
 3. Anything else is an expression.
 
-Therefore a constructor without data is written with parentheses in a pattern: `None()`.
+Therefore a constructor without data is written with parentheses in a pattern: `#None()`.
 
 ### 3.8.  Data
 
@@ -209,15 +212,15 @@ of `e`, and positions continue counting. A later label overrides the same label 
 
 ### 3.9.  Shorthand
 
-These forms have no meaning of their own. Each MUST behave as the form on the right. `True` and the other names on
+These forms have no meaning of their own. Each MUST behave as the form on the right. `#True` and the other names on
 the right denote the predefined ones of Section 4.15, regardless of definitions with the same name.
 
 | Form | Equals |
 |---|---|
 | `a + b` and other binary operators | a call of the operator with `(a, b)` |
 | `-a` | a call of negation with `(a)` |
-| `a && b` | `a \|> (True()) { b } & (False()) { False() }` |
-| `a \|\| b` | `a \|> (True()) { True() } & (False()) { b }` |
+| `a && b` | `a \|> (#True()) { b } & (#False()) { #False() }` |
+| `a \|\| b` | `a \|> (#True()) { #True() } & (#False()) { b }` |
 | `a \|> f(b, ...)` | `f(a, b, ...)` |
 | `a \|> f`, where `f` does not end with a call | `f(a)` |
 
@@ -228,7 +231,7 @@ and provision (`e <- s`). Section 6 adds external definitions.
 
 A name defined in a block is visible in the whole block, including inner blocks; a file is a block. An inner
 definition hides an outer one with the same name. The predefined names are outermost. Values and types have
-separate names. A type definition that creates a constructor (Section 4.2) also defines a value with the same name.
+separate names. The definition of a nominal type (Section 4.2) also defines a value with the same name, its constructor.
 
 The names in the patterns and services of a branch are visible in the guard and block of that branch. The type
 parameters of a function are visible in the whole function.
@@ -272,11 +275,18 @@ with the same keys that differ at only one key are merged. This does not change 
 
 ### 4.2.  Type Definitions
 
-In a definition `N(A, ...) = right`:
+In a definition `N(A, ...) = right`, the name `N` decides the kind of the type:
 
-- If the right side is directly a data type, it defines a **new type** and a constructor of the same name. The
-  constructor is a function `<A, ...>data -> N(A, ...)`. Types from different definitions have no common value.
-- Any other right side, including `{ data-type }`, is an **alias**, identical to the right side.
+- If `N` starts with `#`, it defines a **nominal type** and a constructor of the same name. The right side MUST be
+  a data type. The constructor is a function `<A, ...>data -> N(A, ...)`. Types from different definitions have no
+  common value.
+- Otherwise it defines an **alias**, identical to the right side, also when the right side is a data type.
+
+```
+#Meter = (Int)                 // a nominal type and its constructor
+Point = (Float, Float)         // an alias
+Shape = #Circle | #Square      // an alias of a union
+```
 
 The number of arguments MUST match at each use. A type can refer to itself, with two restrictions: an alias MUST
 NOT refer to itself without passing through data, an array, or a function; and within a group of mutually referring
@@ -289,12 +299,12 @@ result-type   = [ type-params ] function-type / union
 function-type = data-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
 need          = type / ".." up-name
 union         = single *( "|" single )
-single        = up-name [ "(" list-of-type ")" ] / data-type / "{" type "}"
+single        = type-name [ "(" list-of-type ")" ] / data-type / "{" type "}"
 data-type     = "(" ( list-of-type / list-of-field-type ) ")"
 field-type    = name "=" type
 ```
 
-In a type, `{ }` only groups. A line break MUST NOT precede the `(` after `up-name`.
+In a type, `{ }` only groups. A line break MUST NOT precede the `(` after `type-name`.
 
 ### 4.3.  Fits
 
@@ -349,8 +359,8 @@ A **need** is a set of services plus any number of `..N`. A service is a value o
 distinguished by constructor, and there is at most one of each.
 
 - **Combining.** When both sides have the same service, both MUST be satisfied: data is combined key by key, and
-  functions combine their branches. An empty combination is an error. Thus `Fail(A)` and `Fail(B)` combine into
-  `Fail(A | B)`.
+  functions combine their branches. An empty combination is an error. Thus `#Fail(A)` and `#Fail(B)` combine into
+  `#Fail(A | B)`.
 - **Not exceeding.** `N` does not exceed `M` when `M` has every service of `N`, the one in `M` fits the one in `N`,
   and every `..X` of `N` is in `M`.
 - A type parameter is used either as a type or in `..N`, not both. The parameters of a type definition can only be
@@ -375,7 +385,7 @@ nothing; the needs of its body plus the services that it lists become the needs 
 
 ```abnf
 pattern       = name [ ":" type ] / "_" [ ":" type ] / literal
-              / up-name "(" pattern-items ")" / "(" pattern-items ")"
+              / type-name "(" pattern-items ")" / "(" pattern-items ")"
 literal       = string / [ "-" ] int / [ "-" ] float
 pattern-items = list-of-subpattern [ ".." ]
 subpattern    = [ name "=" ] pattern
@@ -497,11 +507,11 @@ The top-level definitions of a file MUST NOT have needs.
 ### 4.15.  Predefined Names
 
 ```
-True = ()
-False = ()
-Bool = True | False
-Fail(E) = (raise = (E) -> Never)
-Syntax = (String, String, Array(Syntax))                      see Section 7.2
+#True = ()
+#False = ()
+Bool = #True | #False
+#Fail(E) = (raise = (E) -> Never)
+#Syntax = (String, String, Array(#Syntax))                      see Section 7.2
 
 + - * / %    : (Int, Int) -> Int & (Float, Float) -> Float
 negation     : (Int) -> Int & (Float) -> Float
@@ -550,17 +560,17 @@ Exhausting the stack also terminates the program.
 There is one primitive for transferring control: a one-shot coroutine. The library defines it as follows.
 
 ```
-Done(A) = (A)
-Wait(O, I, A) = (O, (I) -> Step(O, I, A))
-Step(O, I, A) = Done(A) | Wait(O, I, A)
+#Done(A) = (A)
+#Wait(O, I, A) = (O, (I) -> Step(O, I, A))
+Step(O, I, A) = #Done(A) | #Wait(O, I, A)
 
 start : <O, I, A, N>(((O) -> I) <- (..N) -> A) <- (..N) -> Step(O, I, A)
 ```
 
 `start(body)` calls `body` with a function, here named `pause`.
 
-- If `body` returns `a`, the result is `Done(a)`.
-- When `body` calls `pause(o)`, the result is `Wait(o, resume)`. A later `resume(i)` makes that call of `pause`
+- If `body` returns `a`, the result is `#Done(a)`.
+- When `body` calls `pause(o)`, the result is `#Wait(o, resume)`. A later `resume(i)` makes that call of `pause`
   return `i`, and yields the next `Step`.
 - `resume` MUST be called at most once. A second call terminates the program.
 - `pause` MUST only be called while its coroutine is running, directly or inside coroutines that it started.
@@ -571,12 +581,12 @@ start : <O, I, A, N>(((O) -> I) <- (..N) -> A) <- (..N) -> Step(O, I, A)
 ### 5.5.  Failures
 
 ```
-raise : <E>(E) <- (Fail(E)) -> Never
-catch : <A, E, N>(() <- (..N, Fail(E)) -> A) <- (..N) -> Ok(A) | Error(E)
+raise : <E>(E) <- (#Fail(E)) -> Never
+catch : <A, E, N>(() <- (..N, #Fail(E)) -> A) <- (..N) -> #Ok(A) | #Error(E)
 ```
 
-`raise(e)` calls the `Fail` service of the caller. `catch(body)` provides a `Fail` service whose `raise` abandons
-`body` and returns `Error(e)`; if `body` returns `a`, the result is `Ok(a)`. The behavior of `catch` MUST be that of
+`raise(e)` calls the `#Fail` service of the caller. `catch(body)` provides a `#Fail` service whose `raise` abandons
+`body` and returns `#Error(e)`; if `body` returns `a`, the result is `#Ok(a)`. The behavior of `catch` MUST be that of
 `start` with a `pause` that is never resumed.
 
 ## 6.  Interoperation with .NET
@@ -639,26 +649,26 @@ argument is passed as its syntax, not its value, and the result is syntax that r
 is expanded again. Expansion precedes type checking; a macro cannot observe types.
 
 The macro and the definitions that it uses are compiled first. A macro MUST NOT depend on a definition that invokes
-it. The type of the macro MUST accept `Syntax` arguments and return `Syntax`, without needs. A macro that
+it. The type of the macro MUST accept `#Syntax` arguments and return `#Syntax`, without needs. A macro that
 terminates abnormally is an error. An implementation MAY limit the depth of expansion.
 
 ### 7.2.  Syntax and Templates
 
-Syntax is ordinary data: `Syntax(kind, text, children)`. Kinds are the names of the syntax tree of the reference
+Syntax is ordinary data: `#Syntax(kind, text, children)`. Kinds are the names of the syntax tree of the reference
 implementation, for example:
 
 | Source | Value |
 |---|---|
-| `1`, `1.5`, `"a"` | `Syntax("Int", "1", [])`, `Syntax("Float", "1.5", [])`, `Syntax("String", "a", [])` |
-| `x` | `Syntax("Var", "x", [])` |
-| `f(a)` | `Syntax("Call", "", [f, Syntax("Data", "", [Syntax("List", "", [Syntax("Elem", "", [a])])])])` |
+| `1`, `1.5`, `"a"` | `#Syntax("Int", "1", [])`, `#Syntax("Float", "1.5", [])`, `#Syntax("String", "a", [])` |
+| `x` | `#Syntax("Var", "x", [])` |
+| `f(a)` | `#Syntax("Call", "", [f, #Syntax("Data", "", [#Syntax("List", "", [#Syntax("Elem", "", [a])])])])` |
 
 `` `e `` is a **template**: its value is the syntax of the primary expression `e`. Inside a template, `~x` inserts
 the syntax value `x`. `~` outside a template is an error.
 
 ```
-unless = (condition : Syntax, body : Syntax) {
-	`{ ~condition |> (True()) { () } & (False()) { ~body } }
+unless = (condition : #Syntax, body : #Syntax) {
+	`{ ~condition |> (#True()) { () } & (#False()) { ~body } }
 }
 ```
 
@@ -712,6 +722,8 @@ This appendix repeats the rules of Sections 3.2, 3.3, 3.5, 4.2, and 4.7 in one p
 ; tokens
 name          = lower *word
 up-name       = upper *word
+nominal       = "#" up-name
+type-name     = up-name / nominal
 int           = 1*DIGIT
 float         = 1*DIGIT "." 1*DIGIT [ %x65 [ "-" ] 1*DIGIT ]
 word          = ALPHA / DIGIT / "_"
@@ -725,7 +737,7 @@ escape        = "\" ( %x6E / %x74 / %x72 / DQUOTE / "\" / ( %x75 "{" 1*6HEXDIG "
 file          = statements
 statements    = *";" [ statement *( 1*";" statement ) *";" ]
 statement     = type-def / binding / expression
-type-def      = up-name [ "(" list-of-up-name ")" ] "=" ( type / string )
+type-def      = type-name [ "(" list-of-up-name ")" ] "=" ( type / string )
 binding       = pattern "=" expression
 block         = "{" statements "}"
 
@@ -741,7 +753,7 @@ sum           = product *( ( "+" / "-" ) product )
 product       = negation *( ( "*" / "/" / "%" ) negation )
 negation      = "-" negation / postfix
 postfix       = primary *( data / "." ( name / int ) )
-primary       = int / float / string / name / up-name / data / array / block / function
+primary       = int / float / string / name / type-name / data / array / block / function
               / invocation / "`" primary / "~" postfix
 invocation    = "@" name "(" list-of-expression ")"
 data          = "(" list-of-item ")"
@@ -755,7 +767,7 @@ service       = name ":" type
 
 ; patterns
 pattern       = name [ ":" type ] / "_" [ ":" type ] / literal
-              / up-name "(" pattern-items ")" / "(" pattern-items ")"
+              / type-name "(" pattern-items ")" / "(" pattern-items ")"
 literal       = string / [ "-" ] int / [ "-" ] float
 pattern-items = list-of-subpattern [ ".." ]
 subpattern    = [ name "=" ] pattern
@@ -766,7 +778,7 @@ result-type   = [ type-params ] function-type / union
 function-type = data-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
 need          = type / ".." up-name
 union         = single *( "|" single )
-single        = up-name [ "(" list-of-type ")" ] / data-type / "{" type "}"
+single        = type-name [ "(" list-of-type ")" ] / data-type / "{" type "}"
 data-type     = "(" ( list-of-type / list-of-field-type ) ")"
 field-type    = name "=" type
 ```

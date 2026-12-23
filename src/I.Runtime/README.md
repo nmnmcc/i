@@ -14,7 +14,7 @@ Types exist only in the compiler. At run time every i value is a plain .NET `obj
 | `Float` | a boxed `double` |
 | `String` | `string` |
 | array | `obj[]` |
-| data, including `True()` and `False()` | `Data` |
+| data, including `#True()` and `#False()` | `Data` |
 | function | a subclass of `Function` |
 
 This is the simplest representation that works, and it is the reason the code generator is short: every local,
@@ -33,7 +33,7 @@ type Data(shape: Shape, fields: obj[])
 
 The `Shape` says which constructor made the value and which keys it has; `fields` holds the values, positions
 first, then labels in ordinal order. Shapes are **interned**: `Shape.Get` returns the same object for the same
-constructor and keys. So the test "is this a `Circle`?" is one reference comparison, however many constructors the
+constructor and keys. So the test "is this a `#Circle`?" is one reference comparison, however many constructors the
 program has. Field access by label is a search of a small array of strings.
 
 ## Functions and services
@@ -50,11 +50,11 @@ receive it whole or spread it into another call.
 The second parameter is how `<-` works. `Services` is an immutable linked list:
 
 ```
-Services(Fail) ──► Services(Clock) ──► Services(Console) ──► null
+Services(#Fail) ──► Services(#Clock) ──► Services(Console) ──► null
 ```
 
 - `e <- (x)` evaluates `e` with `x` pushed on the front.
-- A branch that declares `<- (clock : Clock)` searches the list for the first entry made by the constructor `Clock`.
+- A branch that declares `<- (clock : #Clock)` searches the list for the first entry made by the constructor `#Clock`.
 - A call passes the current list on.
 
 That is all. There is no global state, so two calls can use different services at the same time, and an inner
@@ -85,12 +85,12 @@ start ────────────────────────�
 Receive() (blocked)                 │
                                     │ pause(o): Send(Yielded o); Suspend()
 ◄──────────────────────────────────┘
-returns Wait(o, resume)          (blocked)
+returns #Wait(o, resume)          (blocked)
 resume(i) ──────────────────────► pause returns i, body continues
 Receive() (blocked)                 │
                                     │ body returns a: Send(Returned a)
 ◄──────────────────────────────────┘
-returns Done(a)
+returns #Done(a)
 ```
 
 Four details make it correct:
@@ -101,7 +101,7 @@ Four details make it correct:
   own coroutine is not on it, it was called from outside, and the program stops.
 - **Failures.** An exception on the coroutine thread is captured and rethrown by the resumer, so a `raise` crosses
   coroutines like any call.
-- **Abandonment.** A `Wait` that is never resumed would leave a thread blocked forever. The continuation has a
+- **Abandonment.** A `#Wait` that is never resumed would leave a thread blocked forever. The continuation has a
   finalizer: when the garbage collector finds it unreachable, it wakes the thread with an exception that unwinds it.
   In a test, creating and abandoning 100,000 coroutines took about 6 seconds, roughly 60 microseconds each.
 
@@ -117,7 +117,7 @@ i, in [`Library.i`](../I.Compiler/Library.i). A good test of a language design i
 ## Stopping
 
 Overflow, division by zero, `panic`, a .NET exception, and misuse of a continuation end the program. They are not
-values and no i code can intercept them; a failure that a program is meant to handle is a `Fail` service instead.
+values and no i code can intercept them; a failure that a program is meant to handle is a `#Fail` service instead.
 
 `Runtime.Run` is the outermost frame. It runs the program on a thread with a 256 MB stack, because recursion is the
 only way to repeat, prints an unhandled error, and returns the exit status.

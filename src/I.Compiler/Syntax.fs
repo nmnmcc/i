@@ -97,6 +97,9 @@ and Stmt =
     | Do of Pos * Expr
 
 module Ast =
+    /// A name that starts with '#' denotes a nominal type and its constructor [4.2].
+    let isNominal (name: string) = name.StartsWith '#'
+
     let exprPos (Expr(p, _)) = p
     let patPos (Pattern(p, _)) = p
 
@@ -152,7 +155,7 @@ module Ast =
                     statements
                     |> List.collect (function
                         | Let(_, p, _) -> patNames p
-                        | TypeDef(_, n, _, TypeX(_, TData _)) -> [ n ]
+                        | TypeDef(_, n, _, _) when isNominal n -> [ n ]
                         | _ -> [])
                 let inner = Set.union bound (Set.ofList names)
                 let acc =

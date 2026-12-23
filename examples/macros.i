@@ -1,11 +1,11 @@
 // A macro is a function from syntax to syntax. It runs while the program compiles.
 
-unless = (condition : Syntax, body : Syntax) {
-	`{ ~condition |> (True()) { () } & (False()) { ~body } }
+unless = (condition : #Syntax, body : #Syntax) {
+	`{ ~condition |> (#True()) { () } & (#False()) { ~body } }
 }
 
 // The binding 'value' in the template cannot capture a name of the caller.
-twice = (e : Syntax) {
+twice = (e : #Syntax) {
 	`{
 		value = ~e
 		value + value
@@ -13,11 +13,11 @@ twice = (e : Syntax) {
 }
 
 // A macro can compute. This one unrolls a power at compile time.
-power = (base : Syntax, exponent : Syntax) {
-	exponent |> (Syntax("Int", digits, _)) { unroll(base, number(digits)) } & (_) { panic("The exponent must be a literal.") }
+power = (base : #Syntax, exponent : #Syntax) {
+	exponent |> (#Syntax("Int", digits, _)) { unroll(base, number(digits)) } & (_) { panic("The exponent must be a literal.") }
 }
-unroll = (base : Syntax, n : Int) -> Syntax {
-	n == 1 |> (True()) { base } & (False()) { `{ ~base * ~{ unroll(base, n - 1) } } }
+unroll = (base : #Syntax, n : Int) -> #Syntax {
+	n == 1 |> (#True()) { base } & (#False()) { `{ ~base * ~{ unroll(base, n - 1) } } }
 }
 number = (digits : String) { array.fold(text.codes(digits), 0, (total, c) { total * 10 + c - 48 }) }
 

@@ -788,7 +788,7 @@ type Checker(algebra: Algebra, facts: Facts) =
         | [ Foreign name ] -> Interop.SForeign name
         | [ ArrayOf e ] -> Interop.SArray(x.ShapeOf(e, env, pos))
         | [ Con(None, [], []) ] -> Interop.SUnit
-        | [ Con(Some a, [], []); Con(Some b, [], []) ] when set [ a.Name; b.Name ] = set [ "True"; "False" ] -> Interop.SBool
+        | [ Con(Some a, [], []); Con(Some b, [], []) ] when set [ a.Name; b.Name ] = set [ "#True"; "#False" ] -> Interop.SBool
         | _ -> unsupported ()
 
     member private x.Signature(t: Ty, pos: Pos) : Interop.Shape list * Interop.Shape =
@@ -963,7 +963,11 @@ type Checker(algebra: Algebra, facts: Facts) =
             if own.ContainsKey name then fail "3.10" p $"'{name}' is defined more than once in the same block."
             let definition =
                 cached definitionCache statement (fun () -> Def.Create(name, List.map Var.Create parameters))
-            definition.IsNominal <- (match node with TData _ -> true | _ -> false)
+            definition.IsNominal <- Ast.isNominal name
+            match node with
+            | TData _ -> ()
+            | _ when definition.IsNominal -> fail "4.2" p $"'{name}' is a nominal type, so it must be defined as a data type."
+            | _ -> ()
             own[name] <- definition
             env.Types[name] <- Named definition
             facts.TypeDefs[statement] <- definition
@@ -1030,11 +1034,11 @@ type Checker(algebra: Algebra, facts: Facts) =
 // ---- the predefined names [4.15] ----
 
 let preludeSource =
-    """True = ()
-False = ()
-Bool = True | False
-Fail(E) = (raise = (E) -> Never)
-Syntax = (String, String, Array(Syntax))"""
+    """#True = ()
+#False = ()
+Bool = #True | #False
+#Fail(E) = (raise = (E) -> Never)
+#Syntax = (String, String, Array(#Syntax))"""
 
 let private numeric = "(Int, Int) -> Int & (Float, Float) -> Float"
 let private comparison = "(Int, Int) -> Bool & (Float, Float) -> Bool"
@@ -1061,8 +1065,8 @@ let prelude (checker: Checker) (statements: Stmt list) : Env =
         | _ -> failwith $"'{n}' is not defined."
     env.Types["%Bool"] <- Builtin(App(named "Bool", []))
     for n in [ "True"; "False" ] do
-        env.Types["%" + n] <- env.Types[n]
-        env.Names["%" + n] <- env.Names[n]
+        env.Types["%" + n] <- env.Types["#" + n]
+        env.Names["%" + n] <- env.Names["#" + n]
     for name, t in operators do
         env.Names[name] <- checker.Type(Parser.parseType t, env)
     env

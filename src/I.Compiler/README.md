@@ -67,18 +67,18 @@ Everything the checker asks is one of a few set questions.
 
 For `Int` or `String` it is membership. For data it is subtle. Consider pairs:
 
-> Does `(Bool, Bool)` fit `(True, Bool) | (False, Bool)`?
+> Does `(Bool, Bool)` fit `(#True, Bool) | (#False, Bool)`?
 
 Yes: together the two rows cover every pair. Now:
 
-> Does `(Bool, Bool)` fit `(True, True) | (False, False)`?
+> Does `(Bool, Bool)` fit `(#True, #True) | (#False, #False)`?
 
-No: `(False, True)` is in neither. Comparing key by key is not enough, since each key of the left side *is* covered
+No: `(#False, #True)` is in neither. Comparing key by key is not enough, since each key of the left side *is* covered
 by the union of the rows. The method `Covered` turns the search for a counterexample around. A value outside every
 row must, for each row, miss it at *some* key. So it tries every way of assigning each row to a key. If one
 assignment leaves every key uncovered, picking a missing value at each key builds a counterexample. In the second
-question, assign the first row to the first key and the second row to the second key: the first key can be `False`,
-the second `True`.
+question, assign the first row to the first key and the second row to the second key: the first key can be `#False`,
+the second `#True`.
 
 The search is exponential in the worst case. In programs the rows are few, rows that cannot overlap are dropped
 first, and the search stops as soon as a key is covered.
@@ -86,8 +86,8 @@ first, and the search stops as soon as a key is covered.
 ### Recursive types
 
 ```i
-List(A) = Nil | Cons(A)
-Cons(A) = (A, List(A))
+List(A) = #Nil | #Cons(A)
+#Cons(A) = (A, List(A))
 ```
 
 Asking whether one list type fits another asks the same question again, one level down. The answer is to **assume
@@ -106,7 +106,7 @@ branches that could be selected. Function subtyping is then one sentence, "`f` f
 input of `g` gives something that fits", and the familiar rule that inputs compare in reverse follows by itself.
 
 A `Need` is a set of services plus variables such as `..N`. `Merge` combines the needs of two pieces of code. If both
-require `Fail`, it requires `Fail` of the union of the error types, which is how error types accumulate without
+require `#Fail`, it requires `#Fail` of the union of the error types, which is how error types accumulate without
 being declared.
 
 ## 3. Checking
@@ -125,7 +125,7 @@ downward only, and it is only ever used to type a function or data that could no
 
 - **From outside.** In `array.map(numbers, (n) { n + 1 })`, the signature of `map` says what `n` is. `Cases`
   checks each branch against the expected input.
-- **From inside.** In `area = (Circle(radius = r)) {...}`, nothing outside says anything, so `Heads` reads the
+- **From inside.** In `area = (#Circle(radius = r)) {...}`, nothing outside says anything, so `Heads` reads the
   patterns.
 
 ### Exhaustiveness is subtraction
@@ -197,17 +197,17 @@ bytes to a file. The test suite runs every accepted example through the IL verif
 A macro is an ordinary i function from syntax to syntax. There is no macro language.
 
 ```i
-unless = (condition : Syntax, body : Syntax) {
-	`{ ~condition |> (True()) { () } & (False()) { ~body } }
+unless = (condition : #Syntax, body : #Syntax) {
+	`{ ~condition |> (#True()) { () } & (#False()) { ~body } }
 }
 ```
 
 Three steps make this work.
 
-1. **Syntax is data.** `encode` and `decode` translate between the F# syntax tree and `Syntax(kind, text,
+1. **Syntax is data.** `encode` and `decode` translate between the F# syntax tree and `#Syntax(kind, text,
    children)` by reflection over the types in `Syntax.fs`. A new node in the tree is visible to macros without any
    further code.
-2. **A template is construction.** `` `{ ... } `` is rewritten into nested calls of the `Syntax` constructor, with
+2. **A template is construction.** `` `{ ... } `` is rewritten into nested calls of the `#Syntax` constructor, with
    `~x` left as the expression `x`. After this step no later stage knows that templates existed.
 3. **Expansion is compilation.** To run `@unless(...)`, the compiler gathers the definitions that `unless` uses,
    compiles them with the pipeline you have just read, loads the assembly, and calls the function.

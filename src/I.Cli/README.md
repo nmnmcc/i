@@ -40,8 +40,8 @@ Hello, world
 ## Diagnostics
 
 ```
-missing.i(7,7): error I0407: The patterns are not exhaustive. Missing: (Triangle(base = _)).
-    	s |> (Circle(radius = r)) { 3.14 * r * r } & (Square(side = a)) { a * a }
+missing.i(7,7): error I0407: The patterns are not exhaustive. Missing: (#Triangle(base = _)).
+    	s |> (#Circle(radius = r)) { 3.14 * r * r } & (#Square(side = a)) { a * a }
     	     ^
 ```
 

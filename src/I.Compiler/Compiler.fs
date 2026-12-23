@@ -67,7 +67,7 @@ let private checkStatements (outer: Stmt list list) (statements: Stmt list) (fin
     let prelude = preludeStatements ()
     let library = libraryStatements ()
     let root = Check.prelude checker prelude
-    root.Names["%Syntax"] <- root.Names["Syntax"]
+    root.Names["%Syntax"] <- root.Names["#Syntax"]
     let blocks = library :: outer
     let enclosing =
         blocks
@@ -83,8 +83,8 @@ let private checkStatements (outer: Stmt list list) (statements: Stmt list) (fin
     let wellKnown =
         dict [ for statement in prelude do
                    match statement with
-                   | TypeDef(_, ("True" | "False" | "Syntax" as n), _, _) ->
-                       yield facts.TypeDefs[statement], (match n with "True" -> 1 | "False" -> 2 | _ -> 3)
+                   | TypeDef(_, ("#True" | "#False" | "#Syntax" as n), _, _) ->
+                       yield facts.TypeDefs[statement], (match n with "#True" -> 1 | "#False" -> 2 | _ -> 3)
                    | _ -> () ]
     let nested =
         List.foldBack (fun block inner -> Expr(builtinPos, Block(block, inner))) (prelude :: blocks @ [ statements ]) last

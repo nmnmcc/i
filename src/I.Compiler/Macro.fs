@@ -221,7 +221,7 @@ let rec private lowerQuotes (e: Expr) : Expr =
 
 // ---- expansion [7.1] ----
 
-let private syntaxShape = I.Runtime.Shape.Get(3, "Syntax", 3, "")
+let private syntaxShape = I.Runtime.Shape.Get(3, "#Syntax", 3, "")
 
 let rec private toValue (s: Syntax) : obj =
     match s with
@@ -307,7 +307,7 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
         | true, f -> f
         | _ ->
             // (p0 : Syntax, ...) -> Syntax { name(p0, ...) }, so that the type checker checks the macro.
-            let syntax = TypeX(pos, TName("Syntax", []))
+            let syntax = TypeX(pos, TName("#Syntax", []))
             let parameters = [ for i in 0 .. arity - 1 -> $"p#{i}" ]
             let pattern =
                 Pattern(pos, PData([ for i, n in List.indexed parameters -> KPos i, Pattern(pos, PAnn(Some n, syntax)) ], false))

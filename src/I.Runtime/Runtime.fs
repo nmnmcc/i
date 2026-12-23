@@ -108,8 +108,8 @@ type Operations private () =
     static let smallIntegers = Array.init 1280 (fun i -> boxed (int64 (i - 256)))
 
     /// The constructor IDs of the predefined types. The compiler uses the same numbers.
-    static let trueShape = Shape.Get(1, "True", 0, "")
-    static let falseShape = Shape.Get(2, "False", 0, "")
+    static let trueShape = Shape.Get(1, "#True", 0, "")
+    static let falseShape = Shape.Get(2, "#False", 0, "")
     static let trueValue = boxed (Data(trueShape, [||]))
     static let falseValue = boxed (Data(falseShape, [||]))
     static let unitValue = boxed (Data(Shape.Get(0, "", 0, ""), [||]))

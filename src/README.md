@@ -13,17 +13,18 @@ as `[4.3]` in the source code means Section 4.3 of the specification.
 A program is data and functions.
 
 ```i
-Circle = (radius = Float)
-Square = (side = Float)
+#Circle = (radius = Float)
+#Square = (side = Float)
 
-area = (Circle(radius = r)) { 3.14 * r * r } & (Square(side = s)) { s * s }
+area = (#Circle(radius = r)) { 3.14 * r * r } & (#Square(side = s)) { s * s }
 
 main = () {
-	print(show(area(Circle(radius = 1.0))))
+	print(show(area(#Circle(radius = 1.0))))
 }
 ```
 
-- `Circle = (radius = Float)` defines a type and a constructor with the same name.
+- `#Circle = (radius = Float)` defines a nominal type and a constructor with the same name. A definition without `#`,
+  such as `Point = (Float, Float)`, is an alias.
 - A function is one or more **branches** joined by `&`. Each branch is a pattern and a block.
 - There is no `if`, no `while`, and no `return`. A branch chooses, and recursion repeats.
 - There are no keywords at all.
@@ -32,13 +33,13 @@ Ask the compiler what it learned, without having written a single function type:
 
 ```console
 $ i types shapes.i
-Circle : (radius = Float) -> Circle
-Square : (side = Float) -> Square
-area : (Circle | Square) -> Float
+#Circle : (radius = Float) -> #Circle
+#Square : (side = Float) -> #Square
+area : (#Circle | #Square) -> Float
 main : () -> ()
 ```
 
-`Circle | Square` is not something anyone declared. It is what `area` accepts.
+`#Circle | #Square` is not something anyone declared. It is what `area` accepts.
 
 ## Three ideas
 
@@ -46,7 +47,7 @@ Almost everything in the implementation follows from three ideas. If you underst
 
 ### 1. A type is a set of values
 
-`Int` is the set of 64-bit integers. `Circle | Square` is the union of two sets. `Never` is the empty set.
+`Int` is the set of 64-bit integers. `#Circle | #Square` is the union of two sets. `Never` is the empty set.
 "Can an `A` be used where a `B` is expected?" becomes "is `A` a subset of `B`?"
 
 This one definition answers questions that usually need separate features. Exhaustiveness checking is set
@@ -54,28 +55,28 @@ subtraction: start with the input type, remove what each branch handles, and com
 
 ```console
 $ i check missing.i
-missing.i(7,7): error I0407: The patterns are not exhaustive. Missing: (Triangle(base = _)).
-    	s |> (Circle(radius = r)) { 3.14 * r * r } & (Square(side = a)) { a * a }
+missing.i(7,7): error I0407: The patterns are not exhaustive. Missing: (#Triangle(base = _)).
+    	s |> (#Circle(radius = r)) { 3.14 * r * r } & (#Square(side = a)) { a * a }
     	     ^
 ```
 
 ### 2. A function asks its caller for what it needs
 
 ```i
-Clock = (now = () -> Int)
-stamp = (message : String) <- (clock : Clock) { show(clock.now()) <> " " <> message }
+#Clock = (now = () -> Int)
+stamp = (message : String) <- (clock : #Clock) { show(clock.now()) <> " " <> message }
 log = (m : String) { print(stamp(m)) }
 ```
 
 `log` never mentions a clock, yet the compiler knows that it needs one:
 
 ```console
-log : (String) <- (Clock) -> ()
+log : (String) <- (#Clock) -> ()
 ```
 
-The caller supplies it with `log("up") <- (Clock(now = () { 42 }))`. This is dependency injection, checked
+The caller supplies it with `log("up") <- (#Clock(now = () { 42 }))`. This is dependency injection, checked
 statically, with no container, no registration, and no runtime reflection. A failure is a service too
-(`raise` requires `Fail(E)` from its caller), so checked exceptions come for free.
+(`raise` requires `#Fail(E)` from its caller), so checked exceptions come for free.
 
 ### 3. One way to suspend
 
@@ -108,9 +109,9 @@ Follow `area` through the pipeline:
 1. **Parsing.** `area = (...) {...} & (...) {...}` becomes a binding of the name `area` to a function node with two
    branches. `r * r` becomes a call of the name `*`. There is no special node for operators.
 2. **Expansion.** There are no macros here, so nothing changes.
-3. **Checking.** Nothing outside says what `area` receives, so the patterns do: the first branch takes a `Circle`,
-   the second a `Square`. In the first, `r` is a `Float` because the definition of `Circle` says so. Both blocks
-   yield `Float`. The result is `(Circle | Square) -> Float`.
+3. **Checking.** Nothing outside says what `area` receives, so the patterns do: the first branch takes a `#Circle`,
+   the second a `#Square`. In the first, `r` is a `Float` because the definition of `#Circle` says so. Both blocks
+   yield `Float`. The result is `(#Circle | #Square) -> Float`.
 4. **Code generation.** `area` becomes a class with an `Invoke` method that tests the shape of its argument.
    Written as C#, it is roughly this:
 
