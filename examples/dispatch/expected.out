@@ -1,0 +1,26 @@
+  1  Ada      sent
+  2  Barbara  sent
+  3  Claude   sent
+  4  Donald   sent
+  5  Edsger   sent after 3 attempts
+  6  Frances  sent
+  7  Grace    sent
+  8  Hedy     refused: nothing to pay
+  9  Ada      sent
+ 10  Barbara  sent after 3 attempts
+ 11  Claude   sent
+ 12  Donald   sent
+ 13  Edsger   given up after 4 attempts
+ 14  Frances  sent
+ 15  Grace    sent after 3 attempts
+ 16  Hedy     sent
+ 17  Ada      sent
+ 18  Barbara  sent
+ 19  Claude   refused: nothing to pay
+ 20  Donald   sent after 3 attempts
+ 21  Edsger   sent
+ 22  Frances  sent
+ 23  Grace    sent
+ 24  Hedy     sent
+21 of 24 orders sent
+waited 1.900s in all

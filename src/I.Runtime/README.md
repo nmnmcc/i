@@ -72,7 +72,7 @@ are deliberately different.
 
 Arrays, strings, files, `raise`, and coroutines are the business of the [standard library](../../std), which reaches
 .NET through C# regions like any program. The runtime holds only what compiled code itself needs: values, functions,
-services, the operators, `show`, hashing, and the conversions at the boundary of a region. A good test of a language
+services, the operators, `show`, hashing, cancellation, and the conversions at the boundary of a region. A good test of a language
 design is how short that list can be.
 
 ### Pausing a function
@@ -118,6 +118,16 @@ Four details make it correct:
 `catch` does not need any of this. Its continuation is never resumed, so
 [`std/failures`](../../std/src/failures.i) implements it as a .NET exception with a unique tag: much cheaper, and
 indistinguishable from the outside.
+
+### Cancellation
+
+The tasks of [`std/tasks`](../../std/src/tasks.i) are threads, so they need one thing from the runtime: a way to tell
+a thread that its result is no longer wanted. `Cancellation.Current` is the .NET `CancellationToken` of the current
+thread. A region that waits passes it on, as `Cancellation.Sleep` does, and then ends with an
+`OperationCanceledException`, which no i code catches. `ensure` runs its cleanup on the way out. A coroutine inherits
+the token of the thread that started it.
+
+Cancellation is cooperative: a thread that never waits is never stopped from outside.
 
 ## Stopping
 

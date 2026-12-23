@@ -69,9 +69,12 @@ private sealed class Fiber
     public void Start(Func<object> body)
     {
         parent = current;
+        var cancellation = global::I.Runtime.Cancellation.Current;
         var thread = new Thread(() =>
         {
             current = this;
+            // The body is part of the task that started it, so it is cancelled with that task.
+            global::I.Runtime.Cancellation.Current = cancellation;
             try
             {
                 Value = body();

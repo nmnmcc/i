@@ -17,6 +17,25 @@ open System.Threading
 type ProgramStoppedException(message: string) =
     inherit Exception(message)
 
+/// The signal that stops the current thread at its next wait. The tasks of 'std/tasks' have one; a region that waits
+/// observes it, so that a task that is no longer wanted ends.
+type Cancellation private () =
+    [<ThreadStatic; DefaultValue>]
+    static val mutable private current: CancellationToken
+
+    static member Current
+        with get () = Cancellation.current
+        and set (value: CancellationToken) = Cancellation.current <- value
+
+    /// Waits for a number of milliseconds, or until the current task is cancelled.
+    static member Sleep(milliseconds: int64) =
+        if milliseconds > 0L then
+            let token = Cancellation.current
+            if token.CanBeCanceled then
+                if token.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(double milliseconds)) then
+                    token.ThrowIfCancellationRequested()
+            else Thread.Sleep(TimeSpan.FromMilliseconds(double milliseconds))
+
 [<AutoOpen>]
 module internal Boxing =
     /// Boxes a value. i values are never null.

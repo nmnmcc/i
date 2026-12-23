@@ -80,11 +80,7 @@ pick = [A](items : Array[A]) <- (random : #Random) -> A { arrays.at(items, below
 
 // Runs 'body' with the generator that starts from 'seed'.
 seeded = [A, N](seed : Int, body : () <- (..N, #Random) -> A) -> A {
-	cell(seed, (get : () -> Int, put : (Int) -> ()) {
-		body() <- (#Random(next = () -> Int {
-			state = advance(get())
-			put(state)
-			mix(state)
-		}))
+	cell(seed, (_ : () -> Int, _ : (Int) -> (), update : ((Int) -> Int) -> Int) {
+		body() <- (#Random(next = () -> Int { mix(update((state : Int) -> Int { advance(state) })) }))
 	})
 }

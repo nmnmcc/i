@@ -87,10 +87,7 @@ public static long WallClock() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
 
 public static long Monotonic() => global::System.Environment.TickCount64;
 
-public static void Pause(long milliseconds)
-{
-    if (milliseconds > 0) Thread.Sleep(TimeSpan.FromMilliseconds(milliseconds));
-}
+public static void Pause(long milliseconds) => global::I.Runtime.Cancellation.Sleep(milliseconds);
 
 public static long RandomBits() => global::System.Random.Shared.NextInt64(long.MinValue, long.MaxValue);
 

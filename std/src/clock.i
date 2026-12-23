@@ -41,11 +41,16 @@ elapsed = [A, N](body : () <- (..N) -> A) <- (clock : #Clock) -> (value = A, mil
 
 // Runs 'body' with a clock that starts at 'start' and moves only when the program sleeps, which takes no real time.
 fixed = [A, N](start : Int, body : () <- (..N, #Clock) -> A) -> A {
-	cell(start, (get : () -> Int, put : (Int) -> ()) {
+	cell(start, (get : () -> Int, _ : (Int) -> (), update : ((Int) -> Int) -> Int) {
 		body() <- (#Clock(
 			now   = get,
 			ticks = get,
-			sleep = (milliseconds : Int) { milliseconds > 0 |> (#True()) { put(get() + milliseconds) } & (#False()) { () } },
+			sleep = (milliseconds : Int) {
+				milliseconds > 0 |> (#True()) {
+					_ = update((time : Int) -> Int { time + milliseconds })
+					()
+				} & (#False()) { () }
+			},
 		))
 	})
 }

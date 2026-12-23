@@ -1,0 +1,29 @@
+arrays.of("a", "b", "c")
+released a b c
+"fast"
+#None()
+#Some("early")
+released early fast late slow
+#Error("boom")
+released cancelled
+(1, "two")
+328350
+499500
+49995000
+328350
+#None()
+arrays.of(100, 200, 400, 800, 1600, 3200)
+arrays.of(100, 200, 400, 800, 1000, 1000)
+arrays.of(0, 0, 0)
+arrays.of(102, 109, 118, 97, 97)
+after 4 at 700
+#Error("failed 3")
+#Error("failed 2")
+4
+(database = (pool = 5, url = "postgres://db"), debug = #Some(#True()), hosts = arrays.of("a.example", "b.example"), limits = #None(), mode = "safe", port = 8080)
+APP_PORT: Expected an integer, but found a string.
+APP_HOSTS: This variable is required.
+APP_MODE: Expected one of "fast", "safe".
+APP_DATABASE_URL: This variable is required.
+APP_DATABASE_POOL: Expected at least 1.
+APP_LIMITS_RATE: Expected a number, but found a string.

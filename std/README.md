@@ -85,6 +85,35 @@ A value that the schema does not accept raises `#Invalid` with every issue and i
 `schema.transform` or as a value of `#Schema`. The shape of the data is a value too (`schema.#Object`,
 `schema.#Union`, and so on), so that a program or a library can derive other things from it.
 
+## Concurrent work
+
+Tasks are functions that run at the same time, each on a thread of its own. Values cannot change, so tasks share them
+freely, and they share the services of their caller.
+
+```
+pages = tasks.map(addresses, fetch, limit = 8)          // at most 8 at a time, results in order
+(user, orders) = tasks.both(() { load_user(id) }, () { load_orders(id) })
+found = tasks.timeout(time.seconds(2), () { search(query) }) // '#None' if it did not end in time
+```
+
+No task outlives the function that started it: when one fails, the others are cancelled, and the failure reaches the
+caller with its type. A cancelled task stops at its next wait (`clock.sleep`, a queue, or another task), and `ensure`
+runs its cleanup.
+
+| To | Use |
+|---|---|
+| run things at the same time | `tasks.all`, `tasks.map`, `tasks.both`, `tasks.replicate` |
+| take the first that ends, or give up | `tasks.race`, `tasks.timeout` |
+| hand values from producers to consumers, at their pace | `queues.bounded`, `queues.each` |
+| share a number or a collection between tasks | `states.run`, and `update` |
+| try again, or do something again | `schedules.retry`, `schedules.repeat` |
+| read settings from the environment | `config.load`, with a schema |
+
+A schedule is a function from the number of delays so far to the next one, so schedules combine as functions do:
+`schedules.exponential(delay) |> schedules.capped(longest) |> schedules.limited(5) |> schedules.jittered`. Waiting goes
+through `#Clock`, so a test of a schedule takes no time with `clock.fixed`. [`examples/dispatch`](../examples/dispatch)
+uses all of this.
+
 ## Modules
 
 | Module | Contents | Use without an import |
@@ -111,6 +140,10 @@ A value that the schema does not accept raises `#Invalid` with every issue and i
 | [`time`](src/time.i) | instants, durations, the calendar, and time zones | `time.parse`, `time.schema` |
 | [`encoding`](src/encoding.i) | Base64, hexadecimal, percent-encoding, HTML, UTF-8 | `encoding.to_base64` |
 | [`paths`](src/paths.i) | paths of files, as text | `paths.join` |
+| [`tasks`](src/tasks.i) | functions that run at the same time, with cancellation | `tasks.map` |
+| [`queues`](src/queues.i) | bounded queues between tasks | `queues.bounded`, `#Queue` |
+| [`schedules`](src/schedules.i) | when to try or to do something again | `schedules.retry` |
+| [`config`](src/config.i) | settings from environment variables, described by schemas | `config.load` |
 | [`math`](src/math.i) | numbers and bits | `math.sqrt` |
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |
 | [`coroutines`](src/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |

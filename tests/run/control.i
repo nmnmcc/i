@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Tasks, queues, schedules, and configuration. Tasks end in any order, so nothing is printed while they run.
+
+(
+	std/testing,
+)
+
+// A task that records that its cleanup ran.
+waiting = (milliseconds : Int, value : String) <- (released : #State[Array[String]]) {
+	() {
+		ensure(
+			() {
+				clock.sleep(milliseconds)
+				value
+			},
+			() {
+				_ = released.update((names : Array[String]) -> Array[String] { arrays.append(names, arrays.of(value)) })
+				()
+			},
+		)
+	}
+}
+
+// Runs 'body' and prints the names that it released, in order.
+releasing = [N](body : () <- (..N, #State[Array[String]]) -> ()) {
+	(_, names) = states.run(arrays.of(), body)
+	print("released " <> strings.join(arrays.sort(names), " "))
+}
+
+structured = () {
+	releasing(() <- (released : #State[Array[String]]) {
+		print(show(tasks.all(arrays.of(waiting(30, "a"), waiting(20, "b"), waiting(10, "c")))))
+	})
+	releasing(() <- (released : #State[Array[String]]) {
+		print(show(tasks.race(arrays.of(waiting(10, "fast"), waiting(20000, "slow")))))
+		print(show(tasks.timeout(time.milliseconds(30), waiting(20000, "late"))))
+		print(show(tasks.timeout(time.seconds(20), waiting(1, "early"))))
+	})
+	releasing(() <- (released : #State[Array[String]]) {
+		print(show(catch(() {
+			tasks.all(arrays.of(
+				() -> Int {
+					clock.sleep(10)
+					raise("boom")
+				},
+				() -> Int {
+					_ = waiting(20000, "cancelled")()
+					1
+				},
+			))
+		})))
+	})
+	print(show(tasks.both(() { 1 }, () { "two" })))
+	print(show(tasks.map(arrays.range(0, 100), (n : Int) { n * n }, limit = 8) |> arrays.sum))
+	print(show(tasks.all(arrays.init(1000, (n : Int) -> () -> Int { () { n } })) |> arrays.sum))
+	testing.equal(tasks.map(arrays.of(), (n : Int) { n }), arrays.of())
+}
+
+shared_state = () {
+	(_, total) = states.run(0, () <- (count : #State[Int]) {
+		_ = tasks.map(arrays.range(0, 10000), (n : Int) -> Int { count.update((total : Int) -> Int { total + n }) })
+		()
+	})
+	testing.equal(total, 49995000)
+}
+
+pipelines = () {
+	queue = queues.bounded[Int](4)
+	(_, total) = tasks.both(
+		() {
+			arrays.each(arrays.range(0, 10000), queue.offer)
+			queue.close()
+		},
+		() { arrays.sum(queues.drain(queue)) },
+	)
+	print(show(total))
+	jobs = queues.bounded[Int](8)
+	results = queues.unbounded[Int]()
+	_ = tasks.all(arrays.of(
+		() {
+			arrays.each(arrays.range(0, 100), jobs.offer)
+			jobs.close()
+		},
+		() {
+			_ = tasks.replicate(4, () { queues.each(jobs, (n : Int) { results.offer(n * n) }) })
+			results.close()
+		},
+	))
+	print(show(arrays.sum(queues.drain(results))))
+	testing.equal(results.take(), #None())
+	empty = queues.bounded[String](1)
+	print(show(tasks.timeout(time.milliseconds(20), () { empty.take() })))
+}
+
+flaky = (times : Int) <- (tries : #State[Int], fail : #Fail[String]) -> String {
+	count = tries.update((count : Int) -> Int { count + 1 })
+	count > times |> (#True()) { "after " <> show(count) } & (#False()) { fail.raise("failed " <> show(count)) }
+}
+
+scheduling = () {
+	milliseconds = (found : Array[time.#Duration]) {
+		arrays.map(found, (duration : time.#Duration) { duration.milliseconds })
+	}
+	base = time.milliseconds(100)
+	print(show(milliseconds(schedules.delays(schedules.exponential(base), 6))))
+	print(show(milliseconds(schedules.delays(
+		schedules.exponential(base) |> schedules.capped(time.seconds(1)) |> schedules.limited(6),
+		20,
+	))))
+	print(show(milliseconds(schedules.delays(schedules.recurs(3), 20))))
+	random.seeded(1, () {
+		print(show(milliseconds(schedules.delays(schedules.jittered(schedules.spaced(base)), 5))))
+	})
+	clock.fixed(0, () {
+		(found, _) = states.run(0, () <- (tries : #State[Int]) {
+			schedules.retry(() { flaky(3) }, schedules.exponential(base))
+		})
+		print(found <> " at " <> show(clock.ticks()))
+		(failed, _) = states.run(0, () <- (tries : #State[Int]) {
+			catch(() { schedules.retry(() { flaky(9) }, schedules.recurs(2)) })
+		})
+		print(show(failed))
+		(stopped, _) = states.run(0, () <- (tries : #State[Int]) {
+			catch(() {
+				schedules.retry(() { flaky(9) }, schedules.recurs(5), again = (error : String) { error != "failed 2" })
+			})
+		})
+		print(show(stopped))
+		(last, _) = states.run(0, () <- (tries : #State[Int]) {
+			schedules.repeat(
+				() { tries.update((count : Int) -> Int { count + 1 }) },
+				schedules.recurs(9),
+				again = (count : Int) { count < 4 },
+			)
+		})
+		print(show(last))
+	})
+}
+
+configuration = () {
+	settings = @schema.of((
+		port     = schema.default(schema.int, 8080),
+		hosts    = schema.array(schema.string),
+		debug    = schema.optional(schema.bool),
+		mode     = schema.one_of("fast", "safe"),
+		database = @schema.of((url = schema.string, pool = schema.int |> schema.minimum(1))),
+		limits   = schema.optional(@schema.of((rate = schema.float))),
+	))
+	load = (pairs : Array[(String, String)]) {
+		variables = maps.of_array(pairs)
+		catch(() {
+			config.from(settings, (name : String) -> Option[String] { maps.get(variables, name) }, prefix = "APP_")
+		})
+		|> (#Ok(found)) { print(show(found)) }
+		 & (#Error(failure)) { print(schema.report(failure.issues)) }
+	}
+	load(arrays.of(
+		("APP_HOSTS", "a.example, b.example"),
+		("APP_DEBUG", "true"),
+		("APP_MODE", "safe"),
+		("APP_DATABASE_URL", "postgres://db"),
+		("APP_DATABASE_POOL", "5"),
+	))
+	load(arrays.of(
+		("APP_PORT", "http"),
+		("APP_MODE", "slow"),
+		("APP_DATABASE_POOL", "0"),
+		("APP_LIMITS_RATE", "x"),
+	))
+}
+
+main = () {
+	structured()
+	shared_state()
+	pipelines()
+	scheduling()
+	configuration()
+}

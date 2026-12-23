@@ -82,17 +82,27 @@ create_directory = (path : String) <- (files : #Files, fail : #Fail[FileError]) 
 // Runs 'body' with files that are kept in memory, starting with 'initial' as pairs of a path and a text. The result
 // has the files that are left, in the order of their paths. A directory exists while a file is in it.
 memory = [A, N](initial : Array[(String, String)], body : () <- (..N, #Files) -> A) -> (value = A, files = Array[(String, String)]) {
-	cell(maps.of_array(initial), (get : () -> #Map[String, String], put : (#Map[String, String]) -> ()) {
+	cell(maps.of_array(initial), (get : () -> #Map[String, String], _ : (#Map[String, String]) -> (), update : ((#Map[String, String]) -> #Map[String, String]) -> #Map[String, String]) {
+		change = (next : (#Map[String, String]) -> #Map[String, String]) {
+			_ = update(next)
+			()
+		}
 		value = body() <- (#Files(
 			read = (path : String) <- (fail : #Fail[FileError]) -> String {
 				maps.get(get(), path) |> (#Some(text)) { text } & (#None()) { fail.raise(#NotFound(path)) }
 			},
-			write = (path : String, text : String) { put(maps.insert(get(), path, text)) },
-			append = (path : String, text : String) {
-				before = maps.get(get(), path) |> (#Some(old)) { old } & (#None()) { "" }
-				put(maps.insert(get(), path, before <> text))
+			write = (path : String, text : String) {
+				change((files : #Map[String, String]) -> #Map[String, String] { maps.insert(files, path, text) })
 			},
-			delete = (path : String) { put(maps.remove(get(), path)) },
+			append = (path : String, text : String) {
+				change((files : #Map[String, String]) -> #Map[String, String] {
+					before = maps.get(files, path) |> (#Some(old)) { old } & (#None()) { "" }
+					maps.insert(files, path, before <> text)
+				})
+			},
+			delete = (path : String) {
+				change((files : #Map[String, String]) -> #Map[String, String] { maps.remove(files, path) })
+			},
 			exists = (path : String) -> Bool { maps.contains_key(get(), path) },
 			list = (path : String) <- (fail : #Fail[FileError]) -> Array[String] {
 				names = entries(maps.keys(get()), path)

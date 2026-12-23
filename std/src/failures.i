@@ -42,8 +42,8 @@ public static R Escape<E, X, R>(Func<Func<E, X>, R> body, Func<E, R> handle)
     }
 }
 
-// Runs 'cleanup' after 'body', also when a failure leaves 'body'. A program that stops runs no more code, so a
-// failure is the only exception that 'cleanup' sees.
+// Runs 'cleanup' after 'body', also when a failure leaves 'body' or its task is cancelled. A program that stops runs no
+// more code, so these are the only exceptions that 'cleanup' sees.
 public static R Protect<R>(Func<R> body, Action cleanup)
 {
     R result;
@@ -51,9 +51,19 @@ public static R Protect<R>(Func<R> body, Action cleanup)
     {
         result = body();
     }
-    catch (Escaped)
+    catch (Exception e) when (e is Escaped or OperationCanceledException)
     {
-        cleanup();
+        // The cleanup of a cancelled task can wait, so it must not be cancelled in turn.
+        var cancellation = global::I.Runtime.Cancellation.Current;
+        global::I.Runtime.Cancellation.Current = default;
+        try
+        {
+            cleanup();
+        }
+        finally
+        {
+            global::I.Runtime.Cancellation.Current = cancellation;
+        }
         throw;
     }
     cleanup();

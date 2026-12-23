@@ -5,8 +5,11 @@
 // it, and it lasts only as long as the 'run' that provides it:
 //
 //     (result, total) = states.run(0, () <- (count : #State[Int]) {
-//         arrays.each(arrays.of(1, 2, 3), (n : Int) { count.put(count.get() + n) })
+//         arrays.each(arrays.of(1, 2, 3), (n : Int) { count.update((total : Int) { total + n }) })
 //     })
+//
+// Tasks that run at the same time can share a state. 'update' reads and writes it in one step, so no change is lost;
+// 'get' followed by 'put' is two steps, between which another task can write.
 
 (
 	#State(..),
@@ -17,22 +20,30 @@
 --- C#
 using System;
 
-public static R Cell<T, R>(T initial, Func<Func<T>, Action<T>, R> body)
+// 'put' and 'update' exclude each other, so no change is lost when tasks share the variable. A value of i is a
+// reference or a number of at most 64 bits, which .NET reads in one step, so reading takes no lock.
+public static R Cell<T, R>(T initial, Func<Func<T>, Action<T>, Func<Func<T, T>, T>, R> body)
 {
+    var gate = new object();
     var value = initial;
-    return body(() => value, next => value = next);
+    return body(
+        () => value,
+        next => { lock (gate) value = next; },
+        change => { lock (gate) return value = change(value); });
 }
 
 --- i
-// The region also defines 'cell(initial, body)', which calls 'body' with a function that reads a variable and one that
-// sets it. 'run' provides the same two functions as a service; use it unless you are writing a service of your own.
+// The region also defines 'cell(initial, body)', which calls 'body' with functions that read a variable, set it, and
+// change it. 'run' provides the same functions as a service; use it unless you are writing a service of your own.
 
-#State = [S](get = () -> S, put = (S) -> ())
+// 'update' stores what the function makes of the value and returns it. Other tasks wait while the function runs, so it
+// only computes the next value.
+#State = [S](get = () -> S, put = (S) -> (), update = ((S) -> S) -> S)
 
 // Runs 'body' with a state that starts as 'initial'. The result is that of 'body' and the final state.
 run = [A, S, N](initial : S, body : () <- (..N, #State[S]) -> A) -> (A, S) {
-	cell(initial, (read : () -> S, write : (S) -> ()) -> (A, S) {
-		result = body() <- (#State(get = read, put = write))
+	cell(initial, (read : () -> S, write : (S) -> (), change : ((S) -> S) -> S) -> (A, S) {
+		result = body() <- (#State(get = read, put = write, update = change))
 		(result, read())
 	})
 }

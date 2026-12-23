@@ -45,19 +45,29 @@ read_line = () <- (console : #Console) -> Option[String] { console.read_line() }
 // The rest of standard input.
 read_all = () <- (console : #Console) -> String { console.read_all() }
 
+// The line that was read last, and the input that is left.
+Input = (line = Option[String], rest = String)
+
 // Runs 'body' with a console that reads 'input' and keeps what is written.
 capture = [A, N](input : String, body : () <- (..N, #Console) -> A) -> (value = A, output = String, errors = String) {
-	cell(input, (rest : () -> String, set_rest : (String) -> ()) {
-		cell(#Nil(), (out : () -> List[String], set_out : (List[String]) -> ()) {
-			cell(#Nil(), (err : () -> List[String], set_err : (List[String]) -> ()) {
+	start = (line = #None(), rest = input)
+	cell(start, (_ : () -> Input, _ : (Input) -> (), read : ((Input) -> Input) -> Input) {
+		cell(#Nil(), (out : () -> List[String], _ : (List[String]) -> (), add_out : ((List[String]) -> List[String]) -> List[String]) {
+			cell(#Nil(), (err : () -> List[String], _ : (List[String]) -> (), add_err : ((List[String]) -> List[String]) -> List[String]) {
 				value = body() <- (#Console(
-					write       = (text : String) { set_out(#Cons(text, out())) },
-					write_error = (text : String) { set_err(#Cons(text, err())) },
-					read_line   = () -> Option[String] { next_line(rest, set_rest) },
+					write = (text : String) {
+						_ = add_out((parts : List[String]) -> List[String] { #Cons(text, parts) })
+						()
+					},
+					write_error = (text : String) {
+						_ = add_err((parts : List[String]) -> List[String] { #Cons(text, parts) })
+						()
+					},
+					read_line = () -> Option[String] { read((left : Input) -> Input { next_line(left.rest) }).line },
 					read_all = () -> String {
-						text = rest()
-						set_rest("")
-						text
+						read((left : Input) -> Input { (line = #Some(left.rest), rest = "") }).line
+						|> (#Some(text)) { text }
+						 & (#None()) { "" }
 					},
 				))
 				(value = value, output = joined(out()), errors = joined(err()))
@@ -79,15 +89,12 @@ silent = [A, N](body : () <- (..N, #Console) -> A) -> A {
 // The parts were added at the front.
 joined = (parts : List[String]) -> String { strings.join(arrays.reverse(to_array(parts)), "") }
 
-next_line = (rest : () -> String, set_rest : (String) -> ()) -> Option[String] {
-	text = rest()
-	strings.length(text) == 0 |> (#True()) { #None() } & (#False()) {
-		strings.index_of(text, "\n") |> (#None()) {
-			set_rest("")
-			#Some(text)
-		} & (#Some(end)) {
-			set_rest(strings.slice(text, end + 1, strings.length(text)))
-			#Some(strings.slice(text, 0, end))
-		}
+next_line = (text : String) -> Input {
+	strings.length(text) == 0 |> (#True()) { (line = #None(), rest = "") } & (#False()) {
+		strings.index_of(text, "\n")
+		|> (#None()) { (line = #Some(text), rest = "") }
+		 & (#Some(end)) {
+			(line = #Some(strings.slice(text, 0, end)), rest = strings.slice(text, end + 1, strings.length(text)))
+		 }
 	}
 }
