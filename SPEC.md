@@ -569,6 +569,10 @@ negation     : (Int) -> Int & (Float) -> Float
 panic        : (String) -> Never
 ```
 
+The two operands of `==` and `!=` MUST NOT be separable (Section 4.4). Values that can have no common value are never
+equal, so such a comparison is a mistake, such as `(n % 2) == 0`, which compares data that holds an integer with an
+integer. `( )` makes data; `{ }` groups.
+
 There are also the types `Int`, `Float`, `String`, `Never`, and `Array(A)`. Everything else is in the standard library
 (Section 3.14), which is written in i and in foreign regions.
 

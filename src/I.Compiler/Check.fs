@@ -408,7 +408,7 @@ type Checker(algebra: Algebra, facts: Facts) =
         let t, m = x.Expr(branch.Body, inner, (match written with Some w -> Some w | None -> hint))
         match written with
         | Some w when not (algebra.Fits(t, w)) ->
-            fail "4.12" (Ast.exprPos branch.Body) $"The result is {show t}, which does not fit {show w}."
+            fail "4.12" (Ast.exprPos branch.Body) $"The result is {show t}, which does not fit {show w}.{x.Grouping t}"
         | _ -> ()
         defaultArg written t, merge need m (Ast.exprPos branch.Body)
 
@@ -645,6 +645,15 @@ type Checker(algebra: Algebra, facts: Facts) =
         let remaining = needOf (need.Services |> List.filter (fun (d, _) -> not (have.ContainsKey d))) need.Variables
         t, merge remaining givenNeed pos
 
+    /// What to add to a mismatch in which a value in parentheses takes the place of the value itself.
+    member private _.Grouping(found: Ty) =
+        let wraps (t: Ty) =
+            match t with
+            | Con(None, [ KPos 0 ], _) -> true
+            | _ -> false
+        if algebra.Members found |> List.exists wraps then " Note that '( )' makes data; group with '{ }'."
+        else ""
+
     member private x.Invoke(f: Expr, argument: Expr, env: Env, hint: Ty option, pos: Pos) : Outcome =    // [4.5] [4.9] [4.10]
         match f with
         // A function that is written in place takes the type of the argument as its expected input.
@@ -661,10 +670,23 @@ type Checker(algebra: Algebra, facts: Facts) =
                 | _ -> fail "4.5" (Ast.exprPos f) $"{show m} is not a function."
             let input, argumentNeed = x.Arguments(argument, functions, env)
             let mutable need = merge need argumentNeed pos
+            // Values that can have no common value are never equal, so comparing them is a mistake [4.15].
+            match f, algebra.Members input with
+            | Expr(_, Var("==" | "!=" as operator)), [ Con(None, _, [ a; b ]) ] ->
+                if not (algebra.IsEmpty a || algebra.IsEmpty b || algebra.Meets(a, b)) then
+                    let hint = x.Grouping a + x.Grouping b
+                    fail "4.15" pos $"'{operator}' compares {show a} and {show b}, which have no common value.{hint}"
+            | _ -> ()
+            let parts =
+                match algebra.Members input with
+                | [ Con(None, _, parts) ] -> parts
+                | _ -> []
             let outputs =
                 [ for g in functions ->
                     match algebra.Apply(g, input) with
-                    | None -> fail "4.5" pos $"The argument is {show input}, but the function is {show g}."
+                    | None ->
+                        let hint = parts |> List.map x.Grouping |> List.tryFind ((<>) "") |> Option.defaultValue ""
+                        fail "4.5" pos $"The argument is {show input}, but the function is {show g}.{hint}"
                     | Some(output, m) ->
                         need <- merge need m pos
                         output ]
@@ -1094,7 +1116,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                 | None ->
                     if not (algebra.Fits(t, unitType)) then fail "4.12" pos $"The value of type {show t} is discarded."
                 | Some({ Shape = Annotated(_, u) } as p) ->
-                    if not (algebra.Fits(t, u)) then fail "4.12" pos $"The value is {show t}, which does not fit {show u}."
+                    if not (algebra.Fits(t, u)) then fail "4.12" pos $"The value is {show t}, which does not fit {show u}.{x.Grouping t}"
                     x.Reaches(p, u)
                 | Some p ->
                     if not (algebra.IsEmpty t) && not (x.CanMatch(p, t)) then

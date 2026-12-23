@@ -495,6 +495,16 @@ now = () <- (c : #Clock) { c.now() }
 a = now()
 == 4.14 err The set of requirements may already contain Clock
 f = <N>(g : () <- (..N) -> Int) { g() <- (#Clock(now = () { 1 })) }
+== 4.15 err Values that can have no common value are never equal
+even = (n : Int) { (n % 2) == 0 }
+== 4.15 err A number is not compared with a string
+x = 1 != "1"
+== 4.15 ok Values that can be equal are compared
+x : Int | String = 1
+y = x == "1"
+z = { 1 % 2 } == 0
+o : Option(Int) = #Some(1)
+w = o == #None()
 == 4.15 ok The predefined names
 a = 7 % 2 == 1 || "a" <> "b" == "ab"
 b = -1.5 * 2.0
