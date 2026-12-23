@@ -963,6 +963,10 @@ implementation, for example:
 | `x` | `#Syntax("Var", "x", arrays.of())` |
 | `f(a)` | `#Syntax("Call", "", arrays.of(f, set))`, where `set` holds the list of the arguments |
 
+In a program of modules, the text of a name that denotes a top-level definition also identifies the module of the
+definition, so that the name in an expansion denotes it. `spelling` and `name_of` of `std/syntax` yield a name as it
+is written.
+
 `` `e `` is a **template**: its value is the syntax of the primary expression `e`. Inside a template, `~x` inserts
 the syntax value `x`, where an expression or a pattern can appear. A value that is inserted as a pattern MUST be the
 syntax of a pattern, or of a name, which then binds that name. `~` outside a template is an error.

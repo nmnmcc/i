@@ -120,7 +120,7 @@ public static long Characters(string text)
 #Tuple = (Array[Shape])
 #Choice = (Array[Json])
 #Union = (Array[(String, Shape)])
-#Named = (String, Shape)
+#Named = (String, String, Shape)
 #Lazy = (() -> Shape)
 #Noted = (Shape, Note)
 
@@ -367,9 +367,10 @@ describe = [A](schema : #Schema[A], description : String) -> #Schema[A] { noted(
 // The name of a format of JSON Schema, such as "email" or "uuid", for the documentation. It checks nothing.
 format = [A](schema : #Schema[A], name : String) -> #Schema[A] { noted(schema, #Format(name)) }
 
-// The name of the data in documents. A nominal type has the name of its constructor.
-named = [A](name : String, schema : #Schema[A]) -> #Schema[A] {
-	#Schema(shape = #Named(name, schema.shape), read = schema.read, write = schema.write)
+// The name of the data in documents. A nominal type has the name of its constructor. 'identity' tells apart two kinds
+// of data that have the same name, such as types of two modules; a document numbers the later one.
+named = [A](name : String, schema : #Schema[A], identity : String = name) -> #Schema[A] {
+	#Schema(shape = #Named(name, identity, schema.shape), read = schema.read, write = schema.write)
 }
 
 // A schema that is made when it is used, so that the schema of recursive data can refer to itself:
@@ -553,12 +554,15 @@ report = (issues : Array[#Issue]) -> String {
 
 // The shape of the data as a JSON Schema (2020-12). Named data is defined once, under '$defs'.
 json_schema = [A](schema : #Schema[A]) -> Json {
-	(body, definitions) = document(schema.shape, maps.empty())
-	@if(maps.is_empty(definitions), body, maps.insert(body, "$defs", definitions))
+	(body, state) = document(schema.shape, (definitions = maps.empty(), keys = maps.empty()))
+	@if(maps.is_empty(state.definitions), body, maps.insert(body, "$defs", state.definitions))
 }
 
+// The definitions that a document needs so far, and the key of each in '$defs' by the identity of its data.
+Found = (definitions = #Map[String, Json], keys = #Map[String, String])
+
 // The schema of a shape, and the definitions that it and the earlier ones need.
-document = (shape : Shape, found : #Map[String, Json]) -> (#Map[String, Json], #Map[String, Json]) {
+document = (shape : Shape, found : Found) -> (#Map[String, Json], Found) {
 	shape
 	|> (#Anything()) { (object(), found) }
 	 & (#Boolean()) { (typed("boolean"), found) }
@@ -589,16 +593,17 @@ document = (shape : Shape, found : #Map[String, Json]) -> (#Map[String, Json], #
 		(written, more) = arrays.fold(
 			cases,
 			(arrays.of(), found),
-			(state : (Array[Json], #Map[String, Json]), entry : (String, Shape)) -> (Array[Json], #Map[String, Json]) {
+			(state : (Array[Json], Found), entry : (String, Shape)) -> (Array[Json], Found) {
 				(body, after) = case_schema(entry.0, entry.1, state.1)
 				(arrays.append(state.0, arrays.of(body)), after)
 			},
 		)
 		(object(("oneOf", written)), more)
 	 }
-	 & (#Named(name, inner)) {
-		reference = object(("$ref", "#/$defs/" <> name))
-		@if(maps.contains_key(found, name), (reference, found), define(name, inner, reference, found))
+	 & (#Named(name, identity, inner)) {
+		maps.get(found.keys, identity)
+		|> (#Some(key)) { (reference(key), found) }
+		 & (#None()) { define(free_key(name, found.definitions), identity, inner, found) }
 	 }
 	 & (#Lazy(later)) { document(later(), found) }
 	 & (#Noted(inner, note)) {
@@ -607,32 +612,36 @@ document = (shape : Shape, found : #Map[String, Json]) -> (#Map[String, Json], #
 	 }
 }
 
-// The name is taken before the definition is made, so that data can refer to itself.
-define = (
-	name      : String,
-	shape     : Shape,
-	reference : #Map[String, Json],
-	found     : #Map[String, Json],
-) -> (#Map[String, Json], #Map[String, Json]) {
-	(body, more) = document(shape, maps.insert(found, name, object()))
-	(reference, maps.insert(more, name, body))
+reference = (key : String) -> #Map[String, Json] { object(("$ref", "#/$defs/" <> key)) }
+
+// The name, or the name with the first number that no other data has.
+free_key = (name : String, definitions : #Map[String, Json], number : Int = 1) -> String {
+	key = @if(number == 1, name, name <> show(number))
+	@if(maps.contains_key(definitions, key), free_key(name, definitions, number + 1), key)
 }
 
-documents = (shapes : Array[Shape], found : #Map[String, Json]) -> (Array[Json], #Map[String, Json]) {
+// The key is taken before the definition is made, so that data can refer to itself.
+define = (key : String, identity : String, shape : Shape, found : Found) -> (#Map[String, Json], Found) {
+	taken = (
+		definitions = maps.insert(found.definitions, key, object()),
+		keys        = maps.insert(found.keys, identity, key),
+	)
+	(body, more) = document(shape, taken)
+	(reference(key), (definitions = maps.insert(more.definitions, key, body), keys = more.keys))
+}
+
+documents = (shapes : Array[Shape], found : Found) -> (Array[Json], Found) {
 	arrays.fold(
 		shapes,
 		(arrays.of(), found),
-		(state : (Array[Json], #Map[String, Json]), shape : Shape) -> (Array[Json], #Map[String, Json]) {
+		(state : (Array[Json], Found), shape : Shape) -> (Array[Json], Found) {
 			(body, more) = document(shape, state.1)
 			(arrays.append(state.0, arrays.of(body)), more)
 		},
 	)
 }
 
-object_schema = (
-	members : Array[(String, Shape)],
-	found   : #Map[String, Json],
-) -> (#Map[String, Json], #Map[String, Json]) {
+object_schema = (members : Array[(String, Shape)], found : Found) -> (#Map[String, Json], Found) {
 	(written, more) = documents(arrays.map(members, (entry : (String, Shape)) -> Shape { entry.1 }), found)
 	names = arrays.map(members, (entry : (String, Shape)) -> String { entry.0 })
 	required = arrays.filter(members, (entry : (String, Shape)) -> Bool { not(omissible(entry.1)) })
@@ -644,7 +653,7 @@ object_schema = (
 	(body, more)
 }
 
-case_schema = (name : String, shape : Shape, found : #Map[String, Json]) -> (#Map[String, Json], #Map[String, Json]) {
+case_schema = (name : String, shape : Shape, found : Found) -> (#Map[String, Json], Found) {
 	shape
 	|> (#Object(members)) {
 		@if(
@@ -751,7 +760,7 @@ omissible : (Shape) -> Bool =
 	  (#Nullable(_)) { #True() }
 	& (#Noted(_, #Default(_))) { #True() }
 	& (#Noted(inner, _)) { omissible(inner) }
-	& (#Named(_, inner)) { omissible(inner) }
+	& (#Named(_, _, inner)) { omissible(inner) }
 	& (#Lazy(later)) { omissible(later()) }
 	& (_) { #False() }
 
@@ -759,7 +768,7 @@ omissible : (Shape) -> Bool =
 nullable : (Shape) -> Bool =
 	  (#Nullable(_)) { #True() }
 	& (#Noted(inner, _)) { nullable(inner) }
-	& (#Named(_, inner)) { nullable(inner) }
+	& (#Named(_, _, inner)) { nullable(inner) }
 	& (#Lazy(later)) { nullable(later()) }
 	& (_) { #False() }
 
@@ -823,7 +832,7 @@ constructor_of = (call : #Syntax) -> (name = String, set = #Syntax) {
 }
 
 // The name that the data gives a case: the name of the constructor, without '#' and its module.
-tag_of = (name : String) -> String { arrays.at(strings.split(name, "#"), 1) }
+tag_of = (name : String) -> String { arrays.at(strings.split(syntax.spelling(name), "#"), 1) }
 
 // The members of a case: the labels, or for positions "value", or "0", "1", and so on.
 members_of = (set : #Syntax) -> (labeled = Bool, members = Array[(String, #Syntax)]) {
@@ -899,7 +908,8 @@ nominal_syntax = (constructor : (name = String, set = #Syntax)) -> #Syntax {
 		}),
 		positional_syntax(callee, syntax.elements(constructor.set)),
 	)
-	syntax.call(`named, arrays.of(syntax.text(tag_of(constructor.name)), body))
+	labels = arrays.of(("identity", syntax.text(constructor.name)))
+	syntax.apply(`named, arrays.of(syntax.text(tag_of(constructor.name)), body), labels)
 }
 
 // A nominal type with one position is written as what it holds, and with several as an array.

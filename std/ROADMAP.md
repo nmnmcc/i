@@ -23,8 +23,8 @@ here is data and functions of i.
 | Stage | Modules | Effect or Drizzle | State |
 |---|---|---|---|
 | Effects | `console`, `files`, `clock`, `random`, `process`, `log`, `ensure` | Effect, Layer, Scope | done |
-| Data | `syntax`, `json`, `schema`, `regex`; then `time`, `encoding`, `paths` | Schema, DateTime, Encoding, Path | in progress |
-| Control | `schedules`, `tasks`, `queues`, `config` | Schedule, Fiber, Queue, Config | planned |
+| Data | `syntax`, `json`, `schema`, `time`, `encoding`, `paths`, `regex` | Schema, DateTime, Encoding, Path | done |
+| Control | `schedules`, `tasks`, `queues`, `config` | Schedule, Fiber, Queue, Config | next |
 | Network | `http`, `server`, `api` | HttpClient, HttpServer, HttpApi, OpenAPI | planned |
 | Database | `sql` with SQLite, `orm`, migrations | Drizzle | planned |
 | Graphs | `graphql` | GraphQL | planned |

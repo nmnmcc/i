@@ -123,7 +123,74 @@ patterns = () {
 	testing.equal(regex.is_match("a.b", "^" <> regex.escape("a.b") <> "$"), #True())
 }
 
+times = () {
+	found = options.get(time.parse("2026-12-24T18:30:00.25+09:00"))
+	print(time.format(found))
+	print(time.format(found, zone = "Asia/Tokyo"))
+	print(time.format(found, pattern = "yyyy/MM/dd dddd", zone = "Asia/Tokyo"))
+	print(show(time.calendar(found, zone = "America/New_York")))
+	print(time.format(time.add(found, time.days(8))))
+	print(time.describe(time.between(found, time.add(found, time.hours(49)))))
+	print(
+		arrays.map(
+			arrays.of(time.milliseconds(5), time.minutes(2), time.milliseconds(-90061500), time.seconds(0)),
+			(duration : time.#Duration) { time.describe(duration) },
+		)
+		|> strings.join(", "),
+	)
+	print(schema.stringify(time.schema, found))
+	testing.equal(time.parse("2026-02-30"), #None())
+	testing.equal(time.parse("tomorrow"), #None())
+	// A clock that changes for summer skips this time.
+	testing.equal(time.instant(2026, 3, 8, hour = 2, minute = 30, zone = "America/New_York"), #None())
+	testing.equal(time.instant(2026, 2, 29), #None())
+	testing.equal(time.instant(1970, 1, 2), #Some(time.since_epoch(time.days(1))))
+	testing.equal(time.is_zone("Mars/Olympus_Mons"), #False())
+	round_trip(time.schema, "\"24/12/2026\"")
+	clock.fixed(0, () {
+		start = time.now()
+		time.sleep(time.seconds(90))
+		print(time.describe(time.elapsed_since(start)))
+	})
+}
+
+encodings = () {
+	print(encoding.to_base64("héllo ☃"))
+	testing.equal(
+		encoding.from_base64("aMOpbGxvIOKYgw==") |> options.bind(encoding.from_utf8),
+		#Some("héllo ☃"),
+	)
+	testing.equal(encoding.from_base64("!!"), #None())
+	print(encoding.to_base64(arrays.of(1, 2, 255)) <> " " <> encoding.to_base64_url(arrays.of(251, 255)))
+	testing.equal(encoding.from_base64_url("-_8"), #Some(arrays.of(251, 255)))
+	testing.equal(encoding.from_hex(encoding.to_hex("AB")), #Some(arrays.of(65, 66)))
+	testing.equal(encoding.from_hex("4"), #None())
+	print(encoding.to_url("a b&c=d/é"))
+	testing.equal(encoding.from_url("a%20b%26"), #Some("a b&"))
+	testing.equal(encoding.from_url("100%"), #None())
+	testing.equal(encoding.from_utf8(arrays.of(255)), #None())
+	print(encoding.to_html("<a href=\"x\">Tom & Jerry's</a>"))
+}
+
+file_paths = () {
+	path = paths.join("src", "lib", "main.i")
+	testing.equal(paths.segments(path), arrays.of("src", "lib", "main.i"))
+	testing.equal(paths.segments(paths.directory(path)), arrays.of("src", "lib"))
+	testing.equal(paths.name(path), "main.i")
+	testing.equal(paths.stem(path), "main")
+	testing.equal(paths.extension(path), ".i")
+	testing.equal(paths.name(paths.with_extension(path, ".md")), "main.md")
+	testing.equal(paths.is_absolute(path), #False())
+	testing.equal(paths.segments(paths.normalize("a/./b/../../c//d/..")), arrays.of("c"))
+	testing.equal(paths.segments(paths.normalize("../x")), arrays.of("..", "x"))
+	testing.equal(paths.normalize("."), ".")
+	testing.equal(paths.segments(paths.relative("a/b", "a/c/d")), arrays.of("..", "c", "d"))
+}
+
 main = () {
+	times()
+	encodings()
+	file_paths()
 	json_text()
 	records()
 	unions()

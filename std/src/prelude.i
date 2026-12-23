@@ -9,6 +9,7 @@
 	(#Console, print) = std/console,
 	(compare, hash, if, not, show, to_float, to_int) = std/core,
 	(#Done, #Wait, Step, start) = std/coroutines,
+	std/encoding,
 	(catch, ensure, raise) = std/failures,
 	(#Files) = std/files,
 	(Json) = std/json,
@@ -17,6 +18,7 @@
 	(#Map) = std/maps,
 	std/math,
 	(#None, #Some, Option) = std/options,
+	std/paths,
 	(#Process) = std/process,
 	(#Random) = std/random,
 	std/regex,
@@ -27,4 +29,5 @@
 	std/strings,
 	std/syntax,
 	std/testing,
+	std/time,
 )

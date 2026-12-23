@@ -1,0 +1,167 @@
+[
+  {
+    "member": "Ada",
+    "status": {
+      "$type": "Returned",
+      "late": 4
+    },
+    "title": "The C Programming Language"
+  },
+  {
+    "member": "Ada",
+    "status": {
+      "$type": "Overdue",
+      "days": 16,
+      "due": "2026-12-08T00:00:00Z"
+    },
+    "title": "The Art of Computer Programming"
+  },
+  {
+    "member": "Grace",
+    "status": {
+      "$type": "Out",
+      "due": "2027-01-03T15:30:00Z"
+    },
+    "title": "The Art of Computer Programming"
+  }
+]
+Ada owes 5.00
+$.books[0].isbn: Expected a string that matches ^97[89]-[0-9]{10}$.
+$.books[0].title: Expected at least 1 character.
+$.books[0].authors: Expected at least 1 element.
+$.members[0].id: Expected at least 1.
+$.members[0].email: Expected a string that matches ^[^@ ]+@[^@ ]+$.
+$.loans[0].member: Expected an integer, but found a string.
+$.loans[0].lent: Expected a date and time, such as 2026-12-24T18:30:00Z.
+$.loans[0].days: Expected at least 1.
+{
+  "$defs": {
+    "Book": {
+      "properties": {
+        "authors": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "type": "array"
+        },
+        "isbn": {
+          "description": "An ISBN-13",
+          "pattern": "^97[89]-[0-9]{10}$",
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "type": "string"
+        },
+        "year": {
+          "anyOf": [
+            {
+              "minimum": 1450,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "isbn",
+        "title",
+        "authors"
+      ],
+      "type": "object"
+    },
+    "Library": {
+      "properties": {
+        "books": {
+          "items": {
+            "$ref": "#/$defs/Book"
+          },
+          "type": "array"
+        },
+        "loans": {
+          "items": {
+            "$ref": "#/$defs/Loan"
+          },
+          "type": "array"
+        },
+        "members": {
+          "items": {
+            "$ref": "#/$defs/Member"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "books",
+        "members",
+        "loans"
+      ],
+      "type": "object"
+    },
+    "Loan": {
+      "properties": {
+        "days": {
+          "default": 14,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "isbn": {
+          "description": "An ISBN-13",
+          "pattern": "^97[89]-[0-9]{10}$",
+          "type": "string"
+        },
+        "lent": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "member": {
+          "type": "integer"
+        },
+        "returned": {
+          "anyOf": [
+            {
+              "format": "date-time",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "member",
+        "isbn",
+        "lent"
+      ],
+      "type": "object"
+    },
+    "Member": {
+      "properties": {
+        "email": {
+          "format": "email",
+          "pattern": "^[^@ ]+@[^@ ]+$",
+          "type": "string"
+        },
+        "id": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "email"
+      ],
+      "type": "object"
+    }
+  },
+  "$ref": "#/$defs/Library"
+}

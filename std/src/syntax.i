@@ -8,6 +8,7 @@
 (
 	std/arrays,
 	(show) = std/core,
+	std/regex,
 )
 
 (
@@ -26,6 +27,7 @@
 	fields,
 	elements,
 	name_of,
+	spelling,
 	text_of,
 	unbraced,
 )
@@ -118,10 +120,14 @@ elements = (syntax : #Syntax) -> Array[#Syntax] {
 	})
 }
 
-// The name that syntax consists of.
+// The name that syntax consists of, as it is written.
 name_of = (syntax : #Syntax) -> String {
-	syntax |> (#Syntax("Var", name, _)) { name } & (_) { panic("Expected a name.") }
+	syntax |> (#Syntax("Var", name, _)) { spelling(name) } & (_) { panic("Expected a name.") }
 }
+
+// A name as it is written. In a module, the text of syntax that names a top-level definition also tells which module
+// the definition is in, so that the expansion denotes it; this removes that part.
+spelling = (name : String) -> String { regex.replace(name, "~[0-9]+", "") }
 
 // The value of a string literal.
 text_of = (syntax : #Syntax) -> String {

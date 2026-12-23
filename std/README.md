@@ -108,6 +108,9 @@ A value that the schema does not accept raises `#Invalid` with every issue and i
 | [`json`](src/json.i) | JSON as ordinary values of i | `Json`, `json.parse` |
 | [`schema`](src/schema.i) | data described once: decoding, validation, encoding, JSON Schema | `#Schema`, `@schema.of` |
 | [`regex`](src/regex.i) | regular expressions | `regex.find` |
+| [`time`](src/time.i) | instants, durations, the calendar, and time zones | `time.parse`, `time.schema` |
+| [`encoding`](src/encoding.i) | Base64, hexadecimal, percent-encoding, HTML, UTF-8 | `encoding.to_base64` |
+| [`paths`](src/paths.i) | paths of files, as text | `paths.join` |
 | [`math`](src/math.i) | numbers and bits | `math.sqrt` |
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |
 | [`coroutines`](src/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |
