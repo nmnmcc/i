@@ -1,0 +1,25 @@
+ 0  #Push(6)
+ 1  #Store(0)
+ 2  #Load(0)
+ 3  #Push(7)
+ 4  #Apply(#Multiply())
+ 5  #Store(1)
+ 6  #Load(1)
+ 7  #Output()
+ 8  #Load(1)
+ 9  #Push(42)
+10  #Apply(#Subtract())
+11  #JumpIfZero(2)
+12  #Push(2)
+13  #Jump(1)
+14  #Push(1)
+15  #Output()
+16  #Load(1)
+17  #Load(0)
+18  #Apply(#Divide())
+output 42
+output 1
+result 7
+error: division by zero
+error: unknown name z
+result 2001000

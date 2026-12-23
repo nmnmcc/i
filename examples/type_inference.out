@@ -1,0 +1,9 @@
+fun x -> x                        a -> a
+fun x y -> x                      a -> b -> a
+fun f g x -> f x (g x)            (a -> b -> c) -> (a -> b) -> a -> c
+fun f -> let g = f in g 3         (Int -> a) -> a
+let id = fun x -> x in id id 1    Int
+(fun id -> id id 1) (fun x -> x)  error: infinite type a = a -> b
+fun f -> let y = f true in f 1    error: cannot unify Bool with Int
+1 2                               error: cannot unify Int with Int -> a
+missing                           error: unbound name missing
