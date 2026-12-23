@@ -20,7 +20,7 @@
 (
 	std/arrays,
 	(if, not) = std/core,
-	(catch, raise) = std/failures,
+	(raise) = std/failures,
 	(Json) = std/json,
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
@@ -55,19 +55,11 @@ from = [A](schema : data.#Schema[A], variable : (String) -> Option[String], pref
 }
 
 is_record = (shape : data.Shape) -> Bool {
-	plain(shape) |> (data.#Object(_)) { #True() } & (_) { #False() }
+	data.plain(shape) |> (data.#Object(_)) { #True() } & (_) { #False() }
 }
 
 members_of = (shape : data.Shape) -> Array[(String, data.Shape)] {
-	plain(shape) |> (data.#Object(members)) { members } & (_) { arrays.of() }
-}
-
-// The shape without its name and its constraints.
-plain = (shape : data.Shape) -> data.Shape {
-	shape
-	|> (data.#Named(_, _, inner)) { plain(inner) }
-	 & (data.#Noted(inner, _)) { plain(inner) }
-	 & (_) { shape }
+	data.plain(shape) |> (data.#Object(members)) { members } & (_) { arrays.of() }
 }
 
 record_of = (
@@ -101,53 +93,8 @@ read = (shape : data.Shape, name : String, required : Bool, variable : (String) 
 	 // Data that contains itself does not come from variables.
 	 & (data.#Lazy(_)) { #None() }
 	 & (_) {
-		variable(name) |> (#Some(text)) { #Some(value_of(shape, text)) } & (#None()) { #None() }
+		variable(name) |> (#Some(text)) { #Some(data.from_text(shape, text)) } & (#None()) { #None() }
 	 }
-}
-
-// The JSON that a text stands for where the data has this shape. A text that does not fit stays a string, so that the
-// schema says what it expected.
-value_of = (shape : data.Shape, text : String) -> Json {
-	plain(shape)
-	|> (data.#Text()) { text }
-	 & (data.#Boolean()) {
-		text |> ("true") { #True() } & ("false") { #False() } & (_) { text }
-	 }
-	 & (data.#Integer()) { integer(text) }
-	 & (data.#Number()) {
-		strings.parse_float(text) |> (#Some(number)) { number } & (#None()) { text }
-	 }
-	 & (data.#Choice(values)) { @if(arrays.contains(values, text), text, integer(text)) }
-	 & (data.#Nullable(inner)) { value_of(inner, text) }
-	 & (data.#Sequence(element)) {
-		arrays.map(parts(text), (part : String) -> Json { value_of(element, part) })
-	 }
-	 & (data.#Tuple(elements)) {
-		arrays.map(
-			arrays.indexed(parts(text)),
-			(part : (Int, String)) -> Json {
-				part.0 < arrays.length(elements)
-				|> (#True()) { value_of(arrays.at(elements, part.0), part.1) }
-				 & (#False()) { part.1 }
-			},
-		)
-	 }
-	 & (_) {
-		catch(() { json.parse(text) }) |> (#Ok(found)) { found } & (#Error(_)) { text }
-	 }
-}
-
-integer = (text : String) -> Json {
-	strings.parse_int(text) |> (#Some(number)) { number } & (#None()) { text }
-}
-
-// The values of a sequence, which commas separate.
-parts = (text : String) -> Array[String] {
-	@if(
-		strings.trim(text) == "",
-		arrays.of(),
-		arrays.map(strings.split(text, ","), (part : String) -> String { strings.trim(part) }),
-	)
 }
 
 // The issue with the name of the variable in place of the path in the data.

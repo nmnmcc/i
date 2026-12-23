@@ -4,6 +4,7 @@
 // What every module imports without writing it. A definition or an import with the same name hides an item.
 
 (
+	std/api,
 	std/arrays,
 	(#Clock) = std/clock,
 	std/config,
@@ -13,6 +14,8 @@
 	std/encoding,
 	(catch, ensure, raise) = std/failures,
 	(#Files) = std/files,
+	(#Network) = std/host,
+	(#Http, #Request, #Response) = std/http,
 	(Json) = std/json,
 	(#Cons, #Nil, List) = std/lists,
 	(#Log) = std/log,
@@ -27,6 +30,7 @@
 	(#Error, #Ok, Result) = std/results,
 	std/schedules,
 	(#Schema) = std/schema,
+	std/server,
 	(#Set) = std/sets,
 	(#State) = std/states,
 	std/strings,

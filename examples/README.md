@@ -28,6 +28,7 @@ Then some programs of a few hundred lines:
 | [`lisp`](lisp) | a Lisp interpreter |
 | [`catalog`](catalog) | data described once: JSON in and out, schemas, time |
 | [`dispatch`](dispatch) | concurrent workers, queues, retries, and settings |
+| [`bookmarks`](bookmarks) | a web service and its client from one description |
 
 The tests compile and run every project, and compare what it prints with `expected.out`. To write a new expected
 output, run the tests with the environment variable `I_ACCEPT` set to `1`, and review the difference.

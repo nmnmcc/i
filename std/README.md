@@ -48,6 +48,8 @@ There is nothing new to learn here. A service is a set whose members are functio
 | `#Random` | numbers that differ in every run | `random.seeded` |
 | `#Process` | arguments, environment variables, exit status | `process.fixed` |
 | `#Log` | messages on standard error | `log.capture`, `log.silent` |
+| `#Http` | requests over the network, from `http.online` | `http.fixed` |
+| `#Network` | permission to reach other computers, for `http.online` and `server` | |
 
 ## Data
 
@@ -114,6 +116,49 @@ A schedule is a function from the number of delays so far to the next one, so sc
 through `#Clock`, so a test of a schedule takes no time with `clock.fixed`. [`examples/dispatch`](../examples/dispatch)
 uses all of this.
 
+## HTTP
+
+A handler is a function from a request to a response, so middleware is a function from a handler to a handler.
+
+```
+hello = (request : #Request) -> #Response { http.text("Hello, " <> http.path(request)) }
+
+main = () {
+	server.listen(hello, 8080) // until Ctrl+C
+}
+```
+
+The server is Kestrel of ASP.NET Core, which comes with the .NET SDK and is included in a native executable. A
+program that does not use `server` does not depend on it. A request that the handler cannot answer, because the
+program stops while it computes the answer, is answered with 500 and reported; the server goes on.
+
+A client sends requests with the services that `http.online` gives it, and a test gives it `http.fixed`, which answers
+with a handler and no network:
+
+```
+http.online(() { print(http.get("https://example.com/").status) })
+http.fixed(hello, () { print(http.get("http://test/world").body) }) // Hello, /world
+```
+
+`api` describes an interface once, with schemas. The server, a client whose calls have types, and an OpenAPI document
+follow from the description:
+
+```
+book = @schema.of((id = schema.int, title = schema.string))
+missing = @schema.of(#NoSuchBook(id = schema.int))
+
+get_book = api.get("/books/{id}", book)
+	|> api.parameters(@schema.of((id = schema.int)))
+	|> api.failing(missing, status = 404)
+
+server.listen(api.router(api.handle(get_book, (found, _) { load(found.id) })), 8080)
+
+found = api.call(get_book, "http://localhost:8080", (id = 7), ()) // raises '#NoSuchBook' as the server did
+```
+
+[`examples/bookmarks`](../examples/bookmarks) is such a service, with authorization and logging as middleware and
+services.
+
 ## Modules
 
 | Module | Contents | Use without an import |
@@ -144,6 +189,9 @@ uses all of this.
 | [`queues`](src/queues.i) | bounded queues between tasks | `queues.bounded`, `#Queue` |
 | [`schedules`](src/schedules.i) | when to try or to do something again | `schedules.retry` |
 | [`config`](src/config.i) | settings from environment variables, described by schemas | `config.load` |
+| [`http`](src/http.i) | requests, responses, and the client | `http.get`, `#Request`, `#Http` |
+| [`server`](src/server.i) | an HTTP server | `server.listen` |
+| [`api`](src/api.i) | interfaces described once: server, client, OpenAPI | `api.get`, `api.router` |
 | [`math`](src/math.i) | numbers and bits | `math.sqrt` |
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |
 | [`coroutines`](src/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |
@@ -161,8 +209,9 @@ imports a name hides the one of the library (Section 3.14 of the [specification]
   `to_array`, `is_empty`.
 - **A module is the plural of its type**, so it does not take the name that a variable wants: `maps`, not `map`. A
   module of a service is named after what it reaches: `console`, `clock`, `log`.
-- **Reaching the world is a need.** Only [`host`](src/host.i) does input and output. A module of a service has the
-  service type, a function for each operation, and a value of the service that needs nothing from the host.
+- **Reaching the world is a need.** [`host`](src/host.i) gives `main` the services of the real world, and `#Network`
+  is the permission that `http.online` and `server` need. A module of a service has the service type, a function for
+  each operation, and a value of the service that needs nothing from the host.
 - **A failure has a type**, a union of nominal types, so that a caller can handle each case: `files.FileError` is
   `#NotFound | #Denied | #IoError`.
 - **Absence is an `Option`**, a failure that a program can handle is a `#Fail` service, and a mistake of the program

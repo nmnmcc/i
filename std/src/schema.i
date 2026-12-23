@@ -11,7 +11,7 @@
 (
 	std/arrays,
 	(compare, if, not, show, to_float, to_int) = std/core,
-	(raise) = std/failures,
+	(catch, raise) = std/failures,
 	(#Null, Json) = std/json,
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
@@ -31,6 +31,7 @@
 	float,
 	bool,
 	anything,
+	nothing,
 	array,
 	dictionary,
 	optional,
@@ -67,6 +68,9 @@
 	stringify,
 	report,
 	json_schema,
+	json_schemas,
+	plain,
+	from_text,
 	Shape,
 	#Anything(..),
 	#Boolean(..),
@@ -448,6 +452,9 @@ record = [A, B](fields : #Fields[A], make : (A) -> B, take : (B) -> A) -> #Schem
 	)
 }
 
+// Data of which there is none, such as the body of a request that has none: an empty object.
+nothing = record(no_fields, (_ : ()) -> () { () }, (_ : ()) -> () { () })
+
 // As 'record', for data that JSON writes as an array. The names of the fields are the positions.
 tuple = [A, B](fields : #Fields[A], make : (A) -> B, take : (B) -> A) -> #Schema[B] {
 	count = arrays.length(fields.shapes)
@@ -554,12 +561,20 @@ report = (issues : Array[#Issue]) -> String {
 
 // The shape of the data as a JSON Schema (2020-12). Named data is defined once, under '$defs'.
 json_schema = [A](schema : #Schema[A]) -> Json {
-	(body, state) = document(schema.shape, (definitions = maps.empty(), keys = maps.empty()))
+	(body, state) = document(schema.shape, (prefix = "#/$defs/", definitions = maps.empty(), keys = maps.empty()))
 	@if(maps.is_empty(state.definitions), body, maps.insert(body, "$defs", state.definitions))
 }
 
-// The definitions that a document needs so far, and the key of each in '$defs' by the identity of its data.
-Found = (definitions = #Map[String, Json], keys = #Map[String, String])
+// The JSON Schemas of several shapes, which refer to named data as 'prefix' and a key, and the definitions of those
+// keys. A document of another kind, such as OpenAPI, keeps them where 'prefix' says.
+json_schemas = (shapes : Array[Shape], prefix : String) -> (Array[Json], #Map[String, Json]) {
+	(found, state) = documents(shapes, (prefix = prefix, definitions = maps.empty(), keys = maps.empty()))
+	(found, state.definitions)
+}
+
+// Where definitions are referred to, the definitions that a document needs so far, and the key of each by the identity
+// of its data.
+Found = (prefix = String, definitions = #Map[String, Json], keys = #Map[String, String])
 
 // The schema of a shape, and the definitions that it and the earlier ones need.
 document = (shape : Shape, found : Found) -> (#Map[String, Json], Found) {
@@ -602,7 +617,7 @@ document = (shape : Shape, found : Found) -> (#Map[String, Json], Found) {
 	 }
 	 & (#Named(name, identity, inner)) {
 		maps.get(found.keys, identity)
-		|> (#Some(key)) { (reference(key), found) }
+		|> (#Some(key)) { (reference(found.prefix, key), found) }
 		 & (#None()) { define(free_key(name, found.definitions), identity, inner, found) }
 	 }
 	 & (#Lazy(later)) { document(later(), found) }
@@ -612,7 +627,7 @@ document = (shape : Shape, found : Found) -> (#Map[String, Json], Found) {
 	 }
 }
 
-reference = (key : String) -> #Map[String, Json] { object(("$ref", "#/$defs/" <> key)) }
+reference = (prefix : String, key : String) -> #Map[String, Json] { object(("$ref", prefix <> key)) }
 
 // The name, or the name with the first number that no other data has.
 free_key = (name : String, definitions : #Map[String, Json], number : Int = 1) -> String {
@@ -623,11 +638,13 @@ free_key = (name : String, definitions : #Map[String, Json], number : Int = 1) -
 // The key is taken before the definition is made, so that data can refer to itself.
 define = (key : String, identity : String, shape : Shape, found : Found) -> (#Map[String, Json], Found) {
 	taken = (
+		prefix      = found.prefix,
 		definitions = maps.insert(found.definitions, key, object()),
 		keys        = maps.insert(found.keys, identity, key),
 	)
 	(body, more) = document(shape, taken)
-	(reference(key), (definitions = maps.insert(more.definitions, key, body), keys = more.keys))
+	completed = (prefix = more.prefix, definitions = maps.insert(more.definitions, key, body), keys = more.keys)
+	(reference(found.prefix, key), completed)
 }
 
 documents = (shapes : Array[Shape], found : Found) -> (Array[Json], Found) {
@@ -692,6 +709,62 @@ content : (Note) -> Json =
 object = (..members : (String, Json)) -> #Map[String, Json] { maps.of_array(arrays.of(..members)) }
 
 typed = (name : String) -> #Map[String, Json] { object(("type", name)) }
+
+// ---- Text ----
+
+// The shape without its name and its constraints.
+plain = (shape : Shape) -> Shape {
+	shape
+	|> (#Named(_, _, inner)) { plain(inner) }
+	 & (#Noted(inner, _)) { plain(inner) }
+	 & (_) { shape }
+}
+
+// The JSON that a text stands for where the data has this shape, such as a variable of the environment or a parameter
+// of a request. A sequence is written with commas, and data of other shapes as JSON. A text that does not fit stays a
+// string, so that the schema says what it expected.
+from_text = (shape : Shape, text : String) -> Json {
+	plain(shape)
+	|> (#Text()) { text }
+	 & (#Boolean()) {
+		text |> ("true") { #True() } & ("false") { #False() } & (_) { text }
+	 }
+	 & (#Integer()) { integer_text(text) }
+	 & (#Number()) {
+		strings.parse_float(text) |> (#Some(number)) { number } & (#None()) { text }
+	 }
+	 & (#Choice(values)) { @if(arrays.contains(values, text), text, integer_text(text)) }
+	 & (#Nullable(inner)) { from_text(inner, text) }
+	 & (#Sequence(element)) {
+		arrays.map(parts(text), (part : String) -> Json { from_text(element, part) })
+	 }
+	 & (#Tuple(elements)) {
+		arrays.map(
+			arrays.indexed(parts(text)),
+			(part : (Int, String)) -> Json {
+				part.0 < arrays.length(elements)
+				|> (#True()) { from_text(arrays.at(elements, part.0), part.1) }
+				 & (#False()) { part.1 }
+			},
+		)
+	 }
+	 & (_) {
+		catch(() { json.parse(text) }) |> (#Ok(found)) { found } & (#Error(_)) { text }
+	 }
+}
+
+integer_text = (text : String) -> Json {
+	strings.parse_int(text) |> (#Some(number)) { number } & (#None()) { text }
+}
+
+// The values of a sequence, which commas separate.
+parts = (text : String) -> Array[String] {
+	@if(
+		strings.trim(text) == "",
+		arrays.of(),
+		arrays.map(strings.split(text, ","), (part : String) -> String { strings.trim(part) }),
+	)
+}
 
 // ---- Helpers ----
 

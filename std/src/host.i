@@ -18,6 +18,7 @@
 )
 
 (
+	#Network,
 	run,
 )
 
@@ -126,8 +127,12 @@ private static (long Kind, string Message) Attempt(Action operation)
 }
 
 --- i
+// Permission to reach other computers, which only 'main' receives from here. 'http.online' and 'server' need it, so
+// the type of a function shows whether it can use the network.
+#Network = ()
+
 // Runs 'main' with the services of the real world. The result is the exit status.
-run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail[E]) -> () | Int) -> Int {
+run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Network, #Fail[E]) -> () | Int) -> Int {
 	console = #Console(
 		write       = (text : String) { write(text) },
 		write_error = (text : String) { write_error(text) },
@@ -160,7 +165,7 @@ run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail
 		warn  = report("warning"),
 		error = report("error"),
 	)
-	catch(() <- (fail : #Fail[E]) { main() <- (console, disk(), clock, random, process, log, fail) })
+	catch(() <- (fail : #Fail[E]) { main() <- (console, disk(), clock, random, process, log, #Network(), fail) })
 	|> (#Ok(status : Int)) { status }
 	 & (#Ok(_)) { 0 }
 	 & (#Error(failure)) {

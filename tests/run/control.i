@@ -63,6 +63,14 @@ shared_state = () {
 		()
 	})
 	testing.equal(total, 49995000)
+	// Each task takes a number of its own, so no two read the same value.
+	_ = states.run(0, () <- (next : #State[Int]) {
+		taken = tasks.map(arrays.range(0, 10000), (_ : Int) -> Int {
+			states.modify((n : Int) -> (Int, Int) { (n + 1, n) })
+		})
+		testing.equal(arrays.sort(taken), arrays.range(0, 10000))
+	})
+	()
 }
 
 pipelines = () {

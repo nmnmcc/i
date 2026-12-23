@@ -1,0 +1,23 @@
+add without a token: #Unauthorized()
+add: 1  The manual  https://example.com/manual  [docs]
+add: 2  The paper  https://example.com/paper  [docs, research]
+add again: #AlreadySaved(url = "https://example.com/manual")
+tagged research: 2  The paper  https://example.com/paper  [docs, research]
+find 2: 2  The paper  https://example.com/paper  [docs, research]
+find 7: #NotFound(id = 7)
+remove 1: done
+list: 2  The paper  https://example.com/paper  [docs, research]
+bad request: 400 {"issues":[{"message":"Expected a string that matches ^https?://.","path":"$.url"},{"message":"Expected at least 1 character.","path":"$.title"}]}
+documented: /bookmarks /bookmarks/{id}
+the server logged:
+  POST /bookmarks 401
+  POST /bookmarks 201
+  POST /bookmarks 201
+  POST /bookmarks 409
+  GET /bookmarks 200
+  GET /bookmarks/2 200
+  GET /bookmarks/7 404
+  DELETE /bookmarks/1 204
+  GET /bookmarks 200
+  POST /bookmarks 400
+  GET /openapi.json 200

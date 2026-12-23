@@ -8,12 +8,17 @@
 //         arrays.each(arrays.of(1, 2, 3), (n : Int) { count.update((total : Int) { total + n }) })
 //     })
 //
-// Tasks that run at the same time can share a state. 'update' reads and writes it in one step, so no change is lost;
-// 'get' followed by 'put' is two steps, between which another task can write.
+// Tasks that run at the same time can share a state. 'update' and 'modify' read and write it in one step, so no change
+// is lost; 'get' followed by 'put' is two steps, between which another task can write.
+
+(
+	(#None, #Some, Option) = std/options,
+)
 
 (
 	#State(..),
 	run,
+	modify,
 	cell,
 )
 
@@ -45,5 +50,18 @@ run = [A, S, N](initial : S, body : () <- (..N, #State[S]) -> A) -> (A, S) {
 	cell(initial, (read : () -> S, write : (S) -> (), change : ((S) -> S) -> S) -> (A, S) {
 		result = body() <- (#State(get = read, put = write, update = change))
 		(result, read())
+	})
+}
+
+// Changes the state and answers from what it was, in one step: 'change' gives the next value and the result. Use it
+// where what to write depends on what is there, such as taking the next number or adding what is not yet present.
+modify = [A, S](change : (S) -> (S, A)) <- (state : #State[S]) -> A {
+	cell(#None(), (read : () -> Option[A], write : (Option[A]) -> (), _ : ((Option[A]) -> Option[A]) -> Option[A]) -> A {
+		_ = state.update((before : S) -> S {
+			(after, result) = change(before)
+			write(#Some(result))
+			after
+		})
+		read() |> (#Some(result)) { result } & (#None()) { panic("states: 'update' did not call its function.") }
 	})
 }

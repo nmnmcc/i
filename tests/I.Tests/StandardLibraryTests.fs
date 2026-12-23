@@ -50,3 +50,62 @@ let ``A program pays only for the parts of the standard library that it uses`` (
     // One region runs 'main', and one unwinds the stack when a failure is raised. The regions of the collections and
     // of the fakes of the services are not compiled.
     Assert.Equal(2, (regions image).Length)
+
+/// The report of the error goes to standard error, so the programs of 'tests/run', which print only their results,
+/// cannot cover this.
+[<Fact>]
+let ``A request that the server cannot answer fails alone`` () =
+    let program =
+        """
+handle = (request : #Request) -> #Response {
+	http.path(request)
+	|> ("/panic") { panic("boom") }
+	 & ("/header") { http.redirect("a\nSet-Cookie: stolen") }
+	 & (_) { http.text("fine") }
+}
+
+main = () {
+	server.serve(handle, (address : String) {
+		http.online(() {
+			print(show(http.get(address <> "/panic").status))
+			print(show(http.get(address <> "/header").status))
+			print(http.get(address).body)
+		})
+	})
+}
+"""
+    let code, output, errors = Support.run (Support.compileValid [] [ Compiler.script "server.i" program ])
+    Assert.Equal((0, "500\n500\nfine\n"), (code, output))
+    Assert.Contains("server: GET /panic failed.", errors)
+    Assert.Contains("server: GET /header failed.", errors)
+    Assert.Contains("Unhandled error: boom", errors)
+
+/// ASP.NET takes the signals of a program that hosts it unless it is told not to.
+[<Fact>]
+let ``A signal ends a program while it serves`` () =
+    if not (OperatingSystem.IsWindows()) then
+        let program =
+            """
+main = () {
+	server.serve((_ : #Request) { http.empty() }, (address : String) {
+		console.print_error("serving")
+		clock.sleep(60000)
+		print("slept through the signal")
+	})
+}
+"""
+        let image = Support.compileValid [] [ Compiler.script "serving.i" program ]
+        let directory = Directory.CreateTempSubdirectory "i-signal-test-"
+        try
+            let path = Compiler.write directory.FullName Verifier.AssemblyName image []
+            let start =
+                Diagnostics.ProcessStartInfo("dotnet", [ path ], RedirectStandardOutput = true, RedirectStandardError = true)
+            use serving = nonNull (Diagnostics.Process.Start start)
+            Assert.Equal("serving", serving.StandardError.ReadLine())
+            serving.Signal Runtime.InteropServices.PosixSignal.SIGTERM |> ignore
+            let ended = serving.WaitForExit 20000
+            if not ended then serving.Kill()
+            Assert.True(ended, "The program did not end.")
+            Assert.Equal("", serving.StandardOutput.ReadToEnd())
+        finally
+            directory.Delete true

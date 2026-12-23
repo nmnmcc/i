@@ -47,6 +47,7 @@ let ``The whole standard library compiles with Native AOT without warnings`` () 
 [<InlineData "tests/run/library.i">]
 [<InlineData "tests/run/data.i">]
 [<InlineData "tests/run/control.i">]
+[<InlineData "tests/run/network.i">]
 let ``A native executable behaves as the program does`` (program: string) =
     withDirectory (fun directory ->
         let source = Support.pathOf program

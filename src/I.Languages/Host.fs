@@ -21,7 +21,7 @@ let references (program: string list) (frameworks: string list) : string list =
                   let directory = string (Path.GetDirectoryName path)
                   if directory.Contains(Languages.AspNet, StringComparison.Ordinal) then
                       if List.contains Languages.AspNet frameworks then yield path
-                  elif [ "System"; "Microsoft.Win32"; "Microsoft.CSharp"; "netstandard"; "mscorlib" ]
+                  elif [ "System"; "Microsoft.Win32"; "Microsoft.CSharp"; "Microsoft.Extensions"; "netstandard"; "mscorlib" ]
                        |> List.exists (fun p -> name.StartsWith(p, StringComparison.Ordinal)) then
                       yield path ]
         | _ -> []
