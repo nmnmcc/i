@@ -328,8 +328,13 @@ does not mention. A definition in a module therefore hides a name of the library
 | `Array(T)` | arrays whose elements are all in `T`, including the empty array |
 | function type | see Section 4.5 |
 | `A \| B` | the values of `A` and the values of `B` |
+| `Any` | every value |
 | `Never` | none |
 | type parameter | unknown values |
+
+`Any` is the universal set and `Never` the empty set of this algebra: every type fits `Any`, and `Never` fits every
+type. A value of which only `Any` is known can be stored, passed, compared, and shown. Before anything else can be
+done with it, a pattern has to say what it is (Section 4.8). Inference never widens a type to `Any`; it is written.
 
 If the type at some key is empty, the whole data type is empty. `(..Never)` is `()`. Values of recursive types are finite; a recursive
 type that cannot produce a value is empty.
@@ -377,8 +382,8 @@ In a type, `{ }` only groups. A line break MUST NOT precede the `(` after `type-
 
 ### 4.3.  Fits
 
-`A` fits `B` when every value of `A` is a value of `B`. `Never` fits every type. After aliases are expanded, every
-non-empty member `m` of `A` MUST satisfy:
+`A` fits `B` when every value of `A` is a value of `B`. `Never` fits every type, and every type fits a type that has
+the member `Any`. Otherwise, after aliases are expanded, every non-empty member `m` of `A` MUST satisfy:
 
 - `Int`, `Float`, `String`, type parameter: `B` has the same member.
 - `Array(T)`: `B` has `Array(U)`, and `T` fits `U`.
@@ -401,7 +406,7 @@ When the same question arises again while it is being answered, the answer is ye
 
 Two types are **separable** when they certainly have no common value. For members:
 
-- A type parameter is not separable from any non-empty member. Two functions, two arrays, or two .NET types are not
+- `Any` and a type parameter are not separable from any non-empty member. Two functions, two arrays, or two .NET types are not
   separable.
 - A .NET type is not separable from an i type whose values it can hold. Every value of i is a .NET object
   (Section 6.2), so `System.Object` holds every value, and `System.IComparable` holds numbers and strings.
@@ -457,8 +462,8 @@ nothing; the needs of its body plus the services that it lists become the needs 
 |---|---|
 | name, `_` | all removed |
 | literal | unchanged |
-| `x : U`, `_ : U` | removed if `m` fits `U`; unchanged if separable; otherwise an error by Section 4.8 |
-| `C(...)`, `(...)` | unchanged if the constructor or keys differ; otherwise, for each subpattern, replace that key by "it minus the subpattern", keep the other keys, and unite the results |
+| `x : U`, `_ : U` | removed if `m` fits `U`; unchanged if separable, or if `m` is `Any` and `U` is testable; otherwise an error by Section 4.8 |
+| `C(...)`, `(...)` | unchanged if `m` is `Any`, or the constructor or keys differ; otherwise, for each subpattern, replace that key by "it minus the subpattern", keep the other keys, and unite the results |
 
 In this table, `..x : U` stands for `x : U` at each position that it takes. Data with further positions is unchanged
 unless every subpattern removes all of its key, and every further value fits the type that is written after `..`.
@@ -491,12 +496,23 @@ branches, and their needs are combined. A binding `p = e` is checked as if it ha
 When pattern `p` matches type `T`, its names receive these types:
 
 - `x`: `T`. `x : U`: `U`, but every member of `T` MUST fit `U` or be separable from it; otherwise the two cannot be
-  told apart at run time. This applies to every value that reaches the pattern: in a function with several branches,
-  that is the inputs of all the branches, without what earlier branches take.
+  told apart at run time. A member `Any` can also be narrowed to a testable `U`, which is defined below. This applies
+  to every value that reaches the pattern: in a function with several branches, that is the inputs of all the
+  branches, without what earlier branches take.
 - `C(...)`, `(...)`: take the members of `T` that may match, and match each subpattern against the union of their
   types at that key.
 - `..x`: the data of the positions that it takes. `..x : U`: `(..U)`, and each of those values MUST fit `U` or be
   separable from it, as above.
+
+A type is **testable** when a value alone shows whether it is in the type: `Int`, `Float`, `String`, `Any`, a .NET
+type, `Array(U)` with a testable `U`, data with testable types at its keys, and a union of testable types. A type of a
+constructor `C` is testable if, at each key, the type holds everything that `C` can put there, or is testable.
+Functions and type parameters are not testable. The test of an array reads its elements.
+
+A pattern `C(...)` or `(...)` also matches a member `Any`, as the data that it describes. Its keys then have the type
+`Any`; the keys of `C(...)` have the types of the definition of `C` with `Any` for each type parameter. A key whose
+type has a parameter in a function type has the type `Any`, because nothing is known about what such a function
+accepts.
 
 The keys of `C(...)` MUST be those of the definition of `C`; with `..`, some can be omitted. `..x` cannot be used in
 it. When `T` has a type
@@ -597,6 +613,8 @@ provided.
 The top-level definitions of a file MUST NOT have needs.
 
 ### 4.15.  Predefined Names
+
+The predefined types are `Int`, `Float`, `String`, `Array`, `Any`, and `Never`.
 
 ```
 #True = ()

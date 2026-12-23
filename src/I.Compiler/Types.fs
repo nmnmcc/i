@@ -75,6 +75,8 @@ and [<CustomEquality; CustomComparison>] Var =
             | _ -> invalidArg "y" "The value is not a type parameter."
 
 and Ty =
+    /// Every value [4.1].
+    | Top
     /// Int, Float, or String.
     | Atom of string
     /// A .NET type [6.3].
@@ -168,6 +170,7 @@ module TypeConstructors =
                 |> List.map (fun a -> Set.unionMany [ typeVars a.Input; needVars a.Needs; typeVars a.Output ])
                 |> Set.unionMany
             Set.difference inner (Set.ofList bound)
+        | Top
         | Atom _
         | Foreign _ -> Set.empty
         | ArrayOf x -> typeVars x
@@ -202,6 +205,7 @@ type Algebra(holds: string -> Ty -> bool) =
             | Con(d, keys, parts) -> Con(d, keys, parts |> List.map (x.Subst m))
             | Variadic(keys, parts, element) -> x.VariadicOf(keys, List.map (x.Subst m) parts, x.Subst m element)
             | App(d, arguments) -> App(d, arguments |> List.map (x.Subst m))
+            | Top
             | Atom _
             | Foreign _ -> t
 
@@ -245,6 +249,53 @@ type Algebra(holds: string -> Ty -> bool) =
             | Variadic(_, parts, _) -> parts |> List.exists (fun p -> x.IsEmptyIn(p, seen))
             | _ -> false
 
+    /// Whether the parameters occur only in data and arrays, where a larger argument gives a larger type.
+    member private x.Covariant(t: Ty, parameters: Set<Var>, seen: HashSet<Ty>) : bool =
+        Set.intersect (typeVars t) parameters |> Set.isEmpty
+        || not (seen.Add t)
+        || match t with
+           | TVar _ -> true
+           | FunctionType _ -> false
+           | ArrayOf e -> x.Covariant(e, parameters, seen)
+           | Con(_, _, parts) -> parts |> List.forall (fun p -> x.Covariant(p, parameters, seen))
+           | Variadic(_, parts, element) -> element :: parts |> List.forall (fun p -> x.Covariant(p, parameters, seen))
+           | App _
+           | Union _ -> x.Members t |> List.forall (fun m -> x.Covariant(m, parameters, seen))
+           | Top
+           | Atom _
+           | Foreign _ -> true
+
+    /// The types that the keys of a constructed value can have when nothing is known about its type arguments [4.8].
+    member x.Widest(d: Def) : Key list * Ty list =
+        match d.Body with
+        | Some(Con(_, keys, parts)) ->
+            let parameters = Set.ofList d.Params
+            let top = Map [ for v in d.Params -> v, TypeArgument Top ]
+            keys,
+            [ for part in parts -> if x.Covariant(part, parameters, HashSet()) then x.Subst top part else Top ]
+        | _ -> invalidArg "d" "A constructed type has no data."
+
+    /// Determines whether a value alone shows if it is in t [4.8].
+    member x.IsTestable(t: Ty) : bool = x.IsTestableIn(t, HashSet())
+
+    member private x.IsTestableIn(t: Ty, seen: HashSet<Ty>) : bool =
+        not (seen.Add t)
+        || x.Members t
+           |> List.forall (fun m ->
+               match m with
+               | Top
+               | Atom _
+               | Foreign _ -> true
+               | ArrayOf e -> x.IsTestableIn(e, seen)
+               | Con(None, _, parts) -> parts |> List.forall (fun p -> x.IsTestableIn(p, seen))
+               | Variadic(_, parts, element) -> element :: parts |> List.forall (fun p -> x.IsTestableIn(p, seen))
+               | Con(Some d, _, parts) ->
+                   List.forall2 (fun widest part -> x.Fits(widest, part) || x.IsTestableIn(part, seen)) (snd (x.Widest d)) parts
+               | TVar _
+               | FunctionType _ -> x.IsEmpty m
+               | App _
+               | Union _ -> failwith "A member of a union is not expanded.")
+
     /// Determines whether two types may have a common value. Types that do not are separable [4.4].
     member x.Meets(a: Ty, b: Ty) : bool = x.MeetsIn(a, b, Set.empty)
 
@@ -258,7 +309,9 @@ type Algebra(holds: string -> Ty -> bool) =
                     not (x.IsEmpty q)
                     && match p, q with
                        | TVar _, _
-                       | _, TVar _ -> true
+                       | _, TVar _
+                       | Top, _
+                       | _, Top -> true
                        | FunctionType _, FunctionType _
                        | ArrayOf _, ArrayOf _
                        // .NET types can be related by inheritance, so they are not separable.
@@ -309,6 +362,8 @@ type Algebra(holds: string -> Ty -> bool) =
 
     member private x.MemberFits(m: Ty, bs: Ty list, trail: List<struct (Ty * Ty)>) : bool =
         match m with
+        | _ when List.contains Top bs -> true
+        | Top -> false
         | Atom _
         | Foreign _
         | TVar _ -> List.contains m bs
@@ -424,6 +479,8 @@ type Algebra(holds: string -> Ty -> bool) =
                 for p in x.Members a do
                     for q in x.Members b do
                         match p, q with
+                        | Top, other
+                        | other, Top -> yield other
                         | Con(d, k, ps), Con(e, l, qs) when d = e && k = l -> yield Con(d, k, List.map2 (fun r s -> x.Both(r, s)) ps qs)
                         | Variadic(k, ps, e), Variadic(l, qs, f) ->
                             let count = max (positionCount k) (positionCount l)
@@ -502,6 +559,7 @@ type Algebra(holds: string -> Ty -> bool) =
             | KLab l -> $"{l} = {text}"
             | KPos _ -> text
         match t with
+        | Top -> "Any"
         | Atom name
         | Foreign name -> name
         | TVar v -> v.Name

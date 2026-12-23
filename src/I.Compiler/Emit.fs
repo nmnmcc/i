@@ -262,10 +262,30 @@ type private Emitter
             let answer (value: bool) =
                 ldint il (if value then 1 else 0)
                 il.Emit OpCodes.Ret
-            let source = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
-            let target = algebra.Members u |> List.filter (algebra.IsEmpty >> not)
+            let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
+            let target =
+                algebra.Members u
+                |> List.filter (algebra.IsEmpty >> not)
+                // A .NET type can hold values of other representations, so it is tried first.
+                |> List.sortBy (function Foreign _ -> 0 | _ -> 1)
+            let unknown = members |> List.contains Top
+            // Nothing is known about a value of type 'Any', so it is looked for in each representation of u.
+            let source =
+                if not unknown then members
+                else
+                    [ for m in target do
+                          match m with
+                          | ArrayOf _ -> yield ArrayOf Top
+                          | Con(None, keys, _) -> yield Con(None, keys, [ for _ in keys -> Top ])
+                          | Variadic(keys, _, _) -> yield Variadic(keys, [ for _ in keys -> Top ], Top)
+                          | Con(Some d, keys, _) -> yield Con(Some d, keys, snd (algebra.Widest d))
+                          | Atom _
+                          | Foreign _ -> yield m
+                          | _ -> () ]
+                    |> List.distinct
             // A value of a type parameter is opaque. The checker requires that it belongs to u.
-            if source |> List.exists (function TVar _ -> true | _ -> false) then answer true
+            if unknown && target |> List.contains Top then answer true
+            elif source |> List.exists (function TVar _ -> true | _ -> false) then answer true
             else
                 let variadic =
                     set [ for m in source @ target do
@@ -306,7 +326,7 @@ type private Emitter
                         il.Emit(OpCodes.Callvirt, Member.getter typeof<Data> "Shape")
                         il.Emit(OpCodes.Ldsfld, shape d keys)
                         il.Emit(OpCodes.Bne_Un, next)
-                    | Variadic _ | TVar _ | App _ | Union _ -> failwith "Unexpected member."
+                    | Variadic _ | Top | TVar _ | App _ | Union _ -> failwith "Unexpected member."
                     if all then answer true
                     elif none then answer false
                     elif isRest then
@@ -377,6 +397,23 @@ type private Emitter
                                     il.Emit(OpCodes.Brfalse, otherwise)
                                 answer true
                                 il.MarkLabel otherwise
+                            answer false
+                        | ArrayOf _ ->
+                            // Arrays are told apart by their elements.
+                            let elements = algebra.UnionOf [ for g in group do match g with ArrayOf e -> yield e | _ -> () ]
+                            for member' in target do
+                                match member' with
+                                | ArrayOf element ->
+                                    let otherwise = il.DefineLabel()
+                                    il.Emit OpCodes.Ldarg_0
+                                    il.Emit OpCodes.Ldnull
+                                    il.Emit(OpCodes.Ldftn, test elements element)
+                                    il.Emit(OpCodes.Newobj, Member.ctor typeof<Func<obj, bool>> [| typeof<obj>; typeof<nativeint> |])
+                                    il.Emit(OpCodes.Call, op "AllElements")
+                                    il.Emit(OpCodes.Brfalse, otherwise)
+                                    answer true
+                                    il.MarkLabel otherwise
+                                | _ -> ()
                             answer false
                         | _ -> answer true
                     il.MarkLabel next

@@ -250,7 +250,7 @@ type Checker(algebra: Algebra, facts: Facts) =
         | Annotated(_, t), _ -> t
         | Literal l, _ -> literalType l
         | (Name _ | Wildcard), Some t -> t
-        | Fields(None, _, true, None), Some t -> t
+        | Fields(None, _, true, None), Some t when t <> Top -> t
         | Name n, None -> fail "4.9" p.Pos $"The type of '{n}' is unknown. Add a type annotation."
         | (Wildcard | Fields(None, _, true, None)), None -> fail "4.9" p.Pos "The type of this pattern is unknown. Add a type annotation."
         | Fields(d, subs, _, rest), _ ->
@@ -326,7 +326,8 @@ type Checker(algebra: Algebra, facts: Facts) =
     /// Determines the part of a type that a pattern is certain to match.
     member private x.Covers(p: Pat, t: Ty) : Ty =
         match p.Shape, t with
-        | Literal _, _ -> never
+        | Literal _, _
+        | Fields _, Top -> never
         | Fields(_, subs, _, _), Con(d, keys, parts) ->
             Con(d, keys, x.EachSub(subs, keys, parts, fun q part -> x.Covers(q, part)))
         | Fields(_, subs, _, _), Variadic(keys, parts, element) ->
@@ -341,13 +342,32 @@ type Checker(algebra: Algebra, facts: Facts) =
         | Annotated(_, u) -> algebra.Meets(t, u)
         | Literal l ->
             let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
-            members |> List.exists (function TVar _ -> true | m -> m = literalType l)
+            members |> List.exists (function TVar _ | Top -> true | m -> m = literalType l)
         | Fields _ ->
             let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
             members |> List.exists (function TVar _ -> true | m -> x.CanMatchMember(p, m))
 
+    /// The data that a pattern can match when nothing is known about a value. A value of type 'Any' stands for it.
+    member private _.Widest(p: Pat) : Ty =                                           // [4.8]
+        match p.Shape with
+        | Fields(Some d, _, _, _) ->
+            let keys, parts = algebra.Widest d
+            Con(Some d, keys, parts)
+        | Fields(None, subs, _, rest) ->
+            let keys = subs |> List.map fst |> List.sort
+            let parts = [ for _ in keys -> Top ]
+            match rest with
+            | Some _ -> algebra.VariadicOf(keys, parts, Top)
+            | None -> Con(None, keys, parts)
+        | _ -> Top
+
+    /// The members of a type, as a data pattern sees them.
+    member private x.Shapes(p: Pat, t: Ty) : Ty list =
+        algebra.Members t |> List.map (function Top -> x.Widest p | m -> m)
+
     member private x.CanMatchMember(p: Pat, m: Ty) : bool =
         match p.Shape, m with
+        | Fields _, Top -> x.CanMatchMember(p, x.Widest p)
         | Fields(d, _, _, _), Con(e, keys, parts) ->
             d = e
             && x.Accepts(p, keys)
@@ -410,7 +430,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                   | Literal _ -> yield m
                   | Annotated(_, u) ->
                       if not (algebra.Fits(m, u)) then
-                          if algebra.Meets(m, u) then
+                          if algebra.Meets(m, u) && not (m = Top && algebra.IsTestable u) then
                               fail "4.8" p.Pos $"Whether {show m} is {show u} cannot be determined at run time."
                           yield m
                   | Fields _ ->
@@ -431,6 +451,8 @@ type Checker(algebra: Algebra, facts: Facts) =
                                       earlier <- List.updateAt i (x.Within(part, q)) earlier
                                   | None -> ()
                           | Variadic(keys, parts, element) -> yield! x.Unmatched(p, keys, parts, element)
+                          // Some value is not the data of the pattern.
+                          | Top -> yield m
                           | _ -> () ]
         algebra.UnionOf remaining
 
@@ -453,7 +475,7 @@ type Checker(algebra: Algebra, facts: Facts) =
             x.Minus(t, p) |> ignore
             n |> Option.iter (fun n -> names[n] <- u)
         | Fields(_, subs, _, rest) ->
-            let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
+            let members = x.Shapes(p, t) |> List.filter (algebra.IsEmpty >> not)
             if members |> List.exists (function TVar _ -> true | _ -> false) && not (Ast.patNames p.Source).IsEmpty then
                 fail "4.8" p.Pos "A value of a type parameter is opaque, so no name can be bound from it."
             let matching = members |> List.filter (fun m -> x.CanMatchMember(p, m))
@@ -479,7 +501,7 @@ type Checker(algebra: Algebra, facts: Facts) =
             | _ -> facts.Domains[p.Source] <- HashSet<Ty>([ t ])
         | Fields(d, subs, _, rest) ->
             let members =
-                algebra.Members t
+                x.Shapes(p, t)
                 |> List.filter (fun m ->
                     not (algebra.IsEmpty m)
                     && match m with
@@ -1413,7 +1435,7 @@ let private operators =
 /// Checks the prelude and returns the outermost scope.
 let prelude (checker: Checker) (statements: Stmt list) : Env =
     let root = Env null
-    for name, t in [ "Int", tInt; "Float", tFloat; "String", tString; "Never", never ] do
+    for name, t in [ "Int", tInt; "Float", tFloat; "String", tString; "Any", Top; "Never", never ] do
         root.Types[name] <- Builtin t
     root.Types["Array"] <- ArrayName
     let env, _, _ = checker.Block(statements, None, root, None)

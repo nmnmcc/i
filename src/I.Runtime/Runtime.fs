@@ -326,6 +326,9 @@ type Operations private () =
     /// Whether every value of data with positions passes a test.
     static member All(value: obj, test: Func<obj, bool>) : bool = Array.forall test.Invoke (value :?> Data).Fields
 
+    /// Whether every element of an array passes a test.
+    static member AllElements(value: obj, test: Func<obj, bool>) : bool = Array.forall test.Invoke (value :?> obj[])
+
     static member Constructor(shape: Shape) : Function = Constructor shape
 
     /// The function that makes an array of the positions of its argument.

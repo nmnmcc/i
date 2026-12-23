@@ -1,0 +1,19 @@
+integer 1
+float 1.5
+string a
+true
+other
+integers that add up to 6
+rows of strings [["a"], ["b", "c"]]
+other array 2
+box of integer 7
+box of box of string x
+consumer
+chain ()
+chain (1, ())
+chain (1, (2, ()))
+pair of integer 1 and string b
+name n
+strings after integer 0: ("b", "c")
+other
+other

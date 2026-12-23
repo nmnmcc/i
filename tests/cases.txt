@@ -415,6 +415,46 @@ f = (b : Bool, o : Option(Int)) { b |> (#True()) { o } & (#False()) { #Some(1) }
 //: f : (Bool, Option(Int)) -> Option(Int)
 == 4.1 err=4.12 A string is not an integer
 a : Int = "s"
+== 4.1 ok Every value is in 'Any'
+values : Array(Any) = arrays.of(1, "a", #True(), (n : Int) { n })
+pair : (Any, Any) = (1, "a")
+same = (a : Any, b : Any) { a == b }
+x = same(1, "a")
+//: values : Array(Any)
+//: x : Bool
+== 4.3 err=4.5 A value of which nothing is known fits no other type
+f = (a : Any) { a + 1 }
+== 4.5 err A value of which nothing is known is not a function
+f = (a : Any) { a(1) }
+== 4.13 err A value of which nothing is known has no key
+f = (a : Any) { a.name }
+== 4.13 err A value of which nothing is known cannot be spread
+f = (a : Any) { (..a) }
+== 4.7 err The values that no pattern takes remain
+f : (Any) -> Int = (n : Int) { n } & (_ : String) { 0 }
+== 4.7 err A data pattern does not take every value
+f : (Any) -> Int = ((..)) { 0 }
+== 4.8 ok A value of which nothing is known is told apart when the program runs
+#Box(A) = (A)
+f : (Any) -> Int =
+	(n : Int) { n }
+	& (#Box(m : Int)) { m }
+	& (#Box(v)) { 0 }
+	& (xs : Array(Int)) { arrays.sum(xs) }
+	& ((a, b)) { 2 }
+	& (_) { 3 }
+g = (x : Any) { x |> (#Box(v)) { v } & ((a, ..rest)) { rest } & (_) { "none" } }
+//: g : (Any) -> Any
+== 4.8 err A function type cannot be tested at run time
+f : (Any) -> Int = (g : (Int) -> Int) { g(1) } & (_) { 0 }
+== 4.8 err A type argument that a function takes cannot be tested
+#Consumer(A) = ((A) -> Int)
+f : (Any) -> Int = (c : #Consumer(Int)) { 1 } & (_) { 0 }
+== 4.8 err=4.5 A function that a value holds cannot be given a type
+#Consumer(A) = ((A) -> Int)
+f = (x : Any) { x |> (#Consumer(g)) { g(1) } & (_) { 0 } }
+== 4.8 err A type parameter cannot be tested at run time
+f = [A](a : A, x : Any) { x |> (b : A) { b } & (_) { a } }
 == 4.2 ok A data right side creates a new type; any other right side is an alias
 #Meter = (Int)
 Num = Int
