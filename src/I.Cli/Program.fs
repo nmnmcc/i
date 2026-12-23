@@ -23,13 +23,15 @@ type private BuildArguments =
     | [<MainCommand>] Files of file: string list
     | [<AltCommandLine("-r")>] Reference of assembly: string
     | [<AltCommandLine("-o"); Unique>] Output of directory: string
+    | [<Unique; Hidden>] Assembly of path: string
 
     interface IArgParserTemplate with
         member this.Usage =
             match this with
             | Files _ -> "A source file that is a whole program. Without it, the project in the current directory."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
-            | Output _ -> "The output directory. The default is 'out'."
+            | Output _ -> "The output directory. The default is 'out' for a file and 'bin' for a project."
+            | Assembly _ -> "Used by MSBuild: compile the project in the current directory to one assembly."
 
 type private Arguments =
     | [<CliPrefix(CliPrefix.None)>] Run of ParseResults<SourceArguments>
@@ -47,7 +49,8 @@ type private Arguments =
 
 type private Command =
     | Running
-    | Building of output: string
+    | Building of output: string option
+    | Compiling of assembly: string
     | Checking
     | ShowingTypes
 
@@ -66,7 +69,10 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
     | Check a -> sources Checking a
     | Types a -> sources ShowingTypes a
     | Build a ->
-        { Command = Building(a.GetResult(<@ BuildArguments.Output @>, "out"))
+        { Command =
+            match a.TryGetResult <@ BuildArguments.Assembly @> with
+            | Some path -> Compiling path
+            | None -> Building(a.TryGetResult <@ BuildArguments.Output @>)
           Files = a.GetResult(<@ BuildArguments.Files @>, [])
           References = a.GetResults <@ BuildArguments.Reference @> }
 
@@ -74,31 +80,62 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
 let private execute (invocation: Invocation) : int =
     let mutable sources = []
     try
-        let name, references =
-            match invocation.Files with
-            | [] ->
-                let project = Project.load "."
-                sources <- project.Sources
-                project.Name, project.References @ invocation.References
-            | files ->
-                sources <- List.map Compiler.load files
-                string (Path.GetFileNameWithoutExtension files.Head), invocation.References
-        List.iter Interop.addReference references
-        match invocation.Command with
-        | Checking ->
-            Compiler.check [] sources |> ignore
+        let compile name references =
+            List.iter Interop.addReference references
+            Compiler.compile name [] sources
+        let inspect references =
+            List.iter Interop.addReference references
+            match invocation.Command with
+            | ShowingTypes ->
+                for n, t in Compiler.types sources do printfn "%s : %s" n t
+            | _ -> Compiler.check [] sources |> ignore
             0
-        | ShowingTypes ->
-            for n, t in Compiler.types sources do printfn "%s : %s" n t
-            0
-        | Building output ->
-            let image = Compiler.compile name [] sources
-            printfn "%s" (Compiler.write output name image references)
-            0
-        | Running ->
-            let image = Compiler.compile name [] sources
-            let entry = nonNull (Assembly.Load image).EntryPoint
-            unbox (entry.Invoke(null, [| box Array.empty<string> |]))
+        match invocation.Files with
+        | [ file ] ->
+            sources <- [ Compiler.load file ]
+            let name = string (Path.GetFileNameWithoutExtension file)
+            match invocation.Command with
+            | Checking
+            | ShowingTypes -> inspect invocation.References
+            | Building output ->
+                let image = compile name invocation.References
+                printfn "%s" (Compiler.write (defaultArg output "out") name image invocation.References)
+                0
+            | Compiling _ ->
+                eprintfn "error: '--assembly' applies to a project."
+                2
+            | Running ->
+                let image = compile name invocation.References
+                let entry = nonNull (Assembly.Load image).EntryPoint
+                unbox (entry.Invoke(null, [| box Array.empty<string> |]))
+        | _ ->
+            let project = Project.load "."
+            sources <- project.Sources
+            match invocation.Command with
+            | Compiling path ->
+                // MSBuild passes every reference, including those of the project.
+                File.WriteAllBytes(path, compile project.Name invocation.References)
+                0
+            | Checking
+            | ShowingTypes ->
+                let built = Build.referencesFile project
+                if File.Exists built then inspect (List.ofArray (File.ReadAllLines built) @ invocation.References)
+                elif project.Packages.IsEmpty then inspect (project.References @ invocation.References)
+                else
+                    eprintfn "error: Run 'i build' first, to restore the packages of the project."
+                    2
+            | Building output ->
+                let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
+                match Build.build project (defaultArg output "bin") with
+                | Ok assembly ->
+                    printfn "%s" assembly
+                    0
+                | Error code -> code
+            | Running ->
+                let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
+                match Build.build project "bin" with
+                | Ok assembly -> Build.run assembly
+                | Error code -> code
     with
     | CompileError(rule, message, pos) ->
         eprintfn "%s" (Compiler.render sources rule message pos)

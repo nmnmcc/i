@@ -29,6 +29,27 @@ let ``A project compiles the modules of its packages`` () =
     let code, output, errors = Support.run (Support.compileValid [] project.Sources)
     Assert.Equal((0, "12.0\n#Square(side = 2.0)\n", ""), (code, output, errors))
 
+/// Copies the example project to a temporary directory and runs it, which builds it with MSBuild.
+[<Fact>]
+let ``MSBuild builds a project`` () =
+    let directory = IO.Directory.CreateTempSubdirectory "i-project-"
+    try
+        let source = Support.pathOf "examples/project"
+        for file in IO.Directory.GetFiles(source, "*", SearchOption.AllDirectories) do
+            let relative = Path.GetRelativePath(source, file)
+            if relative.EndsWith(".i", StringComparison.Ordinal) || relative.EndsWith(".toml", StringComparison.Ordinal) then
+                let target = Path.Combine(directory.FullName, relative)
+                IO.Directory.CreateDirectory(string (Path.GetDirectoryName target)) |> ignore
+                File.Copy(file, target)
+        let compiler = Path.Combine(AppContext.BaseDirectory, "i.dll")
+        let start =
+            Diagnostics.ProcessStartInfo(
+                "dotnet", [ compiler; "run" ], WorkingDirectory = directory.FullName,
+                RedirectStandardOutput = true, RedirectStandardError = true)
+        let result = Diagnostics.Process.RunAndCaptureText start
+        Assert.Equal((0, "12.0\n#Square(side = 2.0)\n"), (result.ExitStatus.ExitCode, result.StandardOutput))
+    finally directory.Delete(recursive = true)
+
 [<Fact>]
 let ``A diagnostic has the MSBuild format`` () =
     let sources = [ Compiler.script "a.i" "x = 1\ny = x + \"s\"" ]
