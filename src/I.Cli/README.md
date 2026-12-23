@@ -47,12 +47,8 @@ MSBuild keeps only the first line of each error of a compiler that it runs. So t
 `i publish` compiles a program with [Native AOT](https://learn.microsoft.com/dotnet/core/deploying/native-aot/) to
 one file in `publish/` that runs without .NET. [`Publish.fs`](Publish.fs) takes the assemblies that `i build` writes
 and lets MSBuild compile them for the platform of the .NET SDK. It needs the
-[C compiler and linker of the platform](https://aka.ms/nativeaot-prerequisites). The Nix shell of `devenv` on macOS
-does not have them; use those of the system there:
-
-```console
-$ env -u DEVELOPER_DIR -u SDKROOT PATH="/usr/bin:$PATH" i publish hello.i
-```
+[C compiler and linker of the platform](https://aka.ms/nativeaot-prerequisites). On macOS those are the Command Line
+Tools of Xcode, which the `devenv` shell of this repository uses because it does not add the Apple SDK of Nix.
 
 Measured on an Apple M5 Pro, median of 15 runs:
 

@@ -1,6 +1,8 @@
 { pkgs, lib, config, inputs, ... }:
 
 {
+  apple.sdk = null;
+
   languages.dotnet = {
     enable = true;
     lsp.enable = true;
