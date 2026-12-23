@@ -124,14 +124,14 @@ main = () {
 	{ greet("i") == "Hello, i" } && { greet("i", greeting = "Hi") == "Hi, i" }
 	|> (#True()) { () } & (#False()) { panic("branch default") }
 }
-== 3.8 ok Defaults are data that a call spreads and overrides
+== 3.8 ok Defaults are a set that a call spreads and overrides
 defaults = (port = 80, scheme = "http")
 url = (host : String, port = p : Int, scheme = s : String) { s <> "://" <> host <> ":" <> show(p) }
 main = () {
 	{ url("a", ..defaults) == "http://a:80" } && { url("a", ..defaults, port = 8080) == "http://a:8080" }
-	|> (#True()) { () } & (#False()) { panic("data default") }
+	|> (#True()) { () } & (#False()) { panic("set default") }
 }
-== 3.8 ok The further positions are data, which a call takes back
+== 3.8 ok The further positions are a set, which a call takes back
 sum = () -> Int { 0 } & (first : Int, ..others : Int) -> Int { first + sum(..others) }
 pair = (first : Int, ..others : Int) { others }
 x = pair(1, 2, 3)
@@ -140,10 +140,10 @@ main = () {
 	{ x == (2, 3) } && { sum(1, 2, 3) == 6 }
 	|> (#True()) { () } & (#False()) { panic("rest") }
 }
-== 3.8 ok The further positions of data of a known length keep their types
+== 3.8 ok The further positions of a set of a known length keep their types
 (first, ..rest) = (1, "a", #True())
 //: rest : (String, #True)
-== 3.8 err=4.12 Data is not spread into an array by itself
+== 3.8 err=4.12 A set is not spread into an array by itself
 keep = (..numbers : Int) -> Array[Int] { numbers }
 == 6.4 ok A params array of a region takes any number of arguments
 --- C#
@@ -165,10 +165,10 @@ x = count(1, "a")
 == 4.8 err A constructor pattern cannot bind the further positions
 #P = (Int, Int)
 f = (#P(a, ..b : Int)) { a }
-== 4.13 ok Spreading an array gives data with further positions
+== 4.13 ok Spreading an array gives a set with further positions
 xs = (1, ..arrays.range(0, 2), k = "v")
 //: xs : (Int, ..Int, k = String)
-== 4.13 err Data with further positions has no key there
+== 4.13 err A set with further positions has no key there
 xs = (..arrays.range(0, 2))
 x = xs.0
 == 3.8 err A repeated label
@@ -185,9 +185,9 @@ x = sum(1, "a")
 == 3.8 err=4.5 A missing label beside further positions
 join = (..parts : String, sep = s : String) { s }
 x = join("a")
-== 3.8 err=4.12 Data is not an array
+== 3.8 err=4.12 A set is not an array
 xs : Array[Int] = (1, 2, 3)
-== 3.8 ok A data type of any number of positions
+== 3.8 ok A set type of any number of positions
 count = (xs : (..Int)) { 0 }
 a : (..Int) = (1, 2)
 b : (String, ..Int, unit = String) = ("a", 1, 2, unit = "s")
@@ -196,18 +196,18 @@ main = () {
 }
 == 3.8 err=4.12 A further position of the wrong type
 a : (..Int) = (1, "b")
-== 3.8 ok Patterns of data with further positions cover all lengths
+== 3.8 ok Patterns of a set with further positions cover all lengths
 length = (()) -> Int { 0 } & ((_ : Int, ..rest : Int)) -> Int { 1 + length(rest) }
 main = () {
 	a : (..Int) = (1, 2, 3)
 	{ length(a) == 3 } && { length(()) == 0 }
 	|> (#True()) { () } & (#False()) { panic("cover") }
 }
-== 3.8 err=4.7 Patterns of data with further positions leave a length out
+== 3.8 err=4.7 Patterns of a set with further positions leave a length out
 f = (xs : (..Int)) {
 	xs |> ((a, b)) { a + b } & (()) { 0 }
 }
-== 3.8 ok A pattern of data tells the lengths apart
+== 3.8 ok A set pattern tells the lengths apart
 kind = (xs : (..Int)) -> Int {
 	xs |> ((a, b)) { a + b } & (()) { 100 } & ((_, ..rest : Int)) { arrays.length(arrays.of(..rest)) + 200 }
 }
@@ -215,7 +215,7 @@ main = () {
 	{ kind((1, 2)) == 3 } && { kind(()) == 100 } && { kind((1, 2, 3)) == 202 } && { kind((5)) == 200 }
 	|> (#True()) { () } & (#False()) { panic("lengths") }
 }
-== 3.8 ok Data with further positions is told apart at run time
+== 3.8 ok A set with further positions is told apart at run time
 #P = (Int)
 name = (x : (..Int)) { "numbers" } & (x : String) { "text" } & (x : (a = Int)) { "labels" }
 	& (x : Array[Int]) { "array" } & (#P(n : Int)) { "nominal" }
@@ -230,7 +230,7 @@ main = () {
 	{ name((1, 2)) == "pair" } && { name(("a", "b", "c")) == "strings" } && { name(()) == "strings" }
 	|> (#True()) { () } & (#False()) { panic("values") }
 }
-== 4.8 err Data of any length cannot be told apart from other such data
+== 4.8 err A set of any length cannot be told apart from other such sets
 name = (x : (..Int)) { "numbers" } & (x : (..String)) { "strings" }
 == 3.9 ok The pipeline passes the left side as the first argument
 sub = (a : Int, b : Int) { a - b }
@@ -407,7 +407,7 @@ main = () { @twice(3) == 6 |> (#True()) { () } & (#False()) { panic("hygiene") }
 )
 helper = (n : Int) { n * 2 }
 twice = (e : #Syntax) { `{ helper(~e) } }
-== 4.1 ok An empty element makes the whole data type empty
+== 4.1 ok An empty element makes the whole set type empty
 f = (n : Int) { (n, panic("x")) }
 //: f : (Int) -> Never
 == 4.1 ok A smaller type is absorbed by a larger one
@@ -432,7 +432,7 @@ f = (a : Any) { a.name }
 f = (a : Any) { (..a) }
 == 4.7 err The values that no pattern takes remain
 f : (Any) -> Int = (n : Int) { n } & (_ : String) { 0 }
-== 4.7 err A data pattern does not take every value
+== 4.7 err A set pattern does not take every value
 f : (Any) -> Int = ((..)) { 0 }
 == 4.8 ok A value of which nothing is known is told apart when the program runs
 #Box = [A](A)
@@ -455,13 +455,13 @@ f : (Any) -> Int = (c : #Consumer[Int]) { 1 } & (_) { 0 }
 f = (x : Any) { x |> (#Consumer(g)) { g(1) } & (_) { 0 } }
 == 4.8 err A type parameter cannot be tested at run time
 f = [A](a : A, x : Any) { x |> (b : A) { b } & (_) { a } }
-== 4.2 ok A data right side creates a new type; any other right side is an alias
+== 4.2 ok A set on the right side creates a new type; any other right side is an alias
 #Meter = (Int)
 Num = Int
 a : Num = 3
 b = #Meter(a)
 //: b : #Meter
-== 4.2 err=4.12 A new type differs from the data inside it
+== 4.2 err=4.12 A new type differs from the set inside it
 #Meter = (Int)
 a : #Meter = 3
 == 4.2 err A type that is directly itself
@@ -470,7 +470,7 @@ T = T | Int
 T = [A] #None | (A, T[(A, A)])
 == 4.2 err The wrong number of type arguments
 a : Option = #None()
-== 4.2 ok An alias of a data type is identical to it
+== 4.2 ok An alias of a set type is identical to it
 Point = (Float, Float)
 x = (p : Point) { p }((1.0, 2.0))
 //: x : (Float, Float)
@@ -539,7 +539,7 @@ box = [A](x : A) {
 }
 x = box(1)
 //: x : Int
-== 4.2 err A nominal type that is not defined as data
+== 4.2 err A nominal type that is not defined as a set
 #Number = Int
 == 4.2 err=3.10 An alias has no constructor
 Point = (Float, Float)
@@ -547,7 +547,7 @@ p = Point(1.0, 2.0)
 == 4.3 ok Comparison continues to the innermost type
 a : Array[Array[#Some[#Some[Int]]]] = arrays.of(arrays.of(#Some(#Some(1))))
 b : Array[Array[Option[Option[Int]]]] = a
-== 4.3 ok Several types together can cover one data type
+== 4.3 ok Several types together can cover one set type
 f = (p : (Bool, Int)) -> { (#True, Int) | (#False, Int) } { p }
 == 4.3 ok Recursive types
 #Leaf = ()
@@ -784,7 +784,7 @@ f = (x : #A | #B) { x.k }
 //: f : (#A | #B) -> Int | String
 == 4.13 err One possibility lacks the key
 f = (x : Option[(Int)]) { x.0 }
-== 4.13 err The value is not data
+== 4.13 err The value is not a set
 a = (..1)
 == 4.14 ok A provided service is no longer required
 now = () <- (c : #Timer) { c.now() }

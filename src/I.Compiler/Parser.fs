@@ -316,7 +316,7 @@ let private restError (items: Choice<string option * 'a, 'b> list) =
             Some "Only items with a label can follow '..'."
         else None
 
-let private dataType: P<TypeX> =
+let private setType: P<TypeX> =
     let element =
         (sym ".." >>. typeSyntax |>> Choice2Of2) <|> (opt keyedName .>>. typeSyntax |>> Choice1Of2)
     position .>> sym "(" .>>. items ")" element
@@ -326,7 +326,7 @@ let private dataType: P<TypeX> =
         match restError found with
         | Some message -> reject "3.8" p message
         | None when hasDuplicates (List.choose fst elements) -> reject "3.8" p "A label is used more than once."
-        | None -> preturn (TypeX(p, TData(keys elements, rest)))
+        | None -> preturn (TypeX(p, TSet(keys elements, rest)))
 
 let private qualifier = attempt (lowerName .>> sym ".")
 
@@ -348,7 +348,7 @@ let private primaryType: P<TypeX> =
             match arguments with
             | None -> group
             | Some arguments -> TypeX(p, TApply(group, arguments)))
-    choice [ named; grouped; dataType ] <?> "a type"
+    choice [ named; grouped; setType ] <?> "a type"
 
 let private union: P<TypeX> =
     position .>>. sepBy1 primaryType (sym "|")
@@ -364,7 +364,7 @@ arrowRef.Value <-
     let requirements = sym "<-" >>. sym "(" >>. items ")" requirement
     let output =
         (position .>> startsArrow .>>. arrow |>> fun (p, a) -> TypeX(p, TFn [ a ])) <|> union
-    pipe4 dataType (opt requirements) (sym "->") output (fun input needs () output ->
+    pipe4 setType (opt requirements) (sym "->") output (fun input needs () output ->
         let needs = defaultArg needs []
         { Input = input
           Needs = needs |> List.choose (function Choice1Of2 t -> Some t | _ -> None)
@@ -386,8 +386,8 @@ resultTypeRef.Value <- typeWith true
 
 // ---- patterns ----
 
-/// The elements of a data pattern, after '(' and up to ')'. A branch also allows a guard.
-let private dataPattern (p: Pos) (guard: P<Expr option>) : P<Pattern * Expr option> =
+/// The elements of a set pattern, after '(' and up to ')'. A branch also allows a guard.
+let private setPattern (p: Pos) (guard: P<Expr option>) : P<Pattern * Expr option> =
     let element = opt keyedName .>>. pattern |>> Choice1Of2
     let collected =
         position
@@ -423,7 +423,7 @@ let private dataPattern (p: Pos) (guard: P<Expr option>) : P<Pattern * Expr opti
         | Some message -> reject "3.8" p message
         | None when hasDuplicates (List.choose fst subpatterns) -> reject "3.8" p "A label is used more than once."
         | None ->
-            let result = Pattern(p, PData(keys subpatterns, ignores, List.tryHead collected))
+            let result = Pattern(p, PSet(keys subpatterns, ignores, List.tryHead collected))
             if hasDuplicates (Ast.patNames result) then reject "3.10" p "A name is bound more than once in a pattern."
             else preturn (result, guard)
 
@@ -446,11 +446,11 @@ patternRef.Value <-
             | None, None -> Pattern(p, PWild)
     let constructed p =
         typeName .>>. (position .>> sym "(")
-        >>= fun (name, open') -> dataPattern open' noGuard |>> fun (q, _) -> Pattern(p, PCon(name, q))
+        >>= fun (name, open') -> setPattern open' noGuard |>> fun (q, _) -> Pattern(p, PCon(name, q))
     let qualified p =
         qualifier .>>. typeName .>>. (position .>> sym "(")
         >>= fun ((m, name), open') ->
-            dataPattern open' noGuard |>> fun (q, _) -> Pattern(p, PCon(m + "." + name, q))
+            setPattern open' noGuard |>> fun (q, _) -> Pattern(p, PCon(m + "." + name, q))
     position
     >>= fun p ->
         choice
@@ -461,7 +461,7 @@ patternRef.Value <-
               lowerName >>= fun n -> annotated p (Some n)
               wildcard >>= fun _ -> annotated p None
               constructed p
-              sym "(" >>. (dataPattern p noGuard |>> fst) ]
+              sym "(" >>. (setPattern p noGuard |>> fst) ]
         <?> "a pattern"
 
 // ---- statements and blocks ----
@@ -514,12 +514,12 @@ let private block: P<Expr> =
 
 // ---- expressions ----
 
-let private data (p: Pos) (elements: Item list) : P<Expr> =                            // [3.8]
+let private set (p: Pos) (elements: Item list) : P<Expr> =                            // [3.8]
     let labels = elements |> List.choose (function Field(l, _) -> Some l | _ -> None)
     if hasDuplicates labels then reject "3.8" p "A label is used more than once."
-    else preturn (Expr(p, Data elements))
+    else preturn (Expr(p, Set elements))
 
-let private dataElements: P<Item list> =
+let private setElements: P<Item list> =
     let element =
         choice
             [ sym ".." >>. expression |>> Spread
@@ -527,7 +527,7 @@ let private dataElements: P<Item list> =
               expression |>> Elem ]
     sym "(" >>. items ")" element
 
-let private dataLiteral: P<Expr> = position .>>. dataElements >>= fun (p, elements) -> data p elements
+let private setLiteral: P<Expr> = position .>>. setElements >>= fun (p, elements) -> set p elements
 
 let private branch: P<Branch> =
     let service = lowerName .>> sym ":" .>>. typeSyntax
@@ -535,7 +535,7 @@ let private branch: P<Branch> =
     let guard = opt (sym "?" >>. expression)
     let header =
         position .>> sym "("
-        >>= fun p -> pipe3 (dataPattern p guard) (opt services) (opt (sym "->" >>. resultType)) (fun (q, g) s r -> p, q, g, s, r)
+        >>= fun p -> pipe3 (setPattern p guard) (opt services) (opt (sym "->" >>. resultType)) (fun (q, g) s r -> p, q, g, s, r)
     header
     >>= fun (p, q, guard, services, result) ->
         let services = defaultArg services []
@@ -575,7 +575,7 @@ primaryRef.Value <-
         sym "`" >>. quoted 1 >>. primary .>> quoted -1 |>> fun t -> Expr(p, Quote t)
     let unquote p = insertion |>> fun e -> Expr(p, Unquote e)
     position
-    >>= fun p -> choice [ atom p; block; fn p; dataLiteral; invocation p; template p; unquote p ]
+    >>= fun p -> choice [ atom p; block; fn p; setLiteral; invocation p; template p; unquote p ]
     <?> "an expression"
 
 insertionRef.Value <-
@@ -587,7 +587,7 @@ insertionRef.Value <-
     followedBy (sym "~") >>. inside >>. sym "~" >>. quoted -1 >>. postfix .>> quoted 1
 
 postfixRef.Value <-
-    let call = position .>> sameLine .>>. dataElements >>= fun (p, elements) -> data p elements |>> fun d -> p, d
+    let call = position .>> sameLine .>>. setElements >>= fun (p, elements) -> set p elements |>> fun d -> p, d
     let index =
         let read =
             position >>= fun p ->
@@ -610,7 +610,7 @@ let private unary, private unaryRef = createParserForwardedToRef<Expr, State> ()
 unaryRef.Value <-
     let negation =
         quiet (position .>> sym "-") .>>. unary
-        |>> fun (p, e) -> Expr(p, Call(Expr(p, Var "%neg"), Expr(p, Data [ Elem e ])))
+        |>> fun (p, e) -> Expr(p, Call(Expr(p, Var "%neg"), Expr(p, Set [ Elem e ])))
     negation <|> postfix
 
 /// Rewrites a binary operator as a call. '&&' and '||' match on their left operand, so that they short-circuit.
@@ -620,15 +620,15 @@ let private binary (op: string) (p: Pos) (a: Expr) (b: Expr) : Expr =           
     | "||" ->
         // A leading '%' marks the built-in True and False, which user definitions cannot hide.
         let test name =
-            Pattern(p, PData([ KPos 0, Pattern(p, PCon(name, Pattern(p, PData([], false, None)))) ], false, None))
-        let constant name = Expr(p, Call(Expr(p, Var name), Expr(p, Data [])))
+            Pattern(p, PSet([ KPos 0, Pattern(p, PCon(name, Pattern(p, PSet([], false, None)))) ], false, None))
+        let constant name = Expr(p, Call(Expr(p, Var name), Expr(p, Set [])))
         let branch pattern body =
             { BPos = p; Pat = pattern; Guard = None; Services = []; Result = None; Body = body }
         let branches =
             if op = "&&" then [ branch (test "%True") b; branch (test "%False") (constant "%False") ]
             else [ branch (test "%True") (constant "%True"); branch (test "%False") b ]
-        Expr(p, Call(Expr(p, Fn([], branches)), Expr(p, Data [ Elem a ])))
-    | _ -> Expr(p, Call(Expr(p, Var op), Expr(p, Data [ Elem a; Elem b ])))
+        Expr(p, Call(Expr(p, Fn([], branches)), Expr(p, Set [ Elem a ])))
+    | _ -> Expr(p, Call(Expr(p, Var op), Expr(p, Set [ Elem a; Elem b ])))
 
 /// One of the operators, as a function of its operands.
 let private operator (ops: string list) : P<Expr -> Expr -> Expr> =
@@ -667,10 +667,10 @@ let private pipeline: P<Expr> =
         position .>> sym "|>" .>>. postfix
         |>> fun (p, right) left ->                                                     // [3.9]
             match right with
-            | Expr(_, Call(f, Expr(_, Data arguments))) -> p, f, Elem left :: arguments
+            | Expr(_, Call(f, Expr(_, Set arguments))) -> p, f, Elem left :: arguments
             | _ -> p, right, [ Elem left ]
     let apply left next =
-        next left |> fun (p, f, arguments) -> data p arguments |>> fun d -> Expr(p, Call(f, d))
+        next left |> fun (p, f, arguments) -> set p arguments |>> fun d -> Expr(p, Call(f, d))
     let rec rest left = (quiet step >>= fun next -> apply left next >>= rest) <|> preturn left
     disjunction >>= rest
 

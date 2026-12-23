@@ -27,7 +27,7 @@ let private generate (project: Project.Project) (output: string) : string =
     let version = Environment.Version
     let lines (format: 'a -> string) (items: 'a list) = String.Join("\n", List.map format items)
     let references =
-        [ typeof<I.Runtime.Data>.Assembly.Location; typeof<list<int>>.Assembly.Location ] @ project.References
+        [ typeof<I.Runtime.SetValue>.Assembly.Location; typeof<list<int>>.Assembly.Location ] @ project.References
     let reference (path: string) =
         $"""    <Reference Include="{escape (string (Path.GetFileNameWithoutExtension path))}" HintPath="{escape path}" />"""
     let package (name: string, packageVersion: string) =

@@ -26,7 +26,7 @@ type private Resolver(assembly: byte[]) =
             new PEReader(new MemoryStream((I.Compiler.Languages.TryImage name).Value))
         else
             let path =
-                if name = "I.Runtime" then typeof<I.Runtime.Data>.Assembly.Location
+                if name = "I.Runtime" then typeof<I.Runtime.SetValue>.Assembly.Location
                 elif name = "FSharp.Core" then typeof<list<int>>.Assembly.Location
                 else Path.Combine(framework, name + ".dll")
             if File.Exists path then new PEReader(File.OpenRead path) else null

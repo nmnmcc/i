@@ -262,7 +262,7 @@ let private weave
                             |> selfContained (builtinNames ())
                     if prefix.IsEmpty then [], []
                     else
-                        let checked' = checkStatements outer (expand prefix) (fun _ _ -> Expr(builtinPos, Data []))
+                        let checked' = checkStatements outer (expand prefix) (fun _ _ -> Expr(builtinPos, Set []))
                         let checker = Checker(checked'.Algebra, Facts())
                         let classes = Collections.Generic.Dictionary<string, Records.Record option>()
                         /// The class of a nominal type whose fields all have .NET types.
@@ -433,7 +433,7 @@ let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
       Entry = (if definesMain then Some(linked[root].Rename "main", linked[hostModule].Rename "run") else None)
       Resolve = (match linked.TryFind root with Some m -> m.Resolve | None -> id) }
 
-let private unitValue = Expr(builtinPos, Data [])
+let private unitValue = Expr(builtinPos, Set [])
 
 /// Running a program calls 'std/host.run(main)' [5.1]. The parameter of 'run' states what 'main' can be: what it
 /// returns, and which services it can need.
@@ -464,7 +464,7 @@ let private entry (program: Program) (scope: Env) (checker: Checker) : Expr =
                 fail $"'main' cannot need {algebra.Show service}. The host provides only {offered}."
             | None -> ()
         | _ -> fail $"'main' must have the type () -> () or () -> Int, but it is {algebra.Show t}."
-        Expr(builtinPos, Call(Expr(builtinPos, Var run), Expr(builtinPos, Data [ Elem(Expr(builtinPos, Var main)) ])))
+        Expr(builtinPos, Call(Expr(builtinPos, Var run), Expr(builtinPos, Set [ Elem(Expr(builtinPos, Var main)) ])))
 
 let private build (outer: Source list) (sources: Source list) =
     let outer = outer |> List.map (fun s -> Parser.parseFile -3 s.Text)
@@ -515,7 +515,7 @@ let write (directory: string) (name: string) (image: byte[]) (references: string
     let path = Path.Combine(directory, name + ".dll")
     File.WriteAllBytes(path, image)
     let libraries =
-        [ typeof<I.Runtime.Data>.Assembly.Location
+        [ typeof<I.Runtime.SetValue>.Assembly.Location
           typeof<list<int>>.Assembly.Location ]
     writeGenerated directory image
     for file in libraries @ references do

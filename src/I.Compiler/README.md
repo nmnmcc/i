@@ -11,7 +11,7 @@
 | [`Interop.fs`](Interop.fs) | conversions between i types and .NET types |
 | [`Check.fs`](Check.fs) | names, types, and needs |
 | [`Emit.fs`](Emit.fs) | IL generation |
-| [`Macro.fs`](Macro.fs) | syntax as data, and expansion |
+| [`Macro.fs`](Macro.fs) | syntax as values, and expansion |
 | [`Compiler.fs`](Compiler.fs) | the pipeline that joins them |
 | [`../../std`](../../std) | the standard library, which is built into the compiler |
 
@@ -20,7 +20,7 @@ reach outside (macros and .NET).
 
 ## 1. Parsing a language without keywords
 
-The tree has very few kinds of expression: literal, name, data, call, function, block, key access, and
+The tree has very few kinds of expression: literal, name, set, call, function, block, key access, and
 `<-`. Operators, `&&`, `||`, and `|>` are turned into calls by the parser, so no later stage knows they exist. That
 is the cheapest possible place to remove a feature.
 
@@ -37,10 +37,10 @@ continues the line above, and a line that starts with `(` begins something new. 
 that this takes in its user state, and every token parser asks `lineEnds` before it reads. The rule is in one place,
 and you can predict it without reading it.
 
-**Two places need lookahead.** Without keywords, `(a, b)` might be data or the start of a function:
+**Two places need lookahead.** Without keywords, `(a, b)` might be a set or the start of a function:
 
 ```i
-(x, y)              // data
+(x, y)              // a set
 (x, y) { x }        // a function
 ```
 
@@ -55,8 +55,8 @@ an expression.
 ```fsharp
 type Ty =
     | Atom of string                       // Int, Float, String
-    | Con of Def option * Key list * Ty list   // data, made by a constructor or not
-    | Variadic of Key list * Ty list * Ty  // data with any number of further positions
+    | Con of Def option * Key list * Ty list   // a set, made by a constructor or not
+    | Variadic of Key list * Ty list * Ty  // a set with any number of further positions
     | ArrayOf of Ty
     | Union of Ty list                     // Union [] is Never
     | FunctionType of Var list * Signature list
@@ -69,7 +69,7 @@ Everything the checker asks is one of a few set questions.
 
 ### Is A a subset of B? (`Fits`)
 
-For `Int` or `String` it is membership. For data it is subtle. Consider pairs:
+For `Int` or `String` it is membership. For sets it is subtle. Consider pairs:
 
 > Does `(Bool, Bool)` fit `(#True, Bool) | (#False, Bool)`?
 
@@ -122,7 +122,7 @@ Expr(e, environment, hint) : type * needs
 ```
 
 It returns a type and what evaluating the expression requires. The `hint` is what the context expects. It flows
-downward only, and it is only ever used to type a function or data that could not type itself. This is
+downward only, and it is only ever used to type a function or a set that could not type itself. This is
 **bidirectional checking**, and it is why most programs need few annotations while error messages stay local.
 
 ### Where an input type comes from
@@ -184,15 +184,15 @@ every value is an `object` (see the [runtime](../I.Runtime/README.md)).
 | a call of a definition by its name | a direct call of a method that has one parameter for each argument |
 | a tail call of a definition to itself | assignments to the parameters and a jump, so it is a loop |
 | any other call in tail position | `tail.`, so loops written as recursion use no stack |
-| a call of a constructor | the data value, allocated in place |
+| a call of a constructor | the set, allocated in place |
 | `e <- s` | a new services list, used while emitting `e` |
 
 The second row matters most: it is how i spells `if` and `match`, so it must cost nothing extra.
 
-The fourth row is why the arguments of a call are usually not a data value at run time, although in the language they
+The fourth row is why the arguments of a call are usually not a set at run time, although in the language they
 are one. A definition whose branches all take the same number of positional arguments gets a method such as
 `sum(object n, object total, Services services)`. The class still overrides `Invoke`, for the places that pass the
-function as a value: it unpacks the data value and calls the method. For up to three arguments, `Function` also has
+function as a value: it unpacks the set and calls the method. For up to three arguments, `Function` also has
 `Apply0` to `Apply3`, so that calling an unknown function allocates nothing either.
 
 Definitions at the top level are evaluated once, so they are static fields, and their methods are static. Only
@@ -222,7 +222,7 @@ unless = (condition : #Syntax, body : #Syntax) {
 
 Three steps make this work.
 
-1. **Syntax is data.** `encode` and `decode` translate between the F# syntax tree and `#Syntax(kind, text,
+1. **Syntax is a value.** `encode` and `decode` translate between the F# syntax tree and `#Syntax(kind, text,
    children)` by reflection over the types in `Syntax.fs`. A new node in the tree is visible to macros without any
    further code.
 2. **A template is construction.** `` `{ ... } `` is rewritten into nested calls of the `#Syntax` constructor, with
@@ -239,7 +239,7 @@ i has no member access to .NET. A program writes C# or F# in a region (Section 6
 region are names of the program. The method signatures are the whole declaration: [`Interop.fs`](Interop.fs) maps
 each .NET type to a shape and each shape to a conversion, and `Emit` generates a `Function` class around the method,
 so it is a value like any other function. In the other direction, the i functions that a region calls are converted
-to delegates, and nominal data types to the classes that [`Records.fs`](Records.fs) declares.
+to delegates, and nominal set types to the classes that [`Records.fs`](Records.fs) declares.
 
 ## The pipeline
 

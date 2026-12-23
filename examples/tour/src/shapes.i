@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Data, and functions with one branch for each kind of it.
+// Sets, and functions with one branch for each kind of it.
 
 (#Circle(..), #Rectangle(..), Shape, area)
 

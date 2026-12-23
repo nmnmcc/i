@@ -21,11 +21,11 @@ let references (program: string list) : string list =
                      |> List.exists (fun p -> name.StartsWith(p, StringComparison.Ordinal)) then
                       yield path ]
         | _ -> []
-    platform @ [ typeof<I.Runtime.Data>.Assembly.Location; typeof<list<int>>.Assembly.Location ] @ program
+    platform @ [ typeof<I.Runtime.SetValue>.Assembly.Location; typeof<list<int>>.Assembly.Location ] @ program
 
 /// The builds of the assemblies that decide what a region compiles to.
 let private generator =
-    [ typeof<Compiled>.Assembly; typeof<I.Runtime.Data>.Assembly; Assembly.GetExecutingAssembly() ]
+    [ typeof<Compiled>.Assembly; typeof<I.Runtime.SetValue>.Assembly; Assembly.GetExecutingAssembly() ]
     |> List.map (fun a -> string a.ManifestModule.ModuleVersionId)
 
 /// A name for all that decides the content of a region, so that equal regions have equal names.

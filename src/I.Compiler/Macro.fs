@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/// Section 7 of SPEC.md: syntax as data, templates, and macro expansion. Expansion precedes type checking.
+/// Section 7 of SPEC.md: syntax as values, templates, and macro expansion. Expansion precedes type checking.
 module I.Compiler.Macro
 
 // The F# reflection functions represent None as null, so this file cannot satisfy the nullness checker.
@@ -172,8 +172,8 @@ let rec private build (lower: Expr -> Expr) (pos: Pos) (s: Syntax) : Expr =
     | Node(kind, text, kids) ->
         let literal (v: string) = Elem(Expr(pos, Lit(LStr v)))
         let items = [ for k in kids -> Elem(build lower pos k) ]
-        let kids = Expr(pos, Call(Expr(pos, Var "%array"), Expr(pos, Data items)))
-        Expr(pos, Call(Expr(pos, Var "%Syntax"), Expr(pos, Data [ literal kind; literal text; Elem kids ])))
+        let kids = Expr(pos, Call(Expr(pos, Var "%array"), Expr(pos, Set items)))
+        Expr(pos, Call(Expr(pos, Var "%Syntax"), Expr(pos, Set [ literal kind; literal text; Elem kids ])))
 
 // ---- a walk over the tree ----
 
@@ -190,8 +190,8 @@ let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
             | Var _
             | External _
             | Bind _ -> node
-            | Data items ->
-                Node.Data(items |> List.map (function
+            | Set items ->
+                Node.Set(items |> List.map (function
                     | Elem x -> Elem(go x)
                     | Field(l, x) -> Field(l, go x)
                     | Spread x -> Spread(go x)))
@@ -219,8 +219,8 @@ and private mapPattern f (Pattern(at, node) as p) =
     match node with
     | PInsert x -> Pattern(at, PInsert(map f x))
     | PCon(name, q) -> Pattern(at, PCon(name, mapPattern f q))
-    | PData(subs, more, rest) ->
-        Pattern(at, PData([ for k, q in subs -> k, mapPattern f q ], more, Option.map (mapPattern f) rest))
+    | PSet(subs, more, rest) ->
+        Pattern(at, PSet([ for k, q in subs -> k, mapPattern f q ], more, Option.map (mapPattern f) rest))
     | _ -> p
 
 /// Replaces each template with the expression that constructs its syntax.
@@ -240,13 +240,13 @@ let private syntaxShape = I.Runtime.Shape.Get(3, "#Syntax", 3, "")
 
 let rec private toValue (s: Syntax) : obj =
     match s with
-    | Node(kind, text, kids) -> box (I.Runtime.Data(syntaxShape, [| box kind; box text; box [| for k in kids -> toValue k |] |]))
+    | Node(kind, text, kids) -> box (I.Runtime.SetValue(syntaxShape, [| box kind; box text; box [| for k in kids -> toValue k |] |]))
     | Insert _ -> failwith "Syntax values have no insertions."
 
 let rec private ofValue (serial: int) (value: obj) : Syntax =
-    let data = value :?> I.Runtime.Data
-    let text = (data.Fields[1] :?> string).Replace(Fresh, "#" + string serial)
-    Node(data.Fields[0] :?> string, text, [ for k in (data.Fields[2] :?> obj[]) -> ofValue serial k ])
+    let node = value :?> I.Runtime.SetValue
+    let text = (node.Fields[1] :?> string).Replace(Fresh, "#" + string serial)
+    Node(node.Fields[0] :?> string, text, [ for k in (node.Fields[2] :?> obj[]) -> ofValue serial k ])
 
 /// Checks the properties that the parser guarantees and that later passes rely on.
 let rec private validate (pos: Pos) (e: Expr) =
@@ -259,11 +259,11 @@ let rec private validate (pos: Pos) (e: Expr) =
         if branches.IsEmpty then invalid ()
         for b in branches do
             match b.Pat with
-            | Pattern(_, PData _) -> ()
+            | Pattern(_, PSet _) -> ()
             | _ -> invalid ()
     | Call(_, argument) ->
         match argument with
-        | Expr(_, Data _) -> ()
+        | Expr(_, Set _) -> ()
         | _ -> invalid ()
     | _ -> ()
     List.iter (validate pos) (Ast.children e)
@@ -326,8 +326,8 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
             let parameters = [ for i in 0 .. arity - 1 -> $"p#{i}" ]
             let pattern =
                 let elements = [ for i, n in List.indexed parameters -> KPos i, Pattern(pos, PAnn(Some n, syntax)) ]
-                Pattern(pos, PData(elements, false, None))
-            let arguments = Expr(pos, Data [ for n in parameters -> Elem(Expr(pos, Var n)) ])
+                Pattern(pos, PSet(elements, false, None))
+            let arguments = Expr(pos, Set [ for n in parameters -> Elem(Expr(pos, Var n)) ])
             let body = Expr(pos, Call(Expr(pos, Var name), arguments))
             let branch =
                 { BPos = pos; Pat = pattern; Guard = None; Services = []; Result = Some syntax; Body = Expr(pos, Block([], body)) }
@@ -346,7 +346,7 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
         let values = [| for a in arguments -> toValue (encode (box a) typeof<Expr>) |]
         let shape = I.Runtime.Shape.Get(0, "", values.Length, "")
         let result =
-            try f.Invoke(I.Runtime.Data(shape, values), null)
+            try f.Invoke(I.Runtime.SetValue(shape, values), null)
             with e -> fail "7.1" pos $"The macro '{name}' failed: {e.Message}"
         serial <- serial + 1
         let expression =

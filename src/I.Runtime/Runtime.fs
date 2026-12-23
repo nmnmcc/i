@@ -22,12 +22,12 @@ module internal Boxing =
     /// Boxes a value. i values are never null.
     let inline boxed (value: 'T) : obj = nonNull (box value)
 
-/// The constructor and keys of a data value. Shapes are interned, so equal shapes are the same object.
+/// The constructor and keys of a set. Shapes are interned, so equal shapes are the same object.
 [<Sealed; AllowNullLiteral>]
 type Shape private (constructorId: int, name: string, positions: int, labels: string[]) =
     static let shapes = ConcurrentDictionary<struct (int * int * string), Shape>()
 
-    /// Zero for plain data.
+    /// Zero for a plain set.
     member _.ConstructorId = constructorId
     member _.Name = name
     /// The number of positional elements.
@@ -46,9 +46,9 @@ type Shape private (constructorId: int, name: string, positions: int, labels: st
                 let labels = if labels = "" then [||] else labels.Split '\n'
                 Shape(constructorId, name, positions, labels))
 
-/// A data value. Data is immutable.
+/// A set value. It is immutable.
 [<Sealed>]
-type Data(shape: Shape, fields: obj[]) =
+type SetValue(shape: Shape, fields: obj[]) =
     member _.Shape = shape
     member _.Fields = fields
 
@@ -65,23 +65,23 @@ type Services(constructorId: int, value: obj, next: Services) =
         if isNull s then raise (ProgramStoppedException "A required service is missing.")
         s.Value
 
-    /// Adds each element of a data value as a service.
-    static member Provide(services: Services, given: Data) : Services =
+    /// Adds each element of a set as a service.
+    static member Provide(services: Services, given: SetValue) : Services =
         let mutable result = services
         for field in given.Fields do
-            result <- Services((field :?> Data).Shape.ConstructorId, field, result)
+            result <- Services((field :?> SetValue).Shape.ConstructorId, field, result)
         result
 
 module private Arguments =
     let private shapes = Array.init 4 (fun n -> Shape.Get(0, "", n, ""))
 
-    let pack (values: obj[]) = Data(shapes[values.Length], values)
+    let pack (values: obj[]) = SetValue(shapes[values.Length], values)
 
-/// A function value. A call passes the services of the caller, and either the arguments as one data value, or, for
-/// up to three positional arguments, the arguments themselves, which avoids the data value.
+/// A function value. A call passes the services of the caller, and either the arguments as one set, or, for
+/// up to three positional arguments, the arguments themselves, which avoids the set.
 [<AbstractClass>]
 type Function() =
-    abstract Invoke: arguments: Data * services: Services -> obj
+    abstract Invoke: arguments: SetValue * services: Services -> obj
 
     abstract Apply0: services: Services -> obj
     default this.Apply0 services = this.Invoke(Arguments.pack [||], services)
@@ -95,40 +95,40 @@ type Function() =
     abstract Apply3: a: obj * b: obj * c: obj * services: Services -> obj
     default this.Apply3(a, b, c, services) = this.Invoke(Arguments.pack [| a; b; c |], services)
 
-type private Lambda(body: Func<Data, Services, obj>) =
+type private Lambda(body: Func<SetValue, Services, obj>) =
     inherit Function()
     override _.Invoke(arguments, services) = body.Invoke(arguments, services)
 
 type private Constructor(shape: Shape) =
     inherit Function()
-    override _.Invoke(arguments, _) = boxed (Data(shape, arguments.Fields))
+    override _.Invoke(arguments, _) = boxed (SetValue(shape, arguments.Fields))
 
 type private ArrayOfPositions() =
     inherit Function()
     override _.Invoke(arguments, _) = boxed (Array.sub arguments.Fields 0 arguments.Shape.Positions)
 
-/// Builds a data value that contains spread values.
+/// Builds a set that contains spread values.
 [<Sealed>]
-type DataBuilder() =
+type SetBuilder() =
     let positional = Collections.Generic.List<obj>()
     let labeled = Collections.Generic.SortedDictionary<string, obj>(StringComparer.Ordinal)
 
     member _.Add(value: obj) = positional.Add value
     member _.AddLabel(label: string, value: obj) = labeled[label] <- value
 
-    /// Adds the keys of data, or the elements of an array at the next positions.
+    /// Adds the keys of a set, or the elements of an array at the next positions.
     member _.Spread(value: obj) =
         match value with
         | :? (obj[]) as items -> positional.AddRange items
         | _ ->
-            let data = value :?> Data
-            let shape = data.Shape
-            for i in 0 .. shape.Positions - 1 do positional.Add data.Fields[i]
-            for i in 0 .. shape.Labels.Length - 1 do labeled[shape.Labels[i]] <- data.Fields[shape.Positions + i]
+            let other = value :?> SetValue
+            let shape = other.Shape
+            for i in 0 .. shape.Positions - 1 do positional.Add other.Fields[i]
+            for i in 0 .. shape.Labels.Length - 1 do labeled[shape.Labels[i]] <- other.Fields[shape.Positions + i]
 
-    member _.Build() : Data =
+    member _.Build() : SetValue =
         let shape = Shape.Get(0, "", positional.Count, String.Join("\n", labeled.Keys))
-        Data(shape, Array.append (positional.ToArray()) (Seq.toArray labeled.Values))
+        SetValue(shape, Array.append (positional.ToArray()) (Seq.toArray labeled.Values))
 
 /// Operations that compiled code calls directly.
 [<AbstractClass; Sealed>]
@@ -138,9 +138,9 @@ type Operations private () =
     /// The constructor IDs of the predefined types. The compiler uses the same numbers.
     static let trueShape = Shape.Get(1, "#True", 0, "")
     static let falseShape = Shape.Get(2, "#False", 0, "")
-    static let trueValue = boxed (Data(trueShape, [||]))
-    static let falseValue = boxed (Data(falseShape, [||]))
-    static let unitValue = boxed (Data(Shape.Get(0, "", 0, ""), [||]))
+    static let trueValue = boxed (SetValue(trueShape, [||]))
+    static let falseValue = boxed (SetValue(falseShape, [||]))
+    static let unitValue = boxed (SetValue(Shape.Get(0, "", 0, ""), [||]))
 
     static member True = trueValue
     static member False = falseValue
@@ -150,7 +150,7 @@ type Operations private () =
         if value >= -256L && value < 1024L then smallIntegers[int value + 256] else boxed value
 
     static member Bool(value: bool) : obj = if value then trueValue else falseValue
-    static member IsTrue(value: obj) : bool = (value :?> Data).Shape.ConstructorId = 1
+    static member IsTrue(value: obj) : bool = (value :?> SetValue).Shape.ConstructorId = 1
 
     static member Add(a: obj, b: obj) : obj =
         match a with
@@ -238,7 +238,7 @@ type Operations private () =
         while equal && pending.Count > 0 do
             let struct (x, y) = pending.Pop()
             match x, y with
-            | (:? Data as p), (:? Data as q) ->
+            | (:? SetValue as p), (:? SetValue as q) ->
                 if p.Shape <> q.Shape then equal <- false
                 else for i in p.Fields.Length - 1 .. -1 .. 0 do pending.Push(struct (p.Fields[i], q.Fields[i]))
             | (:? (obj[]) as p), (:? (obj[]) as q) ->
@@ -271,7 +271,7 @@ type Operations private () =
             // Zero and negative zero are equal.
             | :? double as d -> add (if d = 0.0 then 0UL else uint64 (BitConverter.DoubleToInt64Bits d))
             | :? string as s -> text s
-            | :? Data as d ->
+            | :? SetValue as d ->
                 add (uint64 d.Shape.ConstructorId)
                 add (uint64 d.Shape.Positions)
                 for label in d.Shape.Labels do text label
@@ -286,45 +286,45 @@ type Operations private () =
     static member NotEqual(a: obj, b: obj) : obj = Operations.Bool(not (Operations.AreEqual(a, b)))
     static member Concat(a: obj, b: obj) : obj = boxed (String.Concat(a :?> string, b :?> string))
 
-    static member Position(value: obj, index: int) : obj = (value :?> Data).Fields[index]
+    static member Position(value: obj, index: int) : obj = (value :?> SetValue).Fields[index]
 
     static member Label(value: obj, label: string) : obj =
-        let data = value :?> Data
+        let data = value :?> SetValue
         data.Fields[data.Shape.Positions + data.Shape.IndexOfLabel label]
 
-    /// Matches a data pattern that ends with '..'.
+    /// Matches a set pattern that ends with '..'.
     static member HasKeys(value: obj, constructorId: int, positions: int, labels: string) : bool =
         match value with
-        | :? Data as d ->
+        | :? SetValue as d ->
             d.Shape.ConstructorId = constructorId
             && d.Shape.Positions >= positions
             && (labels = "" || labels.Split '\n' |> Array.forall (fun l -> d.Shape.IndexOfLabel l >= 0))
         | _ -> false
 
-    /// Whether a value is plain data with these labels and, if 'exact', this number of positions, or else at least it.
-    static member IsData(value: obj, positions: int, labels: string, exact: bool) : bool =
+    /// Whether a value is a plain set with these labels and, if 'exact', this number of positions, or else at least it.
+    static member IsSet(value: obj, positions: int, labels: string, exact: bool) : bool =
         match value with
-        | :? Data as d ->
+        | :? SetValue as d ->
             d.Shape.ConstructorId = 0
             && (if exact then d.Shape.Positions = positions else d.Shape.Positions >= positions)
             && String.Join("\n", d.Shape.Labels) = labels
         | _ -> false
 
-    /// The positions of data from 'first' on, as an array.
+    /// The positions of a set from 'first' on, as an array.
     static member ArrayFrom(value: obj, first: int) : obj =
-        let data = value :?> Data
+        let data = value :?> SetValue
         boxed (Array.sub data.Fields first (data.Shape.Positions - first))
 
-    /// The positions of data from 'first' on, as data.
+    /// The positions of a set from 'first' on, as a set.
     static member Rest(value: obj, first: int) : obj =
-        let data = value :?> Data
+        let data = value :?> SetValue
         if first = 0 && data.Shape.Labels.Length = 0 then value
         else
             let items = Array.sub data.Fields first (data.Shape.Positions - first)
-            boxed (Data(Shape.Get(0, "", items.Length, ""), items))
+            boxed (SetValue(Shape.Get(0, "", items.Length, ""), items))
 
-    /// Whether every value of data with positions passes a test.
-    static member All(value: obj, test: Func<obj, bool>) : bool = Array.forall test.Invoke (value :?> Data).Fields
+    /// Whether every value of a set with positions passes a test.
+    static member All(value: obj, test: Func<obj, bool>) : bool = Array.forall test.Invoke (value :?> SetValue).Fields
 
     /// Whether every element of an array passes a test.
     static member AllElements(value: obj, test: Func<obj, bool>) : bool = Array.forall test.Invoke (value :?> obj[])
@@ -351,7 +351,7 @@ type Conversions =
         match value with
         | :? int64 as n when target <> typeof<int64> -> Convert.ChangeType(n, target, Globalization.CultureInfo.InvariantCulture)
         | :? double as d when target = typeof<single> -> boxed (single d)
-        | :? Data as d when target = typeof<bool> -> boxed (d.Shape.ConstructorId = 1)
+        | :? SetValue as d when target = typeof<bool> -> boxed (d.Shape.ConstructorId = 1)
         | :? (obj[]) as items when target.IsSZArray ->
             let inner = nonNull (target.GetElementType())
             let result = Array.CreateInstance(inner, items.Length)
@@ -450,7 +450,7 @@ module private Show =
         let result = StringBuilder()
         let pending = Collections.Generic.Stack<Part>()
         pending.Push(Value root)
-        /// Pushes the elements of data or of an array, so that they are written in order.
+        /// Pushes the elements of a set or of an array, so that they are written in order.
         let enclose (opening: string) (closing: string) (count: int) (label: int -> string) (element: int -> obj) =
             pending.Push(Text closing)
             for i in count - 1 .. -1 .. 0 do
@@ -470,7 +470,7 @@ module private Show =
                     if Double.IsFinite d && text.IndexOfAny([| '.'; 'E' |]) < 0 then result.Append ".0" |> ignore
                 | :? string as s -> result.Append(escape s) |> ignore
                 | :? (obj[]) as items -> enclose "[" "]" items.Length (fun _ -> "") (fun i -> items[i])
-                | :? Data as data ->
+                | :? SetValue as data ->
                     let shape = data.Shape
                     let label i = if i < shape.Positions then "" else shape.Labels[i - shape.Positions] + " = "
                     enclose (shape.Name + "(") ")" shape.Count label (fun i -> data.Fields[i])
@@ -481,7 +481,7 @@ module private Show =
 [<AbstractClass; Sealed>]
 type Runtime private () =
     static member Panic() : Function =
-        Lambda(Func<Data, Services, obj>(fun a _ -> Operations.Panic(a.Fields[0] :?> string)))
+        Lambda(Func<SetValue, Services, obj>(fun a _ -> Operations.Panic(a.Fields[0] :?> string)))
 
     static member Show(value: obj) : string = Show.value value
 

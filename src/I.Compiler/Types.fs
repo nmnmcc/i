@@ -18,7 +18,7 @@ type Def =
       mutable Params: Var list
       /// The number of leading parameters that come from enclosing functions. Uses of the name supply them.
       mutable Captured: int
-      /// The right side is a data type, so the definition creates a new type and a constructor [4.2].
+      /// The right side is a set type, so the definition creates a new type and a constructor [4.2].
       mutable IsNominal: bool
       mutable Body: Ty option
       /// The keys of a nominal type in the order of the definition. 'Body' has them sorted.
@@ -83,9 +83,9 @@ and Ty =
     | Atom of string
     /// A .NET type [6.3].
     | Foreign of string
-    /// A data value: the constructor (none for plain data), the sorted keys, and the type of each element.
+    /// A set: the constructor (none for a plain set), the sorted keys, and the type of each element.
     | Con of Def option * Key list * Ty list
-    /// Plain data with these keys and any number of further positions, each in the last type, which is not empty.
+    /// A plain set with these keys and any number of further positions, each in the last type, which is not empty.
     | Variadic of Key list * Ty list * Ty
     /// A named type with arguments, not yet expanded.
     | App of Def * Ty list
@@ -116,19 +116,19 @@ module TypeConstructors =
     let noNeed = { Services = []; Variables = Set.empty }
     let needOf (services: seq<Def * Ty>) (variables: Set<Var>) =
         { Services = services |> Seq.sortBy fst |> List.ofSeq; Variables = variables }
-    let data keys parts = Con(None, keys, parts)
+    let plainSet keys parts = Con(None, keys, parts)
 
     let positionCount (keys: Key list) = keys |> List.sumBy (function KPos _ -> 1 | KLab _ -> 0)
     let labelsOf (keys: Key list) = keys |> List.choose (function KLab l -> Some l | KPos _ -> None)
 
-    /// The data type with 'count' positions that a variadic type includes [4.1].
+    /// The set type with 'count' positions that a variadic type includes [4.1].
     let expand (keys: Key list) (parts: Ty list) (element: Ty) (count: int) : Key list * Ty list =
         let fixedCount = positionCount keys
         let positions, labels = List.splitAt fixedCount parts
         [ for i in 0 .. count - 1 -> KPos i ] @ List.skip fixedCount keys,
         positions @ List.replicate (count - fixedCount) element @ labels
 
-    /// The types of a plain data member at these keys, if it has values with exactly them.
+    /// The types of a plain set member at these keys, if it has values with exactly them.
     let partsAt (keys: Key list) (member': Ty) : Ty list option =
         match member' with
         | Con(None, own, parts) when own = keys -> Some parts
@@ -136,7 +136,7 @@ module TypeConstructors =
             Some(snd (expand own parts element (positionCount keys)))
         | _ -> None
 
-    /// The type of a data member at a key, if every value of the member has the key.
+    /// The type of a set member at a key, if every value of the member has the key.
     let partAt (key: Key) (member': Ty) : Ty option =
         let at keys parts = List.tryFindIndex ((=) key) keys |> Option.map (fun i -> List.item i parts)
         match member' with
@@ -144,14 +144,14 @@ module TypeConstructors =
         | Variadic(keys, parts, _) -> at keys parts
         | _ -> None
 
-    /// The type of a data member at a key that it has, or can have as a further position.
+    /// The type of a set member at a key that it has, or can have as a further position.
     let typeAt (key: Key) (member': Ty) : Ty =
         match partAt key member', member' with
         | Some t, _ -> t
         | None, Variadic(_, _, element) -> element
         | _ -> never
 
-    /// The types of the positions of a data member from 'first' on.
+    /// The types of the positions of a set member from 'first' on.
     let positionsFrom (first: int) (member': Ty) : Ty list =
         let from keys parts =
             [ for k, t in List.zip keys parts do
@@ -211,7 +211,7 @@ type Algebra(holds: string -> Ty -> bool) =
             | Atom _
             | Foreign _ -> t
 
-    /// Data with these keys and any number of further positions in 'element'.
+    /// A set with these keys and any number of further positions in 'element'.
     member x.VariadicOf(keys: Key list, parts: Ty list, element: Ty) : Ty =
         if x.IsEmpty element then Con(None, keys, parts) else Variadic(keys, parts, element)
 
@@ -251,7 +251,7 @@ type Algebra(holds: string -> Ty -> bool) =
             | Variadic(_, parts, _) -> parts |> List.exists (fun p -> x.IsEmptyIn(p, seen))
             | _ -> false
 
-    /// Whether the parameters occur only in data and arrays, where a larger argument gives a larger type.
+    /// Whether the parameters occur only in sets and arrays, where a larger argument gives a larger type.
     member private x.Covariant(t: Ty, parameters: Set<Var>, seen: HashSet<Ty>) : bool =
         Set.intersect (typeVars t) parameters |> Set.isEmpty
         || not (seen.Add t)
@@ -275,7 +275,7 @@ type Algebra(holds: string -> Ty -> bool) =
             let top = Map [ for v in d.Params -> v, TypeArgument Top ]
             keys,
             [ for part in parts -> if x.Covariant(part, parameters, HashSet()) then x.Subst top part else Top ]
-        | _ -> invalidArg "d" "A constructed type has no data."
+        | _ -> invalidArg "d" "A constructed type has no set."
 
     /// Determines whether a value alone shows if it is in t [4.8].
     member x.IsTestable(t: Ty) : bool = x.IsTestableIn(t, HashSet())
@@ -377,7 +377,7 @@ type Algebra(holds: string -> Ty -> bool) =
                     | Variadic _ when d.IsNone -> partsAt keys b
                     | _ -> None)
             x.Covered(parts, rows, trail)
-        // The numbers of positions up to the longest fixed part are checked one by one. Above it, the data must be
+        // The numbers of positions up to the longest fixed part are checked one by one. Above it, the set must be
         // covered by variadic types that hold every further element.
         | Variadic(keys, parts, element) ->
             let tails =
@@ -446,7 +446,7 @@ type Algebra(holds: string -> Ty -> bool) =
             | _ when x.IsEmpty t || result.Exists(fun o -> x.Fits(t, o)) -> ()
             | _ ->
                 result.RemoveAll(fun o -> x.Fits(o, t)) |> ignore
-                // Two plain data types that differ at only one key become one type.
+                // Two plain set types that differ at only one key become one type.
                 let merged =
                     match t with
                     | Con(None, keys, parts) ->

@@ -5,7 +5,7 @@ subset, and prints the value of each form that has one.
 
 ## What it demonstrates
 
-- **Data as unions.** A Scheme value is one of several nominal types, and the compiler checks that the functions that
+- **Values as unions.** A Scheme value is one of several nominal types, and the compiler checks that the functions that
   describe errors handle every case.
 - **Functions as branches.** The evaluator recognizes special forms by matching the shape of a list, with guards where
   the shape is not enough.
@@ -23,7 +23,7 @@ subset, and prints the value of each form that has one.
 | [`main`](src/main.i) | runs each program on a new machine and prints the results |
 | [`programs`](src/programs.i) | the Scheme programs |
 | [`values`](src/values.i) | Scheme values, errors, and conversion between Scheme lists and i lists |
-| [`reader`](src/reader.i) | source text to tokens, and tokens to data |
+| [`reader`](src/reader.i) | source text to tokens, and tokens to values |
 | [`syntax`](src/syntax.i) | the shapes of special forms, `define`, and `let` |
 | [`evaluator`](src/evaluator.i) | special forms and the application of procedures |
 | [`builtins`](src/builtins.i) | the primitive procedures |

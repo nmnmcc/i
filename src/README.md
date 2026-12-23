@@ -10,7 +10,7 @@ as `[4.3]` in the source code means Section 4.3 of the specification.
 
 ## The language in one page
 
-A program is data and functions.
+A program is sets and functions.
 
 ```i
 #Circle = (radius = Float)
@@ -118,8 +118,8 @@ Follow `area` through the pipeline:
 
    ```csharp
    static object area(object a, Services services) {
-       if (a is Data { Shape: CircleShape } c) { object r = Label(c, "radius"); return ...; }
-       if (a is Data { Shape: SquareShape } s) { object x = Label(s, "side");   return ...; }
+       if (a is SetValue { Shape: CircleShape } c) { object r = Label(c, "radius"); return ...; }
+       if (a is SetValue { Shape: SquareShape } s) { object x = Label(s, "side");   return ...; }
        throw NoMatch();   // unreachable: the checker proved that the branches are exhaustive
    }
    ```

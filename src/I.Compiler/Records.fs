@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/// The .NET classes that stand for nominal data types in foreign regions [6.4]. Every region of a program refers
+/// The .NET classes that stand for nominal set types in foreign regions [6.4]. Every region of a program refers
 /// to the same class, so each class is in its own generated assembly.
 module I.Compiler.Records
 

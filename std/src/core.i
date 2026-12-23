@@ -34,7 +34,7 @@ private static int Order(object first, object second)
             case (long x, long y): result = x.CompareTo(y); break;
             case (double x, double y): result = x.CompareTo(y); break;
             case (string x, string y): result = string.CompareOrdinal(x, y); break;
-            case (Data x, Data y):
+            case (SetValue x, SetValue y):
                 result = Rank(x).CompareTo(Rank(y));
                 if (result == 0) result = x.Shape.Positions.CompareTo(y.Shape.Positions);
                 if (result == 0)
@@ -56,7 +56,7 @@ private static int Order(object first, object second)
 }
 
 // '#False' orders before '#True', although '#True' is defined first.
-private static int Rank(Data value) => value.Shape.ConstructorId switch { 1 => 2, 2 => 1, var id => id };
+private static int Rank(SetValue value) => value.Shape.ConstructorId switch { 1 => 2, 2 => 1, var id => id };
 
 --- i
 // '@if(condition, yes, no)' is the value of 'yes' when the condition is true, and of 'no' when it is not. It is a
@@ -70,7 +70,7 @@ not = (#True()) { #False() } & (#False()) { #True() }
 // The region also defines:
 // show(value) - the value written as i source text, such as '#Some("a")'.
 // compare(a, b) - -1, 0, or 1, as 'a' orders before, equal to, or after 'b'. Numbers order by value and strings by
-//   their UTF-16 code units. Data orders by constructor, in the order of definition, and then element by element.
+//   their UTF-16 code units. A set orders by constructor, in the order of definition, and then element by element.
 //   Functions have no order, so comparing them stops the program.
 // hash(value) - a number that equal values share. It is the same in every run.
 // to_float(value) - the nearest Float.

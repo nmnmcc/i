@@ -59,7 +59,7 @@ let rec private typeX (scope: Scope) (TypeX(p, node)) : TypeX =
         p,
         match node with
         | TName(name, arguments) -> TName(typeName scope p name, List.map go arguments)
-        | TData(elements, rest) -> TData([ for k, t in elements -> k, go t ], Option.map go rest)
+        | TSet(elements, rest) -> TSet([ for k, t in elements -> k, go t ], Option.map go rest)
         | TOr members -> TOr(List.map go members)
         | TGroup t -> TGroup(go t)
         | TForeign name -> TForeign name
@@ -97,8 +97,8 @@ let rec private pattern (scope: Scope) (binder: string -> string) (Pattern(p, no
                         fail "3.14" p $"The constructor of '{name}' is not exported."
                     target
             PCon(target, pattern scope binder inner)
-        | PData(elements, more, rest) ->
-            PData(
+        | PSet(elements, more, rest) ->
+            PSet(
                 [ for k, q in elements -> k, pattern scope binder q ],
                 more,
                 Option.map (pattern scope binder) rest)
@@ -117,7 +117,7 @@ and private expression (scope: Scope) (Expr(p, node) as e) : Expr =
         ->
         at (Var(member' scope p alias name (fun s -> s.Values)))
     | Get(a, k) -> at (Get(go a, k))
-    | Data items -> at (Data(List.map (item scope) items))
+    | Set items -> at (Set(List.map (item scope) items))
     | Call(f, a) -> at (Call(go f, go a))
     | Give(a, b) -> at (Give(go a, go b))
     | Instantiate(a, arguments) -> at (Instantiate(go a, List.map (typeX scope) arguments))

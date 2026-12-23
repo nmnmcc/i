@@ -1,6 +1,6 @@
 # i
 
-A small, statically typed language for .NET, in which a program is data and functions.
+A small, statically typed language for .NET, in which a program is sets and functions.
 
 ```i
 #Circle = (radius = Float)

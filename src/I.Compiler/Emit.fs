@@ -112,7 +112,7 @@ type private Emitter
     let programType = moduleBuilder.DefineType("$Program", staticClass)
     let types = List<TypeBuilder>()
     let shapes = Dictionary<struct (int * string * int * string), FieldBuilder>()
-    /// Data without elements is immutable, so there is one value of each such shape.
+    /// A set without elements is immutable, so there is one value of each such shape.
     let empties = Dictionary<FieldBuilder, FieldBuilder>(HashIdentity.Reference)
     let tests = Dictionary<struct (Ty * Ty), MethodBuilder>()
     let mutable classes = 0
@@ -207,8 +207,8 @@ type private Emitter
             il.Emit(OpCodes.Box, typeof<double>)
         | LStr s -> il.Emit(OpCodes.Ldstr, s)
 
-    let castData (il: ILGenerator) = il.Emit(OpCodes.Castclass, typeof<Data>)
-    let fields = Member.getter typeof<Data> "Fields"
+    let castSet (il: ILGenerator) = il.Emit(OpCodes.Castclass, typeof<SetValue>)
+    let fields = Member.getter typeof<SetValue> "Fields"
 
     let newObjectArray (ctx: Ctx) (length: int) (element: int -> unit) =
         let il = ctx.IL
@@ -220,24 +220,24 @@ type private Emitter
             element i
             il.Emit OpCodes.Stelem_Ref
 
-    let newData (ctx: Ctx) (shapeField: FieldBuilder) (length: int) (element: int -> unit) =
+    let newSet (ctx: Ctx) (shapeField: FieldBuilder) (length: int) (element: int -> unit) =
         if length = 0 then
             let field =
                 match empties.TryGetValue shapeField with
                 | true, f -> f
                 | _ ->
-                    let f = shapesType.DefineField($"E{empties.Count}", typeof<Data>, FieldAttributes.Public ||| FieldAttributes.Static)
+                    let f = shapesType.DefineField($"E{empties.Count}", typeof<SetValue>, FieldAttributes.Public ||| FieldAttributes.Static)
                     empties[shapeField] <- f
                     f
             ctx.IL.Emit(OpCodes.Ldsfld, field)
         else
             ctx.IL.Emit(OpCodes.Ldsfld, shapeField)
             newObjectArray ctx length element
-            ctx.IL.Emit(OpCodes.Newobj, Member.ctor typeof<Data> [| typeof<Shape>; typeof<obj[]> |])
+            ctx.IL.Emit(OpCodes.Newobj, Member.ctor typeof<SetValue> [| typeof<Shape>; typeof<obj[]> |])
 
     // ---- run-time type tests [4.8] ----
 
-    /// The members of a type that have one run-time representation. Plain data with the labels of a variadic type are
+    /// The members of a type that have one run-time representation. Plain sets with the labels of a variadic type are
     /// one kind, whatever their numbers of positions.
     let kind (variadic: Set<string list>) (m: Ty) =
         let rest keys = "rest " + String.Join(",", labelsOf keys)
@@ -248,7 +248,7 @@ type private Emitter
         | Foreign n -> "foreign " + n
         | ArrayOf _ -> "array"
         | FunctionType _ -> "function"
-        | Con(d, keys, _) -> "data " + string (constructorId d) + " " + String.Join(",", keys |> List.map (sprintf "%A"))
+        | Con(d, keys, _) -> "set " + string (constructorId d) + " " + String.Join(",", keys |> List.map (sprintf "%A"))
         | _ -> "any"
 
     /// Returns a method that determines whether a value that is known to be in t is also in u.
@@ -295,12 +295,12 @@ type private Emitter
                 for group in source |> List.groupBy (kind variadic) |> List.map snd do
                     let isRest = (kind variadic group.Head).StartsWith("rest ", StringComparison.Ordinal)
                     let labels = match group.Head with Con(_, keys, _) | Variadic(keys, _, _) -> labelsOf keys | _ -> []
-                    // Emits a test that the value is plain data with these labels and positions.
-                    let isData (positions: int) (exact: bool) =
+                    // Emits a test that the value is a plain set with these labels and positions.
+                    let isSet (positions: int) (exact: bool) =
                         ldint il positions
                         il.Emit(OpCodes.Ldstr, String.Join("\n", labels))
                         ldint il (if exact then 1 else 0)
-                        il.Emit(OpCodes.Call, op "IsData")
+                        il.Emit(OpCodes.Call, op "IsSet")
                     let next = il.DefineLabel()
                     let all = group |> List.forall (fun g -> algebra.Fits(g, u))
                     let none = not (group |> List.exists (fun g -> algebra.Meets(g, u)))
@@ -310,7 +310,7 @@ type private Emitter
                         il.Emit(OpCodes.Brfalse, next)
                     match group.Head with
                     | _ when isRest ->
-                        isData 0 false
+                        isSet 0 false
                         il.Emit(OpCodes.Brfalse, next)
                     | Atom "Int" -> isinst typeof<int64>
                     | Atom "Float" -> isinst typeof<double>
@@ -319,18 +319,18 @@ type private Emitter
                     | FunctionType _ -> isinst typeof<Function>
                     | Foreign n -> isinst (Interop.findType n).Value
                     | Con(d, keys, _) ->
-                        il.Emit(OpCodes.Isinst, typeof<Data>)
+                        il.Emit(OpCodes.Isinst, typeof<SetValue>)
                         il.Emit(OpCodes.Brfalse, next)
                         il.Emit OpCodes.Ldarg_0
-                        castData il
-                        il.Emit(OpCodes.Callvirt, Member.getter typeof<Data> "Shape")
+                        castSet il
+                        il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Shape")
                         il.Emit(OpCodes.Ldsfld, shape d keys)
                         il.Emit(OpCodes.Bne_Un, next)
                     | Variadic _ | Top | TVar _ | App _ | Union _ -> failwith "Unexpected member."
                     if all then answer true
                     elif none then answer false
                     elif isRest then
-                        // The value is in u if it is in one of the plain data types with these labels.
+                        // The value is in u if it is in one of the plain set types with these labels.
                         let column (key: Key) = algebra.UnionOf [ for g in group -> typeAt key g ]
                         let further (first: int) = algebra.UnionOf(group |> List.collect (positionsFrom first))
                         for member' in target do
@@ -344,7 +344,7 @@ type private Emitter
                             | Some(keys, parts, element) ->
                                 let otherwise = il.DefineLabel()
                                 il.Emit OpCodes.Ldarg_0
-                                isData (positionCount keys) element.IsNone
+                                isSet (positionCount keys) element.IsNone
                                 il.Emit(OpCodes.Brfalse, otherwise)
                                 for k, part in List.zip keys parts do
                                     il.Emit OpCodes.Ldarg_0
@@ -469,7 +469,7 @@ type private Emitter
                 ldint il (positionCount keys)
                 il.Emit(OpCodes.Ldstr, labels)
                 ldint il 0
-                il.Emit(OpCodes.Call, op "IsData")
+                il.Emit(OpCodes.Call, op "IsSet")
                 il.Emit(OpCodes.Brfalse, fail)
             elif more then
                 load ctx value
@@ -480,11 +480,11 @@ type private Emitter
                 il.Emit(OpCodes.Brfalse, fail)
             else
                 load ctx value
-                il.Emit(OpCodes.Isinst, typeof<Data>)
+                il.Emit(OpCodes.Isinst, typeof<SetValue>)
                 il.Emit(OpCodes.Brfalse, fail)
                 load ctx value
-                castData il
-                il.Emit(OpCodes.Callvirt, Member.getter typeof<Data> "Shape")
+                castSet il
+                il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Shape")
                 il.Emit(OpCodes.Ldsfld, shape d keys)
                 il.Emit(OpCodes.Bne_Un, fail)
             let ctx =
@@ -576,8 +576,8 @@ type private Emitter
             finish ()
         // Type arguments exist only for the checker.
         | Instantiate(target, _) -> x.Emit(ctx, tail, target)
-        | Data items ->
-            x.EmitData(ctx, None, items)
+        | Set items ->
+            x.EmitSet(ctx, None, items)
             finish ()
         | Get(target, key) ->
             value target
@@ -592,7 +592,7 @@ type private Emitter
         | Give(body, services) ->
             load ctx ctx.Services
             value services
-            castData il
+            castSet il
             il.Emit(OpCodes.Call, Member.method' typeof<Services> "Provide")
             let provided = store ctx typeof<Services>
             x.Emit({ ctx with Services = provided }, tail, body)
@@ -609,7 +609,7 @@ type private Emitter
                 load ctx (lookup ctx n).Loc
                 il.Emit(OpCodes.Stfld, field)
             finish ()
-        | Call(Expr(_, Var o), Expr(_, Data items)) when operators.ContainsKey o ->
+        | Call(Expr(_, Var o), Expr(_, Set items)) when operators.ContainsKey o ->
             for item in items do
                 match item with
                 | Elem a -> value a
@@ -640,8 +640,8 @@ type private Emitter
         let value inner = x.Emit(ctx, false, inner)
         let items =
             match argument with
-            | Expr(_, Data items) -> items
-            | _ -> failwith "A call argument is not data."
+            | Expr(_, Set items) -> items
+            | _ -> failwith "A call argument is not a set."
         let arguments = positional items
         let rec target' (f: Expr) =
             match f with
@@ -682,7 +682,7 @@ type private Emitter
             load ctx ctx.Services
             call OpCodes.Call method'
         | Some { Known = Some(Construct(shapeField, arity)) }, _ when (items |> List.forall (function Spread _ -> false | _ -> true)) && items.Length = arity ->
-            x.EmitData(ctx, Some shapeField, items)
+            x.EmitSet(ctx, Some shapeField, items)
             finish ()
         | _ ->
             value f
@@ -694,22 +694,22 @@ type private Emitter
                 call OpCodes.Callvirt (Member.method' typeof<Function> applies[arguments.Length])
             | _ ->
                 value argument
-                castData il
+                castSet il
                 load ctx ctx.Services
                 call OpCodes.Callvirt (Member.method' typeof<Function> "Invoke")
 
-    /// Creates a data value. A constructor gives its own shape.
-    member private x.EmitData(ctx: Ctx, constructor: FieldBuilder option, items: Item list) =
+    /// Creates a set. A constructor gives its own shape.
+    member private x.EmitSet(ctx: Ctx, constructor: FieldBuilder option, items: Item list) =
         let il = ctx.IL
         let value inner = x.Emit(ctx, false, inner)
         let shapeOr (keys: unit -> Key list) = match constructor with Some s -> s | None -> shape None (keys ())
         if items.IsEmpty && constructor.IsNone then il.Emit(OpCodes.Call, Member.getter typeof<Operations> "Unit")
         elif items |> List.exists (function Spread _ -> true | _ -> false) then
-            il.Emit(OpCodes.Newobj, Member.ctor typeof<DataBuilder> [||])
-            let builder = store ctx typeof<DataBuilder>
+            il.Emit(OpCodes.Newobj, Member.ctor typeof<SetBuilder> [||])
+            let builder = store ctx typeof<SetBuilder>
             for item in items do
                 load ctx builder
-                let add name = il.Emit(OpCodes.Callvirt, Member.method' typeof<DataBuilder> name)
+                let add name = il.Emit(OpCodes.Callvirt, Member.method' typeof<SetBuilder> name)
                 match item with
                 | Elem a ->
                     value a
@@ -722,10 +722,10 @@ type private Emitter
                     value a
                     add "Spread"
             load ctx builder
-            il.Emit(OpCodes.Callvirt, Member.method' typeof<DataBuilder> "Build")
+            il.Emit(OpCodes.Callvirt, Member.method' typeof<SetBuilder> "Build")
         elif items |> List.forall (function Elem _ -> true | _ -> false) then
             let elements = items |> List.map (function Elem a -> a | _ -> failwith "Not an element.") |> Array.ofList
-            newData ctx (shapeOr (fun () -> [ for i in 0 .. elements.Length - 1 -> KPos i ])) elements.Length (fun i -> value elements[i])
+            newSet ctx (shapeOr (fun () -> [ for i in 0 .. elements.Length - 1 -> KPos i ])) elements.Length (fun i -> value elements[i])
         else
             // Evaluate in source order. Store the positions in order, and then the labels in ordinal order.
             let values =
@@ -737,7 +737,7 @@ type private Emitter
                       | Field(l, a) ->
                           value a
                           yield Some l, store ctx typeof<obj>
-                      | Spread _ -> failwith "Data with a spread value is built at run time." ]
+                      | Spread _ -> failwith "A set with a spread value is built at run time." ]
             let positions = [ for label, at in values do if label.IsNone then yield at ]
             let labels =
                 values
@@ -745,7 +745,7 @@ type private Emitter
                 |> List.sortWith (fun (a, _) (b, _) -> String.CompareOrdinal(a, b))
             let stored = Array.ofList (positions @ List.map snd labels)
             let keys () = [ for i in 0 .. positions.Length - 1 -> KPos i ] @ [ for l, _ in labels -> KLab l ]
-            newData ctx (shapeOr keys) stored.Length (fun i -> load ctx stored[i])
+            newSet ctx (shapeOr keys) stored.Length (fun i -> load ctx stored[i])
 
     /// Tries each branch in order. 'start' matches the pattern of a branch and returns its context.
     member private x.EmitBranches(ctx: Ctx, tail: bool, branches: Branch list, start: Pat -> Label -> Ctx) =
@@ -778,17 +778,17 @@ type private Emitter
             match p.Shape with
             | Fields(_, subs, _, _) ->
                 subs |> List.indexed |> List.fold (fun c (i, (_, q)) -> matchPattern c q values[i] fail) ctx
-            | _ -> failwith "A branch has no data pattern.")
+            | _ -> failwith "A branch has no set pattern.")
 
     /// A call of a function that is written in place needs no closure.
     member private x.EmitMatch(ctx: Ctx, tail: bool, branches: Branch list, argument: Expr) =
         let elements =
             match argument with
-            | Expr(_, Data items) -> positional items
+            | Expr(_, Set items) -> positional items
             | _ -> None
         match elements, arityOf branches with
         | Some elements, Some arity when elements.Length = arity ->
-            // Match the arguments directly, without creating a data value.
+            // Match the arguments directly, without creating a set.
             let values =
                 [| for a in elements do
                        x.Emit(ctx, false, a)
@@ -827,7 +827,7 @@ type private Emitter
                 let parameters = Array.append (Array.create arity typeof<obj>) [| typeof<Services> |]
                 let attributes = if isStatic then publicStatic else MethodAttributes.Public ||| MethodAttributes.HideBySig
                 arity, t.DefineMethod(shown, attributes, typeof<obj>, parameters))
-        let invoke = t.DefineMethod("Invoke", publicVirtual, typeof<obj>, [| typeof<Data>; typeof<Services> |])
+        let invoke = t.DefineMethod("Invoke", publicVirtual, typeof<obj>, [| typeof<SetValue>; typeof<Services> |])
         t.DefineMethodOverride(invoke, Member.method' typeof<Function> "Invoke")
         { Class = t
           Constructor = constructor
@@ -843,7 +843,7 @@ type private Emitter
     member private _.Instantiate(ctx: Ctx, shell: Shell) =
         ctx.IL.Emit(OpCodes.Newobj, shell.Constructor)
 
-    /// 'Invoke' of a 'params' method: the fixed arguments, and the further positions of the data as an array.
+    /// 'Invoke' of a 'params' method: the fixed arguments, and the further positions of the set as an array.
     member private _.Collect(shell: Shell, arity: int, direct: MethodBuilder) =
         let il = shell.Invoke.GetILGenerator()
         if not shell.Static then il.Emit OpCodes.Ldarg_0
@@ -954,7 +954,7 @@ type private Emitter
             else
                 match d.Body with
                 | Some(Con(_, keys, _)) -> Some(n, shape (Some d) keys, keys.Length)
-                | _ -> failwith "A constructed type has no data."
+                | _ -> failwith "A constructed type has no set."
         | _ -> None
 
     /// Evaluates a binding whose right side is not a function, and stores the names that it defines.
@@ -1098,15 +1098,15 @@ type private Emitter
             il.Emit(OpCodes.Castclass, target)
         | Interop.MRecord clr ->
             let _, fields = facts.Records[clr]
-            il.Emit(OpCodes.Castclass, typeof<Data>)
-            let data = il.DeclareLocal typeof<Data>
+            il.Emit(OpCodes.Castclass, typeof<SetValue>)
+            let data = il.DeclareLocal typeof<SetValue>
             il.Emit(OpCodes.Stloc, data)
             let constructor = nonNull (Array.exactlyOne (clr.GetConstructors()))
             for parameter in constructor.GetParameters() do
                 let index = fields |> List.findIndex (fun (_, field, _, _) -> field.Name = string parameter.Name)
                 let _, _, toClr, _ = fields[index]
                 il.Emit(OpCodes.Ldloc, data)
-                il.Emit(OpCodes.Callvirt, Member.getter typeof<Data> "Fields")
+                il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Fields")
                 ldint il index
                 il.Emit OpCodes.Ldelem_Ref
                 x.ToClr(il, toClr, services)
@@ -1128,15 +1128,15 @@ type private Emitter
                 body.Emit(OpCodes.Ldarg, int16 (i + 1))
                 x.FromClr(body, parameters[i], types[i])
             let arguments = types.Length - needs
-            // Up to three arguments are passed as they are, without a data value.
+            // Up to three arguments are passed as they are, without a set.
             let direct = arguments < applies.Length
             if direct then
                 for i in 0 .. arguments - 1 do argument i
-            else newData inner (shape None [ for i in 0 .. arguments - 1 -> KPos i ]) arguments argument
+            else newSet inner (shape None [ for i in 0 .. arguments - 1 -> KPos i ]) arguments argument
             body.Emit OpCodes.Ldarg_0
             body.Emit(OpCodes.Ldfld, captured)
             if needs > 0 then
-                newData inner (shape None [ for i in 0 .. needs - 1 -> KPos i ]) needs (fun i -> argument (arguments + i))
+                newSet inner (shape None [ for i in 0 .. needs - 1 -> KPos i ]) needs (fun i -> argument (arguments + i))
                 body.Emit(OpCodes.Call, Member.method' typeof<Services> "Provide")
             body.Emit(OpCodes.Callvirt, Member.method' typeof<Function> (if direct then applies[arguments] else "Invoke"))
             x.ToClr(body, result, None)
@@ -1170,7 +1170,7 @@ type private Emitter
             il.Emit(OpCodes.Stloc, record)
             let keys = [ for key, _, _, _ in fields -> key ]
             let inner = { IL = il; Globals = Map.empty; Locals = Map.empty; Services = Argument 0; Frame = None }
-            newData inner (shape (Some d) keys) fields.Length (fun i ->
+            newSet inner (shape (Some d) keys) fields.Length (fun i ->
                 let _, field, _, fromClr = fields[i]
                 il.Emit(OpCodes.Ldloc, record)
                 il.Emit(OpCodes.Ldfld, field)
@@ -1226,7 +1226,7 @@ type private Emitter
             s.Emit(OpCodes.Ldsfld, pair.Key)
             s.Emit(OpCodes.Ldc_I4_0)
             s.Emit(OpCodes.Newarr, typeof<obj>)
-            s.Emit(OpCodes.Newobj, Member.ctor typeof<Data> [| typeof<Shape>; typeof<obj[]> |])
+            s.Emit(OpCodes.Newobj, Member.ctor typeof<SetValue> [| typeof<Shape>; typeof<obj[]> |])
             s.Emit(OpCodes.Stsfld, pair.Value)
         s.Emit OpCodes.Ret
 

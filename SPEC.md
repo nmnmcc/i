@@ -7,8 +7,8 @@ Category: Experimental
 
 ## Abstract
 
-i is a small, statically typed programming language in which a program consists of data and functions. Types are
-sets of values, data is immutable, and a function states what it requires from its caller. This document specifies
+i is a small, statically typed programming language in which a program consists of sets and functions. Types are
+sets of values, values are immutable, and a function states what it requires from its caller. This document specifies
 the text, the types, and the execution of i programs, their interoperation with .NET, and their macros.
 
 ## Status of This Memo
@@ -43,7 +43,7 @@ The language has six concepts:
 
 | Concept | Meaning |
 |---|---|
-| Data | a finite map from positions or labels to values |
+| Set | the compound value of i: values at keys, which are positions or labels. Elsewhere, "a type is a set of values" and "a set of needs" mean sets in the mathematical sense |
 | Function | a list of branches, each a pattern and a block |
 | Immutability | a value never changes |
 | Need | a service that a function requires from its caller |
@@ -168,11 +168,11 @@ concat      = sum *( "<>" sum )
 sum         = product *( ( "+" / "-" ) product )
 product     = negation *( ( "*" / "/" / "%" ) negation )
 negation    = "-" negation / postfix
-postfix     = primary *( data / type-arguments / "." ( name / int ) )
-primary     = int / float / string / name / type-name / data / block / function
+postfix     = primary *( set / type-arguments / "." ( name / int ) )
+primary     = int / float / string / name / type-name / set / block / function
             / invocation / "`" primary / "~" postfix
 invocation  = "@" [ name "." ] name "(" list-of-expression ")"
-data        = "(" list-of-item ")"
+set         = "(" list-of-item ")"
 item        = expression / name "=" expression / ".." expression
 function    = [ type-params ] branch *( "&" branch )
 type-params = "[" up-name *( "," up-name ) [ "," ] "]"
@@ -182,12 +182,12 @@ branch      = "(" list-of-pattern-item [ "?" expression ] ")"
 service     = name ":" type
 ```
 
-A line break MUST NOT precede the `(` of `data` or the `[` of `type-arguments` in `postfix`.
+A line break MUST NOT precede the `(` of `set` or the `[` of `type-arguments` in `postfix`.
 
-### 3.6.  Functions and Data
+### 3.6.  Functions and Sets
 
 At a `(` in primary position, find the matching `)`. If `<-` and a parenthesized group follow it, skip them. If the
-next token is `{` or `->`, the `(` starts a function; otherwise it starts data. In a type, a `(` starts a function
+next token is `{` or `->`, the `(` starts a function; otherwise it starts a set. In a type, a `(` starts a function
 type when `->` or `<-` follows the matching `)`.
 
 ### 3.7.  Kinds of Statement
@@ -199,26 +199,26 @@ The kind of a statement is decided in this order:
    that starts with `name :` or `_ :` is always a binding.
 3. Anything else is an expression.
 
-Therefore a constructor without data is written with parentheses in a pattern: `#None()`.
+Therefore a constructor that takes nothing is written with parentheses in a pattern: `#None()`.
 
-### 3.8.  Data
+### 3.8.  Sets
 
-Data is the one compound value that has syntax: a map from keys to values. A key is a position 0, 1, 2, ... or a
-label, and data can have both. A label MUST NOT repeat. This applies to data, patterns, and types alike. `()` is the
-data value without keys. `(e)` is data with one position and is not equal to `e`; `{ e }` groups.
+A **set** is the one compound value that has syntax. It holds values at keys. A key is a position 0, 1, 2, ... or a
+label, and a set can have both. A label MUST NOT repeat. This applies to sets, patterns, and types alike. `()` is the
+empty set. `(e)` is a set with one position and is not equal to `e`; `{ e }` groups.
 
 Items are placed from left to right: `e` takes the next position; `k = e` takes the label `k`; `..e` adds all keys
 of `e`, or the elements of an array, and positions continue counting. A later label overrides the same label from
 `..`. A position counts the items without a label before it, so `(a, k = b, c)` has the positions 0 and 1 and the
 label `k`.
 
-In a pattern, `..` takes what the other items leave, as the reverse of `..` in data:
+In a pattern, `..` takes what the other items leave, as the reverse of `..` in a set:
 
 - `..` alone ignores the other keys, and MUST be the last item.
-- `..x` binds the other positions as data, counted from 0 again. It can be used once, and only items with a label
+- `..x` binds the other positions as a set, counted from 0 again. It can be used once, and only items with a label
   can follow it. `..x : T` states the type of each value that it takes.
 
-A call passes its items as one data value. A function therefore takes positions and labels together and as many
+A call passes its items as one set. A function therefore takes positions and labels together and as many
 positions as a caller gives, and it can pass them on:
 
 ```
@@ -230,7 +230,7 @@ A value is reached by its key only: one that a pattern takes by its position can
 no defaults. A branch can supply a label and call another branch, or a value can hold the defaults, which a call
 spreads before the labels that override them (`connect(host, ..defaults, port = 8080)`).
 
-An **array** is not data. It holds values in order, which are read by an index that the program computes, and it has
+An **array** is not a set. It holds values in order, which are read by an index that the program computes, and it has
 no syntax of its own: `arrays.of(1, 2, 3)` of the module `std/arrays` makes one.
 
 ### 3.9.  Shorthand
@@ -247,7 +247,7 @@ the right denote the predefined ones of Section 4.15, regardless of definitions 
 | `a \|> f(b, ...)` | `f(a, b, ...)` |
 | `a \|> f`, where `f` does not end with a call | `f(a)` |
 
-After expansion there are nine kinds of expression: literal, name, data, call, function, block, key access,
+After expansion there are nine kinds of expression: literal, name, set, call, function, block, key access,
 provision (`e <- s`), and type arguments (`f[T]`). Section 6 adds foreign regions, whose exports are definitions.
 
 ### 3.10.  Names
@@ -322,9 +322,9 @@ does not mention. A definition in a module therefore hides a name of the library
 | Type | Values |
 |---|---|
 | `Int`, `Float`, `String` | 64-bit integers; binary64 numbers; .NET strings |
-| `(T0, T1)`, `(k = T)` | data with exactly these keys, each value in the corresponding type |
-| `(..T)`, `(T0, ..T, k = U)` | data with the written keys and any number of further positions, each value of which is in `T` |
-| `C(...)`, where `C` is a constructor | data made by `C`, within the definition of `C` |
+| `(T0, T1)`, `(k = T)` | sets with exactly these keys, each value in the corresponding type |
+| `(..T)`, `(T0, ..T, k = U)` | sets with the written keys and any number of further positions, each value of which is in `T` |
+| `C(...)`, where `C` is a constructor | sets made by `C`, within the definition of `C` |
 | `Array[T]` | arrays whose elements are all in `T`, including the empty array |
 | function type | see Section 4.5 |
 | `A \| B` | the values of `A` and the values of `B` |
@@ -336,10 +336,10 @@ does not mention. A definition in a module therefore hides a name of the library
 type. A value of which only `Any` is known can be stored, passed, compared, and shown. Before anything else can be
 done with it, a pattern has to say what it is (Section 4.8). Inference never widens a type to `Any`; it is written.
 
-If the type at some key is empty, the whole data type is empty. `(..Never)` is `()`. Values of recursive types are finite; a recursive
+If the type at some key is empty, the whole set type is empty. `(..Never)` is `()`. Values of recursive types are finite; a recursive
 type that cannot produce a value is empty.
 
-When types are combined, empty members and members that fit another member are removed, and two plain data types
+When types are combined, empty members and members that fit another member are removed, and two plain set types
 with the same keys that differ at only one key are merged. This does not change the set of values.
 
 ### 4.2.  Type Definitions
@@ -347,10 +347,10 @@ with the same keys that differ at only one key are merged. This does not change 
 A definition `N = T` gives the type `T` the name `N`. A name and what it stands for are the same, wherever either is
 written. The name decides whether the definition also creates a type:
 
-- If `N` starts with `#`, it defines a **nominal type** and a constructor of the same name. `T` MUST be a data type,
-  possibly with type parameters. The constructor of `#N = [A, ...] data` is a function `[A, ...] data -> #N[A, ...]`.
+- If `N` starts with `#`, it defines a **nominal type** and a constructor of the same name. `T` MUST be a set type,
+  possibly with type parameters. The constructor of `#N = [A, ...] set` is a function `[A, ...] set -> #N[A, ...]`.
   Types from different definitions have no common value.
-- Otherwise it defines an **alias**, identical to `T`, also when `T` is a data type.
+- Otherwise it defines an **alias**, identical to `T`, also when `T` is a set type.
 
 ```
 #Meter = (Int)                 // a nominal type and its constructor
@@ -365,7 +365,7 @@ as in `Pair[Int]` and `{ [A](A, A) }[Int]`, put types in their places, and their
 arguments, a type with parameters MUST be a function type: it is the type of a generic function, whose parameters
 each use determines.
 
-A type can refer to itself, with two restrictions: an alias MUST NOT refer to itself without passing through data,
+A type can refer to itself, with two restrictions: an alias MUST NOT refer to itself without passing through a set,
 an array, or a function; and within a group of mutually referring definitions, each argument of a reference into the
 group MUST be either exactly a parameter of the current definition or contain none of its parameters. A reference
 that passes through the argument of another alias has not passed through anything.
@@ -377,15 +377,15 @@ parameter of its own.
 ```abnf
 type          = [ type-params ] ( function-type *( "&" function-type ) / union )
 result-type   = [ type-params ] ( function-type / union )
-function-type = data-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
+function-type = set-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
 need          = type / ".." up-name
 union         = single *( "|" single )
-single        = type-name [ type-arguments ] / data-type / "{" type "}" [ type-arguments ]
-data-type     = "(" list-of-type-item ")"
+single        = type-name [ type-arguments ] / set-type / "{" type "}" [ type-arguments ]
+set-type      = "(" list-of-type-item ")"
 type-item     = type / name "=" type / ".." type
 ```
 
-A data type has at most one `..`, and only items with a label follow it. The data type of a nominal type has none.
+A set type has at most one `..`, and only items with a label follow it. The set type of a nominal type has none.
 In a type, `{ }` only groups. A line break MUST NOT precede the `[` of `type-arguments`.
 
 ### 4.3.  Fits
@@ -396,16 +396,16 @@ the member `Any`. Otherwise, after aliases are expanded, every non-empty member 
 - `Int`, `Float`, `String`, type parameter: `B` has the same member.
 - `Array[T]`: `B` has `Array[U]`, and `T` fits `U`.
 - Function: `B` has a function type that it fits by Section 4.5.
-- Data or constructor with `P1 ... Pk` at its keys: take the members of `B` with the same constructor and keys, and,
-  for plain data, the data with further positions in `B` that has these keys. Assign each of them to one key. For every possible assignment, there MUST be a key `i` such that `Pi` fits the
+- Set or constructor with `P1 ... Pk` at its keys: take the members of `B` with the same constructor and keys, and,
+  for a plain set, the sets with further positions in `B` that have these keys. Assign each of them to one key. For every possible assignment, there MUST be a key `i` such that `Pi` fits the
   union of the types at key `i` of the members assigned to it. With no keys, it suffices that `B` has such a member.
 
 The last rule is removal: if some assignment leaves every key uncovered, picking one missing value at each key
 builds a value that is not in `B`.
 
-- Data with further positions in `T`: `B` MUST have data with further positions in some `U` such that `T` fits `U`,
+- Sets with further positions in `T`: `B` MUST have sets with further positions in some `U` such that `T` fits `U`,
   and with the same labels. Let `n` be the largest number of written positions among these and `m`. With each number
-  of positions below `n` that `m` allows, `m` is data with fixed keys, which MUST fit `B` by the rule above; with `n`
+  of positions below `n` that `m` allows, `m` is a set with fixed keys, which MUST fit `B` by the rule above; with `n`
   positions, it MUST fit the members found here.
 
 When the same question arises again while it is being answered, the answer is yes.
@@ -418,8 +418,8 @@ Two types are **separable** when they certainly have no common value. For member
   separable.
 - A .NET type is not separable from an i type whose values it can hold. Every value of i is a .NET object
   (Section 6.2), so `System.Object` holds every value, and `System.IComparable` holds numbers and strings.
-- Data and constructors are separable if their constructors differ, their keys differ, or they are separable at
-  some key. Data with further positions is compared with other data at the smallest number of positions that both
+- Sets and constructors are separable if their constructors differ, their keys differ, or they are separable at
+  some key. Sets with further positions are compared with other sets at the smallest number of positions that both
   allow, and they are separable if there is none.
 - Other members of different kinds are separable.
 
@@ -440,7 +440,7 @@ A function `f` fits a function type `g` when, for every branch `Q <- N -> R` of 
 output that fits `R` and needs that do not exceed `N`. The type parameters of `g` are treated as unknown types.
 Thus inputs compare in reverse and outputs compare forward; this is not an additional rule.
 
-For a call `f(...)`, every non-empty member of the type of `f` MUST be a function that can be applied to the data of
+For a call `f(...)`, every non-empty member of the type of `f` MUST be a function that can be applied to the set of
 the arguments; the results are combined. Branches with equal needs and output can be merged by uniting their inputs.
 
 ### 4.6.  Needs
@@ -448,7 +448,7 @@ the arguments; the results are combined. Branches with equal needs and output ca
 A **need** is a set of services plus any number of `..N`. A service is a value of a constructed type; services are
 distinguished by constructor, and there is at most one of each.
 
-- **Combining.** When both sides have the same service, both MUST be satisfied: data is combined key by key, and
+- **Combining.** When both sides have the same service, both MUST be satisfied: sets are combined key by key, and
   functions combine their branches. An empty combination is an error. Thus `#Fail[A]` and `#Fail[B]` combine into
   `#Fail[A | B]`.
 - **Not exceeding.** `N` does not exceed `M` when `M` has every service of `N`, the one in `M` fits the one in `N`,
@@ -474,7 +474,7 @@ nothing; the needs of its body plus the services that it lists become the needs 
 | `x : U`, `_ : U` | removed if `m` fits `U`; unchanged if separable, or if `m` is `Any` and `U` is testable; otherwise an error by Section 4.8 |
 | `C(...)`, `(...)` | unchanged if `m` is `Any`, or the constructor or keys differ; otherwise, for each subpattern, replace that key by "it minus the subpattern", keep the other keys, and unite the results |
 
-In this table, `..x : U` stands for `x : U` at each position that it takes. Data with further positions is unchanged
+In this table, `..x : U` stands for `x : U` at each position that it takes. A set with further positions is unchanged
 unless every subpattern removes all of its key, and every further value fits the type that is written after `..`.
 Then a pattern with `..` removes every number of positions that it can match, and a pattern without `..` removes its
 own number of positions.
@@ -510,15 +510,15 @@ When pattern `p` matches type `T`, its names receive these types:
   branches, without what earlier branches take.
 - `C(...)`, `(...)`: take the members of `T` that may match, and match each subpattern against the union of their
   types at that key.
-- `..x`: the data of the positions that it takes. `..x : U`: `(..U)`, and each of those values MUST fit `U` or be
+- `..x`: the set of the positions that it takes. `..x : U`: `(..U)`, and each of those values MUST fit `U` or be
   separable from it, as above.
 
 A type is **testable** when a value alone shows whether it is in the type: `Int`, `Float`, `String`, `Any`, a .NET
-type, `Array[U]` with a testable `U`, data with testable types at its keys, and a union of testable types. A type of a
+type, `Array[U]` with a testable `U`, sets with testable types at their keys, and a union of testable types. A type of a
 constructor `C` is testable if, at each key, the type holds everything that `C` can put there, or is testable.
 Functions and type parameters are not testable. The test of an array reads its elements.
 
-A pattern `C(...)` or `(...)` also matches a member `Any`, as the data that it describes. Its keys then have the type
+A pattern `C(...)` or `(...)` also matches a member `Any`, as the set that it describes. Its keys then have the type
 `Any`; the keys of `C(...)` have the types of the definition of `C` with `Any` for each type parameter. A key whose
 type has a parameter in a function type has the type `Any`, because nothing is known about what such a function
 accepts.
@@ -535,7 +535,7 @@ The input type of a function is determined in this order:
 1. **From outside.** The expected type has exactly one function type whose inputs contain no undetermined type
    parameter, and the function has no type parameters. The branches are then checked against each expected input by
    Section 4.7.
-2. **From inside.** Each branch looks only at its pattern: a written type; the type of a literal; data and
+2. **From inside.** Each branch looks only at its pattern: a written type; the type of a literal; sets and
    constructors built from their subpatterns, using the parts of the constructor definition that contain no type
    parameter when a subpattern has no written type; `..` with a name needs a written type. Section 4.12 yields the
    function type.
@@ -543,7 +543,7 @@ The input type of a function is determined in this order:
 
 The expectation comes from a type written on a binding or result, from the position of an argument in a call
 (Section 4.10), and, for a direct call of a function written in place, from the type of the argument itself. It
-passes inward: a block gives it to its last statement, a function to the blocks of its branches, data to
+passes inward: a block gives it to its last statement, a function to the blocks of its branches, a set to
 its items, and `e <- s` to `e`. The expectation is used only for this purpose and changes no other type.
 
 ### 4.10.  Determining Type Parameters
@@ -556,7 +556,7 @@ The arguments are "placed into" the input type, and each type parameter records 
 | `b` is an undetermined parameter | it receives `a`; multiple receipts are united |
 | `a` is an undetermined parameter | record that it cannot exceed `b` |
 | neither contains an undetermined parameter | nothing |
-| otherwise | for each member of `a`, find a member of `b` of the same kind (same constructor and keys, or both arrays or functions, where data with fixed keys is also of the kind of data with further positions), and repeat on the parts; function inputs go in reverse. If there is none, place the member into the undetermined parameter in `b`; more than one such parameter is an error |
+| otherwise | for each member of `a`, find a member of `b` of the same kind (same constructor and keys, or both arrays or functions, where a set with fixed keys is also of the kind of a set with further positions), and repeat on the parts; function inputs go in reverse. If there is none, place the member into the undetermined parameter in `b`; more than one such parameter is an error |
 
 Needs work the same way: corresponding services go in reverse, and the excess goes into `..N`. When `a` is a
 function with type parameters, it is first applied to the input of `b`.
@@ -602,20 +602,20 @@ Afterwards the type is the written one.
 
 **Statements.** An expression that is not last in a block MUST fit `()`.
 
-### 4.13.  Key Access and Data
+### 4.13.  Key Access and Sets
 
-For `e.k`, every non-empty member of `e` MUST be data or a constructed value that is certain to have the key `k`; the
+For `e.k`, every non-empty member of `e` MUST be a set or a constructed value that is certain to have the key `k`; the
 result is the union of the types at that key.
 
-The type of a data value is assembled from its items by Section 3.8. Every non-empty member of `..e` MUST be data, a
+The type of a set is assembled from its items by Section 3.8. Every non-empty member of `..e` MUST be a set, a
 constructed value, or an array; with several members, each is assembled separately and the results are united. An
-array and data with further positions add a number of positions that is not known. The positions after them are not
+array and a set with further positions add a number of positions that is not known. The positions after them are not
 known either, so their values are further positions too, and the type is `(..T)` with all of them in `T`, together
 with the positions before and the labels.
 
 ### 4.14.  Providing Services
 
-In `e <- s`, `s` MUST be positional data whose every element is a distinct constructed type; these are the services
+In `e <- s`, `s` MUST be a positional set whose every element is a distinct constructed type; these are the services
 provided.
 
 - A service that `e` needs MUST be fitted by the provided one, and is then removed from the needs. An unused
@@ -646,8 +646,8 @@ panic        : (String) -> Never
 ```
 
 The two operands of `==` and `!=` MUST NOT be separable (Section 4.4). Values that can have no common value are never
-equal, so such a comparison is a mistake, such as `(n % 2) == 0`, which compares data that holds an integer with an
-integer. `( )` makes data; `{ }` groups.
+equal, so such a comparison is a mistake, such as `(n % 2) == 0`, which compares a set that holds an integer with an
+integer. `( )` makes a set; `{ }` groups.
 
 Everything else is in the standard library
 (Section 3.14), which is written in i and in foreign regions.
@@ -677,11 +677,11 @@ then that part does not reach the file system. This is how a program states what
 
 ### 5.2.  Evaluation
 
-- The items of data, and a called function and then its arguments, are evaluated from left to right.
+- The items of a set, and a called function and then its arguments, are evaluated from left to right.
 - A function receives the services of its **caller**. `e <- s` evaluates `s`, then evaluates `e` with these
   services added.
 - A call in tail position MUST NOT consume stack space. Recursion is the only form of repetition.
-- `==` compares data and arrays by structure, and functions and .NET objects with `Object.Equals`. Float comparison
+- `==` compares sets and arrays by structure, and functions and .NET objects with `Object.Equals`. Float comparison
   follows IEEE 754.
 - Values are immutable.
 
@@ -812,7 +812,7 @@ Types correspond as follows, in addition to the table of Section 6.2:
 | i | .NET |
 |---|---|
 | a function without labels | a delegate, such as `Func` or `Action` |
-| a nominal data type without type parameters, `#T = (label = X, ...)` | a class `T` with a public field for each label, and a constructor that takes them in the order of the definition |
+| a nominal set type without type parameters, `#T = (label = X, ...)` | a class `T` with a public field for each label, and a constructor that takes them in the order of the definition |
 | the need of a nominal type `#T` | a last parameter of the class `T`, marked `Need` |
 
 The class of a nominal type exists for a region when the type is defined above it and every field has a .NET type.
@@ -867,14 +867,14 @@ terminates abnormally is an error. An implementation MAY limit the depth of expa
 
 ### 7.2.  Syntax and Templates
 
-Syntax is ordinary data: `#Syntax(kind, text, children)`. Kinds are the names of the syntax tree of the reference
+Syntax is an ordinary value: `#Syntax(kind, text, children)`. Kinds are the names of the syntax tree of the reference
 implementation, for example:
 
 | Source | Value |
 |---|---|
 | `1`, `"a"` | `#Syntax("Int", "1", arrays.of())`, `#Syntax("String", "a", arrays.of())` |
 | `x` | `#Syntax("Var", "x", arrays.of())` |
-| `f(a)` | `#Syntax("Call", "", arrays.of(f, data))`, where `data` holds the list of the arguments |
+| `f(a)` | `#Syntax("Call", "", arrays.of(f, set))`, where `set` holds the list of the arguments |
 
 `` `e `` is a **template**: its value is the syntax of the primary expression `e`. Inside a template, `~x` inserts
 the syntax value `x`, where an expression or a pattern can appear. A value that is inserted as a pattern MUST be the
@@ -973,11 +973,11 @@ concat        = sum *( "<>" sum )
 sum           = product *( ( "+" / "-" ) product )
 product       = negation *( ( "*" / "/" / "%" ) negation )
 negation      = "-" negation / postfix
-postfix       = primary *( data / type-arguments / "." ( name / int ) )
-primary       = int / float / string / name / type-name / data / block / function
+postfix       = primary *( set / type-arguments / "." ( name / int ) )
+primary       = int / float / string / name / type-name / set / block / function
               / invocation / "`" primary / "~" postfix
 invocation    = "@" [ name "." ] name "(" list-of-expression ")"
-data          = "(" list-of-item ")"
+set           = "(" list-of-item ")"
 item          = expression / name "=" expression / ".." expression
 function      = [ type-params ] branch *( "&" branch )
 type-params   = "[" up-name *( "," up-name ) [ "," ] "]"
@@ -998,11 +998,11 @@ subpattern    = [ name "=" ] pattern
 ; types
 type          = [ type-params ] ( function-type *( "&" function-type ) / union )
 result-type   = [ type-params ] ( function-type / union )
-function-type = data-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
+function-type = set-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
 need          = type / ".." up-name
 union         = single *( "|" single )
-single        = type-name [ type-arguments ] / data-type / "{" type "}" [ type-arguments ]
-data-type     = "(" list-of-type-item ")"
+single        = type-name [ type-arguments ] / set-type / "{" type "}" [ type-arguments ]
+set-type      = "(" list-of-type-item ")"
 type-item     = type / name "=" type / ".." type
 ```
 

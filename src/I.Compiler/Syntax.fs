@@ -15,7 +15,7 @@ module Errors =
     /// Reports an error whose position the caller supplies later.
     let failHere rule message : 'a = raise (CompileError(rule, message, None))
 
-/// The key of a data element: a position or a label [3.8]. Positions order before labels.
+/// The key of an element of a set: a position or a label [3.8]. Positions order before labels.
 type Key =
     | KPos of int
     | KLab of string
@@ -33,8 +33,8 @@ type Expr = Expr of Pos * Node
 and Node =
     | Lit of Lit
     | Var of string
-    | Data of Item list
-    /// The second expression is always a Data node.
+    | Set of Item list
+    /// The second expression is always a Set node.
     | Call of Expr * Expr
     | Fn of string list * Branch list
     | Block of Stmt list * Expr
@@ -79,14 +79,14 @@ and PatNode =
     | PCon of string * Pattern
     /// The subpatterns, whether `..` ignores the other keys, and the name pattern of `..name`, which binds the other
     /// positions as an array.
-    | PData of (Key * Pattern) list * bool * Pattern option
+    | PSet of (Key * Pattern) list * bool * Pattern option
 
 and TypeX = TypeX of Pos * TypeNode
 
 and TypeNode =
     | TName of string * TypeX list
     /// The elements, and the type T of `..T`: any number of further positions.
-    | TData of (Key * TypeX) list * TypeX option
+    | TSet of (Key * TypeX) list * TypeX option
     | TOr of TypeX list
     | TFn of Arrow list
     /// A type with parameters, `[A, B] T`. A name can stand for it, as for any type [4.2].
@@ -148,7 +148,7 @@ module Ast =
         | PName n -> [ n ]
         | PAnn(Some n, _) -> [ n ]
         | PCon(_, q) -> patNames q
-        | PData(subs, _, rest) ->
+        | PSet(subs, _, rest) ->
             (subs |> List.collect (snd >> patNames)) @ (rest |> Option.map patNames |> Option.defaultValue [])
         | _ -> []
 
@@ -157,7 +157,7 @@ module Ast =
         match p with
         | PInsert e -> [ e ]
         | PCon(_, q) -> patInsertions q
-        | PData(subs, _, rest) ->
+        | PSet(subs, _, rest) ->
             (subs |> List.collect (snd >> patInsertions)) @ (rest |> Option.map patInsertions |> Option.defaultValue [])
         | _ -> []
 
@@ -167,7 +167,7 @@ module Ast =
         | Lit _
         | Var _
         | External _ -> []
-        | Data items -> items |> List.map (function Elem e | Field(_, e) | Spread e -> e)
+        | Set items -> items |> List.map (function Elem e | Field(_, e) | Spread e -> e)
         | Call(a, b)
         | Give(a, b) -> [ a; b ]
         | Fn(_, branches) ->

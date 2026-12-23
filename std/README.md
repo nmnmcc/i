@@ -26,7 +26,7 @@ test_greeting = () {
 }
 ```
 
-There is nothing new to learn here. A service is data whose fields are functions, and a need is what a function lacks
+There is nothing new to learn here. A service is a set whose members are functions, and a need is what a function lacks
 (Section 4 of the [specification](../SPEC.md)). The ideas of effect systems, such as those of
 [Effect](https://github.com/Effect-TS/effect), are those of the language:
 

@@ -2,14 +2,14 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 // Syntax for macros [7.2]. A template writes most of what a macro returns. These functions make and take apart what a
-// template cannot write, such as data whose labels the macro computes. A macro that receives syntax of another form
+// template cannot write, such as a set whose labels the macro computes. A macro that receives syntax of another form
 // stops with a message, which the compiler reports at the call.
 
 (
 	(show) = std/core,
 	std/arrays,
 )
-(var, fresh, text, data, labeled, get, call, fields, elements, name_of, text_of, unbraced)
+(var, fresh, text, set, labeled, get, call, fields, elements, name_of, text_of, unbraced)
 
 // The name of a variable.
 var = (name : String) -> #Syntax { #Syntax("Var", name, arrays.of()) }
@@ -21,35 +21,35 @@ fresh = (name : String) -> #Syntax { #Syntax("Var", name <> "#?", arrays.of()) }
 // A string literal.
 text = (value : String) -> #Syntax { #Syntax("String", value, arrays.of()) }
 
-// Data with positions: '(a, b)'.
-data = (items : Array[#Syntax]) -> #Syntax {
+// A set with positions: '(a, b)'.
+set = (items : Array[#Syntax]) -> #Syntax {
 	of_items(arrays.map(items, (item : #Syntax) -> #Syntax { node("Elem", item) }))
 }
 
-// Data with labels: '(a = x, b = y)'.
+// A set with labels: '(a = x, b = y)'.
 labeled = (items : Array[(String, #Syntax)]) -> #Syntax {
 	of_items(arrays.map(items, (item : (String, #Syntax)) -> #Syntax { node("Field", text(item.0), item.1) }))
 }
 
-// The field of data: 'of.label'.
+// The member of a set: 'of.label'.
 get = (of : #Syntax, label : String) -> #Syntax { node("Get", of, #Syntax("KLab", label, arrays.of())) }
 
 // A call: 'f(a, b)'.
-call = (f : #Syntax, arguments : Array[#Syntax]) -> #Syntax { node("Call", f, data(arguments)) }
+call = (f : #Syntax, arguments : Array[#Syntax]) -> #Syntax { node("Call", f, set(arguments)) }
 
-// The labels and values of data with labels, such as '(a = x, b = y)'.
+// The labels and values of a set with labels, such as '(a = x, b = y)'.
 fields = (syntax : #Syntax) -> Array[(String, #Syntax)] {
 	arrays.map(items(syntax), (item : #Syntax) -> (String, #Syntax) {
 		item |> (#Syntax("Field", _, _)) { (child(item, 0).1, child(item, 1)) }
-		& (_) { panic("Expected data with labels, such as '(name = value)'.") }
+		& (_) { panic("Expected a set with labels, such as '(name = value)'.") }
 	})
 }
 
-// The values of data with positions, such as '(a, b)'.
+// The values of a set with positions, such as '(a, b)'.
 elements = (syntax : #Syntax) -> Array[#Syntax] {
 	arrays.map(items(syntax), (item : #Syntax) -> #Syntax {
 		item |> (#Syntax("Elem", _, _)) { child(item, 0) }
-		& (_) { panic("Expected data with positions, such as '(a, b)'.") }
+		& (_) { panic("Expected a set with positions, such as '(a, b)'.") }
 	})
 }
 
@@ -71,13 +71,13 @@ unbraced = (syntax : #Syntax) -> #Syntax {
 	} & (_) { syntax }
 }
 
-// The items of data.
+// The items of a set.
 items = (syntax : #Syntax) -> Array[#Syntax] {
 	body = unbraced(syntax)
-	body |> (#Syntax("Data", _, _)) { child(body, 0).2 } & (_) { panic("Expected data, such as '(name = value)'.") }
+	body |> (#Syntax("Set", _, _)) { child(body, 0).2 } & (_) { panic("Expected a set, such as '(name = value)'.") }
 }
 
-of_items = (items : Array[#Syntax]) -> #Syntax { node("Data", node("List", ..items)) }
+of_items = (items : Array[#Syntax]) -> #Syntax { node("Set", node("List", ..items)) }
 
 node = (kind : String, ..children : #Syntax) -> #Syntax { #Syntax(kind, "", arrays.of(..children)) }
 

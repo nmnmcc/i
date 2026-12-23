@@ -14,21 +14,21 @@ Types exist only in the compiler. At run time every i value is a plain .NET `obj
 | `Float` | a boxed `double` |
 | `String` | `string` |
 | array | `obj[]` |
-| data, including `#True()` and `#False()` | `Data` |
+| set, including `#True()` and `#False()` | `SetValue` |
 | function | a subclass of `Function` |
 
 This is the simplest representation that works, and it is the reason the code generator is short: every local,
 field, and parameter has the same type. The price is allocation. To soften it, `Operations.Int` keeps the integers
 from -256 to 1023 boxed once and reuses them.
 
-No value is ever null and no value ever changes. An array or a `Data` can therefore be shared freely.
+No value is ever null and no value ever changes. An array or a `SetValue` can therefore be shared freely.
 
 ### Shapes
 
-A `Data` is two fields:
+A `SetValue` is two fields:
 
 ```fsharp
-type Data(shape: Shape, fields: obj[])
+type SetValue(shape: Shape, fields: obj[])
 ```
 
 The `Shape` says which constructor made the value and which keys it has; `fields` holds the values, positions
@@ -41,11 +41,11 @@ program has. Field access by label is a search of a small array of strings.
 A function is a subclass of `Function`:
 
 ```fsharp
-abstract Invoke: arguments: Data * services: Services -> obj
+abstract Invoke: arguments: SetValue * services: Services -> obj
 abstract Apply1: a: obj * services: Services -> obj        // also Apply0, Apply2, and Apply3
 ```
 
-The arguments are one data value, because in i they are one: `f(a, b)` passes the data `(a, b)`, and a function can
+The arguments are one set, because in i they are one: `f(a, b)` passes the set `(a, b)`, and a function can
 receive it whole or spread it into another call. Allocating that value for every call would be wasteful, so a call
 with up to three positional arguments uses `Apply0` to `Apply3`, which by default build the value and call `Invoke`.
 Compiled functions override them and never build it.
@@ -133,5 +133,5 @@ error with a message instead of a crash of the process.
 
 The rest of the file is what compiled code calls directly: arithmetic with overflow checks, comparisons, string
 concatenation, structural equality, and conversions to and from .NET. One of them repays a look.
-`AreEqual` compares data with an explicit stack instead of recursion, so that comparing two lists of a million
+`AreEqual` compares sets with an explicit stack instead of recursion, so that comparing two lists of a million
 elements cannot overflow.

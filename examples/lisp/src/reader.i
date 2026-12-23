@@ -12,7 +12,7 @@
 #Quoted = (String)
 Token = #Open | #Close | #Tick | #Word | #Quoted
 
-// All the data in a source text.
+// Everything in a source text.
 read = (source : String) {
 	parse(tokenize(lists.of_array(strings.chars(source)), #Nil()), #Nil())
 }
