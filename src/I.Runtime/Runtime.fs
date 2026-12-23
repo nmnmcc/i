@@ -469,7 +469,8 @@ module private Show =
                     result.Append text |> ignore
                     if Double.IsFinite d && text.IndexOfAny([| '.'; 'E' |]) < 0 then result.Append ".0" |> ignore
                 | :? string as s -> result.Append(escape s) |> ignore
-                | :? (obj[]) as items -> enclose "[" "]" items.Length (fun _ -> "") (fun i -> items[i])
+                // Arrays have no literal, so they show as the call that makes them.
+                | :? (obj[]) as items -> enclose "arrays.of(" ")" items.Length (fun _ -> "") (fun i -> items[i])
                 | :? SetValue as data ->
                     let shape = data.Shape
                     let label i = if i < shape.Positions then "" else shape.Labels[i - shape.Positions] + " = "

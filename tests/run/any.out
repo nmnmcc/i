@@ -4,7 +4,7 @@ string a
 true
 other
 integers that add up to 6
-rows of strings [["a"], ["b", "c"]]
+rows of strings arrays.of(arrays.of("a"), arrays.of("b", "c"))
 other array 2
 box of integer 7
 box of box of string x

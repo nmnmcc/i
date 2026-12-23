@@ -1,9 +1,9 @@
-a(b|c)*d         matches ["ad", "abcbd"], not ["abce"]
-colou?r          matches ["color", "colour"], not ["colouur"]
-(ab)+            matches ["abab"], not ["aba", ""]
-[a-z]+@[a-z]+    matches ["ada@host"], not ["Ada@host", "ada@"]
-[^0-9]+          matches ["abc"], not ["a1c"]
-[0-9]+\.[0-9]+   matches ["3.14"], not ["3x14", ".5"]
+a(b|c)*d         matches arrays.of("ad", "abcbd"), not arrays.of("abce")
+colou?r          matches arrays.of("color", "colour"), not arrays.of("colouur")
+(ab)+            matches arrays.of("abab"), not arrays.of("aba", "")
+[a-z]+@[a-z]+    matches arrays.of("ada@host"), not arrays.of("Ada@host", "ada@")
+[^0-9]+          matches arrays.of("abc"), not arrays.of("a1c")
+[0-9]+\.[0-9]+   matches arrays.of("3.14"), not arrays.of("3x14", ".5")
 (ab              error: missing ')'
 ab)              error: unmatched ')'
 [ab              error: missing ']'
