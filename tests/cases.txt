@@ -19,6 +19,10 @@ a = 9223372036854775808
 a = 12px
 == 3.2 err A name starts with an underscore
 _a = 1
+== 3.2 err A value name has an uppercase letter
+maxSize = 1
+== 3.2 err A type name has an underscore
+#Max_Size = (Int)
 == 3.2 err No uppercase letter follows '#'
 x = #a
 == 3.3 ok Escape sequences
@@ -558,7 +562,7 @@ Missing = "No.Such.Type"
 == 6.4 ok A C# region and i call each other
 twice = (n : Int) { n * 2 }
 --- C#
-public static long Quadruple(long n) => twice(twice(n));
+public static long Quadruple(long n) => Twice(Twice(n));
 --- i
 main = () { quadruple(3) == 12 |> (#True()) { () } & (#False()) { panic("region") } }
 == 6.4 ok An F# region and an HTML region
@@ -568,6 +572,29 @@ let length (text: string) = int64 text.Length
 <p></p>
 --- i
 main = () { length(page) == 7 |> (#True()) { () } & (#False()) { panic("page") } }
+== 6.4 ok Names are respelled on each side
+max_size = (n : Int) { n + 1 }
+#Limits = (upper_bound = Int)
+limit = (l : #Limits) { l.upper_bound }
+--- C#
+public static long HTTPGet() => MaxSize(1) + Limit(new Limits(5));
+public static long ParseJSON(Limits l) => l.UpperBound;
+--- F#
+let twiceUpper () = maxSize 1L * 2L
+--- i
+main = () {
+	r = (http_get(), parse_json(#Limits(upper_bound = 3)), twice_upper())
+	r == (7, 3, 4) |> (#True()) { () } & (#False()) { panic(show(r)) }
+}
+== 6.4 err Two i names have the same .NET name
+a1 = () { 1 }
+a_1 = () { 2 }
+--- C#
+public static long One() => A1();
+== 6.4 err A method has the .NET name of an i function
+twice = (n : Int) { n * 2 }
+--- C#
+public static long Twice(string s) => 1;
 == 6.4 err An exported name is not an i name
 --- C#
 public static long _hidden() => 1;
@@ -590,11 +617,11 @@ apply = (f : (Int) -> Int, n : Int) { f(n) }
 stamp = (m : String) <- (clock : #Clock) { show(clock.now()) <> " " <> m }
 norm = (p : #Point) { p.x * p.x + p.y * p.y }
 --- C#
-public static long Sum() => first(1L, 2L) + head(new[] { 10L })[0] + apply(n => n * 3, 4);
-public static string Text() => first("a", "b") + (first(true, false) ? "y" : "n");
-public static string Stamped([Need] Clock clock) => stamp("x", clock) + stamp("y", new Clock(() => 7));
-public static long Square(Point p) => norm(p);
-public static Point Flip(Point p) => new Point(p.y, p.x);
+public static long Sum() => First(1L, 2L) + Head(new[] { 10L })[0] + Apply(n => n * 3, 4);
+public static string Text() => First("a", "b") + (First(true, false) ? "y" : "n");
+public static string Stamped([Need] Clock clock) => Stamp("x", clock) + Stamp("y", new Clock(() => 7));
+public static long Square(Point p) => Norm(p);
+public static Point Flip(Point p) => new Point(p.Y, p.X);
 public static System.Func<long, long> Adder(long n) => m => m + n;
 --- i
 main = () {
@@ -606,7 +633,7 @@ main = () {
 #Clock2 = (now = () -> Int)
 identity = <A>(a : A) { a }
 --- F#
-let read (n: int64, [<Need>] clock: Clock2) = identity (n + clock.now.Invoke())
+let read (n: int64, [<Need>] clock: Clock2) = identity (n + clock.Now.Invoke())
 --- i
 main = () {
 	r = read(1) <- (#Clock2(now = () { 2 }))
@@ -615,7 +642,7 @@ main = () {
 == 6.4 ok A region calls a function that needs a range of services
 twice = <N>(f : (Int) <- (..N) -> Int, n : Int) { f(f(n)) }
 --- C#
-public static long Twelve() => twice(n => n * 2, 3);
+public static long Twelve() => Twice(n => n * 2, 3);
 --- i
 main = () { twelve() == 12 |> (#True()) { () } & (#False()) { panic("range") } }
 == 6.4 err A need of an exported function comes last

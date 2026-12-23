@@ -11,7 +11,7 @@ stamp = (message : String) <- (clock : #Clock) { show(clock.now()) <> " " <> mes
 --- C#
 using System.Linq;
 
-public static long Quadruple(long n) => twice(twice(n));
+public static long Quadruple(long n) => Twice(Twice(n));
 public static long Sum(long[] items) => items.Sum();
 public static void Repeat(long times, System.Action<long> body)
 {
@@ -20,8 +20,8 @@ public static void Repeat(long times, System.Action<long> body)
 private static string Hidden() => "not exported";
 public static string Greet(string name) => $"Hello, {name}!";
 
-public static string Pick() => first("a", "b") + first(1L, 2L);
-public static string Log([Need] Clock clock) => stamp("started", clock);
+public static string Pick() => First("a", "b") + First(1L, 2L);
+public static string Log([Need] Clock clock) => Stamp("started", clock);
 
 --- F#
 open System

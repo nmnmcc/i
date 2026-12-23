@@ -17,5 +17,8 @@ once for all regions by [`Records.fs`](../I.Compiler/Records.fs).
 | [`CSharp.fs`](CSharp.fs) | C#, compiled by Roslyn |
 | [`FSharp.fs`](FSharp.fs) | F#, compiled by FSharp.Compiler.Service |
 
+Names are respelled at the boundary by `Names` in [`Language.fs`](../I.Compiler/Language.fs): the compiler turns a
+.NET name into an i name, and a language chooses how it spells an i name.
+
 HTML needs no compiler and is part of `I.Compiler`. A plug-in is an assembly with public types that implement
 `ILanguage`; load it with `--language`.

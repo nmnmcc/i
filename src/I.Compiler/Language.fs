@@ -67,6 +67,23 @@ type ILanguage =
     /// the region with 'RegionError'.
     abstract Compile: region: Region * imports: ImportedFunction list * references: string list -> Compiled
 
+/// How names are spelled on each side of the boundary [6.4].
+module Names =
+    /// The i name of a .NET name: 'HTTPGet' is 'http_get'.
+    let fromDotNet (name: string) = Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName name
+
+    /// The .NET name of an i name in Pascal case: 'http_get' is 'HttpGet'.
+    let pascal (name: string) =
+        name.Split('_', StringSplitOptions.RemoveEmptyEntries)
+        |> Array.map (fun part -> string (Char.ToUpperInvariant part[0]) + part.Substring 1)
+        |> String.concat ""
+
+    /// The .NET name of an i name in camel case: 'http_get' is 'httpGet'.
+    let camel (name: string) =
+        match pascal name with
+        | "" -> ""
+        | s -> string (Char.ToLowerInvariant s[0]) + s.Substring 1
+
 type Completion =
     { Label: string
       /// 'function', 'value', 'type', 'member', or 'keyword'.

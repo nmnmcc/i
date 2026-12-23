@@ -28,7 +28,7 @@ let private json (value: 'a) : obj = nonNull (box value)
 let private source =
     """twice = (n : Int) { n * 2 }
 --- C#
-public static long Quadruple(long n) => twice(twice(n));
+public static long Quadruple(long n) => Twice(Twice(n));
 public static int Size(string s) => s.Length;
 --- F#
 let shout (text: string) = text.ToUpperInvariant()
@@ -88,7 +88,7 @@ let ``The language server answers in i code and in regions`` () =
 
         // From C# to the i definition that the region calls.
         let line (result: JToken) = int (string (nonNull (nonNull (nonNull result["range"]).["start"]).["line"]))
-        Assert.Equal(0, line (request "textDocument/definition" (at 2 (find 2 "twice("))))
+        Assert.Equal(0, line (request "textDocument/definition" (at 2 (find 2 "Twice("))))
     finally
         server.Kill()
         directory.Delete(recursive = true)

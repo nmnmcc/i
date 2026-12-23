@@ -71,7 +71,7 @@ module private CSharpSource =
                 | Value _ -> call
                 | _ -> $"({written i.Result})global::I.Runtime.Conversions.ToClr({call}, typeof({written i.Result}))"
             line $"    private static {delegateType i} iImport{n};"
-            line $"    public static {written i.Result} @{i.Name}{generics}({declared}) => {result};"
+            line $"    public static {written i.Result} @{Names.pascal i.Name}{generics}({declared}) => {result};"
         if not imports.IsEmpty then
             let declared = String.Join(", ", [ for n, i in List.indexed imports -> $"{delegateType i} a{n}" ])
             let assignments = String.Join(" ", [ for n in 0 .. imports.Length - 1 -> $"iImport{n} = a{n};" ])
@@ -107,7 +107,7 @@ type CSharp() =
                 let at = location.StartLinePosition
                 let line, column = if location.Path = region.Path then at.Line + 1, at.Character + 1 else region.Line, 1
                 raise (RegionError($"{error.Id}: {error.GetMessage Globalization.CultureInfo.InvariantCulture}", line, column))
-            Host.compiled (stream.ToArray()) className imports
+            Host.compiled (stream.ToArray()) className [ for i in imports -> Names.pascal i.Name ]
 
     /// Opens the source of a region as a document of a workspace, and passes it with the position of the cursor.
     member private _.Edit
@@ -165,7 +165,9 @@ type CSharp() =
                     | Some location ->
                         let at = location.GetLineSpan().StartLinePosition
                         match Array.IndexOf(placed, at.Line) with
-                        | -1 when imports |> List.exists (fun i -> i.Name = symbol.Name) -> Some(Imported symbol.Name)
-                        | -1 -> None
+                        | -1 ->
+                            imports
+                            |> List.tryFind (fun i -> Names.pascal i.Name = symbol.Name)
+                            |> Option.map (fun i -> Imported i.Name)
                         | index -> Some(InRegion(region.Line + index, at.Character + 1)))
             |> Option.flatten

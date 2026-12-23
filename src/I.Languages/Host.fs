@@ -28,18 +28,22 @@ let identifier (parts: string list) =
     let bytes = SHA256.HashData(Encoding.UTF8.GetBytes(String.Join("\000", parts)))
     Convert.ToHexString(bytes, 0, 8)
 
-/// Exports the public static methods of the type of a region.
-let compiled (image: byte[]) (typeName: string) (imports: ImportedFunction list) : Compiled =
+/// Exports the public static methods of the type of a region. 'wrappers' are the names of the generated methods that
+/// call the imports.
+let compiled (image: byte[]) (typeName: string) (wrappers: string list) : Compiled =
     let t = nonNull ((Languages.Load image).GetType typeName)
-    let hidden = set [ yield "iBind"; for i in imports -> i.Name ]
-    let methods =
+    let hidden = set ("iBind" :: wrappers)
+    let declared =
         t.GetMethods(BindingFlags.Public ||| BindingFlags.Static ||| BindingFlags.DeclaredOnly)
-        |> Array.filter (fun m -> not m.IsSpecialName && not (hidden.Contains m.Name))
+        |> Array.filter (fun m -> not m.IsSpecialName)
+    for name, same in declared |> Array.groupBy (fun m -> m.Name) do
+        if hidden.Contains name && same.Length > 1 then
+            failHere "6.4" $"'{name}' is the .NET name of an i function above the region. Rename the method."
+    let methods = declared |> Array.filter (fun m -> not (hidden.Contains m.Name))
     let exports =
         [ for m in methods do
               if m.IsGenericMethodDefinition then
                   failHere "6.4" $"'{m.Name}' is generic. State the types of its parameters."
-              let name = string (Char.ToLowerInvariant m.Name[0]) + m.Name.Substring 1
-              yield Function(name, m) ]
+              yield Function(m.Name, m) ]
     { Exports = exports
-      Binder = if imports.IsEmpty then None else Some(nonNull (t.GetMethod "iBind")) }
+      Binder = if wrappers.IsEmpty then None else Some(nonNull (t.GetMethod "iBind")) }

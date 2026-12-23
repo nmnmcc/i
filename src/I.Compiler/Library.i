@@ -56,11 +56,11 @@ array = {
 // Text and numbers.
 text = {
 	codes : (String) -> Array(Int) = @extern("i.code")
-	fromCodes : (Array(Int)) -> String = @extern("i.text")
-	(codes = codes, fromCodes = fromCodes)
+	from_codes : (Array(Int)) -> String = @extern("i.text")
+	(codes = codes, from_codes = from_codes)
 }
 
 show : <A>(A) -> String = @extern("i.show")
-toFloat : (Int) -> Float = @extern("i.toFloat")
-toInt : (Float) -> Int = @extern("i.toInt")
+to_float : (Int) -> Float = @extern("i.to_float")
+to_int : (Float) -> Int = @extern("i.to_int")
 print : (String) -> () = @extern("i.print")

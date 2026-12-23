@@ -476,8 +476,8 @@ module private Intrinsics =
             "i.text",
             define (fun a _ -> boxed (String(items a[0] |> Array.map (fun c -> Checked.uint16 (integer c) |> char))))
             "i.code", define (fun a _ -> boxed ((a[0] :?> string) |> Seq.map (fun c -> Operations.Int(int64 c)) |> Seq.toArray))
-            "i.toInt", define (fun a _ -> Operations.Int(Checked.int64 (a[0] :?> double)))
-            "i.toFloat", define (fun a _ -> boxed (double (integer a[0])))
+            "i.to_int", define (fun a _ -> Operations.Int(Checked.int64 (a[0] :?> double)))
+            "i.to_float", define (fun a _ -> boxed (double (integer a[0])))
         ]
 
     let get name = table[name]

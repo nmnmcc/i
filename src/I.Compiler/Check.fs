@@ -11,7 +11,7 @@ open I.Compiler
 /// The intrinsics of the runtime library that '@extern' can name.
 let intrinsics =
     set [ "i.coroutine"; "i.escape"; "i.map"; "i.fold"; "i.length"; "i.at"; "i.append"; "i.range"; "i.slice"
-          "i.show"; "i.text"; "i.code"; "i.toInt"; "i.toFloat"; "i.print" ]
+          "i.show"; "i.text"; "i.code"; "i.to_int"; "i.to_float"; "i.print" ]
 
 /// A pattern whose types and constructors are resolved.
 type Pat =

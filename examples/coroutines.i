@@ -8,10 +8,10 @@ count = (from : Int, to : Int, yield : (Int) -> ()) {
 	}
 }
 
-printAll = (step : Step(Int, (), ())) -> () {
+print_all = (step : Step(Int, (), ())) -> () {
 	step |> (#Done(_)) { () } & (#Wait(value, resume)) {
 		print(show(value))
-		printAll(resume(()))
+		print_all(resume(()))
 	}
 }
 
@@ -33,7 +33,7 @@ answer = (step : Step(String, String, String), replies : List(String)) -> () {
 }
 
 main = () {
-	printAll(start((yield : (Int) -> ()) { count(1, 3, yield) }))
+	print_all(start((yield : (Int) -> ()) { count(1, 3, yield) }))
 	answer(start(greet), #Cons("Ada", #Cons("London", #Nil())))
 	answer(start(greet), #Cons("Grace", #Nil()))
 }

@@ -98,8 +98,8 @@ that the tokens of Section 3.2 use can appear.
 Text is split from left to right, and the longest token is taken.
 
 ```abnf
-name        = lower *word                 ; a value name or a label
-up-name     = upper *word                 ; a type parameter or an alias
+name        = lower *( lower / DIGIT / "_" ) ; a value name or a label
+up-name     = upper *( ALPHA / DIGIT )    ; a type parameter or an alias
 nominal     = "#" up-name                 ; a nominal type and its constructor
 type-name   = up-name / nominal
 wildcard    = "_"
@@ -114,7 +114,8 @@ symbol      = "=" / ":" / ";" / "," / "." / ".." / "->" / "<-" / "?" / "|" / "|>
             / "==" / "!=" / "&&" / "||" / "<>"
 ```
 
-A name MUST NOT start with `_`. An uppercase letter MUST follow `#`, which is part of the name: `#A` and `A` are
+Value names and labels have no uppercase letters, such as `parse_json`. Type names are written in Pascal case, such as
+`ParseError`. A name MUST NOT start with `_`. An uppercase letter MUST follow `#`, which is part of the name: `#A` and `A` are
 different names. The largest integer literal is 2^63 - 1. A float literal takes the nearest IEEE 754
 binary64 value; a value out of range is an error. A letter, digit, or `_` MUST NOT immediately follow a number.
 The digits after `.` are always an integer, so `t.0.1` is `(t.0).1`.
@@ -669,8 +670,21 @@ the next divider or the end of the file, are a **region** of that language. The 
 the name is the argument of the region. A language is provided by the implementation or by a plug-in.
 
 A region defines the public functions that its language exports, each under its name with a lowercase first letter,
-as if the definitions stood where the region is. That name MUST start with a lowercase ASCII letter and contain only
-ASCII letters, digits, and `_`. Section 3.11 applies, so a value MUST NOT be used above its region.
+as if the definitions stood where the region is. Section 3.11 applies, so a value MUST NOT be used above its region.
+
+Names are respelled when they cross, so each side follows its own conventions:
+
+| From | To | Spelling | Example |
+|---|---|---|---|
+| .NET | i | words in lowercase, joined by `_` | `HTTPGet` is `http_get` |
+| i | C# | each word capitalized | `http_get` is `HttpGet` |
+| i | F# | each word but the first capitalized | `http_get` is `httpGet` |
+
+The public fields of the class of a nominal type are its labels, spelled as in C#. Type names are the same on both
+sides. An exported name MUST be an i name after it is respelled. It is an error when two names that a region sees have
+the same spelling, such as `a1` and `a_1`, or when a C# method has the spelling of an i function that the region can
+call. The argument of an `HTML` region is an i name and is not respelled.
+
 The type of an exported function follows from its .NET signature. A language MUST report an exported function that is
 overloaded, generic, or of an unsupported type. A region can call a function that a definition above it binds. Such a
 region cannot call a macro, and a macro cannot call a region.

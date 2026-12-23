@@ -125,6 +125,11 @@ let private word (accept: char -> bool) (label: string) : P<string> =
         position .>>. many1Satisfy2L (fun c -> isAsciiLetter c || c = '_') isWord label
         >>= fun (p, w) ->
             if w[0] = '_' && w <> "_" then Errors.fail "3.2" p "A name cannot start with '_'."
+            elif accept w[0] && isAsciiLower w[0] && Seq.exists isAsciiUpper w then
+                let written = Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName w
+                Errors.fail "3.2" p $"A value name has no uppercase letters. Write '{written}'."
+            elif accept w[0] && isAsciiUpper w[0] && w.Contains '_' then
+                Errors.fail "3.2" p "A type name is written in Pascal case, without '_'."
             elif accept w[0] then preturn w
             else FParsec.Primitives.fail label
     token false true (attempt read <?> label)
@@ -139,6 +144,7 @@ let private nominalName: P<string> =
         position .>> skipChar '#' .>>. opt (many1Satisfy2L isAsciiUpper isWord "an uppercase letter")
         >>= fun (p, w) ->
             match w with
+            | Some w when w.Contains '_' -> Errors.fail "3.2" p "A type name is written in Pascal case, without '_'."
             | Some w -> preturn ("#" + w)
             | None -> Errors.fail "3.2" p "An uppercase letter must follow '#'."
     token false true (read <?> "a type name")

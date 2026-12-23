@@ -59,7 +59,7 @@ module private FSharpSource =
                 | Value _ -> call
                 | _ -> $"unbox<{written i.Result}> (global.I.Runtime.Conversions.ToClr({call}, typeof<{written i.Result}>))"
             line $"let mutable private iImport{n} = Unchecked.defaultof<{delegateType i}>"
-            line $"let ``{i.Name}``{generics} {declared} = {result}"
+            line $"let ``{Names.camel i.Name}``{generics} {declared} = {result}"
         if not imports.IsEmpty then
             let declared = String.Join(", ", [ for n, i in List.indexed imports -> $"a{n}: {delegateType i}" ])
             line $"let iBind ({declared}) ="
@@ -100,7 +100,7 @@ type FSharp() =
                     let inRegion = Path.GetFileName error.Range.FileName = Path.GetFileName region.Path
                     let line, column = if inRegion then error.StartLine, error.StartColumn + 1 else region.Line, 1
                     raise (RegionError($"{error.ErrorNumberText}: {error.Message.ReplaceLineEndings(String.Empty)}", line, column))
-                | None -> Host.compiled (File.ReadAllBytes output) moduleName imports
+                | None -> Host.compiled (File.ReadAllBytes output) moduleName [ for i in imports -> Names.camel i.Name ]
             finally directory.Delete(recursive = true)
 
     /// Checks the source of a region, and passes the results with the line of the cursor in that source.
@@ -170,6 +170,8 @@ type FSharp() =
                         Some(InRegion(region.Line + range.StartLine - before - 1, range.StartColumn + 1))
                     | FindDeclResult.DeclFound _ ->
                         let name = List.last names
-                        if imports |> List.exists (fun i -> i.Name = name) then Some(Imported name) else None
+                        imports
+                        |> List.tryFind (fun i -> Names.camel i.Name = name)
+                        |> Option.map (fun i -> Imported i.Name)
                     | _ -> None)
             |> Option.flatten

@@ -141,7 +141,7 @@ let private selfContained (builtins: Set<string>) (statements: Stmt list) : Stmt
         if kept.Length = statements.Length then kept else shrink kept
     shrink statements
 
-let private foreignName = Text.RegularExpressions.Regex("^[a-z][A-Za-z0-9_]*$")
+let private foreignName = Text.RegularExpressions.Regex("^[a-z][a-z0-9_]*$")
 
 /// Compiles the regions of one file and returns the statements that stand for them [6.4].
 let private weave
@@ -205,7 +205,7 @@ let private weave
                                     let field (key: Key) (part: Ty) =
                                         let name =
                                             match key with
-                                            | KLab l -> l
+                                            | KLab l -> Names.pascal l
                                             | KPos n -> $"Item{n + 1}"
                                         let clr =
                                             match checked'.Algebra.Members part with
@@ -228,6 +228,9 @@ let private weave
                                                 |> Option.map (fun s -> ForeignTypes.erased s.Result)
                                         clr |> Option.map (fun t -> name, t)
                                     let fields = List.map2 field keys parts
+                                    let spelled = [ for f in fields do match f with Some(n, _) -> yield n | None -> () ]
+                                    if (List.distinct spelled).Length < spelled.Length then
+                                        fail "6.4" pos $"Two labels of '{Modules.display d.Name}' have the same .NET name."
                                     if List.forall Option.isSome fields then
                                         let record = Records.declare d.Name (List.choose id fields)
                                         classes[d.Name] <- Some record
@@ -250,6 +253,10 @@ let private weave
                                           | None -> ()
                                       | None -> () ]
                         imports, [ for r in classes.Values do match r with Some r -> r.Path | None -> () ]
+                for spelled, same in imports |> List.groupBy (fun (i, _) -> Names.pascal i.Name) do
+                    if same.Length > 1 then
+                        let written = String.Join(" and ", [ for i, _ in same -> $"'{i.Name}'" ])
+                        fail "6.4" pos $"{written} have the same .NET name, '{spelled}'."
                 let references = references @ classes
                 Languages.Record(region, List.map fst imports)
                 let compiled =
@@ -264,7 +271,8 @@ let private weave
                   | None -> ()
                   for export in compiled.Exports do
                       match export with
-                      | Function(name, method') ->
+                      | Function(written, method') ->
+                          let name = Names.fromDotNet written
                           add name
                           yield Let(pos, Pattern(pos, PName(rename name)), Expr(pos, External method'))
                       | Text(name, value) ->

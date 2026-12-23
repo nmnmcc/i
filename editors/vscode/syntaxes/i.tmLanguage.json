@@ -39,7 +39,7 @@
         { "match": "#[A-Z][A-Za-z0-9_]*", "name": "entity.name.type.class.i" },
         { "match": "\\b[A-Z][A-Za-z0-9_]*", "name": "support.type.i" },
         { "match": "@[a-z][A-Za-z0-9_]*", "name": "entity.name.function.macro.i" },
-        { "match": "^\\s*([a-z][A-Za-z0-9_]*)(?=\\s*[:=](?!=))", "captures": { "1": { "name": "entity.name.function.i" } } },
+        { "match": "^\\s*([a-z][a-z0-9_]*)(?=\\s*[:=](?!=))", "captures": { "1": { "name": "entity.name.function.i" } } },
         { "match": "->|<-|\\|>|==|!=|<=|>=|&&|\\|\\||<>|\\.\\.|[=&|?~`+\\-*/%<>]", "name": "keyword.operator.i" }
       ]
     }
