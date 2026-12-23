@@ -7,6 +7,9 @@
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="Argu" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../I.Compiler/I.Compiler.fsproj" />
   </ItemGroup>
 </Project>

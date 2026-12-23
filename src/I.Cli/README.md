@@ -1,7 +1,8 @@
 # I.Cli: the command line
 
-[`Program.fs`](Program.fs) is deliberately thin. It reads arguments, calls the
-[compiler](../I.Compiler/README.md), and reports what happened.
+[`Program.fs`](Program.fs) is deliberately thin. It declares the arguments as F#
+unions for [Argu](https://fsprojects.github.io/Argu/), calls the [compiler](../I.Compiler/README.md), and reports
+what happened.
 
 ```
 i <command> [options] <file>...

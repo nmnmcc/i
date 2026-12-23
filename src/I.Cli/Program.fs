@@ -6,53 +6,89 @@ open System
 open System.IO
 open System.Reflection
 open System.Threading
+open Argu
 open I.Compiler
 
-let private usage =
-    """Usage: i <command> [options] <file>...
+type private SourceArguments =
+    | [<MainCommand>] Files of file: string list
+    | [<AltCommandLine("-r")>] Reference of assembly: string
 
-Commands:
-  run      Compile and run a program.
-  build    Compile a program to an assembly.
-  check    Check a program without generating output.
-  types    Display the type of each top-level definition.
+    interface IArgParserTemplate with
+        member this.Usage =
+            match this with
+            | Files _ -> "The source files of the program."
+            | Reference _ -> "A .NET assembly that the program uses. Repeatable."
 
-Options:
-  -o, --output <directory>     The output directory of 'build'. The default is 'out'.
-  -r, --reference <assembly>   A .NET assembly that the program uses. Repeatable."""
+type private BuildArguments =
+    | [<MainCommand>] Files of file: string list
+    | [<AltCommandLine("-r")>] Reference of assembly: string
+    | [<AltCommandLine("-o"); Unique>] Output of directory: string
 
-type private Options =
-    { Files: string list
-      Output: string
+    interface IArgParserTemplate with
+        member this.Usage =
+            match this with
+            | Files _ -> "The source files of the program."
+            | Reference _ -> "A .NET assembly that the program uses. Repeatable."
+            | Output _ -> "The output directory. The default is 'out'."
+
+type private Arguments =
+    | [<CliPrefix(CliPrefix.None)>] Run of ParseResults<SourceArguments>
+    | [<CliPrefix(CliPrefix.None)>] Build of ParseResults<BuildArguments>
+    | [<CliPrefix(CliPrefix.None)>] Check of ParseResults<SourceArguments>
+    | [<CliPrefix(CliPrefix.None)>] Types of ParseResults<SourceArguments>
+
+    interface IArgParserTemplate with
+        member this.Usage =
+            match this with
+            | Run _ -> "Compile and run a program."
+            | Build _ -> "Compile a program to an assembly."
+            | Check _ -> "Check a program without generating output."
+            | Types _ -> "Display the type of each top-level definition."
+
+type private Command =
+    | Running
+    | Building of output: string
+    | Checking
+    | ShowingTypes
+
+type private Invocation =
+    { Command: Command
+      Files: string list
       References: string list }
 
-let rec private parse (options: Options) (args: string list) : Result<Options, string> =
-    match args with
-    | [] -> Ok { options with Files = List.rev options.Files }
-    | ("-o" | "--output") :: value :: rest -> parse { options with Output = value } rest
-    | ("-r" | "--reference") :: value :: rest -> parse { options with References = options.References @ [ value ] } rest
-    | option :: _ when option.StartsWith '-' -> Error $"Unknown or incomplete option '{option}'."
-    | file :: rest -> parse { options with Files = file :: options.Files } rest
+let private invocation (arguments: ParseResults<Arguments>) : Invocation =
+    let sources command (a: ParseResults<SourceArguments>) =
+        { Command = command
+          Files = a.GetResult(<@ SourceArguments.Files @>, [])
+          References = a.GetResults <@ SourceArguments.Reference @> }
+    match arguments.GetSubCommand() with
+    | Run a -> sources Running a
+    | Check a -> sources Checking a
+    | Types a -> sources ShowingTypes a
+    | Build a ->
+        { Command = Building(a.GetResult(<@ BuildArguments.Output @>, "out"))
+          Files = a.GetResult(<@ BuildArguments.Files @>, [])
+          References = a.GetResults <@ BuildArguments.Reference @> }
 
 /// 0: success. 1: the program has errors. 2: the command line or a file is wrong.
-let private execute (command: string) (options: Options) : int =
+let private execute (invocation: Invocation) : int =
     let mutable sources = []
     try
-        List.iter Interop.addReference options.References
-        sources <- List.map Compiler.load options.Files
-        let name = string (Path.GetFileNameWithoutExtension(List.last options.Files))
-        match command with
-        | "check" ->
+        List.iter Interop.addReference invocation.References
+        sources <- List.map Compiler.load invocation.Files
+        let name = string (Path.GetFileNameWithoutExtension(List.last invocation.Files))
+        match invocation.Command with
+        | Checking ->
             Compiler.check [] sources |> ignore
             0
-        | "types" ->
+        | ShowingTypes ->
             for n, t in Compiler.types sources do printfn "%s : %s" n t
             0
-        | "build" ->
+        | Building output ->
             let image = Compiler.compile name [] sources
-            printfn "%s" (Compiler.write options.Output name image options.References)
+            printfn "%s" (Compiler.write output name image invocation.References)
             0
-        | _ ->
+        | Running ->
             let image = Compiler.compile name [] sources
             let entry = nonNull (Assembly.Load image).EntryPoint
             unbox (entry.Invoke(null, [| box Array.empty<string> |]))
@@ -69,22 +105,29 @@ let private execute (command: string) (options: Options) : int =
 [<EntryPoint>]
 let main argv =
     Console.OutputEncoding <- Text.Encoding.UTF8
-    let fail (message: string) =
-        eprintfn "%s" message
-        2
-    match List.ofArray argv with
-    | [] | [ "-h" ] | [ "--help" ] ->
-        printfn "%s" usage
-        0
-    | ("run" | "build" | "check" | "types" as command) :: rest ->
-        match parse { Files = []; Output = "out"; References = [] } rest with
-        | Error message -> fail message
-        | Ok { Files = [] } -> fail "error: No source files were specified."
-        | Ok options ->
+    let parser = ArgumentParser.Create<Arguments>(programName = "i")
+    try
+        // Without arguments, display the help.
+        let argv = if argv.Length = 0 then [| "--help" |] else argv
+        match invocation (parser.ParseCommandLine(argv, raiseOnUsage = true)) with
+        | { Files = [] } ->
+            eprintfn "error: No source files were specified."
+            2
+        // Argu reads an option that it does not know as a file name.
+        | { Files = files } when files |> List.exists (fun f -> f.StartsWith '-') ->
+            eprintfn "error: Unknown option '%s'." (List.find (fun (f: string) -> f.StartsWith '-') files)
+            2
+        | invocation ->
             // The compiler is recursive, so give it a large stack.
             let mutable code = 0
-            let thread = Thread((fun () -> code <- execute command options), 256 * 1024 * 1024)
+            let thread = Thread((fun () -> code <- execute invocation), 256 * 1024 * 1024)
             thread.Start()
             thread.Join()
             code
-    | command :: _ -> fail $"error: Unknown command '{command}'.{Environment.NewLine}{usage}"
+    with :? ArguParseException as e ->
+        if e.ErrorCode = ErrorCode.HelpText then
+            printfn "%s" e.Message
+            0
+        else
+            eprintfn "%s" e.Message
+            2

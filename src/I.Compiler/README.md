@@ -21,12 +21,18 @@ The tree has very few kinds of expression: literal, name, data, array, call, fun
 `<-`. Operators, `&&`, `||`, and `|>` are turned into calls by the parser, so no later stage knows they exist. That
 is the cheapest possible place to remove a feature.
 
-**Lexing** takes the longest symbol first, so `<-` is never read as `<` and `-`.
+The parser is written with [FParsec](https://www.quanttec.com/fparsec/), so it reads like the grammar: a rule of
+the language is a value, and `<|>`, `many`, and `sepEndBy` combine rules. There is no separate lexer. Each token
+parser also skips the white space and comments that follow it.
 
-**Separators.** i programs have no `;`. After lexing, one short loop inserts them: between two tokens on different
-lines, when the first one can end a statement and the second cannot continue one. So a line that starts with `|>`
-or `+` continues the line above, and a line that starts with `(` begins something new. The whole rule is ten lines,
-and you can predict it without reading them.
+**Tokens** are the longest possible, so `<-` is never read as `<` and `-`. `exactly` accepts a symbol only when no
+longer symbol starts at the same place.
+
+**Separators.** i programs have no `;`. A line break ends a statement when the previous token can end one, the next
+token cannot continue one, and the innermost open bracket is not `(` or `[`. So a line that starts with `|>` or `+`
+continues the line above, and a line that starts with `(` begins something new. The parser keeps the three facts
+that this takes in its user state, and every token parser asks `lineEnds` before it reads. The rule is in one place,
+and you can predict it without reading it.
 
 **Two places need lookahead.** Without keywords, `(a, b)` might be data or the start of a function:
 
@@ -35,8 +41,9 @@ and you can predict it without reading them.
 (x, y) { x }        // a function
 ```
 
-`IsFunction` jumps to the matching `)` and looks at the next token. Similarly, `x : T = e` is a binding but `x` alone
-is an expression; `Statement` tries to read a pattern, and if `=` does not follow, rewinds and reads an expression.
+`startsFunction` skips to the matching `)` and looks at the next token. Similarly, `x : T = e` is a binding but `x`
+alone is an expression; `statement` tries to read a pattern followed by `=`, and if it cannot, backtracks and reads
+an expression.
 
 ## 2. Types as sets
 

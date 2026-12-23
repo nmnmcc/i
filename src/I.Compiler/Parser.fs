@@ -1,29 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/// Section 3 of SPEC.md: tokens, automatic statement separators, and the grammar.
+/// Section 3 of SPEC.md: tokens, automatic statement separators, and the grammar, written with FParsec.
+/// There is no separate lexer. Each token parser also consumes the white space and comments that follow it.
 module I.Compiler.Parser
 
 open System
 open System.Globalization
 open System.Text
+open FParsec
 
-type private Kind =
-    | Name
-    | UpName
-    | Wild
-    | Int
-    | Float
-    | Str
-    | Sym
-    | Eof
+type private State =
+    {
+        /// A line break precedes the next token.
+        NewLine: bool
+        /// The previous token can end a statement.
+        Ends: bool
+        /// The brackets that are open, innermost first.
+        Open: char list
+        /// The number of templates that enclose the position [7.2].
+        Quote: int
+        File: int
+    }
 
-type private Token =
-    { Kind: Kind
-      Text: string
-      Value: Lit
-      Pos: Pos
-      /// A newline precedes the token.
-      NewLine: bool }
+type private P<'a> = Parser<'a, State>
+
+// ---- white space and the separator rule ----
+
+/// Skips white space and comments [3.1], and records whether a line break was among them.
+let private trivia: P<unit> =
+    fun stream ->
+        let mutable newLine = false
+        let mutable more = true
+        while more do
+            match stream.Peek() with
+            | ' '
+            | '\t' -> stream.Skip()
+            | '\n' -> newLine <- stream.SkipNewline()
+            | '\r' when stream.Match "\r\n" -> newLine <- stream.SkipNewline()
+            | '/' when stream.Match "//" ->
+                while not stream.IsEndOfStream && stream.Peek() <> '\n' do
+                    stream.Skip()
+            | _ -> more <- false
+        stream.UserState <- { stream.UserState with NewLine = newLine }
+        Reply(())
 
 // Longest first, so that the first match is the longest [3.2].
 let private symbols =
@@ -34,604 +53,596 @@ let private symbols =
 let private continuations =
     set ("= : ; , . .. -> <- ? | |> & ) } ] + - * / % < <= > >= == != && || <>".Split ' ')
 
-let private endsStatement (t: Token) =
-    match t.Kind with
-    | Name | UpName | Wild | Int | Float | Str -> true
-    | Sym -> t.Text = ")" || t.Text = "}" || t.Text = "]"
-    | Eof -> false
+let private symbolAt (stream: CharStream<State>) =
+    symbols |> Array.tryFind (fun s -> stream.Match s)
 
-let private lex (file: int) (source: string) : Token[] =
-    let tokens = ResizeArray<Token>()
-    let mutable i = 0
-    let mutable line = 1
-    let mutable lineStart = 0
-    let mutable newLine = false
-    let at j = if j < source.Length then source[j] else '\000'
-    let here () = { File = file; Line = line; Column = i - lineStart + 1 }
-    let isDigit c = Char.IsAsciiDigit c
-    let isWord c = Char.IsAsciiLetterOrDigit c || c = '_'
-    let skipDigits j =
-        let mutable j = j
-        while isDigit (at j) do j <- j + 1
-        j
-    while i < source.Length do
-        let c = source[i]
-        if c = '\n' then
-            i <- i + 1
-            line <- line + 1
-            lineStart <- i
-            newLine <- true
-        elif c = ' ' || c = '\t' || (c = '\r' && at (i + 1) = '\n') then i <- i + 1
-        elif c = '/' && at (i + 1) = '/' then                                        // [3.1]
-            while i < source.Length && source[i] <> '\n' do i <- i + 1
+/// A line break ends a statement here, unless the next token continues it [3.4].
+let private lineEnds (s: State) =
+    s.NewLine
+    && s.Ends
+    && match s.Open with
+       | []
+       | '{' :: _ -> true
+       | _ -> false
+
+/// A token. 'continues' states that the token never starts a new statement, and 'ends' that it can end one.
+let private token (continues: bool) (ends: bool) (read: P<'a>) : P<'a> =
+    fun stream ->
+        if not continues && lineEnds stream.UserState then
+            Reply(ReplyStatus.Error, messageError "The statement ends at the end of the previous line.")
         else
-            let pos = here ()
-            let add kind (text: string) value next =
-                tokens.Add { Kind = kind; Text = text; Value = value; Pos = pos; NewLine = newLine }
-                newLine <- false
-                i <- next
-            let none = LInt 0L
-            if Char.IsAsciiLetter c || c = '_' then                                   // [3.2]
-                let mutable j = i
-                while isWord (at j) do j <- j + 1
-                let word = source.Substring(i, j - i)
-                if c = '_' && word <> "_" then fail "3.2" pos "A name cannot start with '_'."
-                add (if c = '_' then Wild elif Char.IsAsciiLetterLower c then Name else UpName) word none j
-            elif isDigit c then
-                let mutable j = skipDigits i
-                let mutable isFloat = false
-                // The digits after '.' are always an integer, so that t.0.1 is (t.0).1.
-                let afterDot = tokens.Count > 0 && tokens[tokens.Count - 1].Text = "."
-                if not afterDot && at j = '.' && isDigit (at (j + 1)) then
-                    isFloat <- true
-                    j <- skipDigits (j + 1)
-                    if at j = 'e' then
-                        j <- j + 1
-                        if at j = '-' then j <- j + 1
-                        if not (isDigit (at j)) then fail "3.2" pos "The exponent has no digits."
-                        j <- skipDigits j
-                if isWord (at j) then fail "3.2" pos "A letter, digit, or '_' cannot immediately follow a number."
-                let text = source.Substring(i, j - i)
-                if isFloat then
-                    let value = Double.Parse(text, CultureInfo.InvariantCulture)
-                    if Double.IsInfinity value then fail "3.2" pos "The floating-point literal is out of range."
-                    add Float text (LFloat value) j
-                else
-                    match Int64.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture) with
-                    | true, value -> add Int text (LInt value) j
-                    | _ -> fail "3.2" pos "The integer literal is out of the range of a 64-bit integer."
-            elif c = '"' then                                                        // [3.3]
-                let value = StringBuilder()
-                let mutable j = i + 1
-                let mutable closed = false
-                while not closed do
-                    let d = at j
-                    if j >= source.Length || d = '\n' || d = '\r' then fail "3.3" pos "The string literal is not terminated."
-                    elif d = '"' then
-                        j <- j + 1
-                        closed <- true
-                    elif d = '\\' then
-                        let simple =
-                            match at (j + 1) with
-                            | 'n' -> Some '\n'
-                            | 't' -> Some '\t'
-                            | 'r' -> Some '\r'
-                            | '"' -> Some '"'
-                            | '\\' -> Some '\\'
-                            | _ -> None
-                        match simple with
-                        | Some ch ->
-                            value.Append ch |> ignore
-                            j <- j + 2
-                        | None ->
-                            let close = source.IndexOf('}', j)
-                            let digits =
-                                if at (j + 1) = 'u' && at (j + 2) = '{' && close > 0 then source.Substring(j + 3, close - j - 3)
-                                else ""
-                            let valid = digits.Length >= 1 && digits.Length <= 6 && Seq.forall Char.IsAsciiHexDigit digits
-                            let scalar = if valid then Int32.Parse(digits, NumberStyles.HexNumber) else -1
-                            if not (valid && Rune.IsValid scalar) then fail "3.3" pos "The escape sequence is not valid."
-                            value.Append((Rune scalar).ToString()) |> ignore
-                            j <- close + 1
-                    else
-                        value.Append d |> ignore
-                        j <- j + 1
-                add Str (source.Substring(i, j - i)) (LStr(value.ToString())) j
-            else
-                match symbols |> Array.tryFind (fun s -> String.CompareOrdinal(source, i, s, 0, s.Length) = 0) with
-                | Some s -> add Sym s none (i + s.Length)
-                | None -> fail "3.1" pos $"Unexpected character U+{int c:X4}."
-    // Automatic statement separators [3.4].
-    let result = ResizeArray<Token>()
-    let brackets = Collections.Generic.Stack<string>()
-    for t in tokens do
-        if t.NewLine && result.Count > 0 && (brackets.Count = 0 || brackets.Peek() = "{")
-           && endsStatement result[result.Count - 1] && not (t.Kind = Sym && continuations.Contains t.Text) then
-            result.Add { t with Kind = Sym; Text = ";"; NewLine = false }
-        match t.Kind, t.Text with
-        | Sym, ("(" | "[" | "{") -> brackets.Push t.Text
-        | Sym, (")" | "]" | "}") ->
-            let matches =
-                brackets.Count > 0
-                && (match brackets.Pop(), t.Text with
-                    | "(", ")" | "[", "]" | "{", "}" -> true
-                    | _ -> false)
-            if not matches then fail "3.5" t.Pos "The brackets do not match."
-        | _ -> ()
-        result.Add t
-    if brackets.Count > 0 then fail "3.5" tokens[tokens.Count - 1].Pos "A bracket is not closed."
-    let last = if tokens.Count > 0 then tokens[tokens.Count - 1].Pos else { File = file; Line = 1; Column = 1 }
-    result.Add { Kind = Eof; Text = ""; Value = LInt 0L; Pos = last; NewLine = true }
-    result.ToArray()
+            let reply = read stream
+            if reply.Status = ReplyStatus.Ok then
+                trivia stream |> ignore
+                stream.UserState <- { stream.UserState with Ends = ends }
+            reply
 
-// Binary operators by precedence, lowest first [3.5].
-let private levels =
-    [| [ "||" ]; [ "&&" ]; [ "=="; "!="; "<"; "<="; ">"; ">=" ]; [ "<>" ]; [ "+"; "-" ]; [ "*"; "/"; "%" ] |]
+/// The symbol s, and not a longer symbol that starts with s.
+let private exactly (s: string) : P<unit> =
+    let longer = symbols |> Array.filter (fun l -> l.Length > s.Length && l.StartsWith(s, StringComparison.Ordinal))
+    let error = expected $"'{s}'"
+    fun stream ->
+        if stream.Match s && not (longer |> Array.exists (fun l -> stream.Match l)) then
+            stream.Skip s.Length
+            Reply(())
+        else
+            Reply(ReplyStatus.Error, error)
 
-[<Literal>]
-let private Comparison = 2
-
-type private Parser(tokens: Token[]) =
-    let mutable i = 0
-    let mutable quoteDepth = 0
-
-    let peek k = tokens[min (i + k) (tokens.Length - 1)]
-    let isSym k s = (peek k).Kind = Sym && (peek k).Text = s
-    let at s = isSym 0 s
-    let pos () = tokens[i].Pos
-    let next () =
-        let t = tokens[i]
-        i <- i + 1
-        t
-    let found () = if tokens[i].Kind = Eof then "the end of the file" else $"'{tokens[i].Text}'"
-    let eat s =
-        if not (at s) then fail "3.5" (pos ()) $"Expected '{s}', but found {found ()}."
-        next ()
-
-    /// Returns the index of the bracket that matches the bracket at j.
-    let matching j =
-        let mutable depth = 0
-        let mutable k = j
-        let mutable result = -1
-        while result < 0 do
-            let t = tokens[k]
-            if t.Kind = Sym then
-                match t.Text with
-                | "(" | "[" | "{" -> depth <- depth + 1
-                | ")" | "]" | "}" -> depth <- depth - 1
-                | _ -> ()
-            if depth = 0 then result <- k
-            k <- k + 1
-        result
-
-    /// Parses items separated by ',', with an optional trailing ','.
-    let items (close: string) (one: unit -> 'a) =
-        let result = ResizeArray<'a>()
-        let mutable go = true
-        while go && not (at close) do
-            result.Add(one ())
-            if at "," then next () |> ignore else go <- false
-        eat close |> ignore
-        List.ofSeq result
-
-    /// Parses &lt;A, B&gt;: at least one name, without duplicates.
-    member private _.TypeParameters() =
-        let p = (eat "<").Pos
-        let names =
-            items ">" (fun () ->
-                if (peek 0).Kind <> UpName then fail "3.5" (pos ()) "Expected a type parameter name."
-                (next ()).Text)
-        if names.IsEmpty then fail "3.5" p "A type parameter list cannot be empty."
-        if (List.distinct names).Length < names.Length then fail "3.10" p "A type parameter is declared more than once."
-        names
-
-    // ---- blocks and statements ----
-
-    member x.File() =
-        let statements = x.Statements None
-        for s in statements do
+let private symbolParsers =
+    let build (s: string) =
+        let read =
             match s with
-            | Do(p, _) -> fail "3.12" p "Only definitions can appear at the top level of a file."
-            | _ -> ()
-        statements
+            | "("
+            | "{"
+            | "[" -> exactly s >>. updateUserState (fun u -> { u with Open = s[0] :: u.Open })
+            | ")"
+            | "}"
+            | "]" -> exactly s >>. updateUserState (fun u -> { u with Open = List.tail u.Open })
+            | _ -> exactly s
+        token (continuations.Contains s) (s = ")" || s = "}" || s = "]") read
+    dict [ for s in symbols -> s, build s ]
 
-    member private x.Statements(close: string option) : Stmt list =
-        let result = ResizeArray<Stmt>()
-        let isClose () =
-            match close with
-            | Some c -> at c
-            | None -> (peek 0).Kind = Eof
-        let skip () = while at ";" do next () |> ignore
-        skip ()
-        while not (isClose ()) do
-            result.Add(x.Statement())
-            if not (isClose ()) then eat ";" |> ignore
-            skip ()
-        next () |> ignore
-        List.ofSeq result
+let private sym (s: string) : P<unit> = symbolParsers[s]
 
-    member private x.Block() : Expr =
-        let p = (eat "{").Pos
-        let statements = x.Statements(Some "}")
-        match List.rev statements with
-        | Do(_, last) :: rest -> Expr(p, Block(List.rev rest, last))
-        | _ -> fail "3.12" p "A block must end with an expression."
+/// The position of the next token.
+let private position: P<Pos> =
+    fun stream ->
+        Reply({ File = stream.UserState.File; Line = int stream.Line; Column = int stream.Column })
 
-    member private x.Statement() : Stmt =                                             // [3.7]
-        let p = pos ()
-        let start = i
-        let typeDefinition =
-            if (peek 0).Kind <> UpName then None
+/// The next token is on the same line as the previous one.
+let private sameLine: P<unit> =
+    fun stream ->
+        if stream.UserState.NewLine then Reply(ReplyStatus.Error, expected "a token on the same line")
+        else Reply(())
+
+// ---- names and literals ----
+
+let private isWord c = isAsciiLetter c || isDigit c || c = '_'
+
+/// A name, or '_' [3.2].
+let private word (accept: char -> bool) (label: string) : P<string> =
+    let read =
+        position .>>. many1Satisfy2L (fun c -> isAsciiLetter c || c = '_') isWord label
+        >>= fun (p, w) ->
+            if w[0] = '_' && w <> "_" then Errors.fail "3.2" p "A name cannot start with '_'."
+            elif accept w[0] then preturn w
+            else FParsec.Primitives.fail label
+    token false true (attempt read <?> label)
+
+let private lowerName = word isAsciiLower "a name"
+let private upperName = word isAsciiUpper "a type name"
+let private wildcard = word ((=) '_') "'_'"
+
+let private noLetterFollows (p: Pos) : P<unit> =
+    fun stream ->
+        if isWord (stream.Peek()) then Errors.fail "3.2" p "A letter, digit, or '_' cannot immediately follow a number."
+        else Reply(())
+
+let private digits = many1Satisfy isDigit
+
+/// An integer or floating-point literal [3.2].
+let private number: P<Lit> =
+    let exponent p =
+        skipChar 'e' >>. optional (skipChar '-') >>. (digits <|> fun _ -> Errors.fail "3.2" p "The exponent has no digits.")
+    let fraction p =
+        attempt (skipChar '.' >>. digits) >>. optional (exponent p)
+    let literal p =
+        digits >>. opt (fraction p) |> withSkippedString (fun text fraction -> text, fraction.IsSome)
+        .>> noLetterFollows p
+        |>> fun (text, isFloat) ->
+            if isFloat then
+                let value = Double.Parse(text, CultureInfo.InvariantCulture)
+                if Double.IsInfinity value then Errors.fail "3.2" p "The floating-point literal is out of range."
+                LFloat value
             else
-                let mutable j = 1
-                let parameters = ResizeArray<string>()
-                let mutable ok = true
-                if isSym 1 "(" && not (isSym 2 ")") then
-                    let close = matching (i + 1)
-                    let inner = tokens[i + 2 .. close - 1]
-                    ok <-
-                        inner.Length % 2 = 1
-                        && inner |> Array.indexed |> Array.forall (fun (n, t) ->
-                            if n % 2 = 0 then t.Kind = UpName else t.Kind = Sym && t.Text = ",")
-                    for t in inner do
-                        if t.Kind = UpName then parameters.Add t.Text
-                    j <- close - i + 1
-                if ok && isSym j "=" then
-                    let name = (next ()).Text
-                    i <- start + j + 1
-                    if (Seq.distinct parameters |> Seq.length) < parameters.Count then
-                        fail "3.10" p "A type parameter is declared more than once."
-                    let body =
-                        if (peek 0).Kind = Str then
-                            let t = next ()
-                            match t.Value with
-                            | LStr s -> TypeX(t.Pos, TForeign s)
-                            | _ -> failwith "A string token has no string value."
-                        else x.Type false
-                    Some(TypeDef(p, name, List.ofSeq parameters, body))
-                else None
-        match typeDefinition with
-        | Some t -> t
-        | None ->
-            let pattern =
-                try
-                    let q = x.Pattern()
-                    if at "=" then Some q else None
-                with CompileError _ -> None
-            match pattern with
-            | Some q ->
-                next () |> ignore
-                Let(p, q, x.Expression())
-            | None ->
-                i <- start
-                // A statement that starts with `name :` is a binding, so report its errors.
-                if ((peek 0).Kind = Name || (peek 0).Kind = Wild) && isSym 1 ":" then
-                    x.Pattern() |> ignore
-                    eat "=" |> ignore
-                Do(p, x.Expression())
+                match Int64.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture) with
+                | true, value -> LInt value
+                | _ -> Errors.fail "3.2" p "The integer literal is out of the range of a 64-bit integer."
+    token false true (position >>= literal <?> "a number")
 
-    // ---- expressions ----
+/// A string literal [3.3].
+let private stringLiteral: P<string> =
+    let escape p : P<string> =
+        let invalid: P<string> = fun _ -> Errors.fail "3.3" p "The escape sequence is not valid."
+        let simple =
+            anyOf "ntr\"\\"
+            |>> function
+                | 'n' -> "\n"
+                | 't' -> "\t"
+                | 'r' -> "\r"
+                | c -> string c
+        let scalar =
+            skipString "u{" >>. manyMinMaxSatisfy 1 6 isHex .>> skipChar '}'
+            >>= fun hex ->
+                let value = Int32.Parse(hex, NumberStyles.HexNumber)
+                if Rune.IsValid value then preturn ((Rune value).ToString()) else invalid
+        skipChar '\\' >>. (simple <|> attempt scalar <|> invalid)
+    let body p =
+        // FParsec reports every kind of line break as '\n'.
+        manyStrings (many1Satisfy (fun c -> c <> '"' && c <> '\\' && c <> '\n') <|> escape p)
+        .>> (skipChar '"' <|> fun _ -> Errors.fail "3.3" p "The string literal is not terminated.")
+    token false true (position >>= fun p -> skipChar '"' >>. body p)
 
-    member private x.Expression() : Expr =
-        let mutable e = x.Pipe()
-        while at "<-" do
-            let p = (next ()).Pos
-            e <- Expr(p, Give(e, x.Postfix()))
-        e
+let private literal: P<Lit> = number <|> (stringLiteral |>> LStr)
 
-    member private x.Pipe() : Expr =
-        let mutable e = x.Binary 0
-        while at "|>" do                                                              // [3.9]
-            let p = (next ()).Pos
-            let right = x.Postfix()
-            e <-
-                match right with
-                | Expr(_, Call(f, Expr(_, Data arguments))) -> Expr(p, Call(f, x.Data(p, Elem e :: arguments)))
-                | _ -> Expr(p, Call(right, Expr(p, Data [ Elem e ])))
-        e
+// ---- lookahead ----
 
-    member private x.Binary(level: int) : Expr =                                      // [3.9]
-        if level = levels.Length then x.Unary()
+/// Skips a bracket and everything up to the matching bracket. It only counts brackets, and skips the strings and
+/// comments that could contain them. The parsers that read the text afterwards report its errors.
+let private skipGroup: P<unit> =
+    fun stream ->
+        if stream.Peek() <> '(' then
+            Reply(ReplyStatus.Error, expected "'('")
         else
-            let mutable a = x.Binary(level + 1)
-            while (peek 0).Kind = Sym && List.contains (peek 0).Text levels[level] do
-                let t = next ()
-                let b = x.Binary(level + 1)
-                let p = t.Pos
-                a <-
-                    match t.Text with
-                    | "&&" | "||" ->
-                        // A leading '%' marks the built-in True and False, which user definitions cannot hide.
-                        let test name =
-                            Pattern(p, PData([ KPos 0, Pattern(p, PCon(name, Pattern(p, PData([], false)))) ], false))
-                        let constant name = Expr(p, Call(Expr(p, Var name), Expr(p, Data [])))
-                        let branch pattern body =
-                            { BPos = p; Pat = pattern; Guard = None; Services = []; Result = None; Body = body }
-                        let branches =
-                            if t.Text = "&&" then [ branch (test "%True") b; branch (test "%False") (constant "%False") ]
-                            else [ branch (test "%True") (constant "%True"); branch (test "%False") b ]
-                        Expr(p, Call(Expr(p, Fn([], branches)), Expr(p, Data [ Elem a ])))
-                    | op -> Expr(p, Call(Expr(p, Var op), Expr(p, Data [ Elem a; Elem b ])))
-                if level = Comparison && (peek 0).Kind = Sym && List.contains (peek 0).Text levels[Comparison] then
-                    fail "3.5" (pos ()) "Comparison operators cannot be chained."
-            a
+            let mutable depth = 0
+            let mutable first = true
+            while (first || depth > 0) && not stream.IsEndOfStream do
+                first <- false
+                trivia stream |> ignore
+                match stream.Read() with
+                | '('
+                | '['
+                | '{' -> depth <- depth + 1
+                | ')'
+                | ']'
+                | '}' -> depth <- depth - 1
+                | '"' ->
+                    while not stream.IsEndOfStream && stream.Peek() <> '"' && stream.Peek() <> '\n' && stream.Peek() <> '\r' do
+                        if stream.Read() = '\\' then stream.Skip()
+                    stream.Skip()
+                | _ -> ()
+            if depth = 0 then Reply(())
+            else Reply(ReplyStatus.Error, expected "a closing bracket")
 
-    member private x.Unary() : Expr =
-        if at "-" then
-            let p = (next ()).Pos
-            Expr(p, Call(Expr(p, Var "%neg"), Expr(p, Data [ Elem(x.Unary()) ])))
-        else x.Postfix()
+let private group: P<unit> = token true true skipGroup
 
-    member private x.Postfix() : Expr =
-        let mutable e = x.Primary()
-        let mutable go = true
-        while go do
-            if at "(" && not (peek 0).NewLine then
-                let p = pos ()
-                e <- Expr(p, Call(e, x.DataLiteral()))
-            elif at "." then
-                let p = (next ()).Pos
-                let key =
-                    match (peek 0).Kind, (peek 0).Value with
-                    | Name, _ -> KLab (peek 0).Text
-                    | Int, LInt n when n <= int64 Int32.MaxValue -> KPos(int n)
-                    | _ -> fail "3.5" (pos ()) "Expected a key after '.'."
-                next () |> ignore
-                e <- Expr(p, Get(e, key))
-            else go <- false
-        e
+/// Determines whether the '(' at the current position starts a function [3.6].
+let private startsFunction: P<unit> =
+    let header = group >>. optional (attempt (sym "<-" >>. followedBy (exactly "(") >>. group))
+    // A '{' on a new line starts a new statement [3.4], so this uses the token parser that applies that rule.
+    lookAhead (header >>. (sym "{" <|> sym "->"))
 
-    /// Determines whether the '(' at the current token starts a function [3.6].
-    member private _.IsFunction() =
-        let mutable j = matching i + 1
-        if tokens[j].Text = "<-" && tokens[j + 1].Text = "(" then j <- matching (j + 1) + 1
-        tokens[j].Kind = Sym && (tokens[j].Text = "{" || tokens[j].Text = "->")
+/// Determines whether the '(' at the current position starts a function type.
+let private startsArrow: P<unit> = lookAhead (group >>. (sym "->" <|> sym "<-"))
 
-    member private x.Primary() : Expr =
-        let p = pos ()
-        match (peek 0).Kind with
-        | Int | Float | Str -> Expr(p, Lit (next ()).Value)
-        | Name | UpName -> Expr(p, Var (next ()).Text)
-        | _ when at "{" -> x.Block()
-        | _ when at "[" ->
-            next () |> ignore
-            Expr(p, Arr(items "]" x.Expression))
-        | _ when at "<" || (at "(" && x.IsFunction()) ->
-            let parameters = if at "<" then x.TypeParameters() else []
-            let branches = ResizeArray [ x.Branch() ]
-            while at "&" do
-                next () |> ignore
-                branches.Add(x.Branch())
-            Expr(p, Fn(parameters, List.ofSeq branches))
-        | _ when at "(" -> x.DataLiteral()
-        | _ when at "@" -> x.Invocation()
-        | _ when at "`" ->                                                            // [7.2]
-            next () |> ignore
-            quoteDepth <- quoteDepth + 1
-            let template = x.Primary()
-            quoteDepth <- quoteDepth - 1
-            Expr(p, Quote template)
-        | _ when at "~" ->
-            next () |> ignore
-            if quoteDepth = 0 then fail "7.2" p "'~' is valid only inside a template."
-            quoteDepth <- quoteDepth - 1
-            let inserted = x.Postfix()
-            quoteDepth <- quoteDepth + 1
-            Expr(p, Unquote inserted)
-        | _ -> fail "3.5" p $"Expected an expression, but found {found ()}."
+/// Runs a parser, and backtracks if it fails or if its input violates a rule.
+let private speculate (parser: P<'a>) : P<'a> =
+    fun stream ->
+        let mutable start = stream.State
+        let failed () =
+            stream.BacktrackTo(&start)
+            Reply(ReplyStatus.Error, NoErrorMessages)
+        try
+            let reply = parser stream
+            if reply.Status = ReplyStatus.Ok then reply else failed ()
+        with CompileError _ ->
+            failed ()
 
-    member private x.Invocation() : Expr =                                            // [7.1] [6.1]
-        let p = (next ()).Pos
-        if (peek 0).Kind <> Name then fail "7.1" (pos ()) "Expected a macro name after '@'."
-        let name = (next ()).Text
-        if not (at "(") then fail "7.1" (pos ()) "A macro invocation requires '('."
-        next () |> ignore
-        let arguments = items ")" x.Expression
-        match name, arguments with
-        | "extern", [ Expr(_, Lit(LStr target)) ] -> Expr(p, Extern target)
-        | "extern", _ -> fail "6.1" p "'@extern' requires one string literal."
-        | _ -> Expr(p, Macro(name, arguments))
+// ---- grammar ----
 
-    member private x.Branch() : Branch =
-        let p = (eat "(").Pos
-        let pattern, guard = x.DataPattern(p, true)
-        let services =
-            if at "<-" then
-                next () |> ignore
-                eat "(" |> ignore
-                items ")" (fun () ->
-                    if (peek 0).Kind <> Name then fail "3.5" (pos ()) "Expected a service name."
-                    let name = (next ()).Text
-                    eat ":" |> ignore
-                    name, x.Type false)
-            else []
-        let result =
-            if at "->" then
-                next () |> ignore
-                Some(x.Type true)
-            else None
-        let names = Ast.patNames pattern @ List.map fst services
-        if (List.distinct names).Length < names.Length then fail "3.10" p "A parameter name is declared more than once."
-        { BPos = p; Pat = pattern; Guard = guard; Services = services; Result = result; Body = x.Block() }
+/// Omits the expectation of an optional continuation, such as an operator, so that a diagnostic lists only what
+/// is required.
+let private quiet (parser: P<'a>) : P<'a> =
+    fun stream ->
+        let before = stream.StateTag
+        let reply = parser stream
+        if reply.Status = ReplyStatus.Error && stream.StateTag = before then
+            Reply(ReplyStatus.Error, NoErrorMessages)
+        else reply
 
-    member private x.DataLiteral() : Expr =
-        let p = (eat "(").Pos
-        let elements =
-            items ")" (fun () ->
-                if at ".." then
-                    next () |> ignore
-                    Spread(x.Expression())
-                elif (peek 0).Kind = Name && isSym 1 "=" then
-                    let name = (next ()).Text
-                    next () |> ignore
-                    Field(name, x.Expression())
-                else Elem(x.Expression()))
-        x.Data(p, elements)
+let private reject rule pos message : P<'a> = fun _ -> Errors.fail rule pos message
 
-    member private _.Data(p: Pos, elements: Item list) : Expr =                       // [3.8]
-        let labels = elements |> List.choose (function Field(l, _) -> Some l | _ -> None)
-        if not labels.IsEmpty && elements |> List.exists (function Elem _ -> true | _ -> false) then
-            fail "3.8" p "A data value cannot have both positional and labeled elements."
-        if (List.distinct labels).Length < labels.Length then fail "3.8" p "A label is used more than once."
-        Expr(p, Data elements)
+/// Items separated by ',', with an optional trailing ','.
+let private items (close: string) (item: P<'a>) : P<'a list> = sepEndBy item (sym ",") .>> sym close
 
-    // ---- patterns ----
+let private hasDuplicates (names: 'a list) = (List.distinct names).Length < names.Length
 
-    member private x.Pattern() : Pattern =
-        let p = pos ()
-        let kind = (peek 0).Kind
-        let number = (peek 1).Kind = Int || (peek 1).Kind = Float
-        match kind with
-        | Int | Float | Str -> Pattern(p, PLit (next ()).Value)
-        | _ when at "-" && number ->
-            next () |> ignore
-            let value =
-                match (next ()).Value with
-                | LInt n -> LInt -n
-                | LFloat f -> LFloat -f
-                | other -> other
-            Pattern(p, PLit value)
-        | Name | Wild ->
-            let t = next ()
-            let name = if t.Kind = Name then Some t.Text else None
-            if at ":" then
-                next () |> ignore
-                Pattern(p, PAnn(name, x.Type false))
-            else
-                match name with
-                | Some n -> Pattern(p, PName n)
-                | None -> Pattern(p, PWild)
-        | UpName ->
-            let name = (next ()).Text
-            let open' = (eat "(").Pos
-            Pattern(p, PCon(name, fst (x.DataPattern(open', false))))
-        | _ when at "(" ->
-            next () |> ignore
-            fst (x.DataPattern(p, false))
-        | _ -> fail "3.5" p "Expected a pattern."
+/// &lt;A, B&gt;: at least one name, without duplicates.
+let private typeParameters: P<string list> =
+    position .>> sym "<" .>>. items ">" upperName
+    >>= fun (p, names) ->
+        if names.IsEmpty then reject "3.5" p "A type parameter list cannot be empty."
+        elif hasDuplicates names then reject "3.10" p "A type parameter is declared more than once."
+        else preturn names
 
-    member private x.DataPattern(p: Pos, allowGuard: bool) : Pattern * Expr option =
-        let subpatterns = ResizeArray<Key * Pattern>()
-        let mutable more = false
-        let mutable labeled = false
-        let mutable positional = false
-        let mutable go = true
-        while go && not (at ")") do
-            if at ".." then
-                next () |> ignore
-                more <- true
-                go <- false
-            else
-                let key =
-                    if (peek 0).Kind = Name && isSym 1 "=" then
-                        let name = (next ()).Text
-                        next () |> ignore
-                        labeled <- true
-                        KLab name
-                    else
-                        positional <- true
-                        KPos subpatterns.Count
-                subpatterns.Add((key, x.Pattern()))
-                if at "," then next () |> ignore else go <- false
-        let guard =
-            if allowGuard && at "?" then
-                next () |> ignore
-                Some(x.Expression())
-            else None
-        eat ")" |> ignore
-        if labeled && positional then fail "3.8" p "A data value cannot have both positional and labeled elements."
-        let keys = [ for k, _ in subpatterns -> k ]
-        if (List.distinct keys).Length < keys.Length then fail "3.8" p "A label is used more than once."
-        let result = Pattern(p, PData(List.ofSeq subpatterns, more))
-        let names = Ast.patNames result
-        if (List.distinct names).Length < names.Length then fail "3.10" p "A name is bound more than once in a pattern."
-        result, guard
+let private expression, private expressionRef = createParserForwardedToRef<Expr, State> ()
+let private pattern, private patternRef = createParserForwardedToRef<Pattern, State> ()
+let private typeSyntax, private typeRef = createParserForwardedToRef<TypeX, State> ()
+let private resultType, private resultTypeRef = createParserForwardedToRef<TypeX, State> ()
+let private postfix, private postfixRef = createParserForwardedToRef<Expr, State> ()
+let private primary, private primaryRef = createParserForwardedToRef<Expr, State> ()
 
-    // ---- type syntax ----
+// ---- type syntax ----
 
-    member x.Type(isResult: bool) : TypeX =
-        let p = pos ()
-        let parameters = if at "<" then x.TypeParameters() else []
-        let startsArrow () =
-            at "(" && (let t = tokens[matching i + 1] in t.Text = "->" || t.Text = "<-")
-        if not parameters.IsEmpty || startsArrow () then
-            let arrows = ResizeArray [ x.Arrow() ]
-            while at "&" && not isResult do
-                next () |> ignore
-                arrows.Add(x.Arrow())
-            TypeX(p, TFn(parameters, List.ofSeq arrows))
-        else x.Union()
+let private keyedName = attempt (lowerName .>> sym "=")
 
-    member private x.Arrow() : Arrow =
-        let input = x.DataType()
-        let needs = ResizeArray<TypeX>()
-        let variables = ResizeArray<string>()
-        if at "<-" then
-            next () |> ignore
-            eat "(" |> ignore
-            items ")" (fun () ->
-                if at ".." then
-                    next () |> ignore
-                    if (peek 0).Kind <> UpName then fail "3.5" (pos ()) "Expected a type parameter name after '..'."
-                    variables.Add (next ()).Text
-                else needs.Add(x.Type false))
-            |> ignore
-        eat "->" |> ignore
-        let output =
-            if at "(" && (let t = tokens[matching i + 1] in t.Text = "->" || t.Text = "<-") then
-                let p = pos ()
-                TypeX(p, TFn([], [ x.Arrow() ]))
-            else x.Union()
-        { Input = input
-          Needs = List.ofSeq needs
-          NeedVars = List.ofSeq variables
-          Output = output }
-
-    member private x.Union() : TypeX =
-        let p = pos ()
-        let members = ResizeArray [ x.PrimaryType() ]
-        while at "|" do
-            next () |> ignore
-            members.Add(x.PrimaryType())
-        if members.Count = 1 then members[0] else TypeX(p, TOr(List.ofSeq members))
-
-    member private x.PrimaryType() : TypeX =
-        let p = pos ()
-        if (peek 0).Kind = UpName then
-            let name = (next ()).Text
-            let arguments =
-                if at "(" && not (peek 0).NewLine then
-                    next () |> ignore
-                    items ")" (fun () -> x.Type false)
-                else []
-            TypeX(p, TName(name, arguments))
-        elif at "{" then
-            next () |> ignore
-            let t = x.Type false
-            eat "}" |> ignore
-            TypeX(p, TGroup t)
-        elif at "(" then x.DataType()
-        else fail "3.5" p "Expected a type."
-
-    member private x.DataType() : TypeX =
-        let p = (eat "(").Pos
-        let elements =
-            items ")" (fun () ->
-                if (peek 0).Kind = Name then
-                    let name = (next ()).Text
-                    eat "=" |> ignore
-                    Some name, x.Type false
-                else None, x.Type false)
+let private dataType: P<TypeX> =
+    let element = opt keyedName .>>. typeSyntax
+    position .>> sym "(" .>>. items ")" element
+    >>= fun (p, elements) ->
         let labels = elements |> List.choose fst
         if not labels.IsEmpty && labels.Length < elements.Length then
-            fail "3.8" p "A data type cannot have both positional and labeled elements."
-        if (List.distinct labels).Length < labels.Length then fail "3.8" p "A label is used more than once."
+            reject "3.8" p "A data type cannot have both positional and labeled elements."
+        elif hasDuplicates labels then reject "3.8" p "A label is used more than once."
+        else
+            let keyed =
+                elements
+                |> List.mapi (fun n (label, t) -> (match label with Some l -> KLab l | None -> KPos n), t)
+            preturn (TypeX(p, TData keyed))
+
+let private primaryType: P<TypeX> =
+    let named =
+        pipe3 position upperName (opt (sameLine >>. sym "(" >>. items ")" typeSyntax)) (fun p name arguments ->
+            TypeX(p, TName(name, defaultArg arguments [])))
+    let grouped = position .>> sym "{" .>>. typeSyntax .>> sym "}" |>> fun (p, t) -> TypeX(p, TGroup t)
+    choice [ named; grouped; dataType ] <?> "a type"
+
+let private union: P<TypeX> =
+    position .>>. sepBy1 primaryType (sym "|")
+    |>> function
+        | _, [ single ] -> single
+        | p, members -> TypeX(p, TOr members)
+
+let private arrow, private arrowRef = createParserForwardedToRef<Arrow, State> ()
+
+arrowRef.Value <-
+    let requirement =
+        (sym ".." >>. upperName |>> Choice2Of2) <|> (typeSyntax |>> Choice1Of2)
+    let requirements = sym "<-" >>. sym "(" >>. items ")" requirement
+    let output =
+        (position .>> startsArrow .>>. arrow |>> fun (p, a) -> TypeX(p, TFn([], [ a ]))) <|> union
+    pipe4 dataType (opt requirements) (sym "->") output (fun input needs () output ->
+        let needs = defaultArg needs []
+        { Input = input
+          Needs = needs |> List.choose (function Choice1Of2 t -> Some t | _ -> None)
+          NeedVars = needs |> List.choose (function Choice2Of2 v -> Some v | _ -> None)
+          Output = output })
+
+/// A function type, or a union. In the result position of a function, '&' belongs to the function.
+let private typeWith (isResult: bool) : P<TypeX> =
+    let arrows =
+        if isResult then arrow |>> List.singleton else sepBy1 arrow (sym "&")
+    let generic = pipe3 position typeParameters arrows (fun p ps a -> TypeX(p, TFn(ps, a)))
+    let plain = position .>> startsArrow .>>. arrows |>> fun (p, a) -> TypeX(p, TFn([], a))
+    choice [ generic; plain; union ]
+
+typeRef.Value <- typeWith false
+resultTypeRef.Value <- typeWith true
+
+// ---- patterns ----
+
+/// The elements of a data pattern, after '(' and up to ')'. A branch also allows a guard.
+let private dataPattern (p: Pos) (guard: P<Expr option>) : P<Pattern * Expr option> =
+    let element = opt keyedName .>>. pattern
+    let rest = sym ".." >>% None
+    let rec elements (found: (string option * Pattern) list) : P<(string option * Pattern) list * bool> =
+        choice
+            [ rest >>% (List.rev found, true)
+              followedBy (sym ")") >>% (List.rev found, false)
+              element >>= fun e -> (sym "," >>. elements (e :: found)) <|> preturn (List.rev (e :: found), false) ]
+    pipe3 (elements []) guard (sym ")") (fun (subpatterns, more) guard () -> subpatterns, more, guard)
+    >>= fun (subpatterns, more, guard) ->
+        let labeled = subpatterns |> List.exists (fst >> Option.isSome)
+        let positional = subpatterns |> List.exists (fst >> Option.isNone)
         let keyed =
-            elements |> List.mapi (fun n (label, t) -> (match label with Some l -> KLab l | None -> KPos n), t)
-        TypeX(p, TData keyed)
+            subpatterns
+            |> List.mapi (fun n (label, q) -> (match label with Some l -> KLab l | None -> KPos n), q)
+        if labeled && positional then
+            reject "3.8" p "A data value cannot have both positional and labeled elements."
+        elif hasDuplicates (List.map fst keyed) then reject "3.8" p "A label is used more than once."
+        else
+            let result = Pattern(p, PData(keyed, more))
+            if hasDuplicates (Ast.patNames result) then reject "3.10" p "A name is bound more than once in a pattern."
+            else preturn (result, guard)
+
+let private noGuard: P<Expr option> = preturn None
+
+patternRef.Value <-
+    let negative = function
+        | LInt n -> LInt -n
+        | LFloat f -> LFloat -f
+        | other -> other
+    let annotated (p: Pos) (name: string option) =
+        opt (sym ":" >>. typeSyntax)
+        |>> fun annotation ->
+            match annotation, name with
+            | Some t, _ -> Pattern(p, PAnn(name, t))
+            | None, Some n -> Pattern(p, PName n)
+            | None, None -> Pattern(p, PWild)
+    let constructed p =
+        upperName .>>. (position .>> sym "(")
+        >>= fun (name, open') -> dataPattern open' noGuard |>> fun (q, _) -> Pattern(p, PCon(name, q))
+    position
+    >>= fun p ->
+        choice
+            [ literal |>> fun l -> Pattern(p, PLit l)
+              attempt (sym "-" >>. number) |>> fun l -> Pattern(p, PLit(negative l))
+              lowerName >>= fun n -> annotated p (Some n)
+              wildcard >>= fun _ -> annotated p None
+              constructed p
+              sym "(" >>. (dataPattern p noGuard |>> fst) ]
+        <?> "a pattern"
+
+// ---- statements and blocks ----
+
+/// A ';', or a line break that ends a statement [3.4].
+let private separator: P<unit> =
+    let lineBreak: P<unit> =
+        fun stream ->
+            let continues = symbolAt stream |> Option.exists continuations.Contains
+            if lineEnds stream.UserState && not continues then
+                stream.UserState <- { stream.UserState with Ends = false }
+                Reply(())
+            else
+                Reply(ReplyStatus.Error, expected "';'")
+    sym ";" <|> lineBreak
+
+let private statement: P<Stmt> =                                                       // [3.7]
+    let parameters = sym "(" >>. sepBy1 upperName (sym ",") .>> sym ")"
+    let header = upperName .>>. opt parameters .>> sym "="
+    let foreign = position .>>. stringLiteral |>> fun (p, s) -> TypeX(p, TForeign s)
+    let typeDefinition =
+        position .>>. speculate header .>>. (foreign <|> typeSyntax)
+        >>= fun ((p, (name, parameters)), body) ->
+            let parameters = defaultArg parameters []
+            if hasDuplicates parameters then reject "3.10" p "A type parameter is declared more than once."
+            else preturn (TypeDef(p, name, parameters, body))
+    let binding (p: Pos) (left: P<Pattern>) = left .>>. expression |>> fun (q, e) -> Let(p, q, e)
+    // A statement that starts with `name :` is a binding, so report its errors.
+    let annotated = lookAhead ((lowerName <|> wildcard) >>. sym ":")
+    let other p =
+        choice
+            [ annotated >>. binding p (pattern .>> sym "=")
+              binding p (speculate (pattern .>> sym "="))
+              expression |>> fun e -> Do(p, e) ]
+    typeDefinition <|> (position >>= other)
+
+/// Statements up to 'close', which this parser does not consume.
+let private statements (close: P<unit>) : P<Stmt list> =
+    let atClose = followedBy close
+    skipMany separator >>. manyTill (statement .>> (atClose <|> skipMany1 separator)) atClose
+
+let private block: P<Expr> =
+    position .>> sym "{" .>>. statements (sym "}") .>> sym "}"
+    >>= fun (p, body) ->
+        match List.rev body with
+        | Do(_, last) :: rest -> preturn (Expr(p, Block(List.rev rest, last)))
+        | _ -> reject "3.12" p "A block must end with an expression."
+
+// ---- expressions ----
+
+let private data (p: Pos) (elements: Item list) : P<Expr> =                            // [3.8]
+    let labels = elements |> List.choose (function Field(l, _) -> Some l | _ -> None)
+    if not labels.IsEmpty && elements |> List.exists (function Elem _ -> true | _ -> false) then
+        reject "3.8" p "A data value cannot have both positional and labeled elements."
+    elif hasDuplicates labels then reject "3.8" p "A label is used more than once."
+    else preturn (Expr(p, Data elements))
+
+let private dataElements: P<Item list> =
+    let element =
+        choice
+            [ sym ".." >>. expression |>> Spread
+              keyedName .>>. expression |>> Field
+              expression |>> Elem ]
+    sym "(" >>. items ")" element
+
+let private dataLiteral: P<Expr> = position .>>. dataElements >>= fun (p, elements) -> data p elements
+
+let private branch: P<Branch> =
+    let service = lowerName .>> sym ":" .>>. typeSyntax
+    let services = sym "<-" >>. sym "(" >>. items ")" service
+    let guard = opt (sym "?" >>. expression)
+    let header =
+        position .>> sym "("
+        >>= fun p -> pipe3 (dataPattern p guard) (opt services) (opt (sym "->" >>. resultType)) (fun (q, g) s r -> p, q, g, s, r)
+    header
+    >>= fun (p, q, guard, services, result) ->
+        let services = defaultArg services []
+        if hasDuplicates (Ast.patNames q @ List.map fst services) then
+            reject "3.10" p "A parameter name is declared more than once."
+        else
+            block
+            |>> fun body ->
+                { BPos = p; Pat = q; Guard = guard; Services = services; Result = result; Body = body }
+
+let private quoted (delta: int) : P<unit> = updateUserState (fun u -> { u with Quote = u.Quote + delta })
+
+primaryRef.Value <-
+    let atom p =
+        choice
+            [ literal |>> fun l -> Expr(p, Lit l)
+              lowerName <|> upperName |>> fun n -> Expr(p, Var n) ]
+    let array p = sym "[" >>. items "]" expression |>> fun xs -> Expr(p, Arr xs)
+    let fn p =
+        let branches = sepBy1 branch (sym "&")
+        let generic = typeParameters .>>. branches
+        let plain = startsFunction >>. branches |>> fun b -> [], b
+        (generic <|> plain) |>> fun (parameters, branches) -> Expr(p, Fn(parameters, branches))
+    let invocation p =                                                                 // [7.1] [6.1]
+        let name =
+            sym "@" >>. position
+            >>= fun at -> lowerName <|> reject "7.1" at "Expected a macro name after '@'."
+        let arguments = (sym "(" >>. items ")" expression) <|> reject "7.1" p "A macro invocation requires '('."
+        name .>>. arguments
+        >>= function
+            | "extern", [ Expr(_, Lit(LStr target)) ] -> preturn (Expr(p, Extern target))
+            | "extern", _ -> reject "6.1" p "'@extern' requires one string literal."
+            | name, arguments -> preturn (Expr(p, Macro(name, arguments)))
+    let template p =                                                                   // [7.2]
+        sym "`" >>. quoted 1 >>. primary .>> quoted -1 |>> fun t -> Expr(p, Quote t)
+    let insertion p =
+        let inside =
+            getUserState
+            >>= fun u -> if u.Quote = 0 then reject "7.2" p "'~' is valid only inside a template." else preturn ()
+        sym "~" >>. inside >>. quoted -1 >>. postfix .>> quoted 1 |>> fun e -> Expr(p, Unquote e)
+    position
+    >>= fun p -> choice [ atom p; block; array p; fn p; dataLiteral; invocation p; template p; insertion p ]
+    <?> "an expression"
+
+postfixRef.Value <-
+    let call = position .>> sameLine .>>. dataElements >>= fun (p, elements) -> data p elements |>> fun d -> p, d
+    let index =
+        let read =
+            position >>= fun p ->
+                digits .>> noLetterFollows p
+                >>= fun text ->
+                    match Int32.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture) with
+                    | true, n -> preturn (KPos n)
+                    | _ -> reject "3.5" p "Expected a key after '.'."
+        token false true read
+    let key = (lowerName |>> KLab) <|> index <?> "a key"
+    let suffix =
+        (call |>> fun (p, arguments) e -> Expr(p, Call(e, arguments)))
+        <|> (position .>> sym "." .>>. key |>> fun (p, k) e -> Expr(p, Get(e, k)))
+    primary .>>. many (quiet suffix) |>> fun (first, suffixes) -> List.fold (fun e f -> f e) first suffixes
+
+let private unary, private unaryRef = createParserForwardedToRef<Expr, State> ()
+
+unaryRef.Value <-
+    let negation =
+        quiet (position .>> sym "-") .>>. unary
+        |>> fun (p, e) -> Expr(p, Call(Expr(p, Var "%neg"), Expr(p, Data [ Elem e ])))
+    negation <|> postfix
+
+/// Rewrites a binary operator as a call. '&&' and '||' match on their left operand, so that they short-circuit.
+let private binary (op: string) (p: Pos) (a: Expr) (b: Expr) : Expr =                  // [3.9]
+    match op with
+    | "&&"
+    | "||" ->
+        // A leading '%' marks the built-in True and False, which user definitions cannot hide.
+        let test name =
+            Pattern(p, PData([ KPos 0, Pattern(p, PCon(name, Pattern(p, PData([], false)))) ], false))
+        let constant name = Expr(p, Call(Expr(p, Var name), Expr(p, Data [])))
+        let branch pattern body =
+            { BPos = p; Pat = pattern; Guard = None; Services = []; Result = None; Body = body }
+        let branches =
+            if op = "&&" then [ branch (test "%True") b; branch (test "%False") (constant "%False") ]
+            else [ branch (test "%True") (constant "%True"); branch (test "%False") b ]
+        Expr(p, Call(Expr(p, Fn([], branches)), Expr(p, Data [ Elem a ])))
+    | _ -> Expr(p, Call(Expr(p, Var op), Expr(p, Data [ Elem a; Elem b ])))
+
+/// One of the operators, as a function of its operands.
+let private operator (ops: string list) : P<Expr -> Expr -> Expr> =
+    let error = ops |> List.map (fun op -> expected $"'{op}'") |> List.reduce (fun a b -> mergeErrors a b)
+    let read: P<string> =
+        fun stream ->
+            match symbolAt stream with
+            | Some s when List.contains s ops -> Reply(s)
+            | _ -> Reply(ReplyStatus.Error, error)
+    position .>>. (lookAhead read >>= fun op -> sym op >>% op) |>> fun (p, op) -> binary op p
+
+let private leftAssociative (ops: string list) (operand: P<Expr>) = chainl1 operand (quiet (operator ops))
+
+/// Comparison operators cannot be chained.
+let private nonAssociative (ops: string list) (operand: P<Expr>) : P<Expr> =
+    let chained =
+        (position .>> operator ops >>= fun p -> reject "3.5" p "Comparison operators cannot be chained.")
+        <|> preturn ()
+    operand .>>. opt (quiet (operator ops) .>>. operand .>> chained)
+    |>> function
+        | a, Some(combine, b) -> combine a b
+        | a, None -> a
+
+// Binary operators by precedence, tightest first [3.5].
+let private disjunction: P<Expr> =
+    unary
+    |> leftAssociative [ "*"; "/"; "%" ]
+    |> leftAssociative [ "+"; "-" ]
+    |> leftAssociative [ "<>" ]
+    |> nonAssociative [ "=="; "!="; "<"; "<="; ">"; ">=" ]
+    |> leftAssociative [ "&&" ]
+    |> leftAssociative [ "||" ]
+
+let private pipeline: P<Expr> =
+    let step =
+        position .>> sym "|>" .>>. postfix
+        |>> fun (p, right) left ->                                                     // [3.9]
+            match right with
+            | Expr(_, Call(f, Expr(_, Data arguments))) -> p, f, Elem left :: arguments
+            | _ -> p, right, [ Elem left ]
+    let apply left next =
+        next left |> fun (p, f, arguments) -> data p arguments |>> fun d -> Expr(p, Call(f, d))
+    let rec rest left = (quiet step >>= fun next -> apply left next >>= rest) <|> preturn left
+    disjunction >>= rest
+
+expressionRef.Value <-
+    let give = position .>> sym "<-" .>>. postfix |>> fun (p, to') e -> Expr(p, Give(e, to'))
+    pipeline .>>. many (quiet give) |>> fun (first, gives) -> List.fold (fun e f -> f e) first gives
+
+// ---- entry points ----
+
+let private file: P<Stmt list> =
+    statements eof
+    >>= fun body ->
+        match body |> List.tryPick (function Do(p, _) -> Some p | _ -> None) with
+        | Some p -> reject "3.12" p "Only definitions can appear at the top level of a file."
+        | None -> preturn body
+
+/// Describes the text at an index, for a diagnostic.
+let private found (source: string) (index: int) =
+    if index >= source.Length then "the end of the file"
+    else
+        let length = source |> Seq.skip index |> Seq.takeWhile isWord |> Seq.length
+        let symbol = symbols |> Array.tryFind (fun s -> String.CompareOrdinal(source, index, s, 0, s.Length) = 0)
+        match symbol with
+        | _ when length > 0 -> $"'{source.Substring(index, length)}'"
+        | Some s -> $"'{s}'"
+        | None -> $"'{source[index]}'"
+
+/// Converts an FParsec failure to a diagnostic.
+let private report (fileNumber: int) (source: string) (error: ParserError) =
+    let pos = { File = fileNumber; Line = int error.Position.Line; Column = int error.Position.Column }
+    let index = int error.Position.Index
+    let startsToken =
+        index >= source.Length
+        || isWord source[index]
+        || source[index] = '"'
+        || symbols |> Array.exists (fun s -> String.CompareOrdinal(source, index, s, 0, s.Length) = 0)
+    if not startsToken then Errors.fail "3.1" pos $"Unexpected character U+{int source[index]:X4}."
+    else
+        let messages = ErrorMessageList.ToSortedArray error.Messages
+        let wanted =
+            messages
+            |> Array.choose (function
+                | :? ErrorMessage.Expected as e -> Some e.Label
+                | _ -> None)
+            |> Array.distinct
+        let other =
+            messages
+            |> Array.tryPick (function
+                | :? ErrorMessage.Message as m -> Some $" {m.String}"
+                | _ -> None)
+        let wanted = if wanted.Length = 0 then "other input" else String.Join(" or ", wanted)
+        Errors.fail "3.5" pos $"Expected {wanted}, but found {found source index}.{defaultArg other String.Empty}"
+
+let private run (parser: P<'a>) (fileNumber: int) (source: string) : 'a =
+    let state = { NewLine = false; Ends = false; Open = []; Quote = 0; File = fileNumber }
+    match runParserOnString (trivia >>. parser .>> eof) state "" source with
+    | Success(result, _, _) -> result
+    | Failure(_, error, _) -> report fileNumber source error
 
 /// Parses a source file, which contains only definitions.
-let parseFile (file: int) (source: string) : Stmt list = Parser(lex file source).File()
+let parseFile (fileNumber: int) (source: string) : Stmt list = run file fileNumber source
 
 /// Parses a type, as written in a test expectation.
-let parseType (source: string) : TypeX = Parser(lex 0 source).Type false
+let parseType (source: string) : TypeX = run typeSyntax 0 source

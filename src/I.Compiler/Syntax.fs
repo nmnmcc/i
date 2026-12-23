@@ -16,33 +16,9 @@ module Errors =
     let failHere rule message : 'a = raise (CompileError(rule, message, None))
 
 /// The key of a data element: a position or a label [3.8]. Positions order before labels.
-[<CustomEquality; CustomComparison>]
 type Key =
     | KPos of int
     | KLab of string
-
-    member private x.Order(y: Key) =
-        match x, y with
-        | KPos a, KPos b -> compare a b
-        | KPos _, KLab _ -> -1
-        | KLab _, KPos _ -> 1
-        | KLab a, KLab b -> System.String.CompareOrdinal(a, b)
-
-    override x.Equals y =
-        match y with
-        | :? Key as k -> x.Order k = 0
-        | _ -> false
-
-    override x.GetHashCode() =
-        match x with
-        | KPos i -> i
-        | KLab s -> s.GetHashCode()
-
-    interface System.IComparable with
-        member x.CompareTo y =
-            match y with
-            | :? Key as k -> x.Order k
-            | _ -> invalidArg "y" "The value is not a key."
 
 type Lit =
     | LInt of int64

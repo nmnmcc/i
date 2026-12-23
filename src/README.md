@@ -87,7 +87,7 @@ needs no `async`, `await`, or `yield`.
 
 ```
 source text
-   │  Parser.fs      tokens, automatic ';', syntax tree
+   │  Parser.fs      FParsec grammar, automatic ';', syntax tree
    ▼
 syntax tree
    │  Macro.fs       templates and '@' calls are expanded (by running them)

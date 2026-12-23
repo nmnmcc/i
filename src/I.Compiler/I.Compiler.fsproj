@@ -13,6 +13,9 @@
     <EmbeddedResource Include="Library.i" LogicalName="Library.i" />
   </ItemGroup>
   <ItemGroup>
+    <PackageReference Include="FParsec" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="../I.Runtime/I.Runtime.fsproj" />
   </ItemGroup>
 </Project>
