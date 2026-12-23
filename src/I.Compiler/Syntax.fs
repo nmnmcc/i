@@ -91,6 +91,9 @@ and TypeNode =
     | TLiteral of Lit
     /// The elements, and the type T of `..T`: any number of further positions.
     | TSet of (Key * TypeX) list * TypeX option
+    /// A list of needs that is not a set type, such as '(..N, #Timer)': only an argument for a parameter for needs
+    /// can be written this way [4.6].
+    | TNeeds of services: TypeX list * variables: string list
     /// The input of a function type that names parameters or leaves them out [4.16]: the key, the name, whether the
     /// key can be left out, and the type of each parameter, and the type T of `..T`.
     | TParameters of (Key * string option * bool * TypeX) list * TypeX option

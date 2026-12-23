@@ -323,7 +323,14 @@ let private setType: P<TypeX> =
     >>= fun (p, found) ->
         let elements = found |> List.choose (function Choice1Of2 e -> Some e | _ -> None)
         let rest = found |> List.tryPick (function Choice2Of2 t -> Some t | _ -> None)
+        // A list of needs has no labels, and '..' stands before a name, in any place and any number of times.
+        let variables =
+            found |> List.choose (function Choice2Of2(TypeX(_, TName(name, []))) -> Some name | _ -> None)
+        let needs =
+            variables.Length = (found |> List.filter (function Choice2Of2 _ -> true | _ -> false)).Length
+            && elements |> List.forall (fun (label, _) -> label.IsNone)
         match restError found with
+        | Some _ when needs -> preturn (TypeX(p, TNeeds(List.map snd elements, variables)))
         | Some message -> reject "3.8" p message
         | None when hasDuplicates (List.choose fst elements) -> reject "3.8" p "A label is used more than once."
         | None -> preturn (TypeX(p, TSet(keys elements, rest)))

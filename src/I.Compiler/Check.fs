@@ -98,6 +98,9 @@ let rec private mentions (TypeX(_, t)) (parameters: string list) : bool =
     | TSet(xs, rest) ->
         xs |> List.exists (fun (_, a) -> mentions a parameters)
         || rest |> Option.exists (fun a -> mentions a parameters)
+    | TNeeds(services, variables) ->
+        variables |> List.exists (fun n -> List.contains n parameters)
+        || services |> List.exists (fun a -> mentions a parameters)
     | TParameters(xs, rest) ->
         xs |> List.exists (fun (_, _, _, a) -> mentions a parameters)
         || rest |> Option.exists (fun a -> mentions a parameters)
@@ -120,6 +123,7 @@ let rec private needNames (TypeX(_, t)) : Set<string> =
     | TOr xs -> all xs
     | TGroup inner -> needNames inner
     | TSet(xs, rest) -> all (List.map snd xs @ Option.toList rest)
+    | TNeeds(services, variables) -> Set.union (set variables) (all services)
     | TParameters(xs, rest) -> all ([ for _, _, _, inner in xs -> inner ] @ Option.toList rest)
     | TFn arrows ->
         arrows
@@ -178,6 +182,11 @@ type Checker(algebra: Algebra, facts: Facts) =
             match rest with
             | None -> plainSet keys parts
             | Some element -> algebra.VariadicOf(keys, parts, x.Type(element, env))
+        | TNeeds(_, variables) ->
+            let message =
+                if variables.Length > 1 then "'..' can be used only once."
+                else "Only items with a label can follow '..'."
+            fail "3.8" p message
         // The input of a function type: its names and defaults belong to the branch [4.16].
         | TParameters(elements, rest) ->
             x.Type(TypeX(p, TSet([ for key, _, _, t in elements -> key, t ], rest)), env)
@@ -275,17 +284,20 @@ type Checker(algebra: Algebra, facts: Facts) =
               let (TypeX(p, node)) = argument
               if v.Kind <> Some NeedKind then TypeArgument(x.Type(argument, env))
               else
-                  match node with
-                  | TSet(elements, rest) when elements |> List.forall (fun (k, _) -> k.IsKPos) ->
-                      let needs =
-                          match rest with
-                          | None -> []
-                          | Some(TypeX(_, TName(name, []))) -> [ name ]
-                          | Some(TypeX(at, _)) -> fail "4.6" at "'..' stands before the name of a parameter for needs."
-                      let arrow =
-                          { Input = argument; Needs = List.map snd elements; NeedVars = needs; Output = argument }
-                      NeedArgument(x.Requirements(arrow, env, p))
-                  | _ -> fail "4.6" p $"The argument for '{v.Name}' is a list of needs, such as '(#Timer)'." ]
+                  let services, variables =
+                      match node with
+                      | TSet(elements, rest) when elements |> List.forall (fun (k, _) -> k.IsKPos) ->
+                          let variables =
+                              match rest with
+                              | None -> []
+                              | Some(TypeX(_, TName(name, []))) -> [ name ]
+                              | Some(TypeX(at, _)) ->
+                                  fail "4.6" at "'..' stands before the name of a parameter for needs."
+                          List.map snd elements, variables
+                      | TNeeds(services, variables) -> services, variables
+                      | _ -> fail "4.6" p $"The argument for '{v.Name}' is a list of needs, such as '(#Timer)'."
+                  let arrow = { Input = argument; Needs = services; NeedVars = variables; Output = argument }
+                  NeedArgument(x.Requirements(arrow, env, p)) ]
 
     /// The names and the keys that can be left out that the input of a written function type has [4.16].
     member private _.Declared(input: TypeX) : Parameter list =
@@ -1846,6 +1858,9 @@ type Checker(algebra: Algebra, facts: Facts) =
                 | TSet(xs, rest) ->
                     xs |> List.iter (snd >> scan bound)
                     rest |> Option.iter (scan bound)
+                | TNeeds(services, variables) ->
+                    List.iter (scan bound) services
+                    List.iter (parameter bound) variables
                 | TParameters(xs, rest) ->
                     for _, _, _, t in xs do scan bound t
                     rest |> Option.iter (scan bound)
@@ -1905,6 +1920,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                           v.Kind = Some NeedKind
                           && match argument with
                              | TypeX(_, TSet(_, Some(TypeX(_, TName(n, []))))) -> n = parameter
+                             | TypeX(_, TNeeds(_, names)) -> List.contains parameter names
                              | _ -> false))
         let mutable settled = false
         while not settled do

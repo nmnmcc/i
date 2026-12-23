@@ -60,6 +60,7 @@ let rec private typeX (scope: Scope) (TypeX(p, node)) : TypeX =
         match node with
         | TName(name, arguments) -> TName(typeName scope p name, List.map go arguments)
         | TSet(elements, rest) -> TSet([ for k, t in elements -> k, go t ], Option.map go rest)
+        | TNeeds(services, variables) -> TNeeds(List.map go services, variables)
         | TParameters(elements, rest) ->
             TParameters([ for k, name, optional, t in elements -> k, name, optional, go t ], Option.map go rest)
         | TOr members -> TOr(List.map go members)

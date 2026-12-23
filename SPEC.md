@@ -470,7 +470,8 @@ distinguished by constructor, and there is at most one of each.
   and every `..X` of `N` is in `M`.
 - A type parameter is used either as a type or in `..N`, not both. A type definition can have a parameter that is
   used in `..N`, in the function types that it holds. The argument for such a parameter is written like the needs of a
-  function, such as `(#Timer)`, `()`, or `(#Fail[String], ..M)`.
+  function, such as `(#Timer)`, `()`, or `(..M, #Fail[String], ..K)`. A list with `..` in another place than a set
+  type allows (Section 3.8) is not a type.
 - `(C, ..N)` states that `N` does not contain `C`. This holds for every use of `N`: when parameters are determined,
   the needs placed into `N` MUST NOT contain `C`, or an `..X` that may contain `C`.
 

@@ -743,6 +743,14 @@ force : Thunk = [A, N](f : () <- (..N) -> A) { f() }
 quiet : Thunk[Int, ()] = (f : () -> Int) { f() }
 x = force(() { 1 })
 //: x : 1
+== 4.6 ok A list of needs as a type argument is written in any order
+Action = [N](Int) <- (..N) -> Int
+both = [N, M](first : Action[(..N)], second : Action[(..M)]) -> Action[(..N, #Timer, ..M)] {
+	(n : Int) <- (timer : #Timer) { first(second(n)) + timer.now() }
+}
+== 4.6 err=3.8 A list of needs is not a set type
+Box = [A](A)
+x : Box[(..Int, String)] = 1
 == 4.6 ok A type that holds functions, and a nominal type, can have a parameter for needs
 #Task = [A, N](run = () <- (..N) -> A)
 Held = [N](() <- (..N) -> Int, Int)
@@ -1108,6 +1116,15 @@ let read (n: int64, [<Need>] clock: Timer2) = I.identity (n + clock.Now.Invoke()
 main = () {
 	r = read(1) <- (#Timer2(now = () { 2 }))
 	r == 3 |> (#True()) { () } & (#False()) { panic("need") }
+}
+== 6.4 ok A delegate that a region passes to i takes i functions
+--- C#
+public static R Apply<R>(System.Func<System.Func<System.Func<long, long>, long, long>, R> body) =>
+    body((change, n) => change(change(n)));
+--- i
+main = () {
+	found = apply((twice : ((Int) -> Int, Int) -> Int) -> Int { twice((n : Int) { n * 3 }, 2) })
+	found == 18 |> (#True()) { () } & (#False()) { panic("delegate") }
 }
 == 6.4 ok A region calls a function that needs a range of services
 twice = [N](f : (Int) <- (..N) -> Int, n : Int) { f(f(n)) }

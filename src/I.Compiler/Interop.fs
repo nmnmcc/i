@@ -22,6 +22,9 @@ type Marshal =
     /// An i function as a delegate, which .NET code calls.
     /// The last 'needs' parameters of the delegate are services.
     | MFunction of delegate': Type * parameters: Marshal list * result: Marshal * needs: int
+    /// A delegate that .NET code passes to i and that takes delegates. The compiler writes the code that calls it,
+    /// because converting an i function to a delegate at run time would need reflection.
+    | MCallable of delegate': Type * parameters: Marshal list * result: Marshal
     /// A nominal type to or from its .NET class.
     | MRecord of Type
     /// A value of a type parameter, or an array of them, which crosses unchanged.
@@ -141,8 +144,19 @@ let rec marshal (shape: Shape) (clr: Type) : Marshal option =
 /// The conversion of a .NET value to an i value of a shape.
 and marshalFrom (shape: Shape) (clr: Type) : Marshal option =
     match shape with
-    // 'Conversions.FromClr' wraps a delegate in an i function.
-    | SFunction _ when typeof<Delegate>.IsAssignableFrom clr -> Some(MObject clr)
+    | SFunction(arguments, result) when typeof<Delegate>.IsAssignableFrom clr ->
+        let invoke = nonNull (clr.GetMethod "Invoke")
+        let parameters = List.ofArray (invoke.GetParameters())
+        if parameters |> List.forall (fun p -> not (typeof<Delegate>.IsAssignableFrom p.ParameterType)) then
+            // 'Conversions.FromClr' wraps the delegate in an i function.
+            Some(MObject clr)
+        elif parameters.Length <> arguments.Length then None
+        else
+            let outward = List.map2 (fun a (p: ParameterInfo) -> marshal a p.ParameterType) arguments parameters
+            match marshalFrom result invoke.ReturnType with
+            | Some inward when List.forall Option.isSome outward ->
+                Some(MCallable(clr, List.choose id outward, inward))
+            | _ -> None
     | SFunction _ -> None
     | _ -> marshal shape clr
 

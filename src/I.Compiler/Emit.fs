@@ -1388,6 +1388,7 @@ type private Emitter
             | None -> ()
             il.Emit(OpCodes.Ldftn, method')
             il.Emit(OpCodes.Newobj, nonNull (delegateType.GetConstructor [| typeof<obj>; typeof<nativeint> |]))
+        | Interop.MCallable _ -> invalidOp "A delegate that takes delegates comes from .NET."
         | Interop.MObject t ->
             if t.IsValueType then il.Emit(OpCodes.Unbox_Any, t)
             elif t <> typeof<obj> then il.Emit(OpCodes.Castclass, t)
@@ -1408,6 +1409,35 @@ type private Emitter
                 il.Emit(OpCodes.Ldfld, field)
                 x.FromClr(il, fromClr, field.FieldType))
         | Interop.MUnit -> il.Emit(OpCodes.Call, Member.getter typeof<Operations> "Unit")
+        | Interop.MCallable(delegateType, parameters, result) ->
+            // A class that holds the delegate. Its method takes i values, converts them, and calls the delegate.
+            let t = newClass "Adapter" typeof<obj>
+            let target = t.DefineField("target", delegateType, FieldAttributes.Public)
+            let constructor = t.DefineDefaultConstructor MethodAttributes.Public
+            let objects = Array.create parameters.Length typeof<obj>
+            let method' = t.DefineMethod("Invoke", MethodAttributes.Public ||| MethodAttributes.HideBySig, typeof<obj>, objects)
+            let invoke = nonNull (delegateType.GetMethod "Invoke")
+            let body = method'.GetILGenerator()
+            body.Emit OpCodes.Ldarg_0
+            body.Emit(OpCodes.Ldfld, target)
+            parameters
+            |> List.iteri (fun i parameter ->
+                body.Emit(OpCodes.Ldarg, int16 (i + 1))
+                x.ToClr(body, parameter, None))
+            body.Emit(OpCodes.Callvirt, invoke)
+            x.FromClr(body, result, invoke.ReturnType)
+            body.Emit OpCodes.Ret
+            il.Emit(OpCodes.Castclass, delegateType)
+            let value = il.DeclareLocal delegateType
+            il.Emit(OpCodes.Stloc, value)
+            il.Emit(OpCodes.Newobj, constructor)
+            il.Emit OpCodes.Dup
+            il.Emit(OpCodes.Ldloc, value)
+            il.Emit(OpCodes.Stfld, target)
+            il.Emit(OpCodes.Ldftn, method')
+            let adapted = Linq.Expressions.Expression.GetFuncType(Array.create (parameters.Length + 1) typeof<obj>)
+            il.Emit(OpCodes.Newobj, nonNull (adapted.GetConstructor [| typeof<obj>; typeof<nativeint> |]))
+            il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "FromClr")
         | Interop.MOpaque _ -> il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "Opaque")
         | _ ->
             if clr.IsValueType then il.Emit(OpCodes.Box, clr)
