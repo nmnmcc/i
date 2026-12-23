@@ -216,6 +216,29 @@ t = token.#Token(1)
 	#Token
 )
 #Token = (Int)
+== 7.1 ok A macro of a module
+//module app/main
+(
+	app/macros
+)
+main = () { @macros.twice(21) == 42 |> (#True()) { () } & (#False()) { panic("qualified") } }
+//module app/macros
+(
+	twice
+)
+twice = (e : #Syntax) { `{ { ~e } * 2 } }
+== 7.1 err=3.14 A macro that the module does not export
+//module app/main
+(
+	app/macros
+)
+main = () { @macros.twice(21) }
+//module app/macros
+(
+	once
+)
+once = (e : #Syntax) { e }
+twice = (e : #Syntax) { `{ { ~e } * 2 } }
 == 7.3 ok A template uses names where the macro is defined
 //module app/main
 (

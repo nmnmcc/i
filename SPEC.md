@@ -171,7 +171,7 @@ negation    = "-" negation / postfix
 postfix     = primary *( data / "." ( name / int ) )
 primary     = int / float / string / name / type-name / data / array / block / function
             / invocation / "`" primary / "~" postfix
-invocation  = "@" name "(" list-of-expression ")"
+invocation  = "@" [ name "." ] name "(" list-of-expression ")"
 data        = "(" list-of-item ")"
 item        = expression / name "=" expression / ".." expression
 array       = "[" list-of-expression "]"
@@ -778,7 +778,8 @@ so it SHOULD rethrow the exceptions that it does not handle.
 
 ### 7.1.  Invocation
 
-`@name(e, ...)` calls the function `name`, which MUST be defined at the top level, while the program compiles. Each
+`@name(e, ...)` calls the function `name`, which MUST be defined at the top level, while the program compiles.
+`@m.name(e, ...)` calls the function that the module `m` exports with that name [3.14]. Each
 argument is passed as its syntax, not its value, and the result is syntax that replaces the invocation. The result
 is expanded again. Expansion precedes type checking; a macro cannot observe types.
 
@@ -897,7 +898,7 @@ negation      = "-" negation / postfix
 postfix       = primary *( data / "." ( name / int ) )
 primary       = int / float / string / name / type-name / data / array / block / function
               / invocation / "`" primary / "~" postfix
-invocation    = "@" name "(" list-of-expression ")"
+invocation    = "@" [ name "." ] name "(" list-of-expression ")"
 data          = "(" list-of-item ")"
 item          = expression / name "=" expression / ".." expression
 array         = "[" list-of-expression "]"

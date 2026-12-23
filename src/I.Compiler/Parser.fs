@@ -515,7 +515,12 @@ primaryRef.Value <-
     let invocation p =                                                                 // [7.1] [6.1]
         let name =
             sym "@" >>. position
-            >>= fun at -> lowerName <|> reject "7.1" at "Expected a macro name after '@'."
+            >>= fun at ->
+                lowerName .>>. opt (sym "." >>. lowerName)
+                |>> (function
+                    | alias, Some name -> alias + "." + name
+                    | name, None -> name)
+                <|> reject "7.1" at "Expected a macro name after '@'."
         let arguments = (sym "(" >>. items ")" expression) <|> reject "7.1" p "A macro invocation requires '('."
         name .>>. arguments
         >>= function
