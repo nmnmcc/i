@@ -4,6 +4,7 @@
     <Compile Include="Parser.fs" />
     <Compile Include="Modules.fs" />
     <Compile Include="Language.fs" />
+    <Compile Include="Records.fs" />
     <Compile Include="Types.fs" />
     <Compile Include="Interop.fs" />
     <Compile Include="Check.fs" />

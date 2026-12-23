@@ -6,6 +6,7 @@ module I.Compiler.Check
 
 open System
 open System.Collections.Generic
+open I.Compiler
 
 /// The intrinsics of the runtime library that '@extern' can name.
 let intrinsics =
@@ -36,6 +37,10 @@ type Facts() =
     /// The services that a branch receives.
     member val Services = Dictionary<Branch, (string * Def) list>(HashIdentity.Reference)
     member val Externs = Dictionary<Expr, Interop.Binding>(HashIdentity.Reference)
+    /// The i functions that each 'Bind' passes to a region, converted to delegates.
+    member val Binds = Dictionary<Expr, Interop.Marshal list>(HashIdentity.Reference)
+    /// The nominal type of each class that a region uses, with its fields.
+    member val Records = Dictionary<Type, Def * (Key * Reflection.FieldInfo * Interop.Marshal * Interop.Marshal) list>()
 
 type TypeEntry =
     | Named of Def
@@ -567,6 +572,7 @@ type Checker(algebra: Algebra, facts: Facts) =
         | Call(f, argument) -> x.Invoke(f, argument, env, hint, pos)
         | Extern target -> x.Extern(e, target, hint, pos), noNeed
         | External method' -> x.ForeignMethod(e, method', env, pos), noNeed
+        | Bind(method', functions) -> x.BindFunctions(e, method', functions, env, pos), noNeed
         | Quote _
         | Unquote _
         | Macro _ -> failwith "Macros are expanded before type checking."
@@ -791,6 +797,7 @@ type Checker(algebra: Algebra, facts: Facts) =
         | [ FunctionType _ ] ->
             let arguments, result = x.Signature(t, pos)
             Interop.SFunction(arguments, result)
+        | [ Con(Some d, _, _) ] when d.Params.IsEmpty -> Interop.SRecord d.Name
         | [ Con(None, [], []) ] -> Interop.SUnit
         | [ Con(Some a, [], []); Con(Some b, [], []) ] when set [ a.Name; b.Name ] = set [ "#True"; "#False" ] -> Interop.SBool
         | _ -> unsupported ()
@@ -816,44 +823,144 @@ type Checker(algebra: Algebra, facts: Facts) =
         | Interop.SUnit -> unitType
         | Interop.SArray e -> ArrayOf(x.TypeOfShape(e, env))
         | Interop.SForeign name -> Foreign name
+        | Interop.SRecord name ->
+            match env.TryType name with
+            | Some(Named d) -> App(d, [])
+            | _ -> failwith $"The type '{name}' is not in scope."
         | Interop.SFunction(arguments, result) ->
             let input =
                 data [ for i in 0 .. arguments.Length - 1 -> KPos i ] [ for a in arguments -> x.TypeOfShape(a, env) ]
             FunctionType([], [ { Input = input; Needs = noNeed; Output = x.TypeOfShape(result, env) } ])
 
+    /// Records how to convert each class in a .NET type, which nominal types in scope stand for.
+    member private x.UseClasses(clr: Type, env: Env, pos: Pos) : unit =
+        if clr.IsArray then x.UseClasses(nonNull (clr.GetElementType()), env, pos)
+        elif clr.IsGenericType then
+            for argument in clr.GetGenericArguments() do x.UseClasses(argument, env, pos)
+        else
+            match Records.tryFind clr with
+            | Some record when not (facts.Records.ContainsKey clr) ->
+                match env.TryType record.Name with
+                | Some(Named d) ->
+                    match d.Body with
+                    | Some(Con(_, keys, parts)) ->
+                        // A class can have a field of another class, so record it before its fields.
+                        facts.Records[clr] <- (d, [])
+                        let fields = clr.GetFields(Reflection.BindingFlags.Public ||| Reflection.BindingFlags.Instance)
+                        facts.Records[clr] <-
+                            (d,
+                             [ for index, (key, part) in List.indexed (List.zip keys parts) do
+                                   let field = fields[index]
+                                   x.UseClasses(field.FieldType, env, pos)
+                                   let shape = x.ShapeOf(part, None, pos)
+                                   match Interop.marshal shape field.FieldType, Interop.marshalFrom shape field.FieldType with
+                                   | Some toClr, Some fromClr -> yield key, field, toClr, fromClr
+                                   | _ -> fail "6.5" pos $"'{field.Name}' has no .NET equivalent." ])
+                    | _ -> fail "6.5" pos $"'{record.Name}' is not data."
+                | _ -> fail "6.5" pos $"The type '{clr.Name}' is not in scope."
+            | _ -> ()
+
     /// The type of a method of a foreign region follows from its signature [6.5].
     member private x.ForeignMethod(e: Expr, method': Reflection.MethodInfo, env: Env, pos: Pos) : Ty =
         let shape (t: Type) =
             match Interop.shapeOf t with
-            | Some s -> s
+            | Some s ->
+                x.UseClasses(t, env, pos)
+                s
             | None -> fail "6.5" pos $"'{method'.Name}' uses the .NET type '{t.Name}', which has no i equivalent."
-        let types = [ for p in method'.GetParameters() -> p.ParameterType ]
-        let arguments = List.map shape types
+        let parameters = List.ofArray (method'.GetParameters())
+        let isNeed (p: Reflection.ParameterInfo) = p.IsDefined(typeof<I.Runtime.NeedAttribute>, false)
+        let needs, arguments = parameters |> List.partition isNeed
+        if parameters <> arguments @ needs then fail "6.5" pos $"The needs of '{method'.Name}' must be its last parameters."
+        let arguments = [ for p in arguments -> shape p.ParameterType ]
         let result = shape method'.ReturnType
-        match Interop.foreign method' arguments result with
+        let services =
+            [ for p in needs do
+                  match shape p.ParameterType with
+                  | Interop.SRecord _ -> yield fst facts.Records[p.ParameterType], p.ParameterType
+                  | _ -> fail "6.5" pos $"The need '{p.Name}' of '{method'.Name}' must be a nominal type." ]
+        if (List.distinctBy fst services).Length < services.Length then fail "4.6" pos "A service is listed twice."
+        match Interop.foreign method' arguments (List.map snd services) result with
         | Some binding -> facts.Externs[e] <- binding
         | None -> fail "6.5" pos $"'{method'.Name}' has a signature that i cannot call."
-        x.TypeOfShape(Interop.SFunction(arguments, result), env)
+        match x.TypeOfShape(Interop.SFunction(arguments, result), env) with
+        | FunctionType(bound, [ signature ]) ->
+            let need = needOf [ for d, _ in services -> d, App(d, []) ] Set.empty
+            FunctionType(bound, [ { signature with Needs = need } ])
+        | t -> t
 
-    /// The .NET signature with which a foreign region can call a value of a type, if it can.
-    member x.ForeignSignature(t: Ty) : (Type list * Type) option =
+    /// Converts each i function to the delegate that the region expects. The compiler chose the delegate types from
+    /// the types of the functions, so they are not checked again.
+    member private x.BindFunctions(e: Expr, method': Reflection.MethodInfo, functions: Expr list, env: Env, pos: Pos) : Ty =
+        facts.Binds[e] <-
+            [ for function', parameter in List.zip functions (List.ofArray (method'.GetParameters())) do
+                  let t, _ = x.Expr(function', env, None)
+                  let delegate' = parameter.ParameterType
+                  let invoke = nonNull (delegate'.GetMethod "Invoke")
+                  let types = [ for p in invoke.GetParameters() -> p.ParameterType ]
+                  let needs =
+                      match algebra.Members t with
+                      | [ FunctionType(_, [ a ]) ] -> a.Needs.Services.Length
+                      | _ -> 0
+                  for clr in invoke.ReturnType :: types do x.UseClasses(clr, env, pos)
+                  let convert (find: Interop.Shape -> Type -> Interop.Marshal option) (clr: Type) =
+                      match Interop.shapeOf clr |> Option.bind (fun s -> find s clr) with
+                      | Some m -> m
+                      | None -> fail "6.5" pos $"A region cannot receive the .NET type '{clr.Name}'."
+                  yield
+                      Interop.MFunction(
+                          delegate',
+                          List.map (convert Interop.marshalFrom) types,
+                          convert Interop.marshal invoke.ReturnType,
+                          needs
+                      ) ]
+        unitType
+
+    /// The .NET signature with which a region can call a value of a type, if it can. 'recordOf' returns the class of
+    /// a nominal type.
+    member x.ForeignSignature(name: string, t: Ty, recordOf: Def -> Type option) : ImportedFunction option =
+        let pos = { File = 0; Line = 1; Column = 1 }
+        let value (t: Ty) : Type option =
+            match algebra.Members t with
+            | [ Con(Some d, _, _) ] when d.Name <> "#True" && d.Name <> "#False" -> recordOf d
+            | [ ArrayOf element ] ->
+                match algebra.Members element with
+                | [ Con(Some d, _, _) ] when d.Name <> "#True" && d.Name <> "#False" ->
+                    recordOf d |> Option.map (fun c -> c.MakeArrayType())
+                | _ -> Interop.clrType (x.ShapeOf(t, None, pos))
+            | _ -> Interop.clrType (x.ShapeOf(t, None, pos))
         try
             match algebra.Members t with
-            | [ FunctionType([], [ a ]) ] when a.Needs = noNeed ->
-                let arguments, result = x.Signature(t, { File = 0; Line = 1; Column = 1 })
-                let parameters = List.map Interop.clrType arguments
-                // A region passes values to i. It cannot pass a function, and i cannot return one to a region.
-                let isValue shape =
-                    match shape with
-                    | Interop.SFunction _ -> false
-                    | _ -> true
-                match Interop.clrType result with
-                | Some r when
-                    List.forall Option.isSome parameters
-                    && List.forall isValue (result :: arguments)
-                    && not (List.contains Interop.SUnit arguments)
-                    ->
-                    Some(List.choose id parameters, r)
+            | [ FunctionType(bound, [ a ]) ] when a.Needs.Variables |> Set.forall (fun v -> List.contains v bound) ->
+                let needVariables = a.Needs.Variables
+                // A region calls a function that needs '..N' without services, so N is empty.
+                let close (t: Ty) =
+                    match algebra.Members t with
+                    | [ FunctionType([], [ s ]) ] when
+                        s.Needs.Services.IsEmpty && Set.isSubset s.Needs.Variables needVariables
+                        ->
+                        FunctionType([], [ { s with Needs = noNeed } ])
+                    | _ -> t
+                let foreignType (t: Ty) =
+                    match close t with
+                    | TVar v when List.contains v bound -> Some(Generic v.Name)
+                    | ArrayOf(TVar v) when List.contains v bound -> Some(GenericArray v.Name)
+                    | closed when (typeVars closed).IsEmpty -> value closed |> Option.map Value
+                    | _ -> None
+                match algebra.Members a.Input with
+                | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) ->
+                    let parameters = List.map foreignType parts
+                    let services = [ for d, _ in a.Needs.Services -> recordOf d |> Option.map Value ]
+                    let result = foreignType a.Output
+                    if List.forall Option.isSome (parameters @ services) && result.IsSome
+                       && not (parameters |> List.contains (Some(Value typeof<Void>))) then
+                        Some
+                            { Name = name
+                              Generics = [ for v in bound do if not (needVariables.Contains v) then yield v.Name ]
+                              Parameters = List.choose id (parameters @ services)
+                              Result = result.Value
+                              Needs = services.Length }
+                    else None
                 | _ -> None
             | _ -> None
         with CompileError _ -> None

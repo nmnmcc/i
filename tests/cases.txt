@@ -582,6 +582,49 @@ public static long Bad() => "text";
 x = one()
 --- C#
 public static long One() => 1;
+== 6.5 ok A region calls generic functions, functions with needs, and higher-order functions
+#Point = (x = Int, y = Int)
+first = <A>(a : A, b : A) { a }
+head = <A>(items : Array(A)) { array.slice(items, 0, 1) }
+apply = (f : (Int) -> Int, n : Int) { f(n) }
+stamp = (m : String) <- (clock : #Clock) { show(clock.now()) <> " " <> m }
+norm = (p : #Point) { p.x * p.x + p.y * p.y }
+--- C#
+public static long Sum() => first(1L, 2L) + head(new[] { 10L })[0] + apply(n => n * 3, 4);
+public static string Text() => first("a", "b") + (first(true, false) ? "y" : "n");
+public static string Stamped([Need] Clock clock) => stamp("x", clock) + stamp("y", new Clock(() => 7));
+public static long Square(Point p) => norm(p);
+public static Point Flip(Point p) => new Point(p.y, p.x);
+public static System.Func<long, long> Adder(long n) => m => m + n;
+--- i
+main = () {
+	r = (sum(), text(), stamped() <- (#Clock(now = () { 5 })), square(#Point(x = 3, y = 4)), flip(#Point(x = 1, y = 2)), adder(1)(2))
+	ok = r == (23, "ay", "5 x7 y", 25, #Point(x = 2, y = 1), 3)
+	ok |> (#True()) { () } & (#False()) { panic(show(r)) }
+}
+== 6.5 ok An F# region declares a need
+#Clock2 = (now = () -> Int)
+identity = <A>(a : A) { a }
+--- F#
+let read (n: int64, [<Need>] clock: Clock2) = identity (n + clock.now.Invoke())
+--- i
+main = () {
+	r = read(1) <- (#Clock2(now = () { 2 }))
+	r == 3 |> (#True()) { () } & (#False()) { panic("need") }
+}
+== 6.5 ok A region calls a function that needs a range of services
+twice = <N>(f : (Int) <- (..N) -> Int, n : Int) { f(f(n)) }
+--- C#
+public static long Twelve() => twice(n => n * 2, 3);
+--- i
+main = () { twelve() == 12 |> (#True()) { () } & (#False()) { panic("range") } }
+== 6.5 err=6.5 A need of an exported function comes last
+#Clock = (now = () -> Int)
+--- C#
+public static long Read([Need] Clock clock, long n) => n;
+== 6.5 err=6.5 A need of an exported function is a nominal type
+--- C#
+public static long Read([Need] long n) => n;
 == 7.1 ok A macro receives syntax and returns syntax
 first = (a : #Syntax, b : #Syntax) { a }
 main = () { @first((), panic("not evaluated")) }

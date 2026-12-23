@@ -104,7 +104,8 @@ let rec private expression (scope: Scope) (Expr(p, node) as e) : Expr =
     match node with
     | Lit _
     | Extern _
-    | External _ -> e
+    | External _
+    | Bind _ -> e
     | Var v -> at (Var(find scope.Values scope.Bound v))
     | Get(Expr(_, Var alias), KLab name) when
         scope.Modules.ContainsKey alias && not (scope.Bound.Contains alias) && not (scope.Values.ContainsKey alias)

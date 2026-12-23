@@ -29,19 +29,37 @@ module private FSharpSource =
         let source = StringBuilder()
         let line (text: string) = source.Append(text).Append('\n') |> ignore
         line $"module {moduleName}"
+        line "type Need = global.I.Runtime.NeedAttribute"
         let delegateType (i: ImportedFunction) =
-            let types = List.map typeName i.Parameters
-            if i.Result <> typeof<Void> then
-                $"""global.System.Func<{String.Join(", ", types @ [ typeName i.Result ])}>"""
+            let types = [ for t in i.Parameters -> typeName (ForeignTypes.erased t) ]
+            if i.Result <> Value typeof<Void> then
+                $"""global.System.Func<{String.Join(", ", types @ [ typeName (ForeignTypes.erased i.Result) ])}>"""
             elif types.IsEmpty then "global.System.Action"
             else $"""global.System.Action<{String.Join(", ", types)}>"""
+        let written (t: ForeignType) =
+            match t with
+            | Value t -> typeName t
+            | Generic n -> "'" + n
+            | GenericArray n -> $"('{n})[]"
         for n, i in List.indexed imports do
+            let generics =
+                if i.Generics.IsEmpty then ""
+                else $"""<{String.Join(", ", [ for g in i.Generics -> "'" + g ])}>"""
             let declared =
                 if i.Parameters.IsEmpty then "()"
-                else String.Join(" ", [ for m, t in List.indexed i.Parameters -> $"(a{m}: {typeName t})" ])
-            let passed = String.Join(", ", [ for m in 0 .. i.Parameters.Length - 1 -> $"a{m}" ])
+                else String.Join(" ", [ for m, t in List.indexed i.Parameters -> $"(a{m}: {written t})" ])
+            let passed =
+                String.Join(", ", [ for m, t in List.indexed i.Parameters ->
+                                      match t with
+                                      | Value _ -> $"a{m}"
+                                      | _ -> $"box a{m}" ])
+            let call = $"iImport{n}.Invoke({passed})"
+            let result =
+                match i.Result with
+                | Value _ -> call
+                | _ -> $"unbox<{written i.Result}> (global.I.Runtime.Conversions.ToClr({call}, typeof<{written i.Result}>))"
             line $"let mutable private iImport{n} = Unchecked.defaultof<{delegateType i}>"
-            line $"let ``{i.Name}`` {declared} = iImport{n}.Invoke({passed})"
+            line $"let ``{i.Name}``{generics} {declared} = {result}"
         if not imports.IsEmpty then
             let declared = String.Join(", ", [ for n, i in List.indexed imports -> $"a{n}: {delegateType i}" ])
             line $"let iBind ({declared}) ="
@@ -58,7 +76,7 @@ type FSharp() =
         member _.Name = "F#"
 
         member _.Compile(region, imports, references) =
-            let signature = [ for i in imports -> $"{i.Name}:{i.Parameters}:{i.Result}" ]
+            let signature = [ for i in imports -> $"%A{i}" ]
             let id = Host.identifier ([ region.Path; string region.Line; region.Text ] @ signature @ references)
             let moduleName = "Region" + id
             let directory = Directory.CreateTempSubdirectory "i-fsharp-"
@@ -74,7 +92,7 @@ type FSharp() =
                        yield "--deterministic+"
                        yield "--nologo"
                        yield "-o:" + output
-                       for path in Host.references references @ [ typeof<list<int>>.Assembly.Location ] -> "-r:" + path
+                       for path in Host.references references -> "-r:" + path
                        yield source |]
                 let diagnostics, _ = checker.Value.Compile arguments |> Async.RunSynchronously
                 match diagnostics |> Array.tryFind (fun d -> d.Severity = FSharpDiagnosticSeverity.Error) with
@@ -103,7 +121,7 @@ type FSharp() =
             let arguments =
                 [| yield "--noframework"
                    yield "--target:library"
-                   for path in Host.references references @ [ typeof<list<int>>.Assembly.Location ] -> "-r:" + path
+                   for path in Host.references references -> "-r:" + path
                    yield file |]
             let options =
                 { checker.Value.GetProjectOptionsFromCommandLineArgs("region.fsproj", arguments) with

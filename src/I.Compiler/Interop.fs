@@ -20,7 +20,10 @@ type Marshal =
     | MArray of Marshal * element: Type
     | MObject of Type
     /// An i function as a delegate, which .NET code calls.
-    | MFunction of delegate': Type * parameters: Marshal list * result: Marshal
+    /// The last 'needs' parameters of the delegate are services.
+    | MFunction of delegate': Type * parameters: Marshal list * result: Marshal * needs: int
+    /// A nominal type to or from its .NET class.
+    | MRecord of Type
 
 /// The shape of an i type, as far as interop is concerned.
 type Shape =
@@ -32,13 +35,17 @@ type Shape =
     | SArray of Shape
     | SForeign of string
     | SFunction of Shape list * result: Shape
+    /// A nominal type, by its internal name.
+    | SRecord of string
 
 type Method =
     { Member: MethodBase
       /// The first i argument is the receiver.
       Instance: bool
       Parameters: Marshal list
-      Result: Marshal }
+      Result: Marshal
+      /// The classes of the services that the method receives after its arguments [6.5].
+      Services: Type list }
 
 type Implemented =
     { Method: MethodInfo
@@ -108,11 +115,15 @@ let rec private convert (shape: Shape) (clr: Type) : (Marshal * int) option =
                 List.map2 (fun a (p: ParameterInfo) -> data a p.ParameterType) arguments (List.ofArray parameters)
             match convert result invoke.ReturnType with
             | Some(r, cost) when List.forall Option.isSome inward ->
-                Some(MFunction(clr, List.choose id inward, r), cost)
+                Some(MFunction(clr, List.choose id inward, r, 0), cost)
             | _ -> None
     | SArray element when clr.IsSZArray ->
         let item = nonNull (clr.GetElementType())
         convert element item |> Option.map (fun (m, cost) -> MArray(m, item), cost)
+    | SRecord name ->
+        match Records.tryFind clr with
+        | Some record when record.Name = name -> Some(MRecord clr, 0)
+        | _ -> None
     | SForeign name ->
         match findType name with
         | Some t when t = clr -> Some(MObject clr, 0)
@@ -123,6 +134,8 @@ let rec private convert (shape: Shape) (clr: Type) : (Marshal * int) option =
 /// A value that .NET passes to i. Functions cannot pass in this direction.
 and private data (shape: Shape) (clr: Type) : Marshal option =
     match shape with
+    // 'Conversions.FromClr' wraps a delegate in an i function.
+    | SFunction _ when typeof<Delegate>.IsAssignableFrom clr -> Some(MObject clr)
     | SFunction _ -> None
     | SForeign name ->
         match findType name with
@@ -136,6 +149,7 @@ let rec shapeOf (clr: Type) : Shape option =
     elif clr = typeof<double> then Some SFloat
     elif clr = typeof<string> then Some SString
     elif clr = typeof<bool> then Some SBool
+    elif (Records.tryFind clr).IsSome then Some(SRecord (Records.tryFind clr).Value.Name)
     elif clr = typeof<Void> then Some SUnit
     elif clr.IsSZArray then shapeOf (nonNull (clr.GetElementType())) |> Option.map SArray
     elif typeof<Delegate>.IsAssignableFrom clr then
@@ -161,6 +175,8 @@ let rec clrType (shape: Shape) : Type option =
         | SFunction _ -> None
         | _ -> clrType element |> Option.map (fun t -> t.MakeArrayType())
     | SForeign name -> findType name
+    // The caller declares the class of a nominal type.
+    | SRecord _ -> None
     | SFunction(arguments, result) ->
         let parameters = List.map clrType arguments
         if List.exists Option.isNone parameters || List.contains SUnit arguments then None
@@ -210,7 +226,7 @@ let private choose (target: string) (candidates: (int * Method) list) =
 let bind (target: string) (arguments: Shape list) (result: Shape) : Binding =
     let candidate instance (m: MethodBase) (returns: Type) (shapes: Shape list) =
         match convertAll shapes (m.GetParameters()), convertResult result returns with
-        | Some(parameters, cost), Some r -> Some(cost, { Member = m; Instance = instance; Parameters = parameters; Result = r })
+        | Some(parameters, cost), Some r -> Some(cost, { Member = m; Instance = instance; Parameters = parameters; Result = r; Services = [] })
         | _ -> None
     if target.StartsWith("new ", StringComparison.Ordinal) then
         let t = declaringType (target.Substring 4)
@@ -247,10 +263,18 @@ let bind (target: string) (arguments: Shape list) (result: Shape) : Binding =
         | _ -> Call(choose target matches)
 
 /// Binds a static method of a foreign region, whose parameter types determine the i types.
-let foreign (method': MethodInfo) (arguments: Shape list) (result: Shape) : Binding option =
-    match convertAll arguments (method'.GetParameters()), data result method'.ReturnType with
-    | Some(parameters, _), Some r -> Some(Call { Member = method'; Instance = false; Parameters = parameters; Result = r })
+let foreign (method': MethodInfo) (arguments: Shape list) (services: Type list) (result: Shape) : Binding option =
+    let parameters = method'.GetParameters() |> Array.truncate arguments.Length
+    match convertAll arguments parameters, data result method'.ReturnType with
+    | Some(parameters, _), Some r ->
+        Some(Call { Member = method'; Instance = false; Parameters = parameters; Result = r; Services = services })
     | _ -> None
+
+/// The conversion of an i value of a shape to a .NET type, as for an argument.
+let marshal (shape: Shape) (clr: Type) : Marshal option = convert shape clr |> Option.map fst
+
+/// The conversion of a .NET value to an i value of a shape, as for a result.
+let marshalFrom (shape: Shape) (clr: Type) : Marshal option = data shape clr
 
 /// The label that implements a .NET method. Labels start with a lowercase letter.
 let labelOf (methodName: string) = string (Char.ToLowerInvariant methodName[0]) + methodName.Substring 1

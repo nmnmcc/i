@@ -23,12 +23,31 @@ type Region =
 /// An error in a region, at a line and column of its file.
 exception RegionError of message: string * line: int * column: int
 
+/// The type of a parameter or result of a function that a region can call.
+type ForeignType =
+    /// 'typeof&lt;Void&gt;' is the result of a function that returns '()'.
+    | Value of Type
+    /// A type parameter.
+    | Generic of name: string
+    | GenericArray of name: string
+
 /// A definition above a region that the region can call.
 type ImportedFunction =
     { Name: string
-      Parameters: Type list
-      /// 'typeof&lt;Void&gt;' for a function that returns '()'.
-      Result: Type }
+      Generics: string list
+      /// The arguments, then one parameter for each need.
+      Parameters: ForeignType list
+      Result: ForeignType
+      /// The number of parameters at the end that are needs.
+      Needs: int }
+
+module ForeignTypes =
+    /// The type in the delegate that reaches the i function. A type parameter is 'Object' there.
+    let erased (t: ForeignType) =
+        match t with
+        | Value t -> t
+        | Generic _
+        | GenericArray _ -> typeof<obj>
 
 type ForeignExport =
     /// A public static method.

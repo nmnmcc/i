@@ -44,23 +44,34 @@ module private CSharpSource =
         let header = lines |> Array.takeWhile isHeader
         let at (number: int) = if directives then line $"#line {number} \"{region.Path}\""
         let back () = if directives then line "#line default"
+        line "using Need = global::I.Runtime.NeedAttribute;"
         at region.Line
         for l in header do user l
         back ()
         line $"public static class {className}"
         line "{"
-        let parameters (i: ImportedFunction) = [ for n, t in List.indexed i.Parameters -> typeName t, $"a{n}" ]
         let delegateType (i: ImportedFunction) =
-            let types = List.map typeName i.Parameters
-            if i.Result <> typeof<Void> then
-                $"""global::System.Func<{String.Join(", ", types @ [ typeName i.Result ])}>"""
+            let types = [ for t in i.Parameters -> typeName (ForeignTypes.erased t) ]
+            if i.Result <> Value typeof<Void> then
+                $"""global::System.Func<{String.Join(", ", types @ [ typeName (ForeignTypes.erased i.Result) ])}>"""
             elif types.IsEmpty then "global::System.Action"
             else $"""global::System.Action<{String.Join(", ", types)}>"""
+        let written (t: ForeignType) =
+            match t with
+            | Value t -> typeName t
+            | Generic n -> n
+            | GenericArray n -> n + "[]"
         for n, i in List.indexed imports do
-            let declared = String.Join(", ", [ for t, a in parameters i -> $"{t} {a}" ])
-            let passed = String.Join(", ", [ for _, a in parameters i -> a ])
+            let generics = if i.Generics.IsEmpty then "" else $"""<{String.Join(", ", i.Generics)}>"""
+            let declared = String.Join(", ", [ for m, t in List.indexed i.Parameters -> $"{written t} a{m}" ])
+            let passed = String.Join(", ", [ for m in 0 .. i.Parameters.Length - 1 -> $"a{m}" ])
+            let call = $"iImport{n}({passed})"
+            let result =
+                match i.Result with
+                | Value _ -> call
+                | _ -> $"({written i.Result})global::I.Runtime.Conversions.ToClr({call}, typeof({written i.Result}))"
             line $"    private static {delegateType i} iImport{n};"
-            line $"    public static {typeName i.Result} @{i.Name}({declared}) => iImport{n}({passed});"
+            line $"    public static {written i.Result} @{i.Name}{generics}({declared}) => {result};"
         if not imports.IsEmpty then
             let declared = String.Join(", ", [ for n, i in List.indexed imports -> $"{delegateType i} a{n}" ])
             let assignments = String.Join(" ", [ for n in 0 .. imports.Length - 1 -> $"iImport{n} = a{n};" ])
@@ -76,7 +87,7 @@ type CSharp() =
         member _.Name = "C#"
 
         member _.Compile(region, imports, references) =
-            let signature = [ for i in imports -> $"{i.Name}:{i.Parameters}:{i.Result}" ]
+            let signature = [ for i in imports -> $"%A{i}" ]
             let id = Host.identifier ([ region.Path; string region.Line; region.Text ] @ signature @ references)
             let className = "Region" + id
             let text, _ = CSharpSource.generate true region imports className

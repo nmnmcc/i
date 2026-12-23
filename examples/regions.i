@@ -3,6 +3,11 @@
 twice = (n : Int) { n * 2 }
 greeting = "Hello"
 
+// A region can call generic functions and functions that need services.
+first = <A>(a : A, b : A) { a }
+#Clock = (now = () -> Int)
+stamp = (message : String) <- (clock : #Clock) { show(clock.now()) <> " " <> message }
+
 --- C#
 using System.Linq;
 
@@ -14,6 +19,9 @@ public static void Repeat(long times, System.Action<long> body)
 }
 private static string Hidden() => "not exported";
 public static string Greet(string name) => $"Hello, {name}!";
+
+public static string Pick() => first("a", "b") + first(1L, 2L);
+public static string Log([Need] Clock clock) => stamp("started", clock);
 
 --- F#
 open System
@@ -30,4 +38,6 @@ main = () {
 	print(shout(greet("i")))
 	repeat(2, (i) { print("callback " <> show(i)) })
 	print(page)
+	print(pick())
+	print(log() <- (#Clock(now = () { 9 })))
 }

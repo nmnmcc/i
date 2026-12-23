@@ -21,7 +21,7 @@ let references (program: string list) : string list =
                      |> List.exists (fun p -> name.StartsWith(p, StringComparison.Ordinal)) then
                       yield path ]
         | _ -> []
-    platform @ program
+    platform @ [ typeof<I.Runtime.Data>.Assembly.Location; typeof<list<int>>.Assembly.Location ] @ program
 
 /// A name for the type and the assembly of a region, so that equal regions have equal names.
 let identifier (parts: string list) =

@@ -7,7 +7,10 @@ splits files and checks types; a language only turns a region into .NET methods,
 - it receives the text, the functions that the region can call with their .NET signatures, and the references;
 - it returns the public static methods that the region exports, and a method that receives the i functions.
 
-The i functions arrive as delegates, so the generated assembly does not reference the assembly of the program.
+The i functions arrive as delegates, so the generated assembly does not reference the assembly of the program. A
+generic i function arrives as a delegate over `Object`, and the language writes a generic method around it that
+converts the result. A need is a parameter marked `I.Runtime.NeedAttribute`. The classes of nominal types are declared
+once for all regions by [`Records.fs`](../I.Compiler/Records.fs).
 
 | File | Language |
 |---|---|

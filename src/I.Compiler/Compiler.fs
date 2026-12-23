@@ -188,20 +188,69 @@ let private weave
                 let prefix = previous @ (place own |> List.filter (fun s -> line s < region.Line))
                 let prefix = selfContained (builtinNames ()) prefix
                 let candidates = visible @ [ for n in names -> n, rename n ]
-                let imports =
-                    if candidates.IsEmpty || prefix.IsEmpty then []
+                let imports, classes =
+                    if candidates.IsEmpty || prefix.IsEmpty then [], []
                     else
                         let checked' = checkStatements outer (expand prefix) (fun _ _ -> Expr(builtinPos, Data []))
                         let checker = Checker(checked'.Algebra, Facts())
-                        [ for source, target in candidates do
-                              if foreignName.IsMatch source then
-                                  match checked'.Scope.TryName target with
-                                  | Some t ->
-                                      match checker.ForeignSignature t with
-                                      | Some(parameters, result) ->
-                                          yield { Name = source; Parameters = parameters; Result = result }, target
-                                      | None -> ()
-                                  | None -> () ]
+                        let classes = Collections.Generic.Dictionary<string, Records.Record option>()
+                        /// The class of a nominal type whose fields all have .NET types.
+                        let rec recordOf (d: Def) : Type option =
+                            match classes.TryGetValue d.Name with
+                            | true, r -> r |> Option.map (fun r -> r.Type)
+                            | _ ->
+                                classes[d.Name] <- None
+                                match d.Body with
+                                | Some(Con(Some _, keys, parts)) when d.Params.IsEmpty ->
+                                    let field (key: Key) (part: Ty) =
+                                        let name =
+                                            match key with
+                                            | KLab l -> l
+                                            | KPos n -> $"Item{n + 1}"
+                                        let clr =
+                                            match checked'.Algebra.Members part with
+                                            | [ Con(Some inner, _, _) ] when inner.Name <> "#True" && inner.Name <> "#False" ->
+                                                recordOf inner
+                                            | [ FunctionType([], [ a ]) ] when a.Needs = noNeed ->
+                                                checker.ForeignSignature("", part, recordOf)
+                                                |> Option.bind (fun s ->
+                                                    let types = List.map ForeignTypes.erased s.Parameters
+                                                    let shapes = List.map Interop.shapeOf types
+                                                    match Interop.shapeOf (ForeignTypes.erased s.Result) with
+                                                    | Some result when List.forall Option.isSome shapes ->
+                                                        Interop.clrType (Interop.SFunction(List.choose id shapes, result))
+                                                    | _ -> None)
+                                            | _ ->
+                                                checker.ForeignSignature(
+                                                    "",
+                                                    FunctionType([], [ { Input = unitType; Needs = noNeed; Output = part } ]),
+                                                    recordOf)
+                                                |> Option.map (fun s -> ForeignTypes.erased s.Result)
+                                        clr |> Option.map (fun t -> name, t)
+                                    let fields = List.map2 field keys parts
+                                    if List.forall Option.isSome fields then
+                                        let record = Records.declare d.Name (List.choose id fields)
+                                        classes[d.Name] <- Some record
+                                        Some record.Type
+                                    else None
+                                | _ -> None
+                        // Declare the classes of the nominal types that the region can name.
+                        for source, target in candidates do
+                            if source.StartsWith '#' then
+                                match checked'.Scope.TryType target with
+                                | Some(Named d) -> recordOf d |> ignore
+                                | _ -> ()
+                        let imports =
+                            [ for source, target in candidates do
+                                  if foreignName.IsMatch source then
+                                      match checked'.Scope.TryName target with
+                                      | Some t ->
+                                          match checker.ForeignSignature(source, t, recordOf) with
+                                          | Some import -> yield import, target
+                                          | None -> ()
+                                      | None -> () ]
+                        imports, [ for r in classes.Values do match r with Some r -> r.Path | None -> () ]
+                let references = references @ classes
                 Languages.Record(region, List.map fst imports)
                 let compiled =
                     try language.Compile(region, List.map fst imports, references) with
@@ -210,9 +259,8 @@ let private weave
                     | CompileError(rule, message, None) -> raise (CompileError(rule, message, Some pos))
                 [ match compiled.Binder with
                   | Some binder ->
-                      let arguments = [ for _, target in imports -> Elem(Expr(pos, Var target)) ]
-                      let call = Call(Expr(pos, External binder), Expr(pos, Data arguments))
-                      yield Let(pos, Pattern(pos, PWild), Expr(pos, call))
+                      let arguments = [ for _, target in imports -> Expr(pos, Var target) ]
+                      yield Let(pos, Pattern(pos, PWild), Expr(pos, Bind(binder, arguments)))
                   | None -> ()
                   for export in compiled.Exports do
                       match export with
@@ -298,15 +346,21 @@ let types (sources: Source list) : (string * string) list =
         | _ -> name
     [ for pair in result.Scope.Names -> qualify pair.Key, Modules.display (result.Algebra.Show pair.Value) ]
 
-/// Writes the assemblies of the regions that a program references.
+/// Writes the generated assemblies that a program references, directly or through one another.
 let writeGenerated (directory: string) (image: byte[]) : unit =
-    use stream = new MemoryStream(image)
-    use reader = new Reflection.PortableExecutable.PEReader(stream)
-    let metadata = Reflection.Metadata.PEReaderExtensions.GetMetadataReader reader
-    for handle in metadata.AssemblyReferences do
-        let reference = metadata.GetString((metadata.GetAssemblyReference handle).Name)
-        Languages.TryImage reference
-        |> Option.iter (fun generated -> File.WriteAllBytes(Path.Combine(directory, reference + ".dll"), generated))
+    let written = Collections.Generic.HashSet<string>()
+    let rec follow (image: byte[]) =
+        use stream = new MemoryStream(image)
+        use reader = new Reflection.PortableExecutable.PEReader(stream)
+        let metadata = Reflection.Metadata.PEReaderExtensions.GetMetadataReader reader
+        for handle in metadata.AssemblyReferences do
+            let reference = metadata.GetString((metadata.GetAssemblyReference handle).Name)
+            match Languages.TryImage reference with
+            | Some generated when written.Add reference ->
+                File.WriteAllBytes(Path.Combine(directory, reference + ".dll"), generated)
+                follow generated
+            | _ -> ()
+    follow image
 
 /// Writes the assembly and the files that 'dotnet' needs to run it. Returns the path of the assembly.
 let write (directory: string) (name: string) (image: byte[]) (references: string list) : string =

@@ -224,6 +224,11 @@ type Operations private () =
 
     static member Panic(message: string) : obj = raise (ProgramStoppedException message)
 
+/// Marks a parameter of a method of a foreign region that receives a service of the caller [6.5].
+[<AttributeUsage(AttributeTargets.Parameter)>]
+type NeedAttribute() =
+    inherit Attribute()
+
 /// Converts arrays between i and .NET. Arrays are copied, because i values cannot change.
 type Conversions =
     static member ToClr(value: obj, target: Type) : obj =
@@ -254,7 +259,25 @@ type Conversions =
         | :? int64 as n -> Operations.Int n
         | :? double as d -> boxed d
         | :? Array as items -> boxed [| for item in items -> Conversions.FromClr item |]
+        | :? Delegate as d -> boxed (DelegateFunction d)
         | other -> other
+
+/// A delegate that .NET code passes to i.
+and private DelegateFunction(target: Delegate) =
+    inherit Function()
+
+    override _.Invoke(arguments, _) =
+        let invoke = nonNull (target.GetType().GetMethod "Invoke")
+        let values =
+            invoke.GetParameters()
+            |> Array.mapi (fun i p -> Conversions.ToClr(arguments.Fields[i], p.ParameterType))
+        let result =
+            try target.DynamicInvoke(Array.map box values)
+            with :? Reflection.TargetInvocationException as e when not (isNull e.InnerException) ->
+                // A failure or a pause in the delegate must reach the code that handles it.
+                ExceptionDispatchInfo.Capture(nonNull e.InnerException).Throw()
+                null
+        if invoke.ReturnType = typeof<Void> then Operations.Unit else Conversions.FromClr result
 
 module private Show =
     let private escape (s: string) =

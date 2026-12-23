@@ -353,6 +353,13 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
         | External _ ->
             x.EmitExtern(ctx, facts.Externs[e])
             finish ()
+        | Bind(method', functions) ->
+            for function', marshal in List.zip functions facts.Binds[e] do
+                value function'
+                x.ToClr(il, marshal)
+            il.Emit(OpCodes.Call, method')
+            il.Emit(OpCodes.Call, Member.getter typeof<Operations> "Unit")
+            finish ()
         | Quote _
         | Unquote _
         | Macro _ -> failwith "Macros are expanded before code generation."
@@ -576,7 +583,19 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
             il.Emit(OpCodes.Call, Member.method' typeof<Type> "GetTypeFromHandle")
             il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "ToClr")
             il.Emit(OpCodes.Castclass, target)
-        | Interop.MFunction(delegateType, parameters, result) ->
+        | Interop.MRecord clr ->
+            let _, fields = facts.Records[clr]
+            il.Emit(OpCodes.Castclass, typeof<Data>)
+            let data = il.DeclareLocal typeof<Data>
+            il.Emit(OpCodes.Stloc, data)
+            for index, (_, _, toClr, _) in List.indexed fields do
+                il.Emit(OpCodes.Ldloc, data)
+                il.Emit(OpCodes.Callvirt, Member.getter typeof<Data> "Fields")
+                ldint il index
+                il.Emit OpCodes.Ldelem_Ref
+                x.ToClr(il, toClr)
+            il.Emit(OpCodes.Newobj, nonNull (Array.exactlyOne (clr.GetConstructors())))
+        | Interop.MFunction(delegateType, parameters, result, needs) ->
             // A class that holds the i function. Its method is the target of the delegate.
             let t = newClass "Callback" typeof<obj>
             let target = t.DefineField("function", typeof<Function>, FieldAttributes.Public)
@@ -588,10 +607,16 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
             body.Emit OpCodes.Ldarg_0
             body.Emit(OpCodes.Ldfld, target)
             let inner = { IL = body; Env = Map.empty; Services = ServicesArgument }
-            newData inner (shape None [ for i in 0 .. types.Length - 1 -> KPos i ]) types.Length (fun i ->
+            let argument (i: int) =
                 body.Emit(OpCodes.Ldarg, int16 (i + 1))
-                x.FromClr(body, parameters[i], types[i]))
-            body.Emit OpCodes.Ldnull
+                x.FromClr(body, parameters[i], types[i])
+            let arguments = types.Length - needs
+            newData inner (shape None [ for i in 0 .. arguments - 1 -> KPos i ]) arguments argument
+            if needs = 0 then body.Emit OpCodes.Ldnull
+            else
+                body.Emit OpCodes.Ldnull
+                newData inner (shape None [ for i in 0 .. needs - 1 -> KPos i ]) needs (fun i -> argument (arguments + i))
+                body.Emit(OpCodes.Call, Member.method' typeof<Services> "Provide")
             body.Emit(OpCodes.Callvirt, Member.method' typeof<Function> "Invoke")
             x.ToClr(body, result)
             body.Emit OpCodes.Ret
@@ -608,8 +633,19 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
             if t.IsValueType then il.Emit(OpCodes.Unbox_Any, t)
             elif t <> typeof<obj> then il.Emit(OpCodes.Castclass, t)
 
-    member private _.FromClr(il: ILGenerator, marshal: Interop.Marshal, clr: Type) =
+    member private x.FromClr(il: ILGenerator, marshal: Interop.Marshal, clr: Type) =
         match marshal with
+        | Interop.MRecord _ ->
+            let d, fields = facts.Records[clr]
+            let record = il.DeclareLocal clr
+            il.Emit(OpCodes.Stloc, record)
+            let keys = [ for key, _, _, _ in fields -> key ]
+            let inner = { IL = il; Env = Map.empty; Services = ServicesArgument }
+            newData inner (shape (Some d) keys) fields.Length (fun i ->
+                let _, field, _, fromClr = fields[i]
+                il.Emit(OpCodes.Ldloc, record)
+                il.Emit(OpCodes.Ldfld, field)
+                x.FromClr(il, fromClr, field.FieldType))
         | Interop.MUnit -> il.Emit(OpCodes.Call, Member.getter typeof<Operations> "Unit")
         | _ ->
             if clr.IsValueType then il.Emit(OpCodes.Box, clr)
@@ -659,6 +695,12 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
                 for i, marshal in List.indexed m.Parameters do
                     argument (i + offset)
                     x.ToClr(body, marshal)
+                for service in m.Services do
+                    let d, _ = facts.Records[service]
+                    body.Emit OpCodes.Ldarg_2
+                    ldint body (constructorId (Some d))
+                    body.Emit(OpCodes.Call, Member.method' typeof<Services> "Find")
+                    x.ToClr(body, Interop.MRecord service)
                 match m.Member with
                 | :? ConstructorInfo as c ->
                     body.Emit(OpCodes.Newobj, c)

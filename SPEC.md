@@ -682,12 +682,31 @@ the name is the argument of the region. A language is provided by the implementa
 
 A region defines the public functions that its language exports, each under its name with a lowercase first letter,
 as if the definitions stood where the region is. Section 3.11 applies, so a value MUST NOT be used above its region.
-The type of an exported function follows from its .NET signature by the table of Section 6.2. An exported function
-has no needs. A language MUST report an exported function that is overloaded, generic, or of an unsupported type.
+The type of an exported function follows from its .NET signature. A language MUST report an exported function that is
+overloaded, generic, or of an unsupported type. A region can call a function that a definition above it binds. Such a
+region cannot call a macro, and a macro cannot call a region.
 
-A region can call a function that a definition above it binds, if the type of the function has no type parameters or
-needs, and its parameters and result are types of the table of Section 6.2 other than functions. Such a region cannot
-call a macro, and a macro cannot call a region.
+Types correspond as follows, in addition to the table of Section 6.2:
+
+| i | .NET |
+|---|---|
+| a function without needs or labels | a delegate, such as `Func` or `Action` |
+| a nominal data type without type parameters, `#T = (label = X, ...)` | a class `T` with a public field for each label, and a constructor that takes them in order |
+| the need of a nominal type `#T` | a last parameter of the class `T`, marked `Need` |
+
+The class of a nominal type exists for a region when the type is defined above it and every field has a .NET type.
+A union has no .NET type.
+
+In a region, a function with type parameters is a generic method, if each type parameter appears in the parameters or
+the result only alone or as the element of an array. A function that needs services is a method with one `Need`
+parameter for each service, after the others. `..N` adds no parameter: a region calls such a function without
+services for `N`. A function whose type has no .NET signature cannot be called.
+
+An exported function has the needs that its `Need` parameters state. They MUST come last, and each MUST be the class
+of a nominal type, so the caller provides them as for any function.
+
+`raise` and coroutines unwind the stack with .NET exceptions. A region that catches every exception intercepts them,
+so it SHOULD rethrow the exceptions that it does not handle.
 
 | Language | A region contains | Exports |
 |---|---|---|
