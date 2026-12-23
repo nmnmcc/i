@@ -118,9 +118,7 @@ walk = <K, V>(tree : Tree(K, V), visit : ((K, V)) -> ()) -> () {
 	}
 }
 
-tree_size = <K, V>(tree : Tree(K, V)) -> Int {
-	tree |> (#Leaf()) { 0 } & (#Branch(size = n, ..)) { n }
-}
+tree_size : <K, V>(Tree(K, V)) -> Int = (#Leaf()) { 0 } & (#Branch(size = n, ..)) { n }
 
 single = <K, V>(key : K, value : V) -> Tree(K, V) {
 	#Branch(key = key, value = value, priority = hash(key), size = 1, left = #Leaf(), right = #Leaf())

@@ -8,11 +8,9 @@ count = (from : Int, to : Int, yield : (Int) -> ()) {
 	}
 }
 
-print_all = (step : Step(Int, (), ())) -> () {
-	step |> (#Done(_)) { () } & (#Wait(value, resume)) {
-		print(show(value))
-		print_all(resume(()))
-	}
+print_all : (Step(Int, (), ())) -> () = (#Done(_)) { () } & (#Wait(value, resume)) {
+	print(show(value))
+	print_all(resume(()))
 }
 
 // A script: it waits for an answer before it continues.

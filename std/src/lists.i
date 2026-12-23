@@ -18,19 +18,13 @@ List(A) = #Nil | #Cons(A)
 // The number of elements. It visits each one.
 length = <A>(list : List(A)) -> Int { fold(list, 0, (total : Int, _ : A) -> Int { total + 1 }) }
 
-is_empty = <A>(list : List(A)) -> Bool {
-	list |> (#Nil()) { #True() } & (#Cons(_, _)) { #False() }
-}
+is_empty : <A>(List(A)) -> Bool = (#Nil()) { #True() } & (#Cons(_, _)) { #False() }
 
 // The first element, if there is one.
-head = <A>(list : List(A)) -> Option(A) {
-	list |> (#Nil()) { #None() } & (#Cons(first, _)) { #Some(first) }
-}
+head : <A>(List(A)) -> Option(A) = (#Nil()) { #None() } & (#Cons(first, _)) { #Some(first) }
 
 // The list without its first element, if there is one.
-tail = <A>(list : List(A)) -> Option(List(A)) {
-	list |> (#Nil()) { #None() } & (#Cons(_, rest)) { #Some(rest) }
-}
+tail : <A>(List(A)) -> Option(List(A)) = (#Nil()) { #None() } & (#Cons(_, rest)) { #Some(rest) }
 
 // The element at an index, counting from 0.
 get = <A>(list : List(A), index : Int) -> Option(A) {

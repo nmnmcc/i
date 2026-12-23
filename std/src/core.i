@@ -65,9 +65,7 @@ if = (condition : #Syntax, yes : #Syntax, no : #Syntax) {
 	`{ ~condition |> (#True()) { ~yes } & (#False()) { ~no } }
 }
 
-not = (value : Bool) -> Bool {
-	value |> (#True()) { #False() } & (#False()) { #True() }
-}
+not = (#True()) { #False() } & (#False()) { #True() }
 
 // The region also defines:
 // show(value) - the value written as i source text, such as '#Some("a")'.

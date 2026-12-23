@@ -15,23 +15,17 @@
 #Error(E) = (E)
 Result(A, E) = #Ok(A) | #Error(E)
 
-is_ok = <A, E>(result : Result(A, E)) -> Bool {
-	result |> (#Ok(_)) { #True() } & (#Error(_)) { #False() }
-}
+is_ok : <A, E>(Result(A, E)) -> Bool = (#Ok(_)) { #True() } & (#Error(_)) { #False() }
 
-is_error = <A, E>(result : Result(A, E)) -> Bool {
-	result |> (#Ok(_)) { #False() } & (#Error(_)) { #True() }
-}
+is_error : <A, E>(Result(A, E)) -> Bool = (#Ok(_)) { #False() } & (#Error(_)) { #True() }
 
 // The value of a success. A failure stops the program.
-get = <A, E>(result : Result(A, E)) -> A {
-	result |> (#Ok(value)) { value } & (#Error(error)) { panic("results.get: the result is an error: " <> show(error)) }
-}
+get : <A, E>(Result(A, E)) -> A =
+	(#Ok(value)) { value } & (#Error(error)) { panic("results.get: the result is an error: " <> show(error)) }
 
 // The error of a failure. A success stops the program.
-get_error = <A, E>(result : Result(A, E)) -> E {
-	result |> (#Ok(_)) { panic("results.get_error: the result is a success.") } & (#Error(error)) { error }
-}
+get_error : <A, E>(Result(A, E)) -> E =
+	(#Ok(_)) { panic("results.get_error: the result is a success.") } & (#Error(error)) { error }
 
 // The value of a success, or the given one.
 default_value = <A, E>(result : Result(A, E), value : A) -> A {
@@ -59,9 +53,7 @@ bind = <A, B, E, N>(result : Result(A, E), next : (A) <- (..N) -> Result(B, E)) 
 }
 
 // The value of a success, forgetting why a failure failed.
-to_option = <A, E>(result : Result(A, E)) -> Option(A) {
-	result |> (#Ok(value)) { #Some(value) } & (#Error(_)) { #None() }
-}
+to_option : <A, E>(Result(A, E)) -> Option(A) = (#Ok(value)) { #Some(value) } & (#Error(_)) { #None() }
 
 // A success with the value of the option, or a failure with the given error.
 of_option = <A, E>(option : Option(A), error : E) -> Result(A, E) {

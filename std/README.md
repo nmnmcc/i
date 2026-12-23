@@ -38,6 +38,8 @@ imports a name hides the one of the library (Section 3.14 of the [specification]
 - **A module is the plural of its type**, so it does not take the name that a variable wants: `maps`, not `map`.
 - **Absence is an `Option`**, a failure that a program can handle is a `#Fail` service, and a mistake of the program
   stops it. `arrays.get` returns an `Option`; `arrays.at` stops the program.
+- **A function that only matches its argument is its branches**, without a parameter and a match around them:
+  `not = (#True()) { #False() } & (#False()) { #True() }`.
 - **Every public function has a comment** that says what it does.
 
 ## Writing a module

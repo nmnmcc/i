@@ -10,19 +10,13 @@
 Option(A) = #None | #Some(A)
 
 // Whether the option has a value.
-is_some = <A>(option : Option(A)) -> Bool {
-	option |> (#Some(_)) { #True() } & (#None()) { #False() }
-}
+is_some : <A>(Option(A)) -> Bool = (#Some(_)) { #True() } & (#None()) { #False() }
 
 // Whether the option has no value.
-is_none = <A>(option : Option(A)) -> Bool {
-	option |> (#Some(_)) { #False() } & (#None()) { #True() }
-}
+is_none : <A>(Option(A)) -> Bool = (#Some(_)) { #False() } & (#None()) { #True() }
 
 // The value. An empty option stops the program.
-get = <A>(option : Option(A)) -> A {
-	option |> (#Some(value)) { value } & (#None()) { panic("options.get: the option is empty.") }
-}
+get : <A>(Option(A)) -> A = (#Some(value)) { value } & (#None()) { panic("options.get: the option is empty.") }
 
 // The value, or the given one when there is none.
 default_value = <A>(option : Option(A), value : A) -> A {
@@ -62,6 +56,4 @@ each = <A, N>(option : Option(A), action : (A) <- (..N) -> ()) -> () {
 }
 
 // An array with the value, or an empty array.
-to_array = <A>(option : Option(A)) -> Array(A) {
-	option |> (#Some(value)) { [value] } & (#None()) { [] }
-}
+to_array : <A>(Option(A)) -> Array(A) = (#Some(value)) { [value] } & (#None()) { [] }
