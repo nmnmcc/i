@@ -16,7 +16,7 @@
 #Console = (
 	write = (String) -> (),
 	write_error = (String) -> (),
-	read_line = () -> Option(String),
+	read_line = () -> Option[String],
 	read_all = () -> String,
 )
 
@@ -30,7 +30,7 @@ write = (text : String) <- (console : #Console) -> () { console.write(text) }
 print_error = (text : String) <- (console : #Console) -> () { console.write_error(text <> "\n") }
 
 // The next line of standard input, without its line break, or '#None' at the end of the input.
-read_line = () <- (console : #Console) -> Option(String) { console.read_line() }
+read_line = () <- (console : #Console) -> Option[String] { console.read_line() }
 
 // The rest of standard input.
 read_all = () <- (console : #Console) -> String { console.read_all() }
@@ -38,12 +38,12 @@ read_all = () <- (console : #Console) -> String { console.read_all() }
 // Runs 'body' with a console that reads 'input' and keeps what is written.
 capture = [A, N](input : String, body : () <- (..N, #Console) -> A) -> (value = A, output = String, errors = String) {
 	cell(input, (rest : () -> String, set_rest : (String) -> ()) {
-		cell(#Nil(), (out : () -> List(String), set_out : (List(String)) -> ()) {
-			cell(#Nil(), (err : () -> List(String), set_err : (List(String)) -> ()) {
+		cell(#Nil(), (out : () -> List[String], set_out : (List[String]) -> ()) {
+			cell(#Nil(), (err : () -> List[String], set_err : (List[String]) -> ()) {
 				value = body() <- (#Console(
 					write = (text : String) { set_out(#Cons(text, out())) },
 					write_error = (text : String) { set_err(#Cons(text, err())) },
-					read_line = () -> Option(String) { next_line(rest, set_rest) },
+					read_line = () -> Option[String] { next_line(rest, set_rest) },
 					read_all = () -> String {
 						text = rest()
 						set_rest("")
@@ -61,15 +61,15 @@ silent = [A, N](body : () <- (..N, #Console) -> A) -> A {
 	body() <- (#Console(
 		write = (_ : String) { () },
 		write_error = (_ : String) { () },
-		read_line = () -> Option(String) { #None() },
+		read_line = () -> Option[String] { #None() },
 		read_all = () -> String { "" },
 	))
 }
 
 // The parts were added at the front.
-joined = (parts : List(String)) -> String { strings.join(arrays.reverse(to_array(parts)), "") }
+joined = (parts : List[String]) -> String { strings.join(arrays.reverse(to_array(parts)), "") }
 
-next_line = (rest : () -> String, set_rest : (String) -> ()) -> Option(String) {
+next_line = (rest : () -> String, set_rest : (String) -> ()) -> Option[String] {
 	text = rest()
 	strings.length(text) == 0 |> (#True()) { #None() } & (#False()) {
 		strings.index_of(text, "\n") |> (#None()) {

@@ -114,11 +114,11 @@ disjunction = (forms : Value, env : Env) -> Value {
 	& (_) { raise(#BadSyntax("or", forms)) }
 }
 
-evaluate_each = (forms : Value, env : Env) -> List(Value) {
+evaluate_each = (forms : Value, env : Env) -> List[Value] {
 	values.to_list(forms) |> lists.map((form) { evaluate(form, env) })
 }
 
-apply = (procedure : Value, arguments : List(Value)) -> Value {
+apply = (procedure : Value, arguments : List[Value]) -> Value {
 	procedure
 	|> (#Closure(name, parameters, forms, env)) {
 		bind(parameters, arguments, env)
@@ -137,7 +137,7 @@ apply = (procedure : Value, arguments : List(Value)) -> Value {
 }
 
 // The environment with the parameters bound to the arguments, or '#None' if their numbers do not match.
-bind = (parameters : Value, arguments : List(Value), env : Env) -> Option(Env) {
+bind = (parameters : Value, arguments : List[Value], env : Env) -> Option[Env] {
 	(parameters, arguments)
 	|> ((#Null(), #Nil())) { #Some(env) }
 	& ((#Pair(#Symbol(name), others), #Cons(argument, rest))) {

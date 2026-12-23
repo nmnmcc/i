@@ -12,14 +12,14 @@
 (infer)
 
 // Replaces the generic variables of a scheme with fresh ones.
-instantiate = (scheme : #Scheme) <- (state : #State(#Inference)) -> Type {
+instantiate = (scheme : #Scheme) <- (state : #State[#Inference]) -> Type {
 	renaming = sets.fold(scheme.generic, maps.empty(), (found, v) {
 		maps.insert(found, v, fresh())
 	})
 	rename(scheme.body, renaming)
 }
 
-rename = (t : Type, renaming : #Map(Int, Type)) -> Type {
+rename = (t : Type, renaming : #Map[Int, Type]) -> Type {
 	t
 	|> (#Variable(v)) { maps.get_or(renaming, v, t) }
 	& (#Arrow(parameter, result)) { #Arrow(rename(parameter, renaming), rename(result, renaming)) }
@@ -27,7 +27,7 @@ rename = (t : Type, renaming : #Map(Int, Type)) -> Type {
 }
 
 // Makes a type generic in the variables that the environment does not mention.
-generalize = (environment : Environment, t : Type) <- (state : #State(#Inference)) -> #Scheme {
+generalize = (environment : Environment, t : Type) <- (state : #State[#Inference]) -> #Scheme {
 	used = maps.fold(environment, sets.empty(), (found, _, scheme) {
 		sets.union(found, sets.difference(free(resolve(scheme.body)), scheme.generic))
 	})
@@ -38,7 +38,7 @@ generalize = (environment : Environment, t : Type) <- (state : #State(#Inference
 monomorphic = (t : Type) { #Scheme(generic = sets.empty(), body = t) }
 
 infer = (environment : Environment, expression : Expression)
-	<- (state : #State(#Inference), fail : #Fail(TypeError)) -> Type {
+	<- (state : #State[#Inference], fail : #Fail[TypeError]) -> Type {
 	expression
 	|> (#Integer(_)) { #IntType() }
 	& (#Boolean(_)) { #BoolType() }

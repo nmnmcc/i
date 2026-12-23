@@ -145,7 +145,7 @@ private static char One(string filler) =>
 is_empty = (text : String) -> Bool { text == "" }
 
 // The character at an index, if the string has one.
-get = (text : String, index : Int) -> Option(String) {
+get = (text : String, index : Int) -> Option[String] {
 	index >= 0 && index < length(text) |> (#True()) { #Some(at(text, index)) } & (#False()) { #None() }
 }
 
@@ -154,21 +154,21 @@ take = (text : String, number : Int) -> String { slice(text, 0, number) }
 skip = (text : String, number : Int) -> String { slice(text, number, length(text)) }
 
 // Where a part first occurs.
-index_of = (text : String, part : String) -> Option(Int) {
-	search(text, part, (index : Int) -> Option(Int) { #Some(index) }, () -> Option(Int) { #None() })
+index_of = (text : String, part : String) -> Option[Int] {
+	search(text, part, (index : Int) -> Option[Int] { #Some(index) }, () -> Option[Int] { #None() })
 }
 
 // Where a part last occurs.
-last_index_of = (text : String, part : String) -> Option(Int) {
-	search_last(text, part, (index : Int) -> Option(Int) { #Some(index) }, () -> Option(Int) { #None() })
+last_index_of = (text : String, part : String) -> Option[Int] {
+	search_last(text, part, (index : Int) -> Option[Int] { #Some(index) }, () -> Option[Int] { #None() })
 }
 
 // The integer that the whole string writes, with an optional sign.
-parse_int = (text : String) -> Option(Int) {
-	integer(text, (value : Int) -> Option(Int) { #Some(value) }, () -> Option(Int) { #None() })
+parse_int = (text : String) -> Option[Int] {
+	integer(text, (value : Int) -> Option[Int] { #Some(value) }, () -> Option[Int] { #None() })
 }
 
 // The number that the whole string writes, with an optional sign, fraction, and exponent.
-parse_float = (text : String) -> Option(Float) {
-	number(text, (value : Float) -> Option(Float) { #Some(value) }, () -> Option(Float) { #None() })
+parse_float = (text : String) -> Option[Float] {
+	number(text, (value : Float) -> Option[Float] { #Some(value) }, () -> Option[Float] { #None() })
 }

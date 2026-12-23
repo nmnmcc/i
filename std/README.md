@@ -33,7 +33,7 @@ There is nothing new to learn here. A service is data whose fields are functions
 | Idea | In i |
 |---|---|
 | What a program requires | needs |
-| Typed errors | `#Fail(E)`, where `E` is a union of nominal types |
+| Typed errors | `#Fail[E]`, where `E` is a union of nominal types |
 | Handling one error and passing on the rest | match on `#Error(...)`, and `raise` what is left |
 | A layer that provides a service | a function that takes a function, such as `clock.fixed` |
 | A wrapper around a service | a function that needs a service and provides it, such as `log.prefixed` |
@@ -107,7 +107,7 @@ A module reaches .NET through a region at its top, before the i definitions that
 public static long Length<T>(T[] items) => items.Length;
 
 --- i
-is_empty = [A](items : Array(A)) -> Bool { length(items) == 0 }
+is_empty = [A](items : Array[A]) -> Bool { length(items) == 0 }
 ```
 
 A region is compiled once and then cached (see [`I.Languages`](../src/I.Languages/README.md)). A region that does not
@@ -117,7 +117,7 @@ A region cannot build an i value such as `#Some(x)`. Pass it a function for each
 value:
 
 ```
-index_of = (text : String, part : String) -> Option(Int) {
-	search(text, part, (index : Int) -> Option(Int) { #Some(index) }, () -> Option(Int) { #None() })
+index_of = (text : String, part : String) -> Option[Int] {
+	search(text, part, (index : Int) -> Option[Int] { #Some(index) }, () -> Option[Int] { #None() })
 }
 ```

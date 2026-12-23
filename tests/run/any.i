@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Tells apart values of which nothing is known.
 
-#Box(A) = (A)
-#Consumer(A) = ((A) -> Int)
+#Box = [A](A)
+#Consumer = [A]((A) -> Int)
 Chain = () | (Int, Chain)
 
 describe : (Any) -> String =
@@ -10,9 +10,9 @@ describe : (Any) -> String =
 	& (f : Float) { "float " <> show(f) }
 	& (s : String) { "string " <> s }
 	& (#True()) { "true" }
-	& (xs : Array(Int)) { "integers that add up to " <> show(arrays.sum(xs)) }
-	& (xs : Array(Array(String))) { "rows of strings " <> show(xs) }
-	& (xs : Array(Any)) { "other array " <> show(arrays.length(xs)) }
+	& (xs : Array[Int]) { "integers that add up to " <> show(arrays.sum(xs)) }
+	& (xs : Array[Array[String]]) { "rows of strings " <> show(xs) }
+	& (xs : Array[Any]) { "other array " <> show(arrays.length(xs)) }
 	& (#Box(n : Int)) { "box of integer " <> show(n) }
 	& (#Box(v)) { "box of " <> describe(v) }
 	& (#Consumer(_)) { "consumer" }

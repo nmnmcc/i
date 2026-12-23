@@ -22,12 +22,12 @@ fresh = (name : String) -> #Syntax { #Syntax("Var", name <> "#?", arrays.of()) }
 text = (value : String) -> #Syntax { #Syntax("String", value, arrays.of()) }
 
 // Data with positions: '(a, b)'.
-data = (items : Array(#Syntax)) -> #Syntax {
+data = (items : Array[#Syntax]) -> #Syntax {
 	of_items(arrays.map(items, (item : #Syntax) -> #Syntax { node("Elem", item) }))
 }
 
 // Data with labels: '(a = x, b = y)'.
-labeled = (items : Array((String, #Syntax))) -> #Syntax {
+labeled = (items : Array[(String, #Syntax)]) -> #Syntax {
 	of_items(arrays.map(items, (item : (String, #Syntax)) -> #Syntax { node("Field", text(item.0), item.1) }))
 }
 
@@ -35,10 +35,10 @@ labeled = (items : Array((String, #Syntax))) -> #Syntax {
 get = (of : #Syntax, label : String) -> #Syntax { node("Get", of, #Syntax("KLab", label, arrays.of())) }
 
 // A call: 'f(a, b)'.
-call = (f : #Syntax, arguments : Array(#Syntax)) -> #Syntax { node("Call", f, data(arguments)) }
+call = (f : #Syntax, arguments : Array[#Syntax]) -> #Syntax { node("Call", f, data(arguments)) }
 
 // The labels and values of data with labels, such as '(a = x, b = y)'.
-fields = (syntax : #Syntax) -> Array((String, #Syntax)) {
+fields = (syntax : #Syntax) -> Array[(String, #Syntax)] {
 	arrays.map(items(syntax), (item : #Syntax) -> (String, #Syntax) {
 		item |> (#Syntax("Field", _, _)) { (child(item, 0).1, child(item, 1)) }
 		& (_) { panic("Expected data with labels, such as '(name = value)'.") }
@@ -46,7 +46,7 @@ fields = (syntax : #Syntax) -> Array((String, #Syntax)) {
 }
 
 // The values of data with positions, such as '(a, b)'.
-elements = (syntax : #Syntax) -> Array(#Syntax) {
+elements = (syntax : #Syntax) -> Array[#Syntax] {
 	arrays.map(items(syntax), (item : #Syntax) -> #Syntax {
 		item |> (#Syntax("Elem", _, _)) { child(item, 0) }
 		& (_) { panic("Expected data with positions, such as '(a, b)'.") }
@@ -72,12 +72,12 @@ unbraced = (syntax : #Syntax) -> #Syntax {
 }
 
 // The items of data.
-items = (syntax : #Syntax) -> Array(#Syntax) {
+items = (syntax : #Syntax) -> Array[#Syntax] {
 	body = unbraced(syntax)
 	body |> (#Syntax("Data", _, _)) { child(body, 0).2 } & (_) { panic("Expected data, such as '(name = value)'.") }
 }
 
-of_items = (items : Array(#Syntax)) -> #Syntax { node("Data", node("List", ..items)) }
+of_items = (items : Array[#Syntax]) -> #Syntax { node("Data", node("List", ..items)) }
 
 node = (kind : String, ..children : #Syntax) -> #Syntax { #Syntax(kind, "", arrays.of(..children)) }
 

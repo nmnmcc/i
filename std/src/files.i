@@ -28,47 +28,47 @@
 FileError = #NotFound | #Denied | #IoError
 
 #Files = (
-	read = (String) <- (#Fail(FileError)) -> String,
-	write = (String, String) <- (#Fail(FileError)) -> (),
-	append = (String, String) <- (#Fail(FileError)) -> (),
-	delete = (String) <- (#Fail(FileError)) -> (),
+	read = (String) <- (#Fail[FileError]) -> String,
+	write = (String, String) <- (#Fail[FileError]) -> (),
+	append = (String, String) <- (#Fail[FileError]) -> (),
+	delete = (String) <- (#Fail[FileError]) -> (),
 	exists = (String) -> Bool,
-	list = (String) <- (#Fail(FileError)) -> Array(String),
-	create_directory = (String) <- (#Fail(FileError)) -> (),
+	list = (String) <- (#Fail[FileError]) -> Array[String],
+	create_directory = (String) <- (#Fail[FileError]) -> (),
 )
 
 // The text of a file, which is UTF-8.
-read = (path : String) <- (files : #Files, fail : #Fail(FileError)) -> String { files.read(path) }
+read = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> String { files.read(path) }
 
 // The lines of a file, without their line breaks.
-read_lines = (path : String) <- (files : #Files, fail : #Fail(FileError)) -> Array(String) {
+read_lines = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> Array[String] {
 	strings.lines(files.read(path))
 }
 
 // Replaces the contents of a file.
-write = (path : String, text : String) <- (files : #Files, fail : #Fail(FileError)) -> () { files.write(path, text) }
+write = (path : String, text : String) <- (files : #Files, fail : #Fail[FileError]) -> () { files.write(path, text) }
 
 // Adds to the end of a file.
-append = (path : String, text : String) <- (files : #Files, fail : #Fail(FileError)) -> () { files.append(path, text) }
+append = (path : String, text : String) <- (files : #Files, fail : #Fail[FileError]) -> () { files.append(path, text) }
 
 // Removes a file. It is not a failure if there is none.
-delete = (path : String) <- (files : #Files, fail : #Fail(FileError)) -> () { files.delete(path) }
+delete = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> () { files.delete(path) }
 
 // Whether there is a file at the path.
 exists = (path : String) <- (files : #Files) -> Bool { files.exists(path) }
 
 // The names of the files and directories in a directory, in order.
-list = (path : String) <- (files : #Files, fail : #Fail(FileError)) -> Array(String) { files.list(path) }
+list = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> Array[String] { files.list(path) }
 
 // Creates a directory and those above it. It is not a failure if it exists.
-create_directory = (path : String) <- (files : #Files, fail : #Fail(FileError)) -> () { files.create_directory(path) }
+create_directory = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> () { files.create_directory(path) }
 
 // Runs 'body' with files that are kept in memory, starting with 'initial' as pairs of a path and a text. The result
 // has the files that are left, in the order of their paths. A directory exists while a file is in it.
-memory = [A, N](initial : Array((String, String)), body : () <- (..N, #Files) -> A) -> (value = A, files = Array((String, String))) {
-	cell(maps.of_array(initial), (get : () -> #Map(String, String), put : (#Map(String, String)) -> ()) {
+memory = [A, N](initial : Array[(String, String)], body : () <- (..N, #Files) -> A) -> (value = A, files = Array[(String, String)]) {
+	cell(maps.of_array(initial), (get : () -> #Map[String, String], put : (#Map[String, String]) -> ()) {
 		value = body() <- (#Files(
-			read = (path : String) <- (fail : #Fail(FileError)) -> String {
+			read = (path : String) <- (fail : #Fail[FileError]) -> String {
 				maps.get(get(), path) |> (#Some(text)) { text } & (#None()) { fail.raise(#NotFound(path)) }
 			},
 			write = (path : String, text : String) { put(maps.insert(get(), path, text)) },
@@ -78,7 +78,7 @@ memory = [A, N](initial : Array((String, String)), body : () <- (..N, #Files) ->
 			},
 			delete = (path : String) { put(maps.remove(get(), path)) },
 			exists = (path : String) -> Bool { maps.contains_key(get(), path) },
-			list = (path : String) <- (fail : #Fail(FileError)) -> Array(String) {
+			list = (path : String) <- (fail : #Fail[FileError]) -> Array[String] {
 				names = entries(maps.keys(get()), path)
 				arrays.length(names) == 0 && path != "." |> (#True()) { fail.raise(#NotFound(path)) } & (#False()) { names }
 			},
@@ -89,7 +89,7 @@ memory = [A, N](initial : Array((String, String)), body : () <- (..N, #Files) ->
 }
 
 // The names that 'paths' have directly in 'directory'. The paths are in order, so equal names are adjacent.
-entries = (paths : Array(String), directory : String) -> Array(String) {
+entries = (paths : Array[String], directory : String) -> Array[String] {
 	prefix = directory == "." |> (#True()) { "" } & (#False()) { directory <> "/" }
 	arrays.distinct(
 		paths

@@ -197,6 +197,7 @@ let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
                     | Spread x -> Spread(go x)))
             | Call(a, b) -> Call(go a, go b)
             | Give(a, b) -> Give(go a, go b)
+            | Instantiate(a, arguments) -> Instantiate(go a, arguments)
             | Get(a, k) -> Get(go a, k)
             | Fn(names, branches) ->
                 Fn(names,

@@ -11,7 +11,7 @@ count = (from : Int, to : Int, yield : (Int) -> ()) {
 	}
 }
 
-print_all : (Step(Int, (), ())) <- (#Console) -> () = (#Done(_)) { () } & (#Wait(value, resume)) {
+print_all : (Step[Int, (), ()]) <- (#Console) -> () = (#Done(_)) { () } & (#Wait(value, resume)) {
 	print(show(value))
 	print_all(resume(()))
 }

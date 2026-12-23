@@ -30,7 +30,7 @@ check = (condition : Bool, message : String) -> () {
 fail = (message : String) -> Never { panic(message) }
 
 // 'body' raises a failure. The result is what it raised.
-raises = [A, E](body : () <- (#Fail(E)) -> A) -> E {
+raises = [A, E](body : () <- (#Fail[E]) -> A) -> E {
 	catch(body) |> (#Error(error)) { error } & (#Ok(value)) {
 		panic("Expected a failure, but got " <> show(value) <> ".")
 	}

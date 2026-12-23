@@ -40,6 +40,8 @@ and Node =
     | Block of Stmt list * Expr
     | Get of Expr * Key
     | Give of Expr * Expr
+    /// A generic function with type arguments, such as `map[Int, String]` [4.10].
+    | Instantiate of Expr * TypeX list
     /// A .NET member or a runtime intrinsic [6.1].
     /// A public static method of a foreign region [6.4]. The linker creates it after macro expansion.
     | External of System.Reflection.MethodInfo
@@ -86,7 +88,12 @@ and TypeNode =
     /// The elements, and the type T of `..T`: any number of further positions.
     | TData of (Key * TypeX) list * TypeX option
     | TOr of TypeX list
-    | TFn of string list * Arrow list
+    | TFn of Arrow list
+    /// A type with parameters, `[A, B] T`. A name can stand for it, as for any type [4.2].
+    | TGeneric of string list * TypeX
+    /// Type arguments for a type that is written in place, such as `{ [A] (A, A) }[Int]`. Arguments for a name are
+    /// part of 'TName'.
+    | TApply of TypeX * TypeX list
     | TGroup of TypeX
     /// A .NET type [6.3].
     | TForeign of string
@@ -168,6 +175,7 @@ module Ast =
         | Block(statements, last) ->
             (statements |> List.choose (function Let(_, _, x) | Do(_, x) -> Some x | TypeDef _ -> None)) @ [ last ]
         | Get(a, _)
+        | Instantiate(a, _)
         | Quote a
         | Unquote a -> [ a ]
         | Macro(_, args)

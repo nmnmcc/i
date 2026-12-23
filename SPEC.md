@@ -154,7 +154,7 @@ The grammar applies to the token sequence that results from Section 3.4. A rule 
 file        = statements                       ; only definitions, Section 3.12
 statements  = *";" [ statement *( 1*";" statement ) *";" ]
 statement   = type-def / binding / expression
-type-def    = type-name [ "(" list-of-up-name ")" ] "=" ( type / string )
+type-def    = type-name "=" ( type / string )
 binding     = pattern "=" expression
 block       = "{" statements "}"
 
@@ -168,7 +168,7 @@ concat      = sum *( "<>" sum )
 sum         = product *( ( "+" / "-" ) product )
 product     = negation *( ( "*" / "/" / "%" ) negation )
 negation    = "-" negation / postfix
-postfix     = primary *( data / "." ( name / int ) )
+postfix     = primary *( data / type-arguments / "." ( name / int ) )
 primary     = int / float / string / name / type-name / data / block / function
             / invocation / "`" primary / "~" postfix
 invocation  = "@" [ name "." ] name "(" list-of-expression ")"
@@ -176,12 +176,13 @@ data        = "(" list-of-item ")"
 item        = expression / name "=" expression / ".." expression
 function    = [ type-params ] branch *( "&" branch )
 type-params = "[" up-name *( "," up-name ) [ "," ] "]"
+type-arguments = "[" list-of-type "]"       ; at least one
 branch      = "(" list-of-pattern-item [ "?" expression ] ")"
               [ "<-" "(" list-of-service ")" ] [ "->" result-type ] block
 service     = name ":" type
 ```
 
-A line break MUST NOT precede the `(` of `data` in `postfix`.
+A line break MUST NOT precede the `(` of `data` or the `[` of `type-arguments` in `postfix`.
 
 ### 3.6.  Functions and Data
 
@@ -193,8 +194,7 @@ type when `->` or `<-` follows the matching `)`.
 
 The kind of a statement is decided in this order:
 
-1. A statement that starts with a type name followed by `=`, or followed by `(`, one or more up-names, and `) =`,
-   is a type definition.
+1. A statement that starts with a type name followed by `=` is a type definition.
 2. If a pattern can be read from the start and `=` immediately follows, the statement is a binding. A statement
    that starts with `name :` or `_ :` is always a binding.
 3. Anything else is an expression.
@@ -247,8 +247,8 @@ the right denote the predefined ones of Section 4.15, regardless of definitions 
 | `a \|> f(b, ...)` | `f(a, b, ...)` |
 | `a \|> f`, where `f` does not end with a call | `f(a)` |
 
-After expansion there are eight kinds of expression: literal, name, data, call, function, block, key access, and
-provision (`e <- s`). Section 6 adds foreign regions, whose exports are definitions.
+After expansion there are nine kinds of expression: literal, name, data, call, function, block, key access,
+provision (`e <- s`), and type arguments (`f[T]`). Section 6 adds foreign regions, whose exports are definitions.
 
 ### 3.10.  Names
 
@@ -325,7 +325,7 @@ does not mention. A definition in a module therefore hides a name of the library
 | `(T0, T1)`, `(k = T)` | data with exactly these keys, each value in the corresponding type |
 | `(..T)`, `(T0, ..T, k = U)` | data with the written keys and any number of further positions, each value of which is in `T` |
 | `C(...)`, where `C` is a constructor | data made by `C`, within the definition of `C` |
-| `Array(T)` | arrays whose elements are all in `T`, including the empty array |
+| `Array[T]` | arrays whose elements are all in `T`, including the empty array |
 | function type | see Section 4.5 |
 | `A \| B` | the values of `A` and the values of `B` |
 | `Any` | every value |
@@ -344,41 +344,49 @@ with the same keys that differ at only one key are merged. This does not change 
 
 ### 4.2.  Type Definitions
 
-In a definition `N(A, ...) = right`, the name `N` decides the kind of the type:
+A definition `N = T` gives the type `T` the name `N`. A name and what it stands for are the same, wherever either is
+written. The name decides whether the definition also creates a type:
 
-- If `N` starts with `#`, it defines a **nominal type** and a constructor of the same name. The right side MUST be
-  a data type. The constructor is a function `[A, ...]data -> N(A, ...)`. Types from different definitions have no
-  common value.
-- Otherwise it defines an **alias**, identical to the right side, also when the right side is a data type.
+- If `N` starts with `#`, it defines a **nominal type** and a constructor of the same name. `T` MUST be a data type,
+  possibly with type parameters. The constructor of `#N = [A, ...] data` is a function `[A, ...] data -> #N[A, ...]`.
+  Types from different definitions have no common value.
+- Otherwise it defines an **alias**, identical to `T`, also when `T` is a data type.
 
 ```
 #Meter = (Int)                 // a nominal type and its constructor
 Point = (Float, Float)         // an alias
 Shape = #Circle | #Square      // an alias of a union
+Pair = [A](A, A)               // a generic type: 'Pair[Int]' is '(Int, Int)'
+Id = [A](A) -> A               // the type of a generic function; 'Id[Int]' is '(Int) -> Int'
 ```
 
-The number of arguments MUST match at each use. A type can refer to itself, with two restrictions: an alias MUST
-NOT refer to itself without passing through data, an array, or a function; and within a group of mutually referring
-definitions, each argument of a reference into the group MUST be either exactly a parameter of the current
-definition or contain none of its parameters. A reference that passes through the argument of another alias has not
-passed through anything.
+A type can have **type parameters**, written before it: `[A, B] T`. Type arguments after the type or after its name,
+as in `Pair[Int]` and `{ [A](A, A) }[Int]`, put types in their places, and their number MUST match. Without
+arguments, a type with parameters MUST be a function type: it is the type of a generic function, whose parameters
+each use determines.
 
-A definition inside a function MUST NOT use a type parameter of the function, because a definition makes one type,
-not one for each use of the function. It can declare a parameter of its own.
+A type can refer to itself, with two restrictions: an alias MUST NOT refer to itself without passing through data,
+an array, or a function; and within a group of mutually referring definitions, each argument of a reference into the
+group MUST be either exactly a parameter of the current definition or contain none of its parameters. A reference
+that passes through the argument of another alias has not passed through anything.
+
+A definition inside a function can use the type parameters of the function; the type that it names then differs from
+one use of the function to another. A nominal definition MUST NOT, because it makes one type. It can declare a
+parameter of its own.
 
 ```abnf
-type          = [ type-params ] function-type *( "&" function-type ) / union
-result-type   = [ type-params ] function-type / union
+type          = [ type-params ] ( function-type *( "&" function-type ) / union )
+result-type   = [ type-params ] ( function-type / union )
 function-type = data-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
 need          = type / ".." up-name
 union         = single *( "|" single )
-single        = type-name [ "(" list-of-type ")" ] / data-type / "{" type "}"
+single        = type-name [ type-arguments ] / data-type / "{" type "}" [ type-arguments ]
 data-type     = "(" list-of-type-item ")"
 type-item     = type / name "=" type / ".." type
 ```
 
 A data type has at most one `..`, and only items with a label follow it. The data type of a nominal type has none.
-In a type, `{ }` only groups. A line break MUST NOT precede the `(` after `type-name`.
+In a type, `{ }` only groups. A line break MUST NOT precede the `[` of `type-arguments`.
 
 ### 4.3.  Fits
 
@@ -386,7 +394,7 @@ In a type, `{ }` only groups. A line break MUST NOT precede the `(` after `type-
 the member `Any`. Otherwise, after aliases are expanded, every non-empty member `m` of `A` MUST satisfy:
 
 - `Int`, `Float`, `String`, type parameter: `B` has the same member.
-- `Array(T)`: `B` has `Array(U)`, and `T` fits `U`.
+- `Array[T]`: `B` has `Array[U]`, and `T` fits `U`.
 - Function: `B` has a function type that it fits by Section 4.5.
 - Data or constructor with `P1 ... Pk` at its keys: take the members of `B` with the same constructor and keys, and,
   for plain data, the data with further positions in `B` that has these keys. Assign each of them to one key. For every possible assignment, there MUST be a key `i` such that `Pi` fits the
@@ -441,12 +449,13 @@ A **need** is a set of services plus any number of `..N`. A service is a value o
 distinguished by constructor, and there is at most one of each.
 
 - **Combining.** When both sides have the same service, both MUST be satisfied: data is combined key by key, and
-  functions combine their branches. An empty combination is an error. Thus `#Fail(A)` and `#Fail(B)` combine into
-  `#Fail(A | B)`.
+  functions combine their branches. An empty combination is an error. Thus `#Fail[A]` and `#Fail[B]` combine into
+  `#Fail[A | B]`.
 - **Not exceeding.** `N` does not exceed `M` when `M` has every service of `N`, the one in `M` fits the one in `N`,
   and every `..X` of `N` is in `M`.
-- A type parameter is used either as a type or in `..N`, not both. The parameters of a type definition can only be
-  used as types.
+- A type parameter is used either as a type or in `..N`, not both. Of the type definitions, only one of a function
+  type can have a parameter that is used in `..N`, and it cannot refer to itself. The argument for such a parameter is
+  written like the needs of a function, such as `(#Timer)`, `()`, or `(#Fail[String], ..M)`.
 - `(C, ..N)` states that `N` does not contain `C`. This holds for every use of `N`: when parameters are determined,
   the needs placed into `N` MUST NOT contain `C`, or an `..X` that may contain `C`.
 
@@ -505,7 +514,7 @@ When pattern `p` matches type `T`, its names receive these types:
   separable from it, as above.
 
 A type is **testable** when a value alone shows whether it is in the type: `Int`, `Float`, `String`, `Any`, a .NET
-type, `Array(U)` with a testable `U`, data with testable types at its keys, and a union of testable types. A type of a
+type, `Array[U]` with a testable `U`, data with testable types at its keys, and a union of testable types. A type of a
 constructor `C` is testable if, at each key, the type holds everything that `C` can put there, or is testable.
 Functions and type parameters are not testable. The test of an array reads its elements.
 
@@ -555,6 +564,11 @@ function with type parameters, it is first applied to the input of `b`.
 The value of a parameter is what it received; otherwise, the recorded bound that fits all other bounds, and it is
 an error if there is none; otherwise `Never` or the empty need. The result is then checked by Section 4.5, so a
 wrong choice causes an error and never an unsound acceptance.
+
+**Written type arguments.** `f[T, ...]` is the generic function `f` with `T, ...` for its type parameters, in the
+order in which they are declared. The function can be written in place. All declared parameters MUST be given, each
+as a type, or, for a parameter that is used in `..N`, like a list of needs. A function that a region exports can have
+a parameter that no code declares (Section 6.4); it stays generic.
 
 **Order of checking arguments** (the evaluation order remains the written order): first the `..e` items, then the
 other items from left to right. When only one branch of the function matches the keys and is not separable from the
@@ -620,8 +634,8 @@ The predefined types are `Int`, `Float`, `String`, `Array`, `Any`, and `Never`.
 #True = ()
 #False = ()
 Bool = #True | #False
-#Fail(E) = (raise = (E) -> Never)
-#Syntax = (String, String, Array(#Syntax))                      see Section 7.2
+#Fail = [E](raise = (E) -> Never)
+#Syntax = (String, String, Array[#Syntax])                      see Section 7.2
 
 + - * / %    : (Int, Int) -> Int & (Float, Float) -> Float
 negation     : (Int) -> Int & (Float) -> Float
@@ -635,7 +649,7 @@ The two operands of `==` and `!=` MUST NOT be separable (Section 4.4). Values th
 equal, so such a comparison is a mistake, such as `(n % 2) == 0`, which compares data that holds an integer with an
 integer. `( )` makes data; `{ }` groups.
 
-There are also the types `Int`, `Float`, `String`, `Never`, and `Array(A)`. Everything else is in the standard library
+Everything else is in the standard library
 (Section 3.14), which is written in i and in foreign regions.
 
 ## 5.  Execution
@@ -656,7 +670,7 @@ If a file defines `main` at the top level, running the program evaluates the def
 | `#Random` | `std/random` | pseudo-random numbers |
 | `#Process` | `std/process` | arguments, environment variables, and the exit status |
 | `#Log` | `std/log` | diagnostic messages, on standard error |
-| `#Fail(E)` | predefined | a failure that nothing handled: it is written to standard error, and the status is 1 |
+| `#Fail[E]` | predefined | a failure that nothing handled: it is written to standard error, and the status is 1 |
 
 A service is otherwise like any other (Section 4.14): a program can provide its own `#Files` to a part of itself, and
 then that part does not reach the file system. This is how a program states what it does, and how it is tested.
@@ -690,11 +704,11 @@ There is one primitive for transferring control: a one-shot coroutine. The modul
 follows.
 
 ```
-#Done(A) = (A)
-#Wait(O, I, A) = (O, (I) -> Step(O, I, A))
-Step(O, I, A) = #Done(A) | #Wait(O, I, A)
+#Done = [A](A)
+#Wait = [O, I, A](O, (I) -> Step[O, I, A])
+Step = [O, I, A] #Done[A] | #Wait[O, I, A]
 
-start : [O, I, A, N](((O) -> I) <- (..N) -> A) <- (..N) -> Step(O, I, A)
+start : [O, I, A, N](((O) -> I) <- (..N) -> A) <- (..N) -> Step[O, I, A]
 ```
 
 `start(body)` calls `body` with a function, here named `pause`.
@@ -711,8 +725,8 @@ start : [O, I, A, N](((O) -> I) <- (..N) -> A) <- (..N) -> Step(O, I, A)
 ### 5.5.  Failures
 
 ```
-raise : [E](E) <- (#Fail(E)) -> Never
-catch : [A, E, N](() <- (..N, #Fail(E)) -> A) <- (..N) -> #Ok(A) | #Error(E)
+raise : [E](E) <- (#Fail[E]) -> Never
+catch : [A, E, N](() <- (..N, #Fail[E]) -> A) <- (..N) -> #Ok[A] | #Error[E]
 ```
 
 `std/failures` also defines:
@@ -748,7 +762,7 @@ Values that cross to .NET have these types:
 | `String` | `String` |
 | `Bool` | `Boolean` |
 | `()` as a result | `void` |
-| `Array(T)` | `T[]`, copied in both directions |
+| `Array[T]` | `T[]`, copied in both directions |
 | a .NET type (Section 6.3) | that type |
 | a type parameter of an exported function (Section 6.4) | a type parameter of the method |
 
@@ -810,7 +824,7 @@ parameter for each service, after the others. `..N` adds no parameter: a region 
 services for `N`. A function whose type has no .NET signature cannot be called.
 
 A `params` array in the last place takes any number of positions, so `T[] Of<T>(params T[] items)` is a function
-`of : [T](..T) -> Array(T)`. A method with `Need` parameters cannot have one.
+`of : [T](..T) -> Array[T]`. A method with `Need` parameters cannot have one.
 
 An exported function has the needs that its `Need` parameters state. They MUST come last, and each MUST be the class
 of a nominal type, so the caller provides them as for any function.
@@ -826,7 +840,7 @@ method calls what it receives with the services of its own call. In this example
 --- C#
 public static B[] Map<A, B>(A[] items, System.Func<A, B> change) => ...
 --- i
-// map : [A, B, N](Array(A), (A) <- (..N) -> B) <- (..N) -> Array(B)
+// map : [A, B, N](Array[A], (A) <- (..N) -> B) <- (..N) -> Array[B]
 ```
 
 `raise` and coroutines unwind the stack with .NET exceptions. A region that catches every exception intercepts them,
@@ -944,7 +958,7 @@ escape        = "\" ( %x6E / %x74 / %x72 / DQUOTE / "\" / ( %x75 "{" 1*6HEXDIG "
 file          = statements
 statements    = *";" [ statement *( 1*";" statement ) *";" ]
 statement     = type-def / binding / expression
-type-def      = type-name [ "(" list-of-up-name ")" ] "=" ( type / string )
+type-def      = type-name "=" ( type / string )
 binding       = pattern "=" expression
 block         = "{" statements "}"
 
@@ -959,7 +973,7 @@ concat        = sum *( "<>" sum )
 sum           = product *( ( "+" / "-" ) product )
 product       = negation *( ( "*" / "/" / "%" ) negation )
 negation      = "-" negation / postfix
-postfix       = primary *( data / "." ( name / int ) )
+postfix       = primary *( data / type-arguments / "." ( name / int ) )
 primary       = int / float / string / name / type-name / data / block / function
               / invocation / "`" primary / "~" postfix
 invocation    = "@" [ name "." ] name "(" list-of-expression ")"
@@ -967,6 +981,7 @@ data          = "(" list-of-item ")"
 item          = expression / name "=" expression / ".." expression
 function      = [ type-params ] branch *( "&" branch )
 type-params   = "[" up-name *( "," up-name ) [ "," ] "]"
+type-arguments = "[" list-of-type "]"
 branch        = "(" list-of-pattern-item [ "?" expression ] ")"
                 [ "<-" "(" list-of-service ")" ] [ "->" result-type ] block
 service       = name ":" type
@@ -981,12 +996,12 @@ pattern-item  = subpattern / ".." [ ( name / "_" ) [ ":" type ] ]
 subpattern    = [ name "=" ] pattern
 
 ; types
-type          = [ type-params ] function-type *( "&" function-type ) / union
-result-type   = [ type-params ] function-type / union
+type          = [ type-params ] ( function-type *( "&" function-type ) / union )
+result-type   = [ type-params ] ( function-type / union )
 function-type = data-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
 need          = type / ".." up-name
 union         = single *( "|" single )
-single        = type-name [ "(" list-of-type ")" ] / data-type / "{" type "}"
+single        = type-name [ type-arguments ] / data-type / "{" type "}" [ type-arguments ]
 data-type     = "(" list-of-type-item ")"
 type-item     = type / name "=" type / ".." type
 ```

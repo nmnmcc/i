@@ -10,7 +10,7 @@
 (matches)
 
 // Adds a thread, and every thread that it leads to without reading a character.
-follow = (program : Array(Instruction), threads : #Set(Int), at : Int) -> #Set(Int) {
+follow = (program : Array[Instruction], threads : #Set[Int], at : Int) -> #Set[Int] {
 	@if(sets.contains(threads, at), threads, {
 		seen = sets.add(threads, at)
 		arrays.get(program, at)
@@ -26,8 +26,8 @@ accepts = (#Class(negated, ranges), c : String) {
 }
 
 // The threads that are left after one character.
-step = (program : Array(Instruction), threads : #Set(Int), c : String) {
-	sets.fold(threads, sets.empty(), (next : #Set(Int), at : Int) {
+step = (program : Array[Instruction], threads : #Set[Int], c : String) {
+	sets.fold(threads, sets.empty(), (next : #Set[Int], at : Int) {
 		arrays.get(program, at)
 		|> (#Some(#Read(class))) { @if(accepts(class, c), follow(program, next, at + 1), next) }
 		& (_) { next }
@@ -35,7 +35,7 @@ step = (program : Array(Instruction), threads : #Set(Int), c : String) {
 }
 
 // Whether the whole text matches.
-matches = (program : Array(Instruction), text : String) {
+matches = (program : Array[Instruction], text : String) {
 	initial = follow(program, sets.empty(), 0)
 	threads = arrays.fold(strings.chars(text), initial, (threads, c) { step(program, threads, c) })
 	sets.contains(threads, arrays.length(program))

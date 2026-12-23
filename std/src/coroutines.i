@@ -137,20 +137,20 @@ private sealed class Abandoned : Exception
 }
 
 --- i
-#Done(A) = (A)
-#Wait(O, I, A) = (O, (I) -> Step(O, I, A))
-Step(O, I, A) = #Done(A) | #Wait(O, I, A)
+#Done = [A](A)
+#Wait = [O, I, A](O, (I) -> Step[O, I, A])
+Step = [O, I, A] #Done[A] | #Wait[O, I, A]
 
 // Runs 'body' until it calls 'pause' or returns.
-start = [O, I, A, N](body : ((O) -> I) <- (..N) -> A) -> Step(O, I, A) {
+start = [O, I, A, N](body : ((O) -> I) <- (..N) -> A) -> Step[O, I, A] {
 	run(
 		body,
-		(value : A) -> Step(O, I, A) { #Done(value) },
-		(output : O, resume : (I) -> Step(O, I, A)) -> Step(O, I, A) { #Wait(output, resume) })
+		(value : A) -> Step[O, I, A] { #Done(value) },
+		(output : O, resume : (I) -> Step[O, I, A]) -> Step[O, I, A] { #Wait(output, resume) })
 }
 
 // Answers every pause of a coroutine with 'answer' until it returns.
-drive = [O, I, A, N](step : Step(O, I, A), answer : (O) <- (..N) -> I) -> A {
+drive = [O, I, A, N](step : Step[O, I, A], answer : (O) <- (..N) -> I) -> A {
 	step
 	|> (#Done(value)) { value }
 	& (#Wait(output, resume)) { drive(resume(answer(output)), answer) }

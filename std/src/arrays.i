@@ -211,142 +211,142 @@ private sealed class Structural : IEqualityComparer<object>
 
 --- i
 
-is_empty = [A](items : Array(A)) -> Bool { length(items) == 0 }
+is_empty = [A](items : Array[A]) -> Bool { length(items) == 0 }
 
 // The element at an index, if the array has one.
-get = [A](items : Array(A), index : Int) -> Option(A) {
+get = [A](items : Array[A], index : Int) -> Option[A] {
 	index >= 0 && index < length(items) |> (#True()) { #Some(at(items, index)) } & (#False()) { #None() }
 }
 
-first = [A](items : Array(A)) -> Option(A) { get(items, 0) }
+first = [A](items : Array[A]) -> Option[A] { get(items, 0) }
 
-last = [A](items : Array(A)) -> Option(A) { get(items, length(items) - 1) }
+last = [A](items : Array[A]) -> Option[A] { get(items, length(items) - 1) }
 
 // An array of 'number' copies of a value.
-repeat = [A](value : A, number : Int) -> Array(A) { init(number, (_ : Int) -> A { value }) }
+repeat = [A](value : A, number : Int) -> Array[A] { init(number, (_ : Int) -> A { value }) }
 
 // Like 'map', with the index of each element.
-map_indexed = [A, B, N](items : Array(A), change : (Int, A) <- (..N) -> B) -> Array(B) {
+map_indexed = [A, B, N](items : Array[A], change : (Int, A) <- (..N) -> B) -> Array[B] {
 	init(length(items), (index : Int) { change(index, at(items, index)) })
 }
 
 // The values that 'pick' finds, in order.
-choose = [A, B, N](items : Array(A), pick : (A) <- (..N) -> Option(B)) -> Array(B) {
+choose = [A, B, N](items : Array[A], pick : (A) <- (..N) -> Option[B]) -> Array[B] {
 	flat_map(items, (item : A) {
 		pick(item) |> (#Some(value)) { of(value) } & (#None()) { of() }
 	})
 }
 
 // Combines the elements from the last to the first.
-fold_back = [A, S, N](items : Array(A), state : S, step : (S, A) <- (..N) -> S) -> S {
+fold_back = [A, S, N](items : Array[A], state : S, step : (S, A) <- (..N) -> S) -> S {
 	fold(reverse(items), state, step)
 }
 
 // Combines the elements with each other, if there are any.
-reduce = [A, N](items : Array(A), step : (A, A) <- (..N) -> A) -> Option(A) {
+reduce = [A, N](items : Array[A], step : (A, A) <- (..N) -> A) -> Option[A] {
 	length(items) == 0 |> (#True()) { #None() } & (#False()) { #Some(fold(skip(items, 1), at(items, 0), step)) }
 }
 
-each_indexed = [A, N](items : Array(A), action : (Int, A) <- (..N) -> ()) -> () {
+each_indexed = [A, N](items : Array[A], action : (Int, A) <- (..N) -> ()) -> () {
 	each(indexed(items), (pair : (Int, A)) { action(pair.0, pair.1) })
 }
 
 // The index of the first element that satisfies 'wanted'.
-find_index = [A, N](items : Array(A), wanted : (A) <- (..N) -> Bool) -> Option(Int) {
-	search(items, wanted, (index : Int) -> Option(Int) { #Some(index) }, () -> Option(Int) { #None() })
+find_index = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Option[Int] {
+	search(items, wanted, (index : Int) -> Option[Int] { #Some(index) }, () -> Option[Int] { #None() })
 }
 
 // The first element that satisfies 'wanted'.
-find = [A, N](items : Array(A), wanted : (A) <- (..N) -> Bool) -> Option(A) {
+find = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Option[A] {
 	find_index(items, wanted) |> (#Some(index)) { #Some(at(items, index)) } & (#None()) { #None() }
 }
 
-contains = [A](items : Array(A), value : A) -> Bool {
+contains = [A](items : Array[A], value : A) -> Bool {
 	exists(items, (item : A) -> Bool { item == value })
 }
 
 // Whether some element satisfies 'wanted'.
-exists = [A, N](items : Array(A), wanted : (A) <- (..N) -> Bool) -> Bool {
+exists = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Bool {
 	find_index(items, wanted) |> (#Some(_)) { #True() } & (#None()) { #False() }
 }
 
 // Whether every element satisfies 'wanted'.
-forall = [A, N](items : Array(A), wanted : (A) <- (..N) -> Bool) -> Bool {
+forall = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Bool {
 	not(exists(items, (item : A) -> Bool { not(wanted(item)) }))
 }
 
 // The number of elements that satisfy 'wanted'.
-count = [A, N](items : Array(A), wanted : (A) <- (..N) -> Bool) -> Int {
+count = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Int {
 	fold(items, 0, (total : Int, item : A) -> Int { wanted(item) |> (#True()) { total + 1 } & (#False()) { total } })
 }
 
 // The first 'number' elements.
-take = [A](items : Array(A), number : Int) -> Array(A) { slice(items, 0, number) }
+take = [A](items : Array[A], number : Int) -> Array[A] { slice(items, 0, number) }
 
 // The elements after the first 'number'.
-skip = [A](items : Array(A), number : Int) -> Array(A) { slice(items, number, length(items)) }
+skip = [A](items : Array[A], number : Int) -> Array[A] { slice(items, number, length(items)) }
 
 // The elements before the first one that does not satisfy 'keep'.
-take_while = [A, N](items : Array(A), keep : (A) <- (..N) -> Bool) -> Array(A) {
+take_while = [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) -> Array[A] {
 	find_index(items, (item : A) -> Bool { not(keep(item)) })
 	|> (#Some(index)) { take(items, index) }
 	& (#None()) { items }
 }
 
 // The elements from the first one that does not satisfy 'drop'.
-skip_while = [A, N](items : Array(A), drop : (A) <- (..N) -> Bool) -> Array(A) {
+skip_while = [A, N](items : Array[A], drop : (A) <- (..N) -> Bool) -> Array[A] {
 	find_index(items, (item : A) -> Bool { not(drop(item)) })
 	|> (#Some(index)) { skip(items, index) }
 	& (#None()) { of() }
 }
 
 // The elements in the order of 'compare'. Equal elements keep their order.
-sort = [A](items : Array(A)) -> Array(A) { sort_with(items, (a : A, b : A) -> Int { compare(a, b) }) }
+sort = [A](items : Array[A]) -> Array[A] { sort_with(items, (a : A, b : A) -> Int { compare(a, b) }) }
 
-sort_descending = [A](items : Array(A)) -> Array(A) {
+sort_descending = [A](items : Array[A]) -> Array[A] {
 	sort_with(items, (a : A, b : A) -> Int { compare(b, a) })
 }
 
 // The elements in the order of their keys. 'key' is called once for each element.
-sort_by = [A, K, N](items : Array(A), key : (A) <- (..N) -> K) -> Array(A) {
+sort_by = [A, K, N](items : Array[A], key : (A) <- (..N) -> K) -> Array[A] {
 	keyed = map(items, (item : A) { (key(item), item) })
 	sorted = sort_with(keyed, (a : (K, A), b : (K, A)) -> Int { compare(a.0, b.0) })
 	map(sorted, (pair : (K, A)) -> A { pair.1 })
 }
 
 // The elements in groups of equal keys, in the order in which each key first appears.
-group_by = [A, K, N](items : Array(A), key : (A) <- (..N) -> K) -> Array((K, Array(A))) {
-	groups(items, key, (found : K, group : Array(A)) -> (K, Array(A)) { (found, group) })
+group_by = [A, K, N](items : Array[A], key : (A) <- (..N) -> K) -> Array[(K, Array[A])] {
+	groups(items, key, (found : K, group : Array[A]) -> (K, Array[A]) { (found, group) })
 }
 
 // The elements that satisfy 'keep', and the others. 'keep' is called once for each element.
-partition = [A, N](items : Array(A), keep : (A) <- (..N) -> Bool) -> (Array(A), Array(A)) {
-	divide(items, keep, (yes : Array(A), no : Array(A)) -> (Array(A), Array(A)) { (yes, no) })
+partition = [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) -> (Array[A], Array[A]) {
+	divide(items, keep, (yes : Array[A], no : Array[A]) -> (Array[A], Array[A]) { (yes, no) })
 }
 
 // The pairs of elements at the same index. The longer array is cut off.
-zip = [A, B](first : Array(A), second : Array(B)) -> Array((A, B)) {
+zip = [A, B](first : Array[A], second : Array[B]) -> Array[(A, B)] {
 	shorter = length(first) < length(second) |> (#True()) { length(first) } & (#False()) { length(second) }
 	init(shorter, (index : Int) { (at(first, index), at(second, index)) })
 }
 
-unzip = [A, B](pairs : Array((A, B))) -> (Array(A), Array(B)) {
+unzip = [A, B](pairs : Array[(A, B)]) -> (Array[A], Array[B]) {
 	(map(pairs, (pair : (A, B)) -> A { pair.0 }), map(pairs, (pair : (A, B)) -> B { pair.1 }))
 }
 
 // Each element with its index.
-indexed = [A](items : Array(A)) -> Array((Int, A)) {
+indexed = [A](items : Array[A]) -> Array[(Int, A)] {
 	init(length(items), (index : Int) { (index, at(items, index)) })
 }
 
 // Consecutive parts of 'size' elements. The last part can be shorter. 'size' must be positive.
-chunks = [A](items : Array(A), size : Int) -> Array(Array(A)) {
+chunks = [A](items : Array[A], size : Int) -> Array[Array[A]] {
 	size > 0 |> (#True()) { init({ length(items) + size - 1 } / size, (index : Int) { slice(items, index * size, size) }) }
 	& (#False()) { panic("arrays.chunks: the size must be positive.") }
 }
 
 // Every run of 'size' consecutive elements. 'size' must be positive.
-windows = [A](items : Array(A), size : Int) -> Array(Array(A)) {
+windows = [A](items : Array[A], size : Int) -> Array[Array[A]] {
 	size > 0 |> (#True()) {
 		number = length(items) - size + 1
 		init(number > 0 |> (#True()) { number } & (#False()) { 0 }, (index : Int) { slice(items, index, size) })
@@ -355,21 +355,21 @@ windows = [A](items : Array(A), size : Int) -> Array(Array(A)) {
 }
 
 // The least element by 'compare', if there is one.
-min = [A](items : Array(A)) -> Option(A) {
+min = [A](items : Array[A]) -> Option[A] {
 	reduce(items, (a : A, b : A) -> A { compare(b, a) < 0 |> (#True()) { b } & (#False()) { a } })
 }
 
 // The greatest element by 'compare', if there is one.
-max = [A](items : Array(A)) -> Option(A) {
+max = [A](items : Array[A]) -> Option[A] {
 	reduce(items, (a : A, b : A) -> A { compare(b, a) > 0 |> (#True()) { b } & (#False()) { a } })
 }
 
 // The first element with the least key.
-min_by = [A, K, N](items : Array(A), key : (A) <- (..N) -> K) -> Option(A) {
+min_by = [A, K, N](items : Array[A], key : (A) <- (..N) -> K) -> Option[A] {
 	reduce(items, (a : A, b : A) { compare(key(b), key(a)) < 0 |> (#True()) { b } & (#False()) { a } })
 }
 
 // The first element with the greatest key.
-max_by = [A, K, N](items : Array(A), key : (A) <- (..N) -> K) -> Option(A) {
+max_by = [A, K, N](items : Array[A], key : (A) <- (..N) -> K) -> Option[A] {
 	reduce(items, (a : A, b : A) { compare(key(b), key(a)) > 0 |> (#True()) { b } & (#False()) { a } })
 }

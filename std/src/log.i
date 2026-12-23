@@ -48,8 +48,8 @@ silent = [A, N](body : () <- (..N, #Log) -> A) -> A {
 }
 
 // Runs 'body' with a log that keeps every message, as a pair of its level and its text.
-capture = [A, N](body : () <- (..N, #Log) -> A) -> (value = A, messages = Array((String, String))) {
-	cell(#Nil(), (get : () -> List((String, String)), put : (List((String, String))) -> ()) {
+capture = [A, N](body : () <- (..N, #Log) -> A) -> (value = A, messages = Array[(String, String)]) {
+	cell(#Nil(), (get : () -> List[(String, String)], put : (List[(String, String)]) -> ()) {
 		keep = (level : String) -> (String) -> () { (message : String) { put(#Cons((level, message), get())) } }
 		value = body() <- (#Log(debug = keep("debug"), info = keep("info"), warn = keep("warn"), error = keep("error")))
 		(value = value, messages = arrays.reverse(to_array(get())))

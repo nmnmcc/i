@@ -574,6 +574,8 @@ type private Emitter
         | Var n ->
             load ctx (lookup ctx n).Loc
             finish ()
+        // Type arguments exist only for the checker.
+        | Instantiate(target, _) -> x.Emit(ctx, tail, target)
         | Data items ->
             x.EmitData(ctx, None, items)
             finish ()
@@ -641,10 +643,12 @@ type private Emitter
             | Expr(_, Data items) -> items
             | _ -> failwith "A call argument is not data."
         let arguments = positional items
-        let target =
+        let rec target' (f: Expr) =
             match f with
             | Expr(_, Var n) -> tryLookup ctx n
+            | Expr(_, Instantiate(f, _)) -> target' f
             | _ -> None
+        let target = target' f
         let finish () = if tail then il.Emit OpCodes.Ret
         let call (opcode: OpCode) (method': MethodInfo) =
             mark ctx pos

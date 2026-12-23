@@ -19,7 +19,7 @@ names = arrays.of(
 Arithmetic = (Int, Int) -> Int & (Float, Float) -> Float
 Comparison = (Int, Int) -> Bool & (Float, Float) -> Bool
 
-call = (name : String, arguments : List(Value)) -> Value {
+call = (name : String, arguments : List[Value]) -> Value {
 	(name, arguments)
 	|> (("+", _)) { accumulate(name, #Integer(0), arguments, (a, b) { a + b }) }
 	& (("*", _)) { accumulate(name, #Integer(1), arguments, (a, b) { a * b }) }
@@ -80,7 +80,7 @@ compare_numbers = (name : String, a : Value, b : Value, test : Comparison) -> Bo
 	& (_) { test(to_real(name, a), to_real(name, b)) }
 }
 
-accumulate = (name : String, first : Value, rest : List(Value), operate : Arithmetic) -> Value {
+accumulate = (name : String, first : Value, rest : List[Value], operate : Arithmetic) -> Value {
 	lists.fold(rest, first, (total : Value, next : Value) -> Value { arithmetic(name, total, next, operate) })
 }
 

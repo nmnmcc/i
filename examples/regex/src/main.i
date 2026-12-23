@@ -8,7 +8,7 @@
 )
 
 // Prints which of the texts a pattern matches as a whole, or why the pattern is wrong.
-show_matches = (pattern : String, texts : Array(String)) {
+show_matches = (pattern : String, texts : Array[String]) {
 	label = strings.pad_end(pattern, 16, " ")
 	catch(() { regex(pattern) })
 	|> (#Ok(program)) {
@@ -19,7 +19,7 @@ show_matches = (pattern : String, texts : Array(String)) {
 }
 
 // Prints the lines that contain a match.
-grep = (pattern : String, lines : Array(String)) {
+grep = (pattern : String, lines : Array[String]) {
 	program = regex(".*(" <> pattern <> ").*")
 	print("Lines that contain " <> pattern <> ":")
 	arrays.each(arrays.filter(lines, (line) { matches(program, line) }), (line) { print("  " <> line) })

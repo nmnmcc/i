@@ -90,8 +90,8 @@ first, and the search stops as soon as a key is covered.
 ### Recursive types
 
 ```i
-List(A) = #Nil | #Cons(A)
-#Cons(A) = (A, List(A))
+List = [A] #Nil | #Cons[A]
+#Cons = [A](A, List[A])
 ```
 
 Asking whether one list type fits another asks the same question again, one level down. The answer is to **assume
@@ -157,7 +157,7 @@ The same grouping enforces evaluation order: using a value before it exists is a
 
 ### Type parameters
 
-For `first = [A](items : Array(A), d : A) {...}`, a call `first(arrays.of(1, 2), "none")` collects what `A` receives, `Int`
+For `first = [A](items : Array[A], d : A) {...}`, a call `first(arrays.of(1, 2), "none")` collects what `A` receives, `Int`
 and then `String`, and unites them: `A = Int | String`. `Bounds` records lower and upper bounds, and `Arguments`
 decides in which order to check the arguments, so that one argument can inform the next (a list before the function
 that is mapped over it).

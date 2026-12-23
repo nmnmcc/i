@@ -76,7 +76,7 @@ log : (String) <- (#Clock) -> ()
 
 The caller supplies it with `log("up") <- (#Clock(now = () { 42 }))`. This is dependency injection, checked
 statically, with no container, no registration, and no runtime reflection. A failure is a service too
-(`raise` requires `#Fail(E)` from its caller), so checked exceptions come for free.
+(`raise` requires `#Fail[E]` from its caller), so checked exceptions come for free.
 
 ### 3. One way to suspend
 

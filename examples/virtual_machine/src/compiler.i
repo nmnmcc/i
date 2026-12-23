@@ -12,8 +12,8 @@
 #UnknownName = (String)
 
 // 'scope' maps each visible name to its slot, and 'free' is the first unused slot.
-translate = (expression : Expression, scope : #Map(String, Int), free : Int)
-	<- (fail : #Fail(#UnknownName)) -> Array(Instruction) {
+translate = (expression : Expression, scope : #Map[String, Int], free : Int)
+	<- (fail : #Fail[#UnknownName]) -> Array[Instruction] {
 	expression
 	|> (#Number(n)) { arrays.of(#Push(n)) }
 	& (#Name(name)) {
@@ -48,6 +48,6 @@ translate = (expression : Expression, scope : #Map(String, Int), free : Int)
 }
 
 // Translates a whole program, in which no name is in scope yet.
-compile = (program : Expression) <- (fail : #Fail(#UnknownName)) -> Array(Instruction) {
+compile = (program : Expression) <- (fail : #Fail[#UnknownName]) -> Array[Instruction] {
 	translate(program, maps.empty(), 0)
 }

@@ -25,10 +25,10 @@
 Value = #Integer | #Real | #Text | #Symbol | #Null | #Pair | #Closure | #Primitive | #Void | Bool
 
 // The local names in a scope, each with its location in the heap.
-Env = #Map(String, Int)
+Env = #Map[String, Int]
 
 #Unbound = (String)
-#BadArguments = (String, List(Value))
+#BadArguments = (String, List[Value])
 #NotAProcedure = (Value)
 #BadSyntax = (String, Value)
 #Arity = (String, Int, Int)
@@ -36,7 +36,7 @@ Env = #Map(String, Int)
 Error = #Unbound | #BadArguments | #NotAProcedure | #BadSyntax | #Arity | #Unreadable
 
 // The Scheme list of the elements.
-of_list = (items : List(Value)) -> Value {
+of_list = (items : List[Value]) -> Value {
 	lists.fold_back(items, #Null(), (tail : Value, head : Value) -> Value { #Pair(head, tail) })
 }
 

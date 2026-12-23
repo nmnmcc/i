@@ -63,15 +63,16 @@ let rec private typeX (scope: Scope) (TypeX(p, node)) : TypeX =
         | TOr members -> TOr(List.map go members)
         | TGroup t -> TGroup(go t)
         | TForeign name -> TForeign name
-        | TFn(parameters, arrows) ->
-            let inner = { scope with BoundTypes = Set.union scope.BoundTypes (set parameters) }
-            TFn(
-                parameters,
+        | TFn arrows ->
+            TFn
                 [ for a in arrows ->
                     { a with
-                        Input = typeX inner a.Input
-                        Needs = List.map (typeX inner) a.Needs
-                        Output = typeX inner a.Output } ])
+                        Input = go a.Input
+                        Needs = List.map go a.Needs
+                        Output = go a.Output } ]
+        | TGeneric(parameters, body) ->
+            TGeneric(parameters, typeX { scope with BoundTypes = Set.union scope.BoundTypes (set parameters) } body)
+        | TApply(target, arguments) -> TApply(go target, List.map go arguments)
     )
 
 /// 'binder' renames the names that a top-level pattern defines. Inner patterns keep their names.
@@ -119,6 +120,7 @@ and private expression (scope: Scope) (Expr(p, node) as e) : Expr =
     | Data items -> at (Data(List.map (item scope) items))
     | Call(f, a) -> at (Call(go f, go a))
     | Give(a, b) -> at (Give(go a, go b))
+    | Instantiate(a, arguments) -> at (Instantiate(go a, List.map (typeX scope) arguments))
     | Quote a -> at (Quote(go a))
     | Unquote a -> at (Unquote(go a))
     | Macro(name, arguments) ->

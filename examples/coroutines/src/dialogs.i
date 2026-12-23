@@ -10,7 +10,7 @@ greet = (ask : (String) -> String) {
 	name <> " is in " <> place
 }
 
-answer = (step : Step(String, String, String), replies : List(String)) -> () {
+answer = (step : Step[String, String, String], replies : List[String]) -> () {
 	(step, replies)
 	|> ((#Done(result), _)) { print(result) }
 	& ((#Wait(question, resume), #Cons(reply, rest))) {

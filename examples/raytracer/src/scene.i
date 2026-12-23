@@ -27,7 +27,7 @@ world = arrays.of(
 )
 
 // Where a ray enters a sphere. The smallest distance keeps a surface from being hit by the rays that leave it.
-intersect = (sphere : #Sphere, ray : #Ray) -> Option(#Hit) {
+intersect = (sphere : #Sphere, ray : #Ray) -> Option[#Hit] {
 	offset = sub(ray.origin, sphere.center)
 	a = dot(ray.direction, ray.direction)
 	half_b = dot(offset, ray.direction)

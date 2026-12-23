@@ -15,7 +15,9 @@ module private Id =
 type Def =
     { Id: int
       Name: string
-      Params: Var list
+      mutable Params: Var list
+      /// The number of leading parameters that come from enclosing functions. Uses of the name supply them.
+      mutable Captured: int
       /// The right side is a data type, so the definition creates a new type and a constructor [4.2].
       mutable IsNominal: bool
       mutable Body: Ty option
@@ -23,7 +25,7 @@ type Def =
       mutable Written: Key list }
 
     static member Create(name, parameters) =
-        { Id = Id.next (); Name = name; Params = parameters; IsNominal = false; Body = None; Written = [] }
+        { Id = Id.next (); Name = name; Params = parameters; Captured = 0; IsNominal = false; Body = None; Written = [] }
 
     override x.Equals y =
         match y with
@@ -563,9 +565,9 @@ type Algebra(holds: string -> Ty -> bool) =
         | Atom name
         | Foreign name -> name
         | TVar v -> v.Name
-        | ArrayOf e -> $"Array({x.Show e})"
+        | ArrayOf e -> $"Array[{x.Show e}]"
         | App(d, []) -> d.Name
-        | App(d, arguments) -> let list = arguments |> List.map x.Show |> String.concat ", " in $"{d.Name}({list})"
+        | App(d, arguments) -> let list = arguments |> List.map x.Show |> String.concat ", " in $"{d.Name}[{list}]"
         | Union [] -> "Never"
         | Union xs -> xs |> List.map (fun y -> x.ShowIn(y, false)) |> String.concat " | "
         | Variadic(keys, parts, rest) ->

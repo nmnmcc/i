@@ -127,12 +127,12 @@ private static (long Kind, string Message) Attempt(Action operation)
 
 --- i
 // Runs 'main' with the services of the real world. The result is the exit status.
-run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail(E)) -> () | Int) -> Int {
+run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail[E]) -> () | Int) -> Int {
 	console = #Console(
 		write = (text : String) { write(text) },
 		write_error = (text : String) { write_error(text) },
-		read_line = () -> Option(String) {
-			line((text : String) -> Option(String) { #Some(text) }, () -> Option(String) { #None() })
+		read_line = () -> Option[String] {
+			line((text : String) -> Option[String] { #Some(text) }, () -> Option[String] { #None() })
 		},
 		read_all = () -> String { read_to_end() },
 	)
@@ -143,9 +143,9 @@ run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail
 	)
 	random = #Random(next = () -> Int { random_bits() })
 	process = #Process(
-		arguments = () -> Array(String) { command_line() },
-		variable = (name : String) -> Option(String) {
-			environment_value(name, (value : String) -> Option(String) { #Some(value) }, () -> Option(String) { #None() })
+		arguments = () -> Array[String] { command_line() },
+		variable = (name : String) -> Option[String] {
+			environment_value(name, (value : String) -> Option[String] { #Some(value) }, () -> Option[String] { #None() })
 		},
 		exit = (status : Int) -> Never {
 			terminate(status)
@@ -160,7 +160,7 @@ run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail
 		warn = report("warning"),
 		error = report("error"),
 	)
-	catch(() <- (fail : #Fail(E)) { main() <- (console, disk(), clock, random, process, log, fail) })
+	catch(() <- (fail : #Fail[E]) { main() <- (console, disk(), clock, random, process, log, fail) })
 	|> (#Ok(status : Int)) { status }
 	& (#Ok(_)) { 0 }
 	& (#Error(failure)) {
@@ -171,33 +171,33 @@ run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail
 
 disk = () -> #Files {
 	#Files(
-		read = (path : String) <- (fail : #Fail(FileError)) -> String {
+		read = (path : String) <- (fail : #Fail[FileError]) -> String {
 			read_file(path, (text : String) -> String { text }, (kind : Int, message : String) -> String {
 				fail.raise(file_error(path, kind, message))
 			})
 		},
-		write = (path : String, text : String) <- (fail : #Fail(FileError)) -> () {
+		write = (path : String, text : String) <- (fail : #Fail[FileError]) -> () {
 			write_file(path, text, () -> () { () }, (kind : Int, message : String) -> () {
 				fail.raise(file_error(path, kind, message))
 			})
 		},
-		append = (path : String, text : String) <- (fail : #Fail(FileError)) -> () {
+		append = (path : String, text : String) <- (fail : #Fail[FileError]) -> () {
 			append_file(path, text, () -> () { () }, (kind : Int, message : String) -> () {
 				fail.raise(file_error(path, kind, message))
 			})
 		},
-		delete = (path : String) <- (fail : #Fail(FileError)) -> () {
+		delete = (path : String) <- (fail : #Fail[FileError]) -> () {
 			delete_file(path, () -> () { () }, (kind : Int, message : String) -> () {
 				fail.raise(file_error(path, kind, message))
 			})
 		},
 		exists = (path : String) -> Bool { is_file(path) },
-		list = (path : String) <- (fail : #Fail(FileError)) -> Array(String) {
-			read_directory(path, (names : Array(String)) -> Array(String) { names }, (kind : Int, message : String) -> Array(String) {
+		list = (path : String) <- (fail : #Fail[FileError]) -> Array[String] {
+			read_directory(path, (names : Array[String]) -> Array[String] { names }, (kind : Int, message : String) -> Array[String] {
 				fail.raise(file_error(path, kind, message))
 			})
 		},
-		create_directory = (path : String) <- (fail : #Fail(FileError)) -> () {
+		create_directory = (path : String) <- (fail : #Fail[FileError]) -> () {
 			make_directory(path, () -> () { () }, (kind : Int, message : String) -> () {
 				fail.raise(file_error(path, kind, message))
 			})

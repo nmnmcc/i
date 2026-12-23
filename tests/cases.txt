@@ -144,7 +144,7 @@ main = () {
 (first, ..rest) = (1, "a", #True())
 //: rest : (String, #True)
 == 3.8 err=4.12 Data is not spread into an array by itself
-keep = (..numbers : Int) -> Array(Int) { numbers }
+keep = (..numbers : Int) -> Array[Int] { numbers }
 == 6.4 ok A params array of a region takes any number of arguments
 --- C#
 public static long Total(long start, params long[] numbers)
@@ -186,7 +186,7 @@ x = sum(1, "a")
 join = (..parts : String, sep = s : String) { s }
 x = join("a")
 == 3.8 err=4.12 Data is not an array
-xs : Array(Int) = (1, 2, 3)
+xs : Array[Int] = (1, 2, 3)
 == 3.8 ok A data type of any number of positions
 count = (xs : (..Int)) { 0 }
 a : (..Int) = (1, 2)
@@ -218,7 +218,7 @@ main = () {
 == 3.8 ok Data with further positions is told apart at run time
 #P = (Int)
 name = (x : (..Int)) { "numbers" } & (x : String) { "text" } & (x : (a = Int)) { "labels" }
-	& (x : Array(Int)) { "array" } & (#P(n : Int)) { "nominal" }
+	& (x : Array[Int]) { "array" } & (#P(n : Int)) { "nominal" }
 main = () {
 	{ name((1, 2)) == "numbers" } && { name(()) == "numbers" } && { name("s") == "text" }
 	&& { name((a = 1)) == "labels" } && { name(arrays.of(1)) == "array" } && { name(#P(1)) == "nominal" }
@@ -411,16 +411,16 @@ twice = (e : #Syntax) { `{ helper(~e) } }
 f = (n : Int) { (n, panic("x")) }
 //: f : (Int) -> Never
 == 4.1 ok A smaller type is absorbed by a larger one
-f = (b : Bool, o : Option(Int)) { b |> (#True()) { o } & (#False()) { #Some(1) } }
-//: f : (Bool, Option(Int)) -> Option(Int)
+f = (b : Bool, o : Option[Int]) { b |> (#True()) { o } & (#False()) { #Some(1) } }
+//: f : (Bool, Option[Int]) -> Option[Int]
 == 4.1 err=4.12 A string is not an integer
 a : Int = "s"
 == 4.1 ok Every value is in 'Any'
-values : Array(Any) = arrays.of(1, "a", #True(), (n : Int) { n })
+values : Array[Any] = arrays.of(1, "a", #True(), (n : Int) { n })
 pair : (Any, Any) = (1, "a")
 same = (a : Any, b : Any) { a == b }
 x = same(1, "a")
-//: values : Array(Any)
+//: values : Array[Any]
 //: x : Bool
 == 4.3 err=4.5 A value of which nothing is known fits no other type
 f = (a : Any) { a + 1 }
@@ -435,12 +435,12 @@ f : (Any) -> Int = (n : Int) { n } & (_ : String) { 0 }
 == 4.7 err A data pattern does not take every value
 f : (Any) -> Int = ((..)) { 0 }
 == 4.8 ok A value of which nothing is known is told apart when the program runs
-#Box(A) = (A)
+#Box = [A](A)
 f : (Any) -> Int =
 	(n : Int) { n }
 	& (#Box(m : Int)) { m }
 	& (#Box(v)) { 0 }
-	& (xs : Array(Int)) { arrays.sum(xs) }
+	& (xs : Array[Int]) { arrays.sum(xs) }
 	& ((a, b)) { 2 }
 	& (_) { 3 }
 g = (x : Any) { x |> (#Box(v)) { v } & ((a, ..rest)) { rest } & (_) { "none" } }
@@ -448,10 +448,10 @@ g = (x : Any) { x |> (#Box(v)) { v } & ((a, ..rest)) { rest } & (_) { "none" } }
 == 4.8 err A function type cannot be tested at run time
 f : (Any) -> Int = (g : (Int) -> Int) { g(1) } & (_) { 0 }
 == 4.8 err A type argument that a function takes cannot be tested
-#Consumer(A) = ((A) -> Int)
-f : (Any) -> Int = (c : #Consumer(Int)) { 1 } & (_) { 0 }
+#Consumer = [A]((A) -> Int)
+f : (Any) -> Int = (c : #Consumer[Int]) { 1 } & (_) { 0 }
 == 4.8 err=4.5 A function that a value holds cannot be given a type
-#Consumer(A) = ((A) -> Int)
+#Consumer = [A]((A) -> Int)
 f = (x : Any) { x |> (#Consumer(g)) { g(1) } & (_) { 0 } }
 == 4.8 err A type parameter cannot be tested at run time
 f = [A](a : A, x : Any) { x |> (b : A) { b } & (_) { a } }
@@ -467,7 +467,7 @@ a : #Meter = 3
 == 4.2 err A type that is directly itself
 T = T | Int
 == 4.2 err Recursion changes the type argument
-T(A) = #None | (A, T((A, A)))
+T = [A] #None | (A, T[(A, A)])
 == 4.2 err The wrong number of type arguments
 a : Option = #None()
 == 4.2 ok An alias of a data type is identical to it
@@ -479,8 +479,8 @@ x = (p : Point) { p }((1.0, 2.0))
 Meter = #Meter | Int
 a : Meter = #Meter(1)
 == 4.2 err A type that is itself through the argument of another alias
-Same(A) = A
-Loop = Same(Loop) | Int
+Same = [A] A
+Loop = Same[Loop] | Int
 f = (x : Loop) { 1 }
 == 4.2 err A local type uses a type parameter of the function
 box = [A](x : A) {
@@ -488,9 +488,52 @@ box = [A](x : A) {
 	#Box(v) = #Box(x)
 	v
 }
+== 4.2 ok A local alias stands for what is written, also with a type parameter of the function
+box = [A](x : A) {
+	Pair = (A, A)
+	p : Pair = (x, x)
+	p
+}
+x = box(1)
+//: x : (Int, Int)
+== 4.2 ok A recursive local alias can use a type parameter of the function
+wrap = [A](x : A) {
+	Chain = () | (A, Chain)
+	c : Chain = (x, (x, ()))
+	c
+}
+y = wrap("s")
+Strings = () | (String, Strings)
+//: y : Strings
+== 4.2 ok A name and what it stands for are the same type
+Id = [A](A) -> A
+same : { [A](A) -> A } = [A](x : A) { x }
+also : Id = same
+f = (id : Id) { (id(1), id("a")) }
+pair = f(also)
+n : Id[Int] = (n : Int) { n }
+m : { [A](A) -> A }[Int] = n
+w : Twice[Int] = (1, 2)
+v : { [A](A, A) }[Int] = w
+Twice = [A](A, A)
+//: pair : (Int, String)
+//: m : (Int) -> Int
+//: v : (Int, Int)
+== 4.2 ok A generic function type can be named before its definition is read
+use = (f : Id) { f(1) }
+Id = [A](A) -> A
+x = use([A](a : A) { a })
+//: x : Int
+== 4.2 err A generic type that is not a function type needs its arguments
+Twice = [A](A, A)
+f = (t : Twice) { t }
+== 4.2 err Neither does it when it is written in place
+f = (t : [A](A, A)) { t }
+== 4.2 err A type without parameters takes no arguments
+f = (t : { (Int, Int) }[Int]) { t }
 == 4.2 ok A local type takes a parameter of its own
 box = [A](x : A) {
-	#Box(T) = (T)
+	#Box = [T](T)
 	#Box(v) = #Box(x)
 	v
 }
@@ -502,8 +545,8 @@ x = box(1)
 Point = (Float, Float)
 p = Point(1.0, 2.0)
 == 4.3 ok Comparison continues to the innermost type
-a : Array(Array(#Some(#Some(Int)))) = arrays.of(arrays.of(#Some(#Some(1))))
-b : Array(Array(Option(Option(Int)))) = a
+a : Array[Array[#Some[#Some[Int]]]] = arrays.of(arrays.of(#Some(#Some(1))))
+b : Array[Array[Option[Option[Int]]]] = a
 == 4.3 ok Several types together can cover one data type
 f = (p : (Bool, Int)) -> { (#True, Int) | (#False, Int) } { p }
 == 4.3 ok Recursive types
@@ -513,7 +556,7 @@ Tree = #Leaf | #Node
 #One = (#Leaf, Int, #Leaf)
 f = (t : (#Leaf, Int, #Leaf)) -> (Tree, Int, Tree) { t }
 == 4.3 err=4.12 The reverse direction does not hold
-f = (a : Array(Option(Int))) -> Array(#Some(Int)) { a }
+f = (a : Array[Option[Int]]) -> Array[#Some[Int]] { a }
 == 4.3 err=4.12 The pairing of the two elements must be kept
 f = (p : (Bool, Bool)) -> { (#True, #False) | (#False, #True) } { p }
 == 4.3 ok A list of any length has odd or even length
@@ -538,7 +581,7 @@ f = (n : Int) { 1 } & (b : Builder) { 2 }
 == 4.4 err=4.8 Two function types are not separable
 f = (x : { (Int) -> Int } | { (String) -> Int }) { x |> (g : { (Int) -> Int }) { 1 } & (h) { 2 } }
 == 4.5 ok Inputs compare in reverse, and outputs compare forward
-f : (#Some(Int)) -> Option(Int) = (o : Option(Int)) { #Some(1) }
+f : (#Some[Int]) -> Option[Int] = (o : Option[Int]) { #Some(1) }
 == 4.5 ok Overloads give the result of the branch that applies
 f = (n : Int) { n } & (s : String) { s }
 a = f(1)
@@ -548,7 +591,7 @@ c = (x : Int | String) { f(x) }
 //: b : String
 //: c : (Int | String) -> Int | String
 == 4.5 err=4.7 The input cannot be reversed
-f : (Option(Int)) -> Int = (o : #Some(Int)) { 1 }
+f : (Option[Int]) -> Int = (o : #Some[Int]) { 1 }
 == 4.5 err An argument is missing
 f = (a : Int, b : Int) { a }
 x = f(1)
@@ -563,7 +606,7 @@ later = (n : Int) { now() + n }
 //: later : (Int) <- (#Timer) -> Int
 == 4.6 ok Two kinds of failure combine
 f = (n : Int) { n < 0 |> (#True()) { raise("neg") } & (#False()) { raise(n) } }
-//: f : (Int) <- (#Fail(String | Int)) -> Never
+//: f : (Int) <- (#Fail[String | Int]) -> Never
 == 4.6 ok A function with requirements can declare more, but not fewer
 f : () <- (#Timer) -> Int = () { 1 }
 == 4.6 err=4.12 A requirement is missing from the type
@@ -576,12 +619,12 @@ run = [N](a : () <- (#Timer, ..N) -> Int, b : () <- (..N) -> Int) { a() + b() }
 now = () <- (c : #Timer) { c.now() }
 x = () { run(now, now) }
 == 4.7 ok Handled cases are removed, and the rest reach the last branch
-f = (o : Option(Option(Int))) {
+f = (o : Option[Option[Int]]) {
 	o |> (#Some(#Some(n))) { n } & (#None()) { 0 } & (rest) { rest }
 }
-//: f : (Option(Option(Int))) -> Int | #Some(#None)
+//: f : (Option[Option[Int]]) -> Int | #Some[#None]
 == 4.7 err A case is missing
-f = (o : Option(Option(Int))) { o |> (#Some(#Some(n))) { n } & (#None()) { 0 } }
+f = (o : Option[Option[Int]]) { o |> (#Some(#Some(n))) { n } & (#None()) { 0 } }
 == 4.7 err Only one number is handled
 f = (n : Int) { n |> (0) { 1 } }
 == 4.7 err A branch with a guard does not count as handled
@@ -589,7 +632,7 @@ f = (n : Int) { n |> (x ? x > 0) { 1 } }
 == 4.7 err An unreachable branch
 f = (b : Bool) { b |> (_) { 1 } & (#True()) { 2 } }
 == 4.7 err A binding must also be exhaustive
-f = (o : Option(Int)) { #Some(x) = o; x }
+f = (o : Option[Int]) { #Some(x) = o; x }
 == 4.7 ok Many branches over many positions are checked quickly
 #C0 = ()
 #C1 = ()
@@ -610,8 +653,8 @@ f : (E, E, E, E, E, E) -> Int =
 f = (p : (Int, #True) | (String, #False)) { p |> ((n, #True())) { n } & ((s, #False())) { s } }
 //: f : ((Int, #True) | (String, #False)) -> Int | String
 == 4.8 ok If several branches of a type match, all of them count
-f = (x : #Some(Int) | #Some(String)) { x |> (#Some(v)) { v } }
-//: f : (#Some(Int) | #Some(String)) -> Int | String
+f = (x : #Some[Int] | #Some[String]) { x |> (#Some(v)) { v } }
+//: f : (#Some[Int] | #Some[String]) -> Int | String
 == 4.12 ok An earlier branch can match first, so its result counts too
 f = (0) { "zero" } & (n : Int) { n }
 //: f : (Int) -> String | Int
@@ -622,11 +665,11 @@ f = (#P(age = n, ..)) { n }
 == 4.8 err The shape does not match
 f = (#Some(a, b)) { a }
 == 4.8 err A value of a type parameter cannot be inspected
-f = [A](x : A | #Some(Int)) { x |> (#Some(n)) { n } & (_) { 0 } }
+f = [A](x : A | #Some[Int]) { x |> (#Some(n)) { n } & (_) { 0 } }
 == 4.8 err The element type of an array cannot be tested
-f = (x : Array(Int) | Array(String)) { x |> (a : Array(Int)) { 1 } & (_) { 2 } }
+f = (x : Array[Int] | Array[String]) { x |> (a : Array[Int]) { 1 } & (_) { 2 } }
 == 4.8 err A branch of a function cannot test the element type of an array
-f = (xs : Array(Int)) { 1 } & (ys : Array(String)) { 2 }
+f = (xs : Array[Int]) { 1 } & (ys : Array[String]) { 2 }
 == 4.8 err A branch of a function cannot test the type of a function
 f = (g : (Int) -> Int) { 1 } & (h : (Int) -> String) { 2 }
 == 4.8 ok A branch takes what the earlier branches leave
@@ -635,8 +678,8 @@ f = (n : Int) { n } & (x : Int | String) { 0 }
 area = (#Some(n : Int)) { n }
 b = arrays.map(arrays.of(1, 2), (n) { n < 2 })
 c : (Int, String) -> Int = (n, _) { n }
-//: area : (#Some(Int)) -> Int
-//: b : Array(Bool)
+//: area : (#Some[Int]) -> Int
+//: b : Array[Bool]
 == 4.9 err Neither inside nor outside
 f = (x) { x }
 == 4.9 err The same applies to local functions
@@ -645,11 +688,11 @@ f = (n : Int) { g = (x) { x }; g(n) }
 pair = [A](a : A, b : A) { arrays.of(a, b) }
 x = pair(1, "s")
 y = arrays.map(arrays.of(#None(), #Some(1)), (o) { o })
-//: x : Array(Int | String)
-//: y : Array(Option(Int))
+//: x : Array[Int | String]
+//: y : Array[Option[Int]]
 == 4.10 ok A generic function can be passed directly
 a = arrays.map(arrays.of(1, 2), #Some)
-//: a : Array(#Some(Int))
+//: a : Array[#Some[Int]]
 == 4.10 ok The order of arguments does not matter
 use = [A, B](f : (A) -> B, x : A) { f(x) }
 a = use((n) { n + 1 }, 2)
@@ -658,6 +701,41 @@ a = use((n) { n + 1 }, 2)
 compose = [A, B, C](x : A, f : (A) -> B, g : (B) -> C) { g(f(x)) }
 a = compose(1, (n) { #Some(n) }, (#Some(m)) { m < 0 })
 //: a : Bool
+== 4.10 ok Type arguments can be written
+same = [A](a : A) { a }
+x = same[Int](1)
+s = same[String]
+y = { [A](a : A) { a } }[Int](2)
+z = [A](a : A) { a }[String]("t")
+texts = arrays.map[Int, String](arrays.of(1), (n) { show(n) })
+some = #Some[Int](1)
+run = [A, N](f : () <- (..N) -> A) { f() }
+r = run[Int, ()](() { 1 })
+//: x : Int
+//: s : (String) -> String
+//: y : Int
+//: z : String
+//: texts : Array[String]
+//: some : #Some[Int]
+//: r : Int
+== 4.10 err=4.5 An argument does not fit the written type argument
+same = [A](a : A) { a }
+x = same[String](1)
+== 4.10 err The number of type arguments is wrong
+same = [A](a : A) { a }
+x = same[Int, Int](1)
+== 4.10 err A function without type parameters takes no type arguments
+f = (n : Int) { n }
+x = f[Int](1)
+== 4.6 ok A named function type can have a parameter for needs
+Thunk = [A, N](() <- (..N) -> A) <- (..N) -> A
+force : Thunk = [A, N](f : () <- (..N) -> A) { f() }
+quiet : Thunk[Int, ()] = (f : () -> Int) { f() }
+x = force(() { 1 })
+//: x : Int
+== 4.6 err Only a function type can have a parameter for needs
+Held = [N](() <- (..N) -> (), Int)
+f = (h : Held) { h }
 == 4.10 err The type parameter is ambiguous
 f = [A, B](x : A | B) { 1 }
 a = f(1)
@@ -682,11 +760,11 @@ nest = (n : Int) -> Nest { n == 0 |> (#True()) { #End() } & (#False()) { #Deep(n
 grow = (n : Int) { n == 0 |> (#True()) { 0 } & (#False()) { arrays.of(grow(n - 1)) } }
 == 4.11 ok A type parameter whose first estimate grows
 last = arrays.fold(arrays.of(1, 2), #None(), (_, x) { #Some(x) })
-//: last : #None | #Some(Int)
+//: last : #None | #Some[Int]
 == 4.12 ok The written type is the type
-a : Option(Int) = #Some(1)
+a : Option[Int] = #Some(1)
 f = (n : Int) -> Int | String { n }
-//: a : Option(Int)
+//: a : Option[Int]
 //: f : (Int) -> Int | String
 == 4.12 err The result does not match
 f = (n : Int) -> String { n }
@@ -705,7 +783,7 @@ x = h.pos.0
 f = (x : #A | #B) { x.k }
 //: f : (#A | #B) -> Int | String
 == 4.13 err One possibility lacks the key
-f = (x : Option((Int))) { x.0 }
+f = (x : Option[(Int)]) { x.0 }
 == 4.13 err The value is not data
 a = (..1)
 == 4.14 ok A provided service is no longer required
@@ -714,11 +792,11 @@ a = now() <- (#Timer(now = () { 40 }))
 r = catch(() { raise("x") })
 s = catch(() { now() < 3 |> (#True()) { raise(1) } & (#False()) { "ok" } }) <- (#Timer(now = () { 4 }))
 //: a : Int
-//: r : #Error(String)
-//: s : #Ok(String) | #Error(Int)
+//: r : #Error[String]
+//: s : #Ok[String] | #Error[Int]
 == 4.14 ok Some services are provided, and the others propagate
-f = (g : () <- (#Timer, #Fail(String)) -> Int) { catch(g) }
-//: f : (() <- (#Timer, #Fail(String)) -> Int) <- (#Timer) -> #Ok(Int) | #Error(String)
+f = (g : () <- (#Timer, #Fail[String]) -> Int) { catch(g) }
+//: f : (() <- (#Timer, #Fail[String]) -> Int) <- (#Timer) -> #Ok[Int] | #Error[String]
 == 4.14 err The provided value does not fit
 f = () { raise("x") }
 a = f() <- (#Fail(raise = (n : Int) { panic("no") }))
@@ -737,7 +815,7 @@ x = 1 != "1"
 x : Int | String = 1
 y = x == "1"
 z = { 1 % 2 } == 0
-o : Option(Int) = #Some(1)
+o : Option[Int] = #Some(1)
 w = o == #None()
 == 4.15 ok The predefined names
 a = 7 % 2 == 1 || "a" <> "b" == "ab"
@@ -850,7 +928,7 @@ public static long Twice(long x) => x * 2;
 --- i
 main = () { twice(21) == 42 |> (#True()) { () } & (#False()) { panic("region") } }
 == 6.1 err=7.1 No form names a function of the runtime
-size : [A](Array(A)) -> Int = @extern("i.length")
+size : [A](Array[A]) -> Int = @extern("i.length")
 == 6.1 err=4.12 A .NET member is not named by a string
 sqrt : (Float) -> Float = "System.Math.Sqrt"
 == 6.2 ok Values cross in both directions
@@ -971,7 +1049,7 @@ public static T Make<T>() where T : new() => new T();
 == 6.4 ok A region calls generic functions, functions with needs, and higher-order functions
 #Point = (x = Int, y = Int)
 first = [A](a : A, b : A) { a }
-head = [A](items : Array(A)) { arrays.slice(items, 0, 1) }
+head = [A](items : Array[A]) { arrays.slice(items, 0, 1) }
 apply = (f : (Int) -> Int, n : Int) { f(n) }
 stamp = (m : String) <- (clock : #Timer) { show(clock.now()) <> " " <> m }
 norm = (p : #Point) { p.x * p.x + p.y * p.y }
@@ -1015,7 +1093,7 @@ public static long Read([Need] long n) => n;
 first = (a : #Syntax, b : #Syntax) { a }
 main = () { @first((), panic("not evaluated")) }
 == 7.1 err A macro cannot require services
-m = () <- (f : #Fail(String)) { f.raise("no"); `1 }
+m = () <- (f : #Fail[String]) { f.raise("no"); `1 }
 x = @m()
 == 7.1 err The macro is not defined
 main = () { @missing() }

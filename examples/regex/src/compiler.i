@@ -17,7 +17,7 @@
 Instruction = #Read | #Split | #Jump
 
 // Thompson's construction.
-compile : (Node) -> Array(Instruction) =
+compile : (Node) -> Array[Instruction] =
 	(class : #Class) { arrays.of(#Read(class)) }
 	& (#Sequence(parts)) { arrays.flat_map(parts, compile) }
 	& (#Choice(a, b)) {

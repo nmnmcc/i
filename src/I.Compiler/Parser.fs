@@ -99,7 +99,7 @@ let private symbolParsers =
             | "}"
             | "]" -> exactly s >>. updateUserState (fun u -> { u with Open = List.tail u.Open })
             | _ -> exactly s
-        token (continuations.Contains s) (s = ")" || s = "}") read
+        token (continuations.Contains s) (s = ")" || s = "}" || s = "]") read
     dict [ for s in symbols -> s, build s ]
 
 let private sym (s: string) : P<unit> = symbolParsers[s]
@@ -330,12 +330,24 @@ let private dataType: P<TypeX> =
 
 let private qualifier = attempt (lowerName .>> sym ".")
 
+/// [T, U] after a type or a function, on the same line.
+let private typeArguments: P<TypeX list> =
+    position .>> sameLine .>> sym "[" .>>. items "]" typeSyntax
+    >>= fun (p, arguments) ->
+        if arguments.IsEmpty then reject "3.5" p "A type argument list cannot be empty."
+        else preturn arguments
+
 let private primaryType: P<TypeX> =
     let qualifiedName = (qualifier .>>. typeName |>> fun (m, n) -> m + "." + n) <|> typeName
     let named =
-        pipe3 position qualifiedName (opt (sameLine >>. sym "(" >>. items ")" typeSyntax)) (fun p name arguments ->
+        pipe3 position qualifiedName (opt typeArguments) (fun p name arguments ->
             TypeX(p, TName(name, defaultArg arguments [])))
-    let grouped = position .>> sym "{" .>>. typeSyntax .>> sym "}" |>> fun (p, t) -> TypeX(p, TGroup t)
+    let grouped =
+        pipe3 position (sym "{" >>. typeSyntax .>> sym "}") (opt typeArguments) (fun p t arguments ->
+            let group = TypeX(p, TGroup t)
+            match arguments with
+            | None -> group
+            | Some arguments -> TypeX(p, TApply(group, arguments)))
     choice [ named; grouped; dataType ] <?> "a type"
 
 let private union: P<TypeX> =
@@ -351,7 +363,7 @@ arrowRef.Value <-
         (sym ".." >>. upperName |>> Choice2Of2) <|> (typeSyntax |>> Choice1Of2)
     let requirements = sym "<-" >>. sym "(" >>. items ")" requirement
     let output =
-        (position .>> startsArrow .>>. arrow |>> fun (p, a) -> TypeX(p, TFn([], [ a ]))) <|> union
+        (position .>> startsArrow .>>. arrow |>> fun (p, a) -> TypeX(p, TFn [ a ])) <|> union
     pipe4 dataType (opt requirements) (sym "->") output (fun input needs () output ->
         let needs = defaultArg needs []
         { Input = input
@@ -359,13 +371,15 @@ arrowRef.Value <-
           NeedVars = needs |> List.choose (function Choice2Of2 v -> Some v | _ -> None)
           Output = output })
 
-/// A function type, or a union. In the result position of a function, '&' belongs to the function.
+/// A function type or a union, which type parameters can precede. In the result position of a function, '&' belongs
+/// to the function.
 let private typeWith (isResult: bool) : P<TypeX> =
     let arrows =
         if isResult then arrow |>> List.singleton else sepBy1 arrow (sym "&")
-    let generic = pipe3 position typeParameters arrows (fun p ps a -> TypeX(p, TFn(ps, a)))
-    let plain = position .>> startsArrow .>>. arrows |>> fun (p, a) -> TypeX(p, TFn([], a))
-    choice [ generic; plain; union ]
+    let plain = position .>> startsArrow .>>. arrows |>> fun (p, a) -> TypeX(p, TFn a)
+    let body = plain <|> union
+    let generic = pipe3 position typeParameters body (fun p parameters t -> TypeX(p, TGeneric(parameters, t)))
+    generic <|> body
 
 typeRef.Value <- typeWith false
 resultTypeRef.Value <- typeWith true
@@ -465,15 +479,15 @@ let private separator: P<unit> =
     sym ";" <|> lineBreak
 
 let private statement: P<Stmt> =                                                       // [3.7]
-    let parameters = sym "(" >>. sepBy1 upperName (sym ",") .>> sym ")"
-    let header = typeName .>>. opt parameters .>> sym "="
+    let header = typeName .>> sym "="
     let foreign = position .>>. stringLiteral |>> fun (p, s) -> TypeX(p, TForeign s)
     let typeDefinition =
         position .>>. speculate header .>>. (foreign <|> typeSyntax)
-        >>= fun ((p, (name, parameters)), body) ->
-            let parameters = defaultArg parameters []
-            if hasDuplicates parameters then reject "3.10" p "A type parameter is declared more than once."
-            else preturn (TypeDef(p, name, parameters, body))
+        |>> fun ((p, name), body) ->
+            // The name stands for what is written. The parameters of a generic type are those of the definition.
+            match body with
+            | TypeX(_, TGeneric(parameters, inner)) -> TypeDef(p, name, parameters, inner)
+            | _ -> TypeDef(p, name, [], body)
     let binding (p: Pos) (left: P<Pattern>) = left .>>. expression |>> fun (q, e) -> Let(p, q, e)
     // A statement that starts with `name :` is a binding, so report its errors.
     let annotated = lookAhead ((lowerName <|> wildcard) >>. sym ":")
@@ -584,8 +598,10 @@ postfixRef.Value <-
                     | _ -> reject "3.5" p "Expected a key after '.'."
         token false true read
     let key = (lowerName <|> typeName |>> KLab) <|> index <?> "a key"
+    let instantiate = position .>>. typeArguments
     let suffix =
         (call |>> fun (p, arguments) e -> Expr(p, Call(e, arguments)))
+        <|> (instantiate |>> fun (p, arguments) e -> Expr(p, Instantiate(e, arguments)))
         <|> (position .>> sym "." .>>. key |>> fun (p, k) e -> Expr(p, Get(e, k)))
     primary .>>. many (quiet suffix) |>> fun (first, suffixes) -> List.fold (fun e f -> f e) first suffixes
 

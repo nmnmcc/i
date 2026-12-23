@@ -9,16 +9,16 @@
 
 (#Inference(..), fresh, resolve, unify)
 
-#Inference = (next = Int, substitution = #Map(Int, Type))
+#Inference = (next = Int, substitution = #Map[Int, Type])
 
-fresh = () <- (state : #State(#Inference)) -> Type {
+fresh = () <- (state : #State[#Inference]) -> Type {
 	inference = state.get()
 	state.put(#Inference(..inference, next = inference.next + 1))
 	#Variable(inference.next)
 }
 
 // The type with every known variable replaced.
-resolve = (t : Type) <- (state : #State(#Inference)) -> Type {
+resolve = (t : Type) <- (state : #State[#Inference]) -> Type {
 	t
 	|> (#Variable(v)) {
 		maps.get(state.get().substitution, v) |> (#Some(known)) { resolve(known) } & (#None()) { t }
@@ -27,14 +27,14 @@ resolve = (t : Type) <- (state : #State(#Inference)) -> Type {
 	& (_) { t }
 }
 
-bind = (v : Int, t : Type) <- (state : #State(#Inference), fail : #Fail(TypeError)) -> () {
+bind = (v : Int, t : Type) <- (state : #State[#Inference], fail : #Fail[TypeError]) -> () {
 	@if(sets.contains(free(t), v), raise(#Infinite(#Variable(v), t)), {
 		inference = state.get()
 		state.put(#Inference(..inference, substitution = maps.insert(inference.substitution, v, t)))
 	})
 }
 
-unify = (first : Type, second : Type) <- (state : #State(#Inference), fail : #Fail(TypeError)) -> () {
+unify = (first : Type, second : Type) <- (state : #State[#Inference], fail : #Fail[TypeError]) -> () {
 	(resolve(first), resolve(second))
 	|> ((#Variable(v), #Variable(w)) ? v == w) { () }
 	& ((#Variable(v), t)) { bind(v, t) }

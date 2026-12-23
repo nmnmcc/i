@@ -99,8 +99,10 @@ let rec private mentions (TypeX(_, t)) (parameters: string list) : bool =
     | TData(xs, rest) ->
         xs |> List.exists (fun (_, a) -> mentions a parameters)
         || rest |> Option.exists (fun a -> mentions a parameters)
-    | TFn(_, arrows) ->
+    | TFn arrows ->
         arrows |> List.exists (fun a -> a.Input :: a.Output :: a.Needs |> List.exists (fun y -> mentions y parameters))
+    | TGeneric(_, body) -> mentions body parameters
+    | TApply(target, arguments) -> target :: arguments |> List.exists (fun a -> mentions a parameters)
     | TForeign _ -> false
 
 /// The type of a branch body and what it requires.
@@ -112,6 +114,8 @@ type Checker(algebra: Algebra, facts: Facts) =
     // A definition and a type parameter keep their identity when the checker visits them again.
     let parameterCache = Dictionary<Expr, Var list>(HashIdentity.Reference)
     let typeParameterCache = Dictionary<TypeX, Var list>(HashIdentity.Reference)
+    // Parameters that the compiler adds to the type of a function of a region. No code declares them.
+    let undeclared = HashSet<Var>()
     let definitionCache = Dictionary<Stmt, Def>(HashIdentity.Reference)
 
     let cached (cache: Dictionary<'k, 'v>) key (make: unit -> 'v) =
@@ -155,24 +159,125 @@ type Checker(algebra: Algebra, facts: Facts) =
                     | Parameter _
                     | Builtin _ -> 0
                     | ArrayName -> 1
-                    | Named d -> d.Params.Length
-                if expected <> arguments.Length then
+                    | Named d -> d.Params.Length - d.Captured
+                let wrongCount () =
                     fail "4.2" p $"The type '{name}' takes {expected} type arguments, but {arguments.Length} were given."
                 match entry with
+                // A generic type without arguments is the type of a generic function, as when it is written in place.
+                | Named d when arguments.IsEmpty && expected > 0 ->
+                    let own = List.skip d.Captured d.Params
+                    match d.Body with
+                    | Some body -> x.Generalize(own, body, wrongCount)
+                    | None -> wrongCount ()
+                | _ when expected <> arguments.Length -> wrongCount ()
                 | Builtin t -> t
                 | Parameter v -> TVar(x.SetKind(v, TypeKind, p))
                 | ArrayName -> ArrayOf(x.Type(arguments.Head, env))
-                | Named d -> App(d, [ for a in arguments -> x.Type(a, env) ])
-        | TFn(names, arrows) ->
-            let inner = Env env
-            let variables = cached typeParameterCache syntax (fun () -> List.map Var.Create names)
-            List.iter2 (fun n v -> inner.Types[n] <- Parameter v) names variables
-            let signatures =
+                | Named d ->
+                    // A parameter that stands for needs cannot wait for the definition to be expanded.
+                    if d.Params |> List.exists (fun v -> v.Kind = Some NeedKind) then
+                        match d.Body with
+                        | Some body ->
+                            let own = List.skip d.Captured d.Params
+                            algebra.Subst (x.Solution(own, x.TypeArguments(own, arguments, env))) body
+                        | None -> fail "4.6" p $"'{name}' has a parameter for needs, so it cannot refer to itself."
+                    else
+                        let captured = [ for v in List.truncate d.Captured d.Params -> TVar v ]
+                        App(d, captured @ [ for a in arguments -> x.Type(a, env) ])
+        | TFn arrows ->
+            FunctionType(
+                [],
                 [ for a in arrows ->
-                    let input = x.Type(a.Input, inner)
-                    let needs = x.Requirements(a, inner, p)
-                    { Input = input; Needs = needs; Output = x.Type(a.Output, inner) } ]
-            FunctionType(variables, signatures)
+                    let input = x.Type(a.Input, env)
+                    let needs = x.Requirements(a, env, p)
+                    { Input = input; Needs = needs; Output = x.Type(a.Output, env) } ])
+        | TGeneric(names, body) ->
+            let variables, t = x.Parameterized(syntax, names, body, env)
+            x.Generalize(variables, t, fun () ->
+                fail "4.2" p $"This type takes {variables.Length} type arguments, but none were given.")
+        | TApply(target, arguments) ->
+            // Arguments for a type that is written in place.
+            let rec generic (TypeX(_, node) as t) =
+                match node with
+                | TGroup inner -> generic inner
+                | TGeneric(names, body) -> Some(t, names, body)
+                | _ -> None
+            match generic target with
+            | None ->
+                let t = x.Type(target, env)
+                match algebra.Members t with
+                | [ FunctionType(parameters, arrows) ] when not parameters.IsEmpty ->
+                    x.Instance(parameters, arrows, arguments, env, "4.2", p)
+                | _ -> fail "4.2" p $"'{show t}' takes no type arguments."
+            | Some(written, names, body) ->
+                let variables, t = x.Parameterized(written, names, body, env)
+                if variables.Length <> arguments.Length then
+                    fail "4.2" p $"This type takes {variables.Length} type arguments, but {arguments.Length} were given."
+                let solution = x.Solution(variables, x.TypeArguments(variables, arguments, env))
+                algebra.Subst solution t
+
+    /// The parameters of a generic type that is written in place, and the type that they are used in.
+    member private x.Parameterized(syntax: TypeX, names: string list, body: TypeX, env: Env) : Var list * Ty =
+        let inner = Env env
+        let variables = cached typeParameterCache syntax (fun () -> List.map Var.Create names)
+        List.iter2 (fun n v -> inner.Types[n] <- Parameter v) names variables
+        let t = x.Type(body, inner)
+        variables, t
+
+    /// The type of a generic function: a function type with these parameters. Other types need their arguments.
+    member private _.Generalize(parameters: Var list, body: Ty, otherwise: unit -> Ty) : Ty =
+        if parameters.IsEmpty then body
+        else
+            match algebra.Members body with
+            | [ FunctionType(bound, arrows) ] -> FunctionType(parameters @ bound, arrows)
+            | _ -> otherwise ()
+
+    /// Reads type arguments. An argument for a parameter that stands for needs is written like a list of needs.
+    member private x.TypeArguments(parameters: Var list, arguments: TypeX list, env: Env) : Argument list =
+        if parameters.Length <> arguments.Length then
+            let (TypeX(p, _)) = arguments.Head
+            fail "4.10" p $"There are {parameters.Length} type parameters, but {arguments.Length} arguments."
+        [ for v, argument in List.zip parameters arguments ->
+              let (TypeX(p, node)) = argument
+              if v.Kind <> Some NeedKind then TypeArgument(x.Type(argument, env))
+              else
+                  match node with
+                  | TData(elements, rest) when elements |> List.forall (fun (k, _) -> k.IsKPos) ->
+                      let needs =
+                          match rest with
+                          | None -> []
+                          | Some(TypeX(_, TName(name, []))) -> [ name ]
+                          | Some(TypeX(at, _)) -> fail "4.6" at "'..' stands before the name of a parameter for needs."
+                      let arrow =
+                          { Input = argument; Needs = List.map snd elements; NeedVars = needs; Output = argument }
+                      NeedArgument(x.Requirements(arrow, env, p))
+                  | _ -> fail "4.6" p $"The argument for '{v.Name}' is a list of needs, such as '(#Timer)'." ]
+
+    member private _.Solution(parameters: Var list, arguments: Argument list) : Map<Var, Argument> =
+        let solution = Map(List.zip parameters arguments)
+        for v, argument in List.zip parameters arguments do
+            match argument with
+            | NeedArgument n ->
+                for d in v.Lacks do
+                    if n.Services |> List.exists (fun (e, _) -> e = d)
+                       || n.Variables |> Set.exists (fun w -> not (w.Lacks.Contains d)) then
+                        failHere "4.6" $"'..{v.Name}' cannot contain '{d.Name}'."
+            | TypeArgument _ -> ()
+        solution
+
+    /// A generic function type with arguments for its parameters. Parameters that the compiler added stay generic.
+    member private x.Instance
+        (parameters: Var list, arrows: Signature list, arguments: TypeX list, env: Env, rule: string, p: Pos)
+        : Ty =
+        let declared = parameters |> List.filter (undeclared.Contains >> not)
+        let given =
+            if arguments.Length = parameters.Length then parameters
+            elif arguments.Length = declared.Length then declared
+            else
+                fail rule p $"There are {declared.Length} type parameters, but {arguments.Length} arguments."
+        let solution = x.Solution(given, x.TypeArguments(given, arguments, env))
+        let rest = parameters |> List.filter (fun v -> not (List.contains v given))
+        FunctionType(rest, arrows |> List.map (algebra.SubstArrow solution))
 
     member private _.SetKind(v: Var, kind: VarKind, p: Pos) : Var =                  // [4.6]
         match v.Kind with
@@ -675,6 +780,12 @@ type Checker(algebra: Algebra, facts: Facts) =
         | Block(statements, last) ->
             let _, t, need = x.Block(statements, Some last, env, hint)
             t.Value, need
+        | Instantiate(target, arguments) ->                                           // [4.10]
+            let t, need = x.Expr(target, env, None)
+            match algebra.Members t with
+            | [ FunctionType(parameters, arrows) ] when not parameters.IsEmpty ->
+                x.Instance(parameters, arrows, arguments, env, "4.10", pos), need
+            | _ -> fail "4.10" pos $"{show t} has no type parameters."
         | Get(target, key) ->                                                         // [4.13]
             let t, need = x.Expr(target, env, None)
             let parts =
@@ -1099,6 +1210,7 @@ type Checker(algebra: Algebra, facts: Facts) =
             if not (arguments |> List.exists (function Interop.SFunction _ -> true | _ -> false)) then None
             else
                 Some { Var.Create "N" with Kind = Some NeedKind; Lacks = set (List.map fst services) }
+        passed |> Option.iter (undeclared.Add >> ignore)
         let variables = match passed with Some v -> Set.singleton v | None -> Set.empty
         let parameterType (s: Interop.Shape) =
             match x.TypeOfShape(s, env, typeParameters), s with
@@ -1113,7 +1225,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                 algebra.VariadicOf(keys fixedParts.Length, fixedParts, parameterType element)
             | _ -> data (keys arguments.Length) (List.map parameterType arguments)
         let need = needOf [ for d, _ in services -> d, App(d, []) ] variables
-        let bound = [ for pair in typeParameters -> pair.Value ] @ Option.toList passed
+        let bound = [ for t in generics -> typeParameters[t.Name] ] @ Option.toList passed
         FunctionType(bound, [ { Input = input; Needs = need; Output = x.TypeOfShape(result, env, typeParameters) } ])
 
     /// Converts each i function to the delegate that the region expects. The compiler chose the delegate types from
@@ -1329,25 +1441,37 @@ type Checker(algebra: Algebra, facts: Facts) =
             own[name] <- definition
             env.Types[name] <- Named definition
             facts.TypeDefs[statement] <- definition
-        // Find the references within this group of definitions.
+        // Find the references within this group of definitions, and the type parameters of enclosing functions.
         let references = Dictionary<string, List<string * TypeX list * Pos>>()
+        let outer = Dictionary<string, HashSet<Var>>()
         for _, _, name, parameters, body in parts do
             references[name] <- List()
-            let rec scan (TypeX(p, node)) =
+            outer[name] <- HashSet()
+            let parameter (bound: string list) (n: string) =
+                if not (List.contains n bound) then
+                    match env.TryType n with
+                    | Some(Parameter v) -> outer[name].Add v |> ignore
+                    | Some(Named d) -> outer[name].UnionWith(List.truncate d.Captured d.Params)
+                    | _ -> ()
+            let rec scan (bound: string list) (TypeX(p, node)) =
                 match node with
                 | TName(n, arguments) ->
-                    if own.ContainsKey n && not (List.contains n parameters) then references[name].Add((n, arguments, p))
-                    List.iter scan arguments
-                | TOr xs -> List.iter scan xs
-                | TGroup t -> scan t
+                    if not (List.contains n bound) then
+                        if own.ContainsKey n then references[name].Add((n, arguments, p)) else parameter bound n
+                    List.iter (scan bound) arguments
+                | TOr xs -> List.iter (scan bound) xs
+                | TGroup t -> scan bound t
                 | TData(xs, rest) ->
-                    xs |> List.iter (snd >> scan)
-                    rest |> Option.iter scan
-                | TFn(_, arrows) ->
+                    xs |> List.iter (snd >> scan bound)
+                    rest |> Option.iter (scan bound)
+                | TFn arrows ->
                     for a in arrows do
-                        List.iter scan (a.Input :: a.Output :: a.Needs)
+                        List.iter (scan bound) (a.Input :: a.Output :: a.Needs)
+                        List.iter (parameter bound) a.NeedVars
+                | TGeneric(names, t) -> scan (names @ bound) t
+                | TApply(t, arguments) -> List.iter (scan bound) (t :: arguments)
                 | TForeign _ -> ()
-            scan body
+            scan parameters body
         let order = groups [ for _, _, name, _, _ in parts -> name ] (fun n -> [ for target, _, _ in references[n] -> target ])
         for group in order do
             for name in group do
@@ -1360,26 +1484,45 @@ type Checker(algebra: Algebra, facts: Facts) =
                            | _ -> true
                     if List.contains target group && arguments |> List.exists changes then
                         fail "4.2" p $"In a recursive reference from '{name}', '{target}' can only take the original type parameters."
-        for _, p, name, parameters, body in parts do
+        // A name stands for what is written, also when that uses a type parameter of an enclosing function. The
+        // parameter then becomes one of the definition, which each use supplies.
+        for group in order do
+            let captured =
+                [ for name in group do
+                      yield! outer[name]
+                      for target, _, _ in references[name] do
+                          if not (List.contains target group) then
+                              yield! List.truncate own[target].Captured own[target].Params ]
+                |> List.distinct
+                |> List.sort
+            for name in group do
+                let d = own[name]
+                d.Params <- captured @ List.skip d.Captured d.Params
+                d.Captured <- captured.Length
+        let written = dict [ for _, p, name, parameters, body in parts -> name, (p, parameters, body) ]
+        // Definitions that others use come first, so that a generic function type can be named before its definition.
+        for name in List.concat order do
+            let p, parameters, body = written[name]
             let inner = Env env
             let definition = own[name]
-            List.iter2 (fun n v -> inner.Types[n] <- Parameter v) parameters definition.Params
+            List.iter2 (fun n v -> inner.Types[n] <- Parameter v) parameters (List.skip definition.Captured definition.Params)
             let t = x.Type(body, inner)
             match body with
             | TypeX(_, TData(items, _)) -> definition.Written <- [ for key, _ in items -> key ]
             | _ -> ()
-            // Each instance of the function would need a type of its own, but a definition makes one type.
-            match Set.toList (Set.difference (typeVars t) (set definition.Params)) with
-            | v :: _ ->
+            // Each instance of the function would need a type of its own, but a nominal definition makes one type.
+            if definition.IsNominal && definition.Captured > 0 then
+                let v = definition.Params.Head
                 fail "4.2" p $"'{name}' uses the type parameter '{v.Name}' of a function. Give '{name}' a parameter of its own."
-            | [] -> ()
             definition.Body <-
                 Some(
                     match t with
                     | Con(_, keys, elements) when definition.IsNominal -> Con(Some definition, keys, elements)
                     | _ -> t)
-            if definition.Params |> List.exists (fun v -> v.Kind = Some NeedKind) then
-                fail "4.6" p $"The parameters of '{name}' must be types."
+            if List.skip definition.Captured definition.Params |> List.exists (fun v -> v.Kind = Some NeedKind) then
+                match algebra.Members t with
+                | [ FunctionType _ ] -> ()
+                | _ -> fail "4.6" p $"Only a function type can have a parameter for needs, so '{name}' cannot."
         for _, p, name, _, _ in parts do
             // Follows the members of a union that no data, array, or function guards. An alias can pass an argument
             // through to such a place, so its parameters stand for their arguments.
@@ -1415,8 +1558,8 @@ let preludeSource =
     """#True = ()
 #False = ()
 Bool = #True | #False
-#Fail(E) = (raise = (E) -> Never)
-#Syntax = (String, String, Array(#Syntax))"""
+#Fail = [E](raise = (E) -> Never)
+#Syntax = (String, String, Array[#Syntax])"""
 
 let private numeric = "(Int, Int) -> Int & (Float, Float) -> Float"
 let private comparison = "(Int, Int) -> Bool & (Float, Float) -> Bool"
@@ -1430,7 +1573,7 @@ let private operators =
       yield "%neg", "(Int) -> Int & (Float) -> Float"
       yield "panic", "(String) -> Never"
       // Templates build the arrays of their syntax with it [7.2].
-      yield "%array", "[A](..A) -> Array(A)" ]
+      yield "%array", "[A](..A) -> Array[A]" ]
 
 /// Checks the prelude and returns the outermost scope.
 let prelude (checker: Checker) (statements: Stmt list) : Env =

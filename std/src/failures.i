@@ -57,13 +57,13 @@ public static R Protect<R>(Func<R> body, Action cleanup)
 
 --- i
 // Calls the '#Fail' service of the caller, which does not return.
-raise = [E](error : E) <- (fail : #Fail(E)) { fail.raise(error) }
+raise = [E](error : E) <- (fail : #Fail[E]) { fail.raise(error) }
 
 // Runs 'body'. The result is '#Ok' with its value, or '#Error' with what it raised.
-catch = [A, E, N](body : () <- (..N, #Fail(E)) -> A) -> #Ok(A) | #Error(E) {
+catch = [A, E, N](body : () <- (..N, #Fail[E]) -> A) -> #Ok[A] | #Error[E] {
 	escape(
-		(exit : (E) -> Never) -> #Ok(A) | #Error(E) { #Ok(body() <- (#Fail(raise = exit))) },
-		(error : E) -> #Ok(A) | #Error(E) { #Error(error) })
+		(exit : (E) -> Never) -> #Ok[A] | #Error[E] { #Ok(body() <- (#Fail(raise = exit))) },
+		(error : E) -> #Ok[A] | #Error[E] { #Error(error) })
 }
 
 // Runs 'cleanup' after 'body', whether 'body' returns or raises. The result is that of 'body'. It is how a resource is
