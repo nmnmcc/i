@@ -106,7 +106,8 @@ let rec private mentions (TypeX(_, t)) (parameters: string list) : bool =
     | TGeneric(_, body) -> mentions body parameters
     | TApply(target, arguments) -> target :: arguments |> List.exists (fun a -> mentions a parameters)
     | TForeign _
-    | TLiteral _ -> false
+    | TLiteral _
+    | THole -> false
 
 /// The type of a branch body and what it requires.
 type private Outcome = Ty * Need
@@ -142,6 +143,7 @@ type Checker(algebra: Algebra, facts: Facts) =
         match node with
         | TGroup t -> x.Type(t, env)
         | TLiteral value -> Constant value
+        | THole -> fail "4.10" p "'_' leaves a type argument of a function to be determined, so it is not a type."
         | TForeign name ->
             if (Interop.findType name).IsNone then fail "6.3" p $"The .NET type '{name}' was not found."
             Foreign name
@@ -290,6 +292,11 @@ type Checker(algebra: Algebra, facts: Facts) =
             elif arguments.Length = declared.Length then declared
             else
                 fail rule p $"There are {declared.Length} type parameters, but {arguments.Length} arguments."
+        // A parameter for which '_' stands stays generic.
+        let given, arguments =
+            List.zip given arguments
+            |> List.filter (fun (_, TypeX(_, node)) -> not node.IsTHole)
+            |> List.unzip
         let solution = x.Solution(given, x.TypeArguments(given, arguments, env))
         let rest = parameters |> List.filter (fun v -> not (List.contains v given))
         FunctionType(rest, arrows |> List.map (algebra.SubstArrow solution))
@@ -1763,7 +1770,8 @@ type Checker(algebra: Algebra, facts: Facts) =
                 | TGeneric(names, t) -> scan (names @ bound) t
                 | TApply(t, arguments) -> List.iter (scan bound) (t :: arguments)
                 | TForeign _
-                | TLiteral _ -> ()
+                | TLiteral _
+                | THole -> ()
             scan parameters body
         let order = groups [ for _, _, name, _, _ in parts -> name ] (fun n -> [ for target, _, _ in references[n] -> target ])
         for group in order do

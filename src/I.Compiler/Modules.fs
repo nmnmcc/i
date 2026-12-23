@@ -66,6 +66,7 @@ let rec private typeX (scope: Scope) (TypeX(p, node)) : TypeX =
         | TGroup t -> TGroup(go t)
         | TForeign name -> TForeign name
         | TLiteral value -> TLiteral value
+        | THole -> THole
         | TFn arrows ->
             TFn
                 [ for a in arrows ->

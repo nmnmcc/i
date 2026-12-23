@@ -104,6 +104,8 @@ and TypeNode =
     | TGroup of TypeX
     /// A .NET type [6.3].
     | TForeign of string
+    /// '_' among the type arguments of a function: the parameter is left to be determined [4.10].
+    | THole
 
 and Arrow =
     { Input: TypeX

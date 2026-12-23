@@ -168,7 +168,7 @@ concat      = sum *( "<>" sum )
 sum         = product *( ( "+" / "-" ) product )
 product     = negation *( ( "*" / "/" / "%" ) negation )
 negation    = "-" negation / postfix
-postfix     = primary *( set / type-arguments / "." ( name / int ) )
+postfix     = primary *( set / function-arguments / "." ( name / int ) )
 primary     = int / float / string / name / type-name / set / block / function
             / invocation / "`" primary / "~" postfix
 invocation  = "@" [ name "." ] name "(" list-of-expression ")"
@@ -177,12 +177,14 @@ item        = expression / name "=" expression / ".." expression
 function    = [ type-params ] branch *( "&" branch )
 type-params = "[" up-name *( "," up-name ) [ "," ] "]"
 type-arguments = "[" list-of-type "]"       ; at least one
+function-arguments = "[" list-of-function-argument "]"
+function-argument  = type / "_"
 branch      = "(" list-of-pattern-item [ "?" expression ] ")"
               [ "<-" "(" list-of-service ")" ] [ "->" result-type ] block
 service     = name ":" type
 ```
 
-A line break MUST NOT precede the `(` of `set` or the `[` of `type-arguments` in `postfix`.
+A line break MUST NOT precede the `(` of `set` or the `[` of `function-arguments` in `postfix`.
 
 `-` before a number literal makes a negative literal, so `-1` is a literal as `1` is.
 
@@ -589,7 +591,8 @@ checked again by Section 4.11 fail with the literal type. Otherwise the literal 
 
 **Written type arguments.** `f[T, ...]` is the generic function `f` with `T, ...` for its type parameters, in the
 order in which they are declared. The function can be written in place. All declared parameters MUST be given, each
-as a type, or, for a parameter that is used in `..N`, like a list of needs. A function that a region exports can have
+as a type, or, for a parameter that is used in `..N`, like a list of needs, or as `_`, which leaves the parameter to
+be determined, as in `arrays.map[_, String](...)`. `_` is written only in the type arguments of a function. A function that a region exports can have
 a parameter that no code declares (Section 6.4); it stays generic.
 
 **Order of checking arguments** (the evaluation order remains the written order): first the `..e` items, then the
@@ -1051,7 +1054,7 @@ concat        = sum *( "<>" sum )
 sum           = product *( ( "+" / "-" ) product )
 product       = negation *( ( "*" / "/" / "%" ) negation )
 negation      = "-" negation / postfix
-postfix       = primary *( set / type-arguments / "." ( name / int ) )
+postfix       = primary *( set / function-arguments / "." ( name / int ) )
 primary       = int / float / string / name / type-name / set / block / function
               / invocation / "`" primary / "~" postfix
 invocation    = "@" [ name "." ] name "(" list-of-expression ")"
@@ -1060,6 +1063,8 @@ item          = expression / name "=" expression / ".." expression
 function      = [ type-params ] branch *( "&" branch )
 type-params   = "[" up-name *( "," up-name ) [ "," ] "]"
 type-arguments = "[" list-of-type "]"
+function-arguments = "[" list-of-function-argument "]"
+function-argument  = type / "_"
 branch        = "(" list-of-pattern-item [ "?" expression ] ")"
                 [ "<-" "(" list-of-service ")" ] [ "->" result-type ] block
 service       = name ":" type

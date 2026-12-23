@@ -1326,3 +1326,19 @@ main = () {
     expect(join(separator = "+", "x", "y") == "x+y")
     expect(join("x", "y", separator = "+") == "x+y")
 }
+== 4.10 ok A type argument can be left to be determined
+pair = [A, B](a : A, b : B) { (a, b) }
+x = pair[_, String](1, "two")
+half = pair[Int, _]
+y = half(1, 2.5)
+texts = arrays.map[_, String](arrays.of(1), (n) { show(n) })
+//: x : (1, String)
+//: y : (Int, 2.5)
+//: texts : Array[String]
+//: half : [B](a : Int, b : B) -> (Int, B)
+== 4.10 err=4.5 The arguments that are written still apply with '_'
+pair = [A, B](a : A, b : B) { (a, b) }
+x = pair[_, String](1, 2)
+== 3.5 err '_' is not a type argument of a type
+#Box = [A](A)
+open = (b : #Box[_]) { b }

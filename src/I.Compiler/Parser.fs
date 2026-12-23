@@ -360,11 +360,17 @@ let private inputType: P<TypeX> =
 let private qualifier = attempt (lowerName .>> sym ".")
 
 /// [T, U] after a type or a function, on the same line.
-let private typeArguments: P<TypeX list> =
-    position .>> sameLine .>> sym "[" .>>. items "]" typeSyntax
+let private typeArgumentsOf (argument: P<TypeX>) : P<TypeX list> =
+    position .>> sameLine .>> sym "[" .>>. items "]" argument
     >>= fun (p, arguments) ->
         if arguments.IsEmpty then reject "3.5" p "A type argument list cannot be empty."
         else preturn arguments
+
+let private typeArguments = typeArgumentsOf typeSyntax
+
+/// The type arguments of a function, where '_' leaves one to be determined [4.10].
+let private functionArguments =
+    typeArgumentsOf ((position .>> wildcard |>> fun p -> TypeX(p, THole)) <|> typeSyntax)
 
 /// A .NET type [6.3]: a name with '.', which starts with an uppercase letter. The names of modules do not.
 let private dotNetType: P<TypeX> =
@@ -650,7 +656,7 @@ postfixRef.Value <-
                     | _ -> reject "3.5" p "Expected a key after '.'."
         token false true read
     let key = (lowerName <|> typeName |>> KLab) <|> index <?> "a key"
-    let instantiate = position .>>. typeArguments
+    let instantiate = position .>>. functionArguments
     let suffix =
         (call |>> fun (p, arguments) e -> Expr(p, Call(e, arguments)))
         <|> (instantiate |>> fun (p, arguments) e -> Expr(p, Instantiate(e, arguments)))
