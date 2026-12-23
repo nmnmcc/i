@@ -8,7 +8,9 @@
     <PackageVersion Include="FSharp.Compiler.Service" Version="43.13.101" />
     <PackageVersion Include="FSharp.Core" Version="11.0.101" />
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.9.0" />
+    <PackageVersion Include="Microsoft.CodeAnalysis.CSharp.Features" Version="5.9.0" />
     <PackageVersion Include="Microsoft.ILVerification" Version="11.0.1" />
+    <PackageVersion Include="StreamJsonRpc" Version="2.26.154" />
     <PackageVersion Include="Tomlyn" Version="2.11.6" />
     <PackageVersion Include="xunit.v3" Version="4.0.4" />
   </ItemGroup>

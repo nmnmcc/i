@@ -1,0 +1,47 @@
+{
+  "name": "i-language",
+  "displayName": "i",
+  "description": "Language support for i, with C#, F#, and HTML in foreign regions.",
+  "version": "0.1.0",
+  "publisher": "nmnmcc",
+  "license": "GPL-3.0-or-later",
+  "repository": { "type": "git", "url": "https://github.com/nmnmcc/i.git" },
+  "engines": { "vscode": "^1.90.0" },
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Only highlighting is available. The language server runs macros and plug-ins of the code that it checks."
+    }
+  },
+  "contributes": {
+    "languages": [
+      { "id": "i", "aliases": ["i"], "extensions": [".i"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      {
+        "language": "i",
+        "scopeName": "source.i",
+        "path": "./syntaxes/i.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.block.csharp": "csharp",
+          "meta.embedded.block.fsharp": "fsharp",
+          "meta.embedded.block.html": "html"
+        }
+      }
+    ],
+    "configuration": {
+      "title": "i",
+      "properties": {
+        "i.server.command": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": ["i", "lsp"],
+          "scope": "machine",
+          "markdownDescription": "The command that starts the language server, such as `[\"dotnet\", \"/path/to/i.dll\", \"lsp\"]`."
+        }
+      }
+    }
+  },
+  "dependencies": { "vscode-languageclient": "^9.0.1" }
+}

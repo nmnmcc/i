@@ -48,12 +48,31 @@ type ILanguage =
     /// the region with 'RegionError'.
     abstract Compile: region: Region * imports: ImportedFunction list * references: string list -> Compiled
 
+type Completion =
+    { Label: string
+      /// 'function', 'value', 'type', 'member', or 'keyword'.
+      Kind: string }
+
+type Target =
+    /// A line and column in the file of the region.
+    | InRegion of line: int * column: int
+    /// A definition that the region imports.
+    | Imported of name: string
+
+/// What an editor needs in a region. A language implements it to support editors. Lines and columns are those of the
+/// file, and start at 1.
+type ILanguageService =
+    abstract Complete: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> Completion list
+    abstract Hover: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> string option
+    abstract Definition: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> Target option
+
 /// The languages of regions, and the assemblies that they generate.
 [<AbstractClass; Sealed>]
 type Languages private () =
     static let languages = Dictionary<string, ILanguage>(StringComparer.Ordinal)
     static let images = Dictionary<string, byte[]>()
     static let loaded = Dictionary<string, Assembly>()
+    static let imported = Dictionary<struct (string * int), ImportedFunction list>()
 
     static do
         AssemblyLoadContext.Default.add_Resolving (fun _ name ->
@@ -70,7 +89,17 @@ type Languages private () =
             if typeof<ILanguage>.IsAssignableFrom t && not t.IsAbstract then
                 Languages.Register(nonNull (Activator.CreateInstance t) :?> ILanguage)
 
-    static member internal Find(name: string) =
+    static member internal Record(region: Region, imports: ImportedFunction list) =
+        lock imported (fun () -> imported[struct (region.Path, region.Line)] <- imports)
+
+    /// The imports of a region when its program was last compiled.
+    static member ImportsOf(region: Region) : ImportedFunction list =
+        lock imported (fun () ->
+            match imported.TryGetValue(struct (region.Path, region.Line)) with
+            | true, imports -> imports
+            | _ -> [])
+
+    static member Find(name: string) =
         lock languages (fun () ->
             match languages.TryGetValue name with
             | true, language -> Some language

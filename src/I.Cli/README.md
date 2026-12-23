@@ -33,6 +33,13 @@ In a project, `build` and `run` use MSBuild, so that NuGet restores the packages
 `obj/<name>.iproj` from `i.toml`; its `CoreCompile` target calls the compiler. Do not edit the generated file. This
 requires the .NET SDK, which `i` does not install. A single file is compiled without MSBuild.
 
+## The language server
+
+`i lsp` serves editors with the Language Server Protocol on standard input and output.
+[`LanguageServer.fs`](LanguageServer.fs) checks the program on every change. In i code it answers from the compiler;
+in a region it asks the language of the region through `ILanguageService`. It reports one error at a time, because the
+compiler stops at the first.
+
 ## Commands are prefixes of one pipeline
 
 | Command | Parse | Expand | Check | Emit | Run |

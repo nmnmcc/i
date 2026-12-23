@@ -47,6 +47,7 @@ Run the tests with `dotnet test`.
 | [`examples/`](examples) | the language by example |
 | [`SPEC.md`](SPEC.md) | the specification |
 | [`src/README.md`](src/README.md) | how the implementation works, written to be learned from |
+| [`editors/vscode`](editors/vscode) | the Visual Studio Code extension, a client of `i lsp` |
 | [`AGENTS.md`](AGENTS.md) | how to contribute |
 
 ## Limitations

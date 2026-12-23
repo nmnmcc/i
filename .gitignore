@@ -19,3 +19,4 @@ TestResults/
 
 # i build output
 out/
+node_modules/

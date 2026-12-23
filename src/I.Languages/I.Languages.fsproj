@@ -7,6 +7,7 @@
   <ItemGroup>
     <PackageReference Include="FSharp.Compiler.Service" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Features" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../I.Compiler/I.Compiler.fsproj" />

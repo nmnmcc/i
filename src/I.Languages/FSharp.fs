@@ -8,6 +8,9 @@ open System.IO
 open System.Text
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Diagnostics
+open FSharp.Compiler.EditorServices
+open FSharp.Compiler.Text
+open FSharp.Compiler.Tokenization
 open I.Compiler
 
 module private FSharpSource =
@@ -20,7 +23,9 @@ module private FSharpSource =
             $"global.{name}<{arguments}>"
         else "global." + (nonNull t.FullName).Replace('+', '.')
 
-    let generate (region: Region) (imports: ImportedFunction list) (moduleName: string) : string =
+    /// Returns the source and the number of lines before the region. Editors ask for the source without a line
+    /// directive.
+    let generate (directive: bool) (region: Region) (imports: ImportedFunction list) (moduleName: string) : string * int =
         let source = StringBuilder()
         let line (text: string) = source.Append(text).Append('\n') |> ignore
         line $"module {moduleName}"
@@ -41,9 +46,10 @@ module private FSharpSource =
             let declared = String.Join(", ", [ for n, i in List.indexed imports -> $"a{n}: {delegateType i}" ])
             line $"let iBind ({declared}) ="
             for n in 0 .. imports.Length - 1 do line $"    iImport{n} <- a{n}"
-        line $"# {region.Line} \"{region.Path}\""
+        if directive then line $"# {region.Line} \"{region.Path}\""
+        let before = source.ToString().Split('\n').Length - 1
         line region.Text
-        source.ToString()
+        source.ToString(), before
 
 type FSharp() =
     let checker = lazy FSharpChecker.Create()
@@ -59,7 +65,7 @@ type FSharp() =
             try
                 let source = Path.Combine(directory.FullName, moduleName + ".fs")
                 let output = Path.Combine(directory.FullName, "i.fsharp." + id + ".dll")
-                File.WriteAllText(source, FSharpSource.generate region imports moduleName)
+                File.WriteAllText(source, fst (FSharpSource.generate true region imports moduleName))
                 let arguments =
                     [| yield "fsc.dll"
                        yield "--noframework"
@@ -78,3 +84,74 @@ type FSharp() =
                     raise (RegionError($"{error.ErrorNumberText}: {error.Message.ReplaceLineEndings(String.Empty)}", line, column))
                 | None -> Host.compiled (File.ReadAllBytes output) moduleName imports
             finally directory.Delete(recursive = true)
+
+    /// Checks the source of a region, and passes the results with the line of the cursor in that source.
+    member private _.Edit
+        (
+            region: Region,
+            imports,
+            references,
+            line: int,
+            ask: FSharpParseFileResults -> FSharpCheckFileResults -> int -> string -> 'a
+        ) : 'a option =
+        let text, before = FSharpSource.generate false region imports "Region"
+        let lines = text.Split '\n'
+        let generated = before + line - region.Line
+        if line < region.Line || generated >= lines.Length then None
+        else
+            let file = Path.Combine(Path.GetTempPath(), "i-region.fs")
+            let arguments =
+                [| yield "--noframework"
+                   yield "--target:library"
+                   for path in Host.references references @ [ typeof<list<int>>.Assembly.Location ] -> "-r:" + path
+                   yield file |]
+            let options =
+                { checker.Value.GetProjectOptionsFromCommandLineArgs("region.fsproj", arguments) with
+                    SourceFiles = [| file |] }
+            let parsed, answer =
+                checker.Value.ParseAndCheckFileInProject(file, hash text, SourceText.ofString text, options)
+                |> Async.RunSynchronously
+            match answer with
+            | FSharpCheckFileAnswer.Succeeded checked' -> Some(ask parsed checked' (generated + 1) lines[generated])
+            | FSharpCheckFileAnswer.Aborted -> None
+
+    interface ILanguageService with
+        member this.Complete(region, imports, references, line, column) =
+            this.Edit(region, imports, references, line, fun parsed checked' line text ->
+                let partial = QuickParse.GetPartialLongNameEx(text, min (column - 2) (text.Length - 1))
+                [ for item in checked'.GetDeclarationListInfo(Some parsed, line, text, partial).Items ->
+                    { Label = item.NameInList; Kind = "member" } ])
+            |> Option.defaultValue []
+
+        member this.Hover(region, imports, references, line, column) =
+            this.Edit(region, imports, references, line, fun _ checked' line text ->
+                match QuickParse.GetCompleteIdentifierIsland true text (column - 1) with
+                | None -> None
+                | Some(island, finish, _) ->
+                    let names = List.ofArray (island.Split '.')
+                    let (ToolTipText elements) = checked'.GetToolTip(line, finish, text, names, FSharpTokenTag.Identifier)
+                    let shown =
+                        [ for element in elements do
+                              match element with
+                              | ToolTipElement.Group items ->
+                                  for item in items ->
+                                      item.MainDescription.Text
+                              | _ -> () ]
+                    if shown.IsEmpty then None else Some(String.Join("\n", shown)))
+            |> Option.flatten
+
+        member this.Definition(region, imports, references, line, column) =
+            let _, before = FSharpSource.generate false region imports "Region"
+            this.Edit(region, imports, references, line, fun _ checked' line text ->
+                match QuickParse.GetCompleteIdentifierIsland true text (column - 1) with
+                | None -> None
+                | Some(island, finish, _) ->
+                    let names = List.ofArray (island.Split '.')
+                    match checked'.GetDeclarationLocation(line, finish, text, names) with
+                    | FindDeclResult.DeclFound range when range.StartLine > before ->
+                        Some(InRegion(region.Line + range.StartLine - before - 1, range.StartColumn + 1))
+                    | FindDeclResult.DeclFound _ ->
+                        let name = List.last names
+                        if imports |> List.exists (fun i -> i.Name = name) then Some(Imported name) else None
+                    | _ -> None)
+            |> Option.flatten

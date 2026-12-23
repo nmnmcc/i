@@ -1,0 +1,47 @@
+{
+  "name": "i",
+  "scopeName": "source.i",
+  "patterns": [
+    { "include": "#csharp" },
+    { "include": "#fsharp" },
+    { "include": "#html" },
+    { "include": "#divider" },
+    { "include": "#code" }
+  ],
+  "repository": {
+    "csharp": {
+      "begin": "^(---[ \\t]+C#)(.*)$",
+      "beginCaptures": { "1": { "name": "keyword.control.region.i" } },
+      "end": "(?=^---[ \\t]+\\S)",
+      "contentName": "meta.embedded.block.csharp",
+      "patterns": [{ "include": "source.cs" }]
+    },
+    "fsharp": {
+      "begin": "^(---[ \\t]+F#)(.*)$",
+      "beginCaptures": { "1": { "name": "keyword.control.region.i" } },
+      "end": "(?=^---[ \\t]+\\S)",
+      "contentName": "meta.embedded.block.fsharp",
+      "patterns": [{ "include": "source.fsharp" }]
+    },
+    "html": {
+      "begin": "^(---[ \\t]+HTML)[ \\t]*(\\S*).*$",
+      "beginCaptures": { "1": { "name": "keyword.control.region.i" }, "2": { "name": "entity.name.function.i" } },
+      "end": "(?=^---[ \\t]+\\S)",
+      "contentName": "meta.embedded.block.html",
+      "patterns": [{ "include": "text.html.basic" }]
+    },
+    "divider": { "match": "^---[ \\t]+\\S+.*$", "name": "keyword.control.region.i" },
+    "code": {
+      "patterns": [
+        { "match": "//.*$", "name": "comment.line.double-slash.i" },
+        { "begin": "\"", "end": "\"|$", "name": "string.quoted.double.i", "patterns": [{ "match": "\\\\(u\\{[0-9A-Fa-f]{1,6}\\}|.)", "name": "constant.character.escape.i" }] },
+        { "match": "\\b\\d+(\\.\\d+(e-?\\d+)?)?\\b", "name": "constant.numeric.i" },
+        { "match": "#[A-Z][A-Za-z0-9_]*", "name": "entity.name.type.class.i" },
+        { "match": "\\b[A-Z][A-Za-z0-9_]*", "name": "support.type.i" },
+        { "match": "@[a-z][A-Za-z0-9_]*", "name": "entity.name.function.macro.i" },
+        { "match": "^\\s*([a-z][A-Za-z0-9_]*)(?=\\s*[:=](?!=))", "captures": { "1": { "name": "entity.name.function.i" } } },
+        { "match": "->|<-|\\|>|==|!=|<=|>=|&&|\\|\\||<>|\\.\\.|[=&|?~`+\\-*/%<>]", "name": "keyword.operator.i" }
+      ]
+    }
+  }
+}

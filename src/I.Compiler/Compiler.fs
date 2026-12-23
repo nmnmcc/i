@@ -202,6 +202,7 @@ let private weave
                                           yield { Name = source; Parameters = parameters; Result = result }, target
                                       | None -> ()
                                   | None -> () ]
+                Languages.Record(region, List.map fst imports)
                 let compiled =
                     try language.Compile(region, List.map fst imports, references) with
                     | RegionError(message, line, column) ->

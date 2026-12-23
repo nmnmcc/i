@@ -42,6 +42,7 @@ type private Arguments =
     | [<CliPrefix(CliPrefix.None)>] Build of ParseResults<BuildArguments>
     | [<CliPrefix(CliPrefix.None)>] Check of ParseResults<SourceArguments>
     | [<CliPrefix(CliPrefix.None)>] Types of ParseResults<SourceArguments>
+    | [<CliPrefix(CliPrefix.None)>] Lsp
 
     interface IArgParserTemplate with
         member this.Usage =
@@ -50,6 +51,7 @@ type private Arguments =
             | Build _ -> "Compile a program to an assembly."
             | Check _ -> "Check a program without generating output."
             | Types _ -> "Display the type of each top-level definition."
+            | Lsp -> "Serve an editor with the Language Server Protocol."
 
 type private Command =
     | Running
@@ -71,6 +73,7 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
           References = a.GetResults <@ SourceArguments.Reference @>
           Languages = a.GetResults <@ SourceArguments.Language @> }
     match arguments.GetSubCommand() with
+    | Lsp -> failwith "The language server has no sources."
     | Run a -> sources Running a
     | Check a -> sources Checking a
     | Types a -> sources ShowingTypes a
@@ -168,7 +171,13 @@ let main argv =
     try
         // Without arguments, display the help.
         let argv = if argv.Length = 0 then [| "--help" |] else argv
-        match invocation (parser.ParseCommandLine(argv, raiseOnUsage = true)) with
+        let parsed = parser.ParseCommandLine(argv, raiseOnUsage = true)
+        if parsed.Contains <@ Lsp @> then
+            Languages.Register(I.Languages.CSharp())
+            Languages.Register(I.Languages.FSharp())
+            LanguageServer.serve ()
+        else
+        match invocation parsed with
         | { Files = _ :: _ :: _ } ->
             eprintfn "error: Specify one file. A program of several files is a project with an 'i.toml' file."
             2
