@@ -507,7 +507,9 @@ subpattern    = [ name "=" ] pattern
 When the input type `T` is known, starting with the first branch:
 
 1. If no value of the remaining type can match the branch and `T` is not empty, the branch is unreachable, which is
-   an error.
+   an error. So is a branch that only repeats earlier ones: its pattern is that of an earlier branch without a guard,
+   or matches nothing outside the types that earlier patterns without a guard name. This finds a repeated branch also
+   where `Any` or a base type remains, from which one type or value takes nothing away.
 2. The names are given their types by Section 4.8, and the guard and the block are checked. A guard MUST fit
    `Bool`.
 3. The pattern of a branch without a guard is removed from the remaining type.
@@ -840,6 +842,7 @@ Values that cross to .NET have these types:
 | `()` as a result | `void` |
 | `Array[T]` | `T[]`, copied in both directions |
 | a .NET type (Section 6.3) | that type |
+| `Any` | `object`: a value of i crosses unchanged, and a value from .NET is converted as a value of its class is |
 | a type parameter of an exported function (Section 6.4) | a type parameter of the method |
 
 Other integer types, `Single`, and generic types have no i equivalent.

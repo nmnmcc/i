@@ -1375,3 +1375,33 @@ x = pair[_, String](1, 2)
 == 3.5 err '_' is not a type argument of a type
 #Box = [A](A)
 open = (b : #Box[_]) { b }
+== 4.7 err A branch repeats an earlier one where 'Any' remains
+f = (a : Any) { a |> (x : Int) { 1 } & (x : Int) { 2 } & (x) { 3 } }
+== 4.7 err A literal is repeated where its base type remains
+f = (s : String) { s |> ("a") { 1 } & ("a") { 2 } & (_) { 3 } }
+== 4.7 err A literal is already taken by a type that an earlier branch names
+f = (a : Any) { a |> (x : Int) { 1 } & (0) { 2 } & (x) { 3 } }
+== 4.7 ok A branch that takes more than the earlier ones is reachable where 'Any' remains
+f = (a : Any) { a |> (0) { "zero" } & (n : Int) { "int" } & (x : Int | String) { "text" } & (_) { "other" } }
+expect = (#True()) { () } & (#False()) { panic("wrong") }
+main = () {
+    expect(f(0) == "zero")
+    expect(f(5) == "int")
+    expect(f("s") == "text")
+    expect(f(1.5) == "other")
+}
+== 6.2 ok 'object' of .NET is 'Any'
+--- C#
+public static string Kind(object value) => value.GetType().Name;
+public static object Count(params object[] items) => items.Length;
+public static object Words() => new[] { "a", "b" };
+--- i
+expect = (#True()) { () } & (#False()) { panic("wrong") }
+//: kind : (value : Any) -> String
+//: count : (..Any) -> Any
+main = () {
+    expect(kind(1) == "Int64")
+    expect(kind("a") == "String")
+    expect(show(count(1, "two", #True())) == "3")
+    words() |> (found : Array[String]) { expect(arrays.length(found) == 2) } & (_) { panic("not an array") }
+}

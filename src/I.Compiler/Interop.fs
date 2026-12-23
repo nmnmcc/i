@@ -41,6 +41,8 @@ type Shape =
     | SRecord of string
     /// A type parameter of an exported method.
     | SParam of string
+    /// 'Any', which is 'object'.
+    | SAny
 
 /// A static method of a foreign region.
 type Method =
@@ -111,6 +113,7 @@ let rec marshal (shape: Shape) (clr: Type) : Marshal option =
     | SString when clr = typeof<string> -> Some MString
     | SBool when clr = typeof<bool> -> Some MBoolean
     | SUnit when clr = typeof<Void> -> Some MUnit
+    | SAny when clr = typeof<obj> -> Some(MObject clr)
     // A generic method is instantiated with 'Object', which is what an i value is.
     | SParam _ when clr = typeof<obj> -> Some(MOpaque clr)
     | SArray(SParam _) when clr = typeof<obj[]> -> Some(MOpaque clr)
@@ -149,6 +152,7 @@ let rec shapeOf (clr: Type) : Shape option =
     elif clr = typeof<double> then Some SFloat
     elif clr = typeof<string> then Some SString
     elif clr = typeof<bool> then Some SBool
+    elif clr = typeof<obj> then Some SAny
     elif (Records.tryFind clr).IsSome then Some(SRecord (Records.tryFind clr).Value.Name)
     elif clr = typeof<Void> then Some SUnit
     elif clr.IsGenericParameter then Some(SParam clr.Name)
@@ -176,6 +180,7 @@ let rec clrType (shape: Shape) : Type option =
         | SFunction _ -> None
         | _ -> clrType element |> Option.map (fun t -> t.MakeArrayType())
     | SForeign name -> findType name
+    | SAny -> Some typeof<obj>
     // The caller declares the class of a nominal type.
     | SRecord _
     | SParam _ -> None

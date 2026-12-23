@@ -869,15 +869,55 @@ type Checker(algebra: Algebra, facts: Facts) =
         | _ -> ()
         defaultArg written t, merge need m (Ast.exprPos branch.Body)
 
+    /// The set of the values that a pattern matches, whatever reaches it, if a type can say it.
+    member private x.Extent(p: Pat) : Ty option =
+        match p.Shape with
+        | Name _
+        | Wildcard -> Some Top
+        | Literal l -> Some(Constant l)
+        | Annotated(_, t) -> Some t
+        | Fields(_, _, true, _) -> None
+        | Fields(d, subs, false, rest) ->
+            let sorted = subs |> List.sortBy fst
+            let parts = [ for _, q in sorted -> x.Extent q ]
+            if List.exists Option.isNone parts then None
+            else
+                let keys, parts = List.map fst sorted, List.map Option.get parts
+                match rest with
+                | None -> Some(Con(d, keys, parts))
+                | Some { Shape = Annotated(_, element) } -> Some(algebra.VariadicOf(keys, parts, element))
+                | Some _ -> Some(algebra.VariadicOf(keys, parts, Top))
+
+    /// Whether a set of values is written with literals only, at every key.
+    member private x.IsLiteral(extent: Ty) : bool =
+        match extent with
+        | Constant _ -> true
+        | Con(_, _ :: _, parts) -> List.forall x.IsLiteral parts
+        | _ -> false
+
     /// Checks branches whose input type is known, and removes what each one handles [4.7].
     member private x.Cases(branches: Branch list, input: Ty, env: Env, hint: Ty option, pos: Pos) : Outcome =
         let mutable rest = input
+        // What earlier branches certainly take. 'Any' and base types lose nothing when one value or one type of
+        // them is taken, so what remains cannot tell that a branch takes it again. Patterns of literals, of which a
+        // function can have very many, are only compared with each other.
+        let seen = HashSet<Ty>()
+        let mutable handled = never
         let outputs = List<Ty>()
         let mutable need = noNeed
         for branch, p in List.zip branches (x.Branches(branches, env)) do
             x.Reaches(p, input)
             let bindings = Dictionary<string, Ty>()
-            if x.CanMatch(p, rest) then x.Bind(p, rest, bindings)
+            let extent = x.Extent p
+            // A branch with a default also takes sets that have fewer keys.
+            let taken =
+                final
+                && p.Parameters |> List.forall (fun q -> not q.Optional)
+                && extent
+                   |> Option.exists (fun e ->
+                       seen.Contains e
+                       || not (algebra.IsEmpty handled || algebra.IsEmpty e) && algebra.Fits(e, handled))
+            if not taken && x.CanMatch(p, rest) then x.Bind(p, rest, bindings)
             else
                 if final && not (algebra.IsEmpty input) then
                     // A value in parentheses is often meant to be the value itself.
@@ -892,7 +932,10 @@ type Checker(algebra: Algebra, facts: Facts) =
             let t, m = x.Body(branch, bindings, env, hint)
             outputs.Add t
             need <- merge need m pos
-            if branch.Guard.IsNone then rest <- x.Minus(rest, p)
+            if branch.Guard.IsNone then
+                rest <- x.Minus(rest, p)
+                for e in Option.toList extent do
+                    if seen.Add e && not (x.IsLiteral e) then handled <- algebra.Extend(handled, e)
         if not (algebra.IsEmpty rest) then
             fail "4.7" pos $"The patterns are not exhaustive. Missing: {x.ShowMissing(rest, 3)}."
         algebra.UnionOf(List.ofSeq outputs), need
@@ -1397,6 +1440,7 @@ type Checker(algebra: Algebra, facts: Facts) =
     member private x.ShapeOf(t: Ty, env: Env option, pos: Pos) : Interop.Shape =
         let unsupported () = fail "6.2" pos $"{show t} has no .NET equivalent."
         match algebra.Members t with
+        | [ Top ] -> Interop.SAny
         | [ Atom "Int" ] -> Interop.SInt
         | [ Atom "Float" ] -> Interop.SFloat
         | [ Atom "String" ] -> Interop.SString
@@ -1431,6 +1475,7 @@ type Checker(algebra: Algebra, facts: Facts) =
         | Interop.SUnit -> unitType
         | Interop.SArray e -> ArrayOf(x.TypeOfShape(e, env, parameters))
         | Interop.SParam name -> TVar parameters[name]
+        | Interop.SAny -> Top
         | Interop.SForeign name -> Foreign name
         | Interop.SRecord name ->
             match env.TryType name with
