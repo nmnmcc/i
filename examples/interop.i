@@ -1,23 +1,32 @@
-// .NET members are bound by name. The written type selects the overload.
+// .NET is reached through foreign regions. Their public methods are names of the program.
 
-sqrt : (Float) -> Float = @extern("System.Math.Sqrt")
-max : (Int, Int) -> Int = @extern("System.Math.Max")
-pi : () -> Float = @extern("System.Math.PI")
-upper : (String) -> String = @extern("System.String.ToUpperInvariant")
-split : (String, String) -> Array(String) = @extern("System.Text.RegularExpressions.Regex.Split")
-join : (String, Array(String)) -> String = @extern("System.String.Join")
+--- C#
+using System;
+using System.Text;
+using System.Text.RegularExpressions;
 
-// A .NET type.
-StringBuilder = "System.Text.StringBuilder"
-builder : () -> StringBuilder = @extern("new System.Text.StringBuilder")
-append : (StringBuilder, String) -> StringBuilder = @extern("System.Text.StringBuilder.Append")
-contents : (StringBuilder) -> String = @extern("System.Text.StringBuilder.ToString")
+public static double Sqrt(double x) => Math.Sqrt(x);
+public static long Max(long a, long b) => Math.Max(a, b);
+public static double Pi() => Math.PI;
+public static string Upper(string s) => s.ToUpperInvariant();
+public static string[] Split(string s, string pattern) => Regex.Split(s, pattern);
+public static string Join(string separator, string[] items) => string.Join(separator, items);
 
-// An implementation of a .NET interface.
-Disposable = "System.IDisposable"
-disposable : ((dispose = () -> ())) -> Disposable = @extern("implement System.IDisposable")
-dispose : (Disposable) -> () = @extern("System.IDisposable.Dispose")
+// A .NET type passes through i as it is.
+public static StringBuilder Builder() => new();
+public static StringBuilder Append(StringBuilder b, string s) => b.Append(s);
+public static string Contents(StringBuilder b) => b.ToString();
 
+// An implementation of a .NET interface calls an i function.
+public static IDisposable Disposable(Action dispose) => new Disposer(dispose);
+public static void Dispose(IDisposable d) => d.Dispose();
+
+private sealed class Disposer(Action dispose) : IDisposable
+{
+    public void Dispose() => dispose();
+}
+
+--- i
 main = () {
 	print(show((sqrt(2.0), max(3, 9), pi())))
 	print(upper("interop"))
@@ -25,5 +34,5 @@ main = () {
 	b = builder()
 	_ = append(append(b, "Hello, "), ".NET")
 	print(contents(b))
-	dispose(disposable((dispose = () { print("disposed") })))
+	dispose(disposable(() { print("disposed") }))
 }

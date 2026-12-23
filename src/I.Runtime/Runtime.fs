@@ -224,7 +224,7 @@ type Operations private () =
 
     static member Panic(message: string) : obj = raise (ProgramStoppedException message)
 
-/// Marks a parameter of a method of a foreign region that receives a service of the caller [6.5].
+/// Marks a parameter of a method of a foreign region that receives a service of the caller [6.4].
 [<AttributeUsage(AttributeTargets.Parameter)>]
 type NeedAttribute() =
     inherit Attribute()
@@ -469,6 +469,10 @@ module private Intrinsics =
                 let count = Math.Clamp(integer a[2], 0L, int64 xs.Length - start)
                 boxed (Array.sub xs (int start) (int count)))
             "i.show", define (fun a _ -> boxed (Show.value a[0]))
+            "i.print",
+            define (fun a _ ->
+                Console.WriteLine(a[0] :?> string)
+                Operations.Unit)
             "i.text",
             define (fun a _ -> boxed (String(items a[0] |> Array.map (fun c -> Checked.uint16 (integer c) |> char))))
             "i.code", define (fun a _ -> boxed ((a[0] :?> string) |> Seq.map (fun c -> Operations.Int(int64 c)) |> Seq.toArray))

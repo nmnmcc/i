@@ -143,7 +143,7 @@ let private selfContained (builtins: Set<string>) (statements: Stmt list) : Stmt
 
 let private foreignName = Text.RegularExpressions.Regex("^[a-z][A-Za-z0-9_]*$")
 
-/// Compiles the regions of one file and returns the statements that stand for them [6.5].
+/// Compiles the regions of one file and returns the statements that stand for them [6.4].
 let private weave
     (outer: Stmt list list)
     (expand: Stmt list -> Stmt list)
@@ -170,21 +170,21 @@ let private weave
     for region in regions do
         let pos = { File = file; Line = region.Line - 1; Column = 1 }
         let add (name: string) =
-            if not (foreignName.IsMatch name) then fail "6.5" pos $"'{name}' is not a valid name."
+            if not (foreignName.IsMatch name) then fail "6.4" pos $"'{name}' is not a valid name."
             if names.Contains name then fail "3.10" pos $"'{name}' is defined more than once."
             names.Add name
         let generated =
             match region.Language with
             | "HTML" ->
                 if not (foreignName.IsMatch region.Argument) then
-                    fail "6.5" pos "An HTML region needs a name, as in '--- HTML page'."
+                    fail "6.4" pos "An HTML region needs a name, as in '--- HTML page'."
                 add region.Argument
                 [ Let(pos, Pattern(pos, PName(rename region.Argument)), Expr(pos, Lit(LStr region.Text))) ]
             | name ->
                 let language =
                     match Languages.Find name with
                     | Some l -> l
-                    | None -> fail "6.5" pos $"The language '{name}' is not known."
+                    | None -> fail "6.4" pos $"The language '{name}' is not known."
                 let prefix = previous @ (place own |> List.filter (fun s -> line s < region.Line))
                 let prefix = selfContained (builtinNames ()) prefix
                 let candidates = visible @ [ for n in names -> n, rename n ]
@@ -255,7 +255,7 @@ let private weave
                 let compiled =
                     try language.Compile(region, List.map fst imports, references) with
                     | RegionError(message, line, column) ->
-                        raise (CompileError("6.5", message, Some { File = file; Line = line; Column = column }))
+                        raise (CompileError("6.4", message, Some { File = file; Line = line; Column = column }))
                     | CompileError(rule, message, None) -> raise (CompileError(rule, message, Some pos))
                 [ match compiled.Binder with
                   | Some binder ->

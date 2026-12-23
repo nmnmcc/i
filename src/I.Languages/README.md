@@ -1,6 +1,6 @@
 # I.Languages: C# and F# in foreign regions
 
-A region is the text between two divider lines (Section 6.5 of the [specification](../../SPEC.md)). The compiler
+A region is the text between two divider lines (Section 6.4 of the [specification](../../SPEC.md)). The compiler
 splits files and checks types; a language only turns a region into .NET methods, through `ILanguage` in
 [`Language.fs`](../I.Compiler/Language.fs):
 

@@ -525,64 +525,64 @@ main = () {
 }
 == 5.5 err=5.1 An unhandled failure cannot reach the entry point
 main = () { raise("x") }
-== 6.1 ok A .NET method with a written type
-sqrt : (Float) -> Float = @extern("System.Math.Sqrt")
-main = () { sqrt(4.0) == 2.0 |> (#True()) { () } & (#False()) { panic("sqrt") } }
+== 6.1 ok A runtime intrinsic with a written type
+size : <A>(Array(A)) -> Int = @extern("i.length")
+main = () { size([1, 2]) == 2 |> (#True()) { () } & (#False()) { panic("intrinsic") } }
 == 6.1 err An external definition needs a written type
-sqrt = @extern("System.Math.Sqrt")
-== 6.2 ok Members and arrays
-join : (String, Array(String)) -> String = @extern("System.String.Join")
-length : (String) -> Int = @extern("System.String.Length")
-pi : () -> Float = @extern("System.Math.PI")
+size = @extern("i.length")
+== 6.1 err A .NET member cannot be bound
+sqrt : (Float) -> Float = @extern("System.Math.Sqrt")
+== 6.2 ok Values cross in both directions
+--- C#
+public static string Join(string separator, string[] items) => string.Join(separator, items);
+public static bool Positive(double x) => x > 0;
+--- i
 main = () {
-	(join("-", ["a", "b"]), length("abc"), pi() > 3.0) == ("a-b", 3, #True()) |> (#True()) { () } & (#False()) { panic("members") }
+	(join("-", ["a", "b"]), positive(3.0)) == ("a-b", #True()) |> (#True()) { () } & (#False()) { panic("values") }
 }
-== 6.2 err No member has this type
-sqrt : (String) -> Float = @extern("System.Math.Sqrt")
+== 6.2 err A .NET type without an i equivalent
+--- C#
+public static int Size(string s) => s.Length;
 == 6.3 ok A .NET type
 Builder = "System.Text.StringBuilder"
-create : () -> Builder = @extern("new System.Text.StringBuilder")
-append : (Builder, Int) -> Builder = @extern("System.Text.StringBuilder.Append")
-text_of : (Builder) -> String = @extern("System.Text.StringBuilder.ToString")
-main = () { text_of(append(create(), 7)) == "7" |> (#True()) { () } & (#False()) { panic("builder") } }
+--- C#
+using System.Text;
+public static StringBuilder Create() => new();
+public static StringBuilder Push(StringBuilder b, long n) => b.Append(n);
+public static string Contents(StringBuilder b) => b.ToString();
+--- i
+render = (b : Builder) { contents(push(b, 7)) }
+main = () { render(create()) == "7" |> (#True()) { () } & (#False()) { panic("builder") } }
 == 6.3 err The .NET type does not exist
 Missing = "No.Such.Type"
-== 6.4 ok An implementation of an interface
-Object = "System.Object"
-Comparable = "System.IComparable"
-comparable : ((compareTo = (Object) -> Int)) -> Comparable = @extern("implement System.IComparable")
-main = () {
-	_ = comparable((compareTo = (other) { 0 }))
-	()
-}
-== 6.4 err A method has no implementation
-Comparable = "System.IComparable"
-comparable : (()) -> Comparable = @extern("implement System.IComparable")
-== 6.5 ok A C# region and i call each other
+== 6.4 ok A C# region and i call each other
 twice = (n : Int) { n * 2 }
 --- C#
 public static long Quadruple(long n) => twice(twice(n));
 --- i
 main = () { quadruple(3) == 12 |> (#True()) { () } & (#False()) { panic("region") } }
-== 6.5 ok An F# region and an HTML region
+== 6.4 ok An F# region and an HTML region
 --- F#
 let length (text: string) = int64 text.Length
 --- HTML page
 <p></p>
 --- i
 main = () { length(page) == 7 |> (#True()) { () } & (#False()) { panic("page") } }
-== 6.5 err The language is not known
+== 6.4 err An exported name is not an i name
+--- C#
+public static long _hidden() => 1;
+== 6.4 err The language is not known
 x = 1
 --- COBOL
 MOVE 1 TO X.
-== 6.5 err A region does not compile
+== 6.4 err A region does not compile
 --- C#
 public static long Bad() => "text";
-== 6.5 err=3.11 A value is used above its region
+== 6.4 err=3.11 A value is used above its region
 x = one()
 --- C#
 public static long One() => 1;
-== 6.5 ok A region calls generic functions, functions with needs, and higher-order functions
+== 6.4 ok A region calls generic functions, functions with needs, and higher-order functions
 #Point = (x = Int, y = Int)
 first = <A>(a : A, b : A) { a }
 head = <A>(items : Array(A)) { array.slice(items, 0, 1) }
@@ -602,7 +602,7 @@ main = () {
 	ok = r == (23, "ay", "5 x7 y", 25, #Point(x = 2, y = 1), 3)
 	ok |> (#True()) { () } & (#False()) { panic(show(r)) }
 }
-== 6.5 ok An F# region declares a need
+== 6.4 ok An F# region declares a need
 #Clock2 = (now = () -> Int)
 identity = <A>(a : A) { a }
 --- F#
@@ -612,17 +612,17 @@ main = () {
 	r = read(1) <- (#Clock2(now = () { 2 }))
 	r == 3 |> (#True()) { () } & (#False()) { panic("need") }
 }
-== 6.5 ok A region calls a function that needs a range of services
+== 6.4 ok A region calls a function that needs a range of services
 twice = <N>(f : (Int) <- (..N) -> Int, n : Int) { f(f(n)) }
 --- C#
 public static long Twelve() => twice(n => n * 2, 3);
 --- i
 main = () { twelve() == 12 |> (#True()) { () } & (#False()) { panic("range") } }
-== 6.5 err=6.5 A need of an exported function comes last
+== 6.4 err A need of an exported function comes last
 #Clock = (now = () -> Int)
 --- C#
 public static long Read([Need] Clock clock, long n) => n;
-== 6.5 err=6.5 A need of an exported function is a nominal type
+== 6.4 err A need of an exported function is a nominal type
 --- C#
 public static long Read([Need] long n) => n;
 == 7.1 ok A macro receives syntax and returns syntax

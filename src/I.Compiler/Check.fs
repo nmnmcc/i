@@ -11,7 +11,7 @@ open I.Compiler
 /// The intrinsics of the runtime library that '@extern' can name.
 let intrinsics =
     set [ "i.coroutine"; "i.escape"; "i.map"; "i.fold"; "i.length"; "i.at"; "i.append"; "i.range"; "i.slice"
-          "i.show"; "i.text"; "i.code"; "i.toInt"; "i.toFloat" ]
+          "i.show"; "i.text"; "i.code"; "i.toInt"; "i.toFloat"; "i.print" ]
 
 /// A pattern whose types and constructors are resolved.
 type Pat =
@@ -808,8 +808,8 @@ type Checker(algebra: Algebra, facts: Facts) =
             match algebra.Members a.Input with
             | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) ->
                 [ for p in parts -> x.ShapeOf(p, None, pos) ], x.ShapeOf(a.Output, None, pos)
-            | _ -> fail "6.2" pos "The parameters of an extern function must be positional."
-        | _ -> fail "6.2" pos "An extern member needs one function type without type parameters or requirements."
+            | _ -> fail "6.2" pos "The parameters of a function that crosses to .NET must be positional."
+        | _ -> fail "6.2" pos "A function that crosses to .NET cannot have type parameters or needs."
 
     member private x.TypeOfShape(shape: Interop.Shape, env: Env) : Ty =
         match shape with
@@ -855,34 +855,34 @@ type Checker(algebra: Algebra, facts: Facts) =
                                    let shape = x.ShapeOf(part, None, pos)
                                    match Interop.marshal shape field.FieldType, Interop.marshalFrom shape field.FieldType with
                                    | Some toClr, Some fromClr -> yield key, field, toClr, fromClr
-                                   | _ -> fail "6.5" pos $"'{field.Name}' has no .NET equivalent." ])
-                    | _ -> fail "6.5" pos $"'{record.Name}' is not data."
-                | _ -> fail "6.5" pos $"The type '{clr.Name}' is not in scope."
+                                   | _ -> fail "6.4" pos $"'{field.Name}' has no .NET equivalent." ])
+                    | _ -> fail "6.4" pos $"'{record.Name}' is not data."
+                | _ -> fail "6.4" pos $"The type '{clr.Name}' is not in scope."
             | _ -> ()
 
-    /// The type of a method of a foreign region follows from its signature [6.5].
+    /// The type of a method of a foreign region follows from its signature [6.4].
     member private x.ForeignMethod(e: Expr, method': Reflection.MethodInfo, env: Env, pos: Pos) : Ty =
         let shape (t: Type) =
             match Interop.shapeOf t with
             | Some s ->
                 x.UseClasses(t, env, pos)
                 s
-            | None -> fail "6.5" pos $"'{method'.Name}' uses the .NET type '{t.Name}', which has no i equivalent."
+            | None -> fail "6.2" pos $"'{method'.Name}' uses the .NET type '{t.Name}', which has no i equivalent."
         let parameters = List.ofArray (method'.GetParameters())
         let isNeed (p: Reflection.ParameterInfo) = p.IsDefined(typeof<I.Runtime.NeedAttribute>, false)
         let needs, arguments = parameters |> List.partition isNeed
-        if parameters <> arguments @ needs then fail "6.5" pos $"The needs of '{method'.Name}' must be its last parameters."
+        if parameters <> arguments @ needs then fail "6.4" pos $"The needs of '{method'.Name}' must be its last parameters."
         let arguments = [ for p in arguments -> shape p.ParameterType ]
         let result = shape method'.ReturnType
         let services =
             [ for p in needs do
                   match shape p.ParameterType with
                   | Interop.SRecord _ -> yield fst facts.Records[p.ParameterType], p.ParameterType
-                  | _ -> fail "6.5" pos $"The need '{p.Name}' of '{method'.Name}' must be a nominal type." ]
+                  | _ -> fail "6.4" pos $"The need '{p.Name}' of '{method'.Name}' must be a nominal type." ]
         if (List.distinctBy fst services).Length < services.Length then fail "4.6" pos "A service is listed twice."
         match Interop.foreign method' arguments (List.map snd services) result with
         | Some binding -> facts.Externs[e] <- binding
-        | None -> fail "6.5" pos $"'{method'.Name}' has a signature that i cannot call."
+        | None -> fail "6.4" pos $"'{method'.Name}' has a signature that i cannot call."
         match x.TypeOfShape(Interop.SFunction(arguments, result), env) with
         | FunctionType(bound, [ signature ]) ->
             let need = needOf [ for d, _ in services -> d, App(d, []) ] Set.empty
@@ -906,7 +906,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                   let convert (find: Interop.Shape -> Type -> Interop.Marshal option) (clr: Type) =
                       match Interop.shapeOf clr |> Option.bind (fun s -> find s clr) with
                       | Some m -> m
-                      | None -> fail "6.5" pos $"A region cannot receive the .NET type '{clr.Name}'."
+                      | None -> fail "6.4" pos $"A region cannot receive the .NET type '{clr.Name}'."
                   yield
                       Interop.MFunction(
                           delegate',
@@ -965,40 +965,14 @@ type Checker(algebra: Algebra, facts: Facts) =
             | _ -> None
         with CompileError _ -> None
 
-    /// The type of an extern is the written type [6.1].
+    /// The type of an intrinsic is the written type [6.1].
     member private x.Extern(e: Expr, target: string, hint: Ty option, pos: Pos) : Ty =
         let written =
             match hint with
             | Some t when not (hasFlexible t) -> t
-            | _ -> fail "6.1" pos "'@extern' needs a written type, as in 'name : Type = @extern(\"...\")'."
-        let binding =
-            if target.StartsWith("i.", StringComparison.Ordinal) then
-                if not (intrinsics.Contains target) then fail "6.1" pos $"'{target}' is not a runtime intrinsic."
-                Interop.Intrinsic target
-            elif target.StartsWith("implement ", StringComparison.Ordinal) then
-                let malformed () =
-                    fail "6.4" pos "An implementation needs the type '((label = function, ...)) -> Interface'."
-                match algebra.Members written with
-                | [ FunctionType([], [ a ]) ] ->
-                    match algebra.Members a.Input, algebra.Members a.Output with
-                    | [ Con(None, [ KPos 0 ], [ record ]) ], [ Foreign name ] when name = target.Substring 10 ->
-                        match algebra.Members record with
-                        | [ Con(None, keys, parts) ] ->
-                            let methods =
-                                [ for k, part in List.zip keys parts do
-                                      match k with
-                                      | KLab label ->
-                                          let arguments, result = x.Signature(part, pos)
-                                          yield label, arguments, result
-                                      | KPos _ -> malformed () ]
-                            Interop.implement name methods
-                        | _ -> malformed ()
-                    | _ -> malformed ()
-                | _ -> malformed ()
-            else
-                let arguments, result = x.Signature(written, pos)
-                Interop.bind target arguments result
-        facts.Externs[e] <- binding
+            | _ -> fail "6.1" pos "'@extern' needs a written type, as in 'name : Type = @extern(\"i.name\")'."
+        if not (intrinsics.Contains target) then fail "6.1" pos $"'{target}' is not a runtime intrinsic."
+        facts.Externs[e] <- Interop.Intrinsic target
         written
 
     // ---- blocks [3.10] [3.11] [4.11] [4.12] ----

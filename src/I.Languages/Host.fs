@@ -38,7 +38,7 @@ let compiled (image: byte[]) (typeName: string) (imports: ImportedFunction list)
     let exports =
         [ for m in methods do
               if m.IsGenericMethodDefinition then
-                  failHere "6.5" $"'{m.Name}' is generic. State the types of its parameters."
+                  failHere "6.4" $"'{m.Name}' is generic. State the types of its parameters."
               let name = string (Char.ToLowerInvariant m.Name[0]) + m.Name.Substring 1
               yield Function(name, m) ]
     { Exports = exports

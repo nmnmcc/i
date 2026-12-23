@@ -8,7 +8,7 @@
 | [`Project.fs`](Project.fs) | reading `i.toml` |
 | [`Language.fs`](Language.fs) | foreign regions and the interface of their languages |
 | [`Types.fs`](Types.fs) | the algebra of types |
-| [`Interop.fs`](Interop.fs) | finding .NET members |
+| [`Interop.fs`](Interop.fs) | conversions between i types and .NET types |
 | [`Check.fs`](Check.fs) | names, types, and needs |
 | [`Emit.fs`](Emit.fs) | IL generation |
 | [`Macro.fs`](Macro.fs) | syntax as data, and expansion |
@@ -220,14 +220,11 @@ fresh number in every expansion. So a macro's `value` can never capture yours.
 
 ## 6. Calling .NET
 
-```i
-sqrt : (Float) -> Float = @extern("System.Math.Sqrt")
-```
-
-The written type is the whole declaration. [`Interop.fs`](Interop.fs) reduces it to a tiny set of shapes, looks for
-.NET members with that name, keeps those whose parameters can be converted, and picks the cheapest. `Emit` then
-generates a `Function` class around the member, so an extern is a value like any other function. Implementing an
-interface is the reverse: a generated class whose methods call i functions taken from a data value.
+i has no member access to .NET. A program writes C# or F# in a region (Section 6.4), and the public methods of the
+region are names of the program. The method signatures are the whole declaration: [`Interop.fs`](Interop.fs) maps
+each .NET type to a shape and each shape to a conversion, and `Emit` generates a `Function` class around the method,
+so it is a value like any other function. In the other direction, the i functions that a region calls are converted
+to delegates, and nominal data types to the classes that [`Records.fs`](Records.fs) declares.
 
 ## The pipeline
 

@@ -55,7 +55,8 @@ Run the tests with `dotnet test`.
 - Values are boxed and most calls allocate; performance has not been optimized.
 - Each live coroutine uses a thread.
 - Dependencies between packages are directories on the same computer.
-- Foreign regions cannot export generic methods, and cannot call generic i functions or functions with needs.
+- Foreign regions cannot export generic methods, and unions do not cross to .NET.
+- A name that a region exports must be an i name, such as `parseJson`; only its first letter is lowercased.
 - A program cannot yet be given command-line arguments by `i run`.
 - The compiler stops at the first error.
 

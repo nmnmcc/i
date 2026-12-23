@@ -63,4 +63,4 @@ text = {
 show : <A>(A) -> String = @extern("i.show")
 toFloat : (Int) -> Float = @extern("i.toFloat")
 toInt : (Float) -> Int = @extern("i.toInt")
-print : (String) -> () = @extern("System.Console.WriteLine")
+print : (String) -> () = @extern("i.print")

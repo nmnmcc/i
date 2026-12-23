@@ -562,18 +562,8 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
 
     member private x.ToClr(il: ILGenerator, marshal: Interop.Marshal) =
         match marshal with
-        | Interop.MInteger t ->
-            il.Emit(OpCodes.Unbox_Any, typeof<int64>)
-            if t = typeof<int> then il.Emit OpCodes.Conv_Ovf_I4
-            elif t = typeof<int16> then il.Emit OpCodes.Conv_Ovf_I2
-            elif t = typeof<sbyte> then il.Emit OpCodes.Conv_Ovf_I1
-            elif t = typeof<byte> then il.Emit OpCodes.Conv_Ovf_U1
-            elif t = typeof<uint16> then il.Emit OpCodes.Conv_Ovf_U2
-            elif t = typeof<uint32> then il.Emit OpCodes.Conv_Ovf_U4
-            elif t = typeof<uint64> then il.Emit OpCodes.Conv_Ovf_U8
-        | Interop.MReal t ->
-            il.Emit(OpCodes.Unbox_Any, typeof<double>)
-            if t = typeof<single> then il.Emit OpCodes.Conv_R4
+        | Interop.MInt -> il.Emit(OpCodes.Unbox_Any, typeof<int64>)
+        | Interop.MFloat -> il.Emit(OpCodes.Unbox_Any, typeof<double>)
         | Interop.MString -> il.Emit(OpCodes.Castclass, typeof<string>)
         | Interop.MBoolean -> il.Emit(OpCodes.Call, op "IsTrue")
         | Interop.MUnit -> il.Emit OpCodes.Pop
@@ -657,43 +647,13 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
         | Interop.Intrinsic n ->
             il.Emit(OpCodes.Ldstr, n)
             il.Emit(OpCodes.Call, Member.method' typeof<Runtime> "Intrinsic")
-        | Interop.ReadField(field, marshal) ->
-            x.EmitFunction(ctx, fun body ->
-                if field.IsLiteral then
-                    match field.GetRawConstantValue() with
-                    | :? double as d -> body.Emit(OpCodes.Ldc_R8, d)
-                    | :? single as f -> body.Emit(OpCodes.Ldc_R4, f)
-                    | :? string as s -> body.Emit(OpCodes.Ldstr, s)
-                    | :? uint64 as n -> body.Emit(OpCodes.Ldc_I8, int64 n)
-                    | :? int64 as n -> body.Emit(OpCodes.Ldc_I8, n)
-                    | :? uint32 as n -> body.Emit(OpCodes.Ldc_I4, int n)
-                    | c -> body.Emit(OpCodes.Ldc_I4, Convert.ToInt32(c, Globalization.CultureInfo.InvariantCulture))
-                else body.Emit(OpCodes.Ldsfld, field)
-                x.FromClr(body, marshal, field.FieldType))
         | Interop.Call m ->
             x.EmitFunction(ctx, fun body ->
-                let declaring = nonNull m.Member.DeclaringType
-                let argument (i: int) =
+                for i, marshal in List.indexed m.Parameters do
                     body.Emit OpCodes.Ldarg_1
                     body.Emit(OpCodes.Callvirt, fields)
                     ldint body i
                     body.Emit OpCodes.Ldelem_Ref
-                let offset = if m.Instance then 1 else 0
-                if m.Instance then
-                    argument 0
-                    if declaring.IsValueType then
-                        let receiverKind =
-                            if declaring = typeof<double> || declaring = typeof<single> then Interop.MReal declaring
-                            elif declaring = typeof<bool> then Interop.MBoolean
-                            elif declaring.IsPrimitive then Interop.MInteger declaring
-                            else Interop.MObject declaring
-                        x.ToClr(body, receiverKind)
-                        let receiver = body.DeclareLocal declaring
-                        body.Emit(OpCodes.Stloc, receiver)
-                        body.Emit(OpCodes.Ldloca, receiver)
-                    else body.Emit(OpCodes.Castclass, declaring)
-                for i, marshal in List.indexed m.Parameters do
-                    argument (i + offset)
                     x.ToClr(body, marshal)
                 for service in m.Services do
                     let d, _ = facts.Records[service]
@@ -701,58 +661,8 @@ type private Emitter(name: string, facts: Facts, algebra: Algebra, wellKnown: IR
                     ldint body (constructorId (Some d))
                     body.Emit(OpCodes.Call, Member.method' typeof<Services> "Find")
                     x.ToClr(body, Interop.MRecord service)
-                match m.Member with
-                | :? ConstructorInfo as c ->
-                    body.Emit(OpCodes.Newobj, c)
-                    x.FromClr(body, m.Result, declaring)
-                | :? MethodInfo as method' ->
-                    let virtualCall = m.Instance && not declaring.IsValueType
-                    body.Emit((if virtualCall then OpCodes.Callvirt else OpCodes.Call), method')
-                    x.FromClr(body, m.Result, method'.ReturnType)
-                | _ -> failwith "Unexpected member.")
-        | Interop.Implement(interface', methods) ->
-            let t = newClass "Implementation" typeof<obj>
-            t.AddInterfaceImplementation interface'
-            let record = t.DefineField("functions", typeof<Data>, FieldAttributes.Private ||| FieldAttributes.InitOnly)
-            let constructor = t.DefineConstructor(MethodAttributes.Public, CallingConventions.Standard, [| typeof<Data> |])
-            let c = constructor.GetILGenerator()
-            c.Emit OpCodes.Ldarg_0
-            c.Emit(OpCodes.Call, Member.ctor typeof<obj> [||])
-            c.Emit OpCodes.Ldarg_0
-            c.Emit OpCodes.Ldarg_1
-            c.Emit(OpCodes.Stfld, record)
-            c.Emit OpCodes.Ret
-            for m in methods do
-                let parameters = [| for p in m.Method.GetParameters() -> p.ParameterType |]
-                let implementation =
-                    t.DefineMethod(
-                        m.Method.Name,
-                        MethodAttributes.Public ||| MethodAttributes.Virtual ||| MethodAttributes.Final ||| MethodAttributes.HideBySig ||| MethodAttributes.NewSlot,
-                        m.Method.ReturnType,
-                        parameters)
-                t.DefineMethodOverride(implementation, m.Method)
-                let body = implementation.GetILGenerator()
-                body.Emit OpCodes.Ldarg_0
-                body.Emit(OpCodes.Ldfld, record)
-                body.Emit(OpCodes.Ldstr, m.Label)
-                body.Emit(OpCodes.Call, op "Label")
-                body.Emit(OpCodes.Castclass, typeof<Function>)
-                let inner = { IL = body; Env = Map.empty; Services = ServicesArgument }
-                let keys = [ for i in 0 .. parameters.Length - 1 -> KPos i ]
-                newData inner (shape None keys) parameters.Length (fun i ->
-                    body.Emit(OpCodes.Ldarg, int16 (i + 1))
-                    x.FromClr(body, m.Parameters[i], parameters[i]))
-                body.Emit OpCodes.Ldnull
-                body.Emit(OpCodes.Callvirt, Member.method' typeof<Function> "Invoke")
-                x.ToClr(body, m.Result)
-                body.Emit OpCodes.Ret
-            x.EmitFunction(ctx, fun body ->
-                body.Emit OpCodes.Ldarg_1
-                body.Emit(OpCodes.Callvirt, fields)
-                ldint body 0
-                body.Emit OpCodes.Ldelem_Ref
-                castData body
-                body.Emit(OpCodes.Newobj, constructor))
+                body.Emit(OpCodes.Call, m.Method)
+                x.FromClr(body, m.Result, m.Method.ReturnType))
 
     /// Creates a function value whose body is emitted by 'emit', which leaves the result on the stack.
     member private _.EmitFunction(ctx: Ctx, emit: ILGenerator -> unit) =

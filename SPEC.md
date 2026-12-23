@@ -627,35 +627,29 @@ catch : <A, E, N>(() <- (..N, #Fail(E)) -> A) <- (..N) -> #Ok(A) | #Error(E)
 
 ### 6.1.  External Definitions
 
-`@extern("target")` denotes a .NET member or a primitive of the runtime. It MUST be the right side of a binding
-with a written type, which is its type. The implementation does not infer it.
+`@extern("i.name")` denotes a primitive of the runtime. It MUST be the right side of a binding with a written type,
+which is its type. The implementation does not infer it. External definitions are reserved for the standard library.
+A program reaches .NET through foreign regions (Section 6.4).
 
 ```
-sqrt : (Float) -> Float = @extern("System.Math.Sqrt")
+length : <A>(Array(A)) -> Int = @extern("i.length")
 ```
 
-Targets that start with `i.` name runtime primitives and are reserved for the standard library.
+### 6.2.  Types
 
-### 6.2.  Members and Types
-
-| Target | Member |
-|---|---|
-| `Namespace.Type.Member` | a static method, property, or field; or, if the first parameter is of `Type`, an instance method or property |
-| `new Namespace.Type` | a constructor |
-
-The written type MUST be one function type without type parameters or needs, whose parameters are positional.
-Generic methods cannot be bound. The parameter types select the overload. When several match, an exact `Int` to
-`Int64` and `Float` to `Double` match is preferred; if none is best, it is an error.
+Values that cross to .NET have these types:
 
 | i | .NET |
 |---|---|
-| `Int` | `Int64`, or a smaller integer type with a range check |
-| `Float` | `Double`, or `Single` |
+| `Int` | `Int64` |
+| `Float` | `Double` |
 | `String` | `String` |
 | `Bool` | `Boolean` |
 | `()` as a result | `void` |
 | `Array(T)` | `T[]`, copied in both directions |
 | a .NET type (Section 6.3) | that type |
+
+Other integer types, `Single`, and generic types have no i equivalent.
 
 ### 6.3.  .NET Types
 
@@ -668,20 +662,15 @@ StringBuilder = "System.Text.StringBuilder"
 The type MUST exist in the referenced assemblies. It has no subtypes in i, and it is not separable from other .NET
 types.
 
-### 6.4.  Implementing Interfaces
-
-`@extern("implement Namespace.IInterface")` has the type `((label = function, ...)) -> I`, where `I` names the
-interface. Each method of the interface MUST have a function whose label is the method name with a lowercase first
-letter. The functions MUST NOT have needs. Classes cannot be inherited.
-
-### 6.5.  Foreign Regions
+### 6.4.  Foreign Regions
 
 A line that starts with `---`, then spaces and the name of a language, is a **divider**. The lines after it, up to
 the next divider or the end of the file, are a **region** of that language. The name `i` returns to i. The text after
 the name is the argument of the region. A language is provided by the implementation or by a plug-in.
 
 A region defines the public functions that its language exports, each under its name with a lowercase first letter,
-as if the definitions stood where the region is. Section 3.11 applies, so a value MUST NOT be used above its region.
+as if the definitions stood where the region is. That name MUST start with a lowercase ASCII letter and contain only
+ASCII letters, digits, and `_`. Section 3.11 applies, so a value MUST NOT be used above its region.
 The type of an exported function follows from its .NET signature. A language MUST report an exported function that is
 overloaded, generic, or of an unsupported type. A region can call a function that a definition above it binds. Such a
 region cannot call a macro, and a macro cannot call a region.
@@ -756,15 +745,16 @@ template uses but does not bind refers to whatever that name denotes where the m
 ## 8.  Security Considerations
 
 **Compiling a program runs code.** A macro is executed by the compiler, with the permissions of the compiler, and
-can use any .NET member through `@extern`. Compiling untrusted source code is as dangerous as running it. The same
-applies to any tool that expands macros, such as an editor service.
+can loop or exhaust memory. A language of a region runs in the compiler, as does whatever its compiler loads, such as
+type providers. Compiling untrusted source code is as dangerous as running it. The same applies to any tool that
+compiles, such as an editor service.
 
 **Regions and plug-ins run code.** A language plug-in runs in the compiler. The code of a region has the access of
 the program.
 
-**Programs are not sandboxed.** `@extern` gives a program access to everything that .NET exposes to the process.
+**Programs are not sandboxed.** A region gives a program access to everything that .NET exposes to the process.
 Needs (Section 4.6) describe what a function requires from its caller. They are a means of composition, not a
-security boundary, because an external definition has no needs.
+security boundary, because a function of a region states its own needs.
 
 **Resource exhaustion.** Neither type checking nor macro expansion bounds time or memory in general. A hostile
 source file can make compilation consume large amounts of either.

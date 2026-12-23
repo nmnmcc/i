@@ -130,7 +130,7 @@ Follow `area` through the pipeline:
 | Order | Page | You will learn |
 |---|---|---|
 | 1 | [I.Runtime](I.Runtime/README.md) | what a value is at run time, how services are found, and how a function is paused |
-| 2 | [I.Compiler](I.Compiler/README.md) | parsing without keywords, types as sets, inference, IL generation, macros, .NET binding |
+| 2 | [I.Compiler](I.Compiler/README.md) | parsing without keywords, types as sets, inference, IL generation, macros, foreign regions |
 | 3 | [I.Cli](I.Cli/README.md) | the driver: diagnostics, output, and exit codes |
 
 The runtime comes first because it is the smallest, and because knowing the target makes the compiler easier to

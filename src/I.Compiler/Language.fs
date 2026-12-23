@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/// Section 6.5 of SPEC.md: foreign regions, and the interface that a language of a region implements.
+/// Section 6.4 of SPEC.md: foreign regions, and the interface that a language of a region implements.
 namespace I.Compiler
 
 open System
