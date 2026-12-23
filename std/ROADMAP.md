@@ -14,6 +14,8 @@ here is data and functions of i.
   table, and the GraphQL type follow from it.
 - **A macro only where a type has to come from syntax**, such as the type of a record from the list of its fields.
 - **Nothing to install.** The library uses what comes with .NET and with the operating system.
+- **Compiles ahead of time.** Every module publishes as a native executable without warnings, so no module depends on
+  reflection or on code generated at run time. A test checks it.
 - **Pay for what you use.** What a program does not mention is neither checked nor compiled.
 
 ## Plan

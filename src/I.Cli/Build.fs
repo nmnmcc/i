@@ -75,8 +75,15 @@ let private generate (project: Project.Project) (output: string) : string =
       <IReference Include="@(ReferenceCopyLocalPaths)" Condition="'%%(Extension)' == '.dll'" />
     </ItemGroup>
     <WriteLinesToFile File="$(MSBuildThisFileDirectory)references.txt" Lines="@(IReference->'%%(FullPath)')" Overwrite="true" />
-    <Exec Command="dotnet &quot;{escape compiler}&quot; build $(IOptions) --assembly &quot;@(IntermediateAssembly->'%%(FullPath)')&quot; -o &quot;$(OutDir.TrimEnd('\\/'))&quot; @(IReference->'-r &quot;%%(FullPath)&quot;', ' ')"
+    <Exec Command="dotnet &quot;{escape compiler}&quot; build $(IOptions) --assembly &quot;@(IntermediateAssembly->'%%(FullPath)')&quot; -o &quot;$(IntermediateOutputPath)generated&quot; @(IReference->'-r &quot;%%(FullPath)&quot;', ' ')"
           WorkingDirectory="{escape project.Directory}" />
+  </Target>
+  <!-- The compiler writes the assemblies that it generates beside the program. MSBuild copies them to the output
+       directory, also when the program is up to date and only the output directory is new. -->
+  <Target Name="IncludeGeneratedAssemblies" AfterTargets="CoreCompile">
+    <ItemGroup>
+      <ReferenceCopyLocalPaths Include="$(IntermediateOutputPath)generated/*.dll" />
+    </ItemGroup>
   </Target>
 </Project>
 """

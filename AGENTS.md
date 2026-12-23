@@ -19,7 +19,8 @@ The test suite fails if a rule has no examples. Diagnostic identifiers come from
 
 ## Changing the implementation
 
-- `dotnet test` must pass. Warnings are errors.
+- `dotnet test` must pass. Warnings are errors. The tests of `i publish` are skipped where the C compiler and linker
+  of the platform are missing; change the compiler, the runtime, or the standard library with them present.
 - Use an established library of the .NET and F# ecosystem before you write your own. The compiler uses FParsec and
   Tomlyn, the languages of foreign regions use Roslyn and FSharp.Compiler.Service, the command line uses Argu and StreamJsonRpc, and the
   tests use xunit and ILVerify.

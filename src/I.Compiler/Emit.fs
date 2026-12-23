@@ -651,7 +651,10 @@ type private Emitter
     /// exists. A static function is a top-level definition, which captures nothing.
     member private x.Declare(ctx: Ctx, name: string option, isStatic: bool, source: Expr) : Shell =
         let shown = match name with Some n -> Modules.display n | None -> "lambda"
-        let t = newClass shown typeof<Function>
+        // A stack trace of a Native AOT program names functions. It leaves out those of the library, whose classes
+        // start with '$'.
+        let (Expr(position, _)) = source
+        let t = newClass (if position.File < 0 then "$" + shown else shown) typeof<Function>
         let constructor = t.DefineDefaultConstructor MethodAttributes.Public
         let captured =
             [ for n in Ast.free source do

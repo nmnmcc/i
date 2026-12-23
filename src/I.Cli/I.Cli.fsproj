@@ -4,7 +4,7 @@
     <AssemblyName>i</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="Build.fs" />
+    <Compile Include="Build.fs" />    <Compile Include="Publish.fs" />
     <Compile Include="LanguageServer.fs" />
     <Compile Include="Program.fs" />
   </ItemGroup>

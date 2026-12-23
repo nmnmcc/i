@@ -9,6 +9,7 @@ i <command> [options] [<file> | <directory>]
 
 run      compile into memory and execute
 build    write an assembly that 'dotnet' can run
+publish  write a native executable that runs without .NET
 check    type check only
 types    print the type of each top-level definition
 ```
@@ -40,6 +41,36 @@ requires the .NET SDK, which `i` does not install. A single file is compiled wit
 
 MSBuild keeps only the first line of each error of a compiler that it runs. So the compiler also writes its errors to
 `obj/diagnostics.txt`, and when a build fails, `i` shows that file. A project and a single file report errors alike.
+
+## Native executables
+
+`i publish` compiles a program with [Native AOT](https://learn.microsoft.com/dotnet/core/deploying/native-aot/) to
+one file in `publish/` that runs without .NET. [`Publish.fs`](Publish.fs) takes the assemblies that `i build` writes
+and lets MSBuild compile them for the platform of the .NET SDK. It needs the
+[C compiler and linker of the platform](https://aka.ms/nativeaot-prerequisites). The Nix shell of `devenv` on macOS
+does not have them; use those of the system there:
+
+```console
+$ env -u DEVELOPER_DIR -u SDKROOT PATH="/usr/bin:$PATH" i publish hello.i
+```
+
+Measured on an Apple M5 Pro, median of 15 runs:
+
+| Program | `dotnet` | Native | Size of the native file |
+|---|---|---|---|
+| Print one line | 27 ms | 5 ms | 3.8 MB |
+| [`examples/raytracer`](../../examples/raytracer) | 406 ms | 180 ms | 4.0 MB |
+| [`tests/run/library.i`](../../tests/run/library.i) | 490 ms | 469 ms | 4.3 MB |
+
+A native executable behaves as the program that `dotnet` runs, with two exceptions:
+
+- An unhandled error names the functions that it passed, not lines, because the source positions are not there at
+  run time.
+- F# `printf` functions fail when a value is not a string, because FSharp.Core generates code for such calls at run
+  time. `i publish` warns about them. An interpolated string, such as `$"%d{n}"`, works.
+
+A .NET assembly or NuGet package that a program uses must itself be compatible with Native AOT. MSBuild warns about
+one that is not.
 
 ## The language server
 

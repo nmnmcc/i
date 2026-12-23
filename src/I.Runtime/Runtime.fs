@@ -449,11 +449,26 @@ type Runtime private () =
     /// The arguments of the program, after its name. A host that runs a program in its own process sets them.
     static member val Arguments: string[] = Array.skip 1 (Environment.GetCommandLineArgs()) with get, set
 
-    /// The places in i source files at which an exception passed, innermost first.
+    /// Native AOT compiles a program ahead of time, and the source positions of its debug information stay behind.
+    static member private HasSourcePositions = Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported
+
+    /// The name of the i function of a frame that has no source position, as in a Native AOT program.
+    static member private Function(frame: StackFrame) : string option =
+        match DiagnosticMethodInfo.Create frame with
+        | null -> None
+        | info ->
+            // The class of an i function is named after it, followed by '~' and a number. A '$' marks the library.
+            let name = info.DeclaringTypeName
+            if name.Contains '~' && name[0] <> '$' && info.Name <> "Invoke" && info.Name <> "lambda" then Some info.Name
+            else None
+
+    /// The places in i source files at which an exception passed, innermost first. A Native AOT program has no source
+    /// positions at run time, so its places are the names of functions.
     static member private Places(error: exn) : string list =
         let places =
             [ for frame in StackTrace(error, true).GetFrames() do
                   match frame.GetFileName() with
+                  | null when not Runtime.HasSourcePositions -> yield! Option.toList (Runtime.Function frame)
                   | null -> ()
                   | file when file.EndsWith(".i", StringComparison.Ordinal) ->
                       let relative = Path.GetRelativePath(Environment.CurrentDirectory, file)

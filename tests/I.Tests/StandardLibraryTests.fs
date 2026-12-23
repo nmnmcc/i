@@ -17,10 +17,10 @@ let private modules =
         let text, _ = Regions.split name (File.ReadAllText file)
         name, (Parser.parseModule 0 text).Exports ]
 
-[<Fact>]
-let ``Every export of the standard library type-checks`` () =
-    Support.register ()
-    // The prelude only imports, and 'host' runs 'main', so the program that the test builds reaches it that way.
+/// A program that refers to every export of the standard library, so that the compiler checks and compiles all of
+/// it.
+let everyExport () =
+    // The prelude only imports, and 'host' runs 'main', so the program reaches it that way.
     let library = modules |> List.filter (fun (name, _) -> name <> "prelude" && name <> "host")
     let imports = [ for name, _ in library -> $"m_{name} = std/{name}" ] |> String.concat ",\n\t"
     let references =
@@ -28,8 +28,12 @@ let ``Every export of the standard library type-checks`` () =
               for export in exports do
                   if Char.IsAsciiLetterLower export.Name[0] then yield $"\t_ = m_{name}.{export.Name}" ]
     let body = String.concat "\n" references
-    let program = $"(\n\t{imports},\n)\n\nreferences = () {{\n{body}\n\t()\n}}\n\nmain = () {{ print(\"\") }}\n"
-    Support.compileValid [] [ Compiler.script "library.i" program ] |> ignore
+    $"(\n\t{imports},\n)\n\nreferences = () {{\n{body}\n\t()\n}}\n\nmain = () {{ print(\"\") }}\n"
+
+[<Fact>]
+let ``Every export of the standard library type-checks`` () =
+    Support.register ()
+    Support.compileValid [] [ Compiler.script "library.i" (everyExport ()) ] |> ignore
 
 /// The assemblies of foreign regions that an image references.
 let private regions (image: byte[]) =

@@ -21,6 +21,8 @@ main = () {
 - **Macros are functions** from syntax to syntax.
 - **C#, F#, and HTML can be written inline**, after a divider line. See [`examples/interop`](examples/interop).
 - **Files are modules.** A project is an `i.toml` file and a `src` directory.
+- **Native executables.** `i publish` compiles a program with [Native AOT](src/I.Cli/README.md#native-executables)
+  to one file of a few megabytes that runs without .NET.
 - **One spelling for names.** Values are `snake_case` and types are `PascalCase`. Names are respelled at the boundary
   with C# and F#, where the i functions are members of `I`.
 - **No keywords.**

@@ -41,9 +41,24 @@ type private BuildArguments =
             | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
             | Release -> "Optimize the program. Runtime errors then name fewer places."
 
+type private PublishArguments =
+    | [<MainCommand>] Files of file: string list
+    | [<AltCommandLine("-r")>] Reference of assembly: string
+    | [<AltCommandLine("-o"); Unique>] Output of directory: string
+    | [<AltCommandLine("-l")>] Language of assembly: string
+
+    interface IArgParserTemplate with
+        member this.Usage =
+            match this with
+            | Files _ -> "A file that is a whole program, or a project directory. The default is the current one."
+            | Reference _ -> "A .NET assembly that the program uses. Repeatable."
+            | Output _ -> "The output directory. The default is 'publish'."
+            | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
+
 type private Arguments =
     | [<CliPrefix(CliPrefix.None)>] Run of ParseResults<SourceArguments>
     | [<CliPrefix(CliPrefix.None)>] Build of ParseResults<BuildArguments>
+    | [<CliPrefix(CliPrefix.None)>] Publish of ParseResults<PublishArguments>
     | [<CliPrefix(CliPrefix.None)>] Check of ParseResults<SourceArguments>
     | [<CliPrefix(CliPrefix.None)>] Types of ParseResults<SourceArguments>
     | [<CliPrefix(CliPrefix.None)>] Lsp
@@ -53,6 +68,7 @@ type private Arguments =
             match this with
             | Run _ -> "Compile and run a program."
             | Build _ -> "Compile a program to an assembly."
+            | Publish _ -> "Compile a program to a native executable, which needs no .NET to run."
             | Check _ -> "Check a program without generating output."
             | Types _ -> "Display the type of each top-level definition."
             | Lsp -> "Serve an editor with the Language Server Protocol."
@@ -61,6 +77,7 @@ type private Command =
     | Running
     | Building of output: string option
     | Compiling of assembly: string * output: string option
+    | Publishing of output: string option
     | Checking
     | ShowingTypes
 
@@ -86,6 +103,13 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
     | Run a -> sources Running a
     | Check a -> sources Checking a
     | Types a -> sources ShowingTypes a
+    | Publish a ->
+        { Command = Publishing(a.TryGetResult <@ PublishArguments.Output @>)
+          Files = a.GetResult(<@ PublishArguments.Files @>, [])
+          References = a.GetResults <@ PublishArguments.Reference @>
+          Languages = a.GetResults <@ PublishArguments.Language @>
+          Configuration = Compiler.Release
+          Arguments = [||] }
     | Build a ->
         { Command =
             match a.TryGetResult <@ BuildArguments.Assembly @> with
@@ -107,6 +131,15 @@ let private projectDirectory (files: string list) : string option =
         | "" -> Some "."
         | directory -> Some directory
     | _ -> None
+
+/// Reports the result of 'i publish'.
+let private published (sources: Compiler.Source list) (result: Result<string, int>) =
+    match result with
+    | Ok executable ->
+        for warning in Publish.warnings sources do eprintfn "%s" warning
+        printfn "%s" executable
+        0
+    | Error code -> code
 
 /// 0: success. 1: the program has errors. 2: the command line or a file is wrong.
 let private execute (invocation: Invocation) : int =
@@ -140,6 +173,14 @@ let private execute (invocation: Invocation) : int =
             | Compiling _ ->
                 eprintfn "error: '--assembly' applies to a project."
                 2
+            | Publishing output ->
+                let image = compile name invocation.References
+                let work = Directory.CreateTempSubdirectory "i-publish-"
+                try
+                    let assemblies = Path.Combine(work.FullName, "managed")
+                    Compiler.write assemblies name image invocation.References |> ignore
+                    published sources (Publish.publish name assemblies [] (Path.Combine(work.FullName, "native")) (defaultArg output "publish"))
+                finally work.Delete true
             | Running ->
                 let image = compile name invocation.References
                 let entry = nonNull (Assembly.Load image).EntryPoint
@@ -156,6 +197,8 @@ let private execute (invocation: Invocation) : int =
                 outputDirectory
                 |> Option.iter (fun directory ->
                     Directory.CreateDirectory directory |> ignore
+                    // Those of the previous build. The names of generated assemblies start with 'i.'.
+                    Directory.GetFiles(directory, "i.*.dll") |> Array.iter File.Delete
                     Compiler.writeGenerated directory image)
                 0
             | Checking
@@ -172,6 +215,15 @@ let private execute (invocation: Invocation) : int =
                 | Ok assembly ->
                     printfn "%s" assembly
                     0
+                | Error code -> code
+            | Publishing output ->
+                let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
+                let intermediate = Path.Combine(project.Directory, "obj", "publish")
+                match Build.build project invocation.Configuration (Path.Combine(intermediate, "managed")) with
+                | Ok assembly ->
+                    let assemblies = string (Path.GetDirectoryName assembly)
+                    let output = Path.GetFullPath(defaultArg output "publish", project.Directory)
+                    published sources (Publish.publish project.Name assemblies project.Packages (Path.Combine(intermediate, "native")) output)
                 | Error code -> code
             | Running ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }

@@ -8,6 +8,7 @@
     <Compile Include="ExampleTests.fs" />
     <Compile Include="ProgramTests.fs" />
     <Compile Include="StandardLibraryTests.fs" />
+    <Compile Include="PublishTests.fs" />
     <Compile Include="LanguageServerTests.fs" />
   </ItemGroup>
   <ItemGroup>
