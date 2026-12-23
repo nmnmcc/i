@@ -85,6 +85,8 @@ and TypeX = TypeX of Pos * TypeNode
 
 and TypeNode =
     | TName of string * TypeX list
+    /// The type of one value, written as that value [4.1].
+    | TLiteral of Lit
     /// The elements, and the type T of `..T`: any number of further positions.
     | TSet of (Key * TypeX) list * TypeX option
     | TOr of TypeX list

@@ -88,9 +88,12 @@ let findType (name: string) : Type option =
 let holds (name: string) (kind: Ty) : bool =
     let representation =
         match kind with
-        | Atom "Int" -> Some typeof<int64>
-        | Atom "Float" -> Some typeof<double>
-        | Atom _ -> Some typeof<string>
+        | Atom "Int"
+        | Constant(LInt _) -> Some typeof<int64>
+        | Atom "Float"
+        | Constant(LFloat _) -> Some typeof<double>
+        | Atom _
+        | Constant(LStr _) -> Some typeof<string>
         | ArrayOf _ -> Some typeof<obj[]>
         | FunctionType _ -> Some typeof<I.Runtime.Function>
         | Con _

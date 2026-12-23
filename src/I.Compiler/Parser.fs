@@ -337,6 +337,17 @@ let private typeArguments: P<TypeX list> =
         if arguments.IsEmpty then reject "3.5" p "A type argument list cannot be empty."
         else preturn arguments
 
+/// A .NET type [6.3]: a name with '.', which starts with an uppercase letter. The names of modules do not.
+let private dotNetType: P<TypeX> =
+    let segment = many1Satisfy2L isAsciiLetter isWord "a name"
+    let name =
+        attempt (
+            pipe2
+                (many1Satisfy2L isAsciiUpper isWord "an uppercase letter")
+                (many1 (attempt (pchar '.' >>. segment)))
+                (fun head tail -> String.Join(".", head :: tail)))
+    position .>>. token false true name |>> fun (p, name) -> TypeX(p, TForeign name)
+
 let private primaryType: P<TypeX> =
     let qualifiedName = (qualifier .>>. typeName |>> fun (m, n) -> m + "." + n) <|> typeName
     let named =
@@ -348,7 +359,14 @@ let private primaryType: P<TypeX> =
             match arguments with
             | None -> group
             | Some arguments -> TypeX(p, TApply(group, arguments)))
-    choice [ named; grouped; setType ] <?> "a type"
+    let single =
+        let negated =
+            function
+            | LInt n -> LInt -n
+            | LFloat f -> LFloat -f
+            | other -> other
+        position .>>. (literal <|> (sym "-" >>. number |>> negated)) |>> fun (p, l) -> TypeX(p, TLiteral l)
+    choice [ dotNetType; named; grouped; setType; single ] <?> "a type"
 
 let private union: P<TypeX> =
     position .>>. sepBy1 primaryType (sym "|")
@@ -480,9 +498,8 @@ let private separator: P<unit> =
 
 let private statement: P<Stmt> =                                                       // [3.7]
     let header = typeName .>> sym "="
-    let foreign = position .>>. stringLiteral |>> fun (p, s) -> TypeX(p, TForeign s)
     let typeDefinition =
-        position .>>. speculate header .>>. (foreign <|> typeSyntax)
+        position .>>. speculate header .>>. typeSyntax
         |>> fun ((p, name), body) ->
             // The name stands for what is written. The parameters of a generic type are those of the definition.
             match body with
@@ -610,7 +627,12 @@ let private unary, private unaryRef = createParserForwardedToRef<Expr, State> ()
 unaryRef.Value <-
     let negation =
         quiet (position .>> sym "-") .>>. unary
-        |>> fun (p, e) -> Expr(p, Call(Expr(p, Var "%neg"), Expr(p, Set [ Elem e ])))
+        |>> fun (p, e) ->
+            match e with
+            // A negative number is a literal, so that it has a literal type.
+            | Expr(_, Lit(LInt n)) -> Expr(p, Lit(LInt -n))
+            | Expr(_, Lit(LFloat f)) -> Expr(p, Lit(LFloat -f))
+            | _ -> Expr(p, Call(Expr(p, Var "%neg"), Expr(p, Set [ Elem e ])))
     negation <|> postfix
 
 /// Rewrites a binary operator as a call. '&&' and '||' match on their left operand, so that they short-circuit.

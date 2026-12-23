@@ -13,7 +13,8 @@ main = () {
 }
 ```
 
-- **Types are sets of values.** Unions need no declaration, and missing cases are reported by name.
+- **Types are sets of values.** A literal is a type, so `"GET" | "POST"` is one, unions need no declaration, and
+  missing cases are reported by name.
 - **Functions state what they need.** Dependencies, failures, and effects such as reading a file or the time are
   inferred and checked, so a test provides its own console, files, or clock. See [`std`](std#effects).
 - **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.

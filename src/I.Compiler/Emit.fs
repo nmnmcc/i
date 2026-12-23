@@ -235,6 +235,21 @@ type private Emitter
             newObjectArray ctx length element
             ctx.IL.Emit(OpCodes.Newobj, Member.ctor typeof<SetValue> [| typeof<Shape>; typeof<obj[]> |])
 
+    /// Determines whether the value on the stack is the value of a literal.
+    let equals (il: ILGenerator) (l: Lit) =
+        let test =
+            match l with
+            | LInt n ->
+                il.Emit(OpCodes.Ldc_I8, n)
+                "IsInt"
+            | LFloat f ->
+                il.Emit(OpCodes.Ldc_R8, f)
+                "IsFloat"
+            | LStr s ->
+                il.Emit(OpCodes.Ldstr, s)
+                "IsString"
+        il.Emit(OpCodes.Call, op test)
+
     // ---- run-time type tests [4.8] ----
 
     /// The members of a type that have one run-time representation. Plain sets with the labels of a variadic type are
@@ -245,6 +260,7 @@ type private Emitter
         | Variadic(keys, _, _) -> rest keys
         | Con(None, keys, _) when variadic.Contains(labelsOf keys) -> rest keys
         | Atom a -> a
+        | Constant value -> baseOf value
         | Foreign n -> "foreign " + n
         | ArrayOf _ -> "array"
         | FunctionType _ -> "function"
@@ -281,6 +297,7 @@ type private Emitter
                           | Con(Some d, keys, _) -> yield Con(Some d, keys, snd (algebra.Widest d))
                           | Atom _
                           | Foreign _ -> yield m
+                          | Constant value -> yield Atom(baseOf value)
                           | _ -> () ]
                     |> List.distinct
             // A value of a type parameter is opaque. The checker requires that it belongs to u.
@@ -312,9 +329,12 @@ type private Emitter
                     | _ when isRest ->
                         isSet 0 false
                         il.Emit(OpCodes.Brfalse, next)
-                    | Atom "Int" -> isinst typeof<int64>
-                    | Atom "Float" -> isinst typeof<double>
-                    | Atom _ -> isinst typeof<string>
+                    | Atom "Int"
+                    | Constant(LInt _) -> isinst typeof<int64>
+                    | Atom "Float"
+                    | Constant(LFloat _) -> isinst typeof<double>
+                    | Atom _
+                    | Constant(LStr _) -> isinst typeof<string>
                     | ArrayOf _ -> isinst typeof<obj[]>
                     | FunctionType _ -> isinst typeof<Function>
                     | Foreign n -> isinst (Interop.findType n).Value
@@ -327,8 +347,30 @@ type private Emitter
                         il.Emit(OpCodes.Ldsfld, shape d keys)
                         il.Emit(OpCodes.Bne_Un, next)
                     | Variadic _ | Top | TVar _ | App _ | Union _ -> failwith "Unexpected member."
+                    // A base type or a literal type is in u if u holds its base type or a .NET type that holds it, or
+                    // if the value is one of the literals of u.
+                    let scalar =
+                        match group.Head with
+                        | Atom name -> Some name
+                        | Constant value -> Some(baseOf value)
+                        | _ -> None
                     if all then answer true
                     elif none then answer false
+                    elif
+                        scalar.IsSome
+                        && not (target |> List.exists (function Foreign n -> Interop.holds n (Atom scalar.Value) | _ -> false))
+                    then
+                        for member' in target do
+                            match member' with
+                            | Constant value when baseOf value = scalar.Value ->
+                                let otherwise = il.DefineLabel()
+                                il.Emit OpCodes.Ldarg_0
+                                equals il value
+                                il.Emit(OpCodes.Brfalse, otherwise)
+                                answer true
+                                il.MarkLabel otherwise
+                            | _ -> ()
+                        answer false
                     elif isRest then
                         // The value is in u if it is in one of the plain set types with these labels.
                         let column (key: Key) = algebra.UnionOf [ for g in group -> typeAt key g ]
@@ -435,18 +477,7 @@ type private Emitter
         | Wildcard -> ctx
         | Literal l ->
             load ctx value
-            let test =
-                match l with
-                | LInt n ->
-                    il.Emit(OpCodes.Ldc_I8, n)
-                    "IsInt"
-                | LFloat f ->
-                    il.Emit(OpCodes.Ldc_R8, f)
-                    "IsFloat"
-                | LStr s ->
-                    il.Emit(OpCodes.Ldstr, s)
-                    "IsString"
-            il.Emit(OpCodes.Call, op test)
+            equals il l
             il.Emit(OpCodes.Brfalse, fail)
             ctx
         | Annotated(n, u) ->

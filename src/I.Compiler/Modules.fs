@@ -63,6 +63,7 @@ let rec private typeX (scope: Scope) (TypeX(p, node)) : TypeX =
         | TOr members -> TOr(List.map go members)
         | TGroup t -> TGroup(go t)
         | TForeign name -> TForeign name
+        | TLiteral value -> TLiteral value
         | TFn arrows ->
             TFn
                 [ for a in arrows ->

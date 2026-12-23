@@ -61,12 +61,6 @@ type Env(up: Env) =
         | true, t -> Some t
         | _ -> if isNull up then None else up.TryType n
 
-let private literalType lit =
-    match lit with
-    | LInt _ -> tInt
-    | LFloat _ -> tFloat
-    | LStr _ -> tString
-
 /// Groups nodes that use each other (Tarjan). A group follows the groups that it uses.
 let private groups (nodes: 'a list) (edges: 'a -> 'a seq) : 'a list list =
     let index = Dictionary<'a, int>()
@@ -103,7 +97,8 @@ let rec private mentions (TypeX(_, t)) (parameters: string list) : bool =
         arrows |> List.exists (fun a -> a.Input :: a.Output :: a.Needs |> List.exists (fun y -> mentions y parameters))
     | TGeneric(_, body) -> mentions body parameters
     | TApply(target, arguments) -> target :: arguments |> List.exists (fun a -> mentions a parameters)
-    | TForeign _ -> false
+    | TForeign _
+    | TLiteral _ -> false
 
 /// The type of a branch body and what it requires.
 type private Outcome = Ty * Need
@@ -138,6 +133,7 @@ type Checker(algebra: Algebra, facts: Facts) =
         let (TypeX(p, node)) = syntax
         match node with
         | TGroup t -> x.Type(t, env)
+        | TLiteral value -> Constant value
         | TForeign name ->
             if (Interop.findType name).IsNone then fail "6.3" p $"The .NET type '{name}' was not found."
             Foreign name
@@ -353,7 +349,7 @@ type Checker(algebra: Algebra, facts: Facts) =
     member private x.Intrinsic(p: Pat, expected: Ty option) : Ty =
         match p.Shape, expected with
         | Annotated(_, t), _ -> t
-        | Literal l, _ -> literalType l
+        | Literal l, _ -> Constant l
         | (Name _ | Wildcard), Some t -> t
         | Fields(None, _, true, None), Some t when t <> Top -> t
         | Name n, None -> fail "4.9" p.Pos $"The type of '{n}' is unknown. Add a type annotation."
@@ -431,7 +427,7 @@ type Checker(algebra: Algebra, facts: Facts) =
     /// Determines the part of a type that a pattern is certain to match.
     member private x.Covers(p: Pat, t: Ty) : Ty =
         match p.Shape, t with
-        | Literal _, _
+        | Literal l, _ -> if t = Constant l then t else never
         | Fields _, Top -> never
         | Fields(_, subs, _, _), Con(d, keys, parts) ->
             Con(d, keys, x.EachSub(subs, keys, parts, fun q part -> x.Covers(q, part)))
@@ -447,7 +443,11 @@ type Checker(algebra: Algebra, facts: Facts) =
         | Annotated(_, u) -> algebra.Meets(t, u)
         | Literal l ->
             let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
-            members |> List.exists (function TVar _ | Top -> true | m -> m = literalType l)
+            members
+            |> List.exists (function
+                | TVar _
+                | Top -> true
+                | m -> m = Constant l || m = Atom(baseOf l))
         | Fields _ ->
             let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
             members |> List.exists (function TVar _ -> true | m -> x.CanMatchMember(p, m))
@@ -493,8 +493,10 @@ type Checker(algebra: Algebra, facts: Facts) =
     member private x.Within(t: Ty, p: Pat) : Ty =
         match p.Shape with
         | Name _
-        | Wildcard
-        | Literal _ -> t
+        | Wildcard -> t
+        | Literal l ->
+            let matches m = m = Constant l || m = Atom(baseOf l)
+            if algebra.Members t |> List.exists matches then Constant l else t
         | Annotated(_, u) -> algebra.UnionOf(algebra.Members t |> List.filter (fun m -> algebra.Meets(m, u)))
         | Fields _ ->
             algebra.Members t
@@ -532,10 +534,12 @@ type Checker(algebra: Algebra, facts: Facts) =
                   | Name _
                   | Wildcard -> ()
                   | _ when algebra.IsEmpty m -> ()
-                  | Literal _ -> yield m
+                  | Literal l -> if m <> Constant l then yield m
                   | Annotated(_, u) ->
                       if not (algebra.Fits(m, u)) then
-                          if algebra.Meets(m, u) && not (m = Top && algebra.IsTestable u) then
+                          // A value of 'Any' or of a base type shows at run time whether it has a testable type.
+                          let known = m = Top || (match m with Atom _ -> true | _ -> false)
+                          if algebra.Meets(m, u) && not (known && algebra.IsTestable u) then
                               fail "4.8" p.Pos $"Whether {show m} is {show u} cannot be determined at run time."
                           yield m
                   | Fields _ ->
@@ -639,7 +643,10 @@ type Checker(algebra: Algebra, facts: Facts) =
             let positions, labels = List.splitAt (positionCount keys) (shown keys parts)
             let body = positions @ [ ".." ] @ labels |> String.concat ", "
             $"({body})"
-        | _ -> "_"
+        | _ ->
+            match members with
+            | Constant _ as value :: _ -> show value
+            | _ -> "_"
 
     // ---- functions ----
 
@@ -759,7 +766,14 @@ type Checker(algebra: Algebra, facts: Facts) =
                                     if algebra.Meets(t, certain) then yield bodies[i] ]
                           let need = hits |> List.fold (fun acc (_, n) -> merge acc n pos) noNeed
                           yield { Input = certain; Needs = need; Output = algebra.UnionOf(List.map fst hits) } ]
-            FunctionType(variables, algebra.JoinArrows arrows)
+            FunctionType(variables, algebra.Simplify(algebra.JoinArrows arrows))
+
+    /// Replaces the literal types in the results of a function with their base types.
+    member private _.WidenOutputs(t: Ty) : Ty =
+        match t with
+        | FunctionType(bound, arrows) ->
+            FunctionType(bound, [ for a in arrows -> { a with Output = algebra.Widen(a.Output, true) } ])
+        | _ -> t
 
     // ---- expressions ----
 
@@ -771,7 +785,7 @@ type Checker(algebra: Algebra, facts: Facts) =
     member private x.Visit(e: Expr, env: Env, hint: Ty option) : Outcome =
         let (Expr(pos, node)) = e
         match node with
-        | Lit l -> literalType l, noNeed
+        | Lit l -> Constant l, noNeed
         | Var n ->
             match env.TryName n with
             | Some t -> t, noNeed
@@ -941,7 +955,7 @@ type Checker(algebra: Algebra, facts: Facts) =
             let mutable need = merge need argumentNeed pos
             // Values that can have no common value are never equal, so comparing them is a mistake [4.15].
             match f, algebra.Members input with
-            | Expr(_, Var("==" | "!=" as operator)), [ Con(None, _, [ a; b ]) ] ->
+            | Expr(_, Var("==" | "!=" as operator)), [ Con(None, _, [ a; b ]) ] when final ->
                 if not (algebra.IsEmpty a || algebra.IsEmpty b || algebra.Meets(a, b)) then
                     let hint = x.Grouping a + x.Grouping b
                     fail "4.15" pos $"'{operator}' compares {show a} and {show b}, which have no common value.{hint}"
@@ -977,9 +991,9 @@ type Checker(algebra: Algebra, facts: Facts) =
         let bounds, inputs =
             match functions with
             | [ FunctionType(parameters, arrows) ] ->
-                let bounds = Bounds(algebra, parameters)
+                let bounds = Bounds(algebra, parameters, algebra.States(parameters, arrows))
                 bounds, [ for a in arrows -> bounds.InstantiateType a.Input ]
-            | _ -> Bounds(algebra, []), []
+            | _ -> Bounds(algebra, [], Set.empty), []
         let visit i hint =
             let t, m = x.Expr(inner i, env, hint)
             types[i] <- Some t
@@ -1052,33 +1066,43 @@ type Checker(algebra: Algebra, facts: Facts) =
                 with CompileError("4.9", _, _) when (match hint with Some h -> hasFlexible h | None -> false) ->
                     late.Add i
         if late.Count > 0 then                                                       // [4.11]
-            let keep = final
-            final <- false
-            try
-                let same (a: Argument) (b: Argument) =
-                    match a, b with
-                    | TypeArgument p, TypeArgument q -> p = q || algebra.Same(p, q)
-                    | NeedArgument p, NeedArgument q -> p = q || (algebra.NeedFits(p, q) && algebra.NeedFits(q, p))
-                    | _ -> false
-                let mutable stable = false
-                let mutable round = 0
-                while not stable do
-                    if round = bounds.Count + 2 then
-                        fail "4.11" pos "Inference does not converge. Write the types explicitly."
-                    round <- round + 1
-                    let before = bounds.Known()
-                    for i in late do
-                        let h = expected i
-                        visit i (h |> Option.map (algebra.Subst (bounds.Known())))
-                        flow i h
-                    let after = bounds.Known()
-                    stable <-
-                        before.Count = after.Count
-                        && after |> Map.forall (fun k v -> match before.TryFind k with Some u -> same u v | None -> false)
-            finally
-                final <- keep
-            for i in late do
-                visit i (expected i |> Option.map (algebra.Subst (bounds.Known())))
+            let same (a: Argument) (b: Argument) =
+                match a, b with
+                | TypeArgument p, TypeArgument q -> p = q || algebra.Same(p, q)
+                | NeedArgument p, NeedArgument q -> p = q || (algebra.NeedFits(p, q) && algebra.NeedFits(q, p))
+                | _ -> false
+            // Types the arguments again and again until the type parameters no longer change, and then once more.
+            let infer () =
+                let keep = final
+                final <- false
+                try
+                    let mutable stable = false
+                    let mutable round = 0
+                    while not stable do
+                        if round = 2 * (bounds.Count + 2) then
+                            fail "4.11" pos "Inference does not converge. Write the types explicitly."
+                        // Literal types can grow by one value in each round, so give them up.
+                        if round = bounds.Count + 2 then bounds.WidenAll()
+                        round <- round + 1
+                        let before = bounds.Known()
+                        for i in late do
+                            let h = expected i
+                            visit i (h |> Option.map (algebra.Subst (bounds.Known())))
+                            flow i h
+                        let after = bounds.Known()
+                        stable <-
+                            before.Count = after.Count
+                            && after |> Map.forall (fun k v -> match before.TryFind k with Some u -> same u v | None -> false)
+                finally
+                    final <- keep
+                for i in late do
+                    visit i (expected i |> Option.map (algebra.Subst (bounds.Known())))
+            try infer ()
+            with CompileError _ as first when bounds.HasStates ->
+                // The literal types of states may be too narrow, as for a counter that starts at 0.
+                bounds.WidenStates()
+                try infer ()
+                with CompileError _ -> raise first
         let need = needs |> Array.fold (fun acc n -> merge acc n pos) noNeed
         x.Build(List.ofArray items, [ for t in types -> t.Value ]), need
 
@@ -1105,7 +1129,7 @@ type Checker(algebra: Algebra, facts: Facts) =
         | [ FunctionType([], [ a ]) ] when a.Needs = noNeed ->
             match algebra.Members a.Input with
             | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) ->
-                [ for p in parts -> x.ShapeOf(p, None, pos) ], x.ShapeOf(a.Output, None, pos)
+                [ for p in parts -> x.ShapeOf(p, None, pos) ], x.ShapeOf(algebra.Widen(a.Output, true), None, pos)
             | _ -> fail "6.2" pos "The parameters of a function that crosses to .NET must be positional."
         | _ -> fail "6.2" pos "A function that crosses to .NET cannot have type parameters or needs."
 
@@ -1290,7 +1314,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                 | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) ->
                     let parameters = List.map foreignType parts
                     let services = [ for d, _ in a.Needs.Services -> recordOf d |> Option.map Value ]
-                    let result = foreignType a.Output
+                    let result = foreignType (algebra.Widen(a.Output, true))
                     if List.forall Option.isSome (parameters @ services) && result.IsSome
                        && not (parameters |> List.contains (Some(Value typeof<Void>))) then
                         Some
@@ -1381,10 +1405,14 @@ type Checker(algebra: Algebra, facts: Facts) =
                     let mutable stable = false
                     let mutable round = 0
                     while not stable do
-                        if round = group.Length + 2 then
+                        if round = 2 * (group.Length + 2) then
                             fail "4.11" (Ast.stmtPos lets[first]) $"The type of '{name first}' does not converge. Write its result type with '->'."
                         round <- round + 1
-                        let next = [ for i in group -> i, x.Function(right lets[i], env, None, false) ]
+                        let next =
+                            [ for i in group ->
+                                  let t = x.Function(right lets[i], env, None, false)
+                                  // Literal types can grow by one value in each round, so give them up.
+                                  i, (if round > group.Length + 2 then x.WidenOutputs t else t) ]
                         stable <- next |> List.forall (fun (i, t) -> algebra.Fits(t, env.Names[name i]))
                         for i, t in next do env.Names[name i] <- t
                 finally
@@ -1470,7 +1498,8 @@ type Checker(algebra: Algebra, facts: Facts) =
                         List.iter (parameter bound) a.NeedVars
                 | TGeneric(names, t) -> scan (names @ bound) t
                 | TApply(t, arguments) -> List.iter (scan bound) (t :: arguments)
-                | TForeign _ -> ()
+                | TForeign _
+                | TLiteral _ -> ()
             scan parameters body
         let order = groups [ for _, _, name, _, _ in parts -> name ] (fun n -> [ for target, _, _ in references[n] -> target ])
         for group in order do

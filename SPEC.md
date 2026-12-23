@@ -154,7 +154,7 @@ The grammar applies to the token sequence that results from Section 3.4. A rule 
 file        = statements                       ; only definitions, Section 3.12
 statements  = *";" [ statement *( 1*";" statement ) *";" ]
 statement   = type-def / binding / expression
-type-def    = type-name "=" ( type / string )
+type-def    = type-name "=" type
 binding     = pattern "=" expression
 block       = "{" statements "}"
 
@@ -183,6 +183,8 @@ service     = name ":" type
 ```
 
 A line break MUST NOT precede the `(` of `set` or the `[` of `type-arguments` in `postfix`.
+
+`-` before a number literal makes a negative literal, so `-1` is a literal as `1` is.
 
 ### 3.6.  Functions and Sets
 
@@ -322,6 +324,7 @@ does not mention. A definition in a module therefore hides a name of the library
 | Type | Values |
 |---|---|
 | `Int`, `Float`, `String` | 64-bit integers; binary64 numbers; .NET strings |
+| a literal, such as `"GET"`, `0`, or `-2.5` | that value and no other |
 | `(T0, T1)`, `(k = T)` | sets with exactly these keys, each value in the corresponding type |
 | `(..T)`, `(T0, ..T, k = U)` | sets with the written keys and any number of further positions, each value of which is in `T` |
 | `C(...)`, where `C` is a constructor | sets made by `C`, within the definition of `C` |
@@ -335,6 +338,10 @@ does not mention. A definition in a module therefore hides a name of the library
 `Any` is the universal set and `Never` the empty set of this algebra: every type fits `Any`, and `Never` fits every
 type. A value of which only `Any` is known can be stored, passed, compared, and shown. Before anything else can be
 done with it, a pattern has to say what it is (Section 4.8). Inference never widens a type to `Any`; it is written.
+
+A literal is a type as well as a value: the set that holds only it. `Int`, `Float`, and `String` hold the values of
+all literals of their kind, so `"GET"` fits `String`, and `"GET" | "POST"` is the set of two strings. `"a" | String`
+is `String`.
 
 If the type at some key is empty, the whole set type is empty. `(..Never)` is `()`. Values of recursive types are finite; a recursive
 type that cannot produce a value is empty.
@@ -380,7 +387,8 @@ result-type   = [ type-params ] ( function-type / union )
 function-type = set-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
 need          = type / ".." up-name
 union         = single *( "|" single )
-single        = type-name [ type-arguments ] / set-type / "{" type "}" [ type-arguments ]
+single        = type-name [ type-arguments ] / dot-net-type / literal / set-type / "{" type "}" [ type-arguments ]
+dot-net-type  = upper *word 1*( "." 1*word )
 set-type      = "(" list-of-type-item ")"
 type-item     = type / name "=" type / ".." type
 ```
@@ -394,6 +402,7 @@ In a type, `{ }` only groups. A line break MUST NOT precede the `[` of `type-arg
 the member `Any`. Otherwise, after aliases are expanded, every non-empty member `m` of `A` MUST satisfy:
 
 - `Int`, `Float`, `String`, type parameter: `B` has the same member.
+- A literal type: `B` has the same literal type, or its base type, which is `Int`, `Float`, or `String`.
 - `Array[T]`: `B` has `Array[U]`, and `T` fits `U`.
 - Function: `B` has a function type that it fits by Section 4.5.
 - Set or constructor with `P1 ... Pk` at its keys: take the members of `B` with the same constructor and keys, and,
@@ -414,6 +423,7 @@ When the same question arises again while it is being answered, the answer is ye
 
 Two types are **separable** when they certainly have no common value. For members:
 
+- Literal types of different values are separable, and a literal type is separable from the other base types.
 - `Any` and a type parameter are not separable from any non-empty member. Two functions, two arrays, or two .NET types are not
   separable.
 - A .NET type is not separable from an i type whose values it can hold. Every value of i is a .NET object
@@ -470,8 +480,8 @@ nothing; the needs of its body plus the services that it lists become the needs 
 | `p` | Result |
 |---|---|
 | name, `_` | all removed |
-| literal | unchanged |
-| `x : U`, `_ : U` | removed if `m` fits `U`; unchanged if separable, or if `m` is `Any` and `U` is testable; otherwise an error by Section 4.8 |
+| literal | removed if `m` is its literal type; otherwise unchanged |
+| `x : U`, `_ : U` | removed if `m` fits `U`; unchanged if separable, or if `m` is `Any` or a base type and `U` is testable; otherwise an error by Section 4.8 |
 | `C(...)`, `(...)` | unchanged if `m` is `Any`, or the constructor or keys differ; otherwise, for each subpattern, replace that key by "it minus the subpattern", keep the other keys, and unite the results |
 
 In this table, `..x : U` stands for `x : U` at each position that it takes. A set with further positions is unchanged
@@ -505,7 +515,8 @@ branches, and their needs are combined. A binding `p = e` is checked as if it ha
 When pattern `p` matches type `T`, its names receive these types:
 
 - `x`: `T`. `x : U`: `U`, but every member of `T` MUST fit `U` or be separable from it; otherwise the two cannot be
-  told apart at run time. A member `Any` can also be narrowed to a testable `U`, which is defined below. This applies
+  told apart at run time. A member `Any` or a base type can also be narrowed to a testable `U`, which is defined
+  below, such as `String` to `"yes" | "no"`. This applies
   to every value that reaches the pattern: in a function with several branches, that is the inputs of all the
   branches, without what earlier branches take.
 - `C(...)`, `(...)`: take the members of `T` that may match, and match each subpattern against the union of their
@@ -513,8 +524,8 @@ When pattern `p` matches type `T`, its names receive these types:
 - `..x`: the set of the positions that it takes. `..x : U`: `(..U)`, and each of those values MUST fit `U` or be
   separable from it, as above.
 
-A type is **testable** when a value alone shows whether it is in the type: `Int`, `Float`, `String`, `Any`, a .NET
-type, `Array[U]` with a testable `U`, sets with testable types at their keys, and a union of testable types. A type of a
+A type is **testable** when a value alone shows whether it is in the type: `Int`, `Float`, `String`, a literal type,
+`Any`, a .NET type, `Array[U]` with a testable `U`, sets with testable types at their keys, and a union of testable types. A type of a
 constructor `C` is testable if, at each key, the type holds everything that `C` can put there, or is testable.
 Functions and type parameters are not testable. The test of an array reads its elements.
 
@@ -535,11 +546,14 @@ The input type of a function is determined in this order:
 1. **From outside.** The expected type has exactly one function type whose inputs contain no undetermined type
    parameter, and the function has no type parameters. The branches are then checked against each expected input by
    Section 4.7.
-2. **From inside.** Each branch looks only at its pattern: a written type; the type of a literal; sets and
+2. **From inside.** Each branch looks only at its pattern: a written type; the literal type of a literal; sets and
    constructors built from their subpatterns, using the parts of the constructor definition that contain no type
    parameter when a subpattern has no written type; `..` with a name needs a written type. Section 4.12 yields the
    function type.
 3. Otherwise it is an error.
+
+A literal expression has its literal type, also when a name stands for it: after `method = "GET"`, `method` has
+the type `"GET"`. Operators and functions give the types that they declare, so `1 + 1` is an `Int`.
 
 The expectation comes from a type written on a binding or result, from the position of an argument in a call
 (Section 4.10), and, for a direct call of a function written in place, from the type of the argument itself. It
@@ -565,6 +579,13 @@ The value of a parameter is what it received; otherwise, the recorded bound that
 an error if there is none; otherwise `Never` or the empty need. The result is then checked by Section 4.5, so a
 wrong choice causes an error and never an unsound acceptance.
 
+**State.** A parameter is **state** when functions among the inputs both receive values of it and return them, as the
+step of `fold` does, or the `get` and `put` of a service. A literal that starts a state does not fix it: the parameter
+can take the base type of each literal that stands alone in what it received, so that a count that starts at `0` is an
+`Int`. It takes it when a written type bounds the parameter and holds the base type, and when the arguments that are
+checked again by Section 4.11 fail with the literal type. Otherwise the literal type is kept, so
+`fold(turns, "red", change)` with a `change` that answers only `"red"` and `"green"` has the type `"red" | "green"`.
+
 **Written type arguments.** `f[T, ...]` is the generic function `f` with `T, ...` for its type parameters, in the
 order in which they are declared. The function can be written in place. All declared parameters MUST be given, each
 as a type, or, for a parameter that is used in `..N`, like a list of needs. A function that a region exports can have
@@ -584,18 +605,19 @@ definitions without written types, and the items set aside by Section 4.10.
 - A function definition starts with its input from inside by Section 4.9, the output `Never`, and no needs. Each
   round checks the whole group again with the types of the previous round.
 - Inference stops when the new result does not exceed the previous one.
-- At most as many rounds as the number of names (or type parameters) plus 2 are performed. If inference has not
-  stopped, it is an error.
+- At most twice as many rounds as the number of names (or type parameters) plus 2 are performed. In the second half
+  of them, literal types stand for their base types. If inference has not stopped then, it is an error.
 
 Unreachable branches are not reported during the rounds; a full check follows the last round.
 
 ### 4.12.  Function Types, Written Types, and Statements
 
 **The function type from inside.** Branch `j` has an input `Sj` from its pattern. The part `Cj` that it is certain
-to handle is `Sj` with the positions of literals replaced by `Never`, and is `Never` if the branch has a guard. If
-`Cj` is not empty, there is a branch `Cj -> R`, where `R` is the union of the outputs of branches 1 to `j` whose `S`
-is not separable from `Cj`; needs are combined the same way. Branch `j` is unreachable (Section 4.7) if `Sj` fits
-the union of the preceding `C`s. A function type with no branch is an error by Section 4.7.
+to handle is `Sj`, or `Never` if the branch has a guard. If `Cj` is not empty, there is a branch `Cj -> R`, where `R`
+is the union of the outputs of branches 1 to `j` whose `S` is not separable from `Cj`; needs are combined the same
+way. A branch of the type that another one covers, in its input, output, and needs, is left out. Branch `j` is
+unreachable (Section 4.7) if `Sj` fits the union of the preceding `C`s. A function type with no branch is an error by
+Section 4.7.
 
 **Written types.** In `x : T = e`, `e` MUST fit `T`. When a branch writes `-> R`, the block MUST fit `R`.
 Afterwards the type is the written one.
@@ -768,12 +790,17 @@ Values that cross to .NET have these types:
 
 Other integer types, `Single`, and generic types have no i equivalent.
 
+A literal type crosses to .NET as its base type. .NET cannot promise a literal type, so a function with a literal
+type in a parameter is not exported to regions, and a nominal type with a literal type in a field has no class.
+
 ### 6.3.  .NET Types
 
-A type definition whose right side is a string names a .NET type:
+A name with `.` that starts with an uppercase letter is a .NET type, such as `System.Text.StringBuilder`; the names
+of i modules start with a lowercase letter. It can be written wherever a type is, and a definition gives it a shorter
+name:
 
 ```
-StringBuilder = "System.Text.StringBuilder"
+StringBuilder = System.Text.StringBuilder
 ```
 
 The type MUST exist in the referenced assemblies. It has no subtypes in i, and it is not separable from other .NET
@@ -958,7 +985,7 @@ escape        = "\" ( %x6E / %x74 / %x72 / DQUOTE / "\" / ( %x75 "{" 1*6HEXDIG "
 file          = statements
 statements    = *";" [ statement *( 1*";" statement ) *";" ]
 statement     = type-def / binding / expression
-type-def      = type-name "=" ( type / string )
+type-def      = type-name "=" type
 binding       = pattern "=" expression
 block         = "{" statements "}"
 
@@ -1001,7 +1028,8 @@ result-type   = [ type-params ] ( function-type / union )
 function-type = set-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
 need          = type / ".." up-name
 union         = single *( "|" single )
-single        = type-name [ type-arguments ] / set-type / "{" type "}" [ type-arguments ]
+single        = type-name [ type-arguments ] / dot-net-type / literal / set-type / "{" type "}" [ type-arguments ]
+dot-net-type  = upper *word 1*( "." 1*word )
 set-type      = "(" list-of-type-item ")"
 type-item     = type / name "=" type / ".." type
 ```

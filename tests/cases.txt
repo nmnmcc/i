@@ -5,14 +5,14 @@ Every example can use the standard library and the type #Timer.
 
 == 3.1 ok A comment
 x = 1 // Any text is allowed here.
-//: x : Int
+//: x : 1
 == 3.1 err A character that is not allowed
 x = 1 $ 2
 == 3.2 ok Numbers
 a = 9223372036854775807
 b = 1.5e-3
 c = 0 - 9223372036854775807 - 1
-//: b : Float
+//: b : 1.5e-3
 == 3.2 err The integer is too large
 a = 9223372036854775808
 == 3.2 err Letters follow a number
@@ -27,7 +27,7 @@ maxSize = 1
 x = #a
 == 3.3 ok Escape sequences
 s = "a\n\u{1F600}\"\\"
-//: s : String
+//: s : "a\n\u{1F600}\"\\"
 == 3.3 err The string is not terminated
 s = "abc
 == 3.3 err A surrogate is not a character
@@ -47,7 +47,7 @@ g = () {
 	k = f
 	(k(), 1)
 }
-//: g : () -> (Int, Int)
+//: g : () -> (8, 1)
 == 3.4 err=3.5 The brace of a function body cannot be on a new line
 f = (x : Int)
 { x }
@@ -71,12 +71,12 @@ f = (1 + 2) { 3 }
 c = a + b
 //: c : Int
 == 3.7 err=3.5 The right side of a type definition must be a type
-P = 1
+P = x
 == 3.8 ok Positions and labels
 a = (1, 2, sep = ",")
 b = (..(x = 1), 2)
-//: a : (Int, Int, sep = String)
-//: b : (Int, x = Int)
+//: a : (1, 2, sep = ",")
+//: b : (2, x = 1)
 == 3.8 ok Positions and labels keep their keys
 main = () {
 	d = (1, x = 2, 3)
@@ -142,7 +142,7 @@ main = () {
 }
 == 3.8 ok The further positions of a set of a known length keep their types
 (first, ..rest) = (1, "a", #True())
-//: rest : (String, #True)
+//: rest : ("a", #True)
 == 3.8 err=4.12 A set is not spread into an array by itself
 keep = (..numbers : Int) -> Array[Int] { numbers }
 == 6.4 ok A params array of a region takes any number of arguments
@@ -167,7 +167,7 @@ x = count(1, "a")
 f = (#P(a, ..b : Int)) { a }
 == 4.13 ok Spreading an array gives a set with further positions
 xs = (1, ..arrays.range(0, 2), k = "v")
-//: xs : (Int, ..Int, k = String)
+//: xs : (1, ..Int, k = "v")
 == 4.13 err A set with further positions has no key there
 xs = (..arrays.range(0, 2))
 x = xs.0
@@ -247,7 +247,7 @@ b = 1 |> 2
 == 3.10 ok Names are visible in the whole block, and inner blocks can hide them
 a = { f = () { g() }; g = () { 1 }; f() }
 b = { a = "s"; a }
-//: b : String
+//: b : "s"
 == 3.10 err The name does not exist
 a = b
 == 3.10 err A name is defined twice in one block
@@ -265,7 +265,7 @@ f = (n : Int) {
 a = () { b }
 b = 1
 c = a()
-//: c : Int
+//: c : 1
 == 3.11 err The value is not computed yet
 a = b
 b = 1
@@ -495,7 +495,7 @@ box = [A](x : A) {
 	p
 }
 x = box(1)
-//: x : (Int, Int)
+//: x : (1, 1)
 == 4.2 ok A recursive local alias can use a type parameter of the function
 wrap = [A](x : A) {
 	Chain = () | (A, Chain)
@@ -503,7 +503,7 @@ wrap = [A](x : A) {
 	c
 }
 y = wrap("s")
-Strings = () | (String, Strings)
+Strings = () | ("s", Strings)
 //: y : Strings
 == 4.2 ok A name and what it stands for are the same type
 Id = [A](A) -> A
@@ -516,14 +516,14 @@ m : { [A](A) -> A }[Int] = n
 w : Twice[Int] = (1, 2)
 v : { [A](A, A) }[Int] = w
 Twice = [A](A, A)
-//: pair : (Int, String)
+//: pair : (1, "a")
 //: m : (Int) -> Int
 //: v : (Int, Int)
 == 4.2 ok A generic function type can be named before its definition is read
 use = (f : Id) { f(1) }
 Id = [A](A) -> A
 x = use([A](a : A) { a })
-//: x : Int
+//: x : 1
 == 4.2 err A generic type that is not a function type needs its arguments
 Twice = [A](A, A)
 f = (t : Twice) { t }
@@ -538,7 +538,7 @@ box = [A](x : A) {
 	v
 }
 x = box(1)
-//: x : Int
+//: x : 1
 == 4.2 err A nominal type that is not defined as a set
 #Number = Int
 == 4.2 err=3.10 An alias has no constructor
@@ -573,10 +573,10 @@ f = (x : L) -> Odd | () { x }
 f = (x : Int | String) { x |> (n : Int) { n } & (s : String) { 0 } }
 //: f : (Int | String) -> Int
 == 4.4 err=4.8 A .NET type that can hold a number is not separable from it
-Object = "System.Object"
+Object = System.Object
 f = (n : Int) { 1 } & (o : Object) { 2 }
 == 4.4 ok A .NET type that cannot hold a number is separable from it
-Builder = "System.Text.StringBuilder"
+Builder = System.Text.StringBuilder
 f = (n : Int) { 1 } & (b : Builder) { 2 }
 == 4.4 err=4.8 Two function types are not separable
 f = (x : { (Int) -> Int } | { (String) -> Int }) { x |> (g : { (Int) -> Int }) { 1 } & (h) { 2 } }
@@ -606,7 +606,7 @@ later = (n : Int) { now() + n }
 //: later : (Int) <- (#Timer) -> Int
 == 4.6 ok Two kinds of failure combine
 f = (n : Int) { n < 0 |> (#True()) { raise("neg") } & (#False()) { raise(n) } }
-//: f : (Int) <- (#Fail[String | Int]) -> Never
+//: f : (Int) <- (#Fail["neg" | Int]) -> Never
 == 4.6 ok A function with requirements can declare more, but not fewer
 f : () <- (#Timer) -> Int = () { 1 }
 == 4.6 err=4.12 A requirement is missing from the type
@@ -657,7 +657,7 @@ f = (x : #Some[Int] | #Some[String]) { x |> (#Some(v)) { v } }
 //: f : (#Some[Int] | #Some[String]) -> Int | String
 == 4.12 ok An earlier branch can match first, so its result counts too
 f = (0) { "zero" } & (n : Int) { n }
-//: f : (Int) -> String | Int
+//: f : (Int) -> "zero" | Int
 == 4.8 ok Other keys are ignored
 #P = (name = String, age = Int)
 f = (#P(age = n, ..)) { n }
@@ -688,11 +688,11 @@ f = (n : Int) { g = (x) { x }; g(n) }
 pair = [A](a : A, b : A) { arrays.of(a, b) }
 x = pair(1, "s")
 y = arrays.map(arrays.of(#None(), #Some(1)), (o) { o })
-//: x : Array[Int | String]
-//: y : Array[Option[Int]]
+//: x : Array[1 | "s"]
+//: y : Array[Option[1]]
 == 4.10 ok A generic function can be passed directly
 a = arrays.map(arrays.of(1, 2), #Some)
-//: a : Array[#Some[Int]]
+//: a : Array[#Some[1 | 2]]
 == 4.10 ok The order of arguments does not matter
 use = [A, B](f : (A) -> B, x : A) { f(x) }
 a = use((n) { n + 1 }, 2)
@@ -732,7 +732,7 @@ Thunk = [A, N](() <- (..N) -> A) <- (..N) -> A
 force : Thunk = [A, N](f : () <- (..N) -> A) { f() }
 quiet : Thunk[Int, ()] = (f : () -> Int) { f() }
 x = force(() { 1 })
-//: x : Int
+//: x : 1
 == 4.6 err Only a function type can have a parameter for needs
 Held = [N](() <- (..N) -> (), Int)
 f = (h : Held) { h }
@@ -760,7 +760,7 @@ nest = (n : Int) -> Nest { n == 0 |> (#True()) { #End() } & (#False()) { #Deep(n
 grow = (n : Int) { n == 0 |> (#True()) { 0 } & (#False()) { arrays.of(grow(n - 1)) } }
 == 4.11 ok A type parameter whose first estimate grows
 last = arrays.fold(arrays.of(1, 2), #None(), (_, x) { #Some(x) })
-//: last : #None | #Some[Int]
+//: last : #None | #Some[1 | 2]
 == 4.12 ok The written type is the type
 a : Option[Int] = #Some(1)
 f = (n : Int) -> Int | String { n }
@@ -792,8 +792,8 @@ a = now() <- (#Timer(now = () { 40 }))
 r = catch(() { raise("x") })
 s = catch(() { now() < 3 |> (#True()) { raise(1) } & (#False()) { "ok" } }) <- (#Timer(now = () { 4 }))
 //: a : Int
-//: r : #Error[String]
-//: s : #Ok[String] | #Error[Int]
+//: r : #Error["x"]
+//: s : #Ok["ok"] | #Error[1]
 == 4.14 ok Some services are provided, and the others propagate
 f = (g : () <- (#Timer, #Fail[String]) -> Int) { catch(g) }
 //: f : (() <- (#Timer, #Fail[String]) -> Int) <- (#Timer) -> #Ok[Int] | #Error[String]
@@ -943,7 +943,7 @@ main = () {
 --- C#
 public static int Size(string s) => s.Length;
 == 6.3 ok A .NET type
-Builder = "System.Text.StringBuilder"
+Builder = System.Text.StringBuilder
 --- C#
 using System.Text;
 public static StringBuilder Create() => new();
@@ -953,7 +953,7 @@ public static string Contents(StringBuilder b) => b.ToString();
 render = (b : Builder) { contents(push(b, 7)) }
 main = () { render(create()) == "7" |> (#True()) { () } & (#False()) { panic("builder") } }
 == 6.3 err The .NET type does not exist
-Missing = "No.Such.Type"
+Missing = No.Such.Type
 == 6.4 ok A region uses the class of a nominal type without calling i functions
 #Range = (start = Int, finish = Int)
 --- C#
@@ -1151,3 +1151,83 @@ main = () {
 	_ = hidden + 1
 	()
 }
+
+== 3.5 ok A literal is a type, also when it is negative
+Sign = -1 | 0 | 1
+sign = (n : Int) -> Sign {
+	n > 0 |> (#True()) { 1 } & (#False()) { n < 0 |> (#True()) { -1 } & (#False()) { 0 } }
+}
+s = sign(-5)
+//: s : Sign
+
+== 4.1 ok A literal type fits its base type, which absorbs it
+Method = "GET" | "POST"
+verb = (m : Method) -> String { m }
+method = "GET"
+text = verb(method)
+Either = "a" | String
+x : Either = "anything"
+//: method : "GET"
+//: text : String
+
+== 4.1 err=4.5 A string does not fit two literal types
+verb = (m : "GET" | "POST") { m }
+read = (s : String) { verb(s) }
+
+== 4.3 err=4.12 A literal type holds no other value
+x : 1 | 2 = 3
+
+== 4.7 ok Branches on the literals of a type are exhaustive
+Light = "red" | "green"
+change = (light : Light) -> Light { light |> ("red") { "green" } & ("green") { "red" } }
+answer = ("yes") { #True() } & ("no") { #False() }
+a = change("red")
+b = answer("no")
+//: a : Light
+//: b : #False
+
+== 4.7 err=4.7 A literal of the type is missing
+Light = "red" | "yellow" | "green"
+wait = (light : Light) { light |> ("red") { 1 } & ("green") { 2 } }
+
+== 4.8 ok A pattern narrows a string to literal types
+answer = (s : String) { s |> (v : "yes" | "no") { v } & (_) { "other" } }
+x = answer("maybe")
+//: x : "yes" | "no" | "other"
+
+== 4.10 ok A state takes the base type of the literal that starts it
+total = arrays.fold(arrays.of(1, 2), 0, (sum, n) { sum + n })
+text = arrays.fold(arrays.of("a"), "", (all, s) { all <> s })
+count = states.run(0, () <- (c : #State[Int]) { c.put(c.get() + 1) })
+//: total : Int
+//: text : String
+//: count : ((), Int)
+
+== 4.10 ok A state keeps literal types that describe it
+light = arrays.fold(arrays.of(1, 2), "red", (l, _) { l |> ("red") { "green" } & ("green") { "red" } })
+numbers = arrays.of(1, 2, 3)
+//: light : "red" | "green"
+//: numbers : Array[1 | 2 | 3]
+
+== 4.10 err=4.5 A written type keeps a state to its literals
+run = (body : (() <- (#State["idle" | "busy"]) -> ())) { states.run("idle", body) }
+x = run(() <- (s : #State["idle" | "busy"]) { s.put("done") })
+
+== 4.15 err=4.15 Different literals are never equal
+x = "a"
+y = x == "b"
+
+== 6.2 err=6.2 A class of a region has no literal type in a field
+#Request = (method = "GET" | "POST")
+--- C#
+public static string Method(Request request) => request.Method;
+--- i
+main = () { print(method(#Request(method = "GET"))) }
+
+== 6.3 ok A .NET type can be written where a type is
+keep = (b : System.Text.StringBuilder) { b }
+Builder = System.Text.StringBuilder
+same : (Builder) -> System.Text.StringBuilder = keep
+
+== 6.3 err=6.3 A .NET type must exist
+missing = (b : No.Such.Type) { b }

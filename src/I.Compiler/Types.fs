@@ -81,6 +81,8 @@ and Ty =
     | Top
     /// Int, Float, or String.
     | Atom of string
+    /// The type that holds exactly the value of a literal [4.1].
+    | Constant of Lit
     /// A .NET type [6.3].
     | Foreign of string
     /// A set: the constructor (none for a plain set), the sorted keys, and the type of each element.
@@ -111,6 +113,13 @@ module TypeConstructors =
     let tInt = Atom "Int"
     let tFloat = Atom "Float"
     let tString = Atom "String"
+
+    /// The base type that holds the value of a literal.
+    let baseOf (literal: Lit) =
+        match literal with
+        | LInt _ -> "Int"
+        | LFloat _ -> "Float"
+        | LStr _ -> "String"
     let never = Union []
     let unitType = Con(None, [], [])
     let noNeed = { Services = []; Variables = Set.empty }
@@ -174,6 +183,7 @@ module TypeConstructors =
             Set.difference inner (Set.ofList bound)
         | Top
         | Atom _
+        | Constant _
         | Foreign _ -> Set.empty
         | ArrayOf x -> typeVars x
         | Union xs
@@ -209,6 +219,7 @@ type Algebra(holds: string -> Ty -> bool) =
             | App(d, arguments) -> App(d, arguments |> List.map (x.Subst m))
             | Top
             | Atom _
+            | Constant _
             | Foreign _ -> t
 
     /// A set with these keys and any number of further positions in 'element'.
@@ -265,6 +276,7 @@ type Algebra(holds: string -> Ty -> bool) =
            | Union _ -> x.Members t |> List.forall (fun m -> x.Covariant(m, parameters, seen))
            | Top
            | Atom _
+           | Constant _
            | Foreign _ -> true
 
     /// The types that the keys of a constructed value can have when nothing is known about its type arguments [4.8].
@@ -287,6 +299,7 @@ type Algebra(holds: string -> Ty -> bool) =
                match m with
                | Top
                | Atom _
+               | Constant _
                | Foreign _ -> true
                | ArrayOf e -> x.IsTestableIn(e, seen)
                | Con(None, _, parts) -> parts |> List.forall (fun p -> x.IsTestableIn(p, seen))
@@ -319,9 +332,14 @@ type Algebra(holds: string -> Ty -> bool) =
                        // .NET types can be related by inheritance, so they are not separable.
                        | Foreign _, Foreign _ -> true
                        // Every i value is a .NET object, which a .NET type can hold.
+                       | Foreign n, Constant l
+                       | Constant l, Foreign n -> holds n (Atom(baseOf l))
                        | Foreign n, other
                        | other, Foreign n -> holds n other
                        | Atom m, Atom n -> m = n
+                       | Constant l, Constant k -> l = k
+                       | Constant l, Atom n
+                       | Atom n, Constant l -> baseOf l = n
                        | Con(d, k, ps), Con(e, l, qs) ->
                            d = e && k = l && List.forall2 (fun r s -> x.MeetsIn(r, s, seen)) ps qs
                        | Variadic(k, ps, e), Variadic(l, qs, f) ->
@@ -369,6 +387,7 @@ type Algebra(holds: string -> Ty -> bool) =
         | Atom _
         | Foreign _
         | TVar _ -> List.contains m bs
+        | Constant l -> List.contains m bs || List.contains (Atom(baseOf l)) bs
         | Con(d, keys, parts) ->
             let rows =
                 bs |> List.choose (fun b ->
@@ -434,15 +453,34 @@ type Algebra(holds: string -> Ty -> bool) =
             m.Services |> List.exists (fun (e, u) -> e = d && x.FitsIn(u, t, trail)))
 
     /// Joins types, dropping empty members and members that fit another member [4.1].
-    member x.UnionOf(types: Ty list) : Ty =
+    member x.UnionOf(types: Ty list) : Ty = x.Join([], types)
+
+    /// Adds types to the members of a union that this method made.
+    member x.Extend(union: Ty, added: Ty) : Ty =
+        match union with
+        | Union members -> x.Join(members, [ added ])
+        | one -> x.Join([ one ], [ added ])
+
+    member private x.Join(normal: Ty list, types: Ty list) : Ty =
         let result = List<Ty>()
+        // A literal fits only itself, its base type, and 'Any', so literals are compared by hashing.
+        let constants = List<Lit>()
+        let present = HashSet<Lit>()
         let todo = LinkedList<Ty>(types)
+        for t in normal do
+            match t with
+            | Constant l ->
+                constants.Add l
+                present.Add l |> ignore
+            | t -> result.Add t
         while todo.Count > 0 do
             let t = (nonNull todo.First).Value
             todo.RemoveFirst()
             match t with
             | Union inner ->
                 for y in List.rev inner do todo.AddFirst y |> ignore
+            | Constant l ->
+                if present.Add l then constants.Add l
             | _ when x.IsEmpty t || result.Exists(fun o -> x.Fits(t, o)) -> ()
             | _ ->
                 result.RemoveAll(fun o -> x.Fits(o, t)) |> ignore
@@ -470,7 +508,40 @@ type Algebra(holds: string -> Ty -> bool) =
                     result.Remove old |> ignore
                     todo.AddFirst replacement |> ignore
                 | None -> result.Add t
-        if result.Count = 1 then result[0] else Union(List.ofSeq result)
+        let absorbed (l: Lit) =
+            result.Exists(fun o -> o = Top || o = Atom(baseOf l))
+        let members = [ for l in constants do if not (absorbed l) then yield Constant l ] @ List.ofSeq result
+        match members with
+        | [ one ] -> one
+        | members -> Union members
+
+    /// The base types of the literals that stand alone in a type. A union of several literals of one base type was
+    /// written or computed, so it is kept. 'all' replaces those too.
+    member x.Widen(t: Ty, all: bool) : Ty =
+        let widen t = x.Widen(t, all)
+        match t with
+        | Constant l -> Atom(baseOf l)
+        | Union members ->
+            let several =
+                members
+                |> List.choose (function Constant l -> Some(baseOf l) | _ -> None)
+                |> List.countBy id
+                |> List.filter (fun (_, count) -> count > 1)
+                |> List.map fst
+            x.UnionOf
+                [ for m in members ->
+                    match m with
+                    | Constant l when not all && List.contains (baseOf l) several -> m
+                    | m -> widen m ]
+        | Con(d, keys, parts) -> Con(d, keys, List.map widen parts)
+        | Variadic(keys, parts, element) -> x.VariadicOf(keys, List.map widen parts, widen element)
+        | ArrayOf element -> ArrayOf(widen element)
+        | App(d, arguments) -> App(d, List.map widen arguments)
+        | Top
+        | Atom _
+        | Foreign _
+        | TVar _
+        | FunctionType _ -> t
 
     /// Returns a type whose values satisfy both types [4.6].
     member x.Both(a: Ty, b: Ty) : Ty =
@@ -483,6 +554,9 @@ type Algebra(holds: string -> Ty -> bool) =
                         match p, q with
                         | Top, other
                         | other, Top -> yield other
+                        | Constant l, Atom n when baseOf l = n -> yield p
+                        | Atom n, Constant l when baseOf l = n -> yield q
+                        | Constant l, Constant k when l = k -> yield p
                         | Con(d, k, ps), Con(e, l, qs) when d = e && k = l -> yield Con(d, k, List.map2 (fun r s -> x.Both(r, s)) ps qs)
                         | Variadic(k, ps, e), Variadic(l, qs, f) ->
                             let count = max (positionCount k) (positionCount l)
@@ -508,6 +582,19 @@ type Algebra(holds: string -> Ty -> bool) =
             | -1 -> result.Add a
             | i -> result[i] <- { result[i] with Input = x.UnionOf [ result[i].Input; a.Input ] }
         List.ofSeq result
+
+    /// Removes the branches of an inferred function that add nothing: another branch accepts all that they accept, and
+    /// gives at least what they give.
+    member x.Simplify(arrows: Signature list) : Signature list =
+        let subsumes (b: Signature) (a: Signature) =
+            x.Fits(a.Input, b.Input) && x.Fits(a.Output, b.Output) && x.NeedFits(a.Needs, b.Needs)
+        let rec go (kept: Signature list) (rest: Signature list) =
+            match rest with
+            | [] -> List.rev kept
+            | a :: rest ->
+                if List.exists (fun b -> subsumes b a) kept || List.exists (fun b -> subsumes b a) rest then go kept rest
+                else go (a :: kept) rest
+        go [] arrows
 
     /// Combines two sets of requirements [4.6].
     member x.Merge(a: Need, b: Need, pos: Pos option) : Need =
@@ -536,7 +623,7 @@ type Algebra(holds: string -> Ty -> bool) =
                 let arrows =
                     if parameters.IsEmpty then arrows
                     else
-                        let bounds = Bounds(x, parameters)
+                        let bounds = Bounds(x, parameters, x.States(parameters, arrows))
                         let instances = arrows |> List.map bounds.Instantiate
                         for a in instances do
                             if x.Meets(input, a.Input) then bounds.Flow(input, a.Input)
@@ -551,6 +638,37 @@ type Algebra(holds: string -> Ty -> bool) =
 
     member x.Same(a, b) = x.Fits(a, b) && x.Fits(b, a)
 
+    /// The parameters that are state: functions in the inputs both receive values of them and return them [4.10].
+    member x.States(parameters: Var list, arrows: Signature list) : Set<Var> =
+        if parameters.IsEmpty then Set.empty
+        else
+            let seen = HashSet<struct (Ty * int)>()
+            let received = HashSet<Var>()
+            let returned = HashSet<Var>()
+            // 'sign' is 0 outside functions, 1 for a value that a function returns, and -1 for one that it receives.
+            let rec walk (t: Ty) (sign: int) =
+                match t with
+                | TVar v ->
+                    if sign < 0 then received.Add v |> ignore
+                    elif sign > 0 then returned.Add v |> ignore
+                | FunctionType(_, inner) ->
+                    let sign = if sign = 0 then 1 else sign
+                    for a in inner do
+                        walk a.Input -sign
+                        walk a.Output sign
+                        for _, service in a.Needs.Services do walk service -sign
+                | ArrayOf e -> walk e sign
+                | Union xs
+                | Con(_, _, xs) -> for y in xs do walk y sign
+                | Variadic(_, xs, element) -> for y in element :: xs do walk y sign
+                | App _ -> if seen.Add(struct (t, sign)) then for m in x.Members t do walk m sign
+                | Top
+                | Atom _
+                | Constant _
+                | Foreign _ -> ()
+            for a in arrows do walk a.Input 0
+            parameters |> List.filter (fun v -> received.Contains v && returned.Contains v) |> Set.ofList
+
     // ---- display ----
 
     member x.Show(t: Ty) : string = x.ShowIn(t, true)
@@ -564,12 +682,20 @@ type Algebra(holds: string -> Ty -> bool) =
         | Top -> "Any"
         | Atom name
         | Foreign name -> name
+        // As i source writes it.
+        | Constant(LInt n) -> I.Runtime.Runtime.Show(nonNull (box n))
+        | Constant(LFloat f) -> I.Runtime.Runtime.Show(nonNull (box f))
+        | Constant(LStr text) -> I.Runtime.Runtime.Show(nonNull (box text))
         | TVar v -> v.Name
         | ArrayOf e -> $"Array[{x.Show e}]"
         | App(d, []) -> d.Name
         | App(d, arguments) -> let list = arguments |> List.map x.Show |> String.concat ", " in $"{d.Name}[{list}]"
         | Union [] -> "Never"
-        | Union xs -> xs |> List.map (fun y -> x.ShowIn(y, false)) |> String.concat " | "
+        | Union xs ->
+            let shown = xs |> List.map (fun y -> x.ShowIn(y, false))
+            // A type with very many members, such as that of a table, is shortened.
+            if shown.Length <= 12 then String.concat " | " shown
+            else String.concat " | " (List.take 8 shown @ [ "..."; List.last shown ])
         | Variadic(keys, parts, rest) ->
             let shown = List.map2 (fun k p -> element k (x.Show p)) keys parts
             let positions, labels = List.splitAt (positionCount keys) shown
@@ -581,7 +707,7 @@ type Algebra(holds: string -> Ty -> bool) =
             | None -> $"({body})"
             | Some d ->
                 // Write the constructor type as `Name(arguments)` when the arguments can be recovered.
-                let bounds = Bounds(x, d.Params)
+                let bounds = Bounds(x, d.Params, Set.empty)
                 let own = App(d, d.Params |> List.map TVar)
                 let shape = (x.Members own).Head
                 bounds.Flow(t, bounds.InstantiateType shape)
@@ -611,8 +737,12 @@ type Algebra(holds: string -> Ty -> bool) =
         "(" + String.concat ", " (services @ variables) + ")"
 
 /// The bounds of the type parameters that are being solved [4.10].
-and Bounds(algebra: Algebra, parameters: Var list) =
+and Bounds(algebra: Algebra, parameters: Var list, states: Set<Var>) =
     let instances = parameters |> List.map (fun v -> v, v.Instantiate())
+    let states = instances |> List.filter (fun (v, _) -> states.Contains v) |> List.map snd |> Set.ofList
+    // Set when inference fails with the literal types of states, and when it does not converge with any.
+    let mutable widenStates = false
+    let mutable widenAll = false
     let lower = Dictionary<Var, Argument>()
     let upper = Dictionary<Var, List<Argument>>()
 
@@ -637,14 +767,28 @@ and Bounds(algebra: Algebra, parameters: Var list) =
     let addLower (v: Var) (bound: Argument) =
         lower[v] <-
             match lower.TryGetValue v, bound with
-            | (true, TypeArgument old), TypeArgument t -> TypeArgument(algebra.UnionOf [ old; t ])
+            | (true, TypeArgument old), TypeArgument t -> TypeArgument(algebra.Extend(old, t))
             | (true, NeedArgument old), NeedArgument n -> NeedArgument(algebra.Merge(old, n, None))
             | _ -> bound
 
     let value (v: Var) : Argument =
+        // A state takes the base type of the literal that starts it, when a written type allows that, and when
+        // inference needs it. Otherwise the literal type is kept.
+        let generalize (argument: Argument) =
+            match argument with
+            | TypeArgument t when widenAll -> TypeArgument(algebra.Widen(t, true))
+            | TypeArgument t when states.Contains v ->
+                let wide = algebra.Widen(t, false)
+                let admits (bounds: List<Argument>) =
+                    Seq.forall (function TypeArgument u -> algebra.Fits(wide, u) | _ -> true) bounds
+                match upper.TryGetValue v with
+                | true, bounds when admits bounds -> TypeArgument wide
+                | true, _ -> argument
+                | _ -> if widenStates then TypeArgument wide else argument
+            | _ -> argument
         let result =
             match lower.TryGetValue v, upper.TryGetValue v with
-            | (true, r), _ -> r
+            | (true, r), _ -> generalize r
             | _, (true, bounds) ->
                 let below a b =
                     match a, b with
@@ -665,6 +809,11 @@ and Bounds(algebra: Algebra, parameters: Var list) =
 
     member _.IsEmpty = instances.IsEmpty
     member _.Count = instances.Length
+    member _.HasStates = not states.IsEmpty
+    /// Gives states the base types of the literals that start them.
+    member _.WidenStates() = widenStates <- true
+    /// Gives up all literal types, for inference that does not converge with them.
+    member _.WidenAll() = widenAll <- true
     member _.InstantiateType t = algebra.Subst substitution t
     member _.Instantiate(a: Signature) = algebra.SubstArrow substitution a
 
@@ -701,6 +850,8 @@ and Bounds(algebra: Algebra, parameters: Var list) =
                                     | FunctionType _, FunctionType _ -> true
                                     | Atom p, Atom q
                                     | Foreign p, Foreign q -> p = q
+                                    | Constant p, Atom q -> baseOf p = q
+                                    | Constant p, Constant q -> p = q
                                     | Con(d, k, _), Con(e, l, _) -> d = e && k = l
                                     | Con(None, keys, _), Variadic _ -> (partsAt keys t).IsSome
                                     | Variadic(k, _, _), Variadic(l, _, _) -> labelsOf k = labelsOf l
