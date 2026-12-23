@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Calls what the two other modules export.
+
+(
+	interop/dotnet,
+	(#Clock) = interop/callbacks,
+)
+
+main = () {
+	print(show((dotnet.sqrt(2.0), dotnet.max(3, 9), dotnet.pi())))
+	print(dotnet.upper("interop"))
+	print(dotnet.join("+", dotnet.split("a,b,c", ",")))
+	b = dotnet.builder()
+	_ = dotnet.append(dotnet.append(b, "Hello, "), ".NET")
+	print(dotnet.contents(b))
+	dotnet.dispose(dotnet.disposable(() { print("disposed") }))
+
+	print(show((callbacks.quadruple(10), callbacks.sum([1, 2, 3]), callbacks.clamped(50))))
+	print(callbacks.shout(callbacks.greet("i")))
+	callbacks.repeat(2, (i) { print("callback " <> show(i)) })
+	print(callbacks.page)
+	print(callbacks.pick())
+	print(callbacks.log() <- (#Clock(now = () { 9 })))
+}

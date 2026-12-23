@@ -18,7 +18,7 @@ main = () {
 - **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.
 - **The standard library has no privileges.** [`std`](std) is i and C#, written as you would write them.
 - **Macros are functions** from syntax to syntax.
-- **C#, F#, and HTML can be written inline**, after a divider line. See [`examples/regions.i`](examples/regions.i).
+- **C#, F#, and HTML can be written inline**, after a divider line. See [`examples/interop`](examples/interop).
 - **Files are modules.** A project is an `i.toml` file and a `src` directory.
 - **One spelling for names.** Values are `snake_case` and types are `PascalCase`. Names are respelled at the boundary
   with C# and F#, where the i functions are members of `I`.
@@ -32,13 +32,13 @@ With [devenv](https://devenv.sh):
 
 ```console
 $ devenv shell
-$ i run examples/tour.i
+$ i run examples/tour
 ```
 
 With the .NET 11 SDK alone:
 
 ```console
-$ dotnet run --project src/I.Cli -c Release -- run examples/tour.i
+$ dotnet run --project src/I.Cli -c Release -- run examples/tour
 ```
 
 Run the tests with `dotnet test`.
@@ -47,7 +47,7 @@ Run the tests with `dotnet test`.
 
 | Read | For |
 |---|---|
-| [`examples/`](examples) | the language by example |
+| [`examples/`](examples) | projects to learn from, starting with [`tour`](examples/tour) |
 | [`std/`](std) | the standard library |
 | [`SPEC.md`](SPEC.md) | the specification |
 | [`src/README.md`](src/README.md) | how the implementation works, written to be learned from |

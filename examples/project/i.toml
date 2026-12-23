@@ -1,4 +1,0 @@
-name = "game"
-
-[dependencies]
-shapes = { path = "shapes" }

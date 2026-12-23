@@ -5,7 +5,7 @@ unions for [Argu](https://fsprojects.github.io/Argu/), calls the [compiler](../I
 what happened.
 
 ```
-i <command> [options] [<file>]
+i <command> [options] [<file> | <directory>]
 
 run      compile into memory and execute
 build    write an assembly that 'dotnet' can run
@@ -17,8 +17,9 @@ types    print the type of each top-level definition
 in the source that it passed. With it, the JIT optimizes the program, which is up to twice as fast and names fewer
 places.
 
-A file is a whole program. Without a file, the command works on the project in the current directory: an `i.toml`
-file, and the modules under `src`. See [`examples/project`](../../examples/project).
+A file is a whole program. A directory, or an `i.toml` file, names a project: the `i.toml` file, and the modules under
+`src`. Without an argument, the command works on the project in the current directory. See
+[`examples/packages`](../../examples/packages).
 
 ```toml
 name = "game"
@@ -36,6 +37,9 @@ assemblies = ["lib/Library.dll"]    # .NET assemblies
 In a project, `build` and `run` use MSBuild, so that NuGet restores the packages. [`Build.fs`](Build.fs) generates
 `obj/<name>.iproj` from `i.toml`; its `CoreCompile` target calls the compiler. Do not edit the generated file. This
 requires the .NET SDK, which `i` does not install. A single file is compiled without MSBuild.
+
+MSBuild keeps only the first line of each error of a compiler that it runs. So the compiler also writes its errors to
+`obj/diagnostics.txt`, and when a build fails, `i` shows that file. A project and a single file report errors alike.
 
 ## The language server
 

@@ -1,0 +1,37 @@
+== recursion
+=> 2432902008176640000
+=> 3628800.0
+=> 6765
+=> 10000
+== higher-order procedures
+=> (1 4 9 16 25 36 49)
+=> (2 4 6 8 10 12 14 16 18)
+=> 5050
+== state and scope
+=> (1 2 3)
+=> odd
+=> (4 3 2 1 0)
+a string, 1.5 and a list (a b 3)
+"quoted\n"
+=> (-3 -1 1 2.5 2)
+=> (2 yes #t (1 . 2))
+=> 14
+=> (1 2 3)
+== an evaluator in Scheme
+=> 3628800
+== errors
+error: unbound variable: undefined-procedure
+error: bad arguments to car: ()
+error: bad arguments to +: "two"
+error: wrong number of arguments to lambda: expected 1, got 2
+error: not a procedure: 5
+error: bad arguments to quotient: 0
+error: bad syntax in if: ()
+error: bad arguments to error: "custom failure" 42
+=> still-running
+== unclosed list
+error: cannot read: unexpected end of input
+== stray parenthesis
+error: cannot read: unexpected ')'
+== unclosed string
+error: cannot read: unterminated string

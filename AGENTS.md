@@ -27,8 +27,9 @@ The test suite fails if a rule has no examples. Diagnostic identifiers come from
 - The standard library in `std/` is an ordinary package. It reaches .NET only through foreign regions, and every
   public function has a comment. See [`std/README.md`](std/README.md).
 - `I.Runtime` depends only on .NET and `FSharp.Core`, because it ships with users' programs.
-- Programs in `examples/` and `tests/run/` have expected output in `.out` files. Set `I_ACCEPT=1` to update them,
-  and review the difference.
+- Every directory in `examples/` is a project that a newcomer can learn from: an `i.toml` file, a `README.md`, modules
+  under `src` that each have one responsibility, and its output in `expected.out`. A test program in `tests/run/` is
+  one file with a `.out` file. Set `I_ACCEPT=1` to update expected output, and review the difference.
 - Each project has a `README.md` that explains it. Keep it true.
 
 ## Licensing

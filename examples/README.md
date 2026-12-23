@@ -1,0 +1,31 @@
+# Examples
+
+Each directory is a project: an `i.toml` file, modules under `src`, a `README.md` that explains it, and the output
+that it prints in `expected.out`. Run one from the root of the repository:
+
+```console
+$ i run examples/tour
+```
+
+Read them in this order to learn the language:
+
+| Project | It shows |
+|---|---|
+| [`tour`](tour) | data, functions, recursion, services, failures, and arrays |
+| [`packages`](packages) | a program of several packages |
+| [`coroutines`](coroutines) | a function that pauses and is resumed |
+| [`macros`](macros) | functions from syntax to syntax that run at compile time |
+| [`interop`](interop) | regions of C#, F#, and HTML |
+
+Then some programs of a few hundred lines:
+
+| Project | It shows |
+|---|---|
+| [`regex`](regex) | a regular expression engine: parsing with patterns, sets |
+| [`raytracer`](raytracer) | a ray tracer: nominal types, unions, random numbers as a service |
+| [`virtual_machine`](virtual_machine) | a compiler and a stack machine: maps, lists, failures |
+| [`type_inference`](type_inference) | Hindley-Milner type inference: state and failures as services |
+| [`lisp`](lisp) | a Lisp interpreter |
+
+The tests compile and run every project, and compare what it prints with `expected.out`. To write a new expected
+output, run the tests with the environment variable `I_ACCEPT` set to `1`, and review the difference.

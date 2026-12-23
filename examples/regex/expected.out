@@ -1,0 +1,14 @@
+a(b|c)*d         matches ["ad", "abcbd"], not ["abce"]
+colou?r          matches ["color", "colour"], not ["colouur"]
+(ab)+            matches ["abab"], not ["aba", ""]
+[a-z]+@[a-z]+    matches ["ada@host"], not ["Ada@host", "ada@"]
+[^0-9]+          matches ["abc"], not ["a1c"]
+[0-9]+\.[0-9]+   matches ["3.14"], not ["3x14", ".5"]
+(ab              error: missing ')'
+ab)              error: unmatched ')'
+[ab              error: missing ']'
+*a               error: nothing before '*'
+30 times 'a?' and then 30 times 'a' matches 30 times 'a': #True()
+Lines that contain (disk|net) (error|timeout):
+  net timeout after 30 s
+  disk error at block 4096
