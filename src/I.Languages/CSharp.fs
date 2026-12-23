@@ -90,6 +90,8 @@ type CSharp() =
     interface ILanguage with
         member _.Name = "C#"
 
+        member _.Frameworks region = Host.frameworks region
+
         member _.Compile(region, imports, references) =
             if imports |> List.exists (fun i -> Names.pascal i.Name = "I") then
                 failHere "6.4" "An i function named 'i' cannot be called from C#, because 'I' is the class of the i functions."
@@ -103,7 +105,7 @@ type CSharp() =
         : byte[] =
         let text, _ = CSharpSource.generate true region imports className
         let metadata =
-            [ for path in Host.references references -> MetadataReference.CreateFromFile path :> MetadataReference ]
+            [ for path in Host.references references (Host.frameworks region) -> MetadataReference.CreateFromFile path :> MetadataReference ]
         let compilation =
             CSharpCompilation.Create(
                 "i.csharp." + id,
@@ -130,7 +132,7 @@ type CSharp() =
         else
             use workspace = new AdhocWorkspace()
             let metadata =
-                [ for path in Host.references references -> MetadataReference.CreateFromFile path :> MetadataReference ]
+                [ for path in Host.references references (Host.frameworks region) -> MetadataReference.CreateFromFile path :> MetadataReference ]
             let project =
                 workspace
                     .AddProject("region", LanguageNames.CSharp)

@@ -10,15 +10,19 @@ open System.Security.Cryptography
 open System.Text
 open I.Compiler
 
-/// The assemblies of .NET, without those of the compiler itself, and the references of the program.
-let references (program: string list) : string list =
+/// The assemblies of .NET, without those of the compiler itself, those of the shared frameworks that a region names,
+/// and the references of the program.
+let references (program: string list) (frameworks: string list) : string list =
     let platform =
         match AppContext.GetData "TRUSTED_PLATFORM_ASSEMBLIES" with
         | :? string as list ->
             [ for path in list.Split Path.PathSeparator do
                   let name = string (Path.GetFileNameWithoutExtension path)
-                  if [ "System"; "Microsoft.Win32"; "Microsoft.CSharp"; "netstandard"; "mscorlib" ]
-                     |> List.exists (fun p -> name.StartsWith(p, StringComparison.Ordinal)) then
+                  let directory = string (Path.GetDirectoryName path)
+                  if directory.Contains(Languages.AspNet, StringComparison.Ordinal) then
+                      if List.contains Languages.AspNet frameworks then yield path
+                  elif [ "System"; "Microsoft.Win32"; "Microsoft.CSharp"; "netstandard"; "mscorlib" ]
+                       |> List.exists (fun p -> name.StartsWith(p, StringComparison.Ordinal)) then
                       yield path ]
         | _ -> []
     platform @ [ typeof<I.Runtime.SetValue>.Assembly.Location; typeof<list<int>>.Assembly.Location ] @ program
@@ -27,6 +31,10 @@ let references (program: string list) : string list =
 let private generator =
     [ typeof<Compiled>.Assembly; typeof<I.Runtime.SetValue>.Assembly; Assembly.GetExecutingAssembly() ]
     |> List.map (fun a -> string a.ManifestModule.ModuleVersionId)
+
+/// The argument of a C# or F# region names a shared framework.
+let frameworks (region: Region) : string list =
+    if region.Argument = "" then [] else [ region.Argument ]
 
 /// A name for all that decides the content of a region, so that equal regions have equal names.
 let identifier (region: Region) (imports: ImportedFunction list) (program: string list) =

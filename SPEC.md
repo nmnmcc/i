@@ -871,6 +871,11 @@ A line that starts with `---`, then spaces and the name of a language, is a **di
 the next divider or the end of the file, are a **region** of that language. The name `i` returns to i. The text after
 the name is the argument of the region. A language is provided by the implementation or by a plug-in.
 
+The argument of a `C#` or `F#` region is the name of a .NET shared framework that the region uses in addition to
+.NET; a region sees no framework that it does not name. An implementation MUST support
+`Microsoft.AspNetCore.App`, and MUST report a framework that it does not support. A program that uses such a region
+needs the framework where it runs; a native executable includes it.
+
 A region defines the public functions that its language exports, each under its name with a lowercase first letter,
 as if the definitions stood where the region is. Section 3.11 applies, so a value MUST NOT be used above its region.
 

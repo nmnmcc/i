@@ -77,6 +77,8 @@ type FSharp() =
     interface ILanguage with
         member _.Name = "F#"
 
+        member _.Frameworks region = Host.frameworks region
+
         member this.Compile(region, imports, references) =
             let id = Host.identifier region imports references
             let moduleName = "Region" + id
@@ -99,7 +101,7 @@ type FSharp() =
                    yield "--deterministic+"
                    yield "--nologo"
                    yield "-o:" + output
-                   for path in Host.references references -> "-r:" + path
+                   for path in Host.references references (Host.frameworks region) -> "-r:" + path
                    yield source |]
             let diagnostics, _ = checker.Value.Compile arguments |> Async.RunSynchronously
             match diagnostics |> Array.tryFind (fun d -> d.Severity = FSharpDiagnosticSeverity.Error) with
@@ -128,7 +130,7 @@ type FSharp() =
             let arguments =
                 [| yield "--noframework"
                    yield "--target:library"
-                   for path in Host.references references -> "-r:" + path
+                   for path in Host.references references (Host.frameworks region) -> "-r:" + path
                    yield file |]
             let options =
                 { checker.Value.GetProjectOptionsFromCommandLineArgs("region.fsproj", arguments) with

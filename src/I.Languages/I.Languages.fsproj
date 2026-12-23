@@ -5,6 +5,8 @@
     <Compile Include="FSharp.fs" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Regions can use ASP.NET Core, and 'i run' runs them in the process of the compiler. -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <PackageReference Include="FSharp.Compiler.Service" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Features" />

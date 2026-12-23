@@ -234,7 +234,9 @@ let private execute (invocation: Invocation) : int =
                 try
                     let assemblies = Path.Combine(work.FullName, "managed")
                     Compiler.write assemblies name image invocation.References |> ignore
-                    published sources (Publish.publish name assemblies [] (Path.Combine(work.FullName, "native")) (defaultArg output "publish"))
+                    let frameworks = Compiler.frameworks sources
+                    Publish.publish name assemblies [] frameworks (Path.Combine(work.FullName, "native")) (defaultArg output "publish")
+                    |> published sources
                 finally work.Delete true
             | Running ->
                 let image = compile name invocation.References
@@ -254,7 +256,8 @@ let private execute (invocation: Invocation) : int =
                     Directory.CreateDirectory directory |> ignore
                     // Those of the previous build. The names of generated assemblies start with 'i.'.
                     Directory.GetFiles(directory, "i.*.dll") |> Array.iter File.Delete
-                    Compiler.writeGenerated directory image)
+                    // MSBuild knows the frameworks from the project file.
+                    Compiler.writeGenerated directory image |> ignore)
                 0
             | Checking
             | ShowingTypes ->
@@ -278,7 +281,8 @@ let private execute (invocation: Invocation) : int =
                 | Ok assembly ->
                     let assemblies = string (Path.GetDirectoryName assembly)
                     let output = Path.GetFullPath(defaultArg output "publish", project.Directory)
-                    published sources (Publish.publish project.Name assemblies project.Packages (Path.Combine(intermediate, "native")) output)
+                    Publish.publish project.Name assemblies project.Packages (Compiler.frameworks sources) (Path.Combine(intermediate, "native")) output
+                    |> published sources
                 | Error code -> code
             | Running ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }

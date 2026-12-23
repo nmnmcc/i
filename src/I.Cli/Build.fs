@@ -32,6 +32,10 @@ let private generate (project: Project.Project) (output: string) : string =
         $"""    <Reference Include="{escape (string (Path.GetFileNameWithoutExtension path))}" HintPath="{escape path}" />"""
     let package (name: string, packageVersion: string) =
         $"""    <PackageReference Include="{escape name}" Version="{escape packageVersion}" />"""
+    let framework (name: string) = $"""    <FrameworkReference Include="{escape name}" />"""
+    // The sources can be wrong in ways that the compilation reports, so an error here is left to it.
+    let frameworks =
+        try Compiler.frameworks project.Sources with :? CompileError -> []
     let inputs =
         [ for source in project.Sources -> source.Path
           yield Path.Combine(project.Directory, Project.FileName) ]
@@ -71,6 +75,7 @@ let private generate (project: Project.Project) (output: string) : string =
   <ItemGroup>
 {lines reference references}
 {lines package project.Packages}
+{lines framework frameworks}
 {lines input inputs}
   </ItemGroup>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />

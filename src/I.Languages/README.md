@@ -5,7 +5,10 @@ splits files and checks types; a language only turns a region into .NET methods,
 [`Language.fs`](../I.Compiler/Language.fs):
 
 - it receives the text, the functions that the region can call with their .NET signatures, and the references;
-- it returns the public static methods that the region exports, and a method that receives the i functions.
+- it returns the public static methods that the region exports, and a method that receives the i functions;
+- it says which .NET shared frameworks the region uses. For C# and F#, that is the argument of the region, such as
+  `--- C# Microsoft.AspNetCore.App`. A region without it is compiled without the assemblies of that framework, and a
+  program that uses it gets a `runtimeconfig.json`, or a framework reference, that asks for the framework.
 
 A region can export generic methods. The compiler instantiates them with `Object`, which is what every i value is, so
 a generic method receives i values and arrays as they are.

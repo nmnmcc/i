@@ -66,6 +66,8 @@ type ILanguage =
     /// Compiles one region. 'references' are the paths of the assemblies that the program uses. Report an error in
     /// the region with 'RegionError'.
     abstract Compile: region: Region * imports: ImportedFunction list * references: string list -> Compiled
+    /// The .NET shared frameworks that a region uses in addition to the base library [6.4].
+    abstract Frameworks: region: Region -> string list
 
 /// How names are spelled on each side of the boundary [6.4].
 module Names =
@@ -109,12 +111,26 @@ type Languages private () =
     static let images = Dictionary<string, byte[]>()
     static let loaded = Dictionary<string, Assembly>()
     static let imported = Dictionary<struct (string * int), ImportedFunction list>()
+    static let required = Dictionary<string, string list>()
 
     static do
         AssemblyLoadContext.Default.add_Resolving (fun _ name ->
             match loaded.TryGetValue(string name.Name) with
             | true, assembly -> assembly
             | _ -> null)
+
+    /// The shared framework of ASP.NET Core, the one that a region can use in addition to .NET.
+    static member AspNet = "Microsoft.AspNetCore.App"
+
+    /// Records the shared frameworks that a generated assembly needs.
+    static member internal Require(assembly: string, frameworks: string list) =
+        lock required (fun () -> required[assembly] <- frameworks)
+
+    static member internal FrameworksOf(assembly: string) : string list =
+        lock required (fun () ->
+            match required.TryGetValue assembly with
+            | true, frameworks -> frameworks
+            | _ -> [])
 
     static member Register(language: ILanguage) =
         lock languages (fun () -> languages[language.Name] <- language)

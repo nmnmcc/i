@@ -351,11 +351,26 @@ let private weave
                         fail "6.4" pos $"{written} have the same .NET name, '{spelled}'."
                 let references = references @ classes
                 Languages.Record(region, List.map fst imports)
+                let frameworks = language.Frameworks region
+                for framework in frameworks do
+                    if framework <> Languages.AspNet then
+                        fail "6.4" pos $"The framework '{framework}' is not available. A region can use '{Languages.AspNet}' in addition to .NET."
                 let compiled =
                     try language.Compile(region, List.map fst imports, references) with
                     | RegionError(message, line, column) ->
                         raise (CompileError("6.4", message, Some { File = file; Line = line; Column = column }))
                     | CompileError(rule, message, None) -> raise (CompileError(rule, message, Some pos))
+                let generated =
+                    [ match compiled.Binder with
+                      | Some binder -> yield binder
+                      | None -> ()
+                      for export in compiled.Exports do
+                          match export with
+                          | Function(_, method') -> yield method'
+                          | Text _ -> () ]
+                for method' in generated do
+                    let assembly = (nonNull method'.DeclaringType).Assembly
+                    Languages.Require(string (assembly.GetName().Name), frameworks)
                 [ match compiled.Binder with
                   | Some binder ->
                       let arguments = [ for _, target in imports -> Expr(pos, Var target) ]
@@ -380,20 +395,16 @@ let private usedNames (text: string) (regions: Region list) =
               for call in callsImports.Matches region.Text do
                   if call.Groups[1].Success then yield Names.fromDotNet call.Groups[1].Value ]
 
-/// Parses the files of a program, links its modules, compiles their regions, and expands macros. The result is one
-/// block.
-let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
-    let evaluate (needed: Stmt list) (value: Expr) =
-        let checkNeeds (scope: Env) (checker: Checker) =
-            // The value is the function that runs the macro, whose needs would have no provider.
-            match checker.Algebra.Members(fst (checker.Expr(value, scope, None))) with
-            | [ FunctionType(_, [ signature ]) ] when signature.Needs <> noNeed ->
-                let needs = checker.Algebra.ShowNeed signature.Needs
-                raise (CompileError("7.1", $"A macro cannot require services, but this one requires {needs}.", Some(Ast.exprPos value)))
-            | _ -> value
-        checkStatements outer needed checkNeeds |> emit ("Macro" + Guid.NewGuid().ToString "N") Release []
-    let expand = Macro.expand evaluate
-    let references = Interop.referencePaths ()
+/// The modules of a program and of the standard library that it uses, with their regions.
+type private Loaded =
+    { Files: Dictionary<string, int * Region list>
+      Written: Modules.ModuleSource list
+      Library: Modules.LibrarySource list
+      DefinesMain: bool
+      /// The module with the entry point.
+      Root: string }
+
+let private loadModules (sources: Source list) : Loaded =
     let files = Dictionary<string, int * Region list>()
     let written =
         sources
@@ -442,13 +453,37 @@ let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
                 { Source = m; Calls = calls; HasRegions = not (snd files[m.Module]).IsEmpty } ]
     for m in pruned do
         if not m.HasRegions then files[m.Source.Module] <- (fst files[m.Source.Module], [])
+    { Files = files
+      Written = written
+      Library = pruned
+      DefinesMain = definesMain
+      Root = root }
+
+/// Parses the files of a program, links its modules, compiles their regions, and expands macros. The result is one
+/// block.
+let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
+    let evaluate (needed: Stmt list) (value: Expr) =
+        let checkNeeds (scope: Env) (checker: Checker) =
+            // The value is the function that runs the macro, whose needs would have no provider.
+            match checker.Algebra.Members(fst (checker.Expr(value, scope, None))) with
+            | [ FunctionType(_, [ signature ]) ] when signature.Needs <> noNeed ->
+                let needs = checker.Algebra.ShowNeed signature.Needs
+                raise (CompileError("7.1", $"A macro cannot require services, but this one requires {needs}.", Some(Ast.exprPos value)))
+            | _ -> value
+        checkStatements outer needed checkNeeds |> emit ("Macro" + Guid.NewGuid().ToString "N") Release []
+    let expand = Macro.expand evaluate
+    let references = Interop.referencePaths ()
+    let loaded = loadModules sources
+    let files = loaded.Files
     let weave path previous own visible rename =
         let number, regions = files[path]
         weave outer expand references regions number previous own visible rename
-    let statements, linked = Modules.link weave (written @ [ for m in pruned -> m.Source ])
+    let statements, linked = Modules.link weave (loaded.Written @ [ for m in loaded.Library -> m.Source ])
     { Statements = expand statements
-      Entry = (if definesMain then Some(linked[root].Rename "main", linked[hostModule].Rename "run") else None)
-      Resolve = (match linked.TryFind root with Some m -> m.Resolve | None -> id) }
+      Entry =
+        (if loaded.DefinesMain then Some(linked[loaded.Root].Rename "main", linked[hostModule].Rename "run")
+         else None)
+      Resolve = (match linked.TryFind loaded.Root with Some m -> m.Resolve | None -> id) }
 
 let private unitValue = Expr(builtinPos, Set [])
 
@@ -510,8 +545,22 @@ let types (sources: Source list) : (string * string) list =
           | Some name -> yield name, Modules.display (result.Algebra.Show pair.Value)
           | None -> () ]
 
-/// Writes the generated assemblies that a program references, directly or through one another.
-let writeGenerated (directory: string) (image: byte[]) : unit =
+/// The shared frameworks that the regions of a program use in addition to .NET, without compiling the program. A
+/// build needs them before it compiles.
+let frameworks (sources: Source list) : string list =
+    let loaded = loadModules sources
+    let modules = loaded.Written @ [ for m in loaded.Library -> m.Source ]
+    [ for m in modules do
+          for region in snd loaded.Files[m.Module] do
+              match Languages.Find region.Language with
+              | Some language -> yield! language.Frameworks region
+              | None -> () ]
+    |> List.distinct
+
+/// Writes the generated assemblies that a program references, directly or through one another. Returns the shared
+/// frameworks that they need.
+let writeGenerated (directory: string) (image: byte[]) : string list =
+    let needed = Collections.Generic.HashSet<string>()
     let written = Collections.Generic.HashSet<string>()
     let rec follow (image: byte[]) =
         use stream = new MemoryStream(image)
@@ -522,9 +571,11 @@ let writeGenerated (directory: string) (image: byte[]) : unit =
             match Languages.TryImage reference with
             | Some generated when written.Add reference ->
                 File.WriteAllBytes(Path.Combine(directory, reference + ".dll"), generated)
+                needed.UnionWith(Languages.FrameworksOf reference)
                 follow generated
             | _ -> ()
     follow image
+    List.ofSeq needed
 
 /// Writes the assembly and the files that 'dotnet' needs to run it. Returns the path of the assembly.
 let write (directory: string) (name: string) (image: byte[]) (references: string list) : string =
@@ -534,7 +585,10 @@ let write (directory: string) (name: string) (image: byte[]) (references: string
     let libraries =
         [ typeof<I.Runtime.SetValue>.Assembly.Location
           typeof<list<int>>.Assembly.Location ]
-    writeGenerated directory image
+    // The framework of ASP.NET includes that of .NET.
+    let framework =
+        if List.contains Languages.AspNet (writeGenerated directory image) then Languages.AspNet
+        else "Microsoft.NETCore.App"
     for file in libraries @ references do
         File.Copy(file, Path.Combine(directory, string (Path.GetFileName file)), true)
     let version = Environment.Version
@@ -542,7 +596,7 @@ let write (directory: string) (name: string) (image: byte[]) (references: string
         $$"""{
   "runtimeOptions": {
     "tfm": "net{{version.Major}}.{{version.Minor}}",
-    "framework": { "name": "Microsoft.NETCore.App", "version": "{{version.Major}}.{{version.Minor}}.0" }
+    "framework": { "name": "{{framework}}", "version": "{{version.Major}}.{{version.Minor}}.0" }
   }
 }
 """

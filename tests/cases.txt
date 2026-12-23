@@ -1117,6 +1117,19 @@ main = () {
 	r = read(1) <- (#Timer2(now = () { 2 }))
 	r == 3 |> (#True()) { () } & (#False()) { panic("need") }
 }
+== 6.4 ok A region names a shared framework that it uses
+--- C# Microsoft.AspNetCore.App
+public static string Search(string value) =>
+    Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString("/s", "q", value);
+--- i
+main = () { search("a b") == "/s?q=a%20b" |> (#True()) { () } & (#False()) { panic("framework") } }
+== 6.4 err A region sees no shared framework that it does not name
+--- C#
+public static string Search(string value) =>
+    Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString("/s", "q", value);
+== 6.4 err The shared framework of a region is not available
+--- C# Microsoft.WindowsDesktop.App
+public static long One() => 1;
 == 6.4 ok A delegate that a region passes to i takes i functions
 --- C#
 public static R Apply<R>(System.Func<System.Func<System.Func<long, long>, long, long>, R> body) =>
