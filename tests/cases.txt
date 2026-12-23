@@ -1405,3 +1405,18 @@ main = () {
     expect(show(count(1, "two", #True())) == "3")
     words() |> (found : Array[String]) { expect(arrays.length(found) == 2) } & (_) { panic("not an array") }
 }
+== 4.11 ok A written result is known where the function refers to itself
+#Box = [A](get = () -> A)
+keep = [A](thing : () -> #Box[A]) -> #Box[A] { #Box(get = () -> A { thing().get() }) }
+numbers = () -> #Box[Int] {
+    other : #Box[Int] = keep(numbers)
+    #Box(get = () -> Int { 1 })
+}
+//: numbers : () -> #Box[Int]
+== 4.11 err=4.12 The written result of a function is its type where it refers to itself
+#Box = [A](get = () -> A)
+keep = [A](thing : () -> #Box[A]) -> #Box[A] { #Box(get = () -> A { thing().get() }) }
+numbers = () -> #Box[Int] {
+    other : #Box[String] = keep(numbers)
+    #Box(get = () -> Int { 1 })
+}

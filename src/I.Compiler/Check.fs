@@ -1015,7 +1015,11 @@ type Checker(algebra: Algebra, facts: Facts) =
             let heads = x.Heads(branches, env)
             let bodies =
                 [ for branch, (p, t, _) in List.zip branches heads ->
-                    if domainOnly then never, noNeed
+                    // Before the first round, only a written result is known [4.11].
+                    if domainOnly then
+                        match branch.Result with
+                        | Some written -> x.Type(written, env), noNeed
+                        | None -> never, noNeed
                     else
                         let bindings = Dictionary<string, Ty>()
                         x.Bind(p, t, bindings)

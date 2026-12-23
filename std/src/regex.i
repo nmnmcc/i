@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+// Regular expressions of .NET. A pattern that needs no backtracking is matched in time that is proportional to the
+// length of the text, so that a text from outside cannot make matching take forever. Backreferences and lookarounds
+// need backtracking, and have no such limit. A pattern that is not valid stops the program.
+
+(
+	(#None, #Some, Option) = std/options,
+)
+
+(
+	#Match(..),
+	is_match,
+	find,
+	find_all,
+	replace,
+	replace_with,
+	split,
+	escape,
+)
+
+--- C#
+using System;
+using System.Collections.Concurrent;
+using System.Linq;
+using System.Text.RegularExpressions;
+
+private static readonly ConcurrentDictionary<string, Regex> Patterns = new(StringComparer.Ordinal);
+
+private static Regex Of(string pattern) => Patterns.GetOrAdd(pattern, Compile);
+
+private static Regex Compile(string pattern)
+{
+    try
+    {
+        return new Regex(pattern, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    }
+    catch (NotSupportedException)
+    {
+        return new Regex(pattern, RegexOptions.CultureInvariant);
+    }
+}
+
+private static T Made<T>(Match match, Func<string, long, string[], T> make) =>
+    make(match.Value, match.Index, match.Groups.Cast<Group>().Skip(1).Select(group => group.Value).ToArray());
+
+// Whether the pattern matches somewhere in the text. Write '^' and '$' to match the whole text.
+public static bool IsMatch(string text, string pattern) => Of(pattern).IsMatch(text);
+
+public static R First<R>(string text, string pattern, Func<string, long, string[], R> found, Func<R> missing)
+{
+    var match = Of(pattern).Match(text);
+    return match.Success ? Made(match, found) : missing();
+}
+
+public static T[] Every<T>(string text, string pattern, Func<string, long, string[], T> make) =>
+    Of(pattern).Matches(text).Cast<Match>().Select(match => Made(match, make)).ToArray();
+
+// The text with each match of the pattern replaced. In the replacement, '$1' is the first group.
+public static string Replace(string text, string pattern, string replacement) =>
+    Of(pattern).Replace(text, replacement);
+
+public static string Rewrite(string text, string pattern, Func<string, long, string[], string> change) =>
+    Of(pattern).Replace(text, match => Made(match, change));
+
+// The parts of the text between the matches of the pattern.
+public static string[] Split(string text, string pattern) => Of(pattern).Split(text);
+
+// A pattern that matches the text itself, with no character having a special meaning.
+public static string Escape(string text) => Regex.Escape(text);
+
+--- i
+// What a pattern matched: the text, the index at which it starts, and what each group in parentheses matched.
+#Match = (text = String, index = Int, groups = Array[String])
+
+// The first match of the pattern, if there is one.
+find = (text : String, pattern : String) -> Option[#Match] {
+	first(
+		text,
+		pattern,
+		(found : String, index : Int, groups : Array[String]) -> Option[#Match] { #Some(#Match(text = found, index = index, groups = groups)) },
+		() -> Option[#Match] { #None() },
+	)
+}
+
+// The matches of the pattern that do not overlap, from left to right.
+find_all = (text : String, pattern : String) -> Array[#Match] {
+	every(text, pattern, (found : String, index : Int, groups : Array[String]) -> #Match {
+		#Match(text = found, index = index, groups = groups)
+	})
+}
+
+// The text with each match replaced by what 'change' makes of it.
+replace_with = (text : String, pattern : String, change : (#Match) -> String) -> String {
+	rewrite(text, pattern, (found : String, index : Int, groups : Array[String]) -> String {
+		change(#Match(text = found, index = index, groups = groups))
+	})
+}
+
+// The region also defines:
+// is_match(text, pattern) - whether the pattern matches somewhere in the text.
+// replace(text, pattern, replacement) - the text with each match replaced; '$1' is the first group.
+// split(text, pattern) - the parts of the text between the matches.
+// escape(text) - the pattern that matches the text itself.

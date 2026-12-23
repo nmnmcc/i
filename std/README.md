@@ -49,6 +49,42 @@ There is nothing new to learn here. A service is a set whose members are functio
 | `#Process` | arguments, environment variables, exit status | `process.fixed` |
 | `#Log` | messages on standard error | `log.capture`, `log.silent` |
 
+## Data
+
+A program describes its data once, as a **schema**. Reading JSON, checking it, writing it, and its JSON Schema
+follow from the description.
+
+```
+#User = (name = String, born = Int, nickname = Option[String])
+
+user = @schema.of(#User(
+	name     = schema.string |> schema.min_length(1),
+	born     = schema.int |> schema.minimum(1800),
+	nickname = schema.optional(schema.string),
+))
+
+main = () {
+	ada = schema.parse(user, "{\"name\": \"Ada\", \"born\": 1815}")    // a '#User'
+	print(schema.stringify(user, ada))                                  // {"born":1815,"name":"Ada"}
+}
+```
+
+A value that the schema does not accept raises `#Invalid` with every issue and its place, such as
+`$.born: Expected an integer, but found a string.`; `schema.validate` returns them as a `Result` instead.
+
+| `@schema.of(...)` | Value of the program | JSON |
+|---|---|---|
+| `(name = s, ...)` | `(name = T, ...)` | an object |
+| `(s, t)` | `(S, T)` | an array |
+| `#User(name = s, ...)` | `#User` | an object |
+| `#Meter(s)` | `#Meter` | what `s` writes |
+| `#Circle(radius = s), #Square(side = t)` | `#Circle \| #Square` | an object with `"$type": "Circle"` |
+
+`@schema.of` is a macro that writes calls of ordinary functions, such as `schema.field`, `schema.both`, and
+`schema.record`. A schema that it cannot write, such as one with another representation in JSON, is made with
+`schema.transform` or as a value of `#Schema`. The shape of the data is a value too (`schema.#Object`,
+`schema.#Union`, and so on), so that a program or a library can derive other things from it.
+
 ## Modules
 
 | Module | Contents | Use without an import |
@@ -69,6 +105,9 @@ There is nothing new to learn here. A service is a set whose members are functio
 | [`maps`](src/maps.i) | immutable ordered maps | `#Map`, `maps.insert` |
 | [`sets`](src/sets.i) | immutable ordered sets | `#Set`, `sets.union` |
 | [`strings`](src/strings.i) | text and number parsing | `strings.split` |
+| [`json`](src/json.i) | JSON as ordinary values of i | `Json`, `json.parse` |
+| [`schema`](src/schema.i) | data described once: decoding, validation, encoding, JSON Schema | `#Schema`, `@schema.of` |
+| [`regex`](src/regex.i) | regular expressions | `regex.find` |
 | [`math`](src/math.i) | numbers and bits | `math.sqrt` |
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |
 | [`coroutines`](src/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |

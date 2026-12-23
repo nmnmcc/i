@@ -17,7 +17,12 @@
 	set,
 	labeled,
 	get,
+	at,
 	call,
+	apply,
+	function,
+	constructed,
+	block,
 	fields,
 	elements,
 	name_of,
@@ -47,6 +52,50 @@ labeled = (items : Array[(String, #Syntax)]) -> #Syntax {
 
 // The member of a set: 'of.label'.
 get = (of : #Syntax, label : String) -> #Syntax { node("Get", of, #Syntax("KLab", label, arrays.of())) }
+
+// The member of a set at a position: 'of.0'.
+at = (of : #Syntax, position : Int) -> #Syntax { node("Get", of, #Syntax("KPos", "", arrays.of(number(position)))) }
+
+// A call with arguments by position and by name: 'f(a, b = c)'.
+apply = (f : #Syntax, positions : Array[#Syntax], labels : Array[(String, #Syntax)]) -> #Syntax {
+	first = arrays.map(positions, (item : #Syntax) -> #Syntax { node("Elem", item) })
+	then = arrays.map(labels, (item : (String, #Syntax)) -> #Syntax { node("Field", text(item.0), item.1) })
+	node("Call", f, of_items(arrays.append(first, then)))
+}
+
+// A function with a branch for each pair of patterns and a body: '(a) { x } & (b) { y }'. The patterns of a branch
+// match its arguments by position. A pattern is the syntax of a name, or what 'constructed' makes.
+function = (branches : Array[(Array[#Syntax], #Syntax)]) -> #Syntax {
+	node("Fn", node("List"), node("List", ..arrays.map(branches, (branch : (Array[#Syntax], #Syntax)) -> #Syntax {
+		node(
+			"Branch",
+			set_pattern(arrays.map_indexed(branch.0, (position : Int, pattern : #Syntax) -> (#Syntax, #Syntax) {
+				(node("KPos", number(position)), pattern)
+			})),
+			node("None"),
+			node("List"),
+			node("None"),
+			node("Block", node("List"), branch.1),
+		)
+	})))
+}
+
+// The pattern of a constructed value, such as '#Circle(radius = r)', with a pattern for each label or position.
+constructed = (name : String, positions : Array[#Syntax], labels : Array[(String, #Syntax)]) -> #Syntax {
+	numbered = arrays.map_indexed(positions, (position : Int, pattern : #Syntax) -> (#Syntax, #Syntax) {
+		(node("KPos", number(position)), pattern)
+	})
+	named = arrays.map(labels, (item : (String, #Syntax)) -> (#Syntax, #Syntax) {
+		(#Syntax("KLab", item.0, arrays.of()), item.1)
+	})
+	node("PCon", text(name), set_pattern(arrays.append(numbered, named)))
+}
+
+// A block that binds names and then has a value: '{ a = x; b = y; result }'.
+block = (bindings : Array[(#Syntax, #Syntax)], result : #Syntax) -> #Syntax {
+	statements = arrays.map(bindings, (binding : (#Syntax, #Syntax)) -> #Syntax { node("Let", binding.0, binding.1) })
+	node("Block", node("List", ..statements), result)
+}
 
 // A call: 'f(a, b)'.
 call = (f : #Syntax, arguments : Array[#Syntax]) -> #Syntax { node("Call", f, set(arguments)) }
@@ -98,3 +147,10 @@ of_items = (items : Array[#Syntax]) -> #Syntax { node("Set", node("List", ..item
 node = (kind : String, ..children : #Syntax) -> #Syntax { #Syntax(kind, "", arrays.of(..children)) }
 
 child = (syntax : #Syntax, index : Int) -> #Syntax { arrays.at(syntax.2, index) }
+
+number = (value : Int) -> #Syntax { #Syntax("Int", show(value), arrays.of()) }
+
+set_pattern = (items : Array[(#Syntax, #Syntax)]) -> #Syntax {
+	pairs = arrays.map(items, (item : (#Syntax, #Syntax)) -> #Syntax { node("Tuple", item.0, item.1) })
+	node("PSet", node("List", ..pairs), #Syntax("Bool", "False", arrays.of()), node("None"))
+}

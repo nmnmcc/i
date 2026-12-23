@@ -610,8 +610,9 @@ contains an undetermined parameter is set aside. Finally, the items set aside ar
 Two cases require inference that repeats from smaller to larger types: a group of mutually referring function
 definitions without written types, and the items set aside by Section 4.10.
 
-- A function definition starts with its input from inside by Section 4.9, the output `Never`, and no needs. Each
-  round checks the whole group again with the types of the previous round.
+- A function definition starts with its input from inside by Section 4.9, no needs, and as the output of each branch
+  what the branch writes after `->`, or `Never`. Each round checks the whole group again with the types of the
+  previous round.
 - Inference stops when the new result does not exceed the previous one.
 - At most twice as many rounds as the number of names (or type parameters) plus 2 are performed. In the second half
   of them, literal types stand for their base types. If inference has not stopped then, it is an error.
