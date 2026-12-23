@@ -107,7 +107,7 @@ A module reaches .NET through a region at its top, before the i definitions that
 public static long Length<T>(T[] items) => items.Length;
 
 --- i
-is_empty = <A>(items : Array(A)) -> Bool { length(items) == 0 }
+is_empty = [A](items : Array(A)) -> Bool { length(items) == 0 }
 ```
 
 A region is compiled once and then cached (see [`I.Languages`](../src/I.Languages/README.md)). A region that does not

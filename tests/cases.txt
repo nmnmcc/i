@@ -56,6 +56,8 @@ a = 1 + 2 * 3 < 10 && #True()
 //: a : Bool
 == 3.5 err Comparisons cannot be chained
 a = 1 < 2 < 3
+== 3.5 err Type parameters are written in square brackets
+same = <A>(a : A) { a }
 == 3.5 err The brackets do not match
 a = (1, 2}
 == 3.6 ok Parentheses followed by a brace are a function
@@ -441,13 +443,13 @@ Same(A) = A
 Loop = Same(Loop) | Int
 f = (x : Loop) { 1 }
 == 4.2 err A local type uses a type parameter of the function
-box = <A>(x : A) {
+box = [A](x : A) {
 	#Box = (A)
 	#Box(v) = #Box(x)
 	v
 }
 == 4.2 ok A local type takes a parameter of its own
-box = <A>(x : A) {
+box = [A](x : A) {
 	#Box(T) = (T)
 	#Box(v) = #Box(x)
 	v
@@ -527,10 +529,10 @@ f : () <- (#Timer) -> Int = () { 1 }
 == 4.6 err=4.12 A requirement is missing from the type
 f : () -> Int = () <- (c : #Timer) { c.now() }
 == 4.6 err A type parameter cannot be both a type and a set of requirements
-f : <A>(A) <- (..A) -> Int = <A>(x : A) { 1 }
+f : [A](A) <- (..A) -> Int = [A](x : A) { 1 }
 == 4.6 err A set of requirements declared without Clock cannot contain Clock
 #Wide = (f = () -> Int)
-run = <N>(a : () <- (#Timer, ..N) -> Int, b : () <- (..N) -> Int) { a() + b() }
+run = [N](a : () <- (#Timer, ..N) -> Int, b : () <- (..N) -> Int) { a() + b() }
 now = () <- (c : #Timer) { c.now() }
 x = () { run(now, now) }
 == 4.7 ok Handled cases are removed, and the rest reach the last branch
@@ -580,7 +582,7 @@ f = (#P(age = n, ..)) { n }
 == 4.8 err The shape does not match
 f = (#Some(a, b)) { a }
 == 4.8 err A value of a type parameter cannot be inspected
-f = <A>(x : A | #Some(Int)) { x |> (#Some(n)) { n } & (_) { 0 } }
+f = [A](x : A | #Some(Int)) { x |> (#Some(n)) { n } & (_) { 0 } }
 == 4.8 err The element type of an array cannot be tested
 f = (x : Array(Int) | Array(String)) { x |> (a : Array(Int)) { 1 } & (_) { 2 } }
 == 4.8 err A branch of a function cannot test the element type of an array
@@ -600,7 +602,7 @@ f = (x) { x }
 == 4.9 err The same applies to local functions
 f = (n : Int) { g = (x) { x }; g(n) }
 == 4.10 ok The arguments determine the type parameter
-pair = <A>(a : A, b : A) { arrays.of(a, b) }
+pair = [A](a : A, b : A) { arrays.of(a, b) }
 x = pair(1, "s")
 y = arrays.map(arrays.of(#None(), #Some(1)), (o) { o })
 //: x : Array(Int | String)
@@ -609,18 +611,18 @@ y = arrays.map(arrays.of(#None(), #Some(1)), (o) { o })
 a = arrays.map(arrays.of(1, 2), #Some)
 //: a : Array(#Some(Int))
 == 4.10 ok The order of arguments does not matter
-use = <A, B>(f : (A) -> B, x : A) { f(x) }
+use = [A, B](f : (A) -> B, x : A) { f(x) }
 a = use((n) { n + 1 }, 2)
 //: a : Int
 == 4.10 ok Inference over two steps
-compose = <A, B, C>(x : A, f : (A) -> B, g : (B) -> C) { g(f(x)) }
+compose = [A, B, C](x : A, f : (A) -> B, g : (B) -> C) { g(f(x)) }
 a = compose(1, (n) { #Some(n) }, (#Some(m)) { m < 0 })
 //: a : Bool
 == 4.10 err The type parameter is ambiguous
-f = <A, B>(x : A | B) { 1 }
+f = [A, B](x : A | B) { 1 }
 a = f(1)
 == 4.5 err The argument does not fit after the parameter is determined
-same = <A>(a : A, f : (A) -> Int) { f(a) }
+same = [A](a : A, f : (A) -> Int) { f(a) }
 x = same("s", (n : Int) { n })
 == 4.11 ok The result and requirements of recursive functions are inferred
 fact = (0) { 1 } & (n : Int) { n * fact(n - 1) }
@@ -686,7 +688,7 @@ a = 1 <- (5)
 now = () <- (c : #Timer) { c.now() }
 a = now()
 == 4.14 err The set of requirements may already contain Clock
-f = <N>(g : () <- (..N) -> Int) { g() <- (#Timer(now = () { 1 })) }
+f = [N](g : () <- (..N) -> Int) { g() <- (#Timer(now = () { 1 })) }
 == 4.15 err Values that can have no common value are never equal
 even = (n : Int) { (n % 2) == 0 }
 == 4.15 err A number is not compared with a string
@@ -808,7 +810,7 @@ public static long Twice(long x) => x * 2;
 --- i
 main = () { twice(21) == 42 |> (#True()) { () } & (#False()) { panic("region") } }
 == 6.1 err=7.1 No form names a function of the runtime
-size : <A>(Array(A)) -> Int = @extern("i.length")
+size : [A](Array(A)) -> Int = @extern("i.length")
 == 6.1 err=4.12 A .NET member is not named by a string
 sqrt : (Float) -> Float = "System.Math.Sqrt"
 == 6.2 ok Values cross in both directions
@@ -928,8 +930,8 @@ main = () {
 public static T Make<T>() where T : new() => new T();
 == 6.4 ok A region calls generic functions, functions with needs, and higher-order functions
 #Point = (x = Int, y = Int)
-first = <A>(a : A, b : A) { a }
-head = <A>(items : Array(A)) { arrays.slice(items, 0, 1) }
+first = [A](a : A, b : A) { a }
+head = [A](items : Array(A)) { arrays.slice(items, 0, 1) }
 apply = (f : (Int) -> Int, n : Int) { f(n) }
 stamp = (m : String) <- (clock : #Timer) { show(clock.now()) <> " " <> m }
 norm = (p : #Point) { p.x * p.x + p.y * p.y }
@@ -948,7 +950,7 @@ main = () {
 }
 == 6.4 ok An F# region declares a need
 #Timer2 = (now = () -> Int)
-identity = <A>(a : A) { a }
+identity = [A](a : A) { a }
 --- F#
 let read (n: int64, [<Need>] clock: Timer2) = I.identity (n + clock.Now.Invoke())
 --- i
@@ -957,7 +959,7 @@ main = () {
 	r == 3 |> (#True()) { () } & (#False()) { panic("need") }
 }
 == 6.4 ok A region calls a function that needs a range of services
-twice = <N>(f : (Int) <- (..N) -> Int, n : Int) { f(f(n)) }
+twice = [N](f : (Int) <- (..N) -> Int, n : Int) { f(f(n)) }
 --- C#
 public static long Twelve() => I.Twice(n => n * 2, 3);
 --- i
@@ -991,7 +993,7 @@ main = () {
 x = ~1
 == 7.2 ok A template inserts a pattern, which binds a name of the caller
 with = (name : #Syntax, value : #Syntax, body : #Syntax) { `{ apply((~name) { ~body }, ~value) } }
-apply = <A, B>(f : (A) -> B, a : A) { f(a) }
+apply = [A, B](f : (A) -> B, a : A) { f(a) }
 main = () {
 	@with(total, 20 + 22, total) == 42 |> (#True()) { () } & (#False()) { panic("insertion") }
 }
@@ -1008,7 +1010,7 @@ twice = (e : #Syntax) {
 	it = syntax.fresh("it")
 	`{ apply((~it) { ~it + ~it }, ~e) }
 }
-apply = <A, B>(f : (A) -> B, a : A) { f(a) }
+apply = [A, B](f : (A) -> B, a : A) { f(a) }
 main = () {
 	it = 100
 	@twice(it + 1) == 202 |> (#True()) { () } & (#False()) { panic("captured") }

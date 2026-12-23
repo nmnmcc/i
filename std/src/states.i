@@ -26,7 +26,7 @@ public static R Cell<T, R>(T initial, Func<Func<T>, Action<T>, R> body)
 #State(S) = (get = () -> S, put = (S) -> ())
 
 // Runs 'body' with a state that starts as 'initial'. The result is that of 'body' and the final state.
-run = <A, S, N>(initial : S, body : () <- (..N, #State(S)) -> A) -> (A, S) {
+run = [A, S, N](initial : S, body : () <- (..N, #State(S)) -> A) -> (A, S) {
 	cell(initial, (read : () -> S, write : (S) -> ()) -> (A, S) {
 		result = body() <- (#State(get = read, put = write))
 		(result, read())

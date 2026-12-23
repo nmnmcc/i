@@ -65,7 +65,7 @@ create_directory = (path : String) <- (files : #Files, fail : #Fail(FileError)) 
 
 // Runs 'body' with files that are kept in memory, starting with 'initial' as pairs of a path and a text. The result
 // has the files that are left, in the order of their paths. A directory exists while a file is in it.
-memory = <A, N>(initial : Array((String, String)), body : () <- (..N, #Files) -> A) -> (value = A, files = Array((String, String))) {
+memory = [A, N](initial : Array((String, String)), body : () <- (..N, #Files) -> A) -> (value = A, files = Array((String, String))) {
 	cell(maps.of_array(initial), (get : () -> #Map(String, String), put : (#Map(String, String)) -> ()) {
 		value = body() <- (#Files(
 			read = (path : String) <- (fail : #Fail(FileError)) -> String {

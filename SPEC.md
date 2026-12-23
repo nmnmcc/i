@@ -109,7 +109,7 @@ word        = ALPHA / DIGIT / "_"
 lower       = %x61-7A
 upper       = %x41-5A
 symbol      = "=" / ":" / ";" / "," / "." / ".." / "->" / "<-" / "?" / "|" / "|>"
-            / "&" / "@" / "`" / "~" / "(" / ")" / "{" / "}"
+            / "&" / "@" / "`" / "~" / "(" / ")" / "{" / "}" / "[" / "]"
             / "+" / "-" / "*" / "/" / "%" / "<" / "<=" / ">" / ">="
             / "==" / "!=" / "&&" / "||" / "<>"
 ```
@@ -140,7 +140,7 @@ between them when all of the following hold:
 
 - the innermost bracket around them is `{`, or there is none;
 - `a` is a name, a type name, `_`, a number, a string, `)`, or `}`;
-- `b` is not one of `= : ; , . .. -> <- ? | |> & ) } + - * / % < <= > >= == != && || <>`.
+- `b` is not one of `= : ; , . .. -> <- ? | |> & ) } ] + - * / % < <= > >= == != && || <>`.
 
 Therefore a line that starts with an operator continues the previous line, and a line that starts with `(` or `{`
 starts a new statement. The `{` of a function body MUST be on the same line as what precedes it.
@@ -175,7 +175,7 @@ invocation  = "@" [ name "." ] name "(" list-of-expression ")"
 data        = "(" list-of-item ")"
 item        = expression / name "=" expression / ".." expression
 function    = [ type-params ] branch *( "&" branch )
-type-params = "<" up-name *( "," up-name ) [ "," ] ">"
+type-params = "[" up-name *( "," up-name ) [ "," ] "]"
 branch      = "(" list-of-pattern-item [ "?" expression ] ")"
               [ "<-" "(" list-of-service ")" ] [ "->" result-type ] block
 service     = name ":" type
@@ -342,7 +342,7 @@ with the same keys that differ at only one key are merged. This does not change 
 In a definition `N(A, ...) = right`, the name `N` decides the kind of the type:
 
 - If `N` starts with `#`, it defines a **nominal type** and a constructor of the same name. The right side MUST be
-  a data type. The constructor is a function `<A, ...>data -> N(A, ...)`. Types from different definitions have no
+  a data type. The constructor is a function `[A, ...]data -> N(A, ...)`. Types from different definitions have no
   common value.
 - Otherwise it defines an **alias**, identical to the right side, also when the right side is a data type.
 
@@ -608,7 +608,7 @@ Bool = #True | #False
 + - * / %    : (Int, Int) -> Int & (Float, Float) -> Float
 negation     : (Int) -> Int & (Float) -> Float
 < <= > >=    : (Int, Int) -> Bool & (Float, Float) -> Bool
-== !=        : <A>(A, A) -> Bool
+== !=        : [A](A, A) -> Bool
 <>           : (String, String) -> String
 panic        : (String) -> Never
 ```
@@ -676,7 +676,7 @@ follows.
 #Wait(O, I, A) = (O, (I) -> Step(O, I, A))
 Step(O, I, A) = #Done(A) | #Wait(O, I, A)
 
-start : <O, I, A, N>(((O) -> I) <- (..N) -> A) <- (..N) -> Step(O, I, A)
+start : [O, I, A, N](((O) -> I) <- (..N) -> A) <- (..N) -> Step(O, I, A)
 ```
 
 `start(body)` calls `body` with a function, here named `pause`.
@@ -693,14 +693,14 @@ start : <O, I, A, N>(((O) -> I) <- (..N) -> A) <- (..N) -> Step(O, I, A)
 ### 5.5.  Failures
 
 ```
-raise : <E>(E) <- (#Fail(E)) -> Never
-catch : <A, E, N>(() <- (..N, #Fail(E)) -> A) <- (..N) -> #Ok(A) | #Error(E)
+raise : [E](E) <- (#Fail(E)) -> Never
+catch : [A, E, N](() <- (..N, #Fail(E)) -> A) <- (..N) -> #Ok(A) | #Error(E)
 ```
 
 `std/failures` also defines:
 
 ```
-ensure : <A, N, M>(() <- (..N) -> A, () <- (..M) -> ()) <- (..N, ..M) -> A
+ensure : [A, N, M](() <- (..N) -> A, () <- (..M) -> ()) <- (..N, ..M) -> A
 ```
 
 `ensure(body, cleanup)` calls `body`, then `cleanup`, and yields the result of `body`. It also calls `cleanup` when a
@@ -792,7 +792,7 @@ parameter for each service, after the others. `..N` adds no parameter: a region 
 services for `N`. A function whose type has no .NET signature cannot be called.
 
 A `params` array in the last place takes any number of positions, so `T[] Of<T>(params T[] items)` is a function
-`of : <T>(..T) -> Array(T)`. A method with `Need` parameters cannot have one.
+`of : [T](..T) -> Array(T)`. A method with `Need` parameters cannot have one.
 
 An exported function has the needs that its `Need` parameters state. They MUST come last, and each MUST be the class
 of a nominal type, so the caller provides them as for any function.
@@ -808,7 +808,7 @@ method calls what it receives with the services of its own call. In this example
 --- C#
 public static B[] Map<A, B>(A[] items, System.Func<A, B> change) => ...
 --- i
-// map : <A, B, N>(Array(A), (A) <- (..N) -> B) <- (..N) -> Array(B)
+// map : [A, B, N](Array(A), (A) <- (..N) -> B) <- (..N) -> Array(B)
 ```
 
 `raise` and coroutines unwind the stack with .NET exceptions. A region that catches every exception intercepts them,
@@ -948,7 +948,7 @@ invocation    = "@" [ name "." ] name "(" list-of-expression ")"
 data          = "(" list-of-item ")"
 item          = expression / name "=" expression / ".." expression
 function      = [ type-params ] branch *( "&" branch )
-type-params   = "<" up-name *( "," up-name ) [ "," ] ">"
+type-params   = "[" up-name *( "," up-name ) [ "," ] "]"
 branch        = "(" list-of-pattern-item [ "?" expression ] ")"
                 [ "<-" "(" list-of-service ")" ] [ "->" result-type ] block
 service       = name ":" type

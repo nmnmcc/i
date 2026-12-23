@@ -25,14 +25,14 @@ ticks = () <- (clock : #Clock) -> Int { clock.ticks() }
 sleep = (milliseconds : Int) <- (clock : #Clock) -> () { clock.sleep(milliseconds) }
 
 // Runs 'body' and measures the time that it takes.
-elapsed = <A, N>(body : () <- (..N) -> A) <- (clock : #Clock) -> (value = A, milliseconds = Int) {
+elapsed = [A, N](body : () <- (..N) -> A) <- (clock : #Clock) -> (value = A, milliseconds = Int) {
 	start = clock.ticks()
 	value = body()
 	(value = value, milliseconds = clock.ticks() - start)
 }
 
 // Runs 'body' with a clock that starts at 'start' and moves only when the program sleeps, which takes no real time.
-fixed = <A, N>(start : Int, body : () <- (..N, #Clock) -> A) -> A {
+fixed = [A, N](start : Int, body : () <- (..N, #Clock) -> A) -> A {
 	cell(start, (get : () -> Int, put : (Int) -> ()) {
 		body() <- (#Clock(
 			now = get,

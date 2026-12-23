@@ -36,7 +36,7 @@ read_line = () <- (console : #Console) -> Option(String) { console.read_line() }
 read_all = () <- (console : #Console) -> String { console.read_all() }
 
 // Runs 'body' with a console that reads 'input' and keeps what is written.
-capture = <A, N>(input : String, body : () <- (..N, #Console) -> A) -> (value = A, output = String, errors = String) {
+capture = [A, N](input : String, body : () <- (..N, #Console) -> A) -> (value = A, output = String, errors = String) {
 	cell(input, (rest : () -> String, set_rest : (String) -> ()) {
 		cell(#Nil(), (out : () -> List(String), set_out : (List(String)) -> ()) {
 			cell(#Nil(), (err : () -> List(String), set_err : (List(String)) -> ()) {
@@ -57,7 +57,7 @@ capture = <A, N>(input : String, body : () <- (..N, #Console) -> A) -> (value = 
 }
 
 // Runs 'body' with a console that has no input and discards what is written.
-silent = <A, N>(body : () <- (..N, #Console) -> A) -> A {
+silent = [A, N](body : () <- (..N, #Console) -> A) -> A {
 	body() <- (#Console(
 		write = (_ : String) { () },
 		write_error = (_ : String) { () },

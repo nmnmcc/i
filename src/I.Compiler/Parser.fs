@@ -46,12 +46,12 @@ let private trivia: P<unit> =
 
 // Longest first, so that the first match is the longest [3.2].
 let private symbols =
-    "= : ; , . .. -> <- ? | |> & @ ` ~ ( ) { } + - * / % < <= > >= == != && || <>".Split ' '
+    "= : ; , . .. -> <- ? | |> & @ ` ~ ( ) { } [ ] + - * / % < <= > >= == != && || <>".Split ' '
     |> Array.sortByDescending String.length
 
 // [3.4]
 let private continuations =
-    set ("= : ; , . .. -> <- ? | |> & ) } + - * / % < <= > >= == != && || <>".Split ' ')
+    set ("= : ; , . .. -> <- ? | |> & ) } ] + - * / % < <= > >= == != && || <>".Split ' ')
 
 let private symbolAt (stream: CharStream<State>) =
     symbols |> Array.tryFind (fun s -> stream.Match s)
@@ -93,9 +93,11 @@ let private symbolParsers =
         let read =
             match s with
             | "("
-            | "{" -> exactly s >>. updateUserState (fun u -> { u with Open = s[0] :: u.Open })
+            | "{"
+            | "[" -> exactly s >>. updateUserState (fun u -> { u with Open = s[0] :: u.Open })
             | ")"
-            | "}" -> exactly s >>. updateUserState (fun u -> { u with Open = List.tail u.Open })
+            | "}"
+            | "]" -> exactly s >>. updateUserState (fun u -> { u with Open = List.tail u.Open })
             | _ -> exactly s
         token (continuations.Contains s) (s = ")" || s = "}") read
     dict [ for s in symbols -> s, build s ]
@@ -219,8 +221,10 @@ let private skipGroup: P<unit> =
                 trivia stream |> ignore
                 match stream.Read() with
                 | '('
+                | '['
                 | '{' -> depth <- depth + 1
                 | ')'
+                | ']'
                 | '}' -> depth <- depth - 1
                 | '"' ->
                     while not stream.IsEndOfStream && stream.Peek() <> '"' && stream.Peek() <> '\n' && stream.Peek() <> '\r' do
@@ -273,9 +277,9 @@ let private items (close: string) (item: P<'a>) : P<'a list> = sepEndBy item (sy
 
 let private hasDuplicates (names: 'a list) = (List.distinct names).Length < names.Length
 
-/// &lt;A, B&gt;: at least one name, without duplicates.
+/// [A, B]: at least one name, without duplicates.
 let private typeParameters: P<string list> =
-    position .>> sym "<" .>>. items ">" upperName
+    position .>> sym "[" .>>. items "]" upperName
     >>= fun (p, names) ->
         if names.IsEmpty then reject "3.5" p "A type parameter list cannot be empty."
         elif hasDuplicates names then reject "3.10" p "A type parameter is declared more than once."

@@ -127,7 +127,7 @@ private static (long Kind, string Message) Attempt(Action operation)
 
 --- i
 // Runs 'main' with the services of the real world. The result is the exit status.
-run = <E>(main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail(E)) -> () | Int) -> Int {
+run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail(E)) -> () | Int) -> Int {
 	console = #Console(
 		write = (text : String) { write(text) },
 		write_error = (text : String) { write_error(text) },

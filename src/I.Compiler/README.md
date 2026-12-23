@@ -157,7 +157,7 @@ The same grouping enforces evaluation order: using a value before it exists is a
 
 ### Type parameters
 
-For `first = <A>(items : Array(A), d : A) {...}`, a call `first(arrays.of(1, 2), "none")` collects what `A` receives, `Int`
+For `first = [A](items : Array(A), d : A) {...}`, a call `first(arrays.of(1, 2), "none")` collects what `A` receives, `Int`
 and then `String`, and unites them: `A = Int | String`. `Bounds` records lower and upper bounds, and `Arguments`
 decides in which order to check the arguments, so that one argument can inform the next (a list before the function
 that is mapped over it).

@@ -142,7 +142,7 @@ private sealed class Abandoned : Exception
 Step(O, I, A) = #Done(A) | #Wait(O, I, A)
 
 // Runs 'body' until it calls 'pause' or returns.
-start = <O, I, A, N>(body : ((O) -> I) <- (..N) -> A) -> Step(O, I, A) {
+start = [O, I, A, N](body : ((O) -> I) <- (..N) -> A) -> Step(O, I, A) {
 	run(
 		body,
 		(value : A) -> Step(O, I, A) { #Done(value) },
@@ -150,7 +150,7 @@ start = <O, I, A, N>(body : ((O) -> I) <- (..N) -> A) -> Step(O, I, A) {
 }
 
 // Answers every pause of a coroutine with 'answer' until it returns.
-drive = <O, I, A, N>(step : Step(O, I, A), answer : (O) <- (..N) -> I) -> A {
+drive = [O, I, A, N](step : Step(O, I, A), answer : (O) <- (..N) -> I) -> A {
 	step
 	|> (#Done(value)) { value }
 	& (#Wait(output, resume)) { drive(resume(answer(output)), answer) }

@@ -14,49 +14,49 @@
 #Set(A) = (items = maps.#Map(A, ()))
 
 // A set without elements, as in 'seen : #Set(Int) = sets.empty()'.
-empty = <A>() -> #Set(A) { #Set(items = maps.empty()) }
+empty = [A]() -> #Set(A) { #Set(items = maps.empty()) }
 
-is_empty = <A>(set : #Set(A)) -> Bool { maps.is_empty(set.items) }
+is_empty = [A](set : #Set(A)) -> Bool { maps.is_empty(set.items) }
 
-size = <A>(set : #Set(A)) -> Int { maps.size(set.items) }
+size = [A](set : #Set(A)) -> Int { maps.size(set.items) }
 
-contains = <A>(set : #Set(A), value : A) -> Bool { maps.contains_key(set.items, value) }
+contains = [A](set : #Set(A), value : A) -> Bool { maps.contains_key(set.items, value) }
 
-add = <A>(set : #Set(A), value : A) -> #Set(A) { #Set(items = maps.insert(set.items, value, ())) }
+add = [A](set : #Set(A), value : A) -> #Set(A) { #Set(items = maps.insert(set.items, value, ())) }
 
-remove = <A>(set : #Set(A), value : A) -> #Set(A) { #Set(items = maps.remove(set.items, value)) }
+remove = [A](set : #Set(A), value : A) -> #Set(A) { #Set(items = maps.remove(set.items, value)) }
 
-of_array = <A>(values : Array(A)) -> #Set(A) {
+of_array = [A](values : Array(A)) -> #Set(A) {
 	arrays.fold(values, empty(), (set : #Set(A), value : A) -> #Set(A) { add(set, value) })
 }
 
 // The elements in order.
-to_array = <A>(set : #Set(A)) -> Array(A) { maps.keys(set.items) }
+to_array = [A](set : #Set(A)) -> Array(A) { maps.keys(set.items) }
 
 // Combines the elements in order.
-fold = <A, S, N>(set : #Set(A), state : S, step : (S, A) <- (..N) -> S) -> S {
+fold = [A, S, N](set : #Set(A), state : S, step : (S, A) <- (..N) -> S) -> S {
 	arrays.fold(to_array(set), state, step)
 }
 
 // The elements that satisfy 'keep'.
-filter = <A, N>(set : #Set(A), keep : (A) <- (..N) -> Bool) -> #Set(A) {
+filter = [A, N](set : #Set(A), keep : (A) <- (..N) -> Bool) -> #Set(A) {
 	#Set(items = maps.filter(set.items, (key : A, _ : ()) { keep(key) }))
 }
 
 // The elements of either set.
-union = <A>(first : #Set(A), second : #Set(A)) -> #Set(A) { #Set(items = maps.union(first.items, second.items)) }
+union = [A](first : #Set(A), second : #Set(A)) -> #Set(A) { #Set(items = maps.union(first.items, second.items)) }
 
 // The elements of both sets.
-intersect = <A>(first : #Set(A), second : #Set(A)) -> #Set(A) {
+intersect = [A](first : #Set(A), second : #Set(A)) -> #Set(A) {
 	filter(first, (value : A) -> Bool { contains(second, value) })
 }
 
 // The elements of the first set that are not in the second.
-difference = <A>(first : #Set(A), second : #Set(A)) -> #Set(A) {
+difference = [A](first : #Set(A), second : #Set(A)) -> #Set(A) {
 	filter(first, (value : A) -> Bool { not(contains(second, value)) })
 }
 
 // Whether every element of the first set is in the second.
-is_subset = <A>(first : #Set(A), second : #Set(A)) -> Bool {
+is_subset = [A](first : #Set(A), second : #Set(A)) -> Bool {
 	arrays.forall(to_array(first), (value : A) -> Bool { contains(second, value) })
 }

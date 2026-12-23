@@ -7,7 +7,7 @@
 twice = (n : Int) { n * 2 }
 
 // A region can also call generic functions, and functions that need services.
-first = <A>(a : A, b : A) { a }
+first = [A](a : A, b : A) { a }
 #Clock = (now = () -> Int)
 stamp = (message : String) <- (clock : #Clock) { show(clock.now()) <> " " <> message }
 

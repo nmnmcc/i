@@ -1402,13 +1402,13 @@ let private comparison = "(Int, Int) -> Bool & (Float, Float) -> Bool"
 let private operators =
     [ for o in [ "+"; "-"; "*"; "/"; "%" ] do yield o, numeric
       for o in [ "<"; "<="; ">"; ">=" ] do yield o, comparison
-      yield "==", "<A>(A, A) -> Bool"
-      yield "!=", "<A>(A, A) -> Bool"
+      yield "==", "[A](A, A) -> Bool"
+      yield "!=", "[A](A, A) -> Bool"
       yield "<>", "(String, String) -> String"
       yield "%neg", "(Int) -> Int & (Float) -> Float"
       yield "panic", "(String) -> Never"
       // Templates build the arrays of their syntax with it [7.2].
-      yield "%array", "<A>(..A) -> Array(A)" ]
+      yield "%array", "[A](..A) -> Array(A)" ]
 
 /// Checks the prelude and returns the outermost scope.
 let prelude (checker: Checker) (statements: Stmt list) : Env =

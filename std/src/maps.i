@@ -21,94 +21,94 @@ Tree(K, V) = #Leaf | #Branch(K, V)
 #Map(K, V) = (root = Tree(K, V))
 
 // A map without keys, as in 'ages : #Map(String, Int) = maps.empty()'.
-empty = <K, V>() -> #Map(K, V) { #Map(root = #Leaf()) }
+empty = [K, V]() -> #Map(K, V) { #Map(root = #Leaf()) }
 
-is_empty = <K, V>(map : #Map(K, V)) -> Bool { size(map) == 0 }
+is_empty = [K, V](map : #Map(K, V)) -> Bool { size(map) == 0 }
 
 // The number of keys.
-size = <K, V>(map : #Map(K, V)) -> Int { tree_size(map.root) }
+size = [K, V](map : #Map(K, V)) -> Int { tree_size(map.root) }
 
 // The value of a key, if the map has the key.
-get = <K, V>(map : #Map(K, V), key : K) -> Option(V) { find(map.root, key) }
+get = [K, V](map : #Map(K, V), key : K) -> Option(V) { find(map.root, key) }
 
 // The value of a key, or the given value if the map does not have the key.
-get_or = <K, V>(map : #Map(K, V), key : K, otherwise : V) -> V {
+get_or = [K, V](map : #Map(K, V), key : K, otherwise : V) -> V {
 	get(map, key) |> (#Some(value)) { value } & (#None()) { otherwise }
 }
 
-contains_key = <K, V>(map : #Map(K, V), key : K) -> Bool {
+contains_key = [K, V](map : #Map(K, V), key : K) -> Bool {
 	get(map, key) |> (#Some(_)) { #True() } & (#None()) { #False() }
 }
 
 // The map with the value for the key, instead of the value that it had.
-insert = <K, V>(map : #Map(K, V), key : K, value : V) -> #Map(K, V) {
+insert = [K, V](map : #Map(K, V), key : K, value : V) -> #Map(K, V) {
 	(less, _, more) = split(map.root, key)
 	#Map(root = merge(merge(less, single(key, value)), more))
 }
 
 // The map without the key.
-remove = <K, V>(map : #Map(K, V), key : K) -> #Map(K, V) {
+remove = [K, V](map : #Map(K, V), key : K) -> #Map(K, V) {
 	(less, _, more) = split(map.root, key)
 	#Map(root = merge(less, more))
 }
 
 // Replaces the value of a key with what 'change' makes of it. 'change' receives '#None' when the map does not have
 // the key, and returns '#None' to remove the key.
-update = <K, V, N>(map : #Map(K, V), key : K, change : (Option(V)) <- (..N) -> Option(V)) -> #Map(K, V) {
+update = [K, V, N](map : #Map(K, V), key : K, change : (Option(V)) <- (..N) -> Option(V)) -> #Map(K, V) {
 	change(get(map, key)) |> (#Some(value)) { insert(map, key, value) } & (#None()) { remove(map, key) }
 }
 
 // A map of the pairs. A later pair replaces an earlier one with the same key.
-of_array = <K, V>(pairs : Array((K, V))) -> #Map(K, V) {
+of_array = [K, V](pairs : Array((K, V))) -> #Map(K, V) {
 	arrays.fold(pairs, #Map(root = #Leaf()), (map : #Map(K, V), pair : (K, V)) -> #Map(K, V) {
 		insert(map, pair.0, pair.1)
 	})
 }
 
 // The pairs in the order of the keys.
-to_array = <K, V>(map : #Map(K, V)) -> Array((K, V)) {
+to_array = [K, V](map : #Map(K, V)) -> Array((K, V)) {
 	coroutines.collect((emit : ((K, V)) -> ()) { walk(map.root, emit) })
 }
 
 // The keys in order.
-keys = <K, V>(map : #Map(K, V)) -> Array(K) {
+keys = [K, V](map : #Map(K, V)) -> Array(K) {
 	arrays.map(to_array(map), (pair : (K, V)) -> K { pair.0 })
 }
 
 // The values in the order of their keys.
-values = <K, V>(map : #Map(K, V)) -> Array(V) {
+values = [K, V](map : #Map(K, V)) -> Array(V) {
 	arrays.map(to_array(map), (pair : (K, V)) -> V { pair.1 })
 }
 
 // Combines the pairs in the order of the keys.
-fold = <K, V, S, N>(map : #Map(K, V), state : S, step : (S, K, V) <- (..N) -> S) -> S {
+fold = [K, V, S, N](map : #Map(K, V), state : S, step : (S, K, V) <- (..N) -> S) -> S {
 	arrays.fold(to_array(map), state, (found : S, pair : (K, V)) { step(found, pair.0, pair.1) })
 }
 
 // A map with the same keys, and the values that 'change' makes of the old ones.
-map_values = <K, V, W, N>(map : #Map(K, V), change : (V) <- (..N) -> W) -> #Map(K, W) {
+map_values = [K, V, W, N](map : #Map(K, V), change : (V) <- (..N) -> W) -> #Map(K, W) {
 	#Map(root = map_tree(map.root, change))
 }
 
 // The pairs that satisfy 'keep'.
-filter = <K, V, N>(map : #Map(K, V), keep : (K, V) <- (..N) -> Bool) -> #Map(K, V) {
+filter = [K, V, N](map : #Map(K, V), keep : (K, V) <- (..N) -> Bool) -> #Map(K, V) {
 	#Map(root = filter_tree(map.root, keep))
 }
 
 // The keys of both maps. For a key in both, the value of the second map.
-union = <K, V>(first : #Map(K, V), second : #Map(K, V)) -> #Map(K, V) {
+union = [K, V](first : #Map(K, V), second : #Map(K, V)) -> #Map(K, V) {
 	#Map(root = unite(first.root, second.root))
 }
 
 // The pair with the least key.
-min = <K, V>(map : #Map(K, V)) -> Option((K, V)) { leftmost(map.root) }
+min = [K, V](map : #Map(K, V)) -> Option((K, V)) { leftmost(map.root) }
 
 // The pair with the greatest key.
-max = <K, V>(map : #Map(K, V)) -> Option((K, V)) { rightmost(map.root) }
+max = [K, V](map : #Map(K, V)) -> Option((K, V)) { rightmost(map.root) }
 
 // ---- the tree ----
 
-walk = <K, V>(tree : Tree(K, V), visit : ((K, V)) -> ()) -> () {
+walk = [K, V](tree : Tree(K, V), visit : ((K, V)) -> ()) -> () {
 	tree
 	|> (#Leaf()) { () }
 	& (node : #Branch(K, V)) {
@@ -118,14 +118,14 @@ walk = <K, V>(tree : Tree(K, V), visit : ((K, V)) -> ()) -> () {
 	}
 }
 
-tree_size : <K, V>(Tree(K, V)) -> Int = (#Leaf()) { 0 } & (#Branch(size = n, ..)) { n }
+tree_size : [K, V](Tree(K, V)) -> Int = (#Leaf()) { 0 } & (#Branch(size = n, ..)) { n }
 
-single = <K, V>(key : K, value : V) -> Tree(K, V) {
+single = [K, V](key : K, value : V) -> Tree(K, V) {
 	#Branch(key = key, value = value, priority = hash(key), size = 1, left = #Leaf(), right = #Leaf())
 }
 
 // The node with other children.
-join = <K, V>(node : #Branch(K, V), left : Tree(K, V), right : Tree(K, V)) -> Tree(K, V) {
+join = [K, V](node : #Branch(K, V), left : Tree(K, V), right : Tree(K, V)) -> Tree(K, V) {
 	#Branch(
 		key = node.key,
 		value = node.value,
@@ -136,11 +136,11 @@ join = <K, V>(node : #Branch(K, V), left : Tree(K, V), right : Tree(K, V)) -> Tr
 }
 
 // Whether the first node belongs above the second. Keys decide between equal priorities.
-above = <K, V>(first : #Branch(K, V), second : #Branch(K, V)) -> Bool {
+above = [K, V](first : #Branch(K, V), second : #Branch(K, V)) -> Bool {
 	first.priority > second.priority || { first.priority == second.priority && compare(first.key, second.key) < 0 }
 }
 
-find = <K, V>(tree : Tree(K, V), key : K) -> Option(V) {
+find = [K, V](tree : Tree(K, V), key : K) -> Option(V) {
 	tree
 	|> (#Leaf()) { #None() }
 	& (#Branch(key = k, value = v, left = l, right = r, ..)) {
@@ -152,7 +152,7 @@ find = <K, V>(tree : Tree(K, V), key : K) -> Option(V) {
 }
 
 // The nodes with keys below 'key', the value of 'key', and the nodes with keys above it.
-split = <K, V>(tree : Tree(K, V), key : K) -> (Tree(K, V), Option(V), Tree(K, V)) {
+split = [K, V](tree : Tree(K, V), key : K) -> (Tree(K, V), Option(V), Tree(K, V)) {
 	tree
 	|> (#Leaf()) { (#Leaf(), #None(), #Leaf()) }
 	& (node : #Branch(K, V)) {
@@ -170,7 +170,7 @@ split = <K, V>(tree : Tree(K, V), key : K) -> (Tree(K, V), Option(V), Tree(K, V)
 }
 
 // Joins two trees, where every key of the first is below every key of the second.
-merge = <K, V>(low : Tree(K, V), high : Tree(K, V)) -> Tree(K, V) {
+merge = [K, V](low : Tree(K, V), high : Tree(K, V)) -> Tree(K, V) {
 	(low, high)
 	|> ((#Leaf(), t : Tree(K, V))) { t }
 	& ((t : #Branch(K, V), #Leaf())) { t }
@@ -181,7 +181,7 @@ merge = <K, V>(low : Tree(K, V), high : Tree(K, V)) -> Tree(K, V) {
 	}
 }
 
-unite = <K, V>(first : Tree(K, V), second : Tree(K, V)) -> Tree(K, V) {
+unite = [K, V](first : Tree(K, V), second : Tree(K, V)) -> Tree(K, V) {
 	(first, second)
 	|> ((#Leaf(), t : Tree(K, V))) { t }
 	& ((t : #Branch(K, V), #Leaf())) { t }
@@ -200,7 +200,7 @@ unite = <K, V>(first : Tree(K, V), second : Tree(K, V)) -> Tree(K, V) {
 	}
 }
 
-map_tree = <K, V, W, N>(tree : Tree(K, V), change : (V) <- (..N) -> W) -> Tree(K, W) {
+map_tree = [K, V, W, N](tree : Tree(K, V), change : (V) <- (..N) -> W) -> Tree(K, W) {
 	tree
 	|> (#Leaf()) { #Leaf() }
 	& (node : #Branch(K, V)) {
@@ -211,7 +211,7 @@ map_tree = <K, V, W, N>(tree : Tree(K, V), change : (V) <- (..N) -> W) -> Tree(K
 	}
 }
 
-filter_tree = <K, V, N>(tree : Tree(K, V), keep : (K, V) <- (..N) -> Bool) -> Tree(K, V) {
+filter_tree = [K, V, N](tree : Tree(K, V), keep : (K, V) <- (..N) -> Bool) -> Tree(K, V) {
 	tree
 	|> (#Leaf()) { #Leaf() }
 	& (node : #Branch(K, V)) {
@@ -222,7 +222,7 @@ filter_tree = <K, V, N>(tree : Tree(K, V), keep : (K, V) <- (..N) -> Bool) -> Tr
 	}
 }
 
-leftmost = <K, V>(tree : Tree(K, V)) -> Option((K, V)) {
+leftmost = [K, V](tree : Tree(K, V)) -> Option((K, V)) {
 	tree
 	|> (#Leaf()) { #None() }
 	& (node : #Branch(K, V)) {
@@ -230,7 +230,7 @@ leftmost = <K, V>(tree : Tree(K, V)) -> Option((K, V)) {
 	}
 }
 
-rightmost = <K, V>(tree : Tree(K, V)) -> Option((K, V)) {
+rightmost = [K, V](tree : Tree(K, V)) -> Option((K, V)) {
 	tree
 	|> (#Leaf()) { #None() }
 	& (node : #Branch(K, V)) {

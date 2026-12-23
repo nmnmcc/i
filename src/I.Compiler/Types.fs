@@ -542,7 +542,7 @@ type Algebra(holds: string -> Ty -> bool) =
                 if parameters.IsEmpty then text
                 else
                     let names = parameters |> List.map (fun v -> v.Name) |> String.concat ", "
-                    $"<{names}>{text}"
+                    $"[{names}]{text}"
             if top then text else "{ " + text + " }"
 
     member x.ShowNeed(n: Need) : string =

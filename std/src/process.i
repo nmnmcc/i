@@ -27,7 +27,7 @@ exit = (status : Int) <- (process : #Process) -> Never { process.exit(status) }
 
 // Runs 'body' with the given arguments and environment variables, as pairs of a name and a value. 'exit' stops the
 // program with a message.
-fixed = <A, N>(arguments : Array(String), variables : Array((String, String)), body : () <- (..N, #Process) -> A) -> A {
+fixed = [A, N](arguments : Array(String), variables : Array((String, String)), body : () <- (..N, #Process) -> A) -> A {
 	body() <- (#Process(
 		arguments = () -> Array(String) { arguments },
 		variable = (name : String) -> Option(String) { lookup(variables, name, 0) },
