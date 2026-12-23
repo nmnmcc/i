@@ -33,6 +33,8 @@ type private Loc =
 type private Known =
     /// A method of a definition. The method of a closure needs the closure, which is the value of the name.
     | Method of arity: int * method': MethodBuilder * closure: TypeBuilder option
+    /// A method of a region with a 'params' array: the fixed arguments, and then the others as one array.
+    | Params of fixedCount: int * method': MethodBuilder * closure: TypeBuilder option
     | Construct of shape: FieldBuilder * arity: int
 
 type private Binding = { Loc: Loc; Known: Known option }
@@ -62,6 +64,8 @@ type private Shell =
       Static: bool
       /// The method with one parameter for each argument.
       Direct: (int * MethodBuilder) option
+      /// The method of a region takes the further arguments of a call as one array, which is its last parameter.
+      Variadic: bool
       Invoke: MethodBuilder
       Source: Expr }
 
@@ -233,9 +237,13 @@ type private Emitter
 
     // ---- run-time type tests [4.8] ----
 
-    /// The members of a type that have one run-time representation.
-    let kind (m: Ty) =
+    /// The members of a type that have one run-time representation. Plain data with the labels of a variadic type are
+    /// one kind, whatever their numbers of positions.
+    let kind (variadic: Set<string list>) (m: Ty) =
+        let rest keys = "rest " + String.Join(",", labelsOf keys)
         match m with
+        | Variadic(keys, _, _) -> rest keys
+        | Con(None, keys, _) when variadic.Contains(labelsOf keys) -> rest keys
         | Atom a -> a
         | Foreign n -> "foreign " + n
         | ArrayOf _ -> "array"
@@ -259,7 +267,20 @@ type private Emitter
             // A value of a type parameter is opaque. The checker requires that it belongs to u.
             if source |> List.exists (function TVar _ -> true | _ -> false) then answer true
             else
-                for group in source |> List.groupBy kind |> List.map snd do
+                let variadic =
+                    set [ for m in source @ target do
+                              match m with
+                              | Variadic(keys, _, _) -> yield labelsOf keys
+                              | _ -> () ]
+                for group in source |> List.groupBy (kind variadic) |> List.map snd do
+                    let isRest = (kind variadic group.Head).StartsWith("rest ", StringComparison.Ordinal)
+                    let labels = match group.Head with Con(_, keys, _) | Variadic(keys, _, _) -> labelsOf keys | _ -> []
+                    // Emits a test that the value is plain data with these labels and positions.
+                    let isData (positions: int) (exact: bool) =
+                        ldint il positions
+                        il.Emit(OpCodes.Ldstr, String.Join("\n", labels))
+                        ldint il (if exact then 1 else 0)
+                        il.Emit(OpCodes.Call, op "IsData")
                     let next = il.DefineLabel()
                     let all = group |> List.forall (fun g -> algebra.Fits(g, u))
                     let none = not (group |> List.exists (fun g -> algebra.Meets(g, u)))
@@ -268,6 +289,9 @@ type private Emitter
                         il.Emit(OpCodes.Isinst, clr)
                         il.Emit(OpCodes.Brfalse, next)
                     match group.Head with
+                    | _ when isRest ->
+                        isData 0 false
+                        il.Emit(OpCodes.Brfalse, next)
                     | Atom "Int" -> isinst typeof<int64>
                     | Atom "Float" -> isinst typeof<double>
                     | Atom _ -> isinst typeof<string>
@@ -282,9 +306,51 @@ type private Emitter
                         il.Emit(OpCodes.Callvirt, Member.getter typeof<Data> "Shape")
                         il.Emit(OpCodes.Ldsfld, shape d keys)
                         il.Emit(OpCodes.Bne_Un, next)
-                    | TVar _ | App _ | Union _ -> failwith "Unexpected member."
+                    | Variadic _ | TVar _ | App _ | Union _ -> failwith "Unexpected member."
                     if all then answer true
                     elif none then answer false
+                    elif isRest then
+                        // The value is in u if it is in one of the plain data types with these labels.
+                        let column (key: Key) = algebra.UnionOf [ for g in group -> typeAt key g ]
+                        let further (first: int) = algebra.UnionOf(group |> List.collect (positionsFrom first))
+                        for member' in target do
+                            let candidate =
+                                match member' with
+                                | Con(None, keys, parts) when labelsOf keys = labels -> Some(keys, parts, None)
+                                | Variadic(keys, parts, element) when labelsOf keys = labels -> Some(keys, parts, Some element)
+                                | _ -> None
+                            match candidate with
+                            | None -> ()
+                            | Some(keys, parts, element) ->
+                                let otherwise = il.DefineLabel()
+                                il.Emit OpCodes.Ldarg_0
+                                isData (positionCount keys) element.IsNone
+                                il.Emit(OpCodes.Brfalse, otherwise)
+                                for k, part in List.zip keys parts do
+                                    il.Emit OpCodes.Ldarg_0
+                                    match k with
+                                    | KPos p ->
+                                        ldint il p
+                                        il.Emit(OpCodes.Call, op "Position")
+                                    | KLab l ->
+                                        il.Emit(OpCodes.Ldstr, l)
+                                        il.Emit(OpCodes.Call, op "Label")
+                                    il.Emit(OpCodes.Call, test (column k) part)
+                                    il.Emit(OpCodes.Brfalse, otherwise)
+                                element
+                                |> Option.iter (fun element ->
+                                    let first = positionCount keys
+                                    il.Emit OpCodes.Ldarg_0
+                                    ldint il first
+                                    il.Emit(OpCodes.Call, op "Rest")
+                                    il.Emit OpCodes.Ldnull
+                                    il.Emit(OpCodes.Ldftn, test (further first) element)
+                                    il.Emit(OpCodes.Newobj, Member.ctor typeof<Func<obj, bool>> [| typeof<obj>; typeof<nativeint> |])
+                                    il.Emit(OpCodes.Call, op "All")
+                                    il.Emit(OpCodes.Brfalse, otherwise))
+                                answer true
+                                il.MarkLabel otherwise
+                        answer false
                     else
                         match group.Head with
                         | Con(d, keys, _) ->
@@ -358,13 +424,21 @@ type private Emitter
             match n with
             | Some n -> bind n
             | None -> ctx
-        | Fields(d, subs, more) ->
+        | Fields(d, subs, more, rest) ->
             let keys = List.map fst subs
-            if more then
+            let labels = keys |> List.choose (function KLab l -> Some l | _ -> None) |> String.concat "\n"
+            if rest.IsSome && not more then
+                load ctx value
+                ldint il (positionCount keys)
+                il.Emit(OpCodes.Ldstr, labels)
+                ldint il 0
+                il.Emit(OpCodes.Call, op "IsData")
+                il.Emit(OpCodes.Brfalse, fail)
+            elif more then
                 load ctx value
                 ldint il (constructorId d)
-                ldint il (keys |> List.filter (function KPos _ -> true | _ -> false) |> List.length)
-                il.Emit(OpCodes.Ldstr, keys |> List.choose (function KLab l -> Some l | _ -> None) |> String.concat "\n")
+                ldint il (positionCount keys)
+                il.Emit(OpCodes.Ldstr, labels)
                 il.Emit(OpCodes.Call, op "HasKeys")
                 il.Emit(OpCodes.Brfalse, fail)
             else
@@ -376,19 +450,45 @@ type private Emitter
                 il.Emit(OpCodes.Callvirt, Member.getter typeof<Data> "Shape")
                 il.Emit(OpCodes.Ldsfld, shape d keys)
                 il.Emit(OpCodes.Bne_Un, fail)
-            subs |> List.fold (fun ctx (k, q) ->
-                match q.Shape with
-                | Wildcard -> ctx
-                | _ ->
-                    load ctx value
-                    match k with
-                    | KPos i ->
-                        ldint il i
-                        il.Emit(OpCodes.Call, op "Position")
-                    | KLab l ->
-                        il.Emit(OpCodes.Ldstr, l)
-                        il.Emit(OpCodes.Call, op "Label")
-                    matchPattern ctx q (store ctx typeof<obj>) fail) ctx
+            let ctx =
+                subs |> List.fold (fun ctx (k, q) ->
+                    match q.Shape with
+                    | Wildcard -> ctx
+                    | _ ->
+                        load ctx value
+                        match k with
+                        | KPos i ->
+                            ldint il i
+                            il.Emit(OpCodes.Call, op "Position")
+                        | KLab l ->
+                            il.Emit(OpCodes.Ldstr, l)
+                            il.Emit(OpCodes.Call, op "Label")
+                        matchPattern ctx q (store ctx typeof<obj>) fail) ctx
+            match rest with
+            | None
+            | Some { Shape = Wildcard } -> ctx
+            | Some rest ->
+                load ctx value
+                ldint il (positionCount keys)
+                il.Emit(OpCodes.Call, op "Rest")
+                let elements = store ctx typeof<obj>
+                let bind (n: string) = { ctx with Locals = ctx.Locals.Add(n, { Loc = elements; Known = None }) }
+                match rest.Shape with
+                | Name n -> bind n
+                | Annotated(n, u) ->
+                    // Each element is tested, unless all values that reach the pattern have the type.
+                    let reaching = algebra.UnionOf(List.ofSeq facts.Domains[rest.Source])
+                    if not (algebra.Fits(reaching, u)) then
+                        load ctx elements
+                        il.Emit OpCodes.Ldnull
+                        il.Emit(OpCodes.Ldftn, test reaching u)
+                        il.Emit(OpCodes.Newobj, Member.ctor typeof<Func<obj, bool>> [| typeof<obj>; typeof<nativeint> |])
+                        il.Emit(OpCodes.Call, op "All")
+                        il.Emit(OpCodes.Brfalse, fail)
+                    match n with
+                    | Some n -> bind n
+                    | None -> ctx
+                | _ -> failwith "The pattern of the further elements is not a name."
 
     let throwNoMatch (il: ILGenerator) =
         il.Emit(OpCodes.Call, op "NoMatch")
@@ -398,7 +498,7 @@ type private Emitter
     let arityOf (branches: Branch list) : int option =
         let one (branch: Branch) =
             match facts.Patterns[branch.Pat].Shape with
-            | Fields(None, subs, false) when subs |> List.forall (fun (k, _) -> match k with KPos _ -> true | _ -> false) ->
+            | Fields(None, subs, false, None) when subs |> List.forall (fun (k, _) -> match k with KPos _ -> true | _ -> false) ->
                 Some subs.Length
             | _ -> None
         match branches |> List.map one |> List.distinct with
@@ -418,7 +518,9 @@ type private Emitter
 
     let known (shell: Shell) =
         shell.Direct
-        |> Option.map (fun (arity, method') -> Method(arity, method', (if shell.Static then None else Some shell.Class)))
+        |> Option.map (fun (arity, method') ->
+            let closure = if shell.Static then None else Some shell.Class
+            if shell.Variadic then Params(arity - 1, method', closure) else Method(arity, method', closure))
 
     // ---- expressions ----
 
@@ -437,10 +539,6 @@ type private Emitter
             finish ()
         | Data items ->
             x.EmitData(ctx, None, items)
-            finish ()
-        | Arr elements ->
-            let elements = Array.ofList elements
-            newObjectArray ctx elements.Length (fun i -> value elements[i])
             finish ()
         | Get(target, key) ->
             value target
@@ -534,6 +632,14 @@ type private Emitter
                 Array.iter value arguments
                 load ctx ctx.Services
                 call OpCodes.Call method'
+        | Some({ Known = Some(Params(fixedCount, method', closure)) } as binding), Some arguments when arguments.Length >= fixedCount ->
+            closure |> Option.iter (fun t ->
+                load ctx binding.Loc
+                il.Emit(OpCodes.Castclass, t))
+            Array.iter value (Array.truncate fixedCount arguments)
+            newObjectArray ctx (arguments.Length - fixedCount) (fun i -> value arguments[fixedCount + i])
+            load ctx ctx.Services
+            call OpCodes.Call method'
         | Some { Known = Some(Construct(shapeField, arity)) }, _ when (items |> List.forall (function Spread _ -> false | _ -> true)) && items.Length = arity ->
             x.EmitData(ctx, Some shapeField, items)
             finish ()
@@ -576,22 +682,29 @@ type private Emitter
                     add "Spread"
             load ctx builder
             il.Emit(OpCodes.Callvirt, Member.method' typeof<DataBuilder> "Build")
+        elif items |> List.forall (function Elem _ -> true | _ -> false) then
+            let elements = items |> List.map (function Elem a -> a | _ -> failwith "Not an element.") |> Array.ofList
+            newData ctx (shapeOr (fun () -> [ for i in 0 .. elements.Length - 1 -> KPos i ])) elements.Length (fun i -> value elements[i])
         else
-            match items with
-            | Field _ :: _ ->
-                // Evaluate in source order, and store in label order.
-                let values =
-                    [ for item in items do
-                          match item with
-                          | Field(l, a) ->
-                              value a
-                              yield l, store ctx typeof<obj>
-                          | _ -> failwith "Mixed data." ]
-                let sorted = values |> List.sortWith (fun (a, _) (b, _) -> String.CompareOrdinal(a, b)) |> Array.ofList
-                newData ctx (shapeOr (fun () -> [ for l, _ in sorted -> KLab l ])) sorted.Length (fun i -> load ctx (snd sorted[i]))
-            | _ ->
-                let elements = items |> List.map (function Elem a -> a | _ -> failwith "Mixed data.") |> Array.ofList
-                newData ctx (shapeOr (fun () -> [ for i in 0 .. elements.Length - 1 -> KPos i ])) elements.Length (fun i -> value elements[i])
+            // Evaluate in source order. Store the positions in order, and then the labels in ordinal order.
+            let values =
+                [ for item in items do
+                      match item with
+                      | Elem a ->
+                          value a
+                          yield None, store ctx typeof<obj>
+                      | Field(l, a) ->
+                          value a
+                          yield Some l, store ctx typeof<obj>
+                      | Spread _ -> failwith "Data with a spread value is built at run time." ]
+            let positions = [ for label, at in values do if label.IsNone then yield at ]
+            let labels =
+                values
+                |> List.choose (fun (label, at) -> label |> Option.map (fun l -> l, at))
+                |> List.sortWith (fun (a, _) (b, _) -> String.CompareOrdinal(a, b))
+            let stored = Array.ofList (positions @ List.map snd labels)
+            let keys () = [ for i in 0 .. positions.Length - 1 -> KPos i ] @ [ for l, _ in labels -> KLab l ]
+            newData ctx (shapeOr keys) stored.Length (fun i -> load ctx stored[i])
 
     /// Tries each branch in order. 'start' matches the pattern of a branch and returns its context.
     member private x.EmitBranches(ctx: Ctx, tail: bool, branches: Branch list, start: Pat -> Label -> Ctx) =
@@ -622,7 +735,7 @@ type private Emitter
     member private x.EmitPositional(ctx: Ctx, tail: bool, branches: Branch list, values: Loc[]) =
         x.EmitBranches(ctx, tail, branches, fun p fail ->
             match p.Shape with
-            | Fields(_, subs, _) ->
+            | Fields(_, subs, _, _) ->
                 subs |> List.indexed |> List.fold (fun c (i, (_, q)) -> matchPattern c q values[i] fail) ctx
             | _ -> failwith "A branch has no data pattern.")
 
@@ -660,10 +773,12 @@ type private Emitter
             [ for n in Ast.free source do
                   if Some n <> name && ctx.Locals.ContainsKey n then
                       yield n, t.DefineField(n, typeof<obj>, FieldAttributes.Public) ]
-        let arity =
+        let arity, variadic =
             match source with
-            | Expr(_, Fn(_, branches)) -> arityOf branches
-            | Expr(_, External _) -> Some facts.Externs[source].Parameters.Length
+            | Expr(_, Fn(_, branches)) -> arityOf branches, false
+            | Expr(_, External _) ->
+                let m = facts.Externs[source]
+                Some m.Parameters.Length, m.Variadic
             | _ -> invalidArg "source" "The expression is not a function."
         let direct =
             arity
@@ -679,12 +794,26 @@ type private Emitter
           Captured = captured
           Static = isStatic
           Direct = direct
+          Variadic = variadic
           Invoke = invoke
           Source = source }
 
     /// Creates the function value. The captured values are stored later.
     member private _.Instantiate(ctx: Ctx, shell: Shell) =
         ctx.IL.Emit(OpCodes.Newobj, shell.Constructor)
+
+    /// 'Invoke' of a 'params' method: the fixed arguments, and the further positions of the data as an array.
+    member private _.Collect(shell: Shell, arity: int, direct: MethodBuilder) =
+        let il = shell.Invoke.GetILGenerator()
+        if not shell.Static then il.Emit OpCodes.Ldarg_0
+        for i in 0 .. arity - 1 do
+            il.Emit OpCodes.Ldarg_1
+            ldint il i
+            il.Emit(OpCodes.Call, op (if i < arity - 1 then "Position" else "ArrayFrom"))
+        il.Emit OpCodes.Ldarg_2
+        il.Emit OpCodes.Tailcall
+        il.Emit(OpCodes.Call, direct)
+        il.Emit OpCodes.Ret
 
     /// The methods of 'Function' forward to the method that takes the arguments separately.
     member private _.Forward(shell: Shell, arity: int, direct: MethodBuilder) =
@@ -730,14 +859,14 @@ type private Emitter
               Frame = if selfCalls then Some { Method = method'; Start = start; First = first } else None }
         match shell.Direct with
         | Some(arity, direct) ->
-            x.Forward(shell, arity, direct)
+            if shell.Variadic then x.Collect(shell, arity, direct) else x.Forward(shell, arity, direct)
             let first = if shell.Static then 0 else 1
             let inner = body direct first (first + arity) true
             match shell.Source with
             | Expr(_, Fn(_, branches)) ->
                 // Name the parameters after the first branch, for debuggers.
                 match facts.Patterns[branches.Head.Pat].Shape with
-                | Fields(_, subs, _) ->
+                | Fields(_, subs, _, _) ->
                     for i, (_, q) in List.indexed subs do
                         match q.Shape with
                         | Name n
@@ -1119,5 +1248,6 @@ let assembly
         [ "panic", fun il -> il.Emit(OpCodes.Call, Member.method' typeof<Runtime> "Panic")
           "%True", constructor 1 "#True" 0
           "%False", constructor 2 "#False" 0
-          "%Syntax", constructor 3 "#Syntax" 3 ]
+          "%Syntax", constructor 3 "#Syntax" 3
+          "%array", fun il -> il.Emit(OpCodes.Call, Member.getter typeof<Operations> "ArrayOfPositions") ]
     Emitter(name, facts, algebra, wellKnown, sources, optimize).Build(root, predefined)

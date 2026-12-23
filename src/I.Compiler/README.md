@@ -20,7 +20,7 @@ reach outside (macros and .NET).
 
 ## 1. Parsing a language without keywords
 
-The tree has very few kinds of expression: literal, name, data, array, call, function, block, key access, and
+The tree has very few kinds of expression: literal, name, data, call, function, block, key access, and
 `<-`. Operators, `&&`, `||`, and `|>` are turned into calls by the parser, so no later stage knows they exist. That
 is the cheapest possible place to remove a feature.
 
@@ -56,6 +56,7 @@ an expression.
 type Ty =
     | Atom of string                       // Int, Float, String
     | Con of Def option * Key list * Ty list   // data, made by a constructor or not
+    | Variadic of Key list * Ty list * Ty  // data with any number of further positions
     | ArrayOf of Ty
     | Union of Ty list                     // Union [] is Never
     | FunctionType of Var list * Signature list
@@ -156,7 +157,7 @@ The same grouping enforces evaluation order: using a value before it exists is a
 
 ### Type parameters
 
-For `first = <A>(items : Array(A), d : A) {...}`, a call `first([1, 2], "none")` collects what `A` receives, `Int`
+For `first = <A>(items : Array(A), d : A) {...}`, a call `first(arrays.of(1, 2), "none")` collects what `A` receives, `Int`
 and then `String`, and unites them: `A = Int | String`. `Bounds` records lower and upper bounds, and `Arguments`
 decides in which order to check the arguments, so that one argument can inform the next (a list before the function
 that is mapped over it).

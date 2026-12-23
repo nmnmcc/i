@@ -103,6 +103,10 @@ type private Constructor(shape: Shape) =
     inherit Function()
     override _.Invoke(arguments, _) = boxed (Data(shape, arguments.Fields))
 
+type private ArrayOfPositions() =
+    inherit Function()
+    override _.Invoke(arguments, _) = boxed (Array.sub arguments.Fields 0 arguments.Shape.Positions)
+
 /// Builds a data value that contains spread values.
 [<Sealed>]
 type DataBuilder() =
@@ -112,11 +116,15 @@ type DataBuilder() =
     member _.Add(value: obj) = positional.Add value
     member _.AddLabel(label: string, value: obj) = labeled[label] <- value
 
+    /// Adds the keys of data, or the elements of an array at the next positions.
     member _.Spread(value: obj) =
-        let data = value :?> Data
-        let shape = data.Shape
-        for i in 0 .. shape.Positions - 1 do positional.Add data.Fields[i]
-        for i in 0 .. shape.Labels.Length - 1 do labeled[shape.Labels[i]] <- data.Fields[shape.Positions + i]
+        match value with
+        | :? (obj[]) as items -> positional.AddRange items
+        | _ ->
+            let data = value :?> Data
+            let shape = data.Shape
+            for i in 0 .. shape.Positions - 1 do positional.Add data.Fields[i]
+            for i in 0 .. shape.Labels.Length - 1 do labeled[shape.Labels[i]] <- data.Fields[shape.Positions + i]
 
     member _.Build() : Data =
         let shape = Shape.Get(0, "", positional.Count, String.Join("\n", labeled.Keys))
@@ -293,7 +301,35 @@ type Operations private () =
             && (labels = "" || labels.Split '\n' |> Array.forall (fun l -> d.Shape.IndexOfLabel l >= 0))
         | _ -> false
 
+    /// Whether a value is plain data with these labels and, if 'exact', this number of positions, or else at least it.
+    static member IsData(value: obj, positions: int, labels: string, exact: bool) : bool =
+        match value with
+        | :? Data as d ->
+            d.Shape.ConstructorId = 0
+            && (if exact then d.Shape.Positions = positions else d.Shape.Positions >= positions)
+            && String.Join("\n", d.Shape.Labels) = labels
+        | _ -> false
+
+    /// The positions of data from 'first' on, as an array.
+    static member ArrayFrom(value: obj, first: int) : obj =
+        let data = value :?> Data
+        boxed (Array.sub data.Fields first (data.Shape.Positions - first))
+
+    /// The positions of data from 'first' on, as data.
+    static member Rest(value: obj, first: int) : obj =
+        let data = value :?> Data
+        if first = 0 && data.Shape.Labels.Length = 0 then value
+        else
+            let items = Array.sub data.Fields first (data.Shape.Positions - first)
+            boxed (Data(Shape.Get(0, "", items.Length, ""), items))
+
+    /// Whether every value of data with positions passes a test.
+    static member All(value: obj, test: Func<obj, bool>) : bool = Array.forall test.Invoke (value :?> Data).Fields
+
     static member Constructor(shape: Shape) : Function = Constructor shape
+
+    /// The function that makes an array of the positions of its argument.
+    static member ArrayOfPositions : Function = ArrayOfPositions()
 
     static member NoMatch() : exn = ProgramStoppedException "No pattern matched. This is a compiler defect."
 

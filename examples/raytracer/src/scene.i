@@ -19,12 +19,12 @@ Material = #Matte | #Mirror
 #Hit = (distance = Float, point = #Vec, normal = #Vec, material = Material)
 
 // The ground, a dark ball, a polished mirror, and a dull, rough one.
-world = [
+world = arrays.of(
 	#Sphere(center = #Vec(0.0, -100.5, -1.0), radius = 100.0, material = #Matte(albedo = 0.6)),
 	#Sphere(center = #Vec(0.0, 0.0, -1.2), radius = 0.5, material = #Matte(albedo = 0.15)),
 	#Sphere(center = #Vec(-1.1, 0.0, -1.1), radius = 0.5, material = #Mirror(albedo = 0.85, fuzz = 0.0)),
 	#Sphere(center = #Vec(1.1, 0.0, -1.1), radius = 0.5, material = #Mirror(albedo = 0.35, fuzz = 0.2))
-]
+)
 
 // Where a ray enters a sphere. The smallest distance keeps a surface from being hit by the rays that leave it.
 intersect = (sphere : #Sphere, ray : #Ray) -> Option(#Hit) {

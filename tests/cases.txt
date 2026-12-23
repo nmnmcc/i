@@ -57,7 +57,7 @@ a = 1 + 2 * 3 < 10 && #True()
 == 3.5 err Comparisons cannot be chained
 a = 1 < 2 < 3
 == 3.5 err The brackets do not match
-a = (1, 2]
+a = (1, 2}
 == 3.6 ok Parentheses followed by a brace are a function
 f = (x : Int) { (x, x) }
 //: f : (Int) -> (Int, Int)
@@ -70,25 +70,178 @@ c = a + b
 //: c : Int
 == 3.7 err=3.5 The right side of a type definition must be a type
 P = 1
-== 3.8 ok Positions or labels
-a = (1, "x")
-b = (y = 1, x = "s")
-//: b : (x = String, y = Int)
-== 3.8 err Mixed keys
-a = (1, x = 2)
+== 3.8 ok Positions and labels
+a = (1, 2, sep = ",")
+b = (..(x = 1), 2)
+//: a : (Int, Int, sep = String)
+//: b : (Int, x = Int)
+== 3.8 ok Positions and labels keep their keys
+main = () {
+	d = (1, x = 2, 3)
+	{ d.0 == 1 } && { d.1 == 3 } && { d.x == 2 }
+	|> (#True()) { () } & (#False()) { panic("keys") }
+}
+== 3.8 ok Arguments with positions and labels
+join = (a : String, b : String, sep = s : String) { a <> s <> b }
+main = () {
+	join("x", "y", sep = "-") == "x-y" |> (#True()) { () } & (#False()) { panic("mixed") }
+}
+== 3.8 ok A branch takes any number of arguments
+sum = (..numbers : Int) { arrays.fold(arrays.of(..numbers), 0, (total : Int, n : Int) { total + n }) }
+main = () {
+	{ sum(1, 2, 3) == 6 } && { sum() == 0 } && { sum(7) == 7 }
+	|> (#True()) { () } & (#False()) { panic("sum") }
+}
+== 3.8 ok Fixed positions, further positions, and labels
+join = (first : String, ..others : String, sep = s : String) {
+	arrays.fold(arrays.of(..others), first, (text : String, next : String) { text <> s <> next })
+}
+main = () {
+	{ join("a", sep = "-") == "a" } && { join("a", "b", "c", sep = "-") == "a-b-c" }
+	|> (#True()) { () } & (#False()) { panic("join") }
+}
+== 3.8 ok A spread array fills positions, with labels beside it
+join = (..parts : String, sep = s : String) {
+	arrays.fold(arrays.of(..parts), "", (text : String, next : String) { text <> next <> s })
+}
+main = () {
+	words = arrays.of("a", "b")
+	{ join(..words, sep = ";") == "a;b;" } && { join("x", ..words, "y", sep = ".") == "x.a.b.y." }
+	|> (#True()) { () } & (#False()) { panic("spread") }
+}
+== 3.8 ok A spread value fills positions and labels of a call
+join = (a : Int, b : Int, sep = s : Int) { a * 100 + b * 10 + s }
+main = () {
+	rest = (2, sep = 3)
+	join(1, ..rest) == 123 |> (#True()) { () } & (#False()) { panic("spread") }
+}
+== 3.8 ok A default is a branch that supplies the key
+greet = (name : String, greeting = g : String) -> String { g <> ", " <> name }
+	& (name : String) -> String { greet(name, greeting = "Hello") }
+main = () {
+	{ greet("i") == "Hello, i" } && { greet("i", greeting = "Hi") == "Hi, i" }
+	|> (#True()) { () } & (#False()) { panic("branch default") }
+}
+== 3.8 ok Defaults are data that a call spreads and overrides
+defaults = (port = 80, scheme = "http")
+url = (host : String, port = p : Int, scheme = s : String) { s <> "://" <> host <> ":" <> show(p) }
+main = () {
+	{ url("a", ..defaults) == "http://a:80" } && { url("a", ..defaults, port = 8080) == "http://a:8080" }
+	|> (#True()) { () } & (#False()) { panic("data default") }
+}
+== 3.8 ok The further positions are data, which a call takes back
+sum = () -> Int { 0 } & (first : Int, ..others : Int) -> Int { first + sum(..others) }
+pair = (first : Int, ..others : Int) { others }
+x = pair(1, 2, 3)
+//: x : (..Int)
+main = () {
+	{ x == (2, 3) } && { sum(1, 2, 3) == 6 }
+	|> (#True()) { () } & (#False()) { panic("rest") }
+}
+== 3.8 ok The further positions of data of a known length keep their types
+(first, ..rest) = (1, "a", #True())
+//: rest : (String, #True)
+== 3.8 err=4.12 Data is not spread into an array by itself
+keep = (..numbers : Int) -> Array(Int) { numbers }
+== 6.4 ok A params array of a region takes any number of arguments
+--- C#
+public static long Total(long start, params long[] numbers)
+{
+    foreach (var n in numbers) start += n;
+    return start;
+}
+--- i
+main = () {
+	{ total(1) == 1 } && { total(1, 2, 3) == 6 }
+	|> (#True()) { () } & (#False()) { panic("params") }
+}
+== 6.4 err=4.5 A further argument of a region has the type of its params array
+--- C#
+public static long Count(params long[] numbers) => numbers.Length;
+--- i
+x = count(1, "a")
+== 4.8 err A constructor pattern cannot bind the further positions
+#P = (Int, Int)
+f = (#P(a, ..b : Int)) { a }
+== 4.13 ok Spreading an array gives data with further positions
+xs = (1, ..arrays.range(0, 2), k = "v")
+//: xs : (Int, ..Int, k = String)
+== 4.13 err Data with further positions has no key there
+xs = (..arrays.range(0, 2))
+x = xs.0
 == 3.8 err A repeated label
 a = (x = 1, x = 2)
-== 3.8 err Mixed keys after a spread
-a = (x = 1)
-b = (..a, 2)
+== 3.8 err A position after the further positions
+f = (..numbers : Int, last : Int) { last }
+== 3.8 err Further positions twice
+f = (..a : Int, ..b : Int) { 0 }
+== 3.8 err=4.9 Further positions without a type
+f = (..a) { a }
+== 3.8 err=4.5 A further argument of the wrong type
+sum = (..numbers : Int) { numbers }
+x = sum(1, "a")
+== 3.8 err=4.5 A missing label beside further positions
+join = (..parts : String, sep = s : String) { s }
+x = join("a")
+== 3.8 err=4.12 Data is not an array
+xs : Array(Int) = (1, 2, 3)
+== 3.8 ok A data type of any number of positions
+count = (xs : (..Int)) { 0 }
+a : (..Int) = (1, 2)
+b : (String, ..Int, unit = String) = ("a", 1, 2, unit = "s")
+main = () {
+	count(a) == 0 |> (#True()) { () } & (#False()) { panic("type") }
+}
+== 3.8 err=4.12 A further position of the wrong type
+a : (..Int) = (1, "b")
+== 3.8 ok Patterns of data with further positions cover all lengths
+length = (()) -> Int { 0 } & ((_ : Int, ..rest : Int)) -> Int { 1 + length(rest) }
+main = () {
+	a : (..Int) = (1, 2, 3)
+	{ length(a) == 3 } && { length(()) == 0 }
+	|> (#True()) { () } & (#False()) { panic("cover") }
+}
+== 3.8 err=4.7 Patterns of data with further positions leave a length out
+f = (xs : (..Int)) {
+	xs |> ((a, b)) { a + b } & (()) { 0 }
+}
+== 3.8 ok A pattern of data tells the lengths apart
+kind = (xs : (..Int)) -> Int {
+	xs |> ((a, b)) { a + b } & (()) { 100 } & ((_, ..rest : Int)) { arrays.length(arrays.of(..rest)) + 200 }
+}
+main = () {
+	{ kind((1, 2)) == 3 } && { kind(()) == 100 } && { kind((1, 2, 3)) == 202 } && { kind((5)) == 200 }
+	|> (#True()) { () } & (#False()) { panic("lengths") }
+}
+== 3.8 ok Data with further positions is told apart at run time
+#P = (Int)
+name = (x : (..Int)) { "numbers" } & (x : String) { "text" } & (x : (a = Int)) { "labels" }
+	& (x : Array(Int)) { "array" } & (#P(n : Int)) { "nominal" }
+main = () {
+	{ name((1, 2)) == "numbers" } && { name(()) == "numbers" } && { name("s") == "text" }
+	&& { name((a = 1)) == "labels" } && { name(arrays.of(1)) == "array" } && { name(#P(1)) == "nominal" }
+	|> (#True()) { () } & (#False()) { panic("kind") }
+}
+== 4.8 ok The further positions are told apart by their values
+name = (x : (Int, Int)) { "pair" } & (x : (..String)) { "strings" }
+main = () {
+	{ name((1, 2)) == "pair" } && { name(("a", "b", "c")) == "strings" } && { name(()) == "strings" }
+	|> (#True()) { () } & (#False()) { panic("values") }
+}
+== 4.8 err Data of any length cannot be told apart from other such data
+name = (x : (..Int)) { "numbers" } & (x : (..String)) { "strings" }
 == 3.9 ok The pipeline passes the left side as the first argument
 sub = (a : Int, b : Int) { a - b }
 a = 5 |> sub(3)
 b = 5 |> (n) { n * 2 }
 //: b : Int
-== 3.9 err=3.8 The pipeline cannot pass into a call with labels
-f = (x = a : Int) { a }
-b = 1 |> f(x = 2)
+== 3.9 ok The pipeline passes into a call with labels
+f = (a : Int, x = b : Int) { a * 10 + b }
+main = () {
+	{ 1 |> f(x = 2) } == 12 |> (#True()) { () } & (#False()) { panic("pipeline") }
+}
+== 3.9 err=4.5 The pipeline passes into what is not a function
+b = 1 |> 2
 == 3.10 ok Names are visible in the whole block, and inner blocks can hide them
 a = { f = () { g() }; g = () { 1 }; f() }
 b = { a = "s"; a }
@@ -183,19 +336,19 @@ Shape = #Circle | #Square
 area = (#Circle(radius = r)) { 3.0 * r * r } & (#Square(side = s)) { s * s }
 == 3.14 ok The library needs no import
 main = () {
-	total = arrays.fold([1, 2], 0, (sum : Int, n : Int) { sum + n })
-	#Some(total) == maps.get(maps.of_array([("t", 3)]), "t") |> (#True()) { () } & (#False()) { panic("library") }
+	total = arrays.fold(arrays.of(1, 2), 0, (sum : Int, n : Int) { sum + n })
+	#Some(total) == maps.get(maps.of_array(arrays.of(("t", 3))), "t") |> (#True()) { () } & (#False()) { panic("library") }
 }
 == 3.14 ok A definition hides a name of the library
 print = (n : Int) { n + 1 }
-arrays = [print(1)]
+arrays = (print(1))
 x = arrays
-//: x : Array(Int)
+//: x : (Int)
 == 3.14 ok A program that is one file imports the library
 (
 	table = std/maps,
 )
-x = table.size(table.of_array([(1, 2)]))
+x = table.size(table.of_array(arrays.of((1, 2))))
 //: x : Int
 == 3.14 err A name that is not exported
 //module app/main
@@ -307,7 +460,7 @@ x = box(1)
 Point = (Float, Float)
 p = Point(1.0, 2.0)
 == 4.3 ok Comparison continues to the innermost type
-a : Array(Array(#Some(#Some(Int)))) = [[#Some(#Some(1))]]
+a : Array(Array(#Some(#Some(Int)))) = arrays.of(arrays.of(#Some(#Some(1))))
 b : Array(Array(Option(Option(Int)))) = a
 == 4.3 ok Several types together can cover one data type
 f = (p : (Bool, Int)) -> { (#True, Int) | (#False, Int) } { p }
@@ -438,7 +591,7 @@ f = (g : (Int) -> Int) { 1 } & (h : (Int) -> String) { 2 }
 f = (n : Int) { n } & (x : Int | String) { 0 }
 == 4.9 ok Types come from inside or from outside
 area = (#Some(n : Int)) { n }
-b = arrays.map([1, 2], (n) { n < 2 })
+b = arrays.map(arrays.of(1, 2), (n) { n < 2 })
 c : (Int, String) -> Int = (n, _) { n }
 //: area : (#Some(Int)) -> Int
 //: b : Array(Bool)
@@ -447,13 +600,13 @@ f = (x) { x }
 == 4.9 err The same applies to local functions
 f = (n : Int) { g = (x) { x }; g(n) }
 == 4.10 ok The arguments determine the type parameter
-pair = <A>(a : A, b : A) { [a, b] }
+pair = <A>(a : A, b : A) { arrays.of(a, b) }
 x = pair(1, "s")
-y = arrays.map([#None(), #Some(1)], (o) { o })
+y = arrays.map(arrays.of(#None(), #Some(1)), (o) { o })
 //: x : Array(Int | String)
 //: y : Array(Option(Int))
 == 4.10 ok A generic function can be passed directly
-a = arrays.map([1, 2], #Some)
+a = arrays.map(arrays.of(1, 2), #Some)
 //: a : Array(#Some(Int))
 == 4.10 ok The order of arguments does not matter
 use = <A, B>(f : (A) -> B, x : A) { f(x) }
@@ -484,9 +637,9 @@ Nest = #End | #Deep
 nest = (n : Int) -> Nest { n == 0 |> (#True()) { #End() } & (#False()) { #Deep(nest(n - 1)) } }
 //: nest : (Int) -> Nest
 == 4.11 err The type grows without bound
-grow = (n : Int) { n == 0 |> (#True()) { 0 } & (#False()) { [grow(n - 1)] } }
+grow = (n : Int) { n == 0 |> (#True()) { 0 } & (#False()) { arrays.of(grow(n - 1)) } }
 == 4.11 ok A type parameter whose first estimate grows
-last = arrays.fold([1, 2], #None(), (_, x) { #Some(x) })
+last = arrays.fold(arrays.of(1, 2), #None(), (_, x) { #Some(x) })
 //: last : #None | #Some(Int)
 == 4.12 ok The written type is the type
 a : Option(Int) = #Some(1)
@@ -664,7 +817,7 @@ public static string Join(string separator, string[] items) => string.Join(separ
 public static bool Positive(double x) => x > 0;
 --- i
 main = () {
-	(join("-", ["a", "b"]), positive(3.0)) == ("a-b", #True()) |> (#True()) { () } & (#False()) { panic("values") }
+	(join("-", arrays.of("a", "b")), positive(3.0)) == ("a-b", #True()) |> (#True()) { () } & (#False()) { panic("values") }
 }
 == 6.2 err A .NET type without an i equivalent
 --- C#
@@ -751,13 +904,13 @@ public static T Choose<T>(bool first, T a, T b) => first ? a : b;
 public static T Last<T>(T[] items) => items[items.Length - 1];
 --- i
 main = () {
-	(choose(#False(), "a", "b"), last([1, 2])) == ("b", 2) |> (#True()) { () } & (#False()) { panic("generic") }
+	(choose(#False(), "a", "b"), last(arrays.of(1, 2))) == ("b", 2) |> (#True()) { () } & (#False()) { panic("generic") }
 }
 == 6.4 ok An F# region exports a generic function
 --- F#
 let second (items: 'a[]) = items[1]
 --- i
-main = () { second(["a", "b"]) == "b" |> (#True()) { () } & (#False()) { panic("generic") } }
+main = () { second(arrays.of("a", "b")) == "b" |> (#True()) { () } & (#False()) { panic("generic") } }
 == 6.4 ok A function that a region receives keeps its services
 --- C#
 using System;
@@ -768,7 +921,7 @@ later = (n : Int) <- (clock : #Timer) { twice(n, now) }
 now = (x : Int) <- (c : #Timer) { x + c.now() }
 main = () {
 	given = #Timer(now = () { 10 })
-	(add(1) <- (given), later(2) <- (given)) == ([11, 11], [12, 12]) |> (#True()) { () } & (#False()) { panic("needs") }
+	(add(1) <- (given), later(2) <- (given)) == (arrays.of(11, 11), arrays.of(12, 12)) |> (#True()) { () } & (#False()) { panic("needs") }
 }
 == 6.4 err A type parameter of an exported function has no constraint
 --- C#

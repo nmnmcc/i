@@ -46,12 +46,12 @@ let private trivia: P<unit> =
 
 // Longest first, so that the first match is the longest [3.2].
 let private symbols =
-    "= : ; , . .. -> <- ? | |> & @ ` ~ ( ) { } [ ] + - * / % < <= > >= == != && || <>".Split ' '
+    "= : ; , . .. -> <- ? | |> & @ ` ~ ( ) { } + - * / % < <= > >= == != && || <>".Split ' '
     |> Array.sortByDescending String.length
 
 // [3.4]
 let private continuations =
-    set ("= : ; , . .. -> <- ? | |> & ) } ] + - * / % < <= > >= == != && || <>".Split ' ')
+    set ("= : ; , . .. -> <- ? | |> & ) } + - * / % < <= > >= == != && || <>".Split ' ')
 
 let private symbolAt (stream: CharStream<State>) =
     symbols |> Array.tryFind (fun s -> stream.Match s)
@@ -93,13 +93,11 @@ let private symbolParsers =
         let read =
             match s with
             | "("
-            | "{"
-            | "[" -> exactly s >>. updateUserState (fun u -> { u with Open = s[0] :: u.Open })
+            | "{" -> exactly s >>. updateUserState (fun u -> { u with Open = s[0] :: u.Open })
             | ")"
-            | "}"
-            | "]" -> exactly s >>. updateUserState (fun u -> { u with Open = List.tail u.Open })
+            | "}" -> exactly s >>. updateUserState (fun u -> { u with Open = List.tail u.Open })
             | _ -> exactly s
-        token (continuations.Contains s) (s = ")" || s = "}" || s = "]") read
+        token (continuations.Contains s) (s = ")" || s = "}") read
     dict [ for s in symbols -> s, build s ]
 
 let private sym (s: string) : P<unit> = symbolParsers[s]
@@ -221,10 +219,8 @@ let private skipGroup: P<unit> =
                 trivia stream |> ignore
                 match stream.Read() with
                 | '('
-                | '['
                 | '{' -> depth <- depth + 1
                 | ')'
-                | ']'
                 | '}' -> depth <- depth - 1
                 | '"' ->
                     while not stream.IsEndOfStream && stream.Peek() <> '"' && stream.Peek() <> '\n' && stream.Peek() <> '\r' do
@@ -296,19 +292,37 @@ let private primary, private primaryRef = createParserForwardedToRef<Expr, State
 
 let private keyedName = attempt (lowerName .>> sym "=")
 
+/// Gives each element its key: its label, or its position among the elements without one [3.8].
+let private keys (elements: (string option * 'a) list) : (Key * 'a) list =
+    let mutable position = 0
+    [ for label, element in elements do
+          match label with
+          | Some l -> yield KLab l, element
+          | None ->
+              yield KPos position, element
+              position <- position + 1 ]
+
+/// Why the items around '..' are not valid, if they are not [3.8]: at most one, and no position after it.
+let private restError (items: Choice<string option * 'a, 'b> list) =
+    match items |> List.skipWhile (function Choice1Of2 _ -> true | Choice2Of2 _ -> false) with
+    | [] -> None
+    | _ :: after ->
+        if after |> List.exists (function Choice2Of2 _ -> true | _ -> false) then Some "'..' can be used only once."
+        elif after |> List.exists (function Choice1Of2(None, _) -> true | _ -> false) then
+            Some "Only items with a label can follow '..'."
+        else None
+
 let private dataType: P<TypeX> =
-    let element = opt keyedName .>>. typeSyntax
+    let element =
+        (sym ".." >>. typeSyntax |>> Choice2Of2) <|> (opt keyedName .>>. typeSyntax |>> Choice1Of2)
     position .>> sym "(" .>>. items ")" element
-    >>= fun (p, elements) ->
-        let labels = elements |> List.choose fst
-        if not labels.IsEmpty && labels.Length < elements.Length then
-            reject "3.8" p "A data type cannot have both positional and labeled elements."
-        elif hasDuplicates labels then reject "3.8" p "A label is used more than once."
-        else
-            let keyed =
-                elements
-                |> List.mapi (fun n (label, t) -> (match label with Some l -> KLab l | None -> KPos n), t)
-            preturn (TypeX(p, TData keyed))
+    >>= fun (p, found) ->
+        let elements = found |> List.choose (function Choice1Of2 e -> Some e | _ -> None)
+        let rest = found |> List.tryPick (function Choice2Of2 t -> Some t | _ -> None)
+        match restError found with
+        | Some message -> reject "3.8" p message
+        | None when hasDuplicates (List.choose fst elements) -> reject "3.8" p "A label is used more than once."
+        | None -> preturn (TypeX(p, TData(keys elements, rest)))
 
 let private qualifier = attempt (lowerName .>> sym ".")
 
@@ -356,25 +370,42 @@ resultTypeRef.Value <- typeWith true
 
 /// The elements of a data pattern, after '(' and up to ')'. A branch also allows a guard.
 let private dataPattern (p: Pos) (guard: P<Expr option>) : P<Pattern * Expr option> =
-    let element = opt keyedName .>>. pattern
-    let rest = sym ".." >>% None
-    let rec elements (found: (string option * Pattern) list) : P<(string option * Pattern) list * bool> =
+    let element = opt keyedName .>>. pattern |>> Choice1Of2
+    let collected =
+        position
+        >>= fun at ->
+            let annotation = opt (sym ":" >>. typeSyntax)
+            let named name (t: TypeX option) =
+                match t with
+                | Some t -> Pattern(at, PAnn(name, t))
+                | None -> Pattern(at, defaultArg (Option.map PName name) PWild)
+            choice [ lowerName |>> Some; wildcard >>% None ] .>>. annotation |>> fun (name, t) -> named name t
+    // None is '..' alone.
+    let rest = sym ".." >>. opt collected |>> Choice2Of2
+    let rec elements found =
         choice
-            [ rest >>% (List.rev found, true)
-              followedBy (sym ")") >>% (List.rev found, false)
-              element >>= fun e -> (sym "," >>. elements (e :: found)) <|> preturn (List.rev (e :: found), false) ]
-    pipe3 (elements []) guard (sym ")") (fun (subpatterns, more) guard () -> subpatterns, more, guard)
-    >>= fun (subpatterns, more, guard) ->
-        let labeled = subpatterns |> List.exists (fst >> Option.isSome)
-        let positional = subpatterns |> List.exists (fst >> Option.isNone)
-        let keyed =
-            subpatterns
-            |> List.mapi (fun n (label, q) -> (match label with Some l -> KLab l | None -> KPos n), q)
-        if labeled && positional then
-            reject "3.8" p "A data value cannot have both positional and labeled elements."
-        elif hasDuplicates (List.map fst keyed) then reject "3.8" p "A label is used more than once."
-        else
-            let result = Pattern(p, PData(keyed, more))
+            [ followedBy (sym ")") >>% List.rev found
+              (rest <|> element)
+              >>= fun e -> (sym "," >>. elements (e :: found)) <|> preturn (List.rev (e :: found)) ]
+    pipe3 (elements []) guard (sym ")") (fun found guard () -> found, guard)
+    >>= fun (found, guard) ->
+        let subpatterns = found |> List.choose (function Choice1Of2 e -> Some e | _ -> None)
+        let collected = found |> List.choose (function Choice2Of2 r -> r | _ -> None)
+        let ignores = found |> List.exists (function Choice2Of2 None -> true | _ -> false)
+        // '..' alone ends the pattern. '..name' can be followed by labels.
+        let rec misplaced seen items =
+            match items with
+            | [] -> None
+            | Choice2Of2 None :: _ :: _ -> Some "'..' must be the last item."
+            | Choice2Of2 _ :: _ when seen -> Some "'..' can be used only once."
+            | Choice2Of2 _ :: rest -> misplaced true rest
+            | Choice1Of2(None, _) :: _ when seen -> Some "Only items with a label can follow '..'."
+            | _ :: rest -> misplaced seen rest
+        match misplaced false found with
+        | Some message -> reject "3.8" p message
+        | None when hasDuplicates (List.choose fst subpatterns) -> reject "3.8" p "A label is used more than once."
+        | None ->
+            let result = Pattern(p, PData(keys subpatterns, ignores, List.tryHead collected))
             if hasDuplicates (Ast.patNames result) then reject "3.10" p "A name is bound more than once in a pattern."
             else preturn (result, guard)
 
@@ -467,9 +498,7 @@ let private block: P<Expr> =
 
 let private data (p: Pos) (elements: Item list) : P<Expr> =                            // [3.8]
     let labels = elements |> List.choose (function Field(l, _) -> Some l | _ -> None)
-    if not labels.IsEmpty && elements |> List.exists (function Elem _ -> true | _ -> false) then
-        reject "3.8" p "A data value cannot have both positional and labeled elements."
-    elif hasDuplicates labels then reject "3.8" p "A label is used more than once."
+    if hasDuplicates labels then reject "3.8" p "A label is used more than once."
     else preturn (Expr(p, Data elements))
 
 let private dataElements: P<Item list> =
@@ -506,7 +535,6 @@ primaryRef.Value <-
         choice
             [ literal |>> fun l -> Expr(p, Lit l)
               lowerName <|> typeName |>> fun n -> Expr(p, Var n) ]
-    let array p = sym "[" >>. items "]" expression |>> fun xs -> Expr(p, Arr xs)
     let fn p =
         let branches = sepBy1 branch (sym "&")
         let generic = typeParameters .>>. branches
@@ -529,7 +557,7 @@ primaryRef.Value <-
         sym "`" >>. quoted 1 >>. primary .>> quoted -1 |>> fun t -> Expr(p, Quote t)
     let unquote p = insertion |>> fun e -> Expr(p, Unquote e)
     position
-    >>= fun p -> choice [ atom p; block; array p; fn p; dataLiteral; invocation p; template p; unquote p ]
+    >>= fun p -> choice [ atom p; block; fn p; dataLiteral; invocation p; template p; unquote p ]
     <?> "an expression"
 
 insertionRef.Value <-
@@ -572,7 +600,7 @@ let private binary (op: string) (p: Pos) (a: Expr) (b: Expr) : Expr =           
     | "||" ->
         // A leading '%' marks the built-in True and False, which user definitions cannot hide.
         let test name =
-            Pattern(p, PData([ KPos 0, Pattern(p, PCon(name, Pattern(p, PData([], false)))) ], false))
+            Pattern(p, PData([ KPos 0, Pattern(p, PCon(name, Pattern(p, PData([], false, None)))) ], false, None))
         let constant name = Expr(p, Call(Expr(p, Var name), Expr(p, Data [])))
         let branch pattern body =
             { BPos = p; Pat = pattern; Guard = None; Services = []; Result = None; Body = body }

@@ -171,7 +171,8 @@ let rec private build (lower: Expr -> Expr) (pos: Pos) (s: Syntax) : Expr =
     | Insert e -> lower e
     | Node(kind, text, kids) ->
         let literal (v: string) = Elem(Expr(pos, Lit(LStr v)))
-        let kids = Expr(pos, Arr [ for k in kids -> build lower pos k ])
+        let items = [ for k in kids -> Elem(build lower pos k) ]
+        let kids = Expr(pos, Call(Expr(pos, Var "%array"), Expr(pos, Data items)))
         Expr(pos, Call(Expr(pos, Var "%Syntax"), Expr(pos, Data [ literal kind; literal text; Elem kids ])))
 
 // ---- a walk over the tree ----
@@ -194,7 +195,6 @@ let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
                     | Elem x -> Elem(go x)
                     | Field(l, x) -> Field(l, go x)
                     | Spread x -> Spread(go x)))
-            | Arr xs -> Arr(List.map go xs)
             | Call(a, b) -> Call(go a, go b)
             | Give(a, b) -> Give(go a, go b)
             | Get(a, k) -> Get(go a, k)
@@ -218,7 +218,8 @@ and private mapPattern f (Pattern(at, node) as p) =
     match node with
     | PInsert x -> Pattern(at, PInsert(map f x))
     | PCon(name, q) -> Pattern(at, PCon(name, mapPattern f q))
-    | PData(subs, more) -> Pattern(at, PData([ for k, q in subs -> k, mapPattern f q ], more))
+    | PData(subs, more, rest) ->
+        Pattern(at, PData([ for k, q in subs -> k, mapPattern f q ], more, Option.map (mapPattern f) rest))
     | _ -> p
 
 /// Replaces each template with the expression that constructs its syntax.
@@ -323,7 +324,8 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
             let syntax = TypeX(pos, TName("#Syntax", []))
             let parameters = [ for i in 0 .. arity - 1 -> $"p#{i}" ]
             let pattern =
-                Pattern(pos, PData([ for i, n in List.indexed parameters -> KPos i, Pattern(pos, PAnn(Some n, syntax)) ], false))
+                let elements = [ for i, n in List.indexed parameters -> KPos i, Pattern(pos, PAnn(Some n, syntax)) ]
+                Pattern(pos, PData(elements, false, None))
             let arguments = Expr(pos, Data [ for n in parameters -> Elem(Expr(pos, Var n)) ])
             let body = Expr(pos, Call(Expr(pos, Var name), arguments))
             let branch =

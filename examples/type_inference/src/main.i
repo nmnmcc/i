@@ -29,7 +29,7 @@ main = () {
 	// id id 1, which needs 'id' at two different types
 	self_application = #Apply(#Apply(#Name("id"), #Name("id")), #Integer(1))
 
-	examples = [
+	examples = arrays.of(
 		("fun x -> x", identity),
 		("fun x y -> x", #Lambda("x", #Lambda("y", #Name("x")))),
 		("fun f g x -> f x (g x)", s_combinator),
@@ -40,7 +40,7 @@ main = () {
 			#Let("y", #Apply(#Name("f"), #Boolean(#True())), #Apply(#Name("f"), #Integer(1))))),
 		("1 2", #Apply(#Integer(1), #Integer(2))),
 		("missing", #Name("missing")),
-	]
+	)
 	arrays.each(examples, (example) {
 		(source, expression) = example
 		print(strings.pad_end(source, 34, " ") <> type_of(expression))

@@ -15,35 +15,35 @@
 translate = (expression : Expression, scope : #Map(String, Int), free : Int)
 	<- (fail : #Fail(#UnknownName)) -> Array(Instruction) {
 	expression
-	|> (#Number(n)) { [#Push(n)] }
+	|> (#Number(n)) { arrays.of(#Push(n)) }
 	& (#Name(name)) {
 		maps.get(scope, name)
-		|> (#Some(slot)) { [#Load(slot)] }
+		|> (#Some(slot)) { arrays.of(#Load(slot)) }
 		& (#None()) { raise(#UnknownName(name)) }
 	}
 	& (#Binary(operator, left, right)) {
-		arrays.concat([translate(left, scope, free), translate(right, scope, free), [#Apply(operator)]])
+		arrays.concat(arrays.of(translate(left, scope, free), translate(right, scope, free), arrays.of(#Apply(operator))))
 	}
 	& (#Let(name, value, body)) {
-		arrays.concat([
+		arrays.concat(arrays.of(
 			translate(value, scope, free),
-			[#Store(free)],
+			arrays.of(#Store(free)),
 			translate(body, maps.insert(scope, name, free), free + 1),
-		])
+		))
 	}
 	& (#IfZero(condition, zero, other)) {
 		when_zero = translate(zero, scope, free)
 		otherwise = translate(other, scope, free)
-		arrays.concat([
+		arrays.concat(arrays.of(
 			translate(condition, scope, free),
-			[#JumpIfZero(arrays.length(otherwise) + 1)],
+			arrays.of(#JumpIfZero(arrays.length(otherwise) + 1)),
 			otherwise,
-			[#Jump(arrays.length(when_zero))],
+			arrays.of(#Jump(arrays.length(when_zero))),
 			when_zero,
-		])
+		))
 	}
 	& (#Print(value, rest)) {
-		arrays.concat([translate(value, scope, free), [#Output()], translate(rest, scope, free)])
+		arrays.concat(arrays.of(translate(value, scope, free), arrays.of(#Output()), translate(rest, scope, free)))
 	}
 }
 

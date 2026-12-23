@@ -8,13 +8,16 @@
 	(not, compare) = std/core,
 	(Option, #Some, #None) = std/options,
 )
-(length, is_empty, get, at, first, last, init, repeat, range, map, map_indexed, filter, choose, flat_map, fold, fold_back, scan, reduce, each, each_indexed, find, find_index, contains, exists, forall, count, append, concat, slice, take, skip, take_while, skip_while, reverse, set, sort, sort_by, sort_with, sort_descending, distinct, group_by, partition, zip, unzip, indexed, chunks, windows, sum, sum_float, min, max, min_by, max_by)
+(of, length, is_empty, get, at, first, last, init, repeat, range, map, map_indexed, filter, choose, flat_map, fold, fold_back, scan, reduce, each, each_indexed, find, find_index, contains, exists, forall, count, append, concat, slice, take, skip, take_while, skip_while, reverse, set, sort, sort_by, sort_with, sort_descending, distinct, group_by, partition, zip, unzip, indexed, chunks, windows, sum, sum_float, min, max, min_by, max_by)
 
 --- C#
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using I.Runtime;
+
+// An array of the arguments, such as 'arrays.of(1, 2, 3)'. An array has no literal.
+public static T[] Of<T>(params T[] items) => items;
 
 // The number of elements.
 public static long Length<T>(T[] items) => items.Length;
@@ -207,6 +210,7 @@ private sealed class Structural : IEqualityComparer<object>
 }
 
 --- i
+
 is_empty = <A>(items : Array(A)) -> Bool { length(items) == 0 }
 
 // The element at an index, if the array has one.
@@ -229,7 +233,7 @@ map_indexed = <A, B, N>(items : Array(A), change : (Int, A) <- (..N) -> B) -> Ar
 // The values that 'pick' finds, in order.
 choose = <A, B, N>(items : Array(A), pick : (A) <- (..N) -> Option(B)) -> Array(B) {
 	flat_map(items, (item : A) {
-		pick(item) |> (#Some(value)) { [value] } & (#None()) { [] }
+		pick(item) |> (#Some(value)) { of(value) } & (#None()) { of() }
 	})
 }
 
@@ -293,7 +297,7 @@ take_while = <A, N>(items : Array(A), keep : (A) <- (..N) -> Bool) -> Array(A) {
 skip_while = <A, N>(items : Array(A), drop : (A) <- (..N) -> Bool) -> Array(A) {
 	find_index(items, (item : A) -> Bool { not(drop(item)) })
 	|> (#Some(index)) { skip(items, index) }
-	& (#None()) { [] }
+	& (#None()) { of() }
 }
 
 // The elements in the order of 'compare'. Equal elements keep their order.

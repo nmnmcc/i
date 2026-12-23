@@ -5,7 +5,7 @@
 // it, and it lasts only as long as the 'run' that provides it:
 //
 //     (result, total) = states.run(0, () <- (count : #State(Int)) {
-//         arrays.each([1, 2, 3], (n : Int) { count.put(count.get() + n) })
+//         arrays.each(arrays.of(1, 2, 3), (n : Int) { count.put(count.get() + n) })
 //     })
 
 (#State(..), run, cell)

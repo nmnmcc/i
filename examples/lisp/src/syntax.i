@@ -5,7 +5,7 @@
 ((Value, #Symbol, #Null, #Pair, #BadSyntax) = lisp/values)
 (is_special, definition, unzip)
 
-special_forms = ["quote", "if", "cond", "lambda", "let", "begin", "and", "or", "set!", "define"]
+special_forms = arrays.of("quote", "if", "cond", "lambda", "let", "begin", "and", "or", "set!", "define")
 
 is_special = (name : String) { arrays.contains(special_forms, name) }
 

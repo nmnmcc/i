@@ -16,7 +16,7 @@ main = () {
 	print(dotnet.contents(b))
 	dotnet.dispose(dotnet.disposable(() { print("disposed") }))
 
-	print(show((callbacks.quadruple(10), callbacks.sum([1, 2, 3]), callbacks.clamped(50))))
+	print(show((callbacks.quadruple(10), callbacks.sum(arrays.of(1, 2, 3)), callbacks.clamped(50))))
 	print(callbacks.shout(callbacks.greet("i")))
 	callbacks.repeat(2, (i) { print("callback " <> show(i)) })
 	print(callbacks.page)

@@ -10,7 +10,7 @@
 Parsed = (Node, List(String))
 
 parse_choice = (input : List(String)) -> Parsed {
-	(left, rest) = parse_sequence(input, [])
+	(left, rest) = parse_sequence(input, arrays.of())
 	rest |> (#Cons("|", more)) {
 		(right, end) = parse_choice(more)
 		(#Choice(left, right), end)
@@ -22,7 +22,7 @@ parse_sequence = (input : List(String), parts : Array(Node)) -> Parsed {
 	|> (#Cons(c, rest) ? c != "|" && c != ")") {
 		(atom, after) = parse_atom(c, rest)
 		(part, end) = parse_postfix(atom, after)
-		parse_sequence(end, arrays.append(parts, [part]))
+		parse_sequence(end, arrays.append(parts, arrays.of(part)))
 	}
 	& (_) { (#Sequence(parts), input) }
 }
@@ -33,9 +33,9 @@ parse_atom : (String, List(String)) <- (#Fail(String)) -> Parsed =
 		(inner, rest) = parse_choice(input)
 		rest |> (#Cons(")", more)) { (inner, more) } & (_) { raise("missing ')'") }
 	}
-	& (".", rest) { (#Class(#True(), []), rest) }
-	& ("[", #Cons("^", rest)) { parse_class(#True(), [], rest) }
-	& ("[", rest) { parse_class(#False(), [], rest) }
+	& (".", rest) { (#Class(#True(), arrays.of()), rest) }
+	& ("[", #Cons("^", rest)) { parse_class(#True(), arrays.of(), rest) }
+	& ("[", rest) { parse_class(#False(), arrays.of(), rest) }
 	& ("\\", #Cons(c, rest)) { (literal(c), rest) }
 	& ("\\", #Nil()) { raise("nothing after '\\'") }
 	& (c, _ ? c == "*" || c == "+" || c == "?") { raise("nothing before '" <> c <> "'") }
@@ -46,9 +46,9 @@ parse_class = (negated : Bool, ranges : Array((String, String)), input : List(St
 	|> (#Nil()) { raise("missing ']'") }
 	& (#Cons("]", rest)) { (#Class(negated, ranges), rest) }
 	& (#Cons(low, #Cons("-", #Cons(high, rest))) ? high != "]") {
-		parse_class(negated, arrays.append(ranges, [(low, high)]), rest)
+		parse_class(negated, arrays.append(ranges, arrays.of((low, high))), rest)
 	}
-	& (#Cons(c, rest)) { parse_class(negated, arrays.append(ranges, [(c, c)]), rest) }
+	& (#Cons(c, rest)) { parse_class(negated, arrays.append(ranges, arrays.of((c, c))), rest) }
 }
 
 parse_postfix = (atom : Node, input : List(String)) -> Parsed {

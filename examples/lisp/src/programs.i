@@ -5,8 +5,8 @@
 
 (all)
 
-all = [
-	("recursion", [
+all = arrays.of(
+	("recursion", arrays.of(
 		"(define (factorial n) (if (= n 0) 1 (* n (factorial (- n 1)))))",
 		"(factorial 20)",
 		"(factorial 10.0)",
@@ -14,8 +14,8 @@ all = [
 		"(fib 20)",
 		"(define (count n total) (if (= n 0) total (count (- n 1) (+ total 1))))",
 		"(count 10000 0)  ; recursion is the loop"
-	]),
-	("higher-order procedures", [
+	)),
+	("higher-order procedures", arrays.of(
 		"(define (map f xs) (if (null? xs) '() (cons (f (car xs)) (map f (cdr xs)))))",
 		"(define (filter keep? xs)",
 		"  (cond ((null? xs) '())",
@@ -25,8 +25,8 @@ all = [
 		"(map (lambda (x) (* x x)) (range 1 8))",
 		"(filter (lambda (n) (= (remainder n 2) 0)) (range 1 20))",
 		"(apply + (range 1 101))"
-	]),
-	("state and scope", [
+	)),
+	("state and scope", arrays.of(
 		"(define (make-counter)",
 		"  (define n 0)",
 		"  (lambda () (set! n (+ n 1)) n))",
@@ -45,8 +45,8 @@ all = [
 		"(list (and 1 2) (or #f 'yes) (equal? '(1 (2)) (list 1 (list 2))) (cons 1 2))",
 		"(let ((x 2)) (let ((x 7) (y x)) (* x y)))",
 		"(begin (define rest (lambda arguments arguments)) (rest 1 2 3))"
-	]),
-	("an evaluator in Scheme", [
+	)),
+	("an evaluator in Scheme", arrays.of(
 		"(define (second x) (car (cdr x)))",
 		"(define (third x) (car (cdr (cdr x))))",
 		"(define (fourth x) (car (cdr (cdr (cdr x)))))",
@@ -77,8 +77,8 @@ all = [
 		"        (lambda (self) (lambda (n) (if0 n 1 (* n (self (- n 1)))))))",
 		"       10)",
 		"     global)"
-	]),
-	("errors", [
+	)),
+	("errors", arrays.of(
 		"(undefined-procedure 1 2)",
 		"(car '())",
 		"(+ 1 \"two\")",
@@ -88,8 +88,8 @@ all = [
 		"(if)",
 		"(error \"custom failure\" 42)",
 		"'still-running"
-	]),
-	("unclosed list", ["(define x (+ 1 2)"]),
-	("stray parenthesis", [")"]),
-	("unclosed string", ["(display \"abc)"])
-]
+	)),
+	("unclosed list", arrays.of("(define x (+ 1 2)")),
+	("stray parenthesis", arrays.of(")")),
+	("unclosed string", arrays.of("(display \"abc)"))
+)

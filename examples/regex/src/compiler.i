@@ -18,30 +18,30 @@ Instruction = #Read | #Split | #Jump
 
 // Thompson's construction.
 compile : (Node) -> Array(Instruction) =
-	(class : #Class) { [#Read(class)] }
+	(class : #Class) { arrays.of(#Read(class)) }
 	& (#Sequence(parts)) { arrays.flat_map(parts, compile) }
 	& (#Choice(a, b)) {
 		first = compile(a)
 		second = compile(b)
-		arrays.concat([
-			[#Split(1, arrays.length(first) + 2)],
+		arrays.concat(arrays.of(
+			arrays.of(#Split(1, arrays.length(first) + 2)),
 			first,
-			[#Jump(arrays.length(second) + 1)],
+			arrays.of(#Jump(arrays.length(second) + 1)),
 			second
-		])
+		))
 	}
 	& (#Star(a)) {
 		body = compile(a)
 		size = arrays.length(body)
-		arrays.concat([[#Split(1, size + 2)], body, [#Jump(-size - 1)]])
+		arrays.concat(arrays.of(arrays.of(#Split(1, size + 2)), body, arrays.of(#Jump(-size - 1))))
 	}
 	& (#Plus(a)) {
 		body = compile(a)
-		arrays.append(body, [#Split(-arrays.length(body), 1)])
+		arrays.append(body, arrays.of(#Split(-arrays.length(body), 1)))
 	}
 	& (#Optional(a)) {
 		body = compile(a)
-		arrays.append([#Split(1, arrays.length(body) + 1)], body)
+		arrays.append(arrays.of(#Split(1, arrays.length(body) + 1)), body)
 	}
 
 regex = (pattern : String) { compile(parse(pattern)) }

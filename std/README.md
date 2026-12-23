@@ -64,7 +64,7 @@ There is nothing new to learn here. A service is data whose fields are functions
 | [`process`](src/process.i) | arguments, environment variables, exit status | `process.arguments` |
 | [`log`](src/log.i) | messages about what a program does | `log.info`, `#Log` |
 | [`host`](src/host.i) | what runs `main` | |
-| [`arrays`](src/arrays.i) | arrays: transform, search, sort, group | `arrays.map` |
+| [`arrays`](src/arrays.i) | arrays: make, transform, search, sort, group | `arrays.of`, `arrays.map` |
 | [`lists`](src/lists.i) | linked lists | `List`, `#Cons`, `#Nil`, `lists.fold` |
 | [`maps`](src/maps.i) | immutable ordered maps | `#Map`, `maps.insert` |
 | [`sets`](src/sets.i) | immutable ordered sets | `#Set`, `sets.union` |
@@ -72,7 +72,7 @@ There is nothing new to learn here. A service is data whose fields are functions
 | [`math`](src/math.i) | numbers and bits | `math.sqrt` |
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |
 | [`coroutines`](src/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |
-| [`syntax`](src/syntax.i) | syntax for macros | `syntax.record`, `syntax.fresh` |
+| [`syntax`](src/syntax.i) | syntax for macros | `syntax.labeled`, `syntax.fresh` |
 | [`testing`](src/testing.i) | assertions | `testing.equal` |
 
 [`prelude.i`](src/prelude.i) is the list of what every module imports without writing it. A module that defines or

@@ -19,9 +19,9 @@ Type = #IntType | #BoolType | #Variable | #Arrow
 Environment = #Map(String, #Scheme)
 
 // The variables of a type, from left to right.
-variables : (Type) -> Array(Int) = (#Variable(v)) { [v] }
+variables : (Type) -> Array(Int) = (#Variable(v)) { arrays.of(v) }
 & (#Arrow(parameter, result)) { arrays.append(variables(parameter), variables(result)) }
-& (_) { [] }
+& (_) { arrays.of() }
 
 free = (t : Type) { sets.of_array(variables(t)) }
 

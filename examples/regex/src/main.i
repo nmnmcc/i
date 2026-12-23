@@ -26,16 +26,16 @@ grep = (pattern : String, lines : Array(String)) {
 }
 
 main = () {
-	show_matches("a(b|c)*d", ["ad", "abcbd", "abce"])
-	show_matches("colou?r", ["color", "colour", "colouur"])
-	show_matches("(ab)+", ["abab", "aba", ""])
-	show_matches("[a-z]+@[a-z]+", ["ada@host", "Ada@host", "ada@"])
-	show_matches("[^0-9]+", ["abc", "a1c"])
-	show_matches("[0-9]+\\.[0-9]+", ["3.14", "3x14", ".5"])
-	show_matches("(ab", [])
-	show_matches("ab)", [])
-	show_matches("[ab", [])
-	show_matches("*a", [])
+	show_matches("a(b|c)*d", arrays.of("ad", "abcbd", "abce"))
+	show_matches("colou?r", arrays.of("color", "colour", "colouur"))
+	show_matches("(ab)+", arrays.of("abab", "aba", ""))
+	show_matches("[a-z]+@[a-z]+", arrays.of("ada@host", "Ada@host", "ada@"))
+	show_matches("[^0-9]+", arrays.of("abc", "a1c"))
+	show_matches("[0-9]+\\.[0-9]+", arrays.of("3.14", "3x14", ".5"))
+	show_matches("(ab", arrays.of())
+	show_matches("ab)", arrays.of())
+	show_matches("[ab", arrays.of())
+	show_matches("*a", arrays.of())
 
 	// A backtracking engine tries about 2^30 ways to match this. This one follows them all in one pass over the text.
 	text = strings.repeat("a", 30)
@@ -44,12 +44,12 @@ main = () {
 
 	// These patterns are part of the program, so a mistake in one of them stops it.
 	results.get(catch(() {
-		grep("(disk|net) (error|timeout)", [
+		grep("(disk|net) (error|timeout)", arrays.of(
 			"boot: disk 1 ready",
 			"net timeout after 30 s",
 			"cpu: warning, 90 C",
 			"disk error at block 4096",
 			"net: link up"
-		])
+		))
 	}))
 }

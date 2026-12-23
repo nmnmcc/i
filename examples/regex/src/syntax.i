@@ -13,4 +13,4 @@
 #Optional = (Node)
 Node = #Class | #Sequence | #Choice | #Star | #Plus | #Optional
 
-literal = (c : String) { #Class(#False(), [(c, c)]) }
+literal = (c : String) { #Class(#False(), arrays.of((c, c))) }

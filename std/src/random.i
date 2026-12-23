@@ -6,7 +6,7 @@
 // that must be reproducible. These numbers are not suitable for security.
 //
 //     roll = () { random.int(1, 7) }              // needs '#Random'
-//     random.seeded(42, () { [roll(), roll()] })  // the same two numbers in every run
+//     random.seeded(42, () { arrays.of(roll(), roll()) })  // the same two numbers in every run
 
 (
 	(cell) = std/states,

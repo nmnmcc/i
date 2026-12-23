@@ -34,7 +34,6 @@ and Node =
     | Lit of Lit
     | Var of string
     | Data of Item list
-    | Arr of Expr list
     /// The second expression is always a Data node.
     | Call of Expr * Expr
     | Fn of string list * Branch list
@@ -76,14 +75,16 @@ and PatNode =
     | PAnn of string option * TypeX
     | PLit of Lit
     | PCon of string * Pattern
-    /// The subpatterns, and whether the pattern ends with `..`.
-    | PData of (Key * Pattern) list * bool
+    /// The subpatterns, whether `..` ignores the other keys, and the name pattern of `..name`, which binds the other
+    /// positions as an array.
+    | PData of (Key * Pattern) list * bool * Pattern option
 
 and TypeX = TypeX of Pos * TypeNode
 
 and TypeNode =
     | TName of string * TypeX list
-    | TData of (Key * TypeX) list
+    /// The elements, and the type T of `..T`: any number of further positions.
+    | TData of (Key * TypeX) list * TypeX option
     | TOr of TypeX list
     | TFn of string list * Arrow list
     | TGroup of TypeX
@@ -140,7 +141,8 @@ module Ast =
         | PName n -> [ n ]
         | PAnn(Some n, _) -> [ n ]
         | PCon(_, q) -> patNames q
-        | PData(subs, _) -> subs |> List.collect (snd >> patNames)
+        | PData(subs, _, rest) ->
+            (subs |> List.collect (snd >> patNames)) @ (rest |> Option.map patNames |> Option.defaultValue [])
         | _ -> []
 
     /// Returns the expressions that a template inserts into a pattern [7.2].
@@ -148,7 +150,8 @@ module Ast =
         match p with
         | PInsert e -> [ e ]
         | PCon(_, q) -> patInsertions q
-        | PData(subs, _) -> subs |> List.collect (snd >> patInsertions)
+        | PData(subs, _, rest) ->
+            (subs |> List.collect (snd >> patInsertions)) @ (rest |> Option.map patInsertions |> Option.defaultValue [])
         | _ -> []
 
     /// Returns the direct subexpressions, without regard to scope.
@@ -158,7 +161,6 @@ module Ast =
         | Var _
         | External _ -> []
         | Data items -> items |> List.map (function Elem e | Field(_, e) | Spread e -> e)
-        | Arr xs -> xs
         | Call(a, b)
         | Give(a, b) -> [ a; b ]
         | Fn(_, branches) ->

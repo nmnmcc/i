@@ -48,7 +48,9 @@ type Method =
       Parameters: Marshal list
       Result: Marshal
       /// The classes of the services that the method receives after its arguments [6.4].
-      Services: Type list }
+      Services: Type list
+      /// The last parameter is a 'params' array, which receives the further positions of the argument.
+      Variadic: bool }
 
 /// The assemblies that the program references in addition to .NET.
 let private references = List<Assembly>()
@@ -91,7 +93,8 @@ let holds (name: string) (kind: Ty) : bool =
         | Atom _ -> Some typeof<string>
         | ArrayOf _ -> Some typeof<obj[]>
         | FunctionType _ -> Some typeof<I.Runtime.Function>
-        | Con _ -> Some typeof<I.Runtime.Data>
+        | Con _
+        | Variadic _ -> Some typeof<I.Runtime.Data>
         | _ -> None
     match findType name, representation with
     | Some clr, Some representation -> clr.IsAssignableFrom representation
@@ -189,5 +192,10 @@ let foreign (method': MethodInfo) (arguments: Shape list) (services: Type list) 
     let parameters = List.map2 (fun s (p: ParameterInfo) -> marshal s p.ParameterType) arguments parameters
     match marshalFrom result method'.ReturnType with
     | Some r when List.forall Option.isSome parameters ->
-        Some { Method = method'; Parameters = List.choose id parameters; Result = r; Services = services }
+        Some
+            { Method = method'
+              Parameters = List.choose id parameters
+              Result = r
+              Services = services
+              Variadic = false }
     | _ -> None

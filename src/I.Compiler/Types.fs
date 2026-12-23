@@ -81,6 +81,8 @@ and Ty =
     | Foreign of string
     /// A data value: the constructor (none for plain data), the sorted keys, and the type of each element.
     | Con of Def option * Key list * Ty list
+    /// Plain data with these keys and any number of further positions, each in the last type, which is not empty.
+    | Variadic of Key list * Ty list * Ty
     /// A named type with arguments, not yet expanded.
     | App of Def * Ty list
     | ArrayOf of Ty
@@ -112,6 +114,51 @@ module TypeConstructors =
         { Services = services |> Seq.sortBy fst |> List.ofSeq; Variables = variables }
     let data keys parts = Con(None, keys, parts)
 
+    let positionCount (keys: Key list) = keys |> List.sumBy (function KPos _ -> 1 | KLab _ -> 0)
+    let labelsOf (keys: Key list) = keys |> List.choose (function KLab l -> Some l | KPos _ -> None)
+
+    /// The data type with 'count' positions that a variadic type includes [4.1].
+    let expand (keys: Key list) (parts: Ty list) (element: Ty) (count: int) : Key list * Ty list =
+        let fixedCount = positionCount keys
+        let positions, labels = List.splitAt fixedCount parts
+        [ for i in 0 .. count - 1 -> KPos i ] @ List.skip fixedCount keys,
+        positions @ List.replicate (count - fixedCount) element @ labels
+
+    /// The types of a plain data member at these keys, if it has values with exactly them.
+    let partsAt (keys: Key list) (member': Ty) : Ty list option =
+        match member' with
+        | Con(None, own, parts) when own = keys -> Some parts
+        | Variadic(own, parts, element) when positionCount keys >= positionCount own && labelsOf keys = labelsOf own ->
+            Some(snd (expand own parts element (positionCount keys)))
+        | _ -> None
+
+    /// The type of a data member at a key, if every value of the member has the key.
+    let partAt (key: Key) (member': Ty) : Ty option =
+        let at keys parts = List.tryFindIndex ((=) key) keys |> Option.map (fun i -> List.item i parts)
+        match member' with
+        | Con(_, keys, parts)
+        | Variadic(keys, parts, _) -> at keys parts
+        | _ -> None
+
+    /// The type of a data member at a key that it has, or can have as a further position.
+    let typeAt (key: Key) (member': Ty) : Ty =
+        match partAt key member', member' with
+        | Some t, _ -> t
+        | None, Variadic(_, _, element) -> element
+        | _ -> never
+
+    /// The types of the positions of a data member from 'first' on.
+    let positionsFrom (first: int) (member': Ty) : Ty list =
+        let from keys parts =
+            [ for k, t in List.zip keys parts do
+                  match k with
+                  | KPos i when i >= first -> yield t
+                  | _ -> () ]
+        match member' with
+        | Con(_, keys, parts) -> from keys parts
+        | Variadic(keys, parts, element) -> from keys parts @ [ element ]
+        | _ -> []
+
     let rec typeVars (t: Ty) : Set<Var> =
         match t with
         | TVar v -> Set.singleton v
@@ -127,6 +174,7 @@ module TypeConstructors =
         | Union xs
         | App(_, xs)
         | Con(_, _, xs) -> xs |> List.fold (fun acc x -> Set.union acc (typeVars x)) Set.empty
+        | Variadic(_, xs, element) -> xs |> List.fold (fun acc x -> Set.union acc (typeVars x)) (typeVars element)
 
     and needVars (n: Need) =
         n.Services |> List.fold (fun acc (_, t) -> Set.union acc (typeVars t)) n.Variables
@@ -152,9 +200,14 @@ type Algebra(holds: string -> Ty -> bool) =
             | Union xs ->
                 Union(xs |> List.collect (fun y -> match x.Subst m y with Union zs -> zs | z -> [ z ]))
             | Con(d, keys, parts) -> Con(d, keys, parts |> List.map (x.Subst m))
+            | Variadic(keys, parts, element) -> x.VariadicOf(keys, List.map (x.Subst m) parts, x.Subst m element)
             | App(d, arguments) -> App(d, arguments |> List.map (x.Subst m))
             | Atom _
             | Foreign _ -> t
+
+    /// Data with these keys and any number of further positions in 'element'.
+    member x.VariadicOf(keys: Key list, parts: Ty list, element: Ty) : Ty =
+        if x.IsEmpty element then Con(None, keys, parts) else Variadic(keys, parts, element)
 
     member x.SubstNeed (m: Map<Var, Argument>) (n: Need) : Need =
         if m.IsEmpty then n
@@ -188,7 +241,8 @@ type Algebra(holds: string -> Ty -> bool) =
             match t with
             | App _
             | Union _ -> x.Members t |> List.forall (fun m -> x.IsEmptyIn(m, seen))
-            | Con(_, _, parts) -> parts |> List.exists (fun p -> x.IsEmptyIn(p, seen))
+            | Con(_, _, parts)
+            | Variadic(_, parts, _) -> parts |> List.exists (fun p -> x.IsEmptyIn(p, seen))
             | _ -> false
 
     /// Determines whether two types may have a common value. Types that do not are separable [4.4].
@@ -215,6 +269,16 @@ type Algebra(holds: string -> Ty -> bool) =
                        | Atom m, Atom n -> m = n
                        | Con(d, k, ps), Con(e, l, qs) ->
                            d = e && k = l && List.forall2 (fun r s -> x.MeetsIn(r, s, seen)) ps qs
+                       | Variadic(k, ps, e), Variadic(l, qs, f) ->
+                           let count = max (positionCount k) (positionCount l)
+                           let keys, ps = expand k ps e count
+                           let other, qs = expand l qs f count
+                           keys = other && List.forall2 (fun r s -> x.MeetsIn(r, s, seen)) ps qs
+                       | (Variadic _ as v), Con(None, keys, parts)
+                       | Con(None, keys, parts), (Variadic _ as v) ->
+                           match partsAt keys v with
+                           | Some other -> List.forall2 (fun r s -> x.MeetsIn(r, s, seen)) parts other
+                           | None -> false
                        | _ -> false))
 
     /// Determines whether every value of a is a value of b [4.3].
@@ -250,10 +314,28 @@ type Algebra(holds: string -> Ty -> bool) =
         | TVar _ -> List.contains m bs
         | Con(d, keys, parts) ->
             let rows =
-                bs |> List.choose (function
+                bs |> List.choose (fun b ->
+                    match b with
                     | Con(e, l, qs) when e = d && l = keys -> Some qs
+                    | Variadic _ when d.IsNone -> partsAt keys b
                     | _ -> None)
             x.Covered(parts, rows, trail)
+        // The numbers of positions up to the longest fixed part are checked one by one. Above it, the data must be
+        // covered by variadic types that hold every further element.
+        | Variadic(keys, parts, element) ->
+            let tails =
+                bs |> List.filter (function
+                    | Variadic(own, _, other) -> labelsOf own = labelsOf keys && x.FitsIn(element, other, trail)
+                    | _ -> false)
+            let longest =
+                tails |> List.fold (fun n t -> match t with Variadic(own, _, _) -> max n (positionCount own) | _ -> n)
+                             (positionCount keys)
+            let covered count (candidates: Ty list) =
+                let own, values = expand keys parts element count
+                x.Covered(values, List.choose (partsAt own) candidates, trail)
+            not tails.IsEmpty
+            && seq { positionCount keys .. longest - 1 } |> Seq.forall (fun count -> covered count bs)
+            && covered longest tails
         | ArrayOf e -> bs |> List.exists (function ArrayOf f -> x.FitsIn(e, f, trail) | _ -> false)
         | FunctionType _ -> bs |> List.exists (function FunctionType _ as g -> x.FunctionFits(m, g, trail) | _ -> false) // [4.5]
         | App _
@@ -343,6 +425,17 @@ type Algebra(holds: string -> Ty -> bool) =
                     for q in x.Members b do
                         match p, q with
                         | Con(d, k, ps), Con(e, l, qs) when d = e && k = l -> yield Con(d, k, List.map2 (fun r s -> x.Both(r, s)) ps qs)
+                        | Variadic(k, ps, e), Variadic(l, qs, f) ->
+                            let count = max (positionCount k) (positionCount l)
+                            let keys, ps = expand k ps e count
+                            let other, qs = expand l qs f count
+                            if keys = other then
+                                yield x.VariadicOf(keys, List.map2 (fun r s -> x.Both(r, s)) ps qs, x.Both(e, f))
+                        | (Variadic _ as v), Con(None, keys, parts)
+                        | Con(None, keys, parts), (Variadic _ as v) ->
+                            match partsAt keys v with
+                            | Some other -> yield Con(None, keys, List.map2 (fun r s -> x.Both(r, s)) parts other)
+                            | None -> ()
                         | ArrayOf r, ArrayOf s -> yield ArrayOf(x.Both(r, s))
                         | FunctionType([], f), FunctionType([], g) -> yield FunctionType([], x.JoinArrows(f @ g))
                         | _ -> ()
@@ -417,6 +510,11 @@ type Algebra(holds: string -> Ty -> bool) =
         | App(d, arguments) -> let list = arguments |> List.map x.Show |> String.concat ", " in $"{d.Name}({list})"
         | Union [] -> "Never"
         | Union xs -> xs |> List.map (fun y -> x.ShowIn(y, false)) |> String.concat " | "
+        | Variadic(keys, parts, rest) ->
+            let shown = List.map2 (fun k p -> element k (x.Show p)) keys parts
+            let positions, labels = List.splitAt (positionCount keys) shown
+            let body = positions @ [ $"..{x.ShowIn(rest, false)}" ] @ labels |> String.concat ", "
+            $"({body})"
         | Con(d, keys, parts) ->
             let body = List.map2 (fun k p -> element k (x.Show p)) keys parts |> String.concat ", "
             match d with
@@ -544,10 +642,20 @@ and Bounds(algebra: Algebra, parameters: Var list) =
                                     | Atom p, Atom q
                                     | Foreign p, Foreign q -> p = q
                                     | Con(d, k, _), Con(e, l, _) -> d = e && k = l
+                                    | Con(None, keys, _), Variadic _ -> (partsAt keys t).IsSome
+                                    | Variadic(k, _, _), Variadic(l, _, _) -> labelsOf k = labelsOf l
                                     | _ -> false)
                             for t in similar do
                                 match m, t with
                                 | Con(_, _, ps), Con(_, _, qs) -> List.iter2 (fun p q -> x.FlowIn(p, q, seen)) ps qs
+                                | Con(_, keys, ps), Variadic _ ->
+                                    List.iter2 (fun p q -> x.FlowIn(p, q, seen)) ps (partsAt keys t).Value
+                                | Variadic(k, ps, e), Variadic(l, qs, f) ->
+                                    let count = max (positionCount k) (positionCount l)
+                                    let _, ps = expand k ps e count
+                                    let _, qs = expand l qs f count
+                                    List.iter2 (fun p q -> x.FlowIn(p, q, seen)) ps qs
+                                    x.FlowIn(e, f, seen)
                                 | ArrayOf p, ArrayOf q -> x.FlowIn(p, q, seen)
                                 | FunctionType _, FunctionType _ -> x.FlowFunction(m, t, seen)
                                 | _ -> ()

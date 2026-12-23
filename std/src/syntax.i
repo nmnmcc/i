@@ -9,36 +9,33 @@
 	(show) = std/core,
 	std/arrays,
 )
-(var, fresh, text, data, record, array, get, call, fields, elements, name_of, text_of, unbraced)
+(var, fresh, text, data, labeled, get, call, fields, elements, name_of, text_of, unbraced)
 
 // The name of a variable.
-var = (name : String) -> #Syntax { #Syntax("Var", name, []) }
+var = (name : String) -> #Syntax { #Syntax("Var", name, arrays.of()) }
 
 // A name that no source can write. Every use of it in one expansion is the same name, so a macro can bind a name for
 // its own use without capturing one of its caller.
-fresh = (name : String) -> #Syntax { #Syntax("Var", name <> "#?", []) }
+fresh = (name : String) -> #Syntax { #Syntax("Var", name <> "#?", arrays.of()) }
 
 // A string literal.
-text = (value : String) -> #Syntax { #Syntax("String", value, []) }
+text = (value : String) -> #Syntax { #Syntax("String", value, arrays.of()) }
 
 // Data with positions: '(a, b)'.
 data = (items : Array(#Syntax)) -> #Syntax {
-	node("Data", [list(arrays.map(items, (item : #Syntax) -> #Syntax { node("Elem", [item]) }))])
+	of_items(arrays.map(items, (item : #Syntax) -> #Syntax { node("Elem", item) }))
 }
 
 // Data with labels: '(a = x, b = y)'.
-record = (items : Array((String, #Syntax))) -> #Syntax {
-	node("Data", [list(arrays.map(items, (item : (String, #Syntax)) -> #Syntax { node("Field", [text(item.0), item.1]) }))])
+labeled = (items : Array((String, #Syntax))) -> #Syntax {
+	of_items(arrays.map(items, (item : (String, #Syntax)) -> #Syntax { node("Field", text(item.0), item.1) }))
 }
 
-// An array: '[a, b]'.
-array = (items : Array(#Syntax)) -> #Syntax { node("Arr", [list(items)]) }
-
 // The field of data: 'of.label'.
-get = (of : #Syntax, label : String) -> #Syntax { node("Get", [of, #Syntax("KLab", label, [])]) }
+get = (of : #Syntax, label : String) -> #Syntax { node("Get", of, #Syntax("KLab", label, arrays.of())) }
 
 // A call: 'f(a, b)'.
-call = (f : #Syntax, arguments : Array(#Syntax)) -> #Syntax { node("Call", [f, data(arguments)]) }
+call = (f : #Syntax, arguments : Array(#Syntax)) -> #Syntax { node("Call", f, data(arguments)) }
 
 // The labels and values of data with labels, such as '(a = x, b = y)'.
 fields = (syntax : #Syntax) -> Array((String, #Syntax)) {
@@ -48,11 +45,12 @@ fields = (syntax : #Syntax) -> Array((String, #Syntax)) {
 	})
 }
 
-// The items of an array or of data with positions, such as '[a, b]' or '(a, b)'.
+// The values of data with positions, such as '(a, b)'.
 elements = (syntax : #Syntax) -> Array(#Syntax) {
-	body = unbraced(syntax)
-	body |> (#Syntax("Arr", _, _)) { child(body, 0).2 }
-	& (_) { arrays.map(items(body), (item : #Syntax) -> #Syntax { child(item, 0) }) }
+	arrays.map(items(syntax), (item : #Syntax) -> #Syntax {
+		item |> (#Syntax("Elem", _, _)) { child(item, 0) }
+		& (_) { panic("Expected data with positions, such as '(a, b)'.") }
+	})
 }
 
 // The name that syntax consists of.
@@ -73,13 +71,14 @@ unbraced = (syntax : #Syntax) -> #Syntax {
 	} & (_) { syntax }
 }
 
+// The items of data.
 items = (syntax : #Syntax) -> Array(#Syntax) {
 	body = unbraced(syntax)
 	body |> (#Syntax("Data", _, _)) { child(body, 0).2 } & (_) { panic("Expected data, such as '(name = value)'.") }
 }
 
-node = (kind : String, children : Array(#Syntax)) -> #Syntax { #Syntax(kind, "", children) }
+of_items = (items : Array(#Syntax)) -> #Syntax { node("Data", node("List", ..items)) }
 
-list = (children : Array(#Syntax)) -> #Syntax { node("List", children) }
+node = (kind : String, ..children : #Syntax) -> #Syntax { #Syntax(kind, "", arrays.of(..children)) }
 
 child = (syntax : #Syntax, index : Int) -> #Syntax { arrays.at(syntax.2, index) }

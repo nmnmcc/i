@@ -55,5 +55,10 @@ each = <A, N>(option : Option(A), action : (A) <- (..N) -> ()) -> () {
 	option |> (#Some(value)) { action(value) } & (#None()) { () }
 }
 
+--- C#
+// 'arrays.of', which this module cannot import: 'std/arrays' imports it.
+public static T[] Items<T>(params T[] items) => items;
+--- i
+
 // An array with the value, or an empty array.
-to_array : <A>(Option(A)) -> Array(A) = (#Some(value)) { [value] } & (#None()) { [] }
+to_array : <A>(Option(A)) -> Array(A) = (#Some(value)) { items(value) } & (#None()) { items() }

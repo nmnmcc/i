@@ -9,11 +9,11 @@
 
 (names, call)
 
-names = [
+names = arrays.of(
 	"+", "-", "*", "/", "=", "<", ">", "<=", ">=", "quotient", "remainder", "modulo",
 	"car", "cdr", "cons", "list", "null?", "pair?", "symbol?", "number?", "procedure?", "eq?", "equal?", "not",
 	"display", "write", "newline", "apply", "error"
-]
+)
 
 // Operators that work on integers and on reals.
 Arithmetic = (Int, Int) -> Int & (Float, Float) -> Float
