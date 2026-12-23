@@ -10,6 +10,9 @@ Highlighting for i and for the C#, F#, and HTML regions, and a client of `i lsp`
 
 Refactoring, code fixes, analyzers, and debugging are not provided.
 
+The extension turns off color decorators in `.i` files. Visual Studio Code otherwise takes a name such as `#Add` or
+`#Face` for a color.
+
 ## Run from the repository
 
 ```console

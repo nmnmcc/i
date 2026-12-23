@@ -30,6 +30,9 @@
         }
       }
     ],
+    "configurationDefaults": {
+      "[i]": { "editor.colorDecorators": false }
+    },
     "configuration": {
       "title": "i",
       "properties": {
