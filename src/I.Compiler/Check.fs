@@ -313,9 +313,11 @@ type Checker(algebra: Algebra, facts: Facts) =
             match argument with
             | NeedArgument n ->
                 for d in v.Lacks do
-                    if n.Services |> List.exists (fun (e, _) -> e = d)
-                       || n.Variables |> Set.exists (fun w -> not (w.Lacks.Contains d)) then
+                    if n.Services |> List.exists (fun (e, _) -> e = d) then
                         failHere "4.6" $"'..{v.Name}' cannot contain '{d.Name}'."
+                    // A parameter that is written in an argument is one of the definition that is being read, which
+                    // takes on what the type excludes, as it does from a function type that is written out.
+                    for w in n.Variables do w.Lacks <- w.Lacks.Add d
             | TypeArgument _ -> ()
         solution
 

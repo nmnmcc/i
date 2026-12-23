@@ -474,6 +474,8 @@ distinguished by constructor, and there is at most one of each.
   type allows (Section 3.8) is not a type.
 - `(C, ..N)` states that `N` does not contain `C`. This holds for every use of `N`: when parameters are determined,
   the needs placed into `N` MUST NOT contain `C`, or an `..X` that may contain `C`.
+- Naming a function type changes nothing. A definition that passes its own `..M` for such an `N`, as in
+  `Handler[(..M)]`, states that `M` does not contain `C` either, as if it wrote the function type out.
 
 The needs of an expression are the needs of the parts that it evaluates, combined. Writing a function needs
 nothing; the needs of its body plus the services that it lists become the needs of the branch.

@@ -743,6 +743,14 @@ force : Thunk = [A, N](f : () <- (..N) -> A) { f() }
 quiet : Thunk[Int, ()] = (f : () -> Int) { f() }
 x = force(() { 1 })
 //: x : 1
+== 4.6 ok A parameter for needs takes on what a named type excludes
+Timed = [N](Int) <- (..N, #Timer) -> Int
+keep = [N](action : Timed[(..N)]) -> Timed[(..N)] { action }
+x = keep((n : Int) <- (timer : #Timer) { n + timer.now() })
+== 4.6 err A parameter that takes on an exclusion does not accept the service
+Timed = [N](Int) <- (..N, #Timer) -> Int
+with = [N](action : Timed[(..N)], more : (Int) <- (..N) -> Int) { more }
+x = with((n : Int) <- (timer : #Timer) { n }, (n : Int) <- (timer : #Timer) { timer.now() })
 == 4.6 ok A list of needs as a type argument is written in any order
 Action = [N](Int) <- (..N) -> Int
 both = [N, M](first : Action[(..N)], second : Action[(..M)]) -> Action[(..N, #Timer, ..M)] {
