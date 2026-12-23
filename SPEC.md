@@ -374,12 +374,14 @@ each use determines.
 
 A type can refer to itself, with two restrictions: an alias MUST NOT refer to itself without passing through a set,
 an array, or a function; and within a group of mutually referring definitions, each argument of a reference into the
-group MUST be either exactly a parameter of the current definition or contain none of its parameters. A reference
-that passes through the argument of another alias has not passed through anything.
+group MUST be either exactly a parameter of the current definition or contain none of its parameters. An argument for
+a parameter that is used in `..N` is exactly a parameter if it is `(..N)`, where `N` is at the same place in the
+current definition. A reference that passes through the argument of another alias has not passed through anything.
 
 A definition inside a function can use the type parameters of the function; the type that it names then differs from
-one use of the function to another. A nominal definition MUST NOT, because it makes one type. It can declare a
-parameter of its own.
+one use of the function to another. A nominal definition that uses them takes them as parameters that the function
+supplies: its constructor does not determine them, and values from two uses of the function are told apart by what
+they hold, as values of any generic type are.
 
 ```abnf
 type          = [ type-params ] ( function-type *( "&" function-type ) / union )
@@ -466,9 +468,9 @@ distinguished by constructor, and there is at most one of each.
   `#Fail[A | B]`.
 - **Not exceeding.** `N` does not exceed `M` when `M` has every service of `N`, the one in `M` fits the one in `N`,
   and every `..X` of `N` is in `M`.
-- A type parameter is used either as a type or in `..N`, not both. Of the type definitions, only one of a function
-  type can have a parameter that is used in `..N`, and it cannot refer to itself. The argument for such a parameter is
-  written like the needs of a function, such as `(#Timer)`, `()`, or `(#Fail[String], ..M)`.
+- A type parameter is used either as a type or in `..N`, not both. A type definition can have a parameter that is
+  used in `..N`, in the function types that it holds. The argument for such a parameter is written like the needs of a
+  function, such as `(#Timer)`, `()`, or `(#Fail[String], ..M)`.
 - `(C, ..N)` states that `N` does not contain `C`. This holds for every use of `N`: when parameters are determined,
   the needs placed into `N` MUST NOT contain `C`, or an `..X` that may contain `C`.
 

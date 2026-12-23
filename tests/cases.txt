@@ -482,12 +482,22 @@ a : Meter = #Meter(1)
 Same = [A] A
 Loop = Same[Loop] | Int
 f = (x : Loop) { 1 }
-== 4.2 err A local type uses a type parameter of the function
-box = [A](x : A) {
-	#Box = (A)
-	#Box(v) = #Box(x)
-	v
+== 4.2 ok A local type that uses a type parameter of the function takes it from the function
+swap = [T](first : T, second : T) {
+    #Box = (T, T)
+    open = (#Box(a, b)) { (b, a) }
+    open(#Box(first, second))
 }
+x = swap(1, 2)
+y = swap("a", "b")
+//: x : (1 | 2, 1 | 2)
+//: y : ("a" | "b", "a" | "b")
+== 4.2 err=4.5 The constructor of such a type takes what the function supplies
+box = [A](x : A) {
+    #Box = (A)
+    #Box("text")
+}
+y = box(1)
 == 4.2 ok A local alias stands for what is written, also with a type parameter of the function
 box = [A](x : A) {
 	Pair = (A, A)
@@ -733,9 +743,32 @@ force : Thunk = [A, N](f : () <- (..N) -> A) { f() }
 quiet : Thunk[Int, ()] = (f : () -> Int) { f() }
 x = force(() { 1 })
 //: x : 1
-== 4.6 err Only a function type can have a parameter for needs
-Held = [N](() <- (..N) -> (), Int)
-f = (h : Held) { h }
+== 4.6 ok A type that holds functions, and a nominal type, can have a parameter for needs
+#Task = [A, N](run = () <- (..N) -> A)
+Held = [N](() <- (..N) -> Int, Int)
+start = [A, N](task : #Task[A, (..N)]) { task |> (#Task(run)) { run() } }
+both = [N](held : Held[(..N)]) { held |> ((run, extra)) { run() + extra } }
+x = start(#Task(run = () { 7 }))
+y = both((() { 1 }, 2))
+z = { start(#Task(run = () <- (timer : #Timer) { timer.now() })) <- (#Timer(now = () { 5 })) }
+//: z : Int
+== 4.6 ok A type with a parameter for needs can refer to itself
+#End = ()
+#Node = [N](value = Int, next = () <- (..N) -> #Node[(..N)] | #End)
+Even = [N]() <- (..N) -> #End | Odd[(..N)]
+Odd = [N]() <- (..N) -> Even[(..N)]
+ones = (n : Int) -> #Node[(#Timer)] | #End {
+    { n == 0 } |> (#True()) { #End() } & (#False()) {
+        #Node(value = 1, next = () <- (timer : #Timer) { ones(n - timer.now()) })
+    }
+}
+total = [N](node : #Node[(..N)] | #End, so_far : Int) -> Int {
+    node |> (#End()) { so_far } & (#Node(value, next)) { total(next(), so_far + value) }
+}
+expect = (#True()) { () } & (#False()) { panic("wrong") }
+main = () { expect({ total(ones(3), 0) <- (#Timer(now = () { 1 })) } == 3) }
+== 4.2 err A recursive reference cannot add to the needs
+Grow = [N]() <- (..N) -> Grow[(#Timer, ..N)]
 == 4.10 err The type parameter is ambiguous
 f = [A, B](x : A | B) { 1 }
 a = f(1)

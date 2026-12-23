@@ -102,12 +102,34 @@ let rec private mentions (TypeX(_, t)) (parameters: string list) : bool =
         xs |> List.exists (fun (_, _, _, a) -> mentions a parameters)
         || rest |> Option.exists (fun a -> mentions a parameters)
     | TFn arrows ->
-        arrows |> List.exists (fun a -> a.Input :: a.Output :: a.Needs |> List.exists (fun y -> mentions y parameters))
+        arrows
+        |> List.exists (fun a ->
+            a.NeedVars |> List.exists (fun n -> List.contains n parameters)
+            || a.Input :: a.Output :: a.Needs |> List.exists (fun y -> mentions y parameters))
     | TGeneric(_, body) -> mentions body parameters
     | TApply(target, arguments) -> target :: arguments |> List.exists (fun a -> mentions a parameters)
     | TForeign _
     | TLiteral _
     | THole -> false
+
+/// The names that stand after '..' in the needs of the function types of a type.
+let rec private needNames (TypeX(_, t)) : Set<string> =
+    let all = List.fold (fun found inner -> Set.union found (needNames inner)) Set.empty
+    match t with
+    | TName(_, arguments) -> all arguments
+    | TOr xs -> all xs
+    | TGroup inner -> needNames inner
+    | TSet(xs, rest) -> all (List.map snd xs @ Option.toList rest)
+    | TParameters(xs, rest) -> all ([ for _, _, _, inner in xs -> inner ] @ Option.toList rest)
+    | TFn arrows ->
+        arrows
+        |> List.fold (fun found a ->
+            Set.unionMany [ found; set a.NeedVars; all (a.Input :: a.Output :: a.Needs) ]) Set.empty
+    | TGeneric(names, body) -> Set.difference (needNames body) (set names)
+    | TApply(target, arguments) -> all (target :: arguments)
+    | TForeign _
+    | TLiteral _
+    | THole -> Set.empty
 
 /// The type of a branch body and what it requires.
 type private Outcome = Ty * Need
@@ -183,16 +205,19 @@ type Checker(algebra: Algebra, facts: Facts) =
                 | Parameter v -> TVar(x.SetKind(v, TypeKind, p))
                 | ArrayName -> ArrayOf(x.Type(arguments.Head, env))
                 | Named d ->
-                    // A parameter that stands for needs cannot wait for the definition to be expanded.
-                    if d.Params |> List.exists (fun v -> v.Kind = Some NeedKind) then
-                        match d.Body with
-                        | Some body ->
-                            let own = List.skip d.Captured d.Params
-                            algebra.Subst (x.Solution(own, x.TypeArguments(own, arguments, env))) body
-                        | None -> fail "4.6" p $"'{name}' has a parameter for needs, so it cannot refer to itself."
-                    else
-                        let captured = [ for v in List.truncate d.Captured d.Params -> TVar v ]
-                        App(d, captured @ [ for a in arguments -> x.Type(a, env) ])
+                    // The definition of a name supplies the parameters that it takes from enclosing functions.
+                    let captured =
+                        match applied d with
+                        | App(_, all) -> List.truncate d.Captured all
+                        | _ -> []
+                    let own = List.skip d.Captured d.Params
+                    let solution = x.Solution(own, x.TypeArguments(own, arguments, env))
+                    let given =
+                        [ for v in own ->
+                              match solution[v] with
+                              | TypeArgument t -> t
+                              | NeedArgument n -> Row n ]
+                    App(d, captured @ given)
         | TFn arrows ->
             FunctionType(
                 [],
@@ -451,7 +476,11 @@ type Checker(algebra: Algebra, facts: Facts) =
                     match d.Body with
                     | Some(Con(_, ks, parts)) ->
                         // The keys of the pattern can differ from those of the constructor, which names place.
-                        ks, [ for t in parts -> if (typeVars t).IsEmpty then Some t else None ], (x.SubsFor(p, ks)).Value
+                        // A part is known unless it has a parameter that a use of the constructor determines.
+                        let open' = set (List.skip d.Captured d.Params)
+                        ks,
+                        [ for t in parts -> if Set.intersect (typeVars t) open' |> Set.isEmpty then Some t else None ],
+                        (x.SubsFor(p, ks)).Value
                     | _ -> failwith "A constructed type has no set."
                 | None ->
                     let ks = subs |> List.map fst |> List.sort
@@ -850,7 +879,15 @@ type Checker(algebra: Algebra, facts: Facts) =
             let bindings = Dictionary<string, Ty>()
             if x.CanMatch(p, rest) then x.Bind(p, rest, bindings)
             else
-                if final && not (algebra.IsEmpty input) then fail "4.7" p.Pos "This branch is unreachable."
+                if final && not (algebra.IsEmpty input) then
+                    // A value in parentheses is often meant to be the value itself.
+                    let hint =
+                        algebra.Members input
+                        |> List.collect (function Con(None, _, parts) -> parts | _ -> [])
+                        |> List.map x.Grouping
+                        |> List.tryFind ((<>) "")
+                        |> Option.defaultValue ""
+                    fail "4.7" p.Pos $"This branch is unreachable.{hint}"
                 x.Bind(p, never, bindings)
             let t, m = x.Body(branch, bindings, env, hint)
             outputs.Add t
@@ -1778,12 +1815,15 @@ type Checker(algebra: Algebra, facts: Facts) =
             for name in group do
                 let parameters = [ for v in own[name].Params -> v.Name ]
                 for target, arguments, p in references[name] do
-                    let changes a =
+                    let changes (i: int, a) =
                         mentions a parameters
                         && match a with
                            | TypeX(_, TName(n, [])) -> not (List.contains n parameters)
+                           // Needs are passed on as they are, in their place.
+                           | TypeX(_, TSet([], Some(TypeX(_, TName(n, []))))) ->
+                               List.tryFindIndex ((=) n) parameters <> Some i
                            | _ -> true
-                    if List.contains target group && arguments |> List.exists changes then
+                    if List.contains target group && arguments |> List.indexed |> List.exists changes then
                         fail "4.2" p $"In a recursive reference from '{name}', '{target}' can only take the original type parameters."
         // A name stands for what is written, also when that uses a type parameter of an enclosing function. The
         // parameter then becomes one of the definition, which each use supplies.
@@ -1801,9 +1841,34 @@ type Checker(algebra: Algebra, facts: Facts) =
                 d.Params <- captured @ List.skip d.Captured d.Params
                 d.Captured <- captured.Length
         let written = dict [ for _, p, name, parameters, body in parts -> name, (p, parameters, body) ]
+        // That a parameter stands for needs must be known before a definition that passes it on is read, which in a
+        // recursive group can be before the definition that uses it.
+        let needs = dict [ for _, _, name, _, body in parts -> name, needNames body ]
+        let stands (name: string) (parameter: string) =
+            needs[name].Contains parameter
+            || references[name]
+               |> Seq.exists (fun (target, arguments, _) ->
+                   let target = own[target]
+                   let parameters = List.skip target.Captured target.Params
+                   parameters.Length = arguments.Length
+                   && List.zip parameters arguments
+                      |> List.exists (fun (v, argument) ->
+                          v.Kind = Some NeedKind
+                          && match argument with
+                             | TypeX(_, TSet(_, Some(TypeX(_, TName(n, []))))) -> n = parameter
+                             | _ -> false))
+        let mutable settled = false
+        while not settled do
+            settled <- true
+            for _, _, name, parameters, _ in parts do
+                let definition = own[name]
+                for n, v in List.zip parameters (List.skip definition.Captured definition.Params) do
+                    if v.Kind.IsNone && stands name n then
+                        v.Kind <- Some NeedKind
+                        settled <- false
         // Definitions that others use come first, so that a generic function type can be named before its definition.
         for name in List.concat order do
-            let p, parameters, body = written[name]
+            let _, parameters, body = written[name]
             let inner = Env env
             let definition = own[name]
             List.iter2 (fun n v -> inner.Types[n] <- Parameter v) parameters (List.skip definition.Captured definition.Params)
@@ -1811,19 +1876,11 @@ type Checker(algebra: Algebra, facts: Facts) =
             match body with
             | TypeX(_, TSet(items, _)) -> definition.Written <- [ for key, _ in items -> key ]
             | _ -> ()
-            // Each instance of the function would need a type of its own, but a nominal definition makes one type.
-            if definition.IsNominal && definition.Captured > 0 then
-                let v = definition.Params.Head
-                fail "4.2" p $"'{name}' uses the type parameter '{v.Name}' of a function. Give '{name}' a parameter of its own."
             definition.Body <-
                 Some(
                     match t with
                     | Con(_, keys, elements) when definition.IsNominal -> Con(Some definition, keys, elements)
                     | _ -> t)
-            if List.skip definition.Captured definition.Params |> List.exists (fun v -> v.Kind = Some NeedKind) then
-                match algebra.Members t with
-                | [ FunctionType _ ] -> ()
-                | _ -> fail "4.6" p $"Only a function type can have a parameter for needs, so '{name}' cannot."
         for _, p, name, _, _ in parts do
             // Follows the members of a union that no set, array, or function guards. An alias can pass an argument
             // through to such a place, so its parameters stand for their arguments.
@@ -1842,16 +1899,19 @@ type Checker(algebra: Algebra, facts: Facts) =
                     let bound = if given.Length = d.Params.Length then Map(List.zip d.Params given) else Map.empty
                     d.Body |> Option.iter (fun b -> dive b (path.Add((d, given))) bound)
                 | _ -> ()
-            dive (App(own[name], [ for v in own[name].Params -> TVar v ])) Set.empty Map.empty
+            dive (applied own[name]) Set.empty Map.empty
         for pair in own do
             let d = pair.Value
             if d.IsNominal then
                 match d.Body with
                 | Some(Con(_, keys, elements)) ->
-                    let result = App(d, [ for v in d.Params -> TVar v ])
                     env.Names[pair.Key] <-
                         let input = Con(None, keys, elements)
-                        FunctionType(d.Params, [ { Input = input; Needs = noNeed; Output = result; Parameters = [] } ])
+                        // The parameters of enclosing functions are not the constructor's to determine.
+                        FunctionType(
+                            List.skip d.Captured d.Params,
+                            [ { Input = input; Needs = noNeed; Output = applied d; Parameters = [] } ]
+                        )
                 | _ -> failwith "A constructed type has no set."
 
 // ---- the predefined names [4.15] ----

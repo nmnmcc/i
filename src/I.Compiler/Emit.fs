@@ -372,7 +372,7 @@ type private Emitter
                         il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Shape")
                         il.Emit(OpCodes.Ldsfld, shape d keys)
                         il.Emit(OpCodes.Bne_Un, next)
-                    | Variadic _ | Top | TVar _ | App _ | Union _ -> failwith "Unexpected member."
+                    | Variadic _ | Top | TVar _ | App _ | Union _ | Row _ -> failwith "Unexpected member."
                     // A base type or a literal type is in u if u holds its base type or a .NET type that holds it, or
                     // if the value is one of the literals of u.
                     let scalar =

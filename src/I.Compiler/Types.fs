@@ -95,6 +95,8 @@ and Ty =
     | Union of Ty list
     | FunctionType of Var list * Signature list
     | TVar of Var
+    /// The argument of a name for a parameter that stands for needs [4.6]. It occurs only among the arguments of 'App'.
+    | Row of Need
 
 /// One branch of a function type. 'Input' is the set type with every key; 'Parameters' says which of its positions
 /// have names and which of its keys can be left out [4.16].
@@ -235,9 +237,24 @@ module TypeConstructors =
         | App(_, xs)
         | Con(_, _, xs) -> xs |> List.fold (fun acc x -> Set.union acc (typeVars x)) Set.empty
         | Variadic(_, xs, element) -> xs |> List.fold (fun acc x -> Set.union acc (typeVars x)) (typeVars element)
+        | Row need -> needVars need
 
     and needVars (n: Need) =
         n.Services |> List.fold (fun acc (_, t) -> Set.union acc (typeVars t)) n.Variables
+
+    /// The argument that an argument of 'App' stands for.
+    let argumentOf (t: Ty) =
+        match t with
+        | Row need -> NeedArgument need
+        | t -> TypeArgument t
+
+    /// A definition with its own parameters for arguments.
+    let applied (d: Def) =
+        App(
+            d,
+            [ for v in d.Params ->
+                  if v.Kind = Some NeedKind then Row { Services = []; Variables = Set.singleton v } else TVar v ]
+        )
 
     let hasFlexible t = typeVars t |> Set.exists (fun v -> v.Flexible)
     let needHasFlexible n = needVars n |> Set.exists (fun v -> v.Flexible)
@@ -262,6 +279,7 @@ type Algebra(holds: string -> Ty -> bool) =
             | Con(d, keys, parts) -> Con(d, keys, parts |> List.map (x.Subst m))
             | Variadic(keys, parts, element) -> x.VariadicOf(keys, List.map (x.Subst m) parts, x.Subst m element)
             | App(d, arguments) -> App(d, arguments |> List.map (x.Subst m))
+            | Row need -> Row(x.SubstNeed m need)
             | Top
             | Atom _
             | Constant _
@@ -342,7 +360,7 @@ type Algebra(holds: string -> Ty -> bool) =
     /// Expands names and returns the members of a union [4.2].
     member x.Members(t: Ty) : Ty list =
         match t with
-        | App(d, arguments) -> x.Members(x.Subst (Map.ofList (List.zip d.Params (List.map TypeArgument arguments))) d.Body.Value)
+        | App(d, arguments) -> x.Members(x.Subst (Map.ofList (List.zip d.Params (List.map argumentOf arguments))) d.Body.Value)
         | Union xs -> xs |> List.collect x.Members
         | _ -> [ t ]
 
@@ -365,7 +383,8 @@ type Algebra(holds: string -> Ty -> bool) =
         || not (seen.Add t)
         || match t with
            | TVar _ -> true
-           | FunctionType _ -> false
+           | FunctionType _
+           | Row _ -> false
            | ArrayOf e -> x.Covariant(e, parameters, seen)
            | Con(_, _, parts) -> parts |> List.forall (fun p -> x.Covariant(p, parameters, seen))
            | Variadic(_, parts, element) -> element :: parts |> List.forall (fun p -> x.Covariant(p, parameters, seen))
@@ -406,7 +425,8 @@ type Algebra(holds: string -> Ty -> bool) =
                | TVar _
                | FunctionType _ -> x.IsEmpty m
                | App _
-               | Union _ -> failwith "A member of a union is not expanded.")
+               | Union _
+               | Row _ -> failwith "A member of a union is not expanded.")
 
     /// Determines whether two types may have a common value. Types that do not are separable [4.4].
     member x.Meets(a: Ty, b: Ty) : bool = x.MeetsIn(a, b, Set.empty)
@@ -512,7 +532,8 @@ type Algebra(holds: string -> Ty -> bool) =
         | ArrayOf e -> bs |> List.exists (function ArrayOf f -> x.FitsIn(e, f, trail) | _ -> false)
         | FunctionType _ -> bs |> List.exists (function FunctionType _ as g -> x.FunctionFits(m, g, trail) | _ -> false) // [4.5]
         | App _
-        | Union _ -> failwith "A member of a union is not expanded."
+        | Union _
+        | Row _ -> failwith "A member of a union is not expanded."
 
     /// For every assignment of rows to keys, some key is covered by the rows assigned to it [4.3].
     member private x.Covered(parts: Ty list, rows: Ty list list, trail) : bool =
@@ -644,7 +665,8 @@ type Algebra(holds: string -> Ty -> bool) =
         | Atom _
         | Foreign _
         | TVar _
-        | FunctionType _ -> t
+        | FunctionType _
+        | Row _ -> t
 
     /// Returns a type whose values satisfy both types [4.6].
     member x.Both(a: Ty, b: Ty) : Ty =
@@ -779,7 +801,8 @@ type Algebra(holds: string -> Ty -> bool) =
                 | Top
                 | Atom _
                 | Constant _
-                | Foreign _ -> ()
+                | Foreign _
+                | Row _ -> ()
             for a in arrows do walk a.Input 0
             parameters |> List.filter (fun v -> received.Contains v && returned.Contains v) |> Set.ofList
 
@@ -801,6 +824,7 @@ type Algebra(holds: string -> Ty -> bool) =
         | Constant(LFloat f) -> I.Runtime.Runtime.Show(nonNull (box f))
         | Constant(LStr text) -> I.Runtime.Runtime.Show(nonNull (box text))
         | TVar v -> v.Name
+        | Row need -> x.ShowNeed need
         | ArrayOf e -> $"Array[{x.Show e}]"
         | App(d, []) -> d.Name
         | App(d, arguments) -> let list = arguments |> List.map x.Show |> String.concat ", " in $"{d.Name}[{list}]"
@@ -822,7 +846,7 @@ type Algebra(holds: string -> Ty -> bool) =
             | Some d ->
                 // Write the constructor type as `Name(arguments)` when the arguments can be recovered.
                 let bounds = Bounds(x, d.Params, Set.empty)
-                let own = App(d, d.Params |> List.map TVar)
+                let own = applied d
                 let shape = (x.Members own).Head
                 bounds.Flow(t, bounds.InstantiateType shape)
                 let named =
