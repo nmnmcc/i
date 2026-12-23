@@ -64,8 +64,8 @@ user = @schema.of(#User(
 ))
 
 main = () {
-	ada = schema.parse(user, "{\"name\": \"Ada\", \"born\": 1815}")    // a '#User'
-	print(schema.stringify(user, ada))                                  // {"born":1815,"name":"Ada"}
+	ada = schema.parse(user, "{\"name\": \"Ada\", \"born\": 1815}") // a '#User'
+	print(schema.stringify(user, ada))                              // {"born":1815,"name":"Ada"}
 }
 ```
 
