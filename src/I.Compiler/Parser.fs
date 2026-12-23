@@ -328,6 +328,35 @@ let private setType: P<TypeX> =
         | None when hasDuplicates (List.choose fst elements) -> reject "3.8" p "A label is used more than once."
         | None -> preturn (TypeX(p, TSet(keys elements, rest)))
 
+/// The input of a function type, whose parameters can have names and can be left out [4.16].
+let private inputType: P<TypeX> =
+    let named = attempt (lowerName .>> sym ":")
+    let omissible = opt (sym "=" >>. wildcard) |>> Option.isSome
+    let parameter =
+        choice
+            [ pipe3 named typeSyntax omissible (fun name t optional -> (None, Some name, optional, t))
+              pipe3 (opt keyedName) typeSyntax omissible (fun label t optional -> (label, None, optional, t)) ]
+    let element = (sym ".." >>. typeSyntax |>> Choice2Of2) <|> (parameter |>> Choice1Of2)
+    position .>> sym "(" .>>. items ")" element
+    >>= fun (p, found) ->
+        let elements = found |> List.choose (function Choice1Of2 e -> Some e | _ -> None)
+        let rest = found |> List.tryPick (function Choice2Of2 t -> Some t | _ -> None)
+        let shaped =
+            found |> List.map (function Choice1Of2(label, _, _, t) -> Choice1Of2(label, t) | Choice2Of2 t -> Choice2Of2 t)
+        let names = elements |> List.choose (fun (label, name, _, _) -> Option.orElse name label)
+        match restError shaped with
+        | Some message -> reject "3.8" p message
+        | None when hasDuplicates names -> reject "3.8" p "A name or a label is used more than once."
+        | None when elements |> List.exists (fun (label, name, optional, _) -> optional && label.IsNone && name.IsNone) ->
+            reject "4.16" p "Only a parameter with a name or a label can be left out."
+        | None ->
+            let keyed = keys [ for label, name, optional, t in elements -> label, (name, optional, t) ]
+            if keyed |> List.forall (fun (_, (name, optional, _)) -> name.IsNone && not optional) then
+                preturn (TypeX(p, TSet([ for key, (_, _, t) in keyed -> key, t ], rest)))
+            else
+                let parameters = [ for key, (name, optional, t) in keyed -> key, name, optional, t ]
+                preturn (TypeX(p, TParameters(parameters, rest)))
+
 let private qualifier = attempt (lowerName .>> sym ".")
 
 /// [T, U] after a type or a function, on the same line.
@@ -382,7 +411,7 @@ arrowRef.Value <-
     let requirements = sym "<-" >>. sym "(" >>. items ")" requirement
     let output =
         (position .>> startsArrow .>>. arrow |>> fun (p, a) -> TypeX(p, TFn [ a ])) <|> union
-    pipe4 setType (opt requirements) (sym "->") output (fun input needs () output ->
+    pipe4 inputType (opt requirements) (sym "->") output (fun input needs () output ->
         let needs = defaultArg needs []
         { Input = input
           Needs = needs |> List.choose (function Choice1Of2 t -> Some t | _ -> None)
@@ -406,7 +435,13 @@ resultTypeRef.Value <- typeWith true
 
 /// The elements of a set pattern, after '(' and up to ')'. A branch also allows a guard.
 let private setPattern (p: Pos) (guard: P<Expr option>) : P<Pattern * Expr option> =
-    let element = opt keyedName .>>. pattern |>> Choice1Of2
+    // A name with a type can have a default, which the pattern takes when its key is not there [4.16].
+    let defaulted =
+        pipe2 pattern (opt (position .>> sym "=" .>>. expression)) (fun q value ->
+            match value with
+            | Some(at, e) -> Pattern(at, PDefault(q, e))
+            | None -> q)
+    let element = opt keyedName .>>. defaulted |>> Choice1Of2
     let collected =
         position
         >>= fun at ->

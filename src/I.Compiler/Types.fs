@@ -96,7 +96,20 @@ and Ty =
     | FunctionType of Var list * Signature list
     | TVar of Var
 
-and Signature = { Input: Ty; Needs: Need; Output: Ty }
+/// One branch of a function type. 'Input' is the set type with every key; 'Parameters' says which of its positions
+/// have names and which of its keys can be left out [4.16].
+and Signature =
+    { Input: Ty
+      Needs: Need
+      Output: Ty
+      Parameters: Parameter list }
+
+/// A key that a set can give by another route than the key itself.
+and Parameter =
+    { Key: Key
+      /// The name of a position.
+      Name: string option
+      Optional: bool }
 
 /// Services, sorted by definition, plus requirement parameters.
 and Need =
@@ -172,6 +185,38 @@ module TypeConstructors =
         | Variadic(keys, parts, element) -> from keys parts @ [ element ]
         | _ -> []
 
+    /// Places the keys of a set at the keys that a set pattern, or the input of a function type, takes [4.16]: a label
+    /// goes to the key that it is, or else to the position that it names, and the positions fill, in order, the
+    /// positions that are left. 'rest' takes further positions, and 'more' ignores what is not taken. Returns each key
+    /// of the set with the key that receives it, or None if the set is not taken.
+    let arrange (parameters: Parameter list) (wanted: Key list) (rest: bool) (more: bool) (given: Key list) =
+        let count = positionCount wanted
+        let named (label: string) =
+            if List.contains (KLab label) wanted then Some(KLab label)
+            else
+                parameters
+                |> List.tryPick (fun p ->
+                    match p.Key with
+                    | KPos i when i < count && p.Name = Some label -> Some p.Key
+                    | _ -> None)
+        let labels = [ for label in labelsOf given -> label, named label ]
+        let taken = set [ for _, target in labels do yield! Option.toList target ]
+        let free = [| for i in 0 .. count - 1 do if not (taken.Contains(KPos i)) then yield KPos i |]
+        let positions = positionCount given
+        let filled = [ for i in 0 .. positions - 1 -> if i < free.Length then Some free[i] elif rest then Some(KPos(count + i - free.Length)) else None ]
+        let received = Set.union taken (set [ for target in filled do yield! Option.toList target ])
+        let optional key = parameters |> List.exists (fun p -> p.Key = key && p.Optional)
+        let complete = wanted |> List.forall (fun key -> received.Contains key || optional key)
+        let ignored = List.exists Option.isNone filled || labels |> List.exists (snd >> Option.isNone)
+        if not complete || (ignored && not more) then None
+        else
+            Some(
+                [ for key in given ->
+                    match key with
+                    | KPos i -> key, filled[i]
+                    | KLab label -> key, labels |> List.find (fst >> (=) label) |> snd ]
+            )
+
     let rec typeVars (t: Ty) : Set<Var> =
         match t with
         | TVar v -> Set.singleton v
@@ -238,9 +283,61 @@ type Algebra(holds: string -> Ty -> bool) =
                 | _ -> acc) (needOf services kept)
 
     member x.SubstArrow m (a: Signature) =
-        { Input = x.Subst m a.Input
-          Needs = x.SubstNeed m a.Needs
-          Output = x.Subst m a.Output }
+        { a with
+            Input = x.Subst m a.Input
+            Needs = x.SubstNeed m a.Needs
+            Output = x.Subst m a.Output }
+
+    /// The set types, with the keys of 'given', of the sets like 'given' that a branch takes [4.16].
+    member x.Accepted(a: Signature, given: Ty) : Ty list =
+        match given with
+        | (Con _ | Variadic _) when not a.Parameters.IsEmpty ->
+            [ for input in x.Members a.Input do
+                  let wanted, further =
+                      match input with
+                      | Con(None, keys, _) -> Some keys, None
+                      | Variadic(keys, _, element) -> Some keys, Some element
+                      | _ -> None, None
+                  match wanted with
+                  | None -> ()
+                  | Some wanted ->
+                      // The types of the input at the keys of a set with these keys.
+                      let place (keys: Key list) =
+                          arrange a.Parameters wanted further.IsSome false keys
+                          |> Option.map (List.map (fun (_, target) -> typeAt target.Value input))
+                      match given with
+                      | Con(d, keys, _) ->
+                          if d.IsNone then
+                              yield! place keys |> Option.map (fun parts -> Con(None, keys, parts)) |> Option.toList
+                      | Variadic(keys, parts, element) ->
+                          // Above the number of keys of the input, every number of positions is placed alike.
+                          let top = max (positionCount wanted + 1) (positionCount keys)
+                          for count in positionCount keys .. top - 1 do
+                              let own, _ = expand keys parts element count
+                              yield! place own |> Option.map (fun parts -> Con(None, own, parts)) |> Option.toList
+                          match further with
+                          | Some other ->
+                              let own, _ = expand keys parts element top
+                              yield! place own |> Option.map (fun parts -> Variadic(own, parts, other)) |> Option.toList
+                          | None -> ()
+                      | _ -> () ]
+        | _ -> [ a.Input ]
+
+    /// The input of a branch as it takes sets with the keys of the members of 'given'.
+    member x.InputFor(a: Signature, given: Ty) : Ty =
+        if a.Parameters.IsEmpty then a.Input
+        else x.UnionOf(x.Members given |> List.collect (fun m -> x.Accepted(a, m)))
+
+    /// Whether a branch takes some value of 'given'.
+    member x.Takes(a: Signature, given: Ty) : bool =
+        x.Members given |> List.exists (fun m -> x.Accepted(a, m) |> List.exists (fun t -> x.Meets(t, m)))
+
+    /// Whether 'a' takes every name and every key left out that 'b' does.
+    member private _.Offers(a: Signature, b: Signature) =
+        b.Parameters
+        |> List.forall (fun p ->
+            a.Parameters
+            |> List.exists (fun q -> q.Key = p.Key && (p.Name.IsNone || q.Name = p.Name) && (not p.Optional || q.Optional)))
 
     /// Expands names and returns the members of a union [4.2].
     member x.Members(t: Ty) : Ty list =
@@ -439,9 +536,15 @@ type Algebra(holds: string -> Ty -> bool) =
         match g with
         | FunctionType(_, arrows) ->
             arrows |> List.forall (fun a ->
-                match x.ApplyIn(f, a.Input, trail) with
-                | Some(output, need) -> x.FitsIn(output, a.Output, trail) && x.NeedFitsIn(need, a.Needs, trail)
-                | None -> false)
+                // The names and the keys that can be left out are part of what 'g' promises [4.16].
+                (a.Parameters.IsEmpty
+                 || match f with
+                    | FunctionType(_, own) ->
+                        own |> List.forall (fun c -> not (x.Takes(c, a.Input)) || x.Offers(c, a))
+                    | _ -> false)
+                && match x.ApplyIn(f, a.Input, trail) with
+                   | Some(output, need) -> x.FitsIn(output, a.Output, trail) && x.NeedFitsIn(need, a.Needs, trail)
+                   | None -> false)
         | _ -> false
 
     /// Determines whether code that requires n can run where m is available [4.6].
@@ -578,7 +681,7 @@ type Algebra(holds: string -> Ty -> bool) =
     member x.JoinArrows(arrows: Signature list) : Signature list =
         let result = List<Signature>()
         for a in arrows do
-            match result.FindIndex(fun z -> z.Needs = a.Needs && z.Output = a.Output) with
+            match result.FindIndex(fun z -> z.Needs = a.Needs && z.Output = a.Output && z.Parameters = a.Parameters) with
             | -1 -> result.Add a
             | i -> result[i] <- { result[i] with Input = x.UnionOf [ result[i].Input; a.Input ] }
         List.ofSeq result
@@ -587,7 +690,7 @@ type Algebra(holds: string -> Ty -> bool) =
     /// gives at least what they give.
     member x.Simplify(arrows: Signature list) : Signature list =
         let subsumes (b: Signature) (a: Signature) =
-            x.Fits(a.Input, b.Input) && x.Fits(a.Output, b.Output) && x.NeedFits(a.Needs, b.Needs)
+            x.Fits(a.Input, b.Input) && x.Fits(a.Output, b.Output) && x.NeedFits(a.Needs, b.Needs) && x.Offers(b, a)
         let rec go (kept: Signature list) (rest: Signature list) =
             match rest with
             | [] -> List.rev kept
@@ -626,12 +729,23 @@ type Algebra(holds: string -> Ty -> bool) =
                         let bounds = Bounds(x, parameters, x.States(parameters, arrows))
                         let instances = arrows |> List.map bounds.Instantiate
                         for a in instances do
-                            if x.Meets(input, a.Input) then bounds.Flow(input, a.Input)
+                            for m in x.Members input do
+                                let taken = x.InputFor(a, m)
+                                if x.Meets(m, taken) then bounds.Flow(m, taken)
                         let solution = bounds.All()
                         instances |> List.map (x.SubstArrow solution)
-                if not (x.FitsIn(input, Union [ for a in arrows -> a.Input ], trail)) then None
+                let fits =
+                    if arrows |> List.forall (fun a -> a.Parameters.IsEmpty) then
+                        x.FitsIn(input, Union [ for a in arrows -> a.Input ], trail)
+                    else
+                        // Each branch takes a set by its own names and defaults.
+                        x.Members input
+                        |> List.forall (fun m ->
+                            x.IsEmpty m
+                            || x.FitsIn(m, Union [ for a in arrows do yield! x.Accepted(a, m) ], trail))
+                if not fits then None
                 else
-                    let chosen = arrows |> List.filter (fun a -> x.Meets(a.Input, input))
+                    let chosen = arrows |> List.filter (fun a -> x.Takes(a, input))
                     let need = chosen |> List.fold (fun acc a -> x.Merge(acc, a.Needs, None)) noNeed
                     Some(x.UnionOf [ for a in chosen -> a.Output ], need)
             | _ -> invalidArg "f" "The type is not a function type."
@@ -722,7 +836,7 @@ type Algebra(holds: string -> Ty -> bool) =
         | FunctionType(parameters, arrows) ->
             let arrow a =
                 let needs = if a.Needs = noNeed then "" else " <- " + x.ShowNeed a.Needs
-                x.Show a.Input + needs + " -> " + x.ShowIn(a.Output, false)
+                x.ShowInput a + needs + " -> " + x.ShowIn(a.Output, false)
             let text = arrows |> List.map arrow |> String.concat " & "
             let text =
                 if parameters.IsEmpty then text
@@ -730,6 +844,31 @@ type Algebra(holds: string -> Ty -> bool) =
                     let names = parameters |> List.map (fun v -> v.Name) |> String.concat ", "
                     $"[{names}]{text}"
             if top then text else "{ " + text + " }"
+
+    /// The input of a branch, with the names of its parameters and `= _` at each that can be left out.
+    member private x.ShowInput(a: Signature) : string =
+        let shown (keys: Key list) (parts: Ty list) =
+            List.map2 (fun key part ->
+                let parameter = a.Parameters |> List.tryFind (fun p -> p.Key = key)
+                let text =
+                    match key, parameter with
+                    | KLab label, _ -> $"{label} = {x.Show part}"
+                    | KPos _, Some { Name = Some name } -> $"{name} : {x.Show part}"
+                    | KPos _, _ -> x.Show part
+                match parameter with
+                | Some { Optional = true } -> text + " = _"
+                | _ -> text) keys parts
+        match a.Input with
+        | Con(None, keys, parts) when not a.Parameters.IsEmpty ->
+            let body = shown keys parts |> String.concat ", "
+            $"({body})"
+        | Variadic(keys, parts, rest) when not a.Parameters.IsEmpty ->
+            let positions, labels = List.splitAt (positionCount keys) (shown keys parts)
+            let body = positions @ [ $"..{x.ShowIn(rest, false)}" ] @ labels |> String.concat ", "
+            $"({body})"
+        | Union members when not a.Parameters.IsEmpty ->
+            members |> List.map (fun m -> x.ShowInput { a with Input = m }) |> String.concat " | "
+        | input -> x.Show input
 
     member x.ShowNeed(n: Need) : string =
         let services = [ for _, t in n.Services -> x.Show t ]
@@ -884,9 +1023,13 @@ and Bounds(algebra: Algebra, parameters: Var list, states: Set<Var>) =
                     if not parameters.IsEmpty then
                         let input = algebra.Subst (x.Known()) target.Input
                         match algebra.Apply(f, input) with
-                        | Some(output, need) when not (hasFlexible input) -> [ { Input = input; Needs = need; Output = output } ]
+                        | Some(output, need) when not (hasFlexible input) ->
+                            [ { Input = input; Needs = need; Output = output; Parameters = [] } ]
                         | _ -> []
-                    else arrows |> List.filter (fun a -> algebra.Meets(a.Input, target.Input))
+                    else
+                        [ for a in arrows do
+                              if algebra.Takes(a, target.Input) then
+                                  yield { a with Input = algebra.InputFor(a, target.Input) } ]
                 for c in candidates do
                     x.FlowIn(target.Input, c.Input, seen)
                     x.FlowIn(c.Output, target.Output, seen)

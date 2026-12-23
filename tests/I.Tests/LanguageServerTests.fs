@@ -84,7 +84,7 @@ let ``The language server answers in i code and in regions`` () =
             (nonNull (request "textDocument/hover" (at line character)).["contents"]).Value<string>("value") |> nonNull
         Assert.Contains("string s", hover 3 (find 3 "s.Length"))
         Assert.Contains("string", hover 5 (find 5 "text.To"))
-        Assert.Contains("twice : (Int) -> Int", hover 0 0)
+        Assert.Contains("twice : (n : Int) -> Int", hover 0 0)
 
         // From C# to the i definition that the region calls.
         let line (result: JToken) = int (string (nonNull (nonNull (nonNull result["range"]).["start"]).["line"]))

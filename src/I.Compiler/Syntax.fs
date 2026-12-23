@@ -80,6 +80,8 @@ and PatNode =
     /// The subpatterns, whether `..` ignores the other keys, and the name pattern of `..name`, which binds the other
     /// positions as an array.
     | PSet of (Key * Pattern) list * bool * Pattern option
+    /// A pattern with the value that it takes when its key is not there [4.16].
+    | PDefault of Pattern * Expr
 
 and TypeX = TypeX of Pos * TypeNode
 
@@ -89,6 +91,9 @@ and TypeNode =
     | TLiteral of Lit
     /// The elements, and the type T of `..T`: any number of further positions.
     | TSet of (Key * TypeX) list * TypeX option
+    /// The input of a function type that names parameters or leaves them out [4.16]: the key, the name, whether the
+    /// key can be left out, and the type of each parameter, and the type T of `..T`.
+    | TParameters of (Key * string option * bool * TypeX) list * TypeX option
     | TOr of TypeX list
     | TFn of Arrow list
     /// A type with parameters, `[A, B] T`. A name can stand for it, as for any type [4.2].
@@ -149,7 +154,8 @@ module Ast =
         match p with
         | PName n -> [ n ]
         | PAnn(Some n, _) -> [ n ]
-        | PCon(_, q) -> patNames q
+        | PCon(_, q)
+        | PDefault(q, _) -> patNames q
         | PSet(subs, _, rest) ->
             (subs |> List.collect (snd >> patNames)) @ (rest |> Option.map patNames |> Option.defaultValue [])
         | _ -> []
@@ -159,8 +165,17 @@ module Ast =
         match p with
         | PInsert e -> [ e ]
         | PCon(_, q) -> patInsertions q
+        | PDefault(q, _) -> patInsertions q
         | PSet(subs, _, rest) ->
             (subs |> List.collect (snd >> patInsertions)) @ (rest |> Option.map patInsertions |> Option.defaultValue [])
+        | _ -> []
+
+    /// Returns the default values of a pattern [4.16].
+    let rec patDefaults (Pattern(_, p)) : Expr list =
+        match p with
+        | PDefault(_, value) -> [ value ]
+        | PCon(_, q) -> patDefaults q
+        | PSet(subs, _, _) -> subs |> List.collect (snd >> patDefaults)
         | _ -> []
 
     /// Returns the direct subexpressions, without regard to scope.
@@ -173,9 +188,15 @@ module Ast =
         | Call(a, b)
         | Give(a, b) -> [ a; b ]
         | Fn(_, branches) ->
-            branches |> List.collect (fun b -> patInsertions b.Pat @ Option.toList b.Guard @ [ b.Body ])
+            branches
+            |> List.collect (fun b -> patInsertions b.Pat @ patDefaults b.Pat @ Option.toList b.Guard @ [ b.Body ])
         | Block(statements, last) ->
-            (statements |> List.choose (function Let(_, _, x) | Do(_, x) -> Some x | TypeDef _ -> None)) @ [ last ]
+            (statements
+             |> List.collect (function
+                 | Let(_, p, x) -> patDefaults p @ [ x ]
+                 | Do(_, x) -> [ x ]
+                 | TypeDef _ -> []))
+            @ [ last ]
         | Get(a, _)
         | Instantiate(a, _)
         | Quote a
@@ -199,6 +220,7 @@ module Ast =
                     // An insertion is evaluated outside the branch.
                     let acc = List.fold (go bound) acc (patInsertions b.Pat)
                     let inner = Set.union bound (Set.ofList (patNames b.Pat @ List.map fst b.Services))
+                    let acc = List.fold (go inner) acc (patDefaults b.Pat)
                     let acc = match b.Guard with Some g -> go inner acc g | None -> acc
                     go inner acc b.Body) acc
             | Block(statements, last) ->
@@ -211,7 +233,11 @@ module Ast =
                 let inner = Set.union bound (Set.ofList names)
                 let acc =
                     statements
-                    |> List.fold (fun acc s -> match s with Let(_, _, x) | Do(_, x) -> go inner acc x | TypeDef _ -> acc) acc
+                    |> List.fold (fun acc s ->
+                        match s with
+                        | Let(_, p, x) -> go inner (List.fold (go inner) acc (patDefaults p)) x
+                        | Do(_, x) -> go inner acc x
+                        | TypeDef _ -> acc) acc
                 go inner acc last
             | _ -> List.fold (go bound) acc (children e)
         go Set.empty Set.empty expression

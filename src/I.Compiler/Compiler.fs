@@ -311,7 +311,7 @@ let private weave
                                             | _ ->
                                                 checker.ForeignSignature(
                                                     "",
-                                                    FunctionType([], [ { Input = unitType; Needs = noNeed; Output = part } ]),
+                                                    FunctionType([], [ { Input = unitType; Needs = noNeed; Output = part; Parameters = [] } ]),
                                                     recordOf)
                                                 |> Option.map (fun s -> ForeignTypes.erased s.Result)
                                         clr |> Option.map (fun t -> name, t)

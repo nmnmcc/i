@@ -52,6 +52,62 @@ type SetValue(shape: Shape, fields: obj[]) =
     member _.Shape = shape
     member _.Fields = fields
 
+/// How a set pattern takes a set whose keys are not its own: by the names of its positions, and without the keys that
+/// have defaults [4.16].
+[<Sealed>]
+type Parameters(shape: Shape, names: string, optional: string, further: int) =
+    /// The name of each position, or an empty string.
+    let names = names.Split '\n'
+
+    /// The shape of the set that has exactly the keys of the pattern.
+    member _.Shape = shape
+
+    /// Returns the set with the keys of the pattern, with null at each key that is left out, or null if the pattern
+    /// does not take the value. 'further' is 1 if the pattern binds further positions, and 2 if it ignores what it
+    /// does not take.
+    member _.Arrange(value: obj) : obj | null =
+        match value with
+        | :? SetValue as d when d.Shape.ConstructorId = shape.ConstructorId ->
+            if d.Shape = shape then value
+            else
+                let count = shape.Positions
+                let fields: obj[] = Array.zeroCreate shape.Count
+                let mutable taken = true
+                for i in 0 .. d.Shape.Labels.Length - 1 do
+                    let label = d.Shape.Labels[i]
+                    let at =
+                        match shape.IndexOfLabel label with
+                        | -1 when count > 0 -> Array.IndexOf(names, label)
+                        | -1 -> -1
+                        | index -> count + index
+                    if at >= 0 then fields[at] <- d.Fields[d.Shape.Positions + i]
+                    elif further <> 2 then taken <- false
+                let extra = Collections.Generic.List<obj>()
+                let mutable next = 0
+                for i in 0 .. d.Shape.Positions - 1 do
+                    while next < count && not (isNull (box fields[next])) do next <- next + 1
+                    if next < count then fields[next] <- d.Fields[i]
+                    elif further = 1 then extra.Add d.Fields[i]
+                    elif further = 0 then taken <- false
+                for i in 0 .. fields.Length - 1 do
+                    if isNull (box fields[i]) && optional[i] <> '1' then taken <- false
+                if not taken then null
+                elif extra.Count = 0 then box (SetValue(shape, fields))
+                else
+                    let labels = String.Join("\n", shape.Labels)
+                    let longer = Shape.Get(shape.ConstructorId, shape.Name, count + extra.Count, labels)
+                    let positions = Array.append (Array.sub fields 0 count) (extra.ToArray())
+                    box (SetValue(longer, Array.append positions (Array.sub fields count shape.Labels.Length)))
+        | _ -> null
+
+    /// The argument of a function with the keys of its parameters.
+    member x.Take(value: SetValue) : SetValue =
+        if value.Shape = shape then value
+        else
+            match x.Arrange value with
+            | null -> raise (ProgramStoppedException "No branch of a function takes its argument.")
+            | arranged -> arranged :?> SetValue
+
 /// The services that are in scope, innermost first [5.2].
 [<Sealed; AllowNullLiteral>]
 type Services(constructorId: int, value: obj, next: Services) =

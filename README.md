@@ -15,6 +15,8 @@ main = () {
 
 - **Types are sets of values.** A literal is a type, so `"GET" | "POST"` is one, unions need no declaration, and
   missing cases are reported by name.
+- **A call passes one set**, by position or by name, and a parameter can have a default:
+  `connect = (host : String, port : Int = 80) { ... }` is called as `connect(port = 443, host = "example.com")`.
 - **Functions state what they need.** Dependencies, failures, and effects such as reading a file or the time are
   inferred and checked, so a test provides its own console, files, or clock. See [`std`](std#effects).
 - **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.

@@ -62,7 +62,7 @@ same = <A>(a : A) { a }
 a = (1, 2}
 == 3.6 ok Parentheses followed by a brace are a function
 f = (x : Int) { (x, x) }
-//: f : (Int) -> (Int, Int)
+//: f : (x : Int) -> (Int, Int)
 == 3.6 err=3.5 A parameter must be a pattern
 f = (1 + 2) { 3 }
 == 3.7 ok The three kinds of statement
@@ -260,7 +260,7 @@ f = (n : Int) {
 	#Box = (Int)
 	#Box(n) |> (#Box(m)) { m }
 }
-//: f : (Int) -> Int
+//: f : (n : Int) -> Int
 == 3.11 ok A function can be used before its definition
 a = () { b }
 b = 1
@@ -409,10 +409,10 @@ helper = (n : Int) { n * 2 }
 twice = (e : #Syntax) { `{ helper(~e) } }
 == 4.1 ok An empty element makes the whole set type empty
 f = (n : Int) { (n, panic("x")) }
-//: f : (Int) -> Never
+//: f : (n : Int) -> Never
 == 4.1 ok A smaller type is absorbed by a larger one
 f = (b : Bool, o : Option[Int]) { b |> (#True()) { o } & (#False()) { #Some(1) } }
-//: f : (Bool, Option[Int]) -> Option[Int]
+//: f : (b : Bool, o : Option[Int]) -> Option[Int]
 == 4.1 err=4.12 A string is not an integer
 a : Int = "s"
 == 4.1 ok Every value is in 'Any'
@@ -444,7 +444,7 @@ f : (Any) -> Int =
 	& ((a, b)) { 2 }
 	& (_) { 3 }
 g = (x : Any) { x |> (#Box(v)) { v } & ((a, ..rest)) { rest } & (_) { "none" } }
-//: g : (Any) -> Any
+//: g : (x : Any) -> Any
 == 4.8 err A function type cannot be tested at run time
 f : (Any) -> Int = (g : (Int) -> Int) { g(1) } & (_) { 0 }
 == 4.8 err A type argument that a function takes cannot be tested
@@ -571,7 +571,7 @@ Even = () | (Int, Odd)
 f = (x : L) -> Odd | () { x }
 == 4.4 ok Different constructors are always separable
 f = (x : Int | String) { x |> (n : Int) { n } & (s : String) { 0 } }
-//: f : (Int | String) -> Int
+//: f : (x : Int | String) -> Int
 == 4.4 err=4.8 A .NET type that can hold a number is not separable from it
 Object = System.Object
 f = (n : Int) { 1 } & (o : Object) { 2 }
@@ -589,7 +589,7 @@ b = f("x")
 c = (x : Int | String) { f(x) }
 //: a : Int
 //: b : String
-//: c : (Int | String) -> Int | String
+//: c : (x : Int | String) -> Int | String
 == 4.5 err=4.7 The input cannot be reversed
 f : (Option[Int]) -> Int = (o : #Some[Int]) { 1 }
 == 4.5 err An argument is missing
@@ -603,10 +603,10 @@ a = 1 + 1.5
 == 4.6 ok Requirements propagate upward automatically
 now = () <- (c : #Timer) { c.now() }
 later = (n : Int) { now() + n }
-//: later : (Int) <- (#Timer) -> Int
+//: later : (n : Int) <- (#Timer) -> Int
 == 4.6 ok Two kinds of failure combine
 f = (n : Int) { n < 0 |> (#True()) { raise("neg") } & (#False()) { raise(n) } }
-//: f : (Int) <- (#Fail["neg" | Int]) -> Never
+//: f : (n : Int) <- (#Fail["neg" | Int]) -> Never
 == 4.6 ok A function with requirements can declare more, but not fewer
 f : () <- (#Timer) -> Int = () { 1 }
 == 4.6 err=4.12 A requirement is missing from the type
@@ -622,7 +622,7 @@ x = () { run(now, now) }
 f = (o : Option[Option[Int]]) {
 	o |> (#Some(#Some(n))) { n } & (#None()) { 0 } & (rest) { rest }
 }
-//: f : (Option[Option[Int]]) -> Int | #Some[#None]
+//: f : (o : Option[Option[Int]]) -> Int | #Some[#None]
 == 4.7 err A case is missing
 f = (o : Option[Option[Int]]) { o |> (#Some(#Some(n))) { n } & (#None()) { 0 } }
 == 4.7 err Only one number is handled
@@ -651,13 +651,13 @@ f : (E, E, E, E, E, E) -> Int =
 	(_, _, _, _, _, _) { 0 - 1 }
 == 4.8 ok A name receives only the values that can reach it
 f = (p : (Int, #True) | (String, #False)) { p |> ((n, #True())) { n } & ((s, #False())) { s } }
-//: f : ((Int, #True) | (String, #False)) -> Int | String
+//: f : (p : (Int, #True) | (String, #False)) -> Int | String
 == 4.8 ok If several branches of a type match, all of them count
 f = (x : #Some[Int] | #Some[String]) { x |> (#Some(v)) { v } }
-//: f : (#Some[Int] | #Some[String]) -> Int | String
+//: f : (x : #Some[Int] | #Some[String]) -> Int | String
 == 4.12 ok An earlier branch can match first, so its result counts too
 f = (0) { "zero" } & (n : Int) { n }
-//: f : (Int) -> "zero" | Int
+//: f : (n : Int) -> "zero" | Int
 == 4.8 ok Other keys are ignored
 #P = (name = String, age = Int)
 f = (#P(age = n, ..)) { n }
@@ -712,7 +712,7 @@ some = #Some[Int](1)
 run = [A, N](f : () <- (..N) -> A) { f() }
 r = run[Int, ()](() { 1 })
 //: x : Int
-//: s : (String) -> String
+//: s : (a : String) -> String
 //: y : Int
 //: z : String
 //: texts : Array[String]
@@ -747,15 +747,15 @@ fact = (0) { 1 } & (n : Int) { n * fact(n - 1) }
 even = (0) { #True() } & (n : Int) { odd(n - 1) }
 odd = (0) { #False() } & (n : Int) { even(n - 1) }
 wait = (n : Int) <- (c : #Timer) { c.now() > n |> (#True()) { n } & (#False()) { wait(n) } }
-//: fact : (Int) -> Int
-//: even : (Int) -> Bool
-//: wait : (Int) <- (#Timer) -> Int
+//: fact : (n : Int) -> Int
+//: even : (n : Int) -> Bool
+//: wait : (n : Int) <- (#Timer) -> Int
 == 4.11 ok Writing the result type is enough
 Nest = #End | #Deep
 #End = ()
 #Deep = (Nest)
 nest = (n : Int) -> Nest { n == 0 |> (#True()) { #End() } & (#False()) { #Deep(nest(n - 1)) } }
-//: nest : (Int) -> Nest
+//: nest : (n : Int) -> Nest
 == 4.11 err The type grows without bound
 grow = (n : Int) { n == 0 |> (#True()) { 0 } & (#False()) { arrays.of(grow(n - 1)) } }
 == 4.11 ok A type parameter whose first estimate grows
@@ -765,7 +765,7 @@ last = arrays.fold(arrays.of(1, 2), #None(), (_, x) { #Some(x) })
 a : Option[Int] = #Some(1)
 f = (n : Int) -> Int | String { n }
 //: a : Option[Int]
-//: f : (Int) -> Int | String
+//: f : (n : Int) -> Int | String
 == 4.12 err The result does not match
 f = (n : Int) -> String { n }
 == 4.12 err An unused result
@@ -781,7 +781,7 @@ x = h.pos.0
 #A = (k = Int)
 #B = (k = String, z = Int)
 f = (x : #A | #B) { x.k }
-//: f : (#A | #B) -> Int | String
+//: f : (x : #A | #B) -> Int | String
 == 4.13 err One possibility lacks the key
 f = (x : Option[(Int)]) { x.0 }
 == 4.13 err The value is not a set
@@ -796,7 +796,7 @@ s = catch(() { now() < 3 |> (#True()) { raise(1) } & (#False()) { "ok" } }) <- (
 //: s : #Ok["ok"] | #Error[1]
 == 4.14 ok Some services are provided, and the others propagate
 f = (g : () <- (#Timer, #Fail[String]) -> Int) { catch(g) }
-//: f : (() <- (#Timer, #Fail[String]) -> Int) <- (#Timer) -> #Ok[Int] | #Error[String]
+//: f : (g : () <- (#Timer, #Fail[String]) -> Int) <- (#Timer) -> #Ok[Int] | #Error[String]
 == 4.14 err The provided value does not fit
 f = () { raise("x") }
 a = f() <- (#Fail(raise = (n : Int) { panic("no") }))
@@ -1231,3 +1231,98 @@ same : (Builder) -> System.Text.StringBuilder = keep
 
 == 6.3 err=6.3 A .NET type must exist
 missing = (b : No.Such.Type) { b }
+== 4.16 ok A value can be given by the name of its position, and a default can be left out
+connect = (host : String, port : Int = 80, secure : Bool = port == 443) { (host, port, secure) }
+expect = (#True()) { () } & (#False()) { panic("wrong") }
+//: connect : (host : String, port : Int = _, secure : Bool = _) -> (String, Int, Bool)
+main = () {
+    expect(connect("a") == ("a", 80, #False()))
+    expect(connect(port = 443, host = "a") == ("a", 443, #True()))
+    expect(connect("a", secure = #True()) == ("a", 80, #True()))
+    args = (port = 8080, host = "b")
+    expect(connect(..args) == ("b", 8080, #False()))
+    other = connect
+    expect(other(port = 1, host = "c") == ("c", 1, #False()))
+}
+== 4.16 ok The branch that a call reaches does not depend on how it gives its arguments
+fact = (0) { 1 } & (n : Int) { n * fact(n - 1) }
+pick = (a : Int, b : Int = 10) { a + b } & (a : String, b : Int) { b }
+expect = (#True()) { () } & (#False()) { panic("wrong") }
+main = () {
+    expect(fact(n = 0) == 1)
+    expect(fact(n = 5) == 120)
+    expect(pick(1) == 11)
+    expect(pick(b = 2, a = 1) == 3)
+    expect(pick("x", 3) == 3)
+    expect(pick(b = 4, a = "x") == 4)
+}
+== 4.16 ok Set patterns take values by name, also in bindings and constructors
+#Point = (x = Int, y = Int)
+difference = (#Point(x, y)) { x - y }
+expect = (#True()) { () } & (#False()) { panic("wrong") }
+(a, b) = (b = 2, a = 1)
+(c : Int, d : Int = c * 10) = (4,)
+main = () {
+    expect((a, b) == (1, 2))
+    expect((c, d) == (4, 40))
+    expect(difference(#Point(y = 1, x = 5)) == 4)
+    expect({ (key = "k", n = 2) |> ((key, n)) { key } } == "k")
+}
+== 4.16 ok A default is computed only when the value is left out, and its needs are the branch's needs
+now = (at : Int = clock.now()) <- (clock : #Timer) { at }
+given = () { now(3) }
+expect = (#True()) { () } & (#False()) { panic("wrong") }
+//: now : (at : Int = _) <- (#Timer) -> Int
+main = () {
+    expect({ given() <- (#Timer(now = () { panic("not needed") })) } == 3)
+    expect({ now() <- (#Timer(now = () { 7 })) } == 7)
+}
+== 4.16 ok A function with names and defaults fits a function type without them
+add = (a : Int, b : Int = 1) { a + b }
+once : (Int) -> Int = add
+apply = (f : (b : Int) -> Int) { f(b = 2) }
+twice = (b : Int) { b * 2 }
+x = (once(1), apply(twice))
+== 4.16 ok A generic function can have names and defaults
+second = [T](first : T, other : T = first) { other }
+x = second("a")
+y = second(other = 2, first = 1)
+//: x : "a"
+//: y : 1 | 2
+== 4.16 err A default follows a name without a type
+f = (a : Int, _ : Int = 2) { a }
+== 4.16 err A default does not fit the type of its name
+f = (a : Int = "one") { a }
+== 4.16 err Only a parameter with a name or a label can be left out
+F = (Int = _) -> Int
+== 4.16 err A constructor pattern has no defaults
+#P = (Int)
+f = (#P(a : Int = 1)) { a }
+== 4.16 err A written type promises a name that no branch binds
+f : (n : Int) -> Int = (m) { m }
+== 4.16 err A written type lets an argument be left out that a branch needs
+f : (n : Int = _) -> Int = (n) { n }
+== 4.16 err=4.12 A function without names does not fit a type with names
+plain : (Int) -> Int = (a) { a }
+named : (a : Int) -> Int = plain
+== 4.16 err=4.5 A position that has two names has none
+f = (a : Int, b : Int) { a } & (c : String, d : String) { 0 }
+x = f(c = "x", d = "y")
+== 4.16 err=4.5 Only an argument with a default can be left out
+f = (a : Int, b : Int = 1) { a + b }
+x = f(b = 2)
+== 6.4 ok The arguments of a function of a region can be given by the names of its parameters
+--- C#
+public static string Label(string first_name, long count) => $"{first_name}:{count}";
+public static string Join(string separator, params string[] parts) => string.Join(separator, parts);
+--- i
+expect = (#True()) { () } & (#False()) { panic("wrong") }
+//: label : (first_name : String, count : Int) -> String
+main = () {
+    expect(label(count = 2, first_name = "a") == "a:2")
+    expect(label("b", 3) == "b:3")
+    other = label
+    expect(other(count = 1, first_name = "c") == "c:1")
+    expect(join(separator = "+", "x", "y") == "x+y")
+    expect(join("x", "y", separator = "+") == "x+y")
+}

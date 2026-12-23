@@ -32,7 +32,7 @@ type private Loc =
 /// What the emitter knows about the value of a name, so that a call needs no function value.
 type private Known =
     /// A method of a definition. The method of a closure needs the closure, which is the value of the name.
-    | Method of arity: int * method': MethodBuilder * closure: TypeBuilder option
+    | Method of arity: int * method': MethodBuilder * closure: TypeBuilder option * parameters: I.Compiler.Parameter list
     /// A method of a region with a 'params' array: the fixed arguments, and then the others as one array.
     | Params of fixedCount: int * method': MethodBuilder * closure: TypeBuilder option
     | Construct of shape: FieldBuilder * arity: int
@@ -112,6 +112,8 @@ type private Emitter
     let programType = moduleBuilder.DefineType("$Program", staticClass)
     let types = List<TypeBuilder>()
     let shapes = Dictionary<struct (int * string * int * string), FieldBuilder>()
+    /// How the set patterns that take names or have defaults take a set.
+    let plans = Dictionary<struct (FieldBuilder * string * string * int), FieldBuilder>()
     /// A set without elements is immutable, so there is one value of each such shape.
     let empties = Dictionary<FieldBuilder, FieldBuilder>(HashIdentity.Reference)
     let tests = Dictionary<struct (Ty * Ty), MethodBuilder>()
@@ -149,6 +151,30 @@ type private Emitter
         | _ ->
             let f = shapesType.DefineField($"S{shapes.Count}", typeof<Shape>, FieldAttributes.Public ||| FieldAttributes.Static)
             shapes[key] <- f
+            f
+
+    /// The field that holds how a pattern with these keys takes a set [4.16]. 'optional' are the keys that can be left
+    /// out, and 'further' is 1 for '..name' and 2 for '..'.
+    let plan (d: Def option) (keys: Key list) (parameters: I.Compiler.Parameter list) (optional: Set<Key>) (further: int) =
+        let shapeField = shape d keys
+        let ordered = List.sort keys
+        let names =
+            [ for key in ordered do
+                  match key with
+                  | KPos _ ->
+                      yield
+                          parameters
+                          |> List.tryPick (fun p -> if p.Key = key then p.Name else None)
+                          |> Option.defaultValue ""
+                  | KLab _ -> () ]
+            |> String.concat "\n"
+        let optional = String [| for key in ordered -> if optional.Contains key then '1' else '0' |]
+        let id = struct (shapeField, names, optional, further)
+        match plans.TryGetValue id with
+        | true, f -> f
+        | _ ->
+            let f = shapesType.DefineField($"P{plans.Count}", typeof<Parameters>, FieldAttributes.Public ||| FieldAttributes.Static)
+            plans[id] <- f
             f
 
     let ldint (il: ILGenerator) (n: int) = il.Emit(OpCodes.Ldc_I4, n)
@@ -464,8 +490,9 @@ type private Emitter
 
     // ---- patterns ----
 
-    /// Jumps to fail if the value does not match. Returns the context with the bound names.
-    let rec matchPattern (ctx: Ctx) (p: Pat) (value: Loc) (fail: Label) : Ctx =
+    /// Jumps to fail if the value does not match. Returns the context with the bound names. A default is added to
+    /// 'defaults' with the place of its value and the names that are bound before it.
+    let rec matchPattern (ctx: Ctx) (p: Pat) (value: Loc) (fail: Label) (defaults: List<Loc * Expr * Ctx>) : Ctx =
         let il = ctx.IL
         let bind (n: string) =
             match value with
@@ -495,43 +522,77 @@ type private Emitter
         | Fields(d, subs, more, rest) ->
             let keys = List.map fst subs
             let labels = keys |> List.choose (function KLab l -> Some l | _ -> None) |> String.concat "\n"
-            if rest.IsSome && not more then
+            // A set that does not have the keys of the pattern can still give them by name, or leave them to defaults.
+            let taken =
+                if p.Parameters.IsEmpty then None
+                else
+                    let optional = set [ for q in p.Parameters do if q.Optional then q.Key ]
+                    let further = if more then 2 elif rest.IsSome then 1 else 0
+                    Some(plan d keys p.Parameters optional further)
+            let value, arranged =
+                match taken with
+                | Some _ ->
+                    let slot = il.DeclareLocal typeof<obj>
+                    load ctx value
+                    il.Emit(OpCodes.Stloc, slot)
+                    Local slot, il.DefineLabel()
+                | None -> value, fail
+            // Where to go if the set does not have the keys of the pattern.
+            let other = if taken.IsSome then il.DefineLabel() else fail
+            match taken with
+            // '..' ignores other keys, which can be names of positions, so the set is always arranged.
+            | Some _ when more -> il.Emit(OpCodes.Br, other)
+            | _ when rest.IsSome && not more ->
                 load ctx value
                 ldint il (positionCount keys)
                 il.Emit(OpCodes.Ldstr, labels)
                 ldint il 0
                 il.Emit(OpCodes.Call, op "IsSet")
-                il.Emit(OpCodes.Brfalse, fail)
-            elif more then
+                il.Emit(OpCodes.Brfalse, other)
+            | _ when more ->
                 load ctx value
                 ldint il (constructorId d)
                 ldint il (positionCount keys)
                 il.Emit(OpCodes.Ldstr, labels)
                 il.Emit(OpCodes.Call, op "HasKeys")
-                il.Emit(OpCodes.Brfalse, fail)
-            else
+                il.Emit(OpCodes.Brfalse, other)
+            | _ ->
                 load ctx value
                 il.Emit(OpCodes.Isinst, typeof<SetValue>)
-                il.Emit(OpCodes.Brfalse, fail)
+                il.Emit(OpCodes.Brfalse, other)
                 load ctx value
                 castSet il
                 il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Shape")
                 il.Emit(OpCodes.Ldsfld, shape d keys)
-                il.Emit(OpCodes.Bne_Un, fail)
+                il.Emit(OpCodes.Bne_Un, other)
+            match taken with
+            | Some field ->
+                il.Emit(OpCodes.Br, arranged)
+                il.MarkLabel other
+                il.Emit(OpCodes.Ldsfld, field)
+                load ctx value
+                il.Emit(OpCodes.Callvirt, Member.method' typeof<Parameters> "Arrange")
+                save ctx value
+                load ctx value
+                il.Emit(OpCodes.Brfalse, fail)
+                il.MarkLabel arranged
+            | None -> ()
+            let element (ctx: Ctx) (k: Key) =
+                load ctx value
+                match k with
+                | KPos i ->
+                    ldint il i
+                    il.Emit(OpCodes.Call, op "Position")
+                | KLab l ->
+                    il.Emit(OpCodes.Ldstr, l)
+                    il.Emit(OpCodes.Call, op "Label")
+                store ctx typeof<obj>
             let ctx =
                 subs |> List.fold (fun ctx (k, q) ->
-                    match q.Shape with
-                    | Wildcard -> ctx
-                    | _ ->
-                        load ctx value
-                        match k with
-                        | KPos i ->
-                            ldint il i
-                            il.Emit(OpCodes.Call, op "Position")
-                        | KLab l ->
-                            il.Emit(OpCodes.Ldstr, l)
-                            il.Emit(OpCodes.Call, op "Label")
-                        matchPattern ctx q (store ctx typeof<obj>) fail) ctx
+                    match q.Default, q.Shape with
+                    | None, Wildcard -> ctx
+                    | None, _ -> matchPattern ctx q (element ctx k) fail defaults
+                    | Some value, _ -> matchDefaulted ctx q (element ctx k) value fail defaults) ctx
             match rest with
             | None
             | Some { Shape = Wildcard } -> ctx
@@ -557,6 +618,17 @@ type private Emitter
                     | Some n -> bind n
                     | None -> ctx
                 | _ -> failwith "The pattern of the further elements is not a name."
+
+    /// Matches a name that has a default. The value is null if the set does not have the key.
+    and matchDefaulted (ctx: Ctx) (p: Pat) (value: Loc) (fallback: Expr) (fail: Label) (defaults: List<Loc * Expr * Ctx>) =
+        let il = ctx.IL
+        let absent = il.DefineLabel()
+        load ctx value
+        il.Emit(OpCodes.Brfalse, absent)
+        let bound = matchPattern ctx p value fail defaults
+        il.MarkLabel absent
+        defaults.Add((value, fallback, ctx))
+        bound
 
     let throwNoMatch (il: ILGenerator) =
         il.Emit(OpCodes.Call, op "NoMatch")
@@ -584,11 +656,46 @@ type private Emitter
         | Let(_, pattern, _) -> List.head (Ast.patNames pattern)
         | _ -> failwith "The statement is not a definition."
 
+    /// The names of the positions of a function, and the positions that have defaults [4.16].
+    let parametersOf (source: Expr) (arity: int) : I.Compiler.Parameter list =
+        match source with
+        | Expr(_, Fn(_, branches)) -> [ for branch in branches do yield! facts.Patterns[branch.Pat].Parameters ]
+        | Expr(_, External _) ->
+            // The method of a region names its parameters. A 'params' array takes the further positions.
+            let m = facts.Externs[source]
+            let declared = m.Method.GetParameters()
+            [ for i in 0 .. (if m.Variadic then arity - 1 else arity) - 1 ->
+                  { Key = KPos i
+                    Name = Some(Names.fromDotNet (nonNull declared[i].Name))
+                    Optional = false } ]
+        | _ -> []
+
     let known (shell: Shell) =
         shell.Direct
         |> Option.map (fun (arity, method') ->
             let closure = if shell.Static then None else Some shell.Class
-            if shell.Variadic then Params(arity - 1, method', closure) else Method(arity, method', closure))
+            if shell.Variadic then Params(arity - 1, method', closure)
+            else Method(arity, method', closure, parametersOf shell.Source arity))
+
+    /// The position that each item of a call takes in a function with these parameters, or None if the call does not
+    /// show it.
+    let placement (parameters: I.Compiler.Parameter list) (arity: int) (items: Item list) : int list option =
+        if parameters.IsEmpty || items |> List.exists (function Spread _ -> true | _ -> false) then None
+        else
+            let keys, _ =
+                items
+                |> List.mapFold (fun position item ->
+                    match item with
+                    | Field(label, _) -> KLab label, position
+                    | _ -> KPos position, position + 1) 0
+            let wanted = [ for i in 0 .. arity - 1 -> KPos i ]
+            arrange parameters wanted false false (List.sort keys)
+            |> Option.map (fun placed ->
+                let targets = Map.ofList placed
+                [ for key in keys ->
+                      match targets[key] with
+                      | Some(KPos i) -> i
+                      | _ -> failwith "A function without a rest takes each argument at a position." ])
 
     // ---- expressions ----
 
@@ -688,12 +795,12 @@ type private Emitter
             // A place where the JIT can relate the return address to the statement of the call, for stack traces.
             if not tail then il.Emit OpCodes.Nop
             finish ()
-        match target, arguments with
-        | Some({ Known = Some(Method(arity, method', closure)) } as binding), Some arguments when arguments.Length = arity ->
+        /// Calls the method that takes the arguments separately. 'push' loads them.
+        let direct (binding: Binding) (arity: int) (method': MethodBuilder) (closure: TypeBuilder option) (push: unit -> unit) =
             match ctx.Frame with
             // A tail call of a function to itself assigns the parameters and jumps, so it is a loop.
             | Some frame when tail && obj.ReferenceEquals(frame.Method, method') ->
-                Array.iter value arguments
+                push ()
                 load ctx ctx.Services
                 for i in arity .. -1 .. 0 do il.Emit(OpCodes.Starg, int16 (frame.First + i))
                 il.Emit(OpCodes.Br, frame.Start)
@@ -701,9 +808,33 @@ type private Emitter
                 closure |> Option.iter (fun t ->
                     load ctx binding.Loc
                     il.Emit(OpCodes.Castclass, t))
-                Array.iter value arguments
+                push ()
                 load ctx ctx.Services
                 call OpCodes.Call method'
+        let placed =
+            match target, arguments with
+            | Some { Known = Some(Method(arity, _, _, _)) }, Some arguments when arguments.Length = arity -> None
+            | Some { Known = Some(Method(arity, _, _, parameters)) }, _ -> placement parameters arity items
+            | _ -> None
+        match target, arguments with
+        | Some({ Known = Some(Method(arity, method', closure, _)) } as binding), Some arguments when arguments.Length = arity ->
+            direct binding arity method' closure (fun () -> Array.iter value arguments)
+        | Some({ Known = Some(Method(arity, method', closure, _)) } as binding), _ when placed.IsSome ->
+            // The arguments are computed in the order in which they are written. A position without one is null, and
+            // the function computes its default.
+            let slots: Loc option[] = Array.create arity None
+            for position, item in List.zip placed.Value items do
+                match item with
+                | Elem a
+                | Field(_, a) ->
+                    value a
+                    slots[position] <- Some(store ctx typeof<obj>)
+                | Spread _ -> failwith "A call with a spread value is made through its set."
+            direct binding arity method' closure (fun () ->
+                for slot in slots do
+                    match slot with
+                    | Some slot -> load ctx slot
+                    | None -> il.Emit OpCodes.Ldnull)
         | Some({ Known = Some(Params(fixedCount, method', closure)) } as binding), Some arguments when arguments.Length >= fixedCount ->
             closure |> Option.iter (fun t ->
                 load ctx binding.Loc
@@ -778,18 +909,38 @@ type private Emitter
             let keys () = [ for i in 0 .. positions.Length - 1 -> KPos i ] @ [ for l, _ in labels -> KLab l ]
             newSet ctx (shapeOr keys) stored.Length (fun i -> load ctx stored[i])
 
+    /// Computes the defaults of the keys that the set did not have.
+    member private x.EmitDefaults(defaults: seq<Loc * Expr * Ctx>) =
+        for value, fallback, before in defaults do
+            let il = before.IL
+            let present = il.DefineLabel()
+            load before value
+            il.Emit(OpCodes.Brtrue, present)
+            x.Emit(before, false, fallback)
+            save before value
+            il.MarkLabel present
+
     /// Tries each branch in order. 'start' matches the pattern of a branch and returns its context.
-    member private x.EmitBranches(ctx: Ctx, tail: bool, branches: Branch list, start: Pat -> Label -> Ctx) =
+    member private x.EmitBranches
+        (ctx: Ctx, tail: bool, branches: Branch list, start: Pat -> Label -> List<Loc * Expr * Ctx> -> Ctx)
+        =
         let il = ctx.IL
         let finished = il.DefineLabel()
         for branch in branches do
             let next = il.DefineLabel()
-            let mutable inner = start facts.Patterns[branch.Pat] next
-            for n, definition in facts.Services[branch] do
-                load ctx ctx.Services
-                ldint il (constructorId (Some definition))
-                il.Emit(OpCodes.Call, Member.method' typeof<Services> "Find")
-                inner <- { inner with Locals = inner.Locals.Add(n, { Loc = store ctx typeof<obj>; Known = None }) }
+            let defaults = List<Loc * Expr * Ctx>()
+            let mutable inner = start facts.Patterns[branch.Pat] next defaults
+            // Services are looked for only once the pattern has matched: another branch can do without them.
+            let services =
+                [ for n, definition in facts.Services[branch] do
+                      load ctx ctx.Services
+                      ldint il (constructorId (Some definition))
+                      il.Emit(OpCodes.Call, Member.method' typeof<Services> "Find")
+                      yield n, { Loc = store ctx typeof<obj>; Known = None } ]
+            let provide (ctx: Ctx) =
+                { ctx with Locals = services |> List.fold (fun locals (n, binding) -> Map.add n binding locals) ctx.Locals }
+            x.EmitDefaults [ for value, fallback, before in defaults -> value, fallback, provide before ]
+            inner <- provide inner
             match branch.Guard with
             | Some guard ->
                 mark inner (Ast.exprPos guard)
@@ -805,10 +956,29 @@ type private Emitter
 
     /// Matches branches that take positional arguments against the locations of those arguments.
     member private x.EmitPositional(ctx: Ctx, tail: bool, branches: Branch list, values: Loc[]) =
-        x.EmitBranches(ctx, tail, branches, fun p fail ->
+        // A position that some branch has a default for can be left out, so it is null in the other branches.
+        let omissible =
+            set [ for branch in branches do
+                      for q in facts.Patterns[branch.Pat].Parameters do
+                          if q.Optional then q.Key ]
+        x.EmitBranches(ctx, tail, branches, fun p fail defaults ->
             match p.Shape with
             | Fields(_, subs, _, _) ->
-                subs |> List.indexed |> List.fold (fun c (i, (_, q)) -> matchPattern c q values[i] fail) ctx
+                subs
+                |> List.indexed
+                |> List.fold (fun c (i, (key, q)) ->
+                    match q.Default with
+                    | Some value ->
+                        // The default takes the place of the argument, which the method does not use again.
+                        let slot = c.IL.DeclareLocal typeof<obj>
+                        load c values[i]
+                        c.IL.Emit(OpCodes.Stloc, slot)
+                        matchDefaulted c q (Local slot) value fail defaults
+                    | None ->
+                        if omissible.Contains key then
+                            load c values[i]
+                            c.IL.Emit(OpCodes.Brfalse, fail)
+                        matchPattern c q values[i] fail defaults) ctx
             | _ -> failwith "A branch has no set pattern.")
 
     /// A call of a function that is written in place needs no closure.
@@ -828,7 +998,7 @@ type private Emitter
         | _ ->
             x.Emit(ctx, false, argument)
             let value = store ctx typeof<obj>
-            x.EmitBranches(ctx, tail, branches, fun p fail -> matchPattern ctx p value fail)
+            x.EmitBranches(ctx, tail, branches, fun p fail defaults -> matchPattern ctx p value fail defaults)
 
     // ---- function definitions ----
 
@@ -875,11 +1045,14 @@ type private Emitter
         ctx.IL.Emit(OpCodes.Newobj, shell.Constructor)
 
     /// 'Invoke' of a 'params' method: the fixed arguments, and the further positions of the set as an array.
-    member private _.Collect(shell: Shell, arity: int, direct: MethodBuilder) =
+    member private x.Collect(shell: Shell, arity: int, direct: MethodBuilder) =
         let il = shell.Invoke.GetILGenerator()
+        let argument = il.DeclareLocal typeof<SetValue>
+        x.Taken(il, x.Plan(shell.Source, arity))
+        il.Emit(OpCodes.Stloc, argument)
         if not shell.Static then il.Emit OpCodes.Ldarg_0
         for i in 0 .. arity - 1 do
-            il.Emit OpCodes.Ldarg_1
+            il.Emit(OpCodes.Ldloc, argument)
             ldint il i
             il.Emit(OpCodes.Call, op (if i < arity - 1 then "Position" else "ArrayFrom"))
         il.Emit OpCodes.Ldarg_2
@@ -887,8 +1060,30 @@ type private Emitter
         il.Emit(OpCodes.Call, direct)
         il.Emit OpCodes.Ret
 
+    /// How 'Invoke' takes its set, if the positions have names or can be left out [4.16].
+    member private _.Plan(source: Expr, arity: int) : FieldBuilder option =
+        let parameters = parametersOf source arity
+        if parameters.IsEmpty then None
+        else
+            let variadic =
+                match source with
+                | Expr(_, External _) -> facts.Externs[source].Variadic
+                | _ -> false
+            let keys = [ for i in 0 .. (if variadic then arity - 1 else arity) - 1 -> KPos i ]
+            let optional = set [ for p in parameters do if p.Optional then p.Key ]
+            Some(plan None keys parameters optional (if variadic then 1 else 0))
+
+    /// Loads the argument of 'Invoke' with the keys of the parameters.
+    member private _.Taken(il: ILGenerator, plan: FieldBuilder option) =
+        match plan with
+        | Some field ->
+            il.Emit(OpCodes.Ldsfld, field)
+            il.Emit OpCodes.Ldarg_1
+            il.Emit(OpCodes.Callvirt, Member.method' typeof<Parameters> "Take")
+        | None -> il.Emit OpCodes.Ldarg_1
+
     /// The methods of 'Function' forward to the method that takes the arguments separately.
-    member private _.Forward(shell: Shell, arity: int, direct: MethodBuilder) =
+    member private x.Forward(shell: Shell, arity: int, direct: MethodBuilder) =
         let forward (il: ILGenerator) (argument: int -> unit) (services: int) =
             if not shell.Static then il.Emit OpCodes.Ldarg_0
             for i in 0 .. arity - 1 do argument i
@@ -897,9 +1092,12 @@ type private Emitter
             il.Emit(OpCodes.Call, direct)
             il.Emit OpCodes.Ret
         let il = shell.Invoke.GetILGenerator()
+        let values = il.DeclareLocal typeof<obj[]>
+        x.Taken(il, x.Plan(shell.Source, arity))
+        il.Emit(OpCodes.Callvirt, fields)
+        il.Emit(OpCodes.Stloc, values)
         forward il (fun i ->
-            il.Emit OpCodes.Ldarg_1
-            il.Emit(OpCodes.Callvirt, fields)
+            il.Emit(OpCodes.Ldloc, values)
             ldint il i
             il.Emit OpCodes.Ldelem_Ref) 2
         if arity < applies.Length then
@@ -952,7 +1150,8 @@ type private Emitter
             match shell.Source with
             | Expr(_, Fn(_, branches)) ->
                 let inner = body shell.Invoke 1 2 false
-                x.EmitBranches(inner, true, branches, fun p fail -> matchPattern inner p (Argument 1) fail)
+                x.EmitBranches(inner, true, branches, fun p fail defaults ->
+                    matchPattern inner p (Argument 1) fail defaults)
             | _ -> failwith "A method of a region takes positional arguments."
 
     /// Calls the method of a foreign region [6.4].
@@ -996,7 +1195,9 @@ type private Emitter
         let value = store ctx typeof<obj>
         let failed = il.DefineLabel()
         let matched = il.DefineLabel()
-        let bound = matchPattern ctx facts.Patterns[pattern] value failed
+        let defaults = List<Loc * Expr * Ctx>()
+        let bound = matchPattern ctx facts.Patterns[pattern] value failed defaults
+        x.EmitDefaults defaults
         for n in Ast.patNames pattern do
             load bound (lookup bound n).Loc
             save ctx targets[n]
@@ -1252,6 +1453,17 @@ type private Emitter
             ldint s positions
             s.Emit(OpCodes.Ldstr, labels)
             s.Emit(OpCodes.Call, Member.method' typeof<Shape> "Get")
+            s.Emit(OpCodes.Stsfld, pair.Value)
+        // The plans refer to shapes, which are made above.
+        for pair in plans do
+            let struct (shapeField, names, optional, further) = pair.Key
+            s.Emit(OpCodes.Ldsfld, shapeField)
+            s.Emit(OpCodes.Ldstr, names)
+            s.Emit(OpCodes.Ldstr, optional)
+            ldint s further
+            s.Emit(
+                OpCodes.Newobj,
+                Member.ctor typeof<Parameters> [| typeof<Shape>; typeof<string>; typeof<string>; typeof<int> |])
             s.Emit(OpCodes.Stsfld, pair.Value)
         for pair in empties do
             s.Emit(OpCodes.Ldsfld, pair.Key)

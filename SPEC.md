@@ -224,13 +224,11 @@ A call passes its items as one set. A function therefore takes positions and lab
 positions as a caller gives, and it can pass them on:
 
 ```
-join = (..parts : String, separator = s : String) { arrays.of(..parts) |> strings.join(s) }
-both = () { join("a", "b", separator = ", ") }
+join = (..parts : String, separator = s : String = ", ") { arrays.of(..parts) |> strings.join(s) }
+both = () { (join("a", "b"), join("a", "b", separator = "-")) }
 ```
 
-A value is reached by its key only: one that a pattern takes by its position cannot be passed by a name. There are
-no defaults. A branch can supply a label and call another branch, or a value can hold the defaults, which a call
-spreads before the labels that override them (`connect(host, ..defaults, port = 8080)`).
+A set pattern also takes a value by the name of a position, and can have defaults (Section 4.16).
 
 An **array** is not a set. It holds values in order, which are read by an index that the program computes, and it has
 no syntax of its own: `arrays.of(1, 2, 3)` of the module `std/arrays` makes one.
@@ -384,7 +382,9 @@ parameter of its own.
 ```abnf
 type          = [ type-params ] ( function-type *( "&" function-type ) / union )
 result-type   = [ type-params ] ( function-type / union )
-function-type = set-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
+function-type = input-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
+input-type    = "(" list-of-input-item ")"
+input-item    = [ name ":" / name "=" ] type [ "=" "_" ] / ".." type
 need          = type / ".." up-name
 union         = single *( "|" single )
 single        = type-name [ type-arguments ] / dot-net-type / literal / set-type / "{" type "}" [ type-arguments ]
@@ -442,7 +442,8 @@ an input `Q`:
 
 1. If `Q` is empty, the output is `Never` and there are no needs.
 2. If `f` has type parameters, they are first determined from `Q` by Section 4.10.
-3. `Q` MUST fit the union of the inputs of the branches.
+3. `Q` MUST fit the union of the inputs of the branches, each of which takes `Q` by its own names and defaults
+   (Section 4.16).
 4. The output is the union of the outputs of the branches that are not separable from `Q`, and the needs are their
    needs combined (Section 4.6).
 
@@ -495,7 +496,7 @@ pattern       = name [ ":" type ] / "_" [ ":" type ] / literal
               / type-name "(" pattern-items ")" / "(" pattern-items ")"
 literal       = string / [ "-" ] int / [ "-" ] float
 pattern-items = list-of-pattern-item
-pattern-item  = subpattern / ".." [ ( name / "_" ) [ ":" type ] ]
+pattern-item  = subpattern [ "=" expression ] / ".." [ ( name / "_" ) [ ":" type ] ]
 subpattern    = [ name "=" ] pattern
 ```
 
@@ -519,8 +520,8 @@ When pattern `p` matches type `T`, its names receive these types:
   below, such as `String` to `"yes" | "no"`. This applies
   to every value that reaches the pattern: in a function with several branches, that is the inputs of all the
   branches, without what earlier branches take.
-- `C(...)`, `(...)`: take the members of `T` that may match, and match each subpattern against the union of their
-  types at that key.
+- `C(...)`, `(...)`: take the members of `T` that may match, place their keys by Section 4.16, and match each
+  subpattern against the union of their types at its key.
 - `..x`: the set of the positions that it takes. `..x : U`: `(..U)`, and each of those values MUST fit `U` or be
   separable from it, as above.
 
@@ -534,7 +535,7 @@ A pattern `C(...)` or `(...)` also matches a member `Any`, as the set that it de
 type has a parameter in a function type has the type `Any`, because nothing is known about what such a function
 accepts.
 
-The keys of `C(...)` MUST be those of the definition of `C`; with `..`, some can be omitted. `..x` cannot be used in
+The keys of `C(...)` MUST take those of the definition of `C` by Section 4.16; with `..`, some can be omitted. `..x` cannot be used in
 it. When `T` has a type
 parameter member, `C(...)` and `(...)` MUST NOT bind names, because a value of a type parameter cannot be
 inspected.
@@ -673,6 +674,54 @@ integer. `( )` makes a set; `{ }` groups.
 
 Everything else is in the standard library
 (Section 3.14), which is written in i and in foreign regions.
+
+### 4.16.  Names and Defaults
+
+A name that a set pattern binds at a position is also the **name of that position**: a set can give the value by a
+label with that name. A name with a type can have a **default**:
+
+```
+connect = (host : String, port : Int = 80, secure : Bool = port == 443) { (host, port, secure) }
+
+all = () {
+    a = connect("example.com")                        // ("example.com", 80, #False())
+    b = connect(port = 443, host = "example.com")     // ("example.com", 443, #True())
+    (x, y) = (y = 2, x = 1)                           // x is 1, and y is 2
+    (a, b, x, y)
+}
+```
+
+A set pattern takes a set as follows:
+
+1. An element with a label goes to the item with that label, or else to the position that has that name.
+2. The elements at positions fill, in order, the positions that are left.
+3. Every item that receives nothing MUST have a default. An element that no item receives needs `..` (Section 3.8).
+
+A constructor pattern takes a constructed value in the same way, so `#Point(x, y)` matches a value of
+`#Point = (x = Float, y = Float)`.
+
+**Names belong to the function.** The name of a position of a function is the name that its branches bind there, so
+which branch a call reaches does not depend on how the call gives its arguments: with
+`fact = (0) { 1 } & (n : Int) { n * fact(n - 1) }`, the call `fact(n = 0)` reaches the first branch. If two branches
+bind different names at a position, or one name is bound at two positions, such a position has no name.
+
+**Defaults.** A default is written `name : T = e` or `label = name : T = e`. `e` MUST fit `T`, and can use the names
+that the pattern binds before it and the services of the branch. It is computed only if the set has no value for the item, after all of the pattern
+has matched, from left to right. What it needs, the branch needs. A constructor pattern has no defaults, because a
+constructed value has every key.
+
+**Function types.** The input of a function type shows the names, and marks with `= _` what can be left out:
+`(host : String, port : Int = _) -> String`. A name or `= _` is written only in the input of a function type, and
+`= _` only after a type that has a name or a label.
+
+A function fits a function type when it can be applied to its input and offers every name and every `= _` that the
+input has. A function with names therefore fits a type without them, and not the other way round. A written type on a
+definition promises its names: each MUST be one that a branch binds at that position, and each key with `= _` MUST
+have a default in every branch that has the key.
+
+The names belong to the input of a function, not to the sets inside it. The type of `((key : String, n : Int)) { key }`
+is `((String, Int)) -> String`, which is applied to a pair by position. A set pattern that is matched against a type
+with labels takes it by name, as in `record |> ((key, n)) { key }`.
 
 ## 5.  Execution
 
@@ -830,7 +879,9 @@ the same spelling, such as `a1` and `a_1`. The argument of an `HTML` region is a
 A region calls the i functions as members of `I`, such as `I.HttpGet()` in C# and `I.httpGet ()` in F#, so their
 names hide no name of .NET. C# cannot call a function named `i`.
 
-The type of an exported function follows from its .NET signature. A language MUST report an exported function that is
+The type of an exported function follows from its .NET signature, and so do the names of its parameters, respelled
+as above, so a call can give its arguments by name (Section 4.16). A parameter that .NET declares optional is not
+optional in i, and the parameter of a `params` array has no name. A language MUST report an exported function that is
 overloaded or of an unsupported type. A region can call a function that a definition above it binds. Such a
 region cannot call a macro, and a macro cannot call a region.
 
@@ -1019,13 +1070,15 @@ pattern       = name [ ":" type ] / "_" [ ":" type ] / literal
               / type-name "(" pattern-items ")" / "(" pattern-items ")"
 literal       = string / [ "-" ] int / [ "-" ] float
 pattern-items = list-of-pattern-item
-pattern-item  = subpattern / ".." [ ( name / "_" ) [ ":" type ] ]
+pattern-item  = subpattern [ "=" expression ] / ".." [ ( name / "_" ) [ ":" type ] ]
 subpattern    = [ name "=" ] pattern
 
 ; types
 type          = [ type-params ] ( function-type *( "&" function-type ) / union )
 result-type   = [ type-params ] ( function-type / union )
-function-type = set-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
+function-type = input-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
+input-type    = "(" list-of-input-item ")"
+input-item    = [ name ":" / name "=" ] type [ "=" "_" ] / ".." type
 need          = type / ".." up-name
 union         = single *( "|" single )
 single        = type-name [ type-arguments ] / dot-net-type / literal / set-type / "{" type "}" [ type-arguments ]

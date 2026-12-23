@@ -60,6 +60,8 @@ let rec private typeX (scope: Scope) (TypeX(p, node)) : TypeX =
         match node with
         | TName(name, arguments) -> TName(typeName scope p name, List.map go arguments)
         | TSet(elements, rest) -> TSet([ for k, t in elements -> k, go t ], Option.map go rest)
+        | TParameters(elements, rest) ->
+            TParameters([ for k, name, optional, t in elements -> k, name, optional, go t ], Option.map go rest)
         | TOr members -> TOr(List.map go members)
         | TGroup t -> TGroup(go t)
         | TForeign name -> TForeign name
@@ -84,6 +86,8 @@ let rec private pattern (scope: Scope) (binder: string -> string) (Pattern(p, no
         | PInsert e -> PInsert(expression scope e)
         | PName n -> PName(binder n)
         | PAnn(n, t) -> PAnn(Option.map binder n, typeX scope t)
+        // A default is written after its name in a set pattern, which resolves it where the earlier names are bound.
+        | PDefault(inner, value) -> PDefault(pattern scope binder inner, expression scope value)
         | PWild
         | PLit _ -> node
         | PCon(name, inner) ->
@@ -99,10 +103,12 @@ let rec private pattern (scope: Scope) (binder: string -> string) (Pattern(p, no
                     target
             PCon(target, pattern scope binder inner)
         | PSet(elements, more, rest) ->
-            PSet(
-                [ for k, q in elements -> k, pattern scope binder q ],
-                more,
-                Option.map (pattern scope binder) rest)
+            let _, resolved =
+                elements
+                |> List.fold (fun (scope: Scope, done') (k, q) ->
+                    let resolved = k, pattern scope binder q
+                    { scope with Bound = Set.union scope.Bound (set (Ast.patNames q)) }, resolved :: done') (scope, [])
+            PSet(List.rev resolved, more, Option.map (pattern scope binder) rest)
     )
 
 and private expression (scope: Scope) (Expr(p, node) as e) : Expr =
@@ -153,7 +159,8 @@ and private item (scope: Scope) (i: Item) : Item =
 
 and private branch (scope: Scope) (b: Branch) : Branch =
     let services = [ for name, t in b.Services -> name, typeX scope t ]
-    let pat = pattern scope id b.Pat
+    // A default can use the services of the branch.
+    let pat = pattern { scope with Bound = Set.union scope.Bound (set (List.map fst b.Services)) } id b.Pat
     let inner = { scope with Bound = Set.union scope.Bound (set (Ast.patNames b.Pat @ List.map fst b.Services)) }
     { b with
         Pat = pat

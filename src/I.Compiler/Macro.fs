@@ -219,6 +219,7 @@ and private mapPattern f (Pattern(at, node) as p) =
     match node with
     | PInsert x -> Pattern(at, PInsert(map f x))
     | PCon(name, q) -> Pattern(at, PCon(name, mapPattern f q))
+    | PDefault(q, value) -> Pattern(at, PDefault(mapPattern f q, value))
     | PSet(subs, more, rest) ->
         Pattern(at, PSet([ for k, q in subs -> k, mapPattern f q ], more, Option.map (mapPattern f) rest))
     | _ -> p
