@@ -18,7 +18,7 @@ type private SourceArguments =
     interface IArgParserTemplate with
         member this.Usage =
             match this with
-            | Files _ -> "A source file that is a whole program. Without it, the project in the current directory."
+            | Files _ -> "A file that is a whole program, or a project directory. The default is the current one."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
             | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
             | Release -> "Optimize the program. Runtime errors then name fewer places."
@@ -34,7 +34,7 @@ type private BuildArguments =
     interface IArgParserTemplate with
         member this.Usage =
             match this with
-            | Files _ -> "A source file that is a whole program. Without it, the project in the current directory."
+            | Files _ -> "A file that is a whole program, or a project directory. The default is the current one."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
             | Output _ -> "The output directory. The default is 'out' for a file and 'bin' for a project."
             | Assembly _ -> "Used by MSBuild: compile the project in the current directory to one assembly."
@@ -97,6 +97,17 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
           Configuration = if a.Contains <@ BuildArguments.Release @> then Compiler.Release else Compiler.Debug
           Arguments = [||] }
 
+/// The project that the command line names by its directory or its 'i.toml' file, or by nothing.
+let private projectDirectory (files: string list) : string option =
+    match files with
+    | [] -> Some "."
+    | [ path ] when Directory.Exists path -> Some path
+    | [ path ] when Path.GetFileName path = Project.FileName ->
+        match string (Path.GetDirectoryName path) with
+        | "" -> Some "."
+        | directory -> Some directory
+    | _ -> None
+
 /// 0: success. 1: the program has errors. 2: the command line or a file is wrong.
 let private execute (invocation: Invocation) : int =
     let mutable sources = []
@@ -114,8 +125,9 @@ let private execute (invocation: Invocation) : int =
                 for n, t in Compiler.types sources do printfn "%s : %s" n t
             | _ -> Compiler.check [] sources |> ignore
             0
-        match invocation.Files with
-        | [ file ] ->
+        match projectDirectory invocation.Files with
+        | None ->
+            let file = List.exactlyOne invocation.Files
             sources <- [ Compiler.load file ]
             let name = string (Path.GetFileNameWithoutExtension file)
             match invocation.Command with
@@ -133,8 +145,8 @@ let private execute (invocation: Invocation) : int =
                 let entry = nonNull (Assembly.Load image).EntryPoint
                 I.Runtime.Runtime.Arguments <- invocation.Arguments
                 unbox (entry.Invoke(null, [| box Array.empty<string> |]))
-        | _ ->
-            let project = Project.load "."
+        | Some directory ->
+            let project = Project.load directory
             sources <- project.Sources
             match invocation.Command with
             | Compiling(path, outputDirectory) ->
@@ -168,7 +180,11 @@ let private execute (invocation: Invocation) : int =
                 | Error code -> code
     with
     | CompileError(rule, message, pos) ->
-        eprintfn "%s" (Compiler.render sources rule message pos)
+        let diagnostic = Compiler.render sources rule message pos
+        eprintfn "%s" diagnostic
+        match invocation.Command with
+        | Compiling _ -> File.WriteAllText(Build.diagnosticsFile ".", diagnostic + "\n")
+        | _ -> ()
         1
     | :? IOException
     | :? UnauthorizedAccessException
@@ -199,7 +215,7 @@ let main argv =
             eprintfn "error: Only 'i run' passes arguments after '--' to a program."
             2
         | { Files = _ :: _ :: _ } ->
-            eprintfn "error: Specify one file. A program of several files is a project with an 'i.toml' file."
+            eprintfn "error: Specify one file or directory. A program of several files is a project with an 'i.toml' file."
             2
         | { Files = [] } when not (File.Exists Project.FileName) ->
             eprintfn "error: No source file was specified, and the current directory has no 'i.toml' file."

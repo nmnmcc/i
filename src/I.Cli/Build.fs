@@ -15,6 +15,11 @@ open I.Compiler
 let referencesFile (project: Project.Project) =
     Path.Combine(project.Directory, "obj", "references.txt")
 
+/// Where the compiler that MSBuild runs writes the errors of a program. MSBuild keeps only the first line of each,
+/// so the command line shows this file in place of the output of MSBuild.
+let diagnosticsFile (directory: string) =
+    Path.Combine(directory, "obj", "diagnostics.txt")
+
 let private escape (text: string) : string = SecurityElement.Escape text
 
 let private generate (project: Project.Project) (output: string) : string =
@@ -76,11 +81,9 @@ let private generate (project: Project.Project) (output: string) : string =
 </Project>
 """
 
-let private dotnet (arguments: string list) : int =
-    try
-        use child = nonNull (Process.Start(ProcessStartInfo("dotnet", arguments)))
-        child.WaitForExit()
-        child.ExitCode
+/// Runs a 'dotnet' command, and fails with an explanation if there is none.
+let private dotnet (start: ProcessStartInfo -> 'a) (arguments: string list) : 'a =
+    try start (ProcessStartInfo("dotnet", arguments))
     with :? ComponentModel.Win32Exception ->
         raise (IOException "The .NET SDK was not found. Install it and make sure that 'dotnet' is on the path.")
 
@@ -92,8 +95,25 @@ let build (project: Project.Project) (configuration: Compiler.Configuration) (ou
     let file = Path.Combine(intermediate, project.Name + ".iproj")
     let content = generate project output
     if not (File.Exists file) || File.ReadAllText file <> content then File.WriteAllText(file, content)
-    match dotnet [ "msbuild"; file; "-restore"; "-nologo"; "-verbosity:quiet"; "-tl:off"; $"-p:Configuration={configuration}" ] with
-    | 0 -> Ok(Path.Combine(output, project.Name + ".dll"))
-    | _ -> Error 1
+    let diagnostics = diagnosticsFile project.Directory
+    File.Delete diagnostics
+    let result =
+        [ "msbuild"; file; "-restore"; "-nologo"; "-verbosity:quiet"; "-tl:off"; $"-p:Configuration={configuration}" ]
+        |> dotnet (fun start ->
+            start.RedirectStandardOutput <- true
+            start.RedirectStandardError <- true
+            Process.RunAndCaptureText start)
+    let succeeded = result.ExitStatus.ExitCode = 0
+    if not succeeded && File.Exists diagnostics then eprintf "%s" (File.ReadAllText diagnostics)
+    else
+        printf "%s" result.StandardOutput
+        eprintf "%s" result.StandardError
+    if succeeded then Ok(Path.Combine(output, project.Name + ".dll")) else Error 1
 
-let run (assembly: string) (arguments: string[]) : int = dotnet (assembly :: List.ofArray arguments)
+/// Runs a program that was built, with the console of this process.
+let run (assembly: string) (arguments: string[]) : int =
+    assembly :: List.ofArray arguments
+    |> dotnet (fun start ->
+        use child = nonNull (Process.Start start)
+        child.WaitForExit()
+        child.ExitCode)
