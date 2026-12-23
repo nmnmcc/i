@@ -372,6 +372,22 @@ f = (n : Int) { n |> (x ? x > 0) { 1 } }
 f = (b : Bool) { b |> (_) { 1 } & (#True()) { 2 } }
 == 4.7 err A binding must also be exhaustive
 f = (o : Option(Int)) { #Some(x) = o; x }
+== 4.7 ok Many branches over many positions are checked quickly
+#C0 = ()
+#C1 = ()
+#C2 = ()
+#C3 = ()
+#C4 = ()
+#C5 = ()
+E = #C0 | #C1 | #C2 | #C3 | #C4 | #C5
+f : (E, E, E, E, E, E) -> Int =
+	(#C0(), #C0(), #C0(), #C0(), #C0(), #C0()) { 0 } &
+	(#C1(), #C1(), #C1(), #C1(), #C1(), #C1()) { 1 } &
+	(#C2(), #C2(), #C2(), #C2(), #C2(), #C2()) { 2 } &
+	(#C3(), #C3(), #C3(), #C3(), #C3(), #C3()) { 3 } &
+	(#C4(), #C4(), #C4(), #C4(), #C4(), #C4()) { 4 } &
+	(#C5(), #C5(), #C5(), #C5(), #C5(), #C5()) { 5 } &
+	(_, _, _, _, _, _) { 0 - 1 }
 == 4.8 ok A name receives only the values that can reach it
 f = (p : (Int, #True) | (String, #False)) { p |> ((n, #True())) { n } & ((s, #False())) { s } }
 //: f : ((Int, #True) | (String, #False)) -> Int | String

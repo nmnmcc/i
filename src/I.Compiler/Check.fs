@@ -302,6 +302,28 @@ type Checker(algebra: Algebra, facts: Facts) =
         | _ -> false
 
     /// Removes from t the values that p is certain to match [4.7].
+    /// The values of t that p can match. It can be more than p matches, such as for a literal.
+    member private x.Within(t: Ty, p: Pat) : Ty =
+        match p.Shape with
+        | Name _
+        | Wildcard
+        | Literal _ -> t
+        | Annotated(_, u) -> algebra.UnionOf(algebra.Members t |> List.filter (fun m -> algebra.Meets(m, u)))
+        | Fields(_, subs, _) ->
+            algebra.Members t
+            |> List.filter (fun m -> x.CanMatchMember(p, m))
+            |> List.map (fun m ->
+                match m with
+                | Con(d, keys, parts) ->
+                    let parts =
+                        List.map2 (fun k part ->
+                            match subs |> List.tryFind (fun (j, _) -> j = k) with
+                            | Some(_, q) -> x.Within(part, q)
+                            | None -> part) keys parts
+                    Con(d, keys, parts)
+                | _ -> m)
+            |> algebra.UnionOf
+
     member private x.Minus(t: Ty, p: Pat) : Ty =
         let remaining =
             [ for m in algebra.Members t do
@@ -320,10 +342,16 @@ type Checker(algebra: Algebra, facts: Facts) =
                       else
                           match m with
                           | Con(d, keys, parts) ->
+                              // The first key that does not match, so that the results share no values:
+                              // (A - p, B, C) | (A within p, B - q, C) | (A within p, B within q, C - r).
+                              // Results that overlap multiply with each branch that follows.
+                              let mutable earlier = parts
                               for i, k in List.indexed keys do
                                   match subs |> List.tryFind (fun (j, _) -> j = k) with
                                   | Some(_, q) ->
-                                      yield Con(d, keys, parts |> List.mapi (fun j part -> if i = j then x.Minus(part, q) else part))
+                                      let part = earlier[i]
+                                      yield Con(d, keys, List.updateAt i (x.Minus(part, q)) earlier)
+                                      earlier <- List.updateAt i (x.Within(part, q)) earlier
                                   | None -> ()
                           | _ -> () ]
         algebra.UnionOf remaining
@@ -367,10 +395,10 @@ type Checker(algebra: Algebra, facts: Facts) =
                 x.Reaches(q, algebra.UnionOf parts)
         | _ -> ()
 
-    /// Writes a missing value as a pattern.
+    /// Writes one value that is missing as a pattern.
     member private x.ShowMissing(t: Ty, depth: int) : string =
-        match algebra.Members t |> List.filter (algebra.IsEmpty >> not) with
-        | [ Con(d, keys, parts) ] when depth > 0 ->
+        match algebra.Members t |> List.filter (algebra.IsEmpty >> not) |> List.tryFind (function Con _ -> true | _ -> false) with
+        | Some(Con(d, keys, parts)) when depth > 0 ->
             let body =
                 List.map2 (fun k part ->
                     let inner = x.ShowMissing(part, depth - 1)
