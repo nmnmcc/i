@@ -14,8 +14,8 @@
 
 #Log = (
 	debug = (String) -> (),
-	info = (String) -> (),
-	warn = (String) -> (),
+	info  = (String) -> (),
+	warn  = (String) -> (),
 	error = (String) -> (),
 )
 
@@ -35,8 +35,8 @@ error = (message : String) <- (log : #Log) -> () { log.error(message) }
 prefixed = [A, N](prefix : String, body : () <- (..N, #Log) -> A) <- (log : #Log) -> A {
 	body() <- (#Log(
 		debug = (message : String) { log.debug(prefix <> message) },
-		info = (message : String) { log.info(prefix <> message) },
-		warn = (message : String) { log.warn(prefix <> message) },
+		info  = (message : String) { log.info(prefix <> message) },
+		warn  = (message : String) { log.warn(prefix <> message) },
 		error = (message : String) { log.error(prefix <> message) },
 	))
 }

@@ -13,7 +13,7 @@ pays only for what it uses: functions that nothing mentions are not checked, and
 A function that reads a file, the time, or a random number says so in its type, because it **needs** a service:
 
 ```
-greet = (name : String) { print("Hello, " <> name <> "!") }   // (String) <- (#Console) -> ()
+greet = (name : String) { print("Hello, " <> name <> "!") } // (String) <- (#Console) -> ()
 ```
 
 The compiler infers this, so you write it only when you write the whole type of a function. `main` can need the
@@ -21,7 +21,7 @@ services of the real world, which [`host`](src/host.i) provides. Any other calle
 
 ```
 test_greeting = () {
-	result = console.capture("", () { greet("i") })      // no console is touched
+	result = console.capture("", () { greet("i") }) // no console is touched
 	testing.equal(result.output, "Hello, i!\n")
 }
 ```

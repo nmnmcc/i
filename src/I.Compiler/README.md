@@ -7,6 +7,7 @@
 | [`Modules.fs`](Modules.fs) | linking modules into one block |
 | [`Project.fs`](Project.fs) | reading `i.toml` |
 | [`Language.fs`](Language.fs) | foreign regions and the interface of their languages |
+| [`Format.fs`](Format.fs) | the [one layout](../I.Cli/README.md#layout) of source text |
 | [`Types.fs`](Types.fs) | the algebra of types |
 | [`Interop.fs`](Interop.fs) | conversions between i types and .NET types |
 | [`Check.fs`](Check.fs) | names, types, and needs |
@@ -40,8 +41,8 @@ and you can predict it without reading it.
 **Two places need lookahead.** Without keywords, `(a, b)` might be a set or the start of a function:
 
 ```i
-(x, y)              // a set
-(x, y) { x }        // a function
+(x, y)       // a set
+(x, y) { x } // a function
 ```
 
 `startsFunction` skips to the matching `)` and looks at the next token. Similarly, `x : T = e` is a binding but `x`

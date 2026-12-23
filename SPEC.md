@@ -353,11 +353,11 @@ written. The name decides whether the definition also creates a type:
 - Otherwise it defines an **alias**, identical to `T`, also when `T` is a set type.
 
 ```
-#Meter = (Int)                 // a nominal type and its constructor
-Point = (Float, Float)         // an alias
-Shape = #Circle | #Square      // an alias of a union
-Pair = [A](A, A)               // a generic type: 'Pair[Int]' is '(Int, Int)'
-Id = [A](A) -> A               // the type of a generic function; 'Id[Int]' is '(Int) -> Int'
+#Meter = (Int)            // a nominal type and its constructor
+Point = (Float, Float)    // an alias
+Shape = #Circle | #Square // an alias of a union
+Pair = [A](A, A)          // a generic type: 'Pair[Int]' is '(Int, Int)'
+Id = [A](A) -> A          // the type of a generic function; 'Id[Int]' is '(Int) -> Int'
 ```
 
 A type can have **type parameters**, written before it: `[A, B] T`. Type arguments after the type or after its name,

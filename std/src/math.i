@@ -95,15 +95,15 @@ sign = (value : Int) -> Int { sign_int(value) } & (value : Float) -> Int { sign_
 
 // The lesser of two values.
 min = (a : Int, b : Int) -> Int { b < a |> (#True()) { b } & (#False()) { a } }
-	& (a : Float, b : Float) -> Float { b < a |> (#True()) { b } & (#False()) { a } }
+& (a : Float, b : Float) -> Float { b < a |> (#True()) { b } & (#False()) { a } }
 
 // The greater of two values.
 max = (a : Int, b : Int) -> Int { b > a |> (#True()) { b } & (#False()) { a } }
-	& (a : Float, b : Float) -> Float { b > a |> (#True()) { b } & (#False()) { a } }
+& (a : Float, b : Float) -> Float { b > a |> (#True()) { b } & (#False()) { a } }
 
 // The value, moved into the range from 'low' to 'high'.
 clamp = (value : Int, low : Int, high : Int) -> Int { min(max(value, low), high) }
-	& (value : Float, low : Float, high : Float) -> Float { min(max(value, low), high) }
+& (value : Float, low : Float, high : Float) -> Float { min(max(value, low), high) }
 
 // The greatest common divisor, which is not negative.
 gcd = (a : Int, b : Int) -> Int {

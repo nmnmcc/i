@@ -60,6 +60,9 @@ let private sourcesOf (text: string) : Compiler.Source list =
         [ for name, body in modules ->
             { Path = name + ".i"; Text = body; Module = name; Packages = packages } ]
 
+/// The modules of every example, for the tests of other tools.
+let allSources () = examples |> Seq.collect (fun e -> sourcesOf e.Source) |> List.ofSeq
+
 [<Theory; MemberData(nameof numbers)>]
 let ``An example behaves as the specification says`` (index: int, name: string) =
     ignore name

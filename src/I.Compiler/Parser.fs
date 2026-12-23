@@ -45,12 +45,12 @@ let private trivia: P<unit> =
         Reply(())
 
 // Longest first, so that the first match is the longest [3.2].
-let private symbols =
+let internal symbols =
     "= : ; , . .. -> <- ? | |> & @ ` ~ ( ) { } [ ] + - * / % < <= > >= == != && || <>".Split ' '
     |> Array.sortByDescending String.length
 
 // [3.4]
-let private continuations =
+let internal continuations =
     set ("= : ; , . .. -> <- ? | |> & ) } ] + - * / % < <= > >= == != && || <>".Split ' ')
 
 let private symbolAt (stream: CharStream<State>) =

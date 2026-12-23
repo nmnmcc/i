@@ -26,6 +26,7 @@ main = () {
 - **One spelling for names.** Values are `snake_case` and types are `PascalCase`. Names are respelled at the boundary
   with C# and F#, where the i functions are members of `I`.
 - **No keywords.**
+- **One layout.** `i fmt` writes it, and there is nothing to configure. As in Go, tabs indent and spaces align.
 
 This is a redesign of the original i, implemented in F# as the step before self-hosting. It is experimental.
 

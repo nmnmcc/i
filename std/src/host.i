@@ -129,7 +129,7 @@ private static (long Kind, string Message) Attempt(Action operation)
 // Runs 'main' with the services of the real world. The result is the exit status.
 run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail[E]) -> () | Int) -> Int {
 	console = #Console(
-		write = (text : String) { write(text) },
+		write       = (text : String) { write(text) },
 		write_error = (text : String) { write_error(text) },
 		read_line = () -> Option[String] {
 			line((text : String) -> Option[String] { #Some(text) }, () -> Option[String] { #None() })
@@ -137,7 +137,7 @@ run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail
 		read_all = () -> String { read_to_end() },
 	)
 	clock = #Clock(
-		now = () -> Int { wall_clock() },
+		now   = () -> Int { wall_clock() },
 		ticks = () -> Int { monotonic() },
 		sleep = (milliseconds : Int) { pause(milliseconds) },
 	)
@@ -156,8 +156,8 @@ run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Fail
 	report = (level : String) -> (String) -> () { (message : String) { write_error(level <> ": " <> message <> "\n") } }
 	log = #Log(
 		debug = verbose |> (#True()) { report("debug") } & (#False()) { (_ : String) { () } },
-		info = report("info"),
-		warn = report("warning"),
+		info  = report("info"),
+		warn  = report("warning"),
 		error = report("error"),
 	)
 	catch(() <- (fail : #Fail[E]) { main() <- (console, disk(), clock, random, process, log, fail) })

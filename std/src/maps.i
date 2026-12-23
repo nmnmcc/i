@@ -127,11 +127,11 @@ single = [K, V](key : K, value : V) -> Tree[K, V] {
 // The node with other children.
 join = [K, V](node : #Branch[K, V], left : Tree[K, V], right : Tree[K, V]) -> Tree[K, V] {
 	#Branch(
-		key = node.key,
-		value = node.value,
+		key      = node.key,
+		value    = node.value,
 		priority = node.priority,
-		size = tree_size(left) + tree_size(right) + 1,
-		left = left,
+		size     = tree_size(left) + tree_size(right) + 1,
+		left     = left,
 		right = right)
 }
 

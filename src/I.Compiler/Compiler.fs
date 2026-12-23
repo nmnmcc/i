@@ -67,6 +67,23 @@ let private hostModule = "std/host"
 /// What every module imports without writing it.
 let private preludeImports = lazy standard.Value["std/prelude"].File.Value.Imports
 
+/// The compiler is recursive, so run it on a thread with a large stack.
+let onLargeStack (work: unit -> 'a) : 'a =
+    let mutable result = None
+    let thread =
+        Threading.Thread(
+            (fun () ->
+                result <-
+                    Some(
+                        try Ok(work ())
+                        with e -> Error e)),
+            256 * 1024 * 1024)
+    thread.Start()
+    thread.Join()
+    match result.Value with
+    | Ok value -> value
+    | Error e -> raise e
+
 /// Formats a diagnostic in the form that MSBuild and editors recognize.
 let render (sources: Source list) (rule: string) (message: string) (pos: Pos option) : string =
     let message = Modules.display message

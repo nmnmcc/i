@@ -8,6 +8,9 @@ Highlighting for i and for the C#, F#, and HTML regions, and a client of `i lsp`
 | C# and F# regions | first error | yes | yes | in the region, and to the i definitions that it calls |
 | HTML regions | | through the HTML support of Visual Studio Code | | |
 
+The extension formats a `.i` file when you save it, in the [one layout](../../src/I.Cli/README.md#layout) of `i fmt`,
+and indents with tabs.
+
 Refactoring, code fixes, analyzers, and debugging are not provided.
 
 The extension turns off color decorators in `.i` files. Visual Studio Code otherwise takes a name such as `#Add` or

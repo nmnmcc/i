@@ -8,7 +8,7 @@
 
 #Unbound = (String)
 #Mismatch = (Type, Type)
-#Infinite = (Type, Type)   // a variable and a type that contains it
+#Infinite = (Type, Type) // a variable and a type that contains it
 TypeError = #Unbound | #Mismatch | #Infinite
 
 describe = (#Unbound(name)) { "unbound name " <> name }

@@ -7,27 +7,9 @@ module I.Cli.LanguageServer
 open System
 open System.Collections.Generic
 open System.IO
-open System.Threading
 open Newtonsoft.Json.Linq
 open StreamJsonRpc
 open I.Compiler
-
-/// The compiler is recursive, so run it on a thread with a large stack.
-let private onLargeStack (work: unit -> 'a) : 'a =
-    let mutable result = None
-    let thread =
-        Thread(
-            (fun () ->
-                result <-
-                    Some(
-                        try Ok(work ())
-                        with e -> Error e)),
-            256 * 1024 * 1024)
-    thread.Start()
-    thread.Join()
-    match result.Value with
-    | Ok value -> value
-    | Error e -> raise e
 
 /// An object that is serialized as JSON.
 let private json (value: 'a) : obj = nonNull (box value)
@@ -104,7 +86,7 @@ type Server(rpc: JsonRpc) =
                        source = "i"
                        message = Modules.display message |} ]
         try
-            onLargeStack (fun () ->
+            Compiler.onLargeStack (fun () ->
                 let all = sources path
                 try
                     known[path] <- Compiler.types all
@@ -174,7 +156,8 @@ type Server(rpc: JsonRpc) =
                 {| textDocumentSync = 1
                    completionProvider = {| triggerCharacters = [| "." |] |}
                    hoverProvider = true
-                   definitionProvider = true |} |}
+                   definitionProvider = true
+                   documentFormattingProvider = true |} |}
 
     [<JsonRpcMethod("initialized", UseSingleObjectParameterDeserialization = true)>]
     member _.Initialized(_: JToken) = ()
@@ -197,6 +180,20 @@ type Server(rpc: JsonRpc) =
     member _.DidClose(p: JToken) =
         documents.Remove(pathOf (nonNull ((nonNull p["textDocument"]).Value<string>("uri")))) |> ignore
 
+    /// Replaces the document with its one layout. A document that does not parse is left as it is.
+    [<JsonRpcMethod("textDocument/formatting", UseSingleObjectParameterDeserialization = true)>]
+    member _.Formatting(p: JToken) : obj =
+        let path = pathOf (nonNull ((nonNull p["textDocument"]).Value<string>("uri")))
+        let source = text path
+        try
+            let result = Compiler.onLargeStack (fun () -> Formatter.format 0 path source)
+            if result = source then json [||]
+            else
+                let lines = source.Split '\n'
+                let stop = {| line = lines.Length - 1; character = lines[lines.Length - 1].Length |}
+                json [| {| range = {| start = {| line = 0; character = 0 |}; ``end`` = stop |}; newText = result |} |]
+        with CompileError _ -> json [||]
+
     [<JsonRpcMethod("textDocument/completion", UseSingleObjectParameterDeserialization = true)>]
     member _.Completion(p: JToken) : obj =
         let path, line, column = position p
@@ -213,7 +210,7 @@ type Server(rpc: JsonRpc) =
             | Some region ->
                 match serviceOf region with
                 | Some service ->
-                    onLargeStack (fun () ->
+                    Compiler.onLargeStack (fun () ->
                         service.Complete(region, Languages.ImportsOf region, Interop.referencePaths (), line, column))
                 | None -> []
             | None ->
@@ -237,7 +234,7 @@ type Server(rpc: JsonRpc) =
             | Some region ->
                 serviceOf region
                 |> Option.bind (fun service ->
-                    onLargeStack (fun () ->
+                    Compiler.onLargeStack (fun () ->
                         service.Hover(region, Languages.ImportsOf region, Interop.referencePaths (), line, column)))
                 |> Option.map (fun t -> region.Language, t)
             | None ->
@@ -269,7 +266,7 @@ type Server(rpc: JsonRpc) =
             | Some region ->
                 serviceOf region
                 |> Option.bind (fun service ->
-                    onLargeStack (fun () ->
+                    Compiler.onLargeStack (fun () ->
                         service.Definition(region, Languages.ImportsOf region, Interop.referencePaths (), line, column)))
                 |> Option.bind (function
                     | InRegion(l, c) -> Some(location path l c)

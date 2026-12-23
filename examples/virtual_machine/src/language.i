@@ -12,7 +12,7 @@
 #Binary = (Operator, Expression, Expression)
 #Let = (String, Expression, Expression)
 #IfZero = (Expression, Expression, Expression)
-#Print = (Expression, Expression)   // prints the first value and continues with the second
+#Print = (Expression, Expression) // prints the first value and continues with the second
 Expression = #Number | #Name | #Binary | #Let | #IfZero | #Print
 
 #Add = ()

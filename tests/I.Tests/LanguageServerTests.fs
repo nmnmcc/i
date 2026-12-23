@@ -89,6 +89,11 @@ let ``The language server answers in i code and in regions`` () =
         // From C# to the i definition that the region calls.
         let line (result: JToken) = int (string (nonNull (nonNull (nonNull result["range"]).["start"]).["line"]))
         Assert.Equal(0, line (request "textDocument/definition" (at 2 (find 2 "Twice("))))
+
+        notify "textDocument/didChange" (json {| textDocument = {| uri = uri |}; contentChanges = [| {| text = "main = () {\n      print( \"a\" )\n}\n" |} |] |})
+        editor.Next() |> ignore
+        let edits = request "textDocument/formatting" (json {| textDocument = {| uri = uri |} |})
+        Assert.Equal("main = () {\n\tprint(\"a\")\n}\n", (nonNull (Seq.exactlyOne edits).["newText"]).Value<string>())
     finally
         server.Kill()
         directory.Delete(recursive = true)

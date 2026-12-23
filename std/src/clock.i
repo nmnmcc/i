@@ -10,7 +10,7 @@
 (#Clock(..), now, ticks, sleep, elapsed, fixed)
 
 #Clock = (
-	now = () -> Int,
+	now   = () -> Int,
 	ticks = () -> Int,
 	sleep = (Int) -> (),
 )
@@ -35,7 +35,7 @@ elapsed = [A, N](body : () <- (..N) -> A) <- (clock : #Clock) -> (value = A, mil
 fixed = [A, N](start : Int, body : () <- (..N, #Clock) -> A) -> A {
 	cell(start, (get : () -> Int, put : (Int) -> ()) {
 		body() <- (#Clock(
-			now = get,
+			now   = get,
 			ticks = get,
 			sleep = (milliseconds : Int) { milliseconds > 0 |> (#True()) { put(get() + milliseconds) } & (#False()) { () } },
 		))

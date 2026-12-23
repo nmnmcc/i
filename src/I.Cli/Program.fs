@@ -5,7 +5,6 @@ module I.Cli.Program
 open System
 open System.IO
 open System.Reflection
-open System.Threading
 open Argu
 open I.Compiler
 
@@ -55,12 +54,23 @@ type private PublishArguments =
             | Output _ -> "The output directory. The default is 'publish'."
             | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
 
+type private FmtArguments =
+    | [<MainCommand>] Paths of path: string list
+    | [<Unique>] Check
+
+    interface IArgParserTemplate with
+        member this.Usage =
+            match this with
+            | Paths _ -> "Files and directories to format; '-' formats standard input. The default is '.'."
+            | Check -> "List the files that are not formatted, and change nothing."
+
 type private Arguments =
     | [<CliPrefix(CliPrefix.None)>] Run of ParseResults<SourceArguments>
     | [<CliPrefix(CliPrefix.None)>] Build of ParseResults<BuildArguments>
     | [<CliPrefix(CliPrefix.None)>] Publish of ParseResults<PublishArguments>
     | [<CliPrefix(CliPrefix.None)>] Check of ParseResults<SourceArguments>
     | [<CliPrefix(CliPrefix.None)>] Types of ParseResults<SourceArguments>
+    | [<CliPrefix(CliPrefix.None)>] Fmt of ParseResults<FmtArguments>
     | [<CliPrefix(CliPrefix.None)>] Lsp
 
     interface IArgParserTemplate with
@@ -71,6 +81,7 @@ type private Arguments =
             | Publish _ -> "Compile a program to a native executable, which needs no .NET to run."
             | Check _ -> "Check a program without generating output."
             | Types _ -> "Display the type of each top-level definition."
+            | Fmt _ -> "Write source files in their one layout."
             | Lsp -> "Serve an editor with the Language Server Protocol."
 
 type private Command =
@@ -99,7 +110,8 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
           Configuration = if a.Contains <@ SourceArguments.Release @> then Compiler.Release else Compiler.Debug
           Arguments = [||] }
     match arguments.GetSubCommand() with
-    | Lsp -> failwith "The language server has no sources."
+    | Lsp
+    | Fmt _ -> failwith "The command has no program to compile."
     | Run a -> sources Running a
     | Check a -> sources Checking a
     | Types a -> sources ShowingTypes a
@@ -120,6 +132,49 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
           Languages = a.GetResults <@ BuildArguments.Language @>
           Configuration = if a.Contains <@ BuildArguments.Release @> then Compiler.Release else Compiler.Debug
           Arguments = [||] }
+
+/// The i files that a path names. Directories are searched without the output of builds and without hidden ones.
+let rec private sourceFiles (path: string) : string seq =
+    if not (Directory.Exists path) then Seq.singleton path
+    else
+        let skipped (directory: string) =
+            let name = string (Path.GetFileName directory)
+            name.StartsWith '.' || name = "bin" || name = "obj" || name = "node_modules"
+        Seq.append
+            (Directory.GetFiles(path, "*.i") |> Array.sort)
+            (Directory.GetDirectories path |> Array.filter (skipped >> not) |> Array.sort |> Seq.collect sourceFiles)
+
+/// 'i fmt': writes each file in its one layout and prints the names of the files that change. With '--check', only
+/// prints them, and the status is 1 if there is one.
+let private formatFiles (arguments: ParseResults<FmtArguments>) =
+    let check = arguments.Contains <@ FmtArguments.Check @>
+    let paths = arguments.GetResult(<@ FmtArguments.Paths @>, [ "." ])
+    let mutable failed = false
+    let mutable different = false
+    let format (path: string) (source: string) =
+        try
+            Some(Formatter.format 0 path source)
+        with CompileError(rule, message, pos) ->
+            eprintfn "%s" (Compiler.render [ Compiler.script path source ] rule message pos)
+            failed <- true
+            None
+    for path in paths do
+        if path = "-" then
+            let source = Console.In.ReadToEnd()
+            match format "<stdin>" source with
+            | Some result when check -> different <- different || result <> source
+            | Some result -> Console.Out.Write result
+            | None -> ()
+        else
+            for file in sourceFiles path do
+                let source = File.ReadAllText file
+                match format file source with
+                | Some result when result <> source ->
+                    different <- true
+                    if not check then File.WriteAllText(file, result)
+                    printfn "%s" file
+                | _ -> ()
+    if failed then 2 elif check && different then 1 else 0
 
 /// The project that the command line names by its directory or its 'i.toml' file, or by nothing.
 let private projectDirectory (files: string list) : string option =
@@ -257,6 +312,16 @@ let main argv =
             | Some at -> argv[.. at - 1], argv[at + 1 ..]
             | None -> argv, [||]
         let parsed = parser.ParseCommandLine(argv, raiseOnUsage = true)
+        match parsed.TryGetResult <@ Fmt @> with
+        | Some arguments ->
+            try
+                Compiler.onLargeStack (fun () -> formatFiles arguments)
+            with
+            | :? IOException
+            | :? UnauthorizedAccessException as e ->
+                eprintfn "error: %s" e.Message
+                2
+        | None ->
         if parsed.Contains <@ Lsp @> then
             Languages.Register(I.Languages.CSharp())
             Languages.Register(I.Languages.FSharp())
@@ -276,13 +341,7 @@ let main argv =
         | { Files = files } when files |> List.exists (fun f -> f.StartsWith '-') ->
             eprintfn "error: Unknown option '%s'." (List.find (fun (f: string) -> f.StartsWith '-') files)
             2
-        | invocation ->
-            // The compiler is recursive, so give it a large stack.
-            let mutable code = 0
-            let thread = Thread((fun () -> code <- execute invocation), 256 * 1024 * 1024)
-            thread.Start()
-            thread.Join()
-            code
+        | invocation -> Compiler.onLargeStack (fun () -> execute invocation)
     with :? ArguParseException as e ->
         if e.ErrorCode = ErrorCode.HelpText then
             printfn "%s" e.Message

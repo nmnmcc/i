@@ -161,7 +161,12 @@ type Languages private () =
             | _ -> None)
 
 module Regions =
-    let private divider = Regex(@"^---[ \t]+(\S+)(?:[ \t]+(.*?))?[ \t]*\r?$")
+    let private dividerLine = Regex(@"^---[ \t]+(\S+)(?:[ \t]+(.*?))?[ \t]*\r?$")
+
+    /// The language that a divider line names, if the line is one.
+    let internal divider (line: string) : string option =
+        let m = dividerLine.Match line
+        if m.Success then Some m.Groups[1].Value else None
 
     /// Splits a file into its i text, in which the lines of foreign regions are blank, and its regions.
     let split (path: string) (text: string) : string * Region list =
@@ -182,7 +187,7 @@ module Regions =
             body.Clear()
         let remaining =
             [| for index in 0 .. lines.Length - 1 do
-                   let m = divider.Match lines[index]
+                   let m = dividerLine.Match lines[index]
                    if m.Success then
                        close ()
                        current <-

@@ -28,12 +28,12 @@
 FileError = #NotFound | #Denied | #IoError
 
 #Files = (
-	read = (String) <- (#Fail[FileError]) -> String,
-	write = (String, String) <- (#Fail[FileError]) -> (),
-	append = (String, String) <- (#Fail[FileError]) -> (),
-	delete = (String) <- (#Fail[FileError]) -> (),
-	exists = (String) -> Bool,
-	list = (String) <- (#Fail[FileError]) -> Array[String],
+	read             = (String) <- (#Fail[FileError]) -> String,
+	write            = (String, String) <- (#Fail[FileError]) -> (),
+	append           = (String, String) <- (#Fail[FileError]) -> (),
+	delete           = (String) <- (#Fail[FileError]) -> (),
+	exists           = (String) -> Bool,
+	list             = (String) <- (#Fail[FileError]) -> Array[String],
 	create_directory = (String) <- (#Fail[FileError]) -> (),
 )
 

@@ -14,10 +14,10 @@
 (#Console(..), print, write, print_error, read_line, read_all, capture, silent)
 
 #Console = (
-	write = (String) -> (),
+	write       = (String) -> (),
 	write_error = (String) -> (),
-	read_line = () -> Option[String],
-	read_all = () -> String,
+	read_line   = () -> Option[String],
+	read_all    = () -> String,
 )
 
 // Writes a line to standard output.
@@ -41,9 +41,9 @@ capture = [A, N](input : String, body : () <- (..N, #Console) -> A) -> (value = 
 		cell(#Nil(), (out : () -> List[String], set_out : (List[String]) -> ()) {
 			cell(#Nil(), (err : () -> List[String], set_err : (List[String]) -> ()) {
 				value = body() <- (#Console(
-					write = (text : String) { set_out(#Cons(text, out())) },
+					write       = (text : String) { set_out(#Cons(text, out())) },
 					write_error = (text : String) { set_err(#Cons(text, err())) },
-					read_line = () -> Option[String] { next_line(rest, set_rest) },
+					read_line   = () -> Option[String] { next_line(rest, set_rest) },
 					read_all = () -> String {
 						text = rest()
 						set_rest("")
@@ -59,10 +59,10 @@ capture = [A, N](input : String, body : () <- (..N, #Console) -> A) -> (value = 
 // Runs 'body' with a console that has no input and discards what is written.
 silent = [A, N](body : () <- (..N, #Console) -> A) -> A {
 	body() <- (#Console(
-		write = (_ : String) { () },
+		write       = (_ : String) { () },
 		write_error = (_ : String) { () },
-		read_line = () -> Option[String] { #None() },
-		read_all = () -> String { "" },
+		read_line   = () -> Option[String] { #None() },
+		read_all    = () -> String { "" },
 	))
 }
 

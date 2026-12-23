@@ -13,7 +13,7 @@
 #Load = (Int)
 #Store = (Int)
 #Apply = (Operator)
-#JumpIfZero = (Int)   // a jump skips this number of instructions
+#JumpIfZero = (Int) // a jump skips this number of instructions
 #Jump = (Int)
 #Output = ()
 Instruction = #Push | #Load | #Store | #Apply | #JumpIfZero | #Jump | #Output

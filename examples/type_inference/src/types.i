@@ -11,7 +11,7 @@
 #IntType = ()
 #BoolType = ()
 #Variable = (Int)
-#Arrow = (Type, Type)   // parameter and result
+#Arrow = (Type, Type) // parameter and result
 Type = #IntType | #BoolType | #Variable | #Arrow
 
 // A type that is generic in some of its variables, such as the type of a 'let'-bound function.

@@ -12,6 +12,8 @@ build    write an assembly that 'dotnet' can run
 publish  write a native executable that runs without .NET
 check    type check only
 types    print the type of each top-level definition
+fmt      write source files in their one layout
+lsp      serve an editor
 ```
 
 `build` and `run` accept `--release`, as the configurations of .NET do. Without it, a runtime error lists the places
@@ -41,6 +43,38 @@ requires the .NET SDK, which `i` does not install. A single file is compiled wit
 
 MSBuild keeps only the first line of each error of a compiler that it runs. So the compiler also writes its errors to
 `obj/diagnostics.txt`, and when a build fails, `i` shows that file. A project and a single file report errors alike.
+
+## Layout
+
+`i fmt` writes i source in one layout, as [gofmt](https://go.dev/blog/gofmt) does for Go. It has no options that
+change the layout. `i fmt` rewrites the `.i` files under the current directory, or under the files and directories
+that you name, and lists the ones that changed. `i fmt --check` changes nothing and exits with status 1 if a file is
+not formatted, for continuous integration. `i fmt -` formats standard input.
+
+```console
+$ i fmt
+src/main.i
+```
+
+A line break can end a statement, so the line breaks are yours, and the formatter decides everything else:
+
+| Rule | Example |
+|---|---|
+| One tab for each level of brackets; brackets that one line opens indent once | `f(g(` indents its items by one tab |
+| A line that continues an expression is indented once more | the second line of `a +` / `b` |
+| A branch `&` aligns with what it continues | `& (#Nil()) { 0 }` under the first branch |
+| A pipeline `\|>` in a definition is indented once | `total = xs` / `\|> sum` |
+| Operators, `=`, `:`, and arrows have a space on each side; nothing stands between a function and `(` | `f = (x : Int) { g(x) + -x }` |
+| In a set written one item to a line, the `=` of neighboring labels align | `now   = get,` above `sleep = wait,` |
+| Comments at the ends of neighboring lines align, with spaces | |
+| At most one blank line stands between lines, and none at the ends of a bracket | |
+
+The formatter does not reorder imports, add or remove commas or parentheses, or break long lines. Foreign regions are
+kept as they are written. [`Format.fs`](../I.Compiler/Format.fs) works on tokens, because the syntax tree has no
+comments, and it refuses to write a result whose tokens, comments, or line structure differ from the source.
+
+The language server formats on request, and the Visual Studio Code extension formats on save. The compiler accepts
+any layout.
 
 ## Native executables
 

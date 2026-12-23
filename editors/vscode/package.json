@@ -31,7 +31,12 @@
       }
     ],
     "configurationDefaults": {
-      "[i]": { "editor.colorDecorators": false }
+      "[i]": {
+        "editor.colorDecorators": false,
+        "editor.detectIndentation": false,
+        "editor.formatOnSave": true,
+        "editor.insertSpaces": false
+      }
     },
     "configuration": {
       "title": "i",

@@ -12,8 +12,8 @@
 
 #Process = (
 	arguments = () -> Array[String],
-	variable = (String) -> Option[String],
-	exit = (Int) -> Never,
+	variable  = (String) -> Option[String],
+	exit      = (Int) -> Never,
 )
 
 // The arguments of the program after its name. 'i run' passes those that follow '--'.
@@ -30,8 +30,8 @@ exit = (status : Int) <- (process : #Process) -> Never { process.exit(status) }
 fixed = [A, N](arguments : Array[String], variables : Array[(String, String)], body : () <- (..N, #Process) -> A) -> A {
 	body() <- (#Process(
 		arguments = () -> Array[String] { arguments },
-		variable = (name : String) -> Option[String] { lookup(variables, name, 0) },
-		exit = (status : Int) -> Never { panic("process.fixed: the program asked to exit with status " <> show(status) <> ".") },
+		variable  = (name : String) -> Option[String] { lookup(variables, name, 0) },
+		exit      = (status : Int) -> Never { panic("process.fixed: the program asked to exit with status " <> show(status) <> ".") },
 	))
 }
 
