@@ -73,6 +73,29 @@ let ``A project that was built can be published`` () =
         Assert.Equal((0, expected, ""), start executable []))
 
 [<Fact>]
+let ``A project is built again when the compiler changes`` () =
+    withDirectory (fun directory ->
+        Directory.CreateDirectory(Path.Combine(directory, "src")) |> ignore
+        File.WriteAllText(Path.Combine(directory, "i.toml"), "name = \"rebuilt\"\n")
+        File.WriteAllText(Path.Combine(directory, "src", "main.i"), "main = () { print(\"built\") }\n")
+        let build () =
+            let code, printed, errors = i [ "build"; directory ]
+            Assert.True((code = 0), printed + errors)
+        build ()
+        let assembly = Assert.Single(Directory.GetFiles(directory, "rebuilt.dll", SearchOption.AllDirectories) |> Array.filter (fun p -> p.Contains "bin"))
+        // Nothing has changed, so nothing is compiled.
+        let first = File.GetLastWriteTimeUtc assembly
+        build ()
+        Assert.Equal(first, File.GetLastWriteTimeUtc assembly)
+        // As if an earlier compiler had built the program.
+        let file = Path.Combine(directory, "obj", "rebuilt.iproj")
+        let earlier = Text.RegularExpressions.Regex.Replace(File.ReadAllText file, "<ICompilerIdentity>.*</ICompilerIdentity>", "<ICompilerIdentity>earlier</ICompilerIdentity>")
+        File.WriteAllText(file, earlier)
+        File.SetLastWriteTimeUtc(file, first.AddMinutes -1.0)
+        build ()
+        Assert.NotEqual(first, File.GetLastWriteTimeUtc assembly))
+
+[<Fact>]
 let ``An F# printf call that a native executable cannot run is reported`` () =
     let text =
         String.concat

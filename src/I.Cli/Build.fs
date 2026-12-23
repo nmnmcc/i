@@ -36,6 +36,14 @@ let private generate (project: Project.Project) (output: string) : string =
         [ for source in project.Sources -> source.Path
           yield Path.Combine(project.Directory, Project.FileName) ]
     let input (path: string) = $"""    <ICompile Include="{escape path}" />"""
+    // Another build of the compiler, with another standard library, must build the program again. The identity of
+    // its assemblies is written here, so that the file changes, and the file is an input of the compilation.
+    let identity =
+        [ Assembly.GetExecutingAssembly()
+          typeof<Compiler.Configuration>.Assembly
+          typeof<I.Runtime.SetValue>.Assembly ]
+        |> List.map (fun a -> string a.ManifestModule.ModuleVersionId)
+        |> String.concat " "
     $"""<!-- Generated from {Project.FileName}. Changes are overwritten. -->
 <Project>
   <PropertyGroup>
@@ -56,6 +64,7 @@ let private generate (project: Project.Project) (output: string) : string =
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
     <DebugType>none</DebugType>
+    <ICompilerIdentity>{identity}</ICompilerIdentity>
     <!-- Without it, 'dotnet' loads every assembly beside the program, including those of foreign regions. -->
     <GenerateDependencyFile>false</GenerateDependencyFile>
   </PropertyGroup>
@@ -67,7 +76,7 @@ let private generate (project: Project.Project) (output: string) : string =
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
   <!-- A language provides this target. The sources have no embedded resources. -->
   <Target Name="CreateManifestResourceNames" />
-  <Target Name="CoreCompile" Inputs="@(ICompile);@(ReferencePath)" Outputs="@(IntermediateAssembly)">
+  <Target Name="CoreCompile" Inputs="@(ICompile);@(ReferencePath);$(MSBuildProjectFullPath)" Outputs="@(IntermediateAssembly)">
     <PropertyGroup>
       <IOptions Condition="'$(Configuration)' == 'Release'">--release</IOptions>
     </PropertyGroup>
