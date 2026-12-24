@@ -39,7 +39,7 @@ service = (left : #Queue[String], news : #Queue[String]) {
 		 & (#Some("feed")) {
 			http.websocket((socket) {
 				// Sends what others say until the client leaves, which ends the wait for more.
-				tasks.race(arrays.of(
+				tasks.race_first(arrays.of(
 					() { http.each_message(socket, (_ : http.Message) { () }) },
 					() { queues.each(news, (item : String) { socket.send(item) }) },
 				))

@@ -37,7 +37,8 @@ There is nothing new to learn here. A service is a set whose members are functio
 | Handling one error and passing on the rest | match on `#Error(...)`, and `raise` what is left |
 | A layer that provides a service | a function that takes a function, such as `clock.fixed` |
 | A wrapper around a service | a function that needs a service and provides it, such as `log.prefixed` |
-| Releasing a resource | `ensure(body, cleanup)` |
+| Releasing a resource | `ensure(body, cleanup)`, or `scopes.acquire` in a function that needs `#Scope` |
+| A fiber, and its supervision | `tasks.start`, in a scope |
 | Giving up on a failure that nothing can answer | `or_panic(body)` |
 | A test double | another value of the service type |
 
@@ -90,8 +91,8 @@ A value that the schema does not accept raises `#Invalid` with every issue and i
 
 ## Concurrent work
 
-Tasks are functions that run at the same time, each on a thread of its own. Values cannot change, so tasks share them
-freely, and they share the services of their caller.
+Tasks are functions that run at the same time. One that waits holds no thread, so a program can have as many as its
+memory holds. Values cannot change, so tasks share them freely, and they share the services of their caller.
 
 ```
 pages = tasks.map(addresses, fetch, limit = 8)          // at most 8 at a time, results in order
@@ -100,13 +101,35 @@ found = tasks.timeout(time.seconds(2), () { search(query) }) // '#None' if it di
 ```
 
 No task outlives the function that started it: when one fails, the others are cancelled, and the failure reaches the
-caller with its type. A cancelled task stops where it waits or, if it computes, where it next calls itself, and `ensure`
-runs its cleanup.
+caller with its type. A cancelled task stops where it waits or, if it computes, where it next calls itself, and its
+cleanups run.
+
+A **scope** is how a function leaves something running, or open, for its caller. That it does so is a part of its type,
+because it needs `#Scope`:
+
+```
+connect = (address : String) <- (_ : #Scope, _ : #Network) -> Connection {
+	connection = scopes.acquire(() { open(address) }, close)
+	_ = tasks.start(() { keep_alive(connection) })
+	connection
+}
+
+scopes.run(() {
+	connection = connect("db.example")
+	query(connection, "select 1")
+}) // cancels 'keep_alive' and waits for it, and then closes the connection
+```
+
+`tasks.start` returns a `#Task`: `join` waits for its result or raises its failure, `await` says how it has ended, and
+`cancel` ends it. A panic cannot go unnoticed: in any task, also in one that nothing waits for, it stops the program after
+the cleanups have run.
 
 | To | Use |
 |---|---|
 | run things at the same time | `tasks.all`, `tasks.map`, `tasks.both`, `tasks.replicate` |
-| take the first that ends, or give up | `tasks.race`, `tasks.timeout` |
+| run something in the background | `tasks.start` in `scopes.run` |
+| take the first result, or the first end, or give up | `tasks.race`, `tasks.race_first`, `tasks.timeout` |
+| finish a step that was begun, although the task is cancelled | `scopes.uncancellable` |
 | hand values from producers to consumers, at their pace | `queues.bounded`, `queues.each` |
 | share a number or a collection between tasks | `states.run`, and `update` |
 | try again, or do something again | `schedules.retry`, `schedules.repeat` |
@@ -138,10 +161,10 @@ and its key in PEM, the server speaks HTTPS:
 server.listen(hello, 443, "0.0.0.0", files.read("fullchain.pem"), files.read("privkey.pem"))
 ```
 
-Each request that is being answered has a thread, so `concurrency`, 1024 unless `server.listen` says otherwise, bounds
-how many handlers compute at the same time, and further requests wait. Streams and WebSockets, which stay open, are
-counted by themselves, up to the same number, so that they never keep other requests waiting; a further one is answered
-with 503. `connections`, 8192 by default, bounds what is open at all, below what .NET lets a program hold on macOS.
+Each request that is being answered is a task, and `concurrency`, 1024 unless `server.listen` says otherwise, bounds
+how many handlers compute at the same time, and further requests wait. Streams and WebSockets, which stay open, no longer
+count once they have begun, so that they never keep other requests waiting. `connections`, 8192 by default, bounds what
+is open at all, below what .NET lets a program hold on macOS.
 
 A client sends requests with the services that `http.online` gives it, and a test gives it `http.fixed`, which answers
 with a handler and no network:
@@ -211,7 +234,7 @@ http.online(() {
 ```
 
 `receive` is `#None` when the connection has closed, so a loop over the messages ends by itself, and there is nothing
-else to learn about doing two things at once: `tasks.race` runs the loop that receives beside one that sends what other
+else to learn about doing two things at once: `tasks.race_first` runs the loop that receives beside one that sends what other
 tasks put in a queue, and stops the second when the client leaves. A function that only sends asks `socket.is_open()`.
 `http.fixed` runs both sides in memory, so a test needs no network. A browser lets any page connect with the cookies of
 the server, so a server that trusts them checks the header `Origin`.
@@ -281,7 +304,8 @@ A failure is `SqlError`: `#Busy`, `#Violation` of a constraint, `#Mismatch` of a
 | [`core`](src/core.i) | `@if`, `not`, `show`, `compare`, `hash`, `to_float`, `to_int` | every name |
 | [`options`](src/options.i) | values that may be absent | `Option`, `#Some`, `#None`, `options.map` |
 | [`results`](src/results.i) | outcomes that succeed or fail | `Result`, `#Ok`, `#Error`, `results.collect` |
-| [`failures`](src/failures.i) | `raise`, `catch`, `ensure`, and `or_panic` | all |
+| [`failures`](src/failures.i) | `raise`, `catch`, and `or_panic` | all |
+| [`scopes`](src/scopes.i) | how long resources and tasks live | `ensure`, `#Scope`, `scopes.run`, `scopes.acquire` |
 | [`console`](src/console.i) | standard input, output, and error | `print`, `console.read_line` |
 | [`files`](src/files.i) | files of text and bytes, and directories | `files.read`, `#Files` |
 | [`clock`](src/clock.i) | the time, and waiting | `clock.sleep`, `#Clock` |

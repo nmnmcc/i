@@ -171,7 +171,7 @@ cancels them, and waits for them to end, with what any package can use.
 - **A task that computes.** The fiber knows its thread, and asks it what the monitor asks to preempt: the check at the
   start of a function then finds that the task is cancelled. No check was added for this.
 - **A task that must finish something.** While `Shielded` is true, the token is one that is never cancelled, and the
-  check passes. `ensure` sets it for the time of a cleanup.
+  check passes. [`std/scopes`](../../pkgs/std/src/scopes.i) sets it for the time of a cleanup.
 
 ### Coroutines
 
@@ -193,12 +193,19 @@ indistinguishable from the outside.
 
 ## Stopping
 
-Overflow, division by zero, `panic`, a .NET exception, and misuse of a continuation end the program. They are not
-values and no i code can intercept them; a failure that a program is meant to handle is a `#Fail` service instead.
+Overflow, division by zero, `panic`, a .NET exception, and misuse of a continuation are panics: they end the program.
+They are not values and no i code can intercept them; a failure that a program is meant to handle is a `#Fail` service
+instead.
+
+A panic travels as an exception, as a failure and the end of a cancelled task do, so the cleanups run on its way. The
+type tells them apart: a failure derives from `FailureException`, cancellation is an `OperationCanceledException`, and
+every other exception is a panic. When two meet, because a cleanup or a second task ends badly as well,
+`Runtime.Worse` says which goes on, and reports the panic that does not.
 
 `Runtime.Run` is the outermost frame. It runs the program on the scheduler, prints an unhandled error with the places in
-the i source, and returns the exit status. Each compiled function first calls `RuntimeHelpers.EnsureSufficientExecutionStack`, so a recursion that is too deep is an
-error with a message instead of a crash of the process.
+the i source, and returns the exit status. Each compiled function first calls
+`RuntimeHelpers.EnsureSufficientExecutionStack`, so a recursion that is too deep is a panic like the others instead of a
+crash of the process.
 
 ## Operations
 

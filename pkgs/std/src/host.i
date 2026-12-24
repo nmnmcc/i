@@ -28,6 +28,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using I.Runtime;
@@ -60,6 +61,31 @@ public static async ValueTask<R> Line<R>(Func<string, ValueTask<R>> some, Func<V
 }
 
 public static async ValueTask<string> ReadToEnd() => await Input.Take(false) ?? "";
+
+// Runs the program. Ctrl+C or a signal to terminate cancels it, so that it cleans up, and gives it the status that is
+// usual for this. Who asks a second time does not want to wait, and ends the program at once.
+public static async ValueTask<long> Stoppable(Func<ValueTask<long>> body)
+{
+    var main = Fiber.Current;
+    long status = 0;
+    void Stop(PosixSignalContext context)
+    {
+        var usual = context.Signal == PosixSignal.SIGINT ? 130 : 143;
+        if (Interlocked.CompareExchange(ref status, usual, 0) != 0) return;
+        context.Cancel = true;
+        main.Cancel();
+    }
+    using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
+    using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
+    try
+    {
+        return await body();
+    }
+    catch (OperationCanceledException) when (Interlocked.Read(ref status) != 0)
+    {
+        return status;
+    }
+}
 
 // Standard input. Reading it blocks a thread, so one task reads at a time, on a thread that is not of the scheduler. A
 // task that is cancelled stops waiting, and what arrives later is for the next one that asks.
@@ -362,13 +388,15 @@ run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Netw
 		warn  = report("warning"),
 		error = report("error"),
 	)
-	catch(() <- (fail : #Fail[E]) { main() <- (console, disk(), clock, random, process, log, #Network(), fail) })
-	|> (#Ok(status : Int)) { status }
-	 & (#Ok(_)) { 0 }
-	 & (#Error(failure)) {
-		write_error("error: " <> describe(failure) <> "\n")
-		1
-	 }
+	stoppable(() -> Int {
+		catch(() <- (fail : #Fail[E]) { main() <- (console, disk(), clock, random, process, log, #Network(), fail) })
+		|> (#Ok(status : Int)) { status }
+		 & (#Ok(_)) { 0 }
+		 & (#Error(failure)) {
+			write_error("error: " <> describe(failure) <> "\n")
+			1
+		 }
+	})
 }
 
 disk = () -> #Files {

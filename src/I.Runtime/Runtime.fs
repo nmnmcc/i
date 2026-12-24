@@ -23,6 +23,12 @@ open Microsoft.FSharp.NativeInterop
 type ProgramStoppedException(message: string) =
     inherit Exception(message)
 
+/// A failure on its way to the 'catch' that handles it [5.5]. A module that ends functions in this way derives from it,
+/// because every other exception stops the program, apart from the one that ends a cancelled task.
+[<AbstractClass>]
+type FailureException(message: string) =
+    inherit Exception(message)
+
 /// An immutable sequence of bytes: what 'std/bytes' names 'Bytes', and what a 'byte[]' of .NET is in i. It takes one
 /// byte of memory for each byte, and a slice shares the memory of what it is a part of.
 [<Sealed>]
@@ -363,6 +369,10 @@ and Fiber(body: Func<Task>) =
     [<DefaultValue>]
     val mutable private source: CancellationTokenSource | null
 
+    /// Whether cancellation waited outside of the code that made it wait.
+    [<DefaultValue>]
+    val mutable private wasShielded: bool
+
     /// The task of the body, once that has ended.
     [<DefaultValue>]
     val mutable private outcome: Task | null
@@ -429,6 +439,11 @@ and Fiber(body: Func<Task>) =
     member x.Shielded
         with get () = x.shielded
         and set (value: bool) = x.shielded <- value
+
+    /// What 'Shielded' was where the code that set it was called, for a part of that code that can be cancelled again.
+    member x.WasShielded
+        with get () = x.wasShielded
+        and set (value: bool) = x.wasShielded <- value
 
     /// Cancels the task: what it waits for ends with an 'OperationCanceledException', and if it computes, the next
     /// function that it enters does. It returns at once; 'Ended' says when the task has ended.
@@ -1417,6 +1432,25 @@ type Runtime private () =
         let places = Runtime.Places error
         for place in List.truncate 10 places do eprintfn "    at %s" place
         if places.Length > 10 then eprintfn "    ... and %d more places" (places.Length - 10)
+
+    /// Whether an exception stops the program: it is neither a failure nor the end of a cancelled task.
+    static member IsPanic(error: exn) : bool =
+        match error with
+        | :? FailureException | :? OperationCanceledException -> false
+        | _ -> true
+
+    /// Which of two exceptions goes on when both leave the same call: a panic before a failure, a failure before a
+    /// cancellation, and otherwise the first. A second panic is reported here, so that none is lost.
+    static member Worse(first: exn, second: exn) : exn =
+        let rank (error: exn) =
+            match error with
+            | :? OperationCanceledException -> 0
+            | :? FailureException -> 1
+            | _ -> 2
+        if rank second > rank first then second
+        else
+            if Runtime.IsPanic second && not (obj.ReferenceEquals(first, second)) then Runtime.Report second
+            first
 
     /// Runs the program on the scheduler, and returns its exit status.
     static member Run(body: Func<Task<obj>>) : int =

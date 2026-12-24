@@ -29,7 +29,8 @@ arguments = () <- (process : #Process) -> Array[String] { process.arguments() }
 // The value of an environment variable, if it is set.
 variable = (name : String) <- (process : #Process) -> Option[String] { process.variable(name) }
 
-// Ends the program with an exit status. Prefer to return it from 'main', which lets every function finish.
+// Ends the program at once with an exit status, without the cleanups of the functions that run. Prefer to return it from
+// 'main', which lets every function finish.
 exit = (status : Int) <- (process : #Process) -> Never { process.exit(status) }
 
 // Runs 'body' with the given arguments and environment variables, as pairs of a name and a value. 'exit' stops the

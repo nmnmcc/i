@@ -109,7 +109,7 @@ let ``A signal to 'i run' reaches the program of a project`` () =
             File.WriteAllText(Path.Combine(directory.FullName, "i.toml"), "name = \"signalled\"\n")
             File.WriteAllText(
                 Path.Combine(directory.FullName, "src", "main.i"),
-                "main = () {\n\tserver.listen((_ : #Request) { http.empty() }, 0)\n\tprint(\"stopped\")\n}\n")
+                "main = () { ensure(() { server.listen((_ : #Request) { http.empty() }, 0) }, () { print(\"stopped\") }) }\n")
             let start =
                 Diagnostics.ProcessStartInfo(
                     "dotnet", [ Path.Combine(AppContext.BaseDirectory, "i.dll"); "run"; directory.FullName ],
@@ -125,7 +125,7 @@ let ``A signal to 'i run' reaches the program of a project`` () =
             let ended = program.WaitForExit 20000
             if not ended then program.Kill()
             Assert.True(ended, "The program did not end.")
-            Assert.Equal((0, "stopped\n"), (program.ExitCode, output.Result))
+            Assert.Equal((143, "stopped\n"), (program.ExitCode, output.Result))
         finally
             directory.Delete true
 

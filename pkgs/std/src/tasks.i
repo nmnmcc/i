@@ -5,23 +5,33 @@
 // it waits, so there can be as many tasks as memory holds. They can share any value, because values cannot change. They
 // share the services of their caller, such as its console and its log.
 //
-// Concurrency is structured: no task runs longer than the function that started it. When a task fails, or when its
-// result is no longer wanted, the others are cancelled. A cancelled task ends where it waits, such as in 'clock.sleep' or
-// on a queue, and if it computes, where a function next calls itself. The function that started it returns once it has
-// ended and has cleaned up: what 'ensure' does to release a resource always runs to its end.
+// Concurrency is structured: no task runs longer than the function that started it, or than the scope that it was
+// started in. When a task fails, or when its result is no longer wanted, the others are cancelled. A cancelled task ends
+// where it waits, such as in 'clock.sleep' or on a queue, and if it computes, where a function next calls itself. Who
+// cancels it waits until it has ended and has cleaned up.
+//
+// A panic of any task stops the program, after every task has cleaned up. Nothing has to wait for the task to hear of it.
 
 (
 	std/arrays,
+	(catch, raise) = std/failures,
 	(#None, #Some, Option) = std/options,
+	(#Error, #Ok) = std/results,
+	(#Scope) = std/scopes,
 	std/time,
 )
 
 (
+	#Task,
+	#Cancelled(..),
+	Exit,
+	start,
 	all,
 	replicate,
 	map,
 	both,
 	race,
+	race_first,
 	timeout,
 )
 
@@ -32,22 +42,21 @@ using System.Threading;
 using System.Threading.Tasks;
 using I.Runtime;
 
-// Runs the tasks 0 to 'count' - 1, at most 'limit' of them at the same time, passes each result to 'keep', and returns
-// when all of them have ended. The first failure cancels the others and reaches the caller. With 'first', the first
-// result does the same to the others, and it is the only one that is kept.
+// What the others are cancelled for: the first failure, the first result, or either.
+private enum Until { Failure, Result, End }
+
+// Runs the tasks 0 to 'count' - 1, at most 'limit' of them at the same time, passes their results to 'keep', and returns
+// when all of them have ended. The first failure reaches the caller, unless there is a result that was waited for.
 private static async ValueTask Supervise<T>(
-    long count, long limit, bool first, Func<long, ValueTask<T>> task, Action<long, T> keep)
+    long count, long limit, Until until, Func<long, ValueTask<T>> task, Action<long, T> keep)
 {
     var fibers = new Fiber[(int)Math.Max(0, Math.Min(Math.Min(count, limit), Array.MaxLength))];
     if (fibers.Length == 0) return;
     var ended = new TaskCompletionSource();
     var left = fibers.Length;
-    ExceptionDispatchInfo failure = null;
-    var decided = 0;
+    Exception error = null;
+    var decided = false;
     long next = 0;
-
-    // The first that fails, or the first result, decides, and the others are cancelled: how they end means nothing.
-    bool Decide() => Interlocked.Exchange(ref decided, 1) == 0;
 
     void Stop()
     {
@@ -58,24 +67,37 @@ private static async ValueTask Supervise<T>(
     {
         try
         {
-            while (Volatile.Read(ref decided) == 0)
+            while (!Volatile.Read(ref decided))
             {
                 var index = Interlocked.Increment(ref next) - 1;
                 if (index >= count) break;
                 Fiber.Current.ThrowIfCancelled();
                 var result = await task(index);
-                if (first && !Decide()) break;
-                keep(index, result);
-                if (first) Stop();
+                if (until == Until.Failure)
+                {
+                    keep(index, result);
+                    continue;
+                }
+                lock (fibers)
+                {
+                    if (decided) break;
+                    decided = true;
+                    error = null;
+                    keep(index, result);
+                }
+                Stop();
             }
         }
         catch (Exception e)
         {
-            if (Decide())
+            // How the others end after the decision means nothing, unless one of them panics.
+            var panics = Runtime.IsPanic(e);
+            lock (fibers)
             {
-                failure = ExceptionDispatchInfo.Capture(e);
-                Stop();
+                if (!decided || panics) error = error == null ? e : Runtime.Worse(error, e);
+                if (panics || until != Until.Result) decided = true;
             }
+            if (Volatile.Read(ref decided)) Stop();
         }
         if (Interlocked.Decrement(ref left) == 0) ended.SetResult();
     }
@@ -84,13 +106,13 @@ private static async ValueTask Supervise<T>(
     foreach (var fiber in fibers) fiber.Start();
     // None outlives this call.
     using (Fiber.Cancellation.Register(Stop)) await ended.Task;
-    failure?.Throw();
+    if (error != null) ExceptionDispatchInfo.Throw(error);
 }
 
 public static async ValueTask<T[]> Every<T>(long count, long limit, Func<long, ValueTask<T>> task)
 {
     var results = new T[count];
-    await Supervise(count, limit, false, task, (index, result) => results[index] = result);
+    await Supervise(count, limit, Until.Failure, task, (index, result) => results[index] = result);
     return results;
 }
 
@@ -108,13 +130,66 @@ public static async ValueTask<R> Pair<A, B, R>(
     return await done(a, b);
 }
 
-public static async ValueTask<T> Fastest<T>(long count, Func<long, ValueTask<T>> task)
+public static async ValueTask<T> Fastest<T>(long count, bool result, Func<long, ValueTask<T>> task)
 {
-    if (count == 0) throw new ProgramStoppedException("tasks.race: there is no task.");
+    if (count == 0) throw new ProgramStoppedException("tasks: there is no task in the race.");
     var winner = default(T);
-    await Supervise(count, count, true, task, (_, result) => winner = result);
+    await Supervise(count, count, result ? Until.Result : Until.End, task, (_, value) => winner = value);
     return winner;
 }
+
+// Starts a task that 'adopt' gives to a scope, and calls 'use' with functions that wait for its result and that cancel
+// it.
+public static async ValueTask<R> Launch<T, R>(
+    Func<ValueTask<T>> body,
+    Func<ValueTask<T>> cancelled,
+    Func<Action, Func<ValueTask>, Action<bool>> adopt,
+    Func<Func<ValueTask<T>>, Func<ValueTask>, ValueTask<R>> use)
+{
+    T result = default;
+    Action<bool> ended = null;
+    var fiber = new Fiber(async () =>
+    {
+        try
+        {
+            Fiber.Current.ThrowIfCancelled();
+            result = await body();
+        }
+        catch (Exception e)
+        {
+            ended(e is not OperationCanceledException);
+            throw;
+        }
+        ended(false);
+    });
+
+    // Returns when the task has ended. An error that is not the end of a cancelled task goes on to whoever waits.
+    async ValueTask End(CancellationToken cancellation)
+    {
+        var end = fiber.Ended;
+        if (!end.IsCompleted)
+            await end.WaitAsync(cancellation).ConfigureAwait(
+                ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        if (!end.IsCompleted) Fiber.Current.ThrowIfCancelled();
+        if (fiber.Ended.IsFaulted) await fiber.Ended;
+    }
+
+    ended = adopt(fiber.Cancel, () => End(CancellationToken.None));
+    fiber.Start();
+    return await use(
+        async () =>
+        {
+            await End(Fiber.Cancellation);
+            return fiber.Ended.IsCanceled ? await cancelled() : result;
+        },
+        async () =>
+        {
+            fiber.Cancel();
+            await End(Fiber.Cancellation);
+        });
+}
+
+public static R Leave<R>() => throw new OperationCanceledException("A task was joined that had been cancelled.");
 
 public static async ValueTask<R> Within<T, R>(
     long milliseconds, Func<ValueTask<T>> task, Func<T, ValueTask<R>> done, Func<ValueTask<R>> expired)
@@ -143,6 +218,47 @@ public static async ValueTask<R> Within<T, R>(
 }
 
 --- i
+// A task that runs beside the code that started it.
+//
+// 'await' waits until it has ended and says how. 'join' waits and returns the result, or raises the failure; if the task
+// was cancelled, the one that joins it ends like it. 'cancel' cancels the task and returns when it has ended.
+#Task = [A, E](
+	await  = () -> Exit[A, E],
+	join   = () <- (#Fail[E]) -> A,
+	cancel = () -> (),
+)
+
+// How a task that was cancelled before its end has ended.
+#Cancelled = ()
+
+// How a task has ended.
+Exit = [A, E] #Ok[A] | #Error[E] | #Cancelled
+
+// Starts a task that runs until it ends or its scope does, whichever is first:
+//
+//     scopes.run(() {
+//         _ = tasks.start(send_heartbeats)
+//         download()
+//     })
+//
+// A failure is kept for those who wait for the task.
+start = [A, E, N](body : () <- (..N, #Fail[E]) -> A) <- (scope : #Scope) -> #Task[A, E] {
+	launch(
+		() -> Exit[A, E] { catch(body) },
+		() -> Exit[A, E] { #Cancelled() },
+		scope.adopt,
+		(await : () -> Exit[A, E], cancel : () -> ()) -> #Task[A, E] {
+			#Task(
+				await = await,
+				join = () <- (_ : #Fail[E]) -> A {
+					await() |> (#Ok(value)) { value } & (#Error(error)) { raise(error) } & (#Cancelled()) { leave[Never]() }
+				},
+				cancel = cancel,
+			)
+		},
+	)
+}
+
 // Runs all the tasks at the same time, so they can wait for each other. The results are in the order of the tasks. The
 // first failure cancels the other tasks and is raised to the caller.
 all = [A, N](tasks : Array[() <- (..N) -> A]) -> Array[A] {
@@ -168,9 +284,15 @@ both = [A, B, N, M](first : () <- (..N) -> A, second : () <- (..M) -> B) -> (A, 
 	pair(first, second, (a : A, b : B) -> (A, B) { (a, b) })
 }
 
-// The result, or the failure, of the task that ends first. The others are cancelled. There must be a task.
+// The result of the first task that returns one. The others are cancelled. If all fail, it raises the first failure.
+// There must be a task.
 race = [A, N](tasks : Array[() <- (..N) -> A]) -> A {
-	fastest(arrays.length(tasks), (index : Int) -> A { arrays.at(tasks, index)() })
+	fastest(arrays.length(tasks), #True(), (index : Int) -> A { arrays.at(tasks, index)() })
+}
+
+// The result, or the failure, of the task that ends first. The others are cancelled. There must be a task.
+race_first = [A, N](tasks : Array[() <- (..N) -> A]) -> A {
+	fastest(arrays.length(tasks), #False(), (index : Int) -> A { arrays.at(tasks, index)() })
 }
 
 // The result of the task, or '#None' if it was cancelled because it did not end in time. The time is that of the

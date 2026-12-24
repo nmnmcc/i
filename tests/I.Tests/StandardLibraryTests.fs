@@ -61,7 +61,7 @@ let ``A request that the server cannot answer fails alone`` () =
         """
 handle = (request : #Request) -> #Response {
 	http.path(request)
-	|> ("/panic") { panic("boom") }
+	|> ("/panic") { ensure(() { panic("boom") }, () { print("released") }) }
 	 & ("/header") { http.redirect("a\nSet-Cookie: stolen") }
 	 & ("/half") {
 		http.stream((write) {
@@ -87,7 +87,7 @@ main = () {
 }
 """
     let code, output, errors = Support.run (Support.compileValid [] [ Project.script "server.i" program ])
-    Assert.Equal((0, "500\n500\n#False()\n#None()\nfine\n"), (code, output))
+    Assert.Equal((0, "released\n500\n500\n#False()\n#None()\nfine\n"), (code, output))
     Assert.Contains("server: GET /panic failed.", errors)
     Assert.Contains("server: GET /header failed.", errors)
     Assert.Contains("Unhandled error: boom", errors)
@@ -463,17 +463,50 @@ main = () {
             "#None()\n#None()\n#Some(\"first\")\n#Some(\"\")\n\"third\\nfourth\"\n#None()\n\"\"\n",
             running.StandardOutput.ReadToEnd()))
 
+/// Who asks twice does not want to wait for a cleanup that takes long.
+[<Fact>]
+let ``A second signal ends a program at once`` () =
+    if not (OperatingSystem.IsWindows()) then
+        let program =
+            """
+main = () {
+	ensure(() {
+		console.print_error("running")
+		clock.sleep(60000)
+	}, () {
+		console.print_error("cleaning up")
+		clock.sleep(60000)
+	})
+}
+"""
+        let image = Support.compileValid [] [ Project.script "stopping.i" program ]
+        let directory = Directory.CreateTempSubdirectory "i-signals-test-"
+        try
+            let path = Compiler.write directory.FullName Verifier.AssemblyName image []
+            let start = Diagnostics.ProcessStartInfo("dotnet", [ path ], RedirectStandardError = true)
+            use running = nonNull (Diagnostics.Process.Start start)
+            for line in [ "running"; "cleaning up" ] do
+                Assert.Equal(line, running.StandardError.ReadLine())
+                running.Signal Runtime.InteropServices.PosixSignal.SIGINT |> ignore
+            let ended = running.WaitForExit 20000
+            if not ended then running.Kill()
+            Assert.True(ended, "The program did not end.")
+        finally
+            directory.Delete true
+
 [<Fact>]
 let ``A signal ends a program while it serves`` () =
     if not (OperatingSystem.IsWindows()) then
         let program =
             """
 main = () {
-	server.serve((_ : #Request) { http.empty() }, (_address : String) {
-		console.print_error("serving")
-		clock.sleep(60000)
-		print("slept through the signal")
-	})
+	ensure(() {
+		server.serve((_ : #Request) { http.empty() }, (_address : String) {
+			console.print_error("serving")
+			clock.sleep(60000)
+			print("slept through the signal")
+		})
+	}, () { print("cleaned up") })
 }
 """
         let image = Support.compileValid [] [ Project.script "serving.i" program ]
@@ -488,7 +521,7 @@ main = () {
             let ended = serving.WaitForExit 20000
             if not ended then serving.Kill()
             Assert.True(ended, "The program did not end.")
-            Assert.Equal("", serving.StandardOutput.ReadToEnd())
+            Assert.Equal((143, "cleaned up\n"), (serving.ExitCode, serving.StandardOutput.ReadToEnd()))
         finally
             directory.Delete true
 

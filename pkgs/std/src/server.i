@@ -48,7 +48,6 @@ using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.WebSockets;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -190,28 +189,8 @@ private sealed class Unmanaged : IHostLifetime
     public Task StopAsync(CancellationToken cancellation) => Task.CompletedTask;
 }
 
-// Waits until the program is interrupted or terminated, and calls 'ready' when a signal would end the wait. A
-// cancelled task stops waiting.
-public static async ValueTask Interrupted(Func<ValueTask> ready)
-{
-    using var interrupted = CancellationTokenSource.CreateLinkedTokenSource(Fiber.Cancellation);
-    void Stop(PosixSignalContext context)
-    {
-        context.Cancel = true;
-        interrupted.Cancel();
-    }
-    using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
-    using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
-    await ready();
-    try
-    {
-        await Task.Delay(System.Threading.Timeout.Infinite, interrupted.Token);
-    }
-    catch (OperationCanceledException)
-    {
-    }
-    Fiber.Cancellation.ThrowIfCancellationRequested();
-}
+// Waits until the task is cancelled.
+public static ValueTask Forever() => new(Task.Delay(System.Threading.Timeout.Infinite, Fiber.Cancellation));
 
 private static async Task Respond(HttpContext context, Handler handler, Permits places, CancellationToken stopping)
 {
@@ -465,7 +444,7 @@ serve = [A, N, M](
 	serving(host, port, certificate, key, concurrency, connections, answer, body)
 }
 
-// Serves requests until the program is interrupted, with Ctrl+C or a signal to terminate, or its task is cancelled.
+// Serves requests until its task is cancelled, as Ctrl+C or a signal to terminate does with the whole program.
 listen = [N](
 	handler     : Handler[(..N)],
 	port        : Int,
@@ -479,7 +458,8 @@ listen = [N](
 	serve(
 		handler,
 		(address : String) {
-			interrupted(() { log.info("Listening on " <> address) })
+			log.info("Listening on " <> address)
+			forever()
 		},
 		port,
 		host,

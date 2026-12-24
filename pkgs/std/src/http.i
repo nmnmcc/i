@@ -41,15 +41,17 @@
 	(bound, if, not) = std/core,
 	std/coroutines,
 	std/encoding,
-	(catch, ensure) = std/failures,
+	(catch) = std/failures,
 	(#Network) = std/host,
 	(Json) = std/json,
 	(#None, #Some, Option) = std/options,
 	(#Queue) = std/queues,
 	(#Error, #Ok) = std/results,
 	data = std/schema,
+	(ensure) = std/scopes,
 	(cell) = std/states,
 	std/strings,
+	std/tasks,
 )
 
 (
@@ -649,24 +651,6 @@ public static async ValueTask Dial(
     }
     if (refused.Kind >= 0) await failed(refused.Kind, refused.Reason);
     else await connected(socket);
-}
-
-// Runs 'other' as a task of its own while 'own' runs here, and returns when both have ended.
-public static async ValueTask Together(Func<ValueTask> other, Func<ValueTask> own)
-{
-    var fiber = new Fiber(() => other().AsTask());
-    using var cancelled = global::I.Runtime.Fiber.Cancellation.Register(fiber.Cancel);
-    fiber.Start();
-    try
-    {
-        await own();
-    }
-    finally
-    {
-        await fiber.Ended.ConfigureAwait(
-            ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
-    }
-    await fiber.Ended;
 }
 
 // ---- Lines and events ----
@@ -1324,7 +1308,15 @@ meet = (serve : (#Socket) -> (), talk : (#Socket) -> ()) {
 		}
 		server = #Socket(send = sender(down), receive = up.take, is_open = is_open, close = closer(up))
 		client = #Socket(send = sender(up), receive = down.take, is_open = is_open, close = closer(down))
-		together(() { ensure(() { serve(server) }, shut) }, () { ensure(() { talk(client) }, shut) })
+		scopes.run(() {
+			serving = tasks.start(() { ensure(() { serve(server) }, shut) })
+			// A client that has gone, for whatever reason, does not cancel what the server has left to do.
+			scopes.defer(() {
+				_ = serving.await()
+				()
+			})
+			ensure(() { talk(client) }, shut)
+		})
 	})
 }
 

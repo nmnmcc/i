@@ -28,7 +28,7 @@ typed queries.
 Waiting costs no thread, and computing does not stop others (Section 5.6 of the specification). The functions that can
 wait, which the compiler finds, are runtime-async methods of .NET 11, on a scheduler that preempts as that of Go does.
 Measured on an M5 Pro: a program with 100,000 tasks that wait on a queue runs in 0.14 s and 95 MB, of which an empty
-program takes 41 MB.
+program takes 41 MB. Resources and tasks live in scopes, and a panic in any task stops the program after the cleanups.
 
 ## Next
 
@@ -36,13 +36,11 @@ The order is the order of dependence: each item is verified with the tools of th
 
 ### 1. Structured concurrency
 
-Tasks already run on few threads. What is missing is the discipline of Effect about their lives:
+Tasks are fibers that live in scopes, as those of ZIO and Effect do. Still missing:
 
-- A scope owns the tasks that start in it and does not end before they have.
-- Finalizers run also when a task panics, which today they do not: a request of a server that panics skips its `ensure`.
-  All of them run, in reverse order, and their failures are kept.
 - Channels, with a `select` over several of them.
 - A clock that tests control, which advances when every task waits.
+- The failures that a race or a cancelled group leaves behind are dropped: only the first reaches the caller.
 
 ### 2. Tests are part of the toolchain
 
@@ -104,6 +102,8 @@ of handlers to a server, and each client is a layer:
   [the numbers](src/I.Runtime/README.md#the-scheduler)). A program that starts very many small tasks spends most of its
   time in garbage collection: with 64 MB for the youngest generation (`DOTNET_GCgen0size=0x4000000`), 100,000 tasks in
   a tree take 135 ns each instead of 504.
+- A task that is started in a scope and joined takes 2.4 µs, ten times as long as one of `tasks.map`: its handle consists
+  of functions, which each cost memory.
 - While nobody reads standard output, nothing can be written to standard error either, because .NET writes to one of them
   at a time on Linux and macOS. A task that is in the middle of writing is cancelled when that has ended, as in Go.
 - Each part of a body or of a file passes between a thread of .NET and one of i, which costs a transfer on one computer

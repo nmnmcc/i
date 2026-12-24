@@ -992,6 +992,13 @@ main = () {
 	_ = 1 / zero()
 	()
 }
+== 5.3 stop=boom A cleanup cannot hide a panic
+main = () { ensure(() { panic("boom") }, () { raise("the cleanup failed") }) }
+== 5.3 stop=boom A panic ends the program before any code after it runs
+main = () {
+	_ = catch(() { panic("boom") })
+	panic("the program went on")
+}
 == 5.4 ok A coroutine pauses and resumes
 main = () {
 	step = start((pause : (Int) -> Int) { pause(1) + 1 })
@@ -1033,8 +1040,49 @@ main = () {
 	result = console.capture("", () { catch(() { ensure(() { raise("x") }, () { print("cleanup") }) }) })
 	result.output == "cleanup\n" && result.value == #Error("x") |> (#True()) { () } & (#False()) { panic("ensure") }
 }
-== 5.5 stop=boom A cleanup does not run when the program stops
-main = () { ensure(() { panic("boom") }, () { panic("the cleanup ran") }) }
+== 5.5 stop=boom A cleanup runs after a panic, also in the background, and then the program stops
+main = () {
+	scopes.run(() {
+		scopes.defer(() { print("released") })
+		_ = tasks.start(() { panic("boom") })
+		clock.sleep(20000)
+		panic("the scope did not end")
+	})
+}
+== 5.5 ok What the body raised goes on when the cleanup raises as well
+main = () {
+	result = catch(() { ensure(() { raise("first") }, () { raise("second") }) })
+	result == #Error("first") |> (#True()) { () } & (#False()) { panic("ensure") }
+}
+== 5.5 stop=returned A failure cannot be raised after its 'catch' has returned
+#Kept = [E](raise = () -> E)
+main = () {
+	catch(() <- (fail : #Fail[Int]) { #Kept(raise = () -> Never { fail.raise(1) }) }) |> (#Ok(kept)) {
+		_ = kept.raise()
+		()
+	} & (#Error(_)) { () }
+}
+== 5.5 ok A scope releases the last first, and a function leaves its resource to the scope of its caller
+open = (name : String) <- (_ : #Scope) -> String {
+	scopes.acquire(() {
+		print("open " <> name)
+		name
+	}, (name : String) { print("close " <> name) })
+}
+main = () {
+	result = console.capture("", () {
+		scopes.run(() {
+			_ = open("a")
+			_ = open("b")
+			print("use")
+		})
+	})
+	result.output == "open a\nopen b\nuse\nclose b\nclose a\n" |> (#True()) { () } & (#False()) { panic(result.output) }
+}
+== 5.5 err=5.1 Without a scope, nothing can be left to one
+main = () { scopes.defer(() { print("later") }) }
+== 5.5 err=4.5 A cleanup of a scope handles its own failures
+main = () { scopes.run(() { scopes.defer(() { raise("late") }) }) }
 == 5.5 err=4.7 Each failure that can be raised must be matched
 #Low = ()
 #High = ()
@@ -1050,6 +1098,33 @@ main = () {
 		tasks.replicate(2, greet)
 	})
 	arrays.length(both) == 2 |> (#True()) { () } & (#False()) { panic("length") }
+}
+== 5.6 ok A started task says how it has ended
+main = () {
+	ends = scopes.run(() {
+		good = tasks.start(() { 1 })
+		bad = tasks.start(() -> Int { raise("no") })
+		slow = tasks.start(() -> Int {
+			clock.sleep(20000)
+			2
+		})
+		slow.cancel()
+		(good.join(), catch(bad.join), bad.await(), slow.await())
+	})
+	ends == (1, #Error("no"), #Error("no"), tasks.#Cancelled()) |> (#True()) { () } & (#False()) { panic(show(ends)) }
+}
+== 5.6 err=5.1 A task is started in a scope
+main = () {
+	_ = tasks.start(() { 1 })
+	()
+}
+== 5.6 stop=boom A panic of a task that nobody waits for stops the program
+main = () {
+	scopes.run(() {
+		_ = tasks.start(() { panic("boom") })
+		clock.sleep(20000)
+	})
+	panic("the program went on")
 }
 == 5.6 ok More tasks wait at the same time than a computer can have threads
 main = () {

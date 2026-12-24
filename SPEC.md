@@ -767,6 +767,9 @@ If a file defines `main` at the top level, running the program evaluates the def
 | `#Log` | `std/log` | diagnostic messages, on standard error |
 | `#Fail[E]` | predefined | a failure that nothing handled: it is written to standard error, and the status is 1 |
 
+Ctrl+C, or the signal to terminate, cancels the task of `main` (Section 5.6), so its cleanups run. The exit status is
+then 130 or 143. A second signal ends the program at once.
+
 A service is otherwise like any other (Section 4.14): a program can provide its own `#Files` to a part of itself, and
 then that part does not reach the file system. This is how a program states what it does, and how it is tested.
 
@@ -783,7 +786,7 @@ then that part does not reach the file system. This is how a program states what
 
 ### 5.3.  Termination
 
-The program MUST terminate with a nonzero status, and no i code can intervene, when:
+A program **panics**, which means that it has a defect, when:
 
 - `Int` arithmetic overflows, or an integer is divided by zero;
 - `panic` is called;
@@ -792,7 +795,12 @@ The program MUST terminate with a nonzero status, and no i code can intervene, w
   documentation says it does;
 - a continuation is misused (Section 5.4).
 
-Exhausting the stack also terminates the program.
+The program MUST then terminate with a nonzero status, and no i code can prevent it. This also holds if the panic is in
+a task that nothing waits for (Section 5.6). Before the program terminates, the functions that are running are left, the
+other tasks are cancelled, and the cleanups of both MUST run (Section 5.5). A failure that is raised meanwhile
+MUST NOT replace the panic, and a further panic MUST be reported as well.
+
+`std/server` is the one exception: a request whose handler panics is answered with status 500, and the server continues.
 
 ### 5.4.  Coroutines
 
@@ -825,20 +833,27 @@ raise : [E](E) <- (#Fail[E]) -> Never
 catch : [A, E, N](() <- (..N, #Fail[E]) -> A) <- (..N) -> #Ok[A] | #Error[E]
 ```
 
-`std/failures` also defines:
-
-```
-ensure : [A, N, M](() <- (..N) -> A, () <- (..M) -> ()) <- (..N, ..M) -> A
-```
-
-`ensure(body, cleanup)` calls `body`, then `cleanup`, and yields the result of `body`. It also calls `cleanup` when a
-failure leaves `body`; the failure then continues. It MUST NOT call `cleanup` when the program terminates
-(Section 5.3).
-
 `raise(e)` calls the `#Fail` service of the caller. `catch(body)` provides a `#Fail` service whose `raise` abandons
 `body` and returns `#Error(e)`; if `body` returns `a`, the result is `#Ok(a)`. The behavior of `catch` MUST be that of
 `start` with a `pause` that is never resumed. A `#Fail` service of a `catch` that has returned terminates the program
 when it is called.
+
+`std/scopes` defines what happens when a function is left:
+
+```
+ensure  : [A, N, M](() <- (..N) -> A, () <- (..M) -> ()) <- (..N, ..M) -> A
+run     : [A, N](() <- (..N, #Scope) -> A) <- (..N) -> A
+defer   : [N](() <- (..N, #Fail[Never]) -> ()) <- (..N, #Scope) -> ()
+acquire : [A, N, M](() <- (..N) -> A, (A) <- (..M, #Fail[Never]) -> ()) <- (..N, ..M, #Scope) -> A
+```
+
+- `ensure(body, cleanup)` calls `body`, then `cleanup`, and yields the result of `body`. It MUST call `cleanup` however
+  `body` is left: also by a failure, by cancellation (Section 5.6), or by a panic (Section 5.3), which then continues. If
+  `body` and `cleanup` both raise, the failure of `body` continues.
+- `run(body)` calls `body` with a new scope. When `body` is left, however that happens, `run` calls what `defer` was given
+  in this scope, the last first, and then continues as `ensure` does.
+- `acquire(open, close)` calls `open`, and defers `close` with its result. Cancellation MUST NOT come between the two.
+- A cleanup does not run when its function is a coroutine that is never resumed (Section 5.4).
 
 ### 5.6.  Tasks
 
@@ -848,10 +863,14 @@ when it is called.
 - A task that waits, for time, input, output, a queue, or another task, MUST NOT hold a thread, so only memory bounds
   the number of tasks that wait.
 - A task that computes MUST NOT keep other tasks from running.
-- A task MUST NOT run longer than the call that started it.
+- A task MUST NOT run longer than the call that started it. `start(body)` instead starts a task that MUST NOT run longer
+  than the scope of the caller (Section 5.5): the scope cancels it and waits for it, in the same order in which it calls
+  what was deferred. The result of `start` tells how the task has ended, and can cancel it.
 - A task can be cancelled, when another one has failed or its result is not wanted. It then ends as if by a failure that
   no i code can catch: where it waits, and otherwise where a function that can come to call itself is next called.
-- Cancellation MUST NOT end the `cleanup` of an `ensure` (Section 5.5). It takes effect when `cleanup` has returned.
+- Cancellation MUST NOT end a cleanup (Section 5.5), nor the function given to `uncancellable` of `std/scopes`. It takes
+  effect when that has returned.
+- A panic of a task ends its scope, or the call that started it, at once, and continues there.
 - A function that .NET calls through a delegate that returns no task holds its thread until it returns.
 
 ## 6.  Interoperation with .NET
