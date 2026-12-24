@@ -18,14 +18,18 @@ let private start (file: string) (arguments: string list) =
 let private i (arguments: string list) =
     start "dotnet" (Path.Combine(AppContext.BaseDirectory, "i.dll") :: arguments)
 
-/// Publishes a file or a project. Returns the executable, after checking that it is the one file of the output and
-/// that nothing warned about it.
-let private publish (source: string) (output: string) : string =
-    let code, printed, errors = i [ "publish"; source; "-o"; output ]
+/// Runs a command that compiles with Native AOT, and checks that it succeeds and that nothing warned.
+let private native (arguments: string list) : string =
+    let code, printed, errors = i arguments
     if code <> 0 && errors.Contains "nativeaot-prerequisites" && Environment.GetEnvironmentVariable "CI" <> "true" then
         Assert.Skip "Native AOT needs the C compiler and linker of the platform."
     Assert.True((code = 0), printed + errors)
     Assert.DoesNotContain("warning", errors)
+    printed
+
+/// Publishes a file or a project. Returns the executable, after checking that it is the one file of the output.
+let private publish (source: string) (output: string) : string =
+    let printed = native [ "publish"; source; "-o"; output ]
     // One file to give to someone. The names of any others say what brought them.
     let files = Directory.GetFiles output
     Assert.True((files.Length = 1), String.Join(", ", files |> Array.map Path.GetFileName))
@@ -47,9 +51,6 @@ let ``The whole standard library compiles with Native AOT without warnings`` () 
         Assert.Equal((0, "\n", ""), start executable []))
 
 [<Theory>]
-[<InlineData "tests/run/library.i">]
-[<InlineData "tests/run/data.i">]
-[<InlineData "tests/run/control.i">]
 [<InlineData "tests/run/network.i">]
 [<InlineData "tests/run/streaming.i">]
 [<InlineData "tests/run/websocket.i">]
@@ -61,6 +62,10 @@ let ``A native executable behaves as the program does`` (program: string) =
         let executable = publish source directory
         let expected = File.ReadAllText(Path.ChangeExtension(source, ".out"))
         Assert.Equal((0, expected, ""), start executable []))
+
+[<Fact>]
+let ``The standard library passes its tests as a native executable`` () =
+    Assert.Matches("^[0-9]+ passed ", native [ "test"; "--native"; Support.pathOf "pkgs/std" ])
 
 /// The project has C# and F# regions and passes functions across them. It is built before it is published, so that
 /// its program is up to date when only the output directory is new.

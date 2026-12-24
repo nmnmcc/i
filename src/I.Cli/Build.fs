@@ -146,16 +146,18 @@ extern int private execvp(string file, string[] arguments)
 /// Runs a program that was built, with the console of this process. Where the system can, the program takes the place
 /// of this process, so that a signal that is sent to it, such as by a service manager that stops it, reaches the
 /// program.
-let run (assembly: string) (arguments: string[]) : int =
+let run (program: string) (arguments: string[]) : int =
+    // An assembly needs the host of .NET. A native executable is a program itself.
+    let file, arguments =
+        if program.EndsWith(".dll", StringComparison.Ordinal) then "dotnet", [| program; yield! arguments |]
+        else program, arguments
     if not (OperatingSystem.IsWindows()) then
         Console.Out.Flush()
         Console.Error.Flush()
         // The array of arguments that C expects ends with a null pointer.
-        execvp ("dotnet", [| "dotnet"; assembly; yield! arguments; Unchecked.defaultof<string> |]) |> ignore
+        execvp (file, [| file; yield! arguments; Unchecked.defaultof<string> |]) |> ignore
     // Windows sends Ctrl+C to every process of the console, so this one only waits for the program.
-    assembly :: List.ofArray arguments
-    |> dotnet (fun start ->
-        use child = nonNull (Process.Start start)
-        use _ = Console.CancelKeyPress.Subscribe(fun press -> press.Cancel <- true)
-        child.WaitForExit()
-        child.ExitCode)
+    use child = nonNull (Process.Start(ProcessStartInfo(file, arguments)))
+    use _ = Console.CancelKeyPress.Subscribe(fun press -> press.Cancel <- true)
+    child.WaitForExit()
+    child.ExitCode

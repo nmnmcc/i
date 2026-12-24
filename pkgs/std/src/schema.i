@@ -407,16 +407,17 @@ lazy = [A](schema : () -> #Schema[A]) -> #Schema[A] {
 
 // ---- Objects and tuples ----
 
-// The members of an object: their names and shapes, how to read them all, and how to write them.
+// The members of an object: their names and shapes, how to read them all, and how to write them. 'read' receives the
+// members and the place of a member with a name.
 #Fields = [A](
 	shapes = Array[(String, Shape)],
-	read   = (#Map[String, Json], String) -> Result[A, Array[#Issue]],
+	read   = (#Map[String, Json], (String) -> String) -> Result[A, Array[#Issue]],
 	write  = (A) -> Array[(String, Json)],
 )
 
 no_fields = #Fields(
 	shapes = arrays.of(),
-	read   = (_ : #Map[String, Json], _ : String) -> Result[(), Array[#Issue]] { #Ok(()) },
+	read   = (_ : #Map[String, Json], _ : (String) -> String) -> Result[(), Array[#Issue]] { #Ok(()) },
 	write  = (_ : ()) -> Array[(String, Json)] { arrays.of() },
 )
 
@@ -424,14 +425,14 @@ no_fields = #Fields(
 field = [A](name : String, schema : #Schema[A]) -> #Fields[A] {
 	#Fields(
 		shapes = arrays.of((name, schema.shape)),
-		read = (members : #Map[String, Json], path : String) -> Result[A, Array[#Issue]] {
+		read = (members : #Map[String, Json], place : (String) -> String) -> Result[A, Array[#Issue]] {
 			maps.get(members, name)
-			|> (#Some(found)) { schema.read(found, below(path, name)) }
+			|> (#Some(found)) { schema.read(found, place(name)) }
 			 & (#None()) {
 				@if(
 					omissible(schema.shape),
-					schema.read(#Null(), below(path, name)),
-					failed(below(path, name), "This member is required."),
+					schema.read(#Null(), place(name)),
+					failed(place(name), "This member is required."),
 				)
 			 }
 		},
@@ -443,9 +444,9 @@ field = [A](name : String, schema : #Schema[A]) -> #Fields[A] {
 both = [A, B](first : #Fields[A], second : #Fields[B]) -> #Fields[(A, B)] {
 	#Fields(
 		shapes = arrays.append(first.shapes, second.shapes),
-		read = (members : #Map[String, Json], path : String) -> Result[(A, B), Array[#Issue]] {
-			one = first.read(members, path)
-			other = second.read(members, path)
+		read = (members : #Map[String, Json], place : (String) -> String) -> Result[(A, B), Array[#Issue]] {
+			one = first.read(members, place)
+			other = second.read(members, place)
 			(one, other)
 			|> ((#Ok(a), #Ok(b))) { #Ok((a, b)) }
 			 & (_) { #Error(arrays.append(issues_of(one), issues_of(other))) }
@@ -463,7 +464,7 @@ record = [A, B](fields : #Fields[A], make : (A) -> B, take : (B) -> A) -> #Schem
 		shape = #Object(fields.shapes),
 		read = (value : Json, path : String) -> Result[B, Array[#Issue]] {
 			value
-			|> (members : #Map[String, Json]) { results.map(fields.read(members, path), make) }
+			|> (members : #Map[String, Json]) { results.map(fields.read(members, member_of(path)), make) }
 			 & (_) { mismatch(value, "an object", path) }
 		},
 		write = (value : B) -> Json { object_of(fields, take(value)) },
@@ -483,7 +484,7 @@ tuple = [A, B](fields : #Fields[A], make : (A) -> B, take : (B) -> A) -> #Schema
 			|> (items : Array[Json]) {
 				@if(
 					arrays.length(items) == count,
-					results.map(fields.read(positions(items), path), make),
+					results.map(fields.read(positions(items), element_of(path)), make),
 					failed(path, "Expected " <> counted(count, "element") <> ", but found " <> show(arrays.length(items)) <> "."),
 				)
 			}
@@ -510,7 +511,7 @@ variant = [A, B](name : String, fields : #Fields[A], make : (A) -> B) -> #Varian
 		name   = name,
 		shapes = fields.shapes,
 		read = (members : #Map[String, Json], path : String) -> Result[B, Array[#Issue]] {
-			results.map(fields.read(members, path), make)
+			results.map(fields.read(members, member_of(path)), make)
 		},
 	)
 }
@@ -804,6 +805,10 @@ below = (path : String, name : String) -> String {
 		path <> "[" <> json.stringify(name) <> "]",
 	)
 }
+
+member_of = (path : String) -> (String) -> String { (name : String) { below(path, name) } }
+
+element_of = (path : String) -> (String) -> String { (index : String) { path <> "[" <> index <> "]" } }
 
 whole = (number : Float, path : String) -> Result[Int, Array[#Issue]] {
 	// Converting a number outside the range of Int would stop the program.

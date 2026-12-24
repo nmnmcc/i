@@ -80,10 +80,13 @@ to_array = [A](list : List[A]) -> Array[A] {
 }
 
 // The integers from 'first' up to, but not including, 'last'.
-range = (first : Int, last : Int) -> List[Int] { range_onto(first, last - 1, #Nil()) }
+range = (first : Int, last : Int) -> List[Int] {
+	first < last |> (#True()) { range_onto(first, last - 1, #Nil()) } & (#False()) { #Nil() }
+}
 
-range_onto = (first : Int, current : Int, found : List[Int]) -> List[Int] {
-	current < first |> (#True()) { found } & (#False()) { range_onto(first, current - 1, #Cons(current, found)) }
+range_onto = (first : Int, current : Int, rest : List[Int]) -> List[Int] {
+	found = #Cons(current, rest)
+	current == first |> (#True()) { found } & (#False()) { range_onto(first, current - 1, found) }
 }
 
 // The results of 'change' for each element. 'change' is called in the order of the list.

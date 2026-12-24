@@ -16,6 +16,7 @@
 	std/encoding,
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
+	std/paths,
 	(cell) = std/states,
 	std/strings,
 )
@@ -70,8 +71,13 @@ Contents = String | Bytes
 	create_directory = (String) <- (#Fail[FileError]) -> (),
 )
 
-// The text of a file, which is UTF-8.
-read = (path : String) <- (files : #Files) -> String { files.read(path) }
+// The text of a file, which is UTF-8. The mark with which some programs start such a file is not a part of the text.
+read = (path : String) <- (files : #Files) -> String {
+	text = files.read(path)
+	strings.starts_with(text, mark) |> (#True()) { strings.skip(text, 1) } & (#False()) { text }
+}
+
+mark = "\u{feff}"
 
 // The bytes of a file.
 read_bytes = (path : String) <- (files : #Files) -> Bytes { files.read_bytes(path) }
@@ -82,8 +88,8 @@ read_chunks = [N](path : String, consume : (Bytes) <- (..N) -> ()) <- (files : #
 }
 
 // The lines of a file, without their line breaks.
-read_lines = (path : String) <- (files : #Files) -> Array[String] {
-	strings.lines(files.read(path))
+read_lines = (path : String) <- (_ : #Files) -> Array[String] {
+	strings.lines(read(path))
 }
 
 // Replaces the contents of a file.
@@ -118,18 +124,20 @@ list = (path : String) <- (files : #Files) -> Array[String] { files.list(path) }
 create_directory = (path : String) <- (files : #Files) -> () { files.create_directory(path) }
 
 // Runs 'body' with files that are kept in memory, starting with 'initial' as pairs of a path and what it holds. The
-// result has the files that are left, in the order of their paths. A directory exists while a file is in it.
+// result has the files that are left, in the order of their paths, which are normalized. A directory exists while a file
+// is in it.
 memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) -> A) -> (value = A, files = Array[(String, Contents)]) {
-	cell(maps.of_array(initial), (get : () -> #Map[String, Contents], _ : (#Map[String, Contents]) -> (), update : ((#Map[String, Contents]) -> #Map[String, Contents]) -> #Map[String, Contents]) {
+	files = arrays.map(initial, (file : (String, Contents)) { (paths.normalize(file.0), file.1) })
+	cell(maps.of_array(files), (get : () -> #Map[String, Contents], _ : (#Map[String, Contents]) -> (), update : ((#Map[String, Contents]) -> #Map[String, Contents]) -> #Map[String, Contents]) {
 		change = (next : (#Map[String, Contents]) -> #Map[String, Contents]) {
 			_ = update(next)
 			()
 		}
 		found = (path : String) <- (fail : #Fail[FileError]) -> Contents {
-			maps.get(get(), path) |> (#Some(contents)) { contents } & (#None()) { fail.raise(#NotFound(path)) }
+			maps.get(get(), paths.normalize(path)) |> (#Some(contents)) { contents } & (#None()) { fail.raise(#NotFound(path)) }
 		}
 		put = (path : String, contents : Contents) {
-			change((files : #Map[String, Contents]) -> #Map[String, Contents] { maps.insert(files, path, contents) })
+			change((files : #Map[String, Contents]) -> #Map[String, Contents] { maps.insert(files, paths.normalize(path), contents) })
 		}
 		value = body() <- (#Files(
 			read        = (path : String) -> String { as_text(found(path)) },
@@ -145,16 +153,18 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			},
 			append = (path : String, text : String) {
 				change((files : #Map[String, Contents]) -> #Map[String, Contents] {
-					maps.insert(files, path, joined(maps.get(files, path), text))
+					key = paths.normalize(path)
+					maps.insert(files, key, joined(maps.get(files, key), text))
 				})
 			},
 			delete = (path : String) {
-				change((files : #Map[String, Contents]) -> #Map[String, Contents] { maps.remove(files, path) })
+				change((files : #Map[String, Contents]) -> #Map[String, Contents] { maps.remove(files, paths.normalize(path)) })
 			},
-			exists = (path : String) -> Bool { maps.contains_key(get(), path) },
+			exists = (path : String) -> Bool { maps.contains_key(get(), paths.normalize(path)) },
 			list = (path : String) <- (fail : #Fail[FileError]) -> Array[String] {
-				names = entries(maps.keys(get()), path)
-				arrays.length(names) == 0 && path != "." |> (#True()) { fail.raise(#NotFound(path)) } & (#False()) { names }
+				directory = paths.normalize(path)
+				names = entries(maps.keys(get()), directory)
+				arrays.length(names) == 0 && directory != "." |> (#True()) { fail.raise(#NotFound(path)) } & (#False()) { names }
 			},
 			create_directory = (_ : String) { () },
 		))

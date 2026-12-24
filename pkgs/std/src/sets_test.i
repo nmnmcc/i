@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+(
+	std/arrays,
+	std/sets,
+	std/testing,
+)
+
+(
+	elements_are_contained_once,
+	a_set_does_not_change,
+	sets_are_combined,
+	elements_are_visited_in_order,
+)
+
+low = sets.of_array(arrays.of(3, 1, 2, 3))
+high = sets.of_array(arrays.of(3, 4))
+
+elements_are_contained_once = () {
+	testing.equal(sets.to_array(low), arrays.of(1, 2, 3))
+	testing.equal(sets.size(low), 3)
+	testing.equal((sets.contains(low, 2), sets.contains(low, 4)), (#True(), #False()))
+	testing.equal(low, sets.of_array(arrays.of(1, 2, 3)))
+	none : sets.#Set[Int] = sets.empty()
+	testing.equal((sets.is_empty(none), sets.is_empty(low)), (#True(), #False()))
+}
+
+a_set_does_not_change = () {
+	testing.equal(sets.to_array(sets.add(low, 0)), arrays.of(0, 1, 2, 3))
+	testing.equal(sets.to_array(sets.remove(low, 1)), arrays.of(2, 3))
+	testing.equal(sets.remove(low, 9), low)
+	testing.equal(sets.size(low), 3)
+}
+
+sets_are_combined = () {
+	testing.equal(sets.to_array(sets.union(low, high)), arrays.of(1, 2, 3, 4))
+	testing.equal(sets.to_array(sets.intersect(low, high)), arrays.of(3))
+	testing.equal(sets.to_array(sets.difference(low, high)), arrays.of(1, 2))
+	testing.equal(sets.is_subset(high, low), #False())
+	testing.equal(sets.is_subset(sets.of_array(arrays.of(1, 3)), low), #True())
+	testing.equal(sets.is_subset(sets.empty(), low), #True())
+}
+
+elements_are_visited_in_order = () {
+	testing.equal(sets.fold(low, "", (text, n) { text <> arrays.at(arrays.of("-", "a", "b", "c"), n) }), "abc")
+	testing.equal(sets.to_array(sets.filter(low, (n) { n != 2 })), arrays.of(1, 3))
+}

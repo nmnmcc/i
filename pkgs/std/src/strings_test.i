@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+(
+	std/arrays,
+	std/math,
+	(#None, #Some) = std/options,
+	std/strings,
+	std/testing,
+)
+
+(
+	characters_are_code_units,
+	parts_are_taken,
+	texts_are_split,
+	texts_are_joined,
+	parts_are_found,
+	texts_are_changed,
+	texts_are_filled,
+	integers_are_read,
+	numbers_are_read,
+	numbers_are_written,
+	characters_have_kinds,
+)
+
+characters_are_code_units = () {
+	testing.equal(strings.length("héllo"), 5)
+	testing.equal(strings.length("😀"), 2)
+	testing.equal(strings.at("abc", 1), "b")
+	testing.equal(strings.get("abc", 3), #None())
+	testing.equal(strings.code_at("A", 0), 65)
+	testing.equal(strings.codes("hi"), arrays.of(104, 105))
+	testing.equal(strings.from_codes(arrays.of(72, 105)), "Hi")
+	testing.equal(strings.chars("hi"), arrays.of("h", "i"))
+	testing.equal(strings.is_empty(""), #True())
+	testing.equal(testing.panics(() { strings.at("abc", 3) }), "Index 3 is out of range.")
+	testing.equal(testing.panics(() { strings.from_codes(arrays.of(65536)) }), "65536 is not the code of a character.")
+}
+
+// What is outside the string is left out, on both sides.
+parts_are_taken = () {
+	testing.equal(strings.slice("abcd", 1, 2), "bc")
+	testing.equal(strings.slice("abcd", 3, 100), "d")
+	testing.equal(strings.slice("abcd", -1, 3), "ab")
+	testing.equal(strings.slice("abcd", 1, math.max_int), "bcd")
+	testing.equal(strings.slice("abcd", math.min_int, math.min_int), "")
+	testing.equal((strings.take("abc", 1), strings.skip("abc", 1)), ("a", "bc"))
+	testing.equal((strings.take("abc", -1), strings.skip("abc", -1)), ("", "abc"))
+	testing.equal((strings.take("abc", 9), strings.skip("abc", 9)), ("abc", ""))
+}
+
+texts_are_split = () {
+	testing.equal(strings.split("a, b, ", ", "), arrays.of("a", "b", ""))
+	testing.equal(strings.split("", ","), arrays.of(""))
+	testing.equal(testing.panics(() { strings.split("a", "") }), "strings.split: the separator is empty.")
+	testing.equal(strings.lines("a\nb\r\n\nc"), arrays.of("a", "b", "", "c"))
+	testing.equal(strings.lines("a\n"), arrays.of("a"))
+	testing.equal(strings.lines(""), arrays.of())
+	testing.equal(strings.words("  one \t two\n"), arrays.of("one", "two"))
+}
+
+texts_are_joined = () {
+	testing.equal(strings.join(arrays.of("a", "b", "c"), "-"), "a-b-c")
+	testing.equal(strings.join(arrays.of(), "-"), "")
+	testing.equal(strings.concat(arrays.of("a", "b")), "ab")
+	testing.equal(strings.repeat("ab", 3), "ababab")
+	testing.equal(strings.repeat("ab", 0), "")
+	testing.equal(testing.panics(() { strings.repeat("a", -1) }), "A string cannot have -1 characters.")
+	testing.equal(testing.panics(() { strings.repeat("ab", 1000000000) }), "A string cannot have 2000000000 characters.")
+}
+
+parts_are_found = () {
+	text = "Hello, World"
+	testing.equal((strings.index_of(text, "o"), strings.last_index_of(text, "o")), (#Some(4), #Some(8)))
+	testing.equal((strings.index_of(text, "x"), strings.last_index_of(text, "x")), (#None(), #None()))
+	testing.equal(strings.contains(text, "World"), #True())
+	testing.equal(strings.starts_with(text, "hello"), #False())
+	testing.equal(strings.ends_with(text, "ld"), #True())
+}
+
+texts_are_changed = () {
+	testing.equal(strings.to_upper("héllo"), "HÉLLO")
+	testing.equal(strings.to_lower("HÉLLO"), "héllo")
+	testing.equal(strings.replace("a.b.c", ".", ""), "abc")
+	testing.equal(testing.panics(() { strings.replace("a", "", "b") }), "strings.replace: the part to replace is empty.")
+	testing.equal(strings.trim(" \ta b\n"), "a b")
+	testing.equal((strings.trim_start(" a "), strings.trim_end(" a ")), ("a ", " a"))
+	// A pair of surrogates stays together.
+	testing.equal(strings.reverse("ab😀"), "😀ba")
+}
+
+texts_are_filled = () {
+	testing.equal((strings.pad_start("7", 3, "0"), strings.pad_end("7", 3, " ")), ("007", "7  "))
+	testing.equal(strings.pad_start("long", 2, "0"), "long")
+	testing.equal(testing.panics(() { strings.pad_start("7", 3, "ab") }), "The filler must be one character.")
+}
+
+integers_are_read = () {
+	testing.equal(strings.parse_int("-42"), #Some(-42))
+	testing.equal(strings.parse_int("+7"), #Some(7))
+	testing.equal(strings.parse_int("-9223372036854775808"), #Some(math.min_int))
+	testing.each(arrays.of("", " 1", "4x", "1.0", "1,000", "9223372036854775808"), (text : String) {
+		testing.equal(strings.parse_int(text), #None())
+	})
+}
+
+numbers_are_read = () {
+	testing.equal(strings.parse_float("2.5"), #Some(2.5))
+	testing.equal(strings.parse_float("-1e3"), #Some(-1000.0))
+	testing.equal(strings.parse_float(".5"), #Some(0.5))
+	// What is outside the range of Float is no number, as for integers.
+	testing.each(arrays.of("", " 1", "1,000", "NaN", "Infinity", "-Infinity", "1e999"), (text : String) {
+		testing.equal(strings.parse_float(text), #None())
+	})
+}
+
+numbers_are_written = () {
+	testing.equal(strings.format(3.14159, 2), "3.14")
+	testing.equal(strings.format(2.0, 0), "2")
+	testing.equal(strings.format(-0.5, 3), "-0.500")
+}
+
+characters_have_kinds = () {
+	testing.equal((strings.is_digit("7"), strings.is_digit("x"), strings.is_digit("77")), (#True(), #False(), #False()))
+	testing.equal((strings.is_letter("é"), strings.is_letter("7")), (#True(), #False()))
+	testing.equal((strings.is_whitespace("\t"), strings.is_whitespace("")), (#True(), #False()))
+}

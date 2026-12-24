@@ -67,7 +67,14 @@ public static long CodeAt(string text, long index) => text[Index(text, index)];
 public static long[] Codes(string text) => text.Select(c => (long)c).ToArray();
 
 // The string of these codes. A code outside 0 to 65535 stops the program.
-public static string FromCodes(long[] codes) => new(codes.Select(c => checked((char)c)).ToArray());
+public static string FromCodes(long[] codes) =>
+    string.Create(codes.Length, codes, (characters, codes) =>
+    {
+        for (var i = 0; i < codes.Length; i++)
+            characters[i] = codes[i] is >= char.MinValue and <= char.MaxValue
+                ? (char)codes[i]
+                : throw new ProgramStoppedException($"{codes[i]} is not the code of a character.");
+    });
 
 // The characters, each as a string.
 public static string[] Chars(string text) => text.Select(c => c.ToString()).ToArray();
@@ -76,8 +83,13 @@ public static string[] Chars(string text) => text.Select(c => c.ToString()).ToAr
 public static string Slice(string text, long start, long number)
 {
     var from = (int)Math.Clamp(start, 0, text.Length);
-    return text.Substring(from, (int)Math.Clamp(number, 0, text.Length - from));
+    // What is before the first character counts.
+    var inside = Math.Max(number, 0) + Math.Min(start, 0);
+    return text.Substring(from, (int)Math.Clamp(inside, 0, text.Length - from));
 }
+
+// The characters after the first 'number'.
+public static string Skip(string text, long number) => text[(int)Math.Clamp(number, 0, text.Length)..];
 
 // The parts between occurrences of a separator.
 public static string[] Split(string text, string separator) =>
@@ -141,7 +153,11 @@ public static string PadStart(string text, long width, string filler) => text.Pa
 // Filled with 'filler', a string of one character, on the right up to a width.
 public static string PadEnd(string text, long width, string filler) => text.PadRight(Size(width), One(filler));
 
-public static string Repeat(string text, long number) => string.Concat(Enumerable.Repeat(text, Size(number)));
+public static string Repeat(string text, long number)
+{
+    var once = Size(number);
+    return Size((long)once * text.Length) == 0 ? "" : string.Concat(Enumerable.Repeat(text, once));
+}
 
 public static string Reverse(string text) => string.Concat(text.EnumerateRunes().Reverse().Select(r => r.ToString()));
 
@@ -154,7 +170,10 @@ public static ValueTask<R> Number<R>(string text, Func<double, ValueTask<R>> fou
 {
     const NumberStyles styles =
         NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
-    return double.TryParse(text, styles, CultureInfo.InvariantCulture, out var value) ? found(value) : missing();
+    // .NET reads 'NaN' and 'Infinity', and as infinity what is outside the range of Float.
+    return double.TryParse(text, styles, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value)
+        ? found(value)
+        : missing();
 }
 
 // The number with the given number of digits after the point.
@@ -190,8 +209,6 @@ get = (text : String, index : Int) -> Option[String] {
 }
 
 take = (text : String, number : Int) -> String { slice(text, 0, number) }
-
-skip = (text : String, number : Int) -> String { slice(text, number, length(text)) }
 
 // Where a part first occurs.
 index_of = (text : String, part : String) -> Option[Int] {

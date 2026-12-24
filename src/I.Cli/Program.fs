@@ -67,6 +67,7 @@ type private TestArguments =
     | [<AltCommandLine("-r")>] Reference of assembly: string
     | [<AltCommandLine("-l")>] Language of assembly: string
     | [<Unique>] Release
+    | [<Unique>] Native
 
     interface IArgParserTemplate with
         member this.Usage =
@@ -79,6 +80,7 @@ type private TestArguments =
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
             | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
             | Release -> "Optimize the program. Runtime errors then name fewer places."
+            | Native -> "Run the tests as a native executable, which 'i publish' makes of a program."
 
 type private FmtArguments =
     | [<MainCommand>] Paths of path: string list
@@ -118,7 +120,7 @@ type private Command =
     | Compiling of tests: bool * assembly: string * output: string option
     | Publishing of output: string option
     /// The arguments are for 'main' of 'std/testing'.
-    | Testing of arguments: string list
+    | Testing of native: bool * arguments: string list
     | Checking
     | ShowingTypes
 
@@ -154,7 +156,8 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
           Arguments = [||] }
     | Test a ->
         { Command =
-            Testing
+            Testing(
+                a.Contains <@ TestArguments.Native @>,
                 [ match a.TryGetResult <@ TestArguments.Filter @> with
                   | Some text -> "--filter=" + text
                   | None -> ()
@@ -162,7 +165,7 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
                   | Some seconds -> $"--timeout={seconds}"
                   | None -> ()
                   if a.Contains <@ TestArguments.Verbose @> then "--verbose"
-                  if a.Contains <@ TestArguments.Json @> then "--json" ]
+                  if a.Contains <@ TestArguments.Json @> then "--json" ])
           Files = a.GetResult(<@ TestArguments.Files @>, [])
           References = a.GetResults <@ TestArguments.Reference @>
           Languages = a.GetResults <@ TestArguments.Language @>
@@ -245,6 +248,15 @@ let private published (sources: Project.Source list) (result: Result<string, int
         printfn "%s" executable
         0
     | Error code -> code
+
+/// Builds a project and publishes the result. Both directories are relative to that of the project.
+let private publish (project: Project.Project) (intermediate: string) (output: string) : Result<string, int> =
+    let path name = Path.GetFullPath(name, project.Directory)
+    Build.build project Compiler.Release (intermediate + "/managed")
+    |> Result.bind (fun assembly ->
+        let assemblies = string (Path.GetDirectoryName assembly)
+        let frameworks = Compiler.frameworks project.Sources
+        Publish.publish project.Name assemblies project.Packages frameworks (path (intermediate + "/native")) (path output))
 
 /// 0: success. 1: the program has errors. 2: the command line or a file is wrong.
 let private execute (invocation: Invocation) : int =
@@ -330,10 +342,13 @@ let private execute (invocation: Invocation) : int =
             | Testing _ when not (sources |> List.exists (fun s -> Project.isTest s.Module)) ->
                 printfn "The package '%s' has no tests. A test is a function that a module exports whose name ends with '_test'." project.Name
                 0
-            | Testing arguments ->
+            | Testing(native, arguments) ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
-                match Build.build project invocation.Configuration "obj/test/bin" with
-                | Ok assembly -> Build.run assembly (Array.ofList arguments)
+                let built =
+                    if native then publish project "obj/test/publish" "obj/test/publish/out"
+                    else Build.build project invocation.Configuration "obj/test/bin"
+                match built with
+                | Ok program -> Build.run program (Array.ofList arguments)
                 | Error code -> code
             | Building output ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
@@ -344,14 +359,7 @@ let private execute (invocation: Invocation) : int =
                 | Error code -> code
             | Publishing output ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
-                let intermediate = Path.Combine(project.Directory, "obj", "publish")
-                match Build.build project invocation.Configuration (Path.Combine(intermediate, "managed")) with
-                | Ok assembly ->
-                    let assemblies = string (Path.GetDirectoryName assembly)
-                    let output = Path.GetFullPath(defaultArg output "publish", project.Directory)
-                    Publish.publish project.Name assemblies project.Packages (Compiler.frameworks sources) (Path.Combine(intermediate, "native")) output
-                    |> published sources
-                | Error code -> code
+                publish project "obj/publish" (defaultArg output "publish") |> published sources
             | Running ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
                 match Build.build project invocation.Configuration "bin" with

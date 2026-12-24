@@ -1470,6 +1470,7 @@ module private Show =
             | '\n' -> result.Append "\\n" |> ignore
             | '\t' -> result.Append "\\t" |> ignore
             | '\r' -> result.Append "\\r" |> ignore
+            | _ when Char.IsControl c -> result.Append $"\\u{{{int c:x}}}" |> ignore
             | _ -> result.Append c |> ignore
         result.Append('"').ToString()
 
@@ -1498,9 +1499,12 @@ module private Show =
                 match v with
                 | :? int64 as n -> result.Append(n.ToString CultureInfo.InvariantCulture) |> ignore
                 | :? double as d ->
-                    let text = d.ToString("R", CultureInfo.InvariantCulture)
-                    result.Append text |> ignore
-                    if Double.IsFinite d && text.IndexOfAny([| '.'; 'E' |]) < 0 then result.Append ".0" |> ignore
+                    // .NET writes 1.0e30 as '1E+30'.
+                    let text = d.ToString("R", CultureInfo.InvariantCulture).Split 'E'
+                    result.Append text[0] |> ignore
+                    if Double.IsFinite d && not (text[0].Contains '.') then result.Append ".0" |> ignore
+                    if text.Length > 1 then
+                        result.Append('e').Append(Int32.Parse(text[1], CultureInfo.InvariantCulture)) |> ignore
                 | :? string as s -> result.Append(escape s) |> ignore
                 // Arrays have no literal, so they show as the call that makes them.
                 | :? (obj[]) as items -> enclose "arrays.of(" ")" items.Length (fun _ -> "") (fun i -> items[i])

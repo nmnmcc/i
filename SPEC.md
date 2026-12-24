@@ -807,7 +807,8 @@ other tasks are cancelled, and the cleanups of both MUST run (Section 5.5). A fa
 MUST NOT replace the panic, and a further panic MUST be reported as well.
 
 There are two exceptions, which let the rest of a program go on. A request whose handler panics is answered by
-`std/server` with status 500. A test that panics has failed (Section 5.7).
+`std/server` with status 500. A test that panics has failed, unless the panic is in the argument of `panics` of
+`std/testing`, which returns its message (Section 5.7).
 
 ### 5.4.  Coroutines
 

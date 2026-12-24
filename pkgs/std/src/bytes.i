@@ -66,7 +66,16 @@ public static long At(Bytes value, long index) =>
 public static Bytes Slice(Bytes value, long start, long number)
 {
     var from = (int)Math.Clamp(start, 0, value.Length);
-    return value.Slice(from, (int)Math.Clamp(number, 0, value.Length - from));
+    // What is before the first byte counts.
+    var inside = Math.Max(number, 0) + Math.Min(start, 0);
+    return value.Slice(from, (int)Math.Clamp(inside, 0, value.Length - from));
+}
+
+// What follows the first 'number' bytes.
+public static Bytes Skip(Bytes value, long number)
+{
+    var from = (int)Math.Clamp(number, 0, value.Length);
+    return value.Slice(from, value.Length - from);
 }
 
 public static Bytes Concat(Bytes[] parts)
@@ -109,6 +118,3 @@ get = (value : Bytes, index : Int) -> Option[Int] {
 
 // The first 'number' bytes, or all of them if there are fewer.
 take = (value : Bytes, number : Int) -> Bytes { slice(value, 0, number) }
-
-// What follows the first 'number' bytes.
-skip = (value : Bytes, number : Int) -> Bytes { slice(value, number, length(value)) }

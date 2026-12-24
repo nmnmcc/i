@@ -159,10 +159,13 @@ public static T[] Concat<T>(T[][] parts) => parts.SelectMany(part => part).ToArr
 public static T[] Slice<T>(T[] items, long start, long number)
 {
     var from = (int)Math.Clamp(start, 0, items.Length);
-    var result = new T[(int)Math.Clamp(number, 0, items.Length - from)];
-    Array.Copy(items, from, result, 0, result.Length);
-    return result;
+    // What is before the first element counts.
+    var inside = Math.Max(number, 0) + Math.Min(start, 0);
+    return items[from..(from + (int)Math.Clamp(inside, 0, items.Length - from))];
 }
+
+// The elements after the first 'number'.
+public static T[] Skip<T>(T[] items, long number) => items[(int)Math.Clamp(number, 0, items.Length)..];
 
 public static T[] Reverse<T>(T[] items)
 {
@@ -343,9 +346,6 @@ count = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Int {
 // The first 'number' elements.
 take = [A](items : Array[A], number : Int) -> Array[A] { slice(items, 0, number) }
 
-// The elements after the first 'number'.
-skip = [A](items : Array[A], number : Int) -> Array[A] { slice(items, number, length(items)) }
-
 // The elements before the first one that does not satisfy 'keep'.
 take_while = [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) -> Array[A] {
 	find_index(items, (item : A) -> Bool { not(keep(item)) })
@@ -402,7 +402,10 @@ indexed = [A](items : Array[A]) -> Array[(Int, A)] {
 // Consecutive parts of 'size' elements. The last part can be shorter. 'size' must be positive.
 chunks = [A](items : Array[A], size : Int) -> Array[Array[A]] {
 	size > 0
-	|> (#True()) { init({ length(items) + size - 1 } / size, (index : Int) { slice(items, index * size, size) }) }
+	|> (#True()) {
+		rest = length(items) % size == 0 |> (#True()) { 0 } & (#False()) { 1 }
+		init(length(items) / size + rest, (index : Int) { slice(items, index * size, size) })
+	}
 	 & (#False()) { panic("arrays.chunks: the size must be positive.") }
 }
 

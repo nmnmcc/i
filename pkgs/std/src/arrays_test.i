@@ -1,0 +1,203 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+(
+	std/arrays,
+	(compare) = std/core,
+	std/coroutines,
+	(raise) = std/failures,
+	std/math,
+	(#None, #Some) = std/options,
+	std/strings,
+	std/testing,
+)
+
+(
+	arrays_are_made,
+	elements_are_read_by_index,
+	each_element_is_changed,
+	elements_are_visited_in_order,
+	elements_are_combined,
+	elements_are_found,
+	arrays_are_joined,
+	parts_are_taken,
+	parts_are_taken_by_a_condition,
+	an_array_does_not_change,
+	elements_are_sorted,
+	a_long_array_is_sorted,
+	elements_are_grouped,
+	arrays_are_paired,
+	consecutive_elements_are_grouped,
+	numbers_are_added,
+	extremes_are_found,
+	a_failure_in_a_function_is_raised,
+)
+
+arrays_are_made = () {
+	testing.equal(arrays.range(1, 4), arrays.of(1, 2, 3))
+	testing.equal(arrays.range(4, 1), arrays.of())
+	testing.equal(arrays.range(math.max_int - 1, math.max_int), arrays.of(math.max_int - 1))
+	testing.equal(arrays.init(3, (i) { i * i }), arrays.of(0, 1, 4))
+	testing.equal(arrays.repeat("a", 2), arrays.of("a", "a"))
+	testing.equal(testing.panics(() { arrays.init(-1, (i) { i }) }), "An array cannot have -1 elements.")
+}
+
+elements_are_read_by_index = () {
+	xs = arrays.of(5, 6, 7)
+	testing.equal(arrays.length(xs), 3)
+	testing.equal(arrays.is_empty(xs), #False())
+	testing.equal(arrays.is_empty(arrays.of()), #True())
+	testing.equal(arrays.at(xs, 2), 7)
+	testing.equal(arrays.get(xs, 0), #Some(5))
+	testing.each(arrays.of(-1, 3, math.max_int, math.min_int), (index : Int) {
+		testing.equal(arrays.get(xs, index), #None())
+	})
+	testing.equal(testing.panics(() { arrays.at(xs, 3) }), "Index 3 is out of range.")
+	testing.equal(testing.panics(() { arrays.at(xs, -1) }), "Index -1 is out of range.")
+	testing.equal((arrays.first(xs), arrays.last(xs)), (#Some(5), #Some(7)))
+	empty : Array[Int] = arrays.of()
+	testing.equal((arrays.first(empty), arrays.last(empty)), (#None(), #None()))
+}
+
+each_element_is_changed = () {
+	xs = arrays.of(1, 2, 3)
+	testing.equal(arrays.map(xs, (x) { x * x }), arrays.of(1, 4, 9))
+	testing.equal(arrays.map_indexed(xs, (i, x) { i * x }), arrays.of(0, 2, 6))
+	testing.equal(arrays.filter(xs, (x) { x % 2 == 1 }), arrays.of(1, 3))
+	testing.equal(arrays.choose(arrays.of("1", "a", "3"), strings.parse_int), arrays.of(1, 3))
+	testing.equal(arrays.flat_map(xs, (x) { arrays.repeat(x, x - 1) }), arrays.of(2, 3, 3))
+	testing.equal(arrays.indexed(arrays.of("a", "b")), arrays.of((0, "a"), (1, "b")))
+}
+
+elements_are_visited_in_order = () {
+	seen = coroutines.collect((yield : ((Int, String)) -> ()) {
+		arrays.each_indexed(arrays.of("a", "b"), (index : Int, text : String) { yield((index, text)) })
+	})
+	testing.equal(seen, arrays.of((0, "a"), (1, "b")))
+}
+
+elements_are_combined = () {
+	words = arrays.of("a", "b", "c")
+	join = (all : String, one : String) { all <> one }
+	testing.equal(arrays.fold(words, "", join), "abc")
+	testing.equal(arrays.fold_back(words, "", join), "cba")
+	testing.equal(arrays.scan(arrays.of(1, 2, 3), 0, (s, x) { s + x }), arrays.of(0, 1, 3, 6))
+	testing.equal(arrays.reduce(words, join), #Some("abc"))
+	testing.equal(arrays.reduce(arrays.of(), join), #None())
+}
+
+elements_are_found = () {
+	xs = arrays.of(1, 2, 3, 2)
+	testing.equal(arrays.find(xs, (x) { x > 1 }), #Some(2))
+	testing.equal(arrays.find(xs, (x) { x > 3 }), #None())
+	testing.equal(arrays.find_index(xs, (x) { x == 2 }), #Some(1))
+	testing.equal(arrays.exists(xs, (x) { x == 3 }), #True())
+	testing.equal(arrays.forall(xs, (x) { x > 1 }), #False())
+	testing.equal(arrays.forall(arrays.of(), (_ : Int) { #False() }), #True())
+	testing.equal(arrays.contains(arrays.of((1, "a")), (1, "a")), #True())
+	testing.equal(arrays.count(xs, (x) { x == 2 }), 2)
+}
+
+arrays_are_joined = () {
+	testing.equal(arrays.append(arrays.of(1), arrays.of(2, 3)), arrays.of(1, 2, 3))
+	testing.equal(arrays.concat(arrays.of(arrays.of(1), arrays.of(), arrays.of(2, 3))), arrays.of(1, 2, 3))
+	testing.equal(arrays.concat(arrays.of()), arrays.of())
+}
+
+// What is outside the array is left out, on both sides.
+parts_are_taken = () {
+	xs = arrays.of(1, 2, 3, 4)
+	testing.equal(arrays.slice(xs, 1, 2), arrays.of(2, 3))
+	testing.equal(arrays.slice(xs, 3, 5), arrays.of(4))
+	testing.equal(arrays.slice(xs, 9, 1), arrays.of())
+	testing.equal(arrays.slice(xs, -1, 3), arrays.of(1, 2))
+	testing.equal(arrays.slice(xs, -5, 3), arrays.of())
+	testing.equal(arrays.slice(xs, 1, -1), arrays.of())
+	testing.equal(arrays.slice(xs, math.min_int, math.max_int), arrays.of())
+	testing.equal(arrays.slice(xs, 1, math.max_int), arrays.of(2, 3, 4))
+	testing.equal(arrays.slice(xs, math.min_int, math.min_int), arrays.of())
+	testing.equal((arrays.take(xs, 1), arrays.skip(xs, 1)), (arrays.of(1), arrays.of(2, 3, 4)))
+	testing.equal((arrays.take(xs, 9), arrays.skip(xs, 9)), (xs, arrays.of()))
+	testing.equal((arrays.take(xs, -1), arrays.skip(xs, -1)), (arrays.of(), xs))
+}
+
+parts_are_taken_by_a_condition = () {
+	xs = arrays.of(1, 2, 3, 1)
+	testing.equal(arrays.take_while(xs, (x) { x < 3 }), arrays.of(1, 2))
+	testing.equal(arrays.skip_while(xs, (x) { x < 3 }), arrays.of(3, 1))
+	testing.equal(arrays.take_while(xs, (x) { x < 9 }), xs)
+	testing.equal(arrays.skip_while(xs, (x) { x < 9 }), arrays.of())
+}
+
+an_array_does_not_change = () {
+	xs = arrays.of(3, 1, 2)
+	testing.equal(arrays.set(xs, 1, 9), arrays.of(3, 9, 2))
+	testing.equal(arrays.reverse(xs), arrays.of(2, 1, 3))
+	testing.equal(arrays.sort(xs), arrays.of(1, 2, 3))
+	testing.equal(xs, arrays.of(3, 1, 2))
+	testing.equal(testing.panics(() { arrays.set(xs, 3, 0) }), "Index 3 is out of range.")
+}
+
+elements_are_sorted = () {
+	testing.equal(arrays.sort(arrays.of("b", "a", "B")), arrays.of("B", "a", "b"))
+	testing.equal(arrays.sort_descending(arrays.of(2, 3, 1)), arrays.of(3, 2, 1))
+	// Equal elements keep their order.
+	words = arrays.of("cc", "b", "aa", "a")
+	testing.equal(arrays.sort_by(words, strings.length), arrays.of("b", "a", "cc", "aa"))
+	testing.equal(arrays.sort_with(words, (_, _) { 0 }), words)
+	testing.equal(arrays.distinct(arrays.of((1, "a"), (2, "b"), (1, "a"))), arrays.of((1, "a"), (2, "b")))
+}
+
+a_long_array_is_sorted = () {
+	scattered = arrays.init(10000, (i) { i * 7919 % 10007 })
+	sorted = arrays.sort(scattered)
+	testing.check(arrays.forall(arrays.windows(sorted, 2), (pair) { arrays.at(pair, 0) <= arrays.at(pair, 1) }), "In order.")
+	testing.equal(arrays.sum(sorted), arrays.sum(scattered))
+}
+
+elements_are_grouped = () {
+	xs = arrays.of(1, 2, 3, 4, 5)
+	testing.equal(arrays.group_by(xs, (x) { x % 2 }), arrays.of((1, arrays.of(1, 3, 5)), (0, arrays.of(2, 4))))
+	testing.equal(arrays.partition(xs, (x) { x > 3 }), (arrays.of(4, 5), arrays.of(1, 2, 3)))
+}
+
+arrays_are_paired = () {
+	pairs = arrays.of((1, "a"), (2, "b"))
+	testing.equal(arrays.zip(arrays.of(1, 2, 3), arrays.of("a", "b")), pairs)
+	testing.equal(arrays.unzip(pairs), (arrays.of(1, 2), arrays.of("a", "b")))
+}
+
+consecutive_elements_are_grouped = () {
+	xs = arrays.of(1, 2, 3)
+	testing.equal(arrays.chunks(xs, 2), arrays.of(arrays.of(1, 2), arrays.of(3)))
+	testing.equal(arrays.chunks(xs, math.max_int), arrays.of(xs))
+	testing.equal(arrays.chunks(arrays.of(), 2), arrays.of())
+	testing.equal(arrays.windows(xs, 2), arrays.of(arrays.of(1, 2), arrays.of(2, 3)))
+	testing.equal(arrays.windows(xs, math.max_int), arrays.of())
+	testing.equal(testing.panics(() { arrays.chunks(xs, 0) }), "arrays.chunks: the size must be positive.")
+	testing.equal(testing.panics(() { arrays.windows(xs, 0) }), "arrays.windows: the size must be positive.")
+}
+
+numbers_are_added = () {
+	testing.equal(arrays.sum(arrays.range(1, 11)), 55)
+	testing.equal(arrays.sum(arrays.of()), 0)
+	testing.equal(arrays.sum_float(arrays.of(1.5, 2.5)), 4.0)
+	testing.check(testing.panics(() { arrays.sum(arrays.of(math.max_int, 1)) }) != "", "It says something.")
+}
+
+extremes_are_found = () {
+	xs = arrays.of(3, 9, 2)
+	testing.equal((arrays.min(xs), arrays.max(xs)), (#Some(2), #Some(9)))
+	pairs = arrays.of((1, 5), (2, 3), (3, 5), (4, 3))
+	testing.equal(arrays.max_by(pairs, (pair) { pair.1 }), #Some((1, 5)))
+	testing.equal(arrays.min_by(pairs, (pair) { pair.1 }), #Some((2, 3)))
+	none : Array[Int] = arrays.of()
+	testing.equal(arrays.max(none), #None())
+}
+
+a_failure_in_a_function_is_raised = () {
+	stopped = testing.raises(() {
+		arrays.sort_with(arrays.of(2, 1, 3), (a, b) { a == 3 || b == 3 |> (#True()) { raise("three") } & (#False()) { compare(a, b) } })
+	})
+	testing.equal(stopped, "three")
+}

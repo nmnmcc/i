@@ -43,6 +43,9 @@ private static int Order(object first, object second)
         {
             case (long x, long y): result = x.CompareTo(y); break;
             case (double x, double y): result = x.CompareTo(y); break;
+            // An Int is not equal to a Float, so it is before one of the same value.
+            case (long x, double y): result = ((double)x).CompareTo(y) is var above and not 0 ? above : -1; break;
+            case (double x, long y): result = x.CompareTo((double)y) is var beyond and not 0 ? beyond : 1; break;
             case (string x, string y): result = string.CompareOrdinal(x, y); break;
             // Byte by byte, and then by length, as arrays order.
             case (Bytes x, Bytes y): result = x.Memory.Span.SequenceCompareTo(y.Memory.Span); break;
@@ -60,12 +63,25 @@ private static int Order(object first, object second)
                 for (var i = Math.Min(x.Length, y.Length) - 1; i >= 0; i--) pending.Push((x[i], y[i]));
                 break;
             default:
-                throw new ProgramStoppedException("These values have no order.");
+                result = Kind(a).CompareTo(Kind(b));
+                if (result == 0) throw new ProgramStoppedException("These values have no order.");
+                break;
         }
         if (result != 0) return Math.Sign(result);
     }
     return 0;
 }
+
+// The order of values of different kinds.
+private static int Kind(object value) => value switch
+{
+    long or double => 0,
+    string => 1,
+    Bytes => 2,
+    SetValue => 3,
+    object[] => 4,
+    _ => 5,
+};
 
 // '#False' orders before '#True', although '#True' is defined first.
 private static int Rank(SetValue value) => value.Shape.ConstructorId switch { 1 => 2, 2 => 1, var id => id };
@@ -87,7 +103,8 @@ not = (#True()) { #False() } & (#False()) { #True() }
 // show(value) - the value written as i source text, such as '#Some("a")'.
 // compare(a, b) - -1, 0, or 1, as 'a' orders before, equal to, or after 'b'. Numbers order by value and strings by
 //   their UTF-16 code units. A set orders by constructor, in the order of definition, and then element by element.
-//   Functions have no order, so comparing them stops the program.
+//   Values of different kinds order as numbers, strings, bytes, sets, and arrays. Functions have no order, so
+//   comparing them stops the program.
 // hash(value) - a number that equal values share. It is the same in every run.
 // to_float(value) - the nearest Float.
 // to_int(value) - the integer part, rounded toward zero. A value outside the range of Int stops the program.

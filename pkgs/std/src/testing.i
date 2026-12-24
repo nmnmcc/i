@@ -15,7 +15,7 @@
 //     an_empty_cart_is_free = () { testing.equal(total(arrays.of()), 0) }
 //
 //     discounts = () {
-//         testing.each(arrays.of((10, 100), (20, 190), (50, 450)), (count, price) {
+//         testing.each(arrays.of((10, 100), (20, 190), (50, 450)), ((count, price)) {
 //             testing.equal(total(arrays.init(count, (_ : Int) { 10 })), price)
 //         })
 //     }
@@ -57,6 +57,7 @@
 	check,
 	fail,
 	raises,
+	panics,
 	#Test,
 	step,
 	each,
@@ -96,11 +97,11 @@ public static async ValueTask<R> Attempt<E, X, Y, R>(
     var fiber = new Fiber(async () => await body(
         value => throw new Ended(tag, value, false),
         reason => throw new Ended(tag, reason, true)));
-    Task ending;
+    Exception error;
     using (Fiber.Cancellation.Register(fiber.Cancel))
     {
         fiber.Start();
-        ending = fiber.Ended;
+        var ending = fiber.Ended;
         if (limit > 0 && await Task.WhenAny(ending, Task.Delay(TimeSpan.FromMilliseconds(limit))) != ending)
         {
             fiber.Cancel();
@@ -108,24 +109,48 @@ public static async ValueTask<R> Attempt<E, X, Y, R>(
             await Task.WhenAny(ending, Task.Delay(5000));
             return await late();
         }
-        await Bubble.Idle(Bubble.Current, ending).ConfigureAwait(
-            ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        error = await Settled(ending);
     }
-    var error = ending.Exception?.InnerException;
-    if (error == null)
-    {
-        // Who cancels the test does not want to know.
-        await ending;
-        return await passed();
-    }
+    if (error == null) return await passed();
     // Finding the places takes longer than most tests, so it is left to the report.
-    string[] Places() => Runtime.Places(error);
+    string[] Places()
+    {
+        var places = Runtime.Places(error);
+        // Who calls the test does not matter.
+        var outermost = Array.FindLastIndex(places, place => place.Contains("_test.i(", StringComparison.Ordinal));
+        return outermost < 0 ? places : places[..(outermost + 1)];
+    }
     if (error is Ended ended && ReferenceEquals(ended.Tag, tag))
         return ended.Skips
             ? await skipped((string)ended.Value)
             : await failed(ended.Value as string ?? Runtime.Show(ended.Value), Places);
     if (!Runtime.IsPanic(error)) ExceptionDispatchInfo.Throw(error);
     return await failed(Runtime.Message(error), Places);
+}
+
+// What a panic of 'body' says. 'body' runs as a task for the same reason as a test does.
+public static async ValueTask<R> Panicking<R>(
+    Func<ValueTask> body, Func<string, ValueTask<R>> panicked, Func<ValueTask<R>> returned)
+{
+    var fiber = new Fiber(async () => await body());
+    Exception error;
+    using (Fiber.Cancellation.Register(fiber.Cancel))
+    {
+        fiber.Start();
+        error = await Settled(fiber.Ended);
+    }
+    if (error == null) return await returned();
+    if (!Runtime.IsPanic(error)) ExceptionDispatchInfo.Throw(error);
+    return await panicked(Runtime.Message(error));
+}
+
+// The error with which a task has ended, or null. Who cancels it does not want to know, so that is passed on.
+private static async Task<Exception> Settled(Task ending)
+{
+    await Bubble.Idle(Bubble.Current, ending).ConfigureAwait(
+        ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+    if (ending.IsCanceled) await ending;
+    return ending.Exception?.InnerException;
 }
 
 --- i
@@ -155,7 +180,19 @@ raises = [A, E, N](body : () <- (..N, #Fail[E]) -> A) <- (_ : #Fail[String]) -> 
 	}
 }
 
-// The test or the step that runs, which 'step', 'each', 'skip', and 'real' need.
+// 'body' panics. The result is the message. Only a test can go on after a panic.
+panics = [A, N](body : () <- (..N) -> A) <- (_ : #Test, _ : #Fail[String]) -> String {
+	panicking(
+		() {
+			_ = body()
+			()
+		},
+		(message : String) -> String { message },
+		() -> String { raise("Expected a panic.") },
+	)
+}
+
+// The test or the step that runs, which 'panics', 'step', 'each', 'skip', and 'real' need.
 #Test = (
 	name   = String,
 	begin  = (String) -> (Outcome) -> (),

@@ -48,6 +48,7 @@
 
 --- C#
 using System;
+using I.Runtime;
 
 public static long AbsInt(long value) => Math.Abs(value);
 
@@ -56,6 +57,10 @@ public static double AbsFloat(double value) => Math.Abs(value);
 public static long SignInt(long value) => Math.Sign(value);
 
 public static long SignFloat(double value) => Math.Sign(value);
+
+public static double MinFloat(double a, double b) => Math.Min(a, b);
+
+public static double MaxFloat(double a, double b) => Math.Max(a, b);
 
 public static double Sqrt(double value) => Math.Sqrt(value);
 
@@ -103,10 +108,14 @@ public static long BitXor(long a, long b) => a ^ b;
 
 public static long BitNot(long value) => ~value;
 
-public static long ShiftLeft(long value, long places) => value << (int)places;
+// The bits moved to the left by a number of places, as if by one place at a time.
+public static long ShiftLeft(long value, long places) => Places(places) < 64 ? value << (int)places : 0;
 
-// Shifts in zeros from the left.
-public static long ShiftRight(long value, long places) => value >>> (int)places;
+// The bits moved to the right by a number of places, with zeros from the left.
+public static long ShiftRight(long value, long places) => Places(places) < 64 ? value >>> (int)places : 0;
+
+private static long Places(long places) =>
+    places >= 0 ? places : throw new ProgramStoppedException("math: the number of places must not be negative.");
 
 // The low 64 bits of the sum.
 public static long WrappingAdd(long a, long b) => unchecked(a + b);
@@ -130,18 +139,18 @@ min_int : Int = -9223372036854775807 - 1
 // The distance from zero. 'abs(min_int)' stops the program.
 abs = (value : Int) -> Int { abs_int(value) } & (value : Float) -> Float { abs_float(value) }
 
-// -1, 0, or 1.
+// -1, 0, or 1. 'nan' has no sign and stops the program.
 sign = (value : Int) -> Int { sign_int(value) } & (value : Float) -> Int { sign_float(value) }
 
-// The lesser of two values.
+// The lesser of two values. It is 'nan' if one of them is.
 min =
 	  (a : Int, b : Int) -> Int { b < a |> (#True()) { b } & (#False()) { a } }
-	& (a : Float, b : Float) -> Float { b < a |> (#True()) { b } & (#False()) { a } }
+	& (a : Float, b : Float) -> Float { min_float(a, b) }
 
-// The greater of two values.
+// The greater of two values. It is 'nan' if one of them is.
 max =
 	  (a : Int, b : Int) -> Int { b > a |> (#True()) { b } & (#False()) { a } }
-	& (a : Float, b : Float) -> Float { b > a |> (#True()) { b } & (#False()) { a } }
+	& (a : Float, b : Float) -> Float { max_float(a, b) }
 
 // The value, moved into the range from 'low' to 'high'.
 clamp =

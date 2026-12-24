@@ -29,6 +29,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using I.Runtime;
@@ -146,9 +147,10 @@ private static class Input
 public static async ValueTask<R> ReadFile<R>(
     string path, Func<string, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
-    string text = null;
-    var error = await Attempt(async () => text = await File.ReadAllTextAsync(path, Fiber.Cancellation));
-    return error.Kind < 0 ? await done(text) : await failed(error.Kind, error.Message);
+    // 'File.ReadAllText' would take a file for UTF-16 if it starts as one does.
+    byte[] data = null;
+    var error = await Attempt(async () => data = await File.ReadAllBytesAsync(path, Fiber.Cancellation));
+    return error.Kind < 0 ? await done(Encoding.UTF8.GetString(data)) : await failed(error.Kind, error.Message);
 }
 
 public static async ValueTask<R> ReadBytes<R>(

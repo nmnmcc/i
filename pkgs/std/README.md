@@ -398,6 +398,7 @@ test needs, calls the rest of the test, and releases it.
 | `equal(actual, expected)`, `not_equal` | compares by `==` |
 | `check(condition, message)`, `fail(message)` | states a condition, or fails |
 | `raises(body)` | the failure that `body` raises, as a value to compare |
+| `panics(body)` | the message with which `body` panics, for a mistake that has to be noticed |
 | `step(name, body)` | a part with a name of its own; if it fails, the test has failed, and the next part still runs |
 | `each(rows, body)` | a step for each row of a table |
 | `skip(reason)` | ends a test that cannot run here |

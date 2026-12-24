@@ -94,6 +94,7 @@ to reach. What only the package uses can be in a module of its own, from which t
 | `--verbose` | also report the tests that pass or are skipped |
 | `--timeout <seconds>` | how long a test can run, 60 seconds if it is not given |
 | `--json` | report each test as a line of JSON, and then the totals |
+| `--native` | run the tests as a [native executable](#native-executables) |
 
 The exit status is 1 if a test fails. The compiler turns the tests into a program that calls `main` of `std/testing`
 with them, as Go generates a `main` for its tests, and MSBuild builds it in `obj/test`. If nothing has changed, only
@@ -186,7 +187,7 @@ Measured on an Apple M5 Pro, median of 15 runs:
 |---|---|---|---|
 | Print one line | 32 ms | 6 ms | 4.5 MB |
 | [`examples/raytracer`](../../examples/raytracer) | 472 ms | 241 ms | 4.9 MB |
-| [`tests/run/library.i`](../../tests/run/library.i) | 495 ms | 460 ms | 5.7 MB |
+| The tests of [`pkgs/std`](../../pkgs/std) | 576 ms | 352 ms | 22 MB |
 
 A native executable behaves as the program that `dotnet` runs, with two exceptions:
 

@@ -28,6 +28,9 @@
 using System;
 using System.Globalization;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 
@@ -42,9 +45,10 @@ public static R Read<R>(
     Func<string[], R[], R> members,
     Func<string, long, long, R> failed)
 {
+    var data = Encoding.UTF8.GetBytes(text);
     try
     {
-        using var document = JsonDocument.Parse(text, new JsonDocumentOptions { MaxDepth = 512 });
+        using var document = JsonDocument.Parse(data, new JsonDocumentOptions { MaxDepth = 512 });
         return Value(document.RootElement);
     }
     catch (JsonException error)
@@ -52,7 +56,30 @@ public static R Read<R>(
         // The message repeats the place, which is reported separately.
         var place = error.Message.IndexOf(" LineNumber: ", StringComparison.Ordinal);
         var message = place < 0 ? error.Message : error.Message.Substring(0, place);
-        return failed(message, (error.LineNumber ?? 0) + 1, (error.BytePositionInLine ?? 0) + 1);
+        // .NET counts bytes.
+        var line = error.LineNumber ?? 0;
+        var start = 0;
+        for (var before = 0L; before < line; before++) start += data.AsSpan(start).IndexOf((byte)'\n') + 1;
+        return failed(message, line + 1, Encoding.UTF8.GetCharCount(data, start, (int)(error.BytePositionInLine ?? 0)) + 1);
+    }
+
+    JsonException Refused(string message, ReadOnlySpan<byte> part)
+    {
+        var before = data.AsSpan(0, (int)Unsafe.ByteOffset(ref data[0], ref MemoryMarshal.GetReference(part)));
+        return new JsonException(message, null, before.Count((byte)'\n'), before.Length - (before.LastIndexOf((byte)'\n') + 1));
+    }
+
+    // A string can write half of a surrogate pair, which no text has.
+    string Word(Func<string> read, ReadOnlySpan<byte> part)
+    {
+        try
+        {
+            return read();
+        }
+        catch (InvalidOperationException)
+        {
+            throw Refused("The string is not valid text.", part);
+        }
     }
 
     R Value(JsonElement element)
@@ -66,27 +93,34 @@ public static R Read<R>(
             case JsonValueKind.False:
                 return boolean(false);
             case JsonValueKind.String:
-                return word(element.GetString()!);
+                return word(Word(() => element.GetString()!, JsonMarshal.GetRawUtf8Value(element)));
             case JsonValueKind.Number:
                 // A number without a fraction or an exponent is an integer, if it fits in 64 bits.
                 if (element.GetRawText().IndexOfAny(new[] { '.', 'e', 'E' }) < 0 && element.TryGetInt64(out var whole))
                     return integer(whole);
                 var real = element.GetDouble();
-                if (!double.IsFinite(real)) throw new JsonException("The number is outside the range of Float.");
+                if (!double.IsFinite(real)) throw Refused("The number is outside the range of Float.", JsonMarshal.GetRawUtf8Value(element));
                 return number(real);
             case JsonValueKind.Array:
                 return array(element.EnumerateArray().Select(Value).ToArray());
             default:
                 var properties = element.EnumerateObject().ToArray();
                 return members(
-                    properties.Select(property => property.Name).ToArray(),
+                    properties.Select(property => Word(() => property.Name, JsonMarshal.GetRawUtf8PropertyName(property))).ToArray(),
                     properties.Select(property => Value(property.Value)).ToArray());
         }
     }
 }
 
-public static string Quote(string text) =>
-    "\"" + JsonEncodedText.Encode(text, JavaScriptEncoder.UnsafeRelaxedJsonEscaping) + "\"";
+public static string Quote(string text)
+{
+    var encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping;
+    if (!text.AsSpan().ContainsAnyInRange('\uD800', '\uDFFF')) return "\"" + encoder.Encode(text) + "\"";
+    // The encoder would write a character that takes a surrogate pair as two escapes.
+    var result = new StringBuilder("\"");
+    foreach (var rune in text.EnumerateRunes()) result.Append(rune.IsBmp ? encoder.Encode(rune.ToString()) : rune.ToString());
+    return result.Append('"').ToString();
+}
 
 public static string Real(double value)
 {

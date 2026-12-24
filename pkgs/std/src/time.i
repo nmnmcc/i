@@ -43,6 +43,7 @@
 --- C#
 using System;
 using System.Globalization;
+using System.Linq;
 using System.Threading.Tasks;
 
 private const long Least = -62135596800000;
@@ -117,9 +118,9 @@ public static R Compose<R>(
     if (zone != "UTC")
     {
         if (!TryZone(zone, out var info)) throw new InvalidOperationException("time: there is no time zone " + zone + ".");
-        // A time that a change of the clock skips does not exist. One that it repeats is taken at its first offset.
+        // A time that a change of the clock skips does not exist. One that it repeats is first at the greater offset.
         if (info.IsInvalidTime(local)) return missing();
-        offset = info.GetUtcOffset(local);
+        offset = info.IsAmbiguousTime(local) ? info.GetAmbiguousTimeOffsets(local).Max() : info.GetUtcOffset(local);
     }
     return found(new DateTimeOffset(local, offset).ToUnixTimeMilliseconds());
 }
@@ -197,7 +198,8 @@ calendar = (moment : #Instant, zone : String = "UTC") -> #Calendar {
 	)
 }
 
-// The instant at which a clock in the zone shows this date and time, if there is one.
+// The instant at which a clock in the zone shows this date and time, if there is one. If the clock is set back and shows
+// the time twice, it is the first.
 instant = (
 	year        : Int,
 	month       : Int,

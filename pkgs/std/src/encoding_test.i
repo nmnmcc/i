@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+(
+	std/arrays,
+	std/bytes,
+	std/encoding,
+	(#None, #Some) = std/options,
+	std/strings,
+	std/testing,
+)
+
+(
+	text_is_utf8,
+	base64,
+	base64_in_a_url,
+	hexadecimal,
+	percent_encoding,
+	html,
+)
+
+// The bytes 255 and 254, which are not text.
+no_text = bytes.of_array(arrays.of(255, 254))
+
+text_is_utf8 = () {
+	testing.equal(bytes.to_array(encoding.to_utf8("é")), arrays.of(195, 169))
+	testing.equal(encoding.from_utf8(encoding.to_utf8("héllo ☃😀")), #Some("héllo ☃😀"))
+	testing.equal(encoding.from_utf8(no_text), #None())
+	testing.equal(encoding.from_utf8_lossy(no_text), "��")
+	// Half of a surrogate pair is no character.
+	testing.equal(encoding.to_utf8(strings.at("😀", 0)), encoding.to_utf8("�"))
+}
+
+base64 = () {
+	testing.equal(encoding.to_base64("héllo ☃"), "aMOpbGxvIOKYgw==")
+	testing.equal(encoding.to_base64(no_text), "//4=")
+	testing.equal(encoding.from_base64("//4="), #Some(no_text))
+	testing.equal(encoding.from_base64(""), #Some(bytes.empty()))
+	testing.each(arrays.of("!!", "//4", "A"), (text : String) { testing.equal(encoding.from_base64(text), #None()) })
+}
+
+base64_in_a_url = () {
+	testing.equal(encoding.to_base64_url(no_text), "__4")
+	testing.equal(encoding.to_base64_url("a"), "YQ")
+	testing.each(arrays.of("", "a", "ab", "abc", "abcd"), (text : String) {
+		testing.equal(encoding.from_base64_url(encoding.to_base64_url(text)), #Some(encoding.to_utf8(text)))
+	})
+	testing.equal(encoding.from_base64_url("A"), #None())
+}
+
+hexadecimal = () {
+	testing.equal((encoding.to_hex("AB"), encoding.to_hex(no_text)), ("4142", "fffe"))
+	testing.equal(encoding.from_hex("FFfe"), #Some(no_text))
+	testing.each(arrays.of("4", "4x", " 41"), (text : String) { testing.equal(encoding.from_hex(text), #None()) })
+}
+
+percent_encoding = () {
+	testing.equal(encoding.to_url("a b&c=d/é"), "a%20b%26c%3Dd%2F%C3%A9")
+	testing.equal(encoding.from_url("a%20b%26%c3%a9+é"), #Some("a b&é+é"))
+	// '%ff' is a byte that is not text.
+	testing.each(arrays.of("100%", "%4", "%zz", "%-1", "%ff"), (text : String) {
+		testing.equal(encoding.from_url(text), #None())
+	})
+}
+
+html = () {
+	testing.equal(encoding.to_html("<a href=\"x\">Tom & Jerry's</a>"), "&lt;a href=&quot;x&quot;&gt;Tom &amp; Jerry&#39;s&lt;/a&gt;")
+}

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+(
+	std/arrays,
+	std/clock,
+	std/options,
+	std/states,
+	std/tasks,
+	std/testing,
+	std/time,
+)
+
+(
+	a_state_lasts_as_long_as_its_run,
+	a_change_and_its_answer_are_one_step,
+	a_change_can_change_the_same_state,
+	no_change_is_lost,
+	each_task_takes_a_number_of_its_own,
+	a_task_gives_up_waiting_for_its_turn,
+)
+
+a_state_lasts_as_long_as_its_run = () {
+	found = states.run(1, () <- (count : states.#State[Int]) {
+		count.put(count.get() + 1)
+		testing.equal(count.update((n) { n * 10 }), 20)
+		inner = states.run(5, () <- (count : states.#State[Int]) { count.get() })
+		testing.equal(inner, (5, 5))
+		"done"
+	})
+	testing.equal(found, ("done", 20))
+}
+
+a_change_and_its_answer_are_one_step = () {
+	testing.equal(states.run(3, () { states.modify((n : Int) -> (Int, String) { (n + 1, "three") }) }), ("three", 4))
+}
+
+a_change_can_change_the_same_state = () {
+	(_, last) = states.run(1, () <- (count : states.#State[Int]) {
+		count.update((n) { count.update((inner) { inner + n }) * 10 })
+	})
+	testing.equal(last, 20)
+}
+
+no_change_is_lost = () {
+	(_, total) = states.run(0, () <- (count : states.#State[Int]) {
+		_ = tasks.map(arrays.range(0, 10000), (n : Int) -> Int { count.update((total) { total + n }) })
+		()
+	})
+	testing.equal(total, 49995000)
+}
+
+each_task_takes_a_number_of_its_own = () {
+	(taken, _) = states.run(0, () {
+		tasks.map(arrays.range(0, 10000), (_ : Int) -> Int { states.modify((n : Int) -> (Int, Int) { (n + 1, n) }) })
+	})
+	testing.equal(arrays.sort(taken), arrays.range(0, 10000))
+}
+
+// A task that waits for its turn can be cancelled, and the state is then still free for the others.
+a_task_gives_up_waiting_for_its_turn = () {
+	_ = states.run(0, () <- (count : states.#State[Int], timer : clock.#Clock) {
+		slowly = (n : Int) -> Int {
+			timer.sleep(20)
+			n + 1
+		}
+		changes = tasks.map(arrays.range(0, 100), (_ : Int) {
+			tasks.timeout(time.milliseconds(50), () { count.update(slowly) })
+		}, limit = 100)
+		// The changes end after 20 and 40 ms. The third one starts, but does not end in time.
+		testing.equal(arrays.length(arrays.filter(changes, options.is_some)), 2)
+		testing.equal(count.update((n) { n + 1 }), 3)
+	})
+	()
+}

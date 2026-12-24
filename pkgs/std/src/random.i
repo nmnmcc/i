@@ -77,7 +77,11 @@ bool = () <- (random : #Random) -> Bool { below(random.next(), 0, 2) == 1 }
 shuffle = [A](items : Array[A]) <- (random : #Random) -> Array[A] { shuffled(items, random.next) }
 
 // One element of an array, which must not be empty.
-pick = [A](items : Array[A]) <- (random : #Random) -> A { arrays.at(items, below(random.next(), 0, arrays.length(items))) }
+pick = [A](items : Array[A]) <- (random : #Random) -> A {
+	arrays.is_empty(items)
+	|> (#True()) { panic("random.pick: the array is empty.") }
+	 & (#False()) { arrays.at(items, below(random.next(), 0, arrays.length(items))) }
+}
 
 // Runs 'body' with the generator that starts from 'seed'.
 seeded = [A, N](seed : Int, body : () <- (..N, #Random) -> A) -> A {

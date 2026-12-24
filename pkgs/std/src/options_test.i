@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+(
+	std/arrays,
+	(#None, #Some, Option) = std/options,
+	std/testing,
+)
+
+(
+	an_option_has_a_value_or_not,
+	a_value_stands_in,
+	values_are_changed,
+	an_empty_option_calls_nothing,
+)
+
+none : Option[Int] = #None()
+
+an_option_has_a_value_or_not = () {
+	testing.equal((options.is_some(#Some(1)), options.is_none(#Some(1))), (#True(), #False()))
+	testing.equal((options.is_some(none), options.is_none(none)), (#False(), #True()))
+	testing.equal(options.get(#Some(1)), 1)
+	testing.equal(testing.panics(() { options.get(none) }), "options.get: the option is empty.")
+	testing.equal((options.to_array(#Some(1)), options.to_array(none)), (arrays.of(1), arrays.of()))
+}
+
+a_value_stands_in = () {
+	testing.equal((options.default_value(#Some(1), 5), options.default_value(none, 5)), (1, 5))
+	testing.equal(options.default_with(none, () { 5 }), 5)
+	testing.equal((options.or_else(#Some(1), #Some(2)), options.or_else(none, #Some(2))), (#Some(1), #Some(2)))
+}
+
+values_are_changed = () {
+	testing.equal(options.map(#Some(2), (x) { x + 1 }), #Some(3))
+	testing.equal(options.bind(#Some(2), (_) { none }), none)
+	testing.equal((options.filter(#Some(2), (x) { x > 1 }), options.filter(#Some(2), (x) { x > 2 })), (#Some(2), #None()))
+}
+
+an_empty_option_calls_nothing = () {
+	testing.equal(options.map(none, (_) -> Int { panic("called") }), none)
+	testing.equal(options.bind(none, (_) -> Option[Int] { panic("called") }), none)
+	testing.equal(options.default_with(#Some(1), () -> Int { panic("called") }), 1)
+	options.each(none, (_) { panic("called") })
+}

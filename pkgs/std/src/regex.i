@@ -4,6 +4,9 @@
 // Regular expressions of .NET. A pattern that needs no backtracking is matched in time that is proportional to the
 // length of the text, so that a text from outside cannot make matching take forever. Backreferences and lookarounds
 // need backtracking, and have no such limit. A pattern that is not valid stops the program.
+//
+// '$' matches at the end of the text, as in Go, JavaScript, and JSON Schema. In .NET it also matches before a line break
+// at the end, so that '^[a-z]+$' accepts "name\n". With '(?m)', '^' and '$' match at the start and the end of each line.
 
 (
 	(#None, #Some, Option) = std/options,
@@ -35,15 +38,24 @@ private static Regex Of(string pattern) => Patterns.GetOrAdd(pattern, Compile);
 
 private static Regex Compile(string pattern)
 {
+    var exact = Regex.IsMatch(pattern, @"\(\?[a-z]*m") ? pattern : Tokens.Replace(pattern, token => token.Value == "$" ? @"\z" : token.Value);
     try
     {
-        return new Regex(pattern, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+        return new Regex(exact, RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
     }
     catch (NotSupportedException)
     {
-        return new Regex(pattern, RegexOptions.CultureInvariant);
+        return new Regex(exact, RegexOptions.CultureInvariant);
+    }
+    catch (RegexParseException) when (exact != pattern)
+    {
+        // The message has the pattern as it is written.
+        return new Regex(pattern);
     }
 }
+
+// An escaped character, a class of characters, or an end, so that '$' is found where it is one.
+private static readonly Regex Tokens = new(@"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\$", RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
 private static ValueTask<T> Made<T>(Match match, Func<string, long, string[], ValueTask<T>> make) =>
     make(match.Value, match.Index, match.Groups.Cast<Group>().Skip(1).Select(group => group.Value).ToArray());
@@ -83,7 +95,18 @@ public static async ValueTask<string> Rewrite(
 }
 
 // The parts of the text between the matches of the pattern.
-public static string[] Split(string text, string pattern) => Of(pattern).Split(text);
+public static string[] Split(string text, string pattern)
+{
+    var parts = new List<string>();
+    var kept = 0;
+    foreach (Match match in Of(pattern).Matches(text))
+    {
+        parts.Add(text[kept..match.Index]);
+        kept = match.Index + match.Length;
+    }
+    parts.Add(text[kept..]);
+    return parts.ToArray();
+}
 
 // A pattern that matches the text itself, with no character having a special meaning.
 public static string Escape(string text) => Regex.Escape(text);

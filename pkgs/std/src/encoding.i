@@ -27,6 +27,7 @@
 
 --- C#
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Text;
@@ -72,10 +73,22 @@ public static string ToUrl(string text) => Uri.EscapeDataString(text);
 
 public static ValueTask<R> Unurl<R>(string text, Func<string, ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
-    for (var index = 0; index < text.Length; index++)
-        if (text[index] == '%' && (index + 2 >= text.Length || !Uri.IsHexDigit(text[index + 1]) || !Uri.IsHexDigit(text[index + 2])))
-            return missing();
-    return found(Uri.UnescapeDataString(text));
+    var encoded = Encoding.UTF8.GetBytes(text);
+    var data = new byte[encoded.Length];
+    var count = 0;
+    for (var index = 0; index < encoded.Length; index++)
+    {
+        var value = encoded[index];
+        if (value == '%')
+        {
+            var digits = encoded.AsSpan(index + 1, Math.Min(2, encoded.Length - index - 1));
+            if (digits.Length < 2 || !byte.TryParse(digits, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value))
+                return missing();
+            index += 2;
+        }
+        data[count++] = value;
+    }
+    return Text(Bytes.Own(data[..count]), found, missing);
 }
 
 // A text as the content of an element or an attribute of HTML.
@@ -119,7 +132,7 @@ from_hex = (encoded : String) -> Option[Bytes] {
 	unhex(encoded, (found : Bytes) -> Option[Bytes] { #Some(found) }, () -> Option[Bytes] { #None() })
 }
 
-// The text that percent-encoding stands for.
+// The text that percent-encoding stands for. '+' is itself, as in a path; only a query writes a space so.
 from_url = (encoded : String) -> Option[String] {
 	unurl(encoded, (found : String) -> Option[String] { #Some(found) }, () -> Option[String] { #None() })
 }
