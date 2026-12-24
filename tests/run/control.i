@@ -22,6 +22,32 @@ waiting = (milliseconds : Int, value : String) <- (released : #State[Array[Strin
 	}
 }
 
+// Calls 'then' once the task of 'running' has started. A task that is cancelled before it starts acquires nothing, so
+// it releases nothing, and how soon it starts depends on the computer.
+after = [A, N](started : queues.#Queue[()], then : () <- (..N) -> A) -> () <- (..N) -> A {
+	() {
+		_ = started.take()
+		then()
+	}
+}
+
+// A task that says that it has started, and then does not end unless it is cancelled.
+running = (started : queues.#Queue[()], value : String) <- (released : #State[Array[String]]) {
+	() {
+		ensure(
+			() {
+				started.offer(())
+				clock.sleep(20000)
+				value
+			},
+			() {
+				_ = released.update((names : Array[String]) -> Array[String] { arrays.append(names, arrays.of(value)) })
+				()
+			},
+		)
+	}
+}
+
 // Runs 'body' and prints the names that it released, in order.
 releasing = [N](body : () <- (..N, #State[Array[String]]) -> ()) {
 	(_, names) = states.run(arrays.of(), body)
@@ -33,19 +59,18 @@ structured = () {
 		print(show(tasks.all(arrays.of(waiting(30, "a"), waiting(20, "b"), waiting(10, "c")))))
 	})
 	releasing(() <- (released : #State[Array[String]]) {
-		print(show(tasks.race(arrays.of(waiting(10, "fast"), waiting(20000, "slow")))))
+		started = queues.bounded[()](1)
+		print(show(tasks.race(arrays.of(after(started, waiting(10, "fast")), running(started, "slow")))))
 		print(show(tasks.timeout(time.milliseconds(30), waiting(20000, "late"))))
 		print(show(tasks.timeout(time.seconds(20), waiting(1, "early"))))
 	})
 	releasing(() <- (released : #State[Array[String]]) {
+		started = queues.bounded[()](1)
 		print(show(catch(() {
 			tasks.all(arrays.of(
+				after(started, () -> Int { raise("boom") }),
 				() -> Int {
-					clock.sleep(10)
-					raise("boom")
-				},
-				() -> Int {
-					_ = waiting(20000, "cancelled")()
+					_ = running(started, "cancelled")()
 					1
 				},
 			))
