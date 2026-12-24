@@ -69,6 +69,7 @@ handle = (request : #Request) -> #Response {
 			panic("no more")
 		})
 	 }
+	 & ("/socket") { http.websocket((socket) { panic("no talk") }) }
 	 & (_) { http.text("fine") }
 }
 
@@ -79,17 +80,60 @@ main = () {
 			print(show(http.get(address <> "/header").status))
 			// What is on its way cannot become a 500, so the client learns that the response is not complete.
 			print(show(catch(() { http.get(address <> "/half").status }) |> (#Ok(_)) { #True() } & (#Error(_)) { #False() }))
+			http.connect(address <> "/socket", (socket) { print(show(socket.receive())) })
 			print(http.body_text(http.get(address)))
 		})
 	})
 }
 """
     let code, output, errors = Support.run (Support.compileValid [] [ Compiler.script "server.i" program ])
-    Assert.Equal((0, "500\n500\n#False()\nfine\n"), (code, output))
+    Assert.Equal((0, "500\n500\n#False()\n#None()\nfine\n"), (code, output))
     Assert.Contains("server: GET /panic failed.", errors)
     Assert.Contains("server: GET /header failed.", errors)
     Assert.Contains("Unhandled error: boom", errors)
     Assert.Contains("server: GET /half failed.", errors)
+    Assert.Contains("server: GET /socket failed.", errors)
+
+/// The programs of 'tests/run' cannot tell how long stopping takes.
+[<Fact>]
+let ``A server stops while a WebSocket is open`` () =
+    let program =
+        """
+(
+	(#Queue) = std/queues,
+)
+
+handle = (request : #Request) -> #Response {
+	http.websocket((socket) { ensure(() { http.each_message(socket, socket.send) }, () { print("released") }) })
+}
+
+main = () {
+	started = queues.unbounded[String]()
+	_ = tasks.both(
+		() {
+			server.serve(handle, (address : String) {
+				started.offer(address)
+				time.sleep(time.milliseconds(500))
+			})
+			print("stopped")
+		},
+		() {
+			address = started.take() |> (#Some(found)) { found } & (#None()) { "" }
+			http.online(() {
+				// Stays connected, and says nothing, until the server has gone.
+				http.connect(address, (socket) {
+					print(show(socket.receive()))
+					print(show(socket.is_open()))
+				})
+			})
+		},
+	)
+	()
+}
+"""
+    let code, output, errors = Support.run (Support.compileValid [] [ Compiler.script "stop.i" program ])
+    Assert.Equal((0, ""), (code, errors))
+    Assert.Equal<string list>([ "#False()"; "#None()"; "released"; "stopped" ], output.TrimEnd().Split '\n' |> Array.sort |> List.ofArray)
 
 /// The programs of 'tests/run' do not write to the disk.
 [<Fact>]

@@ -10,11 +10,13 @@
 // Requests are answered at the same time, each on a thread of its own, and they share the services of the server.
 // A handler that stops the program, such as with 'panic' or an overflow, fails only its own request: the server
 // answers 500, reports the error, and goes on. A handler that is waiting is cancelled when its client goes away or
-// the server stops.
+// the server stops. A function that talks over a WebSocket learns from the socket that its client has gone, and is
+// cancelled only when the server stops.
 //
 // The body of a request arrives in parts, when the handler asks for it. 'http.body_text' and 'http.body_bytes' take all
 // of it, and a body longer than 'limit' bytes is answered with 413; 'http.each_chunk' takes it as it comes, however long
-// it is. 'http.stream' and 'http.events' answer in parts.
+// it is. 'http.stream' and 'http.events' answer in parts, and 'http.websocket' talks over a WebSocket, whose messages
+// are no longer than 'limit'.
 //
 // With a certificate and its key, both in PEM, the server speaks HTTPS:
 //
@@ -45,6 +47,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
+using System.Net.WebSockets;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -69,7 +72,8 @@ public static R Serving<R>(
     Action<string, string, string[], string[], bool, Stream, Action<string>, Action,
         Action<long, string[], string[], string>,
         Action<long, string[], string[], Bytes>,
-        Action<long, string[], string[], Action<Action<Bytes>>>> answer,
+        Action<long, string[], string[], Action<Action<Bytes>>>,
+        Action<long, string[], string[], Action<WebSocket>>> answer,
     Func<string, R> body)
 {
     var endpoint = new IPEndPoint(
@@ -94,6 +98,9 @@ public static R Serving<R>(
     var application = builder.Build();
     using var stopping = CancellationTokenSource.CreateLinkedTokenSource(Cancellation.Current);
     var handler = new Handler(answer);
+    // A client that no longer answers is found out.
+    var alive = TimeSpan.FromSeconds(30);
+    application.UseWebSockets(new WebSocketOptions { KeepAliveInterval = alive, KeepAliveTimeout = alive });
     application.Run(context => Respond(context, handler, stopping.Token));
     try
     {
@@ -119,11 +126,18 @@ private sealed record Handler(
     Action<string, string, string[], string[], bool, Stream, Action<string>, Action,
         Action<long, string[], string[], string>,
         Action<long, string[], string[], Bytes>,
-        Action<long, string[], string[], Action<Action<Bytes>>>> Answer);
+        Action<long, string[], string[], Action<Action<Bytes>>>,
+        Action<long, string[], string[], Action<WebSocket>>> Answer);
 
-// What a handler answers: a body, or a function that writes it in parts.
+// What a handler answers: a body, a function that writes it in parts, or a function that talks over a WebSocket.
 private readonly record struct Answered(
-    long Status, string[] Names, string[] Values, ReadOnlyMemory<byte> Body, string Kind, Action<Action<Bytes>> Parts);
+    long Status,
+    string[] Names,
+    string[] Values,
+    ReadOnlyMemory<byte> Body,
+    string Kind,
+    Action<Action<Bytes>> Parts = null,
+    Action<WebSocket> Talk = null);
 
 // The request cannot be read further, or its body is longer than the handler may take whole. Both leave the handler as
 // a cancellation does, so that 'ensure' releases what it holds.
@@ -212,11 +226,13 @@ private static async Task Respond(HttpContext context, Handler handler, Cancella
                 _ => throw new Lost(),
                 () => throw new TooLarge(),
                 (status, n, v, body) =>
-                    response = new(status, n, v, Encoding.UTF8.GetBytes(body), "text/plain; charset=utf-8", null),
-                (status, n, v, body) => response = new(status, n, v, body.Memory, "application/octet-stream", null),
-                (status, n, v, parts) => response = new(status, n, v, default, "application/octet-stream", parts));
-            // The function that writes the body runs on this thread, whose stack is as deep as that of the handler.
+                    response = new(status, n, v, Encoding.UTF8.GetBytes(body), "text/plain; charset=utf-8"),
+                (status, n, v, body) => response = new(status, n, v, body.Memory, "application/octet-stream"),
+                (status, n, v, parts) => response = new(status, n, v, default, "application/octet-stream", parts),
+                (status, n, v, talk) => response = new(status, n, v, default, "", Talk: talk));
+            // What writes the body, or talks, runs on this thread, whose stack is as deep as that of the handler.
             if (response.Parts != null) Flow(context, response, wanted.Token);
+            if (response.Talk != null) response = Accept(context, response, stopping);
             answered.SetResult();
         }
         catch (Exception e)
@@ -231,14 +247,15 @@ private static async Task Respond(HttpContext context, Handler handler, Cancella
     try
     {
         await answered.Task;
-        if (response.Parts != null) return;
+        if (response.Parts != null || response.Talk != null) return;
         Prepare(context.Response, response);
     }
     catch (TooLarge) when (!context.Response.HasStarted)
     {
         response = Plain(context.Response, 413, "Content Too Large");
     }
-    catch (Exception e) when (e is Lost || wanted.IsCancellationRequested)
+    catch (Exception e) when (e is Lost
+        || (response.Talk == null ? wanted.Token : stopping).IsCancellationRequested)
     {
         context.Abort();
         return;
@@ -262,11 +279,45 @@ private static async Task Respond(HttpContext context, Handler handler, Cancella
     }
 }
 
+// Turns the connection into a WebSocket and talks over it, if that is what the request asks for. The result is what is
+// left to send. A client that goes away is not a reason to cancel the function that talks, which learns of it from the
+// socket and can then finish its work.
+private static Answered Accept(HttpContext context, Answered response, CancellationToken stopping)
+{
+    if (!context.WebSockets.IsWebSocketRequest) return Plain(context.Response, 426, "Upgrade Required");
+    for (var i = 0; i < response.Names.Length; i++)
+        context.Response.Headers.Append(response.Names[i], response.Values[i]);
+    using var socket = context.WebSockets.AcceptWebSocketAsync().GetAwaiter().GetResult();
+    Cancellation.Current = stopping;
+    try
+    {
+        response.Talk(socket);
+    }
+    catch (Exception)
+    {
+        // The client is told that the connection did not end as it should.
+        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+        var reason = stopping.IsCancellationRequested
+            ? WebSocketCloseStatus.EndpointUnavailable
+            : WebSocketCloseStatus.InternalServerError;
+        try
+        {
+            socket.CloseOutputAsync(reason, null, patience.Token).GetAwaiter().GetResult();
+        }
+        catch (Exception e) when (e is OperationCanceledException or WebSocketException or IOException
+            or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+        throw;
+    }
+    return response;
+}
+
 // The response of the server itself, in place of that of a handler.
 private static Answered Plain(HttpResponse target, int status, string text)
 {
     target.Headers.Clear();
-    var response = new Answered(status, [], [], Encoding.UTF8.GetBytes(text), "text/plain; charset=utf-8", null);
+    var response = new Answered(status, [], [], Encoding.UTF8.GetBytes(text), "text/plain; charset=utf-8");
     Prepare(target, response);
     return response;
 }
@@ -388,6 +439,7 @@ serve = [A, N, M](
 		respond   : (Int, Array[String], Array[String], String) -> (),
 		send      : (Int, Array[String], Array[String], Bytes) -> (),
 		flow      : (Int, Array[String], Array[String], ((Bytes) -> ()) -> ()) -> (),
+		upgrade   : (Int, Array[String], Array[String], (System.Net.WebSockets.WebSocket) -> ()) -> (),
 	) {
 		content = arrives |> (#True()) { http.arriving(source, limit, lost, oversized) } & (#False()) { "" }
 		message = #Request(method = method, url = url, headers = arrays.zip(names, values), body = content)
@@ -400,6 +452,13 @@ serve = [A, N, M](
 		|> (text : String) { respond(response.status, sent_names, sent_values, text) }
 		 & (data : Bytes) { send(response.status, sent_names, sent_values, data) }
 		 & (stream : http.#Stream) { flow(response.status, sent_names, sent_values, stream.chunks) }
+		 & (socket : http.#Upgrade) {
+			upgrade(response.status, sent_names, sent_values, (raw : System.Net.WebSockets.WebSocket) {
+				talking = http.linked(raw, limit)
+				socket.serve(talking)
+				talking.close()
+			})
+		 }
 	}
 	serving(host, port, certificate, key, answer, body)
 }

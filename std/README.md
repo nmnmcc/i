@@ -185,6 +185,32 @@ http.online(() {
 On an M5 Pro, 1 GiB goes up to a server that writes it to a file in 0.6 seconds, and comes down again from the file in
 0.9 seconds, with client and server in one process that peaks at 100 MB of memory.
 
+### WebSockets
+
+Over a WebSocket both sides send messages, texts or bytes, at any time. A handler looks at the request, and answers with
+a WebSocket or with a response that refuses it. A client connects, and the connection closes when its function returns.
+
+```
+chat = (request : #Request) -> #Response {
+	http.header(request, "Authorization")
+	|> (#Some(name)) { http.websocket((socket) { http.each_message(socket, socket.send) }) }
+	 & (#None()) { http.text("Who are you?", status = 401) }
+}
+
+http.online(() {
+	http.connect("http://localhost:8080", (socket) {
+		socket.send("hello")
+		socket.receive() |> (message : Option[http.Message]) { print(show(message)) }
+	}, arrays.of(("Authorization", "Ada")))
+})
+```
+
+`receive` is `#None` when the connection has closed, so a loop over the messages ends by itself, and there is nothing
+else to learn about doing two things at once: `tasks.race` runs the loop that receives beside one that sends what other
+tasks put in a queue, and stops the second when the client leaves. A function that only sends asks `socket.is_open()`.
+`http.fixed` runs both sides in memory, so a test needs no network. A browser lets any page connect with the cookies of
+the server, so a server that trusts them checks the header `Origin`.
+
 `api` describes an interface once, with schemas. The server, a client whose calls have types, and an OpenAPI document
 follow from the description:
 

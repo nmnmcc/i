@@ -23,6 +23,17 @@
 //
 //     http.stream((write) { or_panic(() { files.read_chunks("video.mp4", write) }) }, "video/mp4")
 //     http.events((send) { send("started") send("done") })
+//
+// A WebSocket is a connection over which both sides send messages at any time. A server answers with one, after it has
+// seen the request, and a client connects to it:
+//
+//     echo = (request : #Request) -> #Response {
+//         http.websocket((socket) { http.each_message(socket, socket.send) })
+//     }
+//     http.connect("http://localhost:8080", (socket) { socket.send("hello") })
+//
+// A browser lets any page connect, with the cookies of the server, so a server that trusts them looks at the header
+// 'Origin' before it answers with a WebSocket.
 
 (
 	std/arrays,
@@ -30,10 +41,11 @@
 	(bound, if, not) = std/core,
 	std/coroutines,
 	std/encoding,
-	(catch, raise) = std/failures,
+	(catch, ensure, raise) = std/failures,
 	(#Network) = std/host,
 	(Json) = std/json,
 	(#None, #Some, Option) = std/options,
+	(#Queue) = std/queues,
 	(#Error, #Ok) = std/results,
 	data = std/schema,
 	(cell) = std/states,
@@ -53,6 +65,13 @@
 	#Stream,
 	parts,
 	arriving,
+	#Socket(..),
+	#Upgrade,
+	Message,
+	websocket,
+	connect,
+	each_message,
+	linked,
 	#Event(..),
 	event,
 	send,
@@ -101,11 +120,13 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Http.Headers;
+using System.Net.WebSockets;
 using System.Runtime.ExceptionServices;
 using System.Security.Authentication;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using I.Runtime;
 
@@ -429,6 +450,207 @@ private sealed class Arriving(Stream source, long limit, Action<string> lost, Ac
     }
 }
 
+// ---- WebSockets ----
+
+// Calls 'made' with the five ways to use a connection: send a text, send bytes, receive the next message, ask whether
+// it is open, and close it.
+public static R Wrap<R>(
+    WebSocket socket,
+    long limit,
+    Func<Action<string>, Action<Bytes>, Action<Action<string>, Action<Bytes>>, Func<bool>, Action, R> made)
+{
+    var link = new Link(socket, limit);
+    return made(
+        text => link.Send(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text),
+        data => link.Send(data.Memory, WebSocketMessageType.Binary),
+        link.Receive,
+        () => socket.State == WebSocketState.Open,
+        link.Close);
+}
+
+// The connection is read from the start, one message ahead of those who receive, so that it is known at once when the
+// other side closes or goes away. One message can be sent while another is received.
+private sealed class Link
+{
+    private readonly WebSocket socket;
+    private readonly long limit;
+    private readonly SemaphoreSlim sending = new(1);
+    private readonly Channel<(WebSocketMessageType Kind, byte[] Content)> arrived =
+        Channel.CreateBounded<(WebSocketMessageType, byte[])>(1);
+
+    public Link(WebSocket socket, long limit)
+    {
+        this.socket = socket;
+        this.limit = limit;
+        _ = Task.Run(Read);
+    }
+
+    public void Send(ReadOnlyMemory<byte> data, WebSocketMessageType kind)
+    {
+        sending.Wait(global::I.Runtime.Cancellation.Current);
+        try
+        {
+            // A message that is sent after the connection has closed is lost.
+            if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                socket.SendAsync(data, kind, true, global::I.Runtime.Cancellation.Current).AsTask().GetAwaiter().GetResult();
+        }
+        catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            sending.Release();
+        }
+    }
+
+    // Calls 'text' or 'data' with the next message, or neither if the connection has closed. A wait that is cancelled
+    // loses nothing: the message is the next one that is received.
+    public void Receive(Action<string> text, Action<Bytes> data)
+    {
+        var cancellation = global::I.Runtime.Cancellation.Current;
+        while (arrived.Reader.WaitToReadAsync(cancellation).AsTask().GetAwaiter().GetResult())
+        {
+            if (!arrived.Reader.TryRead(out var message)) continue;
+            if (message.Kind == WebSocketMessageType.Text) text(Encoding.UTF8.GetString(message.Content));
+            else data(Bytes.Own(message.Content));
+            return;
+        }
+    }
+
+    // Says that nothing more will be sent, and waits a moment for the other side to say the same. What arrives until
+    // then is not wanted.
+    public void Close()
+    {
+        using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        try
+        {
+            SendClose(WebSocketCloseStatus.NormalClosure, patience.Token).GetAwaiter().GetResult();
+            while (arrived.Reader.WaitToReadAsync(patience.Token).AsTask().GetAwaiter().GetResult())
+                arrived.Reader.TryRead(out _);
+        }
+        catch (Exception e) when (e is OperationCanceledException or WebSocketException or IOException
+            or ObjectDisposedException)
+        {
+        }
+    }
+
+    private async Task SendClose(WebSocketCloseStatus status, CancellationToken cancellation)
+    {
+        await sending.WaitAsync(cancellation).ConfigureAwait(false);
+        try
+        {
+            if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                await socket.CloseOutputAsync(status, null, cancellation).ConfigureAwait(false);
+        }
+        finally
+        {
+            sending.Release();
+        }
+    }
+
+    private async Task Read()
+    {
+        var content = new MemoryStream();
+        var buffer = new byte[16 * 1024];
+        try
+        {
+            while (true)
+            {
+                var part = await socket.ReceiveAsync(buffer.AsMemory(), CancellationToken.None).ConfigureAwait(false);
+                if (part.MessageType == WebSocketMessageType.Close)
+                {
+                    await SendClose(WebSocketCloseStatus.NormalClosure, CancellationToken.None).ConfigureAwait(false);
+                    break;
+                }
+                if (content.Length + part.Count > limit)
+                {
+                    await SendClose(WebSocketCloseStatus.MessageTooBig, CancellationToken.None).ConfigureAwait(false);
+                    break;
+                }
+                content.Write(buffer, 0, part.Count);
+                if (!part.EndOfMessage) continue;
+                await arrived.Writer.WriteAsync((part.MessageType, content.ToArray())).ConfigureAwait(false);
+                content.SetLength(0);
+            }
+        }
+        catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException
+            or OperationCanceledException)
+        {
+        }
+        finally
+        {
+            arrived.Writer.TryComplete();
+        }
+    }
+}
+
+// Connects, calls 'connected' with the connection, and closes it afterwards.
+public static void Dial(
+    string authority,
+    string url,
+    string[] names,
+    string[] values,
+    Action<WebSocket> connected,
+    Action<long, string> failed)
+{
+    var cancellation = global::I.Runtime.Cancellation.Current;
+    using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+    using var socket = new ClientWebSocket();
+    try
+    {
+        for (var i = 0; i < names.Length; i++) socket.Options.SetRequestHeader(names[i], values[i]);
+        // A server that no longer answers is found out.
+        socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
+        socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(30);
+        // The address of an HTTP server is that of its WebSockets.
+        var address = url.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? "ws" + url[4..] : url;
+        limit.CancelAfter(Patience);
+        socket.ConnectAsync(new Uri(address), Client(authority), limit.Token).GetAwaiter().GetResult();
+    }
+    catch (WebSocketException e)
+    {
+        failed(0, e.InnerException?.Message ?? e.Message);
+        return;
+    }
+    catch (Exception e) when (Explain(e, cancellation).Kind >= 0)
+    {
+        var (kind, reason) = Explain(e, cancellation);
+        failed(kind, reason);
+        return;
+    }
+    connected(socket);
+}
+
+// Runs 'other' on a thread of its own while 'own' runs here, and returns when both have ended. The stack of the thread
+// is as deep as that of a task.
+public static void Together(Action other, Action own)
+{
+    var cancellation = global::I.Runtime.Cancellation.Current;
+    ExceptionDispatchInfo failure = null;
+    var thread = new Thread(() =>
+    {
+        global::I.Runtime.Cancellation.Current = cancellation;
+        try
+        {
+            other();
+        }
+        catch (Exception e)
+        {
+            failure = ExceptionDispatchInfo.Capture(e);
+        }
+    }, 64 * 1024 * 1024) { IsBackground = true };
+    thread.Start();
+    try
+    {
+        own();
+    }
+    finally
+    {
+        thread.Join();
+    }
+    failure?.Throw();
+}
+
 // ---- Lines and events ----
 
 // The lines of UTF-8 that 'source' writes, without their ends.
@@ -507,7 +729,31 @@ Body = String | Bytes | #Stream
 	body    = Body,
 )
 
-#Response = (status = Int, headers = Array[(String, String)], body = Body)
+// The body of a response can also turn the connection into a WebSocket, which 'websocket' says.
+#Response = (status = Int, headers = Array[(String, String)], body = Body | #Upgrade)
+
+#Upgrade = (serve = (#Socket) -> ())
+
+// A message of a WebSocket: a text or bytes.
+Message = String | Bytes
+
+// A WebSocket. 'send' sends a message, which is lost if the connection has closed. 'receive' waits for the next one, and
+// is '#None' when the connection has closed. 'close' closes it; returning from the function that received the socket does
+// that, too. 'is_open' says whether a message can still be sent, so that a function that only sends knows when to stop:
+//
+//     tick = (socket : http.#Socket, count : Int) {
+//         @if(socket.is_open(), {
+//             socket.send(show(count))
+//             time.sleep(time.seconds(1))
+//             tick(socket, count + 1)
+//         }, ())
+//     }
+#Socket = (
+	send    = (Message) -> (),
+	receive = () -> Option[Message],
+	is_open = () -> Bool,
+	close   = () -> (),
+)
 
 // No answer came: the name is not known, the connection was refused, or it was lost.
 #Unreachable = (url = String, message = String)
@@ -525,10 +771,11 @@ HttpError = #Unreachable | #InvalidUrl
 Handler = [N](#Request) <- (..N, #Fail[#Response]) -> #Response
 
 // 'send' gives the response when all of it has arrived. 'receive' passes it to a function as soon as it starts to
-// arrive, and its body is read while the function runs.
+// arrive, and its body is read while the function runs. 'connect' passes a WebSocket to a function.
 #Http = (
 	send    = (#Request) <- (#Fail[HttpError]) -> #Response,
 	receive = (#Request, (#Response) -> ()) <- (#Fail[HttpError]) -> (),
+	connect = (#Request, (#Socket) -> ()) <- (#Fail[HttpError]) -> (),
 )
 
 send = (message : #Request) <- (http : #Http) -> #Response { http.send(message) }
@@ -543,6 +790,9 @@ map_request = [N](client : #Http, change : (#Request) <- (..N) -> #Request) -> #
 		send = (message : #Request) <- (fail : #Fail[HttpError]) -> #Response { client.send(changed(message)) },
 		receive = (message : #Request, consume : (#Response) -> ()) <- (fail : #Fail[HttpError]) {
 			client.receive(changed(message), consume)
+		},
+		connect = (message : #Request, talk : (#Socket) -> ()) <- (fail : #Fail[HttpError]) {
+			client.connect(changed(message), talk)
 		},
 	)
 }
@@ -599,11 +849,72 @@ text_of =
 	  (text : String) -> String { text }
 	& (data : Bytes) -> String { encoding.from_utf8_lossy(data) }
 	& (stream : #Stream) -> String { encoding.from_utf8_lossy(stream.whole()) }
+	& (_ : #Upgrade) -> String { "" }
 
 bytes_of =
 	  (text : String) -> Bytes { encoding.to_utf8(text) }
 	& (data : Bytes) -> Bytes { data }
 	& (stream : #Stream) -> Bytes { stream.whole() }
+	& (_ : #Upgrade) -> Bytes { binary.empty() }
+
+// ---- WebSockets ----
+
+// A response that turns the connection into a WebSocket and runs 'serve' with it, with the services of the handler. The
+// connection closes when 'serve' returns. The headers of the request have been seen by then, so the handler can refuse
+// with another response first.
+websocket = [N](serve : (#Socket) <- (..N) -> ()) -> #Response {
+	held = bound(serve)
+	#Response(status = 101, headers = arrays.of(), body = #Upgrade(serve = held))
+}
+
+// Connects to the WebSocket at an address and runs 'talk' with it. The result is that of 'talk'. The connection closes
+// when 'talk' returns. 'headers' go with the request that asks for the connection.
+connect = [A, N](
+	url     : String,
+	talk    : (#Socket) <- (..N) -> A,
+	headers : Array[(String, String)] = arrays.of(),
+) <- (http : #Http) -> A {
+	cell(#None(), (read : () -> Option[A], write : (Option[A]) -> (), _ : ((Option[A]) -> Option[A]) -> Option[A]) -> A {
+		held = bound(talk)
+		http.connect(request("GET", url, headers = headers), (socket : #Socket) { write(#Some(held(socket))) })
+		read() |> (#Some(result)) { result } & (#None()) { panic("http: the client did not connect.") }
+	})
+}
+
+// Calls 'consume' with each message until the connection closes.
+each_message = [N](socket : #Socket, consume : (Message) <- (..N) -> ()) -> () {
+	socket.receive()
+	|> (#Some(message)) {
+		consume(message)
+		each_message(socket, consume)
+	}
+	 & (#None()) { () }
+}
+
+// The WebSocket of .NET as one of i. A message of more than 'limit' bytes closes the connection.
+linked = (socket : System.Net.WebSockets.WebSocket, limit : Int) -> #Socket {
+	wrap(socket, limit, (
+		send_text  : (String) -> (),
+		send_bytes : (Bytes) -> (),
+		next       : ((String) -> (), (Bytes) -> ()) -> (),
+		is_open    : () -> Bool,
+		close      : () -> (),
+	) -> #Socket {
+		#Socket(
+			send = (message : Message) {
+				message |> (text : String) { send_text(text) } & (data : Bytes) { send_bytes(data) }
+			},
+			receive = () -> Option[Message] {
+				cell(#None(), (read : () -> Option[Message], write : (Option[Message]) -> (), _ : ((Option[Message]) -> Option[Message]) -> Option[Message]) -> Option[Message] {
+					next((text : String) { write(#Some(text)) }, (data : Bytes) { write(#Some(data)) })
+					read()
+				})
+			},
+			is_open = is_open,
+			close   = close,
+		)
+	})
+}
 
 // ---- Bodies in parts ----
 
@@ -643,7 +954,11 @@ each_event = [N](message : #Request | #Response, consume : (#Event) <- (..N) -> 
 	})
 }
 
-body_of = (#Request(body, ..)) { body } & (#Response(body, ..)) { body }
+body_of =
+	  (#Request(body, ..)) -> Body { body }
+	& (#Response(body, ..)) -> Body {
+		body |> (_ : #Upgrade) -> Body { "" } & (content : Body) -> Body { content }
+	}
 
 chunks_of = [N](body : Body, consume : (Bytes) <- (..N) -> ()) -> () {
 	body
@@ -885,6 +1200,19 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (net
 				(kind : Int, reason : String) { fail.raise(problem(message.url, kind, reason)) },
 			)
 		},
+		connect = (message : #Request, talk : (#Socket) -> ()) <- (fail : #Fail[HttpError]) {
+			dial(
+				authority,
+				message.url,
+				names_of(message.headers),
+				values_of(message.headers),
+				(raw : System.Net.WebSockets.WebSocket) {
+					socket = linked(raw, 9223372036854775807)
+					ensure(() { talk(socket) }, socket.close)
+				},
+				(kind : Int, reason : String) { fail.raise(problem(message.url, kind, reason)) },
+			)
+		},
 	))
 }
 
@@ -919,9 +1247,61 @@ fixed = [A, N, M](handler : Handler[(..N)], body : () <- (..M, #Http) -> A) -> A
 		send = (message : #Request) -> #Response { collected(answer(message)) },
 		receive = (message : #Request, consume : (#Response) -> ()) {
 			response = answer(message)
-			consume(with_body(response, in_parts(response.body)))
+			response.body
+			|> (_ : #Upgrade) { consume(upgrade_required()) }
+			 & (content : Body) { consume(with_body(response, in_parts(content))) }
+		},
+		connect = (message : #Request, talk : (#Socket) -> ()) <- (fail : #Fail[HttpError]) {
+			answer(message).body
+			|> (upgrade : #Upgrade) { meet(upgrade.serve, talk) }
+			 & (_ : Body) {
+				fail.raise(#Unreachable(url = message.url, message = "The server does not answer with a WebSocket."))
+			 }
 		},
 	))
+}
+
+// What a server says to a request for a WebSocket that does not ask for one.
+upgrade_required = () -> #Response { text("Upgrade Required", status = 426) }
+
+// Runs both sides of a connection in memory at the same time. Closing either side closes the connection, as it does
+// over a network; a side that returns, or fails, closes it too.
+meet = (serve : (#Socket) -> (), talk : (#Socket) -> ()) {
+	up = queues.unbounded[Message]()
+	down = queues.unbounded[Message]()
+	cell(#True(), (is_open : () -> Bool, _ : (Bool) -> (), update : ((Bool) -> Bool) -> Bool) {
+		// 'update' lets one caller at a time in, so nothing is offered to a queue that another is closing.
+		sender = (queue : #Queue[Message]) -> (Message) -> () {
+			(message : Message) {
+				_ = update((open : Bool) -> Bool {
+					@if(open, queue.offer(message), ())
+					open
+				})
+				()
+			}
+		}
+		shut = () {
+			_ = update((open : Bool) -> Bool {
+				@if(open, {
+					up.close()
+					down.close()
+				}, ())
+				#False()
+			})
+			()
+		}
+		// What arrived before the side that closes received it is not wanted.
+		closer = (incoming : #Queue[Message]) -> () -> () {
+			() {
+				shut()
+				_ = queues.drain(incoming)
+				()
+			}
+		}
+		server = #Socket(send = sender(down), receive = up.take, is_open = is_open, close = closer(up))
+		client = #Socket(send = sender(up), receive = down.take, is_open = is_open, close = closer(down))
+		together(() { ensure(() { serve(server) }, shut) }, () { ensure(() { talk(client) }, shut) })
+	})
 }
 
 with_body =
@@ -942,7 +1322,11 @@ in_parts =
 
 // A response as 'send' gives it.
 collected = (response : #Response) -> #Response {
-	data = bytes_of(response.body)
+	response.body |> (_ : #Upgrade) { upgrade_required() } & (content : Body) { whole(response, content) }
+}
+
+whole = (response : #Response, content : Body) -> #Response {
+	data = bytes_of(content)
 	kind = header(response, "content-type") |> options.default_value("")
 	binary.is_empty(data) || is_textual(kind)
 	|> (#True()) { with_body(response, encoding.from_utf8_lossy(data)) }
