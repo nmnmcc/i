@@ -235,6 +235,45 @@ found = api.call(get_book, "http://localhost:8080", (id = 7), ()) // raises '#No
 [`examples/bookmarks`](../examples/bookmarks) is such a service, with authorization and logging as middleware and
 services.
 
+## Database
+
+`sql` is SQLite, the database that comes with the system, so there is nothing to install. A database is open for the
+time of a function, and a statement takes its values as parameters, so that data is never read as SQL:
+
+```
+sql.open("library.db", () {
+	sql.migrate(arrays.of("create table book (id integer primary key, title text not null, year integer not null)"))
+	added = sql.execute("insert into book (title, year) values (?, ?)", "Emma", 1815)
+	titles = sql.all(schema.string, "select title from book where year < ?", 1900) // an 'Array[String]'
+	print(show((added.id, titles)))
+})
+```
+
+`sql.transaction` makes changes that happen together or not at all, and `sql.migrate` runs the steps that have not run
+on the database yet. `sql.memory` is a database that lives as long as its function, which is all that a test needs.
+
+`orm` defines a table once, with the schemas that describe data everywhere else, and gives each column a type:
+
+```
+books = @orm.table("book", (title = schema.string, year = schema.int), key = "id")
+
+_ = orm.insert(books.all, (title = "Emma", year = 1815))
+old = orm.from(books.all)
+	|> orm.where(orm.lt(books.year, 1900))
+	|> orm.order_by(orm.asc(books.title))
+	|> orm.all // Array[(id = Int, title = String, year = Int)]
+```
+
+`orm.eq(books.year, "1815")` does not compile. A query is a value, built by functions, so a part of it can be kept in a
+variable or made by a function. `orm.join` and `orm.left_join` give rows of several tables, `orm.select` some of their
+columns, and `orm.condition` adds what the functions cannot say, in SQL. A table that is joined with itself gets a
+second name, as in `people.aliased("boss")`. `orm.create` creates a table from its definition, and `orm.check` compares
+a definition with what the database holds.
+
+A failure is `SqlError`: `#Busy`, `#Violation` of a constraint, `#Mismatch` of a row with its schema, or `#Rejected`.
+`sql.or_panic` stops with those and passes every other failure on, for a place such as a handler of a server.
+[`examples/library`](../examples/library) is such a service.
+
 ## Modules
 
 | Module | Contents | Use without an import |
@@ -269,6 +308,8 @@ services.
 | [`http`](src/http.i) | requests, responses, and the client | `http.get`, `#Request`, `#Http` |
 | [`server`](src/server.i) | an HTTP server | `server.listen` |
 | [`api`](src/api.i) | interfaces described once: server, client, OpenAPI | `api.get`, `api.router` |
+| [`sql`](src/sql.i) | the database SQLite: statements, rows, transactions, migrations | `sql.open`, `#Sql`, `SqlError` |
+| [`orm`](src/orm.i) | tables with typed columns, and queries over them | `@orm.table`, `orm.from` |
 | [`math`](src/math.i) | numbers and bits | `math.sqrt` |
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |
 | [`coroutines`](src/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |

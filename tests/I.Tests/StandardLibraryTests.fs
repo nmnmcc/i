@@ -94,6 +94,50 @@ main = () {
     Assert.Contains("server: GET /half failed.", errors)
     Assert.Contains("server: GET /socket failed.", errors)
 
+/// The programs of 'tests/run' do not write to the disk.
+[<Fact>]
+let ``A database in a file is kept, is written by tasks at once, and stops a statement that is cancelled`` () =
+    let directory = Directory.CreateTempSubdirectory "i-database-"
+    try
+        let program =
+            """
+(
+	(#Sql, SqlError) = std/sql,
+)
+
+// Reads and then writes, so that two that ran at once without a transaction would lose a change.
+increment = () <- (db : #Sql, fail : #Fail[SqlError]) {
+	sql.transaction(() {
+		count = sql.first(schema.int, "select n from counter") |> (#Some(n)) { n } & (#None()) { 0 }
+		sql.execute("update counter set n = ?", count + 1).changed
+	})
+}
+
+endless = "with recursive c(x) as (select 1 union all select x + 1 from c) select sum(x) from c"
+
+main = () {
+	outcome = catch(() {
+		sql.open("PATH", () {
+			sql.script("create table counter (n integer not null); insert into counter values (0)")
+			_ = tasks.map(arrays.range(0, 100), (_ : Int) -> Int { increment() }, 32)
+			print(show(sql.first(schema.int, "select n from counter")))
+			stopped = tasks.timeout(time.milliseconds(300), () { sql.rows(endless) })
+			print(show(stopped))
+		})
+		sql.open("PATH", () { print(show(sql.first(schema.int, "select n from counter"))) })
+	})
+	print(show(outcome))
+	print(catch(() { sql.open("PATH/inside/a/file", () { "opened" }) }) |> (#Ok(text)) { text } & (#Error(_)) { "refused" })
+}
+"""
+        let path = Path.Combine(directory.FullName, "test.db").Replace('\\', '/')
+        let source = Compiler.script "database.i" (program.Replace("PATH", path))
+        let code, output, errors = Support.run (Support.compileValid [] [ source ])
+        Assert.Equal((0, ""), (code, errors))
+        Assert.Equal("#Some(100)\n#None()\n#Some(100)\n#Ok(())\nrefused\n", output)
+    finally
+        directory.Delete true
+
 [<Fact>]
 let ``A server bounds what it does at the same time`` () =
     let program =

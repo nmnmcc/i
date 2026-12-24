@@ -26,8 +26,8 @@ here is data and functions of i.
 | Data | `syntax`, `json`, `schema`, `time`, `encoding`, `paths`, `regex` | Schema, DateTime, Encoding, Path | done |
 | Control | `schedules`, `tasks`, `queues`, `config` | Schedule, Fiber, Queue, Config | done |
 | Network | `http`, `server`, `api` | HttpClient, HttpServer, HttpApi, OpenAPI | done |
-| Database | `sql` with SQLite, `orm`, migrations | Drizzle | next |
-| Graphs | `graphql` | GraphQL | planned |
+| Database | `sql` with SQLite, `orm`, migrations | Drizzle | done |
+| Graphs | `graphql` | GraphQL | next |
 | Tools | `i test`, `args` | Vitest, CLI | planned |
 
 A stage is done when its modules have tests, an example project uses them, and their documentation is written.

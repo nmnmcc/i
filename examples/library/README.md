@@ -1,0 +1,35 @@
+# Library
+
+A service that lends books: a SQLite database, an HTTP interface over it, and a client that visits it. The program
+starts the server on a free port of this computer, with a database in memory and a clock that it moves, and calls every
+endpoint.
+
+## What it demonstrates
+
+- **Tables with typed columns.** [`tables`](src/tables.i) defines each table once. A query that compares a column with
+  a value of another type does not compile, and the rows of a query have the types of the columns.
+- **Migrations that are checked.** The history of the database is a list of SQL steps. `orm.check` compares what they
+  made with the definitions when the program starts.
+- **Changes that happen together.** [`lending`](src/lending.i) looks for a book and lends it in one transaction, so of
+  20 who ask for it at once only one gets it. A unique index says the same in the database itself.
+- **Errors that stay apart.** A failure of the library, such as `#Lent`, reaches the client with a status of its own. A
+  failure of the database stops the request: `sql.or_panic` removes it from the failures of a handler and keeps the
+  others.
+- **Time as a service.** The overdue books are found twenty days later without waiting, with `clock.fixed`.
+
+## Modules
+
+| Module | Contents |
+|---|---|
+| [`main`](src/main.i) | starts the service and visits it, or serves until interrupted |
+| [`tables`](src/tables.i) | the tables, and the history of the database |
+| [`lending`](src/lending.i) | what the library does, as functions on its database |
+| [`contract`](src/contract.i) | the endpoints, and the status of each failure |
+| [`service`](src/service.i) | what answers each endpoint |
+
+```console
+$ i run examples/library
+$ i run examples/library -- serve 9000       # keeps the data in 'library.db' of the current directory
+$ curl -s -X POST http://127.0.0.1:9000/books -d '{"title": "Emma", "author": "Jane Austen"}'
+$ curl -s http://127.0.0.1:9000/books
+```

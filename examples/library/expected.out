@@ -1,0 +1,15 @@
+add: 1
+add: 2
+enroll: 1
+enroll: 2
+of 20 who asked for the second book, 1 got it
+lend 1 to 1: due 2026-03-15
+lend 1 to 2: #Lent(book = 1, to = "Ada")
+lend 9 to 1: #NoSuchBook(book = 9)
+lend 1 to 9: #NoSuchMember(member = 9)
+give 2 back: done
+books: Emma (with Ada), Ulysses (on the shelf)
+overdue: Emma with Ada
+give 1 back: done
+give 1 back again: #NotLent(book = 1)
+overdue: none

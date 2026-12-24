@@ -10,7 +10,9 @@
 
 (
 	std/arrays,
+	binary = (Bytes) = std/bytes,
 	(compare, if, not, show, to_float, to_int) = std/core,
+	std/encoding,
 	(catch, raise) = std/failures,
 	(#Null, Json) = std/json,
 	(#Map) = std/maps,
@@ -30,6 +32,7 @@
 	int,
 	float,
 	bool,
+	bytes,
 	anything,
 	nothing,
 	array,
@@ -198,6 +201,21 @@ bool = #Schema(
 		value |> (flag : Bool) { #Ok(flag) } & (_) { mismatch(value, "a boolean", path) }
 	},
 	write = (flag : Bool) -> Json { flag },
+)
+
+// Bytes, which JSON writes in Base64.
+bytes = #Schema(
+	shape = #Noted(#Text(), #Format("byte")),
+	read = (value : Json, path : String) -> Result[Bytes, Array[#Issue]] {
+		value
+		|> (text : String) {
+			encoding.from_base64(text)
+			|> (#Some(found)) { #Ok(found) }
+			 & (#None()) { failed(path, "Expected bytes in Base64.") }
+		}
+		 & (_) { mismatch(value, "a string", path) }
+	},
+	write = (data : Bytes) -> Json { encoding.to_base64(data) },
 )
 
 // Any JSON, as it is.
