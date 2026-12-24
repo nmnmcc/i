@@ -29,7 +29,25 @@ typed queries.
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones.
 
-### 1. Tests are part of the toolchain
+### 1. Waiting costs no thread
+
+A task is an operating system thread today, so a server holds about a thousand open connections. This is not
+acceptable. Tasks become fibers that take no thread while they wait:
+
+- i functions compile to runtime-async methods of .NET 11. Measured on an M5 Pro with methods that `Reflection.Emit`
+  wrote: a million fibers that wait at a depth of four calls take 631 MB and 13 threads; a chain of 100,000 frames
+  suspends and resumes in 60 ms; an exception after a wait keeps the chain of callers; and Native AOT compiles it.
+- The cost is about 2 ns more for each call of a function that can wait. A function that provably never waits stays
+  an ordinary method.
+- These methods cannot use the `tail.` prefix, and mutual recursion in tail position grows the stack without it. A tail
+  call from a function that can wait, to another one, returns to its caller, which makes the call (a trampoline), so
+  that Section 5.3 of the specification holds as before.
+- Fibers run on a scheduler of the runtime, whose threads have large stacks, so recursion stays as deep as it is.
+- Foreign regions can return `Task`, which i awaits, and pass callbacks that return `Task`.
+- Concurrency is structured, with the semantics of Effect: scopes, interruption, finalizers in order, and no fiber
+  that outlives what started it. Coroutines need no thread either.
+
+### 2. Tests are part of the toolchain
 
 `i test`, with the features of Go's `testing` and of `@effect/vitest`:
 
@@ -38,16 +56,17 @@ The order is the order of dependence: each item is verified with the tools of th
 - A test says what it needs, and a test double that is missing is a compile error. Tests get a virtual clock, a seeded
   random source, and a captured console unless they ask for the real ones.
 - A failed assertion raises a failure, so that cleanup runs. Today `testing.equal` panics, which skips `ensure`.
-- Virtual time advances when every task waits. Today `clock.fixed` adds up concurrent sleeps.
+- Virtual time advances when every fiber waits; it is part of the scheduler. Today `clock.fixed` adds up concurrent
+  sleeps.
 - Property tests that generate values from schemas and shrink failures; snapshots; benchmarks; coverage; filtering;
   timeouts; cached results; watch mode; and `--json` output for editors and agents.
 
-### 2. The editor knows every name
+### 3. The editor knows every name
 
 Hover, go to definition, references, rename, completion, and document symbols at every place where a name is written,
 including imports, labels, types, patterns, `std`, and foreign regions, and code lenses that run tests.
 
-### 3. Databases beyond SQLite
+### 4. Databases beyond SQLite
 
 - A query is a fragment of text and values. A dialect is a value that says how one database writes it. A driver runs
   statements on one connection. Sessions, transactions, and migrations are written once, in i.
@@ -58,7 +77,7 @@ including imports, labels, types, patterns, `std`, and foreign regions, and code
 - The query features that Drizzle users rely on: aggregates and grouping, `returning`, upsert, subqueries, set
   operations, common table expressions, row locks, streaming, and relations.
 
-### 4. One description of a procedure, many protocols
+### 5. One description of a procedure, many protocols
 
 A procedure is data: its name, input, output, errors, and whether it streams. Each protocol is a function from a list
 of handlers to a server, and each client is a layer:
@@ -74,4 +93,4 @@ of handlers to a server, and each client is a layer:
 - Checking nested type aliases takes exponential time: 0.3 s at depth 8, 7.8 s at depth 16.
 - `show` of a map or a set writes the nodes of its tree.
 - A labeled constructor that is called by position gets a weak diagnostic.
-- A task is a thread, which bounds how many run at once.
+- A failed assertion in tail position names the line of its caller, not its own.
