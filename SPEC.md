@@ -775,7 +775,8 @@ then that part does not reach the file system. This is how a program states what
 - The items of a set, and a called function and then its arguments, are evaluated from left to right.
 - A function receives the services of its **caller**. `e <- s` evaluates `s`, then evaluates `e` with these
   services added.
-- A call in tail position MUST NOT consume stack space. Recursion is the only form of repetition.
+- Recursion is the only form of repetition. A chain of calls in tail position, however long, MUST NOT exhaust the
+  stack.
 - `==` compares sets and arrays by structure, and functions and .NET objects with `Object.Equals`. Float comparison
   follows IEEE 754.
 - Values are immutable.
@@ -838,6 +839,16 @@ failure leaves `body`; the failure then continues. It MUST NOT call `cleanup` wh
 `body` and returns `#Error(e)`; if `body` returns `a`, the result is `#Ok(a)`. The behavior of `catch` MUST be that of
 `start` with a `pause` that is never resumed. A `#Fail` service of a `catch` that has returned terminates the program
 when it is called.
+
+### 5.6.  Tasks
+
+`std/tasks` calls functions at the same time, each as a task.
+
+- A task runs with the services of the call that starts it.
+- A task that waits, for time, input, output, a queue, or another task, MUST NOT hold a thread, so only memory bounds
+  the number of tasks that wait.
+- A task that computes MUST NOT keep other tasks from running.
+- A function that .NET calls through a delegate that returns no task holds its thread until it returns.
 
 ## 6.  Interoperation with .NET
 
@@ -943,6 +954,10 @@ of a nominal type, so the caller provides them as for any function.
 An exported method can be generic. Its type parameters are the type parameters of the function, and they MUST NOT have
 constraints. A value of such a type crosses unchanged, and so does an array of them: the method receives the array of
 i, which it MUST NOT change.
+
+A method or a delegate can return `Task`, `ValueTask`, or one of them with a result. In i its result is that of the
+task, `()` without one: a call waits for the task, and holds no thread while it does (Section 5.6). A task type has no
+i type anywhere else. A delegate that returns a task also holds no thread while the i function that it calls waits.
 
 A function that an exported method receives can have needs. The exported function has them too, as `..N`, and the
 method calls what it receives with the services of its own call. In this example, `change` can raise:

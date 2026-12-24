@@ -43,6 +43,7 @@
 --- C#
 using System;
 using System.Globalization;
+using System.Threading.Tasks;
 
 private const long Least = -62135596800000;
 private const long Most = 253402300799999;
@@ -67,7 +68,7 @@ public static bool Known(string zone) => zone == "UTC" || TryZone(zone, out _);
 
 // A date and time of ISO 8601, such as "2026-12-24T18:30:00Z" or "2026-12-24T18:30:00.25+09:00". A time without an
 // offset is in UTC, and a date without a time is the start of that day.
-public static R Read<R>(string text, Func<long, R> found, Func<R> missing)
+public static ValueTask<R> Read<R>(string text, Func<long, ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
     string[] forms =
     {
@@ -93,7 +94,8 @@ public static string Write(long milliseconds, string pattern, string zone)
     return moment.ToString("yyyy-MM-dd'T'HH:mm:ss" + fraction + offset, CultureInfo.InvariantCulture);
 }
 
-public static R Fields<R>(long milliseconds, string zone, Func<long, long, long, long, long, long, long, long, long, R> made)
+public static ValueTask<R> Fields<R>(
+    long milliseconds, string zone, Func<long, long, long, long, long, long, long, long, long, ValueTask<R>> made)
 {
     var moment = Local(milliseconds, zone);
     // Monday is 1 and Sunday is 7, as in ISO 8601.

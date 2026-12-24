@@ -7,6 +7,7 @@ open System
 open System.Collections.Generic
 open System.IO
 open System.Reflection
+open System.Threading.Tasks
 
 /// How a value crosses between i and .NET.
 type Marshal =
@@ -31,6 +32,8 @@ type Marshal =
     | MRecord of Type
     /// A value of a type parameter, or an array of them, which crosses unchanged.
     | MOpaque of Type
+    /// A .NET task, or value task, whose result crosses as 'result'. i waits for it, without a thread.
+    | MTask of taskType: Type * result: Marshal
 
 /// The shape of an i type, as far as interop is concerned.
 type Shape =
@@ -48,6 +51,16 @@ type Shape =
     | SParam of string
     /// 'Any', which is 'object'.
     | SAny
+
+/// The type of the result of a task or value task, which is 'Void' for one without a result, or None for another type.
+let awaited (clr: Type) : Type option =
+    if clr = typeof<Task> || clr = typeof<ValueTask> then Some typeof<Void>
+    elif clr.IsGenericType then
+        let definition = clr.GetGenericTypeDefinition()
+        if definition = typedefof<Task<obj>> || definition = typedefof<ValueTask<obj>> then
+            Some(clr.GetGenericArguments()[0])
+        else None
+    else None
 
 /// A static method of a foreign region.
 type Method =
@@ -135,7 +148,7 @@ let rec marshal (shape: Shape) (clr: Type) : Marshal option =
             // Arguments flow from .NET to i, and the result flows from i to .NET.
             let inward =
                 List.map2 (fun a (p: ParameterInfo) -> marshalFrom a p.ParameterType) arguments (List.ofArray parameters)
-            match marshal result invoke.ReturnType with
+            match marshalResult result invoke.ReturnType with
             | Some r when List.forall Option.isSome inward -> Some(MFunction(clr, List.choose id inward, r, 0))
             | _ -> None
     | SForeign name when clr = typeof<byte[]> && name = bytesName -> Some MBytes
@@ -149,28 +162,40 @@ let rec marshal (shape: Shape) (clr: Type) : Marshal option =
     | SForeign name when findType name = Some clr -> Some(MObject clr)
     | _ -> None
 
+/// The conversion of an i value to what a .NET member returns or a delegate yields: a value, or a task of one.
+and marshalResult (shape: Shape) (clr: Type) : Marshal option =
+    match awaited clr with
+    | Some result -> marshal shape result |> Option.map (fun m -> MTask(clr, m))
+    | None -> marshal shape clr
+
 /// The conversion of a .NET value to an i value of a shape.
 and marshalFrom (shape: Shape) (clr: Type) : Marshal option =
     match shape with
     | SFunction(arguments, result) when typeof<Delegate>.IsAssignableFrom clr ->
         let invoke = nonNull (clr.GetMethod "Invoke")
         let parameters = List.ofArray (invoke.GetParameters())
-        if parameters |> List.forall (fun p -> not (typeof<Delegate>.IsAssignableFrom p.ParameterType)) then
-            // 'Conversions.FromClr' wraps the delegate in an i function.
-            Some(MObject clr)
-        elif parameters.Length <> arguments.Length then None
+        if parameters.Length <> arguments.Length then None
         else
+            // The compiler writes the i function that calls the delegate.
             let outward = List.map2 (fun a (p: ParameterInfo) -> marshal a p.ParameterType) arguments parameters
-            match marshalFrom result invoke.ReturnType with
+            match resultFrom result invoke.ReturnType with
             | Some inward when List.forall Option.isSome outward ->
                 Some(MCallable(clr, List.choose id outward, inward))
             | _ -> None
     | SFunction _ -> None
     | _ -> marshal shape clr
 
+/// The conversion of what a .NET member returns, which can be a task that i waits for.
+and resultFrom (shape: Shape) (clr: Type) : Marshal option =
+    match awaited clr with
+    | Some result -> marshalFrom shape result |> Option.map (fun m -> MTask(clr, m))
+    | None -> marshalFrom shape clr
+
 /// The i shape of a .NET type of a foreign region.
 let rec shapeOf (clr: Type) : Shape option =
-    if clr = typeof<int64> then Some SInt
+    // A task is its result to i, which waits for it.
+    if (awaited clr).IsSome then shapeOf (awaited clr).Value
+    elif clr = typeof<int64> then Some SInt
     elif clr = typeof<double> then Some SFloat
     elif clr = typeof<string> then Some SString
     elif clr = typeof<bool> then Some SBool
@@ -222,7 +247,7 @@ let rec clrType (shape: Shape) : Type option =
 let foreign (method': MethodInfo) (arguments: Shape list) (services: Type list) (result: Shape) : Method option =
     let parameters = method'.GetParameters() |> Array.truncate arguments.Length |> List.ofArray
     let parameters = List.map2 (fun s (p: ParameterInfo) -> marshal s p.ParameterType) arguments parameters
-    match marshalFrom result method'.ReturnType with
+    match resultFrom result method'.ReturnType with
     | Some r when List.forall Option.isSome parameters ->
         Some
             { Method = method'

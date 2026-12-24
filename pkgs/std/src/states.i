@@ -24,17 +24,53 @@
 
 --- C#
 using System;
+using System.Threading;
+using System.Threading.Tasks;
 
 // 'put' and 'update' exclude each other, so no change is lost when tasks share the variable. A value of i is a
-// reference or a number of at most 64 bits, which .NET reads in one step, so reading takes no lock.
-public static R Cell<T, R>(T initial, Func<Func<T>, Action<T>, Func<Func<T, T>, T>, R> body)
+// reference or a number of at most 64 bits, which .NET reads in one step, so reading takes no lock. A task that waits
+// for the variable holds no thread, and a change function can change the variable that it changes.
+public static ValueTask<R> Cell<T, R>(
+    T initial, Func<Func<T>, Func<T, ValueTask>, Func<Func<T, ValueTask<T>>, ValueTask<T>>, ValueTask<R>> body)
 {
-    var gate = new object();
-    var value = initial;
-    return body(
-        () => value,
-        next => { lock (gate) value = next; },
-        change => { lock (gate) return value = change(value); });
+    var variable = new Variable<T> { Value = initial };
+    return body(() => variable.Value, variable.Put, variable.Update);
+}
+
+private sealed class Variable<T>
+{
+    private readonly SemaphoreSlim free = new(1);
+    // Whether the current task is inside a change of this variable.
+    private readonly AsyncLocal<bool> held = new();
+    public T Value;
+
+    public async ValueTask Put(T next)
+    {
+        if (held.Value)
+        {
+            Value = next;
+            return;
+        }
+        await free.WaitAsync();
+        Value = next;
+        free.Release();
+    }
+
+    public async ValueTask<T> Update(Func<T, ValueTask<T>> change)
+    {
+        if (held.Value) return Value = await change(Value);
+        await free.WaitAsync();
+        try
+        {
+            held.Value = true;
+            return Value = await change(Value);
+        }
+        finally
+        {
+            held.Value = false;
+            free.Release();
+        }
+    }
 }
 
 --- i

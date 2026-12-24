@@ -128,7 +128,7 @@ Follow `area` through the pipeline:
 
 | Order | Page | You will learn |
 |---|---|---|
-| 1 | [I.Runtime](I.Runtime/README.md) | what a value is at run time, how services are found, and how a function is paused |
+| 1 | [I.Runtime](I.Runtime/README.md) | what a value is at run time, how services are found, and how functions run at the same time |
 | 2 | [I.Compiler](I.Compiler/README.md) | parsing without keywords, types as sets, inference, IL generation, macros, foreign regions |
 | 3 | [I.Cli](I.Cli/README.md) | the driver: diagnostics, output, and exit codes |
 
@@ -138,13 +138,13 @@ follow.
 ## What this implementation is not
 
 It is the implementation that exists before the language can compile itself, and it chooses clarity over speed.
-Every value is a .NET object, so integers are boxed, and a coroutine costs an operating system thread. Measured on
-an Apple M5 Pro in December 2026 with .NET 11, including runtime startup:
+Every value is a .NET object, so integers are boxed. Measured on an Apple M5 Pro in December 2026 with .NET 11,
+including runtime startup:
 
 | Program | Debug (the default) | `--release` |
 |---|---|---|
-| naive `fib(32)` | 0.18 s | 0.17 s |
-| a tail-recursive loop of 100 million iterations | 1.4 s | 0.72 s |
-| 100 binary trees of depth 16, built and counted | 0.74 s | 0.59 s |
+| naive `fib(32)` | 0.17 s | 0.16 s |
+| a tail-recursive loop of 100 million iterations | 1.3 s | 0.67 s |
+| 100 binary trees of depth 16, built and counted | 0.67 s | 0.55 s |
 
 Those numbers are the baseline that a future compiler has to beat.

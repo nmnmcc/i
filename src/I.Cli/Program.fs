@@ -27,6 +27,7 @@ type private BuildArguments =
     | [<AltCommandLine("-r")>] Reference of assembly: string
     | [<AltCommandLine("-o"); Unique>] Output of directory: string
     | [<Unique; Hidden>] Assembly of path: string
+    | [<Unique; Hidden>] References of file: string
     | [<AltCommandLine("-l")>] Language of assembly: string
     | [<Unique>] Release
 
@@ -37,6 +38,7 @@ type private BuildArguments =
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
             | Output _ -> "The output directory. The default is 'out' for a file and 'bin' for a project."
             | Assembly _ -> "Used by MSBuild: compile the project in the current directory to one assembly."
+            | References _ -> "Used by MSBuild: a file that lists the assemblies of '--reference', one on each line."
             | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
             | Release -> "Optimize the program. Runtime errors then name fewer places."
 
@@ -128,7 +130,11 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
             | Some path -> Compiling(path, a.TryGetResult <@ BuildArguments.Output @>)
             | None -> Building(a.TryGetResult <@ BuildArguments.Output @>)
           Files = a.GetResult(<@ BuildArguments.Files @>, [])
-          References = a.GetResults <@ BuildArguments.Reference @>
+          References =
+            a.GetResults <@ BuildArguments.Reference @>
+            @ (match a.TryGetResult <@ BuildArguments.References @> with
+               | Some file -> List.ofArray (File.ReadAllLines file)
+               | None -> [])
           Languages = a.GetResults <@ BuildArguments.Language @>
           Configuration = if a.Contains <@ BuildArguments.Release @> then Compiler.Release else Compiler.Debug
           Arguments = [||] }

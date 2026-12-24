@@ -23,8 +23,11 @@
 --- C#
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 
 private static readonly ConcurrentDictionary<string, Regex> Patterns = new(StringComparer.Ordinal);
 
@@ -42,27 +45,42 @@ private static Regex Compile(string pattern)
     }
 }
 
-private static T Made<T>(Match match, Func<string, long, string[], T> make) =>
+private static ValueTask<T> Made<T>(Match match, Func<string, long, string[], ValueTask<T>> make) =>
     make(match.Value, match.Index, match.Groups.Cast<Group>().Skip(1).Select(group => group.Value).ToArray());
 
 // Whether the pattern matches somewhere in the text. Write '^' and '$' to match the whole text.
 public static bool IsMatch(string text, string pattern) => Of(pattern).IsMatch(text);
 
-public static R First<R>(string text, string pattern, Func<string, long, string[], R> found, Func<R> missing)
+public static ValueTask<R> First<R>(
+    string text, string pattern, Func<string, long, string[], ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
     var match = Of(pattern).Match(text);
     return match.Success ? Made(match, found) : missing();
 }
 
-public static T[] Every<T>(string text, string pattern, Func<string, long, string[], T> make) =>
-    Of(pattern).Matches(text).Cast<Match>().Select(match => Made(match, make)).ToArray();
+public static async ValueTask<T[]> Every<T>(string text, string pattern, Func<string, long, string[], ValueTask<T>> make)
+{
+    var made = new List<T>();
+    foreach (Match match in Of(pattern).Matches(text)) made.Add(await Made(match, make));
+    return made.ToArray();
+}
 
 // The text with each match of the pattern replaced. In the replacement, '$1' is the first group.
 public static string Replace(string text, string pattern, string replacement) =>
     Of(pattern).Replace(text, replacement);
 
-public static string Rewrite(string text, string pattern, Func<string, long, string[], string> change) =>
-    Of(pattern).Replace(text, match => Made(match, change));
+public static async ValueTask<string> Rewrite(
+    string text, string pattern, Func<string, long, string[], ValueTask<string>> change)
+{
+    var result = new StringBuilder();
+    var kept = 0;
+    foreach (Match match in Of(pattern).Matches(text))
+    {
+        result.Append(text, kept, match.Index - kept).Append(await Made(match, change));
+        kept = match.Index + match.Length;
+    }
+    return result.Append(text, kept, text.Length - kept).ToString();
+}
 
 // The parts of the text between the matches of the pattern.
 public static string[] Split(string text, string pattern) => Of(pattern).Split(text);

@@ -183,12 +183,12 @@ worked = [N](action : () <- (..N, #Fail[HttpError]) -> Int) -> String {
 	catch(action) |> (#Ok(status)) { show(status) } & (#Error(_)) { "refused" }
 }
 
-// Calls 'meanwhile' while a feed is open.
+// Calls 'meanwhile' while a feed is open, and then closes every feed, also that of a client that has left.
 during = [N](address : String, release : #Queue[()], meanwhile : () <- (..N) -> ()) {
 	http.receive(http.request("GET", address <> "/feed"), (response) {
 		http.each_event(response, (_event) {
 			meanwhile()
-			release.offer(())
+			release.close()
 		})
 	})
 }
@@ -214,7 +214,9 @@ main = () {
 			http.online(() {
 				during(address, release, () {
 					print("plain: " <> worked(() { http.get(address).status }))
-					print("second feed: " <> worked(() { http.send(http.request("GET", address <> "/feed")).status }))
+					print("second feed: " <> worked(() {
+						http.receive(http.request("GET", address <> "/feed"), (response) { response.status })
+					}))
 					print("socket: " <> worked(() {
 						http.connect(address <> "/socket", (_socket) { 101 })
 					}))
@@ -223,11 +225,12 @@ main = () {
 		},
 		concurrency = 1,
 	)
+	last = queues.unbounded[()]()
 	server.serve(
-		held(release),
+		held(last),
 		(address : String) {
 			http.online(() {
-				during(address, release, () {
+				during(address, last, () {
 					print("second connection: " <> worked(() { http.get(address).status }))
 				})
 			})
@@ -238,22 +241,73 @@ main = () {
 """
     let code, output, errors = Support.run (Support.compileValid [] [ Project.script "limits.i" program ])
     Assert.Equal((0, ""), (code, errors))
-    Assert.Equal("at once: 2\nplain: 200\nsecond feed: 503\nsocket: refused\nsecond connection: refused\n", output)
+    Assert.Equal("at once: 2\nplain: 200\nsecond feed: 200\nsocket: 101\nsecond connection: refused\n", output)
 
-/// The programs of 'tests/run' cannot tell how long stopping takes.
+/// The functions in tail position have places too, though a predefined function such as 'panic' is what ends them.
 [<Fact>]
-let ``A program is told when it asks for more tasks than it can run`` () =
+let ``A failed assertion names the places that led to it`` () =
     let program =
         """
+check = (n : Int) { testing.equal(n, 2) }
+
 main = () {
-	queue = queues.unbounded[()]()
-	_ = tasks.replicate(20000, queue.take)
-	()
+	check(1)
 }
 """
-    let code, _, errors = Support.run (Support.compileValid [] [ Project.script "many.i" program ])
+    let code, _, errors = Support.run (Support.compileValid [] [ Project.script "assert.i" program ])
     Assert.NotEqual(0, code)
-    Assert.Contains("tasks: 20000 more tasks cannot run at once", errors)
+    Assert.Contains("assert.i(2,", errors)
+    Assert.Contains("assert.i(5,", errors)
+
+/// As with a channel of Go, the task that has waited longest gets the next value.
+[<Fact>]
+let ``Tasks that wait on a queue are served in the order in which they began`` () =
+    let program =
+        """
+(
+	std/queues,
+)
+
+main = () {
+	queue = queues.unbounded[Int]()
+	// Each takes a value, one after the other, before the last one offers them.
+	taken = tasks.map(arrays.range(0, 5), (k : Int) {
+		time.sleep(time.milliseconds(100 * k))
+		k == 4
+		|> (#False()) { queue.take() |> (#Some(n)) { n } & (#None()) { 0 } }
+		 & (#True()) {
+			arrays.each(arrays.range(1, 5), queue.offer)
+			0
+		 }
+	}, 5)
+	print(show(taken))
+}
+"""
+    let code, output, errors = Support.run (Support.compileValid [] [ Project.script "fifo.i" program ])
+    Assert.Equal((0, ""), (code, errors))
+    Assert.Equal("arrays.of(1, 2, 3, 4, 0)\n", output)
+
+/// A task that waits holds no thread, so their number is bounded by memory.
+[<Fact>]
+let ``A hundred thousand tasks wait at the same time`` () =
+    let program =
+        """
+(
+	std/queues,
+)
+
+main = () {
+	queue = queues.unbounded[Int]()
+	(taken, _) = tasks.both(
+		() { tasks.replicate(100000, () { queue.take() |> (#Some(n)) { n } & (#None()) { 0 } }) },
+		() { arrays.each(arrays.range(0, 100000), queue.offer) },
+	)
+	print(show(arrays.sum(taken)))
+}
+"""
+    let code, output, errors = Support.run (Support.compileValid [] [ Project.script "many.i" program ])
+    Assert.Equal((0, ""), (code, errors))
+    Assert.Equal("4999950000\n", output)
 
 [<Fact>]
 let ``A server stops while a WebSocket is open`` () =

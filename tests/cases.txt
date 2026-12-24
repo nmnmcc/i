@@ -1042,6 +1042,43 @@ check = (n : Int) {
 	n < 0 |> (#True()) { raise(#Low()) } & (#False()) { n > 9 |> (#True()) { raise(#High()) } & (#False()) { n } }
 }
 main = () { catch(() { check(1) }) |> (#Ok(_)) { () } & (#Error(#Low())) { () } }
+== 5.6 ok A task runs with the services of the call that starts it
+greet = () <- (name : #State[String]) -> String { "hello " <> name.get() }
+
+main = () {
+	(both, _) = states.run("i", () <- (_ : #State[String]) -> Array[String] {
+		tasks.replicate(2, greet)
+	})
+	arrays.length(both) == 2 |> (#True()) { () } & (#False()) { panic("length") }
+}
+== 5.6 ok More tasks wait at the same time than a computer can have threads
+main = () {
+	queue = queues.unbounded[Int]()
+	(taken, _) = tasks.both(
+		() { tasks.replicate(20000, () { queue.take() |> (#Some(n)) { n } & (#None()) { 0 } }) },
+		() { arrays.each(arrays.range(0, 20000), queue.offer) },
+	)
+	arrays.sum(taken) == 199990000 |> (#True()) { () } & (#False()) { panic("sum") }
+}
+== 5.6 ok A task that computes does not keep others from running
+spin = () <- (flag : #State[Int]) -> Int {
+	flag.get() |> (1) { 1 } & (_) { spin() }
+}
+
+main = () {
+	_ = states.run(0, () <- (flag : #State[Int]) -> Int {
+		(spun, _) = tasks.both(
+			() { tasks.replicate(100, spin) },
+			() { flag.put(1) },
+		)
+		arrays.sum(spun)
+	})
+	()
+}
+== 5.6 err=4.12 A task needs the services that its starter can provide
+greet = () <- (name : #State[String]) -> String { "hello " <> name.get() }
+
+welcome : () -> Array[String] = () { tasks.replicate(2, greet) }
 == 6.1 ok .NET is reached through a region
 --- C#
 public static long Twice(long x) => x * 2;
@@ -1209,6 +1246,33 @@ public static string Search(string value) =>
 == 6.4 err The shared framework of a region is not available
 --- C# Microsoft.WindowsDesktop.App
 public static long One() => 1;
+== 6.4 ok A method of a region that returns a task is waited for
+--- C#
+public static async System.Threading.Tasks.Task<long> Later(long value)
+{
+    await System.Threading.Tasks.Task.Delay(1);
+    return value;
+}
+--- i
+main = () {
+	later(1) == 1 |> (#True()) { () } & (#False()) { panic("value") }
+}
+== 6.4 ok A delegate that returns a task waits for the i function
+--- C#
+public static async System.Threading.Tasks.Task<long> Twice(System.Func<System.Threading.Tasks.ValueTask<long>> next) =>
+    await next() + await next();
+--- i
+main = () {
+	later = () {
+		time.sleep(time.milliseconds(1))
+		21
+	}
+	twice(later) == 42 |> (#True()) { () } & (#False()) { panic("value") }
+}
+== 6.4 err A task is only a result
+--- C#
+public static long Wait(System.Threading.Tasks.Task<long> task) => 0;
+--- i
 == 6.4 ok A delegate that a region passes to i takes i functions
 --- C#
 public static R Apply<R>(System.Func<System.Func<System.Func<long, long>, long, long>, R> body) =>

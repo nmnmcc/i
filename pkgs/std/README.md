@@ -187,8 +187,8 @@ http.online(() {
 })
 ```
 
-On an M5 Pro, 1 GiB goes up to a server that writes it to a file in 0.6 seconds, and comes down again from the file in
-0.9 seconds, with client and server in one process that peaks at 100 MB of memory.
+On an M5 Pro, 1 GiB goes up to a server that writes it to a file in 0.9 seconds, and comes down again from the file in
+1.1 seconds, with client and server in one process that peaks at 105 MB of memory.
 
 ### WebSockets
 

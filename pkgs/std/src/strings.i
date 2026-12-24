@@ -53,6 +53,7 @@ using System;
 using System.Globalization;
 using System.Linq;
 using I.Runtime;
+using System.Threading.Tasks;
 
 // The number of code units.
 public static long Length(string text) => text.Length;
@@ -105,13 +106,13 @@ public static bool StartsWith(string text, string part) => text.StartsWith(part,
 
 public static bool EndsWith(string text, string part) => text.EndsWith(part, StringComparison.Ordinal);
 
-public static R Search<R>(string text, string part, Func<long, R> found, Func<R> missing)
+public static ValueTask<R> Search<R>(string text, string part, Func<long, ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
     var at = text.IndexOf(part, StringComparison.Ordinal);
     return at < 0 ? missing() : found(at);
 }
 
-public static R SearchLast<R>(string text, string part, Func<long, R> found, Func<R> missing)
+public static ValueTask<R> SearchLast<R>(string text, string part, Func<long, ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
     var at = text.LastIndexOf(part, StringComparison.Ordinal);
     return at < 0 ? missing() : found(at);
@@ -144,12 +145,12 @@ public static string Repeat(string text, long number) => string.Concat(Enumerabl
 
 public static string Reverse(string text) => string.Concat(text.EnumerateRunes().Reverse().Select(r => r.ToString()));
 
-public static R Integer<R>(string text, Func<long, R> found, Func<R> missing) =>
+public static ValueTask<R> Integer<R>(string text, Func<long, ValueTask<R>> found, Func<ValueTask<R>> missing) =>
     long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value)
         ? found(value)
         : missing();
 
-public static R Number<R>(string text, Func<double, R> found, Func<R> missing)
+public static ValueTask<R> Number<R>(string text, Func<double, ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
     const NumberStyles styles =
         NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;

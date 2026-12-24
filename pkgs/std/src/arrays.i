@@ -71,6 +71,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using I.Runtime;
+using System.Threading.Tasks;
 
 // An array of the arguments, such as 'arrays.of(1, 2, 3)'. An array has no literal.
 public static T[] Of<T>(params T[] items) => items;
@@ -82,10 +83,10 @@ public static long Length<T>(T[] items) => items.Length;
 public static T At<T>(T[] items, long index) => items[Index(items.Length, index)];
 
 // An array of 'number' elements, each made from its index.
-public static T[] Init<T>(long number, Func<long, T> make)
+public static async ValueTask<T[]> Init<T>(long number, Func<long, ValueTask<T>> make)
 {
     var result = new T[Size(number)];
-    for (var i = 0; i < result.Length; i++) result[i] = make(i);
+    for (var i = 0; i < result.Length; i++) result[i] = await make(i);
     return result;
 }
 
@@ -98,50 +99,50 @@ public static long[] Range(long first, long last)
 }
 
 // The results of 'change' for each element, in order.
-public static B[] Map<A, B>(A[] items, Func<A, B> change)
+public static async ValueTask<B[]> Map<A, B>(A[] items, Func<A, ValueTask<B>> change)
 {
     var result = new B[items.Length];
-    for (var i = 0; i < items.Length; i++) result[i] = change(items[i]);
+    for (var i = 0; i < items.Length; i++) result[i] = await change(items[i]);
     return result;
 }
 
 // The elements that satisfy 'keep', in order.
-public static T[] Filter<T>(T[] items, Func<T, bool> keep)
+public static async ValueTask<T[]> Filter<T>(T[] items, Func<T, ValueTask<bool>> keep)
 {
     var result = new List<T>();
     foreach (var item in items)
-        if (keep(item)) result.Add(item);
+        if (await keep(item)) result.Add(item);
     return result.ToArray();
 }
 
 // The arrays that 'expand' makes of each element, joined.
-public static B[] FlatMap<A, B>(A[] items, Func<A, B[]> expand)
+public static async ValueTask<B[]> FlatMap<A, B>(A[] items, Func<A, ValueTask<B[]>> expand)
 {
     var result = new List<B>();
-    foreach (var item in items) result.AddRange(expand(item));
+    foreach (var item in items) result.AddRange(await expand(item));
     return result.ToArray();
 }
 
 // Combines the elements from the first to the last, as in 'fold(prices, 0, (total, price) { total + price })'.
-public static S Fold<A, S>(A[] items, S state, Func<S, A, S> step)
+public static async ValueTask<S> Fold<A, S>(A[] items, S state, Func<S, A, ValueTask<S>> step)
 {
-    foreach (var item in items) state = step(state, item);
+    foreach (var item in items) state = await step(state, item);
     return state;
 }
 
 // Every state of 'fold', from the initial one to the last.
-public static S[] Scan<A, S>(A[] items, S state, Func<S, A, S> step)
+public static async ValueTask<S[]> Scan<A, S>(A[] items, S state, Func<S, A, ValueTask<S>> step)
 {
     var result = new S[items.Length + 1];
     result[0] = state;
-    for (var i = 0; i < items.Length; i++) result[i + 1] = step(result[i], items[i]);
+    for (var i = 0; i < items.Length; i++) result[i + 1] = await step(result[i], items[i]);
     return result;
 }
 
 // Calls 'action' for each element, in order.
-public static void Each<A>(A[] items, Action<A> action)
+public static async ValueTask Each<A>(A[] items, Func<A, ValueTask> action)
 {
-    foreach (var item in items) action(item);
+    foreach (var item in items) await action(item);
 }
 
 public static T[] Append<T>(T[] first, T[] second)
@@ -179,10 +180,10 @@ public static T[] Set<T>(T[] items, long index, T value)
 }
 
 // The elements in the order that 'order' gives, which returns -1, 0, or 1. Equal elements keep their order.
-public static T[] SortWith<T>(T[] items, Func<T, T, long> order)
+public static async ValueTask<T[]> SortWith<T>(T[] items, Func<T, T, ValueTask<long>> order)
 {
     var sorted = (T[])items.Clone();
-    Merge((T[])items.Clone(), sorted, 0, items.Length, order);
+    await Merge((T[])items.Clone(), sorted, 0, items.Length, order);
     return sorted;
 }
 
@@ -193,13 +194,13 @@ public static T[] Distinct<T>(T[] items)
     return items.Where(item => seen.Add(item)).ToArray();
 }
 
-public static R[] Groups<A, K, R>(A[] items, Func<A, K> key, Func<K, A[], R> make)
+public static async ValueTask<R[]> Groups<A, K, R>(A[] items, Func<A, ValueTask<K>> key, Func<K, A[], ValueTask<R>> make)
 {
     var groups = new Dictionary<object, List<A>>(new Structural());
     var keys = new List<K>();
     foreach (var item in items)
     {
-        var found = key(item);
+        var found = await key(item);
         if (!groups.TryGetValue(found, out var group))
         {
             groups.Add(found, group = new List<A>());
@@ -207,22 +208,25 @@ public static R[] Groups<A, K, R>(A[] items, Func<A, K> key, Func<K, A[], R> mak
         }
         group.Add(item);
     }
-    return keys.Select(k => make(k, groups[k].ToArray())).ToArray();
+    var made = new R[keys.Count];
+    for (var i = 0; i < made.Length; i++) made[i] = await make(keys[i], groups[keys[i]].ToArray());
+    return made;
 }
 
-public static R Divide<A, R>(A[] items, Func<A, bool> keep, Func<A[], A[], R> make)
+public static async ValueTask<R> Divide<A, R>(A[] items, Func<A, ValueTask<bool>> keep, Func<A[], A[], ValueTask<R>> make)
 {
     var yes = new List<A>();
     var no = new List<A>();
-    foreach (var item in items) (keep(item) ? yes : no).Add(item);
-    return make(yes.ToArray(), no.ToArray());
+    foreach (var item in items) (await keep(item) ? yes : no).Add(item);
+    return await make(yes.ToArray(), no.ToArray());
 }
 
-public static R Search<T, R>(T[] items, Func<T, bool> wanted, Func<long, R> found, Func<R> missing)
+public static async ValueTask<R> Search<T, R>(
+    T[] items, Func<T, ValueTask<bool>> wanted, Func<long, ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
     for (var i = 0; i < items.Length; i++)
-        if (wanted(items[i])) return found(i);
-    return missing();
+        if (await wanted(items[i])) return await found(i);
+    return await missing();
 }
 
 public static long Sum(long[] items)
@@ -240,15 +244,15 @@ public static double SumFloat(double[] items)
 }
 
 // A merge sort, which is stable, and which passes on what 'order' raises.
-private static void Merge<T>(T[] work, T[] sorted, int from, int to, Func<T, T, long> order)
+private static async ValueTask Merge<T>(T[] work, T[] sorted, int from, int to, Func<T, T, ValueTask<long>> order)
 {
     if (to - from < 2) return;
     var middle = (from + to) / 2;
-    Merge(sorted, work, from, middle, order);
-    Merge(sorted, work, middle, to, order);
+    await Merge(sorted, work, from, middle, order);
+    await Merge(sorted, work, middle, to, order);
     int left = from, right = middle;
     for (var i = from; i < to; i++)
-        sorted[i] = right >= to || left < middle && order(work[left], work[right]) <= 0 ? work[left++] : work[right++];
+        sorted[i] = right >= to || left < middle && await order(work[left], work[right]) <= 0 ? work[left++] : work[right++];
 }
 
 private static int Index(int length, long index) =>

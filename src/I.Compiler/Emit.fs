@@ -6,6 +6,17 @@
 /// A function value is an instance of a class that derives from 'Function'. When every branch of a definition takes
 /// the same number of positional arguments, the class also has a method with one parameter for each argument, and a
 /// call that names the definition uses that method directly.
+///
+/// A function can wait if it calls a function value, or a method of a region that returns a task, or a function that
+/// can. The emitter finds these functions first. All others are ordinary methods: they cost nothing for waiting.
+///
+/// The method of a function that can wait is a runtime-async method of .NET, which returns a task, and each such call
+/// waits for it. A call that does not have to wait runs like an ordinary call; one that waits holds no thread.
+///
+/// A chain of calls in tail position does not use up the stack [5.2]. A call of the function that it is in is a jump.
+/// A call that names a function that cannot come back to this one is an ordinary call, so no chain of such calls
+/// repeats. Any other is made with the 'tail.' prefix by a method that cannot wait. A runtime-async method cannot use
+/// it, and returns a 'Pending' call, which the nearest caller that is not in tail position makes.
 module I.Compiler.Emit
 
 open System
@@ -18,6 +29,7 @@ open System.Reflection.Metadata
 open System.Reflection.Metadata.Ecma335
 open System.Reflection.PortableExecutable
 open System.Runtime.CompilerServices
+open System.Threading.Tasks
 open I.Compiler.Check
 open I.Runtime
 
@@ -31,13 +43,24 @@ type private Loc =
 
 /// What the emitter knows about the value of a name, so that a call needs no function value.
 type private Known =
-    /// A method of a definition. The method of a closure needs the closure, which is the value of the name.
-    | Method of arity: int * method': MethodBuilder * closure: TypeBuilder option * parameters: I.Compiler.Parameter list
+    /// A method of a definition. The method of a closure needs the closure, which is the value of the name. 'source'
+    /// is the function that the method is of.
+    | Method of arity: int * method': MethodBuilder * closure: TypeBuilder option * parameters: I.Compiler.Parameter list * source: Expr
     /// A method of a region with a 'params' array: the fixed arguments, and then the others as one array.
-    | Params of fixedCount: int * method': MethodBuilder * closure: TypeBuilder option
+    | Params of fixedCount: int * method': MethodBuilder * closure: TypeBuilder option * source: Expr
     | Construct of shape: FieldBuilder * arity: int
+    /// The predefined functions that are written out where they are called: 'panic', and the array of positions that
+    /// the templates of macros are built with.
+    | Panics
+    | Positions
 
 type private Binding = { Loc: Loc; Known: Known option }
+
+/// How a predefined name gets its value, and what is known about it.
+type private Predefinition =
+    /// The constructor of a nominal type, by its identifier, name, and number of positions.
+    | Constructs of id: int * name: string * positions: int
+    | Primitive of Known
 
 /// The method that is being emitted. Its tail calls to itself become jumps.
 type private Frame =
@@ -51,7 +74,12 @@ type private Ctx =
       Globals: Map<string, Binding>
       Locals: Map<string, Binding>
       Services: Loc
-      Frame: Frame option }
+      Frame: Frame option
+      /// The function whose code is being emitted, and whether its method can wait.
+      Function: Expr option
+      Async: bool
+      /// The methods of the functions that enclose the code, the innermost first.
+      Ancestors: MethodBuilder list }
 
 /// A function class whose method bodies are not yet emitted.
 type private Shell =
@@ -67,6 +95,8 @@ type private Shell =
       /// The method of a region takes the further arguments of a call as one array, which is its last parameter.
       Variadic: bool
       Invoke: MethodBuilder
+      /// The function can wait.
+      Waits: bool
       Source: Expr }
 
 /// Reflection lookups. A missing member is a compiler defect, not a program error.
@@ -81,6 +111,28 @@ module private Member =
     let ctor (t: Type) (parameters: Type[]) = require t.Name (t.GetConstructor parameters)
 
 let private op name = Member.method' typeof<Operations> name
+
+/// What the method of an i function returns. Its body returns the value itself.
+let private task = typeof<Task<obj>>
+
+/// The method of 'AsyncHelpers' that waits for a task, or a value task, of a type.
+let private awaiter (taskType: Type) : MethodInfo =
+    let generic = taskType.IsGenericType
+    let definition = if generic then taskType.GetGenericTypeDefinition() else taskType
+    let takes (p: Type) =
+        if generic then p.IsGenericType && p.GetGenericTypeDefinition() = definition else p = definition
+    let waits (m: MethodInfo) =
+        m.Name = "Await"
+        && match m.GetParameters() with
+           | [| parameter |] -> takes parameter.ParameterType
+           | _ -> false
+    let found = typeof<AsyncHelpers>.GetMethods() |> Array.find waits
+    if generic then found.MakeGenericMethod(taskType.GetGenericArguments()) else found
+
+/// Makes a method a runtime-async method, which can wait without a thread.
+let private asynchronous (method': MethodBuilder) =
+    method'.SetImplementationFlags(MethodImplAttributes.IL ||| MethodImplAttributes.Async)
+    method'
 
 /// The operators are not values, so a call to one becomes a direct call.
 let private operators =
@@ -101,8 +153,39 @@ let private positional (items: Item list) =
         Some [| for item in items do match item with Elem a -> a | _ -> () |]
     else None
 
+/// Emits a program. 'waiting' holds the functions that can wait. Without it, the emitter takes every function for one
+/// that can, and finds out which do; the code that it emits then is thrown away.
 type private Emitter
-    (name: string, facts: Facts, algebra: Algebra, wellKnown: IReadOnlyDictionary<Def, int>, sources: string option list, optimize: bool) =
+    (
+        name: string,
+        facts: Facts,
+        algebra: Algebra,
+        wellKnown: IReadOnlyDictionary<Def, int>,
+        sources: string option list,
+        optimize: bool,
+        waiting: HashSet<Expr> option
+    ) =
+    /// The functions that call a function value, or a method of a region that returns a task.
+    let waiters = HashSet<Expr>(HashIdentity.Reference)
+    /// The functions that each function calls by name.
+    let callees = Dictionary<Expr, HashSet<Expr>>(HashIdentity.Reference)
+    /// Whether a function can wait. The method of a region does so if it returns a task.
+    let canWait (source: Expr) =
+        match source with
+        | Expr(_, External _) ->
+            match facts.Externs[source].Result with
+            | Interop.MTask _ -> true
+            | _ -> false
+        | _ ->
+            match waiting with
+            | Some known -> known.Contains source
+            | None -> true
+    let called (ctx: Ctx) (target: Expr) =
+        ctx.Function
+        |> Option.iter (fun caller ->
+            match callees.TryGetValue caller with
+            | true, targets -> targets.Add target |> ignore
+            | _ -> callees[caller] <- HashSet<Expr>([ target ], HashIdentity.Reference))
     let assembly = PersistedAssemblyBuilder(AssemblyName name, typeof<obj>.Assembly)
     let moduleBuilder = assembly.DefineDynamicModule name
     let documents: ISymbolDocumentWriter option[] =
@@ -120,6 +203,10 @@ type private Emitter
     let tests = Dictionary<struct (Ty * Ty), MethodBuilder>()
     let mutable classes = 0
     let mutable globals = 0
+    /// The source of each function that has a method with a parameter for each argument, and the scope of its names.
+    let definitions = Dictionary<MethodBuilder, struct (Expr * Ctx)>(HashIdentity.Reference)
+    /// Makes the calls that a function left in tail position, until there is a value.
+    let forceMethod = asynchronous (programType.DefineMethod("Force", publicStatic, task, [| typeof<obj> |]))
     /// The offset of the last sequence point of each method.
     let marked = Dictionary<ILGenerator, int>(HashIdentity.Reference)
 
@@ -223,8 +310,56 @@ type private Emitter
             | true, offset when offset = il.ILOffset -> ()
             | _ ->
                 marked[il] <- il.ILOffset
-                il.MarkSequencePoint(document, pos.Line, pos.Column, pos.Line, pos.Column + 1)
+                // A portable PDB has no columns beyond 65535, which one long line can reach.
+                // The end column must be less than 65535.
+                let column = min pos.Column 0xFFFD
+                il.MarkSequencePoint(document, pos.Line, column, pos.Line, column + 1)
         | None -> ()
+
+    /// Waits for the task on the stack.
+    let await (il: ILGenerator) = il.Emit(OpCodes.Call, awaiter task)
+
+    /// Waits in the method of a context, which has to be one that can.
+    let awaitIn (ctx: Ctx) =
+        if not ctx.Async then failwith "A function that cannot wait waits."
+        await ctx.IL
+
+    /// Makes the value on the stack of the result of a call: if it is a call that the function left, the call is made.
+    let force (ctx: Ctx) =
+        let il = ctx.IL
+        let done' = il.DefineLabel()
+        il.Emit OpCodes.Dup
+        il.Emit(OpCodes.Isinst, typeof<Pending>)
+        il.Emit(OpCodes.Brfalse, done')
+        il.Emit(OpCodes.Call, forceMethod)
+        awaitIn ctx
+        il.MarkLabel done'
+
+    /// Whether a call of 'start' can come back to one of the 'targets', through the functions that they name.
+    let reaches (start: MethodBuilder) (targets: MethodBuilder list) : bool =
+        let visited = HashSet<MethodBuilder>(HashIdentity.Reference)
+        let pending = Stack<MethodBuilder>([ start ])
+        let mutable found = false
+        while not found && pending.Count > 0 do
+            let m = pending.Pop()
+            if targets |> List.exists (fun t -> obj.ReferenceEquals(t, m)) then found <- true
+            elif visited.Add m then
+                match definitions.TryGetValue m with
+                | true, struct (source, scope) ->
+                    for n in Ast.free source do
+                        match tryLookup scope n with
+                        | Some { Known = Some(Method(_, next, _, _, _) | Params(_, next, _, _)) } -> pending.Push next
+                        | _ -> ()
+                | _ -> ()
+        found
+
+    /// Whether the function of a method can come to call itself by name, so that it can be a loop.
+    let recursive (source: Expr) (scope: Ctx) (method': MethodBuilder) : bool =
+        Ast.free source
+        |> Seq.exists (fun n ->
+            match tryLookup scope n with
+            | Some { Known = Some(Method(_, next, _, _, _) | Params(_, next, _, _)) } -> reaches next [ method' ]
+            | _ -> false)
 
     let literal (il: ILGenerator) (l: Lit) =
         match l with
@@ -680,8 +815,8 @@ type private Emitter
         shell.Direct
         |> Option.map (fun (arity, method') ->
             let closure = if shell.Static then None else Some shell.Class
-            if shell.Variadic then Params(arity - 1, method', closure)
-            else Method(arity, method', closure, parametersOf shell.Source arity))
+            if shell.Variadic then Params(arity - 1, method', closure, shell.Source)
+            else Method(arity, method', closure, parametersOf shell.Source arity, shell.Source))
 
     /// The position that each item of a call takes in a function with these parameters, or None if the call does not
     /// show it.
@@ -794,15 +929,41 @@ type private Emitter
             | _ -> None
         let target = target' f
         let finish () = if tail then il.Emit OpCodes.Ret
+        /// Calls a method that gives a task, and waits for it.
         let call (opcode: OpCode) (method': MethodInfo) =
             mark ctx pos
-            if tail then il.Emit OpCodes.Tailcall
             il.Emit(opcode, method')
+            awaitIn ctx
+            if not tail then force ctx
             // A place where the JIT can relate the return address to the statement of the call, for stack traces.
-            if not tail then il.Emit OpCodes.Nop
+            il.Emit OpCodes.Nop
             finish ()
-        /// Calls the method that takes the arguments separately. 'push' loads them.
-        let direct (binding: Binding) (arity: int) (method': MethodBuilder) (closure: TypeBuilder option) (push: unit -> unit) =
+        /// Calls the method of a function that cannot wait. It gives the value, and never leaves a call to its caller.
+        /// A tail call that can come back is made in place of the frame of a method that cannot wait either; others
+        /// keep the frame, so that an error names the places that led to it.
+        let run (method': MethodBuilder) =
+            mark ctx pos
+            if tail && not ctx.Async && reaches method' ctx.Ancestors then
+                il.Emit OpCodes.Tailcall
+                il.Emit(OpCodes.Call, method')
+            else
+                il.Emit(OpCodes.Call, method')
+                // As above, for stack traces.
+                il.Emit OpCodes.Nop
+            finish ()
+        /// Returns a call, which is in tail position, for the caller to make.
+        let leave (factory: string) =
+            mark ctx pos
+            il.Emit(OpCodes.Call, Member.method' typeof<Pending> factory)
+            il.Emit OpCodes.Ret
+        /// Calls the method that takes the arguments separately. 'argument' loads one of them.
+        let direct (binding: Binding) (arity: int) (method': MethodBuilder) (closure: TypeBuilder option) (source: Expr) (argument: int -> unit) =
+            let push () = for i in 0 .. arity - 1 do argument i
+            let receiver () =
+                closure |> Option.iter (fun t ->
+                    load ctx binding.Loc
+                    il.Emit(OpCodes.Castclass, t))
+            called ctx source
             match ctx.Frame with
             // A tail call of a function to itself assigns the parameters and jumps, so it is a loop.
             | Some frame when tail && obj.ReferenceEquals(frame.Method, method') ->
@@ -810,22 +971,37 @@ type private Emitter
                 load ctx ctx.Services
                 for i in arity .. -1 .. 0 do il.Emit(OpCodes.Starg, int16 (frame.First + i))
                 il.Emit(OpCodes.Br, frame.Start)
+            | _ when not (canWait source) ->
+                receiver ()
+                push ()
+                load ctx ctx.Services
+                run method'
+            // A tail call that can come back to this function is left to the caller.
+            | _ when tail && reaches method' ctx.Ancestors ->
+                load ctx binding.Loc
+                il.Emit(OpCodes.Castclass, typeof<Function>)
+                if arity < applies.Length then
+                    push ()
+                    load ctx ctx.Services
+                    leave $"Of{arity}"
+                else
+                    newSet ctx (shape None [ for i in 0 .. arity - 1 -> KPos i ]) arity argument
+                    load ctx ctx.Services
+                    leave "OfSet"
             | _ ->
-                closure |> Option.iter (fun t ->
-                    load ctx binding.Loc
-                    il.Emit(OpCodes.Castclass, t))
+                receiver ()
                 push ()
                 load ctx ctx.Services
                 call OpCodes.Call method'
         let placed =
             match target, arguments with
-            | Some { Known = Some(Method(arity, _, _, _)) }, Some arguments when arguments.Length = arity -> None
-            | Some { Known = Some(Method(arity, _, _, parameters)) }, _ -> placement parameters arity items
+            | Some { Known = Some(Method(arity, _, _, _, _)) }, Some arguments when arguments.Length = arity -> None
+            | Some { Known = Some(Method(arity, _, _, parameters, _)) }, _ -> placement parameters arity items
             | _ -> None
         match target, arguments with
-        | Some({ Known = Some(Method(arity, method', closure, _)) } as binding), Some arguments when arguments.Length = arity ->
-            direct binding arity method' closure (fun () -> Array.iter value arguments)
-        | Some({ Known = Some(Method(arity, method', closure, _)) } as binding), _ when placed.IsSome ->
+        | Some({ Known = Some(Method(arity, method', closure, _, source)) } as binding), Some arguments when arguments.Length = arity ->
+            direct binding arity method' closure source (fun i -> value arguments[i])
+        | Some({ Known = Some(Method(arity, method', closure, _, source)) } as binding), _ when placed.IsSome ->
             // The arguments are computed in the order in which they are written. A position without one is null, and
             // the function computes its default.
             let slots: Loc option[] = Array.create arity None
@@ -836,35 +1012,49 @@ type private Emitter
                     value a
                     slots[position] <- Some(store ctx typeof<obj>)
                 | Spread _ -> failwith "A call with a spread value is made through its set."
-            direct binding arity method' closure (fun () ->
-                for slot in slots do
-                    match slot with
-                    | Some slot -> load ctx slot
-                    | None -> il.Emit OpCodes.Ldnull)
-        | Some({ Known = Some(Params(fixedCount, method', closure)) } as binding), Some arguments when arguments.Length >= fixedCount ->
+            direct binding arity method' closure source (fun i ->
+                match slots[i] with
+                | Some slot -> load ctx slot
+                | None -> il.Emit OpCodes.Ldnull)
+        | Some({ Known = Some(Params(fixedCount, method', closure, source)) } as binding), Some arguments when arguments.Length >= fixedCount ->
+            called ctx source
             closure |> Option.iter (fun t ->
                 load ctx binding.Loc
                 il.Emit(OpCodes.Castclass, t))
             Array.iter value (Array.truncate fixedCount arguments)
             newObjectArray ctx (arguments.Length - fixedCount) (fun i -> value arguments[fixedCount + i])
             load ctx ctx.Services
-            call OpCodes.Call method'
+            if canWait source then call OpCodes.Call method' else run method'
         | Some { Known = Some(Construct(shapeField, arity)) }, _ when (items |> List.forall (function Spread _ -> false | _ -> true)) && items.Length = arity ->
             x.EmitSet(ctx, Some shapeField, items)
             finish ()
+        | Some { Known = Some Panics }, Some [| message |] ->
+            value message
+            il.Emit(OpCodes.Castclass, typeof<string>)
+            mark ctx pos
+            il.Emit(OpCodes.Call, Member.method' typeof<Operations> "Panic")
+            finish ()
+        | Some { Known = Some Positions }, Some elements ->
+            newObjectArray ctx elements.Length (fun i -> value elements[i])
+            finish ()
         | _ ->
+            // The function that a value holds is not known: it can wait, and a call of it in tail position is left to
+            // the caller.
+            ctx.Function |> Option.iter (waiters.Add >> ignore)
             value f
             il.Emit(OpCodes.Castclass, typeof<Function>)
             match arguments with
             | Some arguments when arguments.Length < applies.Length ->
                 Array.iter value arguments
                 load ctx ctx.Services
-                call OpCodes.Callvirt (Member.method' typeof<Function> applies[arguments.Length])
+                if tail then leave $"Of{arguments.Length}"
+                else call OpCodes.Callvirt (Member.method' typeof<Function> applies[arguments.Length])
             | _ ->
                 value argument
                 castSet il
                 load ctx ctx.Services
-                call OpCodes.Callvirt (Member.method' typeof<Function> "Invoke")
+                if tail then leave "OfSet"
+                else call OpCodes.Callvirt (Member.method' typeof<Function> "Invoke")
 
     /// Creates a set. A constructor gives its own shape.
     member private x.EmitSet(ctx: Ctx, constructor: FieldBuilder option, items: Item list) =
@@ -1029,13 +1219,20 @@ type private Emitter
                 let m = facts.Externs[source]
                 Some m.Parameters.Length, m.Variadic
             | _ -> invalidArg "source" "The expression is not a function."
+        let waits = canWait source
+        if waits then
+            match source with
+            | Expr(_, External _) -> waiters.Add source |> ignore
+            | _ -> ()
         let direct =
             arity
             |> Option.map (fun arity ->
                 let parameters = Array.append (Array.create arity typeof<obj>) [| typeof<Services> |]
                 let attributes = if isStatic then publicStatic else MethodAttributes.Public ||| MethodAttributes.HideBySig
-                arity, t.DefineMethod(shown, attributes, typeof<obj>, parameters))
-        let invoke = t.DefineMethod("Invoke", publicVirtual, typeof<obj>, [| typeof<SetValue>; typeof<Services> |])
+                let method' = t.DefineMethod(shown, attributes, (if waits then task else typeof<obj>), parameters)
+                arity, (if waits then asynchronous method' else method'))
+        let invoke =
+            asynchronous (t.DefineMethod("Invoke", publicVirtual, task, [| typeof<SetValue>; typeof<Services> |]))
         t.DefineMethodOverride(invoke, Member.method' typeof<Function> "Invoke")
         { Class = t
           Constructor = constructor
@@ -1045,6 +1242,7 @@ type private Emitter
           Direct = direct
           Variadic = variadic
           Invoke = invoke
+          Waits = waits
           Source = source }
 
     /// Creates the function value. The captured values are stored later.
@@ -1063,8 +1261,8 @@ type private Emitter
             ldint il i
             il.Emit(OpCodes.Call, op (if i < arity - 1 then "Position" else "ArrayFrom"))
         il.Emit OpCodes.Ldarg_2
-        il.Emit OpCodes.Tailcall
         il.Emit(OpCodes.Call, direct)
+        if shell.Waits then await il
         il.Emit OpCodes.Ret
 
     /// How 'Invoke' takes its set, if the positions have names or can be left out [4.16].
@@ -1095,8 +1293,8 @@ type private Emitter
             if not shell.Static then il.Emit OpCodes.Ldarg_0
             for i in 0 .. arity - 1 do argument i
             il.Emit(OpCodes.Ldarg, int16 services)
-            il.Emit OpCodes.Tailcall
             il.Emit(OpCodes.Call, direct)
+            if shell.Waits then await il
             il.Emit OpCodes.Ret
         let il = shell.Invoke.GetILGenerator()
         let values = il.DeclareLocal typeof<obj[]>
@@ -1109,7 +1307,7 @@ type private Emitter
             il.Emit OpCodes.Ldelem_Ref) 2
         if arity < applies.Length then
             let parameters = Array.append (Array.create arity typeof<obj>) [| typeof<Services> |]
-            let apply = shell.Class.DefineMethod(applies[arity], publicVirtual, typeof<obj>, parameters)
+            let apply = asynchronous (shell.Class.DefineMethod(applies[arity], publicVirtual, task, parameters))
             shell.Class.DefineMethodOverride(apply, Member.method' typeof<Function> applies[arity])
             let il = apply.GetILGenerator()
             forward il (fun i -> il.Emit(OpCodes.Ldarg, int16 (i + 1))) (arity + 1)
@@ -1123,22 +1321,42 @@ type private Emitter
             match shell.Name with
             | Some n when not shell.Static -> captured.Add(n, { Loc = Argument 0; Known = known shell })
             | _ -> captured
-        let body (method': MethodBuilder) (first: int) (services: int) (selfCalls: bool) =
+        let body (method': MethodBuilder) (isAsync: bool) (first: int) (services: int) (selfCalls: bool) =
             let il = method'.GetILGenerator()
             // A recursion that is too deep must end with an error that names the place.
             il.Emit(OpCodes.Call, Member.method' typeof<RuntimeHelpers> "EnsureSufficientExecutionStack")
             let start = il.DefineLabel()
             il.MarkLabel start
+            // A task that computes for long lets others run here: every loop of i passes through the start of a function
+            // that can come to call itself.
+            let loops =
+                selfCalls
+                && (match shell.Direct with
+                    | Some(_, direct) -> recursive shell.Source ctx direct
+                    | None -> false)
+            if shell.Waits || loops then
+                let onward = il.DefineLabel()
+                il.Emit(OpCodes.Call, Member.getter typeof<Scheduler> "Preempting")
+                il.Emit(OpCodes.Brfalse, onward)
+                if shell.Waits then
+                    il.Emit(OpCodes.Call, Member.method' typeof<Scheduler> "Preempt")
+                    il.Emit(OpCodes.Call, awaiter typeof<Task>)
+                else
+                    il.Emit(OpCodes.Call, Member.method' typeof<Scheduler> "Relinquish")
+                il.MarkLabel onward
             { IL = il
               Globals = ctx.Globals
               Locals = captured
               Services = Argument services
-              Frame = if selfCalls then Some { Method = method'; Start = start; First = first } else None }
+              Frame = if selfCalls then Some { Method = method'; Start = start; First = first } else None
+              Function = Some shell.Source
+              Async = isAsync
+              Ancestors = if selfCalls then method' :: ctx.Ancestors else ctx.Ancestors }
         match shell.Direct with
         | Some(arity, direct) ->
             if shell.Variadic then x.Collect(shell, arity, direct) else x.Forward(shell, arity, direct)
             let first = if shell.Static then 0 else 1
-            let inner = body direct first (first + arity) true
+            let inner = body direct shell.Waits first (first + arity) true
             match shell.Source with
             | Expr(_, Fn(_, branches)) ->
                 // Name the parameters after the first branch, for debuggers.
@@ -1156,7 +1374,8 @@ type private Emitter
         | None ->
             match shell.Source with
             | Expr(_, Fn(_, branches)) ->
-                let inner = body shell.Invoke 1 2 false
+                // 'Invoke' returns a task whether or not the function can wait.
+                let inner = body shell.Invoke true 1 2 false
                 x.EmitBranches(inner, true, branches, fun p fail defaults ->
                     matchPattern inner p (Argument 1) fail defaults)
             | _ -> failwith "A method of a region takes positional arguments."
@@ -1246,6 +1465,8 @@ type private Emitter
                   | _ -> () ]
         for n, shell in shells do
             ctx <- { ctx with Locals = ctx.Locals.Add(n, { Loc = targets[n]; Known = known shell }) }
+        for _, shell in shells do
+            shell.Direct |> Option.iter (fun (_, method') -> definitions[method'] <- struct (shell.Source, ctx))
         for n, shell in shells do
             x.Instantiate(ctx, shell)
             save ctx targets[n]
@@ -1305,6 +1526,8 @@ type private Emitter
                   | _ -> () ]
         for n, shell in shells do
             ctx <- { ctx with Globals = ctx.Globals.Add(n, { Loc = targets[n]; Known = known shell }) }
+        for _, shell in shells do
+            shell.Direct |> Option.iter (fun (_, method') -> definitions[method'] <- struct (shell.Source, ctx))
         for n, shell in shells do
             x.Define(ctx, shell)
             x.Instantiate(ctx, shell)
@@ -1315,7 +1538,8 @@ type private Emitter
                 mark ctx pos
                 x.Emit(ctx, false, e)
                 il.Emit OpCodes.Pop
-            | Let(_, pattern, body) when not (isDefinition statement) -> x.EmitBinding(ctx, pattern, body, targets)
+            | Let(_, pattern, body) when not (isDefinition statement) ->
+                x.EmitBinding(ctx, pattern, body, targets)
             | _ -> ()
         ctx
 
@@ -1364,10 +1588,26 @@ type private Emitter
             let invoke = nonNull (delegateType.GetMethod "Invoke")
             let types = [| for p in invoke.GetParameters() -> p.ParameterType |]
             let method' = t.DefineMethod("Invoke", MethodAttributes.Public ||| MethodAttributes.HideBySig, invoke.ReturnType, types)
+            // A delegate that returns a task waits without a thread.
+            match result with
+            | Interop.MTask _ -> asynchronous method' |> ignore
+            | _ -> ()
             let body = method'.GetILGenerator()
+            // A signature without a task holds its thread until the function ends, so the function must not yield
+            // while it runs on it. The block is entered with nothing on the stack, as IL requires.
+            let pinned =
+                match result with
+                | Interop.MTask _ -> None
+                | _ ->
+                    let call = body.DeclareLocal task
+                    body.Emit(OpCodes.Call, Member.method' typeof<Scheduler> "Pin")
+                    body.BeginExceptionBlock() |> ignore
+                    Some call
             body.Emit OpCodes.Ldarg_0
             body.Emit(OpCodes.Ldfld, target)
-            let inner = { IL = body; Globals = Map.empty; Locals = Map.empty; Services = Argument 0; Frame = None }
+            let inner =
+                { IL = body; Globals = Map.empty; Locals = Map.empty; Services = Argument 0; Frame = None; Function = None
+                  Async = true; Ancestors = [] }
             let argument (i: int) =
                 body.Emit(OpCodes.Ldarg, int16 (i + 1))
                 x.FromClr(body, parameters[i], types[i])
@@ -1382,8 +1622,31 @@ type private Emitter
             if needs > 0 then
                 newSet inner (shape None [ for i in 0 .. needs - 1 -> KPos i ]) needs (fun i -> argument (arguments + i))
                 body.Emit(OpCodes.Call, Member.method' typeof<Services> "Provide")
-            body.Emit(OpCodes.Callvirt, Member.method' typeof<Function> (if direct then applies[arguments] else "Invoke"))
-            x.ToClr(body, result, None)
+            let apply = Member.method' typeof<Function> (if direct then applies[arguments] else "Invoke")
+            body.Emit(OpCodes.Callvirt, apply)
+            match result, pinned with
+            | Interop.MTask(_, yielded), _ ->
+                await body
+                force inner
+                x.ToClr(body, yielded, None)
+            | _, Some call ->
+                // The thread waits if the function does.
+                let wait = Member.method' typeof<Scheduler> "Wait"
+                body.Emit(OpCodes.Stloc, call)
+                body.BeginFinallyBlock()
+                body.Emit(OpCodes.Call, Member.method' typeof<Scheduler> "Unpin")
+                body.EndExceptionBlock()
+                body.Emit(OpCodes.Ldloc, call)
+                body.Emit(OpCodes.Call, wait)
+                let done' = body.DefineLabel()
+                body.Emit OpCodes.Dup
+                body.Emit(OpCodes.Isinst, typeof<Pending>)
+                body.Emit(OpCodes.Brfalse, done')
+                body.Emit(OpCodes.Call, forceMethod)
+                body.Emit(OpCodes.Call, wait)
+                body.MarkLabel done'
+                x.ToClr(body, result, None)
+            | _, None -> invalidOp "A signature without a task pins the thread."
             body.Emit OpCodes.Ret
             il.Emit(OpCodes.Castclass, typeof<Function>)
             let function' = il.DeclareLocal typeof<Function>
@@ -1401,6 +1664,7 @@ type private Emitter
             il.Emit(OpCodes.Ldftn, method')
             il.Emit(OpCodes.Newobj, nonNull (delegateType.GetConstructor [| typeof<obj>; typeof<nativeint> |]))
         | Interop.MCallable _ -> invalidOp "A delegate that takes delegates comes from .NET."
+        | Interop.MTask _ -> invalidOp "An i value is not a .NET task."
         | Interop.MObject t ->
             if t.IsValueType then il.Emit(OpCodes.Unbox_Any, t)
             elif t <> typeof<obj> then il.Emit(OpCodes.Castclass, t)
@@ -1414,7 +1678,9 @@ type private Emitter
             let record = il.DeclareLocal clr
             il.Emit(OpCodes.Stloc, record)
             let keys = [ for key, _, _, _ in fields -> key ]
-            let inner = { IL = il; Globals = Map.empty; Locals = Map.empty; Services = Argument 0; Frame = None }
+            let inner =
+                { IL = il; Globals = Map.empty; Locals = Map.empty; Services = Argument 0; Frame = None; Function = None
+                  Async = true; Ancestors = [] }
             newSet inner (shape (Some d) keys) fields.Length (fun i ->
                 let _, field, _, fromClr = fields[i]
                 il.Emit(OpCodes.Ldloc, record)
@@ -1422,23 +1688,32 @@ type private Emitter
                 x.FromClr(il, fromClr, field.FieldType))
         | Interop.MUnit -> il.Emit(OpCodes.Call, Member.getter typeof<Operations> "Unit")
         | Interop.MCallable(delegateType, parameters, result) ->
-            // A class that holds the delegate. Its method takes i values, converts them, and calls the delegate.
-            let t = newClass "Adapter" typeof<obj>
+            // A function class that holds the delegate. Its methods convert the arguments and call it.
+            let t = newClass "$Adapter" typeof<Function>
             let target = t.DefineField("target", delegateType, FieldAttributes.Public)
             let constructor = t.DefineDefaultConstructor MethodAttributes.Public
-            let objects = Array.create parameters.Length typeof<obj>
-            let method' = t.DefineMethod("Invoke", MethodAttributes.Public ||| MethodAttributes.HideBySig, typeof<obj>, objects)
             let invoke = nonNull (delegateType.GetMethod "Invoke")
-            let body = method'.GetILGenerator()
-            body.Emit OpCodes.Ldarg_0
-            body.Emit(OpCodes.Ldfld, target)
-            parameters
-            |> List.iteri (fun i parameter ->
-                body.Emit(OpCodes.Ldarg, int16 (i + 1))
-                x.ToClr(body, parameter, None))
-            body.Emit(OpCodes.Callvirt, invoke)
-            x.FromClr(body, result, invoke.ReturnType)
-            body.Emit OpCodes.Ret
+            let define (name: string) (types: Type[]) (argument: ILGenerator -> int -> unit) =
+                let method' = asynchronous (t.DefineMethod(name, publicVirtual, task, types))
+                t.DefineMethodOverride(method', Member.method' typeof<Function> name)
+                let body = method'.GetILGenerator()
+                body.Emit OpCodes.Ldarg_0
+                body.Emit(OpCodes.Ldfld, target)
+                parameters
+                |> List.iteri (fun i parameter ->
+                    argument body i
+                    x.ToClr(body, parameter, None))
+                body.Emit(OpCodes.Callvirt, invoke)
+                x.FromClr(body, result, invoke.ReturnType)
+                body.Emit OpCodes.Ret
+            if parameters.Length < applies.Length then
+                let types = Array.append (Array.create parameters.Length typeof<obj>) [| typeof<Services> |]
+                define applies[parameters.Length] types (fun body i -> body.Emit(OpCodes.Ldarg, int16 (i + 1)))
+            define "Invoke" [| typeof<SetValue>; typeof<Services> |] (fun body i ->
+                body.Emit OpCodes.Ldarg_1
+                body.Emit(OpCodes.Callvirt, fields)
+                ldint body i
+                body.Emit OpCodes.Ldelem_Ref)
             il.Emit(OpCodes.Castclass, delegateType)
             let value = il.DeclareLocal delegateType
             il.Emit(OpCodes.Stloc, value)
@@ -1446,28 +1721,103 @@ type private Emitter
             il.Emit OpCodes.Dup
             il.Emit(OpCodes.Ldloc, value)
             il.Emit(OpCodes.Stfld, target)
-            il.Emit(OpCodes.Ldftn, method')
-            let adapted = Linq.Expressions.Expression.GetFuncType(Array.create (parameters.Length + 1) typeof<obj>)
-            il.Emit(OpCodes.Newobj, nonNull (adapted.GetConstructor [| typeof<obj>; typeof<nativeint> |]))
-            il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "FromClr")
+        | Interop.MTask(taskType, yielded) ->
+            il.Emit(OpCodes.Call, awaiter taskType)
+            x.FromClr(il, yielded, (Interop.awaited taskType).Value)
         | Interop.MOpaque _ -> il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "Opaque")
         | _ ->
             if clr.IsValueType then il.Emit(OpCodes.Box, clr)
             il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "FromClr")
 
-    /// Emits the program. The expression is the body of the static method '$Program.Run'.
-    member x.Build(root: Expr, predefined: (string * (ILGenerator -> unit)) list) : byte[] =
-        let run = programType.DefineMethod("Run", publicStatic, typeof<obj>, Type.EmptyTypes)
+    /// Emits 'Force', which makes the calls that functions left in tail position, one after another.
+    member private _.EmitForce() =
+        let il = forceMethod.GetILGenerator()
+        let pending = il.DeclareLocal typeof<Pending>
+        let again = il.DefineLabel()
+        let finished = il.DefineLabel()
+        il.MarkLabel again
+        il.Emit OpCodes.Ldarg_0
+        il.Emit(OpCodes.Isinst, typeof<Pending>)
+        il.Emit(OpCodes.Stloc, pending)
+        il.Emit(OpCodes.Ldloc, pending)
+        il.Emit(OpCodes.Brfalse, finished)
+        let get (name: string) =
+            il.Emit(OpCodes.Ldloc, pending)
+            il.Emit(OpCodes.Callvirt, Member.getter typeof<Pending> name)
+        let call (name: string) =
+            get "Services"
+            il.Emit(OpCodes.Callvirt, Member.method' typeof<Function> name)
+            await il
+            il.Emit(OpCodes.Starg, 0s)
+            il.Emit(OpCodes.Br, again)
+        let counted = [| for _ in applies -> il.DefineLabel() |]
+        get "Count"
+        il.Emit(OpCodes.Switch, counted)
+        get "Target"
+        get "A"
+        castSet il
+        call "Invoke"
+        for count, label in Array.indexed counted do
+            il.MarkLabel label
+            get "Target"
+            for argument in Array.truncate count [| "A"; "B"; "C" |] do get argument
+            call applies[count]
+        il.MarkLabel finished
+        il.Emit OpCodes.Ldarg_0
+        il.Emit OpCodes.Ret
+
+    member private _.PredefinedShape(id: int, typeName: string, positions: int) : FieldBuilder =
+        let key = struct (id, typeName, positions, "")
+        match shapes.TryGetValue key with
+        | true, field -> field
+        | _ ->
+            let field = shapesType.DefineField($"S{shapes.Count}", typeof<Shape>, FieldAttributes.Public ||| FieldAttributes.Static)
+            shapes[key] <- field
+            field
+
+    /// The functions that can wait: those that call a function value or a method that returns a task, and those that
+    /// call one that can.
+    member _.Waiting() : HashSet<Expr> =
+        let callers = Dictionary<Expr, List<Expr>>(HashIdentity.Reference)
+        for pair in callees do
+            for target in pair.Value do
+                match callers.TryGetValue target with
+                | true, found -> found.Add pair.Key
+                | _ -> callers[target] <- List<Expr>([ pair.Key ])
+        let found = HashSet<Expr>(waiters, HashIdentity.Reference)
+        let pending = Stack<Expr>(waiters)
+        while pending.Count > 0 do
+            match callers.TryGetValue(pending.Pop()) with
+            | true, sources ->
+                for source in sources do
+                    if found.Add source then pending.Push source
+            | _ -> ()
+        found
+
+    /// Emits the code of the program. The expression is the body of the static method '$Program.Run'.
+    member x.Walk(root: Expr, predefined: (string * Predefinition * (ILGenerator -> unit)) list) : MethodBuilder =
+        let run = asynchronous (programType.DefineMethod("Run", publicStatic, task, Type.EmptyTypes))
         let il = run.GetILGenerator()
         il.Emit OpCodes.Ldnull
         let services = il.DeclareLocal typeof<Services>
         il.Emit(OpCodes.Stloc, services)
-        let mutable ctx = { IL = il; Globals = Map.empty; Locals = Map.empty; Services = Local services; Frame = None }
-        for n, value in predefined do
+        let mutable ctx =
+            { IL = il; Globals = Map.empty; Locals = Map.empty; Services = Local services; Frame = None; Function = None
+              Async = true; Ancestors = [] }
+        for n, known, value in predefined do
             let field = newGlobal n
-            value il
+            let known =
+                match known with
+                | Constructs(id, typeName, positions) ->
+                    let shapeField = x.PredefinedShape(id, typeName, positions)
+                    il.Emit(OpCodes.Ldsfld, shapeField)
+                    il.Emit(OpCodes.Call, op "Constructor")
+                    Construct(shapeField, positions)
+                | Primitive known ->
+                    value il
+                    known
             il.Emit(OpCodes.Stsfld, field)
-            ctx <- { ctx with Globals = ctx.Globals.Add(n, { Loc = Global field; Known = None }) }
+            ctx <- { ctx with Globals = ctx.Globals.Add(n, { Loc = Global field; Known = Some known }) }
         // The blocks that enclose the program are evaluated once, so their names are global.
         let rec enter (ctx: Ctx) (e: Expr) =
             match e with
@@ -1477,12 +1827,16 @@ type private Emitter
                 x.Emit(ctx, false, e)
         enter ctx root
         il.Emit OpCodes.Ret
+        x.EmitForce()
+        run
 
+    /// The assembly of the code that 'Walk' emitted.
+    member _.Image(run: MethodBuilder) : byte[] =
         let main = programType.DefineMethod("Main", publicStatic, typeof<int>, [| typeof<string[]> |])
         let m = main.GetILGenerator()
         m.Emit OpCodes.Ldnull
         m.Emit(OpCodes.Ldftn, run)
-        m.Emit(OpCodes.Newobj, Member.ctor typeof<Func<obj>> [| typeof<obj>; typeof<nativeint> |])
+        m.Emit(OpCodes.Newobj, Member.ctor typeof<Func<Task<obj>>> [| typeof<obj>; typeof<nativeint> |])
         m.Emit(OpCodes.Call, Member.method' typeof<Runtime> "Run")
         m.Emit OpCodes.Ret
 
@@ -1564,17 +1918,15 @@ let assembly
     (optimize: bool)
     (root: Expr)
     : byte[] =
-    let predefined : (string * (ILGenerator -> unit)) list =
-        let constructor (id: int) (typeName: string) (positions: int) (il: ILGenerator) =
-            il.Emit(OpCodes.Ldc_I4, id)
-            il.Emit(OpCodes.Ldstr, typeName)
-            il.Emit(OpCodes.Ldc_I4, positions)
-            il.Emit(OpCodes.Ldstr, "")
-            il.Emit(OpCodes.Call, Member.method' typeof<Shape> "Get")
-            il.Emit(OpCodes.Call, op "Constructor")
-        [ "panic", fun il -> il.Emit(OpCodes.Call, Member.method' typeof<Runtime> "Panic")
-          "%True", constructor 1 "#True" 0
-          "%False", constructor 2 "#False" 0
-          "%Syntax", constructor 3 "#Syntax" 3
-          "%array", fun il -> il.Emit(OpCodes.Call, Member.getter typeof<Operations> "ArrayOfPositions") ]
-    Emitter(name, facts, algebra, wellKnown, sources, optimize).Build(root, predefined)
+    let predefined : (string * Predefinition * (ILGenerator -> unit)) list =
+        [ "panic", Primitive Panics, fun il -> il.Emit(OpCodes.Call, Member.method' typeof<Runtime> "Panic")
+          "%True", Constructs(1, "#True", 0), ignore
+          "%False", Constructs(2, "#False", 0), ignore
+          "%Syntax", Constructs(3, "#Syntax", 3), ignore
+          "%array", Primitive Positions,
+          fun il -> il.Emit(OpCodes.Call, Member.getter typeof<Operations> "ArrayOfPositions") ]
+    // The first pass finds which functions can wait. Only those are compiled so that they can, which costs speed.
+    let survey = Emitter(name, facts, algebra, wellKnown, sources, optimize, None)
+    survey.Walk(root, predefined) |> ignore
+    let emitter = Emitter(name, facts, algebra, wellKnown, sources, optimize, Some(survey.Waiting()))
+    emitter.Image(emitter.Walk(root, predefined))

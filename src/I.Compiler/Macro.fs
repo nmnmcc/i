@@ -350,7 +350,9 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
             let image = evaluate (x.Needed name) (Expr(pos, Fn([], [ branch ])))
             let program = nonNull ((Assembly.Load image).GetType "$Program")
             let run = nonNull (program.GetMethod "Run")
-            let f = run.Invoke(null, null) :?> I.Runtime.Function
+            let f =
+                I.Runtime.Scheduler.Complete(fun () -> nonNull (run.Invoke(null, null)) :?> Threading.Tasks.Task<obj>)
+                :?> I.Runtime.Function
             macros[shape] <- f
             f
 
@@ -375,7 +377,9 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
             [| for a in positions @ List.map snd named -> toValue (encode (box a) typeof<Expr>) |]
         let shape = I.Runtime.Shape.Get(0, "", positions.Length, String.concat "\n" labels)
         let result =
-            try f.Invoke(I.Runtime.SetValue(shape, values), null)
+            try
+                let argument = I.Runtime.SetValue(shape, values)
+                I.Runtime.Scheduler.Complete(fun () -> f.Invoke(argument, null))
             with e -> fail "7.1" pos $"The macro '{name}' failed: {e.Message}"
         serial <- serial + 1
         let expression =

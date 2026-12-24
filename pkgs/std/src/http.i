@@ -167,7 +167,7 @@ public static HttpContent TextContent(string text) => Content(Encoding.UTF8.GetB
 
 public static HttpContent BytesContent(Bytes data) => Content(data.Memory, "application/octet-stream");
 
-public static HttpContent PartsContent(Action<Action<Bytes>> produce) => new Producer(produce);
+public static HttpContent PartsContent(Func<Func<Bytes, ValueTask>, ValueTask> produce) => new Producer(produce);
 
 private static HttpContent Content(ReadOnlyMemory<byte> data, string kind)
 {
@@ -178,50 +178,51 @@ private static HttpContent Content(ReadOnlyMemory<byte> data, string kind)
 
 private sealed class Producer : HttpContent
 {
-    private readonly Action<Action<Bytes>> produce;
+    private readonly Func<Func<Bytes, ValueTask>, ValueTask> produce;
 
     // Runs when the last part has been sent, and holds what stopped 'produce'.
     public Action Sent = () => { };
     public ExceptionDispatchInfo Failure;
 
-    public Producer(Action<Action<Bytes>> produce)
+    public Producer(Func<Func<Bytes, ValueTask>, ValueTask> produce)
     {
         this.produce = produce;
         Headers.TryAddWithoutValidation("Content-Type", "application/octet-stream");
     }
 
-    // The client calls this on the thread that sends, whose stack is deep enough for 'produce'.
-    protected override void SerializeToStream(Stream stream, TransportContext context, CancellationToken cancellation)
-    {
-        Exception broken = null;
-        try
+    // The client calls this on a thread of .NET, whose stack is not deep enough for 'produce'.
+    protected override Task SerializeToStreamAsync(Stream stream, TransportContext context, CancellationToken cancellation) =>
+        Scheduler.Start(async () =>
         {
-            produce(part =>
+            Exception broken = null;
+            try
             {
-                if (part.Length == 0) return;
-                try
+                await produce(async part =>
                 {
-                    stream.Write(part.Memory.Span);
-                    stream.Flush();
-                }
-                catch (IOException e)
-                {
-                    broken = e;
-                    throw;
-                }
-            });
-            Sent();
-        }
-        catch (Exception e) when (e != broken)
-        {
-            // The client would report its own failure in place of this one.
-            Failure = ExceptionDispatchInfo.Capture(e);
-            throw new IOException("The function that writes the body failed.", e);
-        }
-    }
+                    if (part.Length == 0) return;
+                    try
+                    {
+                        await stream.WriteAsync(part.Memory, cancellation);
+                        await stream.FlushAsync(cancellation);
+                    }
+                    catch (IOException e)
+                    {
+                        broken = e;
+                        throw;
+                    }
+                });
+                Sent();
+            }
+            catch (Exception e) when (e != broken)
+            {
+                // The client would report its own failure in place of this one.
+                Failure = ExceptionDispatchInfo.Capture(e);
+                throw new IOException("The function that writes the body failed.", e);
+            }
+        });
 
     protected override Task SerializeToStreamAsync(Stream stream, TransportContext context) =>
-        throw new NotSupportedException("A body in parts is sent by a call that waits for it.");
+        SerializeToStreamAsync(stream, context, CancellationToken.None);
 
     protected override bool TryComputeLength(out long length)
     {
@@ -245,7 +246,7 @@ private static HttpRequestMessage Build(string method, string url, string[] name
     return request;
 }
 
-private static HttpResponseMessage Perform(
+private static async Task<HttpResponseMessage> Perform(
     string authority, HttpRequestMessage request, HttpCompletionOption completion, CancellationTokenSource limit)
 {
     if (request.Content is Producer producer)
@@ -253,7 +254,7 @@ private static HttpResponseMessage Perform(
         producer.Sent = () => limit.CancelAfter(Patience);
         try
         {
-            var response = Client(authority).Send(request, completion, limit.Token);
+            var response = await Client(authority).SendAsync(request, completion, limit.Token);
             producer.Failure?.Throw();
             return response;
         }
@@ -264,7 +265,7 @@ private static HttpResponseMessage Perform(
         }
     }
     limit.CancelAfter(Patience);
-    return Client(authority).SendAsync(request, completion, limit.Token).GetAwaiter().GetResult();
+    return await Client(authority).SendAsync(request, completion, limit.Token);
 }
 
 // What kind of failure an exception is, or -1 if it is none of the request: 0 when no answer came, and 1 when the
@@ -293,80 +294,85 @@ private static (string[] Names, string[] Values) Fields(HttpResponseMessage resp
 }
 
 // Sends a request and waits for the whole answer.
-public static R Exchange<R>(
+public static async ValueTask<R> Exchange<R>(
     string authority,
     string method,
     string url,
     string[] names,
     string[] values,
     HttpContent content,
-    Func<string, bool> textual,
-    Func<long, string[], string[], string, R> answeredText,
-    Func<long, string[], string[], Bytes, R> answeredBytes,
-    Func<long, string, R> failed)
+    Func<string, ValueTask<bool>> textual,
+    Func<long, string[], string[], string, ValueTask<R>> answeredText,
+    Func<long, string[], string[], Bytes, ValueTask<R>> answeredBytes,
+    Func<long, string, ValueTask<R>> failed)
 {
     var cancellation = global::I.Runtime.Cancellation.Current;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-    long status;
+    long status = 0;
     string text = null;
     byte[] data = null;
-    (string[] Names, string[] Values) fields;
+    (string[] Names, string[] Values) fields = default;
+    (long Kind, string Reason) refused = (-1, "");
     try
     {
         using var request = Build(method, url, names, values, content);
-        using var response = Perform(authority, request, HttpCompletionOption.ResponseContentRead, limit);
+        using var response = await Perform(authority, request, HttpCompletionOption.ResponseContentRead, limit);
         status = (long)response.StatusCode;
-        var received = response.Content.ReadAsByteArrayAsync(limit.Token).GetAwaiter().GetResult();
-        if (received.Length == 0 || textual(response.Content.Headers.ContentType?.ToString() ?? ""))
-            text = response.Content.ReadAsStringAsync(limit.Token).GetAwaiter().GetResult();
+        var received = await response.Content.ReadAsByteArrayAsync(limit.Token);
+        if (received.Length == 0 || await textual(response.Content.Headers.ContentType?.ToString() ?? ""))
+            text = await response.Content.ReadAsStringAsync(limit.Token);
         else
             data = received;
         fields = Fields(response);
     }
     catch (Exception e) when (Explain(e, cancellation).Kind >= 0)
     {
-        var (kind, reason) = Explain(e, cancellation);
-        return failed(kind, reason);
+        refused = Explain(e, cancellation);
     }
+    if (refused.Kind >= 0) return await failed(refused.Kind, refused.Reason);
     return data == null
-        ? answeredText(status, fields.Names, fields.Values, text)
-        : answeredBytes(status, fields.Names, fields.Values, Bytes.Own(data));
+        ? await answeredText(status, fields.Names, fields.Values, text)
+        : await answeredBytes(status, fields.Names, fields.Values, Bytes.Own(data));
 }
 
 // Sends a request and calls 'answered' when the answer starts to arrive, while the connection is open.
-public static void Open(
+public static async ValueTask Open(
     string authority,
     string method,
     string url,
     string[] names,
     string[] values,
     HttpContent content,
-    Action<long, string[], string[], Stream> answered,
-    Action<long, string> failed)
+    Func<long, string[], string[], Stream, ValueTask> answered,
+    Func<long, string, ValueTask> failed)
 {
     var cancellation = global::I.Runtime.Cancellation.Current;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-    HttpResponseMessage response;
-    Stream source;
+    HttpResponseMessage response = null;
+    Stream source = null;
+    (long Kind, string Reason) refused = (-1, "");
     try
     {
         using var request = Build(method, url, names, values, content);
-        response = Perform(authority, request, HttpCompletionOption.ResponseHeadersRead, limit);
+        response = await Perform(authority, request, HttpCompletionOption.ResponseHeadersRead, limit);
         // A body that goes on for hours, such as a stream of events, is not late.
         limit.CancelAfter(System.Threading.Timeout.InfiniteTimeSpan);
-        source = response.Content.ReadAsStream(limit.Token);
+        source = await response.Content.ReadAsStreamAsync(limit.Token);
     }
     catch (Exception e) when (Explain(e, cancellation).Kind >= 0)
     {
-        var (kind, reason) = Explain(e, cancellation);
-        failed(kind, reason);
+        refused = Explain(e, cancellation);
+    }
+    if (refused.Kind >= 0)
+    {
+        await failed(refused.Kind, refused.Reason);
         return;
     }
     using (response)
     using (source)
     {
         var fields = Fields(response);
-        answered((long)response.StatusCode, fields.Names, fields.Values, source);
+        await answered((long)response.StatusCode, fields.Names, fields.Values, source);
     }
 }
 
@@ -374,55 +380,67 @@ public static void Open(
 
 // Calls 'made' with the two ways to read a body that has not arrived yet. 'lost' says that it cannot be read further,
 // and 'oversized' that it is longer than 'limit' and was asked for whole. Neither returns.
-public static R Incoming<R>(
+public static ValueTask<R> Incoming<R>(
     Stream source,
     long limit,
-    Action<string> lost,
-    Action oversized,
-    Func<Action<Action<Bytes>>, Func<Bytes>, R> made)
+    Func<string, ValueTask> lost,
+    Func<ValueTask> oversized,
+    Func<Func<Func<Bytes, ValueTask>, ValueTask>, Func<ValueTask<Bytes>>, ValueTask<R>> made)
 {
     var body = new Arriving(source, limit, lost, oversized);
     return made(body.Each, body.Whole);
 }
 
 // It is read in parts once, or whole any number of times.
-private sealed class Arriving(Stream source, long limit, Action<string> lost, Action oversized)
+private sealed class Arriving(Stream source, long limit, Func<string, ValueTask> lost, Func<ValueTask> oversized)
 {
+    // Tasks of a handler share the body.
+    private readonly SemaphoreSlim free = new(1);
     private Bytes kept;
     private bool taken;
 
-    public void Each(Action<Bytes> consume)
+    public async ValueTask Each(Func<Bytes, ValueTask> consume)
     {
         Bytes known;
-        lock (this)
+        await free.WaitAsync(global::I.Runtime.Cancellation.Current);
+        try
         {
             known = kept;
             if (known == null) Take();
         }
+        finally
+        {
+            free.Release();
+        }
         if (known != null)
         {
-            if (known.Length > 0) consume(known);
+            if (known.Length > 0) await consume(known);
             return;
         }
         var buffer = new byte[64 * 1024];
-        for (var count = Read(buffer); count > 0; count = Read(buffer))
-            consume(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
+        for (var count = await Read(buffer); count > 0; count = await Read(buffer))
+            await consume(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
     }
 
-    public Bytes Whole()
+    public async ValueTask<Bytes> Whole()
     {
-        lock (this)
+        await free.WaitAsync(global::I.Runtime.Cancellation.Current);
+        try
         {
             if (kept != null) return kept;
             Take();
             var all = new MemoryStream();
             var buffer = new byte[64 * 1024];
-            for (var count = Read(buffer); count > 0; count = Read(buffer))
+            for (var count = await Read(buffer); count > 0; count = await Read(buffer))
             {
-                if (all.Length + count > limit) oversized();
+                if (all.Length + count > limit) await oversized();
                 all.Write(buffer, 0, count);
             }
             return kept = Bytes.Own(all.ToArray());
+        }
+        finally
+        {
+            free.Release();
         }
     }
 
@@ -432,11 +450,12 @@ private sealed class Arriving(Stream source, long limit, Action<string> lost, Ac
         taken = true;
     }
 
-    private int Read(byte[] buffer)
+    private async ValueTask<int> Read(byte[] buffer)
     {
+        string broken;
         try
         {
-            return source.ReadAsync(buffer, global::I.Runtime.Cancellation.Current).AsTask().GetAwaiter().GetResult();
+            return await source.ReadAsync(buffer, global::I.Runtime.Cancellation.Current);
         }
         catch (ObjectDisposedException)
         {
@@ -444,9 +463,10 @@ private sealed class Arriving(Stream source, long limit, Action<string> lost, Ac
         }
         catch (Exception e) when (e is IOException or HttpRequestException)
         {
-            lost(e.Message);
-            throw new ProgramStoppedException("http: " + e.Message);
+            broken = e.Message;
         }
+        await lost(broken);
+        throw new ProgramStoppedException("http: " + broken);
     }
 }
 
@@ -454,10 +474,11 @@ private sealed class Arriving(Stream source, long limit, Action<string> lost, Ac
 
 // Calls 'made' with the five ways to use a connection: send a text, send bytes, receive the next message, ask whether
 // it is open, and close it.
-public static R Wrap<R>(
+public static ValueTask<R> Wrap<R>(
     WebSocket socket,
     long limit,
-    Func<Action<string>, Action<Bytes>, Action<Action<string>, Action<Bytes>>, Func<bool>, Action, R> made)
+    Func<Func<string, ValueTask>, Func<Bytes, ValueTask>, Func<Func<string, ValueTask>, Func<Bytes, ValueTask>, ValueTask>,
+        Func<bool>, Func<ValueTask>, ValueTask<R>> made)
 {
     var link = new Link(socket, limit);
     return made(
@@ -485,14 +506,14 @@ private sealed class Link
         _ = Task.Run(Read);
     }
 
-    public void Send(ReadOnlyMemory<byte> data, WebSocketMessageType kind)
+    public async ValueTask Send(ReadOnlyMemory<byte> data, WebSocketMessageType kind)
     {
-        sending.Wait(global::I.Runtime.Cancellation.Current);
+        await sending.WaitAsync(global::I.Runtime.Cancellation.Current);
         try
         {
             // A message that is sent after the connection has closed is lost.
             if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
-                socket.SendAsync(data, kind, true, global::I.Runtime.Cancellation.Current).AsTask().GetAwaiter().GetResult();
+                await socket.SendAsync(data, kind, true, global::I.Runtime.Cancellation.Current);
         }
         catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException)
         {
@@ -505,27 +526,31 @@ private sealed class Link
 
     // Calls 'text' or 'data' with the next message, or neither if the connection has closed. A wait that is cancelled
     // loses nothing: the message is the next one that is received.
-    public void Receive(Action<string> text, Action<Bytes> data)
+    public async ValueTask Receive(Func<string, ValueTask> text, Func<Bytes, ValueTask> data)
     {
-        var cancellation = global::I.Runtime.Cancellation.Current;
-        while (arrived.Reader.WaitToReadAsync(cancellation).AsTask().GetAwaiter().GetResult())
+        var message = default((WebSocketMessageType Kind, byte[] Content));
+        try
         {
-            if (!arrived.Reader.TryRead(out var message)) continue;
-            if (message.Kind == WebSocketMessageType.Text) text(Encoding.UTF8.GetString(message.Content));
-            else data(Bytes.Own(message.Content));
+            // The message goes to the task that has waited longest.
+            message = await arrived.Reader.ReadAsync(global::I.Runtime.Cancellation.Current);
+        }
+        catch (ChannelClosedException)
+        {
             return;
         }
+        if (message.Kind == WebSocketMessageType.Text) await text(Encoding.UTF8.GetString(message.Content));
+        else await data(Bytes.Own(message.Content));
     }
 
     // Says that nothing more will be sent, and waits a moment for the other side to say the same. What arrives until
     // then is not wanted.
-    public void Close()
+    public async ValueTask Close()
     {
         using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try
         {
-            SendClose(WebSocketCloseStatus.NormalClosure, patience.Token).GetAwaiter().GetResult();
-            while (arrived.Reader.WaitToReadAsync(patience.Token).AsTask().GetAwaiter().GetResult())
+            await SendClose(WebSocketCloseStatus.NormalClosure, patience.Token);
+            while (await arrived.Reader.WaitToReadAsync(patience.Token))
                 arrived.Reader.TryRead(out _);
         }
         catch (Exception e) when (e is OperationCanceledException or WebSocketException or IOException
@@ -585,17 +610,18 @@ private sealed class Link
 }
 
 // Connects, calls 'connected' with the connection, and closes it afterwards.
-public static void Dial(
+public static async ValueTask Dial(
     string authority,
     string url,
     string[] names,
     string[] values,
-    Action<WebSocket> connected,
-    Action<long, string> failed)
+    Func<WebSocket, ValueTask> connected,
+    Func<long, string, ValueTask> failed)
 {
     var cancellation = global::I.Runtime.Cancellation.Current;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     using var socket = new ClientWebSocket();
+    (long Kind, string Reason) refused = (-1, "");
     try
     {
         for (var i = 0; i < names.Length; i++) socket.Options.SetRequestHeader(names[i], values[i]);
@@ -605,95 +631,88 @@ public static void Dial(
         // The address of an HTTP server is that of its WebSockets.
         var address = url.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? "ws" + url[4..] : url;
         limit.CancelAfter(Patience);
-        socket.ConnectAsync(new Uri(address), Client(authority), limit.Token).GetAwaiter().GetResult();
+        await socket.ConnectAsync(new Uri(address), Client(authority), limit.Token);
     }
     catch (WebSocketException e)
     {
-        failed(0, e.InnerException?.Message ?? e.Message);
-        return;
+        refused = (0, e.InnerException?.Message ?? e.Message);
     }
     catch (Exception e) when (Explain(e, cancellation).Kind >= 0)
     {
-        var (kind, reason) = Explain(e, cancellation);
-        failed(kind, reason);
-        return;
+        refused = Explain(e, cancellation);
     }
-    connected(socket);
+    if (refused.Kind >= 0) await failed(refused.Kind, refused.Reason);
+    else await connected(socket);
 }
 
-// Runs 'other' on a thread of its own while 'own' runs here, and returns when both have ended. The stack of the thread
-// is as deep as that of a task.
-public static void Together(Action other, Action own)
+// Runs 'other' as a task of its own while 'own' runs here, and returns when both have ended.
+public static async ValueTask Together(Func<ValueTask> other, Func<ValueTask> own)
 {
-    var cancellation = global::I.Runtime.Cancellation.Current;
-    ExceptionDispatchInfo failure = null;
-    var thread = new Thread(() =>
+    var task = Scheduler.Start(async () =>
     {
-        global::I.Runtime.Cancellation.Current = cancellation;
-        try
-        {
-            other();
-        }
-        catch (Exception e)
-        {
-            failure = ExceptionDispatchInfo.Capture(e);
-        }
-    }, 64 * 1024 * 1024) { IsBackground = true };
-    thread.Start();
+        global::I.Runtime.Coroutine.Current = null;
+        await other();
+    });
     try
     {
-        own();
+        await own();
     }
     finally
     {
-        thread.Join();
+        await task.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
     }
-    failure?.Throw();
+    await task;
 }
 
 // ---- Lines and events ----
 
 // The lines of UTF-8 that 'source' writes, without their ends.
-public static void ReadLines(Action<Action<Bytes>> source, Action<string> consume)
+public static async ValueTask ReadLines(
+    Func<Func<Bytes, ValueTask>, ValueTask> source, Func<string, ValueTask> consume)
 {
     var pending = new MemoryStream();
-    void Emit()
+    string Take()
     {
         var length = (int)pending.Length;
         var buffer = pending.GetBuffer();
         if (length > 0 && buffer[length - 1] == '\r') length--;
-        consume(Encoding.UTF8.GetString(buffer, 0, length));
+        var line = Encoding.UTF8.GetString(buffer, 0, length);
         pending.SetLength(0);
+        return line;
     }
-    source(part =>
+    await source(async part =>
     {
-        var rest = part.Memory.Span;
-        for (var end = rest.IndexOf((byte)'\n'); end >= 0; end = rest.IndexOf((byte)'\n'))
+        var rest = part.Memory;
+        for (var end = rest.Span.IndexOf((byte)'\n'); end >= 0; end = rest.Span.IndexOf((byte)'\n'))
         {
-            pending.Write(rest[..end]);
-            Emit();
+            pending.Write(rest.Span[..end]);
             rest = rest[(end + 1)..];
+            await consume(Take());
         }
-        pending.Write(rest);
+        pending.Write(rest.Span);
     });
-    if (pending.Length > 0) Emit();
+    if (pending.Length > 0) await consume(Take());
 }
 
 // The events of a stream of 'text/event-stream', as browsers read them.
-public static void ReadEvents(Action<Action<Bytes>> source, Action<string, string, string> consume)
+public static async ValueTask ReadEvents(
+    Func<Func<Bytes, ValueTask>, ValueTask> source, Func<string, string, string, ValueTask> consume)
 {
     var data = new StringBuilder();
     var name = "";
     var id = "";
     var any = false;
-    ReadLines(source, line =>
+    await ReadLines(source, async line =>
     {
         if (line.Length == 0)
         {
-            if (any) consume(data.ToString(), name.Length == 0 ? "message" : name, id);
+            var whole = data.ToString();
+            var kind = name.Length == 0 ? "message" : name;
+            var complete = any;
             data.Clear();
             name = "";
             any = false;
+            if (complete) await consume(whole, kind, id);
             return;
         }
         var colon = line.IndexOf(':');

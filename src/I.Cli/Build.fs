@@ -21,8 +21,6 @@ let referencesFile (project: Project.Project) =
 let diagnosticsFile (directory: string) =
     Path.Combine(directory, "obj", "diagnostics.txt")
 
-let private escape (text: string) : string = SecurityElement.Escape text
-
 let private generate (project: Project.Project) (output: string) : string =
     let compiler = Assembly.GetExecutingAssembly().Location
     let version = Environment.Version
@@ -30,17 +28,22 @@ let private generate (project: Project.Project) (output: string) : string =
     let references =
         [ typeof<I.Runtime.SetValue>.Assembly.Location; typeof<list<int>>.Assembly.Location ] @ project.References
     let reference (path: string) =
-        $"""    <Reference Include="{escape (string (Path.GetFileNameWithoutExtension path))}" HintPath="{escape path}" />"""
+        $"""    <Reference Include="{MSBuild.literal (string (Path.GetFileNameWithoutExtension path))}" HintPath="{MSBuild.literal path}" />"""
     let package (name: string, packageVersion: string) =
-        $"""    <PackageReference Include="{escape name}" Version="{escape packageVersion}" />"""
-    let framework (name: string) = $"""    <FrameworkReference Include="{escape name}" />"""
+        $"""    <PackageReference Include="{SecurityElement.Escape name}" Version="{SecurityElement.Escape packageVersion}" />"""
+    let framework (name: string) = $"""    <FrameworkReference Include="{SecurityElement.Escape name}" />"""
     // The sources can be wrong in ways that the compilation reports, so an error here is left to it.
     let frameworks =
         try Compiler.frameworks project.Sources with :? CompileError -> []
     let inputs =
         [ for source in project.Sources -> source.Path
           yield Path.Combine(project.Directory, Project.FileName) ]
-    let input (path: string) = $"""    <ICompile Include="{escape path}" />"""
+    let input (path: string) = $"""    <ICompile Include="{MSBuild.literal path}" />"""
+    let intermediate =
+        MSBuild.literal (Path.Combine(project.Directory, "obj") + string Path.DirectorySeparatorChar)
+    // The command of the compiler names files below the project directory, so no path of the user is in it, which the
+    // shell could read as something else.
+    let relative = "obj/$(Configuration)/$(TargetFramework)"
     // Another build of the compiler, with another standard library, must build the program again. The identity of
     // its assemblies is written here, so that the file changes, and the file is an input of the compilation.
     let identity =
@@ -52,8 +55,8 @@ let private generate (project: Project.Project) (output: string) : string =
     $"""<!-- Generated from {Project.FileName}. Changes are overwritten. -->
 <Project>
   <PropertyGroup>
-    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)</BaseIntermediateOutputPath>
-    <MSBuildProjectExtensionsPath>$(MSBuildThisFileDirectory)</MSBuildProjectExtensionsPath>
+    <BaseIntermediateOutputPath>{intermediate}</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>{intermediate}</MSBuildProjectExtensionsPath>
     <ImportDirectoryBuildProps>false</ImportDirectoryBuildProps>
     <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
     <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
@@ -63,7 +66,7 @@ let private generate (project: Project.Project) (output: string) : string =
     <OutputType>Exe</OutputType>
     <TargetFramework>net{version.Major}.{version.Minor}</TargetFramework>
     <AssemblyName>{project.Name}</AssemblyName>
-    <OutDir>{escape output}{Path.DirectorySeparatorChar}</OutDir>
+    <OutDir>{MSBuild.literal output}{Path.DirectorySeparatorChar}</OutDir>
     <EnableDefaultItems>false</EnableDefaultItems>
     <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
     <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
@@ -89,9 +92,9 @@ let private generate (project: Project.Project) (output: string) : string =
     <ItemGroup>
       <IReference Include="@(ReferenceCopyLocalPaths)" Condition="'%%(Extension)' == '.dll'" />
     </ItemGroup>
-    <WriteLinesToFile File="$(MSBuildThisFileDirectory)references.txt" Lines="@(IReference->'%%(FullPath)')" Overwrite="true" />
-    <Exec Command="dotnet &quot;{escape compiler}&quot; build $(IOptions) --assembly &quot;@(IntermediateAssembly->'%%(FullPath)')&quot; -o &quot;$(IntermediateOutputPath)generated&quot; @(IReference->'-r &quot;%%(FullPath)&quot;', ' ')"
-          WorkingDirectory="{escape project.Directory}" />
+    <WriteLinesToFile File="$(BaseIntermediateOutputPath)references.txt" Lines="@(IReference->'%%(FullPath)')" Overwrite="true" />
+    <Exec Command="dotnet &quot;{MSBuild.literal compiler}&quot; build $(IOptions) --assembly &quot;{relative}/{project.Name}.dll&quot; -o &quot;{relative}/generated&quot; --references obj/references.txt"
+          WorkingDirectory="{MSBuild.literal project.Directory}" />
   </Target>
   <!-- The compiler writes the assemblies that it generates beside the program. MSBuild copies them to the output
        directory, also when the program is up to date and only the output directory is new. -->

@@ -43,6 +43,8 @@ let run (image: byte[]) : int * string * string =
     try
         let path = Compiler.write directory.FullName Verifier.AssemblyName image []
         let start = ProcessStartInfo("dotnet", [ path ], RedirectStandardOutput = true, RedirectStandardError = true)
-        let result = Process.RunAndCaptureText start
+        // A program that waits for itself would otherwise keep the tests waiting forever.
+        let result = Process.RunAndCaptureText(start, TimeSpan.FromMinutes 2.0)
+        Assert.False(result.ExitStatus.Canceled, "The program did not end within two minutes.\n" + result.StandardOutput)
         result.ExitStatus.ExitCode, result.StandardOutput, result.StandardError
     finally directory.Delete(recursive = true)

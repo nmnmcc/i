@@ -18,6 +18,7 @@
 using System;
 using System.Collections.Generic;
 using I.Runtime;
+using System.Threading.Tasks;
 
 public static string Show<T>(T value) => global::I.Runtime.Runtime.Show(value);
 
@@ -71,7 +72,7 @@ private static int Rank(SetValue value) => value.Shape.ConstructorId switch { 1 
 
 // A region calls a function that it receives with the services of its own call, so a delegate that it returns keeps
 // them.
-public static System.Func<A, B> Bound<A, B>(System.Func<A, B> function) => value => function(value);
+public static System.Func<A, ValueTask<B>> Bound<A, B>(System.Func<A, ValueTask<B>> function) => value => function(value);
 
 --- i
 // '@if(condition, yes, no)' is the value of 'yes' when the condition is true, and of 'no' when it is not. It is a

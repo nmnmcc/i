@@ -34,39 +34,52 @@
 --- C#
 using System;
 using System.Threading.Channels;
+using System.Threading.Tasks;
 using I.Runtime;
 
-// Calls 'body' with the operations of a new queue. A capacity of 0 is no limit.
-public static R Open<T, O, R>(long capacity, Func<Action<T>, Func<Func<T, O>, Func<O>, O>, Action, R> body)
+// Calls 'body' with the operations of a new queue. A capacity of 0 is no limit. A task that waits for the queue holds
+// no thread.
+public static ValueTask<R> Open<T, O, R>(
+    long capacity,
+    Func<Func<T, ValueTask>, Func<Func<T, ValueTask<O>>, Func<ValueTask<O>>, ValueTask<O>>, Action, ValueTask<R>> body)
 {
     var queue = capacity > 0
         ? Channel.CreateBounded<T>((int)Math.Min(capacity, int.MaxValue))
         : Channel.CreateUnbounded<T>();
-    return body(
-        value =>
+    // 'WriteAsync' and 'ReadAsync' hand a value to the task that has waited longest, and wake only that one.
+    async ValueTask Put(T value)
+    {
+        try
         {
-            while (!queue.Writer.TryWrite(value))
-            {
-                if (!queue.Writer.WaitToWriteAsync(Cancellation.Current).AsTask().GetAwaiter().GetResult())
-                    throw new ProgramStoppedException("A value was offered to a queue that is closed.");
-            }
-        },
-        (some, none) =>
+            await queue.Writer.WriteAsync(value, Cancellation.Current);
+        }
+        catch (ChannelClosedException)
         {
-            while (true)
-            {
-                if (queue.Reader.TryRead(out var value)) return some(value);
-                if (!queue.Reader.WaitToReadAsync(Cancellation.Current).AsTask().GetAwaiter().GetResult())
-                    return none();
-            }
-        },
-        () => queue.Writer.TryComplete());
+            throw new ProgramStoppedException("A value was offered to a queue that is closed.");
+        }
+    }
+    async ValueTask<O> Next(Func<T, ValueTask<O>> some, Func<ValueTask<O>> none)
+    {
+        T value = default!;
+        var closed = false;
+        try
+        {
+            value = await queue.Reader.ReadAsync(Cancellation.Current);
+        }
+        catch (ChannelClosedException)
+        {
+            closed = true;
+        }
+        return closed ? await none() : await some(value);
+    }
+    return body(Put, Next, () => queue.Writer.TryComplete());
 }
 
 --- i
 // 'offer' adds a value, and waits while the queue is full. 'take' removes the value that has been in the queue for the
 // longest, and waits while the queue is empty; it is '#None' when the queue is closed and empty. 'close' says that no
-// more values will be offered: offering one after it stops the program.
+// more values will be offered: offering one after it stops the program. Tasks that wait, to offer or to take, are
+// served in the order in which they began to wait.
 #Queue = [A](
 	offer = (A) -> (),
 	take  = () -> Option[A],

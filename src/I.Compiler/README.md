@@ -185,7 +185,7 @@ every value is an `object` (see the [runtime](../I.Runtime/README.md)).
 | `a + b` | a call of `Operations.Add` |
 | a call of a definition by its name | a direct call of a method that has one parameter for each argument |
 | a tail call of a definition to itself | assignments to the parameters and a jump, so it is a loop |
-| any other call in tail position | `tail.`, so loops written as recursion use no stack |
+| another call in tail position | a direct call, or a call that is left to the caller; see below |
 | a call of a constructor | the set, allocated in place |
 | `e <- s` | a new services list, used while emitting `e` |
 
@@ -200,6 +200,33 @@ function as a value: it unpacks the set and calls the method. For up to three ar
 Definitions at the top level are evaluated once, so they are static fields, and their methods are static. Only
 functions inside functions are closures. Mutual recursion between closures needs a small trick: all closures of a
 block are created first and their fields are filled in afterwards.
+
+### Which functions can wait
+
+C# and F# make a method asynchronous when its author says so, with `async` or `task { }`, because even an `async`
+method that never waits costs several times as much to call. i has nothing to say: the compiler sees the whole program
+and finds out. A function can wait if it calls a function value, or a method of a region that returns a task, or a
+function that can wait. Every other function is an ordinary method, exactly as if nothing in i could wait.
+
+The emitter runs over the program twice. The first pass treats every function as one that can wait, records what each
+calls, and is thrown away. From those calls follows which functions can wait, and the second pass emits the program.
+One piece of code classifies the calls in both passes, so the analysis cannot disagree with the code.
+
+A function that can wait is a runtime-async method of .NET: it returns `Task<object>`, and a call awaits it. It gives
+its thread back while it waits, without a state machine in the generated code. Where it starts, it also asks whether
+the scheduler wants it to [yield](../I.Runtime/README.md#the-scheduler), as does a function of the other kind that can
+come to call itself, because every loop of i passes through there.
+
+### Calls in tail position
+
+A chain of tail calls must not use up the stack:
+
+- A definition that calls itself jumps to its start.
+- A call that names a function which can never call the current one again is an ordinary call. Such calls stack at most
+  as high as there are functions in the program, and an error names the places that led to it.
+- Any other call of a function that cannot wait has the `tail.` prefix.
+- A runtime-async method cannot use `tail.`. There, any other call returns a `Pending` value, which holds the function
+  and its arguments, and the caller makes the call.
 
 One thing cannot be erased. A pattern such as `n : Int` on a value of type `Int | String` must be decided at run
 time. `test t u` generates a method that answers "this value is known to be in `t`; is it in `u`?", looking only as

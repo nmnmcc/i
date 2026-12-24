@@ -31,12 +31,13 @@ using System.Linq;
 using System.Net;
 using System.Text;
 using I.Runtime;
+using System.Threading.Tasks;
 
 private static readonly UTF8Encoding Strict = new(false, true);
 
 public static Bytes Utf8(string text) => Bytes.Own(Encoding.UTF8.GetBytes(text));
 
-public static R Text<R>(Bytes data, Func<string, R> found, Func<R> missing)
+public static ValueTask<R> Text<R>(Bytes data, Func<string, ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
     try
     {
@@ -52,7 +53,7 @@ public static string LossyText(Bytes data) => Encoding.UTF8.GetString(data.Memor
 
 public static string Base64(Bytes data) => Convert.ToBase64String(data.Memory.Span);
 
-public static R Unbase64<R>(string text, Func<Bytes, R> found, Func<R> missing)
+public static ValueTask<R> Unbase64<R>(string text, Func<Bytes, ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
     var data = new byte[text.Length];
     return Convert.TryFromBase64String(text, data, out var count) ? found(Bytes.Own(data[..count])) : missing();
@@ -60,7 +61,7 @@ public static R Unbase64<R>(string text, Func<Bytes, R> found, Func<R> missing)
 
 public static string Hex(Bytes data) => Convert.ToHexStringLower(data.Memory.Span);
 
-public static R Unhex<R>(string text, Func<Bytes, R> found, Func<R> missing)
+public static ValueTask<R> Unhex<R>(string text, Func<Bytes, ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
     if (text.Length % 2 != 0 || !text.All(Uri.IsHexDigit)) return missing();
     return found(Bytes.Own(Convert.FromHexString(text)));
@@ -69,7 +70,7 @@ public static R Unhex<R>(string text, Func<Bytes, R> found, Func<R> missing)
 // A text as a part of a URL: every character that has a meaning there is written as '%' and two digits.
 public static string ToUrl(string text) => Uri.EscapeDataString(text);
 
-public static R Unurl<R>(string text, Func<string, R> found, Func<R> missing)
+public static ValueTask<R> Unurl<R>(string text, Func<string, ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
     for (var index = 0; index < text.Length; index++)
         if (text[index] == '%' && (index + 2 >= text.Length || !Uri.IsHexDigit(text[index + 1]) || !Uri.IsHexDigit(text[index + 2])))

@@ -29,126 +29,165 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using I.Runtime;
 
 public static void Write(string text) => global::System.Console.Out.Write(text);
 
 public static void WriteError(string text) => global::System.Console.Error.Write(text);
 
-public static R Line<R>(Func<string, R> some, Func<R> none)
+public static async ValueTask<R> Line<R>(Func<string, ValueTask<R>> some, Func<ValueTask<R>> none)
 {
-    var line = global::System.Console.In.ReadLine();
-    return line == null ? none() : some(line);
+    // Reading standard input blocks its thread, so it has one of its own.
+    var line = await Task.Run(global::System.Console.In.ReadLine);
+    return line == null ? await none() : await some(line);
 }
 
-public static string ReadToEnd() => global::System.Console.In.ReadToEnd();
+public static Task<string> ReadToEnd() => Task.Run(global::System.Console.In.ReadToEnd);
 
 // An operation on a file either succeeds or says what kind of failure stopped it: 0 for a path that does not exist,
 // 1 for one that may not be accessed, and 2 for anything else.
-public static R ReadFile<R>(string path, Func<string, R> done, Func<long, string, R> failed)
+public static async ValueTask<R> ReadFile<R>(
+    string path, Func<string, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
     string text = null;
-    var error = Attempt(() => text = File.ReadAllText(path));
-    return error.Kind < 0 ? done(text) : failed(error.Kind, error.Message);
+    var error = await Attempt(async () => text = await File.ReadAllTextAsync(path, Cancellation.Current));
+    return error.Kind < 0 ? await done(text) : await failed(error.Kind, error.Message);
 }
 
-public static R ReadBytes<R>(string path, Func<Bytes, R> done, Func<long, string, R> failed)
+public static async ValueTask<R> ReadBytes<R>(
+    string path, Func<Bytes, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
     Bytes data = null;
-    var error = Attempt(() => data = Bytes.Own(File.ReadAllBytes(path)));
-    return error.Kind < 0 ? done(data) : failed(error.Kind, error.Message);
+    var error = await Attempt(async () => data = Bytes.Own(await File.ReadAllBytesAsync(path, Cancellation.Current)));
+    return error.Kind < 0 ? await done(data) : await failed(error.Kind, error.Message);
 }
 
-public static R WriteBytes<R>(string path, Bytes data, Func<R> done, Func<long, string, R> failed)
+public static async ValueTask<R> WriteBytes<R>(
+    string path, Bytes data, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
-    var error = Attempt(() =>
+    var error = await Attempt(async () =>
     {
         using var file = File.Create(path);
-        file.Write(data.Memory.Span);
+        await file.WriteAsync(data.Memory, Cancellation.Current);
     });
-    return error.Kind < 0 ? done() : failed(error.Kind, error.Message);
+    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
 }
 
-public static R ReadChunks<R>(string path, Action<Bytes> consume, Func<R> done, Func<long, string, R> failed)
+public static async ValueTask<R> ReadChunks<R>(
+    string path, Func<Bytes, ValueTask> consume, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
     FileStream file = null;
-    var error = Attempt(() => file = File.OpenRead(path));
-    if (error.Kind >= 0) return failed(error.Kind, error.Message);
+    var error = await Attempt(() =>
+    {
+        file = File.OpenRead(path);
+        return Task.CompletedTask;
+    });
+    if (error.Kind >= 0) return await failed(error.Kind, error.Message);
     using (file)
     {
         var buffer = new byte[64 * 1024];
         while (true)
         {
             var count = 0;
-            error = Attempt(() => count = file.Read(buffer));
-            if (error.Kind >= 0) return failed(error.Kind, error.Message);
-            if (count == 0) return done();
+            error = await Attempt(async () => count = await file.ReadAsync(buffer, Cancellation.Current));
+            if (error.Kind >= 0) return await failed(error.Kind, error.Message);
+            if (count == 0) return await done();
             // Outside 'Attempt', so that what 'consume' does is not taken for a failure of this file.
-            consume(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
+            await consume(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
         }
     }
 }
 
 // The parts go to a file beside 'path', which takes its place when all of them have been written.
-public static R WriteChunks<R>(string path, Action<Action<Bytes>> produce, Func<R> done, Func<long, string, R> failed)
+public static async ValueTask<R> WriteChunks<R>(
+    string path,
+    Func<Func<Bytes, ValueTask>, ValueTask> produce,
+    Func<ValueTask<R>> done,
+    Func<long, string, ValueTask<R>> failed)
 {
     var temporary = path + "." + Path.GetRandomFileName() + ".part";
     FileStream file = null;
-    var error = Attempt(() => file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write));
-    if (error.Kind >= 0) return failed(error.Kind, error.Message);
+    var error = await Attempt(() =>
+    {
+        file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write);
+        return Task.CompletedTask;
+    });
+    if (error.Kind >= 0) return await failed(error.Kind, error.Message);
     var moved = false;
     try
     {
         using (file)
         {
-            produce(part =>
+            await produce(async part =>
             {
-                var written = Attempt(() => file.Write(part.Memory.Span));
-                if (written.Kind >= 0) failed(written.Kind, written.Message);
+                var written = await Attempt(async () => await file.WriteAsync(part.Memory, Cancellation.Current));
+                if (written.Kind >= 0) await failed(written.Kind, written.Message);
             });
-            error = Attempt(file.Flush);
+            error = await Attempt(() => file.FlushAsync(Cancellation.Current));
         }
-        if (error.Kind < 0) error = Attempt(() => File.Move(temporary, path, true));
-        if (error.Kind >= 0) return failed(error.Kind, error.Message);
+        if (error.Kind < 0) error = await Attempt(() =>
+        {
+            File.Move(temporary, path, true);
+            return Task.CompletedTask;
+        });
+        if (error.Kind >= 0) return await failed(error.Kind, error.Message);
         moved = true;
-        return done();
+        return await done();
     }
     finally
     {
-        if (!moved) Attempt(() => File.Delete(temporary));
+        if (!moved) Delete(temporary);
     }
 }
 
-public static R WriteFile<R>(string path, string text, Func<R> done, Func<long, string, R> failed)
+public static async ValueTask<R> WriteFile<R>(
+    string path, string text, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
-    var error = Attempt(() => File.WriteAllText(path, text));
-    return error.Kind < 0 ? done() : failed(error.Kind, error.Message);
+    var error = await Attempt(() => File.WriteAllTextAsync(path, text, Cancellation.Current));
+    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
 }
 
-public static R AppendFile<R>(string path, string text, Func<R> done, Func<long, string, R> failed)
+public static async ValueTask<R> AppendFile<R>(
+    string path, string text, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
-    var error = Attempt(() => File.AppendAllText(path, text));
-    return error.Kind < 0 ? done() : failed(error.Kind, error.Message);
+    var error = await Attempt(() => File.AppendAllTextAsync(path, text, Cancellation.Current));
+    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
 }
 
-public static R DeleteFile<R>(string path, Func<R> done, Func<long, string, R> failed)
+public static async ValueTask<R> DeleteFile<R>(
+    string path, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
-    var error = Attempt(() => File.Delete(path));
-    return error.Kind < 0 ? done() : failed(error.Kind, error.Message);
+    var error = await Attempt(() =>
+    {
+        File.Delete(path);
+        return Task.CompletedTask;
+    });
+    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
 }
 
-public static R MakeDirectory<R>(string path, Func<R> done, Func<long, string, R> failed)
+public static async ValueTask<R> MakeDirectory<R>(
+    string path, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
-    var error = Attempt(() => Directory.CreateDirectory(path));
-    return error.Kind < 0 ? done() : failed(error.Kind, error.Message);
+    var error = await Attempt(() =>
+    {
+        Directory.CreateDirectory(path);
+        return Task.CompletedTask;
+    });
+    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
 }
 
-public static R ReadDirectory<R>(string path, Func<string[], R> done, Func<long, string, R> failed)
+public static async ValueTask<R> ReadDirectory<R>(
+    string path, Func<string[], ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
     string[] names = null;
-    var error = Attempt(() => names = Directory.EnumerateFileSystemEntries(path)
-        .Select(entry => Path.GetFileName(entry)).OrderBy(name => name, StringComparer.Ordinal).ToArray());
-    return error.Kind < 0 ? done(names) : failed(error.Kind, error.Message);
+    var error = await Attempt(() =>
+    {
+        names = Directory.EnumerateFileSystemEntries(path)
+            .Select(entry => Path.GetFileName(entry)).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+        return Task.CompletedTask;
+    });
+    return error.Kind < 0 ? await done(names) : await failed(error.Kind, error.Message);
 }
 
 public static bool IsFile(string path) => File.Exists(path);
@@ -157,13 +196,13 @@ public static long WallClock() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
 
 public static long Monotonic() => global::System.Environment.TickCount64;
 
-public static void Pause(long milliseconds) => global::I.Runtime.Cancellation.Sleep(milliseconds);
+public static Task Pause(long milliseconds) => global::I.Runtime.Cancellation.Sleep(milliseconds);
 
 public static long RandomBits() => global::System.Random.Shared.NextInt64(long.MinValue, long.MaxValue);
 
 public static string[] CommandLine() => global::I.Runtime.Runtime.Arguments;
 
-public static R EnvironmentValue<R>(string name, Func<string, R> some, Func<R> none)
+public static ValueTask<R> EnvironmentValue<R>(string name, Func<string, ValueTask<R>> some, Func<ValueTask<R>> none)
 {
     var value = global::System.Environment.GetEnvironmentVariable(name);
     return value == null ? none() : some(value);
@@ -174,11 +213,11 @@ public static void Terminate(long status) => global::System.Environment.Exit(che
 // The text of a failure that nothing handled: a string is shown as it is, and another value as i source text.
 public static string Describe<E>(E failure) => failure as string ?? global::I.Runtime.Runtime.Show(failure);
 
-private static (long Kind, string Message) Attempt(Action operation)
+private static async ValueTask<(long Kind, string Message)> Attempt(Func<Task> operation)
 {
     try
     {
-        operation();
+        await operation();
         return (-1, "");
     }
     catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
@@ -192,6 +231,18 @@ private static (long Kind, string Message) Attempt(Action operation)
     catch (Exception e) when (e is IOException or ArgumentException or NotSupportedException)
     {
         return (2, e.Message);
+    }
+}
+
+// Removes a file that is no longer wanted, if that is possible.
+private static void Delete(string path)
+{
+    try
+    {
+        File.Delete(path);
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+    {
     }
 }
 

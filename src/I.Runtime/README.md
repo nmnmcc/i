@@ -1,8 +1,8 @@
 # I.Runtime: what exists when a program runs
 
 Compiled i programs reference this library. It is one file, [`Runtime.fs`](Runtime.fs), and it answers four
-questions: what is a value, how does a function get its services, how is a function paused, and what stops a
-program.
+questions: what is a value, how does a function get its services, how do functions run at the same time, and what
+stops a program.
 
 ## Values
 
@@ -42,8 +42,8 @@ program has. Field access by label is a search of a small array of strings.
 A function is a subclass of `Function`:
 
 ```fsharp
-abstract Invoke: arguments: SetValue * services: Services -> obj
-abstract Apply1: a: obj * services: Services -> obj        // also Apply0, Apply2, and Apply3
+abstract Invoke: arguments: SetValue * services: Services -> Task<obj>
+abstract Apply1: a: obj * services: Services -> Task<obj>  // also Apply0, Apply2, and Apply3
 ```
 
 The arguments are one set, because in i they are one: `f(a, b)` passes the set `(a, b)`, and a function can
@@ -71,50 +71,75 @@ are deliberately different.
 
 ## What is not here
 
-Arrays, strings, files, `raise`, and coroutines are the business of the [standard library](../../pkgs/std), which reaches
-.NET through C# regions like any program. The runtime holds only what compiled code itself needs: values, functions,
-services, the operators, `show`, hashing, cancellation, and the conversions at the boundary of a region. A good test of a language
-design is how short that list can be.
+Arrays, strings, files, `raise`, coroutines, and tasks are the business of the
+[standard library](../../pkgs/std), which reaches .NET through C# regions like any program. The runtime holds only what
+compiled code itself needs: values, functions, services, the scheduler, the operators, `show`, hashing, cancellation,
+and the conversions at the boundary of a region. A good test of a language design is how short that list can be.
 
-### Pausing a function
+## Waiting
 
-`start(body)` must let `body` stop in the middle, at any depth of calls, and continue later. .NET has no
-continuations, so there are two honest choices:
+A function can wait: for time, input, output, or another task. It must not hold a thread while it does, or a program
+could only wait for as many things as it can have threads. So an i function that can wait is a
+[runtime-async](https://github.com/dotnet/runtime/blob/main/docs/design/specs/runtime-async.md) method of .NET 11,
+which returns `Task<obj>`. The runtime sets its frame aside when what it awaits is not ready, and continues it later.
+The [compiler](../I.Compiler/README.md#which-functions-can-wait) finds those functions; the others are ordinary
+methods. `Function`, through which a value is called, always returns a task.
 
-1. rewrite every function that might pause into a state machine, as `async` methods are rewritten; or
-2. give the paused code its own stack, which is what a thread is.
+A region is part of this when its signatures say so. A method that returns a task is awaited, and a delegate that
+returns one is an i function that can wait. A delegate that returns no task cannot wait, so the thread waits with it.
+The standard library uses only the first two.
 
-The first is faster and changes the whole code generator. The library takes the second, in
-[`std/coroutines`](../../pkgs/std/src/coroutines.i): about a hundred lines of C#.
+### Calls in tail position
 
-A coroutine owns two semaphores, one to wake itself and one to wake whoever resumed it. Control is handed back and
-forth like a baton, so only one of the two threads ever runs:
+A runtime-async method cannot use the `tail.` prefix of .NET. Where a plain call would let a chain of tail calls grow
+the stack without bound, the function returns a `Pending`, a call that its caller is to make, and the caller loops
+until it has a value. Only calls that need it pay for it: see the
+[compiler](../I.Compiler/README.md#calls-in-tail-position).
 
-```
-resumer                          coroutine thread
-───────                          ────────────────
-start ──────────────────────────► run body
-Wait() (blocked)                    │
-                                    │ pause(o): signal; wait
-◄──────────────────────────────────┘
-returns #Wait(o, resume)          (blocked)
-resume(i) ──────────────────────► pause returns i, body continues
-Wait() (blocked)                    │
-                                    │ body returns a: signal
-◄──────────────────────────────────┘
-returns #Done(a)
-```
+## The scheduler
 
-Four details make it correct:
+`Scheduler` is a .NET `TaskScheduler` that runs as many threads as there are processors, each with a 256 MB stack,
+because recursion is the only way to repeat. A task that waits is not on any of them.
 
-- **One shot.** `resume` claims a flag with `Interlocked.Exchange`. A thread can continue only once, so a second
-  call stops the program.
-- **Nesting.** Each coroutine remembers who resumed it. `pause` walks that chain from the current coroutine; if its
-  own coroutine is not on it, it was called from outside, and the program stops.
-- **Failures.** An exception on the coroutine thread is captured and rethrown by the resumer, so a `raise` crosses
-  coroutines like any call.
-- **Abandonment.** A `#Wait` that is never resumed would leave a thread blocked forever. What `resume` holds has a
-  finalizer: when the garbage collector finds it unreachable, it wakes the thread with an exception that unwinds it.
+A task that computes would keep its processor for as long as it likes, so the scheduler preempts, as the runtime of
+[Go](https://go.dev/src/runtime/proc.go) does:
+
+- A monitor thread sleeps while no work waits. Otherwise it looks every 10 ms for a thread that has run the same task
+  since it last looked, and asks that task to yield.
+- A function that can wait, and a function that can come to call itself, asks `Scheduler.Preempting` where it starts,
+  which is one read of a field. On a naive `fib`, which does nothing else, it costs about 6%.
+- A function that can wait then queues the rest of its task and returns, which gives the thread to the next one.
+- A function that cannot wait has its state on the stack of the thread, so the thread keeps it: it hands its processor
+  to what waits, and sleeps at a gate until its turn comes again. So does a function that can wait inside a call
+  through a delegate that returns no task, or deep in a recursion, which would be slow to set aside. At most 1,000
+  threads sleep this way.
+- A task cannot be asked inside a loop of a region. If it has not yielded by the next look, one more thread is started
+  in its place, as Go hands the processor of a system call to another thread. The extra threads end when they are idle.
+
+What waits for a processor is in two queues. The tasks that have been woken go first, so that a task that mostly waits
+is not held up by those that compute. New and preempted tasks take turns in the order in which they arrived, and every
+61st pick takes them first, as Go does with its global queue, so that woken tasks cannot keep them out.
+
+So a task that computes does not stop the others, however it computes. Measured on an M5 Pro with 15 cores: while 300
+tasks compute in functions that cannot wait, a sleep of 10 ms takes at most 43 ms.
+
+Each of those tasks holds a thread, and a garbage collection visits the stack of each. With 10 computing tasks this is
+not measurable. With 100 that allocate all the time, the work takes 1.6 times as long as with a thread for each task,
+and with 300, 2.3 times as long. Nearly all of that difference is the garbage collector: with a budget of 256 MB for
+the youngest generation (`DOTNET_GCgen0size`), it is 1.1 and 1.2.
+
+### Coroutines
+
+`start(body)` must let `body` stop in the middle, at any depth of calls, and continue later. A function that can wait
+can already do that, so a coroutine is a `body` that waits for its next `resume`, in
+[`std/coroutines`](../../pkgs/std/src/coroutines.i): the two sides hand control to each other through
+`TaskCompletionSource`, and neither holds a thread.
+
+- **One shot.** `resume` claims a flag with `Interlocked.Exchange`, so a second call stops the program.
+- **Nesting.** Each coroutine remembers who resumed it. `pause` walks that chain from the current coroutine; if its own
+  coroutine is not on it, it was called from outside, and the program stops.
+- **Failures.** An exception in the body reaches the resumer, so a `raise` crosses coroutines like any call.
+- **Abandonment.** A `#Wait` that is never resumed is memory that nothing refers to, which the garbage collector takes.
 
 `catch` does not need any of this. Its continuation is never resumed, so
 [`std/failures`](../../pkgs/std/src/failures.i) implements it as a .NET exception with a unique tag: much cheaper, and
@@ -122,22 +147,20 @@ indistinguishable from the outside.
 
 ### Cancellation
 
-The tasks of [`std/tasks`](../../pkgs/std/src/tasks.i) are threads, so they need one thing from the runtime: a way to tell
-a thread that its result is no longer wanted. `Cancellation.Current` is the .NET `CancellationToken` of the current
-thread. A region that waits passes it on, as `Cancellation.Sleep` does, and then ends with an
-`OperationCanceledException`, which no i code catches. `ensure` runs its cleanup on the way out. A coroutine inherits
-the token of the thread that started it.
+[`std/tasks`](../../pkgs/std/src/tasks.i) needs a way to tell a task that its result is no longer wanted.
+`Cancellation.Current` is the .NET `CancellationToken` of the current task. A region that waits passes it on, as
+`Cancellation.Sleep` does, and then ends with an `OperationCanceledException`, which no i code catches. `ensure` runs
+its cleanup on the way out. A coroutine inherits the token of the task that started it.
 
-Cancellation is cooperative: a thread that never waits is never stopped from outside.
+Cancellation is cooperative: a task that computes and never waits is not stopped.
 
 ## Stopping
 
 Overflow, division by zero, `panic`, a .NET exception, and misuse of a continuation end the program. They are not
 values and no i code can intercept them; a failure that a program is meant to handle is a `#Fail` service instead.
 
-`Runtime.Run` is the outermost frame. It runs the program on a thread with a 256 MB stack, because recursion is the
-only way to repeat, prints an unhandled error with the places in the i source, and returns the exit status. Each
-compiled function first calls `RuntimeHelpers.EnsureSufficientExecutionStack`, so a recursion that is too deep is an
+`Runtime.Run` is the outermost frame. It runs the program on the scheduler, prints an unhandled error with the places in
+the i source, and returns the exit status. Each compiled function first calls `RuntimeHelpers.EnsureSufficientExecutionStack`, so a recursion that is too deep is an
 error with a message instead of a crash of the process.
 
 ## Operations

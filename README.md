@@ -65,7 +65,7 @@ Run the tests with `dotnet test`.
 ## Limitations
 
 - Values are boxed. i is meant to be fast enough, not the fastest.
-- Each live coroutine uses a thread.
+- A call of a function value, or of a function that can wait, costs more than a plain .NET call.
 - Dependencies between packages are directories on the same computer.
 - Unions do not cross to .NET.
 - The compiler stops at the first error.

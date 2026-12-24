@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Tasks: functions that run at the same time, each on a thread of its own. They can share any value, because values
-// cannot change. They share the services of their caller, such as its console and its log.
+// Tasks: functions that run at the same time. A task runs on one of the few threads of the program, and holds none while
+// it waits, so there can be as many tasks as memory holds. They can share any value, because values cannot change. They
+// share the services of their caller, such as its console and its log.
 //
 // Concurrency is structured: no task runs longer than the function that started it. When a task fails, or when its
 // result is no longer wanted, it is cancelled. A cancelled task stops at its next wait: 'clock.sleep', a queue, or
@@ -25,20 +26,16 @@
 
 --- C#
 using System;
-using System.Collections.Generic;
 using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Threading.Tasks;
 using I.Runtime;
 
-// The threads of all tasks of the program. .NET ends a program that asks the system for more threads than it gives,
-// which is some twelve thousand on macOS, so tasks stop well before that.
-private static long running;
-private const long Most = 8000;
-
-// Runs the tasks 0 to 'count' - 1 on 'threads' threads, passes each result to 'keep', and returns when all of them
-// have ended. The first failure cancels the others and reaches the caller. With 'first', the first result does the same
-// to the others, and it is the only one that is kept.
-private static void Supervise<T>(long count, long threads, bool first, Func<long, T> task, Action<long, T> keep)
+// Runs the tasks 0 to 'count' - 1, at most 'limit' of them at the same time, passes each result to 'keep', and returns
+// when all of them have ended. The first failure cancels the others and reaches the caller. With 'first', the first
+// result does the same to the others, and it is the only one that is kept.
+private static async ValueTask Supervise<T>(
+    long count, long limit, bool first, Func<long, ValueTask<T>> task, Action<long, T> keep)
 {
     var outer = Cancellation.Current;
     using var source = CancellationTokenSource.CreateLinkedTokenSource(outer);
@@ -48,16 +45,17 @@ private static void Supervise<T>(long count, long threads, bool first, Func<long
 
     bool Decide() => Interlocked.CompareExchange(ref decided, 1, 0) == 0;
 
-    void Work()
+    async Task Work()
     {
         Cancellation.Current = source.Token;
+        Coroutine.Current = null;
         while (true)
         {
             var index = Interlocked.Increment(ref next) - 1;
             if (index >= count || source.IsCancellationRequested) return;
             try
             {
-                var result = task(index);
+                var result = await task(index);
                 if (!first) keep(index, result);
                 else if (Decide())
                 {
@@ -77,80 +75,57 @@ private static void Supervise<T>(long count, long threads, bool first, Func<long
         }
     }
 
-    var number = Math.Max(0, Math.Min(count, threads));
-    if (Interlocked.Add(ref running, number) > Most)
-    {
-        Interlocked.Add(ref running, -number);
-        throw new ProgramStoppedException(
-            $"tasks: {number} more tasks cannot run at once, as a program runs at most {Most}; 'tasks.map' takes a list of any length.");
-    }
-    var workers = new List<Thread>();
-    try
-    {
-        for (var i = 0L; i < number; i++)
-        {
-            var worker = new Thread(Work, 64 * 1024 * 1024) { IsBackground = true };
-            worker.Start();
-            workers.Add(worker);
-        }
-    }
-    catch (OutOfMemoryException)
-    {
-        // A system can give fewer. Those that did start are told to stop.
-        source.Cancel();
-        throw new ProgramStoppedException($"tasks: the system cannot run {number} tasks at once.");
-    }
-    finally
-    {
-        // None outlives this call.
-        foreach (var worker in workers) worker.Join();
-        Interlocked.Add(ref running, -number);
-    }
+    var workers = new Task[(int)Math.Max(0, Math.Min(Math.Min(count, limit), Array.MaxLength))];
+    for (var i = 0; i < workers.Length; i++) workers[i] = Scheduler.Start(Work);
+    // None outlives this call.
+    await Task.WhenAll(workers);
     failure?.Throw();
     outer.ThrowIfCancellationRequested();
 }
 
-public static T[] Every<T>(long count, long threads, Func<long, T> task)
+public static async ValueTask<T[]> Every<T>(long count, long limit, Func<long, ValueTask<T>> task)
 {
     var results = new T[count];
-    Supervise(count, threads, false, task, (index, result) => results[index] = result);
+    await Supervise(count, limit, false, task, (index, result) => results[index] = result);
     return results;
 }
 
-public static R Pair<A, B, R>(Func<A> first, Func<B> second, Func<A, B, R> done)
+public static async ValueTask<R> Pair<A, B, R>(
+    Func<ValueTask<A>> first, Func<ValueTask<B>> second, Func<A, B, ValueTask<R>> done)
 {
     A a = default;
     B b = default;
-    Every(2, 2, index =>
+    await Every(2, 2, async index =>
     {
-        if (index == 0) a = first();
-        else b = second();
+        if (index == 0) a = await first();
+        else b = await second();
         return 0;
     });
-    return done(a, b);
+    return await done(a, b);
 }
 
-public static T Fastest<T>(long count, Func<long, T> task)
+public static async ValueTask<T> Fastest<T>(long count, Func<long, ValueTask<T>> task)
 {
     if (count == 0) throw new ProgramStoppedException("tasks.race: there is no task.");
     var winner = default(T);
-    Supervise(count, count, true, task, (_, result) => winner = result);
+    await Supervise(count, count, true, task, (_, result) => winner = result);
     return winner;
 }
 
-public static R Within<T, R>(long milliseconds, Func<T> task, Func<T, R> done, Func<R> expired)
+public static async ValueTask<R> Within<T, R>(
+    long milliseconds, Func<ValueTask<T>> task, Func<T, ValueTask<R>> done, Func<ValueTask<R>> expired)
 {
     var outer = Cancellation.Current;
     using var source = CancellationTokenSource.CreateLinkedTokenSource(outer);
-    source.CancelAfter(TimeSpan.FromMilliseconds(Math.Max(milliseconds, 0)));
+    source.CancelAfter(TimeSpan.FromMilliseconds(Math.Clamp(milliseconds, 0, 4_000_000_000)));
     Cancellation.Current = source.Token;
     try
     {
-        return done(task());
+        return await done(await task());
     }
     catch (OperationCanceledException) when (source.IsCancellationRequested && !outer.IsCancellationRequested)
     {
-        return expired();
+        return await expired();
     }
     finally
     {
@@ -160,8 +135,7 @@ public static R Within<T, R>(long milliseconds, Func<T> task, Func<T, R> done, F
 
 --- i
 // Runs all the tasks at the same time, so they can wait for each other. The results are in the order of the tasks. The
-// first failure cancels the other tasks and is raised to the caller. A program runs at most 8000 tasks at once; 'map'
-// takes a list of any length.
+// first failure cancels the other tasks and is raised to the caller.
 all = [A, N](tasks : Array[() <- (..N) -> A]) -> Array[A] {
 	count = arrays.length(tasks)
 	every(count, count, (index : Int) -> A { arrays.at(tasks, index)() })

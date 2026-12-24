@@ -26,6 +26,7 @@
 --- C#
 using System;
 using I.Runtime;
+using System.Threading.Tasks;
 
 public static long Advance(long state) => unchecked(state + (long)0x9E3779B97F4A7C15UL);
 
@@ -48,12 +49,12 @@ public static long Below(long bits, long low, long high) =>
 
 public static double Unit(long bits) => ((ulong)bits >> 11) * (1.0 / (1UL << 53));
 
-public static T[] Shuffled<T>(T[] items, Func<long> next)
+public static async ValueTask<T[]> Shuffled<T>(T[] items, Func<ValueTask<long>> next)
 {
     var result = (T[])items.Clone();
     for (var i = result.Length - 1; i > 0; i--)
     {
-        var j = (int)((ulong)next() % (ulong)(i + 1));
+        var j = (int)((ulong)await next() % (ulong)(i + 1));
         (result[i], result[j]) = (result[j], result[i]);
     }
     return result;

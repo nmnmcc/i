@@ -17,6 +17,7 @@
 
 --- C#
 using System;
+using System.Threading.Tasks;
 
 private sealed class Escaped : Exception
 {
@@ -31,27 +32,27 @@ private sealed class Escaped : Exception
 }
 
 // Runs 'body' with a function that does not return: calling it ends 'body', and 'handle' receives the value.
-public static R Escape<E, X, R>(Func<Func<E, X>, R> body, Func<E, R> handle)
+public static async ValueTask<R> Escape<E, X, R>(Func<Func<E, X>, ValueTask<R>> body, Func<E, ValueTask<R>> handle)
 {
     var tag = new object();
     try
     {
-        return body(value => throw new Escaped(tag, value));
+        return await body(value => throw new Escaped(tag, value));
     }
     catch (Escaped e) when (ReferenceEquals(e.Tag, tag))
     {
-        return handle((E)e.Value);
+        return await handle((E)e.Value);
     }
 }
 
 // Runs 'cleanup' after 'body', also when a failure leaves 'body' or its task is cancelled. A program that stops runs no
 // more code, so these are the only exceptions that 'cleanup' sees.
-public static R Protect<R>(Func<R> body, Action cleanup)
+public static async ValueTask<R> Protect<R>(Func<ValueTask<R>> body, Func<ValueTask> cleanup)
 {
     R result;
     try
     {
-        result = body();
+        result = await body();
     }
     catch (Exception e) when (e is Escaped or OperationCanceledException)
     {
@@ -60,7 +61,7 @@ public static R Protect<R>(Func<R> body, Action cleanup)
         global::I.Runtime.Cancellation.Current = default;
         try
         {
-            cleanup();
+            await cleanup();
         }
         finally
         {
@@ -68,7 +69,7 @@ public static R Protect<R>(Func<R> body, Action cleanup)
         }
         throw;
     }
-    cleanup();
+    await cleanup();
     return result;
 }
 

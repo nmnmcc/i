@@ -12,29 +12,50 @@ open System.Globalization
 open System.Runtime.ExceptionServices
 open System.Text
 open System.Threading
+open System.Threading.Tasks
+open Microsoft.FSharp.NativeInterop
+
+// 'stackalloc' shows where the stack of the current thread is.
+#nowarn "9"
 
 /// The program cannot continue: panic, overflow, division by zero, or misuse of a continuation [5.3].
 type ProgramStoppedException(message: string) =
     inherit Exception(message)
 
-/// The signal that stops the current thread at its next wait. The tasks of 'std/tasks' have one; a region that waits
-/// observes it, so that a task that is no longer wanted ends.
+/// The signal that stops the current task at its next wait. The tasks of 'std/tasks' have one; a region that waits
+/// observes it, so that a task that is no longer wanted ends. It follows the task across its waits.
 type Cancellation private () =
-    [<ThreadStatic; DefaultValue>]
-    static val mutable private current: CancellationToken
+    static let current = AsyncLocal<CancellationToken>()
 
     static member Current
-        with get () = Cancellation.current
-        and set (value: CancellationToken) = Cancellation.current <- value
+        with get () = current.Value
+        and set (value: CancellationToken) = current.Value <- value
 
-    /// Waits for a number of milliseconds, or until the current task is cancelled.
-    static member Sleep(milliseconds: int64) =
-        if milliseconds > 0L then
-            let token = Cancellation.current
-            if token.CanBeCanceled then
-                if token.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(double milliseconds)) then
-                    token.ThrowIfCancellationRequested()
-            else Thread.Sleep(TimeSpan.FromMilliseconds(double milliseconds))
+    /// Waits for a number of milliseconds, or until the current task is cancelled. No thread is held while it waits.
+    static member Sleep(milliseconds: int64) : Task =
+        // 'Task.Delay' takes at most about 49 days at a time.
+        let longest = 1_000_000_000L
+        let token = current.Value
+        if milliseconds <= 0L then Task.CompletedTask
+        elif milliseconds <= longest then Task.Delay(TimeSpan.FromMilliseconds(double milliseconds), token)
+        else
+            task {
+                let mutable remaining = milliseconds
+                while remaining > 0L do
+                    let part = min remaining longest
+                    do! Task.Delay(TimeSpan.FromMilliseconds(double part), token)
+                    remaining <- remaining - part
+            }
+            :> Task
+
+/// The coroutine that the current task runs in, or null [5.4]. 'std/coroutines' keeps it, and a task that starts is in
+/// none. It follows the task across its waits.
+type Coroutine private () =
+    static let current = AsyncLocal<obj | null>()
+
+    static member Current
+        with get () = current.Value
+        and set (value: obj | null) = current.Value <- value
 
 /// An immutable sequence of bytes: what 'std/bytes' names 'Bytes', and what a 'byte[]' of .NET is in i. It takes one
 /// byte of memory for each byte, and a slice shares the memory of what it is a part of.
@@ -192,33 +213,403 @@ module private Arguments =
 
 /// A function value. A call passes the services of the caller, and either the arguments as one set, or, for
 /// up to three positional arguments, the arguments themselves, which avoids the set.
+///
+/// A function can wait, so a call gives a task. The methods of compiled functions are runtime-async methods of .NET: a
+/// call that does not wait runs like any other and allocates nothing, and one that waits holds no thread. The result of
+/// the task can be a 'Pending' call, which the caller makes.
 [<AbstractClass>]
 type Function() =
-    abstract Invoke: arguments: SetValue * services: Services -> obj
+    abstract Invoke: arguments: SetValue * services: Services -> Task<obj>
 
-    abstract Apply0: services: Services -> obj
+    abstract Apply0: services: Services -> Task<obj>
     default this.Apply0 services = this.Invoke(Arguments.pack [||], services)
 
-    abstract Apply1: a: obj * services: Services -> obj
+    abstract Apply1: a: obj * services: Services -> Task<obj>
     default this.Apply1(a, services) = this.Invoke(Arguments.pack [| a |], services)
 
-    abstract Apply2: a: obj * b: obj * services: Services -> obj
+    abstract Apply2: a: obj * b: obj * services: Services -> Task<obj>
     default this.Apply2(a, b, services) = this.Invoke(Arguments.pack [| a; b |], services)
 
-    abstract Apply3: a: obj * b: obj * c: obj * services: Services -> obj
+    abstract Apply3: a: obj * b: obj * c: obj * services: Services -> Task<obj>
     default this.Apply3(a, b, c, services) = this.Invoke(Arguments.pack [| a; b; c |], services)
+
+/// A call in tail position that a function leaves to its caller, so that a chain of such calls runs in bounded stack
+/// space, whatever the functions are [5.2]. The caller makes the call, with the method that 'Count' names: 0 to 3
+/// arguments in 'A', 'B', and 'C', or, if it is -1, one set in 'A'.
+[<Sealed>]
+type Pending private (target: Function, count: int, a: objnull, b: objnull, c: objnull, services: Services) =
+    member _.Target = target
+    member _.Count = count
+    member _.A = a
+    member _.B = b
+    member _.C = c
+    member _.Services = services
+
+    /// Makes the call.
+    member _.Run() : Task<obj> =
+        match count with
+        | 0 -> target.Apply0 services
+        | 1 -> target.Apply1(nonNull a, services)
+        | 2 -> target.Apply2(nonNull a, nonNull b, services)
+        | 3 -> target.Apply3(nonNull a, nonNull b, nonNull c, services)
+        | _ -> target.Invoke(nonNull a :?> SetValue, services)
+
+    // The parameters are annotated, so that no method is generic: compiled code names them.
+    static member Of0(target: Function, services: Services) = Pending(target, 0, null, null, null, services)
+
+    static member Of1(target: Function, a: obj, services: Services) = Pending(target, 1, a, null, null, services)
+
+    static member Of2(target: Function, a: obj, b: obj, services: Services) =
+        Pending(target, 2, a, b, null, services)
+
+    static member Of3(target: Function, a: obj, b: obj, c: obj, services: Services) =
+        Pending(target, 3, a, b, c, services)
+
+    static member OfSet(target: Function, arguments: SetValue, services: Services) =
+        Pending(target, -1, box arguments, null, null, services)
 
 type private Lambda(body: Func<SetValue, Services, obj>) =
     inherit Function()
-    override _.Invoke(arguments, services) = body.Invoke(arguments, services)
+    override _.Invoke(arguments, services) = Task.FromResult(body.Invoke(arguments, services))
 
 type private Constructor(shape: Shape) =
     inherit Function()
-    override _.Invoke(arguments, _) = boxed (SetValue(shape, arguments.Fields))
+    override _.Invoke(arguments, _) = Task.FromResult(boxed (SetValue(shape, arguments.Fields)))
 
 type private ArrayOfPositions() =
     inherit Function()
-    override _.Invoke(arguments, _) = boxed (Array.sub arguments.Fields 0 arguments.Shape.Positions)
+    override _.Invoke(arguments, _) =
+        Task.FromResult(boxed (Array.sub arguments.Fields 0 arguments.Shape.Positions))
+
+/// A thread of the scheduler.
+[<Sealed>]
+type private Worker() =
+    /// The address of the stack where the thread looks for work.
+    [<DefaultValue>]
+    val mutable StackBase: nativeint
+
+    /// How many pieces of work the thread has taken, and the number that the monitor saw last.
+    [<DefaultValue>]
+    val mutable Taken: int
+
+    [<DefaultValue>]
+    val mutable Seen: int
+
+    /// Whether the thread runs a piece of work.
+    [<DefaultValue>]
+    val mutable Busy: bool
+
+    /// 1 if the monitor has asked the task that runs on the thread to yield.
+    [<DefaultValue>]
+    val mutable Asked: int
+
+    /// 1 if the task did not yield, so that another thread takes its share of the processors.
+    [<DefaultValue>]
+    val mutable Stuck: int
+
+    /// The number of synchronous .NET calls that the task is inside, during which it cannot yield.
+    [<DefaultValue>]
+    val mutable Pinned: int
+
+    /// Whether the task waits for another on the thread, which another thread already stands in for.
+    [<DefaultValue>]
+    val mutable Blocked: bool
+
+    /// Whether the task has given its processor to others, and the thread waits at its gate for a turn.
+    [<DefaultValue>]
+    val mutable Parked: bool
+
+    /// How many times the thread has looked for what waits.
+    [<DefaultValue>]
+    val mutable Picks: int
+
+    /// Where the thread waits while another has its processor.
+    member val Gate = new ManualResetEventSlim(false)
+
+/// Runs i code on threads with large stacks, because recursion is the only loop. A function that waits gives its thread
+/// back, and continues later on one of these threads, so the number of functions that wait is bounded by memory only.
+///
+/// As many threads run as there are processors. A task that computes for more than a time slice while others wait is
+/// preempted, as in Go: a monitor asks it to yield, and it does so where it next enters a function. A function that
+/// can wait returns to the scheduler and continues later on any thread. One that cannot, or one deep in a recursion,
+/// which would be costly to set aside, keeps its thread and the stack on it: the thread hands its processor to what
+/// waits and sleeps until its turn comes again, so no more threads run than before. Only a task in a loop of a region
+/// cannot be asked, and then the monitor starts another thread.
+[<Sealed>]
+type Scheduler private () =
+    inherit TaskScheduler()
+
+    /// The size of the stack of each thread. Only the part that a recursion reaches takes memory.
+    static let stack = 256 * 1024 * 1024
+    /// How long a task runs before others have their turn, in milliseconds.
+    static let slice = 10
+    /// The stack that a task can have in use and still yield: setting it aside takes time in proportion.
+    static let shallow = 64n * 1024n
+    /// The most threads that are started for tasks that do not yield, and the most preempted tasks that keep one.
+    static let spare = 1000
+
+    /// The number of threads that have been asked to yield, so that the check of each function is one read.
+    [<VolatileField>]
+    static let mutable requests = 0
+
+    static let instance = Scheduler()
+
+    [<ThreadStatic; DefaultValue>]
+    static val mutable private current: Worker | null
+
+    /// The task that the thread queues next is new or preempted, and waits for its turn.
+    [<ThreadStatic; DefaultValue>]
+    static val mutable private queuesTurn: bool
+
+    /// What waits for a processor. 'woken' holds the tasks that what they waited for has woken. 'turns' holds the new
+    /// and the preempted ones, which are tasks and the gates of threads, in the order in which they arrived. The woken
+    /// go first, so that a task that mostly waits is not held up by those that compute.
+    let woken = ConcurrentQueue<obj>()
+    let turns = ConcurrentQueue<obj>()
+    let work = new SemaphoreSlim(0)
+    let processors = Environment.ProcessorCount
+    let workers = ConcurrentDictionary<Worker, unit>(HashIdentity.Reference)
+    let saturated = new AutoResetEvent false
+    let mutable count = 0
+    let mutable idle = 0
+    /// The threads that wait for a task, as a synchronous .NET signature can require. Others take their places.
+    let mutable blocked = 0
+    let mutable stuck = 0
+    /// The threads that sleep at their gates.
+    let mutable parked = 0
+    let mutable monitored = 0
+
+    /// How many threads there can be.
+    member private _.Target =
+        processors + Volatile.Read(&blocked) + Volatile.Read(&parked) + min spare (Volatile.Read(&stuck))
+
+    /// The address of the stack of the current thread.
+    static member private StackAddress() : nativeint =
+        NativePtr.toNativeInt (NativePtr.stackalloc<byte> 1)
+
+    member private x.Loop(worker: Worker) =
+        Scheduler.current <- worker
+        worker.StackBase <- Scheduler.StackAddress()
+        let mutable surplus = false
+        while not surplus do
+            Interlocked.Increment(&idle) |> ignore
+            let signaled = work.Wait 1000
+            Interlocked.Decrement(&idle) |> ignore
+            if signaled then
+                match x.Take worker with
+                | ValueSome item ->
+                    // More work waits than the threads that were idle have taken.
+                    if x.Waiting then x.Grow()
+                    match item with
+                    | :? ManualResetEventSlim as gate ->
+                        // This thread's processor goes to the one that waits at the gate.
+                        Interlocked.Decrement(&parked) |> ignore
+                        gate.Set()
+                        surplus <- x.Retire()
+                    | task ->
+                        worker.Taken <- worker.Taken + 1
+                        worker.Busy <- true
+                        x.TryExecuteTask(task :?> Task) |> ignore
+                        worker.Busy <- false
+                        x.Forgive worker
+                | ValueNone -> ()
+            else
+                // A thread that was started in place of another ends when it has nothing to do.
+                surplus <- x.Retire()
+        x.Forgive worker
+        workers.TryRemove worker |> ignore
+
+    /// Whether something waits for a processor.
+    member private _.Waiting = not (woken.IsEmpty && turns.IsEmpty)
+
+    /// What runs next. Every 61st time the woken go last, as in Go, so that they cannot keep the others out.
+    member private _.Take(worker: Worker) : obj voption =
+        worker.Picks <- worker.Picks + 1
+        let first, second = if worker.Picks % 61 = 0 then turns, woken else woken, turns
+        match first.TryDequeue() with
+        | true, item -> ValueSome item
+        | _ ->
+            match second.TryDequeue() with
+            | true, item -> ValueSome item
+            | _ -> ValueNone
+
+    /// Whether the thread is one too many, and ends.
+    member private x.Retire() : bool =
+        let present = Volatile.Read(&count)
+        present > x.Target && Interlocked.CompareExchange(&count, present - 1, present) = present
+
+    /// Gives the processor of a thread to what waits, and returns when the thread has a turn again. The stack of the
+    /// task stays on the thread, so this works at any depth and in any method.
+    member private x.Park(worker: Worker) =
+        x.Forgive worker
+        if x.Waiting && Volatile.Read(&parked) < spare then
+            let gate = worker.Gate
+            gate.Reset()
+            worker.Parked <- true
+            // Where another preempted thread is next, the processor goes straight to it, and no thread has to start.
+            let taken =
+                match turns.TryPeek() with
+                | true, (:? ManualResetEventSlim) when woken.IsEmpty ->
+                    match turns.TryDequeue() with
+                    | true, item -> ValueSome item
+                    | _ -> ValueNone
+                | _ -> ValueNone
+            match taken with
+            | ValueSome(:? ManualResetEventSlim as next) ->
+                turns.Enqueue gate
+                next.Set()
+            | _ ->
+                // What was taken instead, because another thread changed the queue meanwhile, goes back.
+                taken |> ValueOption.iter turns.Enqueue
+                Interlocked.Increment(&parked) |> ignore
+                turns.Enqueue gate
+                work.Release() |> ignore
+                x.Grow()
+            gate.Wait()
+            worker.Parked <- false
+            // A new slice begins.
+            worker.Taken <- worker.Taken + 1
+
+    /// Withdraws what the monitor asked of a thread, which has done it or has finished what it ran.
+    member private _.Forgive(worker: Worker) =
+        if Interlocked.Exchange(&worker.Asked, 0) = 1 then Interlocked.Decrement(&requests) |> ignore
+        if Interlocked.Exchange(&worker.Stuck, 0) = 1 then Interlocked.Decrement(&stuck) |> ignore
+
+    member private x.Grow() =
+        if Volatile.Read(&idle) = 0 then
+            if Interlocked.Increment(&count) <= x.Target then
+                let worker = Worker()
+                workers.TryAdd(worker, ()) |> ignore
+                let thread = Thread((fun () -> x.Loop worker), stack)
+                thread.IsBackground <- true
+                thread.Start()
+            else
+                Interlocked.Decrement(&count) |> ignore
+                // Every thread is busy while work waits.
+                if Interlocked.Exchange(&monitored, 1) = 0 then
+                    let monitor = Thread((fun () -> x.Monitor()), 0)
+                    monitor.IsBackground <- true
+                    monitor.Start()
+                saturated.Set() |> ignore
+
+    /// Preempts the tasks that keep others from running. It sleeps while no work waits.
+    member private x.Monitor() =
+        while true do
+            if not x.Waiting then saturated.WaitOne() |> ignore
+            Thread.Sleep slice
+            if x.Waiting then
+                for pair in workers do
+                    let worker = pair.Key
+                    if worker.Busy && not worker.Blocked && not worker.Parked && worker.Taken = worker.Seen then
+                        // The same work for a whole slice.
+                        if Interlocked.Exchange(&worker.Asked, 1) = 0 then Interlocked.Increment(&requests) |> ignore
+                        elif Interlocked.Exchange(&worker.Stuck, 1) = 0 then Interlocked.Increment(&stuck) |> ignore
+                    worker.Seen <- worker.Taken
+                x.Grow()
+
+    override x.QueueTask(task) =
+        if Scheduler.queuesTurn then
+            Scheduler.queuesTurn <- false
+            turns.Enqueue task
+        else
+            woken.Enqueue task
+        x.Grow()
+        work.Release() |> ignore
+
+    override x.TryExecuteTaskInline(task, wasQueued) =
+        match Scheduler.current with
+        | null -> false
+        | _ -> not wasQueued && x.TryExecuteTask task
+
+    override _.GetScheduledTasks() =
+        seq {
+            for item in Seq.append woken turns do
+                match item with
+                | :? Task as task -> yield task
+                | _ -> ()
+        }
+
+    member private x.Block(worker: Worker, task: Task) =
+        let outer = worker.Blocked
+        worker.Blocked <- true
+        Interlocked.Increment(&blocked) |> ignore
+        try
+            if x.Waiting then x.Grow()
+            task.Wait()
+        finally
+            Interlocked.Decrement(&blocked) |> ignore
+            worker.Blocked <- outer
+
+    /// Whether a task has been asked to yield. Each function asks when it starts.
+    static member Preempting = requests <> 0
+
+    /// Lets others run, if the current task has been asked to: it then continues after those that wait. It is for a
+    /// function that can wait.
+    static member Preempt() : Task =
+        match Scheduler.current with
+        | null -> Task.CompletedTask
+        | worker when worker.Asked = 0 -> Task.CompletedTask
+        // The task cannot give up the thread here, or setting a deep stack aside would take long.
+        | worker when worker.Pinned > 0 || worker.StackBase - Scheduler.StackAddress() > shallow ->
+            instance.Park worker
+            Task.CompletedTask
+        | worker ->
+            instance.Forgive worker
+            Scheduler.queuesTurn <- true
+            Task.Factory.StartNew((fun () -> ()), CancellationToken.None, TaskCreationOptions.DenyChildAttach, instance)
+
+    /// The same, for a function that cannot wait.
+    static member Relinquish() =
+        match Scheduler.current with
+        | null -> ()
+        | worker -> if worker.Asked = 1 then instance.Park worker
+
+    /// Surrounds a call that a synchronous .NET signature makes, which cannot yield.
+    static member Pin() =
+        match Scheduler.current with
+        | null -> ()
+        | worker -> worker.Pinned <- worker.Pinned + 1
+
+    static member Unpin() =
+        match Scheduler.current with
+        | null -> ()
+        | worker -> worker.Pinned <- worker.Pinned - 1
+
+    /// Starts a function as a task of its own.
+    static member Start(body: Func<Task<obj>>) : Task<obj> =
+        Scheduler.queuesTurn <- true
+        Task.Factory
+            .StartNew<Task<obj>>(body, CancellationToken.None, TaskCreationOptions.DenyChildAttach, instance)
+            .Unwrap()
+
+    /// Starts work of a region as a task of its own.
+    static member Start(body: Func<Task>) : Task =
+        Scheduler.queuesTurn <- true
+        Task.Factory
+            .StartNew<Task>(body, CancellationToken.None, TaskCreationOptions.DenyChildAttach, instance)
+            .Unwrap()
+
+    /// Calls a function from .NET code that is not part of a program, such as the compiler when it expands a macro:
+    /// on the scheduler, with the calls that the function leaves to its caller.
+    static member Complete(call: Func<Task<obj>>) : obj =
+        let whole () : Task<obj> =
+            task {
+                let! first = call.Invoke()
+                let mutable value = first
+                while (value :? Pending) do
+                    let! next = (value :?> Pending).Run()
+                    value <- next
+                return value
+            }
+        Scheduler.Start(Func<Task<obj>> whole).GetAwaiter().GetResult()
+
+    /// The result of a call for code that cannot wait, such as a callback of a synchronous .NET signature. If the
+    /// function waits, the thread waits with it, and another thread takes its place.
+    static member Wait(task: Task<obj>) : obj =
+        match Scheduler.current with
+        | null -> ()
+        | worker -> if not task.IsCompleted then instance.Block(worker, task)
+        task.GetAwaiter().GetResult()
 
 /// Builds a set that contains spread values.
 [<Sealed>]
@@ -516,10 +907,10 @@ type Conversions =
 and private DelegateFunction(target: Delegate) =
     inherit Function()
 
-    let result (value: objnull) : obj =
+    let result (value: objnull) : Task<obj> =
         match value with
-        | :? (obj[]) as items -> boxed items
-        | other -> Conversions.FromClr other
+        | :? (obj[]) as items -> Task.FromResult(boxed items)
+        | other -> Task.FromResult(Conversions.FromClr other)
 
     override _.Apply0 services =
         match target with
@@ -531,7 +922,7 @@ and private DelegateFunction(target: Delegate) =
         | :? Func<obj, obj> as f -> result (f.Invoke a)
         | :? Action<obj> as f ->
             f.Invoke a
-            Operations.Unit
+            Task.FromResult Operations.Unit
         | _ -> base.Apply1(a, services)
 
     override _.Apply2(a, b, services) =
@@ -550,7 +941,7 @@ and private DelegateFunction(target: Delegate) =
                 // A failure or a pause in the delegate must reach the code that handles it.
                 ExceptionDispatchInfo.Capture(nonNull e.InnerException).Throw()
                 null
-        if invoke.ReturnType = typeof<Void> then Operations.Unit else Conversions.FromClr result
+        Task.FromResult(if invoke.ReturnType = typeof<Void> then Operations.Unit else Conversions.FromClr result)
 
 module private Show =
     let private escape (s: string) =
@@ -653,19 +1044,13 @@ type Runtime private () =
         for place in List.truncate 10 places do eprintfn "    at %s" place
         if places.Length > 10 then eprintfn "    ... and %d more places" (places.Length - 10)
 
-    /// Runs the program on a thread with a large stack, because recursion is the only loop.
-    static member Run(body: Func<obj>) : int =
-        let mutable code = 0
-        let run () =
-            try
-                match body.Invoke() with
-                | :? int64 as n -> code <- int n
-                | _ -> ()
-            with e ->
-                Runtime.Report e
-                code <- 134
+    /// Runs the program on the scheduler, and returns its exit status.
+    static member Run(body: Func<Task<obj>>) : int =
         Console.OutputEncoding <- Encoding.UTF8
-        let thread = Thread(run, 256 * 1024 * 1024)
-        thread.Start()
-        thread.Join()
-        code
+        try
+            match Scheduler.Start(body).GetAwaiter().GetResult() with
+            | :? int64 as n -> int n
+            | _ -> 0
+        with e ->
+            Runtime.Report e
+            134

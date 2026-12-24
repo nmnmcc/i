@@ -57,6 +57,14 @@ let ``A runtime error names its places`` () =
     Assert.Contains("loop.i(6,", errors)
     Assert.Contains("loop.i(9,", errors)
 
+/// Debug information names no columns beyond 65535, which one long line can reach.
+[<Fact>]
+let ``A very long line compiles`` () =
+    let text = "main = () { print(\"" + String('a', 70000) + "\" <> show(1 + 2)) }\n"
+    let code, output, errors = Support.run (Support.compileValid [] [ Project.script "wide.i" text ])
+    Assert.Equal((0, ""), (code, errors))
+    Assert.EndsWith("a3\n", output)
+
 /// The frame of 'main' is gone when the last thing that it does is a call, so the call of 'main' has its place.
 [<Fact>]
 let ``An error in the last call of main points at main`` () =
@@ -132,10 +140,12 @@ let ``Every example is a project`` () =
             Assert.True(File.Exists(Path.Combine(project, file)), $"{project} has no {file}.")
 
 /// Copies an example project to a temporary directory and runs it, which builds it with MSBuild. A build that fails
-/// shows the errors of the compiler and runs nothing, not even what an earlier build left.
+/// shows the errors of the compiler and runs nothing, not even what an earlier build left. The name of the directory
+/// has characters that mean something to MSBuild or to a shell.
 [<Fact>]
 let ``MSBuild builds a project`` () =
-    let directory = IO.Directory.CreateTempSubdirectory "i-project-"
+    let temporary = IO.Directory.CreateTempSubdirectory "i-project-"
+    let directory = temporary.CreateSubdirectory "it's $(here); 100%, or not"
     try
         let source = Support.pathOf "examples/packages"
         for file in IO.Directory.GetFiles(source, "*", SearchOption.AllDirectories) do
@@ -160,4 +170,4 @@ let ``MSBuild builds a project`` () =
         Assert.Contains("error I0310: The name 'missing' is not defined.", errors)
         Assert.Contains("print(missing)", errors)
     finally
-        directory.Delete true
+        temporary.Delete true

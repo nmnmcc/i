@@ -7,7 +7,7 @@
 //     hello = (request : #Request) -> #Response { http.text("Hello, " <> http.path(request)) }
 //     server.listen(hello, 8080)
 //
-// Requests are answered at the same time, each on a thread of its own, and they share the services of the server.
+// Requests are answered at the same time, each as a task, and they share the services of the server.
 // 'concurrency' bounds how many, so that a burst of requests waits instead of exhausting the computer.
 // A handler that stops the program, such as with 'panic' or an overflow, fails only its own request: the server
 // answers 500, reports the error, and goes on. A handler that is waiting is cancelled when its client goes away or
@@ -43,7 +43,6 @@
 
 --- C# Microsoft.AspNetCore.App
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -65,19 +64,20 @@ using Microsoft.Extensions.Hosting;
 using I.Runtime;
 
 // Serves requests with 'answerText' or 'answerBytes' while 'body' runs, which receives the address.
-public static R Serving<R>(
+public static async ValueTask<R> Serving<R>(
     string host,
     long port,
     string certificate,
     string key,
     long concurrency,
     long connections,
-    Action<string, string, string[], string[], bool, Stream, Action<string>, Action,
+    Func<string, string, string[], string[], bool, Stream, Action<string>, Action,
         Action<long, string[], string[], string>,
         Action<long, string[], string[], Bytes>,
-        Action<long, string[], string[], Action<Action<Bytes>>>,
-        Action<long, string[], string[], Action<WebSocket>>> answer,
-    Func<string, R> body)
+        Action<long, string[], string[], Func<Func<Bytes, ValueTask>, ValueTask>>,
+        Action<long, string[], string[], Func<WebSocket, ValueTask>>,
+        ValueTask> answer,
+    Func<string, ValueTask<R>> body)
 {
     if (concurrency < 1) throw new ProgramStoppedException("server: 'concurrency' must be greater than 0.");
     if (connections < 1) throw new ProgramStoppedException("server: 'connections' must be greater than 0.");
@@ -111,11 +111,11 @@ public static R Serving<R>(
     // A client that no longer answers is found out.
     var alive = TimeSpan.FromSeconds(30);
     application.UseWebSockets(new WebSocketOptions { KeepAliveInterval = alive, KeepAliveTimeout = alive });
-    var places = new Places((int)Math.Min(concurrency, int.MaxValue));
+    var places = new SemaphoreSlim((int)Math.Min(concurrency, int.MaxValue));
     application.Run(context => Respond(context, handler, places, stopping.Token));
     try
     {
-        application.StartAsync().GetAwaiter().GetResult();
+        await application.StartAsync();
     }
     catch (IOException e)
     {
@@ -123,40 +123,23 @@ public static R Serving<R>(
     }
     try
     {
-        return body(application.Urls.First());
+        return await body(application.Urls.First());
     }
     finally
     {
         stopping.Cancel();
-        application.StopAsync().GetAwaiter().GetResult();
-        application.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        await application.StopAsync();
+        await application.DisposeAsync();
     }
 }
 
 private sealed record Handler(
-    Action<string, string, string[], string[], bool, Stream, Action<string>, Action,
+    Func<string, string, string[], string[], bool, Stream, Action<string>, Action,
         Action<long, string[], string[], string>,
         Action<long, string[], string[], Bytes>,
-        Action<long, string[], string[], Action<Action<Bytes>>>,
-        Action<long, string[], string[], Action<WebSocket>>> Answer);
-
-// How many requests are answered at the same time. A handler holds a place in 'Running' while it computes its answer.
-// An answer that stays open, in parts or over a WebSocket, gives the place back and takes one of those for open answers,
-// so that open ones never keep other requests waiting.
-private sealed class Places(int most)
-{
-    public readonly SemaphoreSlim Running = new(most);
-    private int open;
-
-    public bool TryOpen()
-    {
-        if (Interlocked.Increment(ref open) <= most) return true;
-        Interlocked.Decrement(ref open);
-        return false;
-    }
-
-    public void Closed() => Interlocked.Decrement(ref open);
-}
+        Action<long, string[], string[], Func<Func<Bytes, ValueTask>, ValueTask>>,
+        Action<long, string[], string[], Func<WebSocket, ValueTask>>,
+        ValueTask> Answer);
 
 // What a handler answers: a body, a function that writes it in parts, or a function that talks over a WebSocket.
 private readonly record struct Answered(
@@ -165,8 +148,8 @@ private readonly record struct Answered(
     string[] Values,
     ReadOnlyMemory<byte> Body,
     string Kind,
-    Action<Action<Bytes>> Parts = null,
-    Action<WebSocket> Talk = null);
+    Func<Func<Bytes, ValueTask>, ValueTask> Parts = null,
+    Func<WebSocket, ValueTask> Talk = null);
 
 // The request cannot be read further, or its body is longer than the handler may take whole. Both leave the handler as
 // a cancellation does, so that 'ensure' releases what it holds.
@@ -209,7 +192,7 @@ private sealed class Unmanaged : IHostLifetime
 
 // Waits until the program is interrupted or terminated, and calls 'ready' when a signal would end the wait. A
 // cancelled task stops waiting.
-public static void Interrupted(Action ready)
+public static async ValueTask Interrupted(Func<ValueTask> ready)
 {
     using var interrupted = CancellationTokenSource.CreateLinkedTokenSource(Cancellation.Current);
     void Stop(PosixSignalContext context)
@@ -219,12 +202,18 @@ public static void Interrupted(Action ready)
     }
     using var interrupt = PosixSignalRegistration.Create(PosixSignal.SIGINT, Stop);
     using var terminate = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Stop);
-    ready();
-    interrupted.Token.WaitHandle.WaitOne();
+    await ready();
+    try
+    {
+        await Task.Delay(System.Threading.Timeout.Infinite, interrupted.Token);
+    }
+    catch (OperationCanceledException)
+    {
+    }
     Cancellation.Current.ThrowIfCancellationRequested();
 }
 
-private static async Task Respond(HttpContext context, Handler handler, Places places, CancellationToken stopping)
+private static async Task Respond(HttpContext context, Handler handler, SemaphoreSlim places, CancellationToken stopping)
 {
     var request = context.Request;
     var target = context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget;
@@ -239,11 +228,10 @@ private static async Task Respond(HttpContext context, Handler handler, Places p
     var arrives = context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody ?? false;
     Answered response = default;
     using var wanted = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
-    var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     try
     {
         // A request that waits for a place costs no thread.
-        await places.Running.WaitAsync(wanted.Token);
+        await places.WaitAsync(wanted.Token);
     }
     catch (OperationCanceledException)
     {
@@ -251,59 +239,35 @@ private static async Task Respond(HttpContext context, Handler handler, Places p
         return;
     }
     var holds = true;
-    void Work()
+    async Task Work()
     {
         Cancellation.Current = wanted.Token;
-        try
-        {
-            handler.Answer(
-                request.Method,
-                $"{request.Scheme}://{request.Host}{target}",
-                names.ToArray(),
-                values.ToArray(),
-                arrives,
-                arrives ? request.Body : Stream.Null,
-                _ => throw new Lost(),
-                () => throw new TooLarge(),
-                (status, n, v, body) =>
-                    response = new(status, n, v, Encoding.UTF8.GetBytes(body), "text/plain; charset=utf-8"),
-                (status, n, v, body) => response = new(status, n, v, body.Memory, "application/octet-stream"),
-                (status, n, v, parts) => response = new(status, n, v, default, "application/octet-stream", parts),
-                (status, n, v, talk) => response = new(status, n, v, default, "", Talk: talk));
-            // What writes the body, or talks, runs on this thread, whose stack is as deep as that of the handler.
-            if (response.Parts != null || response.Talk != null)
-            {
-                if (places.TryOpen())
-                {
-                    places.Running.Release();
-                    holds = false;
-                    try
-                    {
-                        if (response.Parts != null) Flow(context, response, wanted.Token);
-                        else response = Accept(context, response, stopping);
-                    }
-                    finally
-                    {
-                        places.Closed();
-                    }
-                }
-                else response = Plain(context.Response, 503, "Service Unavailable");
-            }
-            answered.SetResult();
-        }
-        catch (Exception e)
-        {
-            answered.SetException(e);
-        }
-        finally
-        {
-            Cancellation.Current = default;
-        }
+        await handler.Answer(
+            request.Method,
+            $"{request.Scheme}://{request.Host}{target}",
+            names.ToArray(),
+            values.ToArray(),
+            arrives,
+            arrives ? request.Body : Stream.Null,
+            _ => throw new Lost(),
+            () => throw new TooLarge(),
+            (status, n, v, body) =>
+                response = new(status, n, v, Encoding.UTF8.GetBytes(body), "text/plain; charset=utf-8"),
+            (status, n, v, body) => response = new(status, n, v, body.Memory, "application/octet-stream"),
+            (status, n, v, parts) => response = new(status, n, v, default, "application/octet-stream", parts),
+            (status, n, v, talk) => response = new(status, n, v, default, "", Talk: talk));
+        if (response.Parts == null && response.Talk == null) return;
+        // An answer that stays open gives its place to a request whose answer is still to be computed. It holds no
+        // thread while it waits, so only the number of connections bounds how many there are.
+        places.Release();
+        holds = false;
+        if (response.Parts != null) await Flow(context, response, wanted.Token);
+        else response = await Accept(context, response, stopping);
     }
     try
     {
-        Workers.Run(Work);
-        await answered.Task;
+        // The handler runs on the threads of the program, whose stacks are deep enough for it.
+        await Scheduler.Start(Work);
         if (response.Parts != null || response.Talk != null) return;
         Prepare(context.Response, response);
     }
@@ -331,7 +295,7 @@ private static async Task Respond(HttpContext context, Handler handler, Places p
     }
     finally
     {
-        if (holds) places.Running.Release();
+        if (holds) places.Release();
     }
     if (response.Body.Length > 0 && response.Status is not (204 or 304))
     {
@@ -343,16 +307,16 @@ private static async Task Respond(HttpContext context, Handler handler, Places p
 // Turns the connection into a WebSocket and talks over it, if that is what the request asks for. The result is what is
 // left to send. A client that goes away is not a reason to cancel the function that talks, which learns of it from the
 // socket and can then finish its work.
-private static Answered Accept(HttpContext context, Answered response, CancellationToken stopping)
+private static async Task<Answered> Accept(HttpContext context, Answered response, CancellationToken stopping)
 {
     if (!context.WebSockets.IsWebSocketRequest) return Plain(context.Response, 426, "Upgrade Required");
     for (var i = 0; i < response.Names.Length; i++)
         context.Response.Headers.Append(response.Names[i], response.Values[i]);
-    using var socket = context.WebSockets.AcceptWebSocketAsync().GetAwaiter().GetResult();
+    using var socket = await context.WebSockets.AcceptWebSocketAsync();
     Cancellation.Current = stopping;
     try
     {
-        response.Talk(socket);
+        await response.Talk(socket);
     }
     catch (Exception)
     {
@@ -363,7 +327,7 @@ private static Answered Accept(HttpContext context, Answered response, Cancellat
             : WebSocketCloseStatus.InternalServerError;
         try
         {
-            socket.CloseOutputAsync(reason, null, patience.Token).GetAwaiter().GetResult();
+            await socket.CloseOutputAsync(reason, null, patience.Token);
         }
         catch (Exception e) when (e is OperationCanceledException or WebSocketException or IOException
             or ObjectDisposedException or InvalidOperationException)
@@ -384,39 +348,46 @@ private static Answered Plain(HttpResponse target, int status, string text)
 }
 
 // Sends the parts of a body as they are written. A client that no longer reads cancels the function that writes them.
-private static void Flow(HttpContext context, Answered response, CancellationToken cancellation)
+private static async Task Flow(HttpContext context, Answered response, CancellationToken cancellation)
 {
     var target = context.Response;
     Prepare(target, response);
     if (HttpMethods.IsHead(context.Request.Method) || response.Status is 204 or 304) return;
     context.Features.GetRequiredFeature<IHttpResponseBodyFeature>().DisableBuffering();
-    target.StartAsync(cancellation).GetAwaiter().GetResult();
+    await target.StartAsync(cancellation);
     // Tasks of the function can write at the same time, and it can keep what it writes with.
-    var gate = new object();
+    var gate = new SemaphoreSlim(1);
     var open = true;
     try
     {
-        response.Parts(part =>
+        await response.Parts(async part =>
         {
-            lock (gate)
+            await gate.WaitAsync(cancellation);
+            try
             {
                 if (!open) throw new ProgramStoppedException("server: the response has ended.");
                 if (part.Length == 0) return;
                 try
                 {
-                    target.Body.WriteAsync(part.Memory, cancellation).AsTask().GetAwaiter().GetResult();
-                    target.Body.FlushAsync(cancellation).GetAwaiter().GetResult();
+                    await target.Body.WriteAsync(part.Memory, cancellation);
+                    await target.Body.FlushAsync(cancellation);
                 }
                 catch (IOException)
                 {
                     throw new Lost();
                 }
             }
+            finally
+            {
+                gate.Release();
+            }
         });
     }
     finally
     {
-        lock (gate) open = false;
+        await gate.WaitAsync(CancellationToken.None);
+        open = false;
+        gate.Release();
     }
 }
 
@@ -433,56 +404,14 @@ private static void Prepare(HttpResponse target, Answered response)
         target.ContentType = response.Kind;
 }
 
-// Threads with a large stack, because recursion is the only loop. A thread waits a while for the next request before
-// it ends, and there is one for every request that is being answered, so a handler that waits holds up no other.
-private static class Workers
-{
-    private static readonly ConcurrentQueue<Action> Queue = new();
-    private static readonly SemaphoreSlim Ready = new(0);
-    private static int idle;
-
-    public static void Run(Action work)
-    {
-        // Claim a thread that waits, or start one. The work is queued only then, so that none is left behind, to be
-        // done after its request has ended, when no thread can be started.
-        while (true)
-        {
-            var waiting = Volatile.Read(ref idle);
-            if (waiting == 0)
-            {
-                new Thread(Work, 64 * 1024 * 1024) { IsBackground = true }.Start();
-                break;
-            }
-            if (Interlocked.CompareExchange(ref idle, waiting - 1, waiting) == waiting) break;
-        }
-        Queue.Enqueue(work);
-        Ready.Release();
-    }
-
-    private static void Work()
-    {
-        while (true)
-        {
-            if (!Ready.Wait(TimeSpan.FromSeconds(10)))
-            {
-                var waiting = Volatile.Read(ref idle);
-                if (waiting > 0 && Interlocked.CompareExchange(ref idle, waiting - 1, waiting) == waiting) return;
-                continue;
-            }
-            if (Queue.TryDequeue(out var work)) work();
-            Interlocked.Increment(ref idle);
-        }
-    }
-}
-
 --- i
 // Serves requests while 'body' runs, which receives the address, such as "http://127.0.0.1:51234". A port of 0 is
 // any port that is free. 'host' is an IP address or "localhost"; "0.0.0.0" is every address of the computer. A
 // 'certificate' and its 'key' make the server speak HTTPS. 'limit' is the most bytes of a request body that a handler
-// can take whole. 'concurrency' is the most requests whose answers are computed at the same time; further ones wait.
-// Answers that stay open, in parts or over a WebSocket, are counted by themselves, up to the same number, and a further
-// one is answered with 503. 'connections' is the most connections that are open at the same time; the server closes
-// further ones as they arrive, so that they cannot use up what the system lets a program hold open.
+// can take whole. 'concurrency' is the most requests whose answers are computed at the same time; further ones wait. An
+// answer that stays open, in parts or over a WebSocket, holds no thread and does not count. 'connections' is the most
+// connections that are open at the same time; the server closes further ones as they arrive, so that they cannot use up
+// what the system lets a program hold open.
 serve = [A, N, M](
 	handler     : Handler[(..N)],
 	body        : (String) <- (..M) -> A,

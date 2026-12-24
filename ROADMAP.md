@@ -25,27 +25,25 @@ The language with types as sets, inferred needs, macros, and foreign C# and F# r
 `check`, `types`, `fmt`, and `lsp`; and `std` with effects, data, concurrency, HTTP on both sides, and SQLite with
 typed queries.
 
+Waiting costs no thread, and computing does not stop others (Section 5.6 of the specification). The functions that can
+wait, which the compiler finds, are runtime-async methods of .NET 11, on a scheduler that preempts as that of Go does.
+Measured on an M5 Pro: a program with 100,000 tasks that wait on a queue runs in 0.14 s and 95 MB, of which an empty
+program takes 41 MB.
+
 ## Next
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones.
 
-### 1. Waiting costs no thread
+### 1. Structured concurrency
 
-A task is an operating system thread today, so a server holds about a thousand open connections. This is not
-acceptable. Tasks become fibers that take no thread while they wait:
+Tasks already run on few threads. What is missing is the discipline of Effect about their lives:
 
-- i functions compile to runtime-async methods of .NET 11. Measured on an M5 Pro with methods that `Reflection.Emit`
-  wrote: a million fibers that wait at a depth of four calls take 631 MB and 13 threads; a chain of 100,000 frames
-  suspends and resumes in 60 ms; an exception after a wait keeps the chain of callers; and Native AOT compiles it.
-- The cost is about 2 ns more for each call of a function that can wait. A function that provably never waits stays
-  an ordinary method.
-- These methods cannot use the `tail.` prefix, and mutual recursion in tail position grows the stack without it. A tail
-  call from a function that can wait, to another one, returns to its caller, which makes the call (a trampoline), so
-  that Section 5.3 of the specification holds as before.
-- Fibers run on a scheduler of the runtime, whose threads have large stacks, so recursion stays as deep as it is.
-- Foreign regions can return `Task`, which i awaits, and pass callbacks that return `Task`.
-- Concurrency is structured, with the semantics of Effect: scopes, interruption, finalizers in order, and no fiber
-  that outlives what started it. Coroutines need no thread either.
+- A scope owns the tasks that start in it and does not end before they have.
+- Cancellation is noticed where a function starts, as preemption is, so a task that computes can be stopped. Today it
+  stops only where it waits.
+- Finalizers run in reverse order, all of them, and their failures are kept, also when a task is cancelled or panics.
+- Channels, with a `select` over several of them.
+- A clock that tests control, which advances when every task waits.
 
 ### 2. Tests are part of the toolchain
 
@@ -56,8 +54,7 @@ acceptable. Tasks become fibers that take no thread while they wait:
 - A test says what it needs, and a test double that is missing is a compile error. Tests get a virtual clock, a seeded
   random source, and a captured console unless they ask for the real ones.
 - A failed assertion raises a failure, so that cleanup runs. Today `testing.equal` panics, which skips `ensure`.
-- Virtual time advances when every fiber waits; it is part of the scheduler. Today `clock.fixed` adds up concurrent
-  sleeps.
+- Virtual time from the scheduler. Today `clock.fixed` adds up concurrent sleeps.
 - Property tests that generate values from schemas and shrink failures; snapshots; benchmarks; coverage; filtering;
   timeouts; cached results; watch mode; and `--json` output for editors and agents.
 
@@ -93,4 +90,21 @@ of handlers to a server, and each client is a layer:
 - Checking nested type aliases takes exponential time: 0.3 s at depth 8, 7.8 s at depth 16.
 - `show` of a map or a set writes the nodes of its tree.
 - A labeled constructor that is called by position gets a weak diagnostic.
-- A failed assertion in tail position names the line of its caller, not its own.
+- `i publish` fails on ARM64 for a program with a method that has more than 256 places where it waits, because of a
+  defect of Native AOT in .NET 11. .NET 12 has the fix, and a backport to .NET 11 is
+  [requested](https://github.com/dotnet/runtime/issues/139825). The largest method of the tests has 171.
+- At most 1,000 more tasks than there are processors take turns at computing in functions that cannot wait; beyond
+  that, other tasks wait until one of them returns. Each such task holds a thread, and many of them slow down garbage
+  collection (see [the scheduler](src/I.Runtime/README.md#the-scheduler)).
+- A call of a function that can wait costs about twice as much as that of one that cannot: a naive `fib(32)` takes
+  0.27 s instead of 0.16 s when it calls a function value at its leaves. A function that takes a function can wait even
+  when the function that it is given cannot, so higher-order code pays this: the ray tracer of the examples takes 11%
+  longer with `dotnet` and 28% longer as a native executable than before functions could wait. Compiling such functions
+  twice, as Koka does, would repay it.
+- Each part of a body or of a file passes between a thread of .NET and one of i, which costs a transfer on one computer
+  dearly: 1 GiB over the loopback takes about 1 s each way, and twice the processor time of calls that hold their
+  threads. Go avoids this because its scheduler waits for the network itself.
+- `i run` checks and compiles the whole program each time: `tests/run/control.i` takes 1.3 s.
+- A native executable is larger than it need be: 4.5 MB for one line of output and 7.8 MB for
+  `tests/run/database.i`, in part for the code of each place that can wait.
+- A program whose tasks all wait for each other does not end and does not say why. Go reports such a deadlock.

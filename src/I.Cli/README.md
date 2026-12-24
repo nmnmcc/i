@@ -132,9 +132,9 @@ Measured on an Apple M5 Pro, median of 15 runs:
 
 | Program | `dotnet` | Native | Size of the native file |
 |---|---|---|---|
-| Print one line | 27 ms | 5 ms | 3.8 MB |
-| [`examples/raytracer`](../../examples/raytracer) | 406 ms | 180 ms | 4.0 MB |
-| [`tests/run/library.i`](../../tests/run/library.i) | 490 ms | 469 ms | 4.3 MB |
+| Print one line | 32 ms | 6 ms | 4.5 MB |
+| [`examples/raytracer`](../../examples/raytracer) | 472 ms | 241 ms | 4.9 MB |
+| [`tests/run/library.i`](../../tests/run/library.i) | 495 ms | 460 ms | 5.7 MB |
 
 A native executable behaves as the program that `dotnet` runs, with two exceptions:
 

@@ -63,6 +63,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using I.Runtime;
 
 // The SQLite of the system: Windows has 'winsqlite3', and other systems a 'libsqlite3'.
@@ -85,8 +86,6 @@ private static class Native
     public static extern int sqlite3_open_v2(byte[] file, out IntPtr db, int flags, IntPtr vfs);
     [DllImport("sqlite3")]
     public static extern int sqlite3_close_v2(IntPtr db);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_busy_timeout(IntPtr db, int milliseconds);
     [DllImport("sqlite3")]
     public static extern void sqlite3_interrupt(IntPtr db);
     [DllImport("sqlite3")]
@@ -141,10 +140,10 @@ private sealed class Refused(int kind, string message) : Exception(message)
     public int Kind => kind;
 }
 
-// What statements go to: a connection, or the pool that lends one for as long as it is used.
+// What statements go to: the scope of a transaction, or the pool that lends a connection for as long as it is used.
 private interface ISource
 {
-    T Use<T>(Func<Connection, T> work);
+    ValueTask<T> Use<T>(Func<Scope, ValueTask<T>> work);
 }
 
 private sealed class Pool(string file, int size) : ISource, IDisposable
@@ -152,14 +151,15 @@ private sealed class Pool(string file, int size) : ISource, IDisposable
     private readonly SemaphoreSlim free = new(size);
     private readonly ConcurrentStack<Connection> idle = new();
 
-    public T Use<T>(Func<Connection, T> work)
+    public async ValueTask<T> Use<T>(Func<Scope, ValueTask<T>> work)
     {
-        if (!free.Wait(5000, Cancellation.Current)) throw new Refused(1, "Every connection is in use.");
+        // A task that waits for a connection holds no thread.
+        if (!await free.WaitAsync(Patience, Cancellation.Current)) throw new Refused(1, "Every connection is in use.");
         Connection connection = null;
         try
         {
-            if (!idle.TryPop(out connection)) connection = new Connection(file);
-            return work(connection);
+            if (!idle.TryPop(out connection)) connection = await Connection.Open(file);
+            return await new Scope(connection, 0).Use(work);
         }
         finally
         {
@@ -174,14 +174,75 @@ private sealed class Pool(string file, int size) : ISource, IDisposable
     }
 }
 
-private sealed class Connection : ISource, IDisposable
+// A connection outside a transaction, or inside one. It does one thing at a time: a statement, or a transaction inside
+// it, so that tasks that share it cannot undo or keep the changes of one another.
+private sealed class Scope(Connection connection, int depth, Scope outer = null) : ISource
 {
-    // Tasks of a transaction share its connection, one statement at a time.
-    private readonly object gate = new();
-    private readonly IntPtr handle;
-    private int depth;
+    // The scope that the current task works in.
+    private static readonly AsyncLocal<Scope> Current = new();
+    private readonly SemaphoreSlim free = new(1);
 
-    public Connection(string file)
+    public Connection Connection => connection;
+
+    public async ValueTask<T> Use<T>(Func<Scope, ValueTask<T>> work)
+    {
+        for (var inside = Current.Value?.Outer; inside != null; inside = inside.Outer)
+            if (inside == this)
+                throw new ProgramStoppedException(
+                    "sql: the database of a transaction cannot be used inside a transaction that is inside it.");
+        await free.WaitAsync(Cancellation.Current);
+        try
+        {
+            return await work(this);
+        }
+        finally
+        {
+            free.Release();
+        }
+    }
+
+    private Scope Outer => outer;
+
+    // Runs 'body' in a transaction, or in a savepoint of the one that is open.
+    public async ValueTask Transaction(Func<object, ValueTask> body)
+    {
+        // A writer takes its place at once, so that two cannot wait for each other.
+        await connection.Script(depth == 0 ? "begin immediate" : $"savepoint i{depth}");
+        var done = false;
+        try
+        {
+            Current.Value = new Scope(connection, depth + 1, this);
+            await body(Current.Value);
+            await connection.Script(depth == 0 ? "commit" : $"release i{depth}");
+            done = true;
+        }
+        finally
+        {
+            if (!done) await Undo(depth == 0 ? "rollback" : $"rollback to i{depth}; release i{depth}");
+        }
+    }
+
+    // SQLite can have ended the transaction itself, so what undoing it says does not matter.
+    private async ValueTask Undo(string text)
+    {
+        try
+        {
+            await connection.Script(text);
+        }
+        catch (Exception e) when (e is Refused or OperationCanceledException)
+        {
+        }
+    }
+}
+
+// How long to wait for a connection, or for another writer to finish, in milliseconds.
+private const int Patience = 5000;
+
+private sealed class Connection : IDisposable
+{
+    private readonly IntPtr handle;
+
+    private Connection(string file)
     {
         // Read and write, create the file, and let every thread use the connection.
         var status = Native.sqlite3_open_v2(Encoding.UTF8.GetBytes(file + "\0"), out handle, 0x2 | 0x4 | 0x10000, IntPtr.Zero);
@@ -191,11 +252,14 @@ private sealed class Connection : ISource, IDisposable
             Native.sqlite3_close_v2(handle);
             throw new Refused(3, $"Cannot open '{file}': {reason}");
         }
-        Native.sqlite3_busy_timeout(handle, 5000);
-        Script("pragma foreign_keys = on; pragma journal_mode = wal");
     }
 
-    public T Use<T>(Func<Connection, T> work) => work(this);
+    public static async ValueTask<Connection> Open(string file)
+    {
+        var connection = new Connection(file);
+        await connection.Script("pragma foreign_keys = on; pragma journal_mode = wal");
+        return connection;
+    }
 
     public void Dispose() => Native.sqlite3_close_v2(handle);
 
@@ -216,91 +280,109 @@ private sealed class Connection : ISource, IDisposable
         return statement;
     }
 
-    private void Step(IntPtr statement)
+    // SQLite would wait for another writer on the thread. A task waits without one, and tries again. A statement that
+    // was refused because the database is busy has changed nothing.
+    private static async ValueTask<T> Retrying<T>(Func<T> work)
     {
-        var status = Native.sqlite3_step(statement);
-        while (status == 100) status = Native.sqlite3_step(statement);
-        if (status != 101) throw Refusal(status);
+        var waited = 0;
+        var pause = 1;
+        while (true)
+        {
+            try
+            {
+                return work();
+            }
+            catch (Refused e) when (e.Kind == 1 && waited < Patience)
+            {
+            }
+            await Task.Delay(pause, Cancellation.Current);
+            waited += pause;
+            pause = Math.Min(pause * 2, 50);
+        }
     }
 
     // Runs statements one after another, which take no values.
-    public void Script(string text)
+    public async ValueTask Script(string text)
     {
-        lock (gate)
+        var buffer = Marshal.StringToCoTaskMemUTF8(text);
+        try
         {
-            var buffer = Marshal.StringToCoTaskMemUTF8(text);
-            try
+            var next = buffer;
+            while (true)
             {
-                var next = buffer;
-                while (true)
+                var statement = await Retrying(() =>
                 {
-                    var statement = Prepare(next, out next);
-                    if (statement == IntPtr.Zero) return;
-                    try
+                    var prepared = Prepare(next, out var rest);
+                    if (prepared == IntPtr.Zero) return prepared;
+                    var status = Native.sqlite3_step(prepared);
+                    while (status == 100) status = Native.sqlite3_step(prepared);
+                    if (status != 101)
                     {
-                        Step(statement);
+                        var refusal = Refusal(status);
+                        Native.sqlite3_finalize(prepared);
+                        throw refusal;
                     }
-                    finally
-                    {
-                        Native.sqlite3_finalize(statement);
-                    }
-                }
+                    next = rest;
+                    return prepared;
+                });
+                if (statement == IntPtr.Zero) return;
+                Native.sqlite3_finalize(statement);
             }
-            finally
-            {
-                Marshal.FreeCoTaskMem(buffer);
-            }
+        }
+        finally
+        {
+            Marshal.FreeCoTaskMem(buffer);
         }
     }
 
     // Runs one statement with its values.
-    public (string[], object[][], long, long) Run(string text, object[] values, Func<object> nothing)
+    public ValueTask<(string[], object[][], long, long)> Run(string text, object[] values, object nothing) =>
+        Retrying(() => Once(text, values, nothing));
+
+    private (string[], object[][], long, long) Once(string text, object[] values, object nothing)
     {
-        lock (gate)
+        using var interrupt = Cancellation.Current.Register(() => Native.sqlite3_interrupt(handle));
+        var buffer = Marshal.StringToCoTaskMemUTF8(text);
+        var statement = IntPtr.Zero;
+        try
         {
-            using var interrupt = Cancellation.Current.Register(() => Native.sqlite3_interrupt(handle));
-            var buffer = Marshal.StringToCoTaskMemUTF8(text);
-            var statement = IntPtr.Zero;
-            try
+            statement = Prepare(buffer, out var tail);
+            if (statement == IntPtr.Zero) throw new Refused(3, "There is no statement.");
+            var second = Prepare(tail, out _);
+            if (second != IntPtr.Zero)
             {
-                statement = Prepare(buffer, out var tail);
-                if (statement == IntPtr.Zero) throw new Refused(3, "There is no statement.");
-                var second = Prepare(tail, out _);
-                if (second != IntPtr.Zero)
-                {
-                    Native.sqlite3_finalize(second);
-                    throw new Refused(3, "There is more than one statement. 'script' runs several.");
-                }
-                var wanted = Native.sqlite3_bind_parameter_count(statement);
-                if (wanted != values.Length)
-                    throw new Refused(3, $"The statement's parameter count is {wanted}, but the value count is {values.Length}.");
-                for (var i = 0; i < values.Length; i++)
-                {
-                    var status = Bind(statement, i + 1, values[i]);
-                    if (status != 0) throw Refusal(status);
-                }
-                var columns = new string[Native.sqlite3_column_count(statement)];
-                for (var c = 0; c < columns.Length; c++)
-                    columns[c] = Marshal.PtrToStringUTF8(Native.sqlite3_column_name(statement, c)) ?? "";
-                var before = Native.sqlite3_total_changes(handle);
-                var found = new List<object[]>();
-                while (true)
-                {
-                    var status = Native.sqlite3_step(statement);
-                    if (status == 101) break;
-                    if (status != 100) throw Refusal(status);
-                    var row = new object[columns.Length];
-                    for (var c = 0; c < row.Length; c++) row[c] = Column(statement, c, nothing);
-                    found.Add(row);
-                }
-                var changed = Native.sqlite3_total_changes(handle) == before ? 0 : Native.sqlite3_changes(handle);
-                return (columns, found.ToArray(), changed, Native.sqlite3_last_insert_rowid(handle));
+                Native.sqlite3_finalize(second);
+                throw new Refused(3, "There is more than one statement. 'script' runs several.");
             }
-            finally
+            var wanted = Native.sqlite3_bind_parameter_count(statement);
+            if (wanted != values.Length)
+                throw new Refused(3, $"The statement's parameter count is {wanted}, but the value count is {values.Length}.");
+            for (var i = 0; i < values.Length; i++)
             {
-                Native.sqlite3_finalize(statement);
-                Marshal.FreeCoTaskMem(buffer);
+                var status = Bind(statement, i + 1, values[i]);
+                if (status != 0) throw Refusal(status);
             }
+            var columns = new string[Native.sqlite3_column_count(statement)];
+            for (var c = 0; c < columns.Length; c++)
+                columns[c] = Marshal.PtrToStringUTF8(Native.sqlite3_column_name(statement, c)) ?? "";
+            var before = Native.sqlite3_total_changes(handle);
+            var found = new List<object[]>();
+            while (true)
+            {
+                var status = Native.sqlite3_step(statement);
+                if (status == 101) break;
+                if (status != 100) throw Refusal(status);
+                var row = new object[columns.Length];
+                for (var c = 0; c < row.Length; c++) row[c] = Column(statement, c, nothing);
+                found.Add(row);
+            }
+            var changed = Native.sqlite3_total_changes(handle) == before ? 0 : Native.sqlite3_changes(handle);
+            return (columns, found.ToArray(), changed, Native.sqlite3_last_insert_rowid(handle));
+        }
+        finally
+        {
+            Native.sqlite3_finalize(statement);
+            Marshal.FreeCoTaskMem(buffer);
         }
     }
 
@@ -326,7 +408,7 @@ private sealed class Connection : ISource, IDisposable
         }
     }
 
-    private static object Column(IntPtr statement, int column, Func<object> nothing)
+    private static object Column(IntPtr statement, int column, object nothing)
     {
         switch (Native.sqlite3_column_type(statement, column))
         {
@@ -343,109 +425,81 @@ private sealed class Connection : ISource, IDisposable
                 if (copy.Length > 0) Marshal.Copy(data, copy, 0, copy.Length);
                 return Bytes.Own(copy);
             default:
-                return nothing();
+                return nothing;
         }
     }
 
-    // Runs 'body' in a transaction, or in a savepoint of the one that is open.
-    public void Transaction(Action<object> body)
-    {
-        var outer = depth;
-        // A writer takes its place at once, so that two cannot wait for each other.
-        Script(outer == 0 ? "begin immediate" : $"savepoint i{outer}");
-        depth = outer + 1;
-        var done = false;
-        try
-        {
-            body(this);
-            Script(outer == 0 ? "commit" : $"release i{outer}");
-            done = true;
-        }
-        finally
-        {
-            depth = outer;
-            if (!done) Undo(outer == 0 ? "rollback" : $"rollback to i{outer}; release i{outer}");
-        }
-    }
-
-    // SQLite can have ended the transaction itself, so what undoing it says does not matter.
-    private void Undo(string text)
-    {
-        try
-        {
-            Script(text);
-        }
-        catch (Exception e) when (e is Refused or OperationCanceledException)
-        {
-        }
-    }
 }
 
-public static void Opened(string file, long connections, Action<object> body, Action<long, string> failed)
+public static async ValueTask Opened(
+    string file, long connections, Func<object, ValueTask> body, Func<long, string, ValueTask> failed)
 {
     if (connections < 1) throw new ProgramStoppedException("sql.open: 'connections' must be greater than 0.");
     using var pool = new Pool(file, (int)Math.Min(connections, 1000));
+    Refused refused = null;
     try
     {
         // A file that cannot be opened is refused before the function runs.
-        pool.Use(_ => 0);
+        await pool.Use(_ => ValueTask.FromResult(0));
     }
     catch (Refused e)
     {
-        failed(e.Kind, e.Message);
+        refused = e;
     }
-    body(pool);
+    if (refused != null) await failed(refused.Kind, refused.Message);
+    await body(pool);
 }
 
-public static R RunOn<R>(
+public static async ValueTask<R> RunOn<R>(
     object source,
     string text,
     object[] values,
-    Func<object> nothing,
-    Func<string[], object[][], long, long, R> done,
-    Func<long, string, R> failed)
+    Func<ValueTask<object>> nothing,
+    Func<string[], object[][], long, long, ValueTask<R>> done,
+    Func<long, string, ValueTask<R>> failed)
 {
     (string[] Columns, object[][] Rows, long Changed, long Id) answer;
+    var none = await nothing();
     try
     {
-        answer = ((ISource)source).Use(connection => connection.Run(text, values, nothing));
+        answer = await ((ISource)source).Use(scope => scope.Connection.Run(text, values, none));
     }
     catch (Refused e)
     {
-        return failed(e.Kind, e.Message);
+        return await failed(e.Kind, e.Message);
     }
-    return done(answer.Columns, answer.Rows, answer.Changed, answer.Id);
+    return await done(answer.Columns, answer.Rows, answer.Changed, answer.Id);
 }
 
-public static void ScriptOn(object source, string text, Action<long, string> failed)
+public static async ValueTask ScriptOn(object source, string text, Func<long, string, ValueTask> failed)
 {
     try
     {
-        ((ISource)source).Use(connection =>
+        await ((ISource)source).Use(async scope =>
         {
-            connection.Script(text);
+            await scope.Connection.Script(text);
             return 0;
         });
     }
     catch (Refused e)
     {
-        failed(e.Kind, e.Message);
+        await failed(e.Kind, e.Message);
     }
 }
 
-public static void Transact(object source, Action<object> body, Action<long, string> failed)
+public static async ValueTask Transact(object source, Func<object, ValueTask> body, Func<long, string, ValueTask> failed)
 {
     try
     {
-        ((ISource)source).Use(connection =>
+        await ((ISource)source).Use(async scope =>
         {
-            connection.Transaction(body);
+            await scope.Transaction(body);
             return 0;
         });
     }
     catch (Refused e)
     {
-        failed(e.Kind, e.Message);
+        await failed(e.Kind, e.Message);
     }
 }
 
