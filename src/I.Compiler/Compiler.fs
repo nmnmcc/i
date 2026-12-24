@@ -512,7 +512,8 @@ let private entry (program: Program) (scope: Env) (checker: Checker) : Expr =
         | Some(r, need) when need.Variables.IsEmpty && algebra.Fits(r, Union [ unitType; tInt ]) ->
             match need.Services |> List.tryFind (fun (service, _) -> not (List.exists (fst >> (=) service) host)) with
             | Some(_, service) ->
-                let offered = host |> List.map (fun (service, _) -> $"#{service.Name}") |> String.concat ", "
+                // The name of a nominal type starts with '#' already.
+                let offered = host |> List.map (fun (service, _) -> service.Name) |> String.concat ", "
                 fail $"'main' cannot need {algebra.Show service}. The host provides only {offered}."
             | None -> ()
         | _ -> fail $"'main' must have the type () -> () or () -> Int, but it is {algebra.Show t}."

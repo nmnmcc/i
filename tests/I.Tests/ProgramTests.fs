@@ -66,6 +66,17 @@ let ``An error in the last call of main points at main`` () =
     Assert.Contains("tail.i(5,", errors)
     Assert.DoesNotContain("tail.i(3,", errors)
 
+[<Fact>]
+let ``The entry point is told which services the host provides`` () =
+    let text = "#Timer = (now = () -> Int)\nmain = () <- (timer : #Timer) { _ = timer.now(); () }\n"
+    try
+        Support.compileValid [] [ Compiler.script "entry.i" text ] |> ignore
+        Assert.Fail "The program compiled."
+    with CompileError(_, message, _) ->
+        Assert.StartsWith("'main' cannot need #Timer. The host provides only #", message)
+        Assert.Contains("#Console", message)
+        Assert.DoesNotContain("##", message)
+
 /// A service manager signals the process that it started, which must therefore be the one that runs the program.
 [<Fact>]
 let ``A signal to 'i run' reaches the program of a project`` () =
