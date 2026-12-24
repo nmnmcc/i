@@ -310,8 +310,11 @@ type private Emitter
                 |> List.filter (algebra.IsEmpty >> not)
                 // A .NET type can hold values of other representations, so it is tried first.
                 |> List.sortBy (function Foreign _ -> 0 | _ -> 1)
-            let unknown = members |> List.contains Top
-            // Nothing is known about a value of type 'Any', so it is looked for in each representation of u.
+            // Nothing is known about a value of type 'Any', or of a type parameter that is narrowed to a testable type.
+            let unknown =
+                members |> List.contains Top
+                || (algebra.IsTestable u && members |> List.exists (function TVar _ -> true | _ -> false))
+            // Such a value is looked for in each representation of u.
             let source =
                 if not unknown then members
                 else
@@ -326,7 +329,7 @@ type private Emitter
                           | Constant value -> yield Atom(baseOf value)
                           | _ -> () ]
                     |> List.distinct
-            // A value of a type parameter is opaque. The checker requires that it belongs to u.
+            // Where u is not testable, the checker requires that a value of a type parameter belongs to it.
             if unknown && target |> List.contains Top then answer true
             elif source |> List.exists (function TVar _ -> true | _ -> false) then answer true
             else

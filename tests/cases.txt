@@ -453,6 +453,20 @@ f : (Any) -> Int = (c : #Consumer[Int]) { 1 } & (_) { 0 }
 == 4.8 err=4.5 A function that a value holds cannot be given a type
 #Consumer = [A]((A) -> Int)
 f = (x : Any) { x |> (#Consumer(g)) { g(1) } & (_) { 0 } }
+== 4.8 ok A value of a type parameter is told apart by a testable type
+#Broken = (reason = String)
+#Missing = (id = Int)
+// Handles one kind of value, and passes the others on with their type.
+narrow = [E](x : E | #Broken) -> String | E { x |> (b : #Broken) { b.reason } & (other) { other } }
+kind = [A](a : A) { a |> (n : Int) { "int" } & (s : String) { "string" } & (_) { "other" } }
+check = (value : Bool, label : String) { value |> (#True()) { () } & (#False()) { panic(label) } }
+main = () {
+	check(narrow[#Missing](#Broken(reason = "b")) |> (s : String) { #True() } & (_) { #False() }, "broken")
+	narrow[#Missing](#Missing(id = 1)) |> (m : #Missing) { check(m.id == 1, "missing") } & (_ : String) { panic("narrowed") }
+	check(kind(1) == "int", "int")
+	check(kind("s") == "string", "string")
+	check(kind(#Broken(reason = "x")) == "other", "other")
+}
 == 4.8 err A type parameter cannot be tested at run time
 f = [A](a : A, x : Any) { x |> (b : A) { b } & (_) { a } }
 == 4.2 ok A set on the right side creates a new type; any other right side is an alias

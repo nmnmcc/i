@@ -525,8 +525,8 @@ branches, and their needs are combined. A binding `p = e` is checked as if it ha
 When pattern `p` matches type `T`, its names receive these types:
 
 - `x`: `T`. `x : U`: `U`, but every member of `T` MUST fit `U` or be separable from it; otherwise the two cannot be
-  told apart at run time. A member `Any` or a base type can also be narrowed to a testable `U`, which is defined
-  below, such as `String` to `"yes" | "no"`. This applies
+  told apart at run time. A member that is `Any`, a base type, or a type parameter can also be narrowed to a testable
+  `U`, which is defined below, such as `String` to `"yes" | "no"`, or `E` to a type of errors. This applies
   to every value that reaches the pattern: in a function with several branches, that is the inputs of all the
   branches, without what earlier branches take.
 - `C(...)`, `(...)`: take the members of `T` that may match, place their keys by Section 4.16, and match each

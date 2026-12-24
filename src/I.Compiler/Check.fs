@@ -736,8 +736,9 @@ type Checker(algebra: Algebra, facts: Facts) =
                   | Literal l -> if m <> Constant l then yield m
                   | Annotated(_, u) ->
                       if not (algebra.Fits(m, u)) then
-                          // A value of 'Any' or of a base type shows at run time whether it has a testable type.
-                          let known = m = Top || (match m with Atom _ -> true | _ -> false)
+                          // A value of 'Any', of a base type, or of a type parameter shows at run time whether it has a
+                          // testable type.
+                          let known = m = Top || (match m with Atom _ | TVar _ -> true | _ -> false)
                           if algebra.Meets(m, u) && not (known && algebra.IsTestable u) then
                               fail "4.8" p.Pos $"Whether {show m} is {show u} cannot be determined at run time."
                           yield m
