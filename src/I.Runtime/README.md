@@ -142,7 +142,7 @@ tasks fill a queue that five others empty, and `tree` starts ten tasks that each
 
 | | start | hand over | share | tree |
 |---|---|---|---|---|
-| i | 220 | 700 | 445 | 513 |
+| i | 220 | 580 | 415 | 423 |
 | ZIO 2.1.22 on JDK 25 | 315 | 705 | 136 | 50 |
 | Go 1.27.4 | 178 | 158 | 32 | 115 |
 
@@ -153,6 +153,10 @@ and [Effect](https://github.com/Effect-TS/effect), because .NET already uses the
 whether it has been cancelled, and it is the .NET `SynchronizationContext` of its code. Wherever that code waits, .NET
 asks the context how to continue, so the rest runs as part of the same fiber, on the processor of whoever woke it.
 Nothing goes through the thread pool of .NET, and a region finds the task that it is part of in `Fiber.Current`.
+
+Tasks that must take turns, such as those that change one variable, use `Permits`. A `SemaphoreSlim` of .NET does the
+same, but continues who waited by way of the thread pool: ten tasks that change one `#State` then need 3,660 ns for each
+change instead of 350.
 
 How tasks belong together is not the business of the runtime: [`std/tasks`](../../pkgs/std/src/tasks.i) starts fibers,
 cancels them, and waits for them to end, with what any package can use.

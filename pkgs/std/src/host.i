@@ -32,18 +32,88 @@ using System.Threading;
 using System.Threading.Tasks;
 using I.Runtime;
 
-public static void Write(string text) => global::System.Console.Out.Write(text);
+public static ValueTask Write(string text) => Write(global::System.Console.Out, text);
 
-public static void WriteError(string text) => global::System.Console.Error.Write(text);
+public static ValueTask WriteError(string text) => Write(global::System.Console.Error, text);
+
+// As in Go, the tasks that write take turns, so at most one thread waits for whoever reads. Both streams have the same
+// turn, because .NET writes to one of them at a time.
+private static readonly Permits writing = new(1);
+
+private static async ValueTask Write(TextWriter stream, string text)
+{
+    await writing.Take();
+    try
+    {
+        stream.Write(text);
+    }
+    finally
+    {
+        writing.Give();
+    }
+}
 
 public static async ValueTask<R> Line<R>(Func<string, ValueTask<R>> some, Func<ValueTask<R>> none)
 {
-    // Reading standard input blocks its thread, so it has one of its own.
-    var line = await Task.Run(global::System.Console.In.ReadLine);
+    var line = await Input.Take(true);
     return line == null ? await none() : await some(line);
 }
 
-public static Task<string> ReadToEnd() => Task.Run(global::System.Console.In.ReadToEnd);
+public static async ValueTask<string> ReadToEnd() => await Input.Take(false) ?? "";
+
+// Standard input. Reading it blocks a thread, so one task reads at a time, on a thread that is not of the scheduler. A
+// task that is cancelled stops waiting, and what arrives later is for the next one that asks.
+private static class Input
+{
+    private static readonly Permits turn = new(1);
+    private static readonly StreamReader stream =
+        new(global::System.Console.OpenStandardInput(), global::System.Console.InputEncoding, false);
+    private static char[] buffer = new char[4096];
+    private static int start, end;
+    private static Task<int> reading;
+
+    // The next line or all that is left, or null at the end.
+    public static async ValueTask<string> Take(bool line)
+    {
+        await turn.Take();
+        try
+        {
+            var searched = 0;
+            while (true)
+            {
+                var at = line ? Array.IndexOf(buffer, '\n', start + searched, end - start - searched) : -1;
+                searched = end - start;
+                if (at < 0 && await More()) continue;
+                if (start == end) return null;
+                var stop = at < 0 ? end : at;
+                var text = new string(buffer, start, stop - start);
+                start = at < 0 ? end : at + 1;
+                return line && text.EndsWith('\r') ? text[..^1] : text;
+            }
+        }
+        finally
+        {
+            turn.Give();
+        }
+    }
+
+    // Waits for more of the input, and says whether there was any.
+    private static async ValueTask<bool> More()
+    {
+        if (reading == null)
+        {
+            Array.Copy(buffer, start, buffer, 0, end - start);
+            end -= start;
+            start = 0;
+            if (end == buffer.Length) Array.Resize(ref buffer, 2 * end);
+            reading = Task.Run(() => stream.Read(buffer, end, buffer.Length - end));
+        }
+        var count = await reading.WaitAsync(Fiber.Cancellation);
+        reading = null;
+        end += count;
+        return count > 0;
+    }
+}
 
 // An operation on a file either succeeds or says what kind of failure stopped it: 0 for a path that does not exist,
 // 1 for one that may not be accessed, and 2 for anything else.

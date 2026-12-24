@@ -393,6 +393,76 @@ main = () {
         directory.Delete true
 
 /// ASP.NET takes the signals of a program that hosts it unless it is told not to.
+/// Runs a program whose input, output, and errors 'talk' reads and writes.
+let private talking (program: string) (talk: Diagnostics.Process -> unit) =
+    let image = Support.compileValid [] [ Project.script "talking.i" program ]
+    let directory = Directory.CreateTempSubdirectory "i-console-test-"
+    try
+        let path = Compiler.write directory.FullName Verifier.AssemblyName image []
+        let start =
+            Diagnostics.ProcessStartInfo(
+                "dotnet", [ path ],
+                RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true)
+        use running = nonNull (Diagnostics.Process.Start start)
+        // A program that waits for itself would otherwise keep the tests waiting forever.
+        use _ = new Threading.Timer((fun _ -> running.Kill()), null, 60000, Threading.Timeout.Infinite)
+        talk running
+        running.WaitForExit()
+        Assert.Equal(0, running.ExitCode)
+    finally
+        directory.Delete true
+
+/// As in Go, the tasks that write take turns, and only the one whose turn it is holds a thread.
+[<Fact>]
+let ``Tasks that write hold no threads while nobody reads`` () =
+    let program =
+        """
+(
+	std/strings,
+)
+
+main = () {
+	line = strings.join(arrays.repeat("x", 2000), "")
+	_ = tasks.replicate(300, () { print(line) })
+	()
+}
+"""
+    talking program (fun running ->
+        // The pipe is full again soon after the first line.
+        let line = String('x', 2000)
+        Assert.Equal(line, running.StandardOutput.ReadLine())
+        Threading.Thread.Sleep 1500
+        running.Refresh()
+        let threads = running.Threads.Count
+        Assert.True(threads < 150, $"{threads} threads")
+        let lines = running.StandardOutput.ReadToEnd().Split '\n'
+        Assert.Equal(300, lines.Length)
+        Assert.All(Array.take 299 lines, fun other -> Assert.Equal(line, other)))
+
+/// What arrives after a task has stopped waiting for it is for the next one that asks.
+[<Fact>]
+let ``A task that waits for input can be cancelled, and no input is lost`` () =
+    let program =
+        """
+main = () {
+	print(show(tasks.timeout(time.milliseconds(50), console.read_line)))
+	print(show(tasks.timeout(time.milliseconds(50), console.read_all)))
+	console.print_error("asking")
+	print(show(console.read_line()))
+	print(show(console.read_line()))
+	print(show(console.read_all()))
+	print(show(console.read_line()))
+	print(show(console.read_all()))
+}
+"""
+    talking program (fun running ->
+        Assert.Equal("asking", running.StandardError.ReadLine())
+        running.StandardInput.Write("first\r\n\nthird\nfourth")
+        running.StandardInput.Close()
+        Assert.Equal(
+            "#None()\n#None()\n#Some(\"first\")\n#Some(\"\")\n\"third\\nfourth\"\n#None()\n\"\"\n",
+            running.StandardOutput.ReadToEnd()))
+
 [<Fact>]
 let ``A signal ends a program while it serves`` () =
     if not (OperatingSystem.IsWindows()) then

@@ -26,6 +26,7 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
+using I.Runtime;
 
 // 'put' and 'update' exclude each other, so no change is lost when tasks share the variable. A value of i is a
 // reference or a number of at most 64 bits, which .NET reads in one step, so reading takes no lock. A task that waits
@@ -39,7 +40,7 @@ public static ValueTask<R> Cell<T, R>(
 
 private sealed class Variable<T>
 {
-    private readonly SemaphoreSlim free = new(1);
+    private readonly Permits free = new(1);
     // Whether the current task is inside a change of this variable.
     private readonly AsyncLocal<bool> held = new();
     public T Value;
@@ -51,15 +52,15 @@ private sealed class Variable<T>
             Value = next;
             return;
         }
-        await free.WaitAsync();
+        await free.Take();
         Value = next;
-        free.Release();
+        free.Give();
     }
 
     public async ValueTask<T> Update(Func<T, ValueTask<T>> change)
     {
         if (held.Value) return Value = await change(Value);
-        await free.WaitAsync();
+        await free.Take();
         try
         {
             held.Value = true;
@@ -68,7 +69,7 @@ private sealed class Variable<T>
         finally
         {
             held.Value = false;
-            free.Release();
+            free.Give();
         }
     }
 }

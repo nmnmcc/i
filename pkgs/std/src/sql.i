@@ -148,13 +148,25 @@ private interface ISource
 
 private sealed class Pool(string file, int size) : ISource, IDisposable
 {
-    private readonly SemaphoreSlim free = new(size);
+    private readonly Permits free = new(size);
     private readonly ConcurrentStack<Connection> idle = new();
 
     public async ValueTask<T> Use<T>(Func<Scope, ValueTask<T>> work)
     {
         // A task that waits for a connection holds no thread.
-        if (!await free.WaitAsync(Patience, Fiber.Cancellation)) throw new Refused(1, "Every connection is in use.");
+        if (!free.TryTake())
+        {
+            using var patience = CancellationTokenSource.CreateLinkedTokenSource(Fiber.Cancellation);
+            patience.CancelAfter(Patience);
+            try
+            {
+                await free.Take(patience.Token);
+            }
+            catch (OperationCanceledException) when (!Fiber.Cancellation.IsCancellationRequested)
+            {
+                throw new Refused(1, "Every connection is in use.");
+            }
+        }
         Connection connection = null;
         try
         {
@@ -164,7 +176,7 @@ private sealed class Pool(string file, int size) : ISource, IDisposable
         finally
         {
             if (connection != null) idle.Push(connection);
-            free.Release();
+            free.Give();
         }
     }
 
@@ -180,7 +192,7 @@ private sealed class Scope(Connection connection, int depth, Scope outer = null)
 {
     // The scope that the current task works in.
     private static readonly AsyncLocal<Scope> Current = new();
-    private readonly SemaphoreSlim free = new(1);
+    private readonly Permits free = new(1);
 
     public Connection Connection => connection;
 
@@ -190,14 +202,14 @@ private sealed class Scope(Connection connection, int depth, Scope outer = null)
             if (inside == this)
                 throw new ProgramStoppedException(
                     "sql: the database of a transaction cannot be used inside a transaction that is inside it.");
-        await free.WaitAsync(Fiber.Cancellation);
+        await free.Take();
         try
         {
             return await work(this);
         }
         finally
         {
-            free.Release();
+            free.Give();
         }
     }
 

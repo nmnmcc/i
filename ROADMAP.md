@@ -104,7 +104,8 @@ of handlers to a server, and each client is a layer:
   [the numbers](src/I.Runtime/README.md#the-scheduler)). A program that starts very many small tasks spends most of its
   time in garbage collection: with 64 MB for the youngest generation (`DOTNET_GCgen0size=0x4000000`), 100,000 tasks in
   a tree take 135 ns each instead of 504.
-- Writing to standard output or standard error holds a thread while nobody reads what is written.
+- While nobody reads standard output, nothing can be written to standard error either, because .NET writes to one of them
+  at a time on Linux and macOS. A task that is in the middle of writing is cancelled when that has ended, as in Go.
 - Each part of a body or of a file passes between a thread of .NET and one of i, which costs a transfer on one computer
   dearly: 1 GiB over the loopback takes about 1 s each way, and twice the processor time of calls that hold their
   threads. Go avoids this because its scheduler waits for the network itself.

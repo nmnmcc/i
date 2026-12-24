@@ -111,7 +111,7 @@ public static async ValueTask<R> Serving<R>(
     // A client that no longer answers is found out.
     var alive = TimeSpan.FromSeconds(30);
     application.UseWebSockets(new WebSocketOptions { KeepAliveInterval = alive, KeepAliveTimeout = alive });
-    var places = new SemaphoreSlim((int)Math.Min(concurrency, int.MaxValue));
+    var places = new Permits((int)Math.Min(concurrency, int.MaxValue));
     application.Run(context => Respond(context, handler, places, stopping.Token));
     try
     {
@@ -213,7 +213,7 @@ public static async ValueTask Interrupted(Func<ValueTask> ready)
     Fiber.Cancellation.ThrowIfCancellationRequested();
 }
 
-private static async Task Respond(HttpContext context, Handler handler, SemaphoreSlim places, CancellationToken stopping)
+private static async Task Respond(HttpContext context, Handler handler, Permits places, CancellationToken stopping)
 {
     var request = context.Request;
     var target = context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget;
@@ -231,7 +231,7 @@ private static async Task Respond(HttpContext context, Handler handler, Semaphor
     try
     {
         // A request that waits for a place costs no thread.
-        await places.WaitAsync(wanted.Token);
+        await places.Take(wanted.Token);
     }
     catch (OperationCanceledException)
     {
@@ -259,7 +259,7 @@ private static async Task Respond(HttpContext context, Handler handler, Semaphor
         if (response.Parts == null && response.Talk == null) return;
         // An answer that stays open gives its place to a request whose answer is still to be computed. It holds no
         // thread while it waits, so only the number of connections bounds how many there are.
-        places.Release();
+        places.Give();
         holds = false;
         if (response.Parts != null) await Flow(context, response, wanted.Token);
         else response = await Accept(context, response, gone, stopping);
@@ -300,7 +300,7 @@ private static async Task Respond(HttpContext context, Handler handler, Semaphor
     finally
     {
         gone.Dispose();
-        if (holds) places.Release();
+        if (holds) places.Give();
     }
     if (response.Body.Length > 0 && response.Status is not (204 or 304))
     {
@@ -362,13 +362,13 @@ private static async Task Flow(HttpContext context, Answered response, Cancellat
     context.Features.GetRequiredFeature<IHttpResponseBodyFeature>().DisableBuffering();
     await target.StartAsync(cancellation);
     // Tasks of the function can write at the same time, and it can keep what it writes with.
-    var gate = new SemaphoreSlim(1);
+    var gate = new Permits(1);
     var open = true;
     try
     {
         await response.Parts(async part =>
         {
-            await gate.WaitAsync(cancellation);
+            await gate.Take(cancellation);
             try
             {
                 if (!open) throw new ProgramStoppedException("server: the response has ended.");
@@ -385,15 +385,15 @@ private static async Task Flow(HttpContext context, Answered response, Cancellat
             }
             finally
             {
-                gate.Release();
+                gate.Give();
             }
         });
     }
     finally
     {
-        await gate.WaitAsync(CancellationToken.None);
+        await gate.Take(CancellationToken.None);
         open = false;
-        gate.Release();
+        gate.Give();
     }
 }
 

@@ -401,14 +401,14 @@ public static ValueTask<R> Incoming<R>(
 private sealed class Arriving(Stream source, long limit, Func<string, ValueTask> lost, Func<ValueTask> oversized)
 {
     // Tasks of a handler share the body.
-    private readonly SemaphoreSlim free = new(1);
+    private readonly global::I.Runtime.Permits free = new(1);
     private Bytes kept;
     private bool taken;
 
     public async ValueTask Each(Func<Bytes, ValueTask> consume)
     {
         Bytes known;
-        await free.WaitAsync(global::I.Runtime.Fiber.Cancellation);
+        await free.Take();
         try
         {
             known = kept;
@@ -416,7 +416,7 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
         }
         finally
         {
-            free.Release();
+            free.Give();
         }
         if (known != null)
         {
@@ -430,7 +430,7 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
 
     public async ValueTask<Bytes> Whole()
     {
-        await free.WaitAsync(global::I.Runtime.Fiber.Cancellation);
+        await free.Take();
         try
         {
             if (kept != null) return kept;
@@ -446,7 +446,7 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
         }
         finally
         {
-            free.Release();
+            free.Give();
         }
     }
 
@@ -501,7 +501,7 @@ private sealed class Link
 {
     private readonly WebSocket socket;
     private readonly long limit;
-    private readonly SemaphoreSlim sending = new(1);
+    private readonly global::I.Runtime.Permits sending = new(1);
     private readonly Channel<(WebSocketMessageType Kind, byte[] Content)> arrived =
         Channel.CreateBounded<(WebSocketMessageType, byte[])>(1);
 
@@ -514,7 +514,7 @@ private sealed class Link
 
     public async ValueTask Send(ReadOnlyMemory<byte> data, WebSocketMessageType kind)
     {
-        await sending.WaitAsync(global::I.Runtime.Fiber.Cancellation);
+        await sending.Take();
         try
         {
             // A message that is sent after the connection has closed is lost.
@@ -526,7 +526,7 @@ private sealed class Link
         }
         finally
         {
-            sending.Release();
+            sending.Give();
         }
     }
 
@@ -567,7 +567,7 @@ private sealed class Link
 
     private async Task SendClose(WebSocketCloseStatus status, CancellationToken cancellation)
     {
-        await sending.WaitAsync(cancellation).ConfigureAwait(false);
+        await sending.Take(cancellation).ConfigureAwait(false);
         try
         {
             if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
@@ -575,7 +575,7 @@ private sealed class Link
         }
         finally
         {
-            sending.Release();
+            sending.Give();
         }
     }
 

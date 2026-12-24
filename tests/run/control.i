@@ -101,6 +101,19 @@ cancelled = () {
 			})
 		})))
 	})
+	// So can a task that waits for its turn to change a state, which then is still free for the others.
+	_ = states.run(0, () <- (count : #State[Int], timer : #Clock) {
+		slowly = (n : Int) -> Int {
+			timer.sleep(2)
+			n + 1
+		}
+		changes = tasks.all(arrays.init(100, (_ : Int) -> () -> Option[Int] {
+			() { tasks.timeout(briefly, () { count.update(slowly) }) }
+		}))
+		done = arrays.length(arrays.filter(changes, (change : Option[Int]) { options.is_some(change) }))
+		testing.equal((done < 100, count.update((n : Int) -> Int { n + 1 }) > done), (#True(), #True()))
+	})
+	()
 }
 
 shared_state = () {

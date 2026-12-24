@@ -301,8 +301,9 @@ type internal Processor() =
             match Volatile.Read(&x.Next) with
             | null -> null
             | next when evenNext ->
-                // The task that woke it is most likely about to wait, and its own processor is the best place for it.
-                Thread.SpinWait 30
+                // The task that woke it is most likely about to wait, and its own processor is the best place for it. As
+                // in Go, it has 3 microseconds for that.
+                Thread.SpinWait 90
                 if obj.ReferenceEquals(Interlocked.CompareExchange(&x.Next, null, next), next) then next else null
             | _ -> null
 
@@ -927,6 +928,62 @@ and [<Sealed>] Scheduler private () =
         | null -> ()
         | worker -> if not task.IsCompleted then instance.Block(worker, task)
         task.GetAwaiter().GetResult()
+
+/// Permits to do what only so many tasks can do at a time, such as to change a variable that they share. A task that waits
+/// for a permit holds no thread, and the one that has waited longest gets the next. It continues on the processor of
+/// the task that gives the permit back, whereas a semaphore of .NET would send it through the thread pool.
+[<Sealed>]
+type Permits(count: int) =
+    /// Those that wait, in order, which is also the lock.
+    let waiting = LinkedList<TaskCompletionSource>()
+    let mutable free = count
+
+    /// Whether there was a permit, which the caller now has.
+    member _.TryTake() : bool =
+        lock waiting (fun () ->
+            let found = free > 0
+            if found then free <- free - 1
+            found)
+
+    /// Waits for a permit until the current task is cancelled.
+    member x.Take() : ValueTask = x.Take Fiber.Cancellation
+
+    member _.Take(cancellation: CancellationToken) : ValueTask =
+        let queue () : LinkedListNode<TaskCompletionSource> | null =
+            if free > 0 then
+                free <- free - 1
+                null
+            else
+                // Code that is not part of a task would otherwise continue inside 'Give'.
+                let options =
+                    if isNull Fiber.Current then TaskCreationOptions.RunContinuationsAsynchronously
+                    else TaskCreationOptions.None
+                waiting.AddLast(TaskCompletionSource options)
+        match lock waiting queue with
+        | null -> ValueTask.CompletedTask
+        | place ->
+            let leave () =
+                let waited = lock waiting (fun () -> not (isNull place.List) && (waiting.Remove place; true))
+                if waited then place.Value.SetCanceled cancellation
+            ValueTask(
+                task {
+                    use _ = cancellation.UnsafeRegister((fun _ -> leave ()), null)
+                    do! place.Value.Task
+                })
+
+    /// Gives a permit back, to the task that has waited longest if there is one.
+    member _.Give() =
+        let next () : LinkedListNode<TaskCompletionSource> | null =
+            match waiting.First with
+            | null ->
+                free <- free + 1
+                null
+            | first ->
+                waiting.RemoveFirst()
+                first
+        match lock waiting next with
+        | null -> ()
+        | first -> first.Value.SetResult()
 
 /// Builds a set that contains spread values.
 [<Sealed>]
