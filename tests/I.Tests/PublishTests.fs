@@ -26,7 +26,10 @@ let private publish (source: string) (output: string) : string =
         Assert.Skip "Native AOT needs the C compiler and linker of the platform."
     Assert.True((code = 0), printed + errors)
     Assert.DoesNotContain("warning", errors)
-    let executable = Assert.Single(Directory.GetFiles output)
+    // One file to give to someone. The names of any others say what brought them.
+    let files = Directory.GetFiles output
+    Assert.True((files.Length = 1), String.Join(", ", files |> Array.map Path.GetFileName))
+    let executable = files[0]
     Assert.Equal(executable, printed.Trim())
     executable
 

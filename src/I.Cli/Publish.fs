@@ -83,6 +83,12 @@ let private generate
 {String.Join("\n", references @ packages @ frameworks)}
   </ItemGroup>
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+  <!-- ASP.NET Core brings the module that IIS loads on Windows. A program serves with Kestrel. -->
+  <Target Name="RemoveIisModule" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="'%%(Filename)%%(Extension)' == 'aspnetcorev2_inprocess.dll'" />
+    </ItemGroup>
+  </Target>
   <!-- The i compiler has written the assembly already. -->
   <Target Name="CreateManifestResourceNames" />
   <Target Name="CoreCompile">
