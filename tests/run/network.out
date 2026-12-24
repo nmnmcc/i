@@ -366,10 +366,10 @@ Ada
 200 100000
 bytes.of_array(arrays.of(128, 255, 1, 0)) #Some("image/png")
 #True()
-"{\"é\":1}"
-"plain"
-bytes.of_array(arrays.of(104, 105))
-""
+{"é":1} 8
+plain 5
+hi 2
+ 0
 20000 #True()
 #None()
 arrays.of(("info", "The handler was left."))

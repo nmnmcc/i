@@ -12,6 +12,10 @@
 // answers 500, reports the error, and goes on. A handler that is waiting is cancelled when its client goes away or
 // the server stops.
 //
+// The body of a request arrives in parts, when the handler asks for it. 'http.body_text' and 'http.body_bytes' take all
+// of it, and a body longer than 'limit' bytes is answered with 413; 'http.each_chunk' takes it as it comes, however long
+// it is. 'http.stream' and 'http.events' answer in parts.
+//
 // With a certificate and its key, both in PEM, the server speaks HTTPS:
 //
 //     server.listen(hello, 443, "0.0.0.0", files.read("fullchain.pem"), files.read("privkey.pem"))
@@ -62,9 +66,10 @@ public static R Serving<R>(
     long port,
     string certificate,
     string key,
-    Func<string, bool> textual,
-    Action<string, string, string[], string[], string, Action<long, string[], string[], string>, Action<long, string[], string[], Bytes>> answerText,
-    Action<string, string, string[], string[], Bytes, Action<long, string[], string[], string>, Action<long, string[], string[], Bytes>> answerBytes,
+    Action<string, string, string[], string[], bool, Stream, Action<string>, Action,
+        Action<long, string[], string[], string>,
+        Action<long, string[], string[], Bytes>,
+        Action<long, string[], string[], Action<Action<Bytes>>>> answer,
     Func<string, R> body)
 {
     var endpoint = new IPEndPoint(
@@ -76,15 +81,20 @@ public static R Serving<R>(
     // The server ends when 'body' does. The lifetime of ASP.NET would take the signals of the program and ignore them.
     builder.Services.AddSingleton<IHostLifetime>(new Unmanaged());
     var https = certificate.Length == 0 && key.Length == 0 ? null : Https(certificate, key);
-    builder.WebHost.UseKestrelCore().ConfigureKestrel(options => options.Listen(endpoint, listen =>
+    builder.WebHost.UseKestrelCore().ConfigureKestrel(options =>
     {
-        if (https != null) listen.UseHttps(https);
-    }));
+        // A handler decides how much of a body it takes.
+        options.Limits.MaxRequestBodySize = null;
+        options.Listen(endpoint, listen =>
+        {
+            if (https != null) listen.UseHttps(https);
+        });
+    });
     if (https != null) builder.WebHost.UseKestrelHttpsConfiguration();
     var application = builder.Build();
     using var stopping = CancellationTokenSource.CreateLinkedTokenSource(Cancellation.Current);
-    var handlers = new Handlers(textual, answerText, answerBytes);
-    application.Run(context => Respond(context, handlers, stopping.Token));
+    var handler = new Handler(answer);
+    application.Run(context => Respond(context, handler, stopping.Token));
     try
     {
         application.StartAsync().GetAwaiter().GetResult();
@@ -105,12 +115,25 @@ public static R Serving<R>(
     }
 }
 
-private sealed record Handlers(
-    Func<string, bool> Textual,
-    Action<string, string, string[], string[], string, Action<long, string[], string[], string>, Action<long, string[], string[], Bytes>> Text,
-    Action<string, string, string[], string[], Bytes, Action<long, string[], string[], string>, Action<long, string[], string[], Bytes>> Binary);
+private sealed record Handler(
+    Action<string, string, string[], string[], bool, Stream, Action<string>, Action,
+        Action<long, string[], string[], string>,
+        Action<long, string[], string[], Bytes>,
+        Action<long, string[], string[], Action<Action<Bytes>>>> Answer);
 
-private readonly record struct Answer(long Status, string[] Names, string[] Values, ReadOnlyMemory<byte> Body, string Kind);
+// What a handler answers: a body, or a function that writes it in parts.
+private readonly record struct Answered(
+    long Status, string[] Names, string[] Values, ReadOnlyMemory<byte> Body, string Kind, Action<Action<Bytes>> Parts);
+
+// The request cannot be read further, or its body is longer than the handler may take whole. Both leave the handler as
+// a cancellation does, so that 'ensure' releases what it holds.
+private sealed class Lost : OperationCanceledException
+{
+}
+
+private sealed class TooLarge : OperationCanceledException
+{
+}
 
 // The first certificate of 'certificate' is that of the server, and those that follow lead to its authority.
 private static HttpsConnectionAdapterOptions Https(string certificate, string key)
@@ -158,14 +181,9 @@ public static void Interrupted(Action ready)
     Cancellation.Current.ThrowIfCancellationRequested();
 }
 
-private static async Task Respond(HttpContext context, Handlers handlers, CancellationToken stopping)
+private static async Task Respond(HttpContext context, Handler handler, CancellationToken stopping)
 {
     var request = context.Request;
-    using var received = new MemoryStream();
-    await request.Body.CopyToAsync(received, context.RequestAborted);
-    var content = received.ToArray();
-    // What says that it is text is decoded; anything else stays as it is, so that nothing is lost.
-    var textual = content.Length == 0 || handlers.Textual(request.ContentType ?? "");
     var target = context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget;
     var names = new List<string>();
     var values = new List<string>();
@@ -175,7 +193,8 @@ private static async Task Respond(HttpContext context, Handlers handlers, Cancel
             names.Add(header.Key);
             values.Add(value ?? "");
         }
-    Answer response = default;
+    var arrives = context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody ?? false;
+    Answered response = default;
     using var wanted = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
     var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
     Workers.Run(() =>
@@ -183,16 +202,21 @@ private static async Task Respond(HttpContext context, Handlers handlers, Cancel
         Cancellation.Current = wanted.Token;
         try
         {
-            var method = request.Method;
-            var url = $"{request.Scheme}://{request.Host}{target}";
-            void Text(long status, string[] n, string[] v, string body) =>
-                response = new(status, n, v, Encoding.UTF8.GetBytes(body), "text/plain; charset=utf-8");
-            void Binary(long status, string[] n, string[] v, Bytes body) =>
-                response = new(status, n, v, body.Memory, "application/octet-stream");
-            if (textual)
-                handlers.Text(method, url, names.ToArray(), values.ToArray(), Encoding.UTF8.GetString(content), Text, Binary);
-            else
-                handlers.Binary(method, url, names.ToArray(), values.ToArray(), Bytes.Own(content), Text, Binary);
+            handler.Answer(
+                request.Method,
+                $"{request.Scheme}://{request.Host}{target}",
+                names.ToArray(),
+                values.ToArray(),
+                arrives,
+                arrives ? request.Body : Stream.Null,
+                _ => throw new Lost(),
+                () => throw new TooLarge(),
+                (status, n, v, body) =>
+                    response = new(status, n, v, Encoding.UTF8.GetBytes(body), "text/plain; charset=utf-8", null),
+                (status, n, v, body) => response = new(status, n, v, body.Memory, "application/octet-stream", null),
+                (status, n, v, parts) => response = new(status, n, v, default, "application/octet-stream", parts));
+            // The function that writes the body runs on this thread, whose stack is as deep as that of the handler.
+            if (response.Parts != null) Flow(context, response, wanted.Token);
             answered.SetResult();
         }
         catch (Exception e)
@@ -207,9 +231,14 @@ private static async Task Respond(HttpContext context, Handlers handlers, Cancel
     try
     {
         await answered.Task;
+        if (response.Parts != null) return;
         Prepare(context.Response, response);
     }
-    catch (OperationCanceledException) when (wanted.IsCancellationRequested)
+    catch (TooLarge) when (!context.Response.HasStarted)
+    {
+        response = Plain(context.Response, 413, "Content Too Large");
+    }
+    catch (Exception e) when (e is Lost || wanted.IsCancellationRequested)
     {
         context.Abort();
         return;
@@ -218,9 +247,13 @@ private static async Task Respond(HttpContext context, Handlers handlers, Cancel
     {
         Console.Error.WriteLine($"server: {request.Method} {target} failed.");
         global::I.Runtime.Runtime.Report(e);
-        context.Response.Headers.Clear();
-        response = new(500, [], [], "Internal Server Error"u8.ToArray(), "text/plain; charset=utf-8");
-        Prepare(context.Response, response);
+        // Once a part of the response is on its way, only closing the connection says that it is not complete.
+        if (context.Response.HasStarted)
+        {
+            context.Abort();
+            return;
+        }
+        response = Plain(context.Response, 500, "Internal Server Error");
     }
     if (response.Body.Length > 0 && response.Status is not (204 or 304))
     {
@@ -229,16 +262,63 @@ private static async Task Respond(HttpContext context, Handlers handlers, Cancel
     }
 }
 
+// The response of the server itself, in place of that of a handler.
+private static Answered Plain(HttpResponse target, int status, string text)
+{
+    target.Headers.Clear();
+    var response = new Answered(status, [], [], Encoding.UTF8.GetBytes(text), "text/plain; charset=utf-8", null);
+    Prepare(target, response);
+    return response;
+}
+
+// Sends the parts of a body as they are written. A client that no longer reads cancels the function that writes them.
+private static void Flow(HttpContext context, Answered response, CancellationToken cancellation)
+{
+    var target = context.Response;
+    Prepare(target, response);
+    if (HttpMethods.IsHead(context.Request.Method) || response.Status is 204 or 304) return;
+    context.Features.GetRequiredFeature<IHttpResponseBodyFeature>().DisableBuffering();
+    target.StartAsync(cancellation).GetAwaiter().GetResult();
+    // Tasks of the function can write at the same time, and it can keep what it writes with.
+    var gate = new object();
+    var open = true;
+    try
+    {
+        response.Parts(part =>
+        {
+            lock (gate)
+            {
+                if (!open) throw new ProgramStoppedException("server: the response has ended.");
+                if (part.Length == 0) return;
+                try
+                {
+                    target.Body.WriteAsync(part.Memory, cancellation).AsTask().GetAwaiter().GetResult();
+                    target.Body.FlushAsync(cancellation).GetAwaiter().GetResult();
+                }
+                catch (IOException)
+                {
+                    throw new Lost();
+                }
+            }
+        });
+    }
+    finally
+    {
+        lock (gate) open = false;
+    }
+}
+
 // Sets the status and the headers, or throws if the response cannot be sent as it is. A body without a content type
 // gets that of its kind.
-private static void Prepare(HttpResponse target, Answer response)
+private static void Prepare(HttpResponse target, Answered response)
 {
     if (response.Status is < 200 or > 599)
         throw new ProgramStoppedException($"server: {response.Status} is not the status of a response.");
     target.StatusCode = (int)response.Status;
     for (var i = 0; i < response.Names.Length; i++)
         target.Headers.Append(response.Names[i], response.Values[i]);
-    if (response.Body.Length > 0 && target.ContentType == null) target.ContentType = response.Kind;
+    if ((response.Body.Length > 0 || response.Parts != null) && target.ContentType == null)
+        target.ContentType = response.Kind;
 }
 
 // Threads with a large stack, because recursion is the only loop. A thread waits a while for the next request before
@@ -285,7 +365,8 @@ private static class Workers
 --- i
 // Serves requests while 'body' runs, which receives the address, such as "http://127.0.0.1:51234". A port of 0 is
 // any port that is free. 'host' is an IP address or "localhost"; "0.0.0.0" is every address of the computer. A
-// 'certificate' and its 'key' make the server speak HTTPS.
+// 'certificate' and its 'key' make the server speak HTTPS. 'limit' is the most bytes of a request body that a handler
+// can take whole.
 serve = [A, N, M](
 	handler     : Handler[(..N)],
 	body        : (String) <- (..M) -> A,
@@ -293,16 +374,22 @@ serve = [A, N, M](
 	host        : String = "127.0.0.1",
 	certificate : String = "",
 	key         : String = "",
+	limit       : Int = 30000000,
 ) <- (network : #Network) -> A {
 	answer = (
-		method  : String,
-		url     : String,
-		names   : Array[String],
-		values  : Array[String],
-		content : http.Body,
-		respond : (Int, Array[String], Array[String], String) -> (),
-		send    : (Int, Array[String], Array[String], Bytes) -> (),
+		method    : String,
+		url       : String,
+		names     : Array[String],
+		values    : Array[String],
+		arrives   : Bool,
+		source    : System.IO.Stream,
+		lost      : (String) -> (),
+		oversized : () -> (),
+		respond   : (Int, Array[String], Array[String], String) -> (),
+		send      : (Int, Array[String], Array[String], Bytes) -> (),
+		flow      : (Int, Array[String], Array[String], ((Bytes) -> ()) -> ()) -> (),
 	) {
+		content = arrives |> (#True()) { http.arriving(source, limit, lost, oversized) } & (#False()) { "" }
 		message = #Request(method = method, url = url, headers = arrays.zip(names, values), body = content)
 		response = catch(() { handler(message) })
 			|> (#Ok(found)) { found }
@@ -312,37 +399,9 @@ serve = [A, N, M](
 		response.body
 		|> (text : String) { respond(response.status, sent_names, sent_values, text) }
 		 & (data : Bytes) { send(response.status, sent_names, sent_values, data) }
+		 & (stream : http.#Stream) { flow(response.status, sent_names, sent_values, stream.chunks) }
 	}
-	serving(
-		host,
-		port,
-		certificate,
-		key,
-		(kind : String) -> Bool { http.is_textual(kind) },
-		(
-			method  : String,
-			url     : String,
-			names   : Array[String],
-			values  : Array[String],
-			content : String,
-			respond : (Int, Array[String], Array[String], String) -> (),
-			send    : (Int, Array[String], Array[String], Bytes) -> (),
-		) {
-			answer(method, url, names, values, content, respond, send)
-		},
-		(
-			method  : String,
-			url     : String,
-			names   : Array[String],
-			values  : Array[String],
-			content : Bytes,
-			respond : (Int, Array[String], Array[String], String) -> (),
-			send    : (Int, Array[String], Array[String], Bytes) -> (),
-		) {
-			answer(method, url, names, values, content, respond, send)
-		},
-		body,
-	)
+	serving(host, port, certificate, key, answer, body)
 }
 
 // Serves requests until the program is interrupted, with Ctrl+C or a signal to terminate, or its task is cancelled.
@@ -352,6 +411,7 @@ listen = [N](
 	host        : String = "127.0.0.1",
 	certificate : String = "",
 	key         : String = "",
+	limit       : Int = 30000000,
 ) <- (log : #Log, network : #Network) {
 	serve(
 		handler,
@@ -362,5 +422,6 @@ listen = [N](
 		host,
 		certificate,
 		key,
+		limit,
 	)
 }

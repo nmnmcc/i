@@ -69,6 +69,56 @@ public static R WriteBytes<R>(string path, Bytes data, Func<R> done, Func<long, 
     return error.Kind < 0 ? done() : failed(error.Kind, error.Message);
 }
 
+public static R ReadChunks<R>(string path, Action<Bytes> consume, Func<R> done, Func<long, string, R> failed)
+{
+    FileStream file = null;
+    var error = Attempt(() => file = File.OpenRead(path));
+    if (error.Kind >= 0) return failed(error.Kind, error.Message);
+    using (file)
+    {
+        var buffer = new byte[64 * 1024];
+        while (true)
+        {
+            var count = 0;
+            error = Attempt(() => count = file.Read(buffer));
+            if (error.Kind >= 0) return failed(error.Kind, error.Message);
+            if (count == 0) return done();
+            // Outside 'Attempt', so that what 'consume' does is not taken for a failure of this file.
+            consume(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
+        }
+    }
+}
+
+// The parts go to a file beside 'path', which takes its place when all of them have been written.
+public static R WriteChunks<R>(string path, Action<Action<Bytes>> produce, Func<R> done, Func<long, string, R> failed)
+{
+    var temporary = path + "." + Path.GetRandomFileName() + ".part";
+    FileStream file = null;
+    var error = Attempt(() => file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write));
+    if (error.Kind >= 0) return failed(error.Kind, error.Message);
+    var moved = false;
+    try
+    {
+        using (file)
+        {
+            produce(part =>
+            {
+                var written = Attempt(() => file.Write(part.Memory.Span));
+                if (written.Kind >= 0) failed(written.Kind, written.Message);
+            });
+            error = Attempt(file.Flush);
+        }
+        if (error.Kind < 0) error = Attempt(() => File.Move(temporary, path, true));
+        if (error.Kind >= 0) return failed(error.Kind, error.Message);
+        moved = true;
+        return done();
+    }
+    finally
+    {
+        if (!moved) Attempt(() => File.Delete(temporary));
+    }
+}
+
 public static R WriteFile<R>(string path, string text, Func<R> done, Func<long, string, R> failed)
 {
     var error = Attempt(() => File.WriteAllText(path, text));
@@ -207,6 +257,16 @@ disk = () -> #Files {
 		},
 		write_bytes = (path : String, data : Bytes) <- (fail : #Fail[FileError]) -> () {
 			write_bytes(path, data, () -> () { () }, (kind : Int, message : String) -> () {
+				fail.raise(file_error(path, kind, message))
+			})
+		},
+		read_chunks = (path : String, consume : (Bytes) -> ()) <- (fail : #Fail[FileError]) -> () {
+			read_chunks(path, consume, () -> () { () }, (kind : Int, message : String) -> () {
+				fail.raise(file_error(path, kind, message))
+			})
+		},
+		write_chunks = (path : String, producer : ((Bytes) -> ()) -> ()) <- (fail : #Fail[FileError]) -> () {
+			write_chunks(path, producer, () -> () { () }, (kind : Int, message : String) -> () {
 				fail.raise(file_error(path, kind, message))
 			})
 		},

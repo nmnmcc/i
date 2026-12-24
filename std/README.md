@@ -38,6 +38,7 @@ There is nothing new to learn here. A service is a set whose members are functio
 | A layer that provides a service | a function that takes a function, such as `clock.fixed` |
 | A wrapper around a service | a function that needs a service and provides it, such as `log.prefixed` |
 | Releasing a resource | `ensure(body, cleanup)` |
+| Giving up on a failure that nothing can answer | `or_panic(body)` |
 | A test double | another value of the service type |
 
 | Service | Real world | Without it |
@@ -147,9 +148,42 @@ http.fixed(hello, () { print(http.get("http://test/world").body) }) // Hello, /w
 
 `http.online` also takes the certificate of a private authority to trust, as `authority`.
 
-A body is a text or bytes, `String | Bytes`, and `http.body_text` and `http.body_bytes` give either. A handler answers
-with bytes through `http.bytes(data, kind = "image/png")`, and `files.read_bytes` reads them. Bodies are held in
-memory; there is no streaming yet.
+A body is a text, bytes, or parts, and `http.body_text` and `http.body_bytes` give the whole of it. A handler answers
+with bytes through `http.bytes(data, kind = "image/png")`, and `files.read_bytes` reads them.
+
+### Bodies in parts
+
+A stream is a function that passes each part to its argument and returns after the last one, so there is nothing new to
+learn: a loop writes it, `ensure` releases what it holds, and a client that leaves cancels it.
+
+```
+// Server-sent events, each sent at once.
+http.events((send) {
+	send("started")
+	send(http.event("42", name = "progress"))
+})
+
+// A download and an upload of any size, in constant memory.
+http.stream((write) { or_panic(() { files.read_chunks("video.mp4", write) }) }, "video/mp4")
+or_panic(() { files.write_chunks("upload.bin", (write) { http.each_chunk(request, write) }) })
+```
+
+A server reads the body of a request when the handler asks for it. `http.body_text` and `http.body_bytes` take all of
+it, up to `limit` bytes of `server.listen`, 30 MB unless it says otherwise; `http.each_chunk`, `http.each_line`, and
+`http.each_event` take it as it comes, however long it is. A client sends a body in parts with `http.parts`, and reads
+a response as it arrives with `http.receive`:
+
+```
+http.online(() {
+	http.receive(http.request("GET", "https://example.com/events"), (response) {
+		http.each_event(response, (event) { print(event.data) })
+	})
+	http.post("https://example.com/upload", http.parts((write) { files.read_chunks("video.mp4", write) }))
+})
+```
+
+On an M5 Pro, 1 GiB goes up to a server that writes it to a file in 0.6 seconds, and comes down again from the file in
+0.9 seconds, with client and server in one process that peaks at 100 MB of memory.
 
 `api` describes an interface once, with schemas. The server, a client whose calls have types, and an OpenAPI document
 follow from the description:
@@ -177,7 +211,7 @@ services.
 | [`core`](src/core.i) | `@if`, `not`, `show`, `compare`, `hash`, `to_float`, `to_int` | every name |
 | [`options`](src/options.i) | values that may be absent | `Option`, `#Some`, `#None`, `options.map` |
 | [`results`](src/results.i) | outcomes that succeed or fail | `Result`, `#Ok`, `#Error`, `results.collect` |
-| [`failures`](src/failures.i) | `raise`, `catch`, and `ensure` | all |
+| [`failures`](src/failures.i) | `raise`, `catch`, `ensure`, and `or_panic` | all |
 | [`console`](src/console.i) | standard input, output, and error | `print`, `console.read_line` |
 | [`files`](src/files.i) | files of text and bytes, and directories | `files.read`, `#Files` |
 | [`clock`](src/clock.i) | the time, and waiting | `clock.sleep`, `#Clock` |

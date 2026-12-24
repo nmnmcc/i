@@ -63,6 +63,12 @@ handle = (request : #Request) -> #Response {
 	http.path(request)
 	|> ("/panic") { panic("boom") }
 	 & ("/header") { http.redirect("a\nSet-Cookie: stolen") }
+	 & ("/half") {
+		http.stream((write) {
+			write("half of it")
+			panic("no more")
+		})
+	 }
 	 & (_) { http.text("fine") }
 }
 
@@ -71,16 +77,62 @@ main = () {
 		http.online(() {
 			print(show(http.get(address <> "/panic").status))
 			print(show(http.get(address <> "/header").status))
+			// What is on its way cannot become a 500, so the client learns that the response is not complete.
+			print(show(catch(() { http.get(address <> "/half").status }) |> (#Ok(_)) { #True() } & (#Error(_)) { #False() }))
 			print(http.body_text(http.get(address)))
 		})
 	})
 }
 """
     let code, output, errors = Support.run (Support.compileValid [] [ Compiler.script "server.i" program ])
-    Assert.Equal((0, "500\n500\nfine\n"), (code, output))
+    Assert.Equal((0, "500\n500\n#False()\nfine\n"), (code, output))
     Assert.Contains("server: GET /panic failed.", errors)
     Assert.Contains("server: GET /header failed.", errors)
     Assert.Contains("Unhandled error: boom", errors)
+    Assert.Contains("server: GET /half failed.", errors)
+
+/// The programs of 'tests/run' do not write to the disk.
+[<Fact>]
+let ``A file is read and replaced in parts`` () =
+    let directory = Directory.CreateTempSubdirectory "i-chunks-"
+    try
+        let program =
+            """
+main = () {
+	path = "DIRECTORY/copy.bin"
+	large = bytes.of_array(arrays.init(200000, (n : Int) -> Int { n % 251 }))
+	files.write_chunks(path, (write) {
+		write(bytes.take(large, 70000))
+		write(bytes.skip(large, 70000))
+	})
+	(_, count) = states.run(0, () <- (count : #State[Int]) {
+		files.read_chunks(path, (part : Bytes) {
+			_ = count.update((before : Int) -> Int { before + bytes.length(part) })
+			()
+		})
+	})
+	print(show((count, files.read_bytes(path) == large)))
+	// A function that fails leaves the file as it was, and nothing beside it.
+	print(show(catch(() {
+		files.write_chunks(path, (write) {
+			write(bytes.take(large, 10))
+			raise("no more")
+		})
+	})))
+	print(show((files.read_bytes(path) == large, files.list("DIRECTORY"))))
+	print(show(catch(() { files.read_chunks("DIRECTORY/none", (_ : Bytes) { () }) })
+		|> (#Error(files.#NotFound(_))) { "not found" } & (_) { "something else" }))
+	print(show(catch(() { files.write_chunks("DIRECTORY/none/x", (_) { () }) })
+		|> (#Error(files.#NotFound(_))) { "not found" } & (_) { "something else" }))
+}
+"""
+                .Replace("DIRECTORY", directory.FullName.Replace('\\', '/'))
+        let code, output, errors = Support.run (Support.compileValid [] [ Compiler.script "chunks.i" program ])
+        let expected =
+            "(200000, #True())\n#Error(\"no more\")\n(#True(), arrays.of(\"copy.bin\"))\n\"not found\"\n\"not found\"\n"
+        Assert.Equal((0, expected, ""), (code, output, errors))
+    finally
+        directory.Delete true
 
 /// ASP.NET takes the signals of a program that hosts it unless it is told not to.
 [<Fact>]

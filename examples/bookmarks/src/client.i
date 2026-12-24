@@ -24,9 +24,7 @@ shown = [A, E, N](what : String, attempt : () <- (..N, #Fail[E]) -> A, result : 
 
 // An '#Http' that sends the token with every request.
 signed = (token : String) <- (client : #Http) -> #Http {
-	#Http(send = (message : #Request) {
-		client.send(http.with_header(message, "Authorization", "Bearer " <> token))
-	})
+	http.map_request(client, (message : #Request) { http.with_header(message, "Authorization", "Bearer " <> token) })
 }
 
 visit = (base : String, token : String) <- (client : #Http) {

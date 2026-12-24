@@ -4,6 +4,7 @@
 // Failures [5.5].
 
 (
+	(show) = std/core,
 	(#Error, #Ok) = std/results,
 )
 
@@ -11,6 +12,7 @@
 	raise,
 	catch,
 	ensure,
+	or_panic,
 )
 
 --- C#
@@ -80,6 +82,12 @@ catch = [A, E, N](body : () <- (..N, #Fail[E]) -> A) -> #Ok[A] | #Error[E] {
 		(exit : (E) -> Never) -> #Ok[A] | #Error[E] { #Ok(body() <- (#Fail(raise = exit))) },
 		(error : E) -> #Ok[A] | #Error[E] { #Error(error) },
 	)
+}
+
+// Runs 'body', and stops the program with what it raises. It is for a failure that nothing can answer any more, such as
+// one that happens after a part of a response has been sent; in a server, only that request fails.
+or_panic = [A, E, N](body : () <- (..N, #Fail[E]) -> A) -> A {
+	catch(body) |> (#Ok(value)) { value } & (#Error(error)) { panic(show(error)) }
 }
 
 // Runs 'cleanup' after 'body', whether 'body' returns or raises. The result is that of 'body'. It is how a resource is

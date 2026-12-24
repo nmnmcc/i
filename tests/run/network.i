@@ -89,7 +89,7 @@ exercise = (base : String) <- (client : #Http) {
 	api.call(remove_book, base, (id = 1), ())
 	print(show(api.call(list_books, base, (title = #None(), tag = arrays.of()), ())))
 	print(show(catch(() { api.call(whoami, base, (), ()) })))
-	signed = #Http(send = (message : #Request) { client.send(http.with_header(message, "Authorization", "Ada")) })
+	signed = http.map_request(client, (message : #Request) { http.with_header(message, "Authorization", "Ada") })
 	print(api.call(whoami, base, (), ()) <- (signed))
 	print(api.call(echo, base, (word = "a/b c,d?#é", tags = arrays.of("x,y", "z&=", ""), limit = #Some(3)), ()))
 	print(api.call(echo, base, (word = "w", tags = arrays.of(), limit = #None()), ()))
@@ -141,14 +141,17 @@ answer = (message : #Request) <- (clock : #Clock, hits : #State[Int], log : #Log
 	 }
 	 & (#Some("deep")) { http.text(show(depth(100000))) }
 	 & (#Some("reverse")) { http.bytes(reversed(http.body_bytes(message)), kind = "image/png") }
-	 & (#Some("what")) { http.text(show(message.body)) }
+	 & (#Some("what")) {
+		// A body that has been taken whole is kept, so it can be taken again.
+		http.text(http.body_text(message) <> " " <> show(bytes.length(http.body_bytes(message))))
+	 }
 	 & (#Some("teapot")) { raise(http.text("short and stout", status = 418)) }
 	 & (#Some(_)) { http.text(show(http.queries(message, "q")), status = 404) }
 }
 
 reversed = (data : Bytes) -> Bytes { bytes.of_array(arrays.reverse(bytes.to_array(data))) }
 
-// Bytes go both ways as they are, and what a request says is text arrives as text.
+// Bytes go both ways as they are, and the body of a request is read when the handler asks for it.
 binaries = (address : String) <- (client : #Http) {
 	answered = http.post(address <> "/reverse", bytes.of_array(arrays.of(0, 1, 255, 128)))
 	print(show(answered.body) <> " " <> show(http.header(answered, "content-type")))

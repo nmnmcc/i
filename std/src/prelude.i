@@ -13,7 +13,7 @@
 	(compare, hash, if, not, show, to_float, to_int) = std/core,
 	(#Done, #Wait, Step, start) = std/coroutines,
 	std/encoding,
-	(catch, ensure, raise) = std/failures,
+	(catch, ensure, or_panic, raise) = std/failures,
 	(#Files) = std/files,
 	(#Network) = std/host,
 	(#Http, #Request, #Response) = std/http,

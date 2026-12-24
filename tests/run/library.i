@@ -112,6 +112,15 @@ fakes = () {
 	print(show(kept))
 	missing = files.memory(arrays.of(), () { catch(() { files.read("gone") }) })
 	print(show(missing))
+	parted = files.memory(arrays.of(), () {
+		files.write_chunks("a", (write) {
+			write(encoding.to_utf8("ab"))
+			write(encoding.to_utf8("cd"))
+		})
+		files.read_chunks("a", (part : Bytes) { print(encoding.from_utf8_lossy(part)) })
+		files.read("a")
+	})
+	print(show(parted.value))
 	print(show(clock.fixed(1000, () {
 		clock.elapsed(() {
 			clock.sleep(250)

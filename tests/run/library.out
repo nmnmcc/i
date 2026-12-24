@@ -1,6 +1,8 @@
 (errors = "warned\n", output = "read first\nsecond", value = #None())
 (files = arrays.of(("notes/a.txt", "one more"), ("notes/b.txt", "two")), value = (arrays.of("a.txt", "b.txt"), arrays.of("one more"), #True(), #False()))
 (files = arrays.of(), value = #Error(#NotFound("gone")))
+abcd
+"abcd"
 (milliseconds = 250, value = 1250)
 (messages = arrays.of(("warn", "db: slow"), ("debug", "details")), value = ())
 1

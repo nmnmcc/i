@@ -11,6 +11,8 @@
 (
 	std/arrays,
 	binary = (Bytes) = std/bytes,
+	(bound, if) = std/core,
+	std/coroutines,
 	std/encoding,
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
@@ -27,9 +29,11 @@
 	#IoError(..),
 	read,
 	read_bytes,
+	read_chunks,
 	read_lines,
 	write,
 	write_bytes,
+	write_chunks,
 	append,
 	delete,
 	exists,
@@ -57,6 +61,8 @@ Contents = String | Bytes
 	read_bytes       = (String) <- (#Fail[FileError]) -> Bytes,
 	write            = (String, String) <- (#Fail[FileError]) -> (),
 	write_bytes      = (String, Bytes) <- (#Fail[FileError]) -> (),
+	read_chunks      = (String, (Bytes) -> ()) <- (#Fail[FileError]) -> (),
+	write_chunks     = (String, ((Bytes) -> ()) -> ()) <- (#Fail[FileError]) -> (),
 	append           = (String, String) <- (#Fail[FileError]) -> (),
 	delete           = (String) <- (#Fail[FileError]) -> (),
 	exists           = (String) -> Bool,
@@ -70,6 +76,11 @@ read = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> String { 
 // The bytes of a file.
 read_bytes = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> Bytes { files.read_bytes(path) }
 
+// Passes what a file holds to 'consume' in parts, in order, so that a file of any size can be read.
+read_chunks = [N](path : String, consume : (Bytes) <- (..N) -> ()) <- (files : #Files, fail : #Fail[FileError]) -> () {
+	files.read_chunks(path, bound(consume))
+}
+
 // The lines of a file, without their line breaks.
 read_lines = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> Array[String] {
 	strings.lines(files.read(path))
@@ -81,6 +92,14 @@ write = (path : String, text : String) <- (files : #Files, fail : #Fail[FileErro
 // Replaces the contents of a file with bytes.
 write_bytes = (path : String, data : Bytes) <- (files : #Files, fail : #Fail[FileError]) -> () {
 	files.write_bytes(path, data)
+}
+
+// Replaces the contents of a file with the parts that 'producer' passes to its argument. The file is replaced when
+// 'producer' returns, and stays as it was if it does not:
+//
+//     files.write_chunks("upload.bin", (write) { http.each_chunk(request, write) })
+write_chunks = [N](path : String, producer : ((Bytes) -> ()) <- (..N) -> ()) <- (files : #Files, fail : #Fail[FileError]) -> () {
+	files.write_chunks(path, bound(producer))
 }
 
 // Adds to the end of a file.
@@ -117,6 +136,13 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			read_bytes  = (path : String) <- (fail : #Fail[FileError]) -> Bytes { as_bytes(found(path)) },
 			write       = put,
 			write_bytes = put,
+			read_chunks = (path : String, consume : (Bytes) -> ()) <- (fail : #Fail[FileError]) {
+				data = as_bytes(found(path))
+				@if(binary.is_empty(data), (), consume(data))
+			},
+			write_chunks = (path : String, producer : ((Bytes) -> ()) -> ()) {
+				put(path, binary.concat(coroutines.collect(producer)))
+			},
 			append = (path : String, text : String) {
 				change((files : #Map[String, Contents]) -> #Map[String, Contents] {
 					maps.insert(files, path, joined(maps.get(files, path), text))
