@@ -138,6 +138,11 @@ and its key in PEM, the server speaks HTTPS:
 server.listen(hello, 443, "0.0.0.0", files.read("fullchain.pem"), files.read("privkey.pem"))
 ```
 
+Each request that is being answered has a thread, so `concurrency`, 1024 unless `server.listen` says otherwise, bounds
+how many handlers compute at the same time, and further requests wait. Streams and WebSockets, which stay open, are
+counted by themselves, up to the same number, so that they never keep other requests waiting; a further one is answered
+with 503. `connections`, 8192 by default, bounds what is open at all, below what .NET lets a program hold on macOS.
+
 A client sends requests with the services that `http.online` gives it, and a test gives it `http.fixed`, which answers
 with a handler and no network:
 

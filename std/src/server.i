@@ -8,6 +8,7 @@
 //     server.listen(hello, 8080)
 //
 // Requests are answered at the same time, each on a thread of its own, and they share the services of the server.
+// 'concurrency' bounds how many, so that a burst of requests waits instead of exhausting the computer.
 // A handler that stops the program, such as with 'panic' or an overflow, fails only its own request: the server
 // answers 500, reports the error, and goes on. A handler that is waiting is cancelled when its client goes away or
 // the server stops. A function that talks over a WebSocket learns from the socket that its client has gone, and is
@@ -69,6 +70,8 @@ public static R Serving<R>(
     long port,
     string certificate,
     string key,
+    long concurrency,
+    long connections,
     Action<string, string, string[], string[], bool, Stream, Action<string>, Action,
         Action<long, string[], string[], string>,
         Action<long, string[], string[], Bytes>,
@@ -76,6 +79,11 @@ public static R Serving<R>(
         Action<long, string[], string[], Action<WebSocket>>> answer,
     Func<string, R> body)
 {
+    if (concurrency < 1) throw new ProgramStoppedException("server: 'concurrency' must be greater than 0.");
+    if (connections < 1) throw new ProgramStoppedException("server: 'connections' must be greater than 0.");
+    // .NET loads an assembly when it is first needed, and remembers a failure for good. The one that writes the first
+    // line of every response is loaded now, so that a server that once has no file to open it with can still recover.
+    _ = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(200);
     var endpoint = new IPEndPoint(
         host == "localhost" ? IPAddress.Loopback
         : IPAddress.TryParse(host, out var parsed) ? parsed
@@ -89,6 +97,8 @@ public static R Serving<R>(
     {
         // A handler decides how much of a body it takes.
         options.Limits.MaxRequestBodySize = null;
+        // A program can only hold so many files open, and every connection is one.
+        options.Limits.MaxConcurrentConnections = connections;
         options.Listen(endpoint, listen =>
         {
             if (https != null) listen.UseHttps(https);
@@ -101,7 +111,8 @@ public static R Serving<R>(
     // A client that no longer answers is found out.
     var alive = TimeSpan.FromSeconds(30);
     application.UseWebSockets(new WebSocketOptions { KeepAliveInterval = alive, KeepAliveTimeout = alive });
-    application.Run(context => Respond(context, handler, stopping.Token));
+    var places = new Places((int)Math.Min(concurrency, int.MaxValue));
+    application.Run(context => Respond(context, handler, places, stopping.Token));
     try
     {
         application.StartAsync().GetAwaiter().GetResult();
@@ -128,6 +139,24 @@ private sealed record Handler(
         Action<long, string[], string[], Bytes>,
         Action<long, string[], string[], Action<Action<Bytes>>>,
         Action<long, string[], string[], Action<WebSocket>>> Answer);
+
+// How many requests are answered at the same time. A handler holds a place in 'Running' while it computes its answer.
+// An answer that stays open, in parts or over a WebSocket, gives the place back and takes one of those for open answers,
+// so that open ones never keep other requests waiting.
+private sealed class Places(int most)
+{
+    public readonly SemaphoreSlim Running = new(most);
+    private int open;
+
+    public bool TryOpen()
+    {
+        if (Interlocked.Increment(ref open) <= most) return true;
+        Interlocked.Decrement(ref open);
+        return false;
+    }
+
+    public void Closed() => Interlocked.Decrement(ref open);
+}
 
 // What a handler answers: a body, a function that writes it in parts, or a function that talks over a WebSocket.
 private readonly record struct Answered(
@@ -195,7 +224,7 @@ public static void Interrupted(Action ready)
     Cancellation.Current.ThrowIfCancellationRequested();
 }
 
-private static async Task Respond(HttpContext context, Handler handler, CancellationToken stopping)
+private static async Task Respond(HttpContext context, Handler handler, Places places, CancellationToken stopping)
 {
     var request = context.Request;
     var target = context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget;
@@ -211,7 +240,18 @@ private static async Task Respond(HttpContext context, Handler handler, Cancella
     Answered response = default;
     using var wanted = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
     var answered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-    Workers.Run(() =>
+    try
+    {
+        // A request that waits for a place costs no thread.
+        await places.Running.WaitAsync(wanted.Token);
+    }
+    catch (OperationCanceledException)
+    {
+        context.Abort();
+        return;
+    }
+    var holds = true;
+    void Work()
     {
         Cancellation.Current = wanted.Token;
         try
@@ -231,8 +271,24 @@ private static async Task Respond(HttpContext context, Handler handler, Cancella
                 (status, n, v, parts) => response = new(status, n, v, default, "application/octet-stream", parts),
                 (status, n, v, talk) => response = new(status, n, v, default, "", Talk: talk));
             // What writes the body, or talks, runs on this thread, whose stack is as deep as that of the handler.
-            if (response.Parts != null) Flow(context, response, wanted.Token);
-            if (response.Talk != null) response = Accept(context, response, stopping);
+            if (response.Parts != null || response.Talk != null)
+            {
+                if (places.TryOpen())
+                {
+                    places.Running.Release();
+                    holds = false;
+                    try
+                    {
+                        if (response.Parts != null) Flow(context, response, wanted.Token);
+                        else response = Accept(context, response, stopping);
+                    }
+                    finally
+                    {
+                        places.Closed();
+                    }
+                }
+                else response = Plain(context.Response, 503, "Service Unavailable");
+            }
             answered.SetResult();
         }
         catch (Exception e)
@@ -243,9 +299,10 @@ private static async Task Respond(HttpContext context, Handler handler, Cancella
         {
             Cancellation.Current = default;
         }
-    });
+    }
     try
     {
+        Workers.Run(Work);
         await answered.Task;
         if (response.Parts != null || response.Talk != null) return;
         Prepare(context.Response, response);
@@ -271,6 +328,10 @@ private static async Task Respond(HttpContext context, Handler handler, Cancella
             return;
         }
         response = Plain(context.Response, 500, "Internal Server Error");
+    }
+    finally
+    {
+        if (holds) places.Running.Release();
     }
     if (response.Body.Length > 0 && response.Status is not (204 or 304))
     {
@@ -382,8 +443,8 @@ private static class Workers
 
     public static void Run(Action work)
     {
-        Queue.Enqueue(work);
-        // Claim a thread that waits, or start one.
+        // Claim a thread that waits, or start one. The work is queued only then, so that none is left behind, to be
+        // done after its request has ended, when no thread can be started.
         while (true)
         {
             var waiting = Volatile.Read(ref idle);
@@ -394,6 +455,7 @@ private static class Workers
             }
             if (Interlocked.CompareExchange(ref idle, waiting - 1, waiting) == waiting) break;
         }
+        Queue.Enqueue(work);
         Ready.Release();
     }
 
@@ -417,7 +479,10 @@ private static class Workers
 // Serves requests while 'body' runs, which receives the address, such as "http://127.0.0.1:51234". A port of 0 is
 // any port that is free. 'host' is an IP address or "localhost"; "0.0.0.0" is every address of the computer. A
 // 'certificate' and its 'key' make the server speak HTTPS. 'limit' is the most bytes of a request body that a handler
-// can take whole.
+// can take whole. 'concurrency' is the most requests whose answers are computed at the same time; further ones wait.
+// Answers that stay open, in parts or over a WebSocket, are counted by themselves, up to the same number, and a further
+// one is answered with 503. 'connections' is the most connections that are open at the same time; the server closes
+// further ones as they arrive, so that they cannot use up what the system lets a program hold open.
 serve = [A, N, M](
 	handler     : Handler[(..N)],
 	body        : (String) <- (..M) -> A,
@@ -426,6 +491,8 @@ serve = [A, N, M](
 	certificate : String = "",
 	key         : String = "",
 	limit       : Int = 30000000,
+	concurrency : Int = 1024,
+	connections : Int = 8192,
 ) <- (network : #Network) -> A {
 	answer = (
 		method    : String,
@@ -460,7 +527,7 @@ serve = [A, N, M](
 			})
 		 }
 	}
-	serving(host, port, certificate, key, answer, body)
+	serving(host, port, certificate, key, concurrency, connections, answer, body)
 }
 
 // Serves requests until the program is interrupted, with Ctrl+C or a signal to terminate, or its task is cancelled.
@@ -471,6 +538,8 @@ listen = [N](
 	certificate : String = "",
 	key         : String = "",
 	limit       : Int = 30000000,
+	concurrency : Int = 1024,
+	connections : Int = 8192,
 ) <- (log : #Log, network : #Network) {
 	serve(
 		handler,
@@ -482,5 +551,7 @@ listen = [N](
 		certificate,
 		key,
 		limit,
+		concurrency,
+		connections,
 	)
 }

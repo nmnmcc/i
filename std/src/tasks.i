@@ -30,6 +30,11 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using I.Runtime;
 
+// The threads of all tasks of the program. .NET ends a program that asks the system for more threads than it gives,
+// which is some twelve thousand on macOS, so tasks stop well before that.
+private static long running;
+private const long Most = 8000;
+
 // Runs the tasks 0 to 'count' - 1 on 'threads' threads, passes each result to 'keep', and returns when all of them
 // have ended. The first failure cancels the others and reaches the caller. With 'first', the first result does the same
 // to the others, and it is the only one that is kept.
@@ -72,14 +77,35 @@ private static void Supervise<T>(long count, long threads, bool first, Func<long
         }
     }
 
-    var workers = new List<Thread>();
-    for (var i = 0L; i < Math.Min(count, threads); i++)
+    var number = Math.Max(0, Math.Min(count, threads));
+    if (Interlocked.Add(ref running, number) > Most)
     {
-        var worker = new Thread(Work, 64 * 1024 * 1024) { IsBackground = true };
-        workers.Add(worker);
-        worker.Start();
+        Interlocked.Add(ref running, -number);
+        throw new ProgramStoppedException(
+            $"tasks: {number} more tasks cannot run at once, as a program runs at most {Most}; 'tasks.map' takes a list of any length.");
     }
-    foreach (var worker in workers) worker.Join();
+    var workers = new List<Thread>();
+    try
+    {
+        for (var i = 0L; i < number; i++)
+        {
+            var worker = new Thread(Work, 64 * 1024 * 1024) { IsBackground = true };
+            worker.Start();
+            workers.Add(worker);
+        }
+    }
+    catch (OutOfMemoryException)
+    {
+        // A system can give fewer. Those that did start are told to stop.
+        source.Cancel();
+        throw new ProgramStoppedException($"tasks: the system cannot run {number} tasks at once.");
+    }
+    finally
+    {
+        // None outlives this call.
+        foreach (var worker in workers) worker.Join();
+        Interlocked.Add(ref running, -number);
+    }
     failure?.Throw();
     outer.ThrowIfCancellationRequested();
 }
@@ -134,7 +160,8 @@ public static R Within<T, R>(long milliseconds, Func<T> task, Func<T, R> done, F
 
 --- i
 // Runs all the tasks at the same time, so they can wait for each other. The results are in the order of the tasks. The
-// first failure cancels the other tasks and is raised to the caller.
+// first failure cancels the other tasks and is raised to the caller. A program runs at most 8000 tasks at once; 'map'
+// takes a list of any length.
 all = [A, N](tasks : Array[() <- (..N) -> A]) -> Array[A] {
 	count = arrays.length(tasks)
 	every(count, count, (index : Int) -> A { arrays.at(tasks, index)() })

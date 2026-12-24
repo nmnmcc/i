@@ -94,7 +94,117 @@ main = () {
     Assert.Contains("server: GET /half failed.", errors)
     Assert.Contains("server: GET /socket failed.", errors)
 
+[<Fact>]
+let ``A server bounds what it does at the same time`` () =
+    let program =
+        """
+(
+	(#Http, HttpError) = std/http,
+	(#Queue) = std/queues,
+	(#State) = std/states,
+)
+
+// The state holds how many requests are being answered, and the most that were at once.
+counted = (request : #Request) <- (answering : #State[(Int, Int)]) -> #Response {
+	_ = answering.update((seen : (Int, Int)) -> (Int, Int) { (seen.0 + 1, math.max(seen.1, seen.0 + 1)) })
+	time.sleep(time.milliseconds(100))
+	_ = answering.update((seen : (Int, Int)) -> (Int, Int) { (seen.0 - 1, seen.1) })
+	http.text("")
+}
+
+// '/feed' stays open until something is put in 'release'.
+held = (release : #Queue[()]) {
+	(request : #Request) -> #Response {
+		http.path(request)
+		|> ("/feed") {
+			http.events((send) {
+				send("open")
+				_ = release.take()
+				()
+			})
+		 }
+		 & ("/socket") { http.websocket((socket) { socket.send("in") }) }
+		 & (_) { http.text("plain") }
+	}
+}
+
+// Whether something worked.
+worked = [N](action : () <- (..N, #Fail[HttpError]) -> Int) -> String {
+	catch(action) |> (#Ok(status)) { show(status) } & (#Error(_)) { "refused" }
+}
+
+// Calls 'meanwhile' while a feed is open.
+during = [N](address : String, release : #Queue[()], meanwhile : () <- (..N) -> ()) {
+	http.receive(http.request("GET", address <> "/feed"), (response) {
+		http.each_event(response, (event) {
+			meanwhile()
+			release.offer(())
+		})
+	})
+}
+
+main = () {
+	(_, most) = states.run((0, 0), () {
+		server.serve(
+			counted,
+			(address : String) {
+				http.online(() {
+					_ = tasks.map(arrays.range(0, 6), (_ : Int) -> Int { http.get(address).status }, 6)
+					()
+				})
+			},
+			concurrency = 2,
+		)
+	})
+	print("at once: " <> show(most.1))
+	release = queues.unbounded[()]()
+	server.serve(
+		held(release),
+		(address : String) {
+			http.online(() {
+				during(address, release, () {
+					print("plain: " <> worked(() { http.get(address).status }))
+					print("second feed: " <> worked(() { http.send(http.request("GET", address <> "/feed")).status }))
+					print("socket: " <> worked(() {
+						http.connect(address <> "/socket", (socket) { 101 })
+					}))
+				})
+			})
+		},
+		concurrency = 1,
+	)
+	server.serve(
+		held(release),
+		(address : String) {
+			http.online(() {
+				during(address, release, () {
+					print("second connection: " <> worked(() { http.get(address).status }))
+				})
+			})
+		},
+		connections = 1,
+	)
+}
+"""
+    let code, output, errors = Support.run (Support.compileValid [] [ Compiler.script "limits.i" program ])
+    Assert.Equal((0, ""), (code, errors))
+    Assert.Equal("at once: 2\nplain: 200\nsecond feed: 503\nsocket: refused\nsecond connection: refused\n", output)
+
 /// The programs of 'tests/run' cannot tell how long stopping takes.
+[<Fact>]
+let ``A program is told when it asks for more tasks than it can run`` () =
+    let program =
+        """
+main = () {
+	queue = queues.unbounded[()]()
+	_ = tasks.replicate(20000, queue.take)
+	()
+}
+"""
+    let code, _, errors = Support.run (Support.compileValid [] [ Compiler.script "many.i" program ])
+    Assert.NotEqual(0, code)
+    Assert.Contains("tasks: 20000 more tasks cannot run at once", errors)
+
 [<Fact>]
 let ``A server stops while a WebSocket is open`` () =
     let program =
