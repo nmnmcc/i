@@ -60,7 +60,7 @@ collections = () {
 	print(show((maps.keys(maps.remove(more, "al")), maps.values(maps.map_values(more, (a : Int) { a * 2 })), maps.min(more), maps.max(more))))
 	print(show(maps.of_array(arrays.of((1, 2), (3, 4))) == maps.of_array(arrays.of((3, 4), (1, 2)))))
 	big = arrays.fold(arrays.range(0, 100000), maps.of_array(arrays.of((0, 0))), (m : #Map[Int, Int], i : Int) { maps.insert(m, i, i * i) })
-	print(show((maps.size(big), maps.get(big, 99999), arrays.length(maps.keys(maps.filter(big, (k : Int, v : Int) { k % 2 == 0 }))))))
+	print(show((maps.size(big), maps.get(big, 99999), arrays.length(maps.keys(maps.filter(big, (k : Int, _v : Int) { k % 2 == 0 }))))))
 	a = sets.of_array(arrays.of(1, 2, 3))
 	b = sets.of_array(arrays.of(3, 4))
 	print(show((sets.to_array(sets.union(a, b)), sets.to_array(sets.intersect(a, b)), sets.to_array(sets.difference(a, b)), sets.is_subset(b, a))))

@@ -4,7 +4,7 @@
 // tables, columns, and queries of 'std/orm'.
 
 (
-	(#Sql, SqlError) = std/sql,
+	(SqlError) = std/sql,
 )
 
 books = @orm.table(
@@ -46,7 +46,7 @@ refused = [A, N](action : () <- (..N, #Fail[SqlError]) -> A) -> () {
 	 }
 }
 
-statements = () <- (db : #Sql, fail : #Fail[SqlError]) {
+statements = () {
 	sql.script("create table point (x integer not null, y real, label text unique, data blob); create index point_x on point (x)")
 	added = sql.execute("insert into point values (?, ?, ?, ?)", 1, 2.5, "it's", bytes.empty())
 	print(show(added))
@@ -65,8 +65,8 @@ statements = () <- (db : #Sql, fail : #Fail[SqlError]) {
 	refused(() { sql.all(schema.string, "select x from point") })
 }
 
-transactions = () <- (db : #Sql, fail : #Fail[SqlError]) {
-	count = () <- (fail : #Fail[SqlError]) -> Option[Int] { sql.first(schema.int, "select count(*) from point") }
+transactions = () {
+	count = () -> Option[Int] { sql.first(schema.int, "select count(*) from point") }
 	undone = catch(() {
 		sql.transaction(() {
 			_ = sql.execute("delete from point")
@@ -88,7 +88,7 @@ transactions = () <- (db : #Sql, fail : #Fail[SqlError]) {
 	print(show(sql.transaction(() { "result" })))
 }
 
-migrations = () <- (db : #Sql, fail : #Fail[SqlError]) {
+migrations = () {
 	first_steps = arrays.of("create table entry (id integer primary key, body text not null)")
 	sql.migrate(first_steps)
 	sql.migrate(first_steps)
@@ -101,7 +101,7 @@ migrations = () <- (db : #Sql, fail : #Fail[SqlError]) {
 	refused(() { sql.rows("select * from kept") })
 }
 
-tables = () <- (db : #Sql, fail : #Fail[SqlError]) {
+tables = () {
 	print(orm.definition(books.all, orm.unique(books.title), orm.index(books.year)))
 	print(orm.definition(wrote.all, orm.references(wrote.author, authors.id), orm.references(wrote.book, books.id, "cascade")))
 	orm.create(books.all, orm.unique(books.title), orm.index(books.year))
@@ -160,7 +160,7 @@ tables = () <- (db : #Sql, fail : #Fail[SqlError]) {
 }
 
 // A table that is joined with itself has a second name.
-hierarchy = () <- (db : #Sql, fail : #Fail[SqlError]) {
+hierarchy = () {
 	orm.create(people.all)
 	ada = orm.insert(people.all, (name = "Ada", boss = #None()))
 	orm.insert_all(people.all, arrays.of((name = "Grace", boss = #Some(ada)), (name = "Alan", boss = #Some(ada))))
@@ -183,11 +183,11 @@ hierarchy = () <- (db : #Sql, fail : #Fail[SqlError]) {
 }
 
 // What a database from elsewhere holds is compared by what SQLite makes of it, and by what can be NULL.
-foreign_tables = () <- (db : #Sql, fail : #Fail[SqlError]) {
+foreign_tables = () {
 	sql.script("create table person (id integer primary key, name varchar(80) not null, boss bigint); create table wrote (author boolean not null, book int not null)")
 	orm.check(people.all)
 	orm.check(wrote.all)
-	differs = (table : String) <- (db : #Sql, fail : #Fail[SqlError]) {
+	differs = (table : String) {
 		sql.script("drop table person; create table person " <> table)
 		catch(() { orm.check(people.all) })
 		|> (#Ok(_)) { print("same") }

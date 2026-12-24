@@ -27,7 +27,7 @@ signed = (token : String) <- (client : #Http) -> #Http {
 	http.map_request(client, (message : #Request) { http.with_header(message, "Authorization", "Bearer " <> token) })
 }
 
-visit = (base : String, token : String) <- (client : #Http) {
+visit = (base : String, token : String) {
 	manual = (url = "https://example.com/manual", title = "The manual", tags = arrays.of("docs"))
 	paper = (url = "https://example.com/paper", title = "The paper", tags = arrays.of("docs", "research"))
 

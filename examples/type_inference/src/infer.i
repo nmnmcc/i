@@ -3,10 +3,10 @@
 // Algorithm W.
 
 (
-	(#Unbound, TypeError) = type_inference/errors,
+	(#Unbound) = type_inference/errors,
 	(#Apply, #Boolean, #Integer, #Lambda, #Let, #Name, Expression) = type_inference/syntax,
 	(#Arrow, #BoolType, #IntType, #Scheme, #Variable, Environment, Type, free) = type_inference/types,
-	(#Inference, fresh, resolve, unify) = type_inference/unify,
+	(fresh, resolve, unify) = type_inference/unify,
 )
 
 (
@@ -14,7 +14,7 @@
 )
 
 // Replaces the generic variables of a scheme with fresh ones.
-instantiate = (scheme : #Scheme) <- (state : #State[#Inference]) -> Type {
+instantiate = (scheme : #Scheme) -> Type {
 	renaming = sets.fold(scheme.generic, maps.empty(), (found, v) {
 		maps.insert(found, v, fresh())
 	})
@@ -29,7 +29,7 @@ rename = (t : Type, renaming : #Map[Int, Type]) -> Type {
 }
 
 // Makes a type generic in the variables that the environment does not mention.
-generalize = (environment : Environment, t : Type) <- (state : #State[#Inference]) -> #Scheme {
+generalize = (environment : Environment, t : Type) -> #Scheme {
 	used = maps.fold(environment, sets.empty(), (found, _, scheme) {
 		sets.union(found, sets.difference(free(resolve(scheme.body)), scheme.generic))
 	})
@@ -39,8 +39,7 @@ generalize = (environment : Environment, t : Type) <- (state : #State[#Inference
 
 monomorphic = (t : Type) { #Scheme(generic = sets.empty(), body = t) }
 
-infer = (environment : Environment, expression : Expression)
-	<- (state : #State[#Inference], fail : #Fail[TypeError]) -> Type {
+infer = (environment : Environment, expression : Expression) -> Type {
 	expression
 	|> (#Integer(_)) { #IntType() }
 	 & (#Boolean(_)) { #BoolType() }

@@ -13,7 +13,7 @@
 
 (
 	std/arrays,
-	(#Clock) = std/clock,
+	std/clock,
 	(to_float, to_int) = std/core,
 	(catch) = std/failures,
 	std/math,
@@ -71,7 +71,7 @@ capped = [N](schedule : Schedule[(..N)], longest : time.#Duration) -> Schedule[(
 // The schedule with each delay made between 0.8 and 1.2 times as long, at random, so that programs that failed at the
 // same time do not all try again at the same time.
 jittered = [N](schedule : Schedule[(..N)]) -> Schedule[(..N, #Random)] {
-	(count : Int) <- (generator : #Random) -> Option[time.#Duration] {
+	(count : Int) -> Option[time.#Duration] {
 		schedule(count)
 		|> (#Some(delay)) {
 			factor = 0.8 + random.float() * 0.4
@@ -102,7 +102,7 @@ retry = [A, E, N, M](
 	task     : () <- (..N, #Fail[E]) -> A,
 	schedule : Schedule[(..M)],
 	again    : (E) -> Bool = (_ : E) { #True() },
-) <- (fail : #Fail[E]) -> A {
+) -> A {
 	retry_from(task, schedule, again, 0)
 }
 

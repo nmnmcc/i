@@ -360,7 +360,7 @@ joined = [A, B, R, N](
 only = [A](column : #Column[A]) -> #Selection[A] {
 	#Selection(
 		columns = arrays.of(reference(column.table, column.name)),
-		read = (values : Array[Value]) <- (fail : #Fail[SqlError]) -> A {
+		read = (values : Array[Value]) -> A {
 			checked(column.schema, sql.to_json(arrays.at(values, 0), column.schema.shape))
 		},
 	)
@@ -371,7 +371,7 @@ pair = [A, B](first : #Selection[A], second : #Selection[B]) -> #Selection[(A, B
 	before = arrays.length(first.columns)
 	#Selection(
 		columns = arrays.append(first.columns, second.columns),
-		read = (values : Array[Value]) <- (fail : #Fail[SqlError]) -> (A, B) {
+		read = (values : Array[Value]) -> (A, B) {
 			(first.read(arrays.take(values, before)), second.read(arrays.skip(values, before)))
 		},
 	)
@@ -397,7 +397,7 @@ whole = [R, N](table : #Table[R, N]) -> #Selection[R] {
 		columns = arrays.map(table.columns, (member : (String, data.Shape)) -> String {
 			reference(table.name, member.0)
 		}),
-		read = (values : Array[Value]) <- (fail : #Fail[SqlError]) -> R {
+		read = (values : Array[Value]) -> R {
 			members = arrays.map_indexed(table.columns, (index : Int, member : (String, data.Shape)) -> (String, Json) {
 				(member.0, sql.to_json(arrays.at(values, index), member.1))
 			})
@@ -410,7 +410,7 @@ whole = [R, N](table : #Table[R, N]) -> #Selection[R] {
 optional = [A](selection : #Selection[A]) -> #Selection[Option[A]] {
 	#Selection(
 		columns = selection.columns,
-		read = (values : Array[Value]) <- (fail : #Fail[SqlError]) -> Option[A] {
+		read = (values : Array[Value]) -> Option[A] {
 			arrays.forall(values, (value : Value) -> Bool { value |> (_ : #Null) { #True() } & (_) { #False() } })
 			|> (#True()) { #None() }
 			 & (#False()) { #Some(selection.read(values)) }
@@ -419,18 +419,18 @@ optional = [A](selection : #Selection[A]) -> #Selection[Option[A]] {
 }
 
 // The rows of the query.
-all = [A](query : #Query[A]) <- (db : #Sql, fail : #Fail[SqlError]) -> Array[A] {
+all = [A](query : #Query[A]) <- (db : #Sql) -> Array[A] {
 	(text, values) = selected(query)
 	arrays.map(db.run(text, values).rows, (found : Array[Value]) -> A { query.selection.read(found) })
 }
 
 // The first row of the query, if there is one.
-first = [A](query : #Query[A]) <- (db : #Sql, fail : #Fail[SqlError]) -> Option[A] {
+first = [A](query : #Query[A]) -> Option[A] {
 	arrays.get(all(window(query, @if(query.most == 0, 0, 1), query.skipped)), 0)
 }
 
 // The number of rows of the query.
-count = [A](query : #Query[A]) <- (db : #Sql, fail : #Fail[SqlError]) -> Int {
+count = [A](query : #Query[A]) <- (db : #Sql) -> Int {
 	(text, values) = selected(query)
 	db.run("select count(*) from (" <> text <> ")", values).rows
 	|> (found : Array[Array[Value]]) -> Int {
@@ -468,7 +468,7 @@ where_clause = (given : #Condition) -> (String, Array[Value]) { (" where " <> gi
 // ---- Changes ----
 
 // Adds a row, and returns the number that the database gave its key.
-insert = [R, N](table : #Table[R, N], value : N) <- (db : #Sql, fail : #Fail[SqlError]) -> Int {
+insert = [R, N](table : #Table[R, N], value : N) <- (db : #Sql) -> Int {
 	members = members_of(table.new.shape)
 	document = table.new.write(value) |> (found : #Map[String, Json]) { found } & (_) { panic("orm: a new row is a record.") }
 	values = arrays.map(members, (member : (String, data.Shape)) -> Value {
@@ -484,7 +484,7 @@ insert = [R, N](table : #Table[R, N], value : N) <- (db : #Sql, fail : #Fail[Sql
 }
 
 // Adds several rows, all of them or none.
-insert_all = [R, N](table : #Table[R, N], values : Array[N]) <- (db : #Sql, fail : #Fail[SqlError]) {
+insert_all = [R, N](table : #Table[R, N], values : Array[N]) {
 	sql.transaction(() {
 		arrays.each(values, (value : N) {
 			_ = insert(table, value)
@@ -502,7 +502,7 @@ set = [A](column : #Column[A], value : A) -> #Change {
 }
 
 // Changes the rows of the query, which takes a whole table and has no joins, and returns how many there were.
-update = [A](query : #Query[A], ..changes : #Change) <- (db : #Sql, fail : #Fail[SqlError]) -> Int {
+update = [A](query : #Query[A], ..changes : #Change) <- (db : #Sql) -> Int {
 	list = arrays.of(..changes)
 	plain(query, "update")
 	(filter, values) = filtered(query.conditions)
@@ -516,7 +516,7 @@ update = [A](query : #Query[A], ..changes : #Change) <- (db : #Sql, fail : #Fail
 }
 
 // Removes the rows of the query, which takes a whole table and has no joins, and returns how many there were.
-delete = [A](query : #Query[A]) <- (db : #Sql, fail : #Fail[SqlError]) -> Int {
+delete = [A](query : #Query[A]) <- (db : #Sql) -> Int {
 	plain(query, "delete")
 	(filter, values) = filtered(query.conditions)
 	db.run("delete from " <> query.source <> filter, values).changed
@@ -585,7 +585,7 @@ definition = [R, N](table : #Table[R, N], ..constraints : #Constraint) -> String
 }
 
 // Creates the table and its indexes, if they are not there. A database that has data is changed by 'sql.migrate'.
-create = [R, N](table : #Table[R, N], ..constraints : #Constraint) <- (db : #Sql, fail : #Fail[SqlError]) {
+create = [R, N](table : #Table[R, N], ..constraints : #Constraint) <- (db : #Sql) {
 	db.script(definition(table, ..constraints))
 }
 

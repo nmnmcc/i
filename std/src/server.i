@@ -31,7 +31,7 @@
 	(Bytes) = std/bytes,
 	(catch) = std/failures,
 	(#Network) = std/host,
-	(#Request, #Response, Handler) = std/http,
+	(#Request, Handler) = std/http,
 	(#Log) = std/log,
 	(#Error, #Ok) = std/results,
 )
@@ -493,7 +493,7 @@ serve = [A, N, M](
 	limit       : Int = 30000000,
 	concurrency : Int = 1024,
 	connections : Int = 8192,
-) <- (network : #Network) -> A {
+) <- (_ : #Network) -> A {
 	answer = (
 		method    : String,
 		url       : String,
@@ -540,7 +540,7 @@ listen = [N](
 	limit       : Int = 30000000,
 	concurrency : Int = 1024,
 	connections : Int = 8192,
-) <- (log : #Log, network : #Network) {
+) <- (_ : #Network, log : #Log) {
 	serve(
 		handler,
 		(address : String) {

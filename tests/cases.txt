@@ -17,8 +17,8 @@ c = 0 - 9223372036854775807 - 1
 a = 9223372036854775808
 == 3.2 err Letters follow a number
 a = 12px
-== 3.2 err A name starts with an underscore
-_a = 1
+== 3.2 err A name that is not used has an uppercase letter
+f = (_maxSize : Int) { 1 }
 == 3.2 err A value name has an uppercase letter
 maxSize = 1
 == 3.2 err A type name has an underscore
@@ -133,7 +133,7 @@ main = () {
 }
 == 3.8 ok The further positions are a set, which a call takes back
 sum = () -> Int { 0 } & (first : Int, ..others : Int) -> Int { first + sum(..others) }
-pair = (first : Int, ..others : Int) { others }
+pair = (_first : Int, ..others : Int) { others }
 x = pair(1, 2, 3)
 //: x : (..Int)
 main = () {
@@ -188,7 +188,7 @@ x = join("a")
 == 3.8 err=4.12 A set is not an array
 xs : Array[Int] = (1, 2, 3)
 == 3.8 ok A set type of any number of positions
-count = (xs : (..Int)) { 0 }
+count = (_xs : (..Int)) { 0 }
 a : (..Int) = (1, 2)
 b : (String, ..Int, unit = String) = ("a", 1, 2, unit = "s")
 main = () {
@@ -217,15 +217,15 @@ main = () {
 }
 == 3.8 ok A set with further positions is told apart at run time
 #P = (Int)
-name = (x : (..Int)) { "numbers" } & (x : String) { "text" } & (x : (a = Int)) { "labels" }
-	& (x : Array[Int]) { "array" } & (#P(n : Int)) { "nominal" }
+name = (_x : (..Int)) { "numbers" } & (_x : String) { "text" } & (_x : (a = Int)) { "labels" }
+	& (_x : Array[Int]) { "array" } & (#P(_n : Int)) { "nominal" }
 main = () {
 	{ name((1, 2)) == "numbers" } && { name(()) == "numbers" } && { name("s") == "text" }
 	&& { name((a = 1)) == "labels" } && { name(arrays.of(1)) == "array" } && { name(#P(1)) == "nominal" }
 	|> (#True()) { () } & (#False()) { panic("kind") }
 }
 == 4.8 ok The further positions are told apart by their values
-name = (x : (Int, Int)) { "pair" } & (x : (..String)) { "strings" }
+name = (_x : (Int, Int)) { "pair" } & (_x : (..String)) { "strings" }
 main = () {
 	{ name((1, 2)) == "pair" } && { name(("a", "b", "c")) == "strings" } && { name(()) == "strings" }
 	|> (#True()) { () } & (#False()) { panic("values") }
@@ -261,6 +261,28 @@ f = (n : Int) {
 	#Box(n) |> (#Box(m)) { m }
 }
 //: f : (n : Int) -> Int
+== 3.10 ok A name that starts with an underscore names the parameter and is not used
+scale = (value : Int, _unit : String) { value * 2 }
+main = () {
+	scale(3, "cm") + scale(value = 4, unit = "cm") == 14 |> (#True()) { () } & (#False()) { panic("by name") }
+}
+== 3.10 ok A pattern skips the parts that it does not use
+first = (pair : (Int, Int)) { (a, _b) = pair; a }
+second = (pair : (Int, Int)) { pair |> ((_, b)) { b } }
+== 3.10 ok A service that is only required has no name
+#Permit = (name = String)
+open = () <- (_ : #Permit) { 1 }
+== 3.10 err A parameter is never used
+f = (a : Int, b : Int) { a }
+== 3.10 err A local definition is never used
+f = (n : Int) { m = n + 1; n }
+== 3.10 err A name that a branch binds is never used
+f = (o : Option[Int]) { o |> (#Some(n)) { 1 } & (#None()) { 0 } }
+== 3.10 err A service that the function does not use is listed by name
+#Permit = (name = String)
+open = () <- (permit : #Permit) { 1 }
+== 3.10 err A name that starts with an underscore is referred to
+f = (_a : Int) { _a }
 == 3.11 ok A function can be used before its definition
 a = () { b }
 b = 1
@@ -352,6 +374,41 @@ x = arrays
 )
 x = table.size(table.of_array(arrays.of((1, 2))))
 //: x : Int
+== 3.14 err An imported name is never used
+//module app/main
+(
+	(area, #Square) = app/geometry
+)
+main = () { _ = area(1.0); () }
+//module app/geometry
+(area, #Square(..))
+#Square = (side = Float)
+area = (side : Float) { side * side }
+== 3.14 err An imported module is never used
+(
+	std/maps,
+)
+main = () { () }
+== 3.14 err A definition of a module of a package is neither exported nor used
+//module app/main
+(
+	(area) = app/geometry
+)
+main = () { _ = area(1.0); () }
+//module app/geometry
+(area)
+area = (side : Float) { side * side }
+volume = (side : Float) { area(side) * side }
+== 3.14 ok A definition that an export reaches is used
+//module app/main
+(
+	(area) = app/geometry
+)
+main = () { _ = area(1.0); () }
+//module app/geometry
+(area)
+area = (side : Float) { square(side) }
+square = (side : Float) { side * side }
 == 3.14 err A name that is not exported
 //module app/main
 (
@@ -400,7 +457,7 @@ twice = (e : #Syntax) { `{ { ~e } * 2 } }
 	(twice) = app/macros
 )
 helper = 100
-main = () { @twice(3) == 6 |> (#True()) { () } & (#False()) { panic("hygiene") } }
+main = () { @twice(3) == 6 && helper == 100 |> (#True()) { () } & (#False()) { panic("hygiene") } }
 //module app/macros
 (
 	twice
@@ -439,11 +496,11 @@ f : (Any) -> Int = ((..)) { 0 }
 f : (Any) -> Int =
 	(n : Int) { n }
 	& (#Box(m : Int)) { m }
-	& (#Box(v)) { 0 }
+	& (#Box(_v)) { 0 }
 	& (xs : Array[Int]) { arrays.sum(xs) }
-	& ((a, b)) { 2 }
+	& ((_a, _b)) { 2 }
 	& (_) { 3 }
-g = (x : Any) { x |> (#Box(v)) { v } & ((a, ..rest)) { rest } & (_) { "none" } }
+g = (x : Any) { x |> (#Box(v)) { v } & ((_a, ..rest)) { rest } & (_) { "none" } }
 //: g : (x : Any) -> Any
 == 4.8 err A function type cannot be tested at run time
 f : (Any) -> Int = (g : (Int) -> Int) { g(1) } & (_) { 0 }
@@ -458,10 +515,10 @@ f = (x : Any) { x |> (#Consumer(g)) { g(1) } & (_) { 0 } }
 #Missing = (id = Int)
 // Handles one kind of value, and passes the others on with their type.
 narrow = [E](x : E | #Broken) -> String | E { x |> (b : #Broken) { b.reason } & (other) { other } }
-kind = [A](a : A) { a |> (n : Int) { "int" } & (s : String) { "string" } & (_) { "other" } }
+kind = [A](a : A) { a |> (_n : Int) { "int" } & (_s : String) { "string" } & (_) { "other" } }
 check = (value : Bool, label : String) { value |> (#True()) { () } & (#False()) { panic(label) } }
 main = () {
-	check(narrow[#Missing](#Broken(reason = "b")) |> (s : String) { #True() } & (_) { #False() }, "broken")
+	check(narrow[#Missing](#Broken(reason = "b")) |> (_s : String) { #True() } & (_) { #False() }, "broken")
 	narrow[#Missing](#Missing(id = 1)) |> (m : #Missing) { check(m.id == 1, "missing") } & (_ : String) { panic("narrowed") }
 	check(kind(1) == "int", "int")
 	check(kind("s") == "string", "string")
@@ -594,18 +651,18 @@ Odd = { (Int, Even) }
 Even = () | (Int, Odd)
 f = (x : L) -> Odd | () { x }
 == 4.4 ok Different constructors are always separable
-f = (x : Int | String) { x |> (n : Int) { n } & (s : String) { 0 } }
+f = (x : Int | String) { x |> (n : Int) { n } & (_s : String) { 0 } }
 //: f : (x : Int | String) -> Int
 == 4.4 err=4.8 A .NET type that can hold a number is not separable from it
 Object = System.Object
 f = (n : Int) { 1 } & (o : Object) { 2 }
 == 4.4 ok A .NET type that cannot hold a number is separable from it
 Builder = System.Text.StringBuilder
-f = (n : Int) { 1 } & (b : Builder) { 2 }
+f = (_n : Int) { 1 } & (_b : Builder) { 2 }
 == 4.4 err=4.8 Two function types are not separable
 f = (x : { (Int) -> Int } | { (String) -> Int }) { x |> (g : { (Int) -> Int }) { 1 } & (h) { 2 } }
 == 4.5 ok Inputs compare in reverse, and outputs compare forward
-f : (#Some[Int]) -> Option[Int] = (o : Option[Int]) { #Some(1) }
+f : (#Some[Int]) -> Option[Int] = (_o : Option[Int]) { #Some(1) }
 == 4.5 ok Overloads give the result of the branch that applies
 f = (n : Int) { n } & (s : String) { s }
 a = f(1)
@@ -697,7 +754,7 @@ f = (xs : Array[Int]) { 1 } & (ys : Array[String]) { 2 }
 == 4.8 err A branch of a function cannot test the type of a function
 f = (g : (Int) -> Int) { 1 } & (h : (Int) -> String) { 2 }
 == 4.8 ok A branch takes what the earlier branches leave
-f = (n : Int) { n } & (x : Int | String) { 0 }
+f = (n : Int) { n } & (_x : Int | String) { 0 }
 == 4.9 ok Types come from inside or from outside
 area = (#Some(n : Int)) { n }
 b = arrays.map(arrays.of(1, 2), (n) { n < 2 })
@@ -915,7 +972,7 @@ main = () {
 	{ inner() <- (#Timer(now = () { 1 })) } == 2 |> (#True()) { () } & (#False()) { panic("wrong service") }
 }
 == 5.2 stop=first Items are evaluated from left to right
-f = (a : Int, b : Int) { a }
+f = (a : Int, _b : Int) { a }
 main = () {
 	_ = f(panic("first"), panic("second"))
 	()
@@ -1100,7 +1157,7 @@ using System;
 public static R[] Twice<T, R>(T item, Func<T, R> change) => new[] { change(item), change(item) };
 --- i
 add = (n : Int) <- (clock : #Timer) { twice(n, (x : Int) { x + clock.now() }) }
-later = (n : Int) <- (clock : #Timer) { twice(n, now) }
+later = (n : Int) <- (_ : #Timer) { twice(n, now) }
 now = (x : Int) <- (c : #Timer) { x + c.now() }
 main = () {
 	given = #Timer(now = () { 10 })
@@ -1111,7 +1168,7 @@ main = () {
 public static T Make<T>() where T : new() => new T();
 == 6.4 ok A region calls generic functions, functions with needs, and higher-order functions
 #Point = (x = Int, y = Int)
-first = [A](a : A, b : A) { a }
+first = [A](a : A, _b : A) { a }
 head = [A](items : Array[A]) { arrays.slice(items, 0, 1) }
 apply = (f : (Int) -> Int, n : Int) { f(n) }
 stamp = (m : String) <- (clock : #Timer) { show(clock.now()) <> " " <> m }
@@ -1175,10 +1232,10 @@ public static long Read([Need] Timer clock, long n) => n;
 --- C#
 public static long Read([Need] long n) => n;
 == 7.1 ok A macro receives syntax and returns syntax
-first = (a : #Syntax, b : #Syntax) { a }
+first = (a : #Syntax, _b : #Syntax) { a }
 main = () { @first((), panic("not evaluated")) }
 == 7.1 ok A macro takes arguments by name
-pick = (first : #Syntax, second : #Syntax = `"none") { second }
+pick = (_first : #Syntax, second : #Syntax = `"none") { second }
 main = () {
 	@pick(1, second = 2) == 2 |> (#True()) { () } & (#False()) { panic("named") }
 	@pick(second = 3, first = 1) == 3 |> (#True()) { () } & (#False()) { panic("order") }
@@ -1360,7 +1417,7 @@ main = () {
 }
 == 4.16 ok The branch that a call reaches does not depend on how it gives its arguments
 fact = (0) { 1 } & (n : Int) { n * fact(n - 1) }
-pick = (a : Int, b : Int = 10) { a + b } & (a : String, b : Int) { b }
+pick = (a : Int, b : Int = 10) { a + b } & (_a : String, b : Int) { b }
 expect = (#True()) { () } & (#False()) { panic("wrong") }
 main = () {
     expect(fact(n = 0) == 1)
@@ -1380,7 +1437,7 @@ main = () {
     expect((a, b) == (1, 2))
     expect((c, d) == (4, 40))
     expect(difference(#Point(y = 1, x = 5)) == 4)
-    expect({ (key = "k", n = 2) |> ((key, n)) { key } } == "k")
+    expect({ (key = "k", n = 2) |> ((key, _n)) { key } } == "k")
 }
 == 4.16 ok A default is computed only when the value is left out, and its needs are the branch's needs
 now = (at : Int = clock.now()) <- (clock : #Timer) { at }
@@ -1463,7 +1520,7 @@ f = (s : String) { s |> ("a") { 1 } & ("a") { 2 } & (_) { 3 } }
 == 4.7 err A literal is already taken by a type that an earlier branch names
 f = (a : Any) { a |> (x : Int) { 1 } & (0) { 2 } & (x) { 3 } }
 == 4.7 ok A branch that takes more than the earlier ones is reachable where 'Any' remains
-f = (a : Any) { a |> (0) { "zero" } & (n : Int) { "int" } & (x : Int | String) { "text" } & (_) { "other" } }
+f = (a : Any) { a |> (0) { "zero" } & (_n : Int) { "int" } & (_x : Int | String) { "text" } & (_) { "other" } }
 expect = (#True()) { () } & (#False()) { panic("wrong") }
 main = () {
     expect(f(0) == "zero")
@@ -1490,7 +1547,7 @@ main = () {
 #Box = [A](get = () -> A)
 keep = [A](thing : () -> #Box[A]) -> #Box[A] { #Box(get = () -> A { thing().get() }) }
 numbers = () -> #Box[Int] {
-    other : #Box[Int] = keep(numbers)
+    _other : #Box[Int] = keep(numbers)
     #Box(get = () -> Int { 1 })
 }
 //: numbers : () -> #Box[Int]

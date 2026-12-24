@@ -36,7 +36,7 @@ after = (attempts : Int) -> String {
 	attempts == 1 |> (#True()) { "" } & (#False()) { " after " <> show(attempts) <> " attempts" }
 }
 
-report = () <- (clock : #Clock, fail : #Fail[schema.#Invalid]) {
+report = () <- (clock : #Clock) {
 	found = config.load(settings, prefix = "DISPATCH_")
 	backoff = schedules.exponential(time.milliseconds(found.delay)) |> schedules.limited(found.retries)
 	outcomes = simulated(outages, (attempts : (Int) -> Int) {

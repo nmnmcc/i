@@ -441,7 +441,7 @@ type Checker(algebra: Algebra, facts: Facts) =
     member private _.NameOf(p: Pat) : string option =
         match p.Shape with
         | Name n
-        | Annotated(Some n, _) -> Some(Regex.Replace(n, @"[~#]\d+", ""))
+        | Annotated(Some n, _) -> Some(Ast.parameterName (Regex.Replace(n, @"[~#]\d+", "")))
         | _ -> None
 
     /// Resolves the patterns of the branches of a function. A position has one name in the whole function, so that

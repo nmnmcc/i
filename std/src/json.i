@@ -9,7 +9,7 @@
 	std/arrays,
 	(if, show) = std/core,
 	(#Map) = std/maps,
-	(#None, #Some, Option) = std/options,
+	(#None, Option) = std/options,
 	std/strings,
 )
 

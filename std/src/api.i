@@ -338,7 +338,7 @@ router = [N](..routes : #Route[(..N)]) -> http.Handler[(..N)] {
 	(message : #Request) -> #Response { dispatch(ordered, message) }
 }
 
-dispatch = [N](routes : Array[#Route[(..N)]], message : #Request) <- (fail : #Fail[#Response]) -> #Response {
+dispatch = [N](routes : Array[#Route[(..N)]], message : #Request) -> #Response {
 	segments = http.segments(message)
 	matching = arrays.filter(routes, (route : #Route[(..N)]) -> Bool { matches(pattern(route.document.path), segments) })
 	arrays.is_empty(matching)

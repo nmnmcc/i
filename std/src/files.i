@@ -71,26 +71,26 @@ Contents = String | Bytes
 )
 
 // The text of a file, which is UTF-8.
-read = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> String { files.read(path) }
+read = (path : String) <- (files : #Files) -> String { files.read(path) }
 
 // The bytes of a file.
-read_bytes = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> Bytes { files.read_bytes(path) }
+read_bytes = (path : String) <- (files : #Files) -> Bytes { files.read_bytes(path) }
 
 // Passes what a file holds to 'consume' in parts, in order, so that a file of any size can be read.
-read_chunks = [N](path : String, consume : (Bytes) <- (..N) -> ()) <- (files : #Files, fail : #Fail[FileError]) -> () {
+read_chunks = [N](path : String, consume : (Bytes) <- (..N) -> ()) <- (files : #Files) -> () {
 	files.read_chunks(path, bound(consume))
 }
 
 // The lines of a file, without their line breaks.
-read_lines = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> Array[String] {
+read_lines = (path : String) <- (files : #Files) -> Array[String] {
 	strings.lines(files.read(path))
 }
 
 // Replaces the contents of a file.
-write = (path : String, text : String) <- (files : #Files, fail : #Fail[FileError]) -> () { files.write(path, text) }
+write = (path : String, text : String) <- (files : #Files) -> () { files.write(path, text) }
 
 // Replaces the contents of a file with bytes.
-write_bytes = (path : String, data : Bytes) <- (files : #Files, fail : #Fail[FileError]) -> () {
+write_bytes = (path : String, data : Bytes) <- (files : #Files) -> () {
 	files.write_bytes(path, data)
 }
 
@@ -98,24 +98,24 @@ write_bytes = (path : String, data : Bytes) <- (files : #Files, fail : #Fail[Fil
 // 'producer' returns, and stays as it was if it does not:
 //
 //     files.write_chunks("upload.bin", (write) { http.each_chunk(request, write) })
-write_chunks = [N](path : String, producer : ((Bytes) -> ()) <- (..N) -> ()) <- (files : #Files, fail : #Fail[FileError]) -> () {
+write_chunks = [N](path : String, producer : ((Bytes) -> ()) <- (..N) -> ()) <- (files : #Files) -> () {
 	files.write_chunks(path, bound(producer))
 }
 
 // Adds to the end of a file.
-append = (path : String, text : String) <- (files : #Files, fail : #Fail[FileError]) -> () { files.append(path, text) }
+append = (path : String, text : String) <- (files : #Files) -> () { files.append(path, text) }
 
 // Removes a file. It is not a failure if there is none.
-delete = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> () { files.delete(path) }
+delete = (path : String) <- (files : #Files) -> () { files.delete(path) }
 
 // Whether there is a file at the path.
 exists = (path : String) <- (files : #Files) -> Bool { files.exists(path) }
 
 // The names of the files and directories in a directory, in order.
-list = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> Array[String] { files.list(path) }
+list = (path : String) <- (files : #Files) -> Array[String] { files.list(path) }
 
 // Creates a directory and those above it. It is not a failure if it exists.
-create_directory = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> () { files.create_directory(path) }
+create_directory = (path : String) <- (files : #Files) -> () { files.create_directory(path) }
 
 // Runs 'body' with files that are kept in memory, starting with 'initial' as pairs of a path and what it holds. The
 // result has the files that are left, in the order of their paths. A directory exists while a file is in it.
@@ -132,11 +132,11 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			change((files : #Map[String, Contents]) -> #Map[String, Contents] { maps.insert(files, path, contents) })
 		}
 		value = body() <- (#Files(
-			read        = (path : String) <- (fail : #Fail[FileError]) -> String { as_text(found(path)) },
-			read_bytes  = (path : String) <- (fail : #Fail[FileError]) -> Bytes { as_bytes(found(path)) },
+			read        = (path : String) -> String { as_text(found(path)) },
+			read_bytes  = (path : String) -> Bytes { as_bytes(found(path)) },
 			write       = put,
 			write_bytes = put,
-			read_chunks = (path : String, consume : (Bytes) -> ()) <- (fail : #Fail[FileError]) {
+			read_chunks = (path : String, consume : (Bytes) -> ()) {
 				data = as_bytes(found(path))
 				@if(binary.is_empty(data), (), consume(data))
 			},

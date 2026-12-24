@@ -258,7 +258,7 @@ scale = (duration : #Duration, factor : Int) -> #Duration {
 }
 
 // The time that has passed since an instant.
-elapsed_since = (start : #Instant) <- (clock : #Clock) -> #Duration { between(start, now()) }
+elapsed_since = (start : #Instant) -> #Duration { between(start, now()) }
 
 // Waits for a duration. A negative one does not wait.
 sleep = (duration : #Duration) <- (clock : #Clock) -> () { clock.sleep(duration.milliseconds) }

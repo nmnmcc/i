@@ -4,6 +4,7 @@
 |---|---|
 | [`Syntax.fs`](Syntax.fs) | the syntax tree and diagnostics |
 | [`Parser.fs`](Parser.fs) | text to syntax tree |
+| [`Unused.fs`](Unused.fs) | names that are bound, imported, or defined and never used |
 | [`Modules.fs`](Modules.fs) | linking modules into one block |
 | [`Project.fs`](Project.fs) | reading `i.toml` |
 | [`Language.fs`](Language.fs) | foreign regions and the interface of their languages |

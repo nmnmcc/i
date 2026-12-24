@@ -38,7 +38,7 @@ status_schema = @schema.of(
 document = schema.array(@schema.of(#Entry(member = schema.string, title = schema.string, status = status_schema)))
 
 // The loans with the names of their members and books, as they stand today.
-entries = (library : #Library) <- (clock : #Clock, fail : #Fail[#Unknown]) -> Array[#Entry] {
+entries = (library : #Library) -> Array[#Entry] {
 	books = maps.of_array(arrays.map(library.books, (book : #Book) { (book.isbn, book.title) }))
 	members = maps.of_array(arrays.map(library.members, (member : #Member) { (member.id, member.name) }))
 	today = time.now()

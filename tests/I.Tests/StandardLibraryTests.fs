@@ -69,7 +69,7 @@ handle = (request : #Request) -> #Response {
 			panic("no more")
 		})
 	 }
-	 & ("/socket") { http.websocket((socket) { panic("no talk") }) }
+	 & ("/socket") { http.websocket((_socket) { panic("no talk") }) }
 	 & (_) { http.text("fine") }
 }
 
@@ -102,11 +102,11 @@ let ``A database in a file is kept, is written by tasks at once, and stops a sta
         let program =
             """
 (
-	(#Sql, SqlError) = std/sql,
+	std/sql,
 )
 
 // Reads and then writes, so that two that ran at once without a transaction would lose a change.
-increment = () <- (db : #Sql, fail : #Fail[SqlError]) {
+increment = () {
 	sql.transaction(() {
 		count = sql.first(schema.int, "select n from counter") |> (#Some(n)) { n } & (#None()) { 0 }
 		sql.execute("update counter set n = ?", count + 1).changed
@@ -139,17 +139,21 @@ main = () {
         directory.Delete true
 
 [<Fact>]
+let ``The standard library uses every name that it binds and imports`` () =
+    Assert.Equal<string list>([], Compiler.unusedInLibrary ())
+
+[<Fact>]
 let ``A server bounds what it does at the same time`` () =
     let program =
         """
 (
-	(#Http, HttpError) = std/http,
+	(HttpError) = std/http,
 	(#Queue) = std/queues,
 	(#State) = std/states,
 )
 
 // The state holds how many requests are being answered, and the most that were at once.
-counted = (request : #Request) <- (answering : #State[(Int, Int)]) -> #Response {
+counted = (_request : #Request) <- (answering : #State[(Int, Int)]) -> #Response {
 	_ = answering.update((seen : (Int, Int)) -> (Int, Int) { (seen.0 + 1, math.max(seen.1, seen.0 + 1)) })
 	time.sleep(time.milliseconds(100))
 	_ = answering.update((seen : (Int, Int)) -> (Int, Int) { (seen.0 - 1, seen.1) })
@@ -180,7 +184,7 @@ worked = [N](action : () <- (..N, #Fail[HttpError]) -> Int) -> String {
 // Calls 'meanwhile' while a feed is open.
 during = [N](address : String, release : #Queue[()], meanwhile : () <- (..N) -> ()) {
 	http.receive(http.request("GET", address <> "/feed"), (response) {
-		http.each_event(response, (event) {
+		http.each_event(response, (_event) {
 			meanwhile()
 			release.offer(())
 		})
@@ -210,7 +214,7 @@ main = () {
 					print("plain: " <> worked(() { http.get(address).status }))
 					print("second feed: " <> worked(() { http.send(http.request("GET", address <> "/feed")).status }))
 					print("socket: " <> worked(() {
-						http.connect(address <> "/socket", (socket) { 101 })
+						http.connect(address <> "/socket", (_socket) { 101 })
 					}))
 				})
 			})
@@ -254,10 +258,10 @@ let ``A server stops while a WebSocket is open`` () =
     let program =
         """
 (
-	(#Queue) = std/queues,
+	std/queues,
 )
 
-handle = (request : #Request) -> #Response {
+handle = (_request : #Request) -> #Response {
 	http.websocket((socket) { ensure(() { http.each_message(socket, socket.send) }, () { print("released") }) })
 }
 
@@ -339,7 +343,7 @@ let ``A signal ends a program while it serves`` () =
         let program =
             """
 main = () {
-	server.serve((_ : #Request) { http.empty() }, (address : String) {
+	server.serve((_ : #Request) { http.empty() }, (_address : String) {
 		console.print_error("serving")
 		clock.sleep(60000)
 		print("slept through the signal")

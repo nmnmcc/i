@@ -4,7 +4,7 @@
 // clients that leave, and functions that fail while they write. Ports differ from run to run, so no address is printed.
 
 (
-	(#Event, #Request, #Response, Handler) = std/http,
+	(#Event, #Request, #Response) = std/http,
 	(#Queue) = std/queues,
 )
 
@@ -31,7 +31,7 @@ counted = (message : #Request | #Response) -> Int {
 
 // 'seen' holds what the client says that it has received, and 'left' the streams that the server has let go of.
 service = (seen : #Queue[Int], left : #Queue[Int]) {
-	(message : #Request) <- (clock : #Clock) -> #Response {
+	(message : #Request) -> #Response {
 		http.segments(message)
 		|> arrays.get(0)
 		|> (#Some("events")) {
@@ -60,7 +60,7 @@ service = (seen : #Queue[Int], left : #Queue[Int]) {
 }
 
 // What a client sees is the same with a network and without one.
-exercise = (base : String, seen : #Queue[Int], left : #Queue[Int]) <- (client : #Http) {
+exercise = (base : String, seen : #Queue[Int], left : #Queue[Int]) {
 	get = (path : String) -> #Request { http.request("GET", base <> path) }
 	http.receive(get("/events"), (response : #Response) {
 		print(show(http.header(response, "Content-Type")))

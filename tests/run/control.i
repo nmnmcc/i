@@ -55,16 +55,16 @@ releasing = [N](body : () <- (..N, #State[Array[String]]) -> ()) {
 }
 
 structured = () {
-	releasing(() <- (released : #State[Array[String]]) {
+	releasing(() {
 		print(show(tasks.all(arrays.of(waiting(30, "a"), waiting(20, "b"), waiting(10, "c")))))
 	})
-	releasing(() <- (released : #State[Array[String]]) {
+	releasing(() {
 		started = queues.bounded[()](1)
 		print(show(tasks.race(arrays.of(after(started, waiting(10, "fast")), running(started, "slow")))))
 		print(show(tasks.timeout(time.milliseconds(30), waiting(20000, "late"))))
 		print(show(tasks.timeout(time.seconds(20), waiting(1, "early"))))
 	})
-	releasing(() <- (released : #State[Array[String]]) {
+	releasing(() {
 		started = queues.bounded[()](1)
 		print(show(catch(() {
 			tasks.all(arrays.of(
@@ -89,7 +89,7 @@ shared_state = () {
 	})
 	testing.equal(total, 49995000)
 	// Each task takes a number of its own, so no two read the same value.
-	_ = states.run(0, () <- (next : #State[Int]) {
+	_ = states.run(0, () {
 		taken = tasks.map(arrays.range(0, 10000), (_ : Int) -> Int {
 			states.modify((n : Int) -> (Int, Int) { (n + 1, n) })
 		})
@@ -146,15 +146,15 @@ scheduling = () {
 		print(show(milliseconds(schedules.delays(schedules.jittered(schedules.spaced(base)), 5))))
 	})
 	clock.fixed(0, () {
-		(found, _) = states.run(0, () <- (tries : #State[Int]) {
+		(found, _) = states.run(0, () {
 			schedules.retry(() { flaky(3) }, schedules.exponential(base))
 		})
 		print(found <> " at " <> show(clock.ticks()))
-		(failed, _) = states.run(0, () <- (tries : #State[Int]) {
+		(failed, _) = states.run(0, () {
 			catch(() { schedules.retry(() { flaky(9) }, schedules.recurs(2)) })
 		})
 		print(show(failed))
-		(stopped, _) = states.run(0, () <- (tries : #State[Int]) {
+		(stopped, _) = states.run(0, () {
 			catch(() {
 				schedules.retry(() { flaky(9) }, schedules.recurs(5), again = (error : String) { error != "failed 2" })
 			})

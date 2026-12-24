@@ -9,7 +9,7 @@
 
 (
 	std/arrays,
-	(compare, hash, not) = std/core,
+	(compare, hash) = std/core,
 	std/coroutines,
 	(#None, #Some, Option) = std/options,
 )

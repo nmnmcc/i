@@ -66,7 +66,7 @@ tick = (socket : http.#Socket, count : Int) {
 
 shown = (message : Option[http.Message]) { print(show(message)) }
 
-exercise = (base : String, left : #Queue[String], news : #Queue[String]) <- (client : #Http) {
+exercise = (base : String, left : #Queue[String], news : #Queue[String]) {
 	http.connect(base <> "/echo", (socket) {
 		socket.send("hello")
 		shown(socket.receive())

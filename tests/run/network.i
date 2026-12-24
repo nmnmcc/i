@@ -102,10 +102,10 @@ exercise = (base : String) <- (client : #Http) {
 }
 
 interface = () {
-	_ = states.run(maps.empty(), () <- (books : #State[#Map[Int, String]]) {
+	_ = states.run(maps.empty(), () {
 		http.fixed(api.router(..routes()), () { exercise("http://library") })
 	})
-	_ = states.run(maps.empty(), () <- (books : #State[#Map[Int, String]]) {
+	_ = states.run(maps.empty(), () {
 		handler = api.router(..routes(), api.described("Library", "1.0", ..routes()))
 		server.serve(handler, (address : String) {
 			http.online(() {
@@ -152,7 +152,7 @@ answer = (message : #Request) <- (clock : #Clock, hits : #State[Int], log : #Log
 reversed = (data : Bytes) -> Bytes { bytes.of_array(arrays.reverse(bytes.to_array(data))) }
 
 // Bytes go both ways as they are, and the body of a request is read when the handler asks for it.
-binaries = (address : String) <- (client : #Http) {
+binaries = (address : String) {
 	answered = http.post(address <> "/reverse", bytes.of_array(arrays.of(0, 1, 255, 128)))
 	print(show(answered.body) <> " " <> show(http.header(answered, "content-type")))
 	large = bytes.of_array(arrays.init(1000000, (n : Int) -> Int { n % 251 }))
@@ -165,7 +165,7 @@ binaries = (address : String) <- (client : #Http) {
 }
 
 serving = () {
-	(_, total) = states.run(0, () <- (hits : #State[Int]) {
+	(_, total) = states.run(0, () {
 		logged = log.capture(() {
 			server.serve(answer, (address : String) {
 				http.online(() {

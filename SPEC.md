@@ -100,6 +100,7 @@ Text is split from left to right, and the longest token is taken.
 ```abnf
 name        = lower *( lower / DIGIT / "_" ) ; a value name or a label
 up-name     = upper *( ALPHA / DIGIT )    ; a type parameter or an alias
+ignored     = "_" name                    ; a name that is bound and not referred to, Section 3.10
 nominal     = "#" up-name                 ; a nominal type and its constructor
 type-name   = up-name / nominal
 wildcard    = "_"
@@ -115,7 +116,7 @@ symbol      = "=" / ":" / ";" / "," / "." / ".." / "->" / "<-" / "?" / "|" / "|>
 ```
 
 Value names and labels have no uppercase letters, such as `parse_json`. Type names are written in Pascal case, such as
-`ParseError`. A name MUST NOT start with `_`. An uppercase letter MUST follow `#`, which is part of the name: `#A` and `A` are
+`ParseError`. An `ignored` token is written only where a pattern or a list of services binds a name. An uppercase letter MUST follow `#`, which is part of the name: `#A` and `A` are
 different names. The largest integer literal is 2^63 - 1. A float literal takes the nearest IEEE 754
 binary64 value; a value out of range is an error. A letter, digit, or `_` MUST NOT immediately follow a number.
 The digits after `.` are always an integer, so `t.0.1` is `(t.0).1`.
@@ -181,7 +182,7 @@ function-arguments = "[" list-of-function-argument "]"
 function-argument  = type / "_"
 branch      = "(" list-of-pattern-item [ "?" expression ] ")"
               [ "<-" "(" list-of-service ")" ] [ "->" result-type ] block
-service     = name ":" type
+service     = ( name / ignored / "_" ) ":" type
 ```
 
 A line break MUST NOT precede the `(` of `set` or the `[` of `function-arguments` in `postfix`.
@@ -264,6 +265,13 @@ parameters of a function are visible in the whole function.
 
 Defining a name twice in one block or one branch is an error. Using an undefined name is an error.
 
+A name that a pattern or a list of services of a branch binds, and a name that a block other than the top level of a
+file binds, MUST be mentioned; a name that a macro receives and drops counts as mentioned. A name that starts with `_`
+says that the value is not used: it binds nothing, and it MUST NOT be referred to. As a parameter or a label, `_x` is
+the name `x`, so a caller passes it by that name, and two parameters `x` and `_x` of one branch are one name defined
+twice. A service that a branch lists only to require it is written `_`, as in `<- (_ : #Files)`. Section 3.14 states
+the same requirement for imports and for the top level of a module.
+
 ### 3.11.  Order
 
 The statements of a block are evaluated in order. A binding whose right side is written as a function, as in
@@ -307,6 +315,11 @@ export      = name / type-name [ "(" ".." ")" ]
 An import names the module by the last part of its path, or by the name before `=`. In `(a, #B) = path`, the
 exported names `a` and `#B` can also be used without the module name. A qualified name `m.x` denotes the export `x`
 of the module named `m`, as a value, as a type, or as a constructor in a pattern.
+
+A module MUST use every name that it imports. A module of a package, unlike a program that is one file, MUST also use
+every name that it defines at the top level and does not export. A definition is used when it is reached from an export,
+from `main` in the module of the entry point, from a foreign region, or from a definition that binds no name, such as
+`_ = expression`.
 
 A top-level name that is not exported can only be used in its module. `#T` exports the nominal type, so that other
 modules cannot construct it or match it with a pattern. `#T(..)` also exports the constructor. Importing a name that
@@ -498,12 +511,12 @@ Then a pattern with `..` removes every number of positions that it can match, an
 own number of positions.
 
 ```abnf
-pattern       = name [ ":" type ] / "_" [ ":" type ] / literal
+pattern       = ( name / ignored / "_" ) [ ":" type ] / literal
               / "~" postfix                            ; in a template, Section 7.2
               / type-name "(" pattern-items ")" / "(" pattern-items ")"
 literal       = string / [ "-" ] int / [ "-" ] float
 pattern-items = list-of-pattern-item
-pattern-item  = subpattern [ "=" expression ] / ".." [ ( name / "_" ) [ ":" type ] ]
+pattern-item  = subpattern [ "=" expression ] / ".." [ ( name / ignored / "_" ) [ ":" type ] ]
 subpattern    = [ name "=" ] pattern
 ```
 
@@ -652,8 +665,8 @@ with the positions before and the labels.
 In `e <- s`, `s` MUST be a positional set whose every element is a distinct constructed type; these are the services
 provided.
 
-- A service that `e` needs MUST be fitted by the provided one, and is then removed from the needs. An unused
-  service is not an error.
+- A service that `e` needs MUST be fitted by the provided one, and is then removed from the needs. Providing a
+  service that `e` does not need is not an error.
 - If the needs of `e` contain `..N`, and a provided `C` is neither in the needs nor certain to be absent from `N`
   (Section 4.6), it is an error.
 - The type of the result is the type of `e`; its needs are the remaining ones combined with those of `s`.
@@ -1046,6 +1059,7 @@ This appendix repeats the rules of Sections 3.2, 3.3, 3.5, 4.2, and 4.7 in one p
 ```abnf
 ; tokens
 name          = lower *word
+ignored       = "_" name
 up-name       = upper *word
 nominal       = "#" up-name
 type-name     = up-name / nominal
@@ -1090,15 +1104,15 @@ function-arguments = "[" list-of-function-argument "]"
 function-argument  = type / "_"
 branch        = "(" list-of-pattern-item [ "?" expression ] ")"
                 [ "<-" "(" list-of-service ")" ] [ "->" result-type ] block
-service       = name ":" type
+service       = ( name / ignored / "_" ) ":" type
 
 ; patterns
-pattern       = name [ ":" type ] / "_" [ ":" type ] / literal
+pattern       = ( name / ignored / "_" ) [ ":" type ] / literal
               / "~" postfix                            ; in a template, Section 7.2
               / type-name "(" pattern-items ")" / "(" pattern-items ")"
 literal       = string / [ "-" ] int / [ "-" ] float
 pattern-items = list-of-pattern-item
-pattern-item  = subpattern [ "=" expression ] / ".." [ ( name / "_" ) [ ":" type ] ]
+pattern-item  = subpattern [ "=" expression ] / ".." [ ( name / ignored / "_" ) [ ":" type ] ]
 subpattern    = [ name "=" ] pattern
 
 ; types

@@ -3,7 +3,7 @@
 // The substitution, which is what the inference has learned so far.
 
 (
-	(#Infinite, #Mismatch, TypeError) = type_inference/errors,
+	(#Infinite, #Mismatch) = type_inference/errors,
 	(#Arrow, #Variable, Type, free) = type_inference/types,
 )
 
@@ -32,14 +32,14 @@ resolve = (t : Type) <- (state : #State[#Inference]) -> Type {
 	 & (_) { t }
 }
 
-bind = (v : Int, t : Type) <- (state : #State[#Inference], fail : #Fail[TypeError]) -> () {
+bind = (v : Int, t : Type) <- (state : #State[#Inference]) -> () {
 	@if(sets.contains(free(t), v), raise(#Infinite(#Variable(v), t)), {
 		inference = state.get()
 		state.put(#Inference(..inference, substitution = maps.insert(inference.substitution, v, t)))
 	})
 }
 
-unify = (first : Type, second : Type) <- (state : #State[#Inference], fail : #Fail[TypeError]) -> () {
+unify = (first : Type, second : Type) -> () {
 	(resolve(first), resolve(second))
 	|> ((#Variable(v), #Variable(w)) ? v == w) { () }
 	 & ((#Variable(v), t)) { bind(v, t) }

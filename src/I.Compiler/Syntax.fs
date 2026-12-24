@@ -154,16 +154,23 @@ module Ast =
         | Let(p, _, _)
         | Do(p, _) -> p
 
-    /// Returns the names that a pattern defines.
-    let rec patNames (Pattern(_, p)) : string list =
+    /// The name of the parameter that a pattern or a service binds: '_port' is the parameter 'port', which the function
+    /// does not use [3.10].
+    let parameterName (name: string) = if name.Length > 1 && name[0] = '_' then name.Substring 1 else name
+
+    /// Returns the names that a pattern defines, each with its place.
+    let rec patNamed (Pattern(at, p)) : (Pos * string) list =
         match p with
-        | PName n -> [ n ]
-        | PAnn(Some n, _) -> [ n ]
+        | PName n -> [ at, n ]
+        | PAnn(Some n, _) -> [ at, n ]
         | PCon(_, q)
-        | PDefault(q, _) -> patNames q
+        | PDefault(q, _) -> patNamed q
         | PSet(subs, _, rest) ->
-            (subs |> List.collect (snd >> patNames)) @ (rest |> Option.map patNames |> Option.defaultValue [])
+            (subs |> List.collect (snd >> patNamed)) @ (rest |> Option.map patNamed |> Option.defaultValue [])
         | _ -> []
+
+    /// Returns the names that a pattern defines.
+    let patNames (pattern: Pattern) : string list = patNamed pattern |> List.map snd
 
     /// Returns the expressions that a template inserts into a pattern [7.2].
     let rec patInsertions (Pattern(_, p)) : Expr list =

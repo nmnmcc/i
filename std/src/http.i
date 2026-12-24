@@ -41,7 +41,7 @@
 	(bound, if, not) = std/core,
 	std/coroutines,
 	std/encoding,
-	(catch, ensure, raise) = std/failures,
+	(catch, ensure) = std/failures,
 	(#Network) = std/host,
 	(Json) = std/json,
 	(#None, #Some, Option) = std/options,
@@ -787,11 +787,11 @@ send = (message : #Request) <- (http : #Http) -> #Response { http.send(message) 
 map_request = [N](client : #Http, change : (#Request) <- (..N) -> #Request) -> #Http {
 	changed = bound(change)
 	#Http(
-		send = (message : #Request) <- (fail : #Fail[HttpError]) -> #Response { client.send(changed(message)) },
-		receive = (message : #Request, consume : (#Response) -> ()) <- (fail : #Fail[HttpError]) {
+		send = (message : #Request) -> #Response { client.send(changed(message)) },
+		receive = (message : #Request, consume : (#Response) -> ()) {
 			client.receive(changed(message), consume)
 		},
-		connect = (message : #Request, talk : (#Socket) -> ()) <- (fail : #Fail[HttpError]) {
+		connect = (message : #Request, talk : (#Socket) -> ()) {
 			client.connect(changed(message), talk)
 		},
 	)
@@ -815,23 +815,23 @@ request = (
 	#Request(method = method, url = url, headers = headers, body = body)
 }
 
-get = (url : String, headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> #Response {
+get = (url : String, headers : Array[(String, String)] = arrays.of()) -> #Response {
 	send(request("GET", url, headers = headers))
 }
 
-post = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> #Response {
+post = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) -> #Response {
 	send(request("POST", url, body = body, headers = headers))
 }
 
-put = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> #Response {
+put = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) -> #Response {
 	send(request("PUT", url, body = body, headers = headers))
 }
 
-patch = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> #Response {
+patch = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) -> #Response {
 	send(request("PATCH", url, body = body, headers = headers))
 }
 
-delete = (url : String, headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> #Response {
+delete = (url : String, headers : Array[(String, String)] = arrays.of()) -> #Response {
 	send(request("DELETE", url, headers = headers))
 }
 
@@ -1031,7 +1031,7 @@ expect_success = (response : #Response) <- (fail : #Fail[#Status]) -> #Response 
 }
 
 // Gets JSON and reads it with a schema.
-fetch = [A](url : String, schema : data.#Schema[A], headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> A {
+fetch = [A](url : String, schema : data.#Schema[A], headers : Array[(String, String)] = arrays.of()) -> A {
 	response = expect_success(get(url, headers))
 	data.parse(schema, text_of(response.body))
 }
@@ -1161,7 +1161,7 @@ after_host = (url : String) -> String {
 //
 // 'authority' holds certificates in PEM, such as that of a private certificate authority. If it is given, the client
 // trusts those in place of the authorities of the system.
-online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (network : #Network) -> A {
+online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (_ : #Network) -> A {
 	body() <- (#Http(
 		send = (message : #Request) <- (fail : #Fail[HttpError]) -> #Response {
 			answered = (status : Int, found : Array[String], given : Array[String], content : Body) -> #Response {

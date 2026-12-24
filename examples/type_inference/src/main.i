@@ -14,7 +14,7 @@
 type_of = (expression : Expression) -> String {
 	catch(() {
 		initial = #Inference(next = 0, substitution = maps.empty())
-		(t, _) = states.run(initial, () <- (state : #State[#Inference]) { resolve(infer(maps.empty(), expression)) })
+		(t, _) = states.run(initial, () { resolve(infer(maps.empty(), expression)) })
 		t
 	})
 	|> (#Ok(t)) { render(t, arrays.distinct(variables(t))) }

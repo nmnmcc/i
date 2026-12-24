@@ -71,33 +71,41 @@ type Server(rpc: JsonRpc) =
     let analyze (path: string) =
         for other in published do publish other []
         published.Clear()
-        let report (file: string) (rule: string) (message: string) (line: int) (column: int) =
+        // Severity 1 is an error. Tag 1 marks what is not needed, which an editor fades.
+        let diagnostic (rule: string) (message: string) (line: int) (column: int) (tags: int list) =
             let start = {| line = max 0 (line - 1); character = max 0 (column - 1) |}
             let code =
                 match rule.Split '.' with
                 | [| chapter; number |] -> $"I{int chapter:D2}{int number:D2}"
                 | _ -> "I0000"
+            json
+                {| range = {| start = start; ``end`` = {| line = start.line; character = start.character + 1 |} |}
+                   severity = 1
+                   code = code
+                   source = "i"
+                   tags = List.toArray tags
+                   message = Modules.display message |}
+        let report (file: string) (diagnostics: obj list) =
             published.Add file |> ignore
-            publish file [
-                json
-                    {| range = {| start = start; ``end`` = {| line = start.line; character = start.character + 1 |} |}
-                       severity = 1
-                       code = code
-                       source = "i"
-                       message = Modules.display message |} ]
+            publish file diagnostics
         try
             Compiler.onLargeStack (fun () ->
                 let all = sources path
                 try
-                    known[path] <- Compiler.types all
+                    let types, unused = Compiler.types all
+                    known[path] <- types
                     publish path []
+                    // Every name that is never used, not only the first.
+                    for file, faults in unused |> List.groupBy (fun (_, _, position) -> position.File) do
+                        if file >= 0 && file < all.Length then
+                            report all[file].Path [ for rule, message, p in faults -> diagnostic rule message p.Line p.Column [ 1 ] ]
                 with CompileError(rule, message, position) ->
                     match position with
                     | Some p when p.File >= 0 && p.File < all.Length ->
-                        report all[p.File].Path rule message p.Line p.Column
-                    | _ -> report path rule message 1 1)
+                        report all[p.File].Path [ diagnostic rule message p.Line p.Column [] ]
+                    | _ -> report path [ diagnostic rule message 1 1 [] ])
         with e ->
-            report path "0" e.Message 1 1
+            report path [ diagnostic "0" e.Message 1 1 [] ]
 
     let text (path: string) =
         match documents.TryGetValue path with

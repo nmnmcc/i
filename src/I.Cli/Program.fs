@@ -210,7 +210,7 @@ let private execute (invocation: Invocation) : int =
             List.iter Interop.addReference references
             match invocation.Command with
             | ShowingTypes ->
-                for n, t in Compiler.types sources do printfn "%s : %s" n t
+                for n, t in fst (Compiler.types sources) do printfn "%s : %s" n t
             | _ -> Compiler.check [] sources |> ignore
             0
         match projectDirectory invocation.Files with

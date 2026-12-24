@@ -6,18 +6,18 @@
 (
 	(visit) = bookmarks/client,
 	(logged) = bookmarks/middleware,
-	(Saved, routes) = bookmarks/service,
+	(routes) = bookmarks/service,
 )
 
 token = "open sesame"
 
 // The service, with its OpenAPI document at '/openapi.json'.
-application = () <- (saved : #State[Saved]) {
+application = () {
 	logged(api.router(..routes(token), api.described("Bookmarks", "1.0", ..routes(token))))
 }
 
 demonstrate = () {
-	_ = states.run(maps.empty(), () <- (saved : #State[Saved]) {
+	_ = states.run(maps.empty(), () {
 		record = log.capture(() {
 			server.serve(application(), (address : String) {
 				http.online(() {
@@ -40,7 +40,7 @@ main = () {
 	arrays.get(process.arguments(), 0)
 	|> (#Some("serve")) {
 		port = arrays.get(process.arguments(), 1) |> options.bind(strings.parse_int) |> options.default_value(8080)
-		_ = states.run(maps.empty(), () <- (saved : #State[Saved]) {
+		_ = states.run(maps.empty(), () {
 			server.listen(application(), port)
 		})
 		()

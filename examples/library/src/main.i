@@ -10,7 +10,7 @@
 	(prepare) = library/tables,
 )
 
-application = () <- (clock : #Clock, db : #Sql) {
+application = () {
 	api.router(..routes(), api.described("Library", "1.0", ..routes()))
 }
 
@@ -21,7 +21,7 @@ shown = [A, E, N](what : String, attempt : () <- (..N, #Fail[E]) -> A, result : 
 	 & (#Error(error)) { print(what <> ": " <> show(error)) }
 }
 
-visit = (base : String) <- (client : #Http, clock : #Clock) {
+visit = (base : String) {
 	number = (made : (id = Int)) -> String { show(made.id) }
 	shown("add", () { api.call(add, base, (), (title = "Emma", author = "Jane Austen")) }, number)
 	shown("add", () { api.call(add, base, (), (title = "Ulysses", author = "James Joyce")) }, number)

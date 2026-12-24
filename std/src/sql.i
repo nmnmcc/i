@@ -481,12 +481,12 @@ SqlError = #Busy | #Violation | #Rejected | #Mismatch
 
 // Opens the database in a file, which is created if it is not there, and calls 'body' with it. At most 'connections'
 // statements run at once; while a transaction writes, others can still read.
-open = [A, N](path : String, body : () <- (..N, #Sql) -> A, connections : Int = 8) <- (files : #Files, fail : #Fail[SqlError]) -> A {
+open = [A, N](path : String, body : () <- (..N, #Sql) -> A, connections : Int = 8) <- (_ : #Files) -> A {
 	during(path, connections, body)
 }
 
 // Calls 'body' with a new database in memory, which is gone when 'body' returns.
-memory = [A, N](body : () <- (..N, #Sql) -> A) <- (fail : #Fail[SqlError]) -> A { during(":memory:", 1, body) }
+memory = [A, N](body : () <- (..N, #Sql) -> A) -> A { during(":memory:", 1, body) }
 
 during = [A, N](path : String, connections : Int, body : () <- (..N, #Sql) -> A) <- (fail : #Fail[SqlError]) -> A {
 	cell(#None(), (read : () -> Option[A], write : (Option[A]) -> (), _ : ((Option[A]) -> Option[A]) -> Option[A]) -> A {
@@ -501,12 +501,12 @@ during = [A, N](path : String, connections : Int, body : () <- (..N, #Sql) -> A)
 }
 
 // The rows of a query, each with its values in the order of the columns.
-rows = (statement : String, ..values : Value) <- (db : #Sql, fail : #Fail[SqlError]) -> Array[Array[Value]] {
+rows = (statement : String, ..values : Value) <- (db : #Sql) -> Array[Array[Value]] {
 	db.run(statement, arrays.of(..values)).rows
 }
 
 // The rows of a query, each with its values by the names of the columns.
-query = (statement : String, ..values : Value) <- (db : #Sql, fail : #Fail[SqlError]) -> Array[#Map[String, Value]] {
+query = (statement : String, ..values : Value) <- (db : #Sql) -> Array[#Map[String, Value]] {
 	answer = db.run(statement, arrays.of(..values))
 	arrays.map(answer.rows, (found : Array[Value]) -> #Map[String, Value] {
 		maps.of_array(arrays.zip(answer.columns, found))
@@ -515,28 +515,28 @@ query = (statement : String, ..values : Value) <- (db : #Sql, fail : #Fail[SqlEr
 
 // The rows of a query, read with a schema: a record takes the columns by their names, a tuple by their positions, and
 // any other schema reads the only column.
-all = [A](row : data.#Schema[A], statement : String, ..values : Value) <- (db : #Sql, fail : #Fail[SqlError]) -> Array[A] {
+all = [A](row : data.#Schema[A], statement : String, ..values : Value) <- (db : #Sql) -> Array[A] {
 	answer = db.run(statement, arrays.of(..values))
 	arrays.map(answer.rows, (found : Array[Value]) -> A { read(row, answer.columns, found) })
 }
 
 // The first row of a query, read as by 'all', if there is one.
-first = [A](row : data.#Schema[A], statement : String, ..values : Value) <- (db : #Sql, fail : #Fail[SqlError]) -> Option[A] {
+first = [A](row : data.#Schema[A], statement : String, ..values : Value) -> Option[A] {
 	arrays.get(all(row, statement, ..values), 0)
 }
 
 // Runs a statement that changes data, such as 'insert', and tells how many rows it changed and the id of the new one.
-execute = (statement : String, ..values : Value) <- (db : #Sql, fail : #Fail[SqlError]) -> (changed = Int, id = Int) {
+execute = (statement : String, ..values : Value) <- (db : #Sql) -> (changed = Int, id = Int) {
 	answer = db.run(statement, arrays.of(..values))
 	(changed = answer.changed, id = answer.id)
 }
 
 // Runs several statements, separated by ';', which take no values.
-script = (statements : String) <- (db : #Sql, fail : #Fail[SqlError]) { db.script(statements) }
+script = (statements : String) <- (db : #Sql) { db.script(statements) }
 
 // Runs 'body' in a transaction: its changes are kept when it returns, and undone when it fails. A transaction inside
 // another one is a savepoint of it.
-transaction = [A, N](body : () <- (..N, #Sql) -> A) <- (db : #Sql, fail : #Fail[SqlError]) -> A {
+transaction = [A, N](body : () <- (..N, #Sql) -> A) <- (db : #Sql) -> A {
 	cell(#None(), (read : () -> Option[A], write : (Option[A]) -> (), _ : ((Option[A]) -> Option[A]) -> Option[A]) -> A {
 		db.transaction(bound((within : #Sql) { write(#Some(body() <- (within))) }))
 		read() |> (#Some(result)) { result } & (#None()) { panic("sql: the function did not return.") }
@@ -547,7 +547,7 @@ transaction = [A, N](body : () <- (..N, #Sql) -> A) <- (db : #Sql, fail : #Fail[
 // database is not expected to fail, such as a handler of a server, in which only that request fails:
 //
 //     sql.or_panic(() { lend(book, member) })    // raises what 'lend' raises, without 'SqlError'
-or_panic = [A, E, N](body : () <- (..N, #Fail[E | SqlError]) -> A) <- (fail : #Fail[E]) -> A {
+or_panic = [A, E, N](body : () <- (..N, #Fail[E | SqlError]) -> A) -> A {
 	catch(body)
 	|> (#Ok(value)) { value }
 	 & (#Error(failure)) {
@@ -560,7 +560,7 @@ or_panic = [A, E, N](body : () <- (..N, #Fail[E | SqlError]) -> A) <- (fail : #F
 // Brings the database up to date. Each step is a script that changes the tables, and those that have not run on this
 // database yet run in order, in one transaction. The database keeps how many have run, so a step is never changed once
 // it has: a change is a new step.
-migrate = (steps : Array[String]) <- (db : #Sql, fail : #Fail[SqlError]) {
+migrate = (steps : Array[String]) <- (fail : #Fail[SqlError]) {
 	transaction(() {
 		done = first(data.int, "pragma user_version") |> (#Some(count)) { count } & (#None()) { 0 }
 		total = arrays.length(steps)

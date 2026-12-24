@@ -5,7 +5,6 @@
 (
 	(add, enroll, give_back, late, lend, list) = library/contract,
 	lending = library/lending,
-	(#Sql, SqlError) = std/sql,
 )
 
 (
@@ -14,7 +13,7 @@
 
 // A failure of the database stops the request, which is then answered with status 500. The failures of lending reach
 // the server, which answers each with the status that the contract names.
-routes = () <- (clock : #Clock, db : #Sql) {
+routes = () {
 	arrays.of(
 		api.handle(list, (_, _) { sql.or_panic(lending.catalog) }),
 		api.handle(add, (_, book) { sql.or_panic(() { (id = lending.add(book.title, book.author)) }) }),

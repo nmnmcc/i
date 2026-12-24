@@ -5,7 +5,6 @@
 
 (
 	(books, loans, members) = library/tables,
-	(#Sql, SqlError) = std/sql,
 )
 
 (
@@ -34,15 +33,15 @@
 
 #NotLent = (book = Int)
 
-add = (title : String, author : String) <- (db : #Sql, fail : #Fail[SqlError]) -> Int {
+add = (title : String, author : String) -> Int {
 	orm.insert(books.all, (title = title, author = author))
 }
 
-enroll = (name : String) <- (db : #Sql, fail : #Fail[SqlError]) -> Int { orm.insert(members.all, (name = name)) }
+enroll = (name : String) -> Int { orm.insert(members.all, (name = name)) }
 
 // Lends a book for some days, and returns when it is due. Looking and lending are one step, so of two who ask at once
 // only one gets the book.
-lend = (book : Int, member : Int, days : Int) <- (clock : #Clock, db : #Sql, fail : #Fail[SqlError]) -> time.#Instant {
+lend = (book : Int, member : Int, days : Int) -> time.#Instant {
 	sql.transaction(() {
 		require(orm.from(books.all) |> orm.where(orm.eq(books.id, book)), #NoSuchBook(book = book))
 		require(orm.from(members.all) |> orm.where(orm.eq(members.id, member)), #NoSuchMember(member = member))
@@ -53,12 +52,12 @@ lend = (book : Int, member : Int, days : Int) <- (clock : #Clock, db : #Sql, fai
 	})
 }
 
-require = [R, E](query : orm.#Query[R], error : E) <- (db : #Sql, fail : #Fail[SqlError]) {
+require = [R, E](query : orm.#Query[R], error : E) {
 	@if(orm.count(query) == 0, raise(error), ())
 }
 
 // Who has the book.
-borrower = (book : Int) <- (db : #Sql, fail : #Fail[SqlError]) -> Option[String] {
+borrower = (book : Int) -> Option[String] {
 	open = orm.all_of(orm.eq(loans.book, book), orm.eq(loans.returned, #False()))
 	orm.from(loans.all)
 	|> orm.join(members.all, orm.same(loans.member, members.id))
@@ -67,7 +66,7 @@ borrower = (book : Int) <- (db : #Sql, fail : #Fail[SqlError]) -> Option[String]
 	|> orm.first
 }
 
-give_back = (book : Int) <- (db : #Sql, fail : #Fail[SqlError]) {
+give_back = (book : Int) {
 	returned = orm.from(loans.all)
 		|> orm.where(orm.all_of(orm.eq(loans.book, book), orm.eq(loans.returned, #False())))
 		|> orm.update(orm.set(loans.returned, #True()))
@@ -75,7 +74,7 @@ give_back = (book : Int) <- (db : #Sql, fail : #Fail[SqlError]) {
 }
 
 // Every book, with who has it.
-catalog = () <- (db : #Sql, fail : #Fail[SqlError]) {
+catalog = () {
 	orm.from(books.all)
 	|> orm.left_join(loans.all, orm.all_of(orm.same(loans.book, books.id), orm.eq(loans.returned, #False())))
 	|> orm.left_join(members.all, orm.same(loans.member, members.id))
@@ -89,7 +88,7 @@ catalog = () <- (db : #Sql, fail : #Fail[SqlError]) {
 }
 
 // The books that should be back by now, the longest overdue first, with who has them.
-overdue = () <- (clock : #Clock, db : #Sql, fail : #Fail[SqlError]) -> Array[(String, String)] {
+overdue = () -> Array[(String, String)] {
 	late = orm.all_of(orm.eq(loans.returned, #False()), orm.lt(loans.due, time.now().milliseconds))
 	orm.from(loans.all)
 	|> orm.join(books.all, orm.same(loans.book, books.id))

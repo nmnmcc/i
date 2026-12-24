@@ -4,10 +4,6 @@
 // history is the SQL that has changed the database, and it is checked against the definitions when the program starts.
 
 (
-	(#Sql, SqlError) = std/sql,
-)
-
-(
 	books,
 	members,
 	loans,
@@ -41,7 +37,7 @@ history = arrays.of(
 lines = (..text : String) -> String { strings.join(arrays.of(..text), "\n") }
 
 // Brings the database up to date, and stops if it is not what the definitions above describe.
-prepare = () <- (db : #Sql, fail : #Fail[SqlError]) {
+prepare = () {
 	sql.migrate(history)
 	orm.check(books.all)
 	orm.check(members.all)

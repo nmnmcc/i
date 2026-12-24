@@ -19,7 +19,7 @@ dispatch = (
 	waiting  : Int,
 	backoff  : schedules.Schedule[()],
 	attempts : (Int) -> Int,
-) <- (gateway : #Gateway, clock : #Clock) -> Array[Outcome] {
+) -> Array[Outcome] {
 	queue = queues.bounded[#Order](waiting)
 	outcomes = queues.unbounded[Outcome]()
 	work = () {

@@ -117,7 +117,9 @@ type Checked =
       /// A type as the program writes it in its entry module, with the names that 'Scope' knows.
       Resolve: TypeX -> TypeX
       /// The program as one expression: the prelude, then the library, then the files.
-      Root: Expr }
+      Root: Expr
+      /// The names that the files of the program bind or import and never use, in the order of the files.
+      Unused: (string * string * Pos) list }
 
 /// The paths of the source files, by their numbers in positions, for the debugging information.
 let private paths (sources: Source list) =
@@ -168,7 +170,8 @@ let private checkStatements (outer: Stmt list list) (statements: Stmt list) (fin
       WellKnown = Collections.ObjectModel.ReadOnlyDictionary wellKnown
       Scope = scope
       Resolve = id
-      Root = nested }
+      Root = nested
+      Unused = [] }
 
 /// Debug code keeps the source places of runtime errors. Release code is optimized by the JIT.
 type Configuration =
@@ -182,7 +185,11 @@ type private Program =
     { Statements: Stmt list
       /// The names of the entry point and of the function of 'std/host' that runs it, if the program has one [5.1].
       Entry: (string * string) option
-      Resolve: TypeX -> TypeX }
+      Resolve: TypeX -> TypeX
+      /// The files of the program as they are written, each with its module path and the names that its regions call.
+      Written: (string * SourceFile * string list) list
+      /// The module with the entry point.
+      Root: string }
 
 /// The names that every program can use. A definition that uses other names can only use the program's own.
 let private builtinNames () =
@@ -388,16 +395,45 @@ let private weave
         inserted.Add((region.Line, generated))
     { Names = Set.ofSeq names; Place = place }
 
+/// The names of i functions that regions call.
+let private calledByRegions (regions: Region list) =
+    [ for region in regions do
+          for call in callsImports.Matches region.Text do
+              if call.Groups[1].Success then yield Names.fromDotNet call.Groups[1].Value ]
+
+/// What a module binds, imports, or defines and never uses, with the rule and the message about each. A module without
+/// a path is a program that is one file: it has no importers, so its top-level definitions are not looked at.
+let private idle (path: string) (file: SourceFile) (calls: string list) (entry: string list) =
+    let imports = [ for pos, message in Unused.imports file calls -> "3.14", pos, None, message ]
+    let bindings = [ for pos, name, message in Unused.bindings file.Statements -> "3.10", pos, Some name, message ]
+    let definitions =
+        if path = "" then
+            []
+        else
+            [ for pos, name in Unused.definitions file (entry @ calls) ->
+                  "3.14", pos, None, $"'{name}' is neither exported nor used. Remove it, or export it." ]
+    imports @ bindings @ definitions
+
+/// What the modules of the standard library bind, import, or define and never use, as 'path(line,column): message'. A program
+/// compiles only what it reaches, so the library is looked at as a whole by a test.
+let unusedInLibrary () : string list =
+    [ for KeyValue(path, m) in standard.Value do
+          let file = m.File.Value
+          let calls = calledByRegions m.Regions
+          // The prelude is a list of imports for other modules.
+          if path <> "std/prelude" then
+              for _, pos, _, message in idle path file calls [] -> $"{path}({pos.Line},{pos.Column}): {message}" ]
+
 /// The names that occur in a module, and that its regions call. They decide which items of the prelude it imports.
 let private usedNames (text: string) (regions: Region list) =
     set [ for m in Text.RegularExpressions.Regex.Matches(text, "#?[A-Za-z][A-Za-z0-9_]*") -> m.Value
-          for region in regions do
-              for call in callsImports.Matches region.Text do
-                  if call.Groups[1].Success then yield Names.fromDotNet call.Groups[1].Value ]
+          yield! calledByRegions regions ]
 
 /// The modules of a program and of the standard library that it uses, with their regions.
 type private Loaded =
     { Files: Dictionary<string, int * Region list>
+      /// The files of the program as they are written, each with its module path and the names that its regions call.
+      Parsed: (string * SourceFile * string list) list
       Written: Modules.ModuleSource list
       Library: Modules.LibrarySource list
       DefinesMain: bool
@@ -406,6 +442,7 @@ type private Loaded =
 
 let private loadModules (sources: Source list) : Loaded =
     let files = Dictionary<string, int * Region list>()
+    let parsed = Collections.Generic.List<string * SourceFile * string list>()
     let written =
         sources
         |> List.mapi (fun i s ->
@@ -413,6 +450,7 @@ let private loadModules (sources: Source list) : Loaded =
             files[s.Module] <- (i, regions)
             let m : Modules.ModuleSource =
                 { Module = s.Module; Packages = "std" :: s.Packages; File = Parser.parseModule i text }
+            parsed.Add((s.Module, m.File, calledByRegions regions))
             Modules.withPrelude preludeImports.Value (usedNames text regions) m)
     // The modules of the standard library that the program imports, directly or through one another.
     let library = Collections.Generic.List<Modules.ModuleSource>()
@@ -446,14 +484,11 @@ let private loadModules (sources: Source list) : Loaded =
             (if definesMain then [ hostModule, "run" ] else [])
             written
             [ for m in library ->
-                let calls =
-                    [ for region in snd files[m.Module] do
-                          for call in callsImports.Matches region.Text do
-                              if call.Groups[1].Success then yield Names.fromDotNet call.Groups[1].Value ]
-                { Source = m; Calls = calls; HasRegions = not (snd files[m.Module]).IsEmpty } ]
+                { Source = m; Calls = calledByRegions (snd files[m.Module]); HasRegions = not (snd files[m.Module]).IsEmpty } ]
     for m in pruned do
         if not m.HasRegions then files[m.Source.Module] <- (fst files[m.Source.Module], [])
     { Files = files
+      Parsed = List.ofSeq parsed
       Written = written
       Library = pruned
       DefinesMain = definesMain
@@ -483,7 +518,9 @@ let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
       Entry =
         (if loaded.DefinesMain then Some(linked[loaded.Root].Rename "main", linked[hostModule].Rename "run")
          else None)
-      Resolve = (match linked.TryFind loaded.Root with Some m -> m.Resolve | None -> id) }
+      Resolve = (match linked.TryFind loaded.Root with Some m -> m.Resolve | None -> id)
+      Written = loaded.Parsed
+      Root = loaded.Root }
 
 let private unitValue = Expr(builtinPos, Set [])
 
@@ -522,22 +559,44 @@ let private entry (program: Program) (scope: Env) (checker: Checker) : Expr =
         let at = defaultArg position builtinPos
         Expr(at, Call(Expr(at, Var run), Expr(at, Set [ Elem(Expr(at, Var main)) ])))
 
+/// The names that the files of a program bind, import, or define and never use [3.10] [3.14]. A name that a pattern
+/// binds counts as used if it is mentioned as it is written, or after expansion: a macro can drop an argument, and can
+/// use a name of its caller.
+let private unused (program: Program) : (string * string * Pos) list =
+    let expanded = lazy Unused.mentioned program.Statements
+    [ for path, file, calls in program.Written do
+          let entry = if path = program.Root then [ "main" ] else []
+          for rule, pos, bound, message in idle path file calls entry do
+              match bound with
+              | Some name when expanded.Value.Contains(struct (pos, name)) -> ()
+              | _ -> yield rule, message, pos ]
+    |> List.sortBy (fun (_, _, pos) -> pos.File, pos.Line, pos.Column)
+
+/// Parses, expands, and checks the types of a program. 'Unused' tells what else is wrong with it.
 let private build (outer: Source list) (sources: Source list) =
     let outer = outer |> List.map (fun s -> Parser.parseFile -3 s.Text)
     let program = frontEnd outer sources
-    { checkStatements outer program.Statements (entry program) with Resolve = program.Resolve }
+    let result = checkStatements outer program.Statements (entry program)
+    { result with Resolve = program.Resolve; Unused = unused program }
+
+/// Stops at the first name that is never used. Errors of types come first, since they can be why a name is not used.
+let private complete (result: Checked) =
+    match result.Unused with
+    | (rule, message, pos) :: _ -> raise (CompileError(rule, message, Some pos))
+    | [] -> result
 
 /// Parses, expands, and checks a program.
-let check (outer: Source list) (sources: Source list) : Checked = build outer sources
+let check (outer: Source list) (sources: Source list) : Checked = build outer sources |> complete
 
 /// Compiles a program to an assembly image.
 let compile (configuration: Configuration) (name: string) (outer: Source list) (sources: Source list) : byte[] =
-    build outer sources |> emit name configuration sources
+    build outer sources |> complete |> emit name configuration sources
 
 /// Returns each top-level name of the program with its type, in order of definition. A name in a module has the
 /// module path.
-let types (sources: Source list) : (string * string) list =
-    let result = check [] sources
+/// The types of the top-level names, and the names that are never used, which do not keep the types from being known.
+let types (sources: Source list) : (string * string) list * (string * string * Pos) list =
+    let result = build [] sources
     let qualify (name: string) =
         match name.Split '~' with
         | [| n |] -> Some n
@@ -547,7 +606,8 @@ let types (sources: Source list) : (string * string) list =
     [ for pair in result.Scope.Names do
           match qualify pair.Key with
           | Some name -> yield name, Modules.display (result.Algebra.Show pair.Value)
-          | None -> () ]
+          | None -> () ],
+    result.Unused
 
 /// The shared frameworks that the regions of a program use in addition to .NET, without compiling the program. A
 /// build needs them before it compiles.

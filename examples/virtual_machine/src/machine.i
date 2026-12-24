@@ -39,7 +39,7 @@ apply =
 	& (#Divide(), a : Int, b : Int) { @if(b == 0, raise(#DivisionByZero()), a / b) }
 
 // Executes one instruction. 'next' already points to the instruction that follows it.
-step = (instruction : Instruction, m : #Machine) <- (console : #Console, fail : #Fail[#DivisionByZero]) -> #Machine {
+step = (instruction : Instruction, m : #Machine) -> #Machine {
 	(instruction, m.stack)
 	|> ((#Push(n), stack)) { #Machine(..m, stack = #Cons(n, stack)) }
 	 & ((#Load(slot), stack)) { #Machine(..m, stack = #Cons(options.get(maps.get(m.slots, slot)), stack)) }
@@ -57,13 +57,13 @@ step = (instruction : Instruction, m : #Machine) <- (console : #Console, fail : 
 }
 
 // Executes until no instruction is left. The result is the value on top of the stack.
-continue = (code : Array[Instruction], m : #Machine) <- (console : #Console, fail : #Fail[#DivisionByZero]) -> Int {
+continue = (code : Array[Instruction], m : #Machine) -> Int {
 	arrays.get(code, m.next)
 	|> (#None()) { options.get(lists.head(m.stack)) }
 	 & (#Some(instruction)) { continue(code, step(instruction, #Machine(..m, next = m.next + 1))) }
 }
 
 // Executes a program from its first instruction, with an empty stack and no variables.
-run = (code : Array[Instruction]) <- (console : #Console, fail : #Fail[#DivisionByZero]) -> Int {
+run = (code : Array[Instruction]) -> Int {
 	continue(code, #Machine(next = 0, stack = #Nil(), slots = maps.empty()))
 }

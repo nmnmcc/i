@@ -119,12 +119,12 @@ let private sameLine: P<unit> =
 
 let private isWord c = isAsciiLetter c || isDigit c || c = '_'
 
-/// A name, or '_' [3.2].
+/// A name, or '_' [3.2]. A name that starts with '_' is read only by 'ignoredName'.
 let private word (accept: char -> bool) (label: string) : P<string> =
     let read =
         position .>>. many1Satisfy2L (fun c -> isAsciiLetter c || c = '_') isWord label
         >>= fun (p, w) ->
-            if w[0] = '_' && w <> "_" then Errors.fail "3.2" p "A name cannot start with '_'."
+            if w[0] = '_' && w <> "_" then FParsec.Primitives.fail label
             elif accept w[0] && isAsciiLower w[0] && Seq.exists isAsciiUpper w then
                 let written = Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName w
                 Errors.fail "3.2" p $"A value name has no uppercase letters. Write '{written}'."
@@ -152,6 +152,20 @@ let private nominalName: P<string> =
 /// A name that a type definition can introduce: nominal, or an alias.
 let private typeName = nominalName <|> upperName
 let private wildcard = word ((=) '_') "'_'"
+
+/// '_name', which says what a value is and that it is not used [3.10].
+let private ignoredName: P<string> =
+    let read =
+        position .>>. attempt (pchar '_' >>. many1Satisfy2L isAsciiLetter isWord "a name")
+        >>= fun (p, w) ->
+            if Seq.exists isAsciiUpper w then
+                let written = Text.Json.JsonNamingPolicy.SnakeCaseLower.ConvertName w
+                Errors.fail "3.2" p $"A value name has no uppercase letters. Write '_{written}'."
+            else preturn ("_" + w)
+    token false true (read <?> "a name")
+
+/// A name where one is bound: in a pattern, or in a list of services.
+let private binderName = lowerName <|> ignoredName
 
 let private noLetterFollows (p: Pos) : P<unit> =
     fun stream ->
@@ -463,7 +477,7 @@ let private setPattern (p: Pos) (guard: P<Expr option>) : P<Pattern * Expr optio
                 match t with
                 | Some t -> Pattern(at, PAnn(name, t))
                 | None -> Pattern(at, defaultArg (Option.map PName name) PWild)
-            choice [ lowerName |>> Some; wildcard >>% None ] .>>. annotation |>> fun (name, t) -> named name t
+            choice [ binderName |>> Some; wildcard >>% None ] .>>. annotation |>> fun (name, t) -> named name t
     // None is '..' alone.
     let rest = sym ".." >>. opt collected |>> Choice2Of2
     let rec elements found =
@@ -490,7 +504,9 @@ let private setPattern (p: Pos) (guard: P<Expr option>) : P<Pattern * Expr optio
         | None when hasDuplicates (List.choose fst subpatterns) -> reject "3.8" p "A label is used more than once."
         | None ->
             let result = Pattern(p, PSet(keys subpatterns, ignores, List.tryHead collected))
-            if hasDuplicates (Ast.patNames result) then reject "3.10" p "A name is bound more than once in a pattern."
+            // '_x' is the parameter 'x', unused.
+            if hasDuplicates (Ast.patNames result |> List.map Ast.parameterName) then
+                reject "3.10" p "A name is bound more than once in a pattern."
             else preturn (result, guard)
 
 let private noGuard: P<Expr option> = preturn None
@@ -524,7 +540,7 @@ patternRef.Value <-
               literal |>> fun l -> Pattern(p, PLit l)
               attempt (sym "-" >>. number) |>> fun l -> Pattern(p, PLit(negative l))
               qualified p
-              lowerName >>= fun n -> annotated p (Some n)
+              binderName >>= fun n -> annotated p (Some n)
               wildcard >>= fun _ -> annotated p None
               constructed p
               sym "(" >>. (setPattern p noGuard |>> fst) ]
@@ -555,7 +571,7 @@ let private statement: P<Stmt> =                                                
             | _ -> TypeDef(p, name, [], body)
     let binding (p: Pos) (left: P<Pattern>) = left .>>. expression |>> fun (q, e) -> Let(p, q, e)
     // A statement that starts with `name :` is a binding, so report its errors.
-    let annotated = lookAhead ((lowerName <|> wildcard) >>. sym ":")
+    let annotated = lookAhead ((binderName <|> wildcard) >>. sym ":")
     let other p =
         choice
             [ annotated >>. binding p (pattern .>> sym "=")
@@ -595,7 +611,7 @@ let private setElements: P<Item list> =
 let private setLiteral: P<Expr> = position .>>. setElements >>= fun (p, elements) -> set p elements
 
 let private branch: P<Branch> =
-    let service = lowerName .>> sym ":" .>>. typeSyntax
+    let service = (binderName <|> wildcard) .>> sym ":" .>>. typeSyntax
     let services = sym "<-" >>. sym "(" >>. items ")" service
     let guard = opt (sym "?" >>. expression)
     let header =
@@ -604,7 +620,8 @@ let private branch: P<Branch> =
     header
     >>= fun (p, q, guard, services, result) ->
         let services = defaultArg services []
-        if hasDuplicates (Ast.patNames q @ List.map fst services) then
+        let names = Ast.patNames q @ [ for name, _ in services do if name <> "_" then name ]
+        if hasDuplicates (List.map Ast.parameterName names) then
             reject "3.10" p "A parameter name is declared more than once."
         else
             block
@@ -617,7 +634,9 @@ primaryRef.Value <-
     let atom p =
         choice
             [ literal |>> fun l -> Expr(p, Lit l)
-              lowerName <|> typeName |>> fun n -> Expr(p, Var n) ]
+              lowerName <|> typeName |>> fun n -> Expr(p, Var n)
+              ignoredName >>= fun n ->
+                  reject "3.10" p $"'{n}' starts with '_', which says that it is not used. To use it, name it '{n.Substring 1}'." ]
     let fn p =
         let branches = sepBy1 branch (sym "&")
         let generic = typeParameters .>>. branches
