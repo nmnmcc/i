@@ -145,7 +145,10 @@ let ``Every example is a project`` () =
 [<Fact>]
 let ``MSBuild builds a project`` () =
     let temporary = IO.Directory.CreateTempSubdirectory "i-project-"
-    let directory = temporary.CreateSubdirectory "it's $(here); 100%, or not"
+    // Not on Windows: .NET separates the paths that it loads a program from with semicolons there, so no program runs
+    // from a directory whose name has one.
+    let semicolon = if OperatingSystem.IsWindows() then "" else ";"
+    let directory = temporary.CreateSubdirectory("it's $(here)" + semicolon + " 100%, or not")
     try
         let source = Support.pathOf "examples/packages"
         for file in IO.Directory.GetFiles(source, "*", SearchOption.AllDirectories) do
