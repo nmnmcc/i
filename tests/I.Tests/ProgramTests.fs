@@ -67,6 +67,20 @@ let ``An error in the last call of main points at main`` () =
     Assert.DoesNotContain("tail.i(3,", errors)
 
 [<Fact>]
+let ``A function whose service does not fit is told why`` () =
+    let text =
+        "handler = (request : #Request) -> #Response { http.text(files.read(\"x\")) }\n"
+        + "main = () { server.listen(handler, 8080) }\n"
+    try
+        Support.compileValid [] [ Compiler.script "handler.i" text ] |> ignore
+        Assert.Fail "The program compiled."
+    with CompileError(_, raw, _) ->
+        // As a user sees it, without what tells apart the definitions of different modules.
+        let message = Modules.display raw
+        Assert.Contains("'handler' needs #Fail[FileError], but it is called with #Fail[#Response].", message)
+        Assert.Contains("such as with 'catch'.", message)
+
+[<Fact>]
 let ``The entry point is told which services the host provides`` () =
     let text = "#Timer = (now = () -> Int)\nmain = () <- (timer : #Timer) { _ = timer.now(); () }\n"
     try

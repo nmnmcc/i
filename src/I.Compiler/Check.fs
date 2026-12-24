@@ -1218,6 +1218,21 @@ type Checker(algebra: Algebra, facts: Facts) =
 
     /// What to add to a mismatch that says which argument is wrong, if the function has one branch.
     member private _.Mismatch(f: Ty, input: Ty) : string =
+        // Whether a type says what it is without a type parameter, whose argument is not known here.
+        let rec concrete (t: Ty) =
+            match t with
+            | TVar _ -> false
+            | Con(_, _, xs)
+            | App(_, xs)
+            | Union xs -> List.forall concrete xs
+            | Variadic(_, xs, element) -> List.forall concrete (element :: xs)
+            | ArrayOf element -> concrete element
+            | FunctionType(_, arrows) -> arrows |> List.forall (fun a -> concrete a.Input && concrete a.Output)
+            | Row need -> need.Variables.IsEmpty && need.Services |> List.forall (snd >> concrete)
+            | Top
+            | Atom _
+            | Constant _
+            | Foreign _ -> true
         match algebra.Members f, algebra.Members input with
         | [ FunctionType(variables, [ a ]) ], [ Con(None, keys, parts) ] ->
             match a.Input with
@@ -1249,8 +1264,29 @@ type Checker(algebra: Algebra, facts: Facts) =
                         |> List.tryFind (fun key ->
                             not (received.Contains key)
                             && not (parameter key |> Option.exists (fun p -> p.Optional)))
+                    // A function whose service the parameter provides as another type, such as a handler that can
+                    // raise more than the server answers.
+                    let service =
+                        List.zip placed parts
+                        |> List.tryPick (fun ((_, target), part) ->
+                            match algebra.Members(typeAt target.Value a.Input), algebra.Members part with
+                            | [ FunctionType(_, [ expected ]) ], [ FunctionType(_, [ actual ]) ] ->
+                                actual.Needs.Services
+                                |> List.tryPick (fun (d, needed) ->
+                                    expected.Needs.Services
+                                    |> List.tryFind (fst >> (=) d)
+                                    |> Option.filter (fun (_, provided) ->
+                                        concrete provided && not (algebra.Fits(provided, needed)))
+                                    |> Option.map (fun (_, provided) ->
+                                        let advice =
+                                            if d.Name <> "#Fail" then ""
+                                            else " Handle the other failures in the function, such as with 'catch'."
+                                        $" {described target.Value} needs {show needed}, but it is called with \
+                                          {show provided}.{advice}"))
+                            | _ -> None)
                     match missing with
                     | Some key -> $" {described key} has no argument."
+                    | None when service.IsSome -> service.Value
                     | None when variables.IsEmpty ->
                         List.zip placed parts
                         |> List.tryPick (fun ((_, target), part) ->
