@@ -137,7 +137,12 @@ and private expression (scope: Scope) (Expr(p, node) as e) : Expr =
             match name.Split '.' with
             | [| alias; name |] -> member' scope p alias name (fun s -> s.Values)
             | _ -> find scope.Values scope.Bound name
-        at (Macro(target, List.map go arguments))
+        let item =
+            function
+            | Elem e -> Elem(go e)
+            | Field(label, e) -> Field(label, go e)
+            | Spread e -> Spread(go e)
+        at (Macro(target, List.map item arguments))
     | Fn(parameters, branches) ->
         let scope = { scope with BoundTypes = Set.union scope.BoundTypes (set parameters) }
         at (Fn(parameters, List.map (branch scope) branches))

@@ -51,8 +51,8 @@ and Node =
     | Quote of Expr
     /// An insertion into a template [7.2].
     | Unquote of Expr
-    /// A macro invocation [7.1].
-    | Macro of string * Expr list
+    /// A macro invocation [7.1]. Its arguments are written as those of a call, but cannot be spread.
+    | Macro of string * Item list
 
 and Item =
     | Elem of Expr
@@ -206,7 +206,12 @@ module Ast =
         | Instantiate(a, _)
         | Quote a
         | Unquote a -> [ a ]
-        | Macro(_, args)
+        | Macro(_, items) ->
+            [ for item in items ->
+                  match item with
+                  | Elem e
+                  | Field(_, e)
+                  | Spread e -> e ]
         | Bind(_, args) -> args
 
     /// Returns the names that an expression uses but does not bind [3.10]. 'module_' tells which names denote
@@ -216,9 +221,9 @@ module Ast =
             match n with
             | Var v -> if bound.Contains v then acc else acc.Add v
             | Get(Expr(_, Var m), KLab name) when not (bound.Contains m) && module_ m -> acc.Add $"{m}.{name}"
-            | Macro(f, args) ->
+            | Macro(f, items) ->
                 let acc = if bound.Contains f then acc else acc.Add f
-                List.fold (go bound) acc args
+                items |> List.fold (fun acc (Elem e | Field(_, e) | Spread e) -> go bound acc e) acc
             | Fn(_, branches) ->
                 branches
                 |> List.fold (fun acc b ->

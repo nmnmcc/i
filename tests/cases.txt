@@ -1163,6 +1163,23 @@ public static long Read([Need] long n) => n;
 == 7.1 ok A macro receives syntax and returns syntax
 first = (a : #Syntax, b : #Syntax) { a }
 main = () { @first((), panic("not evaluated")) }
+== 7.1 ok A macro takes arguments by name
+pick = (first : #Syntax, second : #Syntax = `"none") { second }
+main = () {
+	@pick(1, second = 2) == 2 |> (#True()) { () } & (#False()) { panic("named") }
+	@pick(second = 3, first = 1) == 3 |> (#True()) { () } & (#False()) { panic("order") }
+	@pick(1) == "none" |> (#True()) { () } & (#False()) { panic("default") }
+}
+== 7.1 ok A macro invocation in a default is expanded
+one = () -> #Syntax { `1 }
+increment = (x : Int = @one()) { x + 1 }
+main = () { increment() == 2 |> (#True()) { () } & (#False()) { panic("default") } }
+== 7.1 err A macro argument cannot be spread
+first = (a : #Syntax) { a }
+main = () { @first(..(1, 2)) }
+== 7.1 err=4.5 A macro does not have the parameter
+first = (a : #Syntax) { a }
+main = () { @first(b = 1) }
 == 7.1 err A macro cannot require services
 m = () <- (f : #Fail[String]) { f.raise("no"); `1 }
 x = @m()

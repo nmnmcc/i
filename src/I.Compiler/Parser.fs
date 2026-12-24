@@ -632,10 +632,11 @@ primaryRef.Value <-
                     | alias, Some name -> alias + "." + name
                     | name, None -> name)
                 <|> reject "7.1" at "Expected a macro name after '@'."
-        let arguments = (sym "(" >>. items ")" expression) <|> reject "7.1" p "A macro invocation requires '('."
+        let arguments = setElements <|> reject "7.1" p "A macro invocation requires '('."
         name .>>. arguments
-        >>= function
-            | name, arguments -> preturn (Expr(p, Macro(name, arguments)))
+        >>= fun (name, arguments) ->
+            if arguments |> List.exists _.IsSpread then reject "7.1" p "A macro argument cannot be spread."
+            else preturn (Expr(p, Macro(name, arguments)))
     let template p =                                                                   // [7.2]
         sym "`" >>. quoted 1 >>. primary .>> quoted -1 |>> fun t -> Expr(p, Quote t)
     let unquote p = insertion |>> fun e -> Expr(p, Unquote e)

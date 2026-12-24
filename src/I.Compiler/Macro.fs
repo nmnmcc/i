@@ -206,7 +206,13 @@ let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
             | Block(statements, last) -> Block(List.map (mapStmt f) statements, go last)
             | Quote a -> Quote(go a)
             | Unquote a -> Unquote(go a)
-            | Macro(n, args) -> Macro(n, List.map go args)
+            | Macro(n, items) ->
+                Macro(n,
+                    items
+                    |> List.map (function
+                        | Elem x -> Elem(go x)
+                        | Field(l, x) -> Field(l, go x)
+                        | Spread x -> Spread(go x)))
         Expr(p, node)
 
 and private mapStmt f s =
@@ -219,7 +225,7 @@ and private mapPattern f (Pattern(at, node) as p) =
     match node with
     | PInsert x -> Pattern(at, PInsert(map f x))
     | PCon(name, q) -> Pattern(at, PCon(name, mapPattern f q))
-    | PDefault(q, value) -> Pattern(at, PDefault(mapPattern f q, value))
+    | PDefault(q, value) -> Pattern(at, PDefault(mapPattern f q, map f value))
     | PSet(subs, more, rest) ->
         Pattern(at, PSet([ for k, q in subs -> k, mapPattern f q ], more, Option.map (mapPattern f) rest))
     | _ -> p
@@ -278,7 +284,8 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
                    match s with
                    | Let(_, p, _) -> for n in Ast.patNames p -> n, s
                    | _ -> () ]
-    let macros = Dictionary<struct (string * int), I.Runtime.Function>()
+    // A macro is compiled once for each way that its arguments are given: how many by position, and which by name.
+    let macros = Dictionary<struct (string * int * string), I.Runtime.Function>()
     let expanded = Dictionary<Stmt, Stmt>(HashIdentity.Reference)
     let expanding = HashSet<Stmt>(HashIdentity.Reference)
     let mutable serial = 0
@@ -318,17 +325,25 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
               | _ when needed.Contains s -> yield x.Statement s
               | _ -> () ]
 
-    member private x.Load(name: string, arity: int, pos: Pos) : I.Runtime.Function =
-        match macros.TryGetValue(struct (name, arity)) with
+    /// 'labels' are the names of the arguments that are given by name, in the order in which a set keeps them.
+    member private x.Load(name: string, positions: int, labels: string list, pos: Pos) : I.Runtime.Function =
+        let shape = struct (name, positions, String.concat "\n" labels)
+        match macros.TryGetValue shape with
         | true, f -> f
         | _ ->
-            // (p0 : Syntax, ...) -> Syntax { name(p0, ...) }, so that the type checker checks the macro.
+            // (p0 : Syntax, label = p1 : Syntax) -> Syntax { name(p0, label = p1) }, so that the type checker checks
+            // the macro and its arguments.
             let syntax = TypeX(pos, TName("#Syntax", []))
-            let parameters = [ for i in 0 .. arity - 1 -> $"p#{i}" ]
+            let keys = [ for i in 0 .. positions - 1 -> KPos i ] @ [ for label in labels -> KLab label ]
+            let parameters = [ for i in 0 .. keys.Length - 1 -> $"p#{i}" ]
             let pattern =
-                let elements = [ for i, n in List.indexed parameters -> KPos i, Pattern(pos, PAnn(Some n, syntax)) ]
+                let elements = [ for key, n in List.zip keys parameters -> key, Pattern(pos, PAnn(Some n, syntax)) ]
                 Pattern(pos, PSet(elements, false, None))
-            let arguments = Expr(pos, Set [ for n in parameters -> Elem(Expr(pos, Var n)) ])
+            let arguments =
+                Expr(pos, Set [ for key, n in List.zip keys parameters ->
+                                    match key with
+                                    | KPos _ -> Elem(Expr(pos, Var n))
+                                    | KLab label -> Field(label, Expr(pos, Var n)) ])
             let body = Expr(pos, Call(Expr(pos, Var name), arguments))
             let branch =
                 { BPos = pos; Pat = pattern; Guard = None; Services = []; Result = Some syntax; Body = Expr(pos, Block([], body)) }
@@ -336,16 +351,29 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
             let program = nonNull ((Assembly.Load image).GetType "$Program")
             let run = nonNull (program.GetMethod "Run")
             let f = run.Invoke(null, null) :?> I.Runtime.Function
-            macros[struct (name, arity)] <- f
+            macros[shape] <- f
             f
 
-    member private x.Invoke(pos: Pos, name: string, arguments: Expr list) : Expr =
+    member private x.Invoke(pos: Pos, name: string, items: Item list) : Expr =
         if not (definitions.ContainsKey name) then fail "7.1" pos $"The macro '{name}' is not defined at the top level."
         depth <- depth + 1
         if depth > 200 then fail "7.1" pos $"The expansion of '@{name}' does not terminate."
-        let f = x.Load(name, arguments.Length, pos)
-        let values = [| for a in arguments -> toValue (encode (box a) typeof<Expr>) |]
-        let shape = I.Runtime.Shape.Get(0, "", values.Length, "")
+        let positions = [ for item in items do
+                              match item with
+                              | Elem e -> yield e
+                              | _ -> () ]
+        let named =
+            [ for item in items do
+                  match item with
+                  | Field(label, e) -> yield label, e
+                  | _ -> () ]
+            |> List.sortWith (fun (a, _) (b, _) -> String.CompareOrdinal(a, b))
+        let labels = List.map fst named
+        if List.distinct labels <> labels then fail "7.1" pos $"An argument of '@{name}' is given twice."
+        let f = x.Load(name, positions.Length, labels, pos)
+        let values =
+            [| for a in positions @ List.map snd named -> toValue (encode (box a) typeof<Expr>) |]
+        let shape = I.Runtime.Shape.Get(0, "", positions.Length, String.concat "\n" labels)
         let result =
             try f.Invoke(I.Runtime.SetValue(shape, values), null)
             with e -> fail "7.1" pos $"The macro '{name}' failed: {e.Message}"

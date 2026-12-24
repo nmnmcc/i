@@ -171,7 +171,7 @@ negation    = "-" negation / postfix
 postfix     = primary *( set / function-arguments / "." ( name / int ) )
 primary     = int / float / string / name / type-name / set / block / function
             / invocation / "`" primary / "~" postfix
-invocation  = "@" [ name "." ] name "(" list-of-expression ")"
+invocation  = "@" [ name "." ] name set
 set         = "(" list-of-item ")"
 item        = expression / name "=" expression / ".." expression
 function    = [ type-params ] branch *( "&" branch )
@@ -957,7 +957,9 @@ so it SHOULD rethrow the exceptions that it does not handle.
 `@name(e, ...)` calls the function `name`, which MUST be defined at the top level, while the program compiles.
 `@m.name(e, ...)` calls the function that the module `m` exports with that name [3.14]. Each
 argument is passed as its syntax, not its value, and the result is syntax that replaces the invocation. The result
-is expanded again. Expansion precedes type checking; a macro cannot observe types.
+is expanded again. Expansion precedes type checking; a macro cannot observe types. Arguments are given by position
+or by name, as in a call [4.16], so a macro can have parameters with default values. An argument MUST NOT be
+spread, because the number of arguments is fixed when the program is compiled.
 
 The macro and the definitions that it uses are compiled first. A macro MUST NOT depend on a definition that invokes
 it. The type of the macro MUST accept `#Syntax` arguments and return `#Syntax`, without needs. A macro that
@@ -1078,7 +1080,7 @@ negation      = "-" negation / postfix
 postfix       = primary *( set / function-arguments / "." ( name / int ) )
 primary       = int / float / string / name / type-name / set / block / function
               / invocation / "`" primary / "~" postfix
-invocation    = "@" [ name "." ] name "(" list-of-expression ")"
+invocation    = "@" [ name "." ] name set
 set           = "(" list-of-item ")"
 item          = expression / name "=" expression / ".." expression
 function      = [ type-params ] branch *( "&" branch )
