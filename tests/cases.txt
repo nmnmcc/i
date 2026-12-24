@@ -1135,6 +1135,27 @@ main = () {
 	)
 	arrays.sum(taken) == 199990000 |> (#True()) { () } & (#False()) { panic("sum") }
 }
+== 5.6 ok Only the chosen option of a 'select' takes a value
+main = () {
+	numbers = queues.unbounded[Int]()
+	words = queues.unbounded[String]()
+	numbers.offer(1)
+	words.offer("a")
+	_ = queues.select(arrays.of(
+		() -> Option[Int | String] { numbers.take() },
+		() -> Option[Int | String] { words.take() },
+	))
+	numbers.close()
+	words.close()
+	left = arrays.length(queues.drain(numbers)) + arrays.length(queues.drain(words))
+	left == 1 |> (#True()) { () } & (#False()) { panic("taken: " <> show(2 - left)) }
+}
+== 5.6 err=4.5 The options of a 'select' are functions
+main = () {
+	numbers = queues.unbounded[Int]()
+	_ = queues.select(arrays.of(numbers.take()))
+	()
+}
 == 5.6 ok A task that computes does not keep others from running
 spin = () <- (flag : #State[Int]) -> Int {
 	flag.get() |> (1) { 1 } & (_) { spin() }

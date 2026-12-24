@@ -1,0 +1,13 @@
+in order: arrays.of(0, 1, 2, 3, 4, 5)
+closed: #None()
+shared: 49995000
+gave up: #None()
+still there: #Some(1)
+chosen: took 7
+the other: arrays.of(1)
+nothing came: waited
+closed: took #None()
+after the choice: 6
+cleanups: #True()
+fair: #True()
+lost: 0

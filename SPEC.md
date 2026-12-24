@@ -871,6 +871,10 @@ acquire : [A, N, M](() <- (..N) -> A, (A) <- (..M, #Fail[Never]) -> ()) <- (..N,
 - Cancellation MUST NOT end a cleanup (Section 5.5), nor the function given to `uncancellable` of `std/scopes`. It takes
   effect when that has returned.
 - A panic of a task ends its scope, or the call that started it, at once, and continues there.
+- `select(options)` of `std/queues` runs each option as a task, and chooses the first that offers a value to a queue,
+  takes one from it, or ends. It MUST cancel the others, which MUST NOT have offered or taken a value. This holds for
+  what an option does itself: not for the tasks that it starts, nor for what cannot be cancelled. If several options can
+  go on, each of them MUST have the same chance.
 - A function that .NET calls through a delegate that returns no task holds its thread until it returns.
 
 ## 6.  Interoperation with .NET

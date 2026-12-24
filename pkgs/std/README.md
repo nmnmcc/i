@@ -131,9 +131,27 @@ the cleanups have run.
 | take the first result, or the first end, or give up | `tasks.race`, `tasks.race_first`, `tasks.timeout` |
 | finish a step that was begun, although the task is cancelled | `scopes.uncancellable` |
 | hand values from producers to consumers, at their pace | `queues.bounded`, `queues.each` |
+| wait for whichever of several queues comes first | `queues.select` |
 | share a number or a collection between tasks | `states.run`, and `update` |
 | try again, or do something again | `schedules.retry`, `schedules.repeat` |
 | read settings from the environment | `config.load`, with a schema |
+
+The options of `queues.select` are ordinary functions, and the first that offers or takes a value goes on, while the
+others are cancelled and have offered and taken nothing:
+
+```
+queues.select(arrays.of(
+	() { jobs.take() |> (#Some(job)) { work(job) } & (#None()) { () } },
+	() { stop.take() |> (_) { print("stopping") } },
+	() {
+		clock.sleep(1000)
+		print("nothing to do")
+	},
+))
+```
+
+Each option is a task, so a choice between two queues takes 2 to 5 µs. A program that hands over millions of values each
+second gives them all to one queue instead.
 
 A schedule is a function from the number of delays so far to the next one, so schedules combine as functions do:
 `schedules.exponential(delay) |> schedules.capped(longest) |> schedules.limited(5) |> schedules.jittered`. Waiting goes
@@ -326,7 +344,7 @@ A failure is `SqlError`: `#Busy`, `#Violation` of a constraint, `#Mismatch` of a
 | [`encoding`](src/encoding.i) | Base64, hexadecimal, percent-encoding, HTML, UTF-8 | `encoding.to_base64` |
 | [`paths`](src/paths.i) | paths of files, as text | `paths.join` |
 | [`tasks`](src/tasks.i) | functions that run at the same time, with cancellation | `tasks.map` |
-| [`queues`](src/queues.i) | bounded queues between tasks | `queues.bounded`, `#Queue` |
+| [`queues`](src/queues.i) | bounded queues between tasks, and a choice between several | `queues.bounded`, `queues.select` |
 | [`schedules`](src/schedules.i) | when to try or to do something again | `schedules.retry` |
 | [`config`](src/config.i) | settings from environment variables, described by schemas | `config.load` |
 | [`http`](src/http.i) | requests, responses, and the client | `http.get`, `#Request`, `#Http` |

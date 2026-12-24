@@ -142,9 +142,9 @@ tasks fill a queue that five others empty, and `tree` starts ten tasks that each
 
 | | start | hand over | share | tree |
 |---|---|---|---|---|
-| i | 220 | 580 | 415 | 423 |
-| ZIO 2.1.22 on JDK 25 | 315 | 705 | 136 | 50 |
-| Go 1.27.4 | 178 | 158 | 32 | 115 |
+| i | 220 | 660 | 210 | 530 |
+| ZIO 2.1.22 on JDK 25 | 325 | 705 | 138 | 50 |
+| Go 1.27.4 | 181 | 158 | 33 | 117 |
 
 ### Tasks
 

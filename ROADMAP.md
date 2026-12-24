@@ -38,7 +38,6 @@ The order is the order of dependence: each item is verified with the tools of th
 
 Tasks are fibers that live in scopes, as those of ZIO and Effect do. Still missing:
 
-- Channels, with a `select` over several of them.
 - A clock that tests control, which advances when every task waits.
 - The failures that a race or a cancelled group leaves behind are dropped: only the first reaches the caller.
 
@@ -98,10 +97,10 @@ of handlers to a server, and each client is a layer:
   when the function that it is given cannot, so higher-order code pays this: the ray tracer of the examples takes 11%
   longer with `dotnet` and 28% longer as a native executable than before functions could wait. Compiling such functions
   twice, as Koka does, would repay it.
-- Ten tasks that share a queue wait for its lock most of the time, which takes three times as long as with ZIO (see
-  [the numbers](src/I.Runtime/README.md#the-scheduler)). A program that starts very many small tasks spends most of its
-  time in garbage collection: with 64 MB for the youngest generation (`DOTNET_GCgen0size=0x4000000`), 100,000 tasks in
-  a tree take 135 ns each instead of 504.
+- `queues.select` of two queues takes 2.2 µs if one of them has a value, and 4.9 µs if it has to wait. ZIO, which also
+  starts a fiber for each side, takes 1.7 and 2.7 µs for `raceFirst`; Go 1.27.4, which starts none, 35 and 124 ns.
+- A program that starts very many small tasks spends most of its time in garbage collection: with 64 MB for the youngest
+  generation (`DOTNET_GCgen0size=0x4000000`), 100,000 tasks in a tree take 135 ns each instead of 504.
 - A task that is started in a scope and joined takes 2.4 µs, ten times as long as one of `tasks.map`: its handle consists
   of functions, which each cost memory.
 - While nobody reads standard output, nothing can be written to standard error either, because .NET writes to one of them

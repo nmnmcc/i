@@ -32,6 +32,7 @@
 	both,
 	race,
 	race_first,
+	contest,
 	timeout,
 )
 
@@ -46,58 +47,54 @@ using I.Runtime;
 private enum Until { Failure, Result, End }
 
 // Runs the tasks 0 to 'count' - 1, at most 'limit' of them at the same time, passes their results to 'keep', and returns
-// when all of them have ended. The first failure reaches the caller, unless there is a result that was waited for.
+// when all of them have ended. The first failure reaches the caller, unless there is a result that was waited for. A task
+// can also decide before its end that the others are not needed, with the function that it receives.
 private static async ValueTask Supervise<T>(
-    long count, long limit, Until until, Func<long, ValueTask<T>> task, Action<long, T> keep)
+    long count, long limit, Until until, Func<long, Action, ValueTask<T>> task, Action<long, T> keep)
 {
     var fibers = new Fiber[(int)Math.Max(0, Math.Min(Math.Min(count, limit), Array.MaxLength))];
     if (fibers.Length == 0) return;
     var ended = new TaskCompletionSource();
     var left = fibers.Length;
     Exception error = null;
-    var decided = false;
+    // The task whose end counts, once that is certain. How the others end means nothing, unless one of them panics.
+    Fiber chosen = null;
     long next = 0;
 
-    void Stop()
+    void Stop(Fiber except)
     {
-        foreach (var fiber in fibers) fiber.Cancel();
+        foreach (var fiber in fibers)
+            if (fiber != except) fiber.Cancel();
+    }
+
+    bool Choose()
+    {
+        var current = Fiber.Current;
+        var before = Interlocked.CompareExchange(ref chosen, current, null);
+        if (before == null) Stop(current);
+        return before == null || before == current;
     }
 
     async Task Work()
     {
         try
         {
-            while (!Volatile.Read(ref decided))
+            while (Volatile.Read(ref chosen) == null)
             {
                 var index = Interlocked.Increment(ref next) - 1;
                 if (index >= count) break;
                 Fiber.Current.ThrowIfCancelled();
-                var result = await task(index);
-                if (until == Until.Failure)
-                {
-                    keep(index, result);
-                    continue;
-                }
-                lock (fibers)
-                {
-                    if (decided) break;
-                    decided = true;
-                    error = null;
-                    keep(index, result);
-                }
-                Stop();
+                var result = await task(index, () => Choose());
+                if (until == Until.Failure || Choose()) keep(index, result);
             }
         }
         catch (Exception e)
         {
-            // How the others end after the decision means nothing, unless one of them panics.
-            var panics = Runtime.IsPanic(e);
-            lock (fibers)
-            {
-                if (!decided || panics) error = error == null ? e : Runtime.Worse(error, e);
-                if (panics || until != Until.Result) decided = true;
-            }
-            if (Volatile.Read(ref decided)) Stop();
+            // Until there is a result, a failure is only kept.
+            var counts = until == Until.Result ? Volatile.Read(ref chosen) == null : Choose();
+            if (counts || Runtime.IsPanic(e))
+                lock (fibers) error = error == null ? e : Runtime.Worse(error, e);
+            if (Runtime.IsPanic(e)) Stop(null);
         }
         if (Interlocked.Decrement(ref left) == 0) ended.SetResult();
     }
@@ -105,14 +102,16 @@ private static async ValueTask Supervise<T>(
     for (var i = 0; i < fibers.Length; i++) fibers[i] = new Fiber(Work);
     foreach (var fiber in fibers) fiber.Start();
     // None outlives this call.
-    using (Fiber.Cancellation.Register(Stop)) await ended.Task;
-    if (error != null) ExceptionDispatchInfo.Throw(error);
+    using (Fiber.Cancellation.Register(() => Stop(null))) await ended.Task;
+    // A failure that came before the result that was waited for is not one.
+    if (error != null && (until != Until.Result || chosen == null || Runtime.IsPanic(error)))
+        ExceptionDispatchInfo.Throw(error);
 }
 
 public static async ValueTask<T[]> Every<T>(long count, long limit, Func<long, ValueTask<T>> task)
 {
     var results = new T[count];
-    await Supervise(count, limit, Until.Failure, task, (index, result) => results[index] = result);
+    await Supervise(count, limit, Until.Failure, (index, _) => task(index), (index, result) => results[index] = result);
     return results;
 }
 
@@ -130,7 +129,7 @@ public static async ValueTask<R> Pair<A, B, R>(
     return await done(a, b);
 }
 
-public static async ValueTask<T> Fastest<T>(long count, bool result, Func<long, ValueTask<T>> task)
+public static async ValueTask<T> Fastest<T>(long count, bool result, Func<long, Action, ValueTask<T>> task)
 {
     if (count == 0) throw new ProgramStoppedException("tasks: there is no task in the race.");
     var winner = default(T);
@@ -287,13 +286,17 @@ both = [A, B, N, M](first : () <- (..N) -> A, second : () <- (..M) -> B) -> (A, 
 // The result of the first task that returns one. The others are cancelled. If all fail, it raises the first failure.
 // There must be a task.
 race = [A, N](tasks : Array[() <- (..N) -> A]) -> A {
-	fastest(arrays.length(tasks), #True(), (index : Int) -> A { arrays.at(tasks, index)() })
+	fastest(arrays.length(tasks), #True(), (index : Int, _ : () -> ()) -> A { arrays.at(tasks, index)() })
 }
 
 // The result, or the failure, of the task that ends first. The others are cancelled. There must be a task.
 race_first = [A, N](tasks : Array[() <- (..N) -> A]) -> A {
-	fastest(arrays.length(tasks), #False(), (index : Int) -> A { arrays.at(tasks, index)() })
+	contest(arrays.length(tasks), (index : Int, _ : () -> ()) -> A { arrays.at(tasks, index)() })
 }
+
+// Runs a task for each number below 'count'. The result is that of the first that ends, or of the first that calls the
+// function that it receives, which cancels the others at once. 'queues.select' is made of this.
+contest = [A, N](count : Int, task : (Int, () -> ()) <- (..N) -> A) -> A { fastest(count, #False(), task) }
 
 // The result of the task, or '#None' if it was cancelled because it did not end in time. The time is that of the
 // computer, also under a clock that a test provides.
