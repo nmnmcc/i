@@ -102,10 +102,11 @@ let private positional (items: Item list) =
     else None
 
 type private Emitter
-    (name: string, facts: Facts, algebra: Algebra, wellKnown: IReadOnlyDictionary<Def, int>, sources: string list, optimize: bool) =
+    (name: string, facts: Facts, algebra: Algebra, wellKnown: IReadOnlyDictionary<Def, int>, sources: string option list, optimize: bool) =
     let assembly = PersistedAssemblyBuilder(AssemblyName name, typeof<obj>.Assembly)
     let moduleBuilder = assembly.DefineDynamicModule name
-    let documents: ISymbolDocumentWriter[] = [| for path in sources -> moduleBuilder.DefineDocument(path, Guid.Empty) |]
+    let documents: ISymbolDocumentWriter option[] =
+        [| for path in sources -> path |> Option.map (fun p -> moduleBuilder.DefineDocument(p, Guid.Empty)) |]
     let shapesType = moduleBuilder.DefineType("$Shapes", staticClass)
     let testsType = moduleBuilder.DefineType("$Tests", staticClass)
     let globalsType = moduleBuilder.DefineType("$Globals", staticClass)
@@ -215,13 +216,15 @@ type private Emitter
     /// Records the source position of the next instruction, for stack traces and debuggers. A portable PDB cannot
     /// hold two sequence points at one offset.
     let mark (ctx: Ctx) (pos: Pos) =
-        if pos.File >= 0 && pos.File < documents.Length then
+        match (if pos.File >= 0 && pos.File < documents.Length then documents[pos.File] else None) with
+        | Some document ->
             let il = ctx.IL
             match marked.TryGetValue il with
             | true, offset when offset = il.ILOffset -> ()
             | _ ->
                 marked[il] <- il.ILOffset
-                il.MarkSequencePoint(documents[pos.File], pos.Line, pos.Column, pos.Line, pos.Column + 1)
+                il.MarkSequencePoint(document, pos.Line, pos.Column, pos.Line, pos.Column + 1)
+        | None -> ()
 
     let literal (il: ILGenerator) (l: Lit) =
         match l with
@@ -1009,10 +1012,11 @@ type private Emitter
     /// exists. A static function is a top-level definition, which captures nothing.
     member private x.Declare(ctx: Ctx, name: string option, isStatic: bool, source: Expr) : Shell =
         let shown = match name with Some n -> Modules.display n | None -> "lambda"
-        // A stack trace of a Native AOT program names functions. It leaves out those of the library, whose classes
-        // start with '$'.
+        // A stack trace of a Native AOT program names functions. It leaves out those of the packages of the toolchain,
+        // whose classes start with '$'.
         let (Expr(position, _)) = source
-        let t = newClass (if position.File < 0 then "$" + shown else shown) typeof<Function>
+        let hidden = position.File < 0 || position.File < documents.Length && documents[position.File].IsNone
+        let t = newClass (if hidden then "$" + shown else shown) typeof<Function>
         let constructor = t.DefineDefaultConstructor MethodAttributes.Public
         let captured =
             [ for n in Ast.free source do
@@ -1549,13 +1553,14 @@ type private Emitter
         blob.ToArray()
 
 /// Generates an assembly whose '$Program.Run' method returns the value of the root expression. 'sources' are the
-/// paths of the source files, by their numbers in positions. Without 'optimize', the JIT keeps the source places.
+/// paths of the source files, by their numbers in positions, or nothing for a file that stack traces leave out.
+/// Without 'optimize', the JIT keeps the source places.
 let assembly
     (name: string)
     (facts: Facts)
     (algebra: Algebra)
     (wellKnown: IReadOnlyDictionary<Def, int>)
-    (sources: string list)
+    (sources: string option list)
     (optimize: bool)
     (root: Expr)
     : byte[] =

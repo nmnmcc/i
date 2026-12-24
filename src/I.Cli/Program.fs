@@ -155,7 +155,7 @@ let private formatFiles (arguments: ParseResults<FmtArguments>) =
         try
             Some(Formatter.format 0 path source)
         with CompileError(rule, message, pos) ->
-            eprintfn "%s" (Compiler.render [ Compiler.script path source ] rule message pos)
+            eprintfn "%s" (Compiler.render [ Project.script path source ] rule message pos)
             failed <- true
             None
     for path in paths do
@@ -188,7 +188,7 @@ let private projectDirectory (files: string list) : string option =
     | _ -> None
 
 /// Reports the result of 'i publish'.
-let private published (sources: Compiler.Source list) (result: Result<string, int>) =
+let private published (sources: Project.Source list) (result: Result<string, int>) =
     match result with
     | Ok executable ->
         for warning in Publish.warnings sources do eprintfn "%s" warning
@@ -216,7 +216,7 @@ let private execute (invocation: Invocation) : int =
         match projectDirectory invocation.Files with
         | None ->
             let file = List.exactlyOne invocation.Files
-            sources <- [ Compiler.load file ]
+            sources <- [ Project.file file ]
             let name = string (Path.GetFileNameWithoutExtension file)
             match invocation.Command with
             | Checking

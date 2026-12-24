@@ -45,12 +45,12 @@ for i, e in Array.indexed examples do
     numbers.Add(i, $"{e.Rule} {e.Title}")
 
 /// Definitions that the examples can use, in addition to the library.
-let private harness : Compiler.Source list = [ Compiler.script "harness.i" "#Timer = (now = () -> Int)" ]
+let private harness : Project.Source list = [ Project.script "harness.i" "#Timer = (now = () -> Int)" ]
 
 /// A line '//module package/name' starts a module. Every module can import every package of the example.
-let private sourcesOf (text: string) : Compiler.Source list =
+let private sourcesOf (text: string) : Project.Source list =
     match Regex.Split(text, "(?m)^//module ") with
-    | [| script |] -> [ Compiler.script "example.i" script ]
+    | [| script |] -> [ Project.script "example.i" script ]
     | parts ->
         let modules =
             [ for part in Array.skip 1 parts ->
@@ -64,7 +64,7 @@ let private sourcesOf (text: string) : Compiler.Source list =
 let allSources () = examples |> Seq.collect (fun e -> sourcesOf e.Source) |> List.ofSeq
 
 /// Compiles the sources of every example, after a change to each of them, and returns the rule that rejected each.
-let outcomes (change: Compiler.Source -> Compiler.Source option) =
+let outcomes (change: Project.Source -> Project.Source option) =
     Support.register ()
     [ for e in examples do
           let changed = sourcesOf e.Source |> List.map change

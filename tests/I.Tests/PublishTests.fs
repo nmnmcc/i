@@ -112,5 +112,5 @@ let ``An F# printf call that a native executable cannot run is reported`` () =
               "let strings (s: string) = sprintf \"%s and %-4s 100%%\" s s"
               "let interpolated (n: int64) = printfn $\"%d{n}\""
               "let number (n: int64) = sprintf \"%s: %d\" \"n\" n" ]
-    let warning = Assert.Single(I.Cli.Publish.warnings [ Compiler.script "a.i" text ])
+    let warning = Assert.Single(I.Cli.Publish.warnings [ Project.script "a.i" text ])
     Assert.StartsWith("a.i(4): warning:", warning)

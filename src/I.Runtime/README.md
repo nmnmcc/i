@@ -71,7 +71,7 @@ are deliberately different.
 
 ## What is not here
 
-Arrays, strings, files, `raise`, and coroutines are the business of the [standard library](../../std), which reaches
+Arrays, strings, files, `raise`, and coroutines are the business of the [standard library](../../pkgs/std), which reaches
 .NET through C# regions like any program. The runtime holds only what compiled code itself needs: values, functions,
 services, the operators, `show`, hashing, cancellation, and the conversions at the boundary of a region. A good test of a language
 design is how short that list can be.
@@ -85,7 +85,7 @@ continuations, so there are two honest choices:
 2. give the paused code its own stack, which is what a thread is.
 
 The first is faster and changes the whole code generator. The library takes the second, in
-[`std/coroutines`](../../std/src/coroutines.i): about a hundred lines of C#.
+[`std/coroutines`](../../pkgs/std/src/coroutines.i): about a hundred lines of C#.
 
 A coroutine owns two semaphores, one to wake itself and one to wake whoever resumed it. Control is handed back and
 forth like a baton, so only one of the two threads ever runs:
@@ -117,12 +117,12 @@ Four details make it correct:
   finalizer: when the garbage collector finds it unreachable, it wakes the thread with an exception that unwinds it.
 
 `catch` does not need any of this. Its continuation is never resumed, so
-[`std/failures`](../../std/src/failures.i) implements it as a .NET exception with a unique tag: much cheaper, and
+[`std/failures`](../../pkgs/std/src/failures.i) implements it as a .NET exception with a unique tag: much cheaper, and
 indistinguishable from the outside.
 
 ### Cancellation
 
-The tasks of [`std/tasks`](../../std/src/tasks.i) are threads, so they need one thing from the runtime: a way to tell
+The tasks of [`std/tasks`](../../pkgs/std/src/tasks.i) are threads, so they need one thing from the runtime: a way to tell
 a thread that its result is no longer wanted. `Cancellation.Current` is the .NET `CancellationToken` of the current
 thread. A region that waits passes it on, as `Cancellation.Sleep` does, and then ends with an
 `OperationCanceledException`, which no i code catches. `ensure` runs its cleanup on the way out. A coroutine inherits

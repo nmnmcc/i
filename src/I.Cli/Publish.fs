@@ -18,7 +18,7 @@ let private printfCall =
         """\b(?:[se]?printfn?|k[fs]?printf|fprintfn?|bprintf|failwithf)\b[^"$\n]*"(?:[^"%\\]|\\.|%%|%[-+0 #*.0-9]*s)*%[-+0 #*.0-9]*[a-rt-zA-Z]""")
 
 /// The warnings about the F# regions of a program that a native executable cannot run.
-let warnings (sources: Compiler.Source list) : string list =
+let warnings (sources: Project.Source list) : string list =
     [ for source in sources do
           for region in snd (Regions.split source.Path source.Text) do
               if region.Language = "F#" then

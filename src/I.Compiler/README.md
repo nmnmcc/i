@@ -15,7 +15,7 @@
 | [`Emit.fs`](Emit.fs) | IL generation |
 | [`Macro.fs`](Macro.fs) | syntax as values, and expansion |
 | [`Compiler.fs`](Compiler.fs) | the pipeline that joins them |
-| [`../../std`](../../std) | the standard library, which is built into the compiler |
+| [`../../pkgs`](../../pkgs) | the packages that come with the toolchain; they lie beside the compiler |
 
 This page follows the data: parsing, then types, then checking, then code generation, then the two features that
 reach outside (macros and .NET).
@@ -246,18 +246,19 @@ to delegates, and nominal set types to the classes that [`Records.fs`](Records.f
 ## The pipeline
 
 [`Compiler.fs`](Compiler.fs) joins the stages. One idea there is worth stealing: the standard library is not special.
-It is a package of modules that the linker joins with yours, checked by the same checker, reaching .NET through the
-same regions:
+It is a project in [`pkgs/std`](../../pkgs/std) with an `i.toml` file, which the compiler loads as it loads yours.
+Every package depends on it, and `i check pkgs/std` checks it by the rules that every package follows. The linker joins
+its modules with yours:
 
 ```
 { predefined; { modules of the library; your modules; run(main) } }
 ```
 
-The last expression calls `main` through [`std/host`](../../std/src/host.i), an ordinary module whose signature says
+The last expression calls `main` through [`std/host`](../../pkgs/std/src/host.i), an ordinary module whose signature says
 which services `main` can need. That is the whole entry point.
 
-A module imports what [`std/prelude`](../../std/src/prelude.i) imports without writing it. The front end adds only the
-items that the module mentions, and then [`Modules.prune`](Modules.fs) leaves out of the library every function that
+A module imports what [`std/prelude`](../../pkgs/std/src/prelude.i) imports without writing it. The front end adds only the
+items that the module mentions, and then [`Modules.prune`](Modules.fs) leaves out of every dependency the functions that
 nothing reaches, with the regions that only those functions use. So a program pays for what it uses:
 `print("hello")` compiles two regions, the one that runs `main` and the one behind `raise`. Each region is compiled
 once and cached.

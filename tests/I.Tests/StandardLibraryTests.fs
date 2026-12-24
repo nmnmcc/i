@@ -14,7 +14,7 @@ open I.Compiler
 
 /// The modules of the standard library with the names that they export.
 let private modules =
-    [ for file in Directory.GetFiles(Support.pathOf "std/src", "*.i") ->
+    [ for file in Directory.GetFiles(Support.pathOf "pkgs/std/src", "*.i") ->
         let name = Path.GetFileNameWithoutExtension file |> string
         let text, _ = Regions.split name (File.ReadAllText file)
         name, (Parser.parseModule 0 text).Exports ]
@@ -35,7 +35,7 @@ let everyExport () =
 [<Fact>]
 let ``Every export of the standard library type-checks`` () =
     Support.register ()
-    Support.compileValid [] [ Compiler.script "library.i" (everyExport ()) ] |> ignore
+    Support.compileValid [] [ Project.script "library.i" (everyExport ()) ] |> ignore
 
 /// The assemblies of foreign regions that an image references.
 let private regions (image: byte[]) =
@@ -48,7 +48,7 @@ let private regions (image: byte[]) =
 
 [<Fact>]
 let ``A program pays only for the parts of the standard library that it uses`` () =
-    let image = Support.compileValid [] [ Compiler.script "hello.i" "main = () { print(\"Hello\") }" ]
+    let image = Support.compileValid [] [ Project.script "hello.i" "main = () { print(\"Hello\") }" ]
     // One region runs 'main', and one unwinds the stack when a failure is raised. The regions of the collections and
     // of the fakes of the services are not compiled.
     Assert.Equal(2, (regions image).Length)
@@ -86,7 +86,7 @@ main = () {
 	})
 }
 """
-    let code, output, errors = Support.run (Support.compileValid [] [ Compiler.script "server.i" program ])
+    let code, output, errors = Support.run (Support.compileValid [] [ Project.script "server.i" program ])
     Assert.Equal((0, "500\n500\n#False()\n#None()\nfine\n"), (code, output))
     Assert.Contains("server: GET /panic failed.", errors)
     Assert.Contains("server: GET /header failed.", errors)
@@ -131,16 +131,18 @@ main = () {
 }
 """
         let path = Path.Combine(directory.FullName, "test.db").Replace('\\', '/')
-        let source = Compiler.script "database.i" (program.Replace("PATH", path))
+        let source = Project.script "database.i" (program.Replace("PATH", path))
         let code, output, errors = Support.run (Support.compileValid [] [ source ])
         Assert.Equal((0, ""), (code, errors))
         Assert.Equal("#Some(100)\n#None()\n#Some(100)\n#Ok(())\nrefused\n", output)
     finally
         directory.Delete true
 
+/// Every module of it is checked as written, by the rules that any package follows, such as that of unused names.
 [<Fact>]
-let ``The standard library uses every name that it binds and imports`` () =
-    Assert.Equal<string list>([], Compiler.unusedInLibrary ())
+let ``The standard library checks as a project of its own`` () =
+    Support.register ()
+    Compiler.check [] (Project.load (Support.pathOf "pkgs/std")).Sources |> ignore
 
 [<Fact>]
 let ``A server bounds what it does at the same time`` () =
@@ -234,7 +236,7 @@ main = () {
 	)
 }
 """
-    let code, output, errors = Support.run (Support.compileValid [] [ Compiler.script "limits.i" program ])
+    let code, output, errors = Support.run (Support.compileValid [] [ Project.script "limits.i" program ])
     Assert.Equal((0, ""), (code, errors))
     Assert.Equal("at once: 2\nplain: 200\nsecond feed: 503\nsocket: refused\nsecond connection: refused\n", output)
 
@@ -249,7 +251,7 @@ main = () {
 	()
 }
 """
-    let code, _, errors = Support.run (Support.compileValid [] [ Compiler.script "many.i" program ])
+    let code, _, errors = Support.run (Support.compileValid [] [ Project.script "many.i" program ])
     Assert.NotEqual(0, code)
     Assert.Contains("tasks: 20000 more tasks cannot run at once", errors)
 
@@ -289,7 +291,7 @@ main = () {
 	()
 }
 """
-    let code, output, errors = Support.run (Support.compileValid [] [ Compiler.script "stop.i" program ])
+    let code, output, errors = Support.run (Support.compileValid [] [ Project.script "stop.i" program ])
     Assert.Equal((0, ""), (code, errors))
     Assert.Equal<string list>([ "#False()"; "#None()"; "released"; "stopped" ], output.TrimEnd().Split '\n' |> Array.sort |> List.ofArray)
 
@@ -329,7 +331,7 @@ main = () {
 }
 """
                 .Replace("DIRECTORY", directory.FullName.Replace('\\', '/'))
-        let code, output, errors = Support.run (Support.compileValid [] [ Compiler.script "chunks.i" program ])
+        let code, output, errors = Support.run (Support.compileValid [] [ Project.script "chunks.i" program ])
         let expected =
             "(200000, #True())\n#Error(\"no more\")\n(#True(), arrays.of(\"copy.bin\"))\n\"not found\"\n\"not found\"\n"
         Assert.Equal((0, expected, ""), (code, output, errors))
@@ -350,7 +352,7 @@ main = () {
 	})
 }
 """
-        let image = Support.compileValid [] [ Compiler.script "serving.i" program ]
+        let image = Support.compileValid [] [ Project.script "serving.i" program ]
         let directory = Directory.CreateTempSubdirectory "i-signal-test-"
         try
             let path = Compiler.write directory.FullName Verifier.AssemblyName image []
@@ -399,5 +401,5 @@ main = () {
 	)
 }
 """
-    let code, output, errors = Support.run (Support.compileValid [] [ Compiler.script "secure.i" program ])
+    let code, output, errors = Support.run (Support.compileValid [] [ Project.script "secure.i" program ])
     Assert.Equal((0, "#True()\nsecret\nrefused\n", ""), (code, output, errors))

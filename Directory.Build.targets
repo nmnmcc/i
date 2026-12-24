@@ -1,0 +1,7 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<Project>
+  <!-- A file that was removed from a bundled package must not stay beside the compiler. -->
+  <Target Name="RemoveBundledPackages" BeforeTargets="_CopyOutOfDateSourceItemsToOutputDirectory">
+    <RemoveDir Directories="$(OutDir)pkgs" />
+  </Target>
+</Project>

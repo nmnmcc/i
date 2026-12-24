@@ -243,6 +243,13 @@ let prune
         let aliases = set [ for import in m.File.Imports -> aliasOf import ]
         Seq.iter (mention m) (Ast.uses aliases.Contains value)
     for path, name in roots do reach path name
+    // What a definition that binds no name mentions runs when the module is evaluated.
+    for m in library do
+        for statement in m.Source.File.Statements do
+            match statement with
+            | Let(_, pattern, value) when Ast.patNames pattern |> List.forall (fun n -> n.StartsWith '_') ->
+                mentions m.Source value
+            | _ -> ()
     for m in program do
         for import in m.File.Imports do
             for name in import.Names do
@@ -277,7 +284,7 @@ let prune
             file.Statements
             |> List.filter (function
                 | Let(_, pattern, _) ->
-                    let names = Ast.patNames pattern
+                    let names = Ast.patNames pattern |> List.filter (fun n -> not (n.StartsWith '_'))
                     names.IsEmpty || names |> List.exists (fun name -> reachable.Contains(struct (path, name)))
                 | _ -> true)
         let file =

@@ -18,9 +18,9 @@ main = () {
 - **A call passes one set**, by position or by name, and a parameter can have a default:
   `connect = (host : String, port : Int = 80) { ... }` is called as `connect(port = 443, host = "example.com")`.
 - **Functions state what they need.** Dependencies, failures, and effects such as reading a file or the time are
-  inferred and checked, so a test provides its own console, files, or clock. See [`std`](std#effects).
+  inferred and checked, so a test provides its own console, files, or clock. See [`std`](pkgs/std#effects).
 - **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.
-- **The standard library has no privileges.** [`std`](std) is i and C#, written as you would write them.
+- **The standard library has no privileges.** [`std`](pkgs/std) is i and C#, written as you would write them.
 - **Macros are functions** from syntax to syntax.
 - **C#, F#, and HTML can be written inline**, after a divider line. See [`examples/interop`](examples/interop).
 - **Files are modules.** A project is an `i.toml` file and a `src` directory.
@@ -55,8 +55,9 @@ Run the tests with `dotnet test`.
 | Read | For |
 |---|---|
 | [`examples/`](examples) | projects to learn from, starting with [`tour`](examples/tour) |
-| [`std/`](std) | the standard library |
+| [`pkgs/`](pkgs) | the packages that come with the toolchain, such as the standard library [`std`](pkgs/std) |
 | [`SPEC.md`](SPEC.md) | the specification |
+| [`ROADMAP.md`](ROADMAP.md) | what exists, and what comes next |
 | [`src/README.md`](src/README.md) | how the implementation works, written to be learned from |
 | [`editors/vscode`](editors/vscode) | the Visual Studio Code extension, a client of `i lsp` |
 | [`AGENTS.md`](AGENTS.md) | how to contribute |

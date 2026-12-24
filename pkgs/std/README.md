@@ -2,11 +2,11 @@
 
 The library of i is an ordinary package. It is written in i, and where it needs .NET it has `--- C#` regions, which
 are the same regions that any program can write. It has no access that a program lacks, so it is also the largest
-example of how to write an i library.
+example of how to write an i library. It is a project like any other: `i check pkgs/std` checks it.
 
-The compiler carries these files as resources. A program needs no `i.toml` entry and, for most names, no import. It
-pays only for what it uses: functions that nothing mentions are not checked, and their regions are not compiled. The
-[roadmap](ROADMAP.md) says what is planned.
+The toolchain carries it, and every package depends on it, so a program needs no `i.toml` entry and, for most names,
+no import. It pays only for what it uses: the modules that nothing imports are not read, the functions that nothing
+mentions are not checked, and their regions are not compiled. The [roadmap](../../ROADMAP.md) says what is planned.
 
 ## Effects
 
@@ -27,7 +27,7 @@ test_greeting = () {
 ```
 
 There is nothing new to learn here. A service is a set whose members are functions, and a need is what a function lacks
-(Section 4 of the [specification](../SPEC.md)). The ideas of effect systems, such as those of
+(Section 4 of the [specification](../../SPEC.md)). The ideas of effect systems, such as those of
 [Effect](https://github.com/Effect-TS/effect), are those of the language:
 
 | Idea | In i |
@@ -114,7 +114,7 @@ runs its cleanup.
 
 A schedule is a function from the number of delays so far to the next one, so schedules combine as functions do:
 `schedules.exponential(delay) |> schedules.capped(longest) |> schedules.limited(5) |> schedules.jittered`. Waiting goes
-through `#Clock`, so a test of a schedule takes no time with `clock.fixed`. [`examples/dispatch`](../examples/dispatch)
+through `#Clock`, so a test of a schedule takes no time with `clock.fixed`. [`examples/dispatch`](../../examples/dispatch)
 uses all of this.
 
 ## HTTP
@@ -232,7 +232,7 @@ server.listen(api.router(api.handle(get_book, (found, _) { load(found.id) })), 8
 found = api.call(get_book, "http://localhost:8080", (id = 7), ()) // raises '#NoSuchBook' as the server did
 ```
 
-[`examples/bookmarks`](../examples/bookmarks) is such a service, with authorization and logging as middleware and
+[`examples/bookmarks`](../../examples/bookmarks) is such a service, with authorization and logging as middleware and
 services.
 
 ## Database
@@ -272,7 +272,7 @@ a definition with what the database holds.
 
 A failure is `SqlError`: `#Busy`, `#Violation` of a constraint, `#Mismatch` of a row with its schema, or `#Rejected`.
 `sql.or_panic` stops with those and passes every other failure on, for a place such as a handler of a server.
-[`examples/library`](../examples/library) is such a service.
+[`examples/library`](../../examples/library) is such a service.
 
 ## Modules
 
@@ -317,7 +317,7 @@ A failure is `SqlError`: `#Busy`, `#Violation` of a constraint, `#Mismatch` of a
 | [`testing`](src/testing.i) | assertions | `testing.equal` |
 
 [`prelude.i`](src/prelude.i) is the list of what every module imports without writing it. A module that defines or
-imports a name hides the one of the library (Section 3.14 of the [specification](../SPEC.md)).
+imports a name hides the one of the library (Section 3.14 of the [specification](../../SPEC.md)).
 
 ## Conventions
 

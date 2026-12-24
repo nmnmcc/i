@@ -1,19 +1,59 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/// A project is a directory with an 'i.toml' file. Its sources are the '.i' files under 'src'.
+/// A project is a directory with an 'i.toml' file. Its sources are the '.i' files under 'src'. The packages that come
+/// with the toolchain, such as 'std', are projects like any other.
 module I.Compiler.Project
 
 open System
 open System.IO
+open System.Text
 open System.Text.RegularExpressions
 open Tomlyn
 open Tomlyn.Model
+
+/// The text of a module, and where it belongs.
+type Source =
+    { Path: string
+      Text: string
+      /// The module path [3.13], or an empty string for a file that is a whole program.
+      Module: string
+      /// The packages whose modules this file can import.
+      Packages: string list }
+
+/// A file that is a whole program.
+let script (path: string) (text: string) =
+    { Path = path; Text = text; Module = ""; Packages = [] }
+
+/// Reads a source file, which must be valid UTF-8 [3.1].
+let file (path: string) : Source =
+    let encoding = UTF8Encoding(encoderShouldEmitUTF8Identifier = false, throwOnInvalidBytes = true)
+    let bytes = File.ReadAllBytes path
+    try
+        let start = if bytes.Length >= 3 && bytes[0] = 0xEFuy && bytes[1] = 0xBBuy && bytes[2] = 0xBFuy then 3 else 0
+        script path (encoding.GetString(bytes, start, bytes.Length - start))
+    with :? DecoderFallbackException ->
+        raise (CompileError("3.1", $"'{path}' is not valid UTF-8.", None))
+
+/// The package of a module path.
+let packageOf (path: string) =
+    if path = "" then "" else path.Substring(0, path.IndexOf '/')
+
+/// The directory of a package that comes with the toolchain. These lie beside the compiler.
+let bundled (name: string) =
+    let compiler = Reflection.Assembly.GetExecutingAssembly().Location
+    let directory = if compiler = "" then AppContext.BaseDirectory else string (Path.GetDirectoryName compiler)
+    Path.Combine(directory, "pkgs", name)
+
+/// Whether a file is of a package of the toolchain. A runtime error names no places in these, so that the places are
+/// those of the program.
+let isBundled (path: string) =
+    Path.GetFullPath(path).StartsWith(Path.GetFullPath(bundled "std" |> Path.GetDirectoryName |> string) + string Path.DirectorySeparatorChar, StringComparison.Ordinal)
 
 type Project =
     { Name: string
       Directory: string
       /// The modules of this package first, then those of its dependencies.
-      Sources: Compiler.Source list
+      Sources: Source list
       /// Assemblies that are listed under 'references'.
       References: string list
       /// NuGet packages and their versions, from this package and its dependencies.
@@ -42,10 +82,10 @@ let private text (path: string) (what: string) (value: obj) =
     | :? string as s -> s
     | _ -> error path $"{what} must be a string."
 
-/// Loads a project and, transitively, the projects that it depends on by path.
+/// Loads a project and, transitively, the projects that it depends on. Every package depends on 'std' [3.14].
 let load (directory: string) : Project =
     let loaded = Collections.Generic.Dictionary<string, string>()
-    let sources = Collections.Generic.List<Compiler.Source>()
+    let sources = Collections.Generic.List<Source>()
     let references = Collections.Generic.List<string>()
     let packages = Collections.Generic.List<string * string>()
     let rec visit (directory: string) (expected: string option) =
@@ -57,7 +97,8 @@ let load (directory: string) : Project =
             | _ -> error path "'name' is required."
         if not (Regex.IsMatch(name, "^[a-z][A-Za-z0-9_]*$")) then
             error path $"'{name}' is not a valid package name. A name starts with a lowercase letter."
-        if name = "std" then error path "The name 'std' is that of the standard library."
+        if name = "std" && expected.IsSome && directory <> Path.GetFullPath(bundled "std") then
+            error path "The name 'std' is that of the standard library."
         match expected with
         | Some e when e <> name -> error path $"The package is named '{name}', but the dependency is named '{e}'."
         | _ -> ()
@@ -76,10 +117,10 @@ let load (directory: string) : Project =
             if not (Directory.Exists root) then error path "The project has no 'src' directory."
             let files = Directory.GetFiles(root, "*.i", SearchOption.AllDirectories)
             if files.Length = 0 then error path "The 'src' directory has no '.i' files."
-            for file in files |> Array.sortWith (fun a b -> String.CompareOrdinal(a, b)) do
-                let relative = Path.GetRelativePath(root, file).Replace('\\', '/')
+            for found in files |> Array.sortWith (fun a b -> String.CompareOrdinal(a, b)) do
+                let relative = Path.GetRelativePath(root, found).Replace('\\', '/')
                 sources.Add
-                    { Compiler.load file with
+                    { file found with
                         Module = $"{name}/{relative.Substring(0, relative.Length - 2)}"
                         Packages = name :: List.map fst dependencies }
             match toml.TryGetValue "references" with
@@ -93,6 +134,7 @@ let load (directory: string) : Project =
             for package, version in table path "packages" toml do
                 packages.Add((package, text path $"The version of '{package}'" version))
             for key, location in dependencies do visit location (Some key)
+            if name <> "std" then visit (bundled "std") (Some "std")
     visit directory None
     let root = Path.GetFullPath directory
     { Name = (loaded |> Seq.find (fun p -> p.Value = root)).Key

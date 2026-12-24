@@ -19,7 +19,7 @@ let programs =
 let private sources (program: string) =
     let path = Support.pathOf program
     if Directory.Exists path then (Project.load path).Sources
-    else [ Compiler.load path ]
+    else [ Project.file path ]
 
 let private expected (program: string) =
     let path = Support.pathOf program
@@ -50,7 +50,7 @@ let ``A runtime error names its places`` () =
         "divide = (a : Int, b : Int) -> Int {\n\tq = a / b\n\tq\n}\n"
         + "count = (n : Int, total : Int) -> Int {\n\tv = divide(100, n)\n\tcount(n - 1, total + v)\n}\n"
         + "main = () { print(show(count(100000, 0))) }\n"
-    let code, _, errors = Support.run (Support.compileValid [] [ Compiler.script "loop.i" text ])
+    let code, _, errors = Support.run (Support.compileValid [] [ Project.script "loop.i" text ])
     Assert.NotEqual(0, code)
     Assert.Contains("Attempted to divide by zero.", errors)
     Assert.Contains("loop.i(2,", errors)
@@ -61,7 +61,7 @@ let ``A runtime error names its places`` () =
 [<Fact>]
 let ``An error in the last call of main points at main`` () =
     let text = "a = 1\n\nb = a + 1\n\nmain = () {\n\tprint(show(b))\n\tpanic(\"stop\")\n}\n"
-    let code, _, errors = Support.run (Support.compileValid [] [ Compiler.script "tail.i" text ])
+    let code, _, errors = Support.run (Support.compileValid [] [ Project.script "tail.i" text ])
     Assert.NotEqual(0, code)
     Assert.Contains("tail.i(5,", errors)
     Assert.DoesNotContain("tail.i(3,", errors)
@@ -72,7 +72,7 @@ let ``A function whose service does not fit is told why`` () =
         "handler = (request : #Request) -> #Response { http.text(files.read(\"x\")) }\n"
         + "main = () { server.listen(handler, 8080) }\n"
     try
-        Support.compileValid [] [ Compiler.script "handler.i" text ] |> ignore
+        Support.compileValid [] [ Project.script "handler.i" text ] |> ignore
         Assert.Fail "The program compiled."
     with CompileError(_, raw, _) ->
         // As a user sees it, without what tells apart the definitions of different modules.
@@ -84,7 +84,7 @@ let ``A function whose service does not fit is told why`` () =
 let ``The entry point is told which services the host provides`` () =
     let text = "#Timer = (now = () -> Int)\nmain = () <- (timer : #Timer) { _ = timer.now(); () }\n"
     try
-        Support.compileValid [] [ Compiler.script "entry.i" text ] |> ignore
+        Support.compileValid [] [ Project.script "entry.i" text ] |> ignore
         Assert.Fail "The program compiled."
     with CompileError(_, message, _) ->
         Assert.StartsWith("'main' cannot need #Timer. The host provides only #", message)

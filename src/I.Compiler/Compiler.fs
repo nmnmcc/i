@@ -9,63 +9,22 @@ open System.IO
 open System.Text
 open I.Compiler.Check
 
-type Source =
-    { Path: string
-      Text: string
-      /// The module path [3.13], or an empty string for a file that is a whole program.
-      Module: string
-      /// The packages whose modules this file can import.
-      Packages: string list }
-
-/// A file that is a whole program.
-let script (path: string) (text: string) =
-    { Path = path; Text = text; Module = ""; Packages = [] }
-
-/// Reads a source file, which must be valid UTF-8 [3.1].
-let load (path: string) : Source =
-    let encoding = UTF8Encoding(encoderShouldEmitUTF8Identifier = false, throwOnInvalidBytes = true)
-    let bytes = File.ReadAllBytes path
-    try
-        let start = if bytes.Length >= 3 && bytes[0] = 0xEFuy && bytes[1] = 0xBBuy && bytes[2] = 0xBFuy then 3 else 0
-        script path (encoding.GetString(bytes, start, bytes.Length - start))
-    with :? DecoderFallbackException ->
-        raise (CompileError("3.1", $"'{path}' is not valid UTF-8.", None))
-
-let private readResource (name: string) =
-    use stream = nonNull (Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream name)
-    use reader = new StreamReader(stream)
-    reader.ReadToEnd()
+type private Source = Project.Source
 
 // Negative file numbers mark the sources that are built in.
 let private preludeStatements () = Parser.parseFile -1 Check.preludeSource
 
-/// A module of the standard library, which is an ordinary package that is built into the compiler.
-type private LibraryModule =
-    { Number: int
-      File: Lazy<SourceFile>
-      Regions: Region list }
+/// The modules of the standard library, which lies beside the compiler.
+let private standard = lazy (Project.load (Project.bundled "std")).Sources
 
-/// The modules of the standard library by their paths, such as 'std/arrays'.
-let private standard =
-    lazy
-        let names =
-            Reflection.Assembly.GetExecutingAssembly().GetManifestResourceNames()
-            |> Array.filter (fun n -> n.StartsWith("std/", StringComparison.Ordinal))
-            |> Array.sortWith (fun a b -> String.CompareOrdinal(a, b))
-        readOnlyDict
-            [ for index, name in Array.indexed names do
-                  let path = name.Substring(0, name.Length - 2)
-                  // The path of a region does not end in '.i', so that runtime errors name places of the program only.
-                  let text, regions = Regions.split (path.Replace('/', ':')) (readResource name)
-                  // Negative numbers, so that no diagnostic or debugging information refers to a file of the program.
-                  let number = -10 - index
-                  yield path, { Number = number; File = lazy Parser.parseModule number text; Regions = regions } ]
+/// Every package depends on 'std' [3.14]. A project lists it like any dependency; a program that is one file gets it
+/// here.
+let private withStandard (sources: Source list) =
+    if sources |> List.exists (fun s -> Project.packageOf s.Module = "std") then sources
+    else sources @ standard.Value
 
 /// The module that runs programs [5.1].
 let private hostModule = "std/host"
-
-/// What every module imports without writing it.
-let private preludeImports = lazy standard.Value["std/prelude"].File.Value.Imports
 
 /// The compiler is recursive, so run it on a thread with a large stack.
 let onLargeStack (work: unit -> 'a) : 'a =
@@ -86,6 +45,7 @@ let onLargeStack (work: unit -> 'a) : 'a =
 
 /// Formats a diagnostic in the form that MSBuild and editors recognize.
 let render (sources: Source list) (rule: string) (message: string) (pos: Pos option) : string =
+    let sources = withStandard sources
     let message = Modules.display message
     let id =
         match rule.Split '.' with
@@ -101,12 +61,7 @@ let render (sources: Source list) (rule: string) (message: string) (pos: Pos opt
             let margin = String(line |> Seq.truncate (p.Column - 1) |> Seq.map (fun c -> if c = '\t' then '\t' else ' ') |> Array.ofSeq)
             $"{header}{Environment.NewLine}    {line}{Environment.NewLine}    {margin}^"
         else header
-    | Some p ->
-        // A diagnostic in the standard library means that the compiler is wrong, so say where.
-        match standard.Value |> Seq.tryFind (fun m -> m.Value.Number = p.File) with
-        | Some m -> $"{m.Key}.i({p.Line},{p.Column}): error {id}: {message}"
-        | None -> $"error {id}: {message}"
-    | None -> $"error {id}: {message}"
+    | _ -> $"error {id}: {message}"
 
 type Checked =
     { Facts: Facts
@@ -121,9 +76,13 @@ type Checked =
       /// The names that the files of the program bind or import and never use, in the order of the files.
       Unused: (string * string * Pos) list }
 
-/// The paths of the source files, by their numbers in positions, for the debugging information.
+/// The paths of the source files, by their numbers in positions, for the debugging information, which has no places in
+/// the packages of the toolchain.
 let private paths (sources: Source list) =
-    [ for s in sources -> if s.Path = "" then "" else Path.GetFullPath s.Path ]
+    [ for s in sources ->
+          if s.Path = "" then Some ""
+          elif Project.isBundled s.Path then None
+          else Some(Path.GetFullPath s.Path) ]
 
 let private builtinPos = { File = -1; Line = 1; Column = 1 }
 
@@ -414,16 +373,6 @@ let private idle (path: string) (file: SourceFile) (calls: string list) (entry: 
                   "3.14", pos, None, $"'{name}' is neither exported nor used. Remove it, or export it." ]
     imports @ bindings @ definitions
 
-/// What the modules of the standard library bind, import, or define and never use, as 'path(line,column): message'. A program
-/// compiles only what it reaches, so the library is looked at as a whole by a test.
-let unusedInLibrary () : string list =
-    [ for KeyValue(path, m) in standard.Value do
-          let file = m.File.Value
-          let calls = calledByRegions m.Regions
-          // The prelude is a list of imports for other modules.
-          if path <> "std/prelude" then
-              for _, pos, _, message in idle path file calls [] -> $"{path}({pos.Line},{pos.Column}): {message}" ]
-
 /// The names that occur in a module, and that its regions call. They decide which items of the prelude it imports.
 let private usedNames (text: string) (regions: Region list) =
     set [ for m in Text.RegularExpressions.Regex.Matches(text, "#?[A-Za-z][A-Za-z0-9_]*") -> m.Value
@@ -441,32 +390,45 @@ type private Loaded =
       Root: string }
 
 let private loadModules (sources: Source list) : Loaded =
+    let sources = withStandard sources
     let files = Dictionary<string, int * Region list>()
     let parsed = Collections.Generic.List<string * SourceFile * string list>()
-    let written =
-        sources
-        |> List.mapi (fun i s ->
-            let text, regions = Regions.split s.Path s.Text
-            files[s.Module] <- (i, regions)
-            let m : Modules.ModuleSource =
-                { Module = s.Module; Packages = "std" :: s.Packages; File = Parser.parseModule i text }
-            parsed.Add((s.Module, m.File, calledByRegions regions))
-            Modules.withPrelude preludeImports.Value (usedNames text regions) m)
-    // The modules of the standard library that the program imports, directly or through one another.
-    let library = Collections.Generic.List<Modules.ModuleSource>()
-    let rec need (path: string) =
-        match standard.Value.TryGetValue path with
-        | true, m when not (files.ContainsKey path) ->
-            files[path] <- (m.Number, m.Regions)
-            library.Add { Module = path; Packages = [ "std" ]; File = m.File.Value }
-            for import in m.File.Value.Imports do need import.Path
-        | _ -> ()
     // The entry point is in the module of a program that is one file, and otherwise in the 'main' module of the
     // first package, which is the package of the program.
-    let root =
-        match sources.Head.Module with
-        | "" -> ""
-        | path -> path.Split('/')[0] + "/main"
+    let package = Project.packageOf sources.Head.Module
+    let root = if package = "" then "" else package + "/main"
+    let available = Dictionary<string, int * Source>()
+    for i, s in List.indexed sources do
+        available.TryAdd(s.Module, (i, s)) |> ignore
+    // What every module imports without writing it [3.14]. The modules of 'std' are what it is made of.
+    let prelude =
+        match available.TryGetValue "std/prelude" with
+        | true, (i, s) -> (Parser.parseModule i s.Text).Imports
+        | _ -> []
+    let parse (i: int) (s: Source) : Modules.ModuleSource =
+        // A region of a package of the toolchain is named after its module, which is not the path of an i file, so that
+        // runtime errors leave it out as they leave out the rest of the package.
+        let name = if s.Path <> "" && Project.isBundled s.Path then s.Module.Replace('/', ':') else s.Path
+        let text, regions = Regions.split name s.Text
+        files[s.Module] <- (i, regions)
+        let m : Modules.ModuleSource =
+            { Module = s.Module; Packages = "std" :: s.Packages; File = Parser.parseModule i text }
+        parsed.Add((s.Module, m.File, calledByRegions regions))
+        if Project.packageOf s.Module = "std" then m
+        else Modules.withPrelude prelude (usedNames text regions) m
+    // Every module of the package of the program is part of it.
+    let written =
+        [ for i, s in List.indexed sources do
+              if Project.packageOf s.Module = package then yield parse i s ]
+    // The modules of its dependencies that the program imports, directly or through one another.
+    let library = Collections.Generic.List<Modules.ModuleSource>()
+    let rec need (path: string) =
+        match available.TryGetValue path with
+        | true, (i, s) when not (files.ContainsKey path) ->
+            let m = parse i s
+            library.Add m
+            for import in m.File.Imports do need import.Path
+        | _ -> ()
     let definesMain =
         written |> List.exists (fun m ->
             m.Module = root
@@ -565,6 +527,8 @@ let private entry (program: Program) (scope: Env) (checker: Checker) : Expr =
 let private unused (program: Program) : (string * string * Pos) list =
     let expanded = lazy Unused.mentioned program.Statements
     [ for path, file, calls in program.Written do
+          // The prelude is a list of imports for other modules.
+          if path = "std/prelude" then () else
           let entry = if path = program.Root then [ "main" ] else []
           for rule, pos, bound, message in idle path file calls entry do
               match bound with
@@ -590,18 +554,21 @@ let check (outer: Source list) (sources: Source list) : Checked = build outer so
 
 /// Compiles a program to an assembly image.
 let compile (configuration: Configuration) (name: string) (outer: Source list) (sources: Source list) : byte[] =
-    build outer sources |> complete |> emit name configuration sources
+    build outer sources |> complete |> emit name configuration (withStandard sources)
 
 /// Returns each top-level name of the program with its type, in order of definition. A name in a module has the
 /// module path.
 /// The types of the top-level names, and the names that are never used, which do not keep the types from being known.
 let types (sources: Source list) : (string * string) list * (string * string * Pos) list =
     let result = build [] sources
+    let listed (source: Source) =
+        Project.packageOf source.Module <> "std" || Project.packageOf sources.Head.Module = "std"
     let qualify (name: string) =
         match name.Split '~' with
         | [| n |] -> Some n
-        // The modules of the program come first. Those of the standard library are not listed.
-        | [| n; number |] when int number < sources.Length -> Some $"{sources[int number].Module}.{n}"
+        // The modules of the program come first. Those of the standard library are listed only when it is the program.
+        | [| n; number |] when int number < sources.Length && listed sources[int number] ->
+            Some $"{sources[int number].Module}.{n}"
         | _ -> None
     [ for pair in result.Scope.Names do
           match qualify pair.Key with

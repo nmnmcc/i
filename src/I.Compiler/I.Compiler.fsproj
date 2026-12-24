@@ -12,12 +12,12 @@
     <Compile Include="Check.fs" />
     <Compile Include="Emit.fs" />
     <Compile Include="Macro.fs" />
-    <Compile Include="Compiler.fs" />
     <Compile Include="Project.fs" />
+    <Compile Include="Compiler.fs" />
   </ItemGroup>
   <ItemGroup>
-    <!-- The standard library. It is an ordinary package of i, which the compiler carries. -->
-    <EmbeddedResource Include="../../std/src/*.i" LogicalName="std/%(Filename).i" />
+    <!-- The packages that come with the toolchain. They are ordinary packages, which lie beside the compiler. -->
+    <None Include="../../pkgs/**/i.toml;../../pkgs/**/src/**/*.i" LinkBase="pkgs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FParsec" />

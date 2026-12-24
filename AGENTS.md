@@ -26,8 +26,9 @@ The test suite fails if a rule has no examples. Diagnostic identifiers come from
   Tomlyn, the languages of foreign regions use Roslyn and FSharp.Compiler.Service, the command line uses Argu and StreamJsonRpc, and the
   tests use xunit and ILVerify.
 - `I.Compiler` does not reference a foreign language. Languages implement `ILanguage`.
-- The standard library in `std/` is an ordinary package. It reaches .NET only through foreign regions, and every
-  public function has a comment. See [`std/README.md`](std/README.md).
+- The packages in `pkgs/` come with the toolchain. They are ordinary packages: the toolchain gives none of them a
+  private mechanism. `std`, the standard library, reaches .NET only through foreign regions, and every public function
+  has a comment. See [`pkgs/README.md`](pkgs/README.md).
 - `I.Runtime` depends only on .NET and `FSharp.Core`, because it ships with users' programs.
 - Every directory in `examples/` is a project that a newcomer can learn from: an `i.toml` file, a `README.md`, modules
   under `src` that each have one responsibility, and its output in `expected.out`. A test program in `tests/run/` is

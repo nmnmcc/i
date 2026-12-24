@@ -263,7 +263,7 @@ let ``Line endings and a byte order mark are normalized`` () =
 /// The source files of the repository, which are all formatted.
 let files =
     TheoryData<string>(
-        [| for directory in [ "std"; "examples"; "tests/run" ] do
+        [| for directory in [ "pkgs"; "examples"; "tests/run" ] do
                let found = Directory.GetFiles(Support.pathOf directory, "*.i", SearchOption.AllDirectories)
                for path in Array.sort found do
                    yield Path.GetRelativePath(Support.pathOf ".", path) |])
@@ -304,7 +304,7 @@ let ``Every example of the specification can be formatted`` () =
 /// Formatting moves tokens between lines, so what a program means must not depend on that.
 [<Fact>]
 let ``A formatted example of the specification is accepted or rejected as before`` () =
-    let formatted (source: Compiler.Source) =
+    let formatted (source: Project.Source) =
         // Some examples are rejected because they do not parse.
         try Some { source with Text = format source.Text }
         with :? CompileError -> None

@@ -48,8 +48,8 @@ type Server(rpc: JsonRpc) =
     let known = Dictionary<string, (string * string) list>()
     let published = HashSet<string>()
 
-    let sources (path: string) : Compiler.Source list =
-        let current (source: Compiler.Source) =
+    let sources (path: string) : Project.Source list =
+        let current (source: Project.Source) =
             match documents.TryGetValue(Path.GetFullPath source.Path) with
             | true, text -> { source with Text = text }
             | _ -> source
@@ -59,8 +59,8 @@ type Server(rpc: JsonRpc) =
             List.iter Interop.addReference project.References
             let all = List.map current project.Sources
             if all |> List.exists (fun s -> Path.GetFullPath s.Path = path) then all
-            else [ current (Compiler.script path "") ]
-        | None -> [ current (Compiler.script path "") ]
+            else [ current (Project.script path "") ]
+        | None -> [ current (Project.script path "") ]
 
     let publish (path: string) (diagnostics: obj list) =
         rpc.NotifyWithParameterObjectAsync(
