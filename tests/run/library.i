@@ -121,7 +121,7 @@ fakes = () {
 		files.read("a")
 	})
 	print(show(parted.value))
-	print(show(clock.fixed(1000, () {
+	print(show(clock.virtual(1000, () {
 		clock.elapsed(() {
 			clock.sleep(250)
 			clock.now()

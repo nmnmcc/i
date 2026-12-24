@@ -10,7 +10,7 @@ and reports what became of each order.
 - **Retries as data.** The delays are a schedule: exponential, and only so many. Only a failure that can pass is tried
   again, which the types of the failures tell apart.
 - **Services in place of the world.** [`gateway`](src/gateway.i) is a simulation behind the service `#Gateway`, and
-  `clock.fixed` makes the delays take no time, so the output is the same in every run.
+  `clock.virtual` makes the delays take no time, so the output is the same in every run.
 - **Settings with a schema.** [`model`](src/model.i) describes the settings, and `config.load` reads them from
   environment variables, with defaults.
 

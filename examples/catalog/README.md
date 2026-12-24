@@ -11,7 +11,7 @@ that are not valid are reported with every problem and its place.
   `$type` member.
 - **Failures that have types.** Text that is not JSON, records that the schema does not accept, and a loan that names
   an unknown book are different failures, and [`main`](src/main.i) handles each.
-- **Time as a service.** The program reads the date through `#Clock`, and `clock.fixed` sets it, so that the output is
+- **Time as a service.** The program reads the date through `#Clock`, and `clock.virtual` sets it, so that the output is
   the same every day.
 
 ## Modules

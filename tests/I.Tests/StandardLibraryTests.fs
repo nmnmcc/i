@@ -349,6 +349,27 @@ main = () {
     Assert.Equal((0, ""), (code, errors))
     Assert.Equal<string list>([ "#False()"; "#None()"; "released"; "stopped" ], output.TrimEnd().Split '\n' |> Array.sort |> List.ofArray)
 
+/// Nothing can end a cleanup, so the program does not wait for it.
+[<Fact>]
+let ``A cleanup that waits forever ends a program with a virtual clock`` () =
+    let program =
+        """
+main = () {
+	clock.virtual(0, () {
+		queue = queues.unbounded[Int]()
+		_ = ensure(() { queue.take() }, () {
+			print("cleaning up")
+			_ = queue.take()
+			()
+		})
+		print("not reached")
+	})
+}
+"""
+    let code, output, errors = Support.run (Support.compileValid [] [ Project.script "stuck.i" program ])
+    Assert.Equal((134, "cleaning up\n"), (code, output))
+    Assert.Equal("Unhandled error: Every task waits for another one, so none of them can go on.", errors.TrimEnd())
+
 /// The programs of 'tests/run' do not write to the disk.
 [<Fact>]
 let ``A file is read and replaced in parts`` () =

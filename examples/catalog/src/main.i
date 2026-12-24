@@ -12,7 +12,7 @@
 
 main = () {
 	today = time.instant(2026, 12, 24) |> options.get
-	clock.fixed(today.milliseconds, () {
+	clock.virtual(today.milliseconds, () {
 		summarize(input.valid)
 		summarize(input.broken)
 		print(json.stringify(schema.json_schema(model.library), indent = "  "))

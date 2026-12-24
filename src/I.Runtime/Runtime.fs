@@ -342,6 +342,8 @@ and [<Sealed>] internal Worker() =
 
 /// Something to call as part of a task.
 and [<Sealed>] internal Work(fiber: Fiber, callback: SendOrPostCallback, state: objnull) =
+    do fiber.Expect()
+
     member _.Fiber = fiber
     member _.Run() = callback.Invoke state
 
@@ -354,6 +356,9 @@ and Fiber(body: Func<Task>) =
     inherit SynchronizationContext()
 
     static let run = SendOrPostCallback(fun fiber -> (nonNull fiber :?> Fiber).Run())
+
+    /// The bubble that the task is in, which is that of the task that made it.
+    let mutable bubble : Bubble | null = Bubble.Current
 
     /// The thread that runs the task, or null while it waits or is about to run.
     [<DefaultValue>]
@@ -381,6 +386,14 @@ and Fiber(body: Func<Task>) =
     [<DefaultValue>]
     val mutable private ending: TaskCompletionSource | null
 
+    /// What the task waits for, if only another task of its bubble can complete it.
+    [<DefaultValue>]
+    val mutable private idles: Task | null
+
+    /// In a bubble, the pieces of the task that run or are about to.
+    [<DefaultValue>]
+    val mutable private pieces: int
+
     /// The task that the caller is part of, or null for code that the scheduler does not run.
     static member Current : Fiber | null =
         match SynchronizationContext.Current with
@@ -401,6 +414,30 @@ and Fiber(body: Func<Task>) =
 
     member x.Start() = Scheduler.Add(Work(x, run, x))
 
+    member internal _.Bubble with get () = bubble and set value = bubble <- value
+
+    /// Whether the bubble counts the task as one that can go on, which only the bubble changes.
+    [<DefaultValue>]
+    val mutable internal Counted: bool
+
+    /// Whether the task can go on without another one of its bubble. It can if it waits for anything unknown.
+    member internal x.CanGoOn =
+        x.pieces > 0
+        || isNull (Volatile.Read(&x.outcome))
+           && match x.idles with
+              | null -> true
+              | awaited -> awaited.IsCompleted
+
+    member internal x.Pieces with get () = x.pieces and set (value: int) = x.pieces <- value
+
+    member internal x.Idles with set (value: Task | null) = x.idles <- value
+
+    /// A piece of the task is about to run.
+    member internal x.Expect() =
+        match bubble with
+        | null -> ()
+        | bubble -> bubble.Change(x, 1)
+
     /// What the code that made the task keeps with it.
     member val State: objnull = null with get, set
 
@@ -412,6 +449,9 @@ and Fiber(body: Func<Task>) =
 
     member private x.End(task: Task) =
         Volatile.Write(&x.outcome, task)
+        match bubble with
+        | null -> ()
+        | bubble -> bubble.Change(x, 0)
         Interlocked.MemoryBarrier()
         match Volatile.Read(&x.ending) with
         | null -> ()
@@ -479,10 +519,85 @@ and Fiber(body: Func<Task>) =
         Interlocked.MemoryBarrier()
         if x.cancelled = 1 && not x.shielded then Scheduler.Ask worker |> ignore
 
-    member internal x.Leave() = Volatile.Write(&x.worker, null)
+    member internal x.Leave() =
+        Volatile.Write(&x.worker, null)
+        match bubble with
+        | null -> ()
+        | bubble -> bubble.Change(x, -1)
 
     override x.Post(callback, state) = Scheduler.Add(Work(x, callback, state))
     override x.CreateCopy() : SynchronizationContext = x
+
+/// Tasks of which it is known when none of them can go on before another one does. It is the bubble of 'synctest' of Go,
+/// and what a clock of tests needs: when all tasks wait, the time of the next one that sleeps has come, and if none
+/// sleeps, they wait for each other forever.
+///
+/// A task that waits for something else, such as input, can go on at any time. So 'Idle' has to say what is not such a
+/// wait. A new task is in the bubble of the task that makes it.
+and [<Sealed>] Bubble(idle: Action) =
+    let mutable active = 0
+
+    /// The bubble that the current task is in, or null.
+    static member Current : Bubble | null =
+        match Fiber.Current with
+        | null -> null
+        | fiber -> fiber.Bubble
+
+    /// Says that only a task of the bubble 'home' can complete 'task', which the current task is about to wait for. What
+    /// tasks share remembers the bubble in which it was made: what was made outside can also be completed from there.
+    static member Idle(home: Bubble | null, task: Task) : Task =
+        match Fiber.Current with
+        | null -> ()
+        | fiber ->
+            match fiber.Bubble with
+            | null -> ()
+            | bubble when Object.ReferenceEquals(home, bubble) -> fiber.Idles <- task
+            | _ -> fiber.Idles <- null
+        task
+
+    /// Whether no task can go on.
+    member _.IsIdle = Volatile.Read(&active) = 0
+
+    /// Calls 'body' as a part of the current task, which is in this bubble until 'body' has returned.
+    member x.Run(body: Func<Task>) : Task =
+        match Fiber.Current with
+        | null -> invalidOp "Only a task can be in a bubble."
+        | fiber ->
+            let before = fiber.Bubble
+            // This is the piece that runs now. For the bubble around this one, it does so until 'body' has returned.
+            let change (bubble: Bubble | null) =
+                fiber.Bubble <- bubble
+                fiber.Idles <- null
+                fiber.Pieces <- 1
+                fiber.Counted <- true
+            task {
+                active <- 1
+                change x
+                try do! body.Invoke()
+                finally
+                    x.Close()
+                    change before
+            }
+
+    member private x.Close() = lock x (fun () -> active <- Int32.MinValue / 2)
+
+    /// Counts the pieces of a task that run or are about to, and calls 'idle' when no task can go on.
+    member internal x.Change(fiber: Fiber, pieces: int) =
+        let ended =
+            lock x (fun () ->
+                fiber.Pieces <- fiber.Pieces + pieces
+                let can = fiber.CanGoOn
+                if can = fiber.Counted then false
+                else
+                    fiber.Counted <- can
+                    active <- if can then active + 1 else active - 1
+                    active = 0)
+        if ended then
+            // What 'idle' wakes would otherwise run here, if it belongs to the task whose piece has just ended.
+            let context = SynchronizationContext.Current
+            SynchronizationContext.SetSynchronizationContext null
+            idle.Invoke()
+            SynchronizationContext.SetSynchronizationContext context
 
 /// Runs i code on threads with large stacks, because recursion is the only loop. A function that waits gives its thread
 /// back, and continues later on one of these threads, so the number of functions that wait is bounded by memory only.
@@ -844,6 +959,9 @@ and [<Sealed>] Scheduler private () =
         | null -> ()
         | processor -> x.Retire(processor, null)
         let fiber = Fiber.Current
+        match fiber with
+        | null -> ()
+        | fiber -> fiber.Leave()
         try task.Wait()
         finally
             match x.TakeIdle() with
@@ -854,7 +972,9 @@ and [<Sealed>] Scheduler private () =
             x.Resume worker
             match fiber with
             | null -> ()
-            | fiber -> fiber.Enter worker
+            | fiber ->
+                fiber.Expect()
+                fiber.Enter worker
 
     /// Whether a task has been asked to yield or to end. Each function asks when it starts.
     static member Preempting = requests <> 0
@@ -949,6 +1069,8 @@ and [<Sealed>] Scheduler private () =
 /// the task that gives the permit back, whereas a semaphore of .NET would send it through the thread pool.
 [<Sealed>]
 type Permits(count: int) =
+    let home = Bubble.Current
+
     /// Those that wait, in order, which is also the lock.
     let waiting = LinkedList<TaskCompletionSource>()
     let mutable free = count
@@ -983,7 +1105,7 @@ type Permits(count: int) =
             ValueTask(
                 task {
                     use _ = cancellation.UnsafeRegister((fun _ -> leave ()), null)
-                    do! place.Value.Task
+                    do! Bubble.Idle(home, place.Value.Task)
                 })
 
     /// Gives a permit back, to the task that has waited longest if there is one.

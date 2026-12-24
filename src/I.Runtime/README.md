@@ -158,6 +158,13 @@ Tasks that must take turns, such as those that change one variable, use `Permits
 same, but continues who waited by way of the thread pool: ten tasks that change one `#State` then need 3,660 ns for each
 change instead of 350.
 
+A `Bubble` knows when none of its tasks can go on before another one does. It is the bubble of
+[`testing/synctest`](https://pkg.go.dev/testing/synctest) of Go, and `clock.virtual` is made of it: when all wait, the
+time of the next task that sleeps has come. A task counts as one that can go on unless the code that waits says
+otherwise with `Bubble.Idle`, as queues, `Permits`, and `std/tasks` do. So a wait that nobody has thought of, such as for
+the network, keeps the time from passing, but never makes it pass too early. A task that is in no bubble pays one
+comparison for each piece of it that runs.
+
 How tasks belong together is not the business of the runtime: [`std/tasks`](../../pkgs/std/src/tasks.i) starts fibers,
 cancels them, and waits for them to end, with what any package can use.
 

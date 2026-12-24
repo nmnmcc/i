@@ -107,7 +107,7 @@ cancelled = () {
 			timer.sleep(2)
 			n + 1
 		}
-		changes = tasks.all(arrays.init(100, (_ : Int) -> () -> Option[Int] {
+		changes = tasks.all(arrays.init(100, (_ : Int) -> () <- (#Clock) -> Option[Int] {
 			() { tasks.timeout(briefly, () { count.update(slowly) }) }
 		}))
 		done = arrays.length(arrays.filter(changes, (change : Option[Int]) { options.is_some(change) }))
@@ -179,7 +179,7 @@ scheduling = () {
 	random.seeded(1, () {
 		print(show(milliseconds(schedules.delays(schedules.jittered(schedules.spaced(base)), 5))))
 	})
-	clock.fixed(0, () {
+	clock.virtual(0, () {
 		(found, _) = states.run(0, () {
 			schedules.retry(() { flaky(3) }, schedules.exponential(base))
 		})

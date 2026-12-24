@@ -1156,6 +1156,20 @@ main = () {
 	_ = queues.select(arrays.of(numbers.take()))
 	()
 }
+== 5.6 ok The time of a virtual clock passes when every task waits
+main = () {
+	clock.virtual(0, () {
+		_ = tasks.map(arrays.range(0, 100), (n : Int) { clock.sleep(n * 3600000) }, limit = 100)
+		clock.now() == 356400000 |> (#True()) { () } & (#False()) { panic(show(clock.now())) }
+	})
+}
+== 5.6 stop=waits Tasks that wait for each other stop under a virtual clock
+main = () {
+	clock.virtual(0, () {
+		_ = tasks.both(queues.unbounded[Int]().take, () { clock.sleep(1000) })
+		()
+	})
+}
 == 5.6 ok A task that computes does not keep others from running
 spin = () <- (flag : #State[Int]) -> Int {
 	flag.get() |> (1) { 1 } & (_) { spin() }

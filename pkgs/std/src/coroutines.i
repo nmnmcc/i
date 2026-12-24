@@ -49,6 +49,7 @@ private abstract class Running
 // The body is a task of its own, so that it can be set aside at any depth.
 private sealed class Suspendable<O, I, A> : Running
 {
+    private readonly Bubble home = Bubble.Current;
     private readonly Fiber fiber;
     // Completes when the body pauses.
     private TaskCompletionSource stopped;
@@ -71,6 +72,7 @@ private sealed class Suspendable<O, I, A> : Running
         resumed = new TaskCompletionSource<I>();
         var input = resumed.Task;
         stopped.SetResult();
+        Bubble.Idle(home, input);
         return input;
     }
 
@@ -86,7 +88,8 @@ private sealed class Suspendable<O, I, A> : Running
         var paused = stopped.Task;
         go();
         // Who cancels the task that waits means the body, and hears from it when it has ended.
-        using (Fiber.Cancellation.Register(fiber.Cancel)) await Task.WhenAny(paused, fiber.Ended);
+        using (Fiber.Cancellation.Register(fiber.Cancel))
+            await Bubble.Idle(home, Task.WhenAny(paused, fiber.Ended));
         if (!paused.IsCompleted)
         {
             await fiber.Ended;

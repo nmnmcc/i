@@ -68,7 +68,7 @@ visit = (base : String) {
 
 demonstrate = () {
 	// The first of March 2026.
-	clock.fixed(1772323200000, () {
+	clock.virtual(1772323200000, () {
 		sql.memory(() {
 			prepare()
 			server.serve(application(), (address : String) { http.online(() { visit(address) }) })

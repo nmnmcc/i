@@ -15,7 +15,7 @@ endpoint.
 - **Errors that stay apart.** A failure of the library, such as `#Lent`, reaches the client with a status of its own. A
   failure of the database stops the request: `sql.or_panic` removes it from the failures of a handler and keeps the
   others.
-- **Time as a service.** The overdue books are found twenty days later without waiting, with `clock.fixed`.
+- **Time as a service.** The overdue books are found twenty days later without waiting, with `clock.virtual`.
 
 ## Modules
 

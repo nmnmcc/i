@@ -18,7 +18,7 @@ main = () {
 
 	// 'main' receives the console, so this program can print. It provides a clock of its own, which reads 42, instead of
 	// the real one, so the program prints the same in every run.
-	print(clock.fixed(42, () { stamp("started") }))
+	print(clock.virtual(42, () { stamp("started") }))
 	print(greet("i") <- (#Greeting(word = "Hello")))
 
 	// 'catch' provides the failure service, and returns what happened.

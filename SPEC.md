@@ -875,6 +875,10 @@ acquire : [A, N, M](() <- (..N) -> A, (A) <- (..M, #Fail[Never]) -> ()) <- (..N,
   takes one from it, or ends. It MUST cancel the others, which MUST NOT have offered or taken a value. This holds for
   what an option does itself: not for the tasks that it starts, nor for what cannot be cancelled. If several options can
   go on, each of them MUST have the same chance.
+- `virtual(start, body)` of `std/clock` calls `body` with a clock whose time passes only when no task that `body` starts
+  can go on. It MUST then be the time at which the next one that sleeps wakes, and one task MUST wake at a time. If none
+  sleeps, the program MUST stop with a panic after the cleanups. A task that waits for anything but the clock and the
+  other tasks of `body` can go on at any time.
 - A function that .NET calls through a delegate that returns no task holds its thread until it returns.
 
 ## 6.  Interoperation with .NET

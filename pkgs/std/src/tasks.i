@@ -14,6 +14,7 @@
 
 (
 	std/arrays,
+	(#Clock) = std/clock,
 	(catch, raise) = std/failures,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
@@ -102,7 +103,7 @@ private static async ValueTask Supervise<T>(
     for (var i = 0; i < fibers.Length; i++) fibers[i] = new Fiber(Work);
     foreach (var fiber in fibers) fiber.Start();
     // None outlives this call.
-    using (Fiber.Cancellation.Register(() => Stop(null))) await ended.Task;
+    using (Fiber.Cancellation.Register(() => Stop(null))) await Bubble.Idle(Bubble.Current, ended.Task);
     // A failure that came before the result that was waited for is not one.
     if (error != null && (until != Until.Result || chosen == null || Runtime.IsPanic(error)))
         ExceptionDispatchInfo.Throw(error);
@@ -147,6 +148,7 @@ public static async ValueTask<R> Launch<T, R>(
 {
     T result = default;
     Action<bool> ended = null;
+    var home = Bubble.Current;
     var fiber = new Fiber(async () =>
     {
         try
@@ -167,7 +169,7 @@ public static async ValueTask<R> Launch<T, R>(
     {
         var end = fiber.Ended;
         if (!end.IsCompleted)
-            await end.WaitAsync(cancellation).ConfigureAwait(
+            await Bubble.Idle(home, end.WaitAsync(cancellation)).ConfigureAwait(
                 ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
         if (!end.IsCompleted) Fiber.Current.ThrowIfCancelled();
         if (fiber.Ended.IsFaulted) await fiber.Ended;
@@ -190,27 +192,39 @@ public static async ValueTask<R> Launch<T, R>(
 
 public static R Leave<R>() => throw new OperationCanceledException("A task was joined that had been cancelled.");
 
+// Cancels 'task' when 'wait' returns. If the task ends at the same time, its result counts, so that nothing is lost.
 public static async ValueTask<R> Within<T, R>(
-    long milliseconds, Func<ValueTask<T>> task, Func<T, ValueTask<R>> done, Func<ValueTask<R>> expired)
+    Func<ValueTask> wait, Func<ValueTask<T>> task, Func<T, ValueTask<R>> done, Func<ValueTask<R>> expired)
 {
+    var home = Bubble.Current;
     T result = default;
+    var late = false;
     var fiber = new Fiber(async () =>
     {
         Fiber.Current.ThrowIfCancelled();
         result = await task();
     });
-    var late = false;
-    using (Fiber.Cancellation.Register(fiber.Cancel))
-    await using (new Timer(_ =>
+    var limit = new Fiber(async () =>
     {
+        Fiber.Current.ThrowIfCancelled();
+        await wait();
         late = true;
         fiber.Cancel();
-    }, null, Math.Clamp(milliseconds, 0, 4_000_000_000), Timeout.Infinite))
+    });
+
+    Task End(Fiber one) => Bubble.Idle(home, one.Ended);
+
+    using (Fiber.Cancellation.Register(fiber.Cancel))
     {
+        limit.Start();
         fiber.Start();
-        await fiber.Ended.ConfigureAwait(
+        await End(fiber).ConfigureAwait(
             ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
     }
+    limit.Cancel();
+    await End(limit).ConfigureAwait(
+        ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+    if (limit.Ended.IsFaulted) await limit.Ended;
     if (late && fiber.Ended.IsCanceled && !Fiber.Cancellation.IsCancellationRequested) return await expired();
     await fiber.Ended;
     return await done(result);
@@ -298,8 +312,12 @@ race_first = [A, N](tasks : Array[() <- (..N) -> A]) -> A {
 // function that it receives, which cancels the others at once. 'queues.select' is made of this.
 contest = [A, N](count : Int, task : (Int, () -> ()) <- (..N) -> A) -> A { fastest(count, #False(), task) }
 
-// The result of the task, or '#None' if it was cancelled because it did not end in time. The time is that of the
-// computer, also under a clock that a test provides.
-timeout = [A, N](duration : time.#Duration, task : () <- (..N) -> A) -> Option[A] {
-	within(duration.milliseconds, task, (result : A) -> Option[A] { #Some(result) }, () -> Option[A] { #None() })
+// The result of the task, or '#None' if it was cancelled because it did not end in time.
+timeout = [A, N](duration : time.#Duration, task : () <- (..N) -> A) <- (_ : #Clock) -> Option[A] {
+	within(
+		() { clock.sleep(duration.milliseconds) },
+		task,
+		(result : A) -> Option[A] { #Some(result) },
+		() -> Option[A] { #None() },
+	)
 }

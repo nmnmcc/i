@@ -35,7 +35,7 @@ There is nothing new to learn here. A service is a set whose members are functio
 | What a program requires | needs |
 | Typed errors | `#Fail[E]`, where `E` is a union of nominal types |
 | Handling one error and passing on the rest | match on `#Error(...)`, and `raise` what is left |
-| A layer that provides a service | a function that takes a function, such as `clock.fixed` |
+| A layer that provides a service | a function that takes a function, such as `clock.virtual` |
 | A wrapper around a service | a function that needs a service and provides it, such as `log.prefixed` |
 | Releasing a resource | `ensure(body, cleanup)`, or `scopes.acquire` in a function that needs `#Scope` |
 | A fiber, and its supervision | `tasks.start`, in a scope |
@@ -46,7 +46,7 @@ There is nothing new to learn here. A service is a set whose members are functio
 |---|---|---|
 | `#Console` | standard input, output, and error | `console.capture`, `console.silent` |
 | `#Files` | the file system | `files.memory` |
-| `#Clock` | the time, and waiting | `clock.fixed` |
+| `#Clock` | the time, and waiting | `clock.virtual` |
 | `#Random` | numbers that differ in every run | `random.seeded` |
 | `#Process` | arguments, environment variables, exit status | `process.fixed` |
 | `#Log` | messages on standard error | `log.capture`, `log.silent` |
@@ -101,8 +101,8 @@ found = tasks.timeout(time.seconds(2), () { search(query) }) // '#None' if it di
 ```
 
 No task outlives the function that started it: when one fails, the others are cancelled, and the failure reaches the
-caller with its type. A cancelled task stops where it waits or, if it computes, where it next calls itself, and its
-cleanups run.
+caller with its type. If several fail at the same moment, the first does, as with `errgroup` of Go. A cancelled task
+stops where it waits or, if it computes, where it next calls itself, and its cleanups run.
 
 A **scope** is how a function leaves something running, or open, for its caller. That it does so is a part of its type,
 because it needs `#Scope`:
@@ -153,9 +153,20 @@ queues.select(arrays.of(
 Each option is a task, so a choice between two queues takes 2 to 5 µs. A program that hands over millions of values each
 second gives them all to one queue instead.
 
+`clock.virtual` tests all of this without waiting. Its time stands still while a task can go on, and jumps to the next
+one that sleeps when none can, so hours pass at once and tasks always wake in the same order. If none sleeps either, the
+tasks wait for each other, and the program stops with a panic instead of never ending:
+
+```
+clock.virtual(0, () {
+	found = tasks.timeout(time.hours(1), () { clock.sleep(7200000) })
+	print(show(found) <> " after " <> show(clock.now())) // #None() after 3600000
+})
+```
+
 A schedule is a function from the number of delays so far to the next one, so schedules combine as functions do:
 `schedules.exponential(delay) |> schedules.capped(longest) |> schedules.limited(5) |> schedules.jittered`. Waiting goes
-through `#Clock`, so a test of a schedule takes no time with `clock.fixed`. [`examples/dispatch`](../../examples/dispatch)
+through `#Clock`, so a test of a schedule takes no time with `clock.virtual`. [`examples/dispatch`](../../examples/dispatch)
 uses all of this.
 
 ## HTTP

@@ -147,7 +147,7 @@ times = () {
 	testing.equal(time.instant(1970, 1, 2), #Some(time.since_epoch(time.days(1))))
 	testing.equal(time.is_zone("Mars/Olympus_Mons"), #False())
 	round_trip(time.schema, "\"24/12/2026\"")
-	clock.fixed(0, () {
+	clock.virtual(0, () {
 		start = time.now()
 		time.sleep(time.seconds(90))
 		print(time.describe(time.elapsed_since(start)))

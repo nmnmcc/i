@@ -66,6 +66,7 @@ public static ValueTask<R> Open<T, O, R>(
 // value only while it is full. Whoever makes a step possible does it for the task that has waited longest.
 private sealed class Line<T>(long capacity)
 {
+    private readonly Bubble home = Bubble.Current;
     private Guard guard;
     private readonly Queue<T> values = new();
     private readonly LinkedList<Waiter<T>> takers = new();
@@ -85,7 +86,7 @@ private sealed class Line<T>(long capacity)
             using var cancelled = cancellation.UnsafeRegister(_ => waiter.Abandon(cancellation), null);
             try
             {
-                await waiter.Task;
+                await Bubble.Idle(home, waiter.Task);
             }
             catch (OperationCanceledException)
             {

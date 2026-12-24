@@ -45,12 +45,12 @@ report = () <- (clock : #Clock) {
 	arrays.each(outcomes, (outcome : Outcome) { print(line(outcome)) })
 	sent = arrays.filter(outcomes, (outcome : Outcome) { outcome |> (#Sent(..)) { #True() } & (_) { #False() } })
 	print(show(arrays.length(sent)) <> " of " <> show(arrays.length(outcomes)) <> " orders sent")
-	// The clock only moves while a worker waits to try again, and takes no real time.
+	// The time passes only while every worker waits, to try again, and takes no real time.
 	print("waited " <> time.describe(time.milliseconds(clock.ticks())) <> " in all")
 }
 
 main = () {
-	clock.fixed(0, () {
+	clock.virtual(0, () {
 		catch(report)
 		|> (#Ok(_)) { 0 }
 		 & (#Error(failure)) {

@@ -28,20 +28,15 @@ typed queries.
 Waiting costs no thread, and computing does not stop others (Section 5.6 of the specification). The functions that can
 wait, which the compiler finds, are runtime-async methods of .NET 11, on a scheduler that preempts as that of Go does.
 Measured on an M5 Pro: a program with 100,000 tasks that wait on a queue runs in 0.14 s and 95 MB, of which an empty
-program takes 41 MB. Resources and tasks live in scopes, and a panic in any task stops the program after the cleanups.
+program takes 41 MB. Resources and tasks live in scopes, as those of ZIO and Effect do, and a panic in any task stops
+the program after the cleanups. `queues.select` waits for several queues, and `clock.virtual` tests all of it without
+waiting.
 
 ## Next
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones.
 
-### 1. Structured concurrency
-
-Tasks are fibers that live in scopes, as those of ZIO and Effect do. Still missing:
-
-- A clock that tests control, which advances when every task waits.
-- The failures that a race or a cancelled group leaves behind are dropped: only the first reaches the caller.
-
-### 2. Tests are part of the toolchain
+### 1. Tests are part of the toolchain
 
 `i test`, with the features of Go's `testing` and of `@effect/vitest`:
 
@@ -49,17 +44,16 @@ Tasks are fibers that live in scopes, as those of ZIO and Effect do. Still missi
   functions; a layer replaces hooks such as `beforeEach`.
 - A test says what it needs, and a test double that is missing is a compile error. Tests get a virtual clock, a seeded
   random source, and a captured console unless they ask for the real ones.
-- A failed assertion raises a failure, so that cleanup runs. Today `testing.equal` panics, which skips `ensure`.
-- Virtual time from the scheduler. Today `clock.fixed` adds up concurrent sleeps.
+- A failed assertion raises a failure, so that the other tests run. Today `testing.equal` panics, which stops all.
 - Property tests that generate values from schemas and shrink failures; snapshots; benchmarks; coverage; filtering;
   timeouts; cached results; watch mode; and `--json` output for editors and agents.
 
-### 3. The editor knows every name
+### 2. The editor knows every name
 
 Hover, go to definition, references, rename, completion, and document symbols at every place where a name is written,
 including imports, labels, types, patterns, `std`, and foreign regions, and code lenses that run tests.
 
-### 4. Databases beyond SQLite
+### 3. Databases beyond SQLite
 
 - A query is a fragment of text and values. A dialect is a value that says how one database writes it. A driver runs
   statements on one connection. Sessions, transactions, and migrations are written once, in i.
@@ -70,7 +64,7 @@ including imports, labels, types, patterns, `std`, and foreign regions, and code
 - The query features that Drizzle users rely on: aggregates and grouping, `returning`, upsert, subqueries, set
   operations, common table expressions, row locks, streaming, and relations.
 
-### 5. One description of a procedure, many protocols
+### 4. One description of a procedure, many protocols
 
 A procedure is data: its name, input, output, errors, and whether it streams. Each protocol is a function from a list
 of handlers to a server, and each client is a layer:
@@ -99,6 +93,9 @@ of handlers to a server, and each client is a layer:
   twice, as Koka does, would repay it.
 - `queues.select` of two queues takes 2.2 µs if one of them has a value, and 4.9 µs if it has to wait. ZIO, which also
   starts a fiber for each side, takes 1.7 and 2.7 µs for `raceFirst`; Go 1.27.4, which starts none, 35 and 124 ns.
+- `tasks.timeout` takes 3.6 µs around a task that ends at once, and 7.8 µs around one that waits (ZIO: 2.5 and 3.9),
+  because the clock is waited for by a task, which has to be cancelled.
+- Only `clock.virtual` notices that all tasks wait for each other. Without it, such a program does not end.
 - A program that starts very many small tasks spends most of its time in garbage collection: with 64 MB for the youngest
   generation (`DOTNET_GCgen0size=0x4000000`), 100,000 tasks in a tree take 135 ns each instead of 504.
 - A task that is started in a scope and joined takes 2.4 µs, ten times as long as one of `tasks.map`: its handle consists
