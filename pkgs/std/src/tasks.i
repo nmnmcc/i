@@ -6,8 +6,9 @@
 // share the services of their caller, such as its console and its log.
 //
 // Concurrency is structured: no task runs longer than the function that started it. When a task fails, or when its
-// result is no longer wanted, it is cancelled. A cancelled task stops at its next wait: 'clock.sleep', a queue, or
-// another task. A task that never waits runs to its end, and the function that started it waits for it.
+// result is no longer wanted, the others are cancelled. A cancelled task ends where it waits, such as in 'clock.sleep' or
+// on a queue, and if it computes, where a function next calls itself. The function that started it returns once it has
+// ended and has cleaned up: what 'ensure' does to release a resource always runs to its end.
 
 (
 	std/arrays,
@@ -37,50 +38,53 @@ using I.Runtime;
 private static async ValueTask Supervise<T>(
     long count, long limit, bool first, Func<long, ValueTask<T>> task, Action<long, T> keep)
 {
-    var outer = Cancellation.Current;
-    using var source = CancellationTokenSource.CreateLinkedTokenSource(outer);
+    var fibers = new Fiber[(int)Math.Max(0, Math.Min(Math.Min(count, limit), Array.MaxLength))];
+    if (fibers.Length == 0) return;
+    var ended = new TaskCompletionSource();
+    var left = fibers.Length;
     ExceptionDispatchInfo failure = null;
     var decided = 0;
     long next = 0;
 
-    bool Decide() => Interlocked.CompareExchange(ref decided, 1, 0) == 0;
+    // The first that fails, or the first result, decides, and the others are cancelled: how they end means nothing.
+    bool Decide() => Interlocked.Exchange(ref decided, 1) == 0;
+
+    void Stop()
+    {
+        foreach (var fiber in fibers) fiber.Cancel();
+    }
 
     async Task Work()
     {
-        Cancellation.Current = source.Token;
-        Coroutine.Current = null;
-        while (true)
+        try
         {
-            var index = Interlocked.Increment(ref next) - 1;
-            if (index >= count || source.IsCancellationRequested) return;
-            try
+            while (Volatile.Read(ref decided) == 0)
             {
+                var index = Interlocked.Increment(ref next) - 1;
+                if (index >= count) break;
+                Fiber.Current.ThrowIfCancelled();
                 var result = await task(index);
-                if (!first) keep(index, result);
-                else if (Decide())
-                {
-                    keep(index, result);
-                    source.Cancel();
-                }
-            }
-            catch (Exception e)
-            {
-                // A task that is cancelled fails too, and that failure means nothing.
-                if (!source.IsCancellationRequested && Decide())
-                {
-                    failure = ExceptionDispatchInfo.Capture(e);
-                    source.Cancel();
-                }
+                if (first && !Decide()) break;
+                keep(index, result);
+                if (first) Stop();
             }
         }
+        catch (Exception e)
+        {
+            if (Decide())
+            {
+                failure = ExceptionDispatchInfo.Capture(e);
+                Stop();
+            }
+        }
+        if (Interlocked.Decrement(ref left) == 0) ended.SetResult();
     }
 
-    var workers = new Task[(int)Math.Max(0, Math.Min(Math.Min(count, limit), Array.MaxLength))];
-    for (var i = 0; i < workers.Length; i++) workers[i] = Scheduler.Start(Work);
+    for (var i = 0; i < fibers.Length; i++) fibers[i] = new Fiber(Work);
+    foreach (var fiber in fibers) fiber.Start();
     // None outlives this call.
-    await Task.WhenAll(workers);
+    using (Fiber.Cancellation.Register(Stop)) await ended.Task;
     failure?.Throw();
-    outer.ThrowIfCancellationRequested();
 }
 
 public static async ValueTask<T[]> Every<T>(long count, long limit, Func<long, ValueTask<T>> task)
@@ -115,22 +119,27 @@ public static async ValueTask<T> Fastest<T>(long count, Func<long, ValueTask<T>>
 public static async ValueTask<R> Within<T, R>(
     long milliseconds, Func<ValueTask<T>> task, Func<T, ValueTask<R>> done, Func<ValueTask<R>> expired)
 {
-    var outer = Cancellation.Current;
-    using var source = CancellationTokenSource.CreateLinkedTokenSource(outer);
-    source.CancelAfter(TimeSpan.FromMilliseconds(Math.Clamp(milliseconds, 0, 4_000_000_000)));
-    Cancellation.Current = source.Token;
-    try
+    T result = default;
+    var fiber = new Fiber(async () =>
     {
-        return await done(await task());
-    }
-    catch (OperationCanceledException) when (source.IsCancellationRequested && !outer.IsCancellationRequested)
+        Fiber.Current.ThrowIfCancelled();
+        result = await task();
+    });
+    var late = false;
+    using (Fiber.Cancellation.Register(fiber.Cancel))
+    await using (new Timer(_ =>
     {
-        return await expired();
-    }
-    finally
+        late = true;
+        fiber.Cancel();
+    }, null, Math.Clamp(milliseconds, 0, 4_000_000_000), Timeout.Infinite))
     {
-        Cancellation.Current = outer;
+        fiber.Start();
+        await fiber.Ended.ConfigureAwait(
+            ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
     }
+    if (late && fiber.Ended.IsCanceled && !Fiber.Cancellation.IsCancellationRequested) return await expired();
+    await fiber.Ended;
+    return await done(result);
 }
 
 --- i

@@ -106,7 +106,7 @@ public static async ValueTask<R> Serving<R>(
     });
     if (https != null) builder.WebHost.UseKestrelHttpsConfiguration();
     var application = builder.Build();
-    using var stopping = CancellationTokenSource.CreateLinkedTokenSource(Cancellation.Current);
+    using var stopping = CancellationTokenSource.CreateLinkedTokenSource(Fiber.Cancellation);
     var handler = new Handler(answer);
     // A client that no longer answers is found out.
     var alive = TimeSpan.FromSeconds(30);
@@ -194,7 +194,7 @@ private sealed class Unmanaged : IHostLifetime
 // cancelled task stops waiting.
 public static async ValueTask Interrupted(Func<ValueTask> ready)
 {
-    using var interrupted = CancellationTokenSource.CreateLinkedTokenSource(Cancellation.Current);
+    using var interrupted = CancellationTokenSource.CreateLinkedTokenSource(Fiber.Cancellation);
     void Stop(PosixSignalContext context)
     {
         context.Cancel = true;
@@ -210,7 +210,7 @@ public static async ValueTask Interrupted(Func<ValueTask> ready)
     catch (OperationCanceledException)
     {
     }
-    Cancellation.Current.ThrowIfCancellationRequested();
+    Fiber.Cancellation.ThrowIfCancellationRequested();
 }
 
 private static async Task Respond(HttpContext context, Handler handler, SemaphoreSlim places, CancellationToken stopping)
@@ -239,9 +239,9 @@ private static async Task Respond(HttpContext context, Handler handler, Semaphor
         return;
     }
     var holds = true;
+    CancellationTokenRegistration gone = default;
     async Task Work()
     {
-        Cancellation.Current = wanted.Token;
         await handler.Answer(
             request.Method,
             $"{request.Scheme}://{request.Host}{target}",
@@ -262,12 +262,16 @@ private static async Task Respond(HttpContext context, Handler handler, Semaphor
         places.Release();
         holds = false;
         if (response.Parts != null) await Flow(context, response, wanted.Token);
-        else response = await Accept(context, response, stopping);
+        else response = await Accept(context, response, gone, stopping);
     }
+    var fiber = new Fiber(Work);
+    using var ends = stopping.Register(fiber.Cancel);
+    gone = context.RequestAborted.Register(fiber.Cancel);
     try
     {
         // The handler runs on the threads of the program, whose stacks are deep enough for it.
-        await Scheduler.Start(Work);
+        fiber.Start();
+        await fiber.Ended;
         if (response.Parts != null || response.Talk != null) return;
         Prepare(context.Response, response);
     }
@@ -295,6 +299,7 @@ private static async Task Respond(HttpContext context, Handler handler, Semaphor
     }
     finally
     {
+        gone.Dispose();
         if (holds) places.Release();
     }
     if (response.Body.Length > 0 && response.Status is not (204 or 304))
@@ -307,13 +312,14 @@ private static async Task Respond(HttpContext context, Handler handler, Semaphor
 // Turns the connection into a WebSocket and talks over it, if that is what the request asks for. The result is what is
 // left to send. A client that goes away is not a reason to cancel the function that talks, which learns of it from the
 // socket and can then finish its work.
-private static async Task<Answered> Accept(HttpContext context, Answered response, CancellationToken stopping)
+private static async Task<Answered> Accept(
+    HttpContext context, Answered response, CancellationTokenRegistration gone, CancellationToken stopping)
 {
     if (!context.WebSockets.IsWebSocketRequest) return Plain(context.Response, 426, "Upgrade Required");
     for (var i = 0; i < response.Names.Length; i++)
         context.Response.Headers.Append(response.Names[i], response.Values[i]);
     using var socket = await context.WebSockets.AcceptWebSocketAsync();
-    Cancellation.Current = stopping;
+    gone.Dispose();
     try
     {
         await response.Talk(socket);

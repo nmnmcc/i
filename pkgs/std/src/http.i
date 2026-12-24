@@ -191,8 +191,10 @@ private sealed class Producer : HttpContent
     }
 
     // The client calls this on a thread of .NET, whose stack is not deep enough for 'produce'.
-    protected override Task SerializeToStreamAsync(Stream stream, TransportContext context, CancellationToken cancellation) =>
-        Scheduler.Start(async () =>
+    protected override async Task SerializeToStreamAsync(
+        Stream stream, TransportContext context, CancellationToken cancellation)
+    {
+        var fiber = new Fiber(async () =>
         {
             Exception broken = null;
             try
@@ -220,6 +222,10 @@ private sealed class Producer : HttpContent
                 throw new IOException("The function that writes the body failed.", e);
             }
         });
+        using var abandoned = cancellation.Register(fiber.Cancel);
+        fiber.Start();
+        await fiber.Ended;
+    }
 
     protected override Task SerializeToStreamAsync(Stream stream, TransportContext context) =>
         SerializeToStreamAsync(stream, context, CancellationToken.None);
@@ -306,7 +312,7 @@ public static async ValueTask<R> Exchange<R>(
     Func<long, string[], string[], Bytes, ValueTask<R>> answeredBytes,
     Func<long, string, ValueTask<R>> failed)
 {
-    var cancellation = global::I.Runtime.Cancellation.Current;
+    var cancellation = global::I.Runtime.Fiber.Cancellation;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     long status = 0;
     string text = null;
@@ -346,7 +352,7 @@ public static async ValueTask Open(
     Func<long, string[], string[], Stream, ValueTask> answered,
     Func<long, string, ValueTask> failed)
 {
-    var cancellation = global::I.Runtime.Cancellation.Current;
+    var cancellation = global::I.Runtime.Fiber.Cancellation;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     HttpResponseMessage response = null;
     Stream source = null;
@@ -402,7 +408,7 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
     public async ValueTask Each(Func<Bytes, ValueTask> consume)
     {
         Bytes known;
-        await free.WaitAsync(global::I.Runtime.Cancellation.Current);
+        await free.WaitAsync(global::I.Runtime.Fiber.Cancellation);
         try
         {
             known = kept;
@@ -424,7 +430,7 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
 
     public async ValueTask<Bytes> Whole()
     {
-        await free.WaitAsync(global::I.Runtime.Cancellation.Current);
+        await free.WaitAsync(global::I.Runtime.Fiber.Cancellation);
         try
         {
             if (kept != null) return kept;
@@ -455,7 +461,7 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
         string broken;
         try
         {
-            return await source.ReadAsync(buffer, global::I.Runtime.Cancellation.Current);
+            return await source.ReadAsync(buffer, global::I.Runtime.Fiber.Cancellation);
         }
         catch (ObjectDisposedException)
         {
@@ -508,12 +514,12 @@ private sealed class Link
 
     public async ValueTask Send(ReadOnlyMemory<byte> data, WebSocketMessageType kind)
     {
-        await sending.WaitAsync(global::I.Runtime.Cancellation.Current);
+        await sending.WaitAsync(global::I.Runtime.Fiber.Cancellation);
         try
         {
             // A message that is sent after the connection has closed is lost.
             if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
-                await socket.SendAsync(data, kind, true, global::I.Runtime.Cancellation.Current);
+                await socket.SendAsync(data, kind, true, global::I.Runtime.Fiber.Cancellation);
         }
         catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException)
         {
@@ -532,7 +538,7 @@ private sealed class Link
         try
         {
             // The message goes to the task that has waited longest.
-            message = await arrived.Reader.ReadAsync(global::I.Runtime.Cancellation.Current);
+            message = await arrived.Reader.ReadAsync(global::I.Runtime.Fiber.Cancellation);
         }
         catch (ChannelClosedException)
         {
@@ -618,7 +624,7 @@ public static async ValueTask Dial(
     Func<WebSocket, ValueTask> connected,
     Func<long, string, ValueTask> failed)
 {
-    var cancellation = global::I.Runtime.Cancellation.Current;
+    var cancellation = global::I.Runtime.Fiber.Cancellation;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     using var socket = new ClientWebSocket();
     (long Kind, string Reason) refused = (-1, "");
@@ -648,20 +654,19 @@ public static async ValueTask Dial(
 // Runs 'other' as a task of its own while 'own' runs here, and returns when both have ended.
 public static async ValueTask Together(Func<ValueTask> other, Func<ValueTask> own)
 {
-    var task = Scheduler.Start(async () =>
-    {
-        global::I.Runtime.Coroutine.Current = null;
-        await other();
-    });
+    var fiber = new Fiber(() => other().AsTask());
+    using var cancelled = global::I.Runtime.Fiber.Cancellation.Register(fiber.Cancel);
+    fiber.Start();
     try
     {
         await own();
     }
     finally
     {
-        await task.ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+        await fiber.Ended.ConfigureAwait(
+            ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
     }
-    await task;
+    await fiber.Ended;
 }
 
 // ---- Lines and events ----

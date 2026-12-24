@@ -100,7 +100,7 @@ found = tasks.timeout(time.seconds(2), () { search(query) }) // '#None' if it di
 ```
 
 No task outlives the function that started it: when one fails, the others are cancelled, and the failure reaches the
-caller with its type. A cancelled task stops at its next wait (`clock.sleep`, a queue, or another task), and `ensure`
+caller with its type. A cancelled task stops where it waits or, if it computes, where it next calls itself, and `ensure`
 runs its cleanup.
 
 | To | Use |

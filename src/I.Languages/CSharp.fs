@@ -4,6 +4,7 @@
 namespace I.Languages
 
 open System
+open System.Collections.Generic
 open System.IO
 open System.Text
 open Microsoft.CodeAnalysis
@@ -109,7 +110,8 @@ type CSharp() =
         let compilation =
             CSharpCompilation.Create(
                 "i.csharp." + id,
-                [ CSharpSyntaxTree.ParseText text ],
+                // A method that waits is one of the runtime, as those of i are, instead of a class that the compiler makes.
+                [ CSharpSyntaxTree.ParseText(text, CSharpParseOptions.Default.WithFeatures [ KeyValuePair("runtime-async", "on") ]) ],
                 metadata,
                 CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel = OptimizationLevel.Release))
         use stream = new MemoryStream()

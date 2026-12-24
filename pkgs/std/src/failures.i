@@ -18,6 +18,7 @@
 --- C#
 using System;
 using System.Threading.Tasks;
+using I.Runtime;
 
 private sealed class Escaped : Exception
 {
@@ -56,21 +57,29 @@ public static async ValueTask<R> Protect<R>(Func<ValueTask<R>> body, Func<ValueT
     }
     catch (Exception e) when (e is Escaped or OperationCanceledException)
     {
-        // The cleanup of a cancelled task can wait, so it must not be cancelled in turn.
-        var cancellation = global::I.Runtime.Cancellation.Current;
-        global::I.Runtime.Cancellation.Current = default;
-        try
-        {
-            await cleanup();
-        }
-        finally
-        {
-            global::I.Runtime.Cancellation.Current = cancellation;
-        }
+        await Shielded(cleanup);
         throw;
     }
-    await cleanup();
+    await Shielded(cleanup);
+    // Whoever cancelled the task meanwhile does not want the result any more.
+    Fiber.Current.ThrowIfCancelled();
     return result;
+}
+
+// Runs 'cleanup' to its end, also when its task is cancelled before or meanwhile.
+private static async ValueTask Shielded(Func<ValueTask> cleanup)
+{
+    var task = Fiber.Current;
+    var before = task.Shielded;
+    task.Shielded = true;
+    try
+    {
+        await cleanup();
+    }
+    finally
+    {
+        task.Shielded = before;
+    }
 }
 
 --- i

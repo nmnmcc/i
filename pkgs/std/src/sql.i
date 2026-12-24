@@ -154,7 +154,7 @@ private sealed class Pool(string file, int size) : ISource, IDisposable
     public async ValueTask<T> Use<T>(Func<Scope, ValueTask<T>> work)
     {
         // A task that waits for a connection holds no thread.
-        if (!await free.WaitAsync(Patience, Cancellation.Current)) throw new Refused(1, "Every connection is in use.");
+        if (!await free.WaitAsync(Patience, Fiber.Cancellation)) throw new Refused(1, "Every connection is in use.");
         Connection connection = null;
         try
         {
@@ -190,7 +190,7 @@ private sealed class Scope(Connection connection, int depth, Scope outer = null)
             if (inside == this)
                 throw new ProgramStoppedException(
                     "sql: the database of a transaction cannot be used inside a transaction that is inside it.");
-        await free.WaitAsync(Cancellation.Current);
+        await free.WaitAsync(Fiber.Cancellation);
         try
         {
             return await work(this);
@@ -268,7 +268,7 @@ private sealed class Connection : IDisposable
     private Refused Refusal(int status)
     {
         // A task that is cancelled interrupts its statement, and fails as a cancelled task does.
-        Cancellation.Current.ThrowIfCancellationRequested();
+        Fiber.Cancellation.ThrowIfCancellationRequested();
         var kind = (status & 0xff) switch { 5 or 6 => 1, 19 => 2, _ => 3 };
         return new Refused(kind, Message());
     }
@@ -295,7 +295,7 @@ private sealed class Connection : IDisposable
             catch (Refused e) when (e.Kind == 1 && waited < Patience)
             {
             }
-            await Task.Delay(pause, Cancellation.Current);
+            await Task.Delay(pause, Fiber.Cancellation);
             waited += pause;
             pause = Math.Min(pause * 2, 50);
         }
@@ -341,7 +341,7 @@ private sealed class Connection : IDisposable
 
     private (string[], object[][], long, long) Once(string text, object[] values, object nothing)
     {
-        using var interrupt = Cancellation.Current.Register(() => Native.sqlite3_interrupt(handle));
+        using var interrupt = Fiber.Cancellation.Register(() => Native.sqlite3_interrupt(handle));
         var buffer = Marshal.StringToCoTaskMemUTF8(text);
         var statement = IntPtr.Zero;
         try

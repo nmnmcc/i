@@ -48,13 +48,21 @@ deep = (depth : Int) <- (_ : #State[Int]) -> Int {
 // Computes until told to stop, in a function that cannot wait, so it keeps its thread while others have their turn.
 watch = () -> Int { stopped() |> (1) { 1 } & (_) { watch() } }
 
+// Sleeps so many times that it ends only if the tasks that compute make room for it each time.
+patiently = (left : Int) {
+	left |> (0) { () } & (_) {
+		time.sleep(time.milliseconds(2))
+		patiently(left - 1)
+	}
+}
+
 // Runs the tasks while another one sets the state that they wait for.
 released = (work : () <- (#State[Int]) -> Int) -> Int {
 	(total, _) = states.run(0, () <- (flag : #State[Int]) -> Int {
 		(results, _) = tasks.both(
 			() { tasks.replicate(many, work) },
 			() {
-				time.sleep(time.milliseconds(20))
+				patiently(20)
 				flag.put(1)
 			},
 		)
@@ -70,7 +78,7 @@ main = () {
 	(passed, _) = tasks.both(
 		() { tasks.replicate(many, () { pass() }) },
 		() {
-			time.sleep(time.milliseconds(20))
+			patiently(20)
 			open()
 		},
 	)
@@ -78,7 +86,7 @@ main = () {
 	(watched, _) = tasks.both(
 		() { tasks.replicate(many, watch) },
 		() {
-			time.sleep(time.milliseconds(20))
+			patiently(20)
 			stop()
 		},
 	)

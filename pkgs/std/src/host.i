@@ -51,7 +51,7 @@ public static async ValueTask<R> ReadFile<R>(
     string path, Func<string, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
     string text = null;
-    var error = await Attempt(async () => text = await File.ReadAllTextAsync(path, Cancellation.Current));
+    var error = await Attempt(async () => text = await File.ReadAllTextAsync(path, Fiber.Cancellation));
     return error.Kind < 0 ? await done(text) : await failed(error.Kind, error.Message);
 }
 
@@ -59,7 +59,7 @@ public static async ValueTask<R> ReadBytes<R>(
     string path, Func<Bytes, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
     Bytes data = null;
-    var error = await Attempt(async () => data = Bytes.Own(await File.ReadAllBytesAsync(path, Cancellation.Current)));
+    var error = await Attempt(async () => data = Bytes.Own(await File.ReadAllBytesAsync(path, Fiber.Cancellation)));
     return error.Kind < 0 ? await done(data) : await failed(error.Kind, error.Message);
 }
 
@@ -69,7 +69,7 @@ public static async ValueTask<R> WriteBytes<R>(
     var error = await Attempt(async () =>
     {
         using var file = File.Create(path);
-        await file.WriteAsync(data.Memory, Cancellation.Current);
+        await file.WriteAsync(data.Memory, Fiber.Cancellation);
     });
     return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
 }
@@ -90,7 +90,7 @@ public static async ValueTask<R> ReadChunks<R>(
         while (true)
         {
             var count = 0;
-            error = await Attempt(async () => count = await file.ReadAsync(buffer, Cancellation.Current));
+            error = await Attempt(async () => count = await file.ReadAsync(buffer, Fiber.Cancellation));
             if (error.Kind >= 0) return await failed(error.Kind, error.Message);
             if (count == 0) return await done();
             // Outside 'Attempt', so that what 'consume' does is not taken for a failure of this file.
@@ -121,10 +121,10 @@ public static async ValueTask<R> WriteChunks<R>(
         {
             await produce(async part =>
             {
-                var written = await Attempt(async () => await file.WriteAsync(part.Memory, Cancellation.Current));
+                var written = await Attempt(async () => await file.WriteAsync(part.Memory, Fiber.Cancellation));
                 if (written.Kind >= 0) await failed(written.Kind, written.Message);
             });
-            error = await Attempt(() => file.FlushAsync(Cancellation.Current));
+            error = await Attempt(() => file.FlushAsync(Fiber.Cancellation));
         }
         if (error.Kind < 0) error = await Attempt(() =>
         {
@@ -144,14 +144,14 @@ public static async ValueTask<R> WriteChunks<R>(
 public static async ValueTask<R> WriteFile<R>(
     string path, string text, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
-    var error = await Attempt(() => File.WriteAllTextAsync(path, text, Cancellation.Current));
+    var error = await Attempt(() => File.WriteAllTextAsync(path, text, Fiber.Cancellation));
     return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
 }
 
 public static async ValueTask<R> AppendFile<R>(
     string path, string text, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
-    var error = await Attempt(() => File.AppendAllTextAsync(path, text, Cancellation.Current));
+    var error = await Attempt(() => File.AppendAllTextAsync(path, text, Fiber.Cancellation));
     return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
 }
 
@@ -196,7 +196,14 @@ public static long WallClock() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
 
 public static long Monotonic() => global::System.Environment.TickCount64;
 
-public static Task Pause(long milliseconds) => global::I.Runtime.Cancellation.Sleep(milliseconds);
+public static async Task Pause(long milliseconds)
+{
+    // 'Task.Delay' takes at most about 49 days at a time.
+    const long Longest = 1_000_000_000;
+    for (; milliseconds > Longest; milliseconds -= Longest)
+        await Task.Delay(TimeSpan.FromMilliseconds(Longest), Fiber.Cancellation);
+    if (milliseconds > 0) await Task.Delay(TimeSpan.FromMilliseconds(milliseconds), Fiber.Cancellation);
+}
 
 public static long RandomBits() => global::System.Random.Shared.NextInt64(long.MinValue, long.MaxValue);
 

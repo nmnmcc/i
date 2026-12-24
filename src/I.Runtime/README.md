@@ -98,7 +98,7 @@ until it has a value. Only calls that need it pay for it: see the
 
 ## The scheduler
 
-`Scheduler` is a .NET `TaskScheduler` with the design of [Go](https://go.dev/src/runtime/proc.go), which the schedulers
+`Scheduler` runs the tasks of a program. It has the design of [Go](https://go.dev/src/runtime/proc.go), which the schedulers
 of Tokio and of ZIO share. A thread needs a `Processor` to run i code, and there is one for each processor of the
 computer. Each thread has a 256 MB stack, because recursion is the only way to repeat. A task that waits is on none.
 
@@ -142,35 +142,50 @@ tasks fill a queue that five others empty, and `tree` starts ten tasks that each
 
 | | start | hand over | share | tree |
 |---|---|---|---|---|
-| i | 230 | 1,430 | 435 | 801 |
+| i | 220 | 700 | 445 | 513 |
 | ZIO 2.1.22 on JDK 25 | 315 | 705 | 136 | 50 |
 | Go 1.27.4 | 178 | 158 | 32 | 115 |
 
+### Tasks
+
+A task of i is a `Fiber`, as in [ZIO](https://github.com/zio/zio/blob/series/2.x/core/shared/src/main/scala/zio/internal/FiberRuntime.scala)
+and [Effect](https://github.com/Effect-TS/effect), because .NET already uses the word `Task`. It is an object that knows
+whether it has been cancelled, and it is the .NET `SynchronizationContext` of its code. Wherever that code waits, .NET
+asks the context how to continue, so the rest runs as part of the same fiber, on the processor of whoever woke it.
+Nothing goes through the thread pool of .NET, and a region finds the task that it is part of in `Fiber.Current`.
+
+How tasks belong together is not the business of the runtime: [`std/tasks`](../../pkgs/std/src/tasks.i) starts fibers,
+cancels them, and waits for them to end, with what any package can use.
+
+### Cancellation
+
+`fiber.Cancel()` says that the result of a task is no longer wanted. The task ends with an
+`OperationCanceledException`, which no i code catches, and `ensure` runs its cleanup on the way out.
+
+- **A task that waits.** A region passes `Fiber.Cancellation`, a .NET `CancellationToken`, to what it waits for. The
+  source of the token is made when it is first asked for, so a task that never waits does not pay for it.
+- **A task that computes.** The fiber knows its thread, and asks it what the monitor asks to preempt: the check at the
+  start of a function then finds that the task is cancelled. No check was added for this.
+- **A task that must finish something.** While `Shielded` is true, the token is one that is never cancelled, and the
+  check passes. `ensure` sets it for the time of a cleanup.
+
 ### Coroutines
 
-`start(body)` must let `body` stop in the middle, at any depth of calls, and continue later. A function that can wait
-can already do that, so a coroutine is a `body` that waits for its next `resume`, in
+`start(body)` must let `body` stop in the middle, at any depth of calls, and continue later. A fiber can already do
+that, so a coroutine is a fiber that waits for its next `resume`, in
 [`std/coroutines`](../../pkgs/std/src/coroutines.i): the two sides hand control to each other through
 `TaskCompletionSource`, and neither holds a thread.
 
 - **One shot.** `resume` claims a flag with `Interlocked.Exchange`, so a second call stops the program.
-- **Nesting.** Each coroutine remembers who resumed it. `pause` walks that chain from the current coroutine; if its own
+- **Nesting.** Each coroutine remembers who resumed it. `pause` walks that chain from the current fiber; if its own
   coroutine is not on it, it was called from outside, and the program stops.
-- **Failures.** An exception in the body reaches the resumer, so a `raise` crosses coroutines like any call.
+- **Failures.** An exception in the body reaches the resumer, so a `raise` crosses coroutines like any call, and
+  cancelling the resumer cancels the body.
 - **Abandonment.** A `#Wait` that is never resumed is memory that nothing refers to, which the garbage collector takes.
 
 `catch` does not need any of this. Its continuation is never resumed, so
 [`std/failures`](../../pkgs/std/src/failures.i) implements it as a .NET exception with a unique tag: much cheaper, and
 indistinguishable from the outside.
-
-### Cancellation
-
-[`std/tasks`](../../pkgs/std/src/tasks.i) needs a way to tell a task that its result is no longer wanted.
-`Cancellation.Current` is the .NET `CancellationToken` of the current task. A region that waits passes it on, as
-`Cancellation.Sleep` does, and then ends with an `OperationCanceledException`, which no i code catches. `ensure` runs
-its cleanup on the way out. A coroutine inherits the token of the task that started it.
-
-Cancellation is cooperative: a task that computes and never waits is not stopped.
 
 ## Stopping
 

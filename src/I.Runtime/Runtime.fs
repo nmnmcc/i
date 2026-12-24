@@ -23,41 +23,6 @@ open Microsoft.FSharp.NativeInterop
 type ProgramStoppedException(message: string) =
     inherit Exception(message)
 
-/// The signal that stops the current task at its next wait. The tasks of 'std/tasks' have one; a region that waits
-/// observes it, so that a task that is no longer wanted ends. It follows the task across its waits.
-type Cancellation private () =
-    static let current = AsyncLocal<CancellationToken>()
-
-    static member Current
-        with get () = current.Value
-        and set (value: CancellationToken) = current.Value <- value
-
-    /// Waits for a number of milliseconds, or until the current task is cancelled. No thread is held while it waits.
-    static member Sleep(milliseconds: int64) : Task =
-        // 'Task.Delay' takes at most about 49 days at a time.
-        let longest = 1_000_000_000L
-        let token = current.Value
-        if milliseconds <= 0L then Task.CompletedTask
-        elif milliseconds <= longest then Task.Delay(TimeSpan.FromMilliseconds(double milliseconds), token)
-        else
-            task {
-                let mutable remaining = milliseconds
-                while remaining > 0L do
-                    let part = min remaining longest
-                    do! Task.Delay(TimeSpan.FromMilliseconds(double part), token)
-                    remaining <- remaining - part
-            }
-            :> Task
-
-/// The coroutine that the current task runs in, or null [5.4]. 'std/coroutines' keeps it, and a task that starts is in
-/// none. It follows the task across its waits.
-type Coroutine private () =
-    static let current = AsyncLocal<obj | null>()
-
-    static member Current
-        with get () = current.Value
-        and set (value: obj | null) = current.Value <- value
-
 /// An immutable sequence of bytes: what 'std/bytes' names 'Bytes', and what a 'byte[]' of .NET is in i. It takes one
 /// byte of memory for each byte, and a slice shares the memory of what it is a part of.
 [<Sealed>]
@@ -285,7 +250,7 @@ type private ArrayOfPositions() =
 /// The right to run i code, of which there are as many as the computer has processors, and the work that waits for it.
 /// Any thread can add work and take it, so a processor can change hands at any moment.
 [<Sealed>]
-type private Processor() =
+type internal Processor() =
     /// The task that was woken or started last. It runs next, in the same time slice, so that two tasks that hand values
     /// to each other stay on one processor.
     [<DefaultValue>]
@@ -342,7 +307,7 @@ type private Processor() =
             | _ -> null
 
 /// A thread of the scheduler.
-and [<Sealed>] private Worker() =
+and [<Sealed>] internal Worker() =
     /// The processor of the thread. Whoever replaces it by null, the thread or the monitor, decides who has it next.
     [<DefaultValue>]
     val mutable Held: Processor | null
@@ -359,10 +324,6 @@ and [<Sealed>] private Worker() =
     [<DefaultValue>]
     val mutable Pinned: int
 
-    /// The task that the thread queues next has yielded, and goes behind the others.
-    [<DefaultValue>]
-    val mutable Yields: bool
-
     /// Whether the thread has no work and looks for that of others.
     [<DefaultValue>]
     val mutable Searching: bool
@@ -371,6 +332,141 @@ and [<Sealed>] private Worker() =
     member val Gate = new ManualResetEventSlim(false)
 
     member x.Processor = Volatile.Read(&x.Held)
+
+/// Something to call as part of a task.
+and [<Sealed>] internal Work(fiber: Fiber, callback: SendOrPostCallback, state: objnull) =
+    member _.Fiber = fiber
+    member _.Run() = callback.Invoke state
+
+/// A task of an i program: code that runs at the same time as other code, and that can be cancelled. It is named after
+/// its counterpart in ZIO and Effect, because 'Task' is a type of .NET.
+///
+/// It is the synchronization context of its code. So whatever .NET operation the code waits for, .NET hands the rest of
+/// the code to 'Post', and it continues as part of the same task on a thread of the scheduler.
+and Fiber(body: Func<Task>) =
+    inherit SynchronizationContext()
+
+    static let run = SendOrPostCallback(fun fiber -> (nonNull fiber :?> Fiber).Run())
+
+    /// The thread that runs the task, or null while it waits or is about to run.
+    [<DefaultValue>]
+    val mutable private worker: Worker | null
+
+    [<DefaultValue>]
+    val mutable private cancelled: int
+
+    [<DefaultValue>]
+    val mutable private shielded: bool
+
+    /// What tells .NET operations that the task is cancelled, made when the first one asks.
+    [<DefaultValue>]
+    val mutable private source: CancellationTokenSource | null
+
+    /// The task of the body, once that has ended.
+    [<DefaultValue>]
+    val mutable private outcome: Task | null
+
+    /// What tells others that the body has ended, made when the first one asks.
+    [<DefaultValue>]
+    val mutable private ending: TaskCompletionSource | null
+
+    /// The task that the caller is part of, or null for code that the scheduler does not run.
+    static member Current : Fiber | null =
+        match SynchronizationContext.Current with
+        | :? Fiber as fiber -> fiber
+        | _ -> null
+
+    /// The token that is cancelled when the current task is. A region passes it to what it waits for.
+    static member Cancellation : CancellationToken =
+        match Fiber.Current with
+        | null -> CancellationToken.None
+        | fiber -> fiber.Token
+
+    /// Starts a task.
+    static member Start(body: Func<Task>) : Fiber =
+        let fiber = Fiber body
+        fiber.Start()
+        fiber
+
+    member x.Start() = Scheduler.Add(Work(x, run, x))
+
+    /// What the code that made the task keeps with it.
+    member val State: objnull = null with get, set
+
+    member private x.Run() =
+        let task =
+            try body.Invoke() with error -> Task.FromException error
+        if task.IsCompleted then x.End task
+        else task.GetAwaiter().UnsafeOnCompleted(fun () -> x.End task)
+
+    member private x.End(task: Task) =
+        Volatile.Write(&x.outcome, task)
+        Interlocked.MemoryBarrier()
+        match Volatile.Read(&x.ending) with
+        | null -> ()
+        | ending -> ending.TrySetFromTask task |> ignore
+
+    /// Completes when the body has, with its failure if it has one.
+    member x.Ended : Task =
+        match Volatile.Read(&x.outcome) with
+        | null ->
+            let made = TaskCompletionSource()
+            let ending =
+                match Interlocked.CompareExchange(&x.ending, made, null) with
+                | null -> made
+                | before -> before
+            match Volatile.Read(&x.outcome) with
+            | null -> ()
+            | outcome -> ending.TrySetFromTask outcome |> ignore
+            ending.Task
+        | outcome -> outcome
+
+    /// Whether 'Cancel' was called.
+    member x.IsCancelled = Volatile.Read(&x.cancelled) = 1
+
+    /// While it is true, cancellation waits. Only the code of the task itself sets it.
+    member x.Shielded
+        with get () = x.shielded
+        and set (value: bool) = x.shielded <- value
+
+    /// Cancels the task: what it waits for ends with an 'OperationCanceledException', and if it computes, the next
+    /// function that it enters does. It returns at once; 'Ended' says when the task has ended.
+    member x.Cancel() =
+        if Interlocked.Exchange(&x.cancelled, 1) = 0 then
+            match Volatile.Read(&x.source) with
+            | null -> ()
+            | source -> source.Cancel()
+            match Volatile.Read(&x.worker) with
+            | null -> ()
+            | worker -> Scheduler.Ask worker |> ignore
+
+    /// The token for what the task waits for now, which is never cancelled while the task is shielded.
+    member x.Token : CancellationToken =
+        if x.shielded then CancellationToken.None
+        else
+            match x.source with
+            | null ->
+                let source = new CancellationTokenSource()
+                Volatile.Write(&x.source, source)
+                Interlocked.MemoryBarrier()
+                if x.IsCancelled then source.Cancel()
+                source.Token
+            | source -> source.Token
+
+    /// Ends the task here if it has been cancelled.
+    member x.ThrowIfCancelled() =
+        if x.IsCancelled && not x.shielded then raise (OperationCanceledException("The task was cancelled.", x.Token))
+
+    /// The task runs on a thread from here on.
+    member internal x.Enter(worker: Worker) =
+        Volatile.Write(&x.worker, worker)
+        Interlocked.MemoryBarrier()
+        if x.cancelled = 1 && not x.shielded then Scheduler.Ask worker |> ignore
+
+    member internal x.Leave() = Volatile.Write(&x.worker, null)
+
+    override x.Post(callback, state) = Scheduler.Add(Work(x, callback, state))
+    override x.CreateCopy() : SynchronizationContext = x
 
 /// Runs i code on threads with large stacks, because recursion is the only loop. A function that waits gives its thread
 /// back, and continues later on one of these threads, so the number of functions that wait is bounded by memory only.
@@ -384,9 +480,7 @@ and [<Sealed>] private Worker() =
 /// next enters a function. A function that can wait returns to the scheduler and continues later on any thread. One that
 /// cannot, or one deep in a recursion, which would be costly to set aside, stays on its thread, which hands over its
 /// processor. A task in a loop of a region cannot be asked, and then the monitor takes the processor away.
-[<Sealed>]
-type Scheduler private () =
-    inherit TaskScheduler()
+and [<Sealed>] Scheduler private () =
 
     /// The size of the stack of each thread. Only the part that a recursion reaches takes memory.
     static let stack = 256 * 1024 * 1024
@@ -410,6 +504,8 @@ type Scheduler private () =
 
     [<ThreadStatic; DefaultValue>]
     static val mutable private current: Worker | null
+
+    static let complete = SendOrPostCallback(fun source -> (nonNull source :?> TaskCompletionSource).SetResult())
 
     let processors = Array.init Environment.ProcessorCount (fun _ -> Processor())
     /// What was woken outside the threads of the scheduler, by a timer or by input. It goes first, so that a task that
@@ -529,6 +625,13 @@ type Scheduler private () =
         worker.Gate.Wait()
         worker.Gate.Reset()
 
+    /// The same, for a thread that is in the middle of a task, and goes on with it.
+    member private x.Resume(worker: Worker) =
+        x.Await worker
+        match worker.Processor with
+        | null -> ()
+        | processor -> processor.Busy <- true
+
     /// The same, for a thread that has nothing else to do. The result is false if it has waited for long, and ends.
     member private x.Linger(worker: Worker) : bool =
         let ends () =
@@ -571,13 +674,17 @@ type Scheduler private () =
                     | processor -> x.Give(processor, other)
                     x.EndSearch worker
                     x.Wake()
-                | task ->
+                | item ->
                     if worker.Searching then
                         x.EndSearch worker
                         // There may be more where this came from.
                         x.Wake()
                     processor.Busy <- true
-                    x.TryExecuteTask(task :?> Task) |> ignore
+                    let work = item :?> Work
+                    SynchronizationContext.SetSynchronizationContext work.Fiber
+                    work.Fiber.Enter worker
+                    work.Run()
+                    work.Fiber.Leave()
                     processor.Busy <- false
 
     member private _.EndSearch(worker: Worker) =
@@ -629,30 +736,25 @@ type Scheduler private () =
             round <- round + 1
         found
 
-    override x.QueueTask(task) =
+    /// Adds work that has been started or woken.
+    static member internal Add(work: Work) = instance.Enqueue work
+
+    member private x.Enqueue(work: Work) =
         match Scheduler.current with
-        | null -> woken.Enqueue task
-        | worker when worker.Yields ->
-            worker.Yields <- false
-            turns.Enqueue task
+        | null -> woken.Enqueue work
         | worker ->
             match worker.Processor with
-            | null -> woken.Enqueue task
-            | processor -> processor.Add task
+            | null -> woken.Enqueue work
+            | processor -> processor.Add work
         x.Wake()
-
-    override x.TryExecuteTaskInline(task, wasQueued) =
-        match Scheduler.current with
-        | null -> false
-        | _ -> not wasQueued && x.TryExecuteTask task
-
-    override _.GetScheduledTasks() =
-        Seq.concat [ yield woken; yield turns; for processor in processors -> processor.Queue ]
-        |> Seq.choose (function :? Task as task -> Some task | _ -> None)
 
     // Preemption
 
-    /// Withdraws what the monitor asked of a thread, which has done it or has finished what it ran.
+    /// Asks what runs on a thread to yield, or to end if it is cancelled. The result is false if it was asked before.
+    static member internal Ask(worker: Worker) : bool =
+        Interlocked.Exchange(&worker.Asked, 1) = 0 && Interlocked.Increment(&requests) > 0
+
+    /// Withdraws what was asked of a thread, which has done it or has finished what it ran.
     member private _.Forgive(worker: Worker) =
         if worker.Asked = 1 && Interlocked.Exchange(&worker.Asked, 0) = 1 then
             Interlocked.Decrement(&requests) |> ignore
@@ -661,29 +763,33 @@ type Scheduler private () =
     /// task stays on the thread, so this works at any depth and in any method.
     member private x.Park(worker: Worker) =
         x.Forgive worker
-        /// Waits behind the others for a processor, which the given one goes to meanwhile.
-        let leave (pass: Processor -> unit) =
+        /// Waits behind the others for a processor, and hands over the one that the thread has, unless the monitor has
+        /// taken it.
+        let leave (pass: (Processor | null) -> unit) =
             let processor = x.Detach worker
             turns.Enqueue worker
-            match processor with
-            | null -> x.Wake()
-            | processor -> pass processor
-            x.Await worker
+            pass processor
+            x.Resume worker
         match worker.Processor with
-        | null -> leave ignore
+        | null -> leave (fun _ -> x.Wake())
         | processor ->
             let next = if processor.HasWork || not woken.IsEmpty then null else Scheduler.TakeFrom turns
             match next with
             // Where another thread is next, the processor goes straight to it, and no thread has to start.
             | :? Worker as other ->
-                // If the monitor takes the processor first, the other waits a little longer.
-                leave (fun processor -> x.Give(processor, other))
+                leave (function
+                    | null ->
+                        turns.Enqueue other
+                        x.Wake()
+                    | processor -> x.Give(processor, other))
             | next ->
                 match next with
                 | null -> ()
                 | next -> processor.Queue.Enqueue next
                 if (processor.HasWork || not woken.IsEmpty) && Volatile.Read(&threads) < limit then
-                    leave (fun processor -> x.Employ(processor, false))
+                    leave (function
+                        | null -> x.Wake()
+                        | processor -> x.Employ(processor, false))
                 else processor.Slices <- processor.Slices + 1
 
     /// Preempts the tasks that keep others from running. It sleeps while no work waits.
@@ -699,7 +805,7 @@ type Scheduler private () =
                 | null -> ()
                 | worker when processor.Busy && processor.Slices = processor.Seen && x.Waiting ->
                     // The same work for a whole slice.
-                    if Interlocked.Exchange(&worker.Asked, 1) = 0 then Interlocked.Increment(&requests) |> ignore
+                    if Scheduler.Ask worker then ()
                     elif Volatile.Read(&threads) < limit
                          && obj.ReferenceEquals(Interlocked.CompareExchange(&worker.Held, null, processor), processor) then
                         // It has not yielded since the last look.
@@ -721,6 +827,7 @@ type Scheduler private () =
         match x.Detach worker with
         | null -> ()
         | processor -> x.Retire(processor, null)
+        let fiber = Fiber.Current
         try task.Wait()
         finally
             match x.TakeIdle() with
@@ -728,31 +835,56 @@ type Scheduler private () =
                 woken.Enqueue worker
                 x.Wake()
             | processor -> x.Give(processor, worker)
-            x.Await worker
+            x.Resume worker
+            match fiber with
+            | null -> ()
+            | fiber -> fiber.Enter worker
 
-    /// Whether a task has been asked to yield. Each function asks when it starts.
+    /// Whether a task has been asked to yield or to end. Each function asks when it starts.
     static member Preempting = requests <> 0
 
-    /// Lets others run, if the current task has been asked to: it then continues after those that wait. It is for a
-    /// function that can wait.
+    /// Ends the current task if it is cancelled, and lets others run if it has been asked to: it then continues after
+    /// those that wait. It is for a function that can wait.
     static member Preempt() : Task =
         match Scheduler.current with
         | null -> Task.CompletedTask
         | worker when worker.Asked = 0 -> Task.CompletedTask
-        // The task cannot give up the thread here, or setting a deep stack aside would take long.
-        | worker when worker.Pinned > 0 || worker.StackBase - Scheduler.StackAddress() > shallow ->
-            instance.Park worker
-            Task.CompletedTask
         | worker ->
-            instance.Forgive worker
-            worker.Yields <- true
-            Task.Factory.StartNew((fun () -> ()), CancellationToken.None, TaskCreationOptions.DenyChildAttach, instance)
+            match Fiber.Current with
+            // The task cannot give up the thread here, or setting a deep stack aside would take long.
+            | null ->
+                Scheduler.Relinquish()
+                Task.CompletedTask
+            | _ when worker.Pinned > 0 || worker.StackBase - Scheduler.StackAddress() > shallow ->
+                Scheduler.Relinquish()
+                Task.CompletedTask
+            | fiber ->
+                instance.Forgive worker
+                fiber.ThrowIfCancelled()
+                if instance.Waiting then
+                    let turn = TaskCompletionSource()
+                    instance.Defer(Work(fiber, complete, turn))
+                    turn.Task
+                else Task.CompletedTask
 
     /// The same, for a function that cannot wait.
     static member Relinquish() =
         match Scheduler.current with
         | null -> ()
-        | worker -> if worker.Asked = 1 then instance.Park worker
+        | worker when worker.Asked = 0 -> ()
+        | worker ->
+            match Fiber.Current with
+            | null -> ()
+            | fiber when fiber.IsCancelled && not fiber.Shielded ->
+                instance.Forgive worker
+                fiber.ThrowIfCancelled()
+            | _ -> ()
+            instance.Park worker
+
+    /// Adds work that goes behind all other.
+    member private x.Defer(work: Work) =
+        turns.Enqueue work
+        x.Wake()
 
     /// Surrounds a call that a synchronous .NET signature makes, which cannot yield.
     static member Pin() =
@@ -764,18 +896,6 @@ type Scheduler private () =
         match Scheduler.current with
         | null -> ()
         | worker -> worker.Pinned <- worker.Pinned - 1
-
-    /// Starts a function as a task of its own.
-    static member Start(body: Func<Task<obj>>) : Task<obj> =
-        Task.Factory
-            .StartNew<Task<obj>>(body, CancellationToken.None, TaskCreationOptions.DenyChildAttach, instance)
-            .Unwrap()
-
-    /// Starts work of a region as a task of its own.
-    static member Start(body: Func<Task>) : Task =
-        Task.Factory
-            .StartNew<Task>(body, CancellationToken.None, TaskCreationOptions.DenyChildAttach, instance)
-            .Unwrap()
 
     /// Calls a function from .NET code that is not part of a program, such as the compiler when it expands a macro:
     /// on the scheduler, with the calls that the function leaves to its caller.
@@ -789,7 +909,16 @@ type Scheduler private () =
                     value <- next
                 return value
             }
-        Scheduler.Start(Func<Task<obj>> whole).GetAwaiter().GetResult()
+        Scheduler.Result whole
+
+    /// Runs a function as a task, and waits for its result on a thread that is not one of the scheduler.
+    static member internal Result(body: unit -> Task<obj>) : obj =
+        let mutable result = Unchecked.defaultof<Task<obj>>
+        let fiber = Fiber.Start(fun () ->
+            result <- body ()
+            result)
+        fiber.Ended.GetAwaiter().GetResult()
+        result.Result
 
     /// The result of a call for code that cannot wait, such as a callback of a synchronous .NET signature. If the
     /// function waits, the thread waits with it, and another thread takes its place.
@@ -1236,7 +1365,7 @@ type Runtime private () =
     static member Run(body: Func<Task<obj>>) : int =
         Console.OutputEncoding <- Encoding.UTF8
         try
-            match Scheduler.Start(body).GetAwaiter().GetResult() with
+            match Scheduler.Result(fun () -> body.Invoke()) with
             | :? int64 as n -> int n
             | _ -> 0
         with e ->

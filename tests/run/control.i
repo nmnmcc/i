@@ -82,6 +82,27 @@ structured = () {
 	testing.equal(tasks.map(arrays.of(), (n : Int) { n }), arrays.of())
 }
 
+// Computes without end, in a function that cannot wait.
+endless = (n : Int) -> Int { endless({ n + 1 } % 1000) }
+
+// The same in a function that can, because it calls a function that it is given.
+circling = (step : (Int) -> Int, n : Int) -> Int { circling(step, step(n)) }
+
+// Cancellation reaches a task that computes, and leaves a cleanup alone.
+cancelled = () {
+	briefly = time.milliseconds(20)
+	print(show(tasks.timeout(briefly, () { endless(0) })))
+	print(show(tasks.timeout(briefly, () { circling((n : Int) -> Int { n }, 0) })))
+	releasing(() <- (released : #State[Array[String]]) {
+		print(show(tasks.timeout(briefly, () {
+			ensure(() { 1 }, () {
+				clock.sleep(60)
+				released.put(arrays.of("whole"))
+			})
+		})))
+	})
+}
+
 shared_state = () {
 	(_, total) = states.run(0, () <- (count : #State[Int]) {
 		_ = tasks.map(arrays.range(0, 10000), (n : Int) -> Int { count.update((total : Int) -> Int { total + n }) })
@@ -205,6 +226,7 @@ configuration = () {
 
 main = () {
 	structured()
+	cancelled()
 	shared_state()
 	pipelines()
 	scheduling()

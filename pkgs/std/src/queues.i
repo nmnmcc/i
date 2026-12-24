@@ -44,14 +44,16 @@ public static ValueTask<R> Open<T, O, R>(
     Func<Func<T, ValueTask>, Func<Func<T, ValueTask<O>>, Func<ValueTask<O>>, ValueTask<O>>, Action, ValueTask<R>> body)
 {
     var queue = capacity > 0
-        ? Channel.CreateBounded<T>((int)Math.Min(capacity, int.MaxValue))
-        : Channel.CreateUnbounded<T>();
+        ? Channel.CreateBounded<T>(new BoundedChannelOptions((int)Math.Min(capacity, int.MaxValue))
+            { AllowSynchronousContinuations = true })
+        : Channel.CreateUnbounded<T>(new UnboundedChannelOptions { AllowSynchronousContinuations = true });
+    // A task that waits continues on its own context, so the one that wakes it never runs its code.
     // 'WriteAsync' and 'ReadAsync' hand a value to the task that has waited longest, and wake only that one.
     async ValueTask Put(T value)
     {
         try
         {
-            await queue.Writer.WriteAsync(value, Cancellation.Current);
+            await queue.Writer.WriteAsync(value, Fiber.Cancellation);
         }
         catch (ChannelClosedException)
         {
@@ -64,7 +66,7 @@ public static ValueTask<R> Open<T, O, R>(
         var closed = false;
         try
         {
-            value = await queue.Reader.ReadAsync(Cancellation.Current);
+            value = await queue.Reader.ReadAsync(Fiber.Cancellation);
         }
         catch (ChannelClosedException)
         {

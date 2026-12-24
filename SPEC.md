@@ -848,6 +848,10 @@ when it is called.
 - A task that waits, for time, input, output, a queue, or another task, MUST NOT hold a thread, so only memory bounds
   the number of tasks that wait.
 - A task that computes MUST NOT keep other tasks from running.
+- A task MUST NOT run longer than the call that started it.
+- A task can be cancelled, when another one has failed or its result is not wanted. It then ends as if by a failure that
+  no i code can catch: where it waits, and otherwise where a function that can come to call itself is next called.
+- Cancellation MUST NOT end the `cleanup` of an `ensure` (Section 5.5). It takes effect when `cleanup` has returned.
 - A function that .NET calls through a delegate that returns no task holds its thread until it returns.
 
 ## 6.  Interoperation with .NET
