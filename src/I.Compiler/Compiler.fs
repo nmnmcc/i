@@ -187,12 +187,32 @@ let private selfContained (builtins: Set<string>) (statements: Stmt list) : Stmt
         if kept.Length = statements.Length then kept else shrink kept
     shrink statements
 
+/// The statements that the types of some names depend on: all types, which cost little, and the definitions of the
+/// names and of what these use.
+let private reaching (names: string list) (statements: Stmt list) : Stmt list =
+    let definitions =
+        dict [ for s in statements do
+                   match s with
+                   | Let(_, p, _) -> for n in Ast.patNames p -> n, s
+                   | _ -> () ]
+    let reached = Collections.Generic.HashSet<Stmt>(HashIdentity.Reference)
+    let rec reach (name: string) =
+        match definitions.TryGetValue name with
+        | true, (Let(_, _, value) as s) when reached.Add s -> Seq.iter reach (Ast.free value)
+        | _ -> ()
+    List.iter reach names
+    statements |> List.filter (function TypeDef _ -> true | s -> reached.Contains s)
+
 let private foreignName = Text.RegularExpressions.Regex("^[a-z][a-z0-9_]*$")
 
-/// A region that calls i functions names the class of them.
 /// A call of an i function from a region, such as 'I.Name'. The namespace 'I.Runtime' is not one.
 let private callsImports =
     Text.RegularExpressions.Regex(@"(?<![\w.:]|\busing\s+|\bstatic\s+|\bopen\s+)I\s*\.\s*@?([A-Za-z][A-Za-z0-9]*)?")
+
+/// The names of the i functions that a region calls. One is empty if it is not written yet.
+let private calledBy (region: Region) : string list =
+    [ for call in callsImports.Matches region.Text ->
+          if call.Groups[1].Success then Names.fromDotNet call.Groups[1].Value else "" ]
 
 /// Compiles the regions of one file and returns the statements that stand for them [6.4].
 let private weave
@@ -236,19 +256,23 @@ let private weave
                     match Languages.Find name with
                     | Some l -> l
                     | None -> fail "6.4" pos $"The language '{name}' is not known."
-                let candidates = visible @ [ for n in names -> n, rename n ]
                 let imports, classes =
-                    // Typing the definitions above a region takes time, so do it only for a region that calls them or
-                    // names one of their nominal types.
-                    // A qualified name, such as 'System.Console', is not the class of '#Console'.
-                    let uses (name: string) =
-                        name.StartsWith '#'
-                        && Text.RegularExpressions.Regex.IsMatch(region.Text, $@"(?<![\w.]){name.Substring 1}\b")
-                    let refers = callsImports.IsMatch region.Text || candidates |> List.exists (fst >> uses)
+                    // Typing the definitions above a region takes time, so only those count that the region mentions.
+                    let every = visible @ [ for n in names -> n, rename n ]
+                    let called = [ for name in calledBy region -> Names.pascal name ]
+                    // Somebody who types a name wants to choose from all.
+                    let unfinished = called |> List.exists (fun name -> not (List.exists (fst >> Names.pascal >> (=) name) every))
+                    let mentioned (name: string) =
+                        if name.StartsWith '#' then
+                            // A qualified name, such as 'System.Console', is not the class of '#Console'.
+                            Text.RegularExpressions.Regex.IsMatch(region.Text, $@"(?<![\w.]){name.Substring 1}\b")
+                        else unfinished || List.contains (Names.pascal name) called
+                    let candidates = every |> List.filter (fst >> mentioned)
                     let prefix =
-                        if not refers then []
+                        if candidates.IsEmpty then []
                         else
                             previous @ (place own |> List.filter (fun s -> line s < region.Line))
+                            |> reaching (List.map snd candidates)
                             |> selfContained (builtinNames ())
                     if prefix.IsEmpty then [], []
                     else
@@ -363,9 +387,7 @@ let private weave
 
 /// The names of i functions that regions call.
 let private calledByRegions (regions: Region list) =
-    [ for region in regions do
-          for call in callsImports.Matches region.Text do
-              if call.Groups[1].Success then yield Names.fromDotNet call.Groups[1].Value ]
+    List.collect calledBy regions |> List.filter ((<>) "")
 
 /// What a module binds, imports, or defines and never uses, with the rule and the message about each. A module without
 /// a path is a program that is one file: it has no importers, so its top-level definitions are not looked at.

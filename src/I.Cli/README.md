@@ -97,7 +97,7 @@ to reach. What only the package uses can be in a module of its own, from which t
 
 The exit status is 1 if a test fails. The compiler turns the tests into a program that calls `main` of `std/testing`
 with them, as Go generates a `main` for its tests, and MSBuild builds it in `obj/test`. If nothing has changed, only
-the tests run: those of `examples/library` then take 0.6 s in all, and 4.6 s after a change.
+the tests run: those of `examples/library` then take 0.6 s in all, and 1.9 s after a change.
 
 ## Layout
 

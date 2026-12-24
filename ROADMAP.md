@@ -46,8 +46,7 @@ What `i test` does not have yet of Go's `testing` and of `@effect/vitest`:
 
 - Property tests that generate values from schemas and shrink failures, and snapshots.
 - Benchmarks and coverage.
-- Results that are kept until what a test depends on changes, and a watch mode. For these, a change must compile faster:
-  `i check examples/library` takes 3.8 s.
+- Results that are kept until what a test depends on changes, and a watch mode.
 
 ### 2. The editor knows every name
 
@@ -107,7 +106,8 @@ of handlers to a server, and each client is a layer:
 - Each part of a body or of a file passes between a thread of .NET and one of i, which costs a transfer on one computer
   dearly: 1 GiB over the loopback takes about 1 s each way, and twice the processor time of calls that hold their
   threads. Go avoids this because its scheduler waits for the network itself.
-- `i run` checks and compiles the whole program each time: `tests/run/control.i` takes 1.3 s.
+- `i run` checks and compiles the whole program each time: `tests/run/control.i` takes 1.1 s, and
+  `i check examples/library` as well.
 - A recursion that never ends is reported after 6 s, because .NET unwinds and lists the millions of calls that the stack
   of 256 MB holds.
 - A native executable is larger than it need be: 4.5 MB for one line of output and 7.8 MB for

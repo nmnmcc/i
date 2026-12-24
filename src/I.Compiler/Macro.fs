@@ -30,12 +30,46 @@ type private Places = Dictionary<obj, Pos>
 
 let private isList (t: Type) = t.IsGenericType && t.GetGenericTypeDefinition() = typedefof<int list>
 
-let private cases = Collections.Concurrent.ConcurrentDictionary<Type, UnionCaseInfo[]>()
-let private casesOf t = cases.GetOrAdd(t, fun t -> FSharpType.GetUnionCases t)
+/// A case of a union, or a record or a tuple, which have one case: how its values are taken apart and put together.
+type private Case =
+    { Name: string
+      Fields: Type list
+      Read: obj -> obj[]
+      Make: obj[] -> obj }
+
+/// The cases of a type, and the index of the case of a value.
+type private Layout = { Cases: Case[]; Tag: obj -> int }
+
+let private layouts = Collections.Concurrent.ConcurrentDictionary<Type, Layout>()
+
+/// Reflection is slow, so it runs once for each type.
+let private layoutOf (t: Type) : Layout =
+    let types (properties: PropertyInfo[]) = [ for p in properties -> p.PropertyType ]
+    layouts.GetOrAdd(t, fun t ->
+        if FSharpType.IsTuple t then
+            { Tag = fun _ -> 0
+              Cases =
+                [| { Name = "Tuple"
+                     Fields = List.ofArray (FSharpType.GetTupleElements t)
+                     Read = FSharpValue.PreComputeTupleReader t
+                     Make = FSharpValue.PreComputeTupleConstructor t } |] }
+        elif FSharpType.IsRecord t then
+            { Tag = fun _ -> 0
+              Cases =
+                [| { Name = t.Name
+                     Fields = types (FSharpType.GetRecordFields t)
+                     Read = FSharpValue.PreComputeRecordReader t
+                     Make = FSharpValue.PreComputeRecordConstructor t } |] }
+        else
+            { Tag = FSharpValue.PreComputeUnionTagReader t
+              Cases =
+                [| for case in FSharpType.GetUnionCases t ->
+                       { Name = case.Name
+                         Fields = types (case.GetFields())
+                         Read = FSharpValue.PreComputeUnionReader case
+                         Make = FSharpValue.PreComputeUnionConstructor case } |] })
 
 let rec private encode (value: obj) (t: Type) : Syntax =
-    let fields (kind: string) (values: (obj * Type) list) =
-        Node(kind, "", [ for v, vt in values do if vt <> typeof<Pos> then yield encode v vt ])
     if t = typeof<string> then Node("String", value :?> string, [])
     elif t = typeof<int> then Node("Int", string (value :?> int), [])
     elif t = typeof<int64> then Node("Int", string (value :?> int64), [])
@@ -44,11 +78,9 @@ let rec private encode (value: obj) (t: Type) : Syntax =
     elif t = typeof<Expr> then
         match value :?> Expr with
         | Expr(_, Unquote inserted) -> Insert inserted
+        // A literal is a single node: Syntax("Int", "1", []).
+        | Expr(at, Lit literal) -> At(at, encode (box literal) typeof<Lit>)
         | Expr(at, node) -> At(at, encode (box node) typeof<Node>)
-    // A literal is a single node: Syntax("Int", "1", []).
-    elif t = typeof<Node> && (FSharpValue.GetUnionFields(value, t) |> fst).Name = "Lit" then
-        let values = snd (FSharpValue.GetUnionFields(value, t))
-        encode values[0] typeof<Lit>
     elif t = typeof<Lit> then
         match value :?> Lit with
         | LInt n -> Node("Int", string n, [])
@@ -64,19 +96,14 @@ let rec private encode (value: obj) (t: Type) : Syntax =
     elif isList t then
         let element = t.GetGenericArguments()[0]
         Node("List", "", [ for item in (value :?> Collections.IEnumerable) -> encode item element ])
-    elif FSharpType.IsTuple t then
-        fields "Tuple" (List.zip (List.ofArray (FSharpValue.GetTupleFields value)) (List.ofArray (FSharpType.GetTupleElements t)))
-    elif FSharpType.IsRecord t then
-        let types = [ for p in FSharpType.GetRecordFields t -> p.PropertyType ]
-        fields t.Name (List.zip (List.ofArray (FSharpValue.GetRecordFields value)) types)
     else
-        // An option is a union too. F# represents None as null.
-        let case, values =
-            if isNull value then (casesOf t)[0], [||] else FSharpValue.GetUnionFields(value, t)
-        match values, case.GetFields() with
+        let layout = layoutOf t
+        let case = layout.Cases[layout.Tag value]
+        match case.Read value, case.Fields with
         // A case that holds one string, such as Var, keeps it in the text of the node.
-        | [| :? string as s |], [| p |] when p.PropertyType = typeof<string> -> Node(case.Name, s, [])
-        | _ -> fields case.Name [ for v, p in Seq.zip values (case.GetFields()) -> v, p.PropertyType ]
+        | [| :? string as s |], [ _ ] -> Node(case.Name, s, [])
+        | values, types ->
+            Node(case.Name, "", [ for v, vt in Seq.zip values types do if vt <> typeof<Pos> then yield encode v vt ])
 
 exception private Malformed
 
@@ -132,21 +159,12 @@ let rec private decode (pos: Pos) (t: Type) (syntax: Syntax) : obj =
     elif isList t then
         expect "List"
         let element = t.GetGenericArguments()[0]
-        let union = casesOf t
-        let empty = FSharpValue.MakeUnion(union[0], [||])
-        List.foldBack (fun item tail -> FSharpValue.MakeUnion(union[1], [| decode pos element item; tail |])) kids empty
-    elif FSharpType.IsTuple t then
-        expect "Tuple"
-        FSharpValue.MakeTuple(fields (List.ofArray (FSharpType.GetTupleElements t)), t)
-    elif FSharpType.IsRecord t then
-        expect t.Name
-        FSharpValue.MakeRecord(t, fields [ for p in FSharpType.GetRecordFields t -> p.PropertyType ])
+        let union = (layoutOf t).Cases
+        List.foldBack (fun item tail -> union[1].Make [| decode pos element item; tail |]) kids (union[0].Make [||])
     else
-        match casesOf t |> Array.tryFind (fun c -> c.Name = kind) with
-        | Some case ->
-            match case.GetFields() with
-            | [| p |] when p.PropertyType = typeof<string> -> FSharpValue.MakeUnion(case, [| box text |])
-            | ps -> FSharpValue.MakeUnion(case, fields [ for p in ps -> p.PropertyType ])
+        match (layoutOf t).Cases |> Array.tryFind (fun case -> case.Name = kind) with
+        | Some case when case.Fields = [ typeof<string> ] -> case.Make [| box text |]
+        | Some case -> case.Make(fields case.Fields)
         | None -> raise Malformed
 
 // ---- templates [7.2] ----
