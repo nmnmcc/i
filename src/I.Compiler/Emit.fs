@@ -1322,6 +1322,11 @@ type private Emitter
         | Interop.MString -> il.Emit(OpCodes.Castclass, typeof<string>)
         | Interop.MBoolean -> il.Emit(OpCodes.Call, op "IsTrue")
         | Interop.MUnit -> il.Emit OpCodes.Pop
+        | Interop.MBytes ->
+            il.Emit(OpCodes.Ldtoken, typeof<byte[]>)
+            il.Emit(OpCodes.Call, Member.method' typeof<Type> "GetTypeFromHandle")
+            il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "ToClr")
+            il.Emit(OpCodes.Castclass, typeof<byte[]>)
         | Interop.MArray(_, element) ->
             let target = element.MakeArrayType()
             il.Emit(OpCodes.Ldtoken, target)

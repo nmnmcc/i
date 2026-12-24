@@ -6,6 +6,7 @@
 // place where those services reach .NET. It is ordinary i: a test can provide the same services differently.
 
 (
+	(Bytes) = std/bytes,
 	(#Clock) = std/clock,
 	(#Console) = std/console,
 	(catch) = std/failures,
@@ -28,6 +29,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using I.Runtime;
 
 public static void Write(string text) => global::System.Console.Out.Write(text);
 
@@ -50,16 +52,20 @@ public static R ReadFile<R>(string path, Func<string, R> done, Func<long, string
     return error.Kind < 0 ? done(text) : failed(error.Kind, error.Message);
 }
 
-public static R ReadBytes<R>(string path, Func<byte[], R> done, Func<long, string, R> failed)
+public static R ReadBytes<R>(string path, Func<Bytes, R> done, Func<long, string, R> failed)
 {
-    byte[] bytes = null;
-    var error = Attempt(() => bytes = File.ReadAllBytes(path));
-    return error.Kind < 0 ? done(bytes) : failed(error.Kind, error.Message);
+    Bytes data = null;
+    var error = Attempt(() => data = Bytes.Own(File.ReadAllBytes(path)));
+    return error.Kind < 0 ? done(data) : failed(error.Kind, error.Message);
 }
 
-public static R WriteBytes<R>(string path, byte[] bytes, Func<R> done, Func<long, string, R> failed)
+public static R WriteBytes<R>(string path, Bytes data, Func<R> done, Func<long, string, R> failed)
 {
-    var error = Attempt(() => File.WriteAllBytes(path, bytes));
+    var error = Attempt(() =>
+    {
+        using var file = File.Create(path);
+        file.Write(data.Memory.Span);
+    });
     return error.Kind < 0 ? done() : failed(error.Kind, error.Message);
 }
 
@@ -194,13 +200,13 @@ disk = () -> #Files {
 				fail.raise(file_error(path, kind, message))
 			})
 		},
-		read_bytes = (path : String) <- (fail : #Fail[FileError]) -> Array[Int] {
-			read_bytes(path, (bytes : Array[Int]) -> Array[Int] { bytes }, (kind : Int, message : String) -> Array[Int] {
+		read_bytes = (path : String) <- (fail : #Fail[FileError]) -> Bytes {
+			read_bytes(path, (data : Bytes) -> Bytes { data }, (kind : Int, message : String) -> Bytes {
 				fail.raise(file_error(path, kind, message))
 			})
 		},
-		write_bytes = (path : String, bytes : Array[Int]) <- (fail : #Fail[FileError]) -> () {
-			write_bytes(path, bytes, () -> () { () }, (kind : Int, message : String) -> () {
+		write_bytes = (path : String, data : Bytes) <- (fail : #Fail[FileError]) -> () {
+			write_bytes(path, data, () -> () { () }, (kind : Int, message : String) -> () {
 				fail.raise(file_error(path, kind, message))
 			})
 		},

@@ -6,6 +6,7 @@
 (
 	std/api,
 	std/arrays,
+	(Bytes) = std/bytes,
 	(#Clock) = std/clock,
 	std/config,
 	(#Console, print) = std/console,

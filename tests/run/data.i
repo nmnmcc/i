@@ -154,6 +154,22 @@ times = () {
 	})
 }
 
+byte_sequences = () {
+	word = encoding.to_utf8("hello, hello")
+	print(show(bytes.length(word)) <> " " <> show(bytes.take(word, 5)))
+	testing.equal(bytes.to_array(bytes.slice(word, 7, 100)), arrays.of(104, 101, 108, 108, 111))
+	testing.equal(bytes.skip(word, 100), bytes.empty())
+	testing.equal(bytes.concat(arrays.of(bytes.take(word, 5), bytes.skip(word, 5))), word)
+	print(show((bytes.at(word, 0), bytes.get(word, 12), bytes.is_empty(bytes.empty()))))
+	print(show((bytes.index_of(word, encoding.to_utf8("lo"), 0), bytes.index_of(word, encoding.to_utf8("lo"), 4))))
+	testing.equal(bytes.index_of(word, encoding.to_utf8("no"), 0), -1)
+	print(show(bytes.starts_with(word, encoding.to_utf8("hell"))))
+	print(show((compare(bytes.take(word, 4), bytes.take(word, 5)), compare(encoding.to_utf8("b"), word))))
+	testing.equal(hash(bytes.take(word, 5)), hash(bytes.slice(word, 7, 5)))
+	ages = maps.insert(maps.insert(maps.empty(), encoding.to_utf8("b"), 2), encoding.to_utf8("a"), 1)
+	print(show(maps.values(ages)))
+}
+
 encodings = () {
 	print(encoding.to_base64("héllo ☃"))
 	testing.equal(
@@ -161,14 +177,15 @@ encodings = () {
 		#Some("héllo ☃"),
 	)
 	testing.equal(encoding.from_base64("!!"), #None())
-	print(encoding.to_base64(arrays.of(1, 2, 255)) <> " " <> encoding.to_base64_url(arrays.of(251, 255)))
-	testing.equal(encoding.from_base64_url("-_8"), #Some(arrays.of(251, 255)))
-	testing.equal(encoding.from_hex(encoding.to_hex("AB")), #Some(arrays.of(65, 66)))
+	high = bytes.of_array(arrays.of(251, 255))
+	print(encoding.to_base64(bytes.of_array(arrays.of(1, 2, 255))) <> " " <> encoding.to_base64_url(high))
+	testing.equal(encoding.from_base64_url("-_8"), #Some(high))
+	testing.equal(encoding.from_hex(encoding.to_hex("AB")), #Some(encoding.to_utf8("AB")))
 	testing.equal(encoding.from_hex("4"), #None())
 	print(encoding.to_url("a b&c=d/é"))
 	testing.equal(encoding.from_url("a%20b%26"), #Some("a b&"))
 	testing.equal(encoding.from_url("100%"), #None())
-	testing.equal(encoding.from_utf8(arrays.of(255)), #None())
+	testing.equal(encoding.from_utf8(bytes.of_array(arrays.of(255))), #None())
 	print(encoding.to_html("<a href=\"x\">Tom & Jerry's</a>"))
 }
 
@@ -189,6 +206,7 @@ file_paths = () {
 
 main = () {
 	times()
+	byte_sequences()
 	encodings()
 	file_paths()
 	json_text()

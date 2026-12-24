@@ -147,10 +147,9 @@ http.fixed(hello, () { print(http.get("http://test/world").body) }) // Hello, /w
 
 `http.online` also takes the certificate of a private authority to trust, as `authority`.
 
-A body is a text or bytes, `String | Array[Int]`, and `http.body_text` and `http.body_bytes` give either. A handler
-answers with bytes through `http.bytes(data, kind = "image/png")`, and `files.read_bytes` reads them. Bodies are held
-in memory, and each byte takes 8 bytes there, which suits files of megabytes and not of gigabytes; there is no
-streaming yet.
+A body is a text or bytes, `String | Bytes`, and `http.body_text` and `http.body_bytes` give either. A handler answers
+with bytes through `http.bytes(data, kind = "image/png")`, and `files.read_bytes` reads them. Bodies are held in
+memory; there is no streaming yet.
 
 `api` describes an interface once, with schemas. The server, a client whose calls have types, and an OpenAPI document
 follow from the description:
@@ -191,6 +190,7 @@ services.
 | [`maps`](src/maps.i) | immutable ordered maps | `#Map`, `maps.insert` |
 | [`sets`](src/sets.i) | immutable ordered sets | `#Set`, `sets.union` |
 | [`strings`](src/strings.i) | text and number parsing | `strings.split` |
+| [`bytes`](src/bytes.i) | immutable sequences of bytes | `Bytes`, `bytes.slice` |
 | [`json`](src/json.i) | JSON as ordinary values of i | `Json`, `json.parse` |
 | [`schema`](src/schema.i) | data described once: decoding, validation, encoding, JSON Schema | `#Schema`, `@schema.of` |
 | [`regex`](src/regex.i) | regular expressions | `regex.find` |

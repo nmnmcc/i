@@ -17,6 +17,7 @@
 
 (
 	std/arrays,
+	binary = (Bytes) = std/bytes,
 	(bound, if, not) = std/core,
 	std/encoding,
 	(catch, raise) = std/failures,
@@ -117,11 +118,11 @@ public static R Exchange<R>(
     string[] names,
     string[] values,
     string text,
-    byte[] bytes,
+    global::I.Runtime.Bytes bytes,
     bool binary,
     Func<string, bool> textual,
     Func<long, string[], string[], string, R> answeredText,
-    Func<long, string[], string[], byte[], R> answeredBytes,
+    Func<long, string[], string[], global::I.Runtime.Bytes, R> answeredBytes,
     Func<long, string, R> failed)
 {
     var cancellation = global::I.Runtime.Cancellation.Current;
@@ -132,9 +133,9 @@ public static R Exchange<R>(
     try
     {
         using var request = new HttpRequestMessage(new HttpMethod(method), url);
-        var body = binary ? bytes : Encoding.UTF8.GetBytes(text);
+        var body = binary ? bytes.Memory : Encoding.UTF8.GetBytes(text);
         if (binary || body.Length > 0 || method is "POST" or "PUT" or "PATCH")
-            request.Content = new ByteArrayContent(body);
+            request.Content = new ReadOnlyMemoryContent(body);
         for (var i = 0; i < names.Length; i++)
             if (!request.Headers.TryAddWithoutValidation(names[i], values[i]))
                 request.Content?.Headers.TryAddWithoutValidation(names[i], values[i]);
@@ -173,13 +174,13 @@ public static R Exchange<R>(
     var answeredValues = headers.Select(h => h.Value).ToArray();
     return data == null
         ? answeredText(status, answeredNames, answeredValues, content)
-        : answeredBytes(status, answeredNames, answeredValues, data);
+        : answeredBytes(status, answeredNames, answeredValues, global::I.Runtime.Bytes.Own(data));
 }
 
 --- i
 
-// What a message carries: a text, or bytes that are each an Int from 0 to 255.
-Body = String | Array[Int]
+// What a message carries: a text, or bytes.
+Body = String | Bytes
 
 // 'url' is the whole address for a client, such as "https://example.com/users?page=2". A header can occur more than
 // once.
@@ -252,11 +253,11 @@ body_bytes =
 
 text_of =
 	  (text : String) -> String { text }
-	& (data : Array[Int]) -> String { encoding.from_utf8_lossy(data) }
+	& (data : Bytes) -> String { encoding.from_utf8_lossy(data) }
 
 bytes_of =
-	  (text : String) -> Array[Int] { encoding.to_utf8(text) }
-	& (data : Array[Int]) -> Array[Int] { data }
+	  (text : String) -> Bytes { encoding.to_utf8(text) }
+	& (data : Bytes) -> Bytes { data }
 
 // Whether a content type says that a body is text.
 is_textual = (content_type : String) -> Bool {
@@ -340,7 +341,7 @@ json_response = (value : Json, status : Int = 200) -> #Response {
 }
 
 // Bytes, such as an image, with their content type.
-bytes = (data : Array[Int], kind : String = "application/octet-stream", status : Int = 200) -> #Response {
+bytes = (data : Bytes, kind : String = "application/octet-stream", status : Int = 200) -> #Response {
 	typed(status, kind, data)
 }
 
@@ -420,7 +421,7 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (net
 		answered = (status : Int, found : Array[String], given : Array[String], content : Body) -> #Response {
 			#Response(status = status, headers = arrays.zip(found, given), body = content)
 		}
-		sent = (text : String, data : Array[Int], binary : Bool) -> #Response {
+		sent = (text : String, data : Bytes, raw : Bool) -> #Response {
 			exchange(
 				authority,
 				message.method,
@@ -429,12 +430,12 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (net
 				values,
 				text,
 				data,
-				binary,
+				raw,
 				(kind : String) -> Bool { is_textual(kind) },
 				(status : Int, found : Array[String], given : Array[String], content : String) -> #Response {
 					answered(status, found, given, content)
 				},
-				(status : Int, found : Array[String], given : Array[String], content : Array[Int]) -> #Response {
+				(status : Int, found : Array[String], given : Array[String], content : Bytes) -> #Response {
 					answered(status, found, given, content)
 				},
 				(kind : Int, reason : String) -> #Response {
@@ -445,8 +446,8 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (net
 			)
 		}
 		message.body
-		|> (text : String) { sent(text, arrays.of(), #False()) }
-		 & (data : Array[Int]) { sent("", data, #True()) }
+		|> (text : String) { sent(text, binary.empty(), #False()) }
+		 & (data : Bytes) { sent("", data, #True()) }
 	}))
 }
 

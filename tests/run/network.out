@@ -364,11 +364,11 @@ Ada
 404 arrays.of("a b&", "c")
 418 short and stout
 200 100000
-arrays.of(128, 255, 1, 0) #Some("image/png")
+bytes.of_array(arrays.of(128, 255, 1, 0)) #Some("image/png")
 #True()
 "{\"é\":1}"
 "plain"
-arrays.of(104, 105)
+bytes.of_array(arrays.of(104, 105))
 ""
 20000 #True()
 #None()

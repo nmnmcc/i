@@ -18,6 +18,8 @@ type Marshal =
     | MBoolean
     | MUnit
     | MArray of Marshal * element: Type
+    /// 'Bytes' to or from 'byte[]', which is copied.
+    | MBytes
     | MObject of Type
     /// An i function as a delegate, which .NET code calls.
     /// The last 'needs' parameters of the delegate are services.
@@ -83,6 +85,8 @@ let findType (name: string) : Type option =
     let inAssembly (assembly: Assembly) = Option.ofObj (assembly.GetType name)
     lock references (fun () -> Seq.tryPick inAssembly references)
     |> Option.orElseWith (fun () -> Option.ofObj (Type.GetType name))
+    // The types of the runtime, such as 'I.Runtime.Bytes', which every program references.
+    |> Option.orElseWith (fun () -> inAssembly typeof<I.Runtime.Bytes>.Assembly)
     |> Option.orElseWith (fun () ->
         platform.Value
         |> Seq.tryPick (fun a ->
@@ -108,6 +112,9 @@ let holds (name: string) (kind: Ty) : bool =
     | Some clr, Some representation -> clr.IsAssignableFrom representation
     | _ -> false
 
+/// The .NET type that a 'byte[]' is in i.
+let private bytesName = nonNull typeof<I.Runtime.Bytes>.FullName
+
 /// The conversion of an i value of a shape to a .NET type.
 let rec marshal (shape: Shape) (clr: Type) : Marshal option =
     match shape with
@@ -131,8 +138,7 @@ let rec marshal (shape: Shape) (clr: Type) : Marshal option =
             match marshal result invoke.ReturnType with
             | Some r when List.forall Option.isSome inward -> Some(MFunction(clr, List.choose id inward, r, 0))
             | _ -> None
-    // Bytes are the arrays of .NET that a program meets most often whose elements are not of a type that i has.
-    | SArray SInt when clr = typeof<byte[]> -> Some(MArray(MInt, typeof<byte>))
+    | SForeign name when clr = typeof<byte[]> && name = bytesName -> Some MBytes
     | SArray element when clr.IsSZArray ->
         let item = nonNull (clr.GetElementType())
         marshal element item |> Option.map (fun m -> MArray(m, item))
@@ -172,7 +178,8 @@ let rec shapeOf (clr: Type) : Shape option =
     elif (Records.tryFind clr).IsSome then Some(SRecord (Records.tryFind clr).Value.Name)
     elif clr = typeof<Void> then Some SUnit
     elif clr.IsGenericParameter then Some(SParam clr.Name)
-    elif clr = typeof<byte[]> then Some(SArray SInt)
+    // A 'byte[]' of .NET is 'Bytes' in i.
+    elif clr = typeof<byte[]> then Some(SForeign bytesName)
     elif clr.IsSZArray then shapeOf (nonNull (clr.GetElementType())) |> Option.map SArray
     elif typeof<Delegate>.IsAssignableFrom clr then
         let invoke = nonNull (clr.GetMethod "Invoke")

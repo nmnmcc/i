@@ -43,6 +43,8 @@ private static int Order(object first, object second)
             case (long x, long y): result = x.CompareTo(y); break;
             case (double x, double y): result = x.CompareTo(y); break;
             case (string x, string y): result = string.CompareOrdinal(x, y); break;
+            // Byte by byte, and then by length, as arrays order.
+            case (Bytes x, Bytes y): result = x.Memory.Span.SequenceCompareTo(y.Memory.Span); break;
             case (SetValue x, SetValue y):
                 result = Rank(x).CompareTo(Rank(y));
                 if (result == 0) result = x.Shape.Positions.CompareTo(y.Shape.Positions);

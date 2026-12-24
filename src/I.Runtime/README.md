@@ -14,6 +14,7 @@ Types exist only in the compiler. At run time every i value is a plain .NET `obj
 | `Float` | a boxed `double` |
 | `String` | `string` |
 | array | `obj[]` |
+| `Bytes` | `I.Runtime.Bytes`, one byte for each byte |
 | set, including `#True()` and `#False()` | `SetValue` |
 | function | a subclass of `Function` |
 

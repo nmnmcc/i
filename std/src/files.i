@@ -10,6 +10,7 @@
 
 (
 	std/arrays,
+	binary = (Bytes) = std/bytes,
 	std/encoding,
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
@@ -48,14 +49,14 @@
 
 FileError = #NotFound | #Denied | #IoError
 
-// What a file holds: a text, or bytes that are each an Int from 0 to 255.
-Contents = String | Array[Int]
+// What a file holds: a text, or bytes.
+Contents = String | Bytes
 
 #Files = (
 	read             = (String) <- (#Fail[FileError]) -> String,
-	read_bytes       = (String) <- (#Fail[FileError]) -> Array[Int],
+	read_bytes       = (String) <- (#Fail[FileError]) -> Bytes,
 	write            = (String, String) <- (#Fail[FileError]) -> (),
-	write_bytes      = (String, Array[Int]) <- (#Fail[FileError]) -> (),
+	write_bytes      = (String, Bytes) <- (#Fail[FileError]) -> (),
 	append           = (String, String) <- (#Fail[FileError]) -> (),
 	delete           = (String) <- (#Fail[FileError]) -> (),
 	exists           = (String) -> Bool,
@@ -67,7 +68,7 @@ Contents = String | Array[Int]
 read = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> String { files.read(path) }
 
 // The bytes of a file.
-read_bytes = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> Array[Int] { files.read_bytes(path) }
+read_bytes = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> Bytes { files.read_bytes(path) }
 
 // The lines of a file, without their line breaks.
 read_lines = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> Array[String] {
@@ -78,8 +79,8 @@ read_lines = (path : String) <- (files : #Files, fail : #Fail[FileError]) -> Arr
 write = (path : String, text : String) <- (files : #Files, fail : #Fail[FileError]) -> () { files.write(path, text) }
 
 // Replaces the contents of a file with bytes.
-write_bytes = (path : String, bytes : Array[Int]) <- (files : #Files, fail : #Fail[FileError]) -> () {
-	files.write_bytes(path, bytes)
+write_bytes = (path : String, data : Bytes) <- (files : #Files, fail : #Fail[FileError]) -> () {
+	files.write_bytes(path, data)
 }
 
 // Adds to the end of a file.
@@ -113,7 +114,7 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 		}
 		value = body() <- (#Files(
 			read        = (path : String) <- (fail : #Fail[FileError]) -> String { as_text(found(path)) },
-			read_bytes  = (path : String) <- (fail : #Fail[FileError]) -> Array[Int] { as_bytes(found(path)) },
+			read_bytes  = (path : String) <- (fail : #Fail[FileError]) -> Bytes { as_bytes(found(path)) },
 			write       = put,
 			write_bytes = put,
 			append = (path : String, text : String) {
@@ -137,18 +138,18 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 
 as_text =
 	  (text : String) -> String { text }
-	& (bytes : Array[Int]) -> String { encoding.from_utf8_lossy(bytes) }
+	& (data : Bytes) -> String { encoding.from_utf8_lossy(data) }
 
 as_bytes =
-	  (text : String) -> Array[Int] { encoding.to_utf8(text) }
-	& (bytes : Array[Int]) -> Array[Int] { bytes }
+	  (text : String) -> Bytes { encoding.to_utf8(text) }
+	& (data : Bytes) -> Bytes { data }
 
 // What a file holds after a text is added to what it held, if anything.
 joined = (before : Option[Contents], text : String) -> Contents {
 	before
 	|> (#None()) { text }
 	 & (#Some(old : String)) { old <> text }
-	 & (#Some(old : Array[Int])) { arrays.append(old, encoding.to_utf8(text)) }
+	 & (#Some(old : Bytes)) { binary.concat(arrays.of(old, encoding.to_utf8(text))) }
 }
 
 // The names that 'paths' have directly in 'directory'. The paths are in order, so equal names are adjacent.

@@ -36,6 +36,44 @@ type Cancellation private () =
                     token.ThrowIfCancellationRequested()
             else Thread.Sleep(TimeSpan.FromMilliseconds(double milliseconds))
 
+/// An immutable sequence of bytes: what 'std/bytes' names 'Bytes', and what a 'byte[]' of .NET is in i. It takes one
+/// byte of memory for each byte, and a slice shares the memory of what it is a part of.
+[<Sealed>]
+type Bytes private (memory: ReadOnlyMemory<byte>) =
+    static let empty = Bytes(ReadOnlyMemory<byte>.Empty)
+
+    static member Empty = empty
+    member _.Memory = memory
+    member _.Length = memory.Length
+
+    /// The bytes of an array that nothing changes from now on. It is not copied.
+    static member Own(array: byte[]) = if array.Length = 0 then empty else Bytes(ReadOnlyMemory array)
+
+    /// A copy of bytes that their owner can change.
+    static member Copy(source: ReadOnlyMemory<byte>) = Bytes.Own(source.ToArray())
+
+    /// The bytes from 'start', which the caller keeps inside the sequence.
+    member _.Slice(start: int, number: int) = if number = 0 then empty else Bytes(memory.Slice(start, number))
+
+    override _.Equals(other: obj | null) =
+        match other with
+        | :? Bytes as bytes -> memory.Span.SequenceEqual(bytes.Memory.Span)
+        | _ -> false
+
+    override _.GetHashCode() =
+        let mutable hash = HashCode()
+        hash.AddBytes(memory.Span)
+        hash.ToHashCode()
+
+    /// The bytes as i source text, which is what 'show' writes.
+    override _.ToString() =
+        let text = Text.StringBuilder("bytes.of_array(arrays.of(")
+        let span = memory.Span
+        for i in 0 .. span.Length - 1 do
+            if i > 0 then text.Append(", ") |> ignore
+            text.Append(int span[i]) |> ignore
+        text.Append("))").ToString()
+
 [<AutoOpen>]
 module internal Boxing =
     /// Boxes a value. i values are never null.
@@ -346,6 +384,12 @@ type Operations private () =
             // Zero and negative zero are equal.
             | :? double as d -> add (if d = 0.0 then 0UL else uint64 (BitConverter.DoubleToInt64Bits d))
             | :? string as s -> text s
+            | :? Bytes as b ->
+                let span = b.Memory.Span
+                let mutable h = 0xCBF29CE484222325UL
+                for i in 0 .. span.Length - 1 do h <- (h ^^^ uint64 span[i]) * 0x100000001B3UL
+                add h
+                add (uint64 span.Length)
             | :? SetValue as d ->
                 add (uint64 d.Shape.ConstructorId)
                 add (uint64 d.Shape.Positions)
@@ -427,9 +471,9 @@ type Conversions =
         | :? int64 as n when target <> typeof<int64> -> Convert.ChangeType(n, target, Globalization.CultureInfo.InvariantCulture)
         | :? double as d when target = typeof<single> -> boxed (single d)
         | :? SetValue as d when target = typeof<bool> -> boxed (d.Shape.ConstructorId = 1)
+        // .NET can change what it receives, so it receives a copy.
+        | :? Bytes as b when target = typeof<byte[]> -> boxed (b.Memory.ToArray())
         // The arrays that are common need no reflection.
-        | :? (obj[]) as items when target = typeof<byte[]> ->
-            boxed (Array.map (fun (item: obj) -> Conversions.Byte(item :?> int64)) items)
         | :? (obj[]) as items when target = typeof<int64[]> -> boxed (Array.map (fun (item: obj) -> item :?> int64) items)
         | :? (obj[]) as items when target = typeof<string[]> -> boxed (Array.map (fun (item: obj) -> item :?> string) items)
         | :? (obj[]) as items when target.IsSZArray ->
@@ -438,10 +482,6 @@ type Conversions =
             for i in 0 .. items.Length - 1 do result.SetValue(Conversions.ToClr(items[i], inner), i)
             boxed result
         | _ -> value
-
-    static member private Byte(value: int64) : byte =
-        if value < 0L || value > 255L then raise (ProgramStoppedException $"{value} is not a byte.")
-        byte value
 
     /// A value of a type parameter, which is an i value already.
     static member Opaque(value: objnull) : obj =
@@ -452,8 +492,8 @@ type Conversions =
     static member FromClr(value: objnull) : obj =
         match value with
         | null -> raise (ProgramStoppedException "A .NET member returned null.")
+        | :? (byte[]) as items -> boxed (Bytes.Copy(ReadOnlyMemory items))
         // The arrays that are common need no reflection.
-        | :? (byte[]) as items -> boxed (Array.map (fun (b: byte) -> Operations.Int(int64 b)) items)
         | :? (int64[]) as items -> boxed (Array.map (fun n -> Operations.Int n) items)
         | :? (string[]) as items -> boxed (Array.map (fun (s: string) -> Conversions.Opaque s) items)
         | :? bool as b -> Operations.Bool b

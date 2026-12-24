@@ -21,6 +21,7 @@
 
 (
 	std/arrays,
+	(Bytes) = std/bytes,
 	(catch) = std/failures,
 	(#Network) = std/host,
 	(#Request, #Response, Handler) = std/http,
@@ -62,8 +63,8 @@ public static R Serving<R>(
     string certificate,
     string key,
     Func<string, bool> textual,
-    Action<string, string, string[], string[], string, Action<long, string[], string[], string>, Action<long, string[], string[], byte[]>> answerText,
-    Action<string, string, string[], string[], byte[], Action<long, string[], string[], string>, Action<long, string[], string[], byte[]>> answerBytes,
+    Action<string, string, string[], string[], string, Action<long, string[], string[], string>, Action<long, string[], string[], Bytes>> answerText,
+    Action<string, string, string[], string[], Bytes, Action<long, string[], string[], string>, Action<long, string[], string[], Bytes>> answerBytes,
     Func<string, R> body)
 {
     var endpoint = new IPEndPoint(
@@ -106,10 +107,10 @@ public static R Serving<R>(
 
 private sealed record Handlers(
     Func<string, bool> Textual,
-    Action<string, string, string[], string[], string, Action<long, string[], string[], string>, Action<long, string[], string[], byte[]>> Text,
-    Action<string, string, string[], string[], byte[], Action<long, string[], string[], string>, Action<long, string[], string[], byte[]>> Binary);
+    Action<string, string, string[], string[], string, Action<long, string[], string[], string>, Action<long, string[], string[], Bytes>> Text,
+    Action<string, string, string[], string[], Bytes, Action<long, string[], string[], string>, Action<long, string[], string[], Bytes>> Binary);
 
-private readonly record struct Answer(long Status, string[] Names, string[] Values, byte[] Body, string Kind);
+private readonly record struct Answer(long Status, string[] Names, string[] Values, ReadOnlyMemory<byte> Body, string Kind);
 
 // The first certificate of 'certificate' is that of the server, and those that follow lead to its authority.
 private static HttpsConnectionAdapterOptions Https(string certificate, string key)
@@ -186,12 +187,12 @@ private static async Task Respond(HttpContext context, Handlers handlers, Cancel
             var url = $"{request.Scheme}://{request.Host}{target}";
             void Text(long status, string[] n, string[] v, string body) =>
                 response = new(status, n, v, Encoding.UTF8.GetBytes(body), "text/plain; charset=utf-8");
-            void Binary(long status, string[] n, string[] v, byte[] body) =>
-                response = new(status, n, v, body, "application/octet-stream");
+            void Binary(long status, string[] n, string[] v, Bytes body) =>
+                response = new(status, n, v, body.Memory, "application/octet-stream");
             if (textual)
                 handlers.Text(method, url, names.ToArray(), values.ToArray(), Encoding.UTF8.GetString(content), Text, Binary);
             else
-                handlers.Binary(method, url, names.ToArray(), values.ToArray(), content, Text, Binary);
+                handlers.Binary(method, url, names.ToArray(), values.ToArray(), Bytes.Own(content), Text, Binary);
             answered.SetResult();
         }
         catch (Exception e)
@@ -300,7 +301,7 @@ serve = [A, N, M](
 		values  : Array[String],
 		content : http.Body,
 		respond : (Int, Array[String], Array[String], String) -> (),
-		send    : (Int, Array[String], Array[String], Array[Int]) -> (),
+		send    : (Int, Array[String], Array[String], Bytes) -> (),
 	) {
 		message = #Request(method = method, url = url, headers = arrays.zip(names, values), body = content)
 		response = catch(() { handler(message) })
@@ -310,7 +311,7 @@ serve = [A, N, M](
 		sent_values = arrays.map(response.headers, (header : (String, String)) -> String { header.1 })
 		response.body
 		|> (text : String) { respond(response.status, sent_names, sent_values, text) }
-		 & (data : Array[Int]) { send(response.status, sent_names, sent_values, data) }
+		 & (data : Bytes) { send(response.status, sent_names, sent_values, data) }
 	}
 	serving(
 		host,
@@ -325,7 +326,7 @@ serve = [A, N, M](
 			values  : Array[String],
 			content : String,
 			respond : (Int, Array[String], Array[String], String) -> (),
-			send    : (Int, Array[String], Array[String], Array[Int]) -> (),
+			send    : (Int, Array[String], Array[String], Bytes) -> (),
 		) {
 			answer(method, url, names, values, content, respond, send)
 		},
@@ -334,9 +335,9 @@ serve = [A, N, M](
 			url     : String,
 			names   : Array[String],
 			values  : Array[String],
-			content : Array[Int],
+			content : Bytes,
 			respond : (Int, Array[String], Array[String], String) -> (),
-			send    : (Int, Array[String], Array[String], Array[Int]) -> (),
+			send    : (Int, Array[String], Array[String], Bytes) -> (),
 		) {
 			answer(method, url, names, values, content, respond, send)
 		},

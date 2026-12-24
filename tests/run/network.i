@@ -140,22 +140,24 @@ answer = (message : #Request) <- (clock : #Clock, hits : #State[Int], log : #Log
 		)
 	 }
 	 & (#Some("deep")) { http.text(show(depth(100000))) }
-	 & (#Some("reverse")) { http.bytes(arrays.reverse(http.body_bytes(message)), kind = "image/png") }
+	 & (#Some("reverse")) { http.bytes(reversed(http.body_bytes(message)), kind = "image/png") }
 	 & (#Some("what")) { http.text(show(message.body)) }
 	 & (#Some("teapot")) { raise(http.text("short and stout", status = 418)) }
 	 & (#Some(_)) { http.text(show(http.queries(message, "q")), status = 404) }
 }
 
+reversed = (data : Bytes) -> Bytes { bytes.of_array(arrays.reverse(bytes.to_array(data))) }
+
 // Bytes go both ways as they are, and what a request says is text arrives as text.
 binaries = (address : String) <- (client : #Http) {
-	answered = http.post(address <> "/reverse", arrays.of(0, 1, 255, 128))
+	answered = http.post(address <> "/reverse", bytes.of_array(arrays.of(0, 1, 255, 128)))
 	print(show(answered.body) <> " " <> show(http.header(answered, "content-type")))
-	large = arrays.init(1000000, (n : Int) -> Int { n % 251 })
-	print(show(http.post(address <> "/reverse", large).body == arrays.reverse(large)))
+	large = bytes.of_array(arrays.init(1000000, (n : Int) -> Int { n % 251 }))
+	print(show(http.post(address <> "/reverse", large).body == reversed(large)))
 	json_body = arrays.of(("Content-Type", "application/vnd.x+json; charset=utf-8"))
 	print(http.body_text(http.post(address <> "/what", "{\"é\":1}", headers = json_body)))
 	print(http.body_text(http.post(address <> "/what", "plain")))
-	print(http.body_text(http.post(address <> "/what", arrays.of(104, 105))))
+	print(http.body_text(http.post(address <> "/what", bytes.of_array(arrays.of(104, 105)))))
 	print(http.body_text(http.get(address <> "/what")))
 }
 

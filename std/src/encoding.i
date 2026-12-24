@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Encodings of text and bytes: Base64, hexadecimal, percent-encoding, HTML, and UTF-8. A byte is an Int from 0 to
-// 255, and the bytes of a text are its UTF-8. Decoding what is not valid yields '#None'.
+// Encodings of text and bytes: Base64, hexadecimal, percent-encoding, HTML, and UTF-8. The bytes of a text are its
+// UTF-8. Decoding what is not valid yields '#None'.
 
 (
+	(Bytes) = std/bytes,
 	(#None, #Some, Option) = std/options,
 	std/strings,
 )
@@ -29,16 +30,17 @@ using System;
 using System.Linq;
 using System.Net;
 using System.Text;
+using I.Runtime;
 
 private static readonly UTF8Encoding Strict = new(false, true);
 
-public static byte[] Utf8(string text) => Encoding.UTF8.GetBytes(text);
+public static Bytes Utf8(string text) => Bytes.Own(Encoding.UTF8.GetBytes(text));
 
-public static R Text<R>(byte[] bytes, Func<string, R> found, Func<R> missing)
+public static R Text<R>(Bytes data, Func<string, R> found, Func<R> missing)
 {
     try
     {
-        return found(Strict.GetString(bytes));
+        return found(Strict.GetString(data.Memory.Span));
     }
     catch (DecoderFallbackException)
     {
@@ -46,22 +48,22 @@ public static R Text<R>(byte[] bytes, Func<string, R> found, Func<R> missing)
     }
 }
 
-public static string LossyText(byte[] bytes) => Encoding.UTF8.GetString(bytes);
+public static string LossyText(Bytes data) => Encoding.UTF8.GetString(data.Memory.Span);
 
-public static string Base64(byte[] bytes) => Convert.ToBase64String(bytes);
+public static string Base64(Bytes data) => Convert.ToBase64String(data.Memory.Span);
 
-public static R Unbase64<R>(string text, Func<byte[], R> found, Func<R> missing)
+public static R Unbase64<R>(string text, Func<Bytes, R> found, Func<R> missing)
 {
-    var bytes = new byte[text.Length];
-    return Convert.TryFromBase64String(text, bytes, out var count) ? found(bytes[..count]) : missing();
+    var data = new byte[text.Length];
+    return Convert.TryFromBase64String(text, data, out var count) ? found(Bytes.Own(data[..count])) : missing();
 }
 
-public static string Hex(byte[] bytes) => Convert.ToHexStringLower(bytes);
+public static string Hex(Bytes data) => Convert.ToHexStringLower(data.Memory.Span);
 
-public static R Unhex<R>(string text, Func<byte[], R> found, Func<R> missing)
+public static R Unhex<R>(string text, Func<Bytes, R> found, Func<R> missing)
 {
     if (text.Length % 2 != 0 || !text.All(Uri.IsHexDigit)) return missing();
-    return found(Convert.FromHexString(text));
+    return found(Bytes.Own(Convert.FromHexString(text)));
 }
 
 // A text as a part of a URL: every character that has a meaning there is written as '%' and two digits.
@@ -80,44 +82,40 @@ public static string ToHtml(string text) => WebUtility.HtmlEncode(text);
 
 --- i
 // The bytes of a text in UTF-8.
-to_utf8 = (text : String) -> Array[Int] { utf8(text) }
+to_utf8 = (text : String) -> Bytes { utf8(text) }
 
 // The text that UTF-8 bytes stand for.
-from_utf8 = (bytes : Array[Int]) -> Option[String] {
-	text(bytes, (found : String) -> Option[String] { #Some(found) }, () -> Option[String] { #None() })
+from_utf8 = (data : Bytes) -> Option[String] {
+	text(data, (found : String) -> Option[String] { #Some(found) }, () -> Option[String] { #None() })
 }
 
 // The text that UTF-8 bytes stand for, where what is not UTF-8 becomes U+FFFD, as when a file is read as text.
-from_utf8_lossy = (bytes : Array[Int]) -> String { lossy_text(bytes) }
+from_utf8_lossy = (data : Bytes) -> String { lossy_text(data) }
 
 // Bytes, or the bytes of a text, in Base64.
-to_base64 = (value : String) -> String { base64(utf8(value)) } & (value : Array[Int]) -> String { base64(value) }
+to_base64 = (value : String) -> String { base64(utf8(value)) } & (value : Bytes) -> String { base64(value) }
 
 // The bytes that Base64 stands for.
-from_base64 = (encoded : String) -> Option[Array[Int]] {
-	unbase64(
-		encoded,
-		(found : Array[Int]) -> Option[Array[Int]] { #Some(found) },
-		() -> Option[Array[Int]] { #None() },
-	)
+from_base64 = (encoded : String) -> Option[Bytes] {
+	unbase64(encoded, (found : Bytes) -> Option[Bytes] { #Some(found) }, () -> Option[Bytes] { #None() })
 }
 
 // Base64 with '-' and '_' and without '=' at the end, which needs no encoding in a URL.
-to_base64_url = (value : String) -> String { url_safe(to_base64(value)) } & (value : Array[Int]) -> String {
+to_base64_url = (value : String) -> String { url_safe(to_base64(value)) } & (value : Bytes) -> String {
 	url_safe(to_base64(value))
 }
 
-from_base64_url = (encoded : String) -> Option[Array[Int]] {
+from_base64_url = (encoded : String) -> Option[Bytes] {
 	standard = strings.replace(strings.replace(encoded, "-", "+"), "_", "/")
 	missing = { 4 - strings.length(standard) % 4 } % 4
 	from_base64(standard <> strings.repeat("=", missing))
 }
 
 // Bytes, or the bytes of a text, as two hexadecimal digits each.
-to_hex = (value : String) -> String { hex(utf8(value)) } & (value : Array[Int]) -> String { hex(value) }
+to_hex = (value : String) -> String { hex(utf8(value)) } & (value : Bytes) -> String { hex(value) }
 
-from_hex = (encoded : String) -> Option[Array[Int]] {
-	unhex(encoded, (found : Array[Int]) -> Option[Array[Int]] { #Some(found) }, () -> Option[Array[Int]] { #None() })
+from_hex = (encoded : String) -> Option[Bytes] {
+	unhex(encoded, (found : Bytes) -> Option[Bytes] { #Some(found) }, () -> Option[Bytes] { #None() })
 }
 
 // The text that percent-encoding stands for.

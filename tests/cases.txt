@@ -1295,11 +1295,13 @@ public static string Method(Request request) => request.Method;
 --- i
 main = () { print(method(#Request(method = "GET"))) }
 
-== 6.2 ok Bytes of .NET are an array of integers
+== 6.2 ok A byte array of .NET is Bytes
 --- C#
 public static byte[] Reverse(byte[] data) { System.Array.Reverse(data); return data; }
+public static long Count(I.Runtime.Bytes data) => data.Length;
 --- i
-x : Array[Int] = reverse(arrays.of(1, 2, 255))
+x : Bytes = reverse(bytes.of_array(arrays.of(1, 2, 255)))
+main = () { count(x) == 3 |> (#True()) { () } & (#False()) { panic("wrong count") } }
 == 6.2 err A single byte has no i equivalent
 --- C#
 public static byte First(byte[] data) => data[0];
