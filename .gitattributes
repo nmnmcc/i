@@ -1,0 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Text files have the same line endings on every system, so that a formatted file is the same everywhere.
+* text=auto eol=lf
