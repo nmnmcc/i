@@ -101,6 +101,9 @@ of handlers to a server, and each client is a layer:
   when the function that it is given cannot, so higher-order code pays this: the ray tracer of the examples takes 11%
   longer with `dotnet` and 28% longer as a native executable than before functions could wait. Compiling such functions
   twice, as Koka does, would repay it.
+- Handing a value from one task to another takes twice as long as with ZIO and nine times as long as with Go, and
+  waiting for many small groups of tasks is slower still (see [the numbers](src/I.Runtime/README.md#the-scheduler)).
+  The scheduler is no longer the reason: each wait goes through several objects of .NET.
 - Each part of a body or of a file passes between a thread of .NET and one of i, which costs a transfer on one computer
   dearly: 1 GiB over the loopback takes about 1 s each way, and twice the processor time of calls that hold their
   threads. Go avoids this because its scheduler waits for the network itself.

@@ -6,6 +6,7 @@ namespace I.Runtime
 
 open System
 open System.Collections.Concurrent
+open System.Collections.Generic
 open System.Diagnostics
 open System.IO
 open System.Globalization
@@ -281,60 +282,108 @@ type private ArrayOfPositions() =
     override _.Invoke(arguments, _) =
         Task.FromResult(boxed (Array.sub arguments.Fields 0 arguments.Shape.Positions))
 
-/// A thread of the scheduler.
+/// The right to run i code, of which there are as many as the computer has processors, and the work that waits for it.
+/// Any thread can add work and take it, so a processor can change hands at any moment.
 [<Sealed>]
-type private Worker() =
-    /// The address of the stack where the thread looks for work.
+type private Processor() =
+    /// The task that was woken or started last. It runs next, in the same time slice, so that two tasks that hand values
+    /// to each other stay on one processor.
     [<DefaultValue>]
-    val mutable StackBase: nativeint
+    val mutable Next: obj | null
 
-    /// How many pieces of work the thread has taken, and the number that the monitor saw last.
+    /// The thread that has the processor, or null while it is idle.
     [<DefaultValue>]
-    val mutable Taken: int
+    val mutable Owner: Worker | null
+
+    /// Whether the owner runs a task, and does not look for one.
+    [<DefaultValue>]
+    val mutable Busy: bool
+
+    /// How many time slices have begun, and the number that the monitor saw last.
+    [<DefaultValue>]
+    val mutable Slices: int
 
     [<DefaultValue>]
     val mutable Seen: int
 
-    /// Whether the thread runs a piece of work.
+    /// The other tasks that were woken or started here, in order.
+    member val Queue = ConcurrentQueue<obj>()
+
+    member x.HasWork = not (isNull (Volatile.Read(&x.Next)) && x.Queue.IsEmpty)
+
+    /// Adds a task that runs next, before the one that was to.
+    member x.Add(task: obj) =
+        match Interlocked.Exchange(&x.Next, task) with
+        | null -> ()
+        | before -> x.Queue.Enqueue before
+
+    member x.TakeNext() : obj | null =
+        if isNull (Volatile.Read(&x.Next)) then null else Interlocked.Exchange(&x.Next, null)
+
+    /// Gives half of the queue to another processor: the first task as the result, and the others to its queue.
+    member x.Share(other: Processor, evenNext: bool) : obj | null =
+        match x.Queue.TryDequeue() with
+        | true, first ->
+            let mutable more = min 127 (x.Queue.Count / 2)
+            while more > 0 do
+                match x.Queue.TryDequeue() with
+                | true, item ->
+                    other.Queue.Enqueue item
+                    more <- more - 1
+                | _ -> more <- 0
+            first
+        | _ ->
+            match Volatile.Read(&x.Next) with
+            | null -> null
+            | next when evenNext ->
+                // The task that woke it is most likely about to wait, and its own processor is the best place for it.
+                Thread.SpinWait 30
+                if obj.ReferenceEquals(Interlocked.CompareExchange(&x.Next, null, next), next) then next else null
+            | _ -> null
+
+/// A thread of the scheduler.
+and [<Sealed>] private Worker() =
+    /// The processor of the thread. Whoever replaces it by null, the thread or the monitor, decides who has it next.
     [<DefaultValue>]
-    val mutable Busy: bool
+    val mutable Held: Processor | null
+
+    /// The address of the stack where the thread looks for work.
+    [<DefaultValue>]
+    val mutable StackBase: nativeint
 
     /// 1 if the monitor has asked the task that runs on the thread to yield.
     [<DefaultValue>]
     val mutable Asked: int
 
-    /// 1 if the task did not yield, so that another thread takes its share of the processors.
-    [<DefaultValue>]
-    val mutable Stuck: int
-
     /// The number of synchronous .NET calls that the task is inside, during which it cannot yield.
     [<DefaultValue>]
     val mutable Pinned: int
 
-    /// Whether the task waits for another on the thread, which another thread already stands in for.
+    /// The task that the thread queues next has yielded, and goes behind the others.
     [<DefaultValue>]
-    val mutable Blocked: bool
+    val mutable Yields: bool
 
-    /// Whether the task has given its processor to others, and the thread waits at its gate for a turn.
+    /// Whether the thread has no work and looks for that of others.
     [<DefaultValue>]
-    val mutable Parked: bool
+    val mutable Searching: bool
 
-    /// How many times the thread has looked for what waits.
-    [<DefaultValue>]
-    val mutable Picks: int
-
-    /// Where the thread waits while another has its processor.
+    /// Where the thread waits for a processor.
     member val Gate = new ManualResetEventSlim(false)
+
+    member x.Processor = Volatile.Read(&x.Held)
 
 /// Runs i code on threads with large stacks, because recursion is the only loop. A function that waits gives its thread
 /// back, and continues later on one of these threads, so the number of functions that wait is bounded by memory only.
 ///
-/// As many threads run as there are processors. A task that computes for more than a time slice while others wait is
-/// preempted, as in Go: a monitor asks it to yield, and it does so where it next enters a function. A function that
-/// can wait returns to the scheduler and continues later on any thread. One that cannot, or one deep in a recursion,
-/// which would be costly to set aside, keeps its thread and the stack on it: the thread hands its processor to what
-/// waits and sleeps until its turn comes again, so no more threads run than before. Only a task in a loop of a region
-/// cannot be asked, and then the monitor starts another thread.
+/// The design is that of Go. A thread needs a processor to run i code, and there is one for each processor of the
+/// computer. Each has a queue of its own, which its tasks fill without disturbing the others, and a thread that finds
+/// nothing in its own queue takes half of another's. A thread that cannot go on, because it waits or is not to compute
+/// any longer, hands its processor to another thread, and continues when it is given one again.
+///
+/// A task that computes for longer than a time slice is preempted. A monitor asks it to yield, and it does so where it
+/// next enters a function. A function that can wait returns to the scheduler and continues later on any thread. One that
+/// cannot, or one deep in a recursion, which would be costly to set aside, stays on its thread, which hands over its
+/// processor. A task in a loop of a region cannot be asked, and then the monitor takes the processor away.
 [<Sealed>]
 type Scheduler private () =
     inherit TaskScheduler()
@@ -343,10 +392,15 @@ type Scheduler private () =
     static let stack = 256 * 1024 * 1024
     /// How long a task runs before others have their turn, in milliseconds.
     static let slice = 10
+    /// How many times a thread looks at the other processors before it gives up.
+    static let rounds = 4
     /// The stack that a task can have in use and still yield: setting it aside takes time in proportion.
     static let shallow = 64n * 1024n
-    /// The most threads that are started for tasks that do not yield, and the most preempted tasks that keep one.
-    static let spare = 1000
+    /// How many threads there can be before a task that does not yield, or that cannot leave its thread, keeps its
+    /// processor.
+    static let limit = Environment.ProcessorCount + 1000
+    /// How long a thread without a processor stays, in milliseconds.
+    static let patience = 2000
 
     /// The number of threads that have been asked to yield, so that the check of each function is one read.
     [<VolatileField>]
@@ -357,164 +411,235 @@ type Scheduler private () =
     [<ThreadStatic; DefaultValue>]
     static val mutable private current: Worker | null
 
-    /// The task that the thread queues next is new or preempted, and waits for its turn.
-    [<ThreadStatic; DefaultValue>]
-    static val mutable private queuesTurn: bool
-
-    /// What waits for a processor. 'woken' holds the tasks that what they waited for has woken. 'turns' holds the new
-    /// and the preempted ones, which are tasks and the gates of threads, in the order in which they arrived. The woken
-    /// go first, so that a task that mostly waits is not held up by those that compute.
+    let processors = Array.init Environment.ProcessorCount (fun _ -> Processor())
+    /// What was woken outside the threads of the scheduler, by a timer or by input. It goes first, so that a task that
+    /// mostly waits is not held up by those that compute.
     let woken = ConcurrentQueue<obj>()
+    /// The tasks that have yielded, and the threads that wait for a processor, in the order of their arrival.
     let turns = ConcurrentQueue<obj>()
-    let work = new SemaphoreSlim(0)
-    let processors = Environment.ProcessorCount
-    let workers = ConcurrentDictionary<Worker, unit>(HashIdentity.Reference)
-    let saturated = new AutoResetEvent false
-    let mutable count = 0
-    let mutable idle = 0
-    /// The threads that wait for a task, as a synchronous .NET signature can require. Others take their places.
-    let mutable blocked = 0
-    let mutable stuck = 0
-    /// The threads that sleep at their gates.
-    let mutable parked = 0
-    let mutable monitored = 0
 
-    /// How many threads there can be.
-    member private _.Target =
-        processors + Volatile.Read(&blocked) + Volatile.Read(&parked) + min spare (Volatile.Read(&stuck))
+    /// Guards the processors and the threads that have nothing to do.
+    let door = obj ()
+    let idle = Stack<Processor>(processors)
+    let spare = List<Worker>()
+    let mutable threads = 0
+    /// The number of idle processors, to be read without the lock.
+    [<VolatileField>]
+    let mutable idleCount = processors.Length
+    /// The number of threads that look for work. While one does, no other needs to be woken.
+    let mutable searching = 0
+
+    /// 0 before the monitor has started, 1 while it runs, and 2 while it sleeps.
+    let mutable monitor = 0
+    let monitorSleeps = new AutoResetEvent false
 
     /// The address of the stack of the current thread.
     static member private StackAddress() : nativeint =
         NativePtr.toNativeInt (NativePtr.stackalloc<byte> 1)
 
+    static member private TakeFrom(queue: ConcurrentQueue<obj>) : obj | null =
+        match queue.TryDequeue() with
+        | true, item -> item
+        | _ -> null
+
+    /// Whether anything waits for any processor.
+    member private _.Waiting =
+        let mutable found = not (woken.IsEmpty && turns.IsEmpty)
+        let mutable i = 0
+        while not found && i < processors.Length do
+            found <- processors[i].HasWork
+            i <- i + 1
+        found
+
+    // How processors change hands
+
+    /// Gives a processor to a thread that waits at its gate, or is about to.
+    member private _.Give(processor: Processor, worker: Worker) =
+        processor.Slices <- processor.Slices + 1
+        processor.Owner <- worker
+        Volatile.Write(&worker.Held, processor)
+        worker.Gate.Set()
+
+    /// Takes the processor of a thread away from it. The result is null if the monitor did so first.
+    member private _.Detach(worker: Worker) : Processor | null =
+        let processor = Interlocked.Exchange(&worker.Held, null)
+        match processor with
+        | null -> ()
+        | processor ->
+            processor.Busy <- false
+            processor.Owner <- null
+        processor
+
+    /// Finds a thread for a processor.
+    member private x.Employ(processor: Processor, search: bool) =
+        let take () : Worker | null =
+            match spare.Count with
+            | 0 ->
+                threads <- threads + 1
+                null
+            | count ->
+                let worker = spare[count - 1]
+                spare.RemoveAt(count - 1)
+                worker
+        match lock door take with
+        | null ->
+            let worker = Worker(Searching = search)
+            x.Give(processor, worker)
+            let thread = Thread((fun () -> x.Loop worker), stack)
+            thread.IsBackground <- true
+            thread.Start()
+        | worker ->
+            worker.Searching <- search
+            x.Give(processor, worker)
+
+    /// Puts an idle processor to use, unless a thread already looks for work and will find it. It is called whenever
+    /// there is new work, after that work can be seen.
+    member private x.Wake() =
+        Interlocked.MemoryBarrier()
+        if idleCount > 0 then
+            if Volatile.Read(&searching) = 0 && Interlocked.CompareExchange(&searching, 1, 0) = 0 then
+                match x.TakeIdle() with
+                | null -> Interlocked.Decrement(&searching) |> ignore
+                | processor -> x.Employ(processor, true)
+        elif Volatile.Read(&monitor) <> 1 then x.WakeMonitor()
+
+    member private _.TakeIdle() : Processor | null =
+        let take () : Processor | null =
+            match idle.TryPop() with
+            | true, processor ->
+                idleCount <- idle.Count
+                processor
+            | _ -> null
+        lock door take
+
+    /// Leaves a processor idle, and the thread that had it, if that has nothing else to do. Work can have arrived
+    /// since the thread last looked, and those who added it can have relied on the thread.
+    member private x.Retire(processor: Processor, worker: Worker | null) =
+        lock door (fun () ->
+            idle.Push processor
+            idleCount <- idle.Count
+            match worker with
+            | null -> ()
+            | worker -> spare.Add worker)
+        Interlocked.MemoryBarrier()
+        if x.Waiting then x.Wake()
+
+    /// Waits until the thread is given a processor.
+    member private _.Await(worker: Worker) =
+        worker.Gate.Wait()
+        worker.Gate.Reset()
+
+    /// The same, for a thread that has nothing else to do. The result is false if it has waited for long, and ends.
+    member private x.Linger(worker: Worker) : bool =
+        let ends () =
+            lock door (fun () ->
+                let left = threads > processors.Length && spare.Remove worker
+                if left then threads <- threads - 1
+                left)
+        if not (worker.Gate.Wait patience) && ends () then false
+        else
+            x.Await worker
+            true
+
+    // What a thread does
+
     member private x.Loop(worker: Worker) =
         Scheduler.current <- worker
         worker.StackBase <- Scheduler.StackAddress()
-        let mutable surplus = false
-        while not surplus do
-            Interlocked.Increment(&idle) |> ignore
-            let signaled = work.Wait 1000
-            Interlocked.Decrement(&idle) |> ignore
-            if signaled then
-                match x.Take worker with
-                | ValueSome item ->
-                    // More work waits than the threads that were idle have taken.
-                    if x.Waiting then x.Grow()
-                    match item with
-                    | :? ManualResetEventSlim as gate ->
-                        // This thread's processor goes to the one that waits at the gate.
-                        Interlocked.Decrement(&parked) |> ignore
-                        gate.Set()
-                        surplus <- x.Retire()
-                    | task ->
-                        worker.Taken <- worker.Taken + 1
-                        worker.Busy <- true
-                        x.TryExecuteTask(task :?> Task) |> ignore
-                        worker.Busy <- false
-                        x.Forgive worker
-                | ValueNone -> ()
-            else
-                // A thread that was started in place of another ends when it has nothing to do.
-                surplus <- x.Retire()
-        x.Forgive worker
-        workers.TryRemove worker |> ignore
+        x.Await worker
+        let mutable stays = true
+        while stays do
+            match worker.Processor with
+            | null ->
+                // Another thread has the processor now.
+                x.Forgive worker
+                x.EndSearch worker
+                lock door (fun () -> spare.Add worker)
+                stays <- x.Linger worker
+            | processor ->
+                match x.Find(worker, processor) with
+                | null ->
+                    x.EndSearch worker
+                    match x.Detach worker with
+                    | null -> ()
+                    | processor ->
+                        x.Retire(processor, worker)
+                        stays <- x.Linger worker
+                | :? Worker as other ->
+                    match x.Detach worker with
+                    | null -> turns.Enqueue other
+                    | processor -> x.Give(processor, other)
+                    x.EndSearch worker
+                    x.Wake()
+                | task ->
+                    if worker.Searching then
+                        x.EndSearch worker
+                        // There may be more where this came from.
+                        x.Wake()
+                    processor.Busy <- true
+                    x.TryExecuteTask(task :?> Task) |> ignore
+                    processor.Busy <- false
 
-    /// Whether something waits for a processor.
-    member private _.Waiting = not (woken.IsEmpty && turns.IsEmpty)
+    member private _.EndSearch(worker: Worker) =
+        if worker.Searching then
+            worker.Searching <- false
+            Interlocked.Decrement(&searching) |> ignore
 
-    /// What runs next. Every 61st time the woken go last, as in Go, so that they cannot keep the others out.
-    member private _.Take(worker: Worker) : obj voption =
-        worker.Picks <- worker.Picks + 1
-        let first, second = if worker.Picks % 61 = 0 then turns, woken else woken, turns
-        match first.TryDequeue() with
-        | true, item -> ValueSome item
-        | _ ->
-            match second.TryDequeue() with
-            | true, item -> ValueSome item
-            | _ -> ValueNone
+    /// What runs next on a processor: a task, or a thread that waits for its turn.
+    member private x.Find(worker: Worker, processor: Processor) : obj | null =
+        let next = processor.TakeNext()
+        if not (isNull next) && worker.Asked = 0 then next
+        else
+            // The tasks that woke each other have used up their slice.
+            match next with
+            | null -> ()
+            | next -> processor.Queue.Enqueue next
+            x.Forgive worker
+            processor.Slices <- processor.Slices + 1
+            // Every 61st time the others go first, as in Go, so that nothing can keep them out.
+            let first, last = if processor.Slices % 61 = 0 then turns, woken else woken, turns
+            match Scheduler.TakeFrom first with
+            | null ->
+                match Scheduler.TakeFrom processor.Queue with
+                | null ->
+                    match Scheduler.TakeFrom last with
+                    | null -> x.Steal(worker, processor)
+                    | item -> item
+                | item -> item
+            | item -> item
 
-    /// Whether the thread is one too many, and ends.
-    member private x.Retire() : bool =
-        let present = Volatile.Read(&count)
-        present > x.Target && Interlocked.CompareExchange(&count, present - 1, present) = present
-
-    /// Gives the processor of a thread to what waits, and returns when the thread has a turn again. The stack of the
-    /// task stays on the thread, so this works at any depth and in any method.
-    member private x.Park(worker: Worker) =
-        x.Forgive worker
-        if x.Waiting && Volatile.Read(&parked) < spare then
-            let gate = worker.Gate
-            gate.Reset()
-            worker.Parked <- true
-            // Where another preempted thread is next, the processor goes straight to it, and no thread has to start.
-            let taken =
-                match turns.TryPeek() with
-                | true, (:? ManualResetEventSlim) when woken.IsEmpty ->
-                    match turns.TryDequeue() with
-                    | true, item -> ValueSome item
-                    | _ -> ValueNone
-                | _ -> ValueNone
-            match taken with
-            | ValueSome(:? ManualResetEventSlim as next) ->
-                turns.Enqueue gate
-                next.Set()
-            | _ ->
-                // What was taken instead, because another thread changed the queue meanwhile, goes back.
-                taken |> ValueOption.iter turns.Enqueue
-                Interlocked.Increment(&parked) |> ignore
-                turns.Enqueue gate
-                work.Release() |> ignore
-                x.Grow()
-            gate.Wait()
-            worker.Parked <- false
-            // A new slice begins.
-            worker.Taken <- worker.Taken + 1
-
-    /// Withdraws what the monitor asked of a thread, which has done it or has finished what it ran.
-    member private _.Forgive(worker: Worker) =
-        if Interlocked.Exchange(&worker.Asked, 0) = 1 then Interlocked.Decrement(&requests) |> ignore
-        if Interlocked.Exchange(&worker.Stuck, 0) = 1 then Interlocked.Decrement(&stuck) |> ignore
-
-    member private x.Grow() =
-        if Volatile.Read(&idle) = 0 then
-            if Interlocked.Increment(&count) <= x.Target then
-                let worker = Worker()
-                workers.TryAdd(worker, ()) |> ignore
-                let thread = Thread((fun () -> x.Loop worker), stack)
-                thread.IsBackground <- true
-                thread.Start()
-            else
-                Interlocked.Decrement(&count) |> ignore
-                // Every thread is busy while work waits.
-                if Interlocked.Exchange(&monitored, 1) = 0 then
-                    let monitor = Thread((fun () -> x.Monitor()), 0)
-                    monitor.IsBackground <- true
-                    monitor.Start()
-                saturated.Set() |> ignore
-
-    /// Preempts the tasks that keep others from running. It sleeps while no work waits.
-    member private x.Monitor() =
-        while true do
-            if not x.Waiting then saturated.WaitOne() |> ignore
-            Thread.Sleep slice
-            if x.Waiting then
-                for pair in workers do
-                    let worker = pair.Key
-                    if worker.Busy && not worker.Blocked && not worker.Parked && worker.Taken = worker.Seen then
-                        // The same work for a whole slice.
-                        if Interlocked.Exchange(&worker.Asked, 1) = 0 then Interlocked.Increment(&requests) |> ignore
-                        elif Interlocked.Exchange(&worker.Stuck, 1) = 0 then Interlocked.Increment(&stuck) |> ignore
-                    worker.Seen <- worker.Taken
-                x.Grow()
+    /// Looks for the work of other processors.
+    member private x.Steal(worker: Worker, processor: Processor) : obj | null =
+        // No more than half of the busy threads look, or they would only get in each other's way.
+        if not worker.Searching && 2 * Volatile.Read(&searching) < processors.Length - idleCount then
+            worker.Searching <- true
+            Interlocked.Increment(&searching) |> ignore
+        let mutable found: obj | null = null
+        let mutable round = if worker.Searching then 0 else rounds
+        while isNull found && round < rounds do
+            let start = Random.Shared.Next processors.Length
+            let mutable i = 0
+            while isNull found && i < processors.Length do
+                let victim = processors[(start + i) % processors.Length]
+                if not (obj.ReferenceEquals(victim, processor)) then
+                    found <- victim.Share(processor, (round = rounds - 1))
+                i <- i + 1
+            if isNull found then found <- Scheduler.TakeFrom woken
+            if isNull found then found <- Scheduler.TakeFrom turns
+            round <- round + 1
+        found
 
     override x.QueueTask(task) =
-        if Scheduler.queuesTurn then
-            Scheduler.queuesTurn <- false
+        match Scheduler.current with
+        | null -> woken.Enqueue task
+        | worker when worker.Yields ->
+            worker.Yields <- false
             turns.Enqueue task
-        else
-            woken.Enqueue task
-        x.Grow()
-        work.Release() |> ignore
+        | worker ->
+            match worker.Processor with
+            | null -> woken.Enqueue task
+            | processor -> processor.Add task
+        x.Wake()
 
     override x.TryExecuteTaskInline(task, wasQueued) =
         match Scheduler.current with
@@ -522,23 +647,88 @@ type Scheduler private () =
         | _ -> not wasQueued && x.TryExecuteTask task
 
     override _.GetScheduledTasks() =
-        seq {
-            for item in Seq.append woken turns do
-                match item with
-                | :? Task as task -> yield task
-                | _ -> ()
-        }
+        Seq.concat [ yield woken; yield turns; for processor in processors -> processor.Queue ]
+        |> Seq.choose (function :? Task as task -> Some task | _ -> None)
 
+    // Preemption
+
+    /// Withdraws what the monitor asked of a thread, which has done it or has finished what it ran.
+    member private _.Forgive(worker: Worker) =
+        if worker.Asked = 1 && Interlocked.Exchange(&worker.Asked, 0) = 1 then
+            Interlocked.Decrement(&requests) |> ignore
+
+    /// Gives the processor of a thread to what waits, and returns when the thread has a turn again. The stack of the
+    /// task stays on the thread, so this works at any depth and in any method.
+    member private x.Park(worker: Worker) =
+        x.Forgive worker
+        /// Waits behind the others for a processor, which the given one goes to meanwhile.
+        let leave (pass: Processor -> unit) =
+            let processor = x.Detach worker
+            turns.Enqueue worker
+            match processor with
+            | null -> x.Wake()
+            | processor -> pass processor
+            x.Await worker
+        match worker.Processor with
+        | null -> leave ignore
+        | processor ->
+            let next = if processor.HasWork || not woken.IsEmpty then null else Scheduler.TakeFrom turns
+            match next with
+            // Where another thread is next, the processor goes straight to it, and no thread has to start.
+            | :? Worker as other ->
+                // If the monitor takes the processor first, the other waits a little longer.
+                leave (fun processor -> x.Give(processor, other))
+            | next ->
+                match next with
+                | null -> ()
+                | next -> processor.Queue.Enqueue next
+                if (processor.HasWork || not woken.IsEmpty) && Volatile.Read(&threads) < limit then
+                    leave (fun processor -> x.Employ(processor, false))
+                else processor.Slices <- processor.Slices + 1
+
+    /// Preempts the tasks that keep others from running. It sleeps while no work waits.
+    member private x.Watch() =
+        while true do
+            if not x.Waiting then
+                Volatile.Write(&monitor, 2)
+                Interlocked.MemoryBarrier()
+                if x.Waiting then Volatile.Write(&monitor, 1) else monitorSleeps.WaitOne() |> ignore
+            Thread.Sleep slice
+            for processor in processors do
+                match processor.Owner with
+                | null -> ()
+                | worker when processor.Busy && processor.Slices = processor.Seen && x.Waiting ->
+                    // The same work for a whole slice.
+                    if Interlocked.Exchange(&worker.Asked, 1) = 0 then Interlocked.Increment(&requests) |> ignore
+                    elif Volatile.Read(&threads) < limit
+                         && obj.ReferenceEquals(Interlocked.CompareExchange(&worker.Held, null, processor), processor) then
+                        // It has not yielded since the last look.
+                        processor.Busy <- false
+                        processor.Owner <- null
+                        x.Employ(processor, false)
+                | _ -> ()
+                processor.Seen <- processor.Slices
+
+    member private x.WakeMonitor() =
+        if Interlocked.CompareExchange(&monitor, 1, 0) = 0 then
+            let thread = Thread((fun () -> x.Watch()), 0)
+            thread.IsBackground <- true
+            thread.Start()
+        elif Interlocked.CompareExchange(&monitor, 1, 2) = 2 then monitorSleeps.Set() |> ignore
+
+    /// Waits for a task on the thread, whose processor others have meanwhile.
     member private x.Block(worker: Worker, task: Task) =
-        let outer = worker.Blocked
-        worker.Blocked <- true
-        Interlocked.Increment(&blocked) |> ignore
-        try
-            if x.Waiting then x.Grow()
-            task.Wait()
+        match x.Detach worker with
+        | null -> ()
+        | processor -> x.Retire(processor, null)
+        try task.Wait()
         finally
-            Interlocked.Decrement(&blocked) |> ignore
-            worker.Blocked <- outer
+            match x.TakeIdle() with
+            | null ->
+                woken.Enqueue worker
+                x.Wake()
+            | processor -> x.Give(processor, worker)
+            x.Await worker
 
     /// Whether a task has been asked to yield. Each function asks when it starts.
     static member Preempting = requests <> 0
@@ -555,7 +745,7 @@ type Scheduler private () =
             Task.CompletedTask
         | worker ->
             instance.Forgive worker
-            Scheduler.queuesTurn <- true
+            worker.Yields <- true
             Task.Factory.StartNew((fun () -> ()), CancellationToken.None, TaskCreationOptions.DenyChildAttach, instance)
 
     /// The same, for a function that cannot wait.
@@ -577,14 +767,12 @@ type Scheduler private () =
 
     /// Starts a function as a task of its own.
     static member Start(body: Func<Task<obj>>) : Task<obj> =
-        Scheduler.queuesTurn <- true
         Task.Factory
             .StartNew<Task<obj>>(body, CancellationToken.None, TaskCreationOptions.DenyChildAttach, instance)
             .Unwrap()
 
     /// Starts work of a region as a task of its own.
     static member Start(body: Func<Task>) : Task =
-        Scheduler.queuesTurn <- true
         Task.Factory
             .StartNew<Task>(body, CancellationToken.None, TaskCreationOptions.DenyChildAttach, instance)
             .Unwrap()

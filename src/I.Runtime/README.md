@@ -98,35 +98,53 @@ until it has a value. Only calls that need it pay for it: see the
 
 ## The scheduler
 
-`Scheduler` is a .NET `TaskScheduler` that runs as many threads as there are processors, each with a 256 MB stack,
-because recursion is the only way to repeat. A task that waits is not on any of them.
+`Scheduler` is a .NET `TaskScheduler` with the design of [Go](https://go.dev/src/runtime/proc.go), which the schedulers
+of Tokio and of ZIO share. A thread needs a `Processor` to run i code, and there is one for each processor of the
+computer. Each thread has a 256 MB stack, because recursion is the only way to repeat. A task that waits is on none.
 
-A task that computes would keep its processor for as long as it likes, so the scheduler preempts, as the runtime of
-[Go](https://go.dev/src/runtime/proc.go) does:
+**Finding work.** Each processor has a queue of its own. A task that starts or wakes another adds it there, where no other
+thread gets in the way. The one that was added last runs next, so two tasks that hand values to each other stay on one
+processor. A thread whose queue is empty takes half of the queue of another. When there is new work and a processor is
+idle, one more thread is woken, unless one already looks for work; it wakes the next when it has found some. Two
+queues belong to all processors: `woken` for what a timer or the network has woken, which goes first, so that a task
+that mostly waits is not held up by those that compute; and `turns` for what has been preempted, which goes last. Every
+61st pick reverses that, so that nothing can be kept out.
 
-- A monitor thread sleeps while no work waits. Otherwise it looks every 10 ms for a thread that has run the same task
-  since it last looked, and asks that task to yield.
-- A function that can wait, and a function that can come to call itself, asks `Scheduler.Preempting` where it starts,
-  which is one read of a field. On a naive `fib`, which does nothing else, it costs about 6%.
-- A function that can wait then queues the rest of its task and returns, which gives the thread to the next one.
-- A function that cannot wait has its state on the stack of the thread, so the thread keeps it: it hands its processor
-  to what waits, and sleeps at a gate until its turn comes again. So does a function that can wait inside a call
-  through a delegate that returns no task, or deep in a recursion, which would be slow to set aside. At most 1,000
-  threads sleep this way.
-- A task cannot be asked inside a loop of a region. If it has not yielded by the next look, one more thread is started
-  in its place, as Go hands the processor of a system call to another thread. The extra threads end when they are idle.
+**Changing hands.** A thread that cannot go on hands its processor to another thread, and continues when it is given one
+again. This is the only mechanism for everything that follows.
 
-What waits for a processor is in two queues. The tasks that have been woken go first, so that a task that mostly waits
-is not held up by those that compute. New and preempted tasks take turns in the order in which they arrived, and every
-61st pick takes them first, as Go does with its global queue, so that woken tasks cannot keep them out.
+**Preemption.** A monitor thread sleeps while no work waits. Otherwise it looks every 10 ms for a processor that has run
+the same task since it last looked, and asks that task to yield. A function that can wait, and a function that can come
+to call itself, asks `Scheduler.Preempting` where it starts, which is one read of a field. On a naive `fib`, which does
+nothing else, it costs about 6%.
+
+- A function that can wait queues the rest of its task and returns, which gives the thread to the next one.
+- A function that cannot wait has its state on the stack of the thread, so the thread keeps it, hands over its processor,
+  and sleeps until its turn comes again. So does a function that can wait inside a call through a delegate that returns
+  no task, or deep in a recursion, which would be slow to set aside.
+- A task cannot be asked inside a loop of a region. If it has not yielded by the next look, the monitor takes the
+  processor away and gives it to another thread, as Go does with a system call. The loop then runs beside the others
+  until it ends or enters a function.
+
+The last two hold a thread for each task, so they happen only while there are fewer than 1,000 threads more than
+processors. A thread that has had no processor for two seconds ends.
 
 So a task that computes does not stop the others, however it computes. Measured on an M5 Pro with 15 cores: while 300
-tasks compute in functions that cannot wait, a sleep of 10 ms takes at most 43 ms.
+tasks compute in functions that cannot wait, a sleep of 50 ms takes at most 73 ms.
 
-Each of those tasks holds a thread, and a garbage collection visits the stack of each. With 10 computing tasks this is
-not measurable. With 100 that allocate all the time, the work takes 1.6 times as long as with a thread for each task,
-and with 300, 2.3 times as long. Nearly all of that difference is the garbage collector: with a budget of 256 MB for
-the youngest generation (`DOTNET_GCgen0size`), it is 1.1 and 1.2.
+Each of those tasks holds a thread, and a garbage collection visits the stack of each. With 100 that allocate all the
+time, the work takes 1.4 times as long as with a thread for each task and no preemption; with 10 or 300 there is no
+such difference.
+
+What it costs to start tasks and to hand values between them, in nanoseconds, on the same computer: `start` starts
+10,000 tasks that do nothing and waits for them, `hand over` passes values between two tasks and back, `share` has five
+tasks fill a queue that five others empty, and `tree` starts ten tasks that each start ten, down to 100,000.
+
+| | start | hand over | share | tree |
+|---|---|---|---|---|
+| i | 230 | 1,430 | 435 | 801 |
+| ZIO 2.1.22 on JDK 25 | 315 | 705 | 136 | 50 |
+| Go 1.27.4 | 178 | 158 | 32 | 115 |
 
 ### Coroutines
 
