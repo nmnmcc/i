@@ -33,6 +33,8 @@ The test suite fails if a rule has no examples. Diagnostic identifiers come from
 - Every directory in `examples/` is a project that a newcomer can learn from: an `i.toml` file, a `README.md`, modules
   under `src` that each have one responsibility, and its output in `expected.out`. A test program in `tests/run/` is
   one file with a `.out` file. Set `I_ACCEPT=1` to update expected output, and review the difference.
+- The tests of a package are its modules whose names end with `_test`. Run them with `i test`; `dotnet test` includes
+  them.
 - Each project has a `README.md` that explains it. Keep it true.
 
 ## Licensing

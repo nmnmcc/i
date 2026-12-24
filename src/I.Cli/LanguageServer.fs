@@ -55,7 +55,7 @@ type Server(rpc: JsonRpc) =
             | _ -> source
         match projectOf (Path.GetDirectoryName path) with
         | Some directory ->
-            let project = Project.load directory
+            let project = Project.load true directory
             List.iter Interop.addReference project.References
             let all = List.map current project.Sources
             if all |> List.exists (fun s -> Path.GetFullPath s.Path = path) then all

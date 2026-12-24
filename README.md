@@ -48,7 +48,7 @@ With the .NET 11 SDK alone:
 $ dotnet run --project src/I.Cli -c Release -- run examples/tour
 ```
 
-Run the tests with `dotnet test`.
+Run the tests with `dotnet test`. They include those of the packages, which `i test pkgs/std` runs alone.
 
 ## Documentation
 

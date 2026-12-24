@@ -55,7 +55,11 @@ public static async ValueTask<R> Escape<E, X, R>(Func<Func<E, X>, ValueTask<R>> 
 
 --- i
 // Calls the '#Fail' service of the caller, which does not return.
-raise = [E](error : E) <- (fail : #Fail[E]) { fail.raise(error) }
+raise = [E](error : E) <- (fail : #Fail[E]) {
+	// A call in tail position would leave no trace of where the failure was raised, which a test reports.
+	ended = fail.raise(error)
+	ended
+}
 
 // Runs 'body'. The result is '#Ok' with its value, or '#Error' with what it raised.
 catch = [A, E, N](body : () <- (..N, #Fail[E]) -> A) -> #Ok[A] | #Error[E] {

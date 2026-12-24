@@ -10,6 +10,7 @@ i <command> [options] [<file> | <directory>]
 run      compile into memory and execute
 build    write an assembly that 'dotnet' can run
 publish  write a native executable that runs without .NET
+test     run the tests of a project
 check    type check only
 types    print the type of each top-level definition
 fmt      write source files in their one layout
@@ -46,6 +47,57 @@ the system can, so that a signal that is sent to `i`, such as by a service manag
 
 MSBuild keeps only the first line of each error of a compiler that it runs. So the compiler also writes its errors to
 `obj/diagnostics.txt`, and when a build fails, `i` shows that file. A project and a single file report errors alike.
+
+## Tests
+
+`i test` runs the tests of a project, which are the functions that its test modules export: the files under `src` whose
+names end with `_test`, such as `src/lending_test.i` beside `src/lending.i` [SPEC 5.7]. The other commands leave these
+modules out, except `i check`, which checks them as well.
+
+```i
+(
+	(#Lent) = library/lending,
+	(prepare) = library/tables,
+)
+
+(
+	a_book_is_lent_to_one_member,
+)
+
+a_book_is_lent_to_one_member = () {
+	sql.memory(() {
+		prepare()
+		...
+		testing.equal(testing.raises(() { lending.lend(1, 2, 14) }), #Lent(book = 1, to = "Grace"))
+	})
+}
+```
+
+```console
+$ i test
+failed library/lending_test/a_book_is_lent_to_one_member (0.048s)
+    Expected #Lent(book = 1, to = "Grace"), but got #Lent(book = 1, to = "Ada").
+    at src/lending_test.i(34,16)
+    at src/lending_test.i(20,12)
+    at src/lending_test.i(31,9)
+7 passed, 1 failed (0.070s)
+```
+
+A test is an ordinary function. It says what it needs, and [`std/testing`](../../pkgs/std#testing) gives each test
+services of its own, so all tests run at the same time. A module that is not a test module exports what its tests are
+to reach. What only the package uses can be in a module of its own, from which the public module exports a part, as in
+[`examples/packages`](../../examples/packages).
+
+| Option | Meaning |
+|---|---|
+| `--filter <text>` | run only the tests whose name contains the text |
+| `--verbose` | also report the tests that pass or are skipped |
+| `--timeout <seconds>` | how long a test can run, 60 seconds if it is not given |
+| `--json` | report each test as a line of JSON, and then the totals |
+
+The exit status is 1 if a test fails. The compiler turns the tests into a program that calls `main` of `std/testing`
+with them, as Go generates a `main` for its tests, and MSBuild builds it in `obj/test`. If nothing has changed, only
+the tests run: those of `examples/library` then take 0.6 s in all, and 4.6 s after a change.
 
 ## Layout
 

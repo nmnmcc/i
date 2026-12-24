@@ -18,7 +18,7 @@ let programs =
 
 let private sources (program: string) =
     let path = Support.pathOf program
-    if Directory.Exists path then (Project.load path).Sources
+    if Directory.Exists path then (Project.load false path).Sources
     else [ Project.file path ]
 
 let private expected (program: string) =
@@ -56,6 +56,32 @@ let ``A runtime error names its places`` () =
     Assert.Contains("loop.i(2,", errors)
     Assert.Contains("loop.i(6,", errors)
     Assert.Contains("loop.i(9,", errors)
+
+/// The arguments have places of their own, and the last of them is not that of the call.
+[<Theory>]
+[<InlineData("divide(\n\t\tdouble(1),\n\t\tdouble(0),\n\t)")>]
+[<InlineData("arrays.at(arrays.of(divide), 0)(\n\t\tdouble(1),\n\t\tdouble(0),\n\t)")>]
+[<InlineData("double(1) / {\n\t\tdouble(\n\t\t\t0,\n\t\t)\n\t}")>]
+let ``A call that takes several lines has the place of its first`` (call: string) =
+    let text =
+        "divide = (a : Int, b : Int) -> Int { a / b }\n\ndouble = (n : Int) -> Int { n * 2 }\n\n"
+        + $"main = () {{\n\tresult = {call}\n\tprint(show(result))\n}}\n"
+    let code, _, errors = Support.run (Support.compileValid [] [ Project.script "lines.i" text ])
+    Assert.NotEqual(0, code)
+    Assert.Contains("lines.i(6,", errors)
+    for other in 7..9 do Assert.DoesNotContain($"lines.i({other},", errors)
+
+/// A macro receives its arguments without their places, and they keep them.
+[<Fact>]
+let ``An error in the argument of a macro has its own place`` () =
+    let program (argument: string) =
+        [ Project.script "argument.i" $"main = () {{\n\tprint(@if(\n\t\t1 > 2,\n\t\t\"a\",\n\t\tshow({argument}),\n\t))\n}}\n" ]
+    let code, _, errors = Support.run (Support.compileValid [] (program "arrays.at(arrays.of(1), 4)"))
+    Assert.NotEqual(0, code)
+    Assert.Contains("argument.i(5,17)", errors)
+    match (Assert.Throws<CompileError>(fun () -> Support.compileValid [] (program "strings.length(2)") |> ignore)) :> exn with
+    | CompileError(_, _, Some pos) -> Assert.Equal((5, 22), (pos.Line, pos.Column))
+    | _ -> failwith "Unexpected exception."
 
 /// Debug information names no columns beyond 65535, which one long line can reach.
 [<Fact>]

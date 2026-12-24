@@ -28,6 +28,7 @@ type private BuildArguments =
     | [<AltCommandLine("-o"); Unique>] Output of directory: string
     | [<Unique; Hidden>] Assembly of path: string
     | [<Unique; Hidden>] References of file: string
+    | [<Unique; Hidden>] Tests
     | [<AltCommandLine("-l")>] Language of assembly: string
     | [<Unique>] Release
 
@@ -39,6 +40,7 @@ type private BuildArguments =
             | Output _ -> "The output directory. The default is 'out' for a file and 'bin' for a project."
             | Assembly _ -> "Used by MSBuild: compile the project in the current directory to one assembly."
             | References _ -> "Used by MSBuild: a file that lists the assemblies of '--reference', one on each line."
+            | Tests -> "Used by MSBuild: compile the tests of the project as well."
             | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
             | Release -> "Optimize the program. Runtime errors then name fewer places."
 
@@ -56,6 +58,28 @@ type private PublishArguments =
             | Output _ -> "The output directory. The default is 'publish'."
             | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
 
+type private TestArguments =
+    | [<MainCommand>] Files of directory: string list
+    | [<AltCommandLine("-f"); Unique>] Filter of text: string
+    | [<AltCommandLine("-v"); Unique>] Verbose
+    | [<Unique>] Json
+    | [<Unique>] Timeout of seconds: int
+    | [<AltCommandLine("-r")>] Reference of assembly: string
+    | [<AltCommandLine("-l")>] Language of assembly: string
+    | [<Unique>] Release
+
+    interface IArgParserTemplate with
+        member this.Usage =
+            match this with
+            | Files _ -> "A project directory. The default is the current one."
+            | Filter _ -> "Run only the tests whose name contains the text. A name is as in 'shop/prices_test/discounts'."
+            | Verbose -> "Also report the tests that pass, and those that are skipped."
+            | Json -> "Report each test as a line of JSON, for a program that reads the report."
+            | Timeout _ -> "How long a test can run. The default is 60 seconds."
+            | Reference _ -> "A .NET assembly that the program uses. Repeatable."
+            | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
+            | Release -> "Optimize the program. Runtime errors then name fewer places."
+
 type private FmtArguments =
     | [<MainCommand>] Paths of path: string list
     | [<Unique>] Check
@@ -70,6 +94,7 @@ type private Arguments =
     | [<CliPrefix(CliPrefix.None)>] Run of ParseResults<SourceArguments>
     | [<CliPrefix(CliPrefix.None)>] Build of ParseResults<BuildArguments>
     | [<CliPrefix(CliPrefix.None)>] Publish of ParseResults<PublishArguments>
+    | [<CliPrefix(CliPrefix.None)>] Test of ParseResults<TestArguments>
     | [<CliPrefix(CliPrefix.None)>] Check of ParseResults<SourceArguments>
     | [<CliPrefix(CliPrefix.None)>] Types of ParseResults<SourceArguments>
     | [<CliPrefix(CliPrefix.None)>] Fmt of ParseResults<FmtArguments>
@@ -81,7 +106,8 @@ type private Arguments =
             | Run _ -> "Compile and run a program."
             | Build _ -> "Compile a program to an assembly."
             | Publish _ -> "Compile a program to a native executable, which needs no .NET to run."
-            | Check _ -> "Check a program without generating output."
+            | Test _ -> "Run the tests of a project."
+            | Check _ -> "Check a program, and the tests of a project, without generating output."
             | Types _ -> "Display the type of each top-level definition."
             | Fmt _ -> "Write source files in their one layout."
             | Lsp -> "Serve an editor with the Language Server Protocol."
@@ -89,8 +115,10 @@ type private Arguments =
 type private Command =
     | Running
     | Building of output: string option
-    | Compiling of assembly: string * output: string option
+    | Compiling of tests: bool * assembly: string * output: string option
     | Publishing of output: string option
+    /// The arguments are for 'main' of 'std/testing'.
+    | Testing of arguments: string list
     | Checking
     | ShowingTypes
 
@@ -124,10 +152,26 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
           Languages = a.GetResults <@ PublishArguments.Language @>
           Configuration = Compiler.Release
           Arguments = [||] }
+    | Test a ->
+        { Command =
+            Testing
+                [ match a.TryGetResult <@ TestArguments.Filter @> with
+                  | Some text -> "--filter=" + text
+                  | None -> ()
+                  match a.TryGetResult <@ TestArguments.Timeout @> with
+                  | Some seconds -> $"--timeout={seconds}"
+                  | None -> ()
+                  if a.Contains <@ TestArguments.Verbose @> then "--verbose"
+                  if a.Contains <@ TestArguments.Json @> then "--json" ]
+          Files = a.GetResult(<@ TestArguments.Files @>, [])
+          References = a.GetResults <@ TestArguments.Reference @>
+          Languages = a.GetResults <@ TestArguments.Language @>
+          Configuration = if a.Contains <@ TestArguments.Release @> then Compiler.Release else Compiler.Debug
+          Arguments = [||] }
     | Build a ->
         { Command =
             match a.TryGetResult <@ BuildArguments.Assembly @> with
-            | Some path -> Compiling(path, a.TryGetResult <@ BuildArguments.Output @>)
+            | Some path -> Compiling(a.Contains <@ BuildArguments.Tests @>, path, a.TryGetResult <@ BuildArguments.Output @>)
             | None -> Building(a.TryGetResult <@ BuildArguments.Output @>)
           Files = a.GetResult(<@ BuildArguments.Files @>, [])
           References =
@@ -234,6 +278,9 @@ let private execute (invocation: Invocation) : int =
             | Compiling _ ->
                 eprintfn "error: '--assembly' applies to a project."
                 2
+            | Testing _ ->
+                eprintfn "error: 'i test' runs the tests of a project, which is a directory with an 'i.toml' file."
+                2
             | Publishing output ->
                 let image = compile name invocation.References
                 let work = Directory.CreateTempSubdirectory "i-publish-"
@@ -250,10 +297,16 @@ let private execute (invocation: Invocation) : int =
                 I.Runtime.Runtime.Arguments <- invocation.Arguments
                 unbox (entry.Invoke(null, [| box Array.empty<string> |]))
         | Some directory ->
-            let project = Project.load directory
+            let tests =
+                match invocation.Command with
+                | Testing _
+                | Checking -> true
+                | Compiling(tests, _, _) -> tests
+                | _ -> false
+            let project = Project.load tests directory
             sources <- project.Sources
             match invocation.Command with
-            | Compiling(path, outputDirectory) ->
+            | Compiling(_, path, outputDirectory) ->
                 // MSBuild passes every reference, including those of the project.
                 let image = compile project.Name invocation.References
                 File.WriteAllBytes(path, image)
@@ -267,12 +320,21 @@ let private execute (invocation: Invocation) : int =
                 0
             | Checking
             | ShowingTypes ->
-                let built = Build.referencesFile project
-                if File.Exists built then inspect (List.ofArray (File.ReadAllLines built) @ invocation.References)
-                elif project.Packages.IsEmpty then inspect (project.References @ invocation.References)
-                else
+                let built = [ for tests in [ false; true ] -> Build.referencesFile { project with Tests = tests } ]
+                match List.tryFind File.Exists built with
+                | Some file -> inspect (List.ofArray (File.ReadAllLines file) @ invocation.References)
+                | None when project.Packages.IsEmpty -> inspect (project.References @ invocation.References)
+                | None ->
                     eprintfn "error: Run 'i build' first, to restore the packages of the project."
                     2
+            | Testing _ when not (sources |> List.exists (fun s -> Project.isTest s.Module)) ->
+                printfn "The package '%s' has no tests. A test is a function that a module exports whose name ends with '_test'." project.Name
+                0
+            | Testing arguments ->
+                let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
+                match Build.build project invocation.Configuration "obj/test/bin" with
+                | Ok assembly -> Build.run assembly (Array.ofList arguments)
+                | Error code -> code
             | Building output ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
                 match Build.build project invocation.Configuration (defaultArg output "bin") with
@@ -300,7 +362,7 @@ let private execute (invocation: Invocation) : int =
         let diagnostic = Compiler.render sources rule message pos
         eprintfn "%s" diagnostic
         match invocation.Command with
-        | Compiling _ -> File.WriteAllText(Build.diagnosticsFile ".", diagnostic + "\n")
+        | Compiling(tests, _, _) -> File.WriteAllText(Build.diagnosticsFile tests ".", diagnostic + "\n")
         | _ -> ()
         1
     | :? IOException

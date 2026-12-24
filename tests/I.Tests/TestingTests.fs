@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+/// 'i test', and the tests that the packages and the examples have in test modules.
+module I.Tests.TestingTests
+
+open System
+open System.IO
+open System.Text.Json
+open Xunit
+open I.Compiler
+
+let packages =
+    TheoryData<string>(
+        [| for parent in [ "pkgs"; "examples" ] do
+               for directory in Directory.GetDirectories(Support.pathOf parent) |> Array.sort do
+                   let source = Path.Combine(directory, "src")
+                   if Directory.Exists source && Directory.EnumerateFiles(source, "*_test.i", SearchOption.AllDirectories) |> Seq.isEmpty |> not then
+                       yield $"{parent}/{Path.GetFileName directory}" |])
+
+[<Theory; MemberData(nameof packages)>]
+let ``The tests of a package pass`` (package: string) =
+    let project = Project.load true (Support.pathOf package)
+    let code, output, errors = Support.run (Support.compileValid [] project.Sources)
+    Assert.True((code = 0), output + errors)
+
+/// A project with a test for each way in which one can end, below a directory that is deleted afterward.
+let private tried (use': string -> unit) =
+    let directory = Directory.CreateTempSubdirectory "i-test-command-"
+    try
+        let write (name: string) (text: string) = File.WriteAllText(Path.Combine(directory.FullName, name), text)
+        Directory.CreateDirectory(Path.Combine(directory.FullName, "src")) |> ignore
+        write "i.toml" "name = \"tried\"\n"
+        write "src/parts.i" "(\n\tpart,\n\t#Broken(..),\n)\n\n#Broken = (name = String)\n\npart = (n : Int) -> Int {\n\t@if(n > 2, raise(#Broken(name = \"gear\")), n)\n}\n"
+        write
+            "src/parts_test.i"
+            """(
+	(part) = tried/parts,
+)
+
+(
+	passes,
+	writes_and_fails,
+	panics,
+	does_not_expect_a_failure,
+	waits_for_nobody,
+	waits_for_nobody_in_a_cleanup,
+	is_too_slow,
+	never_returns,
+	is_skipped,
+	has_steps,
+	starts_a_task_that_panics,
+)
+
+--- C#
+public static void Hang() { System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite); }
+
+--- i
+passes = () { testing.equal(part(1), 1) }
+
+writes_and_fails = () {
+	print("a line")
+	testing.equal(
+		part(1),
+		part(2),
+	)
+}
+
+panics = () { testing.equal(arrays.at(arrays.of(1), 7), 1) }
+
+does_not_expect_a_failure = () { testing.equal(part(3), 3) }
+
+waits_for_nobody = () {
+	_ = queues.unbounded[Int]().take()
+	()
+}
+
+waits_for_nobody_in_a_cleanup = () { ensure(() { () }, waits_for_nobody) }
+
+is_too_slow = () { testing.step("the slow part", () { testing.real(() { clock.sleep(60000) }) }) }
+
+never_returns = () { hang() }
+
+is_skipped = () { testing.skip("There is no printer.") }
+
+has_steps = () { testing.each(arrays.of(1, 2, 3), (n) { testing.check(n != 2, "It is two.") }) }
+
+starts_a_task_that_panics = () {
+	_ = tasks.start(() { panic("in the background") })
+	clock.sleep(1000)
+}
+"""
+        use' directory.FullName
+    finally
+        directory.Delete true
+
+let private command (directory: string) (arguments: string list) =
+    let start =
+        Diagnostics.ProcessStartInfo(
+            "dotnet", Path.Combine(AppContext.BaseDirectory, "i.dll") :: "test" :: arguments,
+            WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true)
+    let result = Diagnostics.Process.RunAndCaptureText(start, TimeSpan.FromMinutes 2.0)
+    Assert.False(result.ExitStatus.Canceled, "'i test' did not end within two minutes.\n" + result.StandardOutput)
+    result.ExitStatus.ExitCode, result.StandardOutput, result.StandardError
+
+/// The time of a test is different in every run.
+let private withoutTimes (text: string) = Text.RegularExpressions.Regex.Replace(text, @" \([0-9.]+m?s\)", "")
+
+[<Fact>]
+let ``The command reports every way in which a test can end`` () =
+    tried (fun directory ->
+        let code, output, errors = command directory [ "--timeout"; "1"; "--verbose" ]
+        Assert.Equal((1, ""), (code, errors))
+        let source = Path.Combine("src", "parts_test.i")
+        let expected =
+            $"""passed tried/parts_test/passes
+failed tried/parts_test/writes_and_fails
+    Expected 2, but got 1.
+    at {source}(27,15)
+    It wrote:
+        a line
+failed tried/parts_test/panics
+    Index 7 is out of range.
+    at {source}(33,38)
+failed tried/parts_test/does_not_expect_a_failure
+    #Broken(name = "gear")
+    at {Path.Combine("src", "parts.i")}(9,18)
+    at {source}(35,52)
+failed tried/parts_test/waits_for_nobody
+    Every task waits for another one, so none of them can go on.
+failed tried/parts_test/waits_for_nobody_in_a_cleanup
+    Every task waits for another one, so none of them can go on.
+failed tried/parts_test/is_too_slow
+    It did not end within 1s.
+failed tried/parts_test/is_too_slow/the slow part
+    It did not end within 1s.
+failed tried/parts_test/never_returns
+    It did not end within 1s.
+skipped tried/parts_test/is_skipped
+    There is no printer.
+failed tried/parts_test/has_steps
+    One of its steps failed.
+passed tried/parts_test/has_steps/1
+failed tried/parts_test/has_steps/2
+    It is two.
+    at {source}(50,70)
+passed tried/parts_test/has_steps/3
+failed tried/parts_test/starts_a_task_that_panics
+    in the background
+    at {source}(53,28)
+3 passed, 11 failed, 1 skipped
+"""
+        Assert.Equal(expected.ReplaceLineEndings "\n", withoutTimes output)
+        // What was built is not built again, and the other commands do not see the tests.
+        let code, output, _ = command directory [ "--filter"; "passes" ]
+        Assert.Equal((0, "1 passed\n"), (code, withoutTimes output))
+        let code, output, errors = command directory [ "--filter"; "nothing"; "." ]
+        Assert.Equal((0, "0 passed\n"), (code, withoutTimes output))
+        Assert.Equal("No test has a name that contains 'nothing'.\n", errors)
+        let code, output, _ = command directory [ "--filter"; "has_steps"; "--json" ]
+        Assert.Equal(1, code)
+        let lines = [ for line in output.TrimEnd().Split '\n' -> JsonDocument.Parse(line).RootElement ]
+        let text (name: string) (line: JsonElement) = string (line.GetProperty(name).GetString())
+        Assert.Equal(5, lines.Length)
+        Assert.Equal<string list>(
+            [ "failed"; "passed"; "failed"; "passed" ], [ for line in List.truncate 4 lines -> text "outcome" line ])
+        Assert.Equal("tried/parts_test/has_steps/2", text "test" lines[2])
+        Assert.Equal("It is two.", text "message" lines[2])
+        Assert.Equal(2, lines[4].GetProperty("failed").GetInt32()))
+
+[<Fact>]
+let ``A package without tests says so`` () =
+    let code, output, _ = command (Support.pathOf "examples/packages") []
+    Assert.Equal(0, code)
+    Assert.StartsWith("The package 'packages' has no tests.", output)

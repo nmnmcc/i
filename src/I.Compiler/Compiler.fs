@@ -15,7 +15,7 @@ type private Source = Project.Source
 let private preludeStatements () = Parser.parseFile -1 Check.preludeSource
 
 /// The modules of the standard library, which lies beside the compiler.
-let private standard = lazy (Project.load (Project.bundled "std")).Sources
+let private standard = lazy (Project.load false (Project.bundled "std")).Sources
 
 /// Every package depends on 'std' [3.14]. A project lists it like any dependency; a program that is one file gets it
 /// here.
@@ -25,6 +25,9 @@ let private withStandard (sources: Source list) =
 
 /// The module that runs programs [5.1].
 let private hostModule = "std/host"
+
+/// The module that runs tests [5.7].
+let private testingModule = "std/testing"
 
 /// The compiler is recursive, so run it on a thread with a large stack.
 let onLargeStack (work: unit -> 'a) : 'a =
@@ -142,8 +145,12 @@ let private emit name (configuration: Configuration) (sources: Source list) (c: 
 
 type private Program =
     { Statements: Stmt list
-      /// The names of the entry point and of the function of 'std/host' that runs it, if the program has one [5.1].
-      Entry: (string * string) option
+      /// The name of the entry point, if the program has one [5.1].
+      Entry: string option
+      /// The tests of the package [5.7]: how each is called in a report, its name, and where it is exported.
+      Tests: (string * string * Pos) list
+      /// The name of an export of a library module that runs the program or its tests.
+      Linked: string -> string -> string
       Resolve: TypeX -> TypeX
       /// The files of the program as they are written, each with its module path and the names that its regions call.
       Written: (string * SourceFile * string list) list
@@ -386,6 +393,8 @@ type private Loaded =
       Written: Modules.ModuleSource list
       Library: Modules.LibrarySource list
       DefinesMain: bool
+      /// The tests of the package, each with its module, its name, and where it is exported [5.7].
+      Tests: (string * string * Pos) list
       /// The module with the entry point.
       Root: string }
 
@@ -437,13 +446,27 @@ let private loadModules (sources: Source list) : Loaded =
                 | _ -> false))
     for m in written do
         for import in m.File.Imports do need import.Path
+    let tests =
+        [ for m in written do
+              if Project.isTest m.Module then
+                  for export in m.File.Exports -> m.Module, export.Name, export.Pos
+              else
+                  for import in m.File.Imports do
+                      if Project.isTest import.Path then
+                          raise (CompileError("5.7", $"'{import.Path}' is a test module, which only 'i test' reads.", Some import.Pos)) ]
     // Only a program with an entry point needs what runs it.
-    if definesMain then need hostModule
+    let runs =
+        [ if definesMain || not tests.IsEmpty then yield hostModule, "run"
+          if not tests.IsEmpty then
+              yield testingModule, "main"
+              yield testingModule, "case"
+              yield "std/arrays", "of" ]
+    for path, _ in runs do need path
     let builtins = builtinNames ()
     let pruned =
         Modules.prune
             (isBuiltin builtins)
-            (if definesMain then [ hostModule, "run" ] else [])
+            runs
             written
             [ for m in library ->
                 { Source = m; Calls = calledByRegions (snd files[m.Module]); HasRegions = not (snd files[m.Module]).IsEmpty } ]
@@ -454,6 +477,7 @@ let private loadModules (sources: Source list) : Loaded =
       Written = written
       Library = pruned
       DefinesMain = definesMain
+      Tests = tests
       Root = root }
 
 /// Parses the files of a program, links its modules, compiles their regions, and expands macros. The result is one
@@ -477,49 +501,96 @@ let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
         weave outer expand references regions number previous own visible rename
     let statements, linked = Modules.link weave (loaded.Written @ [ for m in loaded.Library -> m.Source ])
     { Statements = expand statements
-      Entry =
-        (if loaded.DefinesMain then Some(linked[loaded.Root].Rename "main", linked[hostModule].Rename "run")
-         else None)
+      Entry = (if loaded.DefinesMain then Some(linked[loaded.Root].Rename "main") else None)
+      Tests = [ for path, name, pos in loaded.Tests -> $"{path}/{name}", linked[path].Rename name, pos ]
+      Linked = fun path name -> linked[path].Rename name
       Resolve = (match linked.TryFind loaded.Root with Some m -> m.Resolve | None -> id)
       Written = loaded.Parsed
       Root = loaded.Root }
 
 let private unitValue = Expr(builtinPos, Set [])
 
-/// Running a program calls 'std/host.run(main)' [5.1]. The parameter of 'run' states what 'main' can be: what it
-/// returns, and which services it can need.
+/// Checks a function that the library calls with '()'. The last parameter of the function 'library' states which
+/// services it can need. 'shape' tells what it must be.
+let private callable
+    (rule: string)
+    (scope: Env)
+    (algebra: Algebra)
+    (library: string)
+    (host: string)
+    (results: Ty list)
+    (shape: string)
+    (name: string, shown: string, pos: Pos option)
+    =
+    let provided =
+        match algebra.Members scope.Names[library] with
+        | [ FunctionType(_, [ { Input = Con(_, _, parameters) } ]) ] ->
+            match List.last parameters with
+            | FunctionType(_, [ parameter ]) -> parameter.Needs.Services
+            | _ -> invalidOp $"The last parameter of '{library}' is not a function."
+        | _ -> invalidOp $"'{library}' is not a function."
+    let fail message = raise (CompileError(rule, message, pos))
+    let t =
+        match scope.TryName name with
+        | Some t -> t
+        | None -> fail $"'{shown}' is a type. {shape}"
+    let result =
+        match algebra.Members t with
+        | [ FunctionType _ as f ] -> algebra.Apply(f, unitType)
+        | _ -> None
+    match result with
+    | Some(r, need) when need.Variables.IsEmpty && algebra.Fits(r, Union results) ->
+        match need.Services |> List.tryFind (fun (service, _) -> not (List.exists (fst >> (=) service) provided)) with
+        | Some(_, service) ->
+            // The name of a nominal type starts with '#' already.
+            let offered = provided |> List.map (fun (service, _) -> service.Name) |> String.concat ", "
+            fail $"'{shown}' cannot need {algebra.Show service}. {host} provides only {offered}."
+        | None -> ()
+    | _ -> fail $"'{shown}' is of type {algebra.Show t}. {shape}"
+
+let private call pos (f: string) (arguments: Expr list) =
+    Expr(pos, Call(Expr(pos, Var f), Expr(pos, Set(List.map Elem arguments))))
+
+/// What running a program evaluates after its definitions. A program calls 'std/host.run(main)' [5.1]. With the modules
+/// that hold its tests, it runs these instead [5.7]:
+///
+///     run(() { testing.main(arrays.of(testing.case("shop/prices_test/discounts", discounts), ...)) })
 let private entry (program: Program) (scope: Env) (checker: Checker) : Expr =
-    match program.Entry with
-    | None -> unitValue
-    | Some(main, run) ->
-        let position =
-            program.Statements |> List.tryPick (function
-                | Let(p, pattern, _) when List.contains main (Ast.patNames pattern) -> Some p
-                | _ -> None)
-        let algebra = checker.Algebra
-        let host =
-            match algebra.Members scope.Names[run] with
-            | [ FunctionType(_, [ { Input = Con(_, _, [ FunctionType(_, [ parameter ]) ]) } ]) ] -> parameter.Needs.Services
-            | _ -> invalidOp "The parameter of 'std/host.run' is not a function."
-        let t = scope.Names[main]
-        let result =
-            match algebra.Members t with
-            | [ FunctionType _ as f ] -> algebra.Apply(f, unitType)
-            | _ -> None
-        let fail message = raise (CompileError("5.1", message, position))
-        match result with
-        | Some(r, need) when need.Variables.IsEmpty && algebra.Fits(r, Union [ unitType; tInt ]) ->
-            match need.Services |> List.tryFind (fun (service, _) -> not (List.exists (fst >> (=) service) host)) with
-            | Some(_, service) ->
-                // The name of a nominal type starts with '#' already.
-                let offered = host |> List.map (fun (service, _) -> service.Name) |> String.concat ", "
-                fail $"'main' cannot need {algebra.Show service}. The host provides only {offered}."
-            | None -> ()
-        | _ -> fail $"'main' must have the type () -> () or () -> Int, but it is {algebra.Show t}."
-        // The call has the position of 'main', so that a report of an error that 'main' raises in a tail call, which
-        // leaves no frame of its own, points at 'main' rather than at the last definition that ran before it.
-        let at = defaultArg position builtinPos
-        Expr(at, Call(Expr(at, Var run), Expr(at, Set [ Elem(Expr(at, Var main)) ])))
+    let algebra = checker.Algebra
+    let run = lazy program.Linked hostModule "run"
+    let main =
+        match program.Entry with
+        | None -> unitValue
+        | Some main ->
+            let position =
+                program.Statements |> List.tryPick (function
+                    | Let(p, pattern, _) when List.contains main (Ast.patNames pattern) -> Some p
+                    | _ -> None)
+            callable "5.1" scope algebra run.Value "The host" [ unitType; tInt ]
+                "It must be a function of type () -> () or () -> Int." (main, "main", position)
+            // The call has the position of 'main', so that a report of an error that 'main' raises in a tail call,
+            // which leaves no frame of its own, points at 'main' rather than at the last definition that ran before it.
+            let at = defaultArg position builtinPos
+            call at run.Value [ Expr(at, Var main) ]
+    match program.Tests with
+    | [] -> main
+    | tests ->
+        let case = program.Linked testingModule "case"
+        let cases =
+            [ for title, name, pos in tests do
+                  callable "5.7" scope algebra case "A test module" [ unitType ]
+                      "A test module exports only tests, which are functions of type () -> ()."
+                      (name, Seq.last (title.Split '/'), Some pos)
+                  call pos case [ Expr(pos, Lit(LStr title)); Expr(pos, Var name) ] ]
+        let runner = call builtinPos (program.Linked testingModule "main") [ call builtinPos (program.Linked "std/arrays" "of") cases ]
+        let body =
+            { BPos = builtinPos
+              Pat = Pattern(builtinPos, PSet([], false, None))
+              Guard = None
+              Services = []
+              Result = None
+              Body = runner }
+        call builtinPos run.Value [ Expr(builtinPos, Fn([], [ body ])) ]
 
 /// The names that the files of a program bind, import, or define and never use [3.10] [3.14]. A name that a pattern
 /// binds counts as used if it is mentioned as it is written, or after expansion: a macro can drop an argument, and can

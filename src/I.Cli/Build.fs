@@ -12,14 +12,17 @@ open System.Reflection
 open System.Security
 open I.Compiler
 
+/// Where a build keeps its files, below the directory of the project. A build with the tests is another program.
+let private intermediate (tests: bool) = if tests then "obj/test" else "obj"
+
 /// The assemblies that the last build passed to the compiler, one on each line.
 let referencesFile (project: Project.Project) =
-    Path.Combine(project.Directory, "obj", "references.txt")
+    Path.Combine(project.Directory, intermediate project.Tests, "references.txt")
 
 /// Where the compiler that MSBuild runs writes the errors of a program. MSBuild keeps only the first line of each,
 /// so the command line shows this file in place of the output of MSBuild.
-let diagnosticsFile (directory: string) =
-    Path.Combine(directory, "obj", "diagnostics.txt")
+let diagnosticsFile (tests: bool) (directory: string) =
+    Path.Combine(directory, intermediate tests, "diagnostics.txt")
 
 let private generate (project: Project.Project) (output: string) : string =
     let compiler = Assembly.GetExecutingAssembly().Location
@@ -39,11 +42,12 @@ let private generate (project: Project.Project) (output: string) : string =
         [ for source in project.Sources -> source.Path
           yield Path.Combine(project.Directory, Project.FileName) ]
     let input (path: string) = $"""    <ICompile Include="{MSBuild.literal path}" />"""
-    let intermediate =
-        MSBuild.literal (Path.Combine(project.Directory, "obj") + string Path.DirectorySeparatorChar)
+    let files = intermediate project.Tests
+    let directory = MSBuild.literal (Path.GetFullPath(files, project.Directory) + string Path.DirectorySeparatorChar)
     // The command of the compiler names files below the project directory, so no path of the user is in it, which the
     // shell could read as something else.
-    let relative = "obj/$(Configuration)/$(TargetFramework)"
+    let relative = files + "/$(Configuration)/$(TargetFramework)"
+    let tests = if project.Tests then " --tests" else ""
     // Another build of the compiler, with another standard library, must build the program again. The identity of
     // its assemblies is written here, so that the file changes, and the file is an input of the compilation.
     let identity =
@@ -55,8 +59,8 @@ let private generate (project: Project.Project) (output: string) : string =
     $"""<!-- Generated from {Project.FileName}. Changes are overwritten. -->
 <Project>
   <PropertyGroup>
-    <BaseIntermediateOutputPath>{intermediate}</BaseIntermediateOutputPath>
-    <MSBuildProjectExtensionsPath>{intermediate}</MSBuildProjectExtensionsPath>
+    <BaseIntermediateOutputPath>{directory}</BaseIntermediateOutputPath>
+    <MSBuildProjectExtensionsPath>{directory}</MSBuildProjectExtensionsPath>
     <ImportDirectoryBuildProps>false</ImportDirectoryBuildProps>
     <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
     <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
@@ -93,7 +97,7 @@ let private generate (project: Project.Project) (output: string) : string =
       <IReference Include="@(ReferenceCopyLocalPaths)" Condition="'%%(Extension)' == '.dll'" />
     </ItemGroup>
     <WriteLinesToFile File="$(BaseIntermediateOutputPath)references.txt" Lines="@(IReference->'%%(FullPath)')" Overwrite="true" />
-    <Exec Command="dotnet &quot;{MSBuild.literal compiler}&quot; build $(IOptions) --assembly &quot;{relative}/{project.Name}.dll&quot; -o &quot;{relative}/generated&quot; --references obj/references.txt"
+    <Exec Command="dotnet &quot;{MSBuild.literal compiler}&quot; build $(IOptions){tests} --assembly &quot;{relative}/{project.Name}.dll&quot; -o &quot;{relative}/generated&quot; --references {files}/references.txt"
           WorkingDirectory="{MSBuild.literal project.Directory}" />
   </Target>
   <!-- The compiler writes the assemblies that it generates beside the program. MSBuild copies them to the output
@@ -115,12 +119,12 @@ let private dotnet (start: ProcessStartInfo -> 'a) (arguments: string list) : 'a
 /// Builds the project into a directory. Returns the path of the assembly, or the exit code of a failed build.
 let build (project: Project.Project) (configuration: Compiler.Configuration) (output: string) : Result<string, int> =
     let output = Path.GetFullPath(output, project.Directory)
-    let intermediate = Path.Combine(project.Directory, "obj")
-    Directory.CreateDirectory intermediate |> ignore
-    let file = Path.Combine(intermediate, project.Name + ".iproj")
+    let directory = Path.Combine(project.Directory, intermediate project.Tests)
+    Directory.CreateDirectory directory |> ignore
+    let file = Path.Combine(directory, project.Name + ".iproj")
     let content = generate project output
     if not (File.Exists file) || File.ReadAllText file <> content then File.WriteAllText(file, content)
-    let diagnostics = diagnosticsFile project.Directory
+    let diagnostics = diagnosticsFile project.Tests project.Directory
     File.Delete diagnostics
     let result =
         [ "msbuild"; file; "-restore"; "-nologo"; "-verbosity:quiet"; "-tl:off"; $"-p:Configuration={configuration}" ]

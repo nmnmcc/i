@@ -282,7 +282,8 @@ its modules with yours:
 ```
 
 The last expression calls `main` through [`std/host`](../../pkgs/std/src/host.i), an ordinary module whose signature says
-which services `main` can need. That is the whole entry point.
+which services `main` can need. That is the whole entry point. If the sources include test modules, the last expression
+instead calls `main` of [`std/testing`](../../pkgs/std/src/testing.i) with every test.
 
 A module imports what [`std/prelude`](../../pkgs/std/src/prelude.i) imports without writing it. The front end adds only the
 items that the module mentions, and then [`Modules.prune`](Modules.fs) leaves out of every dependency the functions that

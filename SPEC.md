@@ -806,7 +806,8 @@ a task that nothing waits for (Section 5.6). Before the program terminates, the 
 other tasks are cancelled, and the cleanups of both MUST run (Section 5.5). A failure that is raised meanwhile
 MUST NOT replace the panic, and a further panic MUST be reported as well.
 
-`std/server` is the one exception: a request whose handler panics is answered with status 500, and the server continues.
+There are two exceptions, which let the rest of a program go on. A request whose handler panics is answered by
+`std/server` with status 500. A test that panics has failed (Section 5.7).
 
 ### 5.4.  Coroutines
 
@@ -886,6 +887,25 @@ acquire : [A, N, M](() <- (..N) -> A, (A) <- (..M, #Fail[Never]) -> ()) <- (..N,
   sleeps, the program MUST stop with a panic after the cleanups. A task that waits for anything but the clock and the
   other tasks of `body` can go on at any time.
 - A function that .NET calls through a delegate that returns no task holds its thread until it returns.
+
+### 5.7.  Tests
+
+A **test module** is a module whose name ends with `_test`. It is a part of its package only when the package is checked
+or its tests are run, and never when another package depends on it. A module that is not a test module MUST NOT import
+one.
+
+A test module exports only **tests**. A test is a function that accepts `()` and returns `()`, and that needs only the
+services that the last parameter of `case` of `std/testing` lists. Running the tests of a package evaluates its
+definitions in order. Instead of calling `main` (Section 5.1), it then calls `main` of `std/testing` with every test,
+in the order of the modules by their paths, and of the exports in each.
+
+- A test has **failed** when it raises a failure (Section 5.5) or panics (Section 5.3), or when a step of it has. The
+  other tests MUST run in either case. The exit status is 1 if a test has failed, and otherwise 0.
+- Tests run at the same time, and MUST be reported in their order. Their services are not shared: `#Clock` is a
+  virtual clock (Section 5.6) that starts with the year 2000, `#Random` gives the same numbers in every run, `#Files`
+  has no files, `#Process` has no arguments and no variables, and what a test writes to `#Console` and `#Log` is shown
+  if it fails.
+- `real(body)` calls `body` with the services that `main` receives.
 
 ## 6.  Interoperation with .NET
 

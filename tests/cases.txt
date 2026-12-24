@@ -1271,6 +1271,64 @@ main = () {
 greet = () <- (name : #State[String]) -> String { "hello " <> name.get() }
 
 welcome : () -> Array[String] = () { tasks.replicate(2, greet) }
+== 5.7 ok The exports of a test module are tests, which run instead of the program
+//module app/main
+(
+	(double) = app/numbers,
+)
+main = () { panic(show(double(1))) }
+//module app/numbers
+(
+	double,
+)
+double = (n : Int) -> Int { n * 2 }
+//module app/numbers_test
+(
+	(double) = app/numbers,
+)
+(
+	doubles_a_number,
+	each_test_has_its_own_world,
+	reaches_the_real_world,
+)
+doubles_a_number = () { testing.equal(double(2), 4) }
+each_test_has_its_own_world = () {
+	print("not shown")
+	clock.sleep(86400000)
+	files.write("a.txt", "a")
+	testing.equal(time.format(time.now(), "yyyy-MM-dd"), "2000-01-02")
+	testing.step("a failure is a value", () { testing.equal(testing.raises(() { raise(7) }), 7) })
+}
+reaches_the_real_world = () { testing.check(testing.real(clock.now) > clock.now(), "The clock is behind.") }
+== 5.7 err A test module exports something else
+//module app/numbers_test
+(
+	limit,
+)
+limit = 3
+== 5.7 err A test has a parameter
+//module app/numbers_test
+(
+	doubles,
+)
+doubles = (n : Int) { testing.equal(n + n, n * 2) }
+== 5.7 err A test needs a service that no test receives
+//module app/numbers_test
+(
+	serves,
+)
+serves = () { server.listen((_ : #Request) { http.empty() }, 0) }
+== 5.7 err A module of the program imports a test module
+//module app/main
+(
+	(helps) = app/numbers_test,
+)
+main = () { helps() }
+//module app/numbers_test
+(
+	helps,
+)
+helps = () { () }
 == 6.1 ok .NET is reached through a region
 --- C#
 public static long Twice(long x) => x * 2;

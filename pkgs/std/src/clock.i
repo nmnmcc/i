@@ -94,7 +94,8 @@ private sealed class Time
             owner.Cancel();
             if (!bubble.IsIdle) return;
         }
-        // The tasks wait in a cleanup, which nothing can end.
+        // The tasks wait in a cleanup, which nothing can end. A test then fails, and any other program stops.
+        if (owner.Abandon(Deadlock())) return;
         Runtime.Report(Deadlock());
         Environment.Exit(134);
     }

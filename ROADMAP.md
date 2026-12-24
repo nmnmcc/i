@@ -22,7 +22,7 @@ their types: everything is data and functions.
 ## Done
 
 The language with types as sets, inferred needs, macros, and foreign C# and F# regions; `i run`, `build`, `publish`,
-`check`, `types`, `fmt`, and `lsp`; and `std` with effects, data, concurrency, HTTP on both sides, and SQLite with
+`test`, `check`, `types`, `fmt`, and `lsp`; and `std` with effects, data, concurrency, HTTP on both sides, and SQLite with
 typed queries.
 
 Waiting costs no thread, and computing does not stop others (Section 5.6 of the specification). The functions that can
@@ -32,21 +32,22 @@ program takes 41 MB. Resources and tasks live in scopes, as those of ZIO and Eff
 the program after the cleanups. `queues.select` waits for several queues, and `clock.virtual` tests all of it without
 waiting.
 
+A test is a function that a module exports whose name ends with `_test`. `i test` runs all of them at the same time,
+each with services of its own, and reports failures with their places. A service that no test receives is a compile
+error.
+
 ## Next
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones.
 
-### 1. Tests are part of the toolchain
+### 1. Tests find what nobody thought of
 
-`i test`, with the features of Go's `testing` and of `@effect/vitest`:
+What `i test` does not have yet of Go's `testing` and of `@effect/vitest`:
 
-- A test is a value of `std/testing`, and the runner finds it by its type. Groups, tables, and shared resources are
-  functions; a layer replaces hooks such as `beforeEach`.
-- A test says what it needs, and a test double that is missing is a compile error. Tests get a virtual clock, a seeded
-  random source, and a captured console unless they ask for the real ones.
-- A failed assertion raises a failure, so that the other tests run. Today `testing.equal` panics, which stops all.
-- Property tests that generate values from schemas and shrink failures; snapshots; benchmarks; coverage; filtering;
-  timeouts; cached results; watch mode; and `--json` output for editors and agents.
+- Property tests that generate values from schemas and shrink failures, and snapshots.
+- Benchmarks and coverage.
+- Results that are kept until what a test depends on changes, and a watch mode. For these, a change must compile faster:
+  `i check examples/library` takes 3.8 s.
 
 ### 2. The editor knows every name
 
@@ -95,7 +96,8 @@ of handlers to a server, and each client is a layer:
   starts a fiber for each side, takes 1.7 and 2.7 µs for `raceFirst`; Go 1.27.4, which starts none, 35 and 124 ns.
 - `tasks.timeout` takes 3.6 µs around a task that ends at once, and 7.8 µs around one that waits (ZIO: 2.5 and 3.9),
   because the clock is waited for by a task, which has to be cancelled.
-- Only `clock.virtual` notices that all tasks wait for each other. Without it, such a program does not end.
+- Only `clock.virtual` notices that all tasks wait for each other. Without it, such a program does not end and does not
+  say why. Go reports such a deadlock.
 - A program that starts very many small tasks spends most of its time in garbage collection: with 64 MB for the youngest
   generation (`DOTNET_GCgen0size=0x4000000`), 100,000 tasks in a tree take 135 ns each instead of 504.
 - A task that is started in a scope and joined takes 2.4 µs, ten times as long as one of `tasks.map`: its handle consists
@@ -106,6 +108,7 @@ of handlers to a server, and each client is a layer:
   dearly: 1 GiB over the loopback takes about 1 s each way, and twice the processor time of calls that hold their
   threads. Go avoids this because its scheduler waits for the network itself.
 - `i run` checks and compiles the whole program each time: `tests/run/control.i` takes 1.3 s.
+- A recursion that never ends is reported after 6 s, because .NET unwinds and lists the millions of calls that the stack
+  of 256 MB holds.
 - A native executable is larger than it need be: 4.5 MB for one line of output and 7.8 MB for
   `tests/run/database.i`, in part for the code of each place that can wait.
-- A program whose tasks all wait for each other does not end and does not say why. Go reports such a deadlock.

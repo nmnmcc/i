@@ -14,10 +14,9 @@ open I.Compiler
 
 /// The modules of the standard library with the names that they export.
 let private modules =
-    [ for file in Directory.GetFiles(Support.pathOf "pkgs/std/src", "*.i") ->
-        let name = Path.GetFileNameWithoutExtension file |> string
-        let text, _ = Regions.split name (File.ReadAllText file)
-        name, (Parser.parseModule 0 text).Exports ]
+    [ for source in (Project.load false (Support.pathOf "pkgs/std")).Sources ->
+        let text, _ = Regions.split source.Path source.Text
+        source.Module.Substring 4, (Parser.parseModule 0 text).Exports ]
 
 /// A program that refers to every export of the standard library, so that the compiler checks and compiles all of
 /// it.
@@ -142,7 +141,7 @@ main = () {
 [<Fact>]
 let ``The standard library checks as a project of its own`` () =
     Support.register ()
-    Compiler.check [] (Project.load (Support.pathOf "pkgs/std")).Sources |> ignore
+    Compiler.check [] (Project.load true (Support.pathOf "pkgs/std")).Sources |> ignore
 
 [<Fact>]
 let ``A server bounds what it does at the same time`` () =
@@ -245,10 +244,10 @@ main = () {
 
 /// The functions in tail position have places too, though a predefined function such as 'panic' is what ends them.
 [<Fact>]
-let ``A failed assertion names the places that led to it`` () =
+let ``A panic names the places that led to it`` () =
     let program =
         """
-check = (n : Int) { testing.equal(n, 2) }
+check = (n : Int) { @if(n == 2, (), panic("It is not two.")) }
 
 main = () {
 	check(1)
@@ -350,11 +349,13 @@ main = () {
     Assert.Equal<string list>([ "#False()"; "#None()"; "released"; "stopped" ], output.TrimEnd().Split '\n' |> Array.sort |> List.ofArray)
 
 /// Nothing can end a cleanup, so the program does not wait for it.
-[<Fact>]
-let ``A cleanup that waits forever ends a program with a virtual clock`` () =
+[<Theory>]
+[<InlineData("stuck()")>]
+[<InlineData("_ = tasks.both(stuck, () { () }); ()")>]
+let ``A cleanup that waits forever ends a program with a virtual clock`` (main: string) =
     let program =
-        """
-main = () {
+        $"main = () {{ {main} }}\n" + """
+stuck = () {
 	clock.virtual(0, () {
 		queue = queues.unbounded[Int]()
 		_ = ensure(() { queue.take() }, () {

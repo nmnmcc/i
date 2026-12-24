@@ -38,6 +38,9 @@ let file (path: string) : Source =
 let packageOf (path: string) =
     if path = "" then "" else path.Substring(0, path.IndexOf '/')
 
+/// Whether a module holds tests of its package [5.7]. 'i test', 'i check', and the language server read these modules.
+let isTest (path: string) = path.EndsWith("_test", StringComparison.Ordinal)
+
 /// The directory of a package that comes with the toolchain. These lie beside the compiler.
 let bundled (name: string) =
     let compiler = Reflection.Assembly.GetExecutingAssembly().Location
@@ -54,6 +57,8 @@ type Project =
       Directory: string
       /// The modules of this package first, then those of its dependencies.
       Sources: Source list
+      /// The sources include the tests of this package [5.7].
+      Tests: bool
       /// Assemblies that are listed under 'references'.
       References: string list
       /// NuGet packages and their versions, from this package and its dependencies.
@@ -82,8 +87,9 @@ let private text (path: string) (what: string) (value: obj) =
     | :? string as s -> s
     | _ -> error path $"{what} must be a string."
 
-/// Loads a project and, transitively, the projects that it depends on. Every package depends on 'std' [3.14].
-let load (directory: string) : Project =
+/// Loads a project, with its tests or without them, and, transitively, the projects that it depends on. Every package
+/// depends on 'std' [3.14].
+let load (tests: bool) (directory: string) : Project =
     let loaded = Collections.Generic.Dictionary<string, string>()
     let sources = Collections.Generic.List<Source>()
     let references = Collections.Generic.List<string>()
@@ -119,10 +125,13 @@ let load (directory: string) : Project =
             if files.Length = 0 then error path "The 'src' directory has no '.i' files."
             for found in files |> Array.sortWith (fun a b -> String.CompareOrdinal(a, b)) do
                 let relative = Path.GetRelativePath(root, found).Replace('\\', '/')
-                sources.Add
-                    { file found with
-                        Module = $"{name}/{relative.Substring(0, relative.Length - 2)}"
-                        Packages = name :: List.map fst dependencies }
+                let modulePath = $"{name}/{relative.Substring(0, relative.Length - 2)}"
+                // The tests of a dependency are its own business.
+                if not (isTest modulePath) || tests && expected.IsNone then
+                    sources.Add
+                        { file found with
+                            Module = modulePath
+                            Packages = name :: List.map fst dependencies }
             match toml.TryGetValue "references" with
             | true, (:? TomlTable as t) ->
                 match t.TryGetValue "assemblies" with
@@ -140,5 +149,6 @@ let load (directory: string) : Project =
     { Name = (loaded |> Seq.find (fun p -> p.Value = root)).Key
       Directory = root
       Sources = List.ofSeq sources
+      Tests = tests
       References = List.ofSeq references
       Packages = packages |> Seq.distinct |> List.ofSeq }

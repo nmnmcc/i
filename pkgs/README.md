@@ -13,4 +13,5 @@ language name `std` [SPEC 3.14, 5.1]: every package depends on it and imports wh
 `std/host` runs `main`.
 
 Check a package by itself with `i check pkgs/std`. It reports every error that a program could run into, including
-names that are never used.
+names that are never used. Run its tests, which are the modules whose names end with `_test`, with `i test pkgs/std`.
+The build leaves the tests out of the toolchain.

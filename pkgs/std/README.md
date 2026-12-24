@@ -20,7 +20,7 @@ The compiler infers this, so you write it only when you write the whole type of 
 services of the real world, which [`host`](src/host.i) provides. Any other caller can provide something else:
 
 ```
-test_greeting = () {
+greets_by_name = () {
 	result = console.capture("", () { greet("i") }) // no console is touched
 	testing.equal(result.output, "Hello, i!\n")
 }
@@ -367,10 +367,47 @@ A failure is `SqlError`: `#Busy`, `#Violation` of a constraint, `#Mismatch` of a
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |
 | [`coroutines`](src/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |
 | [`syntax`](src/syntax.i) | syntax for macros | `syntax.labeled`, `syntax.fresh` |
-| [`testing`](src/testing.i) | assertions | `testing.equal` |
+| [`testing`](src/testing.i) | tests, and what they say about values | `testing.equal`, `testing.step` |
 
 [`prelude.i`](src/prelude.i) is the list of what every module imports without writing it. A module that defines or
 imports a name hides the one of the library (Section 3.14 of the [specification](../../SPEC.md)).
+
+## Testing
+
+A function that a module exports whose name ends with `_test` is a test, and
+[`i test`](../../src/I.Cli/README.md#tests) runs it. A test that returns has passed. A failure that it raises, such as
+that of an assertion, or a panic ends it, and the others go on.
+
+```
+overdue_books = () {
+	stocked(() {
+		_ = lending.lend(1, 1, 14)
+		testing.each(arrays.of((day = 14, overdue = 0), (day = 15, overdue = 1)), (row) {
+			time.sleep(time.between(time.now(), time.add(start, time.days(row.day))))
+			testing.equal(arrays.length(lending.overdue()), row.overdue)
+		})
+	})
+}
+```
+
+There are no hooks that run before or after tests, and no groups to declare. A function such as `stocked` makes what a
+test needs, calls the rest of the test, and releases it.
+
+| Function | Meaning |
+|---|---|
+| `equal(actual, expected)`, `not_equal` | compares by `==` |
+| `check(condition, message)`, `fail(message)` | states a condition, or fails |
+| `raises(body)` | the failure that `body` raises, as a value to compare |
+| `step(name, body)` | a part with a name of its own; if it fails, the test has failed, and the next part still runs |
+| `each(rows, body)` | a step for each row of a table |
+| `skip(reason)` | ends a test that cannot run here |
+| `real(body)` | runs a part with the services of the real world |
+
+Each test has a world of its own: a virtual clock that starts with the year 2000 and passes only while all tasks of the
+test wait, so that waiting for a day takes no time; random numbers that are the same in every run; files in memory, of
+which there are none; and a console and a log that are shown if the test fails. A test that needs anything else, such as
+a database, provides it, and one that does not is an error of the compiler. If all tasks of a test wait for each other,
+it fails at once and says so.
 
 ## Conventions
 

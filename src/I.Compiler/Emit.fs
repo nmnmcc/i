@@ -316,6 +316,12 @@ type private Emitter
                 il.MarkSequencePoint(document, pos.Line, column, pos.Line, column + 1)
         | None -> ()
 
+    /// Marks the position of a call whose arguments are on the stack. The JIT relates machine code to places where the
+    /// stack is empty and to 'nop' instructions, so without one, a call would have the position of its last argument.
+    let markCall (ctx: Ctx) (pos: Pos) =
+        mark ctx pos
+        ctx.IL.Emit OpCodes.Nop
+
     /// Waits for the task on the stack.
     let await (il: ILGenerator) = il.Emit(OpCodes.Call, awaiter task)
 
@@ -893,7 +899,7 @@ type private Emitter
                 match item with
                 | Elem a -> value a
                 | _ -> failwith "An operator takes positional arguments."
-            mark ctx pos
+            markCall ctx pos
             il.Emit(OpCodes.Call, op operators[o])
             finish ()
         | Call(Expr(_, Fn([], branches)), argument) -> x.EmitMatch(ctx, tail, branches, argument)
@@ -931,7 +937,7 @@ type private Emitter
         let finish () = if tail then il.Emit OpCodes.Ret
         /// Calls a method that gives a task, and waits for it.
         let call (opcode: OpCode) (method': MethodInfo) =
-            mark ctx pos
+            markCall ctx pos
             il.Emit(opcode, method')
             awaitIn ctx
             if not tail then force ctx
@@ -942,7 +948,7 @@ type private Emitter
         /// A tail call that can come back is made in place of the frame of a method that cannot wait either; others
         /// keep the frame, so that an error names the places that led to it.
         let run (method': MethodBuilder) =
-            mark ctx pos
+            markCall ctx pos
             if tail && not ctx.Async && reaches method' ctx.Ancestors then
                 il.Emit OpCodes.Tailcall
                 il.Emit(OpCodes.Call, method')
@@ -1031,7 +1037,7 @@ type private Emitter
         | Some { Known = Some Panics }, Some [| message |] ->
             value message
             il.Emit(OpCodes.Castclass, typeof<string>)
-            mark ctx pos
+            markCall ctx pos
             il.Emit(OpCodes.Call, Member.method' typeof<Operations> "Panic")
             finish ()
         | Some { Known = Some Positions }, Some elements ->

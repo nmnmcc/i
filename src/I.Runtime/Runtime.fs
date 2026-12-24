@@ -448,14 +448,20 @@ and Fiber(body: Func<Task>) =
         else task.GetAwaiter().UnsafeOnCompleted(fun () -> x.End task)
 
     member private x.End(task: Task) =
-        Volatile.Write(&x.outcome, task)
-        match bubble with
-        | null -> ()
-        | bubble -> bubble.Change(x, 0)
-        Interlocked.MemoryBarrier()
-        match Volatile.Read(&x.ending) with
-        | null -> ()
-        | ending -> ending.TrySetFromTask task |> ignore
+        if isNull (Interlocked.CompareExchange(&x.outcome, task, null)) then
+            match bubble with
+            | null -> ()
+            | bubble -> bubble.Change(x, 0)
+            match Volatile.Read(&x.ending) with
+            | null -> ()
+            | ending -> ending.TrySetFromTask task |> ignore
+
+    /// Ends the task for who waits for 'Ended', although its code waits for something that will never happen. The result
+    /// is false if nobody does.
+    member x.Abandon(error: exn) : bool =
+        let awaited = not (isNull (Volatile.Read(&x.ending)))
+        if awaited then x.End(Task.FromException error)
+        awaited
 
     /// Completes when the body has, with its failure if it has one.
     member x.Ended : Task =
@@ -1531,28 +1537,37 @@ type Runtime private () =
 
     /// The places in i source files at which an exception passed, innermost first. A Native AOT program has no source
     /// positions at run time, so its places are the names of functions.
-    static member private Places(error: exn) : string list =
-        let places =
-            [ for frame in StackTrace(error, true).GetFrames() do
-                  match frame.GetFileName() with
-                  | null when not Runtime.HasSourcePositions -> yield! Option.toList (Runtime.Function frame)
-                  | null -> ()
-                  | file when file.EndsWith(".i", StringComparison.Ordinal) ->
-                      let relative = Path.GetRelativePath(Environment.CurrentDirectory, file)
-                      let shown = if relative.StartsWith("..", StringComparison.Ordinal) then file else relative
-                      yield $"{shown}({frame.GetFileLineNumber()},{frame.GetFileColumnNumber()})"
-                  | _ -> () ]
-        // A recursion repeats one place many times.
-        places |> List.fold (fun kept place -> if List.tryHead kept = Some place then kept else place :: kept) [] |> List.rev
+    static member Places(error: exn) : string[] =
+        let here = Environment.CurrentDirectory
+        let place (frame: StackFrame) =
+            match frame.GetFileName() with
+            | null when not Runtime.HasSourcePositions -> Runtime.Function frame
+            | null -> None
+            | file when file.EndsWith(".i", StringComparison.Ordinal) ->
+                let relative = Path.GetRelativePath(here, file)
+                let shown = if relative.StartsWith("..", StringComparison.Ordinal) then file else relative
+                Some $"{shown}({frame.GetFileLineNumber()},{frame.GetFileColumnNumber()})"
+            | _ -> None
+        // A recursion repeats one place, which can be millions of times.
+        let repeats (frame: StackFrame, previous: StackFrame) =
+            frame.GetILOffset() = previous.GetILOffset() && frame.GetNativeOffset() = previous.GetNativeOffset()
+        let frames = StackTrace(error, true).GetFrames()
+        [| for i in 0 .. frames.Length - 1 do
+               if i = 0 || not (repeats (frames[i], frames[i - 1])) then yield! Option.toArray (place frames[i]) |]
+        |> Array.fold (fun kept place -> if List.tryHead kept = Some place then kept else place :: kept) []
+        |> List.rev
+        |> Array.ofList
+
+    /// What an error that stops a program says.
+    static member Message(error: exn) : string =
+        match error with
+        | :? InsufficientExecutionStackException -> "The recursion is too deep."
+        | e -> e.Message
 
     static member Report(error: exn) =
-        let message =
-            match error with
-            | :? InsufficientExecutionStackException -> "The recursion is too deep."
-            | e -> e.Message
-        eprintfn "Unhandled error: %s" message
+        eprintfn "Unhandled error: %s" (Runtime.Message error)
         let places = Runtime.Places error
-        for place in List.truncate 10 places do eprintfn "    at %s" place
+        for place in Array.truncate 10 places do eprintfn "    at %s" place
         if places.Length > 10 then eprintfn "    ... and %d more places" (places.Length - 10)
 
     /// Whether an exception stops the program: it is neither a failure nor the end of a cancelled task.

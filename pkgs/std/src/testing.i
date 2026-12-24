@@ -1,12 +1,54 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Assertions, for tests. A failed assertion stops the program with a message and the place of the call.
+// Tests. A test is a function that a module whose name ends with '_test' exports, and 'i test' runs all of them:
+//
+//     (
+//         (total) = shop/prices,
+//     )
+//
+//     (
+//         an_empty_cart_is_free,
+//         discounts,
+//     )
+//
+//     an_empty_cart_is_free = () { testing.equal(total(arrays.of()), 0) }
+//
+//     discounts = () {
+//         testing.each(arrays.of((10, 100), (20, 190), (50, 450)), (count, price) {
+//             testing.equal(total(arrays.init(count, (_ : Int) { 10 })), price)
+//         })
+//     }
+//
+// A test that returns has passed. It fails when it raises a failure, as the assertions here do, or when it panics. The
+// others run in either case, all at the same time.
+//
+// A test says what it needs, as every function does, and gets a world of its own: a virtual clock that starts with the
+// year 2000, numbers that are the same in every run, no files, and a console whose output is shown only if the test
+// fails. 'real' reaches the real world.
 
 (
-	(show) = std/core,
-	(catch) = std/failures,
+	std/arrays,
+	(#Clock) = std/clock,
+	(#Console, print) = std/console,
+	(if, show) = std/core,
+	(catch, raise) = std/failures,
+	(#Files) = std/files,
+	(#Network) = std/host,
+	std/json,
+	(#Cons, #Nil, List, to_array) = std/lists,
+	(#Log) = std/log,
+	(#Map) = std/maps,
+	(#None, #Some, Option) = std/options,
+	(#Process) = std/process,
+	std/queues,
+	(#Random) = std/random,
 	(#Error, #Ok) = std/results,
+	std/scopes,
+	(cell) = std/states,
+	std/strings,
+	std/tasks,
+	std/time,
 )
 
 (
@@ -15,30 +57,412 @@
 	check,
 	fail,
 	raises,
+	#Test,
+	step,
+	each,
+	skip,
+	real,
+	#Case,
+	case,
+	main,
 )
 
+--- C#
+using System;
+using System.Linq;
+using System.Runtime.ExceptionServices;
+using System.Threading.Tasks;
+using I.Runtime;
+
+private sealed class Ended(object tag, object value, bool skips)
+    : FailureException("A test raised a failure after it had ended.")
+{
+    public readonly object Tag = tag;
+    public readonly object Value = value;
+    public readonly bool Skips = skips;
+}
+
+// Runs a test as a task, because a panic cancels the task in which it happens, and tells how it has ended. 'body'
+// receives what raises a failure and what skips the test. A 'limit' of 0 milliseconds is none.
+public static async ValueTask<R> Attempt<E, X, Y, R>(
+    long limit,
+    Func<Func<E, X>, Func<string, Y>, ValueTask> body,
+    Func<ValueTask<R>> passed,
+    Func<string, ValueTask<R>> skipped,
+    Func<string, Func<string[]>, ValueTask<R>> failed,
+    Func<ValueTask<R>> late)
+{
+    var tag = new object();
+    var fiber = new Fiber(async () => await body(
+        value => throw new Ended(tag, value, false),
+        reason => throw new Ended(tag, reason, true)));
+    Task ending;
+    using (Fiber.Cancellation.Register(fiber.Cancel))
+    {
+        fiber.Start();
+        ending = fiber.Ended;
+        if (limit > 0 && await Task.WhenAny(ending, Task.Delay(TimeSpan.FromMilliseconds(limit))) != ending)
+        {
+            fiber.Cancel();
+            // A function of .NET that does not return cannot be cancelled. The other tests do not wait for it.
+            await Task.WhenAny(ending, Task.Delay(5000));
+            return await late();
+        }
+        await Bubble.Idle(Bubble.Current, ending).ConfigureAwait(
+            ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
+    }
+    var error = ending.Exception?.InnerException;
+    if (error == null)
+    {
+        // Who cancels the test does not want to know.
+        await ending;
+        return await passed();
+    }
+    // Finding the places takes longer than most tests, so it is left to the report.
+    string[] Places() => Runtime.Places(error);
+    if (error is Ended ended && ReferenceEquals(ended.Tag, tag))
+        return ended.Skips
+            ? await skipped((string)ended.Value)
+            : await failed(ended.Value as string ?? Runtime.Show(ended.Value), Places);
+    if (!Runtime.IsPanic(error)) ExceptionDispatchInfo.Throw(error);
+    return await failed(Runtime.Message(error), Places);
+}
+
+--- i
 // The two values are equal by '=='.
-equal = [A](actual : A, expected : A) -> () {
+equal = [A](actual : A, expected : A) <- (_ : #Fail[String]) -> () {
 	actual == expected |> (#True()) { () } & (#False()) {
-		panic("Expected " <> show(expected) <> ", but got " <> show(actual) <> ".")
+		raise("Expected " <> show(expected) <> ", but got " <> show(actual) <> ".")
 	}
 }
 
-not_equal = [A](actual : A, unwanted : A) -> () {
-	actual != unwanted |> (#True()) { () } & (#False()) { panic("Did not expect " <> show(actual) <> ".") }
+not_equal = [A](actual : A, unwanted : A) <- (_ : #Fail[String]) -> () {
+	actual != unwanted |> (#True()) { () } & (#False()) { raise("Did not expect " <> show(actual) <> ".") }
 }
 
 // The condition is true.
-check = (condition : Bool, message : String) -> () {
-	condition |> (#True()) { () } & (#False()) { panic(message) }
+check = (condition : Bool, message : String) <- (_ : #Fail[String]) -> () {
+	condition |> (#True()) { () } & (#False()) { raise(message) }
 }
 
-// Stops the test.
-fail = (message : String) -> Never { panic(message) }
+// Ends the test, which has failed.
+fail = (message : String) <- (_ : #Fail[String]) -> Never { raise(message) }
 
 // 'body' raises a failure. The result is what it raised.
-raises = [A, E](body : () <- (#Fail[E]) -> A) -> E {
+raises = [A, E, N](body : () <- (..N, #Fail[E]) -> A) <- (_ : #Fail[String]) -> E {
 	catch(body) |> (#Error(error)) { error } & (#Ok(value)) {
-		panic("Expected a failure, but got " <> show(value) <> ".")
+		raise("Expected a failure, but got " <> show(value) <> ".")
+	}
+}
+
+// The test or the step that runs, which 'step', 'each', 'skip', and 'real' need.
+#Test = (
+	name   = String,
+	begin  = (String) -> (Outcome) -> (),
+	failed = () -> (),
+	skip   = (String) -> Never,
+	world  = World,
+)
+
+// The services of the real world.
+World = (
+	console = #Console,
+	files   = #Files,
+	clock   = #Clock,
+	random  = #Random,
+	process = #Process,
+	log     = #Log,
+	network = #Network,
+)
+
+#Running = ()
+#Passed = ()
+#Skipped = (reason = String)
+// It tells the places in the source at which the test was.
+#Failed = (message = String, places = () -> Array[String])
+
+Outcome = #Passed | #Skipped | #Failed
+
+// How a test or a step has ended, and how long it took.
+Result = (name = String, outcome = Outcome, milliseconds = Int)
+
+// A test and its steps, by the order in which they have started. While one runs, 'milliseconds' is when it started.
+Progress = #Map[Int, (name = String, outcome = #Running | Outcome, milliseconds = Int)]
+
+// Runs a part of a test, which has a name of its own and can fail while the parts after it still run. The test has then
+// failed as well. What the parts share, the test makes before them and releases after them:
+//
+//     lending = () {
+//         sql.memory(() {
+//             prepare()
+//             testing.step("a book is lent", () { ... })
+//             testing.step("and given back", () { ... })
+//         })
+//     }
+step = [E, N](name : String, body : () <- (..N, #Test, #Fail[E]) -> ()) <- (test : #Test) -> () {
+	full = test.name <> "/" <> name
+	observed(full, test.world, test.begin, time.milliseconds(0), body)
+	|> (#Failed(..)) { test.failed() }
+	 & (_) { () }
+}
+
+// Runs a step for each row of a table. The row is its name.
+each = [A, E, N](rows : Array[A], body : (A) <- (..N, #Test, #Fail[E]) -> ()) <- (_ : #Test) -> () {
+	arrays.each(rows, (row : A) { step(show(row), () { body(row) }) })
+}
+
+// Ends the test, which has neither passed nor failed, such as one that this computer cannot run.
+skip = (reason : String) <- (test : #Test) -> Never { test.skip(reason) }
+
+// Runs 'body' with the real world instead of that of the test, such as to reach a server.
+real = [A, N](body : () <- (..N, #Console, #Files, #Clock, #Random, #Process, #Log, #Network) -> A) <- (test : #Test) -> A {
+	world = test.world
+	body() <- (world.console, world.files, world.clock, world.random, world.process, world.log, world.network)
+}
+
+// Runs a test or a step within a limit, if that is not 0, and tells 'begin' how it ends.
+observed = [E, N](
+	name  : String,
+	world : World,
+	begin : (String) -> (Outcome) -> (),
+	limit : time.#Duration,
+	body  : () <- (..N, #Test, #Fail[E]) -> (),
+) -> Outcome {
+	cell(0, (steps : () -> Int, _ : (Int) -> (), update : ((Int) -> Int) -> Int) {
+		failed = () {
+			_ = update((before : Int) { before + 1 })
+			()
+		}
+		finish = begin(name)
+		outcome = attempt(
+			limit.milliseconds,
+			(exit : (E) -> Never, skip : (String) -> Never) {
+				test = #Test(name = name, begin = begin, failed = failed, skip = skip, world = world)
+				body() <- (test, #Fail(raise = exit))
+			},
+			() -> Outcome { in_steps(steps()) },
+			(reason : String) -> Outcome { #Skipped(reason = reason) },
+			(message : String, places : () -> Array[String]) -> Outcome { #Failed(message = message, places = places) },
+			() -> Outcome { too_long(limit) },
+		)
+		finish(outcome)
+		outcome
+	})
+}
+
+// How a test has ended whose own body returned.
+in_steps = (failed : Int) -> Outcome {
+	failed
+	|> (0) { #Passed() }
+	 & (1) { failure("One of its steps failed.") }
+	 & (_) { failure(show(failed) <> " of its steps failed.") }
+}
+
+too_long = (limit : time.#Duration) -> Outcome { failure("It did not end within " <> time.describe(limit) <> ".") }
+
+// A failure that no place in the source has caused.
+failure = (message : String) -> Outcome { #Failed(message = message, places = () -> Array[String] { arrays.of() }) }
+
+// A test with its name, for 'main'.
+#Case = (name = String, run = (World, time.#Duration) -> Report)
+
+Report = (results = Array[Result], output = String)
+
+// Makes a test of a function, and of what a test provides. 'i test' runs a program that calls it for each test.
+case = [E](
+	name : String,
+	body : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, scopes.#Scope, #Test, #Fail[E]) -> (),
+) -> #Case {
+	#Case(name = name, run = (world : World, limit : time.#Duration) -> Report {
+		kept((console : #Console) -> Array[Result] {
+			cell(maps.empty(), (get : () -> Progress, _ : (Progress) -> (), update : ((Progress) -> Progress) -> Progress) {
+				now = world.clock.ticks
+				begin = (name : String) -> (Outcome) -> () {
+					start = now()
+					waiting = (name = name, outcome = #Running(), milliseconds = start)
+					// The number of the results before it, which no other step gets.
+					number = maps.size(update((all : Progress) -> Progress { maps.insert(all, maps.size(all), waiting) })) - 1
+					(outcome : Outcome) {
+						ended = (name = name, outcome = outcome, milliseconds = now() - start)
+						_ = update((all : Progress) -> Progress { maps.insert(all, number, ended) })
+						()
+					}
+				}
+				_ = observed(name, world, begin, limit, () { alone(console, body) })
+				end = now()
+				arrays.map(maps.values(get()), (last) -> Result {
+					last.outcome
+					|> (#Running()) { (name = last.name, outcome = too_long(limit), milliseconds = end - last.milliseconds) }
+					 & (outcome) { (name = last.name, outcome = outcome, milliseconds = last.milliseconds) }
+				})
+			})
+		})
+	})
+}
+
+// Runs 'body' with a console that keeps what is written, errors as well, in the order in which it is written.
+kept = [A, N](body : (#Console) <- (..N) -> A) -> (results = A, output = String) {
+	cell(#Nil(), (get : () -> List[String], _ : (List[String]) -> (), update : ((List[String]) -> List[String]) -> List[String]) {
+		add = (text : String) {
+			_ = update((before : List[String]) -> List[String] { #Cons(text, before) })
+			()
+		}
+		results = body(#Console(
+			write       = add,
+			write_error = add,
+			read_line   = () -> Option[String] { #None() },
+			read_all    = () -> String { "" },
+		))
+		(results = results, output = strings.join(arrays.reverse(to_array(get())), ""))
+	})
+}
+
+// Runs a test in a world of its own.
+alone = [E](
+	console : #Console,
+	body    : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, scopes.#Scope, #Test, #Fail[E]) -> (),
+) <- (_ : #Test, _ : #Fail[E]) -> () {
+	message = (level : String) -> (String) -> () { (text : String) { console.write_error(level <> ": " <> text <> "\n") } }
+	log = #Log(debug = message("debug"), info = message("info"), warn = message("warning"), error = message("error"))
+	// The year 2000.
+	clock.virtual(946684800000, () {
+		random.seeded(0, () {
+			process.fixed(arrays.of(), arrays.of(), () {
+				_ = files.memory(arrays.of(), () { scopes.run(() { body() <- (console, log) }) })
+				()
+			})
+		})
+	})
+}
+
+Totals = (passed = Int, failed = Int, skipped = Int)
+
+// Runs the tests and reports them in their order. The status is 1 if one has failed.
+//
+// '--filter=text' runs only the tests whose name contains the text, '--timeout=seconds' limits the time of each,
+// '--verbose' also reports those that pass, and '--json' reports each as a line of JSON.
+main = (cases : Array[#Case]) <- (
+	console : #Console,
+	files   : #Files,
+	clock   : #Clock,
+	random  : #Random,
+	process : #Process,
+	log     : #Log,
+	network : #Network,
+) -> Int {
+	world = (
+		console = console,
+		files   = files,
+		clock   = clock,
+		random  = random,
+		process = process,
+		log     = log,
+		network = network,
+	)
+	arguments = process.arguments()
+	filter = option(arguments, "--filter=") |> options.default_value("")
+	seconds = option(arguments, "--timeout=") |> options.bind(strings.parse_int) |> options.default_value(60)
+	report = arrays.contains(arguments, "--json")
+		|> (#True()) { as_json }
+		 & (#False()) {
+			verbose = arrays.contains(arguments, "--verbose")
+			(result : Result, output : String) -> String { as_text(result, output, verbose) }
+		 }
+	chosen = arrays.filter(cases, (one : #Case) { strings.contains(one.name, filter) })
+	start = clock.ticks()
+	@if(arrays.is_empty(chosen), console.write_error("No test has a name that contains '" <> filter <> "'.\n"), ())
+	totals = all(chosen, world, time.seconds(seconds), report)
+	print(summary(totals, clock.ticks() - start, arrays.contains(arguments, "--json")))
+	@if(totals.failed > 0, 1, 0)
+}
+
+// Runs several tests at a time, and reports each when those before it have been reported.
+all = (
+	cases  : Array[#Case],
+	world  : World,
+	limit  : time.#Duration,
+	report : (Result, String) -> String,
+) <- (_ : #Console) -> Totals {
+	ended = arrays.map(cases, (_ : #Case) { queues.unbounded[Report]() })
+	(_, totals) = tasks.both(
+		() {
+			tasks.map(arrays.range(0, arrays.length(cases)), (index : Int) {
+				arrays.at(ended, index).offer(arrays.at(cases, index).run(world, limit))
+			})
+		},
+		() {
+			none = (passed = 0, failed = 0, skipped = 0)
+			arrays.fold(ended, none, (before : Totals, next : queues.#Queue[Report]) -> Totals {
+				next.take() |> (#Some(done)) { shown(done, before, report) } & (#None()) { before }
+			})
+		},
+	)
+	totals
+}
+
+// Reports a test, with what it wrote, and then its steps.
+shown = (done : Report, before : Totals, report : (Result, String) -> String) -> Totals {
+	arrays.fold(arrays.indexed(done.results), before, (before : Totals, (index : Int, result : Result)) -> Totals {
+		console.write(report(result, @if(index == 0, done.output, "")))
+		counted(before, result.outcome)
+	})
+}
+
+counted = (before : Totals, outcome : Outcome) -> Totals {
+	outcome
+	|> (#Passed()) { (passed = before.passed + 1, failed = before.failed, skipped = before.skipped) }
+	 & (#Skipped(..)) { (passed = before.passed, failed = before.failed, skipped = before.skipped + 1) }
+	 & (#Failed(..)) { (passed = before.passed, failed = before.failed + 1, skipped = before.skipped) }
+}
+
+option = (arguments : Array[String], name : String) -> Option[String] {
+	arrays.find(arguments, (argument : String) { strings.starts_with(argument, name) })
+	|> options.map((argument : String) -> String { strings.skip(argument, strings.length(name)) })
+}
+
+in_seconds = (milliseconds : Int) -> String { time.describe(time.milliseconds(milliseconds)) }
+
+as_text = (result : Result, output : String, verbose : Bool) -> String {
+	name = result.name <> " (" <> in_seconds(result.milliseconds) <> ")\n"
+	result.outcome
+	|> (#Passed()) { @if(verbose, "passed " <> name, "") }
+	 & (#Skipped(reason)) { @if(verbose, "skipped " <> name <> indented(reason, "    "), "") }
+	 & (#Failed(message, places)) {
+		at = arrays.map(places(), (place : String) -> String { "    at " <> place <> "\n" })
+		written = @if(output == "", "", "    It wrote:\n" <> indented(output, "        "))
+		"failed " <> name <> indented(message, "    ") <> strings.join(at, "") <> written
+	 }
+}
+
+indented = (text : String, margin : String) -> String {
+	lines = strings.split(strings.trim_end(text), "\n")
+	strings.join(arrays.map(lines, (line : String) -> String { margin <> line <> "\n" }), "")
+}
+
+as_json = (result : Result, output : String) -> String {
+	common = (outcome : String) {
+		arrays.of(("test", result.name), ("outcome", outcome), ("milliseconds", result.milliseconds))
+	}
+	members = result.outcome
+		|> (#Passed()) { common("passed") }
+		 & (#Skipped(reason)) { arrays.append(common("skipped"), arrays.of(("message", reason))) }
+		 & (#Failed(message, places)) {
+			arrays.append(common("failed"), arrays.of(("message", message), ("places", places()), ("output", output)))
+		 }
+	json.stringify(json.object(..members)) <> "\n"
+}
+
+summary = (totals : Totals, milliseconds : Int, as_json : Bool) -> String {
+	as_json |> (#True()) {
+		json.stringify(json.object(
+			("passed", totals.passed),
+			("failed", totals.failed),
+			("skipped", totals.skipped),
+			("milliseconds", milliseconds),
+		))
+	} & (#False()) {
+		skipped = @if(totals.skipped == 0, "", ", " <> show(totals.skipped) <> " skipped")
+		failed = @if(totals.failed == 0, "", ", " <> show(totals.failed) <> " failed")
+		show(totals.passed) <> " passed" <> failed <> skipped <> " (" <> in_seconds(milliseconds) <> ")"
 	}
 }

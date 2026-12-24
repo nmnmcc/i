@@ -15,6 +15,8 @@ endpoint.
 - **Errors that stay apart.** A failure of the library, such as `#Lent`, reaches the client with a status of its own. A
   failure of the database stops the request: `sql.or_panic` removes it from the failures of a handler and keeps the
   others.
+- **Tests.** [`lending_test`](src/lending_test.i) checks what the library does without its HTTP interface. Each test
+  has a database in memory and a clock of its own, on which two weeks pass at once.
 - **Time as a service.** The overdue books are found twenty days later without waiting, with `clock.virtual`.
 
 ## Modules
@@ -24,10 +26,12 @@ endpoint.
 | [`main`](src/main.i) | starts the service and visits it, or serves until interrupted |
 | [`tables`](src/tables.i) | the tables, and the history of the database |
 | [`lending`](src/lending.i) | what the library does, as functions on its database |
+| [`lending_test`](src/lending_test.i) | the tests of `lending` |
 | [`contract`](src/contract.i) | the endpoints, and the status of each failure |
 | [`service`](src/service.i) | what answers each endpoint |
 
 ```console
+$ i test examples/library
 $ i run examples/library
 $ i run examples/library -- serve 9000       # keeps the data in 'library.db' of the current directory
 $ curl -s -X POST http://127.0.0.1:9000/books -d '{"title": "Emma", "author": "Jane Austen"}'

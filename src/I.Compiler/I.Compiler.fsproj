@@ -17,7 +17,7 @@
   </ItemGroup>
   <ItemGroup>
     <!-- The packages that come with the toolchain. They are ordinary packages, which lie beside the compiler. -->
-    <None Include="../../pkgs/**/i.toml;../../pkgs/**/src/**/*.i" LinkBase="pkgs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../pkgs/**/i.toml;../../pkgs/**/src/**/*.i" Exclude="../../pkgs/**/*_test.i" LinkBase="pkgs" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FParsec" />

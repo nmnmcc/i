@@ -19,6 +19,12 @@ let private Fresh = "#?"
 type private Syntax =
     | Node of kind: string * text: string * kids: Syntax list
     | Insert of Expr
+    /// Syntax with the place where it is written. A macro does not see the place.
+    | At of Pos * Syntax
+
+/// The places of the arguments of a macro, by the identity of the values that the macro receives for them. What the
+/// macro puts into its result as it is keeps its place, for the errors in it.
+type private Places = Dictionary<obj, Pos>
 
 // ---- the encoding, derived from the unions in Syntax.fs ----
 
@@ -38,7 +44,7 @@ let rec private encode (value: obj) (t: Type) : Syntax =
     elif t = typeof<Expr> then
         match value :?> Expr with
         | Expr(_, Unquote inserted) -> Insert inserted
-        | Expr(_, node) -> encode (box node) typeof<Node>
+        | Expr(at, node) -> At(at, encode (box node) typeof<Node>)
     // A literal is a single node: Syntax("Int", "1", []).
     elif t = typeof<Node> && (FSharpValue.GetUnionFields(value, t) |> fst).Name = "Lit" then
         let values = snd (FSharpValue.GetUnionFields(value, t))
@@ -51,10 +57,10 @@ let rec private encode (value: obj) (t: Type) : Syntax =
     elif t = typeof<Pattern> then
         match value :?> Pattern with
         | Pattern(_, PInsert inserted) -> Insert inserted
-        | Pattern(_, node) -> encode (box node) typeof<PatNode>
+        | Pattern(at, node) -> At(at, encode (box node) typeof<PatNode>)
     elif t = typeof<TypeX> then
-        let (TypeX(_, node)) = value :?> TypeX
-        encode (box node) typeof<TypeNode>
+        let (TypeX(at, node)) = value :?> TypeX
+        At(at, encode (box node) typeof<TypeNode>)
     elif isList t then
         let element = t.GetGenericArguments()[0]
         Node("List", "", [ for item in (value :?> Collections.IEnumerable) -> encode item element ])
@@ -74,11 +80,12 @@ let rec private encode (value: obj) (t: Type) : Syntax =
 
 exception private Malformed
 
+/// 'pos' is the place of syntax that has none of its own.
 let rec private decode (pos: Pos) (t: Type) (syntax: Syntax) : obj =
-    let kind, text, kids =
-        match syntax with
-        | Node(k, x, c) -> k, x, c
-        | Insert _ -> raise Malformed
+    match syntax with
+    | At(at, inner) -> decode at t inner
+    | Insert _ -> raise Malformed
+    | Node(kind, text, kids) ->
     let expect k = if kind <> k then raise Malformed
     let fields (types: Type list) =
         let wanted = types |> List.filter ((<>) typeof<Pos>)
@@ -148,6 +155,7 @@ let rec private decode (pos: Pos) (t: Type) (syntax: Syntax) : obj =
 let rec private bound (s: Syntax) : string seq =
     match s with
     | Insert _ -> Seq.empty
+    | At(_, inner) -> bound inner
     | Node(kind, text, kids) ->
         seq {
             match kind, kids with
@@ -160,6 +168,7 @@ let rec private bound (s: Syntax) : string seq =
 let rec private rename (names: HashSet<string>) (s: Syntax) : Syntax =
     match s with
     | Insert _ -> s
+    | At(at, inner) -> At(at, rename names inner)
     | Node(("Var" | "PName") as kind, name, []) when names.Contains name -> Node(kind, name + Fresh, [])
     | Node("PAnn", text, [ Node("Some", name, []); typeSyntax ]) when names.Contains name ->
         Node("PAnn", text, [ Node("Some", name + Fresh, []); typeSyntax ])
@@ -169,6 +178,7 @@ let rec private rename (names: HashSet<string>) (s: Syntax) : Syntax =
 let rec private build (lower: Expr -> Expr) (pos: Pos) (s: Syntax) : Expr =
     match s with
     | Insert e -> lower e
+    | At(_, inner) -> build lower pos inner
     | Node(kind, text, kids) ->
         let literal (v: string) = Elem(Expr(pos, Lit(LStr v)))
         let items = [ for k in kids -> Elem(build lower pos k) ]
@@ -245,15 +255,24 @@ let rec private lowerQuotes (e: Expr) : Expr =
 
 let private syntaxShape = I.Runtime.Shape.Get(3, "#Syntax", 3, "")
 
-let rec private toValue (s: Syntax) : obj =
+let rec private toValue (places: Places) (s: Syntax) : obj =
     match s with
-    | Node(kind, text, kids) -> box (I.Runtime.SetValue(syntaxShape, [| box kind; box text; box [| for k in kids -> toValue k |] |]))
+    | Node(kind, text, kids) ->
+        let kids = [| for k in kids -> toValue places k |]
+        box (I.Runtime.SetValue(syntaxShape, [| box kind; box text; box kids |]))
+    | At(at, inner) ->
+        let value = toValue places inner
+        places[value] <- at
+        value
     | Insert _ -> failwith "Syntax values have no insertions."
 
-let rec private ofValue (serial: int) (value: obj) : Syntax =
+let rec private ofValue (places: Places) (serial: int) (value: obj) : Syntax =
     let node = value :?> I.Runtime.SetValue
     let text = (node.Fields[1] :?> string).Replace(Fresh, "#" + string serial)
-    Node(node.Fields[0] :?> string, text, [ for k in (node.Fields[2] :?> obj[]) -> ofValue serial k ])
+    let syntax = Node(node.Fields[0] :?> string, text, [ for k in (node.Fields[2] :?> obj[]) -> ofValue places serial k ])
+    match places.TryGetValue value with
+    | true, at -> At(at, syntax)
+    | _ -> syntax
 
 /// Checks the properties that the parser guarantees and that later passes rely on.
 let rec private validate (pos: Pos) (e: Expr) =
@@ -373,8 +392,9 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
         let labels = List.map fst named
         if List.distinct labels <> labels then fail "7.1" pos $"An argument of '@{name}' is given twice."
         let f = x.Load(name, positions.Length, labels, pos)
+        let places = Places(HashIdentity.Reference)
         let values =
-            [| for a in positions @ List.map snd named -> toValue (encode (box a) typeof<Expr>) |]
+            [| for a in positions @ List.map snd named -> toValue places (encode (box a) typeof<Expr>) |]
         let shape = I.Runtime.Shape.Get(0, "", positions.Length, String.concat "\n" labels)
         let result =
             try
@@ -383,7 +403,7 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
             with e -> fail "7.1" pos $"The macro '{name}' failed: {e.Message}"
         serial <- serial + 1
         let expression =
-            try decode pos typeof<Expr> (ofValue serial result) :?> Expr
+            try decode pos typeof<Expr> (ofValue places serial result) :?> Expr
             with Malformed -> fail "7.1" pos $"The macro '{name}' returned syntax that is not a valid expression."
         validate pos expression
         let final = map x.Replace expression
