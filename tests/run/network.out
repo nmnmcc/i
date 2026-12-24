@@ -364,10 +364,16 @@ Ada
 404 arrays.of("a b&", "c")
 418 short and stout
 200 100000
+arrays.of(128, 255, 1, 0) #Some("image/png")
+#True()
+"{\"é\":1}"
+"plain"
+arrays.of(104, 105)
+""
 20000 #True()
 #None()
 arrays.of(("info", "The handler was left."))
-answered 106
+answered 112
 unreachable http://127.0.0.1:1/
 #InvalidUrl(url = "not an address")
 #None()

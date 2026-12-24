@@ -11,6 +11,9 @@
 //
 // A request that gets an answer succeeds, whatever its status. 'expect_success' raises one that is not a success. To
 // limit the time that a request takes, put it in 'tasks.timeout'.
+//
+// A body is a text or bytes. What arrives over the network is a text if its content type says so, and bytes otherwise;
+// 'body_text' and 'body_bytes' give the one that you want, whichever it is.
 
 (
 	std/arrays,
@@ -34,6 +37,7 @@
 	HttpError,
 	Handler,
 	#Http(..),
+	Body,
 	send,
 	request,
 	get,
@@ -45,6 +49,10 @@
 	with_header,
 	with_query,
 	is_success,
+	is_textual,
+	body_text,
+	body_bytes,
+	bytes,
 	expect_success,
 	fetch,
 	text,
@@ -62,46 +70,84 @@
 
 --- C#
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
+using System.Security.Authentication;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
-// One client for the program, so that connections are used again.
-private static readonly HttpClient Client = new(new SocketsHttpHandler
-{
-    AutomaticDecompression = DecompressionMethods.All,
-    PooledConnectionLifetime = TimeSpan.FromMinutes(2),
-});
+// One client for each set of authorities that the program trusts, so that connections are used again. An empty text
+// stands for the authorities of the system.
+private static readonly ConcurrentDictionary<string, Lazy<HttpClient>> Clients = new();
 
-// Sends a request and waits for the whole answer. A failure is 0 when no answer came, and 1 when the request cannot
-// be sent at all. A cancelled task abandons the request.
+private static HttpClient Client(string authority) => Clients.GetOrAdd(authority, pem => new Lazy<HttpClient>(() =>
+{
+    var handler = new SocketsHttpHandler
+    {
+        AutomaticDecompression = DecompressionMethods.All,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    };
+    if (pem.Length > 0)
+    {
+        var roots = new X509Certificate2Collection();
+        roots.ImportFromPem(pem);
+        if (roots.Count == 0)
+            throw new global::I.Runtime.ProgramStoppedException("http: 'authority' holds no certificate in PEM.");
+        var policy = new X509ChainPolicy
+        {
+            TrustMode = X509ChainTrustMode.CustomRootTrust,
+            RevocationMode = X509RevocationMode.NoCheck,
+        };
+        policy.CustomTrustStore.AddRange(roots);
+        handler.SslOptions.CertificateChainPolicy = policy;
+    }
+    return new HttpClient(handler);
+})).Value;
+
+// Sends a request, whose body is a text or bytes, and waits for the whole answer. A failure is 0 when no answer came,
+// and 1 when the request cannot be sent at all. A cancelled task abandons the request.
 public static R Exchange<R>(
+    string authority,
     string method,
     string url,
     string[] names,
     string[] values,
-    string body,
-    Func<long, string[], string[], string, R> done,
+    string text,
+    byte[] bytes,
+    bool binary,
+    Func<string, bool> textual,
+    Func<long, string[], string[], string, R> answeredText,
+    Func<long, string[], string[], byte[], R> answeredBytes,
     Func<long, string, R> failed)
 {
     var cancellation = global::I.Runtime.Cancellation.Current;
     long status;
-    string content;
+    string content = "";
+    byte[] data = null;
     var headers = new List<(string Name, string Value)>();
     try
     {
         using var request = new HttpRequestMessage(new HttpMethod(method), url);
-        if (body.Length > 0 || method is "POST" or "PUT" or "PATCH")
-            request.Content = new ByteArrayContent(Encoding.UTF8.GetBytes(body));
+        var body = binary ? bytes : Encoding.UTF8.GetBytes(text);
+        if (binary || body.Length > 0 || method is "POST" or "PUT" or "PATCH")
+            request.Content = new ByteArrayContent(body);
         for (var i = 0; i < names.Length; i++)
             if (!request.Headers.TryAddWithoutValidation(names[i], values[i]))
                 request.Content?.Headers.TryAddWithoutValidation(names[i], values[i]);
-        using var response = Client.SendAsync(request, cancellation).GetAwaiter().GetResult();
+        if (request.Content is { Headers.ContentType: null } untyped && body.Length > 0)
+            untyped.Headers.TryAddWithoutValidation(
+                "Content-Type", binary ? "application/octet-stream" : "text/plain; charset=utf-8");
+        using var response = Client(authority).SendAsync(request, cancellation).GetAwaiter().GetResult();
         status = (long)response.StatusCode;
-        content = response.Content.ReadAsStringAsync(cancellation).GetAwaiter().GetResult();
+        var received = response.Content.ReadAsByteArrayAsync(cancellation).GetAwaiter().GetResult();
+        if (received.Length == 0 || textual(response.Content.Headers.ContentType?.ToString() ?? ""))
+            content = response.Content.ReadAsStringAsync(cancellation).GetAwaiter().GetResult();
+        else
+            data = received;
         foreach (var header in response.Headers.Concat(response.Content.Headers))
             foreach (var value in header.Value)
                 headers.Add((header.Key, value));
@@ -115,14 +161,25 @@ public static R Exchange<R>(
     {
         return failed(0, "The request took too long.");
     }
+    catch (HttpRequestException e) when (e.InnerException is AuthenticationException cause)
+    {
+        return failed(0, cause.Message);
+    }
     catch (Exception e) when (e is HttpRequestException or IOException)
     {
         return failed(0, e.Message);
     }
-    return done(status, headers.Select(h => h.Name).ToArray(), headers.Select(h => h.Value).ToArray(), content);
+    var answeredNames = headers.Select(h => h.Name).ToArray();
+    var answeredValues = headers.Select(h => h.Value).ToArray();
+    return data == null
+        ? answeredText(status, answeredNames, answeredValues, content)
+        : answeredBytes(status, answeredNames, answeredValues, data);
 }
 
 --- i
+
+// What a message carries: a text, or bytes that are each an Int from 0 to 255.
+Body = String | Array[Int]
 
 // 'url' is the whole address for a client, such as "https://example.com/users?page=2". A header can occur more than
 // once.
@@ -130,10 +187,10 @@ public static R Exchange<R>(
 	method  = String,
 	url     = String,
 	headers = Array[(String, String)],
-	body    = String,
+	body    = Body,
 )
 
-#Response = (status = Int, headers = Array[(String, String)], body = String)
+#Response = (status = Int, headers = Array[(String, String)], body = Body)
 
 // No answer came: the name is not known, the connection was refused, or it was lost.
 #Unreachable = (url = String, message = String)
@@ -157,7 +214,7 @@ send = (message : #Request) <- (http : #Http) -> #Response { http.send(message) 
 request = (
 	method  : String,
 	url     : String,
-	body    : String = "",
+	body    : Body = "",
 	headers : Array[(String, String)] = arrays.of(),
 ) -> #Request {
 	#Request(method = method, url = url, headers = headers, body = body)
@@ -167,20 +224,52 @@ get = (url : String, headers : Array[(String, String)] = arrays.of()) <- (http :
 	send(request("GET", url, headers = headers))
 }
 
-post = (url : String, body : String, headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> #Response {
+post = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> #Response {
 	send(request("POST", url, body = body, headers = headers))
 }
 
-put = (url : String, body : String, headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> #Response {
+put = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> #Response {
 	send(request("PUT", url, body = body, headers = headers))
 }
 
-patch = (url : String, body : String, headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> #Response {
+patch = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> #Response {
 	send(request("PATCH", url, body = body, headers = headers))
 }
 
 delete = (url : String, headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> #Response {
 	send(request("DELETE", url, headers = headers))
+}
+
+// The body of a request or a response as a text. Bytes are read as UTF-8, and what is not UTF-8 becomes U+FFFD.
+body_text =
+	  (#Request(body, ..)) { text_of(body) }
+	& (#Response(body, ..)) { text_of(body) }
+
+// The body of a request or a response as bytes. A text is its UTF-8.
+body_bytes =
+	  (#Request(body, ..)) { bytes_of(body) }
+	& (#Response(body, ..)) { bytes_of(body) }
+
+text_of =
+	  (text : String) -> String { text }
+	& (data : Array[Int]) -> String { encoding.from_utf8_lossy(data) }
+
+bytes_of =
+	  (text : String) -> Array[Int] { encoding.to_utf8(text) }
+	& (data : Array[Int]) -> Array[Int] { data }
+
+// Whether a content type says that a body is text.
+is_textual = (content_type : String) -> Bool {
+	lower = strings.to_lower(content_type)
+	kind = strings.index_of(lower, ";")
+		|> (#Some(at)) { strings.trim(strings.slice(lower, 0, at)) }
+		 & (#None()) { lower }
+	strings.starts_with(kind, "text/")
+		|| strings.contains(lower, "charset=")
+		|| arrays.exists(
+			arrays.of("json", "xml", "yaml", "javascript", "x-www-form-urlencoded"),
+			(ending : String) -> Bool { strings.ends_with(kind, ending) },
+		)
 }
 
 // The first header with this name, in any capitals.
@@ -227,18 +316,18 @@ is_success = (response : #Response) -> Bool { response.status >= 200 && response
 expect_success = (response : #Response) <- (fail : #Fail[#Status]) -> #Response {
 	is_success(response)
 	|> (#True()) { response }
-	 & (#False()) { fail.raise(#Status(status = response.status, body = response.body)) }
+	 & (#False()) { fail.raise(#Status(status = response.status, body = text_of(response.body))) }
 }
 
 // Gets JSON and reads it with a schema.
 fetch = [A](url : String, schema : data.#Schema[A], headers : Array[(String, String)] = arrays.of()) <- (http : #Http) -> A {
 	response = expect_success(get(url, headers))
-	data.parse(schema, response.body)
+	data.parse(schema, text_of(response.body))
 }
 
 // ---- Responses ----
 
-typed = (status : Int, kind : String, body : String) -> #Response {
+typed = (status : Int, kind : String, body : Body) -> #Response {
 	#Response(status = status, headers = arrays.of(("Content-Type", kind)), body = body)
 }
 
@@ -248,6 +337,11 @@ html = (body : String, status : Int = 200) -> #Response { typed(status, "text/ht
 
 json_response = (value : Json, status : Int = 200) -> #Response {
 	typed(status, "application/json; charset=utf-8", json.stringify(value))
+}
+
+// Bytes, such as an image, with their content type.
+bytes = (data : Array[Int], kind : String = "application/octet-stream", status : Int = 200) -> #Response {
+	typed(status, kind, data)
 }
 
 empty = (status : Int = 204) -> #Response { #Response(status = status, headers = arrays.of(), body = "") }
@@ -316,23 +410,43 @@ after_host = (url : String) -> String {
 
 // Runs 'body' with a client that sends requests over the network. It follows redirects, decompresses responses, and
 // uses its connections again. A request that gets no answer within 100 seconds is unreachable.
-online = [A, N](body : () <- (..N, #Http) -> A) <- (network : #Network) -> A {
+//
+// 'authority' holds certificates in PEM, such as that of a private certificate authority. If it is given, the client
+// trusts those in place of the authorities of the system.
+online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (network : #Network) -> A {
 	body() <- (#Http(send = (message : #Request) <- (fail : #Fail[HttpError]) -> #Response {
-		exchange(
-			message.method,
-			message.url,
-			arrays.map(message.headers, (header : (String, String)) -> String { header.0 }),
-			arrays.map(message.headers, (header : (String, String)) -> String { header.1 }),
-			message.body,
-			(status : Int, names : Array[String], values : Array[String], content : String) -> #Response {
-				#Response(status = status, headers = arrays.zip(names, values), body = content)
-			},
-			(kind : Int, reason : String) -> #Response {
-				kind
-				|> (0) { fail.raise(#Unreachable(url = message.url, message = reason)) }
-				 & (_) { fail.raise(#InvalidUrl(url = message.url)) }
-			},
-		)
+		names = arrays.map(message.headers, (header : (String, String)) -> String { header.0 })
+		values = arrays.map(message.headers, (header : (String, String)) -> String { header.1 })
+		answered = (status : Int, found : Array[String], given : Array[String], content : Body) -> #Response {
+			#Response(status = status, headers = arrays.zip(found, given), body = content)
+		}
+		sent = (text : String, data : Array[Int], binary : Bool) -> #Response {
+			exchange(
+				authority,
+				message.method,
+				message.url,
+				names,
+				values,
+				text,
+				data,
+				binary,
+				(kind : String) -> Bool { is_textual(kind) },
+				(status : Int, found : Array[String], given : Array[String], content : String) -> #Response {
+					answered(status, found, given, content)
+				},
+				(status : Int, found : Array[String], given : Array[String], content : Array[Int]) -> #Response {
+					answered(status, found, given, content)
+				},
+				(kind : Int, reason : String) -> #Response {
+					kind
+					|> (0) { fail.raise(#Unreachable(url = message.url, message = reason)) }
+					 & (_) { fail.raise(#InvalidUrl(url = message.url)) }
+				},
+			)
+		}
+		message.body
+		|> (text : String) { sent(text, arrays.of(), #False()) }
+		 & (data : Array[Int]) { sent("", data, #True()) }
 	}))
 }
 

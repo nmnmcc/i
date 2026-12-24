@@ -286,7 +286,7 @@ read_body = [B](schema : data.#Schema[B], message : #Request) -> B {
 	value = @if(
 		is_nothing(schema.shape),
 		json.object(),
-		catch(() { json.parse(message.body) })
+		catch(() { json.parse(http.body_text(message)) })
 		|> (#Ok(found)) { found }
 		 & (#Error(problem)) {
 			invalid(arrays.of(data.#Issue(path = "$", message = "Expected JSON: " <> problem.message)))
@@ -428,7 +428,7 @@ call = [P, B, R, E](
 	answer = client.send(sent)
 	answer.status == endpoint.status
 	|> (#True()) {
-		value = @if(is_nothing(endpoint.response.shape), json.object(), json.parse(answer.body))
+		value = @if(is_nothing(endpoint.response.shape), json.object(), json.parse(http.body_text(answer)))
 		data.decode(endpoint.response, value)
 	}
 	 & (#False()) { raise_answer(endpoint.failure, answer) }
@@ -448,10 +448,10 @@ as_text = (value : Option[Json]) -> String {
 
 // Raises the error that the response describes.
 raise_answer = [A, E](failure : Option[#Failure[E]], answer : #Response) -> A {
-	unknown = () { raise(http.#Status(status = answer.status, body = answer.body)) }
+	unknown = () { raise(http.#Status(status = answer.status, body = http.body_text(answer))) }
 	failure
 	|> (#Some(described)) {
-		catch(() { data.parse(described.schema, answer.body) })
+		catch(() { data.parse(described.schema, http.body_text(answer)) })
 		|> (#Ok(error)) { raise(error) }
 		 & (#Error(_)) { unknown() }
 	}

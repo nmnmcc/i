@@ -130,7 +130,12 @@ main = () {
 
 The server is Kestrel of ASP.NET Core, which comes with the .NET SDK and is included in a native executable. A
 program that does not use `server` does not depend on it. A request that the handler cannot answer, because the
-program stops while it computes the answer, is answered with 500 and reported; the server goes on.
+program stops while it computes the answer, is answered with 500 and reported; the server goes on. With a certificate
+and its key in PEM, the server speaks HTTPS:
+
+```
+server.listen(hello, 443, "0.0.0.0", files.read("fullchain.pem"), files.read("privkey.pem"))
+```
 
 A client sends requests with the services that `http.online` gives it, and a test gives it `http.fixed`, which answers
 with a handler and no network:
@@ -139,6 +144,13 @@ with a handler and no network:
 http.online(() { print(http.get("https://example.com/").status) })
 http.fixed(hello, () { print(http.get("http://test/world").body) }) // Hello, /world
 ```
+
+`http.online` also takes the certificate of a private authority to trust, as `authority`.
+
+A body is a text or bytes, `String | Array[Int]`, and `http.body_text` and `http.body_bytes` give either. A handler
+answers with bytes through `http.bytes(data, kind = "image/png")`, and `files.read_bytes` reads them. Bodies are held
+in memory, and each byte takes 8 bytes there, which suits files of megabytes and not of gigabytes; there is no
+streaming yet.
 
 `api` describes an interface once, with schemas. The server, a client whose calls have types, and an OpenAPI document
 follow from the description:
@@ -168,7 +180,7 @@ services.
 | [`results`](src/results.i) | outcomes that succeed or fail | `Result`, `#Ok`, `#Error`, `results.collect` |
 | [`failures`](src/failures.i) | `raise`, `catch`, and `ensure` | all |
 | [`console`](src/console.i) | standard input, output, and error | `print`, `console.read_line` |
-| [`files`](src/files.i) | files and directories | `files.read`, `#Files` |
+| [`files`](src/files.i) | files of text and bytes, and directories | `files.read`, `#Files` |
 | [`clock`](src/clock.i) | the time, and waiting | `clock.sleep`, `#Clock` |
 | [`random`](src/random.i) | pseudo-random numbers | `random.int`, `#Random` |
 | [`process`](src/process.i) | arguments, environment variables, exit status | `process.arguments` |

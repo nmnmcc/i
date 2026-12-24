@@ -7,6 +7,8 @@ open System
 open System.IO
 open System.Reflection.Metadata
 open System.Reflection.PortableExecutable
+open System.Security.Cryptography
+open System.Security.Cryptography.X509Certificates
 open Xunit
 open I.Compiler
 
@@ -69,7 +71,7 @@ main = () {
 		http.online(() {
 			print(show(http.get(address <> "/panic").status))
 			print(show(http.get(address <> "/header").status))
-			print(http.get(address).body)
+			print(http.body_text(http.get(address)))
 		})
 	})
 }
@@ -109,3 +111,39 @@ main = () {
             Assert.Equal("", serving.StandardOutput.ReadToEnd())
         finally
             directory.Delete true
+
+/// The certificate is made for the test, and no system trusts it.
+[<Fact>]
+let ``A server speaks HTTPS, and a client trusts the authority that it is given`` () =
+    use key = RSA.Create 2048
+    let request =
+        CertificateRequest("CN=127.0.0.1", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+    let names = SubjectAlternativeNameBuilder()
+    names.AddIpAddress Net.IPAddress.Loopback
+    request.CertificateExtensions.Add(names.Build())
+    let purposes = OidCollection()
+    purposes.Add(Oid "1.3.6.1.5.5.7.3.1") |> ignore
+    request.CertificateExtensions.Add(X509EnhancedKeyUsageExtension(purposes, false))
+    use certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays -1.0, DateTimeOffset.UtcNow.AddDays 30.0)
+    let literal (text: string) = "\"" + text.Replace("\r", "").Replace("\n", "\\n") + "\""
+    let program =
+        "certificate = " + literal (certificate.ExportCertificatePem()) + "\n"
+        + "key = " + literal (key.ExportPkcs8PrivateKeyPem()) + "\n"
+        + """
+main = () {
+	server.serve(
+		(_ : #Request) { http.text("secret") },
+		(address : String) {
+			print(show(strings.starts_with(address, "https://")))
+			http.online(() { print(http.body_text(http.get(address))) }, authority = certificate)
+			catch(() { http.online(() { http.get(address) }) })
+			|> (#Ok(_)) { print("trusted") }
+			 & (#Error(_)) { print("refused") }
+		},
+		certificate = certificate,
+		key = key,
+	)
+}
+"""
+    let code, output, errors = Support.run (Support.compileValid [] [ Compiler.script "secure.i" program ])
+    Assert.Equal((0, "#True()\nsecret\nrefused\n", ""), (code, output, errors))

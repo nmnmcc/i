@@ -93,7 +93,7 @@ exercise = (base : String) <- (client : #Http) {
 	print(api.call(whoami, base, (), ()) <- (signed))
 	print(api.call(echo, base, (word = "a/b c,d?#é", tags = arrays.of("x,y", "z&=", ""), limit = #Some(3)), ()))
 	print(api.call(echo, base, (word = "w", tags = arrays.of(), limit = #None()), ()))
-	shown = (response : #Response) { print(show(response.status) <> " " <> response.body) }
+	shown = (response : #Response) { print(show(response.status) <> " " <> http.body_text(response)) }
 	shown(http.get(base <> "/books/abc"))
 	shown(http.post(base <> "/books", "{\"title\": \"\"}"))
 	shown(http.post(base <> "/books", "not json"))
@@ -110,7 +110,7 @@ interface = () {
 		server.serve(handler, (address : String) {
 			http.online(() {
 				exercise(address)
-				document = json.parse(http.get(address <> "/openapi.json").body)
+				document = json.parse(http.body_text(http.get(address <> "/openapi.json")))
 				print(json.stringify(document, "  "))
 			})
 		})
@@ -125,7 +125,7 @@ answer = (message : #Request) <- (clock : #Clock, hits : #State[Int], log : #Log
 	_ = hits.update((count : Int) -> Int { count + 1 })
 	http.segments(message)
 	|> arrays.get(0)
-	|> (#None()) { http.text("root " <> message.method <> " " <> message.body) }
+	|> (#None()) { http.text("root " <> message.method <> " " <> http.body_text(message)) }
 	 & (#Some("slow")) {
 		clock.sleep(20)
 		http.text("slow")
@@ -140,8 +140,23 @@ answer = (message : #Request) <- (clock : #Clock, hits : #State[Int], log : #Log
 		)
 	 }
 	 & (#Some("deep")) { http.text(show(depth(100000))) }
+	 & (#Some("reverse")) { http.bytes(arrays.reverse(http.body_bytes(message)), kind = "image/png") }
+	 & (#Some("what")) { http.text(show(message.body)) }
 	 & (#Some("teapot")) { raise(http.text("short and stout", status = 418)) }
 	 & (#Some(_)) { http.text(show(http.queries(message, "q")), status = 404) }
+}
+
+// Bytes go both ways as they are, and what a request says is text arrives as text.
+binaries = (address : String) <- (client : #Http) {
+	answered = http.post(address <> "/reverse", arrays.of(0, 1, 255, 128))
+	print(show(answered.body) <> " " <> show(http.header(answered, "content-type")))
+	large = arrays.init(1000000, (n : Int) -> Int { n % 251 })
+	print(show(http.post(address <> "/reverse", large).body == arrays.reverse(large)))
+	json_body = arrays.of(("Content-Type", "application/vnd.x+json; charset=utf-8"))
+	print(http.body_text(http.post(address <> "/what", "{\"é\":1}", headers = json_body)))
+	print(http.body_text(http.post(address <> "/what", "plain")))
+	print(http.body_text(http.post(address <> "/what", arrays.of(104, 105))))
+	print(http.body_text(http.get(address <> "/what")))
 }
 
 serving = () {
@@ -149,12 +164,13 @@ serving = () {
 		logged = log.capture(() {
 			server.serve(answer, (address : String) {
 				http.online(() {
-					shown = (response : #Response) { print(show(response.status) <> " " <> response.body) }
+					shown = (response : #Response) { print(show(response.status) <> " " <> http.body_text(response)) }
 					shown(http.get(address))
 					shown(http.post(address, "data"))
 					shown(http.get(address <> "/x?q=a+b%26&q=c"))
 					shown(http.get(address <> "/teapot"))
 					shown(http.get(address <> "/deep"))
+					binaries(address)
 					// The requests wait at the same time.
 					start = clock.ticks()
 					statuses = tasks.map(

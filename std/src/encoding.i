@@ -12,6 +12,7 @@
 (
 	to_utf8,
 	from_utf8,
+	from_utf8_lossy,
 	to_base64,
 	from_base64,
 	to_base64_url,
@@ -31,20 +32,13 @@ using System.Text;
 
 private static readonly UTF8Encoding Strict = new(false, true);
 
-private static byte[] Bytes(long[] values) => values.Select(value =>
-    value is >= 0 and <= 255
-        ? (byte)value
-        : throw new InvalidOperationException("encoding: " + value + " is not a byte.")).ToArray();
+public static byte[] Utf8(string text) => Encoding.UTF8.GetBytes(text);
 
-private static long[] Numbers(byte[] bytes) => Array.ConvertAll(bytes, value => (long)value);
-
-public static long[] Utf8(string text) => Numbers(Encoding.UTF8.GetBytes(text));
-
-public static R Text<R>(long[] bytes, Func<string, R> found, Func<R> missing)
+public static R Text<R>(byte[] bytes, Func<string, R> found, Func<R> missing)
 {
     try
     {
-        return found(Strict.GetString(Bytes(bytes)));
+        return found(Strict.GetString(bytes));
     }
     catch (DecoderFallbackException)
     {
@@ -52,20 +46,22 @@ public static R Text<R>(long[] bytes, Func<string, R> found, Func<R> missing)
     }
 }
 
-public static string Base64(long[] bytes) => Convert.ToBase64String(Bytes(bytes));
+public static string LossyText(byte[] bytes) => Encoding.UTF8.GetString(bytes);
 
-public static R Unbase64<R>(string text, Func<long[], R> found, Func<R> missing)
+public static string Base64(byte[] bytes) => Convert.ToBase64String(bytes);
+
+public static R Unbase64<R>(string text, Func<byte[], R> found, Func<R> missing)
 {
     var bytes = new byte[text.Length];
-    return Convert.TryFromBase64String(text, bytes, out var count) ? found(Numbers(bytes[..count])) : missing();
+    return Convert.TryFromBase64String(text, bytes, out var count) ? found(bytes[..count]) : missing();
 }
 
-public static string Hex(long[] bytes) => Convert.ToHexStringLower(Bytes(bytes));
+public static string Hex(byte[] bytes) => Convert.ToHexStringLower(bytes);
 
-public static R Unhex<R>(string text, Func<long[], R> found, Func<R> missing)
+public static R Unhex<R>(string text, Func<byte[], R> found, Func<R> missing)
 {
     if (text.Length % 2 != 0 || !text.All(Uri.IsHexDigit)) return missing();
-    return found(Numbers(Convert.FromHexString(text)));
+    return found(Convert.FromHexString(text));
 }
 
 // A text as a part of a URL: every character that has a meaning there is written as '%' and two digits.
@@ -90,6 +86,9 @@ to_utf8 = (text : String) -> Array[Int] { utf8(text) }
 from_utf8 = (bytes : Array[Int]) -> Option[String] {
 	text(bytes, (found : String) -> Option[String] { #Some(found) }, () -> Option[String] { #None() })
 }
+
+// The text that UTF-8 bytes stand for, where what is not UTF-8 becomes U+FFFD, as when a file is read as text.
+from_utf8_lossy = (bytes : Array[Int]) -> String { lossy_text(bytes) }
 
 // Bytes, or the bytes of a text, in Base64.
 to_base64 = (value : String) -> String { base64(utf8(value)) } & (value : Array[Int]) -> String { base64(value) }

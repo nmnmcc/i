@@ -22,7 +22,7 @@ demonstrate = () {
 			server.serve(application(), (address : String) {
 				http.online(() {
 					visit(address, token)
-					document = json.parse(http.get(address <> "/openapi.json").body)
+					document = json.parse(http.body_text(http.get(address <> "/openapi.json")))
 					paths = json.get(document, "paths")
 						|> (#Some(found : #Map[String, json.Json])) { maps.keys(found) }
 						 & (_) { arrays.of() }

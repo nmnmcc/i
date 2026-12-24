@@ -50,6 +50,19 @@ public static R ReadFile<R>(string path, Func<string, R> done, Func<long, string
     return error.Kind < 0 ? done(text) : failed(error.Kind, error.Message);
 }
 
+public static R ReadBytes<R>(string path, Func<byte[], R> done, Func<long, string, R> failed)
+{
+    byte[] bytes = null;
+    var error = Attempt(() => bytes = File.ReadAllBytes(path));
+    return error.Kind < 0 ? done(bytes) : failed(error.Kind, error.Message);
+}
+
+public static R WriteBytes<R>(string path, byte[] bytes, Func<R> done, Func<long, string, R> failed)
+{
+    var error = Attempt(() => File.WriteAllBytes(path, bytes));
+    return error.Kind < 0 ? done() : failed(error.Kind, error.Message);
+}
+
 public static R WriteFile<R>(string path, string text, Func<R> done, Func<long, string, R> failed)
 {
     var error = Attempt(() => File.WriteAllText(path, text));
@@ -178,6 +191,16 @@ disk = () -> #Files {
 	#Files(
 		read = (path : String) <- (fail : #Fail[FileError]) -> String {
 			read_file(path, (text : String) -> String { text }, (kind : Int, message : String) -> String {
+				fail.raise(file_error(path, kind, message))
+			})
+		},
+		read_bytes = (path : String) <- (fail : #Fail[FileError]) -> Array[Int] {
+			read_bytes(path, (bytes : Array[Int]) -> Array[Int] { bytes }, (kind : Int, message : String) -> Array[Int] {
+				fail.raise(file_error(path, kind, message))
+			})
+		},
+		write_bytes = (path : String, bytes : Array[Int]) <- (fail : #Fail[FileError]) -> () {
+			write_bytes(path, bytes, () -> () { () }, (kind : Int, message : String) -> () {
 				fail.raise(file_error(path, kind, message))
 			})
 		},

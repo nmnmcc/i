@@ -49,5 +49,5 @@ visit = (base : String, token : String) <- (client : #Http) {
 
 	// A request that the contract does not accept is answered with the reasons.
 	bad = http.post(base <> "/bookmarks", "{\"url\": \"ftp://example.com\", \"title\": \"\"}")
-	print("bad request: " <> show(bad.status) <> " " <> bad.body)
+	print("bad request: " <> show(bad.status) <> " " <> http.body_text(bad))
 }
