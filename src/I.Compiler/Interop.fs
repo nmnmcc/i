@@ -131,6 +131,8 @@ let rec marshal (shape: Shape) (clr: Type) : Marshal option =
             match marshal result invoke.ReturnType with
             | Some r when List.forall Option.isSome inward -> Some(MFunction(clr, List.choose id inward, r, 0))
             | _ -> None
+    // Bytes are the arrays of .NET that a program meets most often whose elements are not of a type that i has.
+    | SArray SInt when clr = typeof<byte[]> -> Some(MArray(MInt, typeof<byte>))
     | SArray element when clr.IsSZArray ->
         let item = nonNull (clr.GetElementType())
         marshal element item |> Option.map (fun m -> MArray(m, item))
@@ -170,6 +172,7 @@ let rec shapeOf (clr: Type) : Shape option =
     elif (Records.tryFind clr).IsSome then Some(SRecord (Records.tryFind clr).Value.Name)
     elif clr = typeof<Void> then Some SUnit
     elif clr.IsGenericParameter then Some(SParam clr.Name)
+    elif clr = typeof<byte[]> then Some(SArray SInt)
     elif clr.IsSZArray then shapeOf (nonNull (clr.GetElementType())) |> Option.map SArray
     elif typeof<Delegate>.IsAssignableFrom clr then
         let invoke = nonNull (clr.GetMethod "Invoke")

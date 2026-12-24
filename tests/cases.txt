@@ -1295,6 +1295,16 @@ public static string Method(Request request) => request.Method;
 --- i
 main = () { print(method(#Request(method = "GET"))) }
 
+== 6.2 ok Bytes of .NET are an array of integers
+--- C#
+public static byte[] Reverse(byte[] data) { System.Array.Reverse(data); return data; }
+--- i
+x : Array[Int] = reverse(arrays.of(1, 2, 255))
+== 6.2 err A single byte has no i equivalent
+--- C#
+public static byte First(byte[] data) => data[0];
+--- i
+x = first(arrays.of(1))
 == 6.3 ok A .NET type can be written where a type is
 keep = (b : System.Text.StringBuilder) { b }
 Builder = System.Text.StringBuilder

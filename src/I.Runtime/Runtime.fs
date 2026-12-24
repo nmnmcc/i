@@ -427,12 +427,21 @@ type Conversions =
         | :? int64 as n when target <> typeof<int64> -> Convert.ChangeType(n, target, Globalization.CultureInfo.InvariantCulture)
         | :? double as d when target = typeof<single> -> boxed (single d)
         | :? SetValue as d when target = typeof<bool> -> boxed (d.Shape.ConstructorId = 1)
+        // The arrays that are common need no reflection.
+        | :? (obj[]) as items when target = typeof<byte[]> ->
+            boxed (Array.map (fun (item: obj) -> Conversions.Byte(item :?> int64)) items)
+        | :? (obj[]) as items when target = typeof<int64[]> -> boxed (Array.map (fun (item: obj) -> item :?> int64) items)
+        | :? (obj[]) as items when target = typeof<string[]> -> boxed (Array.map (fun (item: obj) -> item :?> string) items)
         | :? (obj[]) as items when target.IsSZArray ->
             let inner = nonNull (target.GetElementType())
             let result = Array.CreateInstance(inner, items.Length)
             for i in 0 .. items.Length - 1 do result.SetValue(Conversions.ToClr(items[i], inner), i)
             boxed result
         | _ -> value
+
+    static member private Byte(value: int64) : byte =
+        if value < 0L || value > 255L then raise (ProgramStoppedException $"{value} is not a byte.")
+        byte value
 
     /// A value of a type parameter, which is an i value already.
     static member Opaque(value: objnull) : obj =
@@ -444,6 +453,7 @@ type Conversions =
         match value with
         | null -> raise (ProgramStoppedException "A .NET member returned null.")
         // The arrays that are common need no reflection.
+        | :? (byte[]) as items -> boxed (Array.map (fun (b: byte) -> Operations.Int(int64 b)) items)
         | :? (int64[]) as items -> boxed (Array.map (fun n -> Operations.Int n) items)
         | :? (string[]) as items -> boxed (Array.map (fun (s: string) -> Conversions.Opaque s) items)
         | :? bool as b -> Operations.Bool b

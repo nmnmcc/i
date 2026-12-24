@@ -845,11 +845,13 @@ Values that cross to .NET have these types:
 | `Bool` | `Boolean` |
 | `()` as a result | `void` |
 | `Array[T]` | `T[]`, copied in both directions |
+| `Array[Int]` | also `Byte[]`, where a signature has it: each element is a number from 0 to 255 |
 | a .NET type (Section 6.3) | that type |
 | `Any` | `object`: a value of i crosses unchanged, and a value from .NET is converted as a value of its class is |
 | a type parameter of an exported function (Section 6.4) | a type parameter of the method |
 
-Other integer types, `Single`, and generic types have no i equivalent.
+Other integer types, `Single`, and generic types have no i equivalent. A `Byte[]` from .NET is an `Array[Int]`. An
+`Array[Int]` that crosses to a `Byte[]` with an element that is not a byte stops the program.
 
 A literal type crosses to .NET as its base type. .NET cannot promise a literal type, so a function with a literal
 type in a parameter is not exported to regions, and a nominal type with a literal type in a field has no class.
