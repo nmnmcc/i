@@ -194,10 +194,11 @@ let mentioned (statements: Stmt list) : HashSet<struct (Pos * string)> =
         }
     )
 
-/// What a module imports and does not use, given the names that its regions call.
+/// What a module imports and neither uses nor exports, given the names that its regions call.
 let imports (file: SourceFile) (calls: string list) : (Pos * string) list =
     let found = survey file.Statements
-    let used name = found.Names.Contains name || List.contains name calls
+    let exported = set [ for export in file.Exports -> export.Name ]
+    let used name = found.Names.Contains name || exported.Contains name || List.contains name calls
     [ for import in file.Imports do
           let alias = defaultArg import.Alias (Seq.last (import.Path.Split '/'))
           let idle = import.Names |> List.filter (used >> not)

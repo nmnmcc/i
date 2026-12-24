@@ -20,18 +20,16 @@ type ModuleSource =
       Packages: string list
       File: SourceFile }
 
-/// What a module shows to its importers, as internal names.
+/// What a module shows to its importers, as internal names. A nominal type whose constructor it does not show is only
+/// one of the types.
 type private Surface =
     { Values: Map<string, string>
-      Types: Map<string, string>
-      /// Exported types whose constructor is not exported.
-      Opaque: Set<string> }
+      Types: Map<string, string> }
 
 type private Scope =
     { Values: Map<string, string>
       Types: Map<string, string>
       Modules: Map<string, Surface>
-      Opaque: Set<string>
       /// Value names that an inner scope binds.
       Bound: Set<string>
       /// Type names that an inner scope binds.
@@ -99,10 +97,9 @@ let rec private pattern (scope: Scope) (binder: string -> string) (Pattern(p, no
                     // A constructor is a value and a type with one name.
                     member' scope p alias name (fun s -> s.Values)
                 | _ ->
-                    let target = find scope.Types scope.BoundTypes name
-                    if scope.Opaque.Contains target then
+                    if scope.Types.ContainsKey name && not (scope.Values.ContainsKey name) then
                         fail "3.14" p $"The constructor of '{name}' is not exported."
-                    target
+                    find scope.Types scope.BoundTypes name
             PCon(target, pattern scope binder inner)
         | PSet(elements, more, rest) ->
             let _, resolved =
@@ -225,6 +222,11 @@ let prune
                                for name in Ast.patNames pattern -> name, value
                            | _ -> () ] ]
     let types = dict [ for m in library -> m.Source.Module, snd (definitions m.Source.File.Statements) ]
+    /// The names that each module imports, with the module that each is from.
+    let imported =
+        dict [ for m in library ->
+                 m.Source.Module,
+                 Map [ for import in m.Source.File.Imports do for name in import.Names -> name, import.Path ] ]
     let reachable = System.Collections.Generic.HashSet<struct (string * string)>()
     let regions = System.Collections.Generic.HashSet<string>()
     let pending = System.Collections.Generic.Stack<string * string>()
@@ -263,19 +265,24 @@ let prune
         let path, name = pending.Pop()
         match modules.TryGetValue path with
         | true, m ->
-            match bindings[path].TryFind name with
-            | Some value -> mentions m.Source value
-            // A name that the module does not bind is one of its regions.
-            | None when m.HasRegions && not (types[path].Contains name) ->
+            match bindings[path].TryFind name, imported[path].TryFind name with
+            | Some value, _ -> mentions m.Source value
+            // A name that the module imports and exports.
+            | None, Some origin -> reach origin name
+            // Any other name that the module does not bind is one of its regions.
+            | None, None when m.HasRegions && not (types[path].Contains name) ->
                 if regions.Add path then List.iter (mention m.Source) m.Calls
-            | None -> ()
+            | None, None -> ()
         | _ -> ()
-    let kept (path: string) (name: string) =
+    let rec kept (path: string) (name: string) =
         match types.TryGetValue path with
         | true, names ->
-            names.Contains name
-            || reachable.Contains(struct (path, name))
-            || (regions.Contains path && not (bindings[path].ContainsKey name))
+            match imported[path].TryFind name with
+            | Some origin -> kept origin name
+            | None ->
+                names.Contains name
+                || reachable.Contains(struct (path, name))
+                || (regions.Contains path && not (bindings[path].ContainsKey name))
         | _ -> true
     [ for m in library ->
         let path = m.Source.Module
@@ -369,7 +376,6 @@ let link (weave: Weave) (modules: ModuleSource list) : Stmt list * Map<string, L
                   { Values = own values
                     Types = own types
                     Modules = Map.empty
-                    Opaque = Set.empty
                     Bound = Set.empty
                     BoundTypes = Set.empty }
               let taken = System.Collections.Generic.HashSet<string>(Seq.append values types)
@@ -378,10 +384,7 @@ let link (weave: Weave) (modules: ModuleSource list) : Stmt list * Map<string, L
                   let alias = defaultArg import.Alias (Seq.last (import.Path.Split '/'))
                   if scope.Modules.ContainsKey alias || values.Contains alias then
                       fail "3.10" import.Pos $"'{alias}' is defined more than once."
-                  scope <-
-                      { scope with
-                          Modules = scope.Modules.Add(alias, surface)
-                          Opaque = Set.union scope.Opaque surface.Opaque }
+                  scope <- { scope with Modules = scope.Modules.Add(alias, surface) }
                   for name in import.Names do
                       let value, type' = surface.Values.TryFind name, surface.Types.TryFind name
                       if value.IsNone && type'.IsNone then
@@ -392,23 +395,24 @@ let link (weave: Weave) (modules: ModuleSource list) : Stmt list * Map<string, L
               let resolve (scope: Scope) = [ for s in m.File.Statements -> statement scope (rename m.Module) s ]
               let woven =
                   weave m.Module (List.ofSeq program) (resolve scope) (Map.toList scope.Values) (rename m.Module)
-              let values = Set.union values woven.Names
               scope <-
                   { scope with
                       Values = woven.Names |> Set.fold (fun table n -> table.Add(n, rename m.Module n)) scope.Values }
-              let mutable surface : Surface = { Values = Map.empty; Types = Map.empty; Opaque = Set.empty }
+              let mutable surface : Surface = { Values = Map.empty; Types = Map.empty }
+              let show name value = surface <- { surface with Values = surface.Values.Add(name, value) }
+              // The names that the module defines and those that it imports are exported alike.
               for export in m.File.Exports do
                   let name = export.Name
-                  if types.Contains name then
-                      surface <- { surface with Types = surface.Types.Add(name, rename m.Module name) }
+                  match scope.Types.TryFind name, scope.Values.TryFind name with
+                  | Some type', constructor ->
+                      surface <- { surface with Types = surface.Types.Add(name, type') }
                       if export.Constructor then
                           if not (Ast.isNominal name) then fail "3.14" export.Pos $"'{name}' has no constructor."
-                          surface <- { surface with Values = surface.Values.Add(name, rename m.Module name) }
-                      elif Ast.isNominal name then
-                          surface <- { surface with Opaque = surface.Opaque.Add(rename m.Module name) }
-                  elif values.Contains name && not export.Constructor then
-                      surface <- { surface with Values = surface.Values.Add(name, rename m.Module name) }
-                  else fail "3.14" export.Pos $"'{name}' is not defined in this module."
+                          match constructor with
+                          | Some value -> show name value
+                          | None -> fail "3.14" export.Pos $"The constructor of '{name}' is not exported."
+                  | None, Some value when not export.Constructor -> show name value
+                  | _ -> fail "3.14" export.Pos $"'{name}' is neither defined nor imported by this module."
               surfaces[m.Module] <- surface
               let final = scope
               linked[m.Module] <- { Rename = rename m.Module; Resolve = typeX final }

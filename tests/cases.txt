@@ -409,6 +409,88 @@ main = () { _ = area(1.0); () }
 (area)
 area = (side : Float) { square(side) }
 square = (side : Float) { side * side }
+== 3.14 ok A module exports names that it imports
+//module app/main
+(
+	(#Celsius, #Kelvin, Degrees, absolute, boiling, warmer) = weather/temperature,
+	inner = weather/internal/temperature,
+)
+main = () {
+	#Celsius(degrees = d) = warmer(boiling)
+	same : inner.#Celsius = warmer(boiling)
+	e : Degrees = 101.0
+	k : #Kelvin = absolute(same)
+	d == e && k == absolute(#Celsius(degrees = 101.0)) |> (#True()) { () } & (#False()) { panic("exports") }
+}
+//module weather/temperature
+(
+	(#Celsius, #Kelvin, Degrees, boiling, absolute, warmer) = weather/internal/temperature,
+)
+(
+	#Celsius(..),
+	#Kelvin,
+	Degrees,
+	boiling,
+	absolute,
+	warmer,
+)
+//module weather/internal/temperature
+(
+	#Celsius(..),
+	#Kelvin(..),
+	Degrees,
+	boiling,
+	absolute,
+	warmer,
+)
+Degrees = Float
+#Celsius = (degrees = Degrees)
+#Kelvin = (degrees = Degrees)
+boiling = #Celsius(degrees = 100.0)
+absolute = (#Celsius(degrees = d)) -> #Kelvin { #Kelvin(degrees = d + 273.15) }
+warmer = (#Celsius(degrees = d)) -> #Celsius { #Celsius(degrees = d + 1.0) }
+== 3.14 err A module exports a type again, and not its constructor
+//module app/main
+(
+	(#Token) = app/token,
+)
+t = #Token(1) |> (#Token(n)) { n }
+//module app/token
+(
+	(#Token) = app/internal/token,
+)
+(
+	#Token,
+)
+//module app/internal/token
+(
+	#Token(..),
+)
+#Token = (Int)
+== 3.14 err A module cannot export a constructor that it cannot use
+//module app/main
+(
+	(#Token) = app/token,
+)
+same = (t : #Token) { t }
+//module app/token
+(
+	(#Token) = app/internal/token,
+)
+(
+	#Token(..),
+)
+//module app/internal/token
+(
+	#Token,
+)
+#Token = (Int)
+== 3.14 err An export that is neither defined nor imported
+//module app/main
+(
+	missing,
+)
+x = 1
 == 3.14 err A name that is not exported
 //module app/main
 (

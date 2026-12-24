@@ -316,10 +316,16 @@ An import names the module by the last part of its path, or by the name before `
 exported names `a` and `#B` can also be used without the module name. A qualified name `m.x` denotes the export `x`
 of the module named `m`, as a value, as a type, or as a constructor in a pattern.
 
-A module MUST use every name that it imports. A module of a package, unlike a program that is one file, MUST also use
-every name that it defines at the top level and does not export. A definition is used when it is reached from an export,
-from `main` in the module of the entry point, from a foreign region, or from a definition that binds no name, such as
-`_ = expression`.
+A module can export a name that it imports in `( )`, as if it defined the name itself. Such a name denotes what it
+denotes in the module that it comes from, so a type that two modules export is one type. `#T(..)` exports the
+constructor again, and is an error if the module cannot use the constructor. A module can therefore consist of
+several: `src/prices.i` is the module that others import, `src/prices/` has its parts, which export all that the
+package itself uses, and `prices` exports from them only what is meant for others.
+
+A module MUST use or export every name that it imports. A module of a package, unlike a program that is one file, MUST
+also use every name that it defines at the top level and does not export. A definition is used when it is reached from
+an export, from `main` in the module of the entry point, from a foreign region, or from a definition that binds no name,
+such as `_ = expression`.
 
 A top-level name that is not exported can only be used in its module. `#T` exports the nominal type, so that other
 modules cannot construct it or match it with a pattern. `#T(..)` also exports the constructor. Importing a name that

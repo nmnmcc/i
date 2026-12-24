@@ -1,2 +1,2 @@
-12.0
-#Square(side = 2.0)
+#Square(side = 2.0) has the area 4.0
+The largest is #Some(#Square(side = 2.0))

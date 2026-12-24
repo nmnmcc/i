@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Shapes. Other packages can construct a square, and match one with a pattern.
+// Shapes. This module is what other packages use. It exports the shapes from the modules in the directory of the same
+// name, and leaves out what only this package needs, such as the area of each kind.
 
 (
-	area,
-	#Square(..),
+	(#Circle) = geometry/shapes/circle,
+	(#Square) = geometry/shapes/square,
 )
 
-#Square = (side = Float)
+(
+	#Circle(..),
+	#Square(..),
+	Shape,
+	area,
+)
 
-area = (#Square(side = s)) { s * s }
+Shape = #Circle | #Square
+
+area = (shape : #Circle) { circle.area(shape) } & (shape : #Square) { square.area(shape) }
