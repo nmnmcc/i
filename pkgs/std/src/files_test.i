@@ -16,10 +16,10 @@
 	a_directory_lists_what_is_in_it,
 	a_file_is_read_and_written_in_parts,
 	the_files_that_are_left_are_the_result,
-	the_real_files_behave_the_same,
 )
 
 a_file_keeps_what_is_written = () {
+	files.create_directory("notes")
 	files.write("notes/a.txt", "one\n")
 	files.append("notes/a.txt", "two")
 	testing.equal(files.read("notes/a.txt"), "one\ntwo")
@@ -46,6 +46,7 @@ a_file_that_is_not_there_is_a_failure = () {
 }
 
 a_directory_lists_what_is_in_it = () {
+	files.create_directory("src/a")
 	files.write("src/b.i", "")
 	files.write("src/a/deep.i", "")
 	files.write("srcs", "")
@@ -53,10 +54,8 @@ a_directory_lists_what_is_in_it = () {
 	testing.equal(files.list("."), arrays.of("src", "srcs"))
 	testing.equal((files.exists("src/b.i"), files.exists("src")), (#True(), #False()))
 	files.delete("src/b.i")
-	testing.equal(files.list("src"), arrays.of("a"))
-	// In memory, a directory exists while a file is in it.
-	files.create_directory("empty")
-	testing.equal(files.list("."), arrays.of("src", "srcs"))
+	files.delete("src/a/deep.i")
+	testing.equal((files.list("src"), files.list("src/a")), (arrays.of("a"), arrays.of()))
 }
 
 a_file_is_read_and_written_in_parts = () {
@@ -77,12 +76,4 @@ the_files_that_are_left_are_the_result = () {
 		files.read("a")
 	})
 	testing.equal(kept, (value = "1", files = arrays.of(("a", "1"), ("c", "3"))))
-}
-
-the_real_files_behave_the_same = () {
-	testing.real(() {
-		testing.equal(testing.raises(() { files.read("no/such/file") }), files.#NotFound("no/such/file"))
-		files.delete("no such file")
-		testing.equal(files.exists("no such file"), #False())
-	})
 }

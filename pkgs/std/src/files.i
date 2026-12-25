@@ -123,53 +123,105 @@ list = (path : String) <- (files : #Files) -> Array[String] { files.list(path) }
 // Creates a directory and those above it. It is not a failure if it exists.
 create_directory = (path : String) <- (files : #Files) -> () { files.create_directory(path) }
 
-// Runs 'body' with files that are kept in memory, starting with 'initial' as pairs of a path and what it holds. The
-// result has the files that are left, in the order of their paths, which are normalized. A directory exists while a file
-// is in it.
+// Runs 'body' with files that are kept in memory, starting with 'initial' as pairs of a path and what it holds, in
+// directories that exist. The result has the files that are left, in the order of their paths, which are normalized. Every
+// operation does what it does with real files.
 memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) -> A) -> (value = A, files = Array[(String, Contents)]) {
-	files = arrays.map(initial, (file : (String, Contents)) { (paths.normalize(file.0), file.1) })
-	cell(maps.of_array(files), (get : () -> #Map[String, Contents], _ : (#Map[String, Contents]) -> (), update : ((#Map[String, Contents]) -> #Map[String, Contents]) -> #Map[String, Contents]) {
-		change = (next : (#Map[String, Contents]) -> #Map[String, Contents]) {
-			_ = update(next)
-			()
+	started = arrays.fold(initial, maps.empty(), (entries : Entries, (path : String, contents : Contents)) -> Entries {
+		key = paths.normalize(path)
+		maps.insert(with_directory(entries, paths.directory(key)), key, contents)
+	})
+	cell(started, (get : () -> Entries, _ : (Entries) -> (), update : ((Entries) -> Entries) -> Entries) {
+		found = (path : String) -> Contents | #Directory | #Nothing { entry(get(), paths.normalize(path)) }
+		contents = (path : String) <- (fail : #Fail[FileError]) -> Contents {
+			found(path)
+			|> (held : Contents) { held }
+			 & (#Directory()) { fail.raise(#Denied(path)) }
+			 & (#Nothing()) { fail.raise(#NotFound(path)) }
 		}
-		found = (path : String) <- (fail : #Fail[FileError]) -> Contents {
-			maps.get(get(), paths.normalize(path)) |> (#Some(contents)) { contents } & (#None()) { fail.raise(#NotFound(path)) }
+		// Changes what a path holds, if a file can be there.
+		change = (path : String, next : (Entries, String) -> Entries) <- (fail : #Fail[FileError]) -> () {
+			key = paths.normalize(path)
+			(found(path), found(paths.directory(key)))
+			|> ((#Directory(), _)) { fail.raise(#Denied(path)) }
+			 & ((_, #Directory())) {
+				_ = update((entries : Entries) -> Entries { next(entries, key) })
+				()
+			 }
+			 & (_) { fail.raise(#NotFound(path)) }
 		}
-		put = (path : String, contents : Contents) {
-			change((files : #Map[String, Contents]) -> #Map[String, Contents] { maps.insert(files, paths.normalize(path), contents) })
+		put = (path : String, held : Contents) {
+			change(path, (entries : Entries, key : String) -> Entries { maps.insert(entries, key, held) })
 		}
 		value = body() <- (#Files(
-			read        = (path : String) -> String { as_text(found(path)) },
-			read_bytes  = (path : String) -> Bytes { as_bytes(found(path)) },
+			read        = (path : String) -> String { as_text(contents(path)) },
+			read_bytes  = (path : String) -> Bytes { as_bytes(contents(path)) },
 			write       = put,
 			write_bytes = put,
 			read_chunks = (path : String, consume : (Bytes) -> ()) {
-				data = as_bytes(found(path))
+				data = as_bytes(contents(path))
 				@if(binary.is_empty(data), (), consume(data))
 			},
 			write_chunks = (path : String, producer : ((Bytes) -> ()) -> ()) {
+				// Before anything is produced, as with a real file.
+				change(path, (entries : Entries, _ : String) -> Entries { entries })
 				put(path, binary.concat(coroutines.collect(producer)))
 			},
 			append = (path : String, text : String) {
-				change((files : #Map[String, Contents]) -> #Map[String, Contents] {
-					key = paths.normalize(path)
-					maps.insert(files, key, joined(maps.get(files, key), text))
+				change(path, (entries : Entries, key : String) -> Entries {
+					maps.insert(entries, key, joined(entry(entries, key), text))
 				})
 			},
-			delete = (path : String) {
-				change((files : #Map[String, Contents]) -> #Map[String, Contents] { maps.remove(files, paths.normalize(path)) })
-			},
-			exists = (path : String) -> Bool { maps.contains_key(get(), paths.normalize(path)) },
+			delete = (path : String) { change(path, (entries : Entries, key : String) -> Entries { maps.remove(entries, key) }) },
+			exists = (path : String) -> Bool { found(path) |> (_ : Contents) { #True() } & (_) { #False() } },
 			list = (path : String) <- (fail : #Fail[FileError]) -> Array[String] {
-				directory = paths.normalize(path)
-				names = entries(maps.keys(get()), directory)
-				arrays.length(names) == 0 && directory != "." |> (#True()) { fail.raise(#NotFound(path)) } & (#False()) { names }
+				found(path)
+				|> (#Directory()) { names_in(get(), paths.normalize(path)) }
+				 & (_) { fail.raise(#NotFound(path)) }
 			},
-			create_directory = (_ : String) { () },
+			create_directory = (path : String) <- (fail : #Fail[FileError]) -> () {
+				key = paths.normalize(path)
+				(found(path), under_file(get(), paths.directory(key)))
+				|> ((_ : Contents, _)) { fail.raise(#IoError(path, "A file has this path.")) }
+				 & ((_, #True())) { fail.raise(#NotFound(path)) }
+				 & (_) {
+					_ = update((entries : Entries) -> Entries { with_directory(entries, key) })
+					()
+				 }
+			},
 		))
-		(value = value, files = maps.to_array(get()))
+		(value = value, files = arrays.choose(maps.to_array(get()), ((path : String, held : Contents | #Directory)) -> Option[(String, Contents)] {
+			held |> (contents : Contents) { #Some((path, contents)) } & (#Directory()) { #None() }
+		}))
 	})
+}
+
+#Directory = ()
+#Nothing = ()
+
+// What is at each normalized path. The directories that are always there are not among them.
+Entries = #Map[String, Contents | #Directory]
+
+entry = (entries : Entries, path : String) -> Contents | #Directory | #Nothing {
+	always = arrays.forall(paths.segments(path), (part : String) { part == "." || part == ".." || strings.ends_with(part, ":") })
+	always |> (#True()) { #Directory() } & (#False()) {
+		maps.get(entries, path) |> (#Some(found)) { found } & (#None()) { #Nothing() }
+	}
+}
+
+// Whether the path or one above it is that of a file.
+under_file = (entries : Entries, path : String) -> Bool {
+	entry(entries, path)
+	|> (_ : Contents) { #True() }
+	 & (#Directory()) { #False() }
+	 & (#Nothing()) { under_file(entries, paths.directory(path)) }
+}
+
+// The entries with a directory at the path, and with those above it.
+with_directory = (entries : Entries, path : String) -> Entries {
+	entry(entries, path)
+	|> (#Nothing()) { maps.insert(with_directory(entries, paths.directory(path)), path, #Directory()) }
+	 & (_) { entries }
 }
 
 as_text =
@@ -181,22 +233,17 @@ as_bytes =
 	& (data : Bytes) -> Bytes { data }
 
 // What a file holds after a text is added to what it held, if anything.
-joined = (before : Option[Contents], text : String) -> Contents {
+joined = (before : Contents | #Directory | #Nothing, text : String) -> Contents {
 	before
-	|> (#None()) { text }
-	 & (#Some(old : String)) { old <> text }
-	 & (#Some(old : Bytes)) { binary.concat(arrays.of(old, encoding.to_utf8(text))) }
+	|> (old : String) { old <> text }
+	 & (old : Bytes) { binary.concat(arrays.of(old, encoding.to_utf8(text))) }
+	 & (_) { text }
 }
 
-// The names that 'paths' have directly in 'directory'. The paths are in order, so equal names are adjacent.
-entries = (paths : Array[String], directory : String) -> Array[String] {
-	prefix = directory == "." |> (#True()) { "" } & (#False()) { directory <> "/" }
-	arrays.distinct(
-		paths
-		|> arrays.filter((path : String) { strings.starts_with(path, prefix) })
-		|> arrays.map((path : String) -> String {
-			rest = strings.slice(path, strings.length(prefix), strings.length(path))
-			strings.index_of(rest, "/") |> (#None()) { rest } & (#Some(end)) { strings.slice(rest, 0, end) }
-		}),
-	)
+// The names of what is directly in a directory, in order.
+names_in = (entries : Entries, directory : String) -> Array[String] {
+	parent = @if(directory == ".", "", directory)
+	maps.keys(entries)
+	|> arrays.filter((path : String) { paths.directory(path) == parent })
+	|> arrays.map(paths.name)
 }

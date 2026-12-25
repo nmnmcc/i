@@ -14,6 +14,7 @@
 	std/process,
 	std/queues,
 	std/random,
+	(#Error) = std/results,
 	std/scopes,
 	std/strings,
 	std/testing,
@@ -43,44 +44,73 @@ on_disk = [A, E](body : (String) <- (#Fail[E], files.#Files) -> A) <- (_ : testi
 	})
 }
 
-// What a series of operations on files in a directory says.
+// What each of a series of operations in a directory gives, or the failure that it raises. The message of a failure of
+// the system is that of the system.
 story = (root : String) <- (_ : files.#Files) -> Array[String] {
 	said = queues.unbounded[String]()
-	// The path of an error is that of the operation.
-	tell = [A](body : () <- (#Fail[files.FileError], files.#Files) -> A) {
-		result = catch(body)
-		said.offer(strings.replace(show(result), root, "root"))
+	tell = [A](what : String, body : () <- (#Fail[files.FileError], files.#Files) -> A) {
+		result = catch(body) |> (#Error(files.#IoError(path, _))) { "an error at " <> path } & (other) { show(other) }
+		said.offer(what <> ": " <> strings.replace(result, root, "root"))
 	}
 	at = (path : String) { root <> "/" <> path }
-	tell(() { files.write(at("a.txt"), "one\n") })
-	tell(() { files.append(at("a.txt"), "two é😀") })
-	tell(() { files.append(at("new.txt"), "") })
-	tell(() { files.read(at("a.txt")) })
-	tell(() { files.read_lines(at("./x/../a.txt")) })
-	tell(() { files.read_bytes(at("a.txt")) })
-	tell(() { files.read(at("gone.txt")) })
-	tell(() { files.read_bytes(at("gone.txt")) })
-	tell(() { files.read_chunks(at("gone.txt"), (_) { () }) })
-	tell(() { files.list(at("gone")) })
-	tell(() { files.delete(at("gone.txt")) })
-	tell(() { files.create_directory(at("b/c")) })
-	tell(() { files.write_bytes(at("b/c/bytes"), bytes.of_array(arrays.of(239, 187, 191, 104, 255))) })
-	tell(() { files.read(at("b/c/bytes")) })
-	tell(() { files.write_bytes(at("b/wide"), bytes.of_array(arrays.of(255, 254, 104, 0))) })
-	tell(() { files.read(at("b/wide")) })
-	tell(() { files.write_chunks(at("Z"), (write) { arrays.each(arrays.of("a", "", "b"), (part : String) { write(encoding.to_utf8(part)) }) }) })
-	tell(() { files.read(at("Z")) })
-	tell(() { files.read_chunks(at("Z"), (part) { said.offer(encoding.from_utf8_lossy(part)) }) })
-	tell(() { files.list(root) })
-	tell(() { files.list(at("b/")) })
-	tell(() { (files.exists(at("Z")), files.exists(at("b")), files.exists(at("none"))) })
-	tell(() { files.delete(at("Z")) })
-	tell(() { (files.exists(at("Z")), files.list(at("."))) })
+	tell("write", () { files.write(at("a.txt"), "one\n") })
+	tell("append", () { files.append(at("a.txt"), "two é😀") })
+	tell("append to nothing", () { files.append(at("new.txt"), "") })
+	tell("read", () { files.read(at("a.txt")) })
+	tell("read lines", () { files.read_lines(at("./x/../a.txt")) })
+	tell("read bytes", () { files.read_bytes(at("a.txt")) })
+	tell("read nothing", () { files.read(at("gone.txt")) })
+	tell("read the bytes of nothing", () { files.read_bytes(at("gone.txt")) })
+	tell("read the parts of nothing", () { files.read_chunks(at("gone.txt"), (_) { () }) })
+	tell("list nothing", () { files.list(at("gone")) })
+	tell("delete nothing", () { files.delete(at("gone.txt")) })
+	tell("make directories", () { files.create_directory(at("b/c")) })
+	tell("make them again", () { files.create_directory(at("b/c")) })
+	tell("list an empty directory", () { files.list(at("b/c")) })
+	tell("write bytes", () { files.write_bytes(at("b/c/bytes"), bytes.of_array(arrays.of(239, 187, 191, 104, 255))) })
+	tell("read bytes as text", () { files.read(at("b/c/bytes")) })
+	tell("write what looks like UTF-16", () { files.write_bytes(at("b/wide"), bytes.of_array(arrays.of(255, 254, 104, 0))) })
+	tell("read it", () { files.read(at("b/wide")) })
+	tell("write parts", () {
+		files.write_chunks(at("Z"), (write) { arrays.each(arrays.of("a", "", "b"), (part : String) { write(encoding.to_utf8(part)) }) })
+	})
+	tell("read them", () { files.read(at("Z")) })
+	tell("read parts", () { files.read_chunks(at("Z"), (part) { said.offer(encoding.from_utf8_lossy(part)) }) })
+	tell("list", () { files.list(root) })
+	tell("list with a separator", () { files.list(at("b/")) })
+	tell("are files", () { (files.exists(at("Z")), files.exists(at("b")), files.exists(at("none"))) })
+	tell("delete", () { files.delete(at("Z")) })
+	tell("list the rest", () { (files.exists(at("Z")), files.list(at("."))) })
+
+	// Where no directory is, and where one is.
+	tell("write into none", () { files.write(at("none/one"), "1") })
+	tell("append into none", () { files.append(at("none/one"), "1") })
+	tell("write bytes into none", () { files.write_bytes(at("none/one"), encoding.to_utf8("1")) })
+	tell("write parts into none", () { files.write_chunks(at("none/one"), (_) { said.offer("not called") }) })
+	tell("delete from none", () { files.delete(at("none/one")) })
+	tell("read a directory", () { files.read(at("b")) })
+	tell("write a directory", () { files.write(at("b"), "1") })
+	tell("append to a directory", () { files.append(at("b"), "1") })
+	tell("write parts to a directory", () { files.write_chunks(at("b"), (_) { said.offer("not called") }) })
+	tell("delete a directory", () { files.delete(at("b")) })
+
+	// A file is not a directory.
+	tell("list a file", () { files.list(at("a.txt")) })
+	tell("make a directory of a file", () { files.create_directory(at("a.txt")) })
+	tell("make a directory in a file", () { files.create_directory(at("a.txt/more")) })
+	tell("write in a file", () { files.write(at("a.txt/more"), "1") })
+	tell("read in a file", () { files.read(at("a.txt/more")) })
 	said.close()
 	queues.drain(said)
 }
 
-files_on_disk_are_as_files_in_memory = () { testing.equal(on_disk(story), story("a/directory")) }
+files_on_disk_are_as_files_in_memory = () {
+	real = on_disk(story)
+	files.create_directory("a/directory")
+	found = story("a/directory")
+	arrays.each(arrays.zip(found, real), ((found, expected)) { testing.step(expected, () { testing.equal(found, expected) }) })
+	testing.equal(arrays.length(found), arrays.length(real))
+}
 
 a_large_file_has_several_parts = () {
 	on_disk((root) {

@@ -208,6 +208,8 @@ public static async ValueTask<R> WriteChunks<R>(
     FileStream file = null;
     var error = await Attempt(() =>
     {
+        // As every other way to write a file says it, and before anything is produced.
+        if (Directory.Exists(path)) throw new UnauthorizedAccessException($"Access to the path '{path}' is denied.");
         file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write);
         return Task.CompletedTask;
     });
@@ -281,6 +283,8 @@ public static async ValueTask<R> ReadDirectory<R>(
     string[] names = null;
     var error = await Attempt(() =>
     {
+        // Systems name the failure differently if the path is that of a file.
+        if (File.Exists(path)) throw new DirectoryNotFoundException($"'{path}' is not a directory.");
         names = Directory.EnumerateFileSystemEntries(path)
             .Select(entry => Path.GetFileName(entry)).OrderBy(name => name, StringComparer.Ordinal).ToArray();
         return Task.CompletedTask;
@@ -409,59 +413,27 @@ run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Netw
 }
 
 disk = () -> #Files {
+	done = () -> () { () }
 	#Files(
-		read = (path : String) <- (fail : #Fail[FileError]) -> String {
-			read_file(path, (text : String) -> String { text }, (kind : Int, message : String) -> String {
-				fail.raise(file_error(path, kind, message))
-			})
+		read         = (path : String) -> String { read_file(path, (text : String) -> String { text }, refused(path)) },
+		read_bytes   = (path : String) -> Bytes { read_bytes(path, (data : Bytes) -> Bytes { data }, refused(path)) },
+		write_bytes  = (path : String, data : Bytes) { write_bytes(path, data, done, refused(path)) },
+		read_chunks  = (path : String, consume : (Bytes) -> ()) { read_chunks(path, consume, done, refused(path)) },
+		write_chunks = (path : String, producer : ((Bytes) -> ()) -> ()) { write_chunks(path, producer, done, refused(path)) },
+		write        = (path : String, text : String) { write_file(path, text, done, refused(path)) },
+		append       = (path : String, text : String) { append_file(path, text, done, refused(path)) },
+		delete       = (path : String) { delete_file(path, done, refused(path)) },
+		exists       = (path : String) -> Bool { is_file(path) },
+		list = (path : String) -> Array[String] {
+			read_directory(path, (names : Array[String]) -> Array[String] { names }, refused(path))
 		},
-		read_bytes = (path : String) <- (fail : #Fail[FileError]) -> Bytes {
-			read_bytes(path, (data : Bytes) -> Bytes { data }, (kind : Int, message : String) -> Bytes {
-				fail.raise(file_error(path, kind, message))
-			})
-		},
-		write_bytes = (path : String, data : Bytes) <- (fail : #Fail[FileError]) -> () {
-			write_bytes(path, data, () -> () { () }, (kind : Int, message : String) -> () {
-				fail.raise(file_error(path, kind, message))
-			})
-		},
-		read_chunks = (path : String, consume : (Bytes) -> ()) <- (fail : #Fail[FileError]) -> () {
-			read_chunks(path, consume, () -> () { () }, (kind : Int, message : String) -> () {
-				fail.raise(file_error(path, kind, message))
-			})
-		},
-		write_chunks = (path : String, producer : ((Bytes) -> ()) -> ()) <- (fail : #Fail[FileError]) -> () {
-			write_chunks(path, producer, () -> () { () }, (kind : Int, message : String) -> () {
-				fail.raise(file_error(path, kind, message))
-			})
-		},
-		write = (path : String, text : String) <- (fail : #Fail[FileError]) -> () {
-			write_file(path, text, () -> () { () }, (kind : Int, message : String) -> () {
-				fail.raise(file_error(path, kind, message))
-			})
-		},
-		append = (path : String, text : String) <- (fail : #Fail[FileError]) -> () {
-			append_file(path, text, () -> () { () }, (kind : Int, message : String) -> () {
-				fail.raise(file_error(path, kind, message))
-			})
-		},
-		delete = (path : String) <- (fail : #Fail[FileError]) -> () {
-			delete_file(path, () -> () { () }, (kind : Int, message : String) -> () {
-				fail.raise(file_error(path, kind, message))
-			})
-		},
-		exists = (path : String) -> Bool { is_file(path) },
-		list = (path : String) <- (fail : #Fail[FileError]) -> Array[String] {
-			read_directory(path, (names : Array[String]) -> Array[String] { names }, (kind : Int, message : String) -> Array[String] {
-				fail.raise(file_error(path, kind, message))
-			})
-		},
-		create_directory = (path : String) <- (fail : #Fail[FileError]) -> () {
-			make_directory(path, () -> () { () }, (kind : Int, message : String) -> () {
-				fail.raise(file_error(path, kind, message))
-			})
-		},
+		create_directory = (path : String) { make_directory(path, done, refused(path)) },
 	)
+}
+
+// Raises what an operation on a path reports.
+refused = (path : String) <- (fail : #Fail[FileError]) -> (Int, String) -> Never {
+	(kind : Int, message : String) { fail.raise(file_error(path, kind, message)) }
 }
 
 file_error = (path : String, kind : Int, message : String) -> FileError {
