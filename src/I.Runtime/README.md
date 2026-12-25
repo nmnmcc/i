@@ -37,6 +37,11 @@ first, then labels in ordinal order. Shapes are **interned**: `Shape.Get` return
 constructor and keys. So the test "is this a `#Circle`?" is one reference comparison, however many constructors the
 program has. Field access by label is a search of a small array of strings.
 
+A pattern that names all keys of a set compares the shape, and then knows the index of each value. One that ends with
+`..` or `..name` takes sets of several shapes. It finds the indexes for a shape once and keeps them (`Parameters`), so
+that such a pattern takes no more time than the other: about 3 ns on an M5 Pro, instead of 37 ns when it looked for
+the labels in every set.
+
 ## Functions and services
 
 A function is a subclass of `Function`:

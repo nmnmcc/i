@@ -669,71 +669,62 @@ type private Emitter
             | None -> ctx
         | Fields(d, subs, more, rest) ->
             let keys = List.map fst subs
-            let labels = keys |> List.choose (function KLab l -> Some l | _ -> None) |> String.concat "\n"
+            // Whether the set can have other keys, which '..' ignores and '..name' binds.
+            let isOpen = more || rest.IsSome
             // A set that does not have the keys of the pattern can still give them by name, or leave them to defaults.
             let taken =
-                if p.Parameters.IsEmpty then None
+                if p.Parameters.IsEmpty && not isOpen then None
                 else
                     let optional = set [ for q in p.Parameters do if q.Optional then q.Key ]
                     let further = if more then 2 elif rest.IsSome then 1 else 0
                     Some(plan d keys p.Parameters optional further)
-            let value, arranged =
-                match taken with
-                | Some _ ->
-                    let slot = il.DeclareLocal typeof<obj>
+            let ask (value: Loc) (question: string) =
+                il.Emit(OpCodes.Ldsfld, Option.get taken)
+                load ctx value
+                il.Emit(OpCodes.Callvirt, Member.method' typeof<Parameters> question)
+            let ordered = List.sort keys
+            // Leaves the value of a key on the stack.
+            let elementOf: Key -> unit =
+                if isOpen then
+                    // The shape of the set says where the values are.
+                    let places = il.DeclareLocal typeof<int[]>
+                    ask value "Places"
+                    il.Emit(OpCodes.Stloc, places)
+                    il.Emit(OpCodes.Ldloc, places)
+                    il.Emit(OpCodes.Brfalse, fail)
+                    fun key ->
+                        load ctx value
+                        il.Emit(OpCodes.Ldloc, places)
+                        ldint il (List.findIndex ((=) key) ordered)
+                        il.Emit(OpCodes.Call, op "Taken")
+                else
+                    let set = il.DeclareLocal typeof<SetValue>
+                    let arranged = il.DefineLabel()
                     load ctx value
-                    il.Emit(OpCodes.Stloc, slot)
-                    Local slot, il.DefineLabel()
-                | None -> value, fail
-            // Where to go if the set does not have the keys of the pattern.
-            let other = if taken.IsSome then il.DefineLabel() else fail
-            match taken with
-            // '..' ignores other keys, which can be names of positions, so the set is always arranged.
-            | Some _ when more -> il.Emit(OpCodes.Br, other)
-            | _ when rest.IsSome && not more ->
-                load ctx value
-                ldint il (positionCount keys)
-                il.Emit(OpCodes.Ldstr, labels)
-                ldint il 0
-                il.Emit(OpCodes.Call, op "IsSet")
-                il.Emit(OpCodes.Brfalse, other)
-            | _ when more ->
-                load ctx value
-                ldint il (constructorId d)
-                ldint il (positionCount keys)
-                il.Emit(OpCodes.Ldstr, labels)
-                il.Emit(OpCodes.Call, op "HasKeys")
-                il.Emit(OpCodes.Brfalse, other)
-            | _ ->
-                load ctx value
-                il.Emit(OpCodes.Isinst, typeof<SetValue>)
-                il.Emit(OpCodes.Brfalse, other)
-                load ctx value
-                castSet il
-                il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Shape")
-                il.Emit(OpCodes.Ldsfld, shape d keys)
-                il.Emit(OpCodes.Bne_Un, other)
-            match taken with
-            | Some field ->
-                il.Emit(OpCodes.Br, arranged)
-                il.MarkLabel other
-                il.Emit(OpCodes.Ldsfld, field)
-                load ctx value
-                il.Emit(OpCodes.Callvirt, Member.method' typeof<Parameters> "Arrange")
-                save ctx value
-                load ctx value
-                il.Emit(OpCodes.Brfalse, fail)
-                il.MarkLabel arranged
-            | None -> ()
+                    il.Emit(OpCodes.Isinst, typeof<SetValue>)
+                    il.Emit(OpCodes.Stloc, set)
+                    il.Emit(OpCodes.Ldloc, set)
+                    il.Emit(OpCodes.Brfalse, fail)
+                    il.Emit(OpCodes.Ldloc, set)
+                    il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Shape")
+                    il.Emit(OpCodes.Ldsfld, shape d keys)
+                    match taken with
+                    | None -> il.Emit(OpCodes.Bne_Un, fail)
+                    | Some _ ->
+                        il.Emit(OpCodes.Beq, arranged)
+                        ask value "Arrange"
+                        il.Emit(OpCodes.Isinst, typeof<SetValue>)
+                        il.Emit(OpCodes.Stloc, set)
+                        il.Emit(OpCodes.Ldloc, set)
+                        il.Emit(OpCodes.Brfalse, fail)
+                        il.MarkLabel arranged
+                    fun key ->
+                        il.Emit(OpCodes.Ldloc, set)
+                        il.Emit(OpCodes.Callvirt, fields)
+                        ldint il (List.findIndex ((=) key) ordered)
+                        il.Emit OpCodes.Ldelem_Ref
             let element (ctx: Ctx) (k: Key) =
-                load ctx value
-                match k with
-                | KPos i ->
-                    ldint il i
-                    il.Emit(OpCodes.Call, op "Position")
-                | KLab l ->
-                    il.Emit(OpCodes.Ldstr, l)
-                    il.Emit(OpCodes.Call, op "Label")
+                elementOf k
                 store ctx typeof<obj>
             let ctx =
                 subs |> List.fold (fun ctx (k, q) ->
@@ -745,9 +736,7 @@ type private Emitter
             | None
             | Some { Shape = Wildcard } -> ctx
             | Some rest ->
-                load ctx value
-                ldint il (positionCount keys)
-                il.Emit(OpCodes.Call, op "Rest")
+                ask value "Rest"
                 let elements = store ctx typeof<obj>
                 let bind (n: string) = { ctx with Locals = ctx.Locals.Add(n, { Loc = elements; Known = None }) }
                 match rest.Shape with

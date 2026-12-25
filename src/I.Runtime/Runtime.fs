@@ -102,6 +102,16 @@ type SetValue(shape: Shape, fields: obj[]) =
     member _.Shape = shape
     member _.Fields = fields
 
+/// Where a pattern finds its values in the sets of one shape: the index of each, or -1 for one that the set does not
+/// have. There are none if the pattern does not take these sets. 'Further' are the positions that it does not name.
+[<Sealed; AllowNullLiteral>]
+type internal Arrangement(given: Shape, places: int[] | null, further: int[], next: Arrangement) =
+    member _.Given = given
+    member _.Places = places
+    member _.Further = further
+    /// That of another shape.
+    member _.Next = next
+
 /// How a set pattern takes a set whose keys are not its own: by the names of its positions, and without the keys that
 /// have defaults [4.16].
 [<Sealed>]
@@ -109,44 +119,80 @@ type Parameters(shape: Shape, names: string, optional: string, further: int) =
     /// The name of each position, or an empty string.
     let names = names.Split '\n'
 
+    /// Those that have been used. A pattern sees few shapes, so this is a list. Two threads that add one at the same time
+    /// can lose one of them, which is found again.
+    let mutable known: Arrangement = null
+
+    let arrange (given: Shape) =
+        let count = shape.Positions
+        let places = Array.create shape.Count -1
+        let mutable taken = given.ConstructorId = shape.ConstructorId
+        for i in 0 .. given.Labels.Length - 1 do
+            let label = given.Labels[i]
+            let at =
+                match shape.IndexOfLabel label with
+                | -1 when count > 0 -> Array.IndexOf(names, label)
+                | -1 -> -1
+                | index -> count + index
+            if at >= 0 then places[at] <- given.Positions + i
+            elif further <> 2 then taken <- false
+        let extra = Collections.Generic.List<int>()
+        let mutable next = 0
+        for i in 0 .. given.Positions - 1 do
+            while next < count && places[next] >= 0 do next <- next + 1
+            if next < count then places[next] <- i
+            elif further = 1 then extra.Add i
+            elif further = 0 then taken <- false
+        for i in 0 .. places.Length - 1 do
+            if places[i] < 0 && optional[i] <> '1' then taken <- false
+        let places: int[] | null = if taken then places else null
+        Arrangement(given, places, extra.ToArray(), known)
+
+    let find (given: Shape) =
+        let mutable found = known
+        while not (isNull found) && not (obj.ReferenceEquals(found.Given, given)) do found <- found.Next
+        if isNull found then
+            found <- arrange given
+            known <- found
+        found
+
     /// The shape of the set that has exactly the keys of the pattern.
     member _.Shape = shape
+
+    /// Where the values of the pattern are in the fields of a set, or null if the pattern does not take the value.
+    member _.Places(value: obj) : int[] | null =
+        match value with
+        | :? SetValue as d -> (find d.Shape).Places
+        | _ -> null
+
+    /// The positions of a set that the pattern takes and does not name, as a set.
+    member _.Rest(value: obj) : obj =
+        let d = value :?> SetValue
+        let further = (find d.Shape).Further
+        if further.Length = d.Fields.Length then value
+        else boxed (SetValue(Shape.Get(0, "", further.Length, ""), Array.map (fun i -> d.Fields[i]) further))
 
     /// Returns the set with the keys of the pattern, with null at each key that is left out, or null if the pattern
     /// does not take the value. 'further' is 1 if the pattern binds further positions, and 2 if it ignores what it
     /// does not take.
     member _.Arrange(value: obj) : obj | null =
         match value with
-        | :? SetValue as d when d.Shape.ConstructorId = shape.ConstructorId ->
-            if d.Shape = shape then value
-            else
-                let count = shape.Positions
-                let fields: obj[] = Array.zeroCreate shape.Count
-                let mutable taken = true
-                for i in 0 .. d.Shape.Labels.Length - 1 do
-                    let label = d.Shape.Labels[i]
-                    let at =
-                        match shape.IndexOfLabel label with
-                        | -1 when count > 0 -> Array.IndexOf(names, label)
-                        | -1 -> -1
-                        | index -> count + index
-                    if at >= 0 then fields[at] <- d.Fields[d.Shape.Positions + i]
-                    elif further <> 2 then taken <- false
-                let extra = Collections.Generic.List<obj>()
-                let mutable next = 0
-                for i in 0 .. d.Shape.Positions - 1 do
-                    while next < count && not (isNull (box fields[next])) do next <- next + 1
-                    if next < count then fields[next] <- d.Fields[i]
-                    elif further = 1 then extra.Add d.Fields[i]
-                    elif further = 0 then taken <- false
-                for i in 0 .. fields.Length - 1 do
-                    if isNull (box fields[i]) && optional[i] <> '1' then taken <- false
-                if not taken then null
-                elif extra.Count = 0 then box (SetValue(shape, fields))
+        | :? SetValue as d when obj.ReferenceEquals(d.Shape, shape) -> value
+        | :? SetValue as d ->
+            let arrangement = find d.Shape
+            match arrangement.Places with
+            | null -> null
+            | places ->
+                let field i = d.Fields[i]
+                let fields: obj[] = Array.zeroCreate places.Length
+                for i in 0 .. places.Length - 1 do
+                    if places[i] >= 0 then fields[i] <- field places[i]
+                if arrangement.Further.Length = 0 then box (SetValue(shape, fields))
                 else
+                    let count = shape.Positions
                     let labels = String.Join("\n", shape.Labels)
-                    let longer = Shape.Get(shape.ConstructorId, shape.Name, count + extra.Count, labels)
-                    let positions = Array.append (Array.sub fields 0 count) (extra.ToArray())
+                    let longer = Shape.Get(shape.ConstructorId, shape.Name, count + arrangement.Further.Length, labels)
+                    let positions = Array.append (Array.sub fields 0 count) (Array.map field arrangement.Further)
                     box (SetValue(longer, Array.append positions (Array.sub fields count shape.Labels.Length)))
         | _ -> null
 
@@ -1346,18 +1392,14 @@ type Operations private () =
 
     static member Position(value: obj, index: int) : obj = (value :?> SetValue).Fields[index]
 
+    /// The value that a pattern has found at this place, or null if the set does not have it.
+    static member Taken(value: obj, places: int[], index: int) : objnull =
+        let place = places[index]
+        if place < 0 then null else (value :?> SetValue).Fields[place]
+
     static member Label(value: obj, label: string) : obj =
         let data = value :?> SetValue
         data.Fields[data.Shape.Positions + data.Shape.IndexOfLabel label]
-
-    /// Matches a set pattern that ends with '..'.
-    static member HasKeys(value: obj, constructorId: int, positions: int, labels: string) : bool =
-        match value with
-        | :? SetValue as d ->
-            d.Shape.ConstructorId = constructorId
-            && d.Shape.Positions >= positions
-            && (labels = "" || labels.Split '\n' |> Array.forall (fun l -> d.Shape.IndexOfLabel l >= 0))
-        | _ -> false
 
     /// Whether a value is a plain set with these labels and, if 'exact', this number of positions, or else at least it.
     static member IsSet(value: obj, positions: int, labels: string, exact: bool) : bool =

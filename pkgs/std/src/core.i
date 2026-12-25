@@ -30,14 +30,12 @@ public static double ToFloat(long value) => value;
 
 public static long ToInt(double value) => checked((long)value);
 
-// An explicit stack, so that long lists need no deep recursion.
-private static int Order(object first, object second)
+// An explicit stack, so that long lists need no deep recursion. Values without parts need none.
+private static int Order(object a, object b)
 {
-    var pending = new Stack<(object, object)>();
-    pending.Push((first, second));
-    while (pending.Count > 0)
+    Stack<(object, object)> pending = null;
+    while (true)
     {
-        var (a, b) = pending.Pop();
         var result = 0;
         switch (a, b)
         {
@@ -50,15 +48,22 @@ private static int Order(object first, object second)
             // Byte by byte, and then by length, as arrays order.
             case (Bytes x, Bytes y): result = x.Memory.Span.SequenceCompareTo(y.Memory.Span); break;
             case (SetValue x, SetValue y):
-                result = Rank(x).CompareTo(Rank(y));
-                if (result == 0) result = x.Shape.Positions.CompareTo(y.Shape.Positions);
-                if (result == 0)
-                    result = string.CompareOrdinal(string.Join(",", x.Shape.Labels), string.Join(",", y.Shape.Labels));
-                if (result == 0)
+                if (x.Shape != y.Shape)
+                {
+                    result = Rank(x).CompareTo(Rank(y));
+                    if (result == 0) result = x.Shape.Positions.CompareTo(y.Shape.Positions);
+                    if (result == 0)
+                        result = string.CompareOrdinal(string.Join(",", x.Shape.Labels), string.Join(",", y.Shape.Labels));
+                }
+                if (result == 0 && x.Fields.Length > 0)
+                {
+                    pending ??= new();
                     for (var i = x.Fields.Length - 1; i >= 0; i--) pending.Push((x.Fields[i], y.Fields[i]));
+                }
                 break;
             case (object[] x, object[] y):
                 // Element by element, and then by length.
+                pending ??= new();
                 if (x.Length != y.Length) pending.Push(((long)x.Length, (long)y.Length));
                 for (var i = Math.Min(x.Length, y.Length) - 1; i >= 0; i--) pending.Push((x[i], y[i]));
                 break;
@@ -68,8 +73,9 @@ private static int Order(object first, object second)
                 break;
         }
         if (result != 0) return Math.Sign(result);
+        if (pending == null || !pending.TryPop(out var next)) return 0;
+        (a, b) = next;
     }
-    return 0;
 }
 
 // The order of values of different kinds.

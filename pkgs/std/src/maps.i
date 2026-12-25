@@ -64,8 +64,7 @@ contains_key = [K, V](map : #Map[K, V], key : K) -> Bool {
 
 // The map with the value for the key, instead of the value that it had.
 insert = [K, V](map : #Map[K, V], key : K, value : V) -> #Map[K, V] {
-	(less, _, more) = split(map.root, key)
-	#Map(root = merge(merge(less, single(key, value)), more))
+	#Map(root = place(map.root, single(key, value)))
 }
 
 // The map without the key.
@@ -142,7 +141,7 @@ walk = [K, V](tree : Tree[K, V], visit : ((K, V)) -> ()) -> () {
 
 tree_size : [K, V](Tree[K, V]) -> Int = (#Leaf()) { 0 } & (#Branch(size = n, ..)) { n }
 
-single = [K, V](key : K, value : V) -> Tree[K, V] {
+single = [K, V](key : K, value : V) -> #Branch[K, V] {
 	#Branch(key = key, value = value, priority = hash(key), size = 1, left = #Leaf(), right = #Leaf())
 }
 
@@ -170,6 +169,28 @@ find = [K, V](tree : Tree[K, V], key : K) -> Option[V] {
 		order = compare(key, k)
 		order == 0 |> (#True()) { #Some(v) } & (#False()) {
 			order < 0 |> (#True()) { find(l, key) } & (#False()) { find(r, key) }
+		}
+	 }
+}
+
+// The tree with a node, which replaces the one with the same key. It goes where its priority puts it, and only the nodes
+// that are then under it have to be split.
+place = [K, V](tree : Tree[K, V], new : #Branch[K, V]) -> Tree[K, V] {
+	tree
+	|> (#Leaf()) { new }
+	 & (node : #Branch[K, V]) {
+		order = compare(new.key, node.key)
+		order == 0 |> (#True()) { join(new, node.left, node.right) } & (#False()) {
+			above(new, node)
+			|> (#True()) {
+				(less, _, more) = split(tree, new.key)
+				join(new, less, more)
+			}
+			 & (#False()) {
+				order < 0
+				|> (#True()) { join(node, place(node.left, new), node.right) }
+				 & (#False()) { join(node, node.left, place(node.right, new)) }
+			 }
 		}
 	 }
 }
