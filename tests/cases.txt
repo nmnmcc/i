@@ -799,6 +799,28 @@ f : [A](A) <- (..A) -> Int = [A](x : A) { 1 }
 run = [N](a : () <- (#Timer, ..N) -> Int, b : () <- (..N) -> Int) { a() + b() }
 now = () <- (c : #Timer) { c.now() }
 x = () { run(now, now) }
+== 4.6 ok The type that the compiler shows for a function means the same when it is written
+each = [N](path : String, consume : (String) <- (..N) -> ()) { @if(path == "", raise(1), consume(path)) }
+same : [N](path : String, consume : (String) <- (..N) -> ()) <- (..N, #Fail[1]) -> () = each
+x = () { each("a", (part : String) { raise(part) }) }
+y = () { same("a", (part : String) { raise(part) }) }
+//: each : [N](path : String, consume : (String) <- (..N) -> ()) <- (#Fail[1], ..N) -> ()
+//: x : () <- (#Fail[1 | String]) -> ()
+//: y : () <- (#Fail[1 | String]) -> ()
+== 4.6 ok A service has a function that calls another one with needs
+#Store = (each = [N](String, (String) <- (..N) -> ()) <- (..N, #Fail[Int]) -> ())
+store = #Store(each = [N](path : String, consume : (String) <- (..N) -> ()) { @if(path == "", raise(1), consume(path)) })
+copy = (path : String) <- (s : #Store) { s.each(path, (part) <- (c : #Timer) { raise(part <> show(c.now())) }) }
+x = { () { copy("a") <- (store, #Timer(now = () { 5 })) } }
+//: copy : (path : String) <- (#Fail[Int | String], #Store, #Timer) -> ()
+//: x : () <- (#Fail[Int | String]) -> ()
+== 4.6 err Needs that are combined contradict each other
+#Setting = [A](value = A)
+f : [N](() <- (..N) -> Int) <- (..N, #Setting[Int]) -> Int = [N](body : () <- (..N) -> Int) <- (s : #Setting[Int]) { body() + s.value }
+x = () { f(() <- (s : #Setting[String]) { strings.length(s.value) }) }
+== 4.6 err What a received function leaves to others does not have the service
+handled : [N](() <- (..N, #Timer) -> Int) <- (..N) -> Int = [N](body : () <- (..N, #Timer) -> Int) { body() <- (#Timer(now = () { 1 })) }
+f = [M](body : () <- (..M) -> Int) { handled[(..M)](body) }
 == 4.7 ok Handled cases are removed, and the rest reach the last branch
 f = (o : Option[Option[Int]]) {
 	o |> (#Some(#Some(n))) { n } & (#None()) { 0 } & (rest) { rest }

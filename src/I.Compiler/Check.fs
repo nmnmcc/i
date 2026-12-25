@@ -223,7 +223,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                         | App(_, all) -> List.truncate d.Captured all
                         | _ -> []
                     let own = List.skip d.Captured d.Params
-                    let solution = x.Solution(own, x.TypeArguments(own, arguments, env))
+                    let solution = Map(List.zip own (x.TypeArguments(own, arguments, env)))
                     let given =
                         [ for v in own ->
                               match solution[v] with
@@ -259,7 +259,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 let variables, t = x.Parameterized(written, names, body, env)
                 if variables.Length <> arguments.Length then
                     fail "4.2" p $"This type takes {variables.Length} type arguments, but {arguments.Length} were given."
-                let solution = x.Solution(variables, x.TypeArguments(variables, arguments, env))
+                let solution = Map(List.zip variables (x.TypeArguments(variables, arguments, env)))
                 algebra.Subst solution t
 
     /// The parameters of a generic type that is written in place, and the type that they are used in.
@@ -310,20 +310,6 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                   { Key = key; Name = name; Optional = optional } ]
         | _ -> []
 
-    member private _.Solution(parameters: Var list, arguments: Argument list) : Map<Var, Argument> =
-        let solution = Map(List.zip parameters arguments)
-        for v, argument in List.zip parameters arguments do
-            match argument with
-            | NeedArgument n ->
-                for d in v.Lacks do
-                    if n.Services |> List.exists (fun (e, _) -> e = d) then
-                        failHere "4.6" $"'..{v.Name}' cannot contain '{d.Name}'."
-                    // A parameter that is written in an argument is one of the definition that is being read, which
-                    // takes on what the type excludes, as it does from a function type that is written out.
-                    for w in n.Variables do w.Lacks <- w.Lacks.Add d
-            | TypeArgument _ -> ()
-        solution
-
     /// A generic function type with arguments for its parameters. Parameters that the compiler added stay generic.
     member private x.Instance
         (parameters: Var list, arrows: Signature list, arguments: TypeX list, env: Env, rule: string, p: Pos)
@@ -339,8 +325,14 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             List.zip given arguments
             |> List.filter (fun (_, TypeX(_, node)) -> not node.IsTHole)
             |> List.unzip
-        let solution = x.Solution(given, x.TypeArguments(given, arguments, env))
-        let rest = parameters |> List.filter (fun v -> not (List.contains v given))
+        let given = List.zip given (x.TypeArguments(given, arguments, env))
+        algebra.Study(parameters, arrows) |> ignore
+        for v, argument in given do
+            match argument with
+            | NeedArgument need when rule = "4.10" -> algebra.Accepts(v, need)
+            | _ -> ()
+        let solution = Map given
+        let rest = parameters |> List.filter (fun v -> not (solution.ContainsKey v))
         FunctionType(rest, arrows |> List.map (algebra.SubstArrow solution))
 
     member private _.SetKind(v: Var, kind: VarKind, p: Pos) : Var =                  // [4.6]
@@ -358,9 +350,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             [ for name in a.NeedVars ->
                 match env.TryType name with
                 | Some(Parameter v) ->
-                    let v = x.SetKind(v, NeedKind, p)
-                    for d, _ in services do v.Lacks <- v.Lacks.Add d
-                    v
+                    x.SetKind(v, NeedKind, p)
                 | _ -> fail "4.6" p $"'..{name}' is not a type parameter." ]
         needOf services (Set.ofList variables)
 
@@ -1015,11 +1005,12 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         List.iter2 (fun n v -> env.Types[n] <- Parameter v) names variables
         let expected =
             match hint with
-            | Some h -> algebra.Members h |> List.choose (function FunctionType(_, arrows) -> Some arrows | _ -> None)
+            | Some h -> algebra.Members h |> List.choose (function FunctionType(parameters, arrows) -> Some(parameters, arrows) | _ -> None)
             | None -> []
         match expected with
         // From outside [4.9].
-        | [ arrows ] when variables.IsEmpty && not (arrows |> List.exists (fun a -> hasFlexible a.Input)) ->
+        | [ parameters, arrows ] when variables.IsEmpty && not (arrows |> List.exists (fun a -> hasFlexible a.Input)) ->
+            algebra.Study(parameters, arrows) |> ignore
             if arrows |> List.exists (fun a -> not a.Parameters.IsEmpty) then
                 let patterns = x.Branches(branches, env)
                 for a in arrows do x.Promises(a, patterns)
@@ -1034,6 +1025,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             FunctionType([], signatures)
         | _ ->
             let heads = x.Heads(branches, env)
+            let result (branch: Branch) = match branch.Result with Some t -> x.Type(t, env) | None -> never
+            let written = [ for branch, (p, t, _) in List.zip branches heads -> { x.Signature(p, t) with Output = result branch } ]
+            algebra.Study(variables, written) |> ignore
             let bodies =
                 [ for branch, (p, t, _) in List.zip branches heads ->
                     // Before the first round, only a written result is known [4.11].
@@ -1373,7 +1367,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let bounds, inputs =
             match functions with
             | [ FunctionType(parameters, arrows) ] ->
-                let bounds = Bounds(algebra, parameters, algebra.States(parameters, arrows))
+                let bounds = Bounds(algebra, parameters, algebra.Study(parameters, arrows))
                 bounds, [ for a in arrows -> bounds.Instantiate a ]
             | _ -> Bounds(algebra, [], Set.empty), []
         let visit i hint =
@@ -1637,7 +1631,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let passed =
             if not (arguments |> List.exists (function Interop.SFunction _ -> true | _ -> false)) then None
             else
-                Some { Var.Create "N" with Added = true; Kind = Some NeedKind; Lacks = set (List.map fst services) }
+                Some { Var.Create "N" with Added = true; Kind = Some NeedKind }
         let variables = match passed with Some v -> Set.singleton v | None -> Set.empty
         let parameterType (s: Interop.Shape) =
             match x.TypeOfShape(s, env, typeParameters), s with

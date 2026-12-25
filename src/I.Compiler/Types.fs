@@ -57,7 +57,7 @@ and [<CustomEquality; CustomComparison>] Var =
       Added: bool
       /// A parameter is used either as a type or as a set of requirements [4.6].
       mutable Kind: VarKind option
-      /// The services that a set of requirements cannot contain [4.6].
+      /// The services that a set of requirements cannot contain [4.6]. 'Study' finds them.
       mutable Lacks: Set<Def> }
 
     static member Create name =
@@ -557,7 +557,8 @@ type Algebra(holds: string -> Ty -> bool) =
 
     member private x.FunctionFits(f: Ty, g: Ty, trail) : bool =
         match g with
-        | FunctionType(_, arrows) ->
+        | FunctionType(parameters, arrows) ->
+            x.Study(parameters, arrows) |> ignore
             arrows |> List.forall (fun a ->
                 // The names and the keys that can be left out are part of what 'g' promises [4.16].
                 (a.Parameters.IsEmpty
@@ -750,7 +751,7 @@ type Algebra(holds: string -> Ty -> bool) =
                 let arrows =
                     if parameters.IsEmpty then arrows
                     else
-                        let bounds = Bounds(x, parameters, x.States(parameters, arrows))
+                        let bounds = Bounds(x, parameters, x.Study(parameters, arrows))
                         let instances = arrows |> List.map bounds.Instantiate
                         for a in instances do
                             for m in x.Members input do
@@ -776,17 +777,21 @@ type Algebra(holds: string -> Ty -> bool) =
 
     member x.Same(a, b) = x.Fits(a, b) && x.Fits(b, a)
 
-    /// The parameters that are state: functions in the inputs both receive values of them and return them [4.10].
-    member x.States(parameters: Var list, arrows: Signature list) : Set<Var> =
+    /// Studies the parameters of a generic function before they are solved or used in its body. Returns those that are
+    /// state: functions in the inputs both receive values of them and return them [4.10]. Notes the services that a set of
+    /// requirements cannot contain: a function that is received takes them from whoever calls it, beside the set [4.6].
+    member x.Study(parameters: Var list, arrows: Signature list) : Set<Var> =
         if parameters.IsEmpty then Set.empty
         else
             let seen = HashSet<struct (Ty * int)>()
             let received = HashSet<Var>()
             let returned = HashSet<Var>()
-            // 'sign' is 0 outside functions, 1 for a value that a function returns, and -1 for one that it receives.
+            // Whether 't' is in what the generic function receives and not in what it returns.
+            let mutable inputs = true
+            // 'sign' is 0 outside functions, 1 for a value that a received function returns, and -1 for one that it receives.
             let rec walk (t: Ty) (sign: int) =
                 match t with
-                | TVar v ->
+                | TVar v when inputs ->
                     if sign < 0 then received.Add v |> ignore
                     elif sign > 0 then returned.Add v |> ignore
                 | FunctionType(_, inner) ->
@@ -795,18 +800,33 @@ type Algebra(holds: string -> Ty -> bool) =
                         walk a.Input -sign
                         walk a.Output sign
                         for _, service in a.Needs.Services do walk service -sign
+                        if sign > 0 then
+                            for v in a.Needs.Variables do
+                                for d, _ in a.Needs.Services do
+                                    if not (v.Lacks.Contains d) then v.Lacks <- v.Lacks.Add d
                 | ArrayOf e -> walk e sign
                 | Union xs
                 | Con(_, _, xs) -> for y in xs do walk y sign
                 | Variadic(_, xs, element) -> for y in element :: xs do walk y sign
                 | App _ -> if seen.Add(struct (t, sign)) then for m in x.Members t do walk m sign
+                | TVar _
                 | Top
                 | Atom _
                 | Constant _
                 | Foreign _
                 | Row _ -> ()
             for a in arrows do walk a.Input 0
+            inputs <- false
+            for a in arrows do
+                walk a.Output -1
+                for _, service in a.Needs.Services do walk service 0
             parameters |> List.filter (fun v -> received.Contains v && returned.Contains v) |> Set.ofList
+
+    /// Fails if needs that are given for a parameter have a service that it cannot contain, or may have it [4.6].
+    member _.Accepts(v: Var, need: Need) =
+        for d in v.Lacks do
+            if need.Services |> List.exists (fun (e, _) -> e = d) || need.Variables |> Set.exists (fun w -> not (w.Lacks.Contains d)) then
+                failHere "4.6" $"'..{v.Name}' cannot contain '{d.Name}'."
 
     // ---- display ----
 
@@ -966,9 +986,7 @@ and Bounds(algebra: Algebra, parameters: Var list, states: Set<Var>) =
             | _ -> if v.Kind = Some NeedKind then NeedArgument noNeed else TypeArgument never
         match result with
         | NeedArgument n ->
-            for d in v.Lacks do
-                if n.Services |> List.exists (fun (e, _) -> e = d) || n.Variables |> Set.exists (fun w -> not (w.Lacks.Contains d)) then
-                    failHere "4.6" $"'..{v.Name}' cannot contain '{d.Name}'."
+            algebra.Accepts(v, n)
         | TypeArgument _ -> ()
         result
 
