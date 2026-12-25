@@ -49,6 +49,7 @@
 	a_side_only_sends,
 	a_server_waits_for_messages_and_for_news,
 	a_wait_that_is_given_up_loses_no_message,
+	a_message_that_is_given_up_leaves_the_connection,
 	a_handler_refuses_a_connection,
 	an_address_without_a_server_is_unreachable,
 	a_whole_body_has_a_limit,
@@ -567,6 +568,34 @@ a_server_waits_for_messages_and_for_news = () {
 		news.offer("first")
 		testing.equal(http.connect(address, (socket) { socket.receive() }), #Some("first"))
 		testing.equal(soon(left), "done")
+	})
+}
+
+// The task that sends is cancelled in the middle of a message, for which the client has no room.
+a_message_that_is_given_up_leaves_the_connection = () {
+	cancelled = queues.unbounded[()]()
+	handler = (_ : #Request) -> #Response {
+		http.websocket((socket) <- (clock : #Clock) {
+			scopes.run(() {
+				sending = tasks.start(() {
+					arrays.each(arrays.range(0, 3), (_ : Int) { socket.send("small") })
+					socket.send(strings.repeat("x", 16000000))
+				})
+				clock.sleep(100)
+				sending.cancel()
+				cancelled.offer(())
+				socket.send("after")
+			})
+		})
+	}
+	until_after = (socket : #Socket) -> Bool {
+		socket.receive() |> (#Some("after")) { #True() } & (#Some(_)) { until_after(socket) } & (#None()) { #False() }
+	}
+	both_ways(handler, (address) {
+		http.connect(address, (socket) {
+			soon(cancelled)
+			testing.check(until_after(socket), "The connection is lost.")
+		})
 	})
 }
 

@@ -620,14 +620,21 @@ private sealed class Link
         _ = Task.Run(Read);
     }
 
+    // A message that has begun is sent as a whole, because .NET ends the connection, which other tasks use as well, when it
+    // cannot finish one. A task that is cancelled meanwhile does not wait for that.
     public async ValueTask Send(ReadOnlyMemory<byte> data, WebSocketMessageType kind)
     {
         await sending.Take();
+        await Finish(data, kind).WaitAsync(global::I.Runtime.Fiber.Cancellation);
+    }
+
+    private async Task Finish(ReadOnlyMemory<byte> data, WebSocketMessageType kind)
+    {
         try
         {
             // A message that is sent after the connection has closed is lost.
             if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
-                await socket.SendAsync(data, kind, true, global::I.Runtime.Fiber.Cancellation);
+                await socket.SendAsync(data, kind, true, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception e) when (e is WebSocketException or IOException or ObjectDisposedException)
         {
