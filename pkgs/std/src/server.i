@@ -263,8 +263,9 @@ private static async Task Respond(HttpContext context, Handler handler, Permits 
     {
         response = Plain(context.Response, 413, "Content Too Large");
     }
-    catch (Exception e) when (e is Lost
-        || (response.Talk == null ? wanted.Token : stopping).IsCancellationRequested)
+    // Not 'wanted', which learns of the end of the request only after the task has been cancelled for it.
+    catch (Exception e) when (e is Lost || stopping.IsCancellationRequested
+        || response.Talk == null && context.RequestAborted.IsCancellationRequested)
     {
         context.Abort();
         return;

@@ -243,6 +243,36 @@ main = () {
     Assert.Equal((0, ""), (code, errors))
     Assert.Equal("at once: 2\nplain: 200\nsecond feed: 200\nsocket: 101\nsecond connection: refused\n", output)
 
+/// A client that leaves cancels the task that answers it, which is not a failure of the handler. The clients are many
+/// because the server can only confuse the two at the moment in which a client leaves.
+[<Fact>]
+let ``A client that leaves is not a failure`` () =
+    let program =
+        """
+feed = (_request : #Request) -> #Response {
+	http.events((send) {
+		send("open")
+		clock.sleep(60000)
+	})
+}
+
+main = () {
+	server.serve(feed, (address : String) {
+		http.online(() {
+			_ = tasks.map(
+				arrays.range(0, 5000),
+				(_ : Int) -> Int {
+					http.receive(http.request("GET", address <> "/feed"), (response) { response.status })
+				},
+				32,
+			)
+			()
+		})
+	})
+}
+"""
+    Assert.Equal((0, "", ""), Support.run (Support.compileValid [] [ Project.script "leave.i" program ]))
+
 /// The functions in tail position have places too, though a predefined function such as 'panic' is what ends them.
 [<Fact>]
 let ``A panic names the places that led to it`` () =
