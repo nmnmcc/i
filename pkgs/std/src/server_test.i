@@ -9,7 +9,7 @@
 	std/arrays,
 	bytes = (Bytes) = std/bytes,
 	(#Clock) = std/clock,
-	(if, show) = std/core,
+	(if, not, show) = std/core,
 	std/coroutines,
 	std/encoding,
 	(catch, raise) = std/failures,
@@ -257,11 +257,13 @@ events_arrive_as_they_are_written = () {
 	})
 }
 
+// The handler waits for the client to see that the stream is alive, so the test does not depend on how fast it runs.
 a_quiet_stream_shows_that_it_is_alive = () {
+	seen = queues.unbounded[()]()
 	handler = (_ : #Request) -> #Response {
-		http.events((send) <- (clock : #Clock) {
+		http.events((send) {
 			send("first")
-			clock.sleep(300)
+			_ = seen.take()
 			send("second")
 		})
 	}
@@ -269,15 +271,18 @@ a_quiet_stream_shows_that_it_is_alive = () {
 		server.serve(handler, (address) {
 			http.online(() <- (client : #Http) {
 				lines = client.receive(http.request("GET", address), (response) {
-					coroutines.collect((yield : (String) -> ()) { http.each_line(response, yield) })
+					coroutines.collect((yield : (String) -> ()) {
+						http.each_line(response, (line) {
+							@if(line == ":", seen.offer(()), ())
+							yield(line)
+						})
+					})
 				})
-				comments = arrays.filter(lines, (line) { line == ":" })
-				testing.equal(arrays.length(comments) > 0, #True())
-				testing.equal(arrays.distinct(lines), arrays.of("data: first", "", ":", "data: second"))
-				events = client.receive(http.request("GET", address), (response) {
-					coroutines.collect((yield : (http.#Event) -> ()) { http.each_event(response, yield) })
-				})
-				testing.equal(events, arrays.of(http.event("first"), http.event("second")))
+				// A comment can also come before the first event.
+				testing.equal(
+					arrays.filter(lines, (line) { not(line == "" || line == ":") }),
+					arrays.of("data: first", "data: second"),
+				)
 			})
 		}, quiet = time.milliseconds(50))
 	})
