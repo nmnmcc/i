@@ -742,7 +742,9 @@ and [<Sealed>] Scheduler private () =
             x.Give(processor, worker)
             let thread = Thread((fun () -> x.Loop worker), stack)
             thread.IsBackground <- true
-            thread.Start()
+            // 'Start' would give the thread the 'AsyncLocal' values of the task that happens to need it, and so give them
+            // to every task that the thread runs from then on.
+            thread.UnsafeStart()
         | worker ->
             worker.Searching <- search
             x.Give(processor, worker)
@@ -973,7 +975,7 @@ and [<Sealed>] Scheduler private () =
         if Interlocked.CompareExchange(&monitor, 1, 0) = 0 then
             let thread = Thread((fun () -> x.Watch()), 0)
             thread.IsBackground <- true
-            thread.Start()
+            thread.UnsafeStart()
         elif Interlocked.CompareExchange(&monitor, 1, 2) = 2 then monitorSleeps.Set() |> ignore
 
     /// Waits for a task on the thread, whose processor others have meanwhile.

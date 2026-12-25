@@ -30,8 +30,22 @@
 	a_task_is_cancelled_after_a_cleanup_that_computes,
 	many_tasks_are_cancelled_in_real_time,
 	a_cleanup_is_not_cancelled,
+	a_task_does_not_see_what_another_one_set,
 )
 
+--- C#
+private static readonly System.Threading.AsyncLocal<bool> Mark = new();
+
+// Runs 'body' with a mark, which .NET gives to nobody else.
+public static async System.Threading.Tasks.ValueTask Marked(System.Func<System.Threading.Tasks.ValueTask> body)
+{
+    Mark.Value = true;
+    await body();
+}
+
+public static bool IsMarked() => Mark.Value;
+
+--- i
 // The names of the tasks that have ended, in order.
 Ended = states.#State[Array[String]]
 
@@ -217,4 +231,20 @@ a_cleanup_is_not_cancelled = () {
 		})
 	})
 	testing.equal((found, whole), (#None(), #True()))
+}
+
+spin = (count : Int, value : Int) -> Int {
+	count == 0 |> (#True()) { value } & (#False()) { spin(count - 1, { value * 31 + count } % 1000003) }
+}
+
+// Tasks that compute for long need more threads, which run other tasks afterward.
+a_task_does_not_see_what_another_one_set = () {
+	marks = tasks.map(arrays.range(0, 40), (index : Int) {
+		tasks.map(arrays.range(0, 5), (round : Int) {
+			before = is_marked()
+			marked(() { testing.not_equal(spin(150000, index + round), -1) })
+			(before, is_marked())
+		}, limit = 1)
+	})
+	testing.equal(arrays.distinct(arrays.concat(marks)), arrays.of((#False(), #False())))
 }
