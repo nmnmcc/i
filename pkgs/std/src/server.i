@@ -96,6 +96,7 @@ public static async ValueTask<R> Serving<R>(
     {
         // A handler decides how much of a body it takes.
         options.Limits.MaxRequestBodySize = null;
+        options.ResponseHeaderEncodingSelector = _ => Encoding.UTF8;
         // A program can only hold so many files open, and every connection is one.
         options.Limits.MaxConcurrentConnections = connections;
         options.Listen(endpoint, listen =>
@@ -196,6 +197,10 @@ private static async Task Respond(HttpContext context, Handler handler, Permits 
 {
     var request = context.Request;
     var target = context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget;
+    // A request to a proxy has the whole address, and one about the server itself has '*'.
+    var address = target.StartsWith('/') ? $"{request.Scheme}://{request.Host}{target}"
+        : target.Contains("://", StringComparison.Ordinal) ? target
+        : $"{request.Scheme}://{request.Host}/{target}";
     var names = new List<string>();
     var values = new List<string>();
     foreach (var header in request.Headers)
@@ -223,7 +228,7 @@ private static async Task Respond(HttpContext context, Handler handler, Permits 
     {
         await handler.Answer(
             request.Method,
-            $"{request.Scheme}://{request.Host}{target}",
+            address,
             names.ToArray(),
             values.ToArray(),
             arrives,
@@ -376,12 +381,9 @@ private static async Task Flow(HttpContext context, Answered response, Cancellat
     }
 }
 
-// Sets the status and the headers, or throws if the response cannot be sent as it is. A body without a content type
-// gets that of its kind.
+// Sets the status and the headers. A body without a content type gets that of its kind.
 private static void Prepare(HttpResponse target, Answered response)
 {
-    if (response.Status is < 200 or > 599)
-        throw new ProgramStoppedException($"server: {response.Status} is not the status of a response.");
     target.StatusCode = (int)response.Status;
     for (var i = 0; i < response.Names.Length; i++)
         target.Headers.Append(response.Names[i], response.Values[i]);
@@ -425,8 +427,8 @@ serve = [A, N, M](
 		content = arrives |> (#True()) { http.arriving(source, limit, lost, oversized) } & (#False()) { "" }
 		message = #Request(method = method, url = url, headers = arrays.zip(names, values), body = content)
 		response = catch(() { handler(message) })
-			|> (#Ok(found)) { found }
-			 & (#Error(found)) { found }
+			|> (#Ok(found)) { http.verified(found) }
+			 & (#Error(found)) { http.verified(found) }
 		sent_names = arrays.map(response.headers, (header : (String, String)) -> String { header.0 })
 		sent_values = arrays.map(response.headers, (header : (String, String)) -> String { header.1 })
 		response.body

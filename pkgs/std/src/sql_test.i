@@ -1,0 +1,386 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+(
+	std/arrays,
+	std/bytes,
+	std/clock,
+	(catch, raise) = std/failures,
+	std/files,
+	(#Null) = std/json,
+	std/maps,
+	(#None, #Some) = std/options,
+	std/queues,
+	std/schema,
+	std/scopes,
+	std/sql,
+	std/strings,
+	std/tasks,
+	std/testing,
+	std/time,
+)
+
+(
+	a_value_comes_back_as_it_was,
+	a_statement_says_what_it_changed,
+	a_row_is_read_by_the_names_of_its_columns,
+	a_row_is_read_with_a_schema,
+	a_refusal_has_a_kind,
+	a_script_runs_its_statements_in_order,
+	a_transaction_happens_as_a_whole,
+	a_transaction_can_be_a_part_of_another,
+	a_cancelled_transaction_is_undone,
+	a_panic_undoes_a_transaction,
+	transactions_inside_one_do_not_mix,
+	an_outer_database_is_not_used_inside,
+	steps_run_once,
+	a_failed_step_changes_nothing,
+	a_file_keeps_what_was_written,
+	tasks_change_a_file_at_the_same_time,
+	a_reader_does_not_wait_for_a_writer,
+	a_statement_can_be_cancelled,
+	a_file_that_is_no_database_is_refused,
+	a_failure_can_be_a_panic,
+)
+
+--- C#
+using System.IO;
+
+public static string MakeDirectory() => Directory.CreateTempSubdirectory("i-test-").FullName.Replace('\\', '/');
+
+public static void RemoveDirectory(string path) => Directory.Delete(path, true);
+
+--- i
+// Runs 'body' with the real file system and the path of a file that is not there yet.
+on_disk = [E](body : (String) <- (#Fail[E], files.#Files, clock.#Clock, testing.#Test) -> ()) <- (_ : testing.#Test) -> () {
+	testing.real(() {
+		directory = make_directory()
+		scopes.ensure(() { body(directory <> "/a.db") }, () { remove_directory(directory) })
+	})
+}
+
+// The kind of a failure. What SQLite says about it differs between versions.
+kind =
+	  (_ : sql.#Busy) { "busy" }
+	& (_ : sql.#Violation) { "violation" }
+	& (_ : sql.#Rejected) { "rejected" }
+	& (_ : sql.#Mismatch) { "mismatch" }
+
+count = () { sql.first(schema.int, "select count(*) from point") }
+
+// A table with the numbers from 1 to 3.
+with_points = [A, N](body : () <- (..N, sql.#Sql) -> A) {
+	sql.memory(() {
+		sql.script("create table point (x integer primary key); insert into point values (1), (2), (3)")
+		body()
+	})
+}
+
+a_value_comes_back_as_it_was = () {
+	sql.memory(() {
+		sql.script("create table kept (value any)")
+		testing.each(
+			arrays.of(
+				0,
+				-9223372036854775807,
+				9007199254740993,
+				2.5,
+				-0.1,
+				"",
+				"it's",
+				"é😀\n",
+				"a\u{0}b",
+				bytes.empty(),
+				bytes.of_array(arrays.of(0, 255)),
+				#Null(),
+			),
+			(value : sql.Value) {
+				_ = sql.execute("delete from kept")
+				_ = sql.execute("insert into kept values (?)", value)
+				testing.equal(sql.rows("select value from kept"), arrays.of(arrays.of(value)))
+			},
+		)
+	})
+}
+
+a_statement_says_what_it_changed = () {
+	with_points(() {
+		testing.equal(sql.execute("insert into point values (?)", 7), (changed = 1, id = 7))
+		testing.equal(sql.execute("update point set x = x * 10").changed, 4)
+		testing.equal(sql.execute("delete from point where x = 5").changed, 0)
+		testing.equal(sql.execute("select 1").changed, 0)
+	})
+}
+
+a_row_is_read_by_the_names_of_its_columns = () {
+	with_points(() {
+		found = sql.query("select x, x * 2 as twice from point where x > ? order by x", 1)
+		testing.equal(arrays.map(found, (row) { maps.get(row, "twice") }), arrays.of(#Some(4), #Some(6)))
+		testing.equal(sql.query("select x from point where x > 5"), arrays.of())
+	})
+}
+
+a_row_is_read_with_a_schema = () {
+	sql.memory(() {
+		sql.script("create table book (title text, year integer, read integer, tags text, note text)")
+		_ = sql.execute("insert into book values (?, ?, ?, ?, ?)", "Emma", 1815, 1, "[\"novel\"]", #Null())
+		book = @schema.of((
+			title = schema.string,
+			read  = schema.bool,
+			tags  = schema.array(schema.string),
+			note  = schema.optional(schema.string),
+		))
+		// The columns have an order of their own, and more of them do not matter.
+		expected = (title = "Emma", read = #True(), tags = arrays.of("novel"), note = #None())
+		testing.equal(sql.all(book, "select * from book"), arrays.of(expected))
+		testing.equal(sql.all(@schema.of((schema.int, schema.string)), "select year, title from book"), arrays.of((1815, "Emma")))
+		testing.equal(sql.first(schema.string, "select title from book"), #Some("Emma"))
+		testing.equal(sql.first(schema.string, "select title from book where year = 0"), #None())
+		wrong = testing.raises(() { sql.all(schema.string, "select year from book") })
+		testing.equal(
+			wrong |> (sql.#Mismatch(issues)) { schema.report(issues) } & (_) { "" },
+			"$: Expected a string, but found an integer.",
+		)
+	})
+}
+
+a_refusal_has_a_kind = () {
+	sql.memory(() {
+		sql.script("create table one (x integer not null unique); create table two (x references one (x)); insert into one values (1)")
+		testing.each(
+			arrays.of(
+				("insert into one values (1)", "violation"),
+				("insert into one values (null)", "violation"),
+				("insert into two values (9)", "violation"),
+				("select * from nowhere", "rejected"),
+				("select 1; select 2", "rejected"),
+				("select ?", "rejected"),
+				("not sql", "rejected"),
+				("", "rejected"),
+				("  -- nothing", "rejected"),
+			),
+			((statement, expected)) { testing.equal(kind(testing.raises(() { sql.rows(statement) })), expected) },
+		)
+		testing.equal(sql.rows("select 1;  -- one statement"), arrays.of(arrays.of(1)))
+	})
+}
+
+a_script_runs_its_statements_in_order = () {
+	with_points(() {
+		sql.script("")
+		sql.script("delete from point where x = 1; ; delete from point where x = 2;\n-- the end")
+		testing.equal(count(), #Some(1))
+		// Only a transaction undoes what came before a statement that fails.
+		testing.equal(kind(testing.raises(() { sql.script("delete from point; not sql; insert into point values (1)") })), "rejected")
+		testing.equal(count(), #Some(0))
+	})
+}
+
+a_transaction_happens_as_a_whole = () {
+	with_points(() {
+		raised = testing.raises(() {
+			sql.transaction(() {
+				_ = sql.execute("delete from point")
+				testing.equal(count(), #Some(0))
+				raise("changed my mind")
+			})
+		})
+		testing.equal((raised, count()), ("changed my mind", #Some(3)))
+		kept = sql.transaction(() { sql.execute("delete from point where x = 1").changed })
+		testing.equal((kept, count()), (1, #Some(2)))
+	})
+}
+
+a_transaction_can_be_a_part_of_another = () {
+	with_points(() {
+		sql.transaction(() {
+			_ = sql.execute("delete from point where x = 1")
+			raised = testing.raises(() {
+				sql.transaction(() {
+					_ = sql.execute("delete from point")
+					raise("not that")
+				})
+			})
+			testing.equal((raised, count()), ("not that", #Some(2)))
+			sql.transaction(() { sql.transaction(() { sql.script("delete from point where x = 2") }) })
+		})
+		testing.equal(count(), #Some(1))
+		// The whole takes its parts with it.
+		_ = testing.raises(() {
+			sql.transaction(() {
+				sql.transaction(() { sql.script("delete from point") })
+				raise("nothing at all")
+			})
+		})
+		testing.equal(count(), #Some(1))
+	})
+}
+
+a_cancelled_transaction_is_undone = () {
+	with_points(() {
+		ended = tasks.timeout(time.seconds(1), () {
+			sql.transaction(() {
+				sql.script("delete from point")
+				clock.sleep(5000)
+			})
+		})
+		testing.equal((ended, count()), (#None(), #Some(3)))
+	})
+}
+
+a_panic_undoes_a_transaction = () {
+	with_points(() {
+		said = testing.panics(() {
+			sql.transaction(() {
+				sql.script("delete from point")
+				panic("on purpose")
+			})
+		})
+		testing.equal((said, count()), ("on purpose", #Some(3)))
+	})
+}
+
+// Each undoes only what it did itself, although all of them share the connection of the transaction around them.
+transactions_inside_one_do_not_mix = () {
+	sql.memory(() {
+		sql.script("create table point (x integer primary key)")
+		sql.transaction(() {
+			_ = tasks.map(arrays.range(0, 20), (n : Int) {
+				catch(() {
+					sql.transaction(() {
+						_ = sql.execute("insert into point values (?)", n)
+						clock.sleep(n % 3)
+						n % 2 |> (0) { () } & (_) { raise("odd") }
+					})
+				})
+			})
+			()
+		})
+		testing.equal(sql.all(schema.int, "select x from point order by x"), arrays.init(10, (n : Int) -> Int { n * 2 }))
+	})
+}
+
+// It would wait for the transaction, which waits for it.
+an_outer_database_is_not_used_inside = () {
+	message = "sql: inside a transaction, only the database of that transaction can be used."
+	use = (db : sql.#Sql) {
+		_ = db.run("select 1", arrays.of())
+		()
+	}
+	with_points(() <- (outer : sql.#Sql) {
+		testing.equal(testing.panics(() { sql.transaction(() { use(outer) }) }), message)
+		sql.transaction(() <- (whole : sql.#Sql) {
+			testing.equal(testing.panics(() { sql.transaction(() { use(whole) }) }), message)
+			testing.equal(testing.panics(() { sql.transaction(() { use(outer) }) }), message)
+			use(whole)
+		})
+		use(outer)
+	})
+}
+
+steps_run_once = () {
+	sql.memory(() {
+		steps = arrays.of("create table entry (body text not null)")
+		sql.migrate(steps)
+		sql.migrate(steps)
+		sql.script("insert into entry values ('kept')")
+		sql.migrate(arrays.append(steps, arrays.of("alter table entry add column stars integer not null default 0")))
+		testing.equal(sql.rows("select body, stars from entry"), arrays.of(arrays.of("kept", 0)))
+		// A program that is older than its database stops.
+		testing.equal(
+			testing.raises(() { sql.migrate(steps) }),
+			sql.#Rejected(message = "The database has had 2 steps, but the program has 1."),
+		)
+	})
+}
+
+a_failed_step_changes_nothing = () {
+	sql.memory(() {
+		testing.equal(kind(testing.raises(() { sql.migrate(arrays.of("create table kept (x)", "not sql")) })), "rejected")
+		testing.equal(kind(testing.raises(() { sql.rows("select * from kept") })), "rejected")
+		sql.migrate(arrays.of("create table kept (x)", "insert into kept values (1)"))
+		testing.equal(sql.rows("select x from kept"), arrays.of(arrays.of(1)))
+	})
+}
+
+a_file_keeps_what_was_written = () {
+	on_disk((path) {
+		written = sql.open(path, () {
+			sql.script("create table point (x)")
+			sql.execute("insert into point values (1)").changed
+		})
+		testing.equal((written, sql.open(path, () { count() })), (1, #Some(1)))
+	})
+}
+
+// A transaction that reads and then writes sees what the others have written.
+tasks_change_a_file_at_the_same_time = () {
+	on_disk((path) {
+		sql.open(path, () {
+			sql.script("create table total (n integer); insert into total values (0)")
+			read = () { sql.first(schema.int, "select n from total") |> (#Some(n)) { n } & (#None()) { -1 } }
+			_ = tasks.map(arrays.range(0, 50), (_ : Int) {
+				sql.transaction(() {
+					before = read()
+					sql.execute("update total set n = ?", before + 1).changed
+				})
+			}, limit = 50)
+			testing.equal(read(), 50)
+		})
+	})
+}
+
+a_reader_does_not_wait_for_a_writer = () {
+	on_disk((path) {
+		sql.open(path, () {
+			sql.script("create table point (x)")
+			writes = queues.unbounded[String]()
+			has_read = queues.unbounded[String]()
+			_ = tasks.both(
+				() {
+					sql.transaction(() {
+						sql.script("insert into point values (1)")
+						writes.offer("now")
+						_ = has_read.take()
+						()
+					})
+				},
+				() {
+					_ = writes.take()
+					testing.equal(count(), #Some(0))
+					has_read.offer("done")
+				},
+			)
+			testing.equal(count(), #Some(1))
+		})
+	})
+}
+
+a_statement_can_be_cancelled = () {
+	testing.real(() {
+		with_points(() {
+			endless = "with recursive n(i) as (select 1 union all select i + 1 from n) select count(*) from n"
+			testing.equal(tasks.timeout(time.milliseconds(20), () { sql.rows(endless) }), #None())
+			testing.equal(count(), #Some(3))
+		})
+	})
+}
+
+a_file_that_is_no_database_is_refused = () {
+	on_disk((path) {
+		files.write(path, strings.repeat("This is not a database. ", 100))
+		testing.equal(kind(testing.raises(() { sql.open(path, () { count() }) })), "rejected")
+		testing.equal(kind(testing.raises(() { sql.open(path <> "/none/a.db", () { count() }) })), "rejected")
+		said = testing.panics(() { sql.open(path, () { count() }, connections = 0) })
+		testing.equal(said, "sql.open: 'connections' must be greater than 0.")
+	})
+}
+
+a_failure_can_be_a_panic = () {
+	sql.memory(() {
+		testing.equal(sql.or_panic(() { sql.rows("select 1") }), arrays.of(arrays.of(1)))
+		testing.equal(testing.raises(() { sql.or_panic(() { raise("mine") }) }), "mine")
+		said = testing.panics(() { sql.or_panic(() { sql.rows("select * from nowhere") }) })
+		testing.check(strings.contains(said, "nowhere"), said)
+	})
+}

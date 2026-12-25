@@ -205,6 +205,9 @@ http.fixed(hello, () { print(http.get("http://test/world").body) }) // Hello, /w
 
 `http.online` also takes the certificate of a private authority to trust, as `authority`.
 
+The value of a header is text, which both sides send as UTF-8. A name that is not a token, or a value with a line break,
+stops the task that sends it, so that data can never add a header of its own.
+
 A body is a text, bytes, or parts, and `http.body_text` and `http.body_bytes` give the whole of it. A handler answers
 with bytes through `http.bytes(data, kind = "image/png")`, and `files.read_bytes` reads them.
 
@@ -284,6 +287,10 @@ server.listen(api.router(api.handle(get_book, (found, _) { load(found.id) })), 8
 found = api.call(get_book, "http://localhost:8080", (id = 7), ()) // raises '#NoSuchBook' as the server did
 ```
 
+Of the routes that fit a request, the most specific one answers, whatever their order: `/books/new` before `/books/{id}`.
+Two routes of which neither is more specific stop the program when it makes the router, as in Go. A route of `GET` also
+answers `HEAD`.
+
 [`examples/bookmarks`](../../examples/bookmarks) is such a service, with authorization and logging as middleware and
 services.
 
@@ -302,7 +309,8 @@ sql.open("library.db", () {
 ```
 
 `sql.transaction` makes changes that happen together or not at all, and `sql.migrate` runs the steps that have not run
-on the database yet. `sql.memory` is a database that lives as long as its function, which is all that a test needs.
+on the database yet. A transaction inside another one is a part of it, and tasks that run such parts at the same time do
+not disturb each other. `sql.memory` is a database that lives as long as its function, which is all that a test needs.
 
 `orm` defines a table once, with the schemas that describe data everywhere else, and gives each column a type:
 

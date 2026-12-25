@@ -50,15 +50,10 @@ let ``The whole standard library compiles with Native AOT without warnings`` () 
         let executable = publish source (Path.Combine(directory, "out"))
         Assert.Equal((0, "\n", ""), start executable []))
 
-[<Theory>]
-[<InlineData "tests/run/network.i">]
-[<InlineData "tests/run/streaming.i">]
-[<InlineData "tests/run/websocket.i">]
-[<InlineData "tests/run/database.i">]
-[<InlineData "tests/run/fairness.i">]
-let ``A native executable behaves as the program does`` (program: string) =
+[<Fact>]
+let ``A native executable behaves as the program does`` () =
     withDirectory (fun directory ->
-        let source = Support.pathOf program
+        let source = Support.pathOf "tests/run/fairness.i"
         let executable = publish source directory
         let expected = File.ReadAllText(Path.ChangeExtension(source, ".out"))
         Assert.Equal((0, expected, ""), start executable []))

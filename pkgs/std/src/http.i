@@ -12,8 +12,8 @@
 // A request that gets an answer succeeds, whatever its status. 'expect_success' raises one that is not a success. To
 // limit the time that a request takes, put it in 'tasks.timeout'.
 //
-// A body is a text, bytes, or parts. 'send' gives a response whole: a text if its content type says so, and bytes
-// otherwise. A server receives the body of a request in parts, and so does 'receive' that of a response. 'body_text'
+// A body is a text, bytes, or parts. 'send' gives a response whole: a text if its content type says so and names no
+// encoding that .NET does not know, and bytes otherwise. A server receives the body of a request in parts, and so does 'receive' that of a response. 'body_text'
 // and 'body_bytes' give the whole body, whichever it is, and 'each_chunk', 'each_line', and 'each_event' take it as it
 // comes, without keeping it:
 //
@@ -32,13 +32,16 @@
 //     }
 //     http.connect("http://localhost:8080", (socket) { socket.send("hello") })
 //
+// The values of headers are UTF-8. A program that sends what no header can hold, such as a line break, stops, because
+// the receiver would read another header there.
+//
 // A browser lets any page connect, with the cookies of the server, so a server that trusts them looks at the header
 // 'Origin' before it answers with a WebSocket.
 
 (
 	std/arrays,
 	binary = (Bytes) = std/bytes,
-	(bound, if, not) = std/core,
+	(bound, if, not, show) = std/core,
 	std/coroutines,
 	std/encoding,
 	(catch) = std/failures,
@@ -74,6 +77,7 @@
 	connect,
 	each_message,
 	linked,
+	verified,
 	#Event(..),
 	event,
 	send,
@@ -115,6 +119,7 @@
 
 --- C#
 using System;
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
@@ -145,6 +150,12 @@ private static HttpClient Client(string authority) => Clients.GetOrAdd(authority
     {
         AutomaticDecompression = DecompressionMethods.All,
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+        // What is left of a response that is not read to its end is read so that the connection can be used again, but only
+        // if that is less work than a new connection. The limits are those of Go.
+        MaxResponseDrainSize = 256 * 1024,
+        ResponseDrainTimeout = TimeSpan.FromMilliseconds(50),
+        RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8,
+        ResponseHeaderEncodingSelector = (_, _) => Encoding.UTF8,
     };
     if (pem.Length > 0)
     {
@@ -164,6 +175,37 @@ private static HttpClient Client(string authority) => Clients.GetOrAdd(authority
 })).Value;
 
 // ---- What is sent ----
+
+// What HTTP calls a token: a method, or the name of a header.
+private static readonly SearchValues<char> Token =
+    SearchValues.Create("!#$%&'*+-.^_`|~0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz");
+
+private static bool IsToken(string text) => text.Length > 0 && !text.AsSpan().ContainsAnyExcept(Token);
+
+// Stops a program that sends what would be read as something else. .NET does not look at it.
+public static void VerifyMethod(string method)
+{
+    if (!IsToken(method)) throw new ProgramStoppedException($"http: '{method}' is not a method.");
+}
+
+public static void VerifyHeaders(string[] names, string[] values)
+{
+    foreach (var name in names)
+        if (!IsToken(name)) throw new ProgramStoppedException($"http: '{name}' is not the name of a header.");
+    for (var i = 0; i < values.Length; i++)
+        if (values[i].Any(c => char.IsControl(c) && c != '\t'))
+            throw new ProgramStoppedException($"http: the value of the header '{names[i]}' has a line break or another control character.");
+}
+
+// An address as a header can hold it: what is not visible ASCII is percent-encoded.
+public static string Location(string address)
+{
+    var result = new StringBuilder();
+    foreach (var value in Encoding.UTF8.GetBytes(address))
+        if (value is > 0x20 and < 0x7f) result.Append((char)value);
+        else result.Append('%').Append(value.ToString("X2"));
+    return result.ToString();
+}
 
 public static HttpContent TextContent(string text) => Content(Encoding.UTF8.GetBytes(text), "text/plain; charset=utf-8");
 
@@ -248,7 +290,11 @@ private static HttpRequestMessage Build(string method, string url, string[] name
     if (!empty || method is "POST" or "PUT" or "PATCH") request.Content = content;
     for (var i = 0; i < names.Length; i++)
         if (!request.Headers.TryAddWithoutValidation(names[i], values[i]))
-            request.Content?.Headers.TryAddWithoutValidation(names[i], values[i]);
+        {
+            // A header that is about the content.
+            request.Content ??= content;
+            request.Content.Headers.TryAddWithoutValidation(names[i], values[i]);
+        }
     // A body that says nothing about its content is what it was made of.
     if (!empty && request.Content is { Headers.ContentType: null } untyped) untyped.Headers.ContentType = kind;
     return request;
@@ -301,6 +347,22 @@ private static (string[] Names, string[] Values) Fields(HttpResponseMessage resp
     return (names.ToArray(), values.ToArray());
 }
 
+// Whether .NET can read a text of this content type. It takes one that names no encoding for UTF-8.
+private static bool IsReadable(HttpContent content)
+{
+    var name = content.Headers.ContentType?.CharSet?.Trim('"');
+    if (string.IsNullOrEmpty(name)) return true;
+    try
+    {
+        Encoding.GetEncoding(name);
+        return true;
+    }
+    catch (ArgumentException)
+    {
+        return false;
+    }
+}
+
 // Sends a request and waits for the whole answer.
 public static async ValueTask<R> Exchange<R>(
     string authority,
@@ -327,7 +389,8 @@ public static async ValueTask<R> Exchange<R>(
         using var response = await Perform(authority, request, HttpCompletionOption.ResponseContentRead, limit);
         status = (long)response.StatusCode;
         var received = await response.Content.ReadAsByteArrayAsync(limit.Token);
-        if (received.Length == 0 || await textual(response.Content.Headers.ContentType?.ToString() ?? ""))
+        if (received.Length == 0
+            || await textual(response.Content.Headers.ContentType?.ToString() ?? "") && IsReadable(response.Content))
             text = await response.Content.ReadAsStringAsync(limit.Token);
         else
             data = received;
@@ -632,7 +695,9 @@ public static async ValueTask Dial(
     (long Kind, string Reason) refused = (-1, "");
     try
     {
-        for (var i = 0; i < names.Length; i++) socket.Options.SetRequestHeader(names[i], values[i]);
+        // A header that occurs more than once is the same as one with all the values.
+        foreach (var header in names.Zip(values).GroupBy(header => header.First, StringComparer.OrdinalIgnoreCase))
+            socket.Options.SetRequestHeader(header.Key, string.Join(", ", header.Select(entry => entry.Second)));
         // A server that no longer answers is found out.
         socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
         socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(30);
@@ -655,10 +720,14 @@ public static async ValueTask Dial(
 
 // ---- Lines and events ----
 
-// The lines of UTF-8 that 'source' writes, without their ends.
+// The lines of UTF-8 that 'source' writes, without their ends, which are '\n' and '\r\n'. If 'returns' says so, '\r' alone
+// is one too.
 public static async ValueTask ReadLines(
-    Func<Func<Bytes, ValueTask>, ValueTask> source, Func<string, ValueTask> consume)
+    Func<Func<Bytes, ValueTask>, ValueTask> source, bool returns, Func<string, ValueTask> consume)
 {
+    var ends = returns ? "\n\r"u8.ToArray() : "\n"u8.ToArray();
+    // Whether '\r' has ended the last line, so that a '\n' after it belongs to the same end.
+    var returned = false;
     var pending = new MemoryStream();
     string Take()
     {
@@ -672,13 +741,21 @@ public static async ValueTask ReadLines(
     await source(async part =>
     {
         var rest = part.Memory;
-        for (var end = rest.Span.IndexOf((byte)'\n'); end >= 0; end = rest.Span.IndexOf((byte)'\n'))
+        while (rest.Length > 0)
         {
+            if (returned && rest.Span[0] == '\n') rest = rest[1..];
+            returned = false;
+            var end = rest.Span.IndexOfAny(ends);
+            if (end < 0)
+            {
+                pending.Write(rest.Span);
+                return;
+            }
+            returned = rest.Span[end] == '\r';
             pending.Write(rest.Span[..end]);
             rest = rest[(end + 1)..];
             await consume(Take());
         }
-        pending.Write(rest.Span);
     });
     if (pending.Length > 0) await consume(Take());
 }
@@ -691,8 +768,12 @@ public static async ValueTask ReadEvents(
     var name = "";
     var id = "";
     var any = false;
-    await ReadLines(source, async line =>
+    var started = false;
+    await ReadLines(source, true, async line =>
     {
+        // The stream can start with the mark of UTF-8.
+        if (!started && line.StartsWith('\uFEFF')) line = line[1..];
+        started = true;
         if (line.Length == 0)
         {
             var whole = data.ToString();
@@ -715,7 +796,7 @@ public static async ValueTask ReadEvents(
             any = true;
         }
         else if (field == "event") name = value;
-        else if (field == "id") id = value;
+        else if (field == "id" && !value.Contains('\0')) id = value;
     });
 }
 
@@ -786,6 +867,7 @@ Handler = [N](#Request) <- (..N, #Fail[#Response]) -> #Response
 	connect = (#Request, (#Socket) -> ()) <- (#Fail[HttpError]) -> (),
 )
 
+// Sends a request and waits for the whole response.
 send = (message : #Request) <- (http : #Http) -> #Response { http.send(message) }
 
 // A client that sends every request of 'client' as 'change' makes it, such as with a header that authorizes it:
@@ -947,10 +1029,10 @@ each_chunk = [N](message : #Request | #Response, consume : (Bytes) <- (..N) -> (
 	chunks_of(body_of(message), consume)
 }
 
-// Calls 'consume' with each line of a body of UTF-8, without the end of the line, as soon as the line is complete.
+// Calls 'consume' with each line of a body of UTF-8 as soon as the line is complete, without its end, "\n" or "\r\n".
 each_line = [N](message : #Request | #Response, consume : (String) <- (..N) -> ()) -> () {
 	body = body_of(message)
-	read_lines((emit : (Bytes) -> ()) { chunks_of(body, emit) }, bound(consume))
+	read_lines((emit : (Bytes) -> ()) { chunks_of(body, emit) }, #False(), bound(consume))
 }
 
 // Calls 'consume' with each event of a stream of server-sent events, as soon as it has arrived.
@@ -1016,7 +1098,7 @@ replaced = (headers : Array[(String, String)], name : String, value : String) ->
 	arrays.append(others, arrays.of((name, value)))
 }
 
-// The address with parameters after it, encoded.
+// The address with parameters after those that it has, encoded.
 with_query = (url : String, parameters : Array[(String, String)]) -> String {
 	arrays.is_empty(parameters)
 	|> (#True()) { url }
@@ -1025,7 +1107,10 @@ with_query = (url : String, parameters : Array[(String, String)]) -> String {
 			encoding.to_url(pair.0) <> "=" <> encoding.to_url(pair.1)
 		})
 		|> strings.join("&")
-		url <> @if(strings.contains(url, "?"), "&", "?") <> joined
+		(address, _) = cut(url, "#")
+		(_, given) = cut(url, "?")
+		mark = given |> (#None()) { "?" } & (#Some("")) { "" } & (#Some(_)) { "&" }
+		address <> mark <> joined <> strings.skip(url, strings.length(address))
 	 }
 }
 
@@ -1074,7 +1159,7 @@ stream = [N](
 }
 
 // An event of a stream of server-sent events. 'name' is what a browser listens for, and 'id' is where it asks to
-// continue after it was disconnected.
+// continue after it was disconnected. Both are one line. 'data' can have several, whose ends all arrive as "\n".
 #Event = (data = String, name = String, id = String)
 
 event = (data : String, name : String = "message", id : String = "") -> #Event {
@@ -1094,24 +1179,62 @@ events = [N](producer : ((String | #Event) -> ()) <- (..N) -> (), status : Int =
 framed =
 	  (data : String) -> String { framed(event(data)) }
 	& (#Event(data, name, id)) -> String {
-		named = @if(name == "message", "", "event: " <> name <> "\n")
-		marked = @if(id == "", "", "id: " <> id <> "\n")
-		lines = arrays.map(strings.split(data, "\n"), (line : String) -> String { "data: " <> line <> "\n" })
+		named = @if(name == "message", "", "event: " <> single(name) <> "\n")
+		marked = @if(id == "", "", "id: " <> single(id) <> "\n")
+		unified = strings.replace(strings.replace(data, "\r\n", "\n"), "\r", "\n")
+		lines = arrays.map(strings.split(unified, "\n"), (line : String) -> String { "data: " <> line <> "\n" })
 		named <> marked <> strings.join(lines, "") <> "\n"
 	}
 
+// What comes after a line break would be read as another field.
+single = (line : String) -> String {
+	@if(
+		strings.contains(line, "\n") || strings.contains(line, "\r"),
+		panic("http: the name and the id of an event cannot have a line break."),
+		line,
+	)
+}
+
 empty = (status : Int = 204) -> #Response { #Response(status = status, headers = arrays.of(), body = "") }
 
-redirect = (location : String, status : Int = 302) -> #Response {
-	#Response(status = status, headers = arrays.of(("Location", location)), body = "")
+// A response that sends the client to another address, in which what is not ASCII is percent-encoded.
+redirect = (address : String, status : Int = 302) -> #Response {
+	#Response(status = status, headers = arrays.of(("Location", location(address))), body = "")
+}
+
+// The response, if it can be sent. A server looks at each one, and 'fixed' as well, so that a test finds the mistake.
+verified = (response : #Response) -> #Response {
+	verify_headers(names_of(response.headers), values_of(response.headers))
+	valid = response.body
+		|> (_ : #Upgrade) { response.status == 101 }
+		 & (_) { response.status >= 200 && response.status < 600 }
+	@if(valid, response, panic("http: " <> show(response.status) <> " is not the status of a response."))
+}
+
+// The request, if it can be sent.
+sendable = (message : #Request) -> #Request {
+	verify_method(message.method)
+	verify_headers(names_of(message.headers), values_of(message.headers))
+	message
 }
 
 // ---- Requests ----
 
 // The path of the address of a request, without the host and without the query, such as "/users/7".
 path = (request : #Request) -> String {
-	rest = after_host(request.url)
-	strings.index_of(rest, "?") |> (#Some(at)) { strings.slice(rest, 0, at) } & (#None()) { rest }
+	(address, _) = cut(request.url, "?")
+	(before, after) = cut(address, "://")
+	after |> (#None()) { before } & (#Some(rest)) {
+		strings.index_of(rest, "/") |> (#Some(at)) { strings.skip(rest, at) } & (#None()) { "/" }
+	}
+}
+
+// The address in two at the first 'mark', if there is one. The fragment, after '#', is only for the client.
+cut = (url : String, mark : String) -> (String, Option[String]) {
+	address = strings.index_of(url, "#") |> (#Some(at)) { strings.take(url, at) } & (#None()) { url }
+	strings.index_of(address, mark)
+	|> (#Some(at)) { (strings.take(address, at), #Some(strings.skip(address, at + strings.length(mark)))) }
+	 & (#None()) { (address, #None()) }
 }
 
 // The parts of the path, decoded: "/users/7" is 'arrays.of("users", "7")'.
@@ -1126,11 +1249,11 @@ query = (request : #Request, name : String) -> Option[String] { arrays.get(queri
 
 // Every value of a parameter of the query, in order.
 queries = (request : #Request, name : String) -> Array[String] {
-	rest = after_host(request.url)
-	strings.index_of(rest, "?")
+	(_, given) = cut(request.url, "?")
+	given
 	|> (#None()) { arrays.of() }
-	 & (#Some(at)) {
-		strings.split(strings.skip(rest, at + 1), "&")
+	 & (#Some(pairs)) {
+		strings.split(pairs, "&")
 		|> arrays.filter((pair : String) -> Bool { decoded_form(key_of(pair)) == name })
 		|> arrays.map((pair : String) -> String {
 			decoded_form(strings.skip(pair, strings.length(key_of(pair)) + 1))
@@ -1149,19 +1272,6 @@ decoded = (part : String) -> String {
 // In a query, '+' stands for a space.
 decoded_form = (part : String) -> String { decoded(strings.replace(part, "+", " ")) }
 
-after_host = (url : String) -> String {
-	strings.index_of(url, "://")
-	|> (#None()) { url }
-	 & (#Some(scheme)) {
-		rest = strings.skip(url, scheme + 3)
-		strings.index_of(rest, "/")
-		|> (#Some(slash)) { strings.skip(rest, slash) }
-		 & (#None()) {
-			strings.index_of(rest, "?") |> (#Some(at)) { "/" <> strings.skip(rest, at) } & (#None()) { "/" }
-		 }
-	 }
-}
-
 // ---- Clients ----
 
 // Runs 'body' with a client that sends requests over the network. It follows redirects, decompresses responses, and
@@ -1171,7 +1281,8 @@ after_host = (url : String) -> String {
 // trusts those in place of the authorities of the system.
 online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (_ : #Network) -> A {
 	body() <- (#Http(
-		send = (message : #Request) <- (fail : #Fail[HttpError]) -> #Response {
+		send = (given : #Request) <- (fail : #Fail[HttpError]) -> #Response {
+			message = sendable(given)
 			answered = (status : Int, found : Array[String], given : Array[String], content : Body) -> #Response {
 				#Response(status = status, headers = arrays.zip(found, given), body = content)
 			}
@@ -1192,7 +1303,8 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (_ :
 				(kind : Int, reason : String) -> #Response { fail.raise(problem(message.url, kind, reason)) },
 			)
 		},
-		receive = (message : #Request, consume : (#Response) -> ()) <- (fail : #Fail[HttpError]) {
+		receive = (given : #Request, consume : (#Response) -> ()) <- (fail : #Fail[HttpError]) {
+			message = sendable(given)
 			open(
 				authority,
 				message.method,
@@ -1208,7 +1320,8 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (_ :
 				(kind : Int, reason : String) { fail.raise(problem(message.url, kind, reason)) },
 			)
 		},
-		connect = (message : #Request, talk : (#Socket) -> ()) <- (fail : #Fail[HttpError]) {
+		connect = (given : #Request, talk : (#Socket) -> ()) <- (fail : #Fail[HttpError]) {
+			message = sendable(given)
 			dial(
 				authority,
 				message.url,
@@ -1244,12 +1357,15 @@ problem = (url : String, kind : Int, reason : String) -> HttpError {
 }
 
 // Runs 'body' with a client whose requests 'handler' answers, without a network. What each side receives is what it
-// would over a network: the handler gets a body in parts, and 'send' gives a text or bytes.
+// would over a network: the handler gets a body in parts, 'send' gives a text or bytes, and the answer to a request with
+// the method HEAD has no body.
 fixed = [A, N, M](handler : Handler[(..N)], body : () <- (..M, #Http) -> A) -> A {
 	// The requests come from 'body', and the services of the handler from here.
 	answer = bound((message : #Request) -> #Response {
-		arrived = with_body(message, in_parts(message.body))
-		catch(() { handler(arrived) }) |> (#Ok(response)) { response } & (#Error(response)) { response }
+		arrived = with_body(sendable(message), in_parts(message.body))
+		response = catch(() { handler(arrived) }) |> (#Ok(found)) { verified(found) } & (#Error(found)) { verified(found) }
+		bodiless = message.method == "HEAD" || response.status == 204 || response.status == 304
+		@if(bodiless, with_body(response, ""), response)
 	})
 	body() <- (#Http(
 		send = (message : #Request) -> #Response { collected(answer(message)) },

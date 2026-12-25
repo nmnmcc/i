@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+// Messages, and the client that a function answers. 'server_test' has what needs a server.
+
+(
+	std/arrays,
+	std/bytes,
+	std/coroutines,
+	std/encoding,
+	(raise) = std/failures,
+	std/http,
+	(#None, #Some) = std/options,
+	std/schema,
+	std/testing,
+)
+
+(
+	an_address_has_parts,
+	parameters_are_added_to_an_address,
+	headers_are_found_in_any_capitals,
+	a_body_is_a_text_or_bytes,
+	a_content_type_says_what_is_text,
+	responses_have_a_content_type,
+	a_response_is_a_success_or_a_failure,
+	json_is_fetched,
+	raising_a_response_answers_with_it,
+	a_client_changes_requests,
+	some_answers_have_no_body,
+	a_message_that_cannot_be_sent_stops_the_program,
+	a_body_comes_in_parts,
+	lines_are_read_from_parts,
+	events_are_read_as_browsers_do,
+	events_are_written,
+	an_event_cannot_have_another_field,
+)
+
+get = (url : String) -> http.#Request { http.request("GET", url) }
+
+an_address_has_parts = () {
+	cases = arrays.of(
+		("http://h/a/b?x=1", "/a/b", arrays.of("a", "b"), arrays.of("1")),
+		("http://h", "/", arrays.of(), arrays.of()),
+		("http://h?x=1", "/", arrays.of(), arrays.of("1")),
+		("http://h?x=/a", "/", arrays.of(), arrays.of("/a")),
+		("/a?x=http://b/c", "/a", arrays.of("a"), arrays.of("http://b/c")),
+		("/a#x?x=1", "/a", arrays.of("a"), arrays.of()),
+		("/a?x=1&y=2&x=3#x=4", "/a", arrays.of("a"), arrays.of("1", "3")),
+		("//a//b%2Fc%20d/", "//a//b%2Fc%20d/", arrays.of("a", "b/c d"), arrays.of()),
+		("/%zz", "/%zz", arrays.of("%zz"), arrays.of()),
+		("/?x=a+b%2B%26&x&x=", "/", arrays.of(), arrays.of("a b+&", "", "")),
+		("/?%78=1", "/", arrays.of(), arrays.of("1")),
+	)
+	testing.each(cases, ((url, path, segments, values)) {
+		found = get(url)
+		testing.equal((http.path(found), http.segments(found), http.queries(found, "x")), (path, segments, values))
+	})
+	testing.equal((http.query(get("/?a=1&a=2"), "a"), http.query(get("/"), "a")), (#Some("1"), #None()))
+}
+
+parameters_are_added_to_an_address = () {
+	added = arrays.of(("q", "a b&é"), ("q", ""))
+	testing.equal(http.with_query("/a", added), "/a?q=a%20b%26%C3%A9&q=")
+	testing.equal(http.with_query("/a?x=1", added), "/a?x=1&q=a%20b%26%C3%A9&q=")
+	testing.equal(http.with_query("/a?", arrays.of(("x", "1"))), "/a?x=1")
+	testing.equal(http.with_query("/a#top?", arrays.of(("x", "1"))), "/a?x=1#top?")
+	testing.equal(http.with_query("/a", arrays.of()), "/a")
+	testing.equal(http.queries(get(http.with_query("/a?q=0", added)), "q"), arrays.of("0", "a b&é", ""))
+}
+
+headers_are_found_in_any_capitals = () {
+	response = http.with_header(http.text("a"), "content-TYPE", "text/x")
+	testing.equal(response.headers, arrays.of(("content-TYPE", "text/x")))
+	testing.equal((http.header(response, "Content-Type"), http.header(response, "Accept")), (#Some("text/x"), #None()))
+	request = http.request("GET", "/", headers = arrays.of(("A", "1"), ("a", "2")))
+	testing.equal(http.header(request, "a"), #Some("1"))
+	testing.equal(http.with_header(request, "a", "3").headers, arrays.of(("a", "3")))
+}
+
+a_body_is_a_text_or_bytes = () {
+	text = http.request("POST", "/", body = "é")
+	testing.equal((http.body_text(text), http.body_bytes(text)), ("é", encoding.to_utf8("é")))
+	data = http.bytes(bytes.of_array(arrays.of(104, 255)), kind = "image/png")
+	testing.equal((http.body_text(data), bytes.length(http.body_bytes(data))), ("h�", 2))
+	parts = http.stream((write) {
+		write("a")
+		write(encoding.to_utf8("b"))
+	})
+	testing.equal((http.body_text(parts), http.body_text(parts)), ("ab", "ab"))
+}
+
+a_content_type_says_what_is_text = () {
+	texts = arrays.of(
+		"text/plain",
+		"TEXT/HTML; charset=utf-8",
+		"application/json",
+		"application/problem+json",
+		"image/svg+xml",
+		"application/x; charset=utf-8",
+		"application/x-www-form-urlencoded",
+	)
+	testing.each(texts, (kind : String) { testing.equal(http.is_textual(kind), #True()) })
+	others = arrays.of("", "image/png", "application/octet-stream", "application/json5; x=text/")
+	testing.each(others, (kind : String) { testing.equal(http.is_textual(kind), #False()) })
+}
+
+responses_have_a_content_type = () {
+	kind = (response : http.#Response) { (response.status, http.header(response, "Content-Type")) }
+	testing.equal(kind(http.text("a", status = 400)), (400, #Some("text/plain; charset=utf-8")))
+	testing.equal(kind(http.html("<a>")), (200, #Some("text/html; charset=utf-8")))
+	testing.equal(kind(http.json_response(arrays.of(1))), (200, #Some("application/json; charset=utf-8")))
+	testing.equal(kind(http.bytes(bytes.empty())), (200, #Some("application/octet-stream")))
+	testing.equal(kind(http.empty()), (204, #None()))
+	testing.equal(kind(http.events((_) { () })), (200, #Some("text/event-stream")))
+	moved = http.redirect("/é b?q=\r\nX: y")
+	testing.equal((moved.status, http.header(moved, "Location")), (302, #Some("/%C3%A9%20b?q=%0D%0AX:%20y")))
+}
+
+a_response_is_a_success_or_a_failure = () {
+	statuses = arrays.filter(arrays.of(200, 204, 299, 300, 404, 500), (status) {
+		http.is_success(http.text("", status = status))
+	})
+	testing.equal(statuses, arrays.of(200, 204, 299))
+	testing.equal(http.body_text(http.expect_success(http.text("a"))), "a")
+	raised = testing.raises(() { http.expect_success(http.text("gone", status = 410)) })
+	testing.equal(raised, http.#Status(status = 410, body = "gone"))
+}
+
+json_is_fetched = () {
+	handler = (message : http.#Request) -> http.#Response {
+		http.path(message)
+		|> ("/numbers") { http.json_response(arrays.of(1, 2)) }
+		 & (_) { http.text("no", status = 404) }
+	}
+	http.fixed(handler, () {
+		numbers = schema.array(schema.int)
+		testing.equal(http.fetch("http://h/numbers", numbers), arrays.of(1, 2))
+		testing.equal(testing.raises(() { http.fetch("http://h/", numbers) }) |> (http.#Status(status, ..)) { status } & (_) { 0 }, 404)
+	})
+}
+
+raising_a_response_answers_with_it = () {
+	deep = (number : Int) <- (fail : #Fail[http.#Response]) -> Int {
+		number == 0 |> (#True()) { fail.raise(http.text("deep", status = 418)) } & (#False()) { 1 + deep(number - 1) }
+	}
+	http.fixed((_) {
+		_ = deep(100)
+		http.empty()
+	}, () {
+		response = http.get("/")
+		testing.equal((response.status, http.body_text(response)), (418, "deep"))
+	})
+}
+
+a_client_changes_requests = () {
+	handler = (message : http.#Request) -> http.#Response {
+		http.text(options.default_value(http.header(message, "Authorization"), "nobody"))
+	}
+	http.fixed(handler, () <- (client : http.#Http) {
+		signed = http.map_request(client, (message) { http.with_header(message, "Authorization", "Ada") })
+		found = () <- (_ : http.#Http) { http.body_text(http.get("/")) }
+		testing.equal((found(), found() <- (signed)), ("nobody", "Ada"))
+		testing.equal(http.receive(get("/"), http.body_text) <- (signed), "Ada")
+	})
+}
+
+some_answers_have_no_body = () {
+	http.fixed((message) { http.text("a", status = message.method |> ("PUT") { 304 } & (_) { 200 }) }, () {
+		testing.equal(http.send(http.request("HEAD", "/")).body, "")
+		testing.equal(http.put("/", "x").body, "")
+		testing.equal(http.post("/", "x").body, "a")
+	})
+}
+
+// A line break in a header would start another header.
+a_message_that_cannot_be_sent_stops_the_program = () {
+	sent = (method : String, headers : Array[(String, String)]) {
+		testing.panics(() { http.fixed((_) { http.empty() }, () { http.send(http.request(method, "/", headers = headers)) }) })
+	}
+	broken = "http: the value of the header 'X-A' has a line break or another control character."
+	testing.equal(sent("GET", arrays.of(("X-A", "a\r\nX-B: b"))), broken)
+	testing.equal(sent("GET", arrays.of(("X-A: a\r\nX-B", "b"))), "http: 'X-A: a\r\nX-B' is not the name of a header.")
+	testing.equal(sent("GET", arrays.of(("", "b"))), "http: '' is not the name of a header.")
+	testing.equal(sent("GET / HTTP/1.1\r\nX-B", arrays.of()), "http: 'GET / HTTP/1.1\r\nX-B' is not a method.")
+	answered = (response : http.#Response) {
+		testing.panics(() { http.fixed((_) { response }, () { http.get("/") }) })
+	}
+	testing.equal(answered(http.with_header(http.empty(), "X-A", "a\u{0}")), broken)
+	testing.equal(answered(http.empty(status = 99)), "http: 99 is not the status of a response.")
+	http.fixed((_) { http.with_header(http.empty(), "X-A", "é\t😀") }, () {
+		testing.equal(http.header(http.get("/"), "x-a"), #Some("é\t😀"))
+	})
+}
+
+a_body_comes_in_parts = () {
+	taken = (message : http.#Request | http.#Response) {
+		coroutines.collect((yield : (String) -> ()) {
+			http.each_chunk(message, (part) { yield(encoding.from_utf8_lossy(part)) })
+		})
+	}
+	testing.equal(taken(http.text("whole")), arrays.of("whole"))
+	testing.equal(taken(http.text("")), arrays.of())
+	parts = http.parts((write) { arrays.each(arrays.of("a", "b"), write) })
+	testing.equal(taken(http.request("POST", "/", body = parts)), arrays.of("a", "b"))
+	raised = testing.raises(() { http.each_chunk(http.text("a"), (_) { raise("stop") }) })
+	testing.equal(raised, "stop")
+}
+
+// A body whose parts are these texts.
+in_parts = (texts : Array[String]) -> http.#Response { http.stream((write) { arrays.each(texts, write) }) }
+
+lines_are_read_from_parts = () {
+	lines = (texts : Array[String]) {
+		coroutines.collect((yield : (String) -> ()) { http.each_line(in_parts(texts), yield) })
+	}
+	testing.equal(lines(arrays.of("one\r\ntw", "o\n\nlas", "t")), arrays.of("one", "two", "", "last"))
+	testing.equal(lines(arrays.of("a\r", "\nb\rc\n")), arrays.of("a", "b\rc"))
+	testing.equal(lines(arrays.of()), arrays.of())
+	// A character can be divided between two parts.
+	word = encoding.to_utf8("é\n")
+	divided = http.stream((write) {
+		write(bytes.take(word, 1))
+		write(bytes.skip(word, 1))
+	})
+	testing.equal(coroutines.collect((yield : (String) -> ()) { http.each_line(divided, yield) }), arrays.of("é"))
+}
+
+events_of = (texts : Array[String]) -> Array[(String, String, String)] {
+	coroutines.collect((yield : ((String, String, String)) -> ()) {
+		http.each_event(in_parts(texts), (found) { yield((found.name, found.data, found.id)) })
+	})
+}
+
+events_are_read_as_browsers_do = () {
+	cases = arrays.of(
+		(arrays.of("data: a\n\n"), arrays.of(("message", "a", ""))),
+		(arrays.of("data:a\ndata:  b\n\n"), arrays.of(("message", "a\n b", ""))),
+		// A line ends with either of its characters or with both, also in two parts.
+		(arrays.of("event: x\r\ndata: a\r", "\n\r\ndata: b\r\rdata: c\n\n"), arrays.of(("x", "a", ""), ("message", "b", ""), ("message", "c", ""))),
+		(arrays.of("\u{feff}data: a\n\n"), arrays.of(("message", "a", ""))),
+		// The place where a client continues is kept for the events that follow.
+		(arrays.of("id: 1\ndata: a\n\ndata: b\n\n"), arrays.of(("message", "a", "1"), ("message", "b", "1"))),
+		(arrays.of(": a comment\nretry: 10\nother: 1\ndata\n\n"), arrays.of(("message", "", ""))),
+		// An event without data, or without its end, is none.
+		(arrays.of("event: x\n\ndata: a\n\ndata: b\n"), arrays.of(("message", "a", ""))),
+	)
+	testing.each(cases, ((texts, expected)) { testing.equal(events_of(texts), expected) })
+}
+
+events_are_written = () {
+	response = http.events((send) {
+		send("one\r\ntwo\rthree")
+		send(http.event("", name = "end", id = "7"))
+	})
+	testing.equal(http.body_text(response), "data: one\ndata: two\ndata: three\n\nevent: end\nid: 7\ndata: \n\n")
+	testing.equal(events_of(arrays.of(http.body_text(response))), arrays.of(("message", "one\ntwo\nthree", ""), ("end", "", "7")))
+}
+
+an_event_cannot_have_another_field = () {
+	testing.each(arrays.of("a\ndata: b", "a\rdata: b"), (name : String) {
+		message = testing.panics(() { http.body_text(http.events((send) { send(http.event("x", name = name)) })) })
+		testing.equal(message, "http: the name and the id of an event cannot have a line break.")
+	})
+}

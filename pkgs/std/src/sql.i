@@ -153,6 +153,7 @@ private sealed class Pool(string file, int size) : ISource, IDisposable
 
     public async ValueTask<T> Use<T>(Func<Scope, ValueTask<T>> work)
     {
+        Scope.VerifyInnermost(this);
         // A task that waits for a connection holds no thread.
         if (!free.TryTake())
         {
@@ -171,7 +172,7 @@ private sealed class Pool(string file, int size) : ISource, IDisposable
         try
         {
             if (!idle.TryPop(out connection)) connection = await Connection.Open(file);
-            return await new Scope(connection, 0).Use(work);
+            return await new Scope(connection, 0, this).Use(work);
         }
         finally
         {
@@ -188,20 +189,25 @@ private sealed class Pool(string file, int size) : ISource, IDisposable
 
 // A connection outside a transaction, or inside one. It does one thing at a time: a statement, or a transaction inside
 // it, so that tasks that share it cannot undo or keep the changes of one another.
-private sealed class Scope(Connection connection, int depth, Scope outer = null) : ISource
+private sealed class Scope(Connection connection, int depth, ISource outer) : ISource
 {
-    // The scope that the current task works in.
+    // The transaction that the current task is in.
     private static readonly AsyncLocal<Scope> Current = new();
     private readonly Permits free = new(1);
 
     public Connection Connection => connection;
 
+    // What a transaction is a part of is in use until the transaction ends, so one that used it would wait for itself.
+    public static void VerifyInnermost(ISource source)
+    {
+        for (var inside = Current.Value; inside != null; inside = inside.Outer as Scope)
+            if (inside.Outer == source)
+                throw new ProgramStoppedException("sql: inside a transaction, only the database of that transaction can be used.");
+    }
+
     public async ValueTask<T> Use<T>(Func<Scope, ValueTask<T>> work)
     {
-        for (var inside = Current.Value?.Outer; inside != null; inside = inside.Outer)
-            if (inside == this)
-                throw new ProgramStoppedException(
-                    "sql: the database of a transaction cannot be used inside a transaction that is inside it.");
+        VerifyInnermost(this);
         await free.Take();
         try
         {
@@ -213,7 +219,7 @@ private sealed class Scope(Connection connection, int depth, Scope outer = null)
         }
     }
 
-    private Scope Outer => outer;
+    private ISource Outer => outer;
 
     // Runs 'body' in a transaction, or in a savepoint of the one that is open.
     public async ValueTask Transaction(Func<object, ValueTask> body)
@@ -269,8 +275,16 @@ private sealed class Connection : IDisposable
     public static async ValueTask<Connection> Open(string file)
     {
         var connection = new Connection(file);
-        await connection.Script("pragma foreign_keys = on; pragma journal_mode = wal");
-        return connection;
+        try
+        {
+            await connection.Script("pragma foreign_keys = on; pragma journal_mode = wal");
+            return connection;
+        }
+        catch
+        {
+            connection.Dispose();
+            throw;
+        }
     }
 
     public void Dispose() => Native.sqlite3_close_v2(handle);
@@ -601,7 +615,7 @@ execute = (statement : String, ..values : Value) <- (db : #Sql) -> (changed = In
 script = (statements : String) <- (db : #Sql) { db.script(statements) }
 
 // Runs 'body' in a transaction: its changes are kept when it returns, and undone when it fails. A transaction inside
-// another one is a savepoint of it.
+// another one is a savepoint of it. 'body' has the database of the transaction, and cannot use the one outside.
 transaction = [A, N](body : () <- (..N, #Sql) -> A) <- (db : #Sql) -> A {
 	cell(#None(), (read : () -> Option[A], write : (Option[A]) -> (), _ : ((Option[A]) -> Option[A]) -> Option[A]) -> A {
 		db.transaction(bound((within : #Sql) { write(#Some(body() <- (within))) }))

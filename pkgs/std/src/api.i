@@ -302,14 +302,17 @@ succeeded = [R](schema : data.#Schema[R], code : Int, result : R) -> #Response {
 failed = [E](failure : Option[#Failure[E]], error : E) -> #Response {
 	failure
 	|> (#Some(described)) {
-		written = data.encode(described.schema, error)
-		name = case_name(written, described.schema.shape)
-		code = arrays.find(described.statuses, (pair : (String, Int)) -> Bool { pair.0 == name })
-			|> (#Some(pair)) { pair.1 }
-			 & (#None()) { described.status }
-		http.json_response(written, status = code)
+		http.json_response(data.encode(described.schema, error), status = status_of(described, error))
 	}
 	 & (#None()) { panic("api: an endpoint without errors raised one.") }
+}
+
+// The status with which an error is answered.
+status_of = [E](described : #Failure[E], error : E) -> Int {
+	name = case_name(data.encode(described.schema, error), described.schema.shape)
+	arrays.find(described.statuses, (pair : (String, Int)) -> Bool { pair.0 == name })
+	|> (#Some(pair)) { pair.1 }
+	 & (#None()) { described.status }
 }
 
 // The name of the case that was written: its '$type' member, its name, or the name of the data.
@@ -330,12 +333,54 @@ shape_name = (shape : data.Shape) -> String {
 }
 
 // The handler that answers these routes. A path without a route is answered with 404, and a method that its path does
-// not have with 405. A literal part of a path is preferred to a name in braces.
+// not have with 405. A literal part of a path is preferred to a name in braces. If two routes answer the same request
+// and neither is more specific, the program stops. A route for GET answers HEAD as well.
 router = [N](..routes : #Route[(..N)]) -> http.Handler[(..N)] {
 	ordered = arrays.sort_by(arrays.of(..routes), (route : #Route[(..N)]) -> Int {
 		arrays.count(pattern(route.document.path), is_name)
 	})
+	documents = arrays.map(ordered, (route : #Route[(..N)]) -> #Documented { route.document })
+	arrays.each(documents, (one : #Documented) {
+		check_names(one.method, one.path, one.parameters)
+	})
+	arrays.each_indexed(documents, (index : Int, one : #Documented) {
+		arrays.each(arrays.skip(documents, index + 1), (other : #Documented) {
+			@if(
+				one.method == other.method && conflict(pattern(one.path), pattern(other.path)),
+				panic("api: '" <> spelled(one) <> "' and '" <> spelled(other) <> "' answer the same request, and neither is more specific."),
+				(),
+			)
+		})
+	})
 	(message : #Request) -> #Response { dispatch(ordered, message) }
+}
+
+spelled = (route : #Documented) -> String { route.method <> " " <> route.path }
+
+// Whether there is a path that both patterns match, although neither has only what the other matches too.
+conflict = (one : Array[String], other : Array[String]) -> Bool {
+	parts = arrays.zip(one, other)
+	// Each part of the first is at least as specific as that of the second.
+	within = (parts : Array[(String, String)]) -> Bool {
+		arrays.forall(parts, (pair : (String, String)) -> Bool { is_name(pair.1) || pair.0 == pair.1 })
+	}
+	narrower = within(parts)
+	wider = within(arrays.map(parts, (pair : (String, String)) -> (String, String) { (pair.1, pair.0) }))
+	arrays.length(one) == arrays.length(other)
+		&& arrays.forall(parts, (pair : (String, String)) -> Bool { is_name(pair.0) || is_name(pair.1) || pair.0 == pair.1 })
+		&& narrower == wider
+}
+
+// Stops the program if the path has a name that is not a member of the parameters, which nothing could read or write.
+check_names = (method : String, path : String, parameters : data.Shape) -> () {
+	known = arrays.map(members(parameters), (member : (String, data.Shape)) -> String { member.0 })
+	arrays.each(arrays.filter(pattern(path), is_name), (part : String) {
+		@if(
+			arrays.contains(known, named(part)),
+			(),
+			panic("api: the parameters of '" <> method <> " " <> path <> "' do not have '" <> named(part) <> "'."),
+		)
+	})
 }
 
 dispatch = [N](routes : Array[#Route[(..N)]], message : #Request) -> #Response {
@@ -344,10 +389,19 @@ dispatch = [N](routes : Array[#Route[(..N)]], message : #Request) -> #Response {
 	arrays.is_empty(matching)
 	|> (#True()) { http.text("Not Found", status = 404) }
 	 & (#False()) {
-		arrays.find(matching, (route : #Route[(..N)]) -> Bool { route.document.method == message.method })
+		found = (method : String) -> Option[#Route[(..N)]] {
+			arrays.find(matching, (route : #Route[(..N)]) -> Bool { route.document.method == method })
+		}
+		given = found(message.method)
+		chosen = @if(options.is_none(given) && message.method == "HEAD", found("GET"), given)
+		chosen
 		|> (#Some(route)) { route.answer(message, captures(pattern(route.document.path), segments)) }
 		 & (#None()) {
 			methods = arrays.map(matching, (route : #Route[(..N)]) -> String { route.document.method })
+				|> arrays.flat_map((method : String) -> Array[String] {
+					@if(method == "GET", arrays.of("GET", "HEAD"), arrays.of(method))
+				})
+				|> arrays.distinct
 				|> strings.join(", ")
 			http.with_header(http.text("Method Not Allowed", status = 405), "Allow", methods)
 		 }
@@ -395,14 +449,18 @@ call = [P, B, R, E](
 	parameters : P,
 	body       : B,
 ) <- (client : #Http) -> R {
+	check_names(endpoint.method, endpoint.path, endpoint.parameters.shape)
 	written = data.encode(endpoint.parameters, parameters)
 		|> (found : #Map[String, Json]) { found }
 		 & (_) { maps.empty() }
 	parts = pattern(endpoint.path)
-	address = arrays.map(parts, (part : String) -> String {
-		@if(is_name(part), encoding.to_url(as_text(maps.get(written, named(part)))), part)
-	})
-	|> strings.join("/")
+	value_of = (part : String) -> String { as_text(maps.get(written, named(part))) }
+	path = arrays.map(parts, (part : String) -> String { @if(is_name(part), encoding.to_url(value_of(part)), part) })
+	address = base <> "/" <> strings.join(path, "/")
+	// No encoding keeps these from leading to another address, such as that of all books instead of one.
+	arrays.exists(parts, (part : String) -> Bool { is_name(part) && arrays.contains(arrays.of("", ".", ".."), value_of(part)) })
+	|> (#True()) { raise(http.#InvalidUrl(url = address)) }
+	 & (#False()) { () }
 	in_path = arrays.map(arrays.filter(parts, is_name), named)
 	rest = arrays.filter(maps.to_array(written), (pair : (String, Json)) -> Bool {
 		not(arrays.contains(in_path, pair.0)) && pair.1 != #Null()
@@ -414,7 +472,7 @@ call = [P, B, R, E](
 		}
 		 & (other) { arrays.of((pair.0, as_text(#Some(other)))) }
 	})
-	url = http.with_query(base <> "/" <> address, query)
+	url = http.with_query(address, query)
 	sent = is_nothing(endpoint.body.shape)
 		|> (#True()) { http.request(endpoint.method, url) }
 		 & (#False()) {
@@ -451,8 +509,9 @@ raise_answer = [A, E](failure : Option[#Failure[E]], answer : #Response) -> A {
 	unknown = () { raise(http.#Status(status = answer.status, body = http.body_text(answer))) }
 	failure
 	|> (#Some(described)) {
+		// An error that has no members can be read from any object, so the status decides as well.
 		catch(() { data.parse(described.schema, http.body_text(answer)) })
-		|> (#Ok(error)) { raise(error) }
+		|> (#Ok(error)) { @if(status_of(described, error) == answer.status, raise(error), unknown()) }
 		 & (#Error(_)) { unknown() }
 	}
 	 & (#None()) { unknown() }

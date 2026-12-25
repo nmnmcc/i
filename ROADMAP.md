@@ -60,7 +60,6 @@ including imports, labels, types, patterns, `std`, and foreign regions, and code
 - SQLite, PostgreSQL, and MySQL, each driver in a package of its own, tested against real servers.
 - Migrations with names and checksums that hold a lock while they run, and a comparison of tables with the database
   that never guesses a rename. Today only the number of steps is compared.
-- Nested transactions of concurrent tasks must not mix their savepoints. Today they can.
 - The query features that Drizzle users rely on: aggregates and grouping, `returning`, upsert, subqueries, set
   operations, common table expressions, row locks, streaming, and relations.
 
@@ -82,7 +81,7 @@ of handlers to a server, and each client is a layer:
 - A labeled constructor that is called by position gets a weak diagnostic.
 - `i publish` fails on ARM64 for a program with a method that has more than 256 places where it waits, because of a
   defect of Native AOT in .NET 11. .NET 12 has the fix, and a backport to .NET 11 is
-  [requested](https://github.com/dotnet/runtime/issues/139825). The largest method of the tests has 171.
+  [requested](https://github.com/dotnet/runtime/issues/139825).
 - At most 1,000 more tasks than there are processors take turns at computing in functions that cannot wait; beyond
   that, other tasks wait until one of them returns. Each such task holds a thread, and many of them slow down garbage
   collection (see [the scheduler](src/I.Runtime/README.md#the-scheduler)).
@@ -111,5 +110,5 @@ of handlers to a server, and each client is a layer:
 - The compiler stops at the first error, so a program with ten takes ten runs to correct.
 - A recursion that never ends is reported after 6 s, because .NET unwinds and lists the millions of calls that the stack
   of 256 MB holds.
-- A native executable is larger than it need be: 4.5 MB for one line of output and 7.8 MB for
-  `tests/run/database.i`, in part for the code of each place that can wait.
+- A native executable is larger than it need be: 4.4 MB for one line of output, and 16 MB for `examples/library`, which
+  includes a web server, in part for the code of each place that can wait.

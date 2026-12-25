@@ -61,7 +61,7 @@ let ``A request that the server cannot answer fails alone`` () =
 handle = (request : #Request) -> #Response {
 	http.path(request)
 	|> ("/panic") { ensure(() { panic("boom") }, () { print("released") }) }
-	 & ("/header") { http.redirect("a\nSet-Cookie: stolen") }
+	 & ("/header") { #Response(status = 200, headers = arrays.of(("X-Name", "a\nSet-Cookie: stolen")), body = "") }
 	 & ("/half") {
 		http.stream((write) {
 			write("half of it")
