@@ -41,6 +41,7 @@
 	(#Map) = std/maps,
 	std/math,
 	(#None, #Some, Option) = std/options,
+	std/paths,
 	(#Process) = std/process,
 	std/queues,
 	(#Random) = std/random,
@@ -65,6 +66,7 @@
 	step,
 	each,
 	property,
+	snapshot,
 	skip,
 	real,
 	#Case,
@@ -74,6 +76,7 @@
 
 --- C#
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
@@ -138,6 +141,49 @@ public static async ValueTask<R> Outside<R>(Func<ValueTask<R>> body)
     R result = default;
     await Bubble.Leave(async () => result = await body());
     return result;
+}
+
+// The lines in which two texts differ, after '-' if only the first has them and after '+' if only the second has them,
+// with up to three lines around them. '...' stands for others.
+public static string Difference(string expected, string actual)
+{
+    var (a, b) = (expected.Split('\n'), actual.Split('\n'));
+    var shorter = Math.Min(a.Length, b.Length);
+    var start = 0;
+    while (start < shorter && a[start] == b[start]) start++;
+    var end = 0;
+    while (end < shorter - start && a[^(end + 1)] == b[^(end + 1)]) end++;
+    var (n, m) = (a.Length - start - end, b.Length - start - end);
+    // How many lines what follows these two has in common. Texts that are too long for that count as different.
+    var compared = (long)n * m <= 4_000_000;
+    var common = compared ? new int[n + 1, m + 1] : new int[1, 1];
+    if (compared)
+        for (var i = n - 1; i >= 0; i--)
+            for (var j = m - 1; j >= 0; j--)
+                common[i, j] = a[start + i] == b[start + j]
+                    ? common[i + 1, j + 1] + 1
+                    : Math.Max(common[i + 1, j], common[i, j + 1]);
+    var lines = new List<string>();
+    foreach (var line in a.Take(start)) lines.Add("  " + line);
+    for (int i = 0, j = 0; i < n || j < m;)
+        if (compared && i < n && j < m && a[start + i] == b[start + j])
+        {
+            lines.Add("  " + a[start + i]);
+            i++;
+            j++;
+        }
+        else if (i < n && (j == m || !compared || common[i + 1, j] >= common[i, j + 1])) lines.Add("- " + a[start + i++]);
+        else lines.Add("+ " + b[start + j++]);
+    foreach (var line in a.Skip(a.Length - end)) lines.Add("  " + line);
+    var shown = new bool[lines.Count];
+    for (var i = 0; i < lines.Count; i++)
+        if (lines[i][0] != ' ')
+            for (var j = Math.Max(0, i - 3); j <= Math.Min(lines.Count - 1, i + 3); j++) shown[j] = true;
+    var result = new List<string>();
+    for (var i = 0; i < lines.Count; i++)
+        if (shown[i]) result.Add(lines[i].TrimEnd());
+        else if (i == 0 || shown[i - 1]) result.Add("...");
+    return string.Join("\n", result);
 }
 
 // Whether the choices 'a' are simpler than 'b': fewer, or as many of which the first that differs is less.
@@ -228,6 +274,9 @@ World = (
 	network = #Network,
 	// Where the random numbers of every test start.
 	seed = Int,
+	// The directory of the project, and whether to write its snapshots.
+	directory = String,
+	update    = Bool,
 )
 
 #Running = ()
@@ -417,6 +466,34 @@ simplest = [N](first : Trial, try : (Array[Int]) <- (..N) -> Trial) <- (test : #
 	})
 }
 
+// Compares the text with the file of this name in the directory 'snapshots' of the project, for a text that is easier to
+// review than to write, such as a document or generated code:
+//
+//     testing.snapshot(json.stringify(document, indent = "\t") <> "\n", "openapi.json")
+//
+// 'i test --update' writes the files whose text is another one now, or that are not there. Review what has changed.
+snapshot = (actual : String, name : String) <- (test : #Test, _ : #Fail[String]) -> () {
+	path = paths.join(test.world.directory, "snapshots", name)
+	kept = real(() { catch(() { files.read(path) }) })
+	text = kept |> (#Ok(found)) { strings.replace(found, "\r\n", "\n") } & (#Error(_)) { "" }
+	(kept, text == actual, test.world.update)
+	|> ((#Ok(_), #True(), _)) { () }
+	 & ((_, _, #True())) {
+		written = real(() {
+			catch(() {
+				files.create_directory(paths.directory(path))
+				files.write(path, actual)
+			})
+		})
+		written
+		|> (#Ok(_)) { test.world.console.write_error("wrote " <> paths.join("snapshots", name) <> "\n") }
+		 & (#Error(what)) { raise("The snapshot '" <> name <> "' cannot be written: " <> show(what)) }
+	 }
+	 & ((#Error(files.#NotFound(_)), _, _)) { raise("There is no snapshot '" <> name <> "'. 'i test --update' writes it.") }
+	 & ((#Error(what), _, _)) { raise("The snapshot '" <> name <> "' cannot be read: " <> show(what)) }
+	 & (_) { raise("The text is not that of the snapshot '" <> name <> "':\n" <> difference(text, actual)) }
+}
+
 // Ends the test, which has neither passed nor failed, such as one that this computer cannot run.
 skip = (reason : String) <- (test : #Test) -> Never { test.skip(reason) }
 
@@ -546,8 +623,8 @@ Totals = (passed = Int, failed = Int, skipped = Int)
 // Runs the tests and reports them in their order. The status is 1 if one has failed.
 //
 // '--filter=text' runs only the tests whose name contains the text, '--timeout=seconds' limits the time of each,
-// '--seed=number' gives the tests other random numbers, '--verbose' also reports those that pass, and '--json' reports
-// each as a line of JSON.
+// '--seed=number' gives the tests other random numbers, '--update' writes the snapshots, which are in the project at
+// '--directory=path', '--verbose' also reports the tests that pass, and '--json' reports each as a line of JSON.
 main = (cases : Array[#Case]) <- (
 	console : #Console,
 	files   : #Files,
@@ -560,14 +637,16 @@ main = (cases : Array[#Case]) <- (
 	arguments = process.arguments()
 	number = (name : String, usual : Int) { option(arguments, name) |> options.bind(strings.parse_int) |> options.default_value(usual) }
 	world = (
-		console = console,
-		files   = files,
-		clock   = clock,
-		random  = random,
-		process = process,
-		log     = log,
-		network = network,
-		seed    = number("--seed=", 0),
+		console   = console,
+		files     = files,
+		clock     = clock,
+		random    = random,
+		process   = process,
+		log       = log,
+		network   = network,
+		seed      = number("--seed=", 0),
+		directory = option(arguments, "--directory=") |> options.default_value("."),
+		update    = arrays.contains(arguments, "--update"),
 	)
 	filter = option(arguments, "--filter=") |> options.default_value("")
 	report = arrays.contains(arguments, "--json")

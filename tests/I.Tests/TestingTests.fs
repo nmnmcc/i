@@ -20,7 +20,8 @@ let packages =
 [<Theory; MemberData(nameof packages)>]
 let ``The tests of a package pass`` (package: string) =
     let project = Project.load true (Support.pathOf package)
-    let code, output, errors = Support.run (Support.compileValid [] project.Sources)
+    let code, output, errors =
+        Support.runWith [ $"--directory={project.Directory}" ] (Support.compileValid [] project.Sources)
     Assert.True((code = 0), output + errors)
 
 /// A project with a test for each way in which one can end, below a directory that is deleted afterward.
@@ -182,6 +183,59 @@ failed tried/parts_test/has_a_property
         Assert.Equal("tried/parts_test/has_steps/2", text "test" lines[2])
         Assert.Equal("It is two.", text "message" lines[2])
         Assert.Equal(2, lines[4].GetProperty("failed").GetInt32()))
+
+[<Fact>]
+let ``A snapshot is written when it is asked for`` () =
+    let directory = Directory.CreateTempSubdirectory "i-test-snapshot-"
+    try
+        let path (name: string) = Path.Combine(directory.FullName, name)
+        Directory.CreateDirectory(path "src") |> ignore
+        File.WriteAllText(path "i.toml", "name = \"tried\"\n")
+        let write (lines: string) =
+            let text = $"arrays.init(20, (n) {{ show(n) }}) |> strings.join(\"\\n\") |> strings.replace(\"7\", \"{lines}\")"
+            File.WriteAllText(
+                path "src/list_test.i",
+                $"(\n\tlisted,\n)\n\nlisted = () {{ testing.snapshot({text}, \"numbers/list.txt\") }}\n")
+        // The first line of the report, and what follows it without the places.
+        let report (arguments: string list) =
+            let code, output, errors = command directory.FullName arguments
+            let lines = (withoutTimes output).TrimEnd().Split '\n' |> Array.filter (fun line -> not (line.StartsWith "    at "))
+            code, String.concat "\n" lines, errors
+        write "7"
+        let missing = "failed tried/list_test/listed\n    There is no snapshot 'numbers/list.txt'. 'i test --update' writes it.\n0 passed, 1 failed"
+        Assert.Equal((1, missing, ""), report [])
+        Assert.Equal((0, "1 passed", "wrote snapshots/numbers/list.txt\n"), report [ "--update" ])
+        Assert.StartsWith("0\n1\n2\n", File.ReadAllText(path "snapshots/numbers/list.txt"))
+        Assert.Equal((0, "1 passed", ""), report [ "--update" ])
+        // The other line endings of a checkout on Windows are not a difference.
+        File.WriteAllText(path "snapshots/numbers/list.txt", (File.ReadAllText(path "snapshots/numbers/list.txt")).Replace("\n", "\r\n"))
+        Assert.Equal((0, "1 passed", ""), report [])
+        write "seven\\neight"
+        let changed =
+            """failed tried/list_test/listed
+    The text is not that of the snapshot 'numbers/list.txt':
+    ...
+      4
+      5
+      6
+    - 7
+    + seven
+    + eight
+      8
+      9
+      10
+    ...
+      14
+      15
+      16
+    - 17
+    + 1seven
+    + eight
+      18
+      19
+0 passed, 1 failed"""
+        Assert.Equal((1, changed.ReplaceLineEndings "\n", ""), report [])
+    finally directory.Delete true
 
 [<Fact>]
 let ``A package without tests says so`` () =

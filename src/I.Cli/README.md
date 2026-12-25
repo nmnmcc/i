@@ -93,6 +93,7 @@ to reach. What only the package uses can be in a module of its own, from which t
 | `--filter <text>` | run only the tests whose name contains the text |
 | `--verbose` | also report the tests that pass or are skipped |
 | `--timeout <seconds>` | how long a test can run, 60 seconds if it is not given |
+| `--update` | write the [snapshots](../../pkgs/std#testing) with which the tests compare |
 | `--seed <number>` | give the tests other random numbers than usual, so that a property is tried with other values |
 | `--json` | report each test as a line of JSON, and then the totals |
 | `--native` | run the tests as a [native executable](#native-executables) |

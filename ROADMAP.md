@@ -35,6 +35,7 @@ waiting.
 A test is a function that a module exports whose name ends with `_test`. `i test` runs all of them at the same time,
 each with services of its own, and reports failures with their places. A service that no test receives is a compile
 error. `testing.property` tries a function with values that a schema accepts, and finds the simplest one that fails.
+`testing.snapshot` compares a text with a file that `i test --update` writes.
 
 ## Next
 
@@ -44,7 +45,6 @@ The order is the order of dependence: each item is verified with the tools of th
 
 What `i test` does not have yet of Go's `testing` and of `@effect/vitest`:
 
-- Snapshots.
 - Benchmarks and coverage.
 - Results that are kept until what a test depends on changes, and a watch mode.
 

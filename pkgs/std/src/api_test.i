@@ -9,7 +9,7 @@
 	std/http,
 	std/json,
 	std/maps,
-	(#None, #Some, Option) = std/options,
+	(#None, #Some) = std/options,
 	std/schema,
 	std/states,
 	std/strings,
@@ -232,50 +232,9 @@ an_unknown_answer_is_raised_with_its_status = () {
 	testing.equal(answers(http.text("7")) |> (schema.#Invalid(issues)) { schema.report(issues) } & (_) { "" }, "$: Expected a string, but found an integer.")
 }
 
-// The value at a place of a JSON document.
-at = (document : json.Json, path : Array[String]) -> Option[json.Json] {
-	arrays.fold(path, #Some(document), (found : Option[json.Json], name : String) -> Option[json.Json] {
-		options.bind(found, (inside) { json.get(inside, name) })
-	})
-}
-
-typed = (kind : String) -> json.Json { json.object(("type", kind)) }
-
 a_document_describes_the_routes = () {
 	(document, _) = states.run(maps.empty(), () { api.openapi("Library", "1.0", ..routes()) })
-	testing.equal(at(document, arrays.of("openapi")), #Some("3.1.0"))
-	testing.equal(at(document, arrays.of("info")), #Some(json.object(("title", "Library"), ("version", "1.0"))))
-	defined = at(document, arrays.of("components", "schemas")) |> (#Some(all : maps.#Map[String, json.Json])) { maps.keys(all) } & (_) { arrays.of() }
-	testing.equal(defined, arrays.of("Anonymous", "Book", "NoSuchBook"))
-	content = (schema : json.Json) -> json.Json { json.object(("application/json", json.object(("schema", schema)))) }
-	reference = (name : String) -> json.Json { json.object(("$ref", "#/components/schemas/" <> name)) }
-	testing.equal(
-		at(document, arrays.of("paths", "/books/{id}", "get")),
-		#Some(json.object(
-			("summary", "One book"),
-			("parameters", arrays.of(json.object(("name", "id"), ("in", "path"), ("required", #True()), ("schema", typed("integer"))))),
-			("responses", json.object(
-				("200", json.object(("description", "Success."), ("content", content(reference("Book"))))),
-				("400", json.object(("description", "The request is not valid."))),
-				("404", json.object(("description", "An error."), ("content", content(reference("NoSuchBook"))))),
-			)),
-		)),
-	)
-	added = arrays.of("paths", "/books", "post")
-	testing.equal(at(document, arrays.append(added, arrays.of("requestBody", "required"))), #Some(#True()))
-	statuses = at(document, arrays.append(added, arrays.of("responses")))
-		|> (#Some(all : maps.#Map[String, json.Json])) { maps.keys(all) }
-		 & (_) { arrays.of() }
-	testing.equal(statuses, arrays.of("201", "400", "404", "409"))
-	// Nothing in a query has to be given if it is optional, has a default, or is a sequence.
-	listed = at(document, arrays.of("paths", "/books", "get", "parameters"))
-		|> (#Some(all : Array[json.Json])) { arrays.map(all, (one) { at(one, arrays.of("required")) }) }
-		 & (_) { arrays.of() }
-	testing.equal(listed, arrays.of(#Some(#False()), #Some(#False())))
-	testing.equal(
-		at(document, arrays.of("paths", "/books/{id}", "delete", "responses", "204")),
-		#Some(json.object(("description", "Success."))),
-	)
+	testing.snapshot(json.stringify(document, indent = "\t") <> "\n", "openapi.json")
 }
 
 a_route_answers_with_the_document = () {

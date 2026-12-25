@@ -412,6 +412,7 @@ test needs, calls the rest of the test, and releases it.
 | `step(name, body)` | a part with a name of its own; if it fails, the test has failed, and the next part still runs |
 | `each(rows, body)` | a step for each row of a table |
 | `property(schema, body)` | tries `body` with 100 values that the schema accepts, and reports the simplest that fails |
+| `snapshot(text, name)` | compares a text with the file of this name in the directory `snapshots` of the project |
 | `skip(reason)` | ends a test that cannot run here |
 | `real(body)` | runs a part with the services of the real world |
 
@@ -442,6 +443,10 @@ The schema can be one that the program has already, and no generator has to be w
 follows its shape, its bounds, and its patterns. Every value comes from a sequence of random choices, and a failure is
 made simpler by leaving choices out and making them less, as in [Hypothesis](https://hypothesis.works), so what comes
 out is a value that the schema accepts as well. The values are the same in every run; `i test --seed 7` tries others.
+
+A document or generated code is easier to review than to write. `snapshot` compares such a text with a file of the
+project and shows the lines that differ. `i test --update` writes the files, so a change of the text becomes a change
+that the version control shows.
 
 Each test has a world of its own: a virtual clock that starts with the year 2000 and passes only while all tasks of the
 test wait, so that waiting for a day takes no time; random numbers that are the same in every run; files in memory, of
