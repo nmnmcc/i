@@ -20,3 +20,45 @@ jobs:
           dotnet-version: 11.0.x
           dotnet-quality: preview
       - run: dotnet test
+  # The drivers of the packages against real servers. The tests of the other job skip them.
+  databases:
+    runs-on: ubuntu-latest
+    services:
+      postgresql:
+        image: postgres:18
+        env:
+          POSTGRES_USER: tester
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U tester -d test" --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: secret
+          MYSQL_USER: tester
+          MYSQL_PASSWORD: secret
+          MYSQL_DATABASE: test
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -u tester -psecret" --health-interval 5s --health-timeout 5s --health-retries 20
+      mariadb:
+        image: mariadb:11.4
+        env:
+          MARIADB_ROOT_PASSWORD: secret
+          MARIADB_USER: tester
+          MARIADB_PASSWORD: secret
+          MARIADB_DATABASE: test
+        ports: ["3307:3306"]
+        options: --health-cmd "healthcheck.sh --connect --innodb_initialized" --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      I_POSTGRESQL: postgresql://tester:secret@127.0.0.1:5432/test
+      I_MYSQL: mysql://tester:secret@127.0.0.1:3306/test
+      I_MARIADB: mysql://tester:secret@127.0.0.1:3307/test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 11.0.x
+          dotnet-quality: preview
+      - run: dotnet run --project src/I.Cli -c Release -- test pkgs/postgresql
+      - run: dotnet run --project src/I.Cli -c Release -- test pkgs/mysql

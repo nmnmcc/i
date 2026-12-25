@@ -539,7 +539,7 @@ kind_of = (kind : sql.Kind, _ : Int) -> String {
 	kind
 	|> (_ : "integer" | "boolean") { "integer" }
 	 & ("float") { "real" }
-	 & (_ : "bytes" | "mixed") { "blob" }
+	 & ("bytes") { "blob" }
 	 & (_) { "text" }
 }
 
@@ -576,22 +576,21 @@ dialect = #Dialect(
 	lock             = "",
 	unlock           = "",
 	returning        = #True(),
+	no_values        = "default values",
 	kind             = kind_of,
 	key              = "integer primary key",
 	declares_indexes = #False(),
+	options          = "",
 	fits = (wanted : String, actual : String) -> Bool {
 		(left, right) = (affinity(wanted), affinity(actual))
 		left == right || right == "numeric" && { left == "integer" || left == "real" }
 	},
+	// Times are compared as texts, so all of them have as many digits.
+	time  = "yyyy-MM-ddTHH:mm:ss.fffZ",
+	text  = sql.quoted,
 	bytes = (digits : String) -> String { "x'" <> digits <> "'" },
 	// SQLite does not say of the key that it is never NULL.
-	columns = "select name, type, \"notnull\" or pk > 0, pk = 1 from pragma_table_info(?)",
-	instead = (keys : Array[String], changes : Array[String]) -> String {
-		" on conflict (" <> strings.join(keys, ", ") <> ") do " <> {
-			arrays.is_empty(changes)
-			|> (#True()) { "nothing" }
-			 & (#False()) { "update set " <> strings.join(changes, ", ") }
-		}
-	},
+	columns  = "select name, type, \"notnull\" or pk > 0, pk = 1 from pragma_table_info(?)",
+	instead  = sql.on_conflict,
 	proposed = (column : String) -> String { "excluded." <> column },
 )

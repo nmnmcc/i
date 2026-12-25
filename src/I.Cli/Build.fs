@@ -10,20 +10,32 @@ open System.IO
 open System.Runtime.InteropServices
 open System.Reflection
 open System.Security
+open System.Security.Cryptography
 open I.Compiler
 
 /// Where a build keeps its files, below the directory of the project. A build with the tests is another program.
 let private intermediate (tests: bool) = if tests then "obj/test" else "obj"
 
-/// The assemblies that the last build of a project passed to the compiler, or that of its tests, if there was one. The
-/// build may have been that of another version of the toolchain, so the libraries of this one take the place of its own.
+/// The file, relative to the project directory, with the assemblies that MSBuild finds for a project. Its name depends
+/// on what the project asks for, so that it is never that of an earlier 'i.toml'.
+let private referencesFile (project: Project.Project) =
+    let wanted =
+        [ for name, version in project.Packages do yield! [ name; version ]
+          yield! project.References
+          yield string Environment.Version ]
+    let digest = String.Join('\n', wanted) |> Text.Encoding.UTF8.GetBytes |> SHA256.HashData |> Convert.ToHexStringLower
+    $"obj/references-{digest.Substring(0, 16)}.txt"
+
+/// The assemblies that a project references, with those of its NuGet packages, or None if these have to be restored.
+/// The file may be that of another version of the toolchain, so the libraries of this one take the place of its own.
 let references (project: Project.Project) : string list option =
     let own = [ typeof<I.Runtime.SetValue>.Assembly; typeof<list<int>>.Assembly ] |> List.map (fun a -> Path.GetFileName a.Location)
-    [ for tests in [ false; true ] -> Path.Combine(project.Directory, intermediate tests, "references.txt") ]
-    |> List.tryFind File.Exists
-    |> Option.map (fun file ->
-        [ for path in File.ReadAllLines file do
-              if not (List.contains (Path.GetFileName path) own) then path ])
+    let file = Path.Combine(project.Directory, referencesFile project)
+    if project.Packages.IsEmpty then Some project.References
+    elif not (File.Exists file) then None
+    else
+        let found = File.ReadAllLines file |> List.ofArray |> List.filter (fun path -> not (List.contains (Path.GetFileName path) own))
+        if List.forall File.Exists found then Some found else None
 
 /// Where the compiler that MSBuild runs writes the errors of a program. MSBuild keeps only the first line of each,
 /// so the command line shows this file in place of the output of MSBuild.
@@ -37,7 +49,7 @@ let private generate (project: Project.Project) (output: string) : string =
     let compiler = Assembly.GetExecutingAssembly().Location
     let version = Environment.Version
     let lines (format: 'a -> string) (items: 'a list) = String.Join("\n", List.map format items)
-    let references =
+    let assemblies =
         [ typeof<I.Runtime.SetValue>.Assembly.Location; typeof<list<int>>.Assembly.Location ] @ project.References
     let reference (path: string) =
         $"""    <Reference Include="{MSBuild.literal (string (Path.GetFileNameWithoutExtension path))}" HintPath="{MSBuild.literal path}" />"""
@@ -52,6 +64,7 @@ let private generate (project: Project.Project) (output: string) : string =
           yield Path.Combine(project.Directory, Project.FileName) ]
     let input (path: string) = $"""    <ICompile Include="{MSBuild.literal path}" />"""
     let files = intermediate project.Tests
+    let references = referencesFile project
     let directory = MSBuild.literal (Path.GetFullPath(files, project.Directory) + string Path.DirectorySeparatorChar)
     // The command of the compiler names files below the project directory, so no path of the user is in it, which the
     // shell could read as something else.
@@ -94,7 +107,7 @@ let private generate (project: Project.Project) (output: string) : string =
     <GenerateDependencyFile>false</GenerateDependencyFile>
   </PropertyGroup>
   <ItemGroup>
-{lines reference references}
+{lines reference assemblies}
 {lines package project.Packages}
 {lines framework frameworks}
 {lines input inputs}
@@ -102,15 +115,17 @@ let private generate (project: Project.Project) (output: string) : string =
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
   <!-- A language provides this target. The sources have no embedded resources. -->
   <Target Name="CreateManifestResourceNames" />
-  <Target Name="CoreCompile" Inputs="@(ICompile);@(ReferencePath);$(MSBuildProjectFullPath)" Outputs="@(IntermediateAssembly)">
-    <PropertyGroup>
-      <IOptions Condition="'$(Configuration)' == 'Release'">--release</IOptions>
-    </PropertyGroup>
+  <Target Name="WriteReferences" DependsOnTargets="ResolveReferences">
     <ItemGroup>
       <IReference Include="@(ReferenceCopyLocalPaths)" Condition="'%%(Extension)' == '.dll'" />
     </ItemGroup>
-    <WriteLinesToFile File="$(BaseIntermediateOutputPath)references.txt" Lines="@(IReference->'%%(FullPath)')" Overwrite="true" />
-    <Exec Command="dotnet &quot;{MSBuild.literal compiler}&quot; build $(IOptions){tests} --assembly &quot;{relative}/{project.Name}.dll&quot; -o &quot;{relative}/generated&quot; --references {files}/references.txt"
+    <WriteLinesToFile File="{MSBuild.literal (Path.GetFullPath(references, project.Directory))}" Lines="@(IReference->'%%(FullPath)')" Overwrite="true" />
+  </Target>
+  <Target Name="CoreCompile" DependsOnTargets="WriteReferences" Inputs="@(ICompile);@(ReferencePath);$(MSBuildProjectFullPath)" Outputs="@(IntermediateAssembly)">
+    <PropertyGroup>
+      <IOptions Condition="'$(Configuration)' == 'Release'">--release</IOptions>
+    </PropertyGroup>
+    <Exec Command="dotnet &quot;{MSBuild.literal compiler}&quot; build $(IOptions){tests} --assembly &quot;{relative}/{project.Name}.dll&quot; -o &quot;{relative}/generated&quot; --references {references}"
           WorkingDirectory="{MSBuild.literal project.Directory}" />
   </Target>
   <!-- The compiler writes the assemblies that it generates beside the program. MSBuild copies them to the output
@@ -129,22 +144,32 @@ let private dotnet (start: ProcessStartInfo -> 'a) (arguments: string list) : 'a
     with :? ComponentModel.Win32Exception ->
         raise (IOException "The .NET SDK was not found. Install it and make sure that 'dotnet' is on the path.")
 
-/// Builds the project into a directory. Returns the path of the assembly, or the exit code of a failed build.
-let build (project: Project.Project) (configuration: Compiler.Configuration) (output: string) : Result<string, int> =
-    let output = Path.GetFullPath(output, project.Directory)
+/// Writes the MSBuild project, and runs targets of it.
+let private msbuild (project: Project.Project) (output: string) (options: string list) : ProcessTextOutput =
     let directory = Path.Combine(project.Directory, intermediate project.Tests)
     Directory.CreateDirectory directory |> ignore
     let file = Path.Combine(directory, project.Name + ".iproj")
     let content = generate project output
     if not (File.Exists file) || File.ReadAllText file <> content then File.WriteAllText(file, content)
+    [ "msbuild"; file; "-restore"; "-nologo"; "-verbosity:quiet"; "-tl:off" ] @ options
+    |> dotnet (fun start ->
+        start.RedirectStandardOutput <- true
+        start.RedirectStandardError <- true
+        Process.RunAndCaptureText start)
+
+/// Restores the NuGet packages of a project, and returns the assemblies that it references, or what MSBuild says.
+let restore (project: Project.Project) : Result<string list, string> =
+    let result = msbuild project (Path.GetFullPath("bin", project.Directory)) [ "-t:WriteReferences" ]
+    match references project with
+    | Some found when result.ExitStatus.ExitCode = 0 -> Ok found
+    | _ -> Error(result.StandardOutput + result.StandardError)
+
+/// Builds the project into a directory. Returns the path of the assembly, or the exit code of a failed build.
+let build (project: Project.Project) (configuration: Compiler.Configuration) (output: string) : Result<string, int> =
+    let output = Path.GetFullPath(output, project.Directory)
     let diagnostics = diagnosticsFile project.Tests project.Directory
-    File.Delete diagnostics
-    let result =
-        [ "msbuild"; file; "-restore"; "-nologo"; "-verbosity:quiet"; "-tl:off"; $"-p:Configuration={configuration}" ]
-        |> dotnet (fun start ->
-            start.RedirectStandardOutput <- true
-            start.RedirectStandardError <- true
-            Process.RunAndCaptureText start)
+    if File.Exists diagnostics then File.Delete diagnostics
+    let result = msbuild project output [ $"-p:Configuration={configuration}" ]
     let succeeded = result.ExitStatus.ExitCode = 0
     if not succeeded && File.Exists diagnostics then eprintf "%s" (File.ReadAllText diagnostics)
     else

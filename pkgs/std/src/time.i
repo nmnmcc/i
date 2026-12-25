@@ -71,17 +71,11 @@ public static bool Known(string zone) => zone == "UTC" || TryZone(zone, out _);
 // offset is in UTC, and a date without a time is the start of that day.
 public static ValueTask<R> Read<R>(string text, Func<long, ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
-    string[] forms =
-    {
-        "yyyy-MM-dd",
-        "yyyy-MM-dd'T'HH:mm",
-        "yyyy-MM-dd'T'HH:mm:ss",
-        "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF",
-        "yyyy-MM-dd'T'HH:mmK",
-        "yyyy-MM-dd'T'HH:mm:ssK",
-        "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK",
-    };
-    return DateTimeOffset.TryParseExact(text, forms, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var moment)
+    // '.FFFFFFF' and 'K' also stand for nothing.
+    var form = text.Length <= 10 ? "yyyy-MM-dd"
+        : text.Length > 16 && text[16] == ':' ? "yyyy-MM-dd'T'HH:mm:ss.FFFFFFFK"
+        : "yyyy-MM-dd'T'HH:mmK";
+    return DateTimeOffset.TryParseExact(text, form, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var moment)
         ? found(moment.ToUnixTimeMilliseconds())
         : missing();
 }

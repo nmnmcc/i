@@ -35,11 +35,13 @@
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	std/pools,
+	std/regex,
 	(#Error, #Ok) = std/results,
 	data = std/schema,
 	std/scopes,
 	std/states,
 	std/strings,
+	(#Instant) = std/time,
 )
 
 (
@@ -51,11 +53,14 @@
 	#Unreachable(..),
 	#Rejected(..),
 	#Mismatch(..),
+	Constraint,
 	SqlError,
 	#Driver(..),
 	#Connection(..),
 	#Dialect(..),
 	Kind,
+	quoted,
+	on_conflict,
 	Constraint,
 	Isolation,
 	#Usual(..),
@@ -72,7 +77,7 @@
 	migrate,
 	from_json,
 	to_json,
-	is_binary,
+	kind_of,
 )
 
 --- C#
@@ -98,9 +103,9 @@ public static async ValueTask<R> During<R>(object local, object value, Func<Valu
 }
 
 --- i
-// A value of a column, or of a parameter. What a database has beyond these is a text, as it writes it, and a boolean is
-// 0 or 1.
-Value = Int | Float | String | Bytes | #Null
+// A value of a column, or of a parameter. What a database has beyond these is a text, a time is one of ISO 8601, and a
+// boolean is 0 or 1. An instant can be a parameter, and each database receives it in the way in which it compares times.
+Value = Int | Float | String | Bytes | #Instant | #Null
 
 // What a statement gives: the names of the columns and the rows, how many rows it changed, and the id of the row that
 // was inserted last, if the database tells it. PostgreSQL does not, but every statement can end with 'returning id'.
@@ -157,7 +162,8 @@ Isolation = #Usual | #Snapshot | #Serializable
 // A way to a database: how to connect to it, and its dialect.
 #Driver = (connect = () <- (#Fail[SqlError]) -> #Connection, dialect = #Dialect)
 
-// A connection, which one task uses at a time. A statement that is cancelled leaves it as it was, or not working.
+// A connection, which one task uses at a time. It receives no instants, but the texts that the dialect makes of them. A
+// statement that is cancelled leaves it as it was, or not working.
 #Connection = (
 	run    = (String, Array[Value]) <- (#Fail[SqlError]) -> #Answer,
 	stream = [N](String, Array[Value], (#Answer) <- (..N) -> ()) <- (..N, #Fail[SqlError]) -> (),
@@ -179,27 +185,44 @@ Isolation = #Usual | #Snapshot | #Serializable
 	unlock = String,
 	// Whether 'insert', 'update', and 'delete' can end with 'returning'.
 	returning = Bool,
+	// What follows 'insert into table' for a row that is only its key.
+	no_values = String,
 	// The type of a column, whose texts have at most so many characters if the number is not 0, and that of a key that
 	// the database numbers.
 	kind = (Kind, Int) -> String,
 	key  = String,
 	// Whether a table declares its indexes itself, as 'index name (columns)'. The others have a statement for each.
 	declares_indexes = Bool,
+	// What follows the parentheses of 'create table'.
+	options = String,
 	// Whether a column of the database, whose type is the second, holds what one of the first type does.
 	fits = (String, String) -> Bool,
-	// How bytes are written in a statement, given their hexadecimal digits.
+	// How a text is written in a statement, and how bytes are, given their hexadecimal digits.
+	text  = (String) -> String,
 	bytes = (String) -> String,
+	// How an instant is written as a text, as a pattern of 'time.format'.
+	time = String,
 	// A query for the columns of a table, whose name is its value: the name of each, its type, whether it is never
 	// NULL, and whether it is the key, as 0 or 1.
 	columns = String,
 	// What follows an 'insert' to change the row that is there instead: the columns whose values are taken, and the
-	// changes, or to leave it as it is if there are none. 'proposed' is the value that a column would have received.
+	// changes, or to leave it as it is if there are none. For the latter it can be empty, and then the violation tells
+	// that there is such a row. 'proposed' is the value that a column would have received.
 	instead  = (Array[String], Array[String]) -> String,
 	proposed = (String) -> String,
 )
 
-// What a column holds. "mixed" is for values of several kinds, none of which the database may change.
-Kind = "integer" | "boolean" | "float" | "text" | "bytes" | "json" | "time" | "date" | "uuid" | "mixed"
+// What a column holds.
+Kind = "integer" | "boolean" | "float" | "text" | "bytes" | "json" | "time" | "date" | "uuid"
+
+// 'text' of the databases that have it as the standard does.
+quoted = (text : String) -> String { "'" <> strings.replace(text, "'", "''") <> "'" }
+
+// 'instead' of the databases that write it as "on conflict", where 'proposed' is a column of the row "excluded".
+on_conflict = (keys : Array[String], changes : Array[String]) -> String {
+	" on conflict (" <> strings.join(keys, ", ") <> ") do "
+		<> @if(arrays.is_empty(changes), "nothing", "update set " <> strings.join(changes, ", "))
+}
 
 // ---- Sessions ----
 
@@ -252,7 +275,7 @@ session = (current : Any) <- (fail : #Fail[SqlError]) -> #Session {
 service = (dialect : #Dialect, current : Any) <- (clock : #Clock) -> #Sql {
 	#Sql(
 		run = (statement : String, values : Array[Value]) <- (_ : #Fail[SqlError]) -> #Answer {
-			lent(session(current).connections, (connection : #Connection) -> #Answer { connection.run(statement, values) })
+			lent(session(current).connections, (connection : #Connection) -> #Answer { connection.run(statement, written(dialect, values)) })
 		},
 		stream = [N](
 			statement : String,
@@ -261,7 +284,7 @@ service = (dialect : #Dialect, current : Any) <- (clock : #Clock) -> #Sql {
 		) <- (_ : #Fail[SqlError]) {
 			here = session(current)
 			lent(here.connections, (connection : #Connection) {
-				connection.stream(statement, values, (part : #Answer) {
+				connection.stream(statement, written(dialect, values), (part : #Answer) {
 					@if(here.is_alone, during(current, #Reading(), () { take(part) }), take(part))
 				})
 			})
@@ -292,6 +315,17 @@ service = (dialect : #Dialect, current : Any) <- (clock : #Clock) -> #Sql {
 			})
 		},
 		dialect = dialect,
+	)
+}
+
+// The values with each instant as a text.
+written = (dialect : #Dialect, values : Array[Value]) -> Array[Value] {
+	@if(
+		arrays.exists(values, (value : Value) -> Bool { value |> (_ : #Instant) { #True() } & (_) { #False() } }),
+		arrays.map(values, (value : Value) -> Value {
+			value |> (moment : #Instant) -> Value { time.format(moment, dialect.time) } & (other) -> Value { other }
+		}),
+		values,
 	)
 }
 
@@ -446,68 +480,82 @@ differs = (done : (Value, Value), wanted : Option[(String, String)]) -> Option[S
 	 }
 }
 
-// The value of a column that holds what a schema of this shape writes as this JSON: objects, arrays, and unions as
-// JSON text, booleans as 0 and 1, and bytes as they are.
+// What a column holds whose values a schema of this shape describes: objects, arrays, unions, and a choice of values of
+// several kinds are JSON.
+kind_of = (shape : data.Shape) -> Kind {
+	shape
+	|> (_ : data.#Integer) -> Kind { "integer" }
+	 & (_ : data.#Boolean) -> Kind { "boolean" }
+	 & (_ : data.#Number) -> Kind { "float" }
+	 & (_ : data.#Text) -> Kind { "text" }
+	 & (data.#Noted(inner, note)) -> Kind {
+		note
+		|> (data.#Format("byte")) -> Kind { "bytes" }
+		 & (data.#Format("date-time")) -> Kind { "time" }
+		 & (data.#Format("date")) -> Kind { "date" }
+		 & (data.#Format("uuid")) -> Kind { "uuid" }
+		 & (_) -> Kind { kind_of(inner) }
+	 }
+	 & (data.#Named(_, _, inner)) -> Kind { kind_of(inner) }
+	 & (data.#Lazy(make)) -> Kind { kind_of(make()) }
+	 & (data.#Nullable(inner)) -> Kind { kind_of(inner) }
+	 & (data.#Choice(values)) -> Kind {
+		kinds = arrays.distinct(arrays.map(values, (value : Json) -> Kind {
+			value
+			|> (_ : Int) -> Kind { "integer" }
+			 & (_ : Bool) -> Kind { "boolean" }
+			 & (_ : Float) -> Kind { "float" }
+			 & (_ : String) -> Kind { "text" }
+			 & (_) -> Kind { "json" }
+		}))
+		@if(arrays.length(kinds) == 1, arrays.at(kinds, 0), "json")
+	 }
+	 & (_) -> Kind { "json" }
+}
+
+// The value of a column that holds what a schema of this shape writes as this JSON.
 from_json = (value : Json, shape : data.Shape) -> Value {
-	value |> (_ : #Null) -> Value { #Null() } & (given) -> Value { stored(given, bare(shape)) }
+	value |> (_ : #Null) -> Value { #Null() } & (given) -> Value { stored(given, kind_of(shape)) }
 }
 
 // The JSON that a schema of this shape reads from the value of a column.
 to_json = (value : Value, shape : data.Shape) -> Json {
-	value |> (_ : #Null) -> Json { #Null() } & (given) -> Json { loaded(given, bare(shape)) }
+	value
+	|> (_ : #Null) -> Json { #Null() }
+	 & (moment : #Instant) -> Json { time.format(moment) }
+	 & (given) -> Json { loaded(given, kind_of(shape)) }
 }
 
-// The shape under what does not change how a value is stored.
-bare = (shape : data.Shape) -> data.Shape {
-	shape
-	|> (data.#Named(_, _, inner)) -> data.Shape { bare(inner) }
-	 & (data.#Lazy(make)) -> data.Shape { bare(make()) }
-	 & (data.#Nullable(inner)) -> data.Shape { bare(inner) }
-	 & (data.#Noted(inner, note)) -> data.Shape { @if(is_binary(note), shape, bare(inner)) }
-	 & (_) -> data.Shape { shape }
-}
-
-// Whether the note marks a schema of bytes, which a column holds as they are.
-is_binary = (note : data.Note) -> Bool { note |> (data.#Format(name)) { name == "byte" } & (_) { #False() } }
-
-stored = (value : Json, shape : data.Shape) -> Value {
-	shape
-	|> (_ : data.#Anything | data.#Union) -> Value { json.stringify(value) }
-	 & (_ : data.#Noted) -> Value { decoded(value) }
+stored = (value : Json, kind : Kind) -> Value {
+	kind
+	|> ("json") -> Value { json.stringify(value) }
 	 & (_) -> Value {
 		value
 		|> (flag : Bool) -> Value { @if(flag, 1, 0) }
 		 & (number : Int) -> Value { number }
 		 & (number : Float) -> Value { number }
-		 & (text : String) -> Value { text }
+		 & (text : String) -> Value {
+			kind |> ("bytes") -> Value { decoded(text) } & ("time") -> Value { instant(text) } & (_) -> Value { text }
+		 }
 		 & (_) -> Value { json.stringify(value) }
 	 }
 }
 
 // The bytes of a text in Base64.
-decoded = (value : Json) -> Value {
-	value
-	|> (text : String) -> Value { encoding.from_base64(text) |> (#Some(found)) { found } & (#None()) { text } }
-	 & (_) -> Value { json.stringify(value) }
+decoded = (text : String) -> Value { encoding.from_base64(text) |> (#Some(found)) { found } & (#None()) { text } }
+
+// The instant of a text in ISO 8601. One that is more exact than an instant stays a text.
+instant = (text : String) -> Value {
+	@if(regex.is_match(text, "\\.[0-9]{4}"), text, { time.parse(text) |> (#Some(found)) { found } & (#None()) { text } })
 }
 
-loaded = (value : Int | Float | String | Bytes, shape : data.Shape) -> Json {
-	shape
-	|> (_ : data.#Boolean) -> Json {
-		value |> (number : Int) -> Json { number != 0 } & (other) -> Json { plain(other) }
-	}
-	 & (_ : data.#Object | data.#Sequence | data.#Dictionary | data.#Tuple | data.#Union | data.#Anything) -> Json {
-		value |> (text : String) -> Json { parsed(text) } & (other) -> Json { plain(other) }
-	 }
-	 // The choice that is stored so, which can be a boolean.
-	 & (data.#Choice(values)) -> Json {
-		arrays.find(values, (choice : Json) -> Bool { stored(choice, shape) == value })
-		|> (#Some(choice)) -> Json { choice }
-		 & (#None()) -> Json { plain(value) }
-	 }
+loaded = (value : Int | Float | String | Bytes, kind : Kind) -> Json {
+	kind
+	|> ("boolean") -> Json { value |> (number : Int) -> Json { number != 0 } & (other) -> Json { plain(other) } }
+	 & ("json") -> Json { value |> (text : String) -> Json { parsed(text) } & (other) -> Json { plain(other) } }
 	 // A database gives the sum of integers as a decimal, which it writes as a text.
-	 & (_ : data.#Integer) -> Json { exact(value, strings.parse_int) }
-	 & (_ : data.#Number) -> Json { exact(value, strings.parse_float) }
+	 & ("integer") -> Json { exact(value, strings.parse_int) }
+	 & ("float") -> Json { exact(value, strings.parse_float) }
 	 & (_) -> Json { plain(value) }
 }
 
@@ -528,6 +576,14 @@ plain = (value : Int | Float | String | Bytes) -> Json {
 // Text that is not JSON stays text, and the schema says what is wrong with it.
 parsed = (text : String) -> Json {
 	catch(() { json.parse(text) }) |> (#Ok(found)) -> Json { found } & (#Error(_)) -> Json { text }
+}
+
+// The shape under its names.
+bare = (shape : data.Shape) -> data.Shape {
+	shape
+	|> (data.#Named(_, _, inner)) -> data.Shape { bare(inner) }
+	 & (data.#Lazy(make)) -> data.Shape { bare(make()) }
+	 & (_) -> data.Shape { shape }
 }
 
 // A row as the data that a schema reads.

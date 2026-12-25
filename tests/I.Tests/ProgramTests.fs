@@ -244,6 +244,37 @@ let ``Every example is a project`` () =
         for file in [ "i.toml"; "README.md"; "expected.out" ] do
             Assert.True(File.Exists(Path.Combine(project, file)), $"{project} has no {file}.")
 
+/// Runs the command line in a process of its own.
+let private command (arguments: string list) : int * string * string =
+    let start =
+        Diagnostics.ProcessStartInfo(
+            "dotnet", Path.Combine(AppContext.BaseDirectory, "i.dll") :: arguments,
+            RedirectStandardOutput = true, RedirectStandardError = true)
+    let result = Diagnostics.Process.RunAndCaptureText start
+    result.ExitStatus.ExitCode, result.StandardOutput, result.StandardError
+
+/// A project asks for a package that comes with the toolchain by its name. What that needs from NuGet is there for a
+/// check of a project that nobody has built.
+[<Fact>]
+let ``A project uses a package of the toolchain`` () =
+    let directory = Directory.CreateTempSubdirectory "i-toolchain-"
+    try
+        let write (name: string) (text: string) = File.WriteAllText(Path.Combine(directory.FullName, name), text)
+        directory.CreateSubdirectory "src" |> ignore
+        write "i.toml" "name = \"reach\"\n\n[dependencies]\nmysql = { toolchain = true }\n"
+        write "src/main.i"
+            "(\n\tmysql/mysql,\n)\n\nmain = () {\n\tcatch(() { mysql.open(\"mysql://127.0.0.1:1/none\", () { sql.rows(\"select 1\") }) })\n\t|> (#Error(_ : sql.#Unreachable)) { print(\"nobody is there\") }\n\t & (_) { print(\"somebody is there\") }\n}\n"
+        Assert.Equal((0, "", ""), command [ "check"; directory.FullName ])
+        Assert.Equal((0, "nobody is there\n", ""), command [ "run"; directory.FullName ])
+        write "i.toml" "name = \"reach\"\n\n[dependencies]\nyoursql = { toolchain = true }\n"
+        let code, _, errors = command [ "check"; directory.FullName ]
+        Assert.NotEqual(0, code)
+        Assert.Contains("The toolchain has no package 'yoursql'.", errors)
+        write "i.toml" "name = \"reach\"\n\n[dependencies]\nmysql = { toolchain = false }\n"
+        let _, _, errors = command [ "check"; directory.FullName ]
+        Assert.Contains("The dependency 'mysql' must have the form { path = \"...\" } or { toolchain = true }.", errors)
+    finally directory.Delete true
+
 /// Copies an example project to a temporary directory and runs it, which builds it with MSBuild. A build that fails
 /// shows the errors of the compiler and runs nothing, not even what an earlier build left. The name of the directory
 /// has characters that mean something to MSBuild or to a shell.
@@ -262,14 +293,7 @@ let ``MSBuild builds a project`` () =
                 let target = Path.Combine(directory.FullName, relative)
                 IO.Directory.CreateDirectory(string (Path.GetDirectoryName target)) |> ignore
                 File.Copy(file, target)
-        let compiler = Path.Combine(AppContext.BaseDirectory, "i.dll")
-        let run () =
-            let start =
-                Diagnostics.ProcessStartInfo(
-                    "dotnet", [ compiler; "run"; directory.FullName ],
-                    RedirectStandardOutput = true, RedirectStandardError = true)
-            let result = Diagnostics.Process.RunAndCaptureText start
-            result.ExitStatus.ExitCode, result.StandardOutput, result.StandardError
+        let run () = command [ "run"; directory.FullName ]
         let code, output, _ = run ()
         Assert.Equal((0, File.ReadAllText(Path.Combine(source, "expected.out"))), (code, output))
         File.WriteAllText(Path.Combine(directory.FullName, "src", "main.i"), "main = () { print(missing) }\n")

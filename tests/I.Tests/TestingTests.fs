@@ -17,11 +17,27 @@ let packages =
                    if Directory.Exists source && Directory.EnumerateFiles(source, "*_test.i", SearchOption.AllDirectories) |> Seq.isEmpty |> not then
                        yield $"{parent}/{Path.GetFileName directory}" |])
 
+let private commandWith (variables: (string * string) list) (directory: string) (arguments: string list) =
+    let start =
+        Diagnostics.ProcessStartInfo(
+            "dotnet", Path.Combine(AppContext.BaseDirectory, "i.dll") :: "test" :: arguments,
+            WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true)
+    for name, value in variables do start.Environment[name] <- value
+    let result = Diagnostics.Process.RunAndCaptureText(start, TimeSpan.FromMinutes 2.0)
+    Assert.False(result.ExitStatus.Canceled, "'i test' did not end within two minutes.\n" + result.StandardOutput)
+    result.ExitStatus.ExitCode, result.StandardOutput, result.StandardError
+
+let private command = commandWith []
+
+/// The command runs the tests of a project with NuGet packages, which stand beside the program that it builds.
 [<Theory; MemberData(nameof packages)>]
 let ``The tests of a package pass`` (package: string) =
     let project = Project.load true (Support.pathOf package)
     let code, output, errors =
-        Support.runIn project.Directory [] (Support.compileValid [] project.Sources)
+        if project.Packages.IsEmpty then
+            Support.runIn project.Directory [] (Support.compileValid [] project.Sources)
+        else
+            command project.Directory [ "--fresh" ]
     Assert.True((code = 0), output + errors)
 
 /// A project with a test for each way in which one can end, below a directory that is deleted afterward.
@@ -98,18 +114,6 @@ has_a_property = () {
         use' directory.FullName
     finally
         directory.Delete true
-
-let private commandWith (variables: (string * string) list) (directory: string) (arguments: string list) =
-    let start =
-        Diagnostics.ProcessStartInfo(
-            "dotnet", Path.Combine(AppContext.BaseDirectory, "i.dll") :: "test" :: arguments,
-            WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true)
-    for name, value in variables do start.Environment[name] <- value
-    let result = Diagnostics.Process.RunAndCaptureText(start, TimeSpan.FromMinutes 2.0)
-    Assert.False(result.ExitStatus.Canceled, "'i test' did not end within two minutes.\n" + result.StandardOutput)
-    result.ExitStatus.ExitCode, result.StandardOutput, result.StandardError
-
-let private command = commandWith []
 
 /// The time of a test is different in every run.
 let private withoutTimes (text: string) = Text.RegularExpressions.Regex.Replace(text, @" \([0-9.]+m?s\)", "")

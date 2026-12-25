@@ -5,12 +5,15 @@
 	std/arrays,
 	std/bytes,
 	(#Clock) = std/clock,
+	(#Console) = std/console,
+	std/drivers,
 	(catch, raise) = std/failures,
 	(#Files) = std/files,
 	(#Null) = std/json,
 	std/maps,
 	(#None, #Some) = std/options,
 	std/queues,
+	(#Random) = std/random,
 	(#Ok) = std/results,
 	std/schema,
 	std/scopes,
@@ -49,6 +52,7 @@
 	a_statement_can_be_cancelled,
 	a_file_that_is_no_database_is_refused,
 	a_failure_can_be_a_panic,
+	sqlite_does_what_every_driver_does,
 )
 
 --- C#
@@ -60,7 +64,9 @@ public static void RemoveDirectory(string path) => Directory.Delete(path, true);
 
 --- i
 // Runs 'body' with the real file system and the path of a file that is not there yet.
-on_disk = [E](body : (String) <- (#Fail[E], files.#Files, clock.#Clock, testing.#Test) -> ()) <- (_ : testing.#Test) -> () {
+on_disk = [E](
+	body : (String) <- (#Fail[E], #Files, #Clock, #Console, #Random, testing.#Test) -> (),
+) <- (_ : testing.#Test) -> () {
 	testing.real(() {
 		directory = make_directory()
 		scopes.ensure(() { body(directory <> "/a.db") }, () { remove_directory(directory) })
@@ -474,4 +480,8 @@ a_failure_can_be_a_panic = () {
 		said = testing.panics(() { sql.or_panic(() { sql.rows("select * from nowhere") }) })
 		testing.check(strings.contains(said, "nowhere"), said)
 	})
+}
+
+sqlite_does_what_every_driver_does = () {
+	on_disk((path) { sqlite.open(path, () { drivers.verify() }) })
 }

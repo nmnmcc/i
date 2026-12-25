@@ -388,12 +388,11 @@ let private execute (invocation: Invocation) : int =
                 0
             | Checking
             | ShowingTypes ->
-                match Build.references project with
-                | Some references -> inspect (references @ invocation.References)
-                | None when project.Packages.IsEmpty -> inspect (project.References @ invocation.References)
-                | None ->
-                    eprintfn "error: Run 'i build' first, to restore the packages of the project."
-                    2
+                match Build.references project |> Option.map Ok |> Option.defaultWith (fun () -> Build.restore project) with
+                | Ok references -> inspect (references @ invocation.References)
+                | Error output ->
+                    eprintf "%s" output
+                    1
             | Testing _ when not (sources.Value |> List.exists (fun s -> Project.isTest s.Module)) ->
                 printfn "The package '%s' has no tests. A test is a function that a module exports whose name ends with '_test'." project.Name
                 0

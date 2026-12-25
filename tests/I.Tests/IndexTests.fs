@@ -15,7 +15,7 @@ let private programs () : (string * Project.Source list) list =
           for directory in Directory.GetDirectories(Support.pathOf parent) |> Array.sort do
               if File.Exists(Path.Combine(directory, Project.FileName)) then
                   let project = Project.load true directory
-                  List.iter Interop.addReference project.References
+                  List.iter Interop.addReference (Support.referencesOf project)
                   yield directory, project.Sources
       for file in Directory.GetFiles(Support.pathOf "tests/run", "*.i") |> Array.sort do
           yield file, [ Project.script file (File.ReadAllText file) ] ]

@@ -327,8 +327,9 @@ services.
 ## Database
 
 `sql` runs statements, `orm` builds them from tables with typed columns, and a driver connects them to a database. The
-driver of SQLite, `sqlite`, is a part of the library, because SQLite comes with the system. A database is open for the
-time of a function, and a statement takes its values as parameters, so that data is never read as SQL:
+driver of SQLite, `sqlite`, is a part of the library, because SQLite comes with the system. Those of
+[PostgreSQL](../postgresql) and of [MySQL and MariaDB](../mysql) are packages. A database is open for the time of a
+function, and a statement takes its values as parameters, so that data is never read as SQL:
 
 ```
 sqlite.open("library.db", () {
@@ -360,6 +361,8 @@ move = (from : Int, to : Int) <- (db : #Sql) {
 It belongs to the task that runs it, so every statement of the function is a part of it, also in functions that it calls
 and in tasks that it starts. A transaction inside another one is a part of that, and tasks that run such parts at the
 same time do not disturb each other.
+
+An instant is a value like the others, and each database receives it in the way in which it compares times.
 
 A failure is `SqlError`: `#Busy`, `#Violation` with the kind of the constraint, `#Unreachable`, `#Mismatch` of a row
 with its schema, or `#Rejected`. `sql.or_panic` stops with those and passes every other failure on, for a place such as
@@ -417,6 +420,10 @@ definitions differ from the database, and `orm.missing` writes the SQL that adds
 next step. It never guesses that a column has a new name, and says in a comment what a person has to decide.
 
 [`examples/library`](../../examples/library) is a service with a database.
+
+A driver is a `sql.#Driver`: how to connect, and a value that says how the database writes what differs from the others.
+Sessions, transactions, migrations, and queries are written once, above it. `drivers.verify` checks one in a test, with
+the statements that all of them have to answer in the same way.
 
 ## Modules
 

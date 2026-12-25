@@ -37,6 +37,7 @@
 	(Bytes) = std/bytes,
 	(if, not, show) = std/core,
 	std/encoding,
+	(catch) = std/failures,
 	(#Null, Json) = std/json,
 	(#Map) = std/maps,
 	std/math,
@@ -46,6 +47,7 @@
 	(#Sql, SqlError, Value) = std/sql,
 	std/strings,
 	std/syntax,
+	(#Instant) = std/time,
 )
 
 (
@@ -400,11 +402,14 @@ can_be_null = (shape : data.Shape) -> Bool {
 	 & (_) { #False() }
 }
 
-// A column that can be empty, as one of values, for comparing it with a column that cannot. An empty one is equal to none
-// of them, so it is for rows in which the column has a value.
-some = [A](given : Operand[Option[A]]) -> #Expression[A] {
-	schema = given.schema
-	#Expression(sql = given.sql, schema = data.#Schema(
+// A column that can be empty, as one that cannot, to compare it with such a column or to let it refer to one. An empty one
+// is equal to none of them, so what is read is only for rows in which the column has a value.
+some =
+	[A](given : #Column[Option[A]]) -> #Column[A] { #Column(..given, schema = present(given.schema)) }
+	 & (given : #Expression[Option[A]]) -> #Expression[A] { #Expression(..given, schema = present(given.schema)) }
+
+present = [A](schema : data.#Schema[Option[A]]) -> data.#Schema[A] {
+	data.#Schema(
 		shape = filled(schema.shape),
 		read = (document : Json, path : String) {
 			schema.read(document, path)
@@ -413,7 +418,7 @@ some = [A](given : Operand[Option[A]]) -> #Expression[A] {
 			 & (#Error(issues)) { #Error(issues) }
 		},
 		write = (value : A) -> Json { schema.write(#Some(value)) },
-	))
+	)
 }
 
 filled = (shape : data.Shape) -> data.Shape {
@@ -427,9 +432,9 @@ filled = (shape : data.Shape) -> data.Shape {
 
 // The value, or another one where there is none.
 otherwise = [A](given : Operand[Option[A]], value : A) -> #Expression[A] {
-	present = some(given)
-	made = glued(arrays.of(plain("coalesce("), given.sql, plain(", "), parameter(encoded(present.schema, value)), plain(")")), "")
-	#Expression(sql = made, schema = present.schema)
+	schema = present(given.schema)
+	made = glued(arrays.of(plain("coalesce("), given.sql, plain(", "), parameter(encoded(schema, value)), plain(")")), "")
+	#Expression(sql = made, schema = schema)
 }
 
 // The number of rows in each group, or in all.
@@ -867,7 +872,9 @@ insert_returning = [R, N](table : #Table[R, N], value : N) -> R {
 // Adds several rows, all of them or none.
 insert_all = [R, N](table : #Table[R, N], values : Array[N]) <- (db : #Sql) {
 	// SQLite takes at most 32,766 values in one statement, and the others 65,535.
-	size = math.max(1, math.min(1000, 30000 / math.max(1, arrays.length(members_of(table.new.shape)))))
+	width = arrays.length(members_of(table.new.shape))
+	// Rows that are only their keys are written one by one.
+	size = @if(width == 0, 1, math.max(1, math.min(1000, 30000 / width)))
 	add = (rows : Array[N]) {
 		_ = answered(inserted(table, rows))
 		()
@@ -881,8 +888,19 @@ insert_all = [R, N](table : #Table[R, N], values : Array[N]) <- (db : #Sql) {
 
 // Adds a row unless there is one already that has the same values in the columns of the constraint, which is 'unique' or
 // 'primary', and tells whether it did.
-insert_new = [R, N](table : #Table[R, N], value : N, by : #Constraint) <- (db : #Sql) -> Bool {
-	answered(joined(inserted(table, arrays.of(value)), plain(db.dialect.instead(arrays.map(by.columns, quoted), arrays.of())))).changed > 0
+insert_new = [R, N](table : #Table[R, N], value : N, by : #Constraint) <- (db : #Sql, fail : #Fail[SqlError]) -> Bool {
+	made = inserted(table, arrays.of(value))
+	unless = db.dialect.instead(arrays.map(by.columns, quoted), arrays.of())
+	@if(
+		unless != "",
+		answered(joined(made, plain(unless))).changed > 0,
+		{
+			catch(() { answered(made) })
+			|> (#Ok(_)) { #True() }
+			 & (#Error(sql.#Violation(constraint = "unique", ..))) { #False() }
+			 & (#Error(problem)) { fail.raise(problem) }
+		},
+	)
 }
 
 // Adds a row, or if there is one already that has the same values in the columns of the constraint, which is 'unique' or
@@ -910,7 +928,7 @@ proposed = [A](column : #Column[A]) <- (db : #Sql) -> #Expression[A] {
 	#Expression(sql = plain(db.dialect.proposed(quoted(column.name))), schema = column.schema)
 }
 
-inserted = [R, N](table : #Table[R, N], rows : Array[N]) -> #Fragment {
+inserted = [R, N](table : #Table[R, N], rows : Array[N]) <- (db : #Sql) -> #Fragment {
 	members = members_of(table.new.shape)
 	tuples = arrays.map(rows, (row : N) -> #Fragment {
 		document = table.new.write(row) |> (found : #Map[String, Json]) { found } & (_) { panic("orm: a new row is a record.") }
@@ -921,10 +939,9 @@ inserted = [R, N](table : #Table[R, N], rows : Array[N]) -> #Fragment {
 		listed("(", values, ")")
 	})
 	names = arrays.map(members, (member : (String, data.Shape)) -> #Fragment { plain(quoted(member.0)) })
-	// A row that is only its key has no values to write.
 	@if(
 		arrays.is_empty(members),
-		plain("insert into " <> quoted(table.stored) <> " default values"),
+		plain("insert into " <> quoted(table.stored) <> " " <> db.dialect.no_values),
 		glued(arrays.of(plain("insert into " <> quoted(table.stored)), listed(" (", names, ") values "), glued(tuples, ", ")), ""),
 	)
 }
@@ -1020,7 +1037,7 @@ primary = [A](column : #Column[A]) -> #Constraint { constraint(column.stored, co
 // The value is one of another column, which is a key or unique. 'removed' says what happens to the row when the one it
 // refers to is removed: "cascade" removes it too, and "set null" empties the column.
 references = [A](
-	column  : #Column[A] | #Column[Option[A]],
+	column  : #Column[A],
 	target  : #Column[A],
 	removed : "" | "cascade" | "set null" = "",
 ) -> #Constraint {
@@ -1073,6 +1090,7 @@ definition = [R, N](table : #Table[R, N], ..constraints : #Constraint) <- (db : 
 		"; create index if not exists " <> index_name(each) <> " on " <> quoted(table.stored) <> listed_names(each)
 	})
 	"create table if not exists " <> quoted(table.stored) <> " (" <> strings.join(arrays.append(columns, rules), ", ") <> ")"
+		<> db.dialect.options
 		<> strings.join(indexes, "")
 }
 
@@ -1131,7 +1149,7 @@ missing = [R, N](table : #Table[R, N], ..constraints : #Constraint) <- (db : #Sq
 
 // How the column that the database describes, by its name, type, 'not null' and 'primary key', differs from the member.
 difference = (member : (String, data.Shape), found : Array[Value], is_key : Bool) <- (db : #Sql) -> Option[String] {
-	wanted = @if(is_key, db.dialect.kind("integer", 0), kind_of(member.1))
+	wanted = @if(is_key, db.dialect.kind("integer", 0), type_of(member.1))
 	actual = text_of(arrays.at(found, 1))
 	required = is_key || not(can_be_null(member.1))
 	filled = arrays.at(found, 2) == 1
@@ -1154,7 +1172,7 @@ text_of = (value : Value) -> String { value |> (text : String) { text } & (_) { 
 
 // The declaration of a column: its type, whether it can be NULL, and its default.
 declared = (shape : data.Shape) -> String {
-	kind_of(shape) <> @if(can_be_null(shape), "", " not null") <> {
+	type_of(shape) <> @if(can_be_null(shape), "", " not null") <> {
 		default_of(shape) |> (#Some(value)) { " default (" <> literal(value, shape) <> ")" } & (#None()) { "" }
 	}
 }
@@ -1169,35 +1187,22 @@ default_of = (shape : data.Shape) -> Option[Json] {
 }
 
 // The type of a column that holds values of the shape.
-kind_of = (shape : data.Shape, longest : Int = 0) <- (db : #Sql) -> String {
-	of = (kind : sql.Kind) -> String { db.dialect.kind(kind, longest) }
-	shape
-	|> (_ : data.#Integer) -> String { of("integer") }
-	 & (_ : data.#Boolean) -> String { of("boolean") }
-	 & (_ : data.#Number) -> String { of("float") }
-	 & (_ : data.#Text) -> String { of("text") }
-	 & (data.#Noted(inner, note)) -> String {
-		note
-		|> (data.#Format("byte")) -> String { of("bytes") }
-		 & (data.#Format("date-time")) -> String { of("time") }
-		 & (data.#Format("date")) -> String { of("date") }
-		 & (data.#Format("uuid")) -> String { of("uuid") }
-		 & (data.#MaxLength(length)) -> String { kind_of(inner, length) }
-		 & (_) -> String { kind_of(inner, longest) }
-	 }
-	 & (data.#Named(_, _, inner)) -> String { kind_of(inner, longest) }
-	 & (data.#Lazy(make)) -> String { kind_of(make(), longest) }
-	 & (data.#Nullable(inner)) -> String { kind_of(inner, longest) }
-	 & (data.#Choice(values)) -> String { of(choice_kind(values)) }
-	 & (_) -> String { of("json") }
-}
+type_of = (shape : data.Shape) <- (db : #Sql) -> String { db.dialect.kind(sql.kind_of(shape), longest(shape)) }
 
-// A column that holds values of several kinds has the type that changes none of them.
-choice_kind = (values : Array[Json]) -> sql.Kind {
-	kinds = arrays.distinct(arrays.map(values, (value : Json) -> sql.Kind {
-		value |> (_ : Int) { "integer" } & (_ : Bool) { "boolean" } & (_ : Float) { "float" } & (_ : String) { "text" } & (_) { "mixed" }
-	}))
-	@if(arrays.length(kinds) == 1, arrays.at(kinds, 0), "mixed")
+// The most characters of a text, or 0 if the schema does not limit them.
+longest = (shape : data.Shape) -> Int {
+	shape
+	|> (data.#Noted(_, data.#MaxLength(length))) { length }
+	 & (data.#Noted(inner, _)) { longest(inner) }
+	 & (data.#Named(_, _, inner)) { longest(inner) }
+	 & (data.#Lazy(make)) { longest(make()) }
+	 & (data.#Nullable(inner)) { longest(inner) }
+	 & (data.#Choice(values)) {
+		arrays.fold(values, 0, (most : Int, value : Json) -> Int {
+			value |> (text : String) { math.max(most, strings.length(text)) } & (_) { most }
+		})
+	 }
+	 & (_) { 0 }
 }
 
 literal = (value : Json, shape : data.Shape) <- (db : #Sql) -> String {
@@ -1207,8 +1212,9 @@ literal = (value : Json, shape : data.Shape) <- (db : #Sql) -> String {
 		sql.from_json(value, shape)
 		|> (number : Int) -> String { show(number) }
 		 & (number : Float) -> String { show(number) }
-		 & (text : String) -> String { "'" <> strings.replace(text, "'", "''") <> "'" }
+		 & (text : String) -> String { db.dialect.text(text) }
 		 & (data : Bytes) -> String { db.dialect.bytes(encoding.to_hex(data)) }
+		 & (moment : #Instant) -> String { db.dialect.text(time.format(moment, db.dialect.time)) }
 		 & (_) -> String { "null" }
 	 }
 }

@@ -52,9 +52,21 @@ type Workspace() =
         | true, text -> { source with Path = path; Text = text }
         | _ -> { source with Path = path }
 
+    /// The packages that could not be restored, such as without a network. The editor is not kept waiting for them again.
+    let missing = HashSet<(string * string) list>()
+
     let load (directory: string) : Source list =
         let project = Project.load true directory
-        List.iter Interop.addReference (defaultArg (Build.references project) project.References)
+        let restored () =
+            if missing.Contains project.Packages then project.References
+            else
+                match Build.restore project with
+                | Ok references -> references
+                | Error output ->
+                    eprintf "%s" output
+                    missing.Add project.Packages |> ignore
+                    project.References
+        Build.references project |> Option.defaultWith restored |> List.iter Interop.addReference
         List.map current project.Sources
 
     /// The directory of the project of a file, or the file if it is a program of its own, and the sources of the program.

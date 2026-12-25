@@ -22,12 +22,24 @@ let private languages =
         Languages.Register(I.Languages.CSharp())
         Languages.Register(I.Languages.FSharp())
 
-/// The builds of the tests do not share the server of MSBuild. Tests run at the same time and end processes, which can
-/// leave a server that no longer answers, and then each build takes 1 s longer and says so.
-type Processes() =
-    do Environment.SetEnvironmentVariable("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
+/// The assemblies that a project references, with those of its NuGet packages, which are restored if they are not here.
+let referencesOf (project: Project.Project) : string list =
+    match I.Cli.Build.references project with
+    | Some found -> found
+    | None ->
+        match I.Cli.Build.restore project with
+        | Ok found -> found
+        | Error message -> failwith message
 
-[<assembly: AssemblyFixture(typeof<Processes>)>]
+/// What the tests need before the first of them runs. Their builds do not share the server of MSBuild. Tests run at the
+/// same time and end processes, which can leave a server that no longer answers, and then each build takes 1 s longer
+/// and says so. The packages of the toolchain are restored once, and not by several tests at the same time.
+type Preparations() =
+    do
+        Environment.SetEnvironmentVariable("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
+        for directory in Directory.GetDirectories(pathOf "pkgs") do referencesOf (Project.load true directory) |> ignore
+
+[<assembly: AssemblyFixture(typeof<Preparations>)>]
 do ()
 
 /// Registers the languages of foreign regions.

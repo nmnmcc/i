@@ -87,6 +87,11 @@ let private text (path: string) (what: string) (value: obj) =
     | :? string as s -> s
     | _ -> error path $"{what} must be a string."
 
+let private isTrue (key: string) (table: TomlTable) =
+    match table.TryGetValue key with
+    | true, (:? bool as given) -> given
+    | _ -> false
+
 /// Loads a project, with its tests or without them, and, transitively, the projects that it depends on. Every package
 /// depends on 'std' [3.14].
 let load (tests: bool) (directory: string) : Project =
@@ -116,9 +121,14 @@ let load (tests: bool) (directory: string) : Project =
             let dependencies =
                 [ for key, value in table path "dependencies" toml do
                       match value with
-                      | :? TomlTable as t when t.ContainsKey "path" ->
+                      | :? TomlTable as t when t.Count = 1 && t.ContainsKey "path" ->
                           yield key, Path.Combine(directory, text path "'path'" t["path"])
-                      | _ -> error path $"The dependency '{key}' must have the form {{ path = \"...\" }}." ]
+                      | :? TomlTable as t when t.Count = 1 && isTrue "toolchain" t ->
+                          if not (Directory.Exists(bundled key)) then
+                              error path $"The toolchain has no package '{key}'."
+                          yield key, bundled key
+                      | _ ->
+                          error path $"The dependency '{key}' must have the form {{ path = \"...\" }} or {{ toolchain = true }}." ]
             let root = Path.Combine(directory, "src")
             if not (Directory.Exists root) then error path "The project has no 'src' directory."
             let files = Directory.GetFiles(root, "*.i", SearchOption.AllDirectories)

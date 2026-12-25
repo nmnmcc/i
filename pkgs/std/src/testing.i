@@ -344,7 +344,7 @@ Progress = #Map[Int, (name = String, outcome = #Running | Outcome, milliseconds 
 // failed as well. What the parts share, the test makes before them and releases after them:
 //
 //     lending = () {
-//         sql.memory(() {
+//         sqlite.memory(() {
 //             prepare()
 //             testing.step("a book is lent", () { ... })
 //             testing.step("and given back", () { ... })

@@ -45,17 +45,15 @@ The editor knows every name: `i lsp` explains it, finds its definition and its u
 wherever it is written, including imports, labels, types, patterns, `std`, and the calls in foreign regions. A test asks
 these questions about names from all i code of this repository.
 
+`std/sql` and `std/orm` know no database: a driver runs statements on one connection, and a dialect is a value that says
+how a database writes what differs. SQLite, PostgreSQL, MySQL, and MariaDB pass the same tests against real servers, and
+the drivers publish as native code without warnings.
+
 ## Next
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones.
 
-### 1. Databases beyond SQLite
-
-`std/sql` and `std/orm` know no database: a driver runs statements on one connection, and a dialect is a value that says
-how a database writes what differs. SQLite is the first driver. PostgreSQL and MySQL follow, each in a package of its own,
-tested against real servers.
-
-### 2. One description of a procedure, many protocols
+### 1. One description of a procedure, many protocols
 
 A procedure is data: its name, input, output, errors, and whether it streams. Each protocol is a function from a list
 of handlers to a server, and each client is a layer:

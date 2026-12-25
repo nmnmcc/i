@@ -30,6 +30,7 @@ name = "game"
 
 [dependencies]
 shapes = { path = "shapes" }        # another project
+postgresql = { toolchain = true }   # a package that comes with the toolchain
 
 [references]
 assemblies = ["lib/Library.dll"]    # .NET assemblies
@@ -38,7 +39,8 @@ assemblies = ["lib/Library.dll"]    # .NET assemblies
 "Newtonsoft.Json" = "13.0.3"        # NuGet packages
 ```
 
-In a project, `build` and `run` use MSBuild, so that NuGet restores the packages. [`Build.fs`](Build.fs) generates
+In a project, `build` and `run` use MSBuild, so that NuGet restores the packages. `check`, `types`, and `lsp` ask it for
+them only when a project has packages that were not restored yet. [`Build.fs`](Build.fs) generates
 `obj/<name>.iproj` from `i.toml`; its `CoreCompile` target calls the compiler. Do not edit the generated file. This
 requires the .NET SDK, which `i` does not install. A single file is compiled without MSBuild.
 

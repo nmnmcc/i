@@ -14,6 +14,7 @@
 	std/states,
 	std/strings,
 	std/testing,
+	std/time,
 )
 
 (
@@ -30,6 +31,7 @@
 	a_row_that_does_not_fit_is_a_mismatch,
 	a_table_is_checked_against_the_database,
 	what_the_database_lacks_is_a_step,
+	times_are_compared_as_times,
 	names_are_quoted,
 	a_mistake_in_a_program_is_a_panic,
 	every_row_comes_back_as_it_was,
@@ -352,6 +354,32 @@ what_the_database_lacks_is_a_step = () {
 				"\n",
 			),
 		)
+	})
+}
+
+events = @orm.table(
+	"event",
+	(at = time.schema, end = schema.optional(time.schema), day = schema.string |> schema.format("date")),
+	key = "id",
+)
+
+// As texts of ISO 8601, a half second after a whole one would be before it.
+times_are_compared_as_times = () {
+	sqlite.memory(() {
+		orm.create(events.all)
+		orm.check(events.all)
+		at = (milliseconds : Int) { time.#Instant(milliseconds = milliseconds) }
+		orm.insert_all(events.all, arrays.map(arrays.of(2000, 1500, 1000, 1), (milliseconds) {
+			(at = at(milliseconds), end = #None(), day = "2026-12-24")
+		}))
+		later = orm.from(events.all)
+			|> orm.where(orm.gt(events.at, at(1000)))
+			|> orm.order_by(orm.asc(events.at))
+			|> orm.select(orm.only(events.at))
+		testing.equal(orm.all(later), arrays.of(at(1500), at(2000)))
+		// An instant is a value of any statement.
+		testing.equal(sql.first(time.schema, "select max(at) from event where at < ?", at(1500)), #Some(at(1000)))
+		testing.equal(orm.from(events.all) |> orm.select(orm.only(orm.min(events.at))) |> orm.first, #Some(#Some(at(1))))
 	})
 }
 
