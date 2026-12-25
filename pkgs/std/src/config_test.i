@@ -4,6 +4,7 @@
 (
 	std/arrays,
 	std/config,
+	(if) = std/core,
 	(#None, #Some) = std/options,
 	std/process,
 	std/schema,
@@ -15,6 +16,7 @@
 	settings_are_read_from_variables,
 	everything_that_is_wrong_is_reported,
 	the_variables_of_the_process_are_read,
+	one_setting_is_read_too,
 )
 
 settings = @schema.of((
@@ -73,4 +75,14 @@ everything_that_is_wrong_is_reported = () {
 
 the_variables_of_the_process_are_read = () {
 	process.fixed(arrays.of(), given, () { testing.equal(config.load(settings, prefix = "APP_"), expected) })
+}
+
+one_setting_is_read_too = () {
+	variable = (name : String) { @if(name == "PORT", #Some("80"), #None()) }
+	testing.equal(config.from(schema.int, variable, prefix = "PORT"), 80)
+	testing.equal(config.from(schema.optional(schema.int), variable, prefix = "HOST"), #None())
+	testing.equal(
+		testing.raises(() { config.from(schema.int, variable, prefix = "HOST") }),
+		schema.#Invalid(issues = arrays.of(schema.#Issue(path = "HOST", message = "This variable is required."))),
+	)
 }

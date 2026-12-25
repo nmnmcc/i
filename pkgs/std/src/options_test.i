@@ -3,6 +3,7 @@
 
 (
 	std/arrays,
+	(raise) = std/failures,
 	(#None, #Some, Option) = std/options,
 	std/testing,
 )
@@ -12,6 +13,7 @@
 	a_value_stands_in,
 	values_are_changed,
 	an_empty_option_calls_nothing,
+	only_a_value_is_used,
 )
 
 none : Option[Int] = #None()
@@ -41,4 +43,12 @@ an_empty_option_calls_nothing = () {
 	testing.equal(options.bind(none, (_) -> Option[Int] { panic("called") }), none)
 	testing.equal(options.default_with(#Some(1), () -> Int { panic("called") }), 1)
 	options.each(none, (_) { panic("called") })
+}
+
+only_a_value_is_used = () {
+	testing.equal((options.or_else(#Some(1), #Some(2)), options.or_else(#None(), #Some(2))), (#Some(1), #Some(2)))
+	keep = (value : Int) { value > 1 }
+	testing.equal((options.filter(#Some(1), keep), options.filter(#Some(2), keep), options.filter(#None(), keep)), (#None(), #Some(2), #None()))
+	testing.equal(testing.raises(() { options.each(#Some(3), (value) { raise(value) }) }), 3)
+	options.each(#None(), (_ : Int) { testing.fail("There is no value.") })
 }

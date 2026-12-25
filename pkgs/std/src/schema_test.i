@@ -4,6 +4,7 @@
 (
 	std/arrays,
 	std/encoding,
+	(catch) = std/failures,
 	std/json,
 	std/maps,
 	(#None, #Some, Option) = std/options,
@@ -32,6 +33,11 @@
 	named_data_is_defined_once,
 	cases_are_described,
 	text_becomes_json_by_the_shape,
+	a_value_of_another_kind_is_named,
+	a_choice_can_be_of_any_simple_kind,
+	a_sequence_describes_its_size,
+	two_kinds_of_data_can_have_one_name,
+	text_becomes_a_tuple,
 )
 
 #User = (name = String, born = Int, tags = Array[String], nickname = Option[String], role = "admin" | "member")
@@ -315,4 +321,48 @@ text_becomes_json_by_the_shape = () {
 	testing.equal(of(schema.optional(schema.int), "3"), 3)
 	testing.equal(of(schema.one_of(1, 2), "2"), 2)
 	testing.equal(of(point, "{\"x\": 1}"), json.object(("x", 1)))
+}
+
+a_value_of_another_kind_is_named = () {
+	issue = [A](codec : schema.#Schema[A], text : String) {
+		catch(() { schema.parse(codec, text) }) |> (#Error(schema.#Invalid(issues))) { arrays.at(issues, 0).message } & (_) { "" }
+	}
+	testing.equal(issue(schema.bool, "1"), "Expected a boolean, but found an integer.")
+	testing.equal(issue(schema.string, "true"), "Expected a string, but found a boolean.")
+	testing.equal(issue(schema.array(schema.int), "{}"), "Expected an array, but found an object.")
+	testing.equal(issue(schema.dictionary(schema.int), "[]"), "Expected an object, but found an array.")
+	testing.equal(issue(@schema.of((schema.int, schema.int)), "\"a\""), "Expected an array, but found a string.")
+}
+
+a_choice_can_be_of_any_simple_kind = () {
+	codec = schema.one_of("a", 1, 2.5, #True())
+	arrays.each(arrays.of("\"a\"", "1", "2.5", "true"), (text) {
+		testing.equal(schema.stringify(codec, schema.parse(codec, text)), text)
+	})
+	testing.equal(
+		testing.panics(() { schema.one_of(#None()) }),
+		"schema.one_of: a choice is a string, a number, or a boolean.",
+	)
+}
+
+a_sequence_describes_its_size = () {
+	testing.equal(
+		schema.json_schema(schema.array(schema.anything) |> schema.min_items(1) |> schema.max_items(3)),
+		json.object(("type", "array"), ("items", json.object()), ("minItems", 1), ("maxItems", 3)),
+	)
+	testing.equal(schema.json_schema(schema.bool), typed("boolean"))
+}
+
+two_kinds_of_data_can_have_one_name = () {
+	pair = @schema.of((left = schema.named("Size", schema.int), right = schema.named("Size", schema.string, identity = "text")))
+	(described, defined) = schema.json_schemas(arrays.of(pair.shape), "#/$defs/")
+	testing.equal(maps.keys(defined), arrays.of("Size", "Size2"))
+	testing.equal(arrays.length(described), 1)
+}
+
+text_becomes_a_tuple = () {
+	pair = @schema.of((schema.int, schema.string))
+	testing.equal(schema.from_text(pair.shape, "1, a"), arrays.of(1, "a"))
+	// The one too many is there, so that it is reported.
+	testing.equal(schema.from_text(pair.shape, "1, a, b"), arrays.of(1, "a", "b"))
 }

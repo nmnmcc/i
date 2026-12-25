@@ -26,6 +26,7 @@
 	an_option_that_is_not_chosen_cleans_up,
 	no_queue_is_forgotten,
 	no_value_is_lost,
+	a_queue_has_room_for_one_at_least,
 )
 
 or_zero = (value : Option[Int]) -> Int { options.default_value(value, 0) }
@@ -193,4 +194,8 @@ no_value_is_lost = () {
 		},
 	)
 	testing.equal(arrays.sum(taken) + arrays.length(queues.drain(values)), 20000)
+}
+
+a_queue_has_room_for_one_at_least = () {
+	testing.equal(testing.panics(() { queues.bounded[Int](0) }), "queues.bounded: 'capacity' must be greater than 0.")
 }

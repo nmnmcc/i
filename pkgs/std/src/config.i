@@ -42,24 +42,20 @@ load = [A](schema : data.#Schema[A], prefix : String = "") <- (process : #Proces
 
 // The settings from any source of variables, such as a map in a test.
 from = [A](schema : data.#Schema[A], variable : (String) -> Option[String], prefix : String = "") -> A {
-	found = @if(
-		is_record(schema.shape),
-		record_of(members_of(schema.shape), prefix, variable),
-		read(schema.shape, prefix, #True(), variable) |> (#Some(value)) { value } & (#None()) { json.object() },
-	)
-	data.validate(schema, found)
+	found = data.plain(schema.shape)
+		|> (data.#Object(members)) { data.validate(schema, record_of(members, prefix, variable)) }
+		 & (_) {
+			// A variable without a name of its own, which can be absent as a member can.
+			given = read(schema.shape, prefix, #True(), variable)
+				|> (#Some(value)) { maps.insert(maps.empty(), "", value) }
+				 & (#None()) { maps.empty() }
+			data.field("", schema).read(given, (_ : String) { "$." })
+		 }
+	found
 	|> (#Ok(value)) { value }
 	 & (#Error(issues)) {
 		raise(data.#Invalid(issues = arrays.map(issues, (issue : data.#Issue) -> data.#Issue { named(issue, prefix) })))
 	 }
-}
-
-is_record = (shape : data.Shape) -> Bool {
-	data.plain(shape) |> (data.#Object(_)) { #True() } & (_) { #False() }
-}
-
-members_of = (shape : data.Shape) -> Array[(String, data.Shape)] {
-	data.plain(shape) |> (data.#Object(members)) { members } & (_) { arrays.of() }
 }
 
 record_of = (

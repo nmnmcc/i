@@ -6,6 +6,7 @@
 	(catch, raise) = std/failures,
 	(#None, #Some) = std/options,
 	(#Error, #Ok, Result) = std/results,
+	std/strings,
 	std/testing,
 )
 
@@ -15,6 +16,7 @@
 	values_and_errors_are_changed,
 	results_become_options_and_failures,
 	results_are_collected,
+	an_error_has_another_value,
 )
 
 good : Result[Int, String] = #Ok(2)
@@ -51,4 +53,9 @@ results_are_collected = () {
 	testing.equal(results.collect(arrays.of(good, #Ok(3))), #Ok(arrays.of(2, 3)))
 	testing.equal(results.collect(arrays.of(good, bad, #Error("later"))), #Error("no"))
 	testing.equal(results.collect(arrays.of()), #Ok(arrays.of()))
+}
+
+an_error_has_another_value = () {
+	recover = (error : String) { strings.length(error) }
+	testing.equal((results.default_with(#Ok(1), recover), results.default_with(#Error("abc"), recover)), (1, 3))
 }

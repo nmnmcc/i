@@ -35,6 +35,7 @@
 	a_failure_in_a_function_is_raised,
 	arrays_follow_their_laws,
 	sorting_keeps_the_order_of_equals,
+	the_greatest_by_a_key_is_found,
 )
 
 arrays_are_made = () {
@@ -231,4 +232,10 @@ sorting_keeps_the_order_of_equals = () {
 		sorted = arrays.sort_by(arrays.indexed(keys), ((_, key)) { key })
 		testing.equal(sorted, arrays.sort_by(sorted, ((index, key)) { (key, index) }))
 	})
+}
+
+the_greatest_by_a_key_is_found = () {
+	words = arrays.of("a", "ccc", "bb", "ddd")
+	testing.equal((arrays.max_by(words, strings.length), arrays.min_by(words, strings.length)), (#Some("ccc"), #Some("a")))
+	testing.equal(arrays.max_by(arrays.of[String](), strings.length), #None())
 }

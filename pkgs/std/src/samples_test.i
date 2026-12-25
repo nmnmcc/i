@@ -27,6 +27,8 @@
 	a_pattern_has_texts,
 	a_pattern_without_texts_stops_the_program,
 	a_check_that_accepts_nothing_stops_the_program,
+	every_format_has_texts,
+	a_mistake_in_a_pattern_is_named,
 )
 
 #Leaf = (Int)
@@ -156,4 +158,29 @@ a_pattern_without_texts_stops_the_program = () {
 a_check_that_accepts_nothing_stops_the_program = () {
 	said = testing.panics(() { samples.of(schema.int |> schema.check((_) { #False() }, "Never.")) })
 	testing.check(strings.starts_with(said, "samples: a check of the schema refused 1,000 values in a row."), said)
+}
+
+every_format_has_texts = () {
+	testing.each(arrays.of("byte", "date", "date-time", "email", "uri", "uuid"), (name : String) {
+		found = many(schema.string |> schema.format(name))
+		testing.check(arrays.length(arrays.distinct(found)) > 50, show(found))
+		pattern = name
+			|> ("byte") { "^[A-Za-z0-9+/]*=*$" }
+			 & ("date") { "^\\d{4}-\\d\\d-\\d\\d$" }
+			 & ("date-time") { "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d(\\.\\d+)?Z$" }
+			 & ("email") { "^[^@ ]+@[^@ ]+$" }
+			 & ("uri") { "^https?://[^ ]+$" }
+			 & (_) { "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
+		testing.check(arrays.forall(found, (text) { regex.is_match(text, pattern) }), show(found))
+	})
+}
+
+a_mistake_in_a_pattern_is_named = () {
+	testing.each(
+		arrays.of("a)", "(a", "[a", "a\\", "(?P<n>a)"),
+		(pattern : String) {
+			message = testing.panics(() { samples.of(schema.string |> schema.pattern(pattern)) })
+			testing.check(strings.contains(message, pattern), message)
+		},
+	)
 }

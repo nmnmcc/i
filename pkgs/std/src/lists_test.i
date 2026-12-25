@@ -22,6 +22,7 @@
 	elements_are_sorted,
 	a_long_list_takes_no_stack,
 	lists_do_what_arrays_do,
+	every_element_is_asked,
 )
 
 numbers = lists.of_array(arrays.of(5, 3, 8))
@@ -105,4 +106,12 @@ lists_do_what_arrays_do = () {
 		testing.equal(lists.to_array(lists.sort(list)), arrays.sort(xs))
 		testing.equal((lists.length(list), lists.sum(list)), (arrays.length(xs), arrays.sum(xs)))
 	})
+}
+
+every_element_is_asked = () {
+	small = (n : Int) { n < 3 }
+	testing.equal(
+		(lists.forall(#Nil(), small), lists.forall(#Cons(1, #Cons(2, #Nil())), small), lists.forall(#Cons(1, #Cons(3, #Nil())), small)),
+		(#True(), #True(), #False()),
+	)
 }

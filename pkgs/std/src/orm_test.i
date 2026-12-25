@@ -4,6 +4,7 @@
 (
 	std/arrays,
 	std/bytes,
+	std/encoding,
 	(#None, #Some, Option) = std/options,
 	std/orm,
 	std/schema,
@@ -28,6 +29,9 @@
 	names_are_quoted,
 	a_mistake_in_a_program_is_a_panic,
 	every_row_comes_back_as_it_was,
+	every_kind_of_data_has_a_column,
+	a_choice_of_any_kinds_comes_back,
+	a_row_can_be_only_its_key,
 )
 
 books = @orm.table(
@@ -354,5 +358,83 @@ every_row_comes_back_as_it_was = () {
 			testing.equal(arrays.map(found, (row) { (row.number, row.ratio, row.flag, row.text) }), arrays.map(rows, (row) { (row.number, row.ratio, row.flag, row.text) }))
 			testing.equal(arrays.map(found, (row) { (row.data, row.note, row.list, row.any) }), arrays.map(rows, (row) { (row.data, row.note, row.list, row.any) }))
 		})
+	})
+}
+
+// One column of each kind of data.
+kinds = @orm.table(
+	"kind",
+	(
+		flag    = schema.default(schema.bool, #True()),
+		picture = schema.default(schema.bytes, encoding.to_utf8("é")),
+		word    = schema.default(schema.string, "it's"),
+		count   = schema.default(schema.optional(schema.int), #None()),
+		ratio   = schema.one_of(1.5, 2.5),
+		level   = schema.default(schema.one_of(1, 2), 2),
+		size    = schema.named("Size", schema.float |> schema.minimum(0.0)),
+		later   = schema.lazy(() { schema.int }),
+		scan    = schema.optional(schema.named("Data", schema.bytes)),
+	),
+)
+
+every_kind_of_data_has_a_column = () {
+	testing.equal(
+		orm.definition(kinds.all),
+		strings.join(
+			arrays.of(
+				"create table if not exists \"kind\" (\"flag\" integer not null default 1,",
+				"\"picture\" blob not null default x'c3a9', \"word\" text not null default 'it''s',",
+				"\"count\" integer default null, \"ratio\" real not null, \"level\" integer not null default 2,",
+				"\"size\" real not null, \"later\" integer not null, \"scan\" blob)",
+			),
+			" ",
+		),
+	)
+	sql.memory(() {
+		orm.create(kinds.all)
+		orm.check(kinds.all)
+		// The database fills in what the statement leaves out.
+		sql.script("insert into kind (ratio, size, later) values (2.5, 3, 4)")
+		row = (
+			flag    = #True(),
+			picture = encoding.to_utf8("é"),
+			word    = "it's",
+			count   = #None(),
+			ratio   = 2.5,
+			level   = 2,
+			size    = 3.0,
+			later   = 4,
+			scan    = #None(),
+		)
+		testing.equal(orm.all(orm.from(kinds.all)), arrays.of(row))
+		_ = orm.insert(kinds.all, row)
+		testing.equal(orm.all(orm.from(kinds.all)), arrays.of(row, row))
+	})
+}
+
+a_choice_of_any_kinds_comes_back = () {
+	marks = @orm.table(
+		"mark",
+		(mixed = schema.one_of("a", 1, 2.5), flag = schema.one_of(#True(), #False()), name = schema.one_of("1", "2")),
+	)
+	sql.memory(() {
+		orm.create(marks.all)
+		orm.check(marks.all)
+		rows = arrays.of(
+			(mixed = "a", flag = #True(), name = "1"),
+			(mixed = 1, flag = #False(), name = "2"),
+			(mixed = 2.5, flag = #True(), name = "2"),
+		)
+		orm.insert_all(marks.all, rows)
+		testing.equal(orm.all(orm.from(marks.all)), rows)
+		testing.equal(orm.count(orm.from(marks.all) |> orm.where(orm.eq(marks.flag, #True()))), 2)
+	})
+}
+
+a_row_can_be_only_its_key = () {
+	ticks = @orm.table("tick", (), key = "id")
+	sql.memory(() {
+		orm.create(ticks.all)
+		testing.equal((orm.insert(ticks.all, ()), orm.insert(ticks.all, ())), (1, 2))
 	})
 }

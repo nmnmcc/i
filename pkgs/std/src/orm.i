@@ -673,12 +673,12 @@ stored_as = (shape : data.Shape) -> String {
 	 & (_) -> String { "text" }
 }
 
+// A column that holds values of several kinds has the type that changes none of them.
 choice_type = (values : Array[Json]) -> String {
-	@if(
-		arrays.forall(values, (value : Json) -> Bool { value |> (_ : Int) { #True() } & (_) { #False() } }),
-		"integer",
-		"text",
-	)
+	types = arrays.distinct(arrays.map(values, (value : Json) -> String {
+		value |> (_ : Int | Bool) { "integer" } & (_ : Float) { "real" } & (_ : String) { "text" } & (_) { "blob" }
+	}))
+	@if(arrays.length(types) == 1, arrays.at(types, 0), "blob")
 }
 
 literal = (value : Json, shape : data.Shape) -> String {

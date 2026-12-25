@@ -28,6 +28,7 @@
 	a_document_describes_the_routes,
 	a_route_answers_with_the_document,
 	every_kind_of_value_comes_through,
+	every_method_has_an_endpoint,
 )
 
 #Book = (id = Int, title = String)
@@ -267,5 +268,21 @@ every_kind_of_value_comes_through = () {
 			given.word == "." || given.word == ".." |> (#True()) { testing.skip("It has no address.") } & (#False()) { () }
 			testing.equal(api.call(echo, base, given, body), given)
 		})
+	})
+}
+
+every_method_has_an_endpoint = () {
+	numbered = @schema.of((id = schema.int))
+	replace = api.put("/words/{id}", schema.string, schema.string) |> api.parameters(numbered)
+	extend = api.patch("/words/{id}", schema.string, schema.string) |> api.parameters(numbered)
+	handler = api.router(
+		api.handle(replace, (path, word) { "put " <> show(path.id) <> " " <> word }),
+		api.handle(extend, (path, word) { "patch " <> show(path.id) <> " " <> word }),
+	)
+	http.fixed(handler, () {
+		testing.equal(api.call(replace, "http://words", (id = 1), "a"), "put 1 a")
+		testing.equal(api.call(extend, "http://words", (id = 2), "b"), "patch 2 b")
+		testing.equal(http.patch("http://words/words/3", "\"c\"").status, 200)
+		testing.equal(http.delete("http://words/words/3").status, 405)
 	})
 }

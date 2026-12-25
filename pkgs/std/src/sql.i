@@ -706,6 +706,12 @@ loaded = (value : Int | Float | String | Bytes, shape : data.Shape) -> Json {
 	 & (_ : data.#Object | data.#Sequence | data.#Dictionary | data.#Tuple | data.#Union | data.#Anything) -> Json {
 		value |> (text : String) -> Json { parsed(text) } & (other) -> Json { plain(other) }
 	 }
+	 // The choice that is stored so, which can be a boolean.
+	 & (data.#Choice(values)) -> Json {
+		arrays.find(values, (choice : Json) -> Bool { stored(choice, shape) == value })
+		|> (#Some(choice)) -> Json { choice }
+		 & (#None()) -> Json { plain(value) }
+	 }
 	 & (_) -> Json { plain(value) }
 }
 

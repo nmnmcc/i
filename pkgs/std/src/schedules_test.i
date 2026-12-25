@@ -19,6 +19,7 @@
 	the_last_error_is_raised,
 	an_error_can_end_the_tries,
 	a_task_is_repeated,
+	a_schedule_that_ends_still_ends,
 )
 
 base = time.milliseconds(100)
@@ -84,4 +85,10 @@ a_task_is_repeated = () {
 		schedules.repeat(() { tries.update((count) { count + 1 }) }, schedules.recurs(9))
 	})
 	testing.equal(times, 10)
+}
+
+a_schedule_that_ends_still_ends = () {
+	twice = schedules.recurs(2)
+	testing.equal(arrays.length(schedules.delays(schedules.jittered(twice), 9)), 2)
+	testing.equal(arrays.length(schedules.delays(twice |> schedules.capped(base), 9)), 2)
 }
