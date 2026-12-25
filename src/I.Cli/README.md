@@ -103,7 +103,7 @@ to reach. What only the package uses can be in a module of its own, from which t
 
 The exit status is 1 if a test fails. The compiler turns the tests into a program that calls `main` of `std/testing`
 with them, as Go generates a `main` for its tests, and MSBuild builds it in `obj/test`. If nothing has changed, only
-the tests run: those of `examples/library` then take 0.6 s in all, and 1.9 s after a change.
+the tests run: those of `examples/library` then take 0.7 s in all, and 2.6 s after a change.
 
 ### Watching
 
@@ -236,8 +236,7 @@ one that is not.
 
 `i lsp` serves editors with the Language Server Protocol on standard input and output.
 [`LanguageServer.fs`](LanguageServer.fs) checks the program on every change. In i code it answers from the compiler;
-in a region it asks the language of the region through `ILanguageService`. It reports one error at a time, because the
-compiler stops at the first.
+in a region it asks the language of the region through `ILanguageService`.
 
 ## Commands are prefixes of one pipeline
 
@@ -270,8 +269,11 @@ missing.i(7,7): error I0407: The patterns are not exhaustive. Missing: (#Triangl
 ```
 
 The first line has the form that MSBuild and most editors already recognize, so no plug-in is needed to jump to the
-location. The number is the rule: `I0407` is [Section 4.7](../../SPEC.md) of the specification. The compiler stops
-at the first error.
+location. The number is the rule: `I0407` is [Section 4.7](../../SPEC.md) of the specification.
+
+The compiler reports all mistakes of a program at once, but not their consequences: code that uses a definition with an
+error is not blamed for it. As Go, it shows ten errors, and how many more there are. A name that is never used is
+reported when nothing else is wrong.
 
 ## Exit status
 

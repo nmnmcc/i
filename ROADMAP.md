@@ -43,12 +43,18 @@ the branches of a line. `i test --watch` shows the result about a second after a
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones.
 
-### 1. The editor knows every name
+### 1. Tests whose inputs are the same do not run again
+
+The tests of a program can wait for databases and networks, and take minutes. As with `go test`, `i test` reports the
+result of an earlier run, marked `(cached)`, if nothing that it depends on has changed: the program of the tests, the
+options, and the files and environment variables that the tests read. Only a run that passes is kept.
+
+### 2. The editor knows every name
 
 Hover, go to definition, references, rename, completion, and document symbols at every place where a name is written,
 including imports, labels, types, patterns, `std`, and foreign regions, and code lenses that run tests.
 
-### 2. Databases beyond SQLite
+### 3. Databases beyond SQLite
 
 - A query is a fragment of text and values. A dialect is a value that says how one database writes it. A driver runs
   statements on one connection. Sessions, transactions, and migrations are written once, in i.
@@ -58,7 +64,7 @@ including imports, labels, types, patterns, `std`, and foreign regions, and code
 - The query features that Drizzle users rely on: aggregates and grouping, `returning`, upsert, subqueries, set
   operations, common table expressions, row locks, streaming, and relations.
 
-### 3. One description of a procedure, many protocols
+### 4. One description of a procedure, many protocols
 
 A procedure is data: its name, input, output, errors, and whether it streams. Each protocol is a function from a list
 of handlers to a server, and each client is a layer:
@@ -105,7 +111,6 @@ of handlers to a server, and each client is a layer:
   threads. Go avoids this because its scheduler waits for the network itself.
 - `i run` checks and compiles the whole program each time: `i check examples/library` takes 1.1 s. A program of one line
   takes 0.36 s, and 0.19 s with a compiler that is itself compiled ahead of time (ReadyToRun).
-- The compiler stops at the first error, so a program with ten takes ten runs to correct.
 - A recursion that never ends is reported after 6 s, because .NET unwinds and lists the millions of calls that the stack
   of 256 MB holds.
 - A native executable is larger than it need be: 4.4 MB for one line of output, and 16 MB for `examples/library`, which

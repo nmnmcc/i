@@ -449,12 +449,30 @@ Degrees = Float
 boiling = #Celsius(degrees = 100.0)
 absolute = (#Celsius(degrees = d)) -> #Kelvin { #Kelvin(degrees = d + 273.15) }
 warmer = (#Celsius(degrees = d)) -> #Celsius { #Celsius(degrees = d + 1.0) }
+== 3.14 err A pattern of a type whose constructor is not exported again
+//module app/main
+(
+	(#Token) = app/token,
+)
+t = (token : #Token) { token |> (#Token(n)) { n } }
+//module app/token
+(
+	(#Token) = app/internal/token,
+)
+(
+	#Token,
+)
+//module app/internal/token
+(
+	#Token(..),
+)
+#Token = (Int)
 == 3.14 err A module exports a type again, and not its constructor
 //module app/main
 (
 	(#Token) = app/token,
 )
-t = #Token(1) |> (#Token(n)) { n }
+t = #Token(1)
 //module app/token
 (
 	(#Token) = app/internal/token,
@@ -1683,7 +1701,7 @@ numbers = arrays.of(1, 2, 3)
 //: numbers : Array[1 | 2 | 3]
 
 == 4.10 err=4.5 A written type keeps a state to its literals
-run = (body : (() <- (#State["idle" | "busy"]) -> ())) { states.run("idle", body) }
+run = (body : () <- (#State["idle" | "busy"]) -> ()) { states.run("idle", body) }
 x = run(() <- (s : #State["idle" | "busy"]) { s.put("done") })
 
 == 4.15 err=4.15 Different literals are never equal

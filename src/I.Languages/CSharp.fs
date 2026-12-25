@@ -117,11 +117,17 @@ type CSharp() =
         use stream = new MemoryStream()
         let result = compilation.Emit stream
         if not result.Success then
-            let error = result.Diagnostics |> Seq.find (fun d -> d.Severity = DiagnosticSeverity.Error)
-            let location = error.Location.GetMappedLineSpan()
-            let at = location.StartLinePosition
-            let line, column = if location.Path = region.Path then at.Line + 1, at.Character + 1 else region.Line, 1
-            raise (RegionError($"{error.Id}: {error.GetMessage Globalization.CultureInfo.InvariantCulture}", line, column))
+            raise (
+                RegionError
+                    [ for error in result.Diagnostics do
+                          if error.Severity = DiagnosticSeverity.Error then
+                              let location = error.Location.GetMappedLineSpan()
+                              let at = location.StartLinePosition
+                              let inside = location.Path = region.Path
+                              { Message = $"{error.Id}: {error.GetMessage Globalization.CultureInfo.InvariantCulture}"
+                                Line = (if inside then at.Line + 1 else region.Line)
+                                Column = (if inside then at.Character + 1 else 1) } ]
+            )
         stream.ToArray()
 
     /// Opens the source of a region as a document of a workspace, and passes it with the position of the cursor.

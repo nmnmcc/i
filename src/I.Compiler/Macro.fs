@@ -315,12 +315,16 @@ let rec private validate (pos: Pos) (e: Expr) =
 /// Compiles the definitions that a macro needs, followed by the given expression, whose value the program returns.
 type Evaluate = Stmt list -> Expr -> Assembly
 
-type private Expander(statements: Stmt list, evaluate: Evaluate) =
-    let definitions =
-        dict [ for s in statements do
-                   match s with
-                   | Let(_, p, _) -> for n in Ast.patNames p -> n, s
-                   | _ -> () ]
+/// Expands the templates and the macro invocations of a module. 'imported' has the expanders of all modules on which the
+/// module depends, in the order in which these are evaluated.
+type Expander(faults: Faults, evaluate: Evaluate, imported: Expander list, statements: Stmt list) =
+    let statements = statements |> List.map (mapStmt (fun e -> Some(lowerQuotes e)))
+    let definitions = Dictionary<string, Stmt>()
+    do
+        for s in statements do
+            match s with
+            | Let(_, p, _) -> for n in Ast.patNames p do definitions[n] <- s
+            | _ -> ()
     // A macro is compiled once for each way that its arguments are given: how many by position, and which by name.
     let macros = Dictionary<struct (string * int * string), I.Runtime.Function>()
     let expanded = Dictionary<Stmt, Stmt>(HashIdentity.Reference)
@@ -328,39 +332,69 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
     let mutable serial = 0
     let mutable depth = 0
 
-    member x.Statement(s: Stmt) : Stmt =
+    /// The statements of the module, without templates and macro invocations.
+    member x.Statements : Stmt list = List.map x.Statement statements
+
+    member private _.Defines(name: string) = definitions.ContainsKey name
+
+    /// A statement of the module, expanded.
+    member private x.Statement(s: Stmt) : Stmt =
         match expanded.TryGetValue s with
         | true, result -> result
         | _ ->
             if not (expanding.Add s) then
                 fail "7.1" (Ast.stmtPos s) "A macro cannot depend on a definition that uses that macro."
-            let result = mapStmt (x.Replace) s
-            expanding.Remove s |> ignore
-            expanded[s] <- result
-            result
+            try
+                let result = mapStmt x.Replace s
+                expanded[s] <- result
+                result
+            finally
+                expanding.Remove s |> ignore
 
     member private x.Replace(Expr(p, node)) : Expr option =
         match node with
-        | Macro(name, arguments) -> Some(x.Invoke(p, name, arguments))
+        | Macro(Broken, _) -> Some(Expr(p, Var Broken))
+        | Macro(name, arguments) ->
+            let outer = depth
+            let otherwise () =
+                depth <- outer
+                Expr(p, Var Broken)
+            Some(faults.Attempt(otherwise, fun () -> x.Invoke(p, name, arguments)))
         | _ -> None
 
-    /// Returns the definitions that a name needs, in source order, with their macros expanded.
+    /// Returns the definitions that a name needs, in the order in which they are evaluated, with their macros expanded.
+    /// Types are always among them, because they cost little.
     member private x.Needed(name: string) : Stmt list =
+        let expanders = imported @ [ x ]
         let needed = HashSet<Stmt>(HashIdentity.Reference)
         let pending = Stack<string>([ name ])
         while pending.Count > 0 do
-            match definitions.TryGetValue(pending.Pop()) with
-            | true, s when not (needed.Contains s) ->
-                needed.Add s |> ignore
-                match x.Statement s with
-                | Let(_, _, e) -> for n in Ast.free e do pending.Push n
+            let name = pending.Pop()
+            match expanders |> List.tryFind (fun e -> e.Defines name) with
+            | Some owner ->
+                match owner.Expanded name with
+                | Let(_, _, e) as s when needed.Add s -> for n in Ast.free e do pending.Push n
                 | _ -> ()
-            | _ -> ()
-        [ for s in statements do
-              match s with
-              | TypeDef _ -> yield s
-              | _ when needed.Contains s -> yield x.Statement s
-              | _ -> () ]
+            | None -> ()
+        [ for e in expanders do
+              for s in e.Known do
+                  match s with
+                  | TypeDef _ -> yield s
+                  | _ when needed.Contains s -> yield s
+                  | _ -> () ]
+
+    /// The definition of a name of the module, expanded.
+    member private x.Expanded(name: string) : Stmt = x.Statement definitions[name]
+
+    /// The statements that are expanded already, and the types.
+    member private _.Known : Stmt seq =
+        seq {
+            for s in statements do
+                match s, expanded.TryGetValue s with
+                | TypeDef _, _ -> yield s
+                | _, (true, result) -> yield result
+                | _ -> ()
+        }
 
     /// 'labels' are the names of the arguments that are given by name, in the order in which a set keeps them.
     member private x.Load(name: string, positions: int, labels: string list, pos: Pos) : I.Runtime.Function =
@@ -394,7 +428,10 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
             f
 
     member private x.Invoke(pos: Pos, name: string, items: Item list) : Expr =
-        if not (definitions.ContainsKey name) then fail "7.1" pos $"The macro '{name}' is not defined at the top level."
+        let owner =
+            match x :: imported |> List.tryFind (fun e -> e.Defines name) with
+            | Some owner -> owner
+            | None -> fail "7.1" pos $"The macro '{name}' is not defined at the top level."
         depth <- depth + 1
         if depth > 200 then fail "7.1" pos $"The expansion of '@{name}' does not terminate."
         let positions = [ for item in items do
@@ -409,7 +446,7 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
             |> List.sortWith (fun (a, _) (b, _) -> String.CompareOrdinal(a, b))
         let labels = List.map fst named
         if List.distinct labels <> labels then fail "7.1" pos $"An argument of '@{name}' is given twice."
-        let f = x.Load(name, positions.Length, labels, pos)
+        let f = owner.Load(name, positions.Length, labels, pos)
         let places = Places(HashIdentity.Reference)
         let values =
             [| for a in positions @ List.map snd named -> toValue places (encode (box a) typeof<Expr>) |]
@@ -427,9 +464,3 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
         let final = map x.Replace expression
         depth <- depth - 1
         final
-
-/// Expands the templates and macro invocations in the definitions of a program.
-let expand (evaluate: Evaluate) (statements: Stmt list) : Stmt list =
-    let lowered = statements |> List.map (mapStmt (fun e -> Some(lowerQuotes e)))
-    let expander = Expander(lowered, evaluate)
-    lowered |> List.map expander.Statement

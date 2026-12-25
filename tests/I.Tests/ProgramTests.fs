@@ -79,9 +79,87 @@ let ``An error in the argument of a macro has its own place`` () =
     let code, _, errors = Support.run (Support.compileValid [] (program "arrays.at(arrays.of(1), 4)"))
     Assert.NotEqual(0, code)
     Assert.Contains("argument.i(5,17)", errors)
-    match (Assert.Throws<CompileError>(fun () -> Support.compileValid [] (program "strings.length(2)") |> ignore)) :> exn with
-    | CompileError(_, _, Some pos) -> Assert.Equal((5, 22), (pos.Line, pos.Column))
+    match (Assert.Throws<CompileErrors>(fun () -> Support.compileValid [] (program "strings.length(2)") |> ignore)) :> exn with
+    | CompileErrors [ { Pos = Some pos } ] -> Assert.Equal((5, 22), (pos.Line, pos.Column))
     | _ -> failwith "Unexpected exception."
+
+/// The errors of a program that must not compile.
+let private faultsOf (sources: Project.Source list) : Fault list =
+    Support.register ()
+    match Assert.Throws<CompileErrors>(fun () -> Compiler.check [] sources |> ignore) :> exn with
+    | CompileErrors faults -> faults
+    | _ -> failwith "Unexpected exception."
+
+let private shapes =
+    """(
+	area,
+	double,
+	perimeter,
+)
+
+#Circle = (radius = Float)
+#Square = (side = Float)
+
+area = (#Circle(radius = r)) { 3.14 * r * r } & (#Square(side = a)) { a * b }
+
+perimeter = (#Circle(radius = r)) { 6.28 * r } & (#Square(side = a) { 4.0 * a }
+
+double = (n : Int) { n * 2.0 }
+"""
+
+let private usesShapes =
+    """(
+	(area, double, perimeter, volume) = many/shapes,
+	many/nothing,
+)
+
+total = area(#Circle(radius = 1.0)) + 1.0
+length = strings.length(2)
+around = perimeter(#Circle(radius = 1.0))
+half = quarter(1) * 2
+twice = (n : Int) { external(n) }
+--- C#
+public static long External(long n) => n * tow;
+public static long Other(long n) => n.Size;
+--- i
+main = () {
+	print(show(total))
+	print(show(double(1)))
+	print(show(around + length + half + volume))
+	prnt("done")
+}
+"""
+
+/// Each mistake is reported, and no consequence of one: 'around' uses a function that does not parse, 'total' one with an
+/// error, and 'main' a name that its module does not export.
+[<Fact>]
+let ``All mistakes of a program are reported at once`` () =
+    let sources =
+        [ "main", usesShapes; "shapes", shapes ]
+        |> List.map (fun (name, text) -> { Project.script $"{name}.i" text with Module = $"many/{name}"; Packages = [ "many" ] })
+    let found = [ for fault in faultsOf sources -> let pos = fault.Pos.Value in pos.File, pos.Line, pos.Column, fault.Rule ]
+    let expected =
+        [ 0, 2, 2, "3.14"   // 'volume' is not exported.
+          0, 3, 2, "3.13"   // 'many/nothing' does not exist.
+          0, 6, 14, "3.10"  // '#Circle' is not imported.
+          0, 7, 24, "4.5"   // 2 is not a String.
+          0, 8, 20, "3.10"  // '#Circle' again.
+          0, 9, 8, "3.10"   // 'quarter' is not defined.
+          0, 12, 44, "6.4"  // Two errors of C#.
+          0, 13, 39, "6.4"
+          0, 19, 2, "3.10"  // 'prnt' is not defined.
+          1, 10, 75, "3.10" // 'b' is not defined.
+          1, 12, 69, "3.5"  // A parenthesis is missing.
+          1, 14, 24, "4.5" ] // An Int and a Float.
+    Assert.Equal<(int * int * int * string) list>(expected, found)
+
+[<Fact>]
+let ``A report shows ten errors, and how many more there are`` () =
+    let source = Project.script "a.i" (String.concat "" [ for n in 1..12 -> $"a{n} = b{n}\n" ])
+    let lines = (Compiler.render [ source ] (faultsOf [ source ])).Split Environment.NewLine
+    Assert.Equal(31, lines.Length)
+    Assert.Equal("a.i(10,7): error I0310: The name 'b10' is not defined.", lines[27])
+    Assert.Equal("error: 2 more errors are not shown.", lines[30])
 
 /// Debug information names no columns beyond 65535, which one long line can reach.
 [<Fact>]
@@ -108,9 +186,9 @@ let ``A function whose service does not fit is told why`` () =
     try
         Support.compileValid [] [ Project.script "handler.i" text ] |> ignore
         Assert.Fail "The program compiled."
-    with CompileError(_, raw, _) ->
+    with CompileErrors faults ->
         // As a user sees it, without what tells apart the definitions of different modules.
-        let message = Modules.display raw
+        let message = Modules.display (List.exactlyOne faults).Message
         Assert.Contains("'handler' needs #Fail[FileError], but it is called with #Fail[#Response].", message)
         Assert.Contains("such as with 'catch'.", message)
 
@@ -120,7 +198,8 @@ let ``The entry point is told which services the host provides`` () =
     try
         Support.compileValid [] [ Project.script "entry.i" text ] |> ignore
         Assert.Fail "The program compiled."
-    with CompileError(_, message, _) ->
+    with CompileErrors faults ->
+        let message = Modules.display (List.exactlyOne faults).Message
         Assert.StartsWith("'main' cannot need #Timer. The host provides only #", message)
         Assert.Contains("#Console", message)
         Assert.DoesNotContain("##", message)

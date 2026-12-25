@@ -22,6 +22,14 @@ let private languages =
         Languages.Register(I.Languages.CSharp())
         Languages.Register(I.Languages.FSharp())
 
+/// The builds of the tests do not share the server of MSBuild. Tests run at the same time and end processes, which can
+/// leave a server that no longer answers, and then each build takes 1 s longer and says so.
+type Processes() =
+    do Environment.SetEnvironmentVariable("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
+
+[<assembly: AssemblyFixture(typeof<Processes>)>]
+do ()
+
 /// Registers the languages of foreign regions.
 let register () = languages.Force()
 

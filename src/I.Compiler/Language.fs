@@ -21,7 +21,9 @@ type Region =
       Line: int }
 
 /// An error in a region, at a line and column of its file.
-exception RegionError of message: string * line: int * column: int
+type RegionFault = { Message: string; Line: int; Column: int }
+
+exception RegionError of RegionFault list
 
 /// The type of a parameter or result of a function that a region can call.
 type ForeignType =
@@ -63,7 +65,7 @@ type Compiled =
 type ILanguage =
     /// The name that a divider line uses.
     abstract Name: string
-    /// Compiles one region. 'references' are the paths of the assemblies that the program uses. Report an error in
+    /// Compiles one region. 'references' are the paths of the assemblies that the program uses. Report the errors in
     /// the region with 'RegionError'.
     abstract Compile: region: Region * imports: ImportedFunction list * references: string list -> Compiled
     /// The .NET shared frameworks that a region uses in addition to the base library [6.4].

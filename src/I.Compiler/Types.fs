@@ -53,13 +53,15 @@ and [<CustomEquality; CustomComparison>] Var =
       Name: string
       /// The variable is being solved [4.10].
       Flexible: bool
+      /// The compiler added the parameter to the type of a function of a region. No code declares it.
+      Added: bool
       /// A parameter is used either as a type or as a set of requirements [4.6].
       mutable Kind: VarKind option
       /// The services that a set of requirements cannot contain [4.6].
       mutable Lacks: Set<Def> }
 
     static member Create name =
-        { Id = Id.next (); Name = name; Flexible = false; Kind = None; Lacks = Set.empty }
+        { Id = Id.next (); Name = name; Flexible = false; Added = false; Kind = None; Lacks = Set.empty }
 
     member x.Instantiate() = { x with Id = Id.next (); Flexible = true }
 

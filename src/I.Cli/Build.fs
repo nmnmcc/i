@@ -43,7 +43,7 @@ let private generate (project: Project.Project) (output: string) : string =
     let framework (name: string) = $"""    <FrameworkReference Include="{SecurityElement.Escape name}" />"""
     // The sources can be wrong in ways that the compilation reports, so an error here is left to it.
     let frameworks =
-        try Compiler.frameworks project.Sources with :? CompileError -> []
+        Compiler.frameworks project.Sources
     let inputs =
         [ for source in project.Sources -> source.Path
           yield Path.Combine(project.Directory, Project.FileName) ]

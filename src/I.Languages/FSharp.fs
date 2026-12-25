@@ -104,12 +104,14 @@ type FSharp() =
                    for path in Host.references references (Host.frameworks region) -> "-r:" + path
                    yield source |]
             let diagnostics, _ = checker.Value.Compile arguments |> Async.RunSynchronously
-            match diagnostics |> Array.tryFind (fun d -> d.Severity = FSharpDiagnosticSeverity.Error) with
-            | Some error ->
-                let inRegion = Path.GetFileName error.Range.FileName = Path.GetFileName region.Path
-                let line, column = if inRegion then error.StartLine, error.StartColumn + 1 else region.Line, 1
-                raise (RegionError($"{error.ErrorNumberText}: {error.Message.ReplaceLineEndings(String.Empty)}", line, column))
-            | None -> File.ReadAllBytes output
+            let errors =
+                [ for error in diagnostics do
+                      if error.Severity = FSharpDiagnosticSeverity.Error then
+                          let inside = Path.GetFileName error.Range.FileName = Path.GetFileName region.Path
+                          { Message = $"{error.ErrorNumberText}: {error.Message.ReplaceLineEndings(String.Empty)}"
+                            Line = (if inside then error.StartLine else region.Line)
+                            Column = (if inside then error.StartColumn + 1 else 1) } ]
+            if errors.IsEmpty then File.ReadAllBytes output else raise (RegionError errors)
         finally directory.Delete(recursive = true)
 
     /// Checks the source of a region, and passes the results with the line of the cursor in that source.

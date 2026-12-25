@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /// Sections 3.13 and 3.14 of SPEC.md. Every top-level name of a module is rewritten to a name that is unique in
-/// the program, and the modules are concatenated after the modules that they import. The checker and the back end
-/// see one block. Because templates are rewritten too, their names denote what they denote where the macro is defined.
+/// the program, and the modules follow the modules that they import. The checker and the back end see one block.
+/// Because templates are rewritten too, their names denote what they denote where the macro is defined.
 module I.Compiler.Modules
 
+open System.Collections.Generic
 open System.Text.RegularExpressions
 
-/// Separates a name from the number of its module. It cannot occur in a source name.
-let private separator = '~'
+/// A name that is unique in the program: the name, and the path of its module after a '~', which no source name has. The
+/// names of a program that is one file, whose module path is empty, do not change.
+let unique (path: string) (name: string) = if path = "" then name else $"{name}~{path}"
 
-/// Removes module numbers from a name or a message.
-let display (text: string) = Regex.Replace(text, @"~\d+", "")
+/// Removes the paths of modules from a name or a message.
+let display (text: string) = Regex.Replace(text, @"(?<=\w)~[a-z][\w/]*", "")
 
 type ModuleSource =
     { /// The package name, then the path under 'src', without the extension.
@@ -22,9 +24,11 @@ type ModuleSource =
 
 /// What a module shows to its importers, as internal names. A nominal type whose constructor it does not show is only
 /// one of the types.
-type private Surface =
+type Surface =
     { Values: Map<string, string>
-      Types: Map<string, string> }
+      Types: Map<string, string>
+      /// Whether the module can fail to show a name only because it has an error, which is reported there.
+      Excuses: string -> bool }
 
 type private Scope =
     { Values: Map<string, string>
@@ -33,23 +37,36 @@ type private Scope =
       /// Value names that an inner scope binds.
       Bound: Set<string>
       /// Type names that an inner scope binds.
-      BoundTypes: Set<string> }
+      BoundTypes: Set<string>
+      /// Whether a name can be missing only because of an error that is reported elsewhere.
+      Excuses: string -> bool
+      Faults: Faults }
 
-let private find (table: Map<string, string>) (bound: Set<string>) (name: string) =
-    if bound.Contains name then name else defaultArg (table.TryFind name) name
+/// A name that is not found keeps its spelling: every program has it, or the checker reports it.
+let private find (scope: Scope) (table: Map<string, string>) (bound: Set<string>) (name: string) =
+    if bound.Contains name then name
+    else
+        match table.TryFind name with
+        | Some found -> found
+        | None -> if scope.Excuses name then Broken else name
 
 let private member' (scope: Scope) pos (alias: string) (name: string) (table: Surface -> Map<string, string>) =
     match scope.Modules.TryFind alias with
-    | None -> fail "3.14" pos $"'{alias}' is not an imported module."
+    | None ->
+        if not (scope.Excuses alias) then scope.Faults.Report("3.14", pos, $"'{alias}' is not an imported module.")
+        Broken
     | Some surface ->
         match (table surface).TryFind name with
-        | Some internalName -> internalName
-        | None -> fail "3.14" pos $"The module '{alias}' does not export '{name}'."
+        | Some found -> found
+        | None ->
+            if not (surface.Excuses name) then
+                scope.Faults.Report("3.14", pos, $"The module '{alias}' does not export '{name}'.")
+            Broken
 
 let private typeName (scope: Scope) pos (name: string) =
     match name.Split '.' with
     | [| alias; name |] -> member' scope pos alias name (fun s -> s.Types)
-    | _ -> find scope.Types scope.BoundTypes name
+    | _ -> find scope scope.Types scope.BoundTypes name
 
 let rec private typeX (scope: Scope) (TypeX(p, node)) : TypeX =
     let go = typeX scope
@@ -98,8 +115,9 @@ let rec private pattern (scope: Scope) (binder: string -> string) (Pattern(p, no
                     member' scope p alias name (fun s -> s.Values)
                 | _ ->
                     if scope.Types.ContainsKey name && not (scope.Values.ContainsKey name) then
-                        fail "3.14" p $"The constructor of '{name}' is not exported."
-                    find scope.Types scope.BoundTypes name
+                        scope.Faults.Report("3.14", p, $"The constructor of '{name}' is not exported.")
+                        Broken
+                    else find scope scope.Types scope.BoundTypes name
             PCon(target, pattern scope binder inner)
         | PSet(elements, more, rest) ->
             let _, resolved =
@@ -117,7 +135,10 @@ and private expression (scope: Scope) (Expr(p, node) as e) : Expr =
     | Lit _
     | External _
     | Bind _ -> e
-    | Var v -> at (Var(find scope.Values scope.Bound v))
+    | Var v when Ast.isNominal v && not (scope.Bound.Contains v || scope.Values.ContainsKey v) && scope.Types.ContainsKey v ->
+        scope.Faults.Report("3.14", p, $"The constructor of '{v}' is not exported.")
+        at (Var Broken)
+    | Var v -> at (Var(find scope scope.Values scope.Bound v))
     | Get(Expr(_, Var alias), KLab name) when
         scope.Modules.ContainsKey alias && not (scope.Bound.Contains alias) && not (scope.Values.ContainsKey alias)
         ->
@@ -133,7 +154,7 @@ and private expression (scope: Scope) (Expr(p, node) as e) : Expr =
         let target =
             match name.Split '.' with
             | [| alias; name |] -> member' scope p alias name (fun s -> s.Values)
-            | _ -> find scope.Values scope.Bound name
+            | _ -> find scope scope.Values scope.Bound name
         let item =
             function
             | Elem e -> Elem(go e)
@@ -227,9 +248,9 @@ let prune
         dict [ for m in library ->
                  m.Source.Module,
                  Map [ for import in m.Source.File.Imports do for name in import.Names -> name, import.Path ] ]
-    let reachable = System.Collections.Generic.HashSet<struct (string * string)>()
-    let regions = System.Collections.Generic.HashSet<string>()
-    let pending = System.Collections.Generic.Stack<string * string>()
+    let reachable = HashSet<struct (string * string)>()
+    let regions = HashSet<string>()
+    let pending = Stack<string * string>()
     let reach (path: string) (name: string) =
         if reachable.Add(struct (path, name)) then pending.Push((path, name))
     /// Reaches what a name that module 'm' mentions denotes there.
@@ -238,7 +259,7 @@ let prune
         let imported = Map [ for import in m.File.Imports do for name in import.Names -> name, import.Path ]
         fun (name: string) ->
             match name.Split '.' with
-            | [| alias; name |] -> reach aliases[alias] name
+            | [| alias; name |] -> aliases.TryFind alias |> Option.iter (fun path -> reach path name)
             | _ when builtin name || Ast.isNominal name || aliases.ContainsKey name -> ()
             | _ -> reach (defaultArg (imported.TryFind name) m.Module) name
     let mentions (m: ModuleSource) (value: Expr) =
@@ -301,25 +322,34 @@ let prune
               Statements = statements }
         { m with Source = { m.Source with File = file }; HasRegions = regions.Contains path } ]
 
-/// Orders modules so that each follows the modules that it imports.
-let private order (modules: ModuleSource list) : ModuleSource list =
+/// Orders modules so that each follows the modules that it imports, and returns each with these. An import that cannot
+/// be followed is reported, and has no module. 'faults' takes the errors of a module.
+let order (faults: ModuleSource -> Faults) (modules: ModuleSource list) : (ModuleSource * (Import * ModuleSource option) list) list =
     let byPath = dict [ for m in modules -> m.Module, m ]
-    let done' = System.Collections.Generic.HashSet<string>()
-    let result = System.Collections.Generic.List<ModuleSource>()
+    let visited = HashSet<string>()
+    let result = List<ModuleSource * (Import * ModuleSource option) list>()
     let rec visit (chain: string list) (m: ModuleSource) =
-        if not (done'.Contains m.Module) then
-            for import in m.File.Imports do
-                let package = import.Path.Split('/')[0]
-                if not (List.contains package m.Packages) then
-                    fail "3.13" import.Pos $"The package '{package}' is not a dependency of this package."
-                match byPath.TryGetValue import.Path with
-                | true, target ->
-                    if target.Module = m.Module || List.contains target.Module chain then
-                        fail "3.13" import.Pos $"The modules import one another: '{import.Path}'."
-                    visit (m.Module :: chain) target
-                | _ -> fail "3.13" import.Pos $"The module '{import.Path}' was not found."
-            done'.Add m.Module |> ignore
-            result.Add m
+        if visited.Add m.Module then
+            let imports =
+                [ for import in m.File.Imports do
+                      let report message = (faults m).Report("3.13", import.Pos, message)
+                      let package = import.Path.Split('/')[0]
+                      let target =
+                          match byPath.TryGetValue import.Path with
+                          | _ when not (List.contains package m.Packages) ->
+                              report $"The package '{package}' is not a dependency of this package."
+                              None
+                          | true, target when target.Module = m.Module || List.contains target.Module chain ->
+                              report $"The modules import one another: '{import.Path}'."
+                              None
+                          | true, target ->
+                              visit (m.Module :: chain) target
+                              Some target
+                          | _ ->
+                              report $"The module '{import.Path}' was not found."
+                              None
+                      yield import, target ]
+            result.Add((m, imports))
     List.iter (visit []) modules
     List.ofSeq result
 
@@ -348,73 +378,88 @@ let withPrelude (prelude: Import list) (used: Set<string>) (m: ModuleSource) : M
 /// The foreign regions of a module, compiled: the names that they define, and how to place their statements.
 type Woven =
     { Names: Set<string>
-      Place: Stmt list -> Stmt list }
-
-/// Compiles the regions of a module, given its path, the statements of the modules before it, its own resolved
-/// statements, the names that can be visible to a region, and the renaming of its names.
-type Weave = string -> Stmt list -> Stmt list -> (string * string) list -> (string -> string) -> Woven
+      Place: Stmt list -> Stmt list
+      /// The names that the regions with errors may define.
+      Missing: IReadOnlySet<string> }
 
 /// The names of a module after linking.
 type Linked =
-    { /// The internal name of a name that the module defines.
-      Rename: string -> string
+    { /// What the modules that import the module see.
+      Surface: Surface
+      Statements: Stmt list
       /// A type as the module writes it, with internal names.
       Resolve: TypeX -> TypeX }
 
-/// Returns the statements of the program, and the names of each module. The names of a program that is one file,
-/// whose module path is empty, do not change.
-let link (weave: Weave) (modules: ModuleSource list) : Stmt list * Map<string, Linked> =
-    let surfaces = System.Collections.Generic.Dictionary<string, Surface>()
-    let numbers = dict [ for i, m in List.indexed modules -> m.Module, i ]
-    let rename (path: string) (name: string) = if path = "" then name else $"{name}{separator}{numbers[path]}"
-    let linked = System.Collections.Generic.Dictionary<string, Linked>()
-    let program = System.Collections.Generic.List<Stmt>()
-    for m in order modules do
-              let values, types = definitions m.File.Statements
-              let own (names: Set<string>) = Map [ for n in names -> n, rename m.Module n ]
-              let mutable scope =
-                  { Values = own values
-                    Types = own types
-                    Modules = Map.empty
-                    Bound = Set.empty
-                    BoundTypes = Set.empty }
-              let taken = System.Collections.Generic.HashSet<string>(Seq.append values types)
-              for import in m.File.Imports do
-                  let surface = surfaces[import.Path]
-                  let alias = defaultArg import.Alias (Seq.last (import.Path.Split '/'))
-                  if scope.Modules.ContainsKey alias || values.Contains alias then
-                      fail "3.10" import.Pos $"'{alias}' is defined more than once."
-                  scope <- { scope with Modules = scope.Modules.Add(alias, surface) }
-                  for name in import.Names do
-                      let value, type' = surface.Values.TryFind name, surface.Types.TryFind name
-                      if value.IsNone && type'.IsNone then
-                          fail "3.14" import.Pos $"The module '{import.Path}' does not export '{name}'."
-                      if not (taken.Add name) then fail "3.10" import.Pos $"'{name}' is defined more than once."
-                      value |> Option.iter (fun v -> scope <- { scope with Values = scope.Values.Add(name, v) })
-                      type' |> Option.iter (fun t -> scope <- { scope with Types = scope.Types.Add(name, t) })
-              let resolve (scope: Scope) = [ for s in m.File.Statements -> statement scope (rename m.Module) s ]
-              let woven =
-                  weave m.Module (List.ofSeq program) (resolve scope) (Map.toList scope.Values) (rename m.Module)
-              scope <-
-                  { scope with
-                      Values = woven.Names |> Set.fold (fun table n -> table.Add(n, rename m.Module n)) scope.Values }
-              let mutable surface : Surface = { Values = Map.empty; Types = Map.empty }
-              let show name value = surface <- { surface with Values = surface.Values.Add(name, value) }
-              // The names that the module defines and those that it imports are exported alike.
-              for export in m.File.Exports do
-                  let name = export.Name
-                  match scope.Types.TryFind name, scope.Values.TryFind name with
-                  | Some type', constructor ->
-                      surface <- { surface with Types = surface.Types.Add(name, type') }
-                      if export.Constructor then
-                          if not (Ast.isNominal name) then fail "3.14" export.Pos $"'{name}' has no constructor."
-                          match constructor with
-                          | Some value -> show name value
-                          | None -> fail "3.14" export.Pos $"The constructor of '{name}' is not exported."
-                  | None, Some value when not export.Constructor -> show name value
-                  | _ -> fail "3.14" export.Pos $"'{name}' is neither defined nor imported by this module."
-              surfaces[m.Module] <- surface
-              let final = scope
-              linked[m.Module] <- { Rename = rename m.Module; Resolve = typeX final }
-              program.AddRange(woven.Place(resolve scope))
-    List.ofSeq program, Map [ for pair in linked -> pair.Key, pair.Value ]
+/// Resolves the names of a module. 'imports' has what each of its imports shows, if there is such a module. 'excuses'
+/// tells the names that the module would define if it had no errors, and 'builtin' those that need no definition.
+/// 'weave' compiles the regions of the module, given its own resolved statements and the names that can be visible to a
+/// region.
+let link
+    (faults: Faults)
+    (builtin: string -> bool)
+    (weave: Stmt list -> (string * string) list -> Woven)
+    (excuses: string -> bool)
+    (imports: (Import * Surface option) list)
+    (m: ModuleSource)
+    : Linked =
+    let values, types = definitions m.File.Statements
+    let own (names: Set<string>) = Map [ for n in names -> n, unique m.Module n ]
+    /// The names that an import would provide if it had no errors.
+    let missing = HashSet<string>()
+    let excuses (name: string) = not (builtin name) && (missing.Contains name || excuses name)
+    let mutable scope =
+        { Values = own values
+          Types = own types
+          Modules = Map.empty
+          Bound = Set.empty
+          BoundTypes = Set.empty
+          Excuses = excuses
+          Faults = faults }
+    let taken = HashSet<string>(Seq.append values types)
+    for import, surface in imports do
+        match surface with
+        | None -> missing.UnionWith(aliasOf import :: import.Names)
+        | Some surface ->
+            let alias = aliasOf import
+            if scope.Modules.ContainsKey alias || values.Contains alias then
+                faults.Report("3.10", import.Pos, $"'{alias}' is defined more than once.")
+            scope <- { scope with Modules = scope.Modules.Add(alias, surface) }
+            for name in import.Names do
+                let value, type' = surface.Values.TryFind name, surface.Types.TryFind name
+                if value.IsNone && type'.IsNone then
+                    if not (surface.Excuses name) then
+                        faults.Report("3.14", import.Pos, $"The module '{import.Path}' does not export '{name}'.")
+                    missing.Add name |> ignore
+                elif not (taken.Add name) then
+                    faults.Report("3.10", import.Pos, $"'{name}' is defined more than once.")
+                else
+                    value |> Option.iter (fun v -> scope <- { scope with Values = scope.Values.Add(name, v) })
+                    type' |> Option.iter (fun t -> scope <- { scope with Types = scope.Types.Add(name, t) })
+    let resolve (scope: Scope) = [ for s in m.File.Statements -> statement scope (unique m.Module) s ]
+    // The errors of names are reported once the regions have defined theirs.
+    let woven = weave (resolve { scope with Faults = Faults() }) (Map.toList scope.Values)
+    scope <-
+        { scope with
+            Values = woven.Names |> Set.fold (fun table n -> table.Add(n, unique m.Module n)) scope.Values
+            Excuses = fun name -> excuses name || woven.Missing.Contains name && not (builtin name) }
+    let shown = Dictionary<string, string option * string option>()
+    // The names that the module defines and those that it imports are exported alike.
+    for export in m.File.Exports do
+        let name = export.Name
+        let report message = faults.Report("3.14", export.Pos, message)
+        match scope.Types.TryFind name, scope.Values.TryFind name with
+        | Some type', constructor when export.Constructor ->
+            if not (Ast.isNominal name) then report $"'{name}' has no constructor."
+            elif constructor.IsNone then report $"The constructor of '{name}' is not exported."
+            shown[name] <- (constructor, Some type')
+        | Some type', _ -> shown[name] <- (None, Some type')
+        | None, Some value when not export.Constructor -> shown[name] <- (Some value, None)
+        | _ -> if not (scope.Excuses name) then report $"'{name}' is neither defined nor imported by this module."
+    let exported = set [ for export in m.File.Exports -> export.Name ]
+    let final = scope
+    { Surface =
+        { Values = Map [ for pair in shown do match pair.Value with Some value, _ -> yield pair.Key, value | _ -> () ]
+          Types = Map [ for pair in shown do match pair.Value with _, Some type' -> yield pair.Key, type' | _ -> () ]
+          Excuses = fun name -> excuses name || exported.Contains name && not (shown.ContainsKey name) }
+      Statements = woven.Place(resolve final)
+      Resolve = typeX final }

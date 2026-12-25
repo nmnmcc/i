@@ -47,6 +47,8 @@ type TypeEntry =
     | Builtin of Ty
     | Parameter of Var
     | ArrayName
+    /// The definition has an error.
+    | Unknown
 
 [<AllowNullLiteral>]
 type Env(up: Env) =
@@ -138,14 +140,12 @@ let rec private needNames (TypeX(_, t)) : Set<string> =
 /// The type of a branch body and what it requires.
 type private Outcome = Ty * Need
 
-type Checker(algebra: Algebra, facts: Facts) =
+type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
     // While inference repeats, only the final pass reports unreachable branches [4.11].
     let mutable final = true
     // A definition and a type parameter keep their identity when the checker visits them again.
     let parameterCache = Dictionary<Expr, Var list>(HashIdentity.Reference)
     let typeParameterCache = Dictionary<TypeX, Var list>(HashIdentity.Reference)
-    // Parameters that the compiler adds to the type of a function of a region. No code declares them.
-    let undeclared = HashSet<Var>()
     let definitionCache = Dictionary<Stmt, Def>(HashIdentity.Reference)
 
     let cached (cache: Dictionary<'k, 'v>) key (make: unit -> 'v) =
@@ -193,9 +193,11 @@ type Checker(algebra: Algebra, facts: Facts) =
         | TName(name, arguments) ->
             match env.TryType name with
             | None -> fail "3.10" p $"The type '{name}' is not defined."
+            | Some Unknown -> giveUp p
             | Some entry ->
                 let expected =
                     match entry with
+                    | Unknown
                     | Parameter _
                     | Builtin _ -> 0
                     | ArrayName -> 1
@@ -210,6 +212,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                     | Some body -> x.Generalize(own, body, wrongCount)
                     | None -> wrongCount ()
                 | _ when expected <> arguments.Length -> wrongCount ()
+                | Unknown -> giveUp p
                 | Builtin t -> t
                 | Parameter v -> TVar(x.SetKind(v, TypeKind, p))
                 | ArrayName -> ArrayOf(x.Type(arguments.Head, env))
@@ -325,7 +328,7 @@ type Checker(algebra: Algebra, facts: Facts) =
     member private x.Instance
         (parameters: Var list, arrows: Signature list, arguments: TypeX list, env: Env, rule: string, p: Pos)
         : Ty =
-        let declared = parameters |> List.filter (undeclared.Contains >> not)
+        let declared = parameters |> List.filter (fun v -> not v.Added)
         let given =
             if arguments.Length = parameters.Length then parameters
             elif arguments.Length = declared.Length then declared
@@ -402,6 +405,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                 let definition =
                     match env.TryType name with
                     | Some(Named d) when d.IsNominal -> d
+                    | Some Unknown -> giveUp p
                     | _ -> fail "3.10" p $"The constructor '{name}' is not defined."
                 let (Pattern(_, innerNode)) = inner
                 let subs, more =
@@ -441,7 +445,7 @@ type Checker(algebra: Algebra, facts: Facts) =
     member private _.NameOf(p: Pat) : string option =
         match p.Shape with
         | Name n
-        | Annotated(Some n, _) -> Some(Ast.parameterName (Regex.Replace(n, @"[~#]\d+", "")))
+        | Annotated(Some n, _) -> Some(Ast.parameterName (Regex.Replace(n, @"~[a-z][\w/]*|#\d+", "")))
         | _ -> None
 
     /// Resolves the patterns of the branches of a function. A position has one name in the whole function, so that
@@ -861,7 +865,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                   inner.Names[name] <- service
                   yield name, definition, service ]
         if (services |> List.map (fun (_, d, _) -> d) |> List.distinct).Length < services.Length then
-            fail "4.6" (Ast.patPos branch.Pat) "A service is listed twice."
+            faults.Report("4.6", Ast.patPos branch.Pat, "A service is listed twice.")
         facts.Services[branch] <- [ for name, d, _ in services -> name, d ]
         let mutable need = needOf [ for _, d, t in services -> d, t ] Set.empty
         // A default can use the services of its branch, but no name that the pattern binds after it.
@@ -874,13 +878,13 @@ type Checker(algebra: Algebra, facts: Facts) =
             need <- merge need m (Ast.exprPos guard)
             let boolean = match env.TryType "%Bool" with Some(Builtin b) -> b | _ -> failwith "Bool is not defined."
             if not (algebra.Fits(t, boolean)) then
-                fail "4.7" (Ast.exprPos guard) $"A guard must be Bool, but this one is {show t}."
+                faults.Report("4.7", Ast.exprPos guard, $"A guard must be Bool, but this one is {show t}.")
         | None -> ()
         let written = branch.Result |> Option.map (fun t -> x.Type(t, env))
         let t, m = x.Expr(branch.Body, inner, (match written with Some w -> Some w | None -> hint))
         match written with
         | Some w when not (algebra.Fits(t, w)) ->
-            fail "4.12" (Ast.exprPos branch.Body) $"The result is {show t}, which does not fit {show w}.{x.Grouping t}"
+            faults.Report("4.12", Ast.exprPos branch.Body, $"The result is {show t}, which does not fit {show w}.{x.Grouping t}")
         | _ -> ()
         defaultArg written t, merge need m (Ast.exprPos branch.Body)
 
@@ -942,7 +946,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                         |> List.map x.Grouping
                         |> List.tryFind ((<>) "")
                         |> Option.defaultValue ""
-                    fail "4.7" p.Pos $"This branch is unreachable.{hint}"
+                    faults.Report("4.7", p.Pos, $"This branch is unreachable.{hint}")
                 x.Bind(p, never, bindings)
             let t, m = x.Body(branch, bindings, env, hint)
             outputs.Add t
@@ -952,7 +956,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                 for e in Option.toList extent do
                     if seen.Add e && not (x.IsLiteral e) then handled <- algebra.Extend(handled, e)
         if not (algebra.IsEmpty rest) then
-            fail "4.7" pos $"The patterns are not exhaustive. Missing: {x.ShowMissing(rest, 3)}."
+            faults.Report("4.7", pos, $"The patterns are not exhaustive. Missing: {x.ShowMissing(rest, 3)}.")
         algebra.UnionOf(List.ofSeq outputs), need
 
     /// A branch with this input and the names and defaults of its pattern.
@@ -965,7 +969,8 @@ type Checker(algebra: Algebra, facts: Facts) =
             let offers (p: Pat) = p.Parameters |> List.tryFind (fun q -> q.Key = parameter.Key)
             match parameter.Name with
             | Some name when not (patterns |> List.exists (fun p -> (offers p |> Option.bind (fun q -> q.Name)) = Some name)) ->
-                fail "4.16" patterns.Head.Pos $"The type names a parameter '{name}', which no branch binds at that position."
+                let message = $"The type names a parameter '{name}', which no branch binds at that position."
+                faults.Report("4.16", patterns.Head.Pos, message)
             | _ -> ()
             if parameter.Optional then
                 for p in patterns do
@@ -973,7 +978,8 @@ type Checker(algebra: Algebra, facts: Facts) =
                     | Fields(_, subs, _, _) when
                         subs |> List.exists (fun (key, q) -> key = parameter.Key && q.Default.IsNone)
                         ->
-                        fail "4.16" p.Pos "The type lets this argument be left out, but the branch has no default for it."
+                        let message = "The type lets this argument be left out, but the branch has no default for it."
+                        faults.Report("4.16", p.Pos, message)
                     | _ -> ()
 
     /// Determines the inputs from the patterns alone [4.9].
@@ -985,7 +991,7 @@ type Checker(algebra: Algebra, facts: Facts) =
             // An earlier branch takes a set by its own defaults.
             let earlier = [ for q, _, c in result -> algebra.InputFor(x.Signature(q, c), t) ]
             if final && algebra.Fits(t, Union earlier) then
-                fail "4.7" p.Pos "This branch is unreachable."
+                faults.Report("4.7", p.Pos, "This branch is unreachable.")
             result.Add((p, t, certain))
         if result |> Seq.forall (fun (_, t, c) -> algebra.IsEmpty c && not (algebra.IsEmpty t)) then
             fail "4.7" branches.Head.BPos "No input is certain to be handled."
@@ -1069,7 +1075,11 @@ type Checker(algebra: Algebra, facts: Facts) =
     /// Returns the type and the requirements of an expression. The hint is the type that the context expects [4.9].
     member x.Expr(e: Expr, env: Env, hint: Ty option) : Outcome =
         try x.Visit(e, env, hint)
-        with CompileError(rule, message, None) -> raise (CompileError(rule, message, Some(Ast.exprPos e)))
+        with
+        | CompileError(rule, message, pos) when faults.Collects ->
+            faults.Add(rule, message, Some(defaultArg pos (Ast.exprPos e)))
+            never, noNeed
+        | CompileError(rule, message, None) -> raise (CompileError(rule, message, Some(Ast.exprPos e)))
 
     member private x.Visit(e: Expr, env: Env, hint: Ty option) : Outcome =
         let (Expr(pos, node)) = e
@@ -1444,11 +1454,16 @@ type Checker(algebra: Algebra, facts: Facts) =
                     if functions.IsEmpty then
                         Some(FunctionType([], [ { Input = never; Needs = noNeed; Output = never; Parameters = [] } ]))
                     else expected i
-                try
+                let typed () =
                     visit i hint
                     flow i hint
-                with CompileError("4.9", _, _) when (match hint with Some h -> hasFlexible h | None -> false) ->
-                    late.Add i
+                if not (hint |> Option.exists hasFlexible) then typed ()
+                else
+                    try faults.Tentatively typed
+                    with
+                    | CompileError("4.9", _, _) -> late.Add i
+                    // Again, to report every error in the argument.
+                    | CompileError _ when faults.Collects -> typed ()
         if late.Count > 0 then                                                       // [4.11]
             let same (a: Argument) (b: Argument) =
                 match a, b with
@@ -1481,12 +1496,14 @@ type Checker(algebra: Algebra, facts: Facts) =
                     final <- keep
                 for i in late do
                     visit i (expected i |> Option.map (algebra.Subst (bounds.Known())))
-            try infer ()
-            with CompileError _ as first when bounds.HasStates ->
-                // The literal types of states may be too narrow, as for a counter that starts at 0.
-                bounds.WidenStates()
-                try infer ()
-                with CompileError _ -> raise first
+            if not bounds.HasStates then infer ()
+            else
+                try faults.Tentatively infer
+                with CompileError _ as first ->
+                    // The literal types of states may be too narrow, as for a counter that starts at 0.
+                    bounds.WidenStates()
+                    try faults.Tentatively infer
+                    with CompileError _ -> raise first
         let need = needs |> Array.fold (fun acc n -> merge acc n pos) noNeed
         x.Build(List.ofArray items, [ for t in types -> t.Value ]), need
 
@@ -1620,8 +1637,7 @@ type Checker(algebra: Algebra, facts: Facts) =
         let passed =
             if not (arguments |> List.exists (function Interop.SFunction _ -> true | _ -> false)) then None
             else
-                Some { Var.Create "N" with Kind = Some NeedKind; Lacks = set (List.map fst services) }
-        passed |> Option.iter (undeclared.Add >> ignore)
+                Some { Var.Create "N" with Added = true; Kind = Some NeedKind; Lacks = set (List.map fst services) }
         let variables = match passed with Some v -> Set.singleton v | None -> Set.empty
         let parameterType (s: Interop.Shape) =
             match x.TypeOfShape(s, env, typeParameters), s with
@@ -1729,15 +1745,25 @@ type Checker(algebra: Algebra, facts: Facts) =
     /// Checks the statements of a block. Returns the scope, the type of the last expression, and the requirements.
     member x.Block(statements: Stmt list, last: Expr option, up: Env, hint: Ty option) : Env * Ty option * Need =
         let env = Env up
+        let need = ref noNeed
+        x.Define(statements, env, (fun added place -> need.Value <- merge need.Value added place))
+        match last with
+        | None -> env, None, need.Value
+        | Some e ->
+            let t, m = x.Expr(e, env, hint)
+            env, Some t, merge need.Value m (Ast.exprPos e)
+
+    /// Checks statements, and adds what they define to a scope. 'require' takes what each of them needs.
+    member x.Define(statements: Stmt list, env: Env, require: Need -> Pos -> unit) : unit =
         x.TypeDefinitions(statements |> List.filter (function TypeDef _ -> true | _ -> false), env)
         let lets = statements |> List.filter (function TypeDef _ -> false | _ -> true) |> Array.ofList
         let owner = Dictionary<string, int>()
-        let mutable need = noNeed
         for i, s in Array.indexed lets do
             match s with
             | Let(p, pattern, _) ->
                 for v in Ast.patNames pattern do
-                    if owner.ContainsKey v then fail "3.10" p $"'{v}' is defined more than once in the same block."
+                    if owner.ContainsKey v then
+                        faults.Report("3.10", p, $"'{v}' is defined more than once in the same block.")
                     owner[v] <- i
             | _ -> ()
         let right s =
@@ -1772,14 +1798,25 @@ type Checker(algebra: Algebra, facts: Facts) =
                         for k in uses[j] do todo.Push k
                     elif j >= i then
                         let name = match lets[j] with Let(_, q, _) -> List.head (Ast.patNames q) | _ -> ""
-                        fail "3.11" p $"'{name}' is used before it has a value."
+                        faults.Report("3.11", p, $"'{name}' is used before it has a value.")
         for i, s in Array.indexed lets do
             if not isFunction[i] then early uses[i] i (Ast.stmtPos s)
+        // The names of a definition that has an error, except those with a written type.
+        let forget (i: int) =
+            match lets[i] with
+            | Let(_, Pattern(_, PAnn(Some name, _)), _) when env.Names.ContainsKey name -> ()
+            | Let(_, pattern, _) -> for name in Ast.patNames pattern do env.Names[name] <- never
+            | _ -> ()
         let patterns =
-            [| for s in lets ->
+            [| for i, s in Array.indexed lets ->
                 match s with
-                | Let(_, pattern, _) -> Some(x.Resolve(pattern, env))
+                | Let(_, pattern, _) ->
+                    let otherwise () =
+                        forget i
+                        None
+                    faults.Attempt(otherwise, fun () -> Some(x.Resolve(pattern, env)))
                 | _ -> None |]
+        // The definitions whose names have types before their values are checked.
         let annotated =
             patterns
             |> Array.indexed
@@ -1788,9 +1825,10 @@ type Checker(algebra: Algebra, facts: Facts) =
                 | Some { Shape = Annotated(name, t) } ->
                     name |> Option.iter (fun n -> env.Names[n] <- t)
                     Some i
+                | None when lets[i].IsLet -> Some i
                 | _ -> None)
             |> Set.ofArray
-        for group in groups [ 0 .. lets.Length - 1 ] (fun i -> Set.difference uses[i] annotated) do
+        let define (group: int list) : Need =
             let first = group.Head
             if group.Length > 1 || (Set.difference uses[first] annotated).Contains first then
                 // A recursive group without written types [4.11].
@@ -1801,6 +1839,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                 for i in group do
                     if not isFunction[i] then fail "3.11" (Ast.stmtPos lets[i]) "Only a function can refer to itself."
                     env.Names[name i] <- x.Function(right lets[i], env, None, true)
+                let before = faults.Count
                 let keep = final
                 final <- false
                 try
@@ -1808,7 +1847,9 @@ type Checker(algebra: Algebra, facts: Facts) =
                     let mutable round = 0
                     while not stable do
                         if round = 2 * (group.Length + 2) then
-                            fail "4.11" (Ast.stmtPos lets[first]) $"The type of '{name first}' does not converge. Write its result type with '->'."
+                            let at = Ast.stmtPos lets[first]
+                            if faults.Count > before then giveUp at
+                            fail "4.11" at $"The type of '{name first}' does not converge. Write its result type with '->'."
                         round <- round + 1
                         let next =
                             [ for i in group ->
@@ -1820,6 +1861,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                 finally
                     final <- keep
                 for i in group do x.Function(right lets[i], env, None, false) |> ignore
+                noNeed
             else
                 let i = first
                 let statement = lets[i]
@@ -1828,30 +1870,32 @@ type Checker(algebra: Algebra, facts: Facts) =
                     match patterns[i] with
                     | Some { Shape = Annotated(_, t) } -> Some t
                     | _ -> None
-                let t, m = x.Expr(right statement, env, expected)
-                need <- merge need m pos
+                let t, need = x.Expr(right statement, env, expected)
                 match patterns[i] with
                 | None ->
-                    if not (algebra.Fits(t, unitType)) then fail "4.12" pos $"The value of type {show t} is discarded."
+                    if statement.IsDo && not (algebra.Fits(t, unitType)) then
+                        fail "4.12" pos $"The value of type {show t} is discarded."
+                    need
                 | Some({ Shape = Annotated(_, u) } as p) ->
                     if not (algebra.Fits(t, u)) then fail "4.12" pos $"The value is {show t}, which does not fit {show u}.{x.Grouping t}"
                     x.Reaches(p, u)
+                    need
                 | Some p ->
                     if not (algebra.IsEmpty t) && not (x.CanMatch(p, t)) then
                         fail "4.7" p.Pos $"{show t} cannot match this pattern."
                     let rest = x.Minus(t, p)
                     if not (algebra.IsEmpty rest) then
-                        fail "4.7" p.Pos $"The patterns are not exhaustive. Missing: {x.ShowMissing(rest, 3)}."
+                        faults.Report("4.7", p.Pos, $"The patterns are not exhaustive. Missing: {x.ShowMissing(rest, 3)}.")
                     x.Reaches(p, t)
                     let bound = Dictionary<string, Ty>()
                     x.Bind(p, t, bound)
-                    need <- merge need (x.Defaults(p, bound, env)) pos
                     for pair in bound do env.Names[pair.Key] <- pair.Value
-        match last with
-        | None -> env, None, need
-        | Some e ->
-            let t, m = x.Expr(e, env, hint)
-            env, Some t, merge need m (Ast.exprPos e)
+                    merge need (x.Defaults(p, bound, env)) pos
+        for group in groups [ 0 .. lets.Length - 1 ] (fun i -> Set.difference uses[i] annotated) do
+            let otherwise () =
+                List.iter forget group
+                noNeed
+            require (faults.Attempt(otherwise, fun () -> define group)) (Ast.stmtPos lets[group.Head])
 
     member private x.TypeDefinitions(definitions: Stmt list, env: Env) =              // [4.2]
         let own = Dictionary<string, Def>()
@@ -1860,20 +1904,27 @@ type Checker(algebra: Algebra, facts: Facts) =
                 match s with
                 | TypeDef(p, name, parameters, body) -> s, p, name, parameters, body
                 | _ -> failwith "Expected a type definition.")
+        // A name whose definition has an error stands for no type, and using it causes no other error.
+        let forget (name: string) =
+            env.Types[name] <- Unknown
+            if Ast.isNominal name then env.Names[name] <- never
         for statement, p, name, parameters, (TypeX(_, node)) in parts do
-            if own.ContainsKey name then fail "3.10" p $"'{name}' is defined more than once in the same block."
+            if own.ContainsKey name then faults.Report("3.10", p, $"'{name}' is defined more than once in the same block.")
             let definition =
                 cached definitionCache statement (fun () -> Def.Create(name, List.map Var.Create parameters))
             definition.IsNominal <- Ast.isNominal name
-            match node with
-            | TSet(_, Some _) when definition.IsNominal ->
-                fail "4.2" p $"'{name}' is a nominal type, so its keys are fixed."
-            | TSet _ -> ()
-            | _ when definition.IsNominal -> fail "4.2" p $"'{name}' is a nominal type, so it must be defined as a set type."
-            | _ -> ()
             own[name] <- definition
             env.Types[name] <- Named definition
             facts.TypeDefs[statement] <- definition
+            match node with
+            | TSet(_, Some _) when definition.IsNominal ->
+                faults.Report("4.2", p, $"'{name}' is a nominal type, so its keys are fixed.")
+                forget name
+            | TSet _ -> ()
+            | _ when definition.IsNominal ->
+                faults.Report("4.2", p, $"'{name}' is a nominal type, so it must be defined as a set type.")
+                forget name
+            | _ -> ()
         // Find the references within this group of definitions, and the type parameters of enclosing functions.
         let references = Dictionary<string, List<string * TypeX list * Pos>>()
         let outer = Dictionary<string, HashSet<Var>>()
@@ -1927,7 +1978,9 @@ type Checker(algebra: Algebra, facts: Facts) =
                                List.tryFindIndex ((=) n) parameters <> Some i
                            | _ -> true
                     if List.contains target group && arguments |> List.indexed |> List.exists changes then
-                        fail "4.2" p $"In a recursive reference from '{name}', '{target}' can only take the original type parameters."
+                        let message = $"In a recursive reference from '{name}', '{target}' can only take the original type parameters."
+                        faults.Report("4.2", p, message)
+                        forget name
         // A name stands for what is written, also when that uses a type parameter of an enclosing function. The
         // parameter then becomes one of the definition, which each use supplies.
         for group in order do
@@ -1971,7 +2024,7 @@ type Checker(algebra: Algebra, facts: Facts) =
                         v.Kind <- Some NeedKind
                         settled <- false
         // Definitions that others use come first, so that a generic function type can be named before its definition.
-        for name in List.concat order do
+        let define (name: string) =
             let _, parameters, body = written[name]
             let inner = Env env
             let definition = own[name]
@@ -1985,6 +2038,12 @@ type Checker(algebra: Algebra, facts: Facts) =
                     match t with
                     | Con(_, keys, elements) when definition.IsNominal -> Con(Some definition, keys, elements)
                     | _ -> t)
+        let known (name: string) = not env.Types[name].IsUnknown
+        for name in List.concat order do
+            let otherwise () =
+                forget name
+                own[name].Body <- Some never
+            if known name then faults.Attempt(otherwise, fun () -> define name) else otherwise ()
         for _, p, name, _, _ in parts do
             // Follows the members of a union that no set, array, or function guards. An alias can pass an argument
             // through to such a place, so its parameters stand for their arguments.
@@ -2003,10 +2062,13 @@ type Checker(algebra: Algebra, facts: Facts) =
                     let bound = if given.Length = d.Params.Length then Map(List.zip d.Params given) else Map.empty
                     d.Body |> Option.iter (fun b -> dive b (path.Add((d, given))) bound)
                 | _ -> ()
-            dive (applied own[name]) Set.empty Map.empty
+            let otherwise () =
+                forget name
+                own[name].Body <- Some never
+            faults.Attempt(otherwise, fun () -> dive (applied own[name]) Set.empty Map.empty)
         for pair in own do
             let d = pair.Value
-            if d.IsNominal then
+            if d.IsNominal && known pair.Key then
                 match d.Body with
                 | Some(Con(_, keys, elements)) ->
                     env.Names[pair.Key] <-
@@ -2053,6 +2115,8 @@ let prelude (checker: Checker) (statements: Stmt list) : Env =
         | Named d -> d
         | _ -> failwith $"'{n}' is not defined."
     env.Types["%Bool"] <- Builtin(App(named "Bool", []))
+    env.Types[Broken] <- Unknown
+    env.Names[Broken] <- never
     for n in [ "True"; "False" ] do
         env.Types["%" + n] <- env.Types["#" + n]
         env.Names["%" + n] <- env.Names["#" + n]

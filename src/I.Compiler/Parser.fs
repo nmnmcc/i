@@ -5,8 +5,10 @@
 module I.Compiler.Parser
 
 open System
+open System.Collections.Generic
 open System.Globalization
 open System.Text
+open System.Text.RegularExpressions
 open FParsec
 
 type private State =
@@ -797,9 +799,9 @@ let private moduleFile: P<SourceFile> =
     pipe3 (headerGroup importItem) (headerGroup exportItem) file (fun imports exports body ->
         { Imports = imports; Exports = exports; Statements = body })
 
-/// Describes the text at an index, for a diagnostic.
-let private found (source: string) (index: int) =
-    if index >= source.Length then "the end of the file"
+/// Describes the text at an index, for a diagnostic. 'ending' is what the end of the text is.
+let private found (ending: string) (source: string) (index: int) =
+    if index >= source.Length then ending
     else
         let sigil = if source[index] = '#' then 1 else 0
         let length = sigil + (source |> Seq.skip (index + sigil) |> Seq.takeWhile isWord |> Seq.length)
@@ -810,7 +812,7 @@ let private found (source: string) (index: int) =
         | None -> $"'{source[index]}'"
 
 /// Converts an FParsec failure to a diagnostic.
-let private report (fileNumber: int) (source: string) (error: ParserError) =
+let private report (ending: string) (fileNumber: int) (source: string) (error: ParserError) =
     let pos = { File = fileNumber; Line = int error.Position.Line; Column = int error.Position.Column }
     let index = int error.Position.Index
     let startsToken =
@@ -834,19 +836,63 @@ let private report (fileNumber: int) (source: string) (error: ParserError) =
                 | :? ErrorMessage.Message as m -> Some $" {m.String}"
                 | _ -> None)
         let wanted = if wanted.Length = 0 then "other input" else String.Join(" or ", wanted)
-        Errors.fail "3.5" pos $"Expected {wanted}, but found {found source index}.{defaultArg other String.Empty}"
+        Errors.fail "3.5" pos $"Expected {wanted}, but found {found ending source index}.{defaultArg other String.Empty}"
 
-let private run (parser: P<'a>) (fileNumber: int) (source: string) : 'a =
+let private runTo (ending: string) (parser: P<'a>) (fileNumber: int) (source: string) : 'a =
     let state = { NewLine = false; Ends = false; Open = []; Quote = 0; File = fileNumber }
     match runParserOnString (trivia >>. parser .>> eof) state "" source with
     | Success(result, _, _) -> result
-    | Failure(_, error, _) -> report fileNumber source error
+    | Failure(_, error, _) -> report ending fileNumber source error
+
+let private run (parser: P<'a>) (fileNumber: int) (source: string) : 'a = runTo "the end of the file" parser fileNumber source
 
 /// Parses a source file, which contains only definitions.
 let parseFile (fileNumber: int) (source: string) : Stmt list = run file fileNumber source
 
 /// Parses a source file that can import and export names.
 let parseModule (fileNumber: int) (source: string) : SourceFile = run moduleFile fileNumber source
+
+/// The names on the left of a definition that does not parse.
+let private leftSide = Regex(@"^(?:\((?<names>[^=]*)\)|(?<names>#?\w+))\s*(?:=|:)")
+
+/// Parses a source file as 'parseModule' does. If it has errors, each of its definitions is parsed alone, so that an
+/// error in one does not hide the others. Returns also whether a name can be missing because of such an error.
+///
+/// A definition starts on a line that has a name or a '(' as its first character, as every one does after 'i fmt'.
+let parseParts (faults: Faults) (fileNumber: int) (source: string) : SourceFile * (string -> bool) =
+    try parseModule fileNumber source, (fun _ -> false)
+    with CompileError(rule, message, pos) ->
+        let before = faults.Count
+        let lines = source.Split '\n'
+        let starts (line: string) = line <> "" && (isWord line[0] || line[0] = '#' || line[0] = '(')
+        let first = [| for i in 0 .. lines.Length - 1 do if starts lines[i] then yield i |]
+        /// The text from one line to another, at the place that it has in the file.
+        let part (from: int) (upTo: int) = String('\n', from) + String.Join("\n", lines[from .. upTo - 1])
+        let missing = HashSet<string>()
+        // The groups before the first definition are the imports and the exports.
+        let header =
+            first |> Array.takeWhile (fun i -> lines[i][0] = '(' && not (leftSide.IsMatch lines[i])) |> Array.length
+        let endOf (n: int) = if n + 1 < first.Length then first[n + 1] else lines.Length
+        let endingOf (n: int) = if n + 1 < first.Length then "the next definition" else "the end of the file"
+        let imports, exports, known =
+            if header = 0 then [], [], true
+            else
+                let groups = headerGroup importItem .>>. headerGroup exportItem .>> skipMany separator
+                let read () =
+                    let imports, exports = runTo (endingOf (header - 1)) groups fileNumber (part first[0] (endOf (header - 1)))
+                    imports, exports, true
+                faults.Attempt((fun () -> [], [], false), read)
+        let statements =
+            [ for n in header .. first.Length - 1 do
+                  let text = part first[n] (endOf n)
+                  let otherwise () =
+                      let names = (leftSide.Match lines[first[n]]).Groups["names"].Value
+                      for name in Regex.Matches(names, @"#?\w+") do missing.Add name.Value |> ignore
+                      []
+                  yield! faults.Attempt(otherwise, fun () -> runTo (endingOf n) file fileNumber text) ]
+        // The parts are without errors, so the error is in how they are laid out.
+        if faults.Count = before then faults.Add(rule, message, pos)
+        { Imports = imports; Exports = exports; Statements = statements }, (fun name -> not known || missing.Contains name)
 
 /// Parses a type, as written in a test expectation.
 let parseType (source: string) : TypeX = run typeSyntax 0 source

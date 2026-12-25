@@ -7,13 +7,68 @@ namespace I.Compiler
 type Pos = { File: int; Line: int; Column: int }
 
 /// A violation of a rule in SPEC.md. The rule number determines the diagnostic ID.
+type Fault =
+    { Rule: string
+      Message: string
+      Pos: Pos option }
+
+/// Ends the analysis of a part of a program that violates a rule.
 exception CompileError of rule: string * message: string * pos: Pos option
+
+/// All that is wrong with a program, in the order of its text.
+exception CompileErrors of Fault list
 
 [<AutoOpen>]
 module Errors =
     let fail rule pos message : 'a = raise (CompileError(rule, message, Some pos))
     /// Reports an error whose position the caller supplies later.
     let failHere rule message : 'a = raise (CompileError(rule, message, None))
+
+    /// The name that stands for one whose definition has an error. No source can write it.
+    [<Literal>]
+    let Broken = "%error"
+
+    /// Gives up on a part of a program because of an error that is reported elsewhere.
+    let giveUp pos : 'a = raise (CompileError("", "", Some pos))
+
+/// Collects what is wrong with a program, so that one error does not hide the others. What has an error gets the type
+/// 'Never', whose values fit everywhere, so that it causes no further errors.
+type Faults() =
+    let found = System.Collections.Generic.List<Fault>()
+    let mutable attempts = 0
+
+    /// Whether an error is collected here. Otherwise the caller tries something else.
+    member _.Collects = attempts = 0
+
+    member _.Count = found.Count
+
+    member _.Add(rule: string, message: string, pos: Pos option) =
+        if message <> "" then found.Add { Rule = rule; Message = message; Pos = pos }
+
+    /// Reports an error that does not keep the analysis from going on.
+    member x.Report(rule: string, pos: Pos, message: string) =
+        if x.Collects then x.Add(rule, message, Some pos) else fail rule pos message
+
+    /// Runs a step. If it violates a rule, the result is that of 'otherwise'.
+    member x.Attempt(otherwise: unit -> 'a, step: unit -> 'a) : 'a =
+        try step ()
+        with CompileError(rule, message, pos) when x.Collects ->
+            x.Add(rule, message, pos)
+            otherwise ()
+
+    /// Runs a step whose errors the caller handles.
+    member _.Tentatively(step: unit -> 'a) : 'a =
+        attempts <- attempts + 1
+        try step ()
+        finally attempts <- attempts - 1
+
+    /// The errors in the order of the text. The checker can visit an expression again when it knows more, so the last
+    /// error of a rule at a place counts.
+    member _.All : Fault list =
+        List.ofSeq found
+        |> List.rev
+        |> List.distinctBy (fun fault -> fault.Rule, fault.Pos)
+        |> List.sortBy (fun fault -> fault.Pos)
 
 /// The key of an element of a set: a position or a label [3.8]. Positions order before labels.
 type Key =

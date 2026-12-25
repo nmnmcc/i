@@ -29,6 +29,12 @@ let private hostModule = "std/host"
 /// The module that runs tests [5.7].
 let private testingModule = "std/testing"
 
+/// The identifier of the errors of a rule, such as 'I0407' for Section 4.7.
+let identifier (rule: string) : string =
+    match rule.Split '.' with
+    | [| chapter; number |] -> $"I{int chapter:D2}{int number:D2}"
+    | _ -> "I0000"
+
 /// The compiler is recursive, so run it on a thread with a large stack.
 let onLargeStack (work: unit -> 'a) : 'a =
     let mutable result = None
@@ -46,15 +52,11 @@ let onLargeStack (work: unit -> 'a) : 'a =
     | Ok value -> value
     | Error e -> raise e
 
-/// Formats a diagnostic in the form that MSBuild and editors recognize.
-let render (sources: Source list) (rule: string) (message: string) (pos: Pos option) : string =
-    let sources = withStandard sources
-    let message = Modules.display message
-    let id =
-        match rule.Split '.' with
-        | [| chapter; number |] -> $"I{int chapter:D2}{int number:D2}"
-        | _ -> "I0000"
-    match pos with
+/// Formats an error in the form that MSBuild and editors recognize.
+let private renderOne (sources: Source list) (fault: Fault) : string =
+    let message = Modules.display fault.Message
+    let id = identifier fault.Rule
+    match fault.Pos with
     | Some p when p.File >= 0 && p.File < sources.Length ->
         let source = sources[p.File]
         let header = $"{source.Path}({p.Line},{p.Column}): error {id}: {message}"
@@ -66,20 +68,24 @@ let render (sources: Source list) (rule: string) (message: string) (pos: Pos opt
         else header
     | _ -> $"error {id}: {message}"
 
-type Checked =
-    { Facts: Facts
-      Algebra: Algebra
-      WellKnown: IReadOnlyDictionary<Def, int>
-      /// The scope of the top-level definitions of the program.
-      Scope: Env
-      /// A type as the program writes it in its entry module, with the names that 'Scope' knows.
-      Resolve: TypeX -> TypeX
-      /// The program as one expression: the prelude, then the library, then the files.
-      Root: Expr
-      /// The names that the files of the program bind or import and never use, in the order of the files.
-      Unused: (string * string * Pos) list
-      /// The statements of the program that macros ran while it was compiled, if the program notes what runs.
-      Reached: Set<Pos> }
+/// The errors that a report shows, as that of Go.
+[<Literal>]
+let private Shown = 10
+
+/// Formats errors for people, and for the tools that start the compiler.
+let render (sources: Source list) (faults: Fault list) : string =
+    let sources = withStandard sources
+    let shown = faults |> List.truncate Shown |> List.map (renderOne sources)
+    let more = faults.Length - shown.Length
+    let rest = if more = 0 then [] else [ $"error: {more} more errors are not shown." ]
+    String.Join(Environment.NewLine, shown @ rest)
+
+/// The errors of a program that an exception reports.
+let (|Rejected|_|) (e: exn) : Fault list option =
+    match e with
+    | CompileErrors faults -> Some faults
+    | CompileError(rule, message, pos) -> Some [ { Rule = rule; Message = message; Pos = pos } ]
+    | _ -> None
 
 /// The paths of the source files, by their numbers in positions, for the debugging information, which has no places in
 /// the packages of the toolchain.
@@ -90,53 +96,6 @@ let private paths (sources: Source list) =
           else Some(Path.GetFullPath s.Path) ]
 
 let private builtinPos = { File = -1; Line = 1; Column = 1 }
-
-/// Checks definitions, and then a final expression in their scope. 'outer' adds blocks between the library and the files.
-let private checkStatements (outer: Stmt list list) (statements: Stmt list) (final: Env -> Checker -> Expr) : Checked =
-    let algebra = Algebra Interop.holds
-    let facts = Facts()
-    let checker = Checker(algebra, facts)
-    let prelude = preludeStatements ()
-    let root = Check.prelude checker prelude
-    root.Names["%Syntax"] <- root.Names["#Syntax"]
-    let enclosing =
-        outer
-        |> List.fold (fun env block ->
-            let inner, _, _ = checker.Block(block, None, env, None)
-            inner) root
-    let scope, _, need = checker.Block(statements, None, enclosing, None)
-    let last = final scope checker
-    let _, lastNeed = checker.Expr(last, scope, None)
-    let need = algebra.Merge(need, lastNeed, None)
-    if need <> noNeed then
-        // The place of the first value that uses a service. Writing a function uses none.
-        let position =
-            statements |> List.tryPick (function
-                | Let(_, _, Expr(_, Fn _))
-                | TypeDef _ -> None
-                | Let(p, _, value)
-                | Do(p, value) ->
-                    try if snd (checker.Expr(value, scope, None)) <> noNeed then Some p else None
-                    with :? CompileError -> None)
-        let message =
-            $"A top-level value cannot use a service, but this needs {algebra.ShowNeed need}. Use the service in a function."
-        raise (CompileError("4.14", message, position))
-    let wellKnown =
-        dict [ for statement in prelude do
-                   match statement with
-                   | TypeDef(_, ("#True" | "#False" | "#Syntax" as n), _, _) ->
-                       yield facts.TypeDefs[statement], (match n with "#True" -> 1 | "#False" -> 2 | _ -> 3)
-                   | _ -> () ]
-    let nested =
-        List.foldBack (fun block inner -> Expr(builtinPos, Block(block, inner))) (prelude :: outer @ [ statements ]) last
-    { Facts = facts
-      Algebra = algebra
-      WellKnown = Collections.ObjectModel.ReadOnlyDictionary wellKnown
-      Scope = scope
-      Resolve = id
-      Root = nested
-      Unused = []
-      Reached = Set.empty }
 
 /// Debug code keeps the source places of runtime errors. Release code is optimized by the JIT.
 type Configuration =
@@ -154,40 +113,9 @@ let private covered (configuration: Configuration) (sources: Source list) : stri
               else Some $"src/{s.Module.Substring(package.Length + 1)}.i" ]
     | _ -> []
 
-let private emit name (configuration: Configuration) (sources: Source list) (covered: string option list) (c: Checked) =
-    Emit.assembly name c.Facts c.Algebra c.WellKnown (paths sources) (configuration = Release) covered c.Reached c.Root
-
-type private Program =
-    { Statements: Stmt list
-      /// The statements that macros ran, among those of which the program notes it.
-      Reached: Set<Pos>
-      /// The name of the entry point, if the program has one [5.1].
-      Entry: string option
-      /// The tests of the package [5.7]: how each is called in a report, its name, and where it is exported.
-      Tests: (string * string * Pos) list
-      /// The name of an export of a library module that runs the program or its tests.
-      Linked: string -> string -> string
-      Resolve: TypeX -> TypeX
-      /// The files of the program as they are written, each with its module path and the names that its regions call.
-      Written: (string * SourceFile * string list) list
-      /// The module with the entry point.
-      Root: string }
-
-/// The names that every program can use. A definition that uses other names can only use the program's own.
-let private builtinNames () =
-    set [ "panic"
-          for statement in preludeStatements () do
-              match statement with
-              | Let(_, p, _) -> yield! Ast.patNames p
-              | TypeDef(_, n, _, _) -> n
-              | Do _ -> () ]
-
-/// Whether every program has a name. Operators and the hidden names of the parser are not identifiers.
-let private isBuiltin (builtins: Set<string>) (name: string) =
-    builtins.Contains name || not (Char.IsAsciiLetter name[0] || name[0] = '#')
-
-/// The statements that can be checked without the definitions after them: each uses only names that the list defines.
-let private selfContained (builtins: Set<string>) (statements: Stmt list) : Stmt list =
+/// The statements that can be checked without the definitions after them: each uses only names that the list defines, or
+/// that are 'known' to be defined elsewhere.
+let private selfContained (known: string -> bool) (statements: Stmt list) : Stmt list =
     let rec shrink (statements: Stmt list) =
         let defined =
             set [ for s in statements do
@@ -198,13 +126,13 @@ let private selfContained (builtins: Set<string>) (statements: Stmt list) : Stmt
         let kept =
             statements
             |> List.filter (function
-                | Let(_, _, e) | Do(_, e) -> Ast.free e |> Set.forall (fun n -> defined.Contains n || isBuiltin builtins n)
+                | Let(_, _, e) | Do(_, e) -> Ast.free e |> Set.forall (fun n -> defined.Contains n || known n)
                 | TypeDef _ -> true)
         if kept.Length = statements.Length then kept else shrink kept
     shrink statements
 
-/// The statements that the types of some names depend on: all types, which cost little, and the definitions of the
-/// names and of what these use.
+/// The statements of a module that the types of some names depend on: all types, which cost little, and the definitions
+/// of the names and of what these use.
 let private reaching (names: string list) (statements: Stmt list) : Stmt list =
     let definitions =
         dict [ for s in statements do
@@ -230,20 +158,85 @@ let private calledBy (region: Region) : string list =
     [ for call in callsImports.Matches region.Text ->
           if call.Groups[1].Success then Names.fromDotNet call.Groups[1].Value else "" ]
 
-/// Compiles the regions of one file and returns the statements that stand for them [6.4].
+/// What every program is checked in: the predefined names, and then the definitions of 'outer'.
+type private Foundation =
+    { Algebra: Algebra
+      Facts: Facts
+      WellKnown: IReadOnlyDictionary<Def, int>
+      Blocks: Stmt list list
+      Scope: Env }
+
+let private foundationOf (outer: Stmt list list) : Foundation =
+    let algebra = Algebra Interop.holds
+    let facts = Facts()
+    let checker = Checker(algebra, facts, Faults())
+    let prelude = preludeStatements ()
+    let root = Check.prelude checker prelude
+    root.Names["%Syntax"] <- root.Names["#Syntax"]
+    let scope =
+        outer
+        |> List.fold (fun env block ->
+            let inner, _, _ = checker.Block(block, None, env, None)
+            inner) root
+    let wellKnown =
+        dict [ for statement in prelude do
+                   match statement with
+                   | TypeDef(_, ("#True" | "#False" | "#Syntax" as n), _, _) ->
+                       yield facts.TypeDefs[statement], (match n with "#True" -> 1 | "#False" -> 2 | _ -> 3)
+                   | _ -> () ]
+    { Algebra = algebra
+      Facts = facts
+      WellKnown = Collections.ObjectModel.ReadOnlyDictionary wellKnown
+      Blocks = prelude :: outer
+      Scope = scope }
+
+/// Generates the program that evaluates the definitions and then an expression.
+let private emit
+    (name: string)
+    (configuration: Configuration)
+    (paths: string option list)
+    (covered: string option list)
+    (reached: Set<Pos>)
+    (foundation: Foundation)
+    (statements: Stmt list)
+    (last: Expr)
+    : byte[] * Pos[] =
+    let root = List.foldBack (fun block inner -> Expr(builtinPos, Block(block, inner))) (foundation.Blocks @ [ statements ]) last
+    let release = (configuration = Release)
+    Emit.assembly name foundation.Facts foundation.Algebra foundation.WellKnown paths release covered reached root
+
+/// The names that every program has. Operators and the hidden names of the parser are not identifiers.
+let private isBuiltin : string -> bool =
+    let known =
+        lazy
+            let root = (foundationOf []).Scope
+            HashSet<string>(
+                seq {
+                    for name in root.Names.Keys -> name
+                    for name in root.Types.Keys -> name
+                })
+    fun name -> not (Char.IsAsciiLetter name[0] || name[0] = '#') || known.Value.Contains name
+
+/// Compiles the regions of a module and returns the statements that stand for them [6.4]. 'own' has the statements of
+/// the module, and 'visible' the names that it can use, as it writes them and as the program does. 'define' checks some
+/// definitions of the module apart from the others, and returns their scope if they have no error.
 let private weave
-    (outer: Stmt list list)
-    (expand: Stmt list -> Stmt list)
+    (faults: Faults)
+    (algebra: Algebra)
+    (define: Stmt list -> Env option)
     (references: string list)
-    (regions: Region list)
+    (path: string)
     (file: int)
-    (previous: Stmt list)
+    (regions: Region list)
     (own: Stmt list)
     (visible: (string * string) list)
-    (rename: string -> string)
     : Modules.Woven =
-    let inserted = Collections.Generic.List<int * Stmt list>()
-    let names = Collections.Generic.List<string>()
+    let rename = Modules.unique path
+    let inserted = List<int * Stmt list>()
+    let names = List<string>()
+    let missing = HashSet<string>()
+    /// Whether a name of the program is one of another module, or every program has it.
+    let elsewhere (name: string) = isBuiltin name || name.Contains '~' && rename (Modules.display name) <> name
     let line statement = (Ast.stmtPos statement).Line
     /// Places the statements of each region after the statements above it.
     let place (statements: Stmt list) =
@@ -260,7 +253,7 @@ let private weave
             if not (foreignName.IsMatch name) then fail "6.4" pos $"'{name}' is not a valid name."
             if names.Contains name then fail "3.10" pos $"'{name}' is defined more than once."
             names.Add name
-        let generated =
+        let compile () =
             match region.Language with
             | "HTML" ->
                 if not (foreignName.IsMatch region.Argument) then
@@ -272,6 +265,8 @@ let private weave
                     match Languages.Find name with
                     | Some l -> l
                     | None -> fail "6.4" pos $"The language '{name}' is not known."
+                // Without the types of the functions that it calls, the errors of a region would only be consequences.
+                let unknown () : 'a = giveUp pos
                 let imports, classes =
                     // Typing the definitions above a region takes time, so only those count that the region mentions.
                     let every = visible @ [ for n in names -> n, rename n ]
@@ -284,17 +279,17 @@ let private weave
                             Text.RegularExpressions.Regex.IsMatch(region.Text, $@"(?<![\w.]){name.Substring 1}\b")
                         else unfinished || List.contains (Names.pascal name) called
                     let candidates = every |> List.filter (fst >> mentioned)
-                    let prefix =
-                        if candidates.IsEmpty then []
-                        else
-                            previous @ (place own |> List.filter (fun s -> line s < region.Line))
-                            |> reaching (List.map snd candidates)
-                            |> selfContained (builtinNames ())
-                    if prefix.IsEmpty then [], []
+                    if candidates.IsEmpty then [], []
                     else
-                        let checked' = checkStatements outer (expand prefix) (fun _ _ -> Expr(builtinPos, Set []))
-                        let checker = Checker(checked'.Algebra, Facts())
-                        let classes = Collections.Generic.Dictionary<string, Records.Record option>()
+                        let scope =
+                            place own
+                            |> List.filter (fun s -> line s < region.Line)
+                            |> reaching (List.map snd candidates)
+                            |> selfContained elsewhere
+                            |> define
+                            |> Option.defaultWith unknown
+                        let checker = Checker(algebra, Facts(), Faults())
+                        let classes = Dictionary<string, Records.Record option>()
                         /// The class of a nominal type whose fields all have .NET types.
                         let rec recordOf (d: Def) : Type option =
                             match classes.TryGetValue d.Name with
@@ -309,7 +304,7 @@ let private weave
                                             | KLab l -> Names.pascal l
                                             | KPos n -> $"Item{n + 1}"
                                         let clr =
-                                            match checked'.Algebra.Members part with
+                                            match algebra.Members part with
                                             | [ Con(Some inner, _, _) ] when inner.Name <> "#True" && inner.Name <> "#False" ->
                                                 recordOf inner
                                             | [ FunctionType([], [ a ]) ] when a.Needs = noNeed ->
@@ -345,13 +340,15 @@ let private weave
                         // Declare the classes of the nominal types that the region can name.
                         for source, target in candidates do
                             if source.StartsWith '#' then
-                                match checked'.Scope.TryType target with
+                                match scope.TryType target with
                                 | Some(Named d) -> recordOf d |> ignore
+                                | Some Unknown -> unknown ()
                                 | _ -> ()
                         let imports =
                             [ for source, target in candidates do
                                   if foreignName.IsMatch source then
-                                      match checked'.Scope.TryName target with
+                                      match scope.TryName target with
+                                      | Some t when algebra.IsEmpty t -> unknown ()
                                       | Some t ->
                                           match checker.ForeignSignature(source, t, recordOf) with
                                           | Some import -> yield import, target
@@ -370,8 +367,10 @@ let private weave
                         fail "6.4" pos $"The framework '{framework}' is not available. A region can use '{Languages.AspNet}' in addition to .NET."
                 let compiled =
                     try language.Compile(region, List.map fst imports, references) with
-                    | RegionError(message, line, column) ->
-                        raise (CompileError("6.4", message, Some { File = file; Line = line; Column = column }))
+                    | RegionError errors ->
+                        for error in errors do
+                            faults.Report("6.4", { File = file; Line = error.Line; Column = error.Column }, error.Message)
+                        giveUp pos
                     | CompileError(rule, message, None) -> raise (CompileError(rule, message, Some pos))
                 let generated =
                     [ match compiled.Binder with
@@ -398,8 +397,12 @@ let private weave
                       | Text(name, value) ->
                           add name
                           yield Let(pos, Pattern(pos, PName(rename name)), Expr(pos, Lit(LStr value))) ]
-        inserted.Add((region.Line, generated))
-    { Names = Set.ofSeq names; Place = place }
+        let otherwise () =
+            for word in Text.RegularExpressions.Regex.Matches(region.Argument + " " + region.Text, "[A-Za-z][A-Za-z0-9]*") do
+                missing.Add(Names.fromDotNet word.Value) |> ignore
+            []
+        inserted.Add((region.Line, faults.Attempt(otherwise, compile)))
+    { Names = Set.ofSeq names; Place = place; Missing = missing }
 
 /// The names of i functions that regions call.
 let private calledByRegions (regions: Region list) =
@@ -423,143 +426,6 @@ let private usedNames (text: string) (regions: Region list) =
     set [ for m in Text.RegularExpressions.Regex.Matches(text, "#?[A-Za-z][A-Za-z0-9_]*") -> m.Value
           yield! calledByRegions regions ]
 
-/// The modules of a program and of the standard library that it uses, with their regions.
-type private Loaded =
-    { Files: Dictionary<string, int * Region list>
-      /// The files of the program as they are written, each with its module path and the names that its regions call.
-      Parsed: (string * SourceFile * string list) list
-      Written: Modules.ModuleSource list
-      Library: Modules.LibrarySource list
-      DefinesMain: bool
-      /// The tests of the package, each with its module, its name, and where it is exported [5.7].
-      Tests: (string * string * Pos) list
-      /// The module with the entry point.
-      Root: string }
-
-let private loadModules (sources: Source list) : Loaded =
-    let sources = withStandard sources
-    let files = Dictionary<string, int * Region list>()
-    let parsed = Collections.Generic.List<string * SourceFile * string list>()
-    // The entry point is in the module of a program that is one file, and otherwise in the 'main' module of the
-    // first package, which is the package of the program.
-    let package = Project.packageOf sources.Head.Module
-    let root = if package = "" then "" else package + "/main"
-    let available = Dictionary<string, int * Source>()
-    for i, s in List.indexed sources do
-        available.TryAdd(s.Module, (i, s)) |> ignore
-    // What every module imports without writing it [3.14]. The modules of 'std' are what it is made of.
-    let prelude =
-        match available.TryGetValue "std/prelude" with
-        | true, (i, s) -> (Parser.parseModule i s.Text).Imports
-        | _ -> []
-    let parse (i: int) (s: Source) : Modules.ModuleSource =
-        // A region of a package of the toolchain is named after its module, which is not the path of an i file, so that
-        // runtime errors leave it out as they leave out the rest of the package.
-        let name = if s.Path <> "" && Project.isBundled s.Path then s.Module.Replace('/', ':') else s.Path
-        let text, regions = Regions.split name s.Text
-        files[s.Module] <- (i, regions)
-        let m : Modules.ModuleSource =
-            { Module = s.Module; Packages = "std" :: s.Packages; File = Parser.parseModule i text }
-        parsed.Add((s.Module, m.File, calledByRegions regions))
-        if Project.packageOf s.Module = "std" then m
-        else Modules.withPrelude prelude (usedNames text regions) m
-    // Every module of the package of the program is part of it.
-    let written =
-        [ for i, s in List.indexed sources do
-              if Project.packageOf s.Module = package then yield parse i s ]
-    // The modules of its dependencies that the program imports, directly or through one another.
-    let library = Collections.Generic.List<Modules.ModuleSource>()
-    let rec need (path: string) =
-        match available.TryGetValue path with
-        | true, (i, s) when not (files.ContainsKey path) ->
-            let m = parse i s
-            library.Add m
-            for import in m.File.Imports do need import.Path
-        | _ -> ()
-    let definesMain =
-        written |> List.exists (fun m ->
-            m.Module = root
-            && m.File.Statements |> List.exists (function
-                | Let(_, pattern, _) -> List.contains "main" (Ast.patNames pattern)
-                | _ -> false))
-    for m in written do
-        for import in m.File.Imports do need import.Path
-    let tests =
-        [ for m in written do
-              if Project.isTest m.Module then
-                  for export in m.File.Exports -> m.Module, export.Name, export.Pos
-              else
-                  for import in m.File.Imports do
-                      if Project.isTest import.Path then
-                          raise (CompileError("5.7", $"'{import.Path}' is a test module, which only 'i test' reads.", Some import.Pos)) ]
-    // Only a program with an entry point needs what runs it.
-    let runs =
-        [ if definesMain || not tests.IsEmpty then yield hostModule, "run"
-          if not tests.IsEmpty then
-              yield testingModule, "main"
-              yield testingModule, "case"
-              yield "std/arrays", "of" ]
-    for path, _ in runs do need path
-    let builtins = builtinNames ()
-    let pruned =
-        Modules.prune
-            (isBuiltin builtins)
-            runs
-            written
-            [ for m in library ->
-                { Source = m; Calls = calledByRegions (snd files[m.Module]); HasRegions = not (snd files[m.Module]).IsEmpty } ]
-    for m in pruned do
-        if not m.HasRegions then files[m.Source.Module] <- (fst files[m.Source.Module], [])
-    { Files = files
-      Parsed = List.ofSeq parsed
-      Written = written
-      Library = pruned
-      DefinesMain = definesMain
-      Tests = tests
-      Root = root }
-
-/// Parses the files of a program, links its modules, compiles their regions, and expands macros. The result is one
-/// block.
-let private frontEnd (outer: Stmt list list) (covered: string option list) (sources: Source list) : Program =
-    let macros = List<Reflection.Assembly * Pos[]>()
-    let evaluate (needed: Stmt list) (value: Expr) =
-        let checkNeeds (scope: Env) (checker: Checker) =
-            // The value is the function that runs the macro, whose needs would have no provider.
-            match checker.Algebra.Members(fst (checker.Expr(value, scope, None))) with
-            | [ FunctionType(_, [ signature ]) ] when signature.Needs <> noNeed ->
-                let needs = checker.Algebra.ShowNeed signature.Needs
-                raise (CompileError("7.1", $"A macro cannot require services, but this one requires {needs}.", Some(Ast.exprPos value)))
-            | _ -> value
-        let name = "Macro" + Guid.NewGuid().ToString "N"
-        let image, noted = checkStatements outer needed checkNeeds |> emit name Release [] covered
-        let assembly = Reflection.Assembly.Load image
-        // The value has the place where the program uses the macro, which has not run yet.
-        macros.Add((assembly, [| for place in noted -> if place = Ast.exprPos value then builtinPos else place |]))
-        assembly
-    let expand = Macro.expand evaluate
-    let references = Interop.referencePaths ()
-    let loaded = loadModules sources
-    let files = loaded.Files
-    let weave path previous own visible rename =
-        let number, regions = files[path]
-        weave outer expand references regions number previous own visible rename
-    let statements, linked = Modules.link weave (loaded.Written @ [ for m in loaded.Library -> m.Source ])
-    let expanded = expand statements
-    let reached =
-        set [ for assembly, noted in macros do
-                  if noted.Length > 0 then
-                      let notes = nonNull ((nonNull (assembly.GetType "$Shapes")).GetField "Notes")
-                      for place, hasRun in Array.zip noted (nonNull (notes.GetValue null) :?> bool[]) do
-                          if hasRun then place ]
-    { Statements = expanded
-      Reached = reached
-      Entry = (if loaded.DefinesMain then Some(linked[loaded.Root].Rename "main") else None)
-      Tests = [ for path, name, pos in loaded.Tests -> $"{path}/{name}", linked[path].Rename name, pos ]
-      Linked = fun path name -> linked[path].Rename name
-      Resolve = (match linked.TryFind loaded.Root with Some m -> m.Resolve | None -> id)
-      Written = loaded.Parsed
-      Root = loaded.Root }
-
 let private unitValue = Expr(builtinPos, Set [])
 
 /// Checks a function that the library calls with '()'. The last parameter of the function 'library' states which
@@ -575,7 +441,7 @@ let private callable
     (name: string, shown: string, pos: Pos option)
     =
     let provided =
-        match algebra.Members scope.Names[library] with
+        match algebra.Members (scope.TryName library).Value with
         | [ FunctionType(_, [ { Input = Con(_, _, parameters) } ]) ] ->
             match List.last parameters with
             | FunctionType(_, [ parameter ]) -> parameter.Needs.Services
@@ -607,34 +473,39 @@ let private call pos (f: string) (arguments: Expr list) =
 /// that hold its tests, it runs these instead [5.7]:
 ///
 ///     run(() { testing.main(arrays.of(testing.case("shop/prices_test/discounts", discounts), ...)) })
-let private entry (program: Program) (scope: Env) (checker: Checker) : Expr =
+let private entry
+    (definesMain: bool)
+    (tests: (string * string * Pos) list)
+    (root: string)
+    (position: Pos option)
+    (scope: Env)
+    (checker: Checker)
+    : Expr =
     let algebra = checker.Algebra
-    let run = lazy program.Linked hostModule "run"
+    let run = lazy Modules.unique hostModule "run"
     let main =
-        match program.Entry with
-        | None -> unitValue
-        | Some main ->
-            let position =
-                program.Statements |> List.tryPick (function
-                    | Let(p, pattern, _) when List.contains main (Ast.patNames pattern) -> Some p
-                    | _ -> None)
+        if not definesMain then unitValue
+        else
+            let main = Modules.unique root "main"
             callable "5.1" scope algebra run.Value "The host" [ unitType; tInt ]
                 "It must be a function of type () -> () or () -> Int." (main, "main", position)
             // The call has the position of 'main', so that a report of an error that 'main' raises in a tail call,
             // which leaves no frame of its own, points at 'main' rather than at the last definition that ran before it.
             let at = defaultArg position builtinPos
             call at run.Value [ Expr(at, Var main) ]
-    match program.Tests with
+    match tests with
     | [] -> main
     | tests ->
-        let case = program.Linked testingModule "case"
+        let case = Modules.unique testingModule "case"
         let cases =
-            [ for title, name, pos in tests do
+            [ for path, shown, pos in tests do
+                  let name = Modules.unique path shown
                   callable "5.7" scope algebra case "A test module" [ unitType ]
                       "A test module exports only tests, which are functions of type () -> ()."
-                      (name, Seq.last (title.Split '/'), Some pos)
-                  call pos case [ Expr(pos, Lit(LStr title)); Expr(pos, Var name) ] ]
-        let runner = call builtinPos (program.Linked testingModule "main") [ call builtinPos (program.Linked "std/arrays" "of") cases ]
+                      (name, shown, Some pos)
+                  call pos case [ Expr(pos, Lit(LStr $"{path}/{shown}")); Expr(pos, Var name) ] ]
+        let runner =
+            call builtinPos (Modules.unique testingModule "main") [ call builtinPos (Modules.unique "std/arrays" "of") cases ]
         let body =
             { BPos = builtinPos
               Pat = Pattern(builtinPos, PSet([], false, None))
@@ -644,72 +515,374 @@ let private entry (program: Program) (scope: Env) (checker: Checker) : Expr =
               Body = runner }
         call builtinPos run.Value [ Expr(builtinPos, Fn([], [ body ])) ]
 
-/// The names that the files of a program bind, import, or define and never use [3.10] [3.14]. A name that a pattern
-/// binds counts as used if it is mentioned as it is written, or after expansion: a macro can drop an argument, and can
-/// use a name of its caller.
-let private unused (program: Program) : (string * string * Pos) list =
-    let expanded = lazy Unused.mentioned program.Statements
-    [ for path, file, calls in program.Written do
-          // The prelude is a list of imports for other modules.
-          if path = "std/prelude" then () else
-          let entry = if path = program.Root then [ "main" ] else []
-          for rule, pos, bound, message in idle path file calls entry do
+/// A module as it is written.
+type Parsed =
+    { Source: Source
+      /// The number of the file in positions.
+      Number: int
+      File: SourceFile
+      Regions: Region list
+      /// The names of the i functions that the regions call.
+      Calls: string list
+      Faults: Fault list
+      /// Whether a name can be missing only because its definition does not parse.
+      Excuses: string -> bool }
+
+/// A module after every step before the code is generated. It does not change. It is replaced when its text or a module
+/// that it imports changes.
+[<ReferenceEquality>]
+type Unit =
+    { Parsed: Parsed
+      /// What the module is made of after the library has lost what the program does not reach.
+      Module: Modules.ModuleSource
+      Regions: Region list
+      Imports: Unit option list
+      /// The modules that this one depends on, in the order in which they are evaluated.
+      Before: Unit list
+      Linked: Modules.Linked
+      Expander: Macro.Expander
+      /// The statements with internal names, the regions, and without macros.
+      Statements: Stmt list
+      Scope: Env
+      Faults: Fault list }
+
+type Program =
+    { /// The modules in the order in which they are evaluated.
+      Units: Unit list
+      Algebra: Algebra
+      /// The scope of the module that runs, which is that of the file if the program is one.
+      Scope: Env
+      /// A type as the program writes it in the module that runs, with the names that 'Scope' knows.
+      Resolve: TypeX -> TypeX
+      Faults: Fault list
+      /// The names that a module without other errors never uses.
+      Unused: Fault list }
+
+    /// What is wrong with the program, in the order of its text. Unused names come last, because another error can be why
+    /// a name is not used.
+    member x.Errors : Fault list =
+        List.sortBy (fun fault -> fault.Pos) (if x.Faults.IsEmpty then x.Unused else x.Faults)
+
+/// The modules that make a program.
+type private Loaded =
+    { Modules: (Modules.ModuleSource * Region list) list
+      Parsed: Dictionary<string, Parsed>
+      DefinesMain: bool
+      /// The tests of the package, each with its module, its name, and where it is exported [5.7].
+      Tests: (string * string * Pos) list
+      /// The module with the entry point.
+      Root: string }
+
+/// Analyzes programs. A module that has not changed since the last time is not analyzed again. If the session is not
+/// 'lasting', it is for one program, and the library loses what the program does not reach. 'covered' has the files whose
+/// statements are noted when they run, by the numbers of the files.
+type Session(outer: Source list, covered: string option list, lasting: bool) =
+    let outer = outer |> List.map (fun s -> Parser.parseFile -3 s.Text)
+    let foundation = foundationOf outer
+    let algebra = foundation.Algebra
+    let shared = Env foundation.Scope
+    let numbers = Dictionary<struct (string * string), int>()
+    let known = Dictionary<int, Parsed>()
+    let units = Dictionary<int, Unit>()
+    /// What macros have run while the program was compiled, with the places that they note.
+    let macros = List<Reflection.Assembly * Pos[]>()
+
+    let numberOf (source: Source) =
+        let key = struct (source.Path, source.Module)
+        match numbers.TryGetValue key with
+        | true, number -> number
+        | _ ->
+            let number = numbers.Count
+            numbers[key] <- number
+            number
+
+    let parse (source: Source) : Parsed =
+        let number = numberOf source
+        match known.TryGetValue number with
+        | true, parsed when parsed.Source = source -> parsed
+        | _ ->
+            // A region of a package of the toolchain is named after its module, which is not the path of an i file, so
+            // that runtime errors leave it out as they leave out the rest of the package.
+            let name =
+                if source.Path <> "" && Project.isBundled source.Path then source.Module.Replace('/', ':') else source.Path
+            let text, regions = Regions.split name source.Text
+            let faults = Faults()
+            let file, excuses = Parser.parseParts faults number text
+            let parsed =
+                { Source = source
+                  Number = number
+                  File = file
+                  Regions = regions
+                  Calls = calledByRegions regions
+                  Faults = faults.All
+                  Excuses = excuses }
+            known[number] <- parsed
+            parsed
+
+    let load (faultsOf: string -> Faults) (sources: Source list) : Loaded =
+        let sources = withStandard sources
+        // The program's files come first in positions, in the order of the sources.
+        for source in sources do numberOf source |> ignore
+        let parsed = Dictionary<string, Parsed>()
+        // The entry point is in the module of a program that is one file, and otherwise in the 'main' module of the
+        // first package, which is the package of the program.
+        let package = Project.packageOf sources.Head.Module
+        let root = if package = "" then "" else package + "/main"
+        let available = Dictionary<string, Source>()
+        for source in sources do available.TryAdd(source.Module, source) |> ignore
+        // What every module imports without writing it [3.14]. The modules of 'std' are what it is made of.
+        let prelude =
+            match available.TryGetValue "std/prelude" with
+            | true, source -> (parse source).File.Imports
+            | _ -> []
+        let read (source: Source) : Modules.ModuleSource =
+            let own = parse source
+            parsed[source.Module] <- own
+            let m : Modules.ModuleSource =
+                { Module = source.Module; Packages = "std" :: source.Packages; File = own.File }
+            if Project.packageOf source.Module = "std" then m
+            else Modules.withPrelude prelude (usedNames source.Text own.Regions) m
+        // Every module of the package of the program is part of it.
+        let written = [ for source in sources do if Project.packageOf source.Module = package then yield read source ]
+        // The modules of its dependencies that the program imports, directly or through one another.
+        let library = List<Modules.ModuleSource>()
+        let rec need (path: string) =
+            match available.TryGetValue path with
+            | true, source when not (parsed.ContainsKey path) ->
+                let m = read source
+                library.Add m
+                for import in m.File.Imports do need import.Path
+            | _ -> ()
+        let definesMain =
+            written |> List.exists (fun m ->
+                m.Module = root
+                && m.File.Statements |> List.exists (function
+                    | Let(_, pattern, _) -> List.contains "main" (Ast.patNames pattern)
+                    | _ -> false))
+        for m in written do
+            for import in m.File.Imports do need import.Path
+        let tests =
+            [ for m in written do
+                  if Project.isTest m.Module then
+                      for export in m.File.Exports -> m.Module, export.Name, export.Pos
+                  else
+                      for import in m.File.Imports do
+                          if Project.isTest import.Path then
+                              let message = $"'{import.Path}' is a test module, which only 'i test' reads."
+                              (faultsOf m.Module).Report("5.7", import.Pos, message) ]
+        // Only a program with an entry point needs what runs it.
+        let runs =
+            [ if definesMain || not tests.IsEmpty then yield hostModule, "run"
+              if not tests.IsEmpty then
+                  yield testingModule, "main"
+                  yield testingModule, "case"
+                  yield "std/arrays", "of" ]
+        for path, _ in runs do need path
+        let regionsOf (m: Modules.ModuleSource) = parsed[m.Module].Regions
+        let library =
+            if lasting then [ for m in library -> m, regionsOf m ]
+            else
+                [ for m in library ->
+                      let library : Modules.LibrarySource =
+                          { Source = m; Calls = parsed[m.Module].Calls; HasRegions = not (regionsOf m).IsEmpty }
+                      library ]
+                |> Modules.prune isBuiltin runs written
+                |> List.map (fun m -> m.Source, if m.HasRegions then regionsOf m.Source else [])
+        { Modules = [ for m in written -> m, regionsOf m ] @ library
+          Parsed = parsed
+          DefinesMain = definesMain
+          Tests = tests
+          Root = root }
+
+    /// Compiles a macro with the definitions that it needs, apart from the program that uses it.
+    let evaluate (needed: Stmt list) (value: Expr) : Reflection.Assembly =
+        let place = Ast.exprPos value
+        let own = foundationOf outer
+        let faults = Faults()
+        let checker = Checker(own.Algebra, own.Facts, faults)
+        let scope = Env own.Scope
+        checker.Define(needed, scope, (fun _ _ -> ()))
+        // An error in the definitions is reported where the module that has them is checked.
+        if faults.Count > 0 then giveUp place
+        let t, _ = checker.Expr(value, scope, None)
+        for fault in faults.All do raise (CompileError(fault.Rule, fault.Message, fault.Pos))
+        // The value is the function that runs the macro, whose needs would have no provider.
+        match own.Algebra.Members t with
+        | [ FunctionType(_, [ signature ]) ] when signature.Needs <> noNeed ->
+            fail "7.1" place $"A macro cannot require services, but this one requires {own.Algebra.ShowNeed signature.Needs}."
+        | _ -> ()
+        let name = "Macro" + Guid.NewGuid().ToString "N"
+        let image, noted = emit name Release [] covered Set.empty own needed value
+        let assembly = Reflection.Assembly.Load image
+        // The value has the place where the program uses the macro, which has not run yet.
+        macros.Add((assembly, [| for at in noted -> if at = place then builtinPos else at |]))
+        assembly
+
+    let analyze (parsed: Parsed) (m: Modules.ModuleSource) (regions: Region list) (imports: (Import * Unit option) list) : Unit =
+        let faults = Faults()
+        let before = List<Unit>()
+        for _, import in imports do
+            match import with
+            | Some unit ->
+                for other in unit.Before @ [ unit ] do
+                    if not (before.Contains other) then before.Add other
+            | None -> ()
+        let before = List.ofSeq before
+        let expand (faults: Faults) (statements: Stmt list) =
+            Macro.Expander(faults, evaluate, [ for unit in before -> unit.Expander ], statements)
+        let define (statements: Stmt list) =
+            let apart = Faults()
+            let scope = Env shared
+            Checker(algebra, Facts(), apart).Define((expand apart statements).Statements, scope, (fun _ _ -> ()))
+            if apart.Count = 0 then Some scope else None
+        let weave = weave faults algebra define (Interop.referencePaths ()) m.Module parsed.Number regions
+        let surfaces = [ for import, unit in imports -> import, unit |> Option.map (fun unit -> unit.Linked.Surface) ]
+        let linked = Modules.link faults isBuiltin weave parsed.Excuses surfaces m
+        let expander = expand faults linked.Statements
+        let statements = expander.Statements
+        // The names of a program that is one file are not unique, so they have a scope of their own.
+        let scope = if m.Module = "" then Env shared else shared
+        let refuse (need: Need) (place: Pos) =
+            if need <> noNeed then
+                let message =
+                    $"A top-level value cannot use a service, but this needs {algebra.ShowNeed need}. Use the service in a function."
+                faults.Report("4.14", place, message)
+        Checker(algebra, (if lasting then Facts() else foundation.Facts), faults).Define(statements, scope, refuse)
+        { Parsed = parsed
+          Module = m
+          Regions = regions
+          Imports = List.map snd imports
+          Before = before
+          Linked = linked
+          Expander = expander
+          Statements = statements
+          Scope = scope
+          Faults = faults.All }
+
+    /// The names of a module without errors that it binds, imports, or defines and never uses [3.10] [3.14]. A name that a
+    /// pattern binds counts as used if it is mentioned as it is written, or after expansion: a macro can drop an
+    /// argument, and can use a name of its caller.
+    let unused (unit: Unit) (entry: string list) : Fault list =
+        let expanded = lazy Unused.mentioned unit.Statements
+        [ for rule, pos, bound, message in idle unit.Module.Module unit.Parsed.File unit.Parsed.Calls entry do
               match bound with
               | Some name when expanded.Value.Contains(struct (pos, name)) -> ()
-              | _ -> yield rule, message, pos ]
-    |> List.sortBy (fun (_, _, pos) -> pos.File, pos.Line, pos.Column)
+              | _ -> yield { Rule = rule; Message = message; Pos = Some pos } ]
 
-/// Parses, expands, and checks the types of a program. 'Unused' tells what else is wrong with it.
-let private build (outer: Source list) (covered: string option list) (sources: Source list) =
-    let outer = outer |> List.map (fun s -> Parser.parseFile -3 s.Text)
-    let program = frontEnd outer covered sources
-    let result = checkStatements outer program.Statements (entry program)
-    { result with Resolve = program.Resolve; Unused = unused program; Reached = program.Reached }
+    /// The entry point or the tests, checked and called, after the definitions of the program.
+    let mutable last = unitValue
 
-/// Stops at the first name that is never used. Errors of types come first, since they can be why a name is not used.
-let private complete (result: Checked) =
-    match result.Unused with
-    | (rule, message, pos) :: _ -> raise (CompileError(rule, message, Some pos))
-    | [] -> result
+    /// Analyzes a program, whose sources are those of its package and then those of its dependencies.
+    member _.Analyze(sources: Source list) : Program =
+        let found = Dictionary<string, Faults>()
+        let faultsOf (path: string) =
+            match found.TryGetValue path with
+            | true, faults -> faults
+            | _ ->
+                let faults = Faults()
+                found[path] <- faults
+                faults
+        let loaded = load faultsOf sources
+        let regions = dict [ for m, regions in loaded.Modules -> m.Module, regions ]
+        let current = Dictionary<string, Unit>()
+        let ordered =
+            [ for m, imports in Modules.order (fun m -> faultsOf m.Module) (List.map fst loaded.Modules) do
+                  let parsed = loaded.Parsed[m.Module]
+                  let imports = [ for import, target in imports -> import, target |> Option.map (fun t -> current[t.Module]) ]
+                  let unit =
+                      match units.TryGetValue parsed.Number with
+                      | true, unit when
+                          obj.ReferenceEquals(unit.Parsed, parsed)
+                          && unit.Module.File.Imports = m.File.Imports
+                          && unit.Imports = List.map snd imports
+                          -> unit
+                      | _ -> analyze parsed m regions[m.Module] imports
+                  units[parsed.Number] <- unit
+                  current[m.Module] <- unit
+                  yield unit ]
+        // Of a program without a 'main' module, the last module is as good as any.
+        let root = match current.TryGetValue loaded.Root with | true, unit -> unit | _ -> List.last ordered
+        let own = [ for unit in ordered -> unit, unit.Parsed.Faults @ (faultsOf unit.Module.Module).All @ unit.Faults ]
+        let faults = List.collect snd own
+        let unused =
+            [ for unit, faults in own do
+                  let path = unit.Module.Module
+                  // The prelude is a list of imports for other modules.
+                  if faults.IsEmpty && path <> "std/prelude"
+                     && Project.packageOf path = Project.packageOf sources.Head.Module then
+                      yield! unused unit (if path = loaded.Root then [ "main" ] else []) ]
+        let faults =
+            if not faults.IsEmpty then faults
+            else
+                let entered = Faults()
+                let checker = Checker(algebra, foundation.Facts, entered)
+                let position =
+                    root.Parsed.File.Statements |> List.tryPick (function
+                        | Let(p, pattern, _) when List.contains "main" (Ast.patNames pattern) -> Some p
+                        | _ -> None)
+                let start () = entry loaded.DefinesMain loaded.Tests loaded.Root position root.Scope checker
+                last <- entered.Attempt((fun () -> unitValue), start)
+                checker.Expr(last, root.Scope, None) |> ignore
+                entered.All
+        { Units = ordered
+          Algebra = algebra
+          Scope = root.Scope
+          Resolve = root.Linked.Resolve
+          Faults = faults
+          Unused = unused }
 
-/// Parses, expands, and checks a program.
-let check (outer: Source list) (sources: Source list) : Checked = build outer [] sources |> complete
+    /// Generates the assembly of the program that was analyzed last, which has no errors.
+    member _.Emit(name: string, configuration: Configuration, sources: Source list, program: Program) : byte[] =
+        let reached =
+            set [ for assembly, noted in macros do
+                      if noted.Length > 0 then
+                          let notes = nonNull ((nonNull (assembly.GetType "$Shapes")).GetField "Notes")
+                          for place, hasRun in Array.zip noted (nonNull (notes.GetValue null) :?> bool[]) do
+                              if hasRun then place ]
+        let statements = [ for unit in program.Units do yield! unit.Statements ]
+        emit name configuration (paths (withStandard sources)) covered reached foundation statements last |> fst
+
+    /// The languages of the regions of a program, each with its region.
+    member _.Regions(sources: Source list) : Region list =
+        [ for _, regions in (load (fun _ -> Faults()) sources).Modules do yield! regions ]
+
+/// Checks a program. The exception has all of its errors.
+let check (outer: Source list) (sources: Source list) : Program =
+    let program = Session(outer, [], false).Analyze sources
+    if program.Errors.IsEmpty then program else raise (CompileErrors program.Errors)
 
 /// Compiles a program to an assembly image.
 let compile (configuration: Configuration) (name: string) (outer: Source list) (sources: Source list) : byte[] =
-    let covered = covered configuration sources
-    build outer covered sources |> complete |> emit name configuration (withStandard sources) covered |> fst
+    let session = Session(outer, covered configuration sources, false)
+    let program = session.Analyze sources
+    if not program.Errors.IsEmpty then raise (CompileErrors program.Errors)
+    session.Emit(name, configuration, sources, program)
 
-/// Returns each top-level name of the program with its type, in order of definition. A name in a module has the
-/// module path.
-/// The types of the top-level names, and the names that are never used, which do not keep the types from being known.
-let types (sources: Source list) : (string * string) list * (string * string * Pos) list =
-    let result = build [] [] sources
-    let listed (source: Source) =
-        Project.packageOf source.Module <> "std" || Project.packageOf sources.Head.Module = "std"
-    let qualify (name: string) =
-        match name.Split '~' with
-        | [| n |] -> Some n
-        // The modules of the program come first. Those of the standard library are listed only when it is the program.
-        | [| n; number |] when int number < sources.Length && listed sources[int number] ->
-            Some $"{sources[int number].Module}.{n}"
-        | _ -> None
-    [ for pair in result.Scope.Names do
-          match qualify pair.Key with
-          | Some name -> yield name, Modules.display (result.Algebra.Show pair.Value)
-          | None -> () ],
-    result.Unused
+/// Returns each top-level name of a program with its type, in the order of the text. A name in a module has the module
+/// path. 'package' is that of the program.
+let types (package: string) (program: Program) : (string * string) list =
+    [ for unit in program.Units do
+          let path = unit.Module.Module
+          if Project.packageOf path = package then
+              for statement in unit.Statements do
+                  let names =
+                      match statement with
+                      | Let(_, pattern, _) -> Ast.patNames pattern
+                      | TypeDef(_, name, _, _) when Ast.isNominal name -> [ name ]
+                      | _ -> []
+                  for name in names do
+                      let shown = Modules.display name
+                      yield
+                          (if path = "" then shown else $"{path}.{shown}"),
+                          Modules.display (program.Algebra.Show unit.Scope.Names[name]) ]
 
 /// The shared frameworks that the regions of a program use in addition to .NET, without compiling the program. A
 /// build needs them before it compiles.
 let frameworks (sources: Source list) : string list =
-    let loaded = loadModules sources
-    let modules = loaded.Written @ [ for m in loaded.Library -> m.Source ]
-    [ for m in modules do
-          for region in snd loaded.Files[m.Module] do
-              match Languages.Find region.Language with
-              | Some language -> yield! language.Frameworks region
-              | None -> () ]
+    [ for region in Session([], [], false).Regions sources do
+          match Languages.Find region.Language with
+          | Some language -> yield! language.Frameworks region
+          | None -> () ]
     |> List.distinct
 
 /// Writes the generated assemblies that a program references, directly or through one another. Returns the shared

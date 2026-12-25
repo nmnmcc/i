@@ -68,7 +68,6 @@ Run the tests with `dotnet test`. They include those of the packages, which `i t
 - A call of a function value, or of a function that can wait, costs more than a plain .NET call.
 - Dependencies between packages are directories on the same computer.
 - Unions do not cross to .NET.
-- The compiler stops at the first error.
 
 ## License
 

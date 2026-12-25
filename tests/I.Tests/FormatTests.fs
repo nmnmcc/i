@@ -292,7 +292,7 @@ let ``The layout does not depend on the spaces of the author`` (file: string) =
 [<Fact>]
 let ``Every example of the specification can be formatted`` () =
     let formatted =
-        [ for source in ExampleTests.allSources () do
+        [ for source in List.concat (ExampleTests.programs ()) do
             try
                 let once = format source.Text
                 Assert.Equal(once, format once)

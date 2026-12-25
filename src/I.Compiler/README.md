@@ -5,7 +5,7 @@
 | [`Syntax.fs`](Syntax.fs) | the syntax tree and diagnostics |
 | [`Parser.fs`](Parser.fs) | text to syntax tree |
 | [`Unused.fs`](Unused.fs) | names that are bound, imported, or defined and never used |
-| [`Modules.fs`](Modules.fs) | linking modules into one block |
+| [`Modules.fs`](Modules.fs) | the names of a module, and the order of modules |
 | [`Project.fs`](Project.fs) | reading `i.toml` |
 | [`Language.fs`](Language.fs) | foreign regions and the interface of their languages |
 | [`Format.fs`](Format.fs) | the [one layout](../I.Cli/README.md#layout) of source text |
@@ -282,10 +282,23 @@ to delegates, and nominal set types to the classes that [`Records.fs`](Records.f
 
 ## The pipeline
 
-[`Compiler.fs`](Compiler.fs) joins the stages. One idea there is worth stealing: the standard library is not special.
+[`Compiler.fs`](Compiler.fs) joins the stages, one module at a time, each after those that it imports:
+
+```
+parse -> link -> compile the regions -> expand -> check
+```
+
+The result is a `Unit`: the statements of the module, their types, and its errors. It never changes. A `Session` keeps
+the units, and analyzes a module again only if its text is another, or a module that it imports has a new unit.
+
+Linking gives every top-level definition a name that is unique in the program: `area` of the module `drawing/shapes`
+becomes `area~drawing/shapes`, which no source can write. Then all modules can share one scope and one block. Generating
+code starts when no module has an error.
+
+One idea is worth stealing: the standard library is not special.
 It is a project in [`pkgs/std`](../../pkgs/std) with an `i.toml` file, which the compiler loads as it loads yours.
-Every package depends on it, and `i check pkgs/std` checks it by the rules that every package follows. The linker joins
-its modules with yours:
+Every package depends on it, and `i check pkgs/std` checks it by the rules that every package follows. Its modules join
+yours:
 
 ```
 { predefined; { modules of the library; your modules; run(main) } }
@@ -300,3 +313,16 @@ items that the module mentions, and then [`Modules.prune`](Modules.fs) leaves ou
 nothing reaches, with the regions that only those functions use. So a program pays for what it uses:
 `print("hello")` compiles two regions, the one that runs `main` and the one behind `raise`. Each region is compiled
 once and cached.
+
+### All errors, and only errors
+
+A compiler that stops at its first error needs one run for each mistake. One that goes on without care reports, for each
+mistake, everything that depends on it. Two rules avoid both:
+
+- `Faults` collects the errors. A stage reports an error and goes on with the next expression, statement, or definition.
+  A definition that does not parse is skipped to the line where the next one starts.
+- What has an error is of type `Never`. That is the empty set, which is a subset of every type, so nothing that uses it
+  can be wrong because of it. The algebra of types needs no special case.
+
+A name is not reported as missing if its definition was skipped, or is in a region with an error that mentions it. The
+tests hold the compiler to this: each of the rejected examples of the specification has exactly one error.

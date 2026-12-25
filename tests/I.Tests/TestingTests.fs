@@ -371,33 +371,37 @@ let ``The tests run again after each change`` () =
     child.ErrorDataReceived.Add add
     child.BeginOutputReadLine()
     child.BeginErrorReadLine()
-    /// The lines until this one, without the times.
-    let until (last: string) =
+    /// Waits for these lines, in any order, because standard output and standard error are not in step. Lines before the
+    /// last change do not count: the system can report one change of a file twice, and the second time ends the run. A
+    /// line can start with the path of the directory, which has more than one name on macOS.
+    let expect (expected: string list) =
         let mutable read = []
-        while List.tryHead read <> Some last do
+        let come (line: string) = read |> List.exists (fun (other: string) -> other.EndsWith line)
+        while not (List.forall come expected) do
             let mutable line = ""
             let more = lines.TryTake(&line, TimeSpan.FromMinutes 1.0)
-            Assert.True(more, $"There was no line '{last}' after:\n" + String.concat "\n" (List.rev read))
-            if line <> "" then read <- withoutTimes line :: read
-        List.rev read
-    let change (name: string) (text: string) =
+            let wanted = String.concat "\n" expected
+            let found = String.concat "\n" (List.rev read)
+            Assert.True(more, $"These lines did not come:\n{wanted}\nThe last ones were:\n{found}")
+            if line.StartsWith "Changed: " then read <- []
+            read <- withoutTimes line :: read
+    let change (name: string) (text: string) (expected: string list) =
         File.WriteAllText(path $"src/{name}", text)
-        until ("Changed: " + Path.Combine("src", name)) |> ignore
+        let changed = "Changed: " + Path.Combine("src", name)
+        expect [ changed ]
+        expect expected
     let waiting = "Waiting for a change."
     try
-        Assert.Equal<string list>([ "1 passed"; waiting ], until waiting)
+        expect [ "1 passed"; waiting ]
         change "a_test.i" (source "testing.equal(1, 2)")
-        Assert.Equal<string list>([ "failed tried/a_test/one"; "    Expected 2, but got 1." ], List.take 2 (until waiting))
+            [ "failed tried/a_test/one"; "    Expected 2, but got 1."; "0 passed, 1 failed"; waiting ]
         // A program with an error is not run, and the next change is awaited.
         change "a_test.i" (source "testing.equal(1, two)")
-        Assert.Contains("'two' is not defined", String.concat "\n" (until waiting))
+            [ Path.Combine("src", "a_test.i") + "(6,19): error I0310: The name 'two' is not defined."; waiting ]
         // A run that takes long does not hold up the next change.
-        change "a_test.i" (source "testing.real(() {\n\t\tprint(\"asleep\")\n\t\tclock.sleep(600000)\n\t})")
-        until "asleep" |> ignore
-        change "a_test.i" (source "testing.equal(2, 2)")
-        Assert.Equal<string list>([ "1 passed"; waiting ], until waiting)
-        change "b_test.i" (source "testing.equal(3, 3)")
-        Assert.Equal<string list>([ "2 passed"; waiting ], until waiting)
+        change "a_test.i" (source "testing.real(() {\n\t\tprint(\"asleep\")\n\t\tclock.sleep(600000)\n\t})") [ "asleep" ]
+        change "a_test.i" (source "testing.equal(2, 2)") [ "1 passed"; waiting ]
+        change "b_test.i" (source "testing.equal(3, 3)") [ "2 passed"; waiting ]
     finally
         child.Kill true
         child.WaitForExit()

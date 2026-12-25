@@ -240,8 +240,8 @@ let private formatFiles (arguments: ParseResults<FmtArguments>) =
     let format (path: string) (source: string) =
         try
             Some(Formatter.format 0 path source)
-        with CompileError(rule, message, pos) ->
-            eprintfn "%s" (Compiler.render [ Project.script path source ] rule message pos)
+        with Compiler.Rejected faults ->
+            eprintfn "%s" (Compiler.render [ Project.script path source ] faults)
             failed <- true
             None
     for path in paths do
@@ -291,14 +291,14 @@ let private publish (project: Project.Project) (intermediate: string) (output: s
         let frameworks = Compiler.frameworks project.Sources
         Publish.publish project.Name assemblies project.Packages frameworks (path (intermediate + "/native")) (path output))
 
-/// Shows the error that stops 'body'. 0: success. 1: the program has errors. 2: the command line or a file is wrong.
+/// Shows the errors that stop 'body'. 0: success. 1: the program has errors. 2: the command line or a file is wrong.
 let private guarded (sources: Project.Source list ref) (keep: string -> unit) (body: unit -> int) : int =
     try body ()
     with
-    | CompileError(rule, message, pos) ->
-        let diagnostic = Compiler.render sources.Value rule message pos
-        eprintfn "%s" diagnostic
-        keep diagnostic
+    | Compiler.Rejected faults ->
+        let diagnostics = Compiler.render sources.Value faults
+        eprintfn "%s" diagnostics
+        keep diagnostics
         1
     | :? IOException
     | :? UnauthorizedAccessException
@@ -309,9 +309,9 @@ let private guarded (sources: Project.Source list ref) (keep: string -> unit) (b
 let private execute (invocation: Invocation) : int =
     let sources = ref []
     // MSBuild keeps only the first line of a diagnostic, so the command that started it reads the file.
-    let keep (diagnostic: string) =
+    let keep (diagnostics: string) =
         match invocation.Command with
-        | Compiling(tests, _, _) -> File.WriteAllText(Build.diagnosticsFile tests ".", diagnostic + "\n")
+        | Compiling(tests, _, _) -> File.WriteAllText(Build.diagnosticsFile tests ".", diagnostics + "\n")
         | _ -> ()
     guarded sources keep (fun () ->
         Languages.Register(I.Languages.CSharp())
@@ -324,7 +324,8 @@ let private execute (invocation: Invocation) : int =
             List.iter Interop.addReference references
             match invocation.Command with
             | ShowingTypes ->
-                for n, t in fst (Compiler.types sources.Value) do printfn "%s : %s" n t
+                let package = Project.packageOf sources.Value.Head.Module
+                for n, t in Compiler.types package (Compiler.check [] sources.Value) do printfn "%s : %s" n t
             | _ -> Compiler.check [] sources.Value |> ignore
             0
         match projectDirectory invocation.Files with

@@ -7,6 +7,7 @@
     <Compile Include="Support.fs" />
     <Compile Include="ExampleTests.fs" />
     <Compile Include="FormatTests.fs" />
+    <Compile Include="MistakeTests.fs" />
     <Compile Include="ProgramTests.fs" />
     <Compile Include="TestingTests.fs" />
     <Compile Include="StandardLibraryTests.fs" />

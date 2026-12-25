@@ -4,8 +4,8 @@ Highlighting for i and for the C#, F#, and HTML regions, and a client of `i lsp`
 
 | In | Diagnostics | Completion | Hover | Go to definition |
 |---|---|---|---|---|
-| i code | first error | top-level names | types of top-level names | top-level definitions |
-| C# and F# regions | first error | yes | yes | in the region, and to the i definitions that it calls |
+| i code | all errors | top-level names | types of top-level names | top-level definitions |
+| C# and F# regions | all errors | yes | yes | in the region, and to the i definitions that it calls |
 | HTML regions | | through the HTML support of Visual Studio Code | | |
 
 The extension formats a `.i` file when you save it, in the [one layout](../../src/I.Cli/README.md#layout) of `i fmt`,

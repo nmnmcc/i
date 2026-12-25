@@ -60,10 +60,10 @@ let private sourcesOf (text: string) : Project.Source list =
         [ for name, body in modules ->
             { Path = name + ".i"; Text = body; Module = name; Packages = packages } ]
 
-/// The modules of every example, for the tests of other tools.
-let allSources () = examples |> Seq.collect (fun e -> sourcesOf e.Source) |> List.ofSeq
+/// The modules of each example, for the tests of other tools.
+let programs () = [ for e in examples -> sourcesOf e.Source ]
 
-/// Compiles the sources of every example, after a change to each of them, and returns the rule that rejected each.
+/// Compiles the sources of every example, after a change to each of them, and returns the rule that rejected each first.
 let outcomes (change: Project.Source -> Project.Source option) =
     Support.register ()
     [ for e in examples do
@@ -73,8 +73,8 @@ let outcomes (change: Project.Source -> Project.Source option) =
                   try
                       Compiler.compile Compiler.Debug "test" harness (List.map Option.get changed) |> ignore
                       None
-                  with CompileError(rule, _, _) ->
-                      Some rule
+                  with CompileErrors faults ->
+                      Some faults.Head.Rule
               yield e.Title, e.Kind.IsRejected, e.Code, rule ]
 
 [<Theory; MemberData(nameof numbers)>]
@@ -90,7 +90,7 @@ let ``An example behaves as the specification says`` (index: int, name: string) 
         let code, _, errors = if example.Source.Contains "main = " then Support.run image else (Support.evaluate image; 0, "", "")
         Assert.True((code = 0), errors)
         let result = Compiler.check harness sources
-        let checker = Check.Checker(result.Algebra, Check.Facts())
+        let checker = Check.Checker(result.Algebra, Check.Facts(), Faults())
         for m in Regex.Matches(example.Source, @"(?m)^//: (\w+) : (.*)$") do
             let written = result.Resolve(Parser.parseType (m.Groups[2].Value.TrimEnd()))
             let expected = checker.Type(written, result.Scope)
@@ -101,9 +101,13 @@ let ``An example behaves as the specification says`` (index: int, name: string) 
         Assert.NotEqual(0, code)
         Assert.Contains(message, errors)
     | Rejected ->
-        let error = Assert.Throws<CompileError>(fun () -> Compiler.compile Compiler.Debug "test" harness sources |> ignore)
+        let error = Assert.Throws<CompileErrors>(fun () -> Compiler.compile Compiler.Debug "test" harness sources |> ignore)
         match error :> exn with
-        | CompileError(rule, message, _) -> Assert.True((example.Code = rule), $"{rule}: {message}")
+        | CompileErrors [ fault ] when fault.Rule = example.Code -> ()
+        // One mistake is one error, also where other code depends on what is wrong.
+        | CompileErrors faults ->
+            let found = [ for fault in faults -> $"{fault.Rule} at {fault.Pos}: {fault.Message}" ]
+            Assert.Fail(String.concat "\n" found)
         | _ -> failwith "Unexpected exception."
 
 [<Fact>]
