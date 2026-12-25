@@ -66,6 +66,7 @@ type private TestArguments =
     | [<Unique>] Timeout of seconds: int
     | [<Unique>] Seed of number: int64
     | [<AltCommandLine("-u"); Unique>] Update
+    | [<AltCommandLine("-b"); Unique>] Bench
     | [<AltCommandLine("-r")>] Reference of assembly: string
     | [<AltCommandLine("-l")>] Language of assembly: string
     | [<Unique>] Release
@@ -79,6 +80,7 @@ type private TestArguments =
             | Verbose -> "Also report the tests that pass, and those that are skipped."
             | Json -> "Report each test as a line of JSON, for a program that reads the report."
             | Timeout _ -> "How long a test can run. The default is 60 seconds."
+            | Bench -> "Measure the benchmarks, one test at a time, as a release build."
             | Update -> "Write the snapshots with which the tests compare, in the directory 'snapshots' of the project."
             | Seed _ -> "Give the tests other random numbers than usual, so that a property is tried with other values."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
@@ -172,12 +174,15 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
                   | Some number -> $"--seed={number}"
                   | None -> ()
                   if a.Contains <@ TestArguments.Update @> then "--update"
+                  if a.Contains <@ TestArguments.Bench @> then "--bench"
                   if a.Contains <@ TestArguments.Verbose @> then "--verbose"
                   if a.Contains <@ TestArguments.Json @> then "--json" ])
           Files = a.GetResult(<@ TestArguments.Files @>, [])
           References = a.GetResults <@ TestArguments.Reference @>
           Languages = a.GetResults <@ TestArguments.Language @>
-          Configuration = if a.Contains <@ TestArguments.Release @> then Compiler.Release else Compiler.Debug
+          Configuration =
+            if a.Contains <@ TestArguments.Release @> || a.Contains <@ TestArguments.Bench @> then Compiler.Release
+            else Compiler.Debug
           Arguments = [||] }
     | Build a ->
         { Command =

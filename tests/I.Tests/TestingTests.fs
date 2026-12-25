@@ -238,6 +238,38 @@ let ``A snapshot is written when it is asked for`` () =
     finally directory.Delete true
 
 [<Fact>]
+let ``A benchmark is measured when it is asked for`` () =
+    let directory = Directory.CreateTempSubdirectory "i-test-bench-"
+    try
+        let path (name: string) = Path.Combine(directory.FullName, name)
+        Directory.CreateDirectory(path "src") |> ignore
+        File.WriteAllText(path "i.toml", "name = \"tried\"\n")
+        File.WriteAllText(
+            path "src/list_test.i",
+            "(\n\tmade,\n)\n\nmade = () {\n\ttesting.benchmark(\"1,000 numbers\", () { arrays.range(0, 1000) })\n\t\
+             testing.benchmark(\"wrong\", () { testing.equal(1, 2) })\n}\n")
+        let failed = "failed tried/list_test/made/wrong\n    Expected 2, but got 1.\n"
+        let code, output, _ = command directory.FullName []
+        Assert.Equal(1, code)
+        Assert.StartsWith("failed tried/list_test/made\n    One of its steps failed.\n" + failed, withoutTimes output)
+        Assert.EndsWith("\n1 passed, 2 failed\n", withoutTimes output)
+        // An array of 1,000 numbers takes 8 KB, and each of the numbers can take 24 bytes.
+        let code, output, _ = command directory.FullName [ "--bench" ]
+        Assert.Equal(1, code)
+        Assert.Contains("\n" + failed, withoutTimes output)
+        let time = "[0-9.]+ (ns|µs|ms|s)"
+        let line = $@"^tried/list_test/made/1,000 numbers: {time} \({time} to {time}\), ([0-9]+) bytes$"
+        let found = Text.RegularExpressions.Regex.Match(output, line, Text.RegularExpressions.RegexOptions.Multiline)
+        Assert.True(found.Success, output)
+        Assert.InRange(int found.Groups[4].Value, 8000, 50000)
+        let _, output, _ = command directory.FullName [ "--bench"; "--json" ]
+        let measured = output.Split '\n' |> Array.find (fun line -> line.Contains "1,000 numbers")
+        let result = Text.Json.JsonDocument.Parse(measured).RootElement
+        let number (name: string) = result.GetProperty(name).GetDouble()
+        Assert.True(0.0 < number "least" && number "least" <= number "nanoseconds" && number "nanoseconds" <= number "most")
+    finally directory.Delete true
+
+[<Fact>]
 let ``A package without tests says so`` () =
     let code, output, _ = command (Support.pathOf "examples/packages") []
     Assert.Equal(0, code)

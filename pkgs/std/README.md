@@ -413,6 +413,7 @@ test needs, calls the rest of the test, and releases it.
 | `each(rows, body)` | a step for each row of a table |
 | `property(schema, body)` | tries `body` with 100 values that the schema accepts, and reports the simplest that fails |
 | `snapshot(text, name)` | compares a text with the file of this name in the directory `snapshots` of the project |
+| `benchmark(name, body)` | a step that `i test --bench` measures, and that other runs call once |
 | `skip(reason)` | ends a test that cannot run here |
 | `real(body)` | runs a part with the services of the real world |
 
@@ -447,6 +448,22 @@ out is a value that the schema accepts as well. The values are the same in every
 A document or generated code is easier to review than to write. `snapshot` compares such a text with a file of the
 project and shows the lines that differ. `i test --update` writes the files, so a change of the text becomes a change
 that the version control shows.
+
+A benchmark is a step of a test, so what it needs is made before it, and it cannot stop working unnoticed: every run of
+the tests calls it once. `i test --bench` measures it. These are some of the [benchmarks](src/benchmarks_test.i) of this
+package, on an M5 Pro:
+
+```console
+$ i test --bench --filter maps_of_numbers
+std/benchmarks_test/maps_of_numbers/of_array 1,000: 993 µs (991 µs to 1.00 ms), 2149056 bytes
+std/benchmarks_test/maps_of_numbers/get of 1,000: 290 ns (289 ns to 294 ns), 496 bytes
+std/benchmarks_test/maps_of_numbers/insert into 1,000: 1.30 µs (1.29 µs to 1.48 µs), 2632 bytes
+4 passed (5.286s)
+```
+
+The first number is the median of ten rounds of about 0.1 s each, after .NET has had time to optimize the code. The
+least and the most follow, and then what one call allocates. If the least and the most are far apart, something else
+used the computer, and the median says little.
 
 Each test has a world of its own: a virtual clock that starts with the year 2000 and passes only while all tasks of the
 test wait, so that waiting for a day takes no time; random numbers that are the same in every run; files in memory, of

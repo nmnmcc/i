@@ -31,7 +31,7 @@
 	std/arrays,
 	(#Clock) = std/clock,
 	(#Console, print) = std/console,
-	(if, show) = std/core,
+	(if, show, to_int) = std/core,
 	(catch, raise) = std/failures,
 	(#Files) = std/files,
 	(#Network) = std/host,
@@ -67,6 +67,7 @@
 	each,
 	property,
 	snapshot,
+	benchmark,
 	skip,
 	real,
 	#Case,
@@ -77,6 +78,7 @@
 --- C#
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading.Tasks;
@@ -186,6 +188,39 @@ public static string Difference(string expected, string actual)
     return string.Join("\n", result);
 }
 
+// Calls 'body' again and again. The result is how long one call takes, in nanoseconds: the median, the least, and the
+// most of up to 10 rounds, and then how many bytes one call allocates.
+public static async ValueTask<double[]> Measure<T>(Func<ValueTask<T>> body)
+{
+    // A round takes about 0.1 s, so that the clock is precise enough. The rounds before the first that counts let .NET
+    // optimize the code.
+    const double Round = 1e8;
+    var start = Stopwatch.GetTimestamp();
+    var calls = 1L;
+    for (var time = await Rounded(body, 1); time < Round || Stopwatch.GetElapsedTime(start).TotalSeconds < 0.5;)
+    {
+        // As Go does: a little more than is expected to be enough, but the first rounds say little.
+        if (time < Round) calls = Math.Clamp((long)(1.2 * calls * Round / Math.Max(time, 1)), calls + 1, 100 * calls);
+        time = await Rounded(body, calls);
+    }
+    GC.Collect();
+    var times = new List<double>();
+    var bytes = GC.GetTotalAllocatedBytes(true);
+    start = Stopwatch.GetTimestamp();
+    while (times.Count < 10 && (times.Count < 3 || Stopwatch.GetElapsedTime(start).TotalSeconds < 5))
+        times.Add(await Rounded(body, calls) / calls);
+    var allocated = (double)(GC.GetTotalAllocatedBytes(true) - bytes) / (times.Count * calls);
+    times.Sort();
+    return [(times[(times.Count - 1) / 2] + times[times.Count / 2]) / 2, times[0], times[^1], Math.Round(allocated)];
+}
+
+private static async ValueTask<double> Rounded<T>(Func<ValueTask<T>> body, long calls)
+{
+    var start = Stopwatch.GetTimestamp();
+    for (var i = 0L; i < calls; i++) await body();
+    return Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+}
+
 // Whether the choices 'a' are simpler than 'b': fewer, or as many of which the first that differs is less.
 public static bool Simpler(long[] a, long[] b) =>
     a.Length < b.Length || a.Length == b.Length && a.AsSpan().SequenceCompareTo(b) < 0;
@@ -274,6 +309,8 @@ World = (
 	network = #Network,
 	// Where the random numbers of every test start.
 	seed = Int,
+	// Whether the tests run to be measured.
+	measures = Bool,
 	// The directory of the project, and whether to write its snapshots.
 	directory = String,
 	update    = Bool,
@@ -285,7 +322,11 @@ World = (
 // It tells the places in the source at which the test was.
 #Failed = (message = String, places = () -> Array[String])
 
-Outcome = #Passed | #Skipped | #Failed
+// What a benchmark has found, for one call: nanoseconds and bytes.
+#Measured = (median = Float, least = Float, most = Float, bytes = Float)
+
+End = #Passed | #Skipped | #Failed
+Outcome = End | #Measured
 
 // How a test or a step has ended, and how long it took.
 Result = (name = String, outcome = Outcome, milliseconds = Int)
@@ -334,8 +375,8 @@ property = [A, E, N](
 	silent = #Console(write = (_) { () }, write_error = (_) { () }, read_line = () { #None() }, read_all = () { "" })
 	// 'choose' makes the source of the choices, with a function that gives the value up.
 	try = (size : Int, choose : ((String) -> Never) -> #Random) -> Trial {
-		recorded((keep : (#Random) -> #Random, seen : (String) -> ()) -> Outcome {
-			observed(test.name, test.world, (_) { (_) { () } }, time.milliseconds(0), () <- (own : #Test) {
+		recorded((keep : (#Random) -> #Random, seen : (String) -> ()) -> End {
+			observed(test.name, test.world, quietly, time.milliseconds(0), () <- (own : #Test) {
 				random = keep(choose(own.skip))
 				value = samples.of(schema, size) <- (random)
 				seen(show(value))
@@ -368,10 +409,10 @@ property = [A, E, N](
 }
 
 // A run of a property: the choices that were made, the value that came of them, if one did, and how it ended.
-Trial = (choices = Array[Int], value = Option[String], outcome = Outcome)
+Trial = (choices = Array[Int], value = Option[String], outcome = End)
 
 // Runs 'body' with a function that makes a source remember its choices, and one that remembers the value.
-recorded = [N](body : ((#Random) -> #Random, (String) -> ()) <- (..N) -> Outcome) -> Trial {
+recorded = [N](body : ((#Random) -> #Random, (String) -> ()) <- (..N) -> End) -> Trial {
 	none : (made = List[Int], value = Option[String]) = (made = #Nil(), value = #None())
 	cell(none, (get : () -> (made = List[Int], value = Option[String]), _, update) {
 		keep = (source : #Random) -> #Random {
@@ -494,6 +535,41 @@ snapshot = (actual : String, name : String) <- (test : #Test, _ : #Fail[String])
 	 & (_) { raise("The text is not that of the snapshot '" <> name <> "':\n" <> difference(text, actual)) }
 }
 
+// A step that measures how long 'body' takes, and how many bytes it allocates:
+//
+//     sorting = () {
+//         numbers = random.shuffle(arrays.range(0, 1000))
+//         testing.benchmark("1000 numbers", () { arrays.sort(numbers) })
+//     }
+//
+// It does so for 'i test --bench', which runs one test at a time, as a release build. Other runs call 'body' once, so
+// that it stays correct. What 'body' returns is not used. Calling a function takes a few nanoseconds of its own.
+benchmark = [A, E, N](name : String, body : () <- (..N, #Test, #Fail[E]) -> A) <- (test : #Test) -> () {
+	full = test.name <> "/" <> name
+	finish = test.begin(full)
+	cell(arrays.of[Float](), (found : () -> Array[Float], keep, _) {
+		outcome = observed(full, test.world, quietly, time.milliseconds(0), () {
+			test.world.measures
+			|> (#True()) { keep(measure(body)) }
+			 & (#False()) {
+				_ = body()
+				()
+			 }
+		})
+		at = (index : Int) { arrays.at(found(), index) }
+		measured = outcome == #Passed() && test.world.measures
+		finish(
+			measured
+			|> (#True()) { #Measured(median = at(0), least = at(1), most = at(2), bytes = at(3)) }
+			 & (#False()) { outcome },
+		)
+		outcome |> (#Failed(..)) { test.failed() } & (_) { () }
+	})
+}
+
+// A step that no report shows.
+quietly = (_ : String) -> (Outcome) -> () { (_) { () } }
+
 // Ends the test, which has neither passed nor failed, such as one that this computer cannot run.
 skip = (reason : String) <- (test : #Test) -> Never { test.skip(reason) }
 
@@ -510,7 +586,7 @@ observed = [E, N](
 	begin : (String) -> (Outcome) -> (),
 	limit : time.#Duration,
 	body  : () <- (..N, #Test, #Fail[E]) -> (),
-) -> Outcome {
+) -> End {
 	cell(0, (steps : () -> Int, _ : (Int) -> (), update : ((Int) -> Int) -> Int) {
 		failed = () {
 			_ = update((before : Int) { before + 1 })
@@ -523,10 +599,10 @@ observed = [E, N](
 				test = #Test(name = name, begin = begin, failed = failed, skip = skip, world = world)
 				body() <- (test, #Fail(raise = exit))
 			},
-			() -> Outcome { in_steps(steps()) },
-			(reason : String) -> Outcome { #Skipped(reason = reason) },
-			(message : String, places : () -> Array[String]) -> Outcome { #Failed(message = message, places = places) },
-			() -> Outcome { too_long(limit) },
+			() -> End { in_steps(steps()) },
+			(reason : String) -> End { #Skipped(reason = reason) },
+			(message : String, places : () -> Array[String]) -> End { #Failed(message = message, places = places) },
+			() -> End { too_long(limit) },
 		)
 		finish(outcome)
 		outcome
@@ -534,17 +610,17 @@ observed = [E, N](
 }
 
 // How a test has ended whose own body returned.
-in_steps = (failed : Int) -> Outcome {
+in_steps = (failed : Int) -> End {
 	failed
 	|> (0) { #Passed() }
 	 & (1) { failure("One of its steps failed.") }
 	 & (_) { failure(show(failed) <> " of its steps failed.") }
 }
 
-too_long = (limit : time.#Duration) -> Outcome { failure("It did not end within " <> time.describe(limit) <> ".") }
+too_long = (limit : time.#Duration) -> End { failure("It did not end within " <> time.describe(limit) <> ".") }
 
 // A failure that no place in the source has caused.
-failure = (message : String) -> Outcome { #Failed(message = message, places = () -> Array[String] { arrays.of() }) }
+failure = (message : String) -> End { #Failed(message = message, places = () -> Array[String] { arrays.of() }) }
 
 // A test with its name, for 'main'.
 #Case = (name = String, run = (World, time.#Duration) -> Report)
@@ -624,7 +700,8 @@ Totals = (passed = Int, failed = Int, skipped = Int)
 //
 // '--filter=text' runs only the tests whose name contains the text, '--timeout=seconds' limits the time of each,
 // '--seed=number' gives the tests other random numbers, '--update' writes the snapshots, which are in the project at
-// '--directory=path', '--verbose' also reports the tests that pass, and '--json' reports each as a line of JSON.
+// '--directory=path', '--bench' measures the benchmarks, '--verbose' also reports the tests that pass, and '--json'
+// reports each as a line of JSON.
 main = (cases : Array[#Case]) <- (
 	console : #Console,
 	files   : #Files,
@@ -635,6 +712,7 @@ main = (cases : Array[#Case]) <- (
 	network : #Network,
 ) -> Int {
 	arguments = process.arguments()
+	measures = arrays.contains(arguments, "--bench")
 	number = (name : String, usual : Int) { option(arguments, name) |> options.bind(strings.parse_int) |> options.default_value(usual) }
 	world = (
 		console   = console,
@@ -647,6 +725,7 @@ main = (cases : Array[#Case]) <- (
 		seed      = number("--seed=", 0),
 		directory = option(arguments, "--directory=") |> options.default_value("."),
 		update    = arrays.contains(arguments, "--update"),
+		measures  = measures,
 	)
 	filter = option(arguments, "--filter=") |> options.default_value("")
 	report = arrays.contains(arguments, "--json")
@@ -658,7 +737,7 @@ main = (cases : Array[#Case]) <- (
 	chosen = arrays.filter(cases, (one : #Case) { strings.contains(one.name, filter) })
 	start = clock.ticks()
 	@if(arrays.is_empty(chosen), console.write_error("No test has a name that contains '" <> filter <> "'.\n"), ())
-	totals = all(chosen, world, time.seconds(number("--timeout=", 60)), report)
+	totals = all(chosen, world, time.seconds(number("--timeout=", @if(measures, 0, 60))), report)
 	print(summary(totals, clock.ticks() - start, arrays.contains(arguments, "--json")))
 	@if(totals.failed > 0, 1, 0)
 }
@@ -675,7 +754,7 @@ all = (
 		() {
 			tasks.map(arrays.range(0, arrays.length(cases)), (index : Int) {
 				arrays.at(ended, index).offer(arrays.at(cases, index).run(world, limit))
-			})
+			}, limit = @if(world.measures, 1, 16))
 		},
 		() {
 			none = (passed = 0, failed = 0, skipped = 0)
@@ -697,7 +776,7 @@ shown = (done : Report, before : Totals, report : (Result, String) -> String) ->
 
 counted = (before : Totals, outcome : Outcome) -> Totals {
 	outcome
-	|> (#Passed()) { (passed = before.passed + 1, failed = before.failed, skipped = before.skipped) }
+	|> (_ : #Passed | #Measured) { (passed = before.passed + 1, failed = before.failed, skipped = before.skipped) }
 	 & (#Skipped(..)) { (passed = before.passed, failed = before.failed, skipped = before.skipped + 1) }
 	 & (#Failed(..)) { (passed = before.passed, failed = before.failed + 1, skipped = before.skipped) }
 }
@@ -707,12 +786,26 @@ option = (arguments : Array[String], name : String) -> Option[String] {
 	|> options.map((argument : String) -> String { strings.skip(argument, strings.length(name)) })
 }
 
+// Three digits of a number of nanoseconds, in the unit that fits.
+in_unit = (nanoseconds : Float) -> String {
+	(value, unit) = nanoseconds
+		|> (_ ? nanoseconds < 1.0e3) { (nanoseconds, " ns") }
+		 & (_ ? nanoseconds < 1.0e6) { (nanoseconds / 1.0e3, " µs") }
+		 & (_ ? nanoseconds < 1.0e9) { (nanoseconds / 1.0e6, " ms") }
+		 & (_) { (nanoseconds / 1.0e9, " s") }
+	strings.format(value, @if(value < 10.0, 2, @if(value < 100.0, 1, 0))) <> unit
+}
+
 in_seconds = (milliseconds : Int) -> String { time.describe(time.milliseconds(milliseconds)) }
 
 as_text = (result : Result, output : String, verbose : Bool) -> String {
 	name = result.name <> " (" <> in_seconds(result.milliseconds) <> ")\n"
 	result.outcome
 	|> (#Passed()) { @if(verbose, "passed " <> name, "") }
+	 & (#Measured(median, least, most, bytes)) {
+		range = " (" <> in_unit(least) <> " to " <> in_unit(most) <> ")"
+		result.name <> ": " <> in_unit(median) <> range <> ", " <> show(to_int(bytes)) <> " bytes\n"
+	 }
 	 & (#Skipped(reason)) { @if(verbose, "skipped " <> name <> indented(reason, "    "), "") }
 	 & (#Failed(message, places)) {
 		at = arrays.map(places(), (place : String) -> String { "    at " <> place <> "\n" })
@@ -732,6 +825,10 @@ as_json = (result : Result, output : String) -> String {
 	}
 	members = result.outcome
 		|> (#Passed()) { common("passed") }
+		 & (#Measured(median, least, most, bytes)) {
+			numbers = arrays.of(("nanoseconds", median), ("least", least), ("most", most), ("bytes", bytes))
+			arrays.append(common("passed"), numbers)
+		 }
 		 & (#Skipped(reason)) { arrays.append(common("skipped"), arrays.of(("message", reason))) }
 		 & (#Failed(message, places)) {
 			arrays.append(common("failed"), arrays.of(("message", message), ("places", places()), ("output", output)))

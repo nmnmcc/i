@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+// What the library costs: 'i test pkgs/std --bench --filter benchmarks_test' measures it.
+
+(
+	std/arrays,
+	(show) = std/core,
+	std/json,
+	std/maps,
+	std/queues,
+	std/random,
+	std/schema,
+	std/strings,
+	std/tasks,
+	std/testing,
+)
+
+(
+	calls,
+	arrays_of_numbers,
+	maps_of_numbers,
+	texts,
+	documents,
+	many_tasks,
+)
+
+calls = () {
+	testing.benchmark("nothing", () { 0 })
+	testing.benchmark("fib(20), which calls itself 21,891 times", () { fib(20) })
+}
+
+fib = (n : Int) -> Int { n < 2 |> (#True()) { n } & (#False()) { fib(n - 1) + fib(n - 2) } }
+
+arrays_of_numbers = () {
+	numbers = random.shuffle(arrays.range(0, 1000))
+	testing.benchmark("map 1,000", () { arrays.map(numbers, (n) { n + 1 }) })
+	testing.benchmark("filter 1,000", () { arrays.filter(numbers, (n) { n % 2 == 0 }) })
+	testing.benchmark("fold 1,000", () { arrays.fold(numbers, 0, (sum, n) { sum + n }) })
+	testing.benchmark("sort 1,000", () { arrays.sort(numbers) })
+}
+
+maps_of_numbers = () {
+	pairs = arrays.map(random.shuffle(arrays.range(0, 1000)), (n) { (n, n) })
+	map = maps.of_array(pairs)
+	testing.benchmark("of_array 1,000", () { maps.of_array(pairs) })
+	testing.benchmark("get of 1,000", () { maps.get(map, 700) })
+	testing.benchmark("insert into 1,000", () { maps.insert(map, 700, 1) })
+}
+
+texts = () {
+	line = strings.join(arrays.map(arrays.range(0, 100), show), ",")
+	testing.benchmark("split into 100", () { strings.split(line, ",") })
+	testing.benchmark("join 100", () { strings.join(arrays.repeat("ab", 100), ",") })
+	testing.benchmark("show 100 numbers", () { show(arrays.range(0, 100)) })
+}
+
+documents = () {
+	row = @schema.of((id = schema.int, name = schema.string, tags = schema.array(schema.string)))
+	rows = arrays.init(100, (n) { (id = n, name = "name " <> show(n), tags = arrays.of("a", "b")) })
+	text = schema.stringify(schema.array(row), rows)
+	testing.benchmark("read 100 rows of JSON", () { json.parse(text) })
+	testing.benchmark("read 100 rows with a schema", () { schema.parse(schema.array(row), text) })
+	testing.benchmark("write 100 rows with a schema", () { schema.stringify(schema.array(row), rows) })
+}
+
+many_tasks = () {
+	testing.benchmark("start a task and wait for it", () { tasks.replicate(1, () { 0 }) })
+	testing.benchmark("1,000 tasks", () { tasks.map(arrays.range(0, 1000), (n) { n }, limit = 1000) })
+	testing.benchmark("a queue of 1,000 between two tasks", () {
+		queue = queues.bounded[Int](100)
+		tasks.both(
+			() { arrays.each(arrays.range(0, 1000), (n) { queue.offer(n) }) },
+			() {
+				arrays.each(arrays.range(0, 1000), (_) {
+					_ = queue.take()
+					()
+				})
+			},
+		)
+	})
+}
