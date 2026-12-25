@@ -52,6 +52,7 @@
 	max_items,
 	describe,
 	format,
+	keyword,
 	named,
 	lazy,
 	#Fields(..),
@@ -74,6 +75,7 @@
 	members,
 	omissible,
 	from_text,
+	to_text,
 	Shape,
 	#Anything(..),
 	#Boolean(..),
@@ -102,6 +104,7 @@
 	#Format(..),
 	#Default(..),
 	#Accepts(..),
+	#Keyword(..),
 )
 
 --- C#
@@ -148,10 +151,11 @@ Shape =
 #Default = (Json)
 // What a function decides, which no document can say.
 #Accepts = ((Json) -> Bool)
+#Keyword = (String, Json)
 
 Note =
 	#Description | #Minimum | #Maximum | #MinLength | #MaxLength | #Pattern | #MinItems | #MaxItems | #Format |
-	#Default | #Accepts
+	#Default | #Accepts | #Keyword
 
 // ---- Schemas ----
 
@@ -399,6 +403,10 @@ describe = [A](schema : #Schema[A], description : String) -> #Schema[A] { noted(
 // The name of a format of JSON Schema, such as "email" or "uuid", for the documentation. It checks nothing.
 format = [A](schema : #Schema[A], name : String) -> #Schema[A] { noted(schema, #Format(name)) }
 
+// Any other member of the JSON Schema of the data, such as "examples", "title", or one that a protocol defines. It checks
+// nothing.
+keyword = [A](schema : #Schema[A], name : String, value : Json) -> #Schema[A] { noted(schema, #Keyword(name, value)) }
+
 // The name of the data in documents. A nominal type has the name of its constructor. 'identity' tells apart two kinds
 // of data that have the same name, such as types of two modules; a document numbers the later one.
 named = [A](name : String, schema : #Schema[A], identity : String = name) -> #Schema[A] {
@@ -625,7 +633,7 @@ document = (shape : Shape, found : Found) -> (#Map[String, Json], Found) {
 	 & (#Lazy(later)) { document(later(), found) }
 	 & (#Noted(inner, note)) {
 		(body, more) = document(inner, found)
-		(keyword(note) |> (#Some(member)) { maps.insert(body, member.0, member.1) } & (#None()) { body }, more)
+		(documented(note) |> (#Some(member)) { maps.insert(body, member.0, member.1) } & (#None()) { body }, more)
 	 }
 }
 
@@ -685,7 +693,7 @@ case_schema = (name : String, shape : Shape, found : Found) -> (#Map[String, Jso
 }
 
 // What a document says of a note, if it can say it.
-keyword : (Note) -> Option[(String, Json)] =
+documented : (Note) -> Option[(String, Json)] =
 	  (#Description(text)) { #Some(("description", text)) }
 	& (#Minimum(bound)) { #Some(("minimum", bound)) }
 	& (#Maximum(bound)) { #Some(("maximum", bound)) }
@@ -697,6 +705,7 @@ keyword : (Note) -> Option[(String, Json)] =
 	& (#Format(name)) { #Some(("format", name)) }
 	& (#Default(value)) { #Some(("default", value)) }
 	& (#Accepts(_)) { #None() }
+	& (#Keyword(name, value)) { #Some((name, value)) }
 
 object = (..members : (String, Json)) -> #Map[String, Json] { maps.of_array(arrays.of(..members)) }
 
@@ -748,6 +757,16 @@ from_text = (shape : Shape, text : String) -> Json {
 	 & (_) {
 		catch(() { json.parse(text) }) |> (#Ok(found)) { found } & (#Error(_)) { text }
 	 }
+}
+
+// The text of the JSON of a value, which 'from_text' reads: a string is itself, a sequence has commas, and nothing is an
+// empty text.
+to_text = (value : Json) -> String {
+	value
+	|> (text : String) { text }
+	 & (items : Array[Json]) { arrays.map(items, to_text) |> strings.join(",") }
+	 & (#Null()) { "" }
+	 & (other) { json.stringify(other) }
 }
 
 integer_text = (text : String) -> Json {

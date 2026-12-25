@@ -23,22 +23,19 @@
 // does not answer.
 
 (
-	std/api,
 	std/arrays,
-	(Bytes) = std/bytes,
 	(#Console) = std/console,
 	(bound, if, not, show) = std/core,
-	std/encoding,
 	(catch, raise) = std/failures,
 	(#Http, #Request, #Response, #Socket) = std/http,
 	(#Null, Json) = std/json,
+	(#Call, #Caller, #Channel, over) = std/json_rpc/peers,
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
-	(#Queue) = std/queues,
 	(#Error, #Ok) = std/results,
 	(#About, #Failed, #Handler, #Remote, RpcError) = std/rpc,
 	data = std/schema,
-	(ensure) = std/scopes,
+	std/scopes,
 	std/states,
 	std/strings,
 	std/tasks,
@@ -56,61 +53,6 @@
 	described,
 	openrpc,
 )
-
-// ---- Messages ----
-
-// A call of a method. One without an 'id' is a notification, which nobody answers.
-#Call = (id = Option[Json], method = String, params = Option[Json])
-
-// The answer to the call with this 'id'.
-#Answer = (id = Json, message = Json)
-
-// What is neither.
-#Wrong = (id = Json)
-
-read_message = (value : Json) -> #Call | #Answer | #Wrong {
-	id = json.get(value, "id")
-	known = id |> (#None()) { #True() } & (#Some(_ : String | Int | Float | #Null)) { #True() } & (_) { #False() }
-	params = json.get(value, "params")
-	structured = params |> (#None()) { #True() } & (#Some(_ : Array[Json] | #Map[String, Json])) { #True() } & (_) { #False() }
-	own = id |> (#Some(found : String | Int | Float)) -> Json { found } & (_) -> Json { #Null() }
-	answers = options.is_some(json.get(value, "result")) || options.is_some(json.get(value, "error"))
-	@if(
-		json.get(value, "jsonrpc") == #Some("2.0") && known,
-		json.get(value, "method")
-		|> (#Some(method : String)) { @if(structured, #Call(id = id, method = method, params = params), #Wrong(id = own)) }
-		 & (_) { @if(answers && options.is_some(id), #Answer(id = own, message = value), #Wrong(id = own)) },
-		#Wrong(id = own),
-	)
-}
-
-// The messages of a text that holds JSON. An array of them is a batch.
-messages_of = (value : Json) -> Array[#Call | #Answer | #Wrong] {
-	value
-	|> (items : Array[Json]) { @if(arrays.is_empty(items), arrays.of(#Wrong(id = #Null())), arrays.map(items, read_message)) }
-	 & (one) { arrays.of(read_message(one)) }
-}
-
-is_batch = (value : Json) -> Bool { value |> (items : Array[Json]) { not(arrays.is_empty(items)) } & (_) { #False() } }
-
-call_message = (id : Int, about : #About, input : Json) -> Json {
-	base = maps.of_array(arrays.of(("jsonrpc", "2.0"), ("id", id), ("method", about.name)))
-	parameters_of(about.input, input) |> (#Some(params)) { maps.insert(base, "params", params) } & (#None()) { base }
-}
-
-notification = (method : String, params : Json) -> Json { json.object(("jsonrpc", "2.0"), ("method", method), ("params", params)) }
-
-result_message = (id : Json, result : Json) -> Json { json.object(("jsonrpc", "2.0"), ("id", id), ("result", result)) }
-
-error_message = (id : Json, code : Int, message : String, detail : Option[Json] = #None()) -> Json {
-	error = maps.of_array(arrays.of[(String, Json)](("code", code), ("message", message)))
-	written = detail |> (#Some(value)) { maps.insert(error, "data", value) } & (#None()) { error }
-	json.object(("jsonrpc", "2.0"), ("id", id), ("error", written))
-}
-
-wrong_message = (id : Json) -> Json { error_message(id, -32600, "Invalid Request") }
-
-unreadable = error_message(#Null(), -32700, "Parse error")
 
 // ---- Parameters ----
 
@@ -167,145 +109,161 @@ named = [N](handlers : Array[#Handler[(..N)]]) -> #Map[String, #Handler[(..N)]] 
 	known
 }
 
-is_subscription = [N](known : #Map[String, #Handler[(..N)]], message : #Call | #Wrong) -> Bool {
-	message
-	|> (#Call(method, ..)) {
-		maps.get(known, method) |> (#Some(handler)) { handler.about.kind == "subscription" } & (#None()) { #False() }
-	}
-	 & (_ : #Wrong) { #False() }
+// What JSON-RPC does not say about calls, and this module does.
+dialect = [N](known : #Map[String, #Handler[(..N)]]) -> peers.#Dialect {
+	peers.#Dialect(
+		cancel    = "rpc.cancel",
+		cancelled = "id",
+		belongs = (note : #Call) -> Option[Json] {
+			@if(note.method == "rpc.item", options.bind(note.params, (params : Json) { json.get(params, "id") }), #None())
+		},
+		lasts = (call : #Call) -> Bool {
+			maps.get(known, call.method)
+			|> (#Some(handler)) { handler.about.kind == "subscription" }
+			 & (#None()) { #False() }
+		},
+	)
 }
 
-// Does what a message asks for, and passes each item of a subscription to 'notify' as a message. The result is the
-// answer, which a notification does not get. One that asks for a subscription asks for nothing.
-answer_to = [N](known : #Map[String, #Handler[(..N)]], message : #Call | #Wrong, notify : (Json) -> ()) -> Option[Json] {
-	message
-	|> (#Wrong(id)) { #Some(wrong_message(id)) }
-	 & (#Call(id, method, params)) {
-		own = options.default_value(id, #Null())
-		reply = (message : Json) -> Option[Json] { @if(options.is_some(id), #Some(message), #None()) }
-		maps.get(known, method)
-		|> (#None()) { reply(error_message(own, -32601, "Method not found")) }
+// The answer to a call. Each item of a subscription is a notification. A notification that asks for a subscription asks
+// for nothing.
+answer = [N](known : #Map[String, #Handler[(..N)]]) -> { (#Call, (String, Json) -> ()) <- (..N) -> Option[Json] } {
+	(call : #Call, notify : (String, Json) -> ()) {
+		id = options.default_value(call.id, #Null())
+		maps.get(known, call.method)
+		|> (#None()) { #Some(peers.error(id, -32601, "Method not found")) }
 		 & (#Some(handler)) {
 			about = handler.about
 			streams = about.kind == "subscription"
-			@if(streams && options.is_none(id), #None(), {
-				catch(() { handler.accept(input_of(about.input, params)) })
+			@if(streams && options.is_none(call.id), #None(), {
+				catch(() { handler.accept(input_of(about.input, call.params)) })
 				|> (#Error(data.#Invalid(issues))) {
-					reply(error_message(own, -32602, "Invalid params", #Some(data.encode(issues_schema, (issues = issues)))))
+					#Some(peers.error(id, -32602, "Invalid params", #Some(data.encode(issues_schema, (issues = issues)))))
 				}
 				 & (#Ok(work)) {
 					states.cell(#Null(), (read : () -> Json, write : (Json) -> (), _ : ((Json) -> Json) -> Json) -> Option[Json] {
 						take = (item : Json) {
-							@if(streams, notify(notification("rpc.item", json.object(("id", own), ("item", item)))), write(item))
+							@if(streams, notify("rpc.item", json.object(("id", id), ("item", item))), write(item))
 						}
 						catch(() { work(take) })
-						|> (#Ok(_)) { reply(result_message(own, @if(is_nothing(about.output), #Null(), read()))) }
-						 & (#Error(#Failed(error, status, message))) { reply(error_message(own, status, message, #Some(error))) }
+						|> (#Ok(_)) { #Some(peers.result(id, @if(is_nothing(about.output), #Null(), read()))) }
+						 & (#Error(#Failed(error, status, message))) { #Some(peers.error(id, status, message, #Some(error))) }
 					})
 				 }
 			})
 		 }
-	 }
+	}
 }
 
-// The answers as one message: an array if the calls were one, and nothing if nobody waits for an answer.
-together = (answers : Array[Json], batch : Bool) -> Option[Json] {
-	arrays.is_empty(answers) |> (#True()) { #None() } & (#False()) { #Some(@if(batch, answers, arrays.at(answers, 0))) }
+// Answers the calls that arrive on a channel until the other side closes it, at most 'concurrency' at the same time. The
+// calls that have arrived by then are still answered; subscriptions end, because nobody could end them any more.
+serve = [N](handlers : Array[#Handler[(..N)]], channel : #Channel, concurrency : Int = 1024) -> () {
+	known = named(handlers)
+	peers.converse(dialect(known), answer(known), channel, concurrency, (_ : #Caller, read : () -> (), finish : () -> ()) {
+		read()
+		finish()
+	})
 }
 
-// ---- HTTP ----
+// Answers the calls on standard input, each on a line of its own, with lines on standard output, until the input ends.
+// What a handler prints would be taken for a message, so its console writes to standard error.
+stdio = [N](handlers : Array[#Handler[(..N, #Console)]], concurrency : Int = 1024) <- (console : #Console) -> () {
+	channel = peers.lines()
+	serve(handlers, channel, concurrency) <- (#Console(..console, write = console.write_error))
+}
+
+// Answers a request for a WebSocket with one on which the other side can call these procedures. What still runs when
+// the connection closes is cancelled.
+websocket = [N](handlers : Array[#Handler[(..N)]], concurrency : Int = 1024) -> #Response {
+	known = named(handlers)
+	http.websocket((socket : #Socket) {
+		peers.converse(dialect(known), answer(known), over(socket), concurrency, (_ : #Caller, read : () -> (), _ : () -> ()) {
+			read()
+		})
+	})
+}
 
 // The handler of HTTP that answers these procedures. Each request is a call or a batch, whose calls run at the same
 // time, at most 'concurrency' of them. The response is JSON, or, if there is a subscription among the calls, a stream of
 // server-sent events, each of which holds a message.
 handler = [N](handlers : Array[#Handler[(..N)]], concurrency : Int = 16) -> http.Handler[(..N)] {
 	known = named(handlers)
+	lasts = dialect(known).lasts
+	reply = answer(known)
 	(request : #Request) -> #Response {
-		answer = (value : Json) -> #Response {
-			asked = arrays.choose(messages_of(value), (message : #Call | #Answer | #Wrong) -> Option[#Call | #Wrong] {
-				message |> (#Answer(id, ..)) { #Some(#Wrong(id = id)) } & (other : #Call | #Wrong) { #Some(other) }
-			})
-			all = (notify : (Json) -> ()) -> Option[Json] {
-				tasks.map(asked, (message : #Call | #Wrong) -> Option[Json] { answer_to(known, message, notify) }, concurrency)
-				|> arrays.choose((answer : Option[Json]) -> Option[Json] { answer })
-				|> together(is_batch(value))
+		value = peers.posted(request)
+		calls = peers.read(value)
+		all = (notify : (String, Json) -> ()) -> Option[Json] {
+			one = (message : #Call | peers.#Answer | peers.#Wrong) -> Option[Json] {
+				message
+				|> (call : #Call) {
+					found = reply(call, notify)
+					@if(options.is_none(call.id), #None(), found)
+				}
+				 & (other : peers.#Answer | peers.#Wrong) { #Some(peers.error(other.id, -32600, "Invalid Request")) }
 			}
-			@if(
-				arrays.exists(asked, (message : #Call | #Wrong) -> Bool { is_subscription(known, message) }),
-				http.events((send : (String | http.#Event) -> ()) {
-					all((item : Json) { send(json.stringify(item)) })
-					|> (#Some(last)) { send(json.stringify(last)) }
-					 & (#None()) { () }
-				}),
-				all((_ : Json) { () }) |> (#Some(message)) { http.json_response(message) } & (#None()) { http.empty() },
-			)
+			tasks.map(calls, one, concurrency)
+			|> arrays.choose((answer : Option[Json]) -> Option[Json] { answer })
+			|> peers.together(peers.is_batch(value))
+		}
+		lasting = (message : #Call | peers.#Answer | peers.#Wrong) -> Bool {
+			message |> (call : #Call) { options.is_some(call.id) && lasts(call) } & (_) { #False() }
 		}
 		@if(
-			request.method != "POST",
-			http.with_header(http.text("Method Not Allowed", status = 405), "Allow", "POST"),
-			@if(
-				http.media_type(request) != "application/json",
-				http.text("The body has to be of the type application/json.", status = 415),
-				catch(() { json.parse(http.body_text(request)) })
-				|> (#Ok(value)) { answer(value) }
-				 & (#Error(_)) { http.json_response(unreadable, status = 400) },
-			),
+			arrays.exists(calls, lasting),
+			peers.streamed(all),
+			all((_ : String, _ : Json) { () }) |> (#Some(message)) { http.json_response(message) } & (#None()) { http.empty() },
 		)
 	}
 }
+
+// ---- The side that calls ----
 
 // What calls the procedures of the server at an address over HTTP.
 client = (url : String) <- (network : #Http) -> #Remote {
 	#Remote(ask = (about : #About, input : Json, take : (Json) -> ()) {
-		message = http.request(
-			"POST",
-			url,
-			body = json.stringify(call_message(1, about, input)),
-			headers = arrays.of(
-				("Content-Type", "application/json; charset=utf-8"),
-				("Accept", "application/json, text/event-stream"),
-			),
-		)
-		api.reached(() { network.receive(message, (response : #Response) { take_response(about, response, take) }) })
+		message = peers.call(1, about.name, parameters_of(about.input, input))
+		found = peers.post(url, message, item(take)) <- (network)
+		finish(about, found, take)
 	})
 }
 
-take_response = (about : #About, response : #Response, take : (Json) -> ()) -> () {
-	unknown = (text : String) { raise(rpc.#Unexpected(status = response.status, message = text)) }
-	message = (text : String) -> Json { catch(() { json.parse(text) }) |> (#Ok(found)) { found } & (#Error(_)) { unknown(text) } }
-	http.media_type(response) == "text/event-stream"
-	|> (#True()) {
-		states.cell(#False(), (ended : () -> Bool, write : (Bool) -> (), _ : ((Bool) -> Bool) -> Bool) {
-			http.each_event(response, (event : http.#Event) { @if(take_message(about, message(event.data), take), write(#True()), ()) })
-			@if(ended(), (), raise(rpc.#Unreachable(message = "The connection was lost before the end of '" <> about.name <> "'.")))
+// Runs 'body' with what calls the procedures of the other side of a channel. This side can have handlers as well, which
+// the other side can call meanwhile.
+connect = [A, N, M](
+	channel     : #Channel,
+	body        : () <- (..M, #Remote) -> A,
+	handlers    : Array[#Handler[(..N)]] = arrays.of(),
+	concurrency : Int = 1024,
+) -> A {
+	known = named(handlers)
+	talk = bound((remote : #Remote) -> A { body() <- (remote) })
+	peers.converse(dialect(known), answer(known), channel, concurrency, (caller : #Caller, read : () -> (), _ : () -> ()) -> A {
+		scopes.run(() {
+			_ = tasks.start(read)
+			talk(#Remote(ask = (about : #About, input : Json, take : (Json) -> ()) {
+				caller.request(about.name, (_ : Int) { parameters_of(about.input, input) }, item(take))
+				|> (#Some(message)) { finish(about, message, take) }
+				 & (#None()) { raise(rpc.#Unreachable(message = "The connection was closed before the end of '" <> about.name <> "'.")) }
+			}))
 		})
-	}
-	 & (#False()) {
-		text = http.body_text(response)
-		read_message(message(text))
-		|> (#Answer(message, ..)) {
-			_ = take_message(about, message, take)
-			()
-		}
-		 & (_) { unknown(text) }
-	 }
+	})
 }
 
-// Takes what the one that answers has sent, and raises an error. The result is whether it was the last message.
-take_message = (about : #About, message : Json, take : (Json) -> ()) -> Bool {
-	json.get(message, "method")
-	|> (#Some(method)) {
-		(method, json.get(message, "params"))
-		|> (("rpc.item", #Some(params))) { json.get(params, "item") |> (#Some(item)) { take(item) } & (#None()) { () } }
-		 & (_) { () }
-		#False()
+// Takes the item of a notification.
+item = (take : (Json) -> ()) -> { (#Call) -> () } {
+	(note : #Call) {
+		@if(note.method == "rpc.item", options.bind(note.params, (params : Json) { json.get(params, "item") }), #None())
+		|> (#Some(found)) { take(found) }
+		 & (#None()) { () }
 	}
-	 & (#None()) {
-		json.get(message, "error") |> (#Some(error)) { raise(refusal(error)) } & (#None()) { () }
-		result = json.get(message, "result") |> options.default_value(#Null())
-		@if(about.kind == "subscription", (), take(@if(is_nothing(about.output), json.object(), result)))
-		#True()
-	 }
+}
+
+// Takes the answer of a call, and raises an error.
+finish = (about : #About, message : Json, take : (Json) -> ()) -> () {
+	json.get(message, "error") |> (#Some(error)) { raise(refusal(error)) } & (#None()) { () }
+	result = json.get(message, "result") |> options.default_value(#Null())
+	@if(about.kind == "subscription", (), take(@if(is_nothing(about.output), json.object(), result)))
 }
 
 // The error of a message as that of a call. The codes of the protocol have a status with the same meaning.
@@ -324,271 +282,6 @@ refusal = (error : Json) -> #Failed | RpcError {
 	 & (#Some(-32700)) { rpc.#Unexpected(status = 400, message = text) }
 	 & (#Some(code : Int)) { #Failed(error = detail, status = code, message = text) }
 	 & (_) { rpc.#Unexpected(status = 500, message = text) }
-}
-
-// ---- Channels ----
-
-// What carries messages in both directions, each of which is a text without a line break. 'receive' waits for the next
-// one, and is '#None' when the other side has closed the channel. Several tasks can call 'send' at the same time.
-#Channel = (receive = () -> Option[String], send = (String) -> ())
-
-// A WebSocket as a channel.
-over = (socket : #Socket) -> #Channel {
-	#Channel(
-		receive = () -> Option[String] {
-			socket.receive()
-			|> options.map((text : String) -> String { text } & (bytes : Bytes) -> String { encoding.from_utf8_lossy(bytes) })
-		},
-		send = (text : String) { socket.send(text) },
-	)
-}
-
-// Standard input and output as a channel, with a line for each message.
-lines = () <- (console : #Console) -> #Channel {
-	#Channel(receive = console.read_line, send = (text : String) { console.write(text <> "\n") })
-}
-
-// What a channel knows of the calls that it answers: how to cancel those that run, by their ids, how many have not been
-// answered yet, not counting subscriptions, and whether the other side has closed the channel.
-Answering = (running = #Map[Json, () -> ()], left = Int, closed = Bool)
-
-// What it knows of its own calls: the next id, and where the messages for each go. Nothing arrives once 'closed'.
-Asking = (next = Int, waiting = #Map[Int, #Queue[Json]], closed = Bool)
-
-// Answers the calls that arrive on a channel until the other side closes it, at most 'concurrency' at the same time. The
-// calls that have arrived by then are still answered; subscriptions end, because nobody could end them any more.
-serve = [N](handlers : Array[#Handler[(..N)]], channel : #Channel, concurrency : Int = 1024) -> () {
-	peer(handlers, channel, concurrency, (_ : #Remote, read : () -> (), finish : () -> ()) {
-		read()
-		finish()
-	})
-}
-
-// Answers the calls on standard input, each on a line of its own, with lines on standard output, until the input ends.
-// What a handler prints would be taken for a message, so its console writes to standard error.
-stdio = [N](handlers : Array[#Handler[(..N, #Console)]], concurrency : Int = 1024) <- (console : #Console) -> () {
-	channel = lines()
-	serve(handlers, channel, concurrency) <- (#Console(..console, write = console.write_error))
-}
-
-// Answers a request for a WebSocket with one on which the other side can call these procedures. What still runs when
-// the connection closes is cancelled.
-websocket = [N](handlers : Array[#Handler[(..N)]], concurrency : Int = 1024) -> #Response {
-	http.websocket((socket : #Socket) {
-		peer(handlers, over(socket), concurrency, (_ : #Remote, read : () -> (), _ : () -> ()) { read() })
-	})
-}
-
-// Runs 'body' with what calls the procedures of the other side of a channel. This side can have handlers as well, which
-// the other side can call meanwhile.
-connect = [A, N, M](
-	channel     : #Channel,
-	body        : () <- (..M, #Remote) -> A,
-	handlers    : Array[#Handler[(..N)]] = arrays.of(),
-	concurrency : Int = 1024,
-) -> A {
-	talk = bound((remote : #Remote) -> A { body() <- (remote) })
-	peer(handlers, channel, concurrency, (remote : #Remote, read : () -> (), _ : () -> ()) -> A {
-		scopes.run(() {
-			_ = tasks.start(read)
-			talk(remote)
-		})
-	})
-}
-
-// Runs 'body' with what calls the other side, a function that reads messages until the channel is closed, and one that
-// then waits until every call has been answered. What still runs when 'body' returns is cancelled.
-peer = [A, N, M](
-	handlers    : Array[#Handler[(..N)]],
-	channel     : #Channel,
-	concurrency : Int,
-	body        : (#Remote, () -> (), () -> ()) <- (..M) -> A,
-) -> A {
-	send = (message : Json) { channel.send(json.stringify(message)) }
-	asking(send, (remote : #Remote, settle : (Json, Json) -> (), lose : () -> ()) -> A {
-		answering(named(handlers), concurrency, send, settle, (accept : (Json) -> (), finish : () -> ()) -> A {
-			read = () -> () {
-				channel.receive()
-				|> (#None()) { lose() }
-				 & (#Some(text)) {
-					catch(() { json.parse(text) }) |> (#Ok(value)) { accept(value) } & (#Error(_)) { send(unreadable) }
-					read()
-				 }
-			}
-			body(remote, read, finish)
-		})
-	})
-}
-
-// Runs 'body' with what calls the other side, a function that gives the call with an id a message, and one for when no
-// more messages arrive.
-asking = [A, N](
-	send : (Json) -> (),
-	body : (#Remote, (Json, Json) -> (), () -> ()) <- (..N) -> A,
-) -> A {
-	start : Asking = (next = 1, waiting = maps.empty(), closed = #False())
-	states.cell(start, (state : () -> Asking, _ : (Asking) -> (), change : ((Asking) -> Asking) -> Asking) -> A {
-		ask = (about : #About, input : Json, take : (Json) -> ()) {
-			arrived = queues.unbounded[Json]()
-			after = change((now : Asking) -> Asking {
-				(next = now.next + 1, waiting = maps.insert(now.waiting, now.next, arrived), closed = now.closed)
-			})
-			id = after.next - 1
-			@if(after.closed, arrived.close(), ())
-			states.cell(#False(), (ended : () -> Bool, end : (Bool) -> (), _ : ((Bool) -> Bool) -> Bool) {
-				follow = () -> () {
-					arrived.take()
-					|> (#None()) {
-						end(#True())
-						raise(rpc.#Unreachable(message = "The connection was closed before the end of '" <> about.name <> "'."))
-					}
-					 & (#Some(message)) {
-						// An answer can be an error, which is raised.
-						end(options.is_none(json.get(message, "method")))
-						@if(take_message(about, message, take), (), follow())
-					 }
-				}
-				ensure(() {
-					@if(after.closed, (), send(call_message(id, about, input)))
-					follow()
-				}, () {
-					_ = change((now : Asking) -> Asking {
-						(next = now.next, waiting = maps.remove(now.waiting, id), closed = now.closed)
-					})
-					@if(ended(), (), send(notification("rpc.cancel", json.object(("id", id)))))
-				})
-			})
-		}
-		settle = (id : Json, message : Json) {
-			id
-			|> (number : Int) {
-				maps.get(state().waiting, number) |> (#Some(arrived)) { arrived.offer(message) } & (#None()) { () }
-			}
-			 & (_) { () }
-		}
-		lose = () {
-			after = change((now : Asking) -> Asking { (next = now.next, waiting = now.waiting, closed = #True()) })
-			arrays.each(maps.values(after.waiting), (arrived : #Queue[Json]) { arrived.close() })
-		}
-		body(#Remote(ask = ask), settle, lose)
-	})
-}
-
-// Runs 'body' with a function that takes whatever arrives, and one that waits until every call has been answered.
-answering = [A, N, M](
-	known       : #Map[String, #Handler[(..N)]],
-	concurrency : Int,
-	send        : (Json) -> (),
-	settle      : (Json, Json) -> (),
-	body        : ((Json) -> (), () -> ()) <- (..M) -> A,
-) -> A {
-	start : Answering = (running = maps.empty(), left = 0, closed = #False())
-	// A call takes one of these places while it runs.
-	places = queues.bounded[()](concurrency)
-	quiet = queues.unbounded[()]()
-	work = bound((message : #Call | #Wrong) -> Option[Json] { answer_to(known, message, send) })
-	talk = bound((given : ((Json) -> (), () -> ())) -> A { body(given.0, given.1) })
-	states.cell(start, (state : () -> Answering, _ : (Answering) -> (), change : ((Answering) -> Answering) -> Answering) -> A {
-		note = (id : Option[Json], alter : (#Map[Json, () -> ()], Json) -> #Map[Json, () -> ()]) {
-			id
-			|> (#None()) { () }
-			 & (#Some(own)) {
-				_ = change((now : Answering) -> Answering { (running = alter(now.running, own), left = now.left, closed = now.closed) })
-				()
-			 }
-		}
-		count = (by : Int, closed : Bool = #False()) -> Answering {
-			change((now : Answering) -> Answering { (running = now.running, left = now.left + by, closed = now.closed || closed) })
-		}
-		// Starts what a message asks for. The result waits for the answer.
-		begin = (message : #Call | #Wrong) {
-			streams = is_subscription(known, message)
-			running = state().running
-			(id, taken) = message
-				|> (#Wrong(id)) { (#Some(id), #False()) }
-				 & (#Call(id, ..)) { (id, id |> (#Some(own)) { maps.contains_key(running, own) } & (#None()) { #False() }) }
-			own = options.default_value(id, #Null())
-			@if(
-				taken,
-				// The answer would be taken for that of the other call.
-				() -> Option[Json] { #Some(wrong_message(#Null())) },
-				@if(
-					streams && maps.size(running) >= concurrency,
-					() -> Option[Json] { #Some(error_message(own, 503, "Too many calls run at the same time.")) },
-					{
-						// A subscription can last, and does not keep others waiting.
-						@if(streams, (), places.offer(()))
-						task = tasks.start(() { work(message) })
-						note(id, (running : #Map[Json, () -> ()], id : Json) { maps.insert(running, id, task.cancel) })
-						() -> Option[Json] {
-							ended = task.await()
-							@if(streams, (), {
-								_ = places.take()
-								()
-							})
-							note(id, (running : #Map[Json, () -> ()], id : Json) { maps.remove(running, id) })
-							ended |> (#Ok(answer)) { answer } & (_) { #None() }
-						}
-					},
-				),
-			)
-		}
-		// Notifications of the protocol itself are for calls that run.
-		is_for_us = (message : #Call | #Answer | #Wrong) -> Option[#Call | #Wrong] {
-			message
-			|> (#Answer(id, message)) {
-				settle(id, message)
-				#None()
-			}
-			 & (#Call(method = "rpc.item", params, ..)) {
-				id = options.bind(params, (found : Json) { json.get(found, "id") }) |> options.default_value(#Null())
-				settle(id, notification("rpc.item", options.default_value(params, #Null())))
-				#None()
-			 }
-			 & (#Call(method = "rpc.cancel", params, ..)) {
-				id = options.bind(params, (found : Json) { json.get(found, "id") }) |> options.default_value(#Null())
-				maps.get(state().running, id)
-				|> (#Some(cancel)) {
-					// It returns when the call has cleaned up, which others do not wait for.
-					_ = tasks.start(cancel)
-					()
-				}
-				 & (#None()) { () }
-				#None()
-			 }
-			 & (other : #Call | #Wrong) { #Some(other) }
-		}
-		accept = (value : Json) {
-			asked = arrays.choose(messages_of(value), is_for_us)
-			lasting = arrays.exists(asked, (message : #Call | #Wrong) -> Bool { is_subscription(known, message) })
-			@if(arrays.is_empty(asked), (), {
-				_ = count(@if(lasting, 0, 1))
-				begun = queues.unbounded[() -> Option[Json]]()
-				_ = tasks.start(() {
-					answers = queues.unbounded[Json]()
-					queues.each(begun, (finish : () -> Option[Json]) {
-						finish() |> (#Some(answer)) { answers.offer(answer) } & (#None()) { () }
-					})
-					answers.close()
-					together(queues.drain(answers), is_batch(value)) |> (#Some(message)) { send(message) } & (#None()) { () }
-					after = count(@if(lasting, 0, -1))
-					@if(after.closed, quiet.offer(()), ())
-				})
-				arrays.each(asked, (message : #Call | #Wrong) { begun.offer(begin(message)) })
-				begun.close()
-			})
-		}
-		finish = () {
-			wait = (now : Answering) -> () {
-				@if(now.left == 0, (), {
-					_ = quiet.take()
-					wait(state())
-				})
-			}
-			wait(count(0, closed = #True()))
-		}
-		scopes.run(() { talk((bound(accept), finish)) })
-	})
 }
 
 // ---- Documentation ----

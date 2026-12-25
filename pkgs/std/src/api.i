@@ -568,9 +568,9 @@ write_input = (endpoint : #Endpoint, base : String, input : Json) -> #Request {
 		|> (#Some(#Null())) { arrays.of() }
 		 & (#None()) { arrays.of() }
 		 & (#Some(items : Array[Json])) {
-			arrays.map(items, (item : Json) -> (String, String) { (member.0, as_text(item)) })
+			arrays.map(items, (item : Json) -> (String, String) { (member.0, data.to_text(item)) })
 		 }
-		 & (#Some(other)) { arrays.of((member.0, as_text(other))) }
+		 & (#Some(other)) { arrays.of((member.0, data.to_text(other))) }
 	})
 	start = @if(strings.ends_with(base, "/"), base, base <> "/")
 	url = http.with_query(start <> strings.join(path, "/"), query)
@@ -598,21 +598,12 @@ write_input = (endpoint : #Endpoint, base : String, input : Json) -> #Request {
 // A member as a part of a path. No encoding keeps some texts from leading to another address, such as that of all books
 // instead of one.
 path_text = (written : #Map[String, Json], name : String) -> String {
-	text = maps.get(written, name) |> (#Some(value)) { as_text(value) } & (#None()) { "" }
+	text = maps.get(written, name) |> (#Some(value)) { data.to_text(value) } & (#None()) { "" }
 	@if(
 		arrays.contains(arrays.of("", ".", ".."), text),
 		raise(data.#Invalid(issues = arrays.of(data.#Issue(path = "$." <> name, message = "'" <> text <> "' cannot be a part of a path.")))),
 		encoding.to_url(text),
 	)
-}
-
-// The text of a value in a path or in a query.
-as_text = (value : Json) -> String {
-	value
-	|> (text : String) { text }
-	 & (items : Array[Json]) { arrays.map(items, as_text) |> strings.join(",") }
-	 & (#Null()) { "" }
-	 & (other) { json.stringify(other) }
 }
 
 // ---- Documentation ----

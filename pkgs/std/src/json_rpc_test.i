@@ -9,6 +9,7 @@
 	std/http,
 	std/json,
 	std/json_rpc,
+	std/json_rpc/peers,
 	(#None, #Some) = std/options,
 	std/protocols,
 	std/queues,
@@ -35,6 +36,7 @@
 	what_a_handler_prints_is_no_message,
 	a_call_is_cancelled_by_its_id,
 	an_id_belongs_to_one_call_at_a_time,
+	subscriptions_have_a_limit,
 	a_closed_channel_ends_the_calls,
 	a_request_has_to_be_json,
 	a_document_describes_the_methods,
@@ -42,23 +44,9 @@
 
 address = "http://library/rpc"
 
-// Two ends of a channel in memory.
-pair = () {
-	there = queues.unbounded[String]()
-	back = queues.unbounded[String]()
-	(
-		json_rpc.#Channel(receive = back.take, send = there.offer),
-		json_rpc.#Channel(receive = there.take, send = back.offer),
-		() {
-			there.close()
-			back.close()
-		},
-	)
-}
-
 // Runs 'body' with one end of a channel, on whose other end these handlers answer.
 joined = [A, N, M](handlers : Array[rpc.#Handler[(..N)]], body : (json_rpc.#Channel) <- (..M) -> A) -> A {
-	(near, far, close) = pair()
+	(near, far, close) = peers.pair()
 	(_, result) = tasks.both(() { json_rpc.serve(handlers, far) }, () { ensure(() { body(near) }, close) })
 	result
 }
@@ -217,11 +205,19 @@ an_error_of_another_server_is_understood = () {
 
 both_sides_can_call = () {
 	name = rpc.query("name", schema.nothing, schema.string)
-	(near, far, close) = pair()
+	(near, far, close) = peers.pair()
 	named = (own : String) { arrays.of(rpc.handle(name, (_) { own })) }
+	// A side that leaves answers no more, so each stays until the other has its answer.
+	(one, other) = (queues.unbounded[()](), queues.unbounded[()]())
+	asked = (mine : queues.#Queue[()], theirs : queues.#Queue[()]) {
+		found = rpc.call(name, ())
+		mine.offer(())
+		_ = theirs.take()
+		found
+	}
 	(first, second) = tasks.both(
-		() { json_rpc.connect(near, () { rpc.call(name, ()) }, named("near")) },
-		() { json_rpc.connect(far, () { rpc.call(name, ()) }, named("far")) },
+		() { json_rpc.connect(near, () { asked(one, other) }, named("near")) },
+		() { json_rpc.connect(far, () { asked(other, one) }, named("far")) },
 	)
 	close()
 	testing.equal((first, second), ("far", "near"))
@@ -302,8 +298,37 @@ an_id_belongs_to_one_call_at_a_time = () {
 	})
 }
 
+subscriptions_have_a_limit = () {
+	ticks = rpc.subscription("ticks", schema.nothing, schema.int)
+	(near, far, close) = peers.pair()
+	started = queues.unbounded[()]()
+	handler = rpc.publish(ticks, (_, publish) {
+		publish(1)
+		_ = queues.unbounded[()]().take()
+		()
+	})
+	_ = tasks.both(
+		() { json_rpc.serve(arrays.of(handler), far, concurrency = 1) },
+		() {
+			json_rpc.connect(near, () {
+				scopes.run(() {
+					first = tasks.start(() { testing.raises(() { rpc.subscribe(ticks, (), (_) { started.offer(()) }) }) })
+					_ = started.take()
+					testing.equal(
+						testing.raises(() { rpc.subscribe(ticks, (), (_) { () }) }),
+						rpc.#Unexpected(status = 503, message = "Too many calls run at the same time."),
+					)
+					first.cancel()
+				})
+			})
+			close()
+		},
+	)
+	()
+}
+
 a_closed_channel_ends_the_calls = () {
-	(near, _, close) = pair()
+	(near, _, close) = peers.pair()
 	lost = rpc.#Unreachable(message = "The connection was closed before the end of 'sum'.")
 	json_rpc.connect(near, () {
 		raised = tasks.both(
