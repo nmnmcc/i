@@ -7,7 +7,7 @@
 (
 	(visit) = notes/client,
 	(endpoints, features) = notes/contract,
-	(handlers, in_memory) = notes/service,
+	(handlers, in_memory, links) = notes/service,
 	mcp_client = std/mcp/client,
 )
 
@@ -15,11 +15,13 @@
 application = () {
 	rest = api.described("Notes", "1.0", handlers(), endpoints)
 	calls = json_rpc.handler(json_rpc.described("Notes", "1.0", handlers()))
+	graph = graphql.handler(handlers(), links())
 	tools = mcp.handler(model_context())
 	(request : #Request) {
 		http.path(request)
 		|> ("/rpc") { calls(request) }
 		 & ("/socket") { json_rpc.websocket(handlers()) }
+		 & ("/graphql") { graph(request) }
 		 & ("/mcp") { tools(request) }
 		 & (_) { rest(request) }
 	}
@@ -43,6 +45,8 @@ demonstrate = () {
 	show_visit("JSON-RPC over a WebSocket", served((address) {
 		http.connect(address <> "/socket", (socket) { json_rpc.connect(json_rpc.over(socket), visit) })
 	}))
+	show_visit("GraphQL", served((address) { visit() <- (graphql.client(address <> "/graphql")) }))
+	show_visit("GraphQL over a WebSocket", served((address) { graphql.connect(address <> "/graphql", visit) }))
 	show_visit("Model Context Protocol", served((address) {
 		connection = mcp_client.connect(address <> "/mcp", "visitor", "1.0")
 		visit() <- (mcp_client.remote(connection, features))

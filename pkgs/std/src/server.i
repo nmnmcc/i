@@ -306,9 +306,13 @@ private static async Task<Answered> Accept(
     HttpContext context, Answered response, CancellationTokenRegistration gone, CancellationToken stopping)
 {
     if (!context.WebSockets.IsWebSocketRequest) return Plain(context.Response, 426, "Upgrade Required");
+    string protocol = null;
     for (var i = 0; i < response.Names.Length; i++)
-        context.Response.Headers.Append(response.Names[i], response.Values[i]);
-    using var socket = await context.WebSockets.AcceptWebSocketAsync();
+        if (response.Names[i].Equals("Sec-WebSocket-Protocol", StringComparison.OrdinalIgnoreCase))
+            protocol = response.Values[i];
+        else
+            context.Response.Headers.Append(response.Names[i], response.Values[i]);
+    using var socket = await context.WebSockets.AcceptWebSocketAsync(protocol);
     gone.Dispose();
     try
     {

@@ -76,6 +76,7 @@
 	plain,
 	members,
 	omissible,
+	shape_name,
 	from_text,
 	to_text,
 	Shape,
@@ -807,6 +808,11 @@ plain = (shape : Shape) -> Shape {
 	|> (#Named(_, _, inner)) { plain(inner) }
 	 & (#Noted(inner, _)) { plain(inner) }
 	 & (_) { shape }
+}
+
+// The name of the data, or an empty text if it has none.
+shape_name = (shape : Shape) -> String {
+	shape |> (#Named(name, _, _)) { name } & (#Noted(inner, _)) { shape_name(inner) } & (_) { "" }
 }
 
 // The members of a record, and '#None' for a shape that is not one.

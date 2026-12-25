@@ -3,13 +3,14 @@
 // Answers the procedures of the contract.
 
 (
-	(#NoSuchNote, #Note, add_note, find_note, follow_notes, search_notes) = notes/contract,
+	(#NoSuchNote, #Note, add_note, find_note, follow_notes, note, search_notes) = notes/contract,
 )
 
 (
 	#Notes(..),
 	in_memory,
 	handlers,
+	links,
 )
 
 // Where the notes are. Their numbers grow, and 'added' tells of each new one.
@@ -43,6 +44,7 @@ in_memory = [A, N](body : () <- (..N, #Notes) -> A) -> A {
 	})
 }
 
+// Whether a note has all of the words.
 contains = (note : #Note, words : Array[String]) {
 	text = strings.to_lower(note.title <> " " <> note.text)
 	arrays.forall(words, (word : String) -> Bool { strings.contains(text, word) })
@@ -70,4 +72,16 @@ handlers = () <- (notes : #Notes) {
 			})
 		}),
 	)
+}
+
+// What GraphQL adds to a note: the others that have a word of its title. It is asked once for all notes of an answer, so
+// a place that is slow to reach would be reached once.
+links = () <- (notes : #Notes) {
+	arrays.of(graphql.link(note, "related", schema.nothing, schema.array(note), (these, _) {
+		all = notes.all()
+		arrays.map(these, (this) {
+			words = strings.words(strings.to_lower(this.title))
+			arrays.filter(all, (other) { other.id != this.id && arrays.exists(words, (word) { contains(other, arrays.of(word)) }) })
+		})
+	}, summary = "The other notes that have a word of its title"))
 }

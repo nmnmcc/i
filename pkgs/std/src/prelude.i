@@ -15,6 +15,7 @@
 	std/encoding,
 	(catch, or_panic, raise) = std/failures,
 	(#Files) = std/files,
+	std/graphql,
 	std/hashes,
 	(#Network) = std/host,
 	(#Http, #Request, #Response) = std/http,

@@ -187,7 +187,7 @@ by_status = [E](errors : #Errors[E]) -> Array[(Int, data.Shape)] {
 				(code, data.#Union(arrays.filter(cases, (entry : (String, data.Shape)) -> Bool { status(entry) == code })))
 			})
 		}
-		 & (_) { arrays.of((status_of(errors, shape_name(described.shape)), described.shape)) }
+		 & (_) { arrays.of((status_of(errors, data.shape_name(described.shape)), described.shape)) }
 	 }
 }
 
@@ -202,16 +202,9 @@ case_name = (written : Json, shape : data.Shape) -> String {
 	written
 	|> (name : String) { name }
 	 & (fields : #Map[String, Json]) {
-		maps.get(fields, "$type") |> (#Some(name : String)) { name } & (_) { shape_name(shape) }
+		maps.get(fields, "$type") |> (#Some(name : String)) { name } & (_) { data.shape_name(shape) }
 	 }
-	 & (_) { shape_name(shape) }
-}
-
-shape_name = (shape : data.Shape) -> String {
-	shape
-	|> (data.#Named(name, _, _)) { name }
-	 & (data.#Noted(inner, _)) { shape_name(inner) }
-	 & (_) { "" }
+	 & (_) { data.shape_name(shape) }
 }
 
 // ---- The side that answers ----

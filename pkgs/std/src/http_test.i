@@ -10,7 +10,7 @@
 	std/encoding,
 	(raise) = std/failures,
 	std/http,
-	(#None, #Some) = std/options,
+	(#None, #Some, Option) = std/options,
 	std/schema,
 	std/testing,
 )
@@ -19,6 +19,7 @@
 	an_address_has_parts,
 	parameters_are_added_to_an_address,
 	headers_are_found_in_any_capitals,
+	a_request_prefers_a_type,
 	a_body_is_a_text_or_bytes,
 	a_content_type_says_what_is_text,
 	responses_have_a_content_type,
@@ -67,6 +68,24 @@ parameters_are_added_to_an_address = () {
 	testing.equal(http.with_query("/a#top?", arrays.of(("x", "1"))), "/a?x=1#top?")
 	testing.equal(http.with_query("/a", arrays.of()), "/a")
 	testing.equal(http.queries(get(http.with_query("/a?q=0", added)), "q"), arrays.of("0", "a b&é", ""))
+}
+
+a_request_prefers_a_type = () {
+	rows : Array[(Array[(String, String)], Option[String])] = arrays.of(
+		(arrays.of(), #Some("application/json")),
+		(arrays.of(("Accept", "*/*")), #Some("application/json")),
+		(arrays.of(("Accept", "text/event-stream")), #Some("text/event-stream")),
+		(arrays.of(("Accept", "text/*, application/json;q=0.5")), #Some("text/event-stream")),
+		(arrays.of(("Accept", "Application/JSON ; q=0.9, text/event-stream; charset=utf-8; q=0.8")), #Some("application/json")),
+		(arrays.of(("Accept", "*/*;q=0.1, application/json;q=0")), #Some("text/event-stream")),
+		(arrays.of(("Accept", "text/html, image/*")), #None()),
+		(arrays.of(("Accept", "")), #None()),
+		(arrays.of(("Accept", "text/html"), ("accept", "text/event-stream")), #Some("text/event-stream")),
+	)
+	testing.each(rows, ((headers, kind)) {
+		request = http.request("GET", "/", headers = headers)
+		testing.equal(http.preferred(request, arrays.of("application/json", "text/event-stream")), kind)
+	})
 }
 
 headers_are_found_in_any_capitals = () {

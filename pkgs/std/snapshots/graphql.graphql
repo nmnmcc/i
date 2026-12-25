@@ -1,0 +1,115 @@
+type Query {
+	"""
+	Finds a book by its number.
+
+	Errors: NoSuchBook (404), Lent (409).
+	"""
+	findBook(id: Long!): Book
+	listBooks(first: Long = 10, size: ListBooksSize): [Book!]!
+	figures: [Figure!]!
+	area(value: FigureInput!): Float!
+	paint(color: Color!, at: PaintAtInput!, notes: JSON!, any: JSON): Paint!
+	findShelf(value: Long!): Shelf!
+}
+
+type Mutation {
+	addBook(title: String!): Book!
+	burnBook(value: Long!): JSON!
+}
+
+type Subscription {
+	"""Errors: NoSuchBook (404), Lent (409)."""
+	newBooks(count: Long!): Book
+}
+
+"""
+Someone who has written a "book"
+"""
+type Author {
+	id: Int!
+	name: String!
+	books(first: Long = 10): [Book!]!
+}
+
+type Book {
+	id: Long!
+	"""As on the cover."""
+	title: String!
+	authorId: Long!
+	publishedAt: Long
+	size: BookSize!
+	"""Who has written it."""
+	author: Author!
+}
+
+enum BookSize {
+	small
+	large
+}
+
+type Circle {
+	radius: Float!
+}
+
+input CircleInput {
+	radius: Float!
+}
+
+enum Color {
+	Red
+	Green
+}
+
+union Figure = Circle | Square | Nothing
+
+input FigureInput @oneOf {
+	circle: CircleInput
+	square: SquareInput
+	nothing: Boolean
+}
+
+"""Any data, as JSON writes it."""
+scalar JSON @specifiedBy(url: "https://www.rfc-editor.org/rfc/rfc8259")
+
+enum ListBooksSize {
+	small
+	large
+}
+
+"""A whole number with 64 bits."""
+scalar Long @specifiedBy(url: "https://www.rfc-editor.org/rfc/rfc8259#section-6")
+
+type Nothing {
+	"""Nothing. A type needs a field."""
+	_: Boolean
+}
+
+type Paint {
+	color: Color!
+	at: PaintAt!
+	notes: JSON!
+	any: JSON
+}
+
+type PaintAt {
+	_0: Long!
+	_1: String!
+}
+
+input PaintAtInput {
+	_0: Long!
+	_1: String!
+}
+
+type Shelf {
+	name: String!
+	shelves: [Shelf!]!
+}
+
+type Square {
+	side: Float!
+}
+
+input SquareInput {
+	side: Float!
+}

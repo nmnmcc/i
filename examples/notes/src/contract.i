@@ -7,6 +7,7 @@
 (
 	#Note(..),
 	#NoSuchNote(..),
+	note,
 	add_note,
 	find_note,
 	search_notes,

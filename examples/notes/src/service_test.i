@@ -4,13 +4,14 @@
 
 (
 	(#NoSuchNote, #Note, add_note, find_note, follow_notes, search_notes) = notes/contract,
-	(#Notes, handlers, in_memory) = notes/service,
+	(#Notes, handlers, in_memory, links) = notes/service,
 )
 
 (
 	a_note_is_found_by_its_number,
 	a_note_is_found_by_its_words,
 	who_follows_hears_of_old_and_new_notes,
+	a_note_leads_to_related_ones,
 )
 
 // Runs 'body' as a client of a service with these notes.
@@ -50,5 +51,22 @@ who_follows_hears_of_old_and_new_notes = () {
 			_ = rpc.call(add_note, (title = "Soup", text = ""))
 			testing.equal(heard.take(), #Some("Soup"))
 		})
+	})
+}
+
+// A link is there only for clients of GraphQL, so this one asks with a document.
+a_note_leads_to_related_ones = () {
+	titled = schema.array(@schema.of((title = schema.string)))
+	related = rpc.query("related", schema.nothing, @schema.of((search_notes = schema.array(@schema.of((title = schema.string, related = titled))))))
+	document = graphql.operation(related, "{ searchNotes { title related { title } } }")
+	visited(arrays.of("Onion soup", "Bread", "Soup of the day"), () {
+		found = http.fixed(graphql.handler(handlers(), links()), () {
+			rpc.call(related, ()) <- (graphql.client("http://notes/graphql", arrays.of(document)))
+		})
+		testing.equal(found.search_notes, arrays.of(
+			(title = "Onion soup", related = arrays.of((title = "Soup of the day"))),
+			(title = "Bread", related = arrays.of()),
+			(title = "Soup of the day", related = arrays.of((title = "Onion soup"))),
+		))
 	})
 }

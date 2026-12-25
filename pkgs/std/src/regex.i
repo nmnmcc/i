@@ -27,7 +27,6 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -57,8 +56,12 @@ private static Regex Compile(string pattern)
 // An escaped character, a class of characters, or an end, so that '$' is found where it is one.
 private static readonly Regex Tokens = new(@"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\$", RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
-private static ValueTask<T> Made<T>(Match match, Func<string, long, string[], ValueTask<T>> make) =>
-    make(match.Value, match.Index, match.Groups.Cast<Group>().Skip(1).Select(group => group.Value).ToArray());
+private static ValueTask<T> Made<T>(Match match, Func<string, long, string[], ValueTask<T>> make)
+{
+    var groups = new string[match.Groups.Count - 1];
+    for (var index = 0; index < groups.Length; index++) groups[index] = match.Groups[index + 1].Value;
+    return make(match.Value, match.Index, groups);
+}
 
 // Whether the pattern matches somewhere in the text. Write '^' and '$' to match the whole text.
 public static bool IsMatch(string text, string pattern) => Of(pattern).IsMatch(text);
@@ -70,10 +73,12 @@ public static ValueTask<R> First<R>(
     return match.Success ? Made(match, found) : missing();
 }
 
-public static async ValueTask<T[]> Every<T>(string text, string pattern, Func<string, long, string[], ValueTask<T>> make)
+public static async ValueTask<T[]> Every<T>(
+    string text, string pattern, long limit, Func<string, long, string[], ValueTask<T>> make)
 {
     var made = new List<T>();
-    foreach (Match match in Of(pattern).Matches(text)) made.Add(await Made(match, make));
+    for (var match = Of(pattern).Match(text); match.Success && made.Count < limit; match = match.NextMatch())
+        made.Add(await Made(match, make));
     return made.ToArray();
 }
 
@@ -125,15 +130,15 @@ find = (text : String, pattern : String) -> Option[#Match] {
 	)
 }
 
-// The matches of the pattern that do not overlap, from left to right.
-find_all = (text : String, pattern : String) -> Array[#Match] {
-	every(text, pattern, (found : String, index : Int, groups : Array[String]) -> #Match {
+// The matches of the pattern that do not overlap, from left to right, and at most 'limit' of them.
+find_all = (text : String, pattern : String, limit : Int = 9223372036854775807) -> Array[#Match] {
+	every(text, pattern, limit, (found : String, index : Int, groups : Array[String]) -> #Match {
 		#Match(text = found, index = index, groups = groups)
 	})
 }
 
 // The text with each match replaced by what 'change' makes of it.
-replace_with = (text : String, pattern : String, change : (#Match) -> String) -> String {
+replace_with = [N](text : String, pattern : String, change : (#Match) <- (..N) -> String) -> String {
 	rewrite(text, pattern, (found : String, index : Int, groups : Array[String]) -> String {
 		change(#Match(text = found, index = index, groups = groups))
 	})

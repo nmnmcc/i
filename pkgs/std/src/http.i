@@ -100,6 +100,8 @@
 	with_query,
 	is_success,
 	media_type,
+	header_list,
+	preferred,
 	is_textual,
 	body_text,
 	body_bytes,
@@ -545,13 +547,13 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
 
 // ---- WebSockets ----
 
-// Calls 'made' with the five ways to use a connection: send a text, send bytes, receive the next message, ask whether
-// it is open, and close it.
+// Calls 'made' with the ways to use a connection: send a text, send bytes, receive the next message, ask whether it is
+// open, close it, and ask what the other side said when it closed it, whose status is 0 until then.
 public static ValueTask<R> Wrap<R>(
     WebSocket socket,
     long limit,
     Func<Func<string, ValueTask>, Func<Bytes, ValueTask>, Func<Func<string, ValueTask>, Func<Bytes, ValueTask>, ValueTask>,
-        Func<bool>, Func<ValueTask>, ValueTask<R>> made)
+        Func<bool>, Func<long, string, ValueTask>, Func<long>, Func<string>, ValueTask<R>> made)
 {
     var link = new Link(socket, limit);
     return made(
@@ -559,7 +561,22 @@ public static ValueTask<R> Wrap<R>(
         data => link.Send(data.Memory, WebSocketMessageType.Binary),
         link.Receive,
         () => socket.State == WebSocketState.Open,
-        link.Close);
+        link.Close,
+        () => (long)(socket.CloseStatus ?? 0),
+        () => socket.CloseStatusDescription ?? "");
+}
+
+// The beginning of a reason that has room in the message that closes a connection.
+public static string Brief(string reason)
+{
+    var (bytes, length) = (0, 0);
+    foreach (var rune in reason.EnumerateRunes())
+    {
+        bytes += rune.Utf8SequenceLength;
+        if (bytes > 123) break;
+        length += rune.Utf16SequenceLength;
+    }
+    return reason[..length];
 }
 
 // The connection is read from the start, one message ahead of those who receive, so that it is known at once when the
@@ -617,12 +634,12 @@ private sealed class Link
 
     // Says that nothing more will be sent, and waits a moment for the other side to say the same. What arrives until
     // then is not wanted.
-    public async ValueTask Close()
+    public async ValueTask Close(long status, string reason)
     {
         using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try
         {
-            await SendClose(WebSocketCloseStatus.NormalClosure, patience.Token);
+            await SendClose((WebSocketCloseStatus)status, reason, patience.Token);
             while (await arrived.Reader.WaitToReadAsync(patience.Token))
                 arrived.Reader.TryRead(out _);
         }
@@ -632,13 +649,13 @@ private sealed class Link
         }
     }
 
-    private async Task SendClose(WebSocketCloseStatus status, CancellationToken cancellation)
+    private async Task SendClose(WebSocketCloseStatus status, string reason, CancellationToken cancellation)
     {
         await sending.Take(cancellation).ConfigureAwait(false);
         try
         {
             if (socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
-                await socket.CloseOutputAsync(status, null, cancellation).ConfigureAwait(false);
+                await socket.CloseOutputAsync(status, reason, cancellation).ConfigureAwait(false);
         }
         finally
         {
@@ -657,12 +674,12 @@ private sealed class Link
                 var part = await socket.ReceiveAsync(buffer.AsMemory(), CancellationToken.None).ConfigureAwait(false);
                 if (part.MessageType == WebSocketMessageType.Close)
                 {
-                    await SendClose(WebSocketCloseStatus.NormalClosure, CancellationToken.None).ConfigureAwait(false);
+                    await SendClose(WebSocketCloseStatus.NormalClosure, "", CancellationToken.None).ConfigureAwait(false);
                     break;
                 }
                 if (content.Length + part.Count > limit)
                 {
-                    await SendClose(WebSocketCloseStatus.MessageTooBig, CancellationToken.None).ConfigureAwait(false);
+                    await SendClose(WebSocketCloseStatus.MessageTooBig, "", CancellationToken.None).ConfigureAwait(false);
                     break;
                 }
                 content.Write(buffer, 0, part.Count);
@@ -699,7 +716,15 @@ public static async ValueTask<R> Dial<R>(
     {
         // A header that occurs more than once is the same as one with all the values.
         foreach (var header in names.Zip(values).GroupBy(header => header.First, StringComparer.OrdinalIgnoreCase))
-            socket.Options.SetRequestHeader(header.Key, string.Join(", ", header.Select(entry => entry.Second)));
+        {
+            var value = string.Join(", ", header.Select(entry => entry.Second));
+            // .NET compares the protocols with the one that the server chooses, so it has to know them.
+            if (header.Key.Equals("Sec-WebSocket-Protocol", StringComparison.OrdinalIgnoreCase))
+                foreach (var protocol in value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+                    socket.Options.AddSubProtocol(protocol);
+            else
+                socket.Options.SetRequestHeader(header.Key, value);
+        }
         // A server that no longer answers is found out.
         socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
         socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(30);
@@ -829,7 +854,9 @@ Message = String | Bytes
 
 // A WebSocket. 'send' sends a message, which is lost if the connection has closed. 'receive' waits for the next one, and
 // is '#None' when the connection has closed. 'close' closes it; returning from the function that received the socket does
-// that, too. 'is_open' says whether a message can still be sent, so that a function that only sends knows when to stop:
+// that, too. It can say why: with a status, which is 1000 where nothing went wrong and from 4000 to 4999 for reasons of
+// your own, and with a text, of which the first 123 bytes arrive. 'closed' is what the other side said, if it has closed the connection.
+// 'is_open' says whether a message can still be sent, so that a function that only sends knows when to stop:
 //
 //     tick = (socket : http.#Socket, count : Int) {
 //         @if(socket.is_open(), {
@@ -842,7 +869,8 @@ Message = String | Bytes
 	send    = (Message) -> (),
 	receive = () -> Option[Message],
 	is_open = () -> Bool,
-	close   = () -> (),
+	close   = (status : Int = _, reason : String = _) -> (),
+	closed  = () -> Option[(Int, String)],
 )
 
 // No answer came: the name is not known, the connection was refused, or it was lost.
@@ -946,10 +974,12 @@ bytes_of =
 
 // A response that turns the connection into a WebSocket and runs 'serve' with it, with the services of the handler. The
 // connection closes when 'serve' returns. The headers of the request have been seen by then, so the handler can refuse
-// with another response first.
-websocket = [N](serve : (#Socket) <- (..N) -> ()) -> #Response {
+// with another response first. 'protocol' is what the messages mean, if the request lists what it knows in the header
+// 'Sec-WebSocket-Protocol': the one of them that this side has chosen. A browser accepts no other answer.
+websocket = [N](serve : (#Socket) <- (..N) -> (), protocol : String = "") -> #Response {
 	held = bound(serve)
-	#Response(status = 101, headers = arrays.of(), body = #Upgrade(serve = held))
+	headers = @if(protocol == "", arrays.of(), arrays.of(("Sec-WebSocket-Protocol", protocol)))
+	#Response(status = 101, headers = headers, body = #Upgrade(serve = held))
 }
 
 // Connects to the WebSocket at an address and runs 'talk' with it. The result is that of 'talk'. The connection closes
@@ -979,7 +1009,9 @@ linked = (socket : System.Net.WebSockets.WebSocket, limit : Int) -> #Socket {
 		send_bytes : (Bytes) -> (),
 		next       : ((String) -> (), (Bytes) -> ()) -> (),
 		is_open    : () -> Bool,
-		close      : () -> (),
+		close      : (Int, String) -> (),
+		status     : () -> Int,
+		reason     : () -> String,
 	) -> #Socket {
 		#Socket(
 			send = (message : Message) {
@@ -992,7 +1024,8 @@ linked = (socket : System.Net.WebSockets.WebSocket, limit : Int) -> #Socket {
 				})
 			},
 			is_open = is_open,
-			close   = close,
+			close   = (status : Int = 1000, reason : String = "") { close(allowed(status), brief(reason)) },
+			closed  = () -> Option[(Int, String)] { @if(status() == 0, #None(), #Some((status(), reason()))) },
 		)
 	})
 }
@@ -1069,6 +1102,15 @@ header =
 	  (#Request(headers, ..), name : String) { find_header(headers, name) }
 	& (#Response(headers, ..), name : String) { find_header(headers, name) }
 
+// The items of a header that is a list, such as 'Accept', in order. Such a header can occur several times.
+header_list = (message : #Request | #Response, name : String) -> Array[String] {
+	wanted = strings.to_lower(name)
+	given = message |> (#Request(headers, ..)) { headers } & (#Response(headers, ..)) { headers }
+	arrays.filter(given, (pair : (String, String)) -> Bool { strings.to_lower(pair.0) == wanted })
+	|> arrays.flat_map((pair : (String, String)) -> Array[String] { strings.split(pair.1, ",") })
+	|> arrays.map(strings.trim)
+}
+
 find_header = (headers : Array[(String, String)], name : String) -> Option[String] {
 	wanted = strings.to_lower(name)
 	arrays.find(headers, (pair : (String, String)) -> Bool { strings.to_lower(pair.0) == wanted })
@@ -1081,6 +1123,32 @@ find_header = (headers : Array[(String, String)], name : String) -> Option[Strin
 media_type = (message : #Request | #Response) -> String {
 	given = header(message, "Content-Type") |> options.default_value("")
 	arrays.at(strings.split(given, ";"), 0) |> strings.trim |> strings.to_lower
+}
+
+// The one of these types of bodies, such as "application/json", that the request would rather have as its answer, or
+// '#None' if it wants none of them. Its header 'Accept' says that, and the earlier one of two that are as good is chosen.
+preferred = (request : #Request, kinds : Array[String]) -> Option[String] {
+	given = header_list(request, "Accept")
+	wanted = arrays.map(@if(arrays.is_empty(given), arrays.of("*/*"), arrays.map(given, strings.to_lower)), (range : String) -> (String, Float) {
+		parts = arrays.map(strings.split(range, ";"), strings.trim)
+		weight = arrays.find(parts, (part : String) -> Bool { strings.starts_with(part, "q=") })
+			|> (#Some(part)) { strings.parse_float(strings.skip(part, 2)) |> options.default_value(1.0) }
+			 & (#None()) { 1.0 }
+		(arrays.at(parts, 0), weight)
+	})
+	// The range that says the most about a type counts.
+	weight_of = (kind : String) -> Float {
+		ranges = arrays.of(kind, arrays.at(strings.split(kind, "/"), 0) <> "/*", "*/*")
+		arrays.choose(ranges, (range : String) -> Option[Float] {
+			options.map(arrays.find(wanted, (entry : (String, Float)) -> Bool { entry.0 == range }), (entry : (String, Float)) -> Float { entry.1 })
+		})
+		|> arrays.first
+		|> options.default_value(0.0)
+	}
+	arrays.fold(kinds, (#None(), 0.0), (best : (Option[String], Float), kind : String) -> (Option[String], Float) {
+		weight = weight_of(kind)
+		@if(weight > best.1, (#Some(kind), weight), best)
+	}).0
 }
 
 // The message with a header in place of any that has its name.
@@ -1400,48 +1468,67 @@ meet = [A, N](serve : (#Socket) -> (), talk : (#Socket) <- (..N) -> A) -> A {
 	talking = bound(talk)
 	up = queues.unbounded[Message]()
 	down = queues.unbounded[Message]()
-	cell(#True(), (is_open : () -> Bool, _ : (Bool) -> (), update : ((Bool) -> Bool) -> Bool) -> A {
+	cell(#None(), (read : () -> Option[Closing], _ : (Option[Closing]) -> (), update : ((Option[Closing]) -> Option[Closing]) -> Option[Closing]) -> A {
 		// 'update' lets one caller at a time in, so nothing is offered to a queue that another is closing.
 		sender = (queue : #Queue[Message]) -> (Message) -> () {
 			(message : Message) {
-				_ = update((open : Bool) -> Bool {
-					@if(open, queue.offer(message), ())
-					open
+				_ = update((closing : Option[Closing]) -> Option[Closing] {
+					@if(closing == #None(), queue.offer(message), ())
+					closing
 				})
 				()
 			}
 		}
-		shut = () {
-			_ = update((open : Bool) -> Bool {
-				@if(open, {
+		shut = (closing : Closing) {
+			_ = update(
+				  (#None()) -> Option[Closing] {
 					up.close()
 					down.close()
-				}, ())
-				#False()
-			})
+					#Some(closing)
+				  }
+				& (earlier : Option[Closing]) -> Option[Closing] { earlier },
+			)
 			()
 		}
-		// What arrived before the side that closes received it is not wanted.
-		closer = (incoming : #Queue[Message]) -> () -> () {
-			() {
-				shut()
-				_ = queues.drain(incoming)
-				()
-			}
+		side = (by_server : Bool, sent : #Queue[Message], arriving : #Queue[Message]) -> #Socket {
+			#Socket(
+				send    = sender(sent),
+				receive = arriving.take,
+				is_open = () -> Bool { read() == #None() },
+				close = (status : Int = 1000, reason : String = "") {
+					shut((by_server = by_server, status = allowed(status), reason = brief(reason)))
+					// What arrived before the side that closes received it is not wanted.
+					_ = queues.drain(arriving)
+					()
+				},
+				closed = () -> Option[(Int, String)] {
+					read()
+					|> (#Some(closing) ? closing.by_server != by_server) { #Some((closing.status, closing.reason)) }
+					 & (_) { #None() }
+				},
+			)
 		}
-		server = #Socket(send = sender(down), receive = up.take, is_open = is_open, close = closer(up))
-		client = #Socket(send = sender(up), receive = down.take, is_open = is_open, close = closer(down))
+		returned = (by_server : Bool) { shut((by_server = by_server, status = 1000, reason = "")) }
 		scopes.run(() {
-			serving = tasks.start(() { ensure(() { serve(server) }, shut) })
+			serving = tasks.start(() { ensure(() { serve(side(#True(), down, up)) }, () { returned(#True()) }) })
 			// A client that has gone, for whatever reason, does not cancel what the server has left to do.
 			scopes.defer(() {
 				_ = serving.await()
 				()
 			})
-			ensure(() { talking(client) }, shut)
+			ensure(() { talking(side(#False(), up, down)) }, () { returned(#False()) })
 		})
 	})
 }
+
+// The status with which a side closes a connection. The others mean that there was none, or are not given out.
+allowed = (status : Int) -> Int {
+	is_known = status >= 1000 && status <= 1003 || status >= 1007 && status <= 1014 || status >= 3000 && status <= 4999
+	@if(is_known, status, panic("http: a connection cannot be closed with the status " <> show(status) <> "."))
+}
+
+// Which side has closed a connection, and what it said.
+Closing = (by_server = Bool, status = Int, reason = String)
 
 // The message as it arrives: a network loses the spaces around the value of a header.
 received = (#Request(method, url, headers, body)) {

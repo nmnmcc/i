@@ -8,7 +8,7 @@
 	std/arrays,
 	std/bytes,
 	(#Clock) = std/clock,
-	(show) = std/core,
+	(if, show) = std/core,
 	std/coroutines,
 	std/encoding,
 	(raise) = std/failures,
@@ -39,6 +39,8 @@
 	what_writes_a_body_can_fail,
 	messages_go_both_ways,
 	a_closed_connection_ends_the_messages,
+	a_connection_says_why_it_closes,
+	a_connection_has_a_protocol,
 	a_side_only_sends,
 	a_server_waits_for_messages_and_for_news,
 	a_wait_that_is_given_up_loses_no_message,
@@ -387,6 +389,54 @@ a_closed_connection_ends_the_messages = () {
 			coroutines.collect((yield : (http.Message) -> ()) { http.each_message(socket, yield) })
 		})
 		testing.equal(found, arrays.of("0", "1", "2"))
+	})
+}
+
+a_connection_says_why_it_closes = () {
+	heard = queues.unbounded[Option[(Int, String)]]()
+	handler = (_ : #Request) -> #Response {
+		http.websocket((socket) {
+			socket.receive()
+			|> (#Some("close")) { socket.close(4001, strings.repeat("é", 100)) }
+			 & (#Some(_)) { () }
+			 & (#None()) { heard.offer(socket.closed()) }
+		})
+	}
+	both_ways(handler, (address) {
+		reason_after = (message : String) {
+			http.connect(address, (socket) {
+				before = socket.closed()
+				socket.send(message)
+				(before, socket.receive(), socket.closed())
+			})
+		}
+		// A reason has 123 bytes at most, and its last character is a whole one.
+		testing.equal(reason_after("close"), (#None(), #None(), #Some((4001, strings.repeat("é", 61)))))
+		testing.equal(reason_after("return"), (#None(), #None(), #Some((1000, ""))))
+		http.connect(address, (socket) {
+			socket.close(reason = "enough")
+			// This side has closed it, and the other one only agrees.
+			testing.equal(socket.is_open(), #False())
+		})
+		testing.equal(soon(heard), #Some((1000, "enough")))
+		http.connect(address, (socket) {
+			testing.equal(testing.panics(() { socket.close(1006) }), "http: a connection cannot be closed with the status 1006.")
+		})
+		_ = soon(heard)
+		()
+	})
+}
+
+a_connection_has_a_protocol = () {
+	handler = (message : #Request) -> #Response {
+		known = http.header_list(message, "Sec-WebSocket-Protocol")
+		http.websocket((socket) { socket.send(strings.join(known, " ")) }, protocol = @if(arrays.contains(known, "chat.v2"), "chat.v2", ""))
+	}
+	both_ways(handler, (address) {
+		greeted = (headers : Array[(String, String)]) { http.connect(address, (socket) { socket.receive() }, headers = headers) }
+		testing.equal(greeted(arrays.of(("Sec-WebSocket-Protocol", "chat.v1, chat.v2"))), #Some("chat.v1 chat.v2"))
+		testing.equal(greeted(arrays.of(("Sec-WebSocket-Protocol", "chat.v1"), ("Sec-WebSocket-Protocol", "chat.v3"))), #Some("chat.v1 chat.v3"))
+		testing.equal(greeted(arrays.of()), #Some(""))
 	})
 }
 

@@ -237,8 +237,7 @@ Each request that is being answered is a task, and `concurrency`, 1024 unless `s
 how many handlers compute at the same time, and further requests wait. Streams and WebSockets, which stay open, no longer
 count once they have begun, so that they never keep other requests waiting. When nothing was sent on one for 15 seconds,
 or as long as `quiet` says, a comment between two events or a ping over the WebSocket keeps proxies from closing it.
-`connections`, 8192 by default, bounds what
-is open at all, below what .NET lets a program hold on macOS.
+`connections`, 8192 by default, bounds what is open at all, below what .NET lets a program hold on macOS.
 
 A client sends requests with the services that `http.online` gives it, and a test gives it `http.fixed`, which answers
 with a handler and no network:
@@ -255,7 +254,8 @@ is never sent, so that data can never add a header of its own: the request fails
 of `http.HttpError`, and a server answers with the status 500 in place of such a response.
 
 A body is a text, bytes, or parts, and `http.body_text` and `http.body_bytes` give the whole of it. A handler answers
-with bytes through `http.bytes(data, kind = "image/png")`, and `files.read_bytes` reads them.
+with bytes through `http.bytes(data, kind = "image/png")`, and `files.read_bytes` reads them. Where there are several
+types to answer with, `http.preferred(request, kinds)` is the one that the header `Accept` asks for.
 
 ### Bodies in parts
 
@@ -315,9 +315,11 @@ http.online(() {
 ```
 
 `receive` is `#None` when the connection has closed, so a loop over the messages ends by itself, and there is nothing
-else to learn about doing two things at once: `tasks.race_first` runs the loop that receives beside one that sends what other
-tasks put in a queue, and stops the second when the client leaves. A function that only sends asks `socket.is_open()`.
-`http.fixed` runs both sides in memory, so a test needs no network. A browser lets any page connect with the cookies of
+else to learn about doing two things at once: `tasks.race_first` runs the loop that receives beside one that sends what
+other tasks put in a queue, and stops the second when the client leaves. A function that only sends asks
+`socket.is_open()`. `socket.close(4000, "moved")` says why it closes the connection, and `socket.closed()` is what the
+other side said. A client that lists what it can speak in the header `Sec-WebSocket-Protocol` is answered with the one
+that the handler chooses, as in `http.websocket(serve, protocol = "chat.v2")`. `http.fixed` runs both sides in memory, so a test needs no network. A browser lets any page connect with the cookies of
 the server, so a server that trusts them checks the header `Origin`.
 
 ## Procedures
@@ -419,6 +421,72 @@ notification `rpc.item` with the `id` of the call and the `item`, and the answer
 The notification `rpc.cancel` with an `id` ends a call that its caller no longer wants. To other programs, everything
 else is plain JSON-RPC: StreamJsonRpc, the library of .NET, calls such a server and answers such a client.
 
+### GraphQL
+
+With GraphQL a client says which parts of an answer it needs, and gets several answers with one request:
+
+```
+author_of = graphql.link(book, "author", schema.nothing, author, (books, _) {
+	authors = load(arrays.map(books, (book) { book.author_id }))
+	arrays.map(books, (book) { options.get(maps.get(authors, book.author_id)) })
+})
+
+server.listen(graphql.handler(handlers(), arrays.of(author_of)), 8080)
+
+visit() <- (graphql.client("http://localhost:8080"))                         // a request for each call
+graphql.connect("http://localhost:8080", visit)                              // a WebSocket for all calls
+```
+
+A query is a field of `Query`, and in the same way a mutation and a subscription. The types follow from the schemas, and
+`graphql.document(handlers(), links)` writes them down for other tools. Names are those of GraphQL: `find_book` is
+`findBook`. The members of an input are the arguments of the field, and any other input is its argument `value`.
+
+| Schema | Type |
+|---|---|
+| `schema.int` | `Long`, with 64 bits, or `Int` if its bounds fit in 32 |
+| a nominal type, or data with `schema.named` | a type with that name; data without a name has that of its place |
+| a union | a `union`, and an `input` with `@oneOf` where it is given |
+| a union of cases without members, and `schema.one_of` for words | an `enum` |
+| a tuple | a type with the fields `_0`, `_1`, and so on |
+| `schema.dictionary` and `schema.anything` | `JSON` |
+
+What `schema.optional` and `schema.default` describe can be left out. Nothing else can be null, except the field of a
+procedure that names errors: it is null when one of them is raised, and the entry in `errors` has the name of the error,
+its status, and the error itself. What a client asks for and gives is checked before anything is done.
+
+A link adds a member to a type, which is loaded when a client asks for it. It receives all values of one place of the
+answer at once and answers for each, so a hundred books with their authors take two questions to a database, not a
+hundred and one. Links next to each other, and the queries of one request, are answered at the same time; mutations run
+one after the other.
+
+A client asks for all that the answer of a procedure can have. A type that contains itself is asked for `levels` deep.
+To call a server that has nothing to do with i, describe what you need, and write the document that asks for it:
+
+```
+viewer = rpc.query("viewer", schema.nothing, @schema.of((viewer = @schema.of((login = schema.string)))))
+documents = arrays.of(graphql.operation(viewer, "{ viewer { login } }"))
+
+found = rpc.call(viewer, ()) <- (graphql.client(url, documents))
+print(found.viewer.login)
+```
+
+Because a client decides how much it asks for, a server has limits: `levels` of fields within each other, `fields` of a
+document, and the `batch` of values for which a link loads its member at once. How long a request takes is still up to
+the procedures, so give the public only those that you would let it call that often.
+
+The language is that of the edition of September 2025. Of 200,000 random documents, most of them nearly right, the
+server judged and answered all but 47 as graphql-js 17.1 does. In 44 of these the specification asks for what the server
+does, and in 3 the document gives `false` for a case without members, which has no meaning here. Requests arrive as the
+draft of [GraphQL over HTTP](https://github.com/graphql/graphql-over-http) says, with `POST`, or with `GET` for queries.
+
+A subscription is a stream of server-sent events, or runs over a WebSocket with the protocol `graphql-transport-ws`. The
+packages `graphql-sse` and `graphql-ws` speak these in a browser. A browser cannot send headers when it opens a
+WebSocket, and handlers do not see the payload with which such a client begins, so a client that signs in with a header
+uses events. `@defer`, `@stream`, and federation are not there.
+
+A small query takes 23 µs in the server without the network, and 79 µs if its document has not come before, because the
+server remembers documents. One of 100 records with 5 members each takes 0.5 ms, as with JSON-RPC, and 0.7 ms with a link.
+
 ### Model Context Protocol
 
 `mcp` offers the same handlers to programs with a language model, over HTTP or standard input and output:
@@ -479,8 +547,8 @@ revision. Sampling, roots, and logging, which the revision advises against, have
 `mcp.question` reaches the first two. The extension for tasks, and signing in with OAuth, are not there. A call of a small
 tool takes 31 µs in the server without the network, one of the same procedure 15 µs as JSON-RPC and 6 µs with `api`.
 
-[`examples/notes`](../../examples/notes) offers one service over HTTP, all three ways of JSON-RPC, and the Model Context
-Protocol.
+[`examples/notes`](../../examples/notes) offers one service over HTTP, all three ways of JSON-RPC, both ways of GraphQL,
+and the Model Context Protocol.
 
 ### Another protocol
 
@@ -632,6 +700,7 @@ the statements that all of them have to answer in the same way.
 | [`rpc`](src/rpc.i) | procedures described once, for every protocol | `rpc.query`, `rpc.handle`, `rpc.call` |
 | [`api`](src/api.i) | procedures over HTTP: server, client, OpenAPI | `api.get`, `api.router`, `api.client` |
 | [`json_rpc`](src/json_rpc.i) | procedures as JSON-RPC: HTTP, WebSockets, standard input and output | `json_rpc.handler`, `json_rpc.stdio` |
+| [`graphql`](src/graphql.i) | procedures as GraphQL: types, links, HTTP, events, and WebSockets | `graphql.handler`, `graphql.link`, `graphql.client` |
 | [`mcp`](src/mcp.i) | procedures as tools, resources, and prompts for language models | `mcp.server`, `mcp.stdio`, `mcp.ask` |
 | [`mcp/client`](src/mcp/client.i) | the other side of the Model Context Protocol | `client.connect`, `client.tools` |
 | [`protocols`](src/protocols.i) | what a protocol has to do, as steps of a test | `protocols.verify` |
