@@ -368,20 +368,30 @@ let ``The tests run again after each change`` () =
     File.WriteAllText(path "i.toml", "name = \"tried\"\n")
     let source (body: string) = $"(\n\tone,\n)\n\none = () {{\n\t{body}\n}}\n"
     File.WriteAllText(path "src/a_test.i", source "testing.equal(1, 1)")
+    // One pipe for standard output and standard error keeps their lines in the order in which they were written.
+    let mutable reading = Unchecked.defaultof<Microsoft.Win32.SafeHandles.SafeFileHandle>
+    let mutable writing = Unchecked.defaultof<Microsoft.Win32.SafeHandles.SafeFileHandle>
+    Microsoft.Win32.SafeHandles.SafeFileHandle.CreateAnonymousPipe(&reading, &writing)
+    let reading, writing = reading, writing
     let start =
         Diagnostics.ProcessStartInfo(
             "dotnet", [ Path.Combine(AppContext.BaseDirectory, "i.dll"); "test"; "--watch" ],
-            WorkingDirectory = directory.FullName, RedirectStandardOutput = true, RedirectStandardError = true)
+            WorkingDirectory = directory.FullName, StandardOutputHandle = writing, StandardErrorHandle = writing)
     use child = nonNull (Diagnostics.Process.Start start)
+    // The other end closes when the last process that writes has ended.
+    writing.Dispose()
     use lines = new Collections.Concurrent.BlockingCollection<string>()
-    let add (e: Diagnostics.DataReceivedEventArgs) = match e.Data with null -> () | line -> lines.Add line
-    child.OutputDataReceived.Add add
-    child.ErrorDataReceived.Add add
-    child.BeginOutputReadLine()
-    child.BeginErrorReadLine()
-    /// Waits for these lines, in any order, because standard output and standard error are not in step. Lines before the
-    /// last change do not count: the system can report one change of a file twice, and the second time ends the run. A
-    /// line can start with the path of the directory, which has more than one name on macOS.
+    let read () =
+        use reader = new StreamReader(new FileStream(reading, FileAccess.Read, 1))
+        let mutable line = reader.ReadLine()
+        while not (isNull line) do
+            lines.Add(nonNull line)
+            line <- reader.ReadLine()
+    let reader = Threading.Thread(read, IsBackground = true)
+    reader.Start()
+    /// Waits for these lines, in any order. Lines before the last change do not count: the system can report one change
+    /// of a file twice, and the second time ends the run. A line can start with the path of the directory, which has more
+    /// than one name on macOS.
     let expect (expected: string list) =
         let mutable read = []
         let come (line: string) = read |> List.exists (fun (other: string) -> other.EndsWith line)
@@ -415,6 +425,7 @@ let ``The tests run again after each change`` () =
     finally
         child.Kill true
         child.WaitForExit()
+        reader.Join()
         directory.Delete true
 
 [<Fact>]
