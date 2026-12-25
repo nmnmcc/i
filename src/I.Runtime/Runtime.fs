@@ -1589,6 +1589,30 @@ module private Show =
                 | other -> result.Append(other.ToString()) |> ignore
         result.ToString()
 
+/// Which statements of a program have run. A debug build of the tests of a package notes it for the package [5.7].
+[<AbstractClass; Sealed>]
+type Coverage private () =
+    static let mutable places: string[] = [||]
+    static let mutable reached: bool[] = [||]
+
+    /// Compiled code calls this once, and then sets the element of each statement that it comes to. A place is a path, a
+    /// tab, and a line. They are one text, because a constant of an assembly cannot be an array. 'before' has '1' for each
+    /// statement that a macro has run, while the program was compiled.
+    static member Start(statements: string, before: string) : bool[] =
+        places <- if statements = "" then [||] else statements.Split '\n'
+        reached <- [| for c in before -> c = '1' |]
+        reached
+
+    /// The files that have statements.
+    static member Files() : string[] = places |> Array.map (fun place -> place.Substring(0, place.IndexOf '\t')) |> Array.distinct
+
+    /// The line of each statement of a file that has run, or that has not.
+    static member Lines(file: string, hasRun: bool) : int64[] =
+        [| for i in 0 .. places.Length - 1 do
+               let place = places[i]
+               if reached[i] = hasRun && place.StartsWith(file + "\t", StringComparison.Ordinal) then
+                   Int64.Parse(place.AsSpan(file.Length + 1), Globalization.CultureInfo.InvariantCulture) |]
+
 [<AbstractClass; Sealed>]
 type Runtime private () =
     static member Panic() : Function =

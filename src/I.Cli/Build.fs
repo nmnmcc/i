@@ -15,9 +15,15 @@ open I.Compiler
 /// Where a build keeps its files, below the directory of the project. A build with the tests is another program.
 let private intermediate (tests: bool) = if tests then "obj/test" else "obj"
 
-/// The assemblies that the last build passed to the compiler, one on each line.
-let referencesFile (project: Project.Project) =
-    Path.Combine(project.Directory, intermediate project.Tests, "references.txt")
+/// The assemblies that the last build of a project passed to the compiler, or that of its tests, if there was one. The
+/// build may have been that of another version of the toolchain, so the libraries of this one take the place of its own.
+let references (project: Project.Project) : string list option =
+    let own = [ typeof<I.Runtime.SetValue>.Assembly; typeof<list<int>>.Assembly ] |> List.map (fun a -> Path.GetFileName a.Location)
+    [ for tests in [ false; true ] -> Path.Combine(project.Directory, intermediate tests, "references.txt") ]
+    |> List.tryFind File.Exists
+    |> Option.map (fun file ->
+        [ for path in File.ReadAllLines file do
+              if not (List.contains (Path.GetFileName path) own) then path ])
 
 /// Where the compiler that MSBuild runs writes the errors of a program. MSBuild keeps only the first line of each,
 /// so the command line shows this file in place of the output of MSBuild.

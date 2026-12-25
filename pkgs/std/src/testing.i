@@ -52,6 +52,7 @@
 	(cell) = std/states,
 	std/strings,
 	std/tasks,
+	std/testing/coverage,
 	std/time,
 )
 
@@ -700,8 +701,8 @@ Totals = (passed = Int, failed = Int, skipped = Int)
 //
 // '--filter=text' runs only the tests whose name contains the text, '--timeout=seconds' limits the time of each,
 // '--seed=number' gives the tests other random numbers, '--update' writes the snapshots, which are in the project at
-// '--directory=path', '--bench' measures the benchmarks, '--verbose' also reports the tests that pass, and '--json'
-// reports each as a line of JSON.
+// '--directory=path', '--bench' measures the benchmarks, '--coverage' reports the statements that no test has reached,
+// '--verbose' also reports the tests that pass, and '--json' reports each as a line of JSON.
 main = (cases : Array[#Case]) <- (
 	console : #Console,
 	files   : #Files,
@@ -738,8 +739,19 @@ main = (cases : Array[#Case]) <- (
 	start = clock.ticks()
 	@if(arrays.is_empty(chosen), console.write_error("No test has a name that contains '" <> filter <> "'.\n"), ())
 	totals = all(chosen, world, time.seconds(number("--timeout=", @if(measures, 0, 60))), report)
+	@if(arrays.contains(arguments, "--coverage"), report_coverage(world.directory, arrays.contains(arguments, "--json")), ())
 	print(summary(totals, clock.ticks() - start, arrays.contains(arguments, "--json")))
 	@if(totals.failed > 0, 1, 0)
+}
+
+// Reports what the tests have not reached, and writes it for other programs.
+report_coverage = (directory : String, as_json : Bool) <- (console : #Console, files : #Files) -> () {
+	covered = coverage.covered()
+	console.write(@if(as_json, coverage.as_json(covered), coverage.as_text(covered)))
+	path = paths.join(directory, "obj", "test", "coverage.lcov")
+	catch(() { files.write(path, coverage.as_lcov(covered)) })
+	|> (#Ok(_)) { () }
+	 & (#Error(what)) { console.write_error("'" <> path <> "' cannot be written: " <> show(what) <> "\n") }
 }
 
 // Runs several tests at a time, and reports each when those before it have been reported.

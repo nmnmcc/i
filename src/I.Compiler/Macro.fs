@@ -312,8 +312,8 @@ let rec private validate (pos: Pos) (e: Expr) =
     | _ -> ()
     List.iter (validate pos) (Ast.children e)
 
-/// Compiles the definitions that a macro needs, followed by the given expression, and returns its value.
-type Evaluate = Stmt list -> Expr -> byte[]
+/// Compiles the definitions that a macro needs, followed by the given expression, whose value the program returns.
+type Evaluate = Stmt list -> Expr -> Assembly
 
 type private Expander(statements: Stmt list, evaluate: Evaluate) =
     let definitions =
@@ -384,8 +384,8 @@ type private Expander(statements: Stmt list, evaluate: Evaluate) =
             let body = Expr(pos, Call(Expr(pos, Var name), arguments))
             let branch =
                 { BPos = pos; Pat = pattern; Guard = None; Services = []; Result = Some syntax; Body = Expr(pos, Block([], body)) }
-            let image = evaluate (x.Needed name) (Expr(pos, Fn([], [ branch ])))
-            let program = nonNull ((Assembly.Load image).GetType "$Program")
+            let assembly = evaluate (x.Needed name) (Expr(pos, Fn([], [ branch ])))
+            let program = nonNull (assembly.GetType "$Program")
             let run = nonNull (program.GetMethod "Run")
             let f =
                 I.Runtime.Scheduler.Complete(fun () -> nonNull (run.Invoke(null, null)) :?> Threading.Tasks.Task<obj>)

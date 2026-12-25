@@ -18,6 +18,8 @@ endpoint.
 - **Tests.** [`lending_test`](src/lending_test.i) checks what the library does without its HTTP interface. Each test
   has a database in memory and a clock of its own, on which two weeks pass at once. One of them tries histories that
   nobody wrote: `testing.property` makes them from a schema, and compares the library with a map of who has which book.
+  [`service_test`](src/service_test.i) calls the HTTP interface with its typed client, but without a port:
+  `http.fixed` passes each request to the service itself.
 - **Time as a service.** The overdue books are found twenty days later without waiting, with `clock.virtual`.
 
 ## Modules
@@ -28,6 +30,7 @@ endpoint.
 | [`tables`](src/tables.i) | the tables, and the history of the database |
 | [`lending`](src/lending.i) | what the library does, as functions on its database |
 | [`lending_test`](src/lending_test.i) | the tests of `lending` |
+| [`service_test`](src/service_test.i) | the tests of `contract` and `service` |
 | [`contract`](src/contract.i) | the endpoints, and the status of each failure |
 | [`service`](src/service.i) | what answers each endpoint |
 

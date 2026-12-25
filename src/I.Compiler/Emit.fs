@@ -153,6 +153,19 @@ let private positional (items: Item list) =
         Some [| for item in items do match item with Elem a -> a | _ -> () |]
     else None
 
+/// Where an expression starts. An operator has the position of its sign.
+let rec private startOf (e: Expr) : Pos =
+    let (Expr(pos, node)) = e
+    let first =
+        match node with
+        | Call(f, Expr(_, Set(Elem a :: _))) -> [ f; a ]
+        | Call(e, _)
+        | Give(e, _)
+        | Get(e, _) -> [ e ]
+        | _ -> []
+    (pos, List.map startOf first) ||> List.fold (fun earliest other ->
+        if other.File = earliest.File && (other.Line, other.Column) < (earliest.Line, earliest.Column) then other else earliest)
+
 /// Emits a program. 'waiting' holds the functions that can wait. Without it, the emitter takes every function for one
 /// that can, and finds out which do; the code that it emits then is thrown away.
 type private Emitter
@@ -163,6 +176,8 @@ type private Emitter
         wellKnown: IReadOnlyDictionary<Def, int>,
         sources: string option list,
         optimize: bool,
+        covered: string option list,
+        reached: Set<Pos>,
         waiting: HashSet<Expr> option
     ) =
     /// The functions that call a function value, or a method of a region that returns a task.
@@ -196,6 +211,10 @@ type private Emitter
     let programType = moduleBuilder.DefineType("$Program", staticClass)
     let types = List<TypeBuilder>()
     let shapes = Dictionary<struct (int * string * int * string), FieldBuilder>()
+    /// The statements of which the program notes that they have run, by their places, and the field of the notes.
+    let noted = Dictionary<Pos, int>()
+    let covered = List.toArray covered
+    let notes = lazy shapesType.DefineField("Notes", typeof<bool[]>, FieldAttributes.Public ||| FieldAttributes.Static)
     /// How the set patterns that take names or have defaults take a set.
     let plans = Dictionary<struct (FieldBuilder * string * string * int), FieldBuilder>()
     /// A set without elements is immutable, so there is one value of each such shape.
@@ -316,6 +335,23 @@ type private Emitter
                 let column = min pos.Column 0xFFFD
                 il.MarkSequencePoint(document, pos.Line, column, pos.Line, column + 1)
         | None -> ()
+
+    /// Notes that a statement runs, if the report of the tests covers its file [5.7].
+    let note (ctx: Ctx) (pos: Pos) =
+        if pos.File >= 0 && pos.File < covered.Length && covered[pos.File].IsSome then
+            let il = ctx.IL
+            if not (noted.ContainsKey pos) then noted[pos] <- noted.Count
+            il.Emit(OpCodes.Ldsfld, notes.Value)
+            ldint il noted[pos]
+            ldint il 1
+            il.Emit OpCodes.Stelem_I1
+
+    /// Notes that the value of a block or a branch is computed. A block notes its own statements, and the constants of
+    /// '&&' and '||' are not in the source.
+    let noteValue (ctx: Ctx) (e: Expr) =
+        match e with
+        | Expr(_, (Block _ | Call(Expr(_, Var("%True" | "%False")), _))) -> ()
+        | _ -> note ctx (startOf e)
 
     /// Marks the position of a call whose arguments are on the stack. The JIT relates machine code to places where the
     /// stack is empty and to 'nop' instructions, so without one, a call would have the position of its last argument.
@@ -874,6 +910,7 @@ type private Emitter
         | Block(statements, last) ->
             let inner = x.EmitLocals(ctx, statements)
             mark inner (Ast.exprPos last)
+            noteValue inner last
             x.Emit(inner, tail, last)
         | Fn _ ->
             let shell = x.Declare(ctx, None, false, e)
@@ -1140,6 +1177,7 @@ type private Emitter
                 il.Emit(OpCodes.Call, op "IsTrue")
                 il.Emit(OpCodes.Brfalse, next)
             | None -> ()
+            noteValue inner branch.Body
             x.Emit(inner, tail, branch.Body)
             if not tail then il.Emit(OpCodes.Br, finished)
             il.MarkLabel next
@@ -1485,9 +1523,11 @@ type private Emitter
             match statement with
             | Do(pos, e) ->
                 mark ctx pos
+                note ctx pos
                 x.Emit(ctx, false, e)
                 il.Emit OpCodes.Pop
-            | Let(_, pattern, body) when not (isDefinition statement) ->
+            | Let(pos, pattern, body) when not (isDefinition statement) ->
+                note ctx pos
                 x.EmitBinding(ctx, pattern, body, targets)
                 let defined = Ast.patNames pattern
                 capture (fun n -> List.contains n defined)
@@ -1853,8 +1893,11 @@ type private Emitter
         x.EmitForce()
         run
 
+    /// The statements of which the program notes that they have run, in the order of the notes.
+    member _.Noted : Pos[] = [| for pair in noted |> Seq.sortBy _.Value -> pair.Key |]
+
     /// The assembly of the code that 'Walk' emitted.
-    member _.Image(run: MethodBuilder) : byte[] =
+    member x.Image(run: MethodBuilder) : byte[] =
         let main = programType.DefineMethod("Main", publicStatic, typeof<int>, [| typeof<string[]> |])
         let m = main.GetILGenerator()
         m.Emit OpCodes.Ldnull
@@ -1890,6 +1933,12 @@ type private Emitter
             s.Emit(OpCodes.Newarr, typeof<obj>)
             s.Emit(OpCodes.Newobj, Member.ctor typeof<SetValue> [| typeof<Shape>; typeof<obj[]> |])
             s.Emit(OpCodes.Stsfld, pair.Value)
+        if notes.IsValueCreated then
+            let places = x.Noted
+            s.Emit(OpCodes.Ldstr, String.Join("\n", [| for p in places -> $"{Option.get covered[p.File]}\t{p.Line}" |]))
+            s.Emit(OpCodes.Ldstr, String [| for p in places -> if reached.Contains p then '1' else '0' |])
+            s.Emit(OpCodes.Call, Member.method' typeof<Coverage> "Start")
+            s.Emit(OpCodes.Stsfld, notes.Value)
         s.Emit OpCodes.Ret
 
         // What the C# compiler states for each configuration. Optimized code loses the places of most calls, so the
@@ -1931,7 +1980,9 @@ type private Emitter
 
 /// Generates an assembly whose '$Program.Run' method returns the value of the root expression. 'sources' are the
 /// paths of the source files, by their numbers in positions, or nothing for a file that stack traces leave out.
-/// Without 'optimize', the JIT keeps the source places.
+/// Without 'optimize', the JIT keeps the source places. 'covered' names the files, by the same numbers, of whose
+/// statements the program notes that they have run, in the field 'Notes' of '$Shapes', and 'reached' are those that have run
+/// before it starts. The second result is the statement of each note.
 let assembly
     (name: string)
     (facts: Facts)
@@ -1939,8 +1990,10 @@ let assembly
     (wellKnown: IReadOnlyDictionary<Def, int>)
     (sources: string option list)
     (optimize: bool)
+    (covered: string option list)
+    (reached: Set<Pos>)
     (root: Expr)
-    : byte[] =
+    : byte[] * Pos[] =
     let predefined : (string * Predefinition * (ILGenerator -> unit)) list =
         [ "panic", Primitive Panics, fun il -> il.Emit(OpCodes.Call, Member.method' typeof<Runtime> "Panic")
           "%True", Constructs(1, "#True", 0), ignore
@@ -1949,7 +2002,7 @@ let assembly
           "%array", Primitive Positions,
           fun il -> il.Emit(OpCodes.Call, Member.getter typeof<Operations> "ArrayOfPositions") ]
     // The first pass finds which functions can wait. Only those are compiled so that they can, which costs speed.
-    let survey = Emitter(name, facts, algebra, wellKnown, sources, optimize, None)
+    let survey = Emitter(name, facts, algebra, wellKnown, sources, optimize, covered, reached, None)
     survey.Walk(root, predefined) |> ignore
-    let emitter = Emitter(name, facts, algebra, wellKnown, sources, optimize, Some(survey.Waiting()))
-    emitter.Image(emitter.Walk(root, predefined))
+    let emitter = Emitter(name, facts, algebra, wellKnown, sources, optimize, covered, reached, Some(survey.Waiting()))
+    emitter.Image(emitter.Walk(root, predefined)), emitter.Noted

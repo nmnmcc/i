@@ -94,6 +94,7 @@ to reach. What only the package uses can be in a module of its own, from which t
 | `--verbose` | also report the tests that pass or are skipped |
 | `--timeout <seconds>` | how long a test can run, 60 seconds if it is not given |
 | `--bench` | measure the [benchmarks](../../pkgs/std#testing), one test at a time and without a limit, as a release build |
+| `--coverage` | report the statements of the package that [no test has reached](#coverage) |
 | `--update` | write the [snapshots](../../pkgs/std#testing) with which the tests compare |
 | `--seed <number>` | give the tests other random numbers than usual, so that a property is tried with other values |
 | `--json` | report each test as a line of JSON, and then the totals |
@@ -102,6 +103,25 @@ to reach. What only the package uses can be in a module of its own, from which t
 The exit status is 1 if a test fails. The compiler turns the tests into a program that calls `main` of `std/testing`
 with them, as Go generates a `main` for its tests, and MSBuild builds it in `obj/test`. If nothing has changed, only
 the tests run: those of `examples/library` then take 0.6 s in all, and 1.9 s after a change.
+
+### Coverage
+
+```console
+$ i test examples/library --coverage
+Statements that no test has reached:
+    src/main.i: 14-92
+46.3% of the statements were reached, 57 of 123
+13 passed (0.154s)
+```
+
+A statement is a line of a block, and the value of each branch, also of a branch that stands in one line with others. The
+right operand of `&&` and `||` is one, because it is computed only if the left one does not decide. A definition of a
+function or a type does nothing where it stands, so it is none, and neither is the code of a foreign region. What a macro
+runs while the program is compiled counts as reached.
+
+`i test --coverage` also writes `obj/test/coverage.lcov`, in the format that editors and services for code reviews read.
+A debug build of the tests always notes what runs, which costs one write to memory for each statement, so the option
+needs no build of its own. A release build notes nothing.
 
 ## Layout
 

@@ -67,6 +67,7 @@ type private TestArguments =
     | [<Unique>] Seed of number: int64
     | [<AltCommandLine("-u"); Unique>] Update
     | [<AltCommandLine("-b"); Unique>] Bench
+    | [<AltCommandLine("-c"); Unique>] Coverage
     | [<AltCommandLine("-r")>] Reference of assembly: string
     | [<AltCommandLine("-l")>] Language of assembly: string
     | [<Unique>] Release
@@ -81,6 +82,7 @@ type private TestArguments =
             | Json -> "Report each test as a line of JSON, for a program that reads the report."
             | Timeout _ -> "How long a test can run. The default is 60 seconds."
             | Bench -> "Measure the benchmarks, one test at a time, as a release build."
+            | Coverage -> "Report the statements of the package that no test has reached."
             | Update -> "Write the snapshots with which the tests compare, in the directory 'snapshots' of the project."
             | Seed _ -> "Give the tests other random numbers than usual, so that a property is tried with other values."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
@@ -161,6 +163,12 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
           Configuration = Compiler.Release
           Arguments = [||] }
     | Test a ->
+        if a.Contains <@ TestArguments.Coverage @> then
+            for other, name in
+                [ a.Contains <@ TestArguments.Bench @>, "--bench"
+                  a.Contains <@ TestArguments.Release @>, "--release"
+                  a.Contains <@ TestArguments.Native @>, "--native" ] do
+                if other then a.Raise $"'{name}' makes a release build, which does not note what runs. Leave out '{name}' or '--coverage'."
         { Command =
             Testing(
                 a.Contains <@ TestArguments.Native @>,
@@ -175,6 +183,7 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
                   | None -> ()
                   if a.Contains <@ TestArguments.Update @> then "--update"
                   if a.Contains <@ TestArguments.Bench @> then "--bench"
+                  if a.Contains <@ TestArguments.Coverage @> then "--coverage"
                   if a.Contains <@ TestArguments.Verbose @> then "--verbose"
                   if a.Contains <@ TestArguments.Json @> then "--json" ])
           Files = a.GetResult(<@ TestArguments.Files @>, [])
@@ -345,9 +354,8 @@ let private execute (invocation: Invocation) : int =
                 0
             | Checking
             | ShowingTypes ->
-                let built = [ for tests in [ false; true ] -> Build.referencesFile { project with Tests = tests } ]
-                match List.tryFind File.Exists built with
-                | Some file -> inspect (List.ofArray (File.ReadAllLines file) @ invocation.References)
+                match Build.references project with
+                | Some references -> inspect (references @ invocation.References)
                 | None when project.Packages.IsEmpty -> inspect (project.References @ invocation.References)
                 | None ->
                     eprintfn "error: Run 'i build' first, to restore the packages of the project."

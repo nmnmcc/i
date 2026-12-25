@@ -244,6 +244,11 @@ The assembly carries a portable PDB, so a runtime error lists places in `.i` fil
 breakpoints in them. The JIT of .NET loses most of those places when it optimizes, so a debug build, the default,
 turns its optimizer off for i code. `--release` turns it on. The runtime library is optimized either way.
 
+A debug build of tests also notes which statements run: before each, it sets one element of an array of booleans
+(`Notes`), and the constant that names their places is given to `Coverage` of the runtime. Macros are compiled in the same
+way and run in the compiler, so what they have reached is already set when the program starts. The tests of `std` take as
+long with the notes as without them, 2.4 s.
+
 ## 5. Macros
 
 A macro is an ordinary i function from syntax to syntax. There is no macro language.

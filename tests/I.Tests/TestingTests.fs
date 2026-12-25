@@ -270,6 +270,89 @@ let ``A benchmark is measured when it is asked for`` () =
     finally directory.Delete true
 
 [<Fact>]
+let ``The statements that no test has reached are reported`` () =
+    let directory = Directory.CreateTempSubdirectory "i-test-coverage-"
+    try
+        let path (name: string) = Path.Combine(directory.FullName, name)
+        Directory.CreateDirectory(path "src") |> ignore
+        File.WriteAllText(path "i.toml", "name = \"tried\"\n")
+        File.WriteAllText(
+            path "src/numbers.i",
+            """(
+	describe,
+	twice,
+	never,
+)
+
+// A macro runs while the program is compiled.
+twice = (value : #Syntax) {
+	value.0 == "Int" |> (#True()) {
+		`{ ~value + ~value }
+	} & (#False()) {
+		panic("not a literal")
+	}
+}
+
+// The value of a branch starts where its first operand does, not at the operator.
+describe = (n : Int) -> String {
+	small = n < 10 && n
+		> 5
+	n
+	|> (0) { "zero" }
+	 & (_ ? small) {
+		"small"
+			<> "!"
+	 }
+	 & (_) {
+		text = show(n)
+		text <> text
+	 }
+}
+
+never = () {
+	print("never")
+	()
+}
+"""
+        )
+        File.WriteAllText(
+            path "src/numbers_test.i",
+            """(
+	(describe, twice) = tried/numbers,
+)
+
+(
+	zero,
+	doubled,
+)
+
+zero = () { testing.equal(describe(0), "zero") }
+
+doubled = () { testing.equal(@twice(2), 4) }
+"""
+        )
+        let code, output, errors = command directory.FullName [ "--coverage" ]
+        // Line 18 has two statements: the definition, and the second operand of '&&', which has to be computed for 0.
+        let expected =
+            """Statements that no test has reached:
+    src/numbers.i: 12, 23-34
+50.0% of the statements were reached, 6 of 12
+2 passed
+"""
+        Assert.Equal((0, expected.ReplaceLineEndings "\n", ""), (code, withoutTimes output, errors))
+        let lines =
+            File.ReadAllLines(path "obj/test/coverage.lcov")
+            |> Array.filter (fun line -> line.StartsWith "DA:" && line.EndsWith ",0")
+        Assert.Equal<string[]>([| "DA:12,0"; "DA:23,0"; "DA:27,0"; "DA:28,0"; "DA:33,0"; "DA:34,0" |], lines)
+        let _, output, _ = command directory.FullName [ "--coverage"; "--json" ]
+        Assert.Contains("{\"file\":\"src/numbers.i\",\"missed\":6,\"missed_lines\":\"12, 23-34\",\"reached\":6}\n", output)
+        for other in [ "--release"; "--bench"; "--native" ] do
+            let code, _, errors = command directory.FullName [ "--coverage"; other ]
+            Assert.NotEqual(0, code)
+            Assert.StartsWith($"'{other}' makes a release build, which does not note what runs.", errors)
+    finally directory.Delete true
+
+[<Fact>]
 let ``A package without tests says so`` () =
     let code, output, _ = command (Support.pathOf "examples/packages") []
     Assert.Equal(0, code)

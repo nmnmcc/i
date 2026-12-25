@@ -1,0 +1,101 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+// What 'i test --coverage' reports: the statements of the package that no test has reached.
+
+(
+	std/arrays,
+	(if, not, show) = std/core,
+	std/json,
+	std/sets,
+	std/strings,
+)
+
+(
+	Covered,
+	covered,
+	as_text,
+	as_json,
+	as_lcov,
+)
+
+--- C#
+public static string[] SourceFiles() => global::I.Runtime.Coverage.Files();
+
+public static long[] LinesOf(string file, bool hasRun) => global::I.Runtime.Coverage.Lines(file, hasRun);
+
+--- i
+// A file of the package, with the line of each statement that has run and of each that has not.
+Covered = (file = String, reached = Array[Int], missed = Array[Int])
+
+// What has run so far. There are no files in a release build, which does not note it.
+covered = () -> Array[Covered] {
+	arrays.map(arrays.sort(source_files()), (file) {
+		(file = file, reached = lines_of(file, #True()), missed = lines_of(file, #False()))
+	})
+}
+
+// The lines with a statement that has not run, such as '31-33, 47'. No statement of a range has run.
+ranges = (one : Covered) -> String {
+	lines = arrays.sort(arrays.distinct(arrays.concat(arrays.of(one.reached, one.missed))))
+	missed = sets.of_array(one.missed)
+	// Whether the line at an index has been missed. There are no lines before the first and after the last.
+	is_missed = (index : Int) -> Bool {
+		0 <= index && index < arrays.length(lines) && sets.contains(missed, arrays.at(lines, index))
+	}
+	// The lines that have been missed, but whose neighbor in one direction has not.
+	ends = (direction : Int) -> Array[Int] {
+		arrays.range(0, arrays.length(lines))
+		|> arrays.filter((index) { is_missed(index) && not(is_missed(index + direction)) })
+		|> arrays.map((index) { arrays.at(lines, index) })
+	}
+	arrays.zip(ends(-1), ends(1))
+	|> arrays.map(((first, last)) { @if(first == last, show(first), show(first) <> "-" <> show(last)) })
+	|> strings.join(", ")
+}
+
+// The files with a statement that has not run, and how many statements have.
+as_text = (files : Array[Covered]) -> String {
+	reached = arrays.sum(arrays.map(files, (one) { arrays.length(one.reached) }))
+	missed = arrays.sum(arrays.map(files, (one) { arrays.length(one.missed) }))
+	places = files
+		|> arrays.filter((one) { arrays.length(one.missed) > 0 })
+		|> arrays.map((one) { "    " <> one.file <> ": " <> ranges(one) <> "\n" })
+	all = reached + missed
+	// Rounded down, so that 100% means every statement.
+	tenths = @if(all == 0, 1000, reached * 1000 / all)
+	percent = show(tenths / 10) <> "." <> show(tenths % 10) <> "%"
+	@if(missed == 0, "", "Statements that no test has reached:\n")
+		<> strings.join(places, "")
+		<> percent <> " of the statements were reached, " <> show(reached) <> " of " <> show(all) <> "\n"
+}
+
+// A line of JSON for each file.
+as_json = (files : Array[Covered]) -> String {
+	files
+	|> arrays.map((one) {
+		json.stringify(json.object(
+			("file", one.file),
+			("reached", arrays.length(one.reached)),
+			("missed", arrays.length(one.missed)),
+			("missed_lines", ranges(one)),
+		)) <> "\n"
+	})
+	|> strings.join("")
+}
+
+// The format of LCOV, which editors and services read. A line has run if each of its statements has.
+as_lcov = (files : Array[Covered]) -> String {
+	files
+	|> arrays.map((one) {
+		missed = sets.of_array(one.missed)
+		lines = arrays.sort(arrays.distinct(arrays.concat(arrays.of(one.reached, one.missed))))
+		runs = (line : Int) -> Int { @if(sets.contains(missed, line), 0, 1) }
+		"SF:" <> one.file <> "\n"
+			<> strings.join(arrays.map(lines, (line) { "DA:" <> show(line) <> "," <> show(runs(line)) <> "\n" }), "")
+			<> "LF:" <> show(arrays.length(lines)) <> "\n"
+			<> "LH:" <> show(arrays.sum(arrays.map(lines, runs))) <> "\n"
+			<> "end_of_record\n"
+	})
+	|> strings.join("")
+}

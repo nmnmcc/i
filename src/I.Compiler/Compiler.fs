@@ -77,7 +77,9 @@ type Checked =
       /// The program as one expression: the prelude, then the library, then the files.
       Root: Expr
       /// The names that the files of the program bind or import and never use, in the order of the files.
-      Unused: (string * string * Pos) list }
+      Unused: (string * string * Pos) list
+      /// The statements of the program that macros ran while it was compiled, if the program notes what runs.
+      Reached: Set<Pos> }
 
 /// The paths of the source files, by their numbers in positions, for the debugging information, which has no places in
 /// the packages of the toolchain.
@@ -133,18 +135,32 @@ let private checkStatements (outer: Stmt list list) (statements: Stmt list) (fin
       Scope = scope
       Resolve = id
       Root = nested
-      Unused = [] }
+      Unused = []
+      Reached = Set.empty }
 
 /// Debug code keeps the source places of runtime errors. Release code is optimized by the JIT.
 type Configuration =
     | Debug
     | Release
 
-let private emit name (configuration: Configuration) (sources: Source list) (c: Checked) =
-    Emit.assembly name c.Facts c.Algebra c.WellKnown (paths sources) (configuration = Release) c.Root
+/// The files of whose statements a program notes that they have run. A debug build of the tests does so for the files of
+/// the package, but not for those of the tests [5.7].
+let private covered (configuration: Configuration) (sources: Source list) : string option list =
+    match configuration, sources with
+    | Debug, root :: _ when sources |> List.exists (fun s -> Project.isTest s.Module) ->
+        [ for s in sources ->
+              let package = Project.packageOf s.Module
+              if package <> Project.packageOf root.Module || Project.isTest s.Module then None
+              else Some $"src/{s.Module.Substring(package.Length + 1)}.i" ]
+    | _ -> []
+
+let private emit name (configuration: Configuration) (sources: Source list) (covered: string option list) (c: Checked) =
+    Emit.assembly name c.Facts c.Algebra c.WellKnown (paths sources) (configuration = Release) covered c.Reached c.Root
 
 type private Program =
     { Statements: Stmt list
+      /// The statements that macros ran, among those of which the program notes it.
+      Reached: Set<Pos>
       /// The name of the entry point, if the program has one [5.1].
       Entry: string option
       /// The tests of the package [5.7]: how each is called in a report, its name, and where it is exported.
@@ -504,7 +520,8 @@ let private loadModules (sources: Source list) : Loaded =
 
 /// Parses the files of a program, links its modules, compiles their regions, and expands macros. The result is one
 /// block.
-let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
+let private frontEnd (outer: Stmt list list) (covered: string option list) (sources: Source list) : Program =
+    let macros = List<Reflection.Assembly * Pos[]>()
     let evaluate (needed: Stmt list) (value: Expr) =
         let checkNeeds (scope: Env) (checker: Checker) =
             // The value is the function that runs the macro, whose needs would have no provider.
@@ -513,7 +530,12 @@ let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
                 let needs = checker.Algebra.ShowNeed signature.Needs
                 raise (CompileError("7.1", $"A macro cannot require services, but this one requires {needs}.", Some(Ast.exprPos value)))
             | _ -> value
-        checkStatements outer needed checkNeeds |> emit ("Macro" + Guid.NewGuid().ToString "N") Release []
+        let name = "Macro" + Guid.NewGuid().ToString "N"
+        let image, noted = checkStatements outer needed checkNeeds |> emit name Release [] covered
+        let assembly = Reflection.Assembly.Load image
+        // The value has the place where the program uses the macro, which has not run yet.
+        macros.Add((assembly, [| for place in noted -> if place = Ast.exprPos value then builtinPos else place |]))
+        assembly
     let expand = Macro.expand evaluate
     let references = Interop.referencePaths ()
     let loaded = loadModules sources
@@ -522,7 +544,15 @@ let private frontEnd (outer: Stmt list list) (sources: Source list) : Program =
         let number, regions = files[path]
         weave outer expand references regions number previous own visible rename
     let statements, linked = Modules.link weave (loaded.Written @ [ for m in loaded.Library -> m.Source ])
-    { Statements = expand statements
+    let expanded = expand statements
+    let reached =
+        set [ for assembly, noted in macros do
+                  if noted.Length > 0 then
+                      let notes = nonNull ((nonNull (assembly.GetType "$Shapes")).GetField "Notes")
+                      for place, hasRun in Array.zip noted (nonNull (notes.GetValue null) :?> bool[]) do
+                          if hasRun then place ]
+    { Statements = expanded
+      Reached = reached
       Entry = (if loaded.DefinesMain then Some(linked[loaded.Root].Rename "main") else None)
       Tests = [ for path, name, pos in loaded.Tests -> $"{path}/{name}", linked[path].Rename name, pos ]
       Linked = fun path name -> linked[path].Rename name
@@ -630,11 +660,11 @@ let private unused (program: Program) : (string * string * Pos) list =
     |> List.sortBy (fun (_, _, pos) -> pos.File, pos.Line, pos.Column)
 
 /// Parses, expands, and checks the types of a program. 'Unused' tells what else is wrong with it.
-let private build (outer: Source list) (sources: Source list) =
+let private build (outer: Source list) (covered: string option list) (sources: Source list) =
     let outer = outer |> List.map (fun s -> Parser.parseFile -3 s.Text)
-    let program = frontEnd outer sources
+    let program = frontEnd outer covered sources
     let result = checkStatements outer program.Statements (entry program)
-    { result with Resolve = program.Resolve; Unused = unused program }
+    { result with Resolve = program.Resolve; Unused = unused program; Reached = program.Reached }
 
 /// Stops at the first name that is never used. Errors of types come first, since they can be why a name is not used.
 let private complete (result: Checked) =
@@ -643,17 +673,18 @@ let private complete (result: Checked) =
     | [] -> result
 
 /// Parses, expands, and checks a program.
-let check (outer: Source list) (sources: Source list) : Checked = build outer sources |> complete
+let check (outer: Source list) (sources: Source list) : Checked = build outer [] sources |> complete
 
 /// Compiles a program to an assembly image.
 let compile (configuration: Configuration) (name: string) (outer: Source list) (sources: Source list) : byte[] =
-    build outer sources |> complete |> emit name configuration (withStandard sources)
+    let covered = covered configuration sources
+    build outer covered sources |> complete |> emit name configuration (withStandard sources) covered |> fst
 
 /// Returns each top-level name of the program with its type, in order of definition. A name in a module has the
 /// module path.
 /// The types of the top-level names, and the names that are never used, which do not keep the types from being known.
 let types (sources: Source list) : (string * string) list * (string * string * Pos) list =
-    let result = build [] sources
+    let result = build [] [] sources
     let listed (source: Source) =
         Project.packageOf source.Module <> "std" || Project.packageOf sources.Head.Module = "std"
     let qualify (name: string) =
