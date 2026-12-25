@@ -23,6 +23,8 @@
 //
 //     server.listen(hello, 443, "0.0.0.0", files.read("fullchain.pem"), files.read("privkey.pem"))
 //
+// On one port it speaks HTTP/1.1 and HTTP/2, also without HTTPS to a client that begins with HTTP/2.
+//
 // Serving needs '#Network', which 'main' has. A program that uses this module needs ASP.NET Core where it runs; a
 // native executable includes it.
 
@@ -44,8 +46,10 @@
 
 --- C# Microsoft.AspNetCore.App
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Pipelines;
 using System.Linq;
 using System.Net;
 using System.Net.WebSockets;
@@ -53,11 +57,16 @@ using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Threading;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
+using Microsoft.AspNetCore.Connections.Features;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.AspNetCore.Server.Kestrel.Core.Features;
 using Microsoft.AspNetCore.Server.Kestrel.Https;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -75,7 +84,7 @@ public static async ValueTask<R> Serving<R>(
     Func<string, string, string[], string[], bool, Stream, Action<string>, Action,
         Action<long, string[], string[], string>,
         Action<long, string[], string[], Bytes>,
-        Action<long, string[], string[], Func<Func<Bytes, ValueTask>, ValueTask>>,
+        Action<long, string[], string[], Func<Func<Bytes, ValueTask>, Action<string[], string[]>, ValueTask>>,
         Action<long, string[], string[], Func<WebSocket, ValueTask>>,
         ValueTask> answer,
     Func<string, ValueTask<R>> body)
@@ -95,6 +104,10 @@ public static async ValueTask<R> Serving<R>(
     // The server ends when 'body' does. The lifetime of ASP.NET would take the signals of the program and ignore them.
     builder.Services.AddSingleton<IHostLifetime>(new Unmanaged());
     var https = certificate.Length == 0 && key.Length == 0 ? null : Https(certificate, key);
+    var prior = new PriorKnowledge(new KestrelServerLimits().KeepAliveTimeout);
+    // A client that no longer answers is found out.
+    var interval = TimeSpan.FromMilliseconds(Math.Min(quiet, int.MaxValue));
+    var patience = TimeSpan.FromSeconds(30);
     builder.WebHost.UseKestrelCore().ConfigureKestrel(options =>
     {
         // A handler decides how much of a body it takes.
@@ -102,18 +115,22 @@ public static async ValueTask<R> Serving<R>(
         options.ResponseHeaderEncodingSelector = _ => Encoding.UTF8;
         // A program can only hold so many files open, and every connection is one.
         options.Limits.MaxConcurrentConnections = connections;
+        // The least that Kestrel takes is a second.
+        options.Limits.Http2.KeepAlivePingDelay = interval < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : interval;
+        options.Limits.Http2.KeepAlivePingTimeout = patience;
         options.Listen(endpoint, listen =>
         {
+            // With HTTPS, both sides agree on the version of HTTP when they connect.
             if (https != null) listen.UseHttps(https);
+            else listen.Use(prior.Part);
         });
+        if (https == null) options.Listen(prior, listen => listen.Protocols = HttpProtocols.Http2);
     });
     if (https != null) builder.WebHost.UseKestrelHttpsConfiguration();
+    else builder.Services.AddSingleton<IConnectionListenerFactory>(prior);
     var application = builder.Build();
     using var stopping = CancellationTokenSource.CreateLinkedTokenSource(Fiber.Cancellation);
     var handler = new Handler(answer);
-    // A client that no longer answers is found out.
-    var interval = TimeSpan.FromMilliseconds(Math.Min(quiet, int.MaxValue));
-    var patience = TimeSpan.FromSeconds(30);
     application.UseWebSockets(new WebSocketOptions { KeepAliveInterval = interval, KeepAliveTimeout = patience });
     var places = new Permits((int)Math.Min(concurrency, int.MaxValue));
     application.Run(context => Respond(context, handler, places, interval, stopping.Token));
@@ -141,7 +158,7 @@ private sealed record Handler(
     Func<string, string, string[], string[], bool, Stream, Action<string>, Action,
         Action<long, string[], string[], string>,
         Action<long, string[], string[], Bytes>,
-        Action<long, string[], string[], Func<Func<Bytes, ValueTask>, ValueTask>>,
+        Action<long, string[], string[], Func<Func<Bytes, ValueTask>, Action<string[], string[]>, ValueTask>>,
         Action<long, string[], string[], Func<WebSocket, ValueTask>>,
         ValueTask> Answer);
 
@@ -152,7 +169,7 @@ private readonly record struct Answered(
     string[] Values,
     ReadOnlyMemory<byte> Body,
     string Kind,
-    Func<Func<Bytes, ValueTask>, ValueTask> Parts = null,
+    Func<Func<Bytes, ValueTask>, Action<string[], string[]>, ValueTask> Parts = null,
     Func<WebSocket, ValueTask> Talk = null);
 
 // The request cannot be read further, or its body is longer than the handler may take whole. Both leave the handler as
@@ -185,6 +202,79 @@ private static HttpsConnectionAdapterOptions Https(string certificate, string ke
     {
         throw new ProgramStoppedException("server: the certificate or its key cannot be read: " + e.Message);
     }
+}
+
+// Kestrel takes a connection without HTTPS for HTTP/1.1. One that begins as HTTP/2 does, because the client knows that the
+// server speaks it (RFC 9113, Section 3.3), goes on to a second endpoint, which exists only within the process.
+private sealed class PriorKnowledge(TimeSpan patience)
+    : EndPoint, IConnectionListenerFactory, IConnectionListenerFactorySelector, IConnectionListener
+{
+    private static readonly byte[] Preface = "PRI * HTTP/2.0\r\n"u8.ToArray();
+
+    private readonly Channel<ConnectionContext> arrived = Channel.CreateUnbounded<ConnectionContext>();
+
+    public EndPoint EndPoint => this;
+
+    public bool CanBind(EndPoint endpoint) => endpoint == this;
+
+    public ValueTask<IConnectionListener> BindAsync(EndPoint endpoint, CancellationToken cancellation = default) =>
+        new(this);
+
+    public async ValueTask<ConnectionContext> AcceptAsync(CancellationToken cancellation = default)
+    {
+        try
+        {
+            return await arrived.Reader.ReadAsync(cancellation);
+        }
+        catch (ChannelClosedException)
+        {
+            return null;
+        }
+    }
+
+    public ValueTask UnbindAsync(CancellationToken cancellation = default)
+    {
+        arrived.Writer.TryComplete();
+        return default;
+    }
+
+    public ValueTask DisposeAsync() => default;
+
+    // Looks at the first bytes of a connection, and leaves them for the one that it is for.
+    public ConnectionDelegate Part(ConnectionDelegate other) => async connection =>
+    {
+        var input = connection.Transport.Input;
+        // A client that sends nothing is not waited for longer than Kestrel does, or when the server stops.
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(
+            connection.Features.GetRequiredFeature<IConnectionLifetimeNotificationFeature>().ConnectionClosedRequested);
+        waiting.CancelAfter(patience);
+        while (true)
+        {
+            ReadResult read;
+            try
+            {
+                read = await input.ReadAsync(waiting.Token);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            var first = read.Buffer.Slice(0, Math.Min(read.Buffer.Length, Preface.Length)).ToArray();
+            var fits = first.AsSpan().SequenceEqual(Preface.AsSpan(0, first.Length));
+            if (fits && first.Length < Preface.Length && !read.IsCompleted)
+            {
+                input.AdvanceTo(read.Buffer.Start, read.Buffer.End);
+                continue;
+            }
+            input.AdvanceTo(read.Buffer.Start);
+            if (fits && first.Length == Preface.Length) break;
+            await other(connection);
+            return;
+        }
+        var ended = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var closed = connection.ConnectionClosed.Register(ended.SetResult);
+        if (arrived.Writer.TryWrite(connection)) await ended.Task;
+    };
 }
 
 private sealed class Unmanaged : IHostLifetime
@@ -356,6 +446,9 @@ private static async Task Flow(
     if (HttpMethods.IsHead(context.Request.Method) || response.Status is 204 or 304) return;
     context.Features.GetRequiredFeature<IHttpResponseBodyFeature>().DisableBuffering();
     await target.StartAsync(cancellation);
+    // While both sides send, the client may be waiting for something before it sends the rest.
+    if (context.Features.Get<IHttpMinRequestBodyDataRateFeature>() is { } rate) rate.MinDataRate = null;
+    string[] names = [], values = [];
     // Tasks of the function can write at the same time, and it can keep what it writes with.
     var gate = new Permits(1);
     var open = true;
@@ -416,7 +509,7 @@ private static async Task Flow(
             {
                 gate.Give();
             }
-        });
+        }, (n, v) => (names, values) = (n, v));
     }
     finally
     {
@@ -426,6 +519,14 @@ private static async Task Flow(
         open = false;
         gate.Give();
     }
+    if (names.Length == 0) return;
+    if (!target.SupportsTrailers())
+    {
+        // .NET sends trailers only with HTTP/2. Without them the response is not complete.
+        context.Abort();
+        return;
+    }
+    for (var i = 0; i < names.Length; i++) target.AppendTrailer(names[i], values[i]);
 }
 
 // Sets the status and the headers. A body without a content type gets that of its kind.
@@ -470,20 +571,28 @@ serve = [A, N, M](
 		oversized : () -> (),
 		respond   : (Int, Array[String], Array[String], String) -> (),
 		send      : (Int, Array[String], Array[String], Bytes) -> (),
-		flow      : (Int, Array[String], Array[String], ((Bytes) -> ()) -> ()) -> (),
+		flow      : (Int, Array[String], Array[String], ((Bytes) -> (), (Array[String], Array[String]) -> ()) -> ()) -> (),
 		upgrade   : (Int, Array[String], Array[String], (System.Net.WebSockets.WebSocket) -> ()) -> (),
 	) {
-		content = arrives |> (#True()) { http.arriving(source, limit, lost, oversized) } & (#False()) { "" }
+		none = () -> Array[String] { arrays.of() }
+		content = arrives |> (#True()) { http.arriving(source, limit, lost, oversized, none, none) } & (#False()) { "" }
 		message = #Request(method = method, url = url, headers = arrays.zip(names, values), body = content)
 		response = catch(() { handler(message) })
 			|> (#Ok(found)) { http.verified(found) }
 			 & (#Error(found)) { http.verified(found) }
-		sent_names = arrays.map(response.headers, (header : (String, String)) -> String { header.0 })
-		sent_values = arrays.map(response.headers, (header : (String, String)) -> String { header.1 })
+		names_of = (headers : Array[(String, String)]) -> Array[String] { arrays.map(headers, (header : (String, String)) -> String { header.0 }) }
+		values_of = (headers : Array[(String, String)]) -> Array[String] { arrays.map(headers, (header : (String, String)) -> String { header.1 }) }
+		sent_names = names_of(response.headers)
+		sent_values = values_of(response.headers)
 		response.body
 		|> (text : String) { respond(response.status, sent_names, sent_values, text) }
 		 & (data : Bytes) { send(response.status, sent_names, sent_values, data) }
-		 & (stream : http.#Stream) { flow(response.status, sent_names, sent_values, stream.chunks) }
+		 & (stream : http.#Stream) {
+			flow(response.status, sent_names, sent_values, (write : (Bytes) -> (), end : (Array[String], Array[String]) -> ()) {
+				trailers = stream.chunks(write)
+				end(names_of(trailers), values_of(trailers))
+			})
+		 }
 		 & (socket : http.#Upgrade) {
 			upgrade(response.status, sent_names, sent_values, (raw : System.Net.WebSockets.WebSocket) {
 				talking = http.linked(raw, limit)

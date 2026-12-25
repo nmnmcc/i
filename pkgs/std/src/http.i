@@ -37,6 +37,16 @@
 //     }
 //     http.connect("http://localhost:8080", (socket) { socket.send("hello") })
 //
+// Both versions of HTTP work, and which one it is makes no difference to a program: the client uses HTTP/2 if a server
+// that speaks HTTPS offers it, and otherwise HTTP/1.1. Without HTTPS nothing is offered, so the scheme 'h2c' stands for a
+// server that is known to speak HTTP/2, as in "h2c://localhost:8080". Only there can a server send trailers, the headers
+// that come after a body, which the function that makes a body in parts returns:
+//
+//     http.stream((write) {
+//         write(data)
+//         arrays.of(("Digest", digest(data)))
+//     })
+//
 // The values of headers are UTF-8. What no header can hold, such as a line break, is never sent, because the receiver
 // would read another header there: a request with it fails as '#InvalidRequest', and a server answers with the status 500
 // in place of a response with it.
@@ -162,6 +172,8 @@ private static HttpClient Client(string authority) => Clients.GetOrAdd(authority
         // What is left of a response that is not read to its end is read so that the connection can be used again, but only
         // if that is less work than a new connection. The limits are those of Go.
         MaxResponseDrainSize = 256 * 1024,
+        // A server allows only so many requests at the same time on one connection, and some never end.
+        EnableMultipleHttp2Connections = true,
         ResponseDrainTimeout = TimeSpan.FromMilliseconds(50),
         RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8,
         ResponseHeaderEncodingSelector = (_, _) => Encoding.UTF8,
@@ -291,7 +303,13 @@ private sealed class Producer : HttpContent
 
 private static HttpRequestMessage Build(string method, string url, string[] names, string[] values, HttpContent content)
 {
-    var request = new HttpRequestMessage(new HttpMethod(method), url);
+    // Without HTTPS a server cannot say that it speaks HTTP/2, so the address does.
+    var known = url.StartsWith("h2c://", StringComparison.OrdinalIgnoreCase);
+    var request = new HttpRequestMessage(new HttpMethod(method), known ? "http://" + url[6..] : url)
+    {
+        Version = HttpVersion.Version20,
+        VersionPolicy = known ? HttpVersionPolicy.RequestVersionExact : HttpVersionPolicy.RequestVersionOrLower,
+    };
     var kind = content.Headers.ContentType;
     content.Headers.ContentType = null;
     var empty = content.Headers.ContentLength == 0;
@@ -342,11 +360,14 @@ private static (long Kind, string Reason) Explain(Exception e, CancellationToken
     _ => (-1, ""),
 };
 
-private static (string[] Names, string[] Values) Fields(HttpResponseMessage response)
+private static (string[] Names, string[] Values) Fields(HttpResponseMessage response) =>
+    Flat(response.Headers.Concat(response.Content.Headers));
+
+private static (string[] Names, string[] Values) Flat(IEnumerable<KeyValuePair<string, IEnumerable<string>>> headers)
 {
     var names = new List<string>();
     var values = new List<string>();
-    foreach (var header in response.Headers.Concat(response.Content.Headers))
+    foreach (var header in headers)
         foreach (var value in header.Value)
         {
             names.Add(header.Key);
@@ -422,7 +443,7 @@ public static async ValueTask<R> Open<R>(
     string[] names,
     string[] values,
     HttpContent content,
-    Func<long, string[], string[], Stream, ValueTask<R>> answered,
+    Func<long, string[], string[], Stream, Func<string[]>, Func<string[]>, ValueTask<R>> answered,
     Func<long, string, ValueTask<R>> failed)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
@@ -447,7 +468,10 @@ public static async ValueTask<R> Open<R>(
     using (source)
     {
         var fields = Fields(response);
-        return await answered((long)response.StatusCode, fields.Names, fields.Values, source);
+        // They are known when the body has been read to its end.
+        var trailers = new Lazy<(string[] Names, string[] Values)>(() => Flat(response.TrailingHeaders));
+        return await answered((long)response.StatusCode, fields.Names, fields.Values, source,
+            () => trailers.Value.Names, () => trailers.Value.Values);
     }
 }
 
@@ -730,6 +754,12 @@ public static async ValueTask<R> Dial<R>(
         socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(30);
         // The address of an HTTP server is that of its WebSockets.
         var address = url.StartsWith("http", StringComparison.OrdinalIgnoreCase) ? "ws" + url[4..] : url;
+        if (url.StartsWith("h2c://", StringComparison.OrdinalIgnoreCase))
+        {
+            address = "ws" + url[3..];
+            socket.Options.HttpVersion = HttpVersion.Version20;
+            socket.Options.HttpVersionPolicy = HttpVersionPolicy.RequestVersionExact;
+        }
         limit.CancelAfter(Patience);
         await socket.ConnectAsync(new Uri(address), Client(authority), limit.Token);
     }
@@ -831,12 +861,12 @@ public static async ValueTask ReadEvents(
 // What a message carries: a text, bytes, or a body in parts.
 Body = String | Bytes | #Stream
 
-// A body in parts. 'chunks' passes each part to its argument, in order, and returns after the last one. 'whole' is all
-// of them in one. 'parts' makes one.
-#Stream = (chunks = ((Bytes) -> ()) -> (), whole = () -> Bytes)
+// A body in parts. 'chunks' passes each part to its argument, in order, and returns after the last one with the trailers:
+// headers that come after the body, because they were not known before. 'whole' is all parts in one. 'parts' makes one.
+#Stream = (chunks = ((Bytes) -> ()) -> Array[(String, String)], whole = () -> Bytes)
 
-// 'url' is the whole address for a client, such as "https://example.com/users?page=2". A header can occur more than
-// once.
+// 'url' is the whole address for a client, such as "https://example.com/users?page=2". Its scheme can be 'h2c' for a
+// server that speaks HTTP/2 without HTTPS. A header can occur more than once.
 #Request = (
 	method  = String,
 	url     = String,
@@ -1033,18 +1063,49 @@ linked = (socket : System.Net.WebSockets.WebSocket, limit : Int) -> #Socket {
 // ---- Bodies in parts ----
 
 // A body that 'producer' writes in parts, which are sent or read one at a time. 'producer' runs each time the body is
-// sent or read, with the services of this call.
-parts = [N](producer : ((String | Bytes) -> ()) <- (..N) -> ()) -> #Stream {
+// sent or read, with the services of this call. If it returns headers, they are the trailers of the body, which only a
+// server can send, and only with HTTP/2. A client that would get them with HTTP/1.1 is disconnected instead, so that it
+// does not take the response for complete.
+parts = [N](producer : ((String | Bytes) -> ()) <- (..N) -> () | Array[(String, String)]) -> #Stream {
 	held = bound(producer)
-	chunks = (emit : (Bytes) -> ()) { held((part : String | Bytes) { emit(bytes_of(part)) }) }
-	#Stream(chunks = chunks, whole = () -> Bytes { binary.concat(coroutines.collect(chunks)) })
+	chunks = (emit : (Bytes) -> ()) -> Array[(String, String)] {
+		held((part : String | Bytes) { emit(bytes_of(part)) })
+		|> (()) { arrays.of() }
+		 & (trailers : Array[(String, String)]) {
+			flaw = flaw_of_headers(names_of(trailers), values_of(trailers))
+			@if(flaw == "", trailers, panic("http: " <> flaw))
+		 }
+	}
+	made_of(chunks)
+}
+
+made_of = (chunks : ((Bytes) -> ()) -> Array[(String, String)]) -> #Stream {
+	whole = () -> Bytes {
+		binary.concat(coroutines.collect((yield : (Bytes) -> ()) {
+			_ = chunks(yield)
+			()
+		}))
+	}
+	#Stream(chunks = chunks, whole = whole)
 }
 
 // The body that a stream of .NET holds, which is read when it is asked for. 'lost' says that it cannot be read further,
-// and 'oversized' that it was asked for whole and is longer than 'limit'. Neither returns.
-arriving = (source : System.IO.Stream, limit : Int, lost : (String) -> (), oversized : () -> ()) -> #Stream {
+// and 'oversized' that it was asked for whole and is longer than 'limit'. Neither returns. 'names' and 'values' are the
+// trailers, once the body has been read.
+arriving = (
+	source    : System.IO.Stream,
+	limit     : Int,
+	lost      : (String) -> (),
+	oversized : () -> (),
+	names     : () -> Array[String],
+	values    : () -> Array[String],
+) -> #Stream {
 	incoming(source, limit, lost, oversized, (each : ((Bytes) -> ()) -> (), whole : () -> Bytes) -> #Stream {
-		#Stream(chunks = each, whole = whole)
+		chunks = (emit : (Bytes) -> ()) -> Array[(String, String)] {
+			each(emit)
+			arrays.zip(names(), values())
+		}
+		#Stream(chunks = chunks, whole = whole)
 	})
 }
 
@@ -1076,7 +1137,10 @@ body_of =
 
 chunks_of = [N](body : Body, consume : (Bytes) <- (..N) -> ()) -> () {
 	body
-	|> (stream : #Stream) { stream.chunks(bound(consume)) }
+	|> (stream : #Stream) {
+		_ = stream.chunks(bound(consume))
+		()
+	}
 	 & (whole : String | Bytes) {
 		data = bytes_of(whole)
 		@if(binary.is_empty(data), (), consume(data))
@@ -1215,9 +1279,9 @@ bytes = (data : Bytes, kind : String = "application/octet-stream", status : Int 
 }
 
 // A response whose body 'producer' writes in parts, each of which is sent at once. It suits what is large, or what is
-// not known yet. 'producer' runs after the handler has returned, with the services of the handler.
+// not known yet. 'producer' runs after the handler has returned, with the services of the handler. It can return trailers.
 stream = [N](
-	producer : ((String | Bytes) -> ()) <- (..N) -> (),
+	producer : ((String | Bytes) -> ()) <- (..N) -> () | Array[(String, String)],
 	kind     : String = "application/octet-stream",
 	status   : Int = 200,
 ) -> #Response {
@@ -1289,8 +1353,18 @@ sendable = (message : #Request) <- (fail : #Fail[HttpError]) -> #Request {
 	flaw = flaw_of_method(message.method)
 		|> ("") { flaw_of_headers(names_of(message.headers), values_of(message.headers)) }
 		 & (found) { found }
-	@if(flaw == "", message, fail.raise(#InvalidRequest(message = flaw)))
+	@if(flaw == "", with_body(message, without_trailers(message.body)), fail.raise(#InvalidRequest(message = flaw)))
 }
+
+// The client of .NET cannot send trailers.
+without_trailers =
+	  (stream : #Stream) -> Body {
+		made_of((emit : (Bytes) -> ()) -> Array[(String, String)] {
+			trailers = stream.chunks(emit)
+			@if(arrays.is_empty(trailers), trailers, panic("http: a request cannot have trailers."))
+		})
+	  }
+	& (whole : String | Bytes) -> Body { whole }
 
 // ---- Requests ----
 
@@ -1386,9 +1460,16 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (_ :
 				names_of(message.headers),
 				values_of(message.headers),
 				content_of(message.body),
-				(status : Int, found : Array[String], given : Array[String], source : System.IO.Stream) -> A {
+				(
+					status : Int,
+					found  : Array[String],
+					given  : Array[String],
+					source : System.IO.Stream,
+					names  : () -> Array[String],
+					values : () -> Array[String],
+				) -> A {
 					broken = (reason : String) { fail.raise(problem(message.url, 0, reason)) }
-					content = arriving(source, 9223372036854775807, broken, () { () })
+					content = arriving(source, 9223372036854775807, broken, () { () }, names, values)
 					consume(#Response(status = status, headers = arrays.zip(found, given), body = content))
 				},
 				(kind : Int, reason : String) -> A { fail.raise(problem(message.url, kind, reason)) },
@@ -1422,7 +1503,12 @@ values_of = (headers : Array[(String, String)]) -> Array[String] {
 content_of =
 	  (text : String) { text_content(text) }
 	& (data : Bytes) { bytes_content(data) }
-	& (stream : #Stream) { parts_content(stream.chunks) }
+	& (stream : #Stream) {
+		parts_content((write : (Bytes) -> ()) {
+			_ = stream.chunks(write)
+			()
+		})
+	}
 
 problem = (url : String, kind : Int, reason : String) -> HttpError {
 	kind
@@ -1436,7 +1522,8 @@ problem = (url : String, kind : Int, reason : String) -> HttpError {
 fixed = [A, N, M](handler : Handler[(..N)], body : () <- (..M, #Http) -> A) -> A {
 	// The requests come from 'body', and the services of the handler from here.
 	answer = bound((message : #Request) -> #Response {
-		arrived = received(with_body(sendable(message), in_parts(message.body)))
+		sent = sendable(message)
+		arrived = received(with_body(sent, in_parts(sent.body)))
 		response = catch(() { handler(arrived) }) |> (#Ok(found)) { verified(found) } & (#Error(found)) { verified(found) }
 		bodiless = message.method == "HEAD" || response.status == 204 || response.status == 304
 		received(@if(bodiless, with_body(response, ""), response))

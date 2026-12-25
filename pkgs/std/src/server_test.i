@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// What a client sees is the same in memory, where the clock of the test decides the time, and over the network.
+// What a client sees is the same in memory, where the clock of the test decides the time, and over the network with both
+// versions of HTTP.
 
 (
 	std/api,
 	std/arrays,
-	std/bytes,
+	bytes = (Bytes) = std/bytes,
 	(#Clock) = std/clock,
 	(if, show) = std/core,
 	std/coroutines,
 	std/encoding,
-	(raise) = std/failures,
+	(catch, raise) = std/failures,
 	(#Http, #Request, #Response, #Socket) = std/http,
 	std/log,
 	(#None, #Some, Option) = std/options,
 	std/protocols,
 	(#Queue) = std/queues,
+	(#Error, #Ok) = std/results,
 	std/scopes,
 	std/server,
 	std/strings,
@@ -35,6 +37,9 @@
 	events_arrive_as_they_are_written,
 	a_quiet_stream_shows_that_it_is_alive,
 	bodies_are_sent_in_parts,
+	a_response_can_have_trailers,
+	a_request_cannot_have_trailers,
+	both_sides_send_at_the_same_time,
 	a_client_leaves_a_response_that_does_not_end,
 	what_writes_a_body_can_fail,
 	messages_go_both_ways,
@@ -50,6 +55,7 @@
 	an_unknown_encoding_gives_bytes,
 	a_request_can_have_the_whole_address,
 	a_server_listens_until_it_is_cancelled,
+	a_server_does_not_wait_for_who_says_nothing,
 	procedures_are_called_over_a_network,
 )
 
@@ -59,6 +65,15 @@ using System.IO;
 using System.Net.Sockets;
 using System.Text;
 using System.Threading.Tasks;
+
+// Connects, says the beginning of something, and stays.
+public static object Linger(string address, string beginning)
+{
+    var target = new Uri(address);
+    var client = new TcpClient(target.Host, target.Port);
+    client.GetStream().Write(Encoding.ASCII.GetBytes(beginning));
+    return client;
+}
 
 // Sends a text as it is and returns the answer, which the server ends.
 public static async Task<string> Exchange(string address, string request)
@@ -72,14 +87,17 @@ public static async Task<string> Exchange(string address, string request)
 }
 
 --- i
-// Runs 'body' with the address of 'handler', in memory and over the network.
+// Runs 'body' with the address of 'handler', in memory and over the network with HTTP/1.1 and with HTTP/2.
 both_ways = [E](
 	handler : http.Handler[(#Clock)],
 	body    : (String) <- (#Clock, #Http, #Fail[E], testing.#Test) -> (),
 ) -> () {
 	testing.step("in memory", () { http.fixed(handler, () { body("http://server") }) })
 	testing.step("over the network", () { served(handler, body) })
+	testing.step("over the network with HTTP/2", () { served(handler, (address) { body(with_http_2(address)) }) })
 }
+
+with_http_2 = (address : String) -> String { strings.replace(address, "http://", "h2c://") }
 
 served = [E](
 	handler : http.Handler[(#Clock)],
@@ -132,8 +150,7 @@ a_response_reaches_the_client = () {
 		raised = http.get(address <> "/raised")
 		testing.equal((raised.status, raised.body), (418, "short and stout"))
 		testing.equal(http.header(raised, "content-type"), #Some("text/plain; charset=utf-8"))
-		twice = arrays.filter(http.get(address <> "/twice").headers, (header) { header.0 == "X-A" })
-		testing.equal(twice, arrays.of(("X-A", "1"), ("X-A", "é")))
+		testing.equal(http.header_list(http.get(address <> "/twice"), "X-A"), arrays.of("1", "é"))
 		head = client.send(http.request("HEAD", address))
 		testing.equal((head.status, head.body, http.is_success(head)), (200, "", #True()))
 	})
@@ -294,6 +311,67 @@ bodies_are_sent_in_parts = () {
 			coroutines.collect((yield : (String) -> ()) { http.each_line(response, yield) })
 		})
 		testing.equal(found, arrays.of("one", "two", "", "last"))
+	})
+}
+
+// What a client receives after the body, or what goes wrong.
+trailers_of = (address : String) <- (client : #Http) {
+	catch(() {
+		client.receive(http.request("GET", address), (response) {
+			response.body
+			|> (stream : http.#Stream) {
+				heard = queues.unbounded[Bytes]()
+				trailers = stream.chunks(heard.offer)
+				heard.close()
+				(encoding.from_utf8_lossy(bytes.concat(queues.drain(heard))), trailers)
+			}
+			 & (_) { testing.fail("The body does not arrive in parts.") }
+		})
+	})
+}
+
+a_response_can_have_trailers = () {
+	handler = (_ : #Request) -> #Response {
+		http.stream((write) {
+			write("all")
+			write(" of it")
+			arrays.of(("x-count", "2"), ("x-word", "naïve"))
+		})
+	}
+	whole = #Ok(("all of it", arrays.of(("x-count", "2"), ("x-word", "naïve"))))
+	testing.step("in memory", () { http.fixed(handler, () { testing.equal(trailers_of("http://server"), whole) }) })
+	served(handler, (address) {
+		testing.step("with HTTP/2", () { testing.equal(trailers_of(with_http_2(address)), whole) })
+		testing.step("not with HTTP/1.1", () {
+			trailers_of(address)
+			|> (#Error(_ : http.#Unreachable)) { () }
+			 & (other) { testing.fail("The response is taken for complete: " <> show(other)) }
+		})
+	})
+}
+
+a_request_cannot_have_trailers = () {
+	both_ways((message) { http.text(http.body_text(message)) }, (address) {
+		sent = http.parts((write) {
+			write("all")
+			arrays.of(("x-count", "1"))
+		})
+		testing.equal(testing.panics(() { http.post(address, sent) }), "http: a request cannot have trailers.")
+	})
+}
+
+// Each side waits for the other before it sends the next part.
+both_sides_send_at_the_same_time = () {
+	handler = (message : #Request) -> #Response { http.stream((write) { http.each_line(message, (line) { write(strings.to_upper(line) <> "\n") }) }) }
+	served(handler, (address) <- (client : #Http) {
+		answers = queues.unbounded[String]()
+		sent = http.parts((write) {
+			write("one\n")
+			testing.equal(soon(answers), "ONE")
+			write("two\n")
+			testing.equal(soon(answers), "TWO")
+		})
+		client.receive(http.request("POST", with_http_2(address), body = sent), (response) { http.each_line(response, answers.offer) })
 	})
 }
 
@@ -588,6 +666,22 @@ a_server_listens_until_it_is_cancelled = () {
 		))
 		testing.check(strings.starts_with(listened, "http://127.0.0.1:"), listened)
 		testing.equal(testing.raises(() { http.online(() { http.get(listened) }) }) |> (_ : http.#Unreachable) { "gone" } & (_) { "" }, "gone")
+	})
+}
+
+a_server_does_not_wait_for_who_says_nothing = () {
+	testing.each(arrays.of("", "PRI * HT"), (beginning) {
+		testing.real(() {
+			ended = tasks.timeout(time.seconds(20), () {
+				server.serve((_) { http.text("") }, (address) {
+					client = linger(address, beginning)
+					// The server has seen the connection by the time that it answers another one.
+					_ = http.online(() { http.get(address) })
+					client
+				})
+			})
+			ended |> (#Some(_)) { () } & (#None()) { testing.fail("The server does not end.") }
+		})
 	})
 }
 
