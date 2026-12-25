@@ -206,7 +206,8 @@ http.fixed(hello, () { print(http.get("http://test/world").body) }) // Hello, /w
 `http.online` also takes the certificate of a private authority to trust, as `authority`.
 
 The value of a header is text, which both sides send as UTF-8. A name that is not a token, or a value with a line break,
-stops the task that sends it, so that data can never add a header of its own.
+is never sent, so that data can never add a header of its own: the request fails as `#InvalidRequest`, one of the cases
+of `http.HttpError`, and a server answers with the status 500 in place of such a response.
 
 A body is a text, bytes, or parts, and `http.body_text` and `http.body_bytes` give the whole of it. A handler answers
 with bytes through `http.bytes(data, kind = "image/png")`, and `files.read_bytes` reads them.

@@ -27,7 +27,8 @@
 	raising_a_response_answers_with_it,
 	a_client_changes_requests,
 	some_answers_have_no_body,
-	a_message_that_cannot_be_sent_stops_the_program,
+	a_request_that_cannot_be_sent_fails,
+	a_response_that_cannot_be_sent_is_a_mistake,
 	a_body_comes_in_parts,
 	lines_are_read_from_parts,
 	events_are_read_as_browsers_do,
@@ -173,15 +174,22 @@ some_answers_have_no_body = () {
 }
 
 // A line break in a header would start another header.
-a_message_that_cannot_be_sent_stops_the_program = () {
+a_request_that_cannot_be_sent_fails = () {
 	sent = (method : String, headers : Array[(String, String)]) {
-		testing.panics(() { http.fixed((_) { http.empty() }, () { http.send(http.request(method, "/", headers = headers)) }) })
+		unexpected = (_ : http.#Request) -> http.#Response { panic("It has been sent.") }
+		raised = testing.raises(() { http.fixed(unexpected, () { http.send(http.request(method, "/", headers = headers)) }) })
+		raised |> (http.#InvalidRequest(message)) { message } & (_) { "" }
 	}
-	broken = "http: the value of the header 'X-A' has a line break or another control character."
+	broken = "The value of the header 'X-A' has a line break or another control character."
 	testing.equal(sent("GET", arrays.of(("X-A", "a\r\nX-B: b"))), broken)
-	testing.equal(sent("GET", arrays.of(("X-A: a\r\nX-B", "b"))), "http: 'X-A: a\r\nX-B' is not the name of a header.")
-	testing.equal(sent("GET", arrays.of(("", "b"))), "http: '' is not the name of a header.")
-	testing.equal(sent("GET / HTTP/1.1\r\nX-B", arrays.of()), "http: 'GET / HTTP/1.1\r\nX-B' is not a method.")
+	testing.equal(sent("GET", arrays.of(("X-A: a\r\nX-B", "b"))), "'X-A: a\r\nX-B' is not the name of a header.")
+	testing.equal(sent("GET", arrays.of(("", "b"))), "'' is not the name of a header.")
+	testing.equal(sent("GET / HTTP/1.1\r\nX-B", arrays.of()), "'GET / HTTP/1.1\r\nX-B' is not a method.")
+}
+
+// A server answers with the status 500 in place of it.
+a_response_that_cannot_be_sent_is_a_mistake = () {
+	broken = "http: The value of the header 'X-A' has a line break or another control character."
 	answered = (response : http.#Response) {
 		testing.panics(() { http.fixed((_) { response }, () { http.get("/") }) })
 	}

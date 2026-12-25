@@ -32,8 +32,9 @@
 //     }
 //     http.connect("http://localhost:8080", (socket) { socket.send("hello") })
 //
-// The values of headers are UTF-8. A program that sends what no header can hold, such as a line break, stops, because
-// the receiver would read another header there.
+// The values of headers are UTF-8. What no header can hold, such as a line break, is never sent, because the receiver
+// would read another header there: a request with it fails as '#InvalidRequest', and a server answers with the status 500
+// in place of a response with it.
 //
 // A browser lets any page connect, with the cookies of the server, so a server that trusts them looks at the header
 // 'Origin' before it answers with a WebSocket.
@@ -62,6 +63,7 @@
 	#Response(..),
 	#Unreachable(..),
 	#InvalidUrl(..),
+	#InvalidRequest(..),
 	#Status(..),
 	HttpError,
 	Handler,
@@ -182,19 +184,18 @@ private static readonly SearchValues<char> Token =
 
 private static bool IsToken(string text) => text.Length > 0 && !text.AsSpan().ContainsAnyExcept(Token);
 
-// Stops a program that sends what would be read as something else. .NET does not look at it.
-public static void VerifyMethod(string method)
-{
-    if (!IsToken(method)) throw new ProgramStoppedException($"http: '{method}' is not a method.");
-}
+// Why the receiver would read a method or headers as something else, or "" if it would not. .NET does not look at it. The
+// value of a header can be a secret, so it is not a part of the reason.
+public static string FlawOfMethod(string method) => IsToken(method) ? "" : $"'{method}' is not a method.";
 
-public static void VerifyHeaders(string[] names, string[] values)
+public static string FlawOfHeaders(string[] names, string[] values)
 {
     foreach (var name in names)
-        if (!IsToken(name)) throw new ProgramStoppedException($"http: '{name}' is not the name of a header.");
+        if (!IsToken(name)) return $"'{name}' is not the name of a header.";
     for (var i = 0; i < values.Length; i++)
         if (values[i].Any(c => char.IsControl(c) && c != '\t'))
-            throw new ProgramStoppedException($"http: the value of the header '{names[i]}' has a line break or another control character.");
+            return $"The value of the header '{names[i]}' has a line break or another control character.";
+    return "";
 }
 
 // An address as a header can hold it: what is not visible ASCII is percent-encoded.
@@ -850,10 +851,13 @@ Message = String | Bytes
 // The address is not one that a request can be sent to.
 #InvalidUrl = (url = String)
 
+// The method, or a header, is not one that a request can have, so nothing has been sent.
+#InvalidRequest = (message = String)
+
 // An answer whose status is not a success.
 #Status = (status = Int, body = String)
 
-HttpError = #Unreachable | #InvalidUrl
+HttpError = #Unreachable | #InvalidUrl | #InvalidRequest
 
 // What answers requests: a server, or a test in place of one. Raising a response answers with it at once, from any
 // depth of calls.
@@ -1204,18 +1208,23 @@ redirect = (address : String, status : Int = 302) -> #Response {
 
 // The response, if it can be sent. A server looks at each one, and 'fixed' as well, so that a test finds the mistake.
 verified = (response : #Response) -> #Response {
-	verify_headers(names_of(response.headers), values_of(response.headers))
 	valid = response.body
 		|> (_ : #Upgrade) { response.status == 101 }
 		 & (_) { response.status >= 200 && response.status < 600 }
-	@if(valid, response, panic("http: " <> show(response.status) <> " is not the status of a response."))
+	flaw = @if(
+		valid,
+		flaw_of_headers(names_of(response.headers), values_of(response.headers)),
+		show(response.status) <> " is not the status of a response.",
+	)
+	@if(flaw == "", response, panic("http: " <> flaw))
 }
 
 // The request, if it can be sent.
-sendable = (message : #Request) -> #Request {
-	verify_method(message.method)
-	verify_headers(names_of(message.headers), values_of(message.headers))
-	message
+sendable = (message : #Request) <- (fail : #Fail[HttpError]) -> #Request {
+	flaw = flaw_of_method(message.method)
+		|> ("") { flaw_of_headers(names_of(message.headers), values_of(message.headers)) }
+		 & (found) { found }
+	@if(flaw == "", message, fail.raise(#InvalidRequest(message = flaw)))
 }
 
 // ---- Requests ----
