@@ -244,7 +244,8 @@ main = () {
     Assert.Equal("at once: 2\nplain: 200\nsecond feed: 200\nsocket: 101\nsecond connection: refused\n", output)
 
 /// A client that leaves cancels the task that answers it, which is not a failure of the handler. The clients are many
-/// because the server can only confuse the two at the moment in which a client leaves.
+/// because the server can only confuse the two at the moment in which a client leaves. They are not more because each
+/// takes a port of the computer for half a minute.
 [<Fact>]
 let ``A client that leaves is not a failure`` () =
     let program =
@@ -260,7 +261,7 @@ main = () {
 	server.serve(feed, (address : String) {
 		http.online(() {
 			_ = tasks.map(
-				arrays.range(0, 5000),
+				arrays.range(0, 1000),
 				(_ : Int) -> Int {
 					http.receive(http.request("GET", address <> "/feed"), (response) { response.status })
 				},
