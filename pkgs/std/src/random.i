@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Pseudo-random numbers. A function that draws them needs '#Random'. 'main' receives a generator that starts from a
-// different place in every run; 'seeded' provides one that always gives the same numbers, for tests and for results
+// Pseudo-random numbers. A function that draws them needs '#Random'. 'main' receives 'live', a generator that starts from
+// a different place in every run; 'seeded' provides one that always gives the same numbers, for tests and for results
 // that must be reproducible. These numbers are not suitable for security.
 //
 //     roll = () { random.int(1, 7) }              // needs '#Random'
@@ -16,6 +16,7 @@
 
 (
 	#Random(..),
+	live,
 	int,
 	float,
 	bool,
@@ -30,6 +31,15 @@ using I.Runtime;
 using System.Threading.Tasks;
 
 public static long Advance(long state) => unchecked(state + (long)0x9E3779B97F4A7C15UL);
+
+// The bound has 64 bits without a sign, and 0 stands for 2 to the power of 64.
+public static long Drawn(long bound)
+{
+    var source = Random.Shared;
+    if (bound > 0) return source.NextInt64(bound);
+    var bits = (source.NextInt64(1L << 32) << 32) | source.NextInt64(1L << 32);
+    return bound == 0 ? bits : (long)Math.BigMul((ulong)bits, (ulong)bound, out _);
+}
 
 // SplitMix64.
 public static long Mix(long state)
@@ -69,6 +79,9 @@ public static async ValueTask<T[]> Shuffled<T>(T[] items, Func<long, ValueTask<l
 // A source of pseudo-random choices. 'below' gives an integer from 0 up to, but not including, its argument, which has 64
 // bits without a sign; 0 stands for 2 to the power of 64. Everything else is made of such choices.
 #Random = (below = (Int) -> Int)
+
+// The generator of .NET, which every thread can use at the same time.
+live = #Random(below = drawn)
 
 // An integer from 'low' up to, but not including, 'high', which must be greater than 'low'.
 int = (low : Int, high : Int) <- (random : #Random) -> Int { moved(low, random.below(distance(low, high))) }

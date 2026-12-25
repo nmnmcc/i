@@ -1,45 +1,53 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Logging: messages about what a program does, apart from its output. A function that logs needs '#Log'. 'main'
-// receives a log that writes to standard error; a library can add to the messages of its caller, and a test can keep
-// them or discard them.
+// Logging: messages about what a program does, apart from its output. '#Log' is the service that takes them. A function
+// that logs names it:
+//
+//     give_back = (book : Int) <- (log : #Log) { log.info("returned " <> show(book)) }
+//
+// 'main' receives 'live', which writes to standard error. A library can add to the messages of its caller, and a test can
+// keep them or discard them.
 
 (
 	std/arrays,
+	(#Console) = std/console,
 	(#Cons, #Nil, List, to_array) = std/lists,
+	(#None, #Some) = std/options,
+	(#Process) = std/process,
 	(cell) = std/states,
 )
 
 (
 	#Log(..),
-	debug,
-	info,
-	warn,
-	error,
+	live,
 	prefixed,
 	silent,
 	capture,
 )
 
 #Log = (
+	// A message that helps to find a mistake. 'live' writes it only when the environment variable 'I_LOG' is 'debug'.
 	debug = (String) -> (),
-	info  = (String) -> (),
-	warn  = (String) -> (),
+	// A message about normal work.
+	info = (String) -> (),
+	// A message about something that may be a problem.
+	warn = (String) -> (),
+	// A message about something that failed.
 	error = (String) -> (),
 )
 
-// A message that helps to find a mistake. The log of 'main' writes it only when 'I_LOG' is 'debug'.
-debug = (message : String) <- (log : #Log) -> () { log.debug(message) }
-
-// A message about normal work.
-info = (message : String) <- (log : #Log) -> () { log.info(message) }
-
-// A message about something that may be a problem.
-warn = (message : String) <- (log : #Log) -> () { log.warn(message) }
-
-// A message about something that failed.
-error = (message : String) <- (log : #Log) -> () { log.error(message) }
+// The log that writes to standard error.
+live = () <- (console : #Console, process : #Process) -> #Log {
+	report = (level : String) -> (String) -> () { (message : String) { console.write_error(level <> ": " <> message <> "\n") } }
+	verbose = process.variable("I_LOG") |> (#Some(level)) { level == "debug" } & (#None()) { #False() }
+	#Log(
+		debug = verbose |> (#True()) { report("debug") } & (#False()) { (_ : String) { () } },
+		info  = report("info"),
+		warn  = report("warning"),
+		error = report("error"),
+	)
+}
 
 // Runs 'body' with a log that puts 'prefix' before every message and passes it to the log of the caller.
 prefixed = [A, N](prefix : String, body : () <- (..N, #Log) -> A) <- (log : #Log) -> A {

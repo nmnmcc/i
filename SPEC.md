@@ -314,7 +314,8 @@ export      = name / type-name [ "(" ".." ")" ]
 
 An import names the module by the last part of its path, or by the name before `=`. In `(a, #B) = path`, the
 exported names `a` and `#B` can also be used without the module name. A qualified name `m.x` denotes the export `x`
-of the module named `m`, as a value, as a type, or as a constructor in a pattern.
+of the module named `m`, as a value, as a type, or as a constructor in a pattern. Where `m` is also the name of a value,
+`m.x` is a key of that value (Section 4.13), but `m.T` and `m.#T` still belong to the module.
 
 A module can export a name that it imports in `( )`, as if it defined the name itself. Such a name denotes what it
 denotes in the module that it comes from, so a type that two modules export is one type. `#T(..)` exports the

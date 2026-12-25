@@ -516,12 +516,12 @@ simplest = [N](first : Trial, try : (Array[Int]) <- (..N) -> Trial) <- (test : #
 // 'i test --update' writes the files whose text is another one now, or that are not there. Review what has changed.
 snapshot = (actual : String, name : String) <- (test : #Test, _ : #Fail[String]) -> () {
 	path = paths.join(test.world.directory, "snapshots", name)
-	kept = real(() { catch(() { files.read(path) }) })
+	kept = real(() <- (files : #Files) { catch(() { files.read(path) }) })
 	text = kept |> (#Ok(found)) { strings.replace(found, "\r\n", "\n") } & (#Error(_)) { "" }
 	(kept, text == actual, test.world.update)
 	|> ((#Ok(_), #True(), _)) { () }
 	 & ((_, _, #True())) {
-		written = real(() {
+		written = real(() <- (files : #Files) {
 			catch(() {
 				files.create_directory(paths.directory(path))
 				files.write(path, actual)
@@ -574,7 +574,10 @@ quietly = (_ : String) -> (Outcome) -> () { (_) { () } }
 // Ends the test, which has neither passed nor failed, such as one that this computer cannot run.
 skip = (reason : String) <- (test : #Test) -> Never { test.skip(reason) }
 
-// Runs 'body' with the real world instead of that of the test, such as to reach a server.
+// Runs 'body' with the real world instead of that of the test, such as to reach a server. A service that the test has
+// named is still that of the test, so 'body' names those that it uses itself:
+//
+//     now = testing.real(() <- (clock : #Clock) { clock.now() })
 real = [A, N](body : () <- (..N, #Console, #Files, #Clock, #Random, #Process, #Log, #Network) -> A) <- (test : #Test) -> A {
 	world = test.world
 	outside(() { body() <- (world.console, world.files, world.clock, world.random, world.process, world.log, world.network) })
@@ -779,7 +782,7 @@ all = (
 }
 
 // Reports a test, with what it wrote, and then its steps.
-shown = (done : Report, before : Totals, report : (Result, String) -> String) -> Totals {
+shown = (done : Report, before : Totals, report : (Result, String) -> String) <- (console : #Console) -> Totals {
 	arrays.fold(arrays.indexed(done.results), before, (before : Totals, (index : Int, result : Result)) -> Totals {
 		console.write(report(result, @if(index == 0, done.output, "")))
 		counted(before, result.outcome)

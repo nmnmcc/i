@@ -41,8 +41,8 @@ enroll = (name : String) -> Int { orm.insert(members.all, (name = name)) }
 
 // Lends a book for some days, and returns when it is due. Looking and lending are one step, so of two who ask at once
 // only one gets the book.
-lend = (book : Int, member : Int, days : Int) -> time.#Instant {
-	sql.transaction(() {
+lend = (book : Int, member : Int, days : Int) <- (db : #Sql) -> time.#Instant {
+	db.transaction(() {
 		require(orm.from(books.all) |> orm.where(orm.eq(books.id, book)), #NoSuchBook(book = book))
 		require(orm.from(members.all) |> orm.where(orm.eq(members.id, member)), #NoSuchMember(member = member))
 		borrower(book) |> (#Some(name)) { raise(#Lent(book = book, to = name)) } & (#None()) { () }

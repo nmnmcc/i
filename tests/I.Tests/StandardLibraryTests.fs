@@ -49,9 +49,9 @@ let private regions (image: byte[]) =
 [<Fact>]
 let ``A program pays only for the parts of the standard library that it uses`` () =
     let image = Support.compileValid [] [ Project.script "hello.i" "main = () { print(\"Hello\") }" ]
-    // One region runs 'main', and one unwinds the stack when a failure is raised. The regions of the collections and
-    // of the fakes of the services are not compiled.
-    Assert.Equal(2, (regions image).Length)
+    // One region runs 'main', one unwinds the stack when a failure is raised, and the others are those of the services
+    // that 'main' can need. The regions of the collections and of what stands in for the services are not compiled.
+    Assert.Equal(9, (regions image).Length)
 
 /// The report of the error goes to standard error, so the programs of 'tests/run', which print only their results,
 /// cannot cover this.
@@ -106,8 +106,8 @@ let ``A database in a file is kept, is written by tasks at once, and stops a sta
 )
 
 // Reads and then writes, so that two that ran at once without a transaction would lose a change.
-increment = () {
-	sql.transaction(() {
+increment = () <- (db : #Sql) {
+	db.transaction(() {
 		count = sql.first(schema.int, "select n from counter") |> (#Some(n)) { n } & (#None()) { 0 }
 		sql.execute("update counter set n = ?", count + 1).changed
 	})
@@ -117,8 +117,8 @@ endless = "with recursive c(x) as (select 1 union all select x + 1 from c) selec
 
 main = () {
 	outcome = catch(() {
-		sql.open("PATH", () {
-			sql.script("create table counter (n integer not null); insert into counter values (0)")
+		sql.open("PATH", () <- (db : #Sql) {
+			db.script("create table counter (n integer not null); insert into counter values (0)")
 			_ = tasks.map(arrays.range(0, 100), (_ : Int) -> Int { increment() }, 32)
 			print(show(sql.first(schema.int, "select n from counter")))
 			stopped = tasks.timeout(time.milliseconds(300), () { sql.rows(endless) })
@@ -184,8 +184,8 @@ worked = [N](action : () <- (..N, #Fail[HttpError]) -> Int) -> String {
 }
 
 // Calls 'meanwhile' while a feed is open, and then closes every feed, also that of a client that has left.
-during = [N](address : String, release : #Queue[()], meanwhile : () <- (..N) -> ()) {
-	http.receive(http.request("GET", address <> "/feed"), (response) {
+during = [N](address : String, release : #Queue[()], meanwhile : () <- (..N) -> ()) <- (client : #Http) {
+	client.receive(http.request("GET", address <> "/feed"), (response) {
 		http.each_event(response, (_event) {
 			meanwhile()
 			release.close()
@@ -214,8 +214,8 @@ main = () {
 			http.online(() {
 				during(address, release, () {
 					print("plain: " <> worked(() { http.get(address).status }))
-					print("second feed: " <> worked(() {
-						http.receive(http.request("GET", address <> "/feed"), (response) { response.status })
+					print("second feed: " <> worked(() <- (client : #Http) {
+						client.receive(http.request("GET", address <> "/feed"), (response) { response.status })
 					}))
 					print("socket: " <> worked(() {
 						http.connect(address <> "/socket", (_socket) { 101 })
@@ -250,7 +250,7 @@ main = () {
 let ``A client that leaves is not a failure`` () =
     let program =
         """
-feed = (_request : #Request) -> #Response {
+feed = (_request : #Request) <- (clock : #Clock) -> #Response {
 	http.events((send) {
 		send("open")
 		clock.sleep(60000)
@@ -259,11 +259,11 @@ feed = (_request : #Request) -> #Response {
 
 main = () {
 	server.serve(feed, (address : String) {
-		http.online(() {
+		http.online(() <- (client : #Http) {
 			_ = tasks.map(
 				arrays.range(0, 1000),
 				(_ : Int) -> Int {
-					http.receive(http.request("GET", address <> "/feed"), (response) { response.status })
+					client.receive(http.request("GET", address <> "/feed"), (response) { response.status })
 				},
 				32,
 			)
@@ -410,7 +410,7 @@ let ``A file is read and replaced in parts`` () =
     try
         let program =
             """
-main = () {
+main = () <- (files : #Files) {
 	path = "DIRECTORY/copy.bin"
 	large = bytes.of_array(arrays.init(200000, (n : Int) -> Int { n % 251 }))
 	files.write_chunks(path, (write) {
@@ -498,10 +498,14 @@ main = () {
 let ``A task that waits for input can be cancelled, and no input is lost`` () =
     let program =
         """
-main = () {
+(
+	(print_error) = std/console,
+)
+
+main = () <- (console : #Console) {
 	print(show(tasks.timeout(time.milliseconds(50), console.read_line)))
 	print(show(tasks.timeout(time.milliseconds(50), console.read_all)))
-	console.print_error("asking")
+	print_error("asking")
 	print(show(console.read_line()))
 	print(show(console.read_line()))
 	print(show(console.read_all()))
@@ -523,7 +527,7 @@ let ``A second signal ends a program at once`` () =
     if not (OperatingSystem.IsWindows()) then
         let program =
             """
-main = () {
+main = () <- (clock : #Clock) {
 	ensure(() {
 		console.print_error("running")
 		clock.sleep(60000)
@@ -553,7 +557,7 @@ let ``A signal ends a program while it serves`` () =
     if not (OperatingSystem.IsWindows()) then
         let program =
             """
-main = () {
+main = () <- (clock : #Clock) {
 	ensure(() {
 		server.serve((_ : #Request) { http.empty() }, (_address : String) {
 			console.print_error("serving")

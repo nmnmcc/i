@@ -13,7 +13,7 @@
 #Greeting = (word = String)
 
 // Needs '#Clock', because it reads the time.
-stamp = (message : String) { show(clock.now()) <> " " <> message }
+stamp = (message : String) <- (clock : #Clock) { show(clock.now()) <> " " <> message }
 
 // Needs a service of this program, which the caller provides.
 greet = (name : String) <- (greeting : #Greeting) { greeting.word <> ", " <> name <> "!" }

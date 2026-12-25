@@ -5,7 +5,7 @@
 	std/arrays,
 	std/bytes,
 	std/encoding,
-	std/files,
+	(#Files, #NotFound) = std/files,
 	std/testing,
 )
 
@@ -18,19 +18,18 @@
 	the_files_that_are_left_are_the_result,
 )
 
-a_file_keeps_what_is_written = () {
+a_file_keeps_what_is_written = () <- (files : #Files) {
 	files.create_directory("notes")
 	files.write("notes/a.txt", "one\n")
 	files.append("notes/a.txt", "two")
 	testing.equal(files.read("notes/a.txt"), "one\ntwo")
-	testing.equal(files.read_lines("notes/a.txt"), arrays.of("one", "two"))
 	files.write("notes/a.txt", "")
 	testing.equal(files.read("notes/a.txt"), "")
 	files.append("new.txt", "made")
 	testing.equal(files.read("new.txt"), "made")
 }
 
-a_file_is_text_or_bytes = () {
+a_file_is_text_or_bytes = () <- (files : #Files) {
 	files.write("a", "é")
 	testing.equal(files.read_bytes("a"), bytes.of_array(arrays.of(195, 169)))
 	files.write_bytes("b", bytes.of_array(arrays.of(104, 255)))
@@ -38,14 +37,14 @@ a_file_is_text_or_bytes = () {
 	testing.equal(files.read("b"), "h�i")
 }
 
-a_file_that_is_not_there_is_a_failure = () {
-	testing.equal(testing.raises(() { files.read("gone") }), files.#NotFound("gone"))
-	testing.equal(testing.raises(() { files.read_bytes("gone") }), files.#NotFound("gone"))
-	testing.equal(testing.raises(() { files.list("gone") }), files.#NotFound("gone"))
+a_file_that_is_not_there_is_a_failure = () <- (files : #Files) {
+	testing.equal(testing.raises(() { files.read("gone") }), #NotFound("gone"))
+	testing.equal(testing.raises(() { files.read_bytes("gone") }), #NotFound("gone"))
+	testing.equal(testing.raises(() { files.list("gone") }), #NotFound("gone"))
 	files.delete("gone")
 }
 
-a_directory_lists_what_is_in_it = () {
+a_directory_lists_what_is_in_it = () <- (files : #Files) {
 	files.create_directory("src/a")
 	files.write("src/b.i", "")
 	files.write("src/a/deep.i", "")
@@ -58,7 +57,7 @@ a_directory_lists_what_is_in_it = () {
 	testing.equal((files.list("src"), files.list("src/a")), (arrays.of("a"), arrays.of()))
 }
 
-a_file_is_read_and_written_in_parts = () {
+a_file_is_read_and_written_in_parts = () <- (files : #Files) {
 	files.write_chunks("a", (write) {
 		write(encoding.to_utf8("ab"))
 		write(encoding.to_utf8("cd"))
@@ -70,7 +69,7 @@ a_file_is_read_and_written_in_parts = () {
 }
 
 the_files_that_are_left_are_the_result = () {
-	kept = files.memory(arrays.of(("b", "2"), ("a", "1")), () {
+	kept = files.memory(arrays.of(("b", "2"), ("a", "1")), () <- (files : #Files) {
 		files.write("c", "3")
 		files.delete("b")
 		files.read("a")

@@ -4,16 +4,17 @@
 (
 	std/arrays,
 	std/bytes,
-	std/clock,
+	(#Clock) = std/clock,
 	(catch, raise) = std/failures,
-	std/files,
+	(#Files) = std/files,
 	(#Null) = std/json,
 	std/maps,
 	(#None, #Some) = std/options,
 	std/queues,
+	(#Ok) = std/results,
 	std/schema,
 	std/scopes,
-	std/sql,
+	(#Sql) = std/sql,
 	std/strings,
 	std/tasks,
 	std/testing,
@@ -32,7 +33,8 @@
 	a_cancelled_transaction_is_undone,
 	a_panic_undoes_a_transaction,
 	transactions_inside_one_do_not_mix,
-	an_outer_database_is_not_used_inside,
+	a_database_from_outside_is_that_of_the_transaction,
+	a_task_does_not_outlive_its_transaction,
 	steps_run_once,
 	a_failed_step_changes_nothing,
 	a_file_keeps_what_was_written,
@@ -69,16 +71,16 @@ kind =
 count = () { sql.first(schema.int, "select count(*) from point") }
 
 // A table with the numbers from 1 to 3.
-with_points = [A, N](body : () <- (..N, sql.#Sql) -> A) {
-	sql.memory(() {
-		sql.script("create table point (x integer primary key); insert into point values (1), (2), (3)")
+with_points = [A, N](body : () <- (..N, #Sql) -> A) {
+	sql.memory(() <- (db : #Sql) {
+		db.script("create table point (x integer primary key); insert into point values (1), (2), (3)")
 		body()
 	})
 }
 
 a_value_comes_back_as_it_was = () {
-	sql.memory(() {
-		sql.script("create table kept (value any)")
+	sql.memory(() <- (db : #Sql) {
+		db.script("create table kept (value any)")
 		testing.each(
 			arrays.of(
 				0,
@@ -121,8 +123,8 @@ a_row_is_read_by_the_names_of_its_columns = () {
 }
 
 a_row_is_read_with_a_schema = () {
-	sql.memory(() {
-		sql.script("create table book (title text, year integer, read integer, tags text, note text)")
+	sql.memory(() <- (db : #Sql) {
+		db.script("create table book (title text, year integer, read integer, tags text, note text)")
 		_ = sql.execute("insert into book values (?, ?, ?, ?, ?)", "Emma", 1815, 1, "[\"novel\"]", #Null())
 		book = @schema.of((
 			title = schema.string,
@@ -145,8 +147,8 @@ a_row_is_read_with_a_schema = () {
 }
 
 a_refusal_has_a_kind = () {
-	sql.memory(() {
-		sql.script("create table one (x integer not null unique); create table two (x references one (x)); insert into one values (1)")
+	sql.memory(() <- (db : #Sql) {
+		db.script("create table one (x integer not null unique); create table two (x references one (x)); insert into one values (1)")
 		testing.each(
 			arrays.of(
 				("insert into one values (1)", "violation"),
@@ -166,49 +168,49 @@ a_refusal_has_a_kind = () {
 }
 
 a_script_runs_its_statements_in_order = () {
-	with_points(() {
-		sql.script("")
-		sql.script("delete from point where x = 1; ; delete from point where x = 2;\n-- the end")
+	with_points(() <- (db : #Sql) {
+		db.script("")
+		db.script("delete from point where x = 1; ; delete from point where x = 2;\n-- the end")
 		testing.equal(count(), #Some(1))
 		// Only a transaction undoes what came before a statement that fails.
-		testing.equal(kind(testing.raises(() { sql.script("delete from point; not sql; insert into point values (1)") })), "rejected")
+		testing.equal(kind(testing.raises(() { db.script("delete from point; not sql; insert into point values (1)") })), "rejected")
 		testing.equal(count(), #Some(0))
 	})
 }
 
 a_transaction_happens_as_a_whole = () {
-	with_points(() {
+	with_points(() <- (db : #Sql) {
 		raised = testing.raises(() {
-			sql.transaction(() {
+			db.transaction(() {
 				_ = sql.execute("delete from point")
 				testing.equal(count(), #Some(0))
 				raise("changed my mind")
 			})
 		})
 		testing.equal((raised, count()), ("changed my mind", #Some(3)))
-		kept = sql.transaction(() { sql.execute("delete from point where x = 1").changed })
+		kept = db.transaction(() { sql.execute("delete from point where x = 1").changed })
 		testing.equal((kept, count()), (1, #Some(2)))
 	})
 }
 
 a_transaction_can_be_a_part_of_another = () {
-	with_points(() {
-		sql.transaction(() {
+	with_points(() <- (db : #Sql) {
+		db.transaction(() {
 			_ = sql.execute("delete from point where x = 1")
 			raised = testing.raises(() {
-				sql.transaction(() {
+				db.transaction(() {
 					_ = sql.execute("delete from point")
 					raise("not that")
 				})
 			})
 			testing.equal((raised, count()), ("not that", #Some(2)))
-			sql.transaction(() { sql.transaction(() { sql.script("delete from point where x = 2") }) })
+			db.transaction(() { db.transaction(() { db.script("delete from point where x = 2") }) })
 		})
 		testing.equal(count(), #Some(1))
 		// The whole takes its parts with it.
 		_ = testing.raises(() {
-			sql.transaction(() {
-				sql.transaction(() { sql.script("delete from point") })
+			db.transaction(() {
+				db.transaction(() { db.script("delete from point") })
 				raise("nothing at all")
 			})
 		})
@@ -216,11 +218,11 @@ a_transaction_can_be_a_part_of_another = () {
 	})
 }
 
-a_cancelled_transaction_is_undone = () {
-	with_points(() {
+a_cancelled_transaction_is_undone = () <- (clock : #Clock) {
+	with_points(() <- (db : #Sql) {
 		ended = tasks.timeout(time.seconds(1), () {
-			sql.transaction(() {
-				sql.script("delete from point")
+			db.transaction(() {
+				db.script("delete from point")
 				clock.sleep(5000)
 			})
 		})
@@ -229,10 +231,10 @@ a_cancelled_transaction_is_undone = () {
 }
 
 a_panic_undoes_a_transaction = () {
-	with_points(() {
+	with_points(() <- (db : #Sql) {
 		said = testing.panics(() {
-			sql.transaction(() {
-				sql.script("delete from point")
+			db.transaction(() {
+				db.script("delete from point")
 				panic("on purpose")
 			})
 		})
@@ -241,13 +243,13 @@ a_panic_undoes_a_transaction = () {
 }
 
 // Each undoes only what it did itself, although all of them share the connection of the transaction around them.
-transactions_inside_one_do_not_mix = () {
-	sql.memory(() {
-		sql.script("create table point (x integer primary key)")
-		sql.transaction(() {
+transactions_inside_one_do_not_mix = () <- (clock : #Clock) {
+	sql.memory(() <- (db : #Sql) {
+		db.script("create table point (x integer primary key)")
+		db.transaction(() {
 			_ = tasks.map(arrays.range(0, 20), (n : Int) {
 				catch(() {
-					sql.transaction(() {
+					db.transaction(() {
 						_ = sql.execute("insert into point values (?)", n)
 						clock.sleep(n % 3)
 						n % 2 |> (0) { () } & (_) { raise("odd") }
@@ -260,30 +262,48 @@ transactions_inside_one_do_not_mix = () {
 	})
 }
 
-// It would wait for the transaction, which waits for it.
-an_outer_database_is_not_used_inside = () {
-	message = "sql: inside a transaction, only the database of that transaction can be used."
-	use = (db : sql.#Sql) {
-		_ = db.run("select 1", arrays.of())
-		()
-	}
-	with_points(() <- (outer : sql.#Sql) {
-		testing.equal(testing.panics(() { sql.transaction(() { use(outer) }) }), message)
-		sql.transaction(() <- (whole : sql.#Sql) {
-			testing.equal(testing.panics(() { sql.transaction(() { use(whole) }) }), message)
-			testing.equal(testing.panics(() { sql.transaction(() { use(outer) }) }), message)
-			use(whole)
+// Whichever name it has, a task that is in a transaction uses the connection of it.
+a_database_from_outside_is_that_of_the_transaction = () {
+	with_points(() <- (outer : #Sql) {
+		raised = testing.raises(() {
+			outer.transaction(() <- (inner : #Sql) {
+				outer.script("delete from point where x = 1")
+				inner.transaction(() { outer.script("delete from point where x = 2") })
+				testing.equal(count(), #Some(1))
+				raise("changed my mind")
+			})
 		})
-		use(outer)
+		testing.equal((raised, count()), ("changed my mind", #Some(3)))
+	})
+}
+
+// It would use a connection that serves somebody else by then.
+a_task_does_not_outlive_its_transaction = () {
+	with_points(() <- (db : #Sql) {
+		scopes.run(() {
+			ended = queues.unbounded[String]()
+			late = db.transaction(() {
+				tasks.start(() {
+					_ = ended.take()
+					testing.raises(() { db.script("delete from point") })
+				})
+			})
+			ended.offer("now")
+			testing.equal(
+				late.await(),
+				#Ok(sql.#Rejected(message = "The transaction that this task belongs to has ended.")),
+			)
+		})
+		testing.equal(count(), #Some(3))
 	})
 }
 
 steps_run_once = () {
-	sql.memory(() {
+	sql.memory(() <- (db : #Sql) {
 		steps = arrays.of("create table entry (body text not null)")
 		sql.migrate(steps)
 		sql.migrate(steps)
-		sql.script("insert into entry values ('kept')")
+		db.script("insert into entry values ('kept')")
 		sql.migrate(arrays.append(steps, arrays.of("alter table entry add column stars integer not null default 0")))
 		testing.equal(sql.rows("select body, stars from entry"), arrays.of(arrays.of("kept", 0)))
 		// A program that is older than its database stops.
@@ -305,8 +325,8 @@ a_failed_step_changes_nothing = () {
 
 a_file_keeps_what_was_written = () {
 	on_disk((path) {
-		written = sql.open(path, () {
-			sql.script("create table point (x)")
+		written = sql.open(path, () <- (db : #Sql) {
+			db.script("create table point (x)")
 			sql.execute("insert into point values (1)").changed
 		})
 		testing.equal((written, sql.open(path, () { count() })), (1, #Some(1)))
@@ -316,11 +336,11 @@ a_file_keeps_what_was_written = () {
 // A transaction that reads and then writes sees what the others have written.
 tasks_change_a_file_at_the_same_time = () {
 	on_disk((path) {
-		sql.open(path, () {
-			sql.script("create table total (n integer); insert into total values (0)")
+		sql.open(path, () <- (db : #Sql) {
+			db.script("create table total (n integer); insert into total values (0)")
 			read = () { sql.first(schema.int, "select n from total") |> (#Some(n)) { n } & (#None()) { -1 } }
 			_ = tasks.map(arrays.range(0, 50), (_ : Int) {
-				sql.transaction(() {
+				db.transaction(() {
 					before = read()
 					sql.execute("update total set n = ?", before + 1).changed
 				})
@@ -332,14 +352,14 @@ tasks_change_a_file_at_the_same_time = () {
 
 a_reader_does_not_wait_for_a_writer = () {
 	on_disk((path) {
-		sql.open(path, () {
-			sql.script("create table point (x)")
+		sql.open(path, () <- (db : #Sql) {
+			db.script("create table point (x)")
 			writes = queues.unbounded[String]()
 			has_read = queues.unbounded[String]()
 			_ = tasks.both(
 				() {
-					sql.transaction(() {
-						sql.script("insert into point values (1)")
+					db.transaction(() {
+						db.script("insert into point values (1)")
 						writes.offer("now")
 						_ = has_read.take()
 						()
@@ -367,7 +387,7 @@ a_statement_can_be_cancelled = () {
 }
 
 a_file_that_is_no_database_is_refused = () {
-	on_disk((path) {
+	on_disk((path) <- (files : #Files) {
 		files.write(path, strings.repeat("This is not a database. ", 100))
 		testing.equal(kind(testing.raises(() { sql.open(path, () { count() }) })), "rejected")
 		testing.equal(kind(testing.raises(() { sql.open(path <> "/none/a.db", () { count() }) })), "rejected")

@@ -18,6 +18,7 @@
 	no_change_is_lost,
 	each_task_takes_a_number_of_its_own,
 	a_task_gives_up_waiting_for_its_turn,
+	a_task_of_a_change_is_not_inside_it,
 )
 
 a_state_lasts_as_long_as_its_run = () {
@@ -72,4 +73,19 @@ a_task_gives_up_waiting_for_its_turn = () {
 		testing.equal(count.update((n) { n + 1 }), 3)
 	})
 	()
+}
+
+// Two tasks that a change starts would lose what the other one does if they were.
+a_task_of_a_change_is_not_inside_it = () {
+	message = testing.panics(() {
+		clock.virtual(0, () {
+			states.run(0, () <- (count : states.#State[Int]) {
+				count.update((n) {
+					_ = tasks.replicate(2, () { count.update((n) { n + 1 }) })
+					n
+				})
+			})
+		})
+	})
+	testing.equal(message, "Every task waits for another one, so none of them can go on.")
 }

@@ -54,7 +54,7 @@ each_refusal_reaches_the_client = () {
 	})
 }
 
-an_overdue_book_is_listed = () {
+an_overdue_book_is_listed = () <- (clock : #Clock) {
 	visited(() {
 		_ = api.call(lend, base, (id = 1), (member = 1, days = 14))
 		testing.equal(api.call(late, base, (), ()), arrays.of())

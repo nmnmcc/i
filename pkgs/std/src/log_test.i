@@ -3,7 +3,7 @@
 
 (
 	std/arrays,
-	std/log,
+	(#Log, prefixed) = std/log,
 	std/testing,
 )
 
@@ -14,7 +14,7 @@
 )
 
 messages_are_kept_with_their_level = () {
-	kept = log.capture(() {
+	kept = log.capture(() <- (log : #Log) {
 		log.debug("a")
 		log.info("b")
 		log.warn("c")
@@ -26,14 +26,14 @@ messages_are_kept_with_their_level = () {
 }
 
 a_prefix_is_added = () {
-	kept = log.capture(() {
-		log.prefixed("db: ", () { log.prefixed("pool: ", () { log.warn("full") }) })
+	kept = log.capture(() <- (log : #Log) {
+		prefixed("db: ", () { prefixed("pool: ", () <- (log : #Log) { log.warn("full") }) })
 		log.info("done")
 	})
 	testing.equal(kept.messages, arrays.of(("warn", "db: pool: full"), ("info", "done")))
 }
 
 a_silent_log_keeps_nothing = () {
-	kept = log.capture(() { log.silent(() { log.error("unheard") }) })
+	kept = log.capture(() { log.silent(() <- (log : #Log) { log.error("unheard") }) })
 	testing.equal(kept.messages, arrays.of())
 }

@@ -78,7 +78,7 @@ waits_for_nobody = () {
 
 waits_for_nobody_in_a_cleanup = () { ensure(() { () }, waits_for_nobody) }
 
-is_too_slow = () { testing.step("the slow part", () { testing.real(() { clock.sleep(60000) }) }) }
+is_too_slow = () <- (clock : #Clock) { testing.step("the slow part", () { testing.real(() { clock.sleep(60000) }) }) }
 
 never_returns = () { hang() }
 
@@ -86,7 +86,7 @@ is_skipped = () { testing.skip("There is no printer.") }
 
 has_steps = () { testing.each(arrays.of(1, 2, 3), (n) { testing.check(n != 2, "It is two.") }) }
 
-starts_a_task_that_panics = () {
+starts_a_task_that_panics = () <- (clock : #Clock) {
 	_ = tasks.start(() { panic("in the background") })
 	clock.sleep(1000)
 }
@@ -399,7 +399,7 @@ let ``The tests run again after each change`` () =
         change "a_test.i" (source "testing.equal(1, two)")
             [ Path.Combine("src", "a_test.i") + "(6,19): error I0310: The name 'two' is not defined."; waiting ]
         // A run that takes long does not hold up the next change.
-        change "a_test.i" (source "testing.real(() {\n\t\tprint(\"asleep\")\n\t\tclock.sleep(600000)\n\t})") [ "asleep" ]
+        change "a_test.i" (source "testing.real(() <- (clock : #Clock) {\n\t\tprint(\"asleep\")\n\t\tclock.sleep(600000)\n\t})") [ "asleep" ]
         change "a_test.i" (source "testing.equal(2, 2)") [ "1 passed"; waiting ]
         change "b_test.i" (source "testing.equal(3, 3)") [ "2 passed"; waiting ]
     finally

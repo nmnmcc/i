@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Time. A function that reads the time or waits needs '#Clock'. 'main' receives the real clock; a test provides
-// 'virtual', whose time passes only when the program waits for it, so the test is fast and always gives the same result.
+// Time. '#Clock' is the service that has it. A function that reads the time or waits names it:
+//
+//     stamped = (text : String) <- (clock : #Clock) -> String { show(clock.now()) <> " " <> text }
+//
+// 'main' receives 'live', the clock of the computer. A test provides 'virtual', whose time passes only when the program
+// waits for it, so the test is fast and always gives the same result.
 
 (
 	#Clock(..),
-	now,
-	ticks,
-	sleep,
+	live,
 	elapsed,
 	virtual,
 )
@@ -34,6 +36,19 @@ public static async ValueTask<R> Imagine<R>(
         throw Time.Deadlock();
     }
     return result;
+}
+
+public static long WallClock() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+
+public static long Monotonic() => global::System.Environment.TickCount64;
+
+public static async Task Pause(long milliseconds)
+{
+    // 'Task.Delay' takes at most about 49 days at a time.
+    const long Longest = 1_000_000_000;
+    for (; milliseconds > Longest; milliseconds -= Longest)
+        await Task.Delay(TimeSpan.FromMilliseconds(Longest), Fiber.Cancellation);
+    if (milliseconds > 0) await Task.Delay(TimeSpan.FromMilliseconds(milliseconds), Fiber.Cancellation);
 }
 
 // The time of a bubble. When none of its tasks can go on, it is the time at which the next of those that sleep wakes. One
@@ -103,19 +118,16 @@ private sealed class Time
 
 --- i
 #Clock = (
-	now   = () -> Int,
+	// The time of day, in milliseconds since 1970-01-01 UTC. It can jump when the clock of the computer is set.
+	now = () -> Int,
+	// Milliseconds since an arbitrary moment. They never go backwards, so they measure durations.
 	ticks = () -> Int,
+	// Waits for a number of milliseconds. A number that is not positive does not wait.
 	sleep = (Int) -> (),
 )
 
-// The time of day, in milliseconds since 1970-01-01 UTC. It can jump when the clock of the computer is set.
-now = () <- (clock : #Clock) -> Int { clock.now() }
-
-// Milliseconds since an arbitrary moment. They never go backwards, so they measure durations.
-ticks = () <- (clock : #Clock) -> Int { clock.ticks() }
-
-// Waits for a number of milliseconds. A number that is not positive does not wait.
-sleep = (milliseconds : Int) <- (clock : #Clock) -> () { clock.sleep(milliseconds) }
+// The clock of the computer.
+live = #Clock(now = wall_clock, ticks = monotonic, sleep = pause)
 
 // Runs 'body' and measures the time that it takes.
 elapsed = [A, N](body : () <- (..N) -> A) <- (clock : #Clock) -> (value = A, milliseconds = Int) {

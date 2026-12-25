@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Files of text and of bytes. A function that uses them needs '#Files', and an operation that cannot be done raises a
-// 'FileError':
+// Files of text and of bytes. '#Files' is the service that has them. A function that uses files names it, and an
+// operation that cannot be done raises a 'FileError':
 //
-//     settings = catch(() { files.read("app.toml") }) |> (#Ok(text)) { text } & (#Error(_)) { "" }
+//     settings = (path : String) <- (files : #Files) -> String {
+//         catch(() { files.read(path) }) |> (#Ok(text)) { text } & (#Error(_)) { "" }
+//     }
 //
-// 'main' receives the real file system; a test provides another one, such as 'memory'. Paths are separated by '/'.
+// 'main' receives 'live', the files of the computer. A test provides 'memory', or files of its own. Paths are separated
+// by '/'.
 
 (
 	std/arrays,
 	binary = (Bytes) = std/bytes,
-	(bound, if) = std/core,
+	(if) = std/core,
 	std/coroutines,
 	std/encoding,
 	(#Map) = std/maps,
@@ -28,21 +31,190 @@
 	#NotFound(..),
 	#Denied(..),
 	#IoError(..),
-	read,
-	read_bytes,
-	read_chunks,
-	read_lines,
-	write,
-	write_bytes,
-	write_chunks,
-	append,
-	delete,
-	exists,
-	list,
-	create_directory,
+	live,
 	memory,
 )
 
+--- C#
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading.Tasks;
+using I.Runtime;
+
+// An operation on a file either succeeds or says what kind of failure stopped it: 0 for a path that does not exist,
+// 1 for one that may not be accessed, and 2 for anything else.
+public static async ValueTask<R> ReadBytes<R>(
+    string path, Func<Bytes, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+{
+    Bytes data = null;
+    var error = await Attempt(async () => data = Bytes.Own(await File.ReadAllBytesAsync(path, Fiber.Cancellation)));
+    return error.Kind < 0 ? await done(data) : await failed(error.Kind, error.Message);
+}
+
+public static async ValueTask<R> WriteBytes<R>(
+    string path, Bytes data, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+{
+    var error = await Attempt(async () =>
+    {
+        using var file = File.Create(path);
+        await file.WriteAsync(data.Memory, Fiber.Cancellation);
+    });
+    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
+}
+
+public static async ValueTask<R> ReadChunks<R>(
+    string path, Func<Bytes, ValueTask> consume, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+{
+    FileStream file = null;
+    var error = await Attempt(() =>
+    {
+        file = File.OpenRead(path);
+        return Task.CompletedTask;
+    });
+    if (error.Kind >= 0) return await failed(error.Kind, error.Message);
+    using (file)
+    {
+        var buffer = new byte[64 * 1024];
+        while (true)
+        {
+            var count = 0;
+            error = await Attempt(async () => count = await file.ReadAsync(buffer, Fiber.Cancellation));
+            if (error.Kind >= 0) return await failed(error.Kind, error.Message);
+            if (count == 0) return await done();
+            // Outside 'Attempt', so that what 'consume' does is not taken for a failure of this file.
+            await consume(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
+        }
+    }
+}
+
+// The parts go to a file beside 'path', which takes its place when all of them have been written.
+public static async ValueTask<R> WriteChunks<R>(
+    string path,
+    Func<Func<Bytes, ValueTask>, ValueTask> produce,
+    Func<ValueTask<R>> done,
+    Func<long, string, ValueTask<R>> failed)
+{
+    var temporary = path + "." + Path.GetRandomFileName() + ".part";
+    FileStream file = null;
+    var error = await Attempt(() =>
+    {
+        // As every other way to write a file says it, and before anything is produced.
+        if (Directory.Exists(path)) throw new UnauthorizedAccessException($"Access to the path '{path}' is denied.");
+        file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write);
+        return Task.CompletedTask;
+    });
+    if (error.Kind >= 0) return await failed(error.Kind, error.Message);
+    var moved = false;
+    try
+    {
+        using (file)
+        {
+            await produce(async part =>
+            {
+                var written = await Attempt(async () => await file.WriteAsync(part.Memory, Fiber.Cancellation));
+                if (written.Kind >= 0) await failed(written.Kind, written.Message);
+            });
+            error = await Attempt(() => file.FlushAsync(Fiber.Cancellation));
+        }
+        if (error.Kind < 0) error = await Attempt(() =>
+        {
+            File.Move(temporary, path, true);
+            return Task.CompletedTask;
+        });
+        if (error.Kind >= 0) return await failed(error.Kind, error.Message);
+        moved = true;
+        return await done();
+    }
+    finally
+    {
+        if (!moved) Discard(temporary);
+    }
+}
+
+public static async ValueTask<R> Append<R>(
+    string path, string text, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+{
+    var error = await Attempt(() => File.AppendAllTextAsync(path, text, Fiber.Cancellation));
+    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
+}
+
+public static async ValueTask<R> Remove<R>(
+    string path, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+{
+    var error = await Attempt(() =>
+    {
+        File.Delete(path);
+        return Task.CompletedTask;
+    });
+    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
+}
+
+public static async ValueTask<R> MakeDirectory<R>(
+    string path, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+{
+    var error = await Attempt(() =>
+    {
+        try { Directory.CreateDirectory(path); }
+        // A directory that is missing is created, so a file is in the way. Windows says so, and other systems do not.
+        catch (DirectoryNotFoundException e) { throw new IOException(e.Message, e); }
+        return Task.CompletedTask;
+    });
+    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
+}
+
+public static async ValueTask<R> ReadDirectory<R>(
+    string path, Func<string[], ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+{
+    string[] names = null;
+    var error = await Attempt(() =>
+    {
+        // Systems name the failure differently if the path is that of a file.
+        if (File.Exists(path)) throw new DirectoryNotFoundException($"'{path}' is not a directory.");
+        names = Directory.EnumerateFileSystemEntries(path)
+            .Select(entry => Path.GetFileName(entry)).OrderBy(name => name, StringComparer.Ordinal).ToArray();
+        return Task.CompletedTask;
+    });
+    return error.Kind < 0 ? await done(names) : await failed(error.Kind, error.Message);
+}
+
+public static bool IsFile(string path) => File.Exists(path);
+
+private static async ValueTask<(long Kind, string Message)> Attempt(Func<Task> operation)
+{
+    try
+    {
+        await operation();
+        return (-1, "");
+    }
+    catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+    {
+        return (0, e.Message);
+    }
+    catch (UnauthorizedAccessException e)
+    {
+        return (1, e.Message);
+    }
+    catch (Exception e) when (e is IOException or ArgumentException or NotSupportedException)
+    {
+        return (2, e.Message);
+    }
+}
+
+// Removes a file that is no longer wanted, if that is possible.
+private static void Discard(string path)
+{
+    try
+    {
+        File.Delete(path);
+    }
+    catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+    {
+    }
+}
+
+--- i
 // There is no file or directory at the path.
 #NotFound = (String)
 
@@ -58,70 +230,58 @@ FileError = #NotFound | #Denied | #IoError
 Contents = String | Bytes
 
 #Files = (
-	read             = (String) <- (#Fail[FileError]) -> String,
-	read_bytes       = (String) <- (#Fail[FileError]) -> Bytes,
-	write            = (String, String) <- (#Fail[FileError]) -> (),
-	write_bytes      = (String, Bytes) <- (#Fail[FileError]) -> (),
-	read_chunks      = (String, (Bytes) -> ()) <- (#Fail[FileError]) -> (),
-	write_chunks     = (String, ((Bytes) -> ()) -> ()) <- (#Fail[FileError]) -> (),
-	append           = (String, String) <- (#Fail[FileError]) -> (),
-	delete           = (String) <- (#Fail[FileError]) -> (),
-	exists           = (String) -> Bool,
-	list             = (String) <- (#Fail[FileError]) -> Array[String],
+	// The text of a file, which is UTF-8. The mark with which some programs start such a file is not a part of the text.
+	read       = (String) <- (#Fail[FileError]) -> String,
+	read_bytes = (String) <- (#Fail[FileError]) -> Bytes,
+	// Passes what a file holds to a function in parts, in order, so that a file of any size can be read.
+	read_chunks = [N](String, (Bytes) <- (..N) -> ()) <- (..N, #Fail[FileError]) -> (),
+	// Replaces what a file holds.
+	write       = (String, String) <- (#Fail[FileError]) -> (),
+	write_bytes = (String, Bytes) <- (#Fail[FileError]) -> (),
+	// Replaces what a file holds with the parts that a function passes to its argument. The file is replaced when the
+	// function returns, and stays as it was if it does not:
+	//
+	//     files.write_chunks("upload.bin", (write) { http.each_chunk(request, write) })
+	write_chunks = [N](String, ((Bytes) -> ()) <- (..N) -> ()) <- (..N, #Fail[FileError]) -> (),
+	// Adds a text to the end of a file.
+	append = (String, String) <- (#Fail[FileError]) -> (),
+	// Removes a file. It is not a failure if there is none.
+	delete = (String) <- (#Fail[FileError]) -> (),
+	// Whether there is a file at the path.
+	exists = (String) -> Bool,
+	// The names of the files and directories in a directory, in order.
+	list = (String) <- (#Fail[FileError]) -> Array[String],
+	// Creates a directory and those above it. It is not a failure if it exists.
 	create_directory = (String) <- (#Fail[FileError]) -> (),
 )
 
-// The text of a file, which is UTF-8. The mark with which some programs start such a file is not a part of the text.
-read = (path : String) <- (files : #Files) -> String {
-	text = files.read(path)
-	strings.starts_with(text, mark) |> (#True()) { strings.skip(text, 1) } & (#False()) { text }
+// The files of the computer.
+live = #Files(
+	read         = (path : String) -> String { as_text(whole(path)) },
+	read_bytes   = (path : String) -> Bytes { whole(path) },
+	read_chunks  = [N](path : String, consume : (Bytes) <- (..N) -> ()) { read_chunks(path, consume, done, refused(path)) },
+	write        = (path : String, text : String) { write_bytes(path, encoding.to_utf8(text), done, refused(path)) },
+	write_bytes  = (path : String, data : Bytes) { write_bytes(path, data, done, refused(path)) },
+	write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) { write_chunks(path, produce, done, refused(path)) },
+	append       = (path : String, text : String) { append(path, text, done, refused(path)) },
+	delete       = (path : String) { remove(path, done, refused(path)) },
+	exists       = (path : String) -> Bool { is_file(path) },
+	list = (path : String) -> Array[String] {
+		read_directory(path, (names : Array[String]) -> Array[String] { names }, refused(path))
+	},
+	create_directory = (path : String) { make_directory(path, done, refused(path)) },
+)
+
+whole = (path : String) -> Bytes { read_bytes(path, (data : Bytes) -> Bytes { data }, refused(path)) }
+
+done = () -> () { () }
+
+// Raises what an operation on a path reports.
+refused = (path : String) <- (fail : #Fail[FileError]) -> (Int, String) -> Never {
+	(kind : Int, message : String) {
+		fail.raise(kind |> (0) { #NotFound(path) } & (1) { #Denied(path) } & (_) { #IoError(path, message) })
+	}
 }
-
-mark = "\u{feff}"
-
-// The bytes of a file.
-read_bytes = (path : String) <- (files : #Files) -> Bytes { files.read_bytes(path) }
-
-// Passes what a file holds to 'consume' in parts, in order, so that a file of any size can be read.
-read_chunks = [N](path : String, consume : (Bytes) <- (..N) -> ()) <- (files : #Files) -> () {
-	files.read_chunks(path, bound(consume))
-}
-
-// The lines of a file, without their line breaks.
-read_lines = (path : String) <- (_ : #Files) -> Array[String] {
-	strings.lines(read(path))
-}
-
-// Replaces the contents of a file.
-write = (path : String, text : String) <- (files : #Files) -> () { files.write(path, text) }
-
-// Replaces the contents of a file with bytes.
-write_bytes = (path : String, data : Bytes) <- (files : #Files) -> () {
-	files.write_bytes(path, data)
-}
-
-// Replaces the contents of a file with the parts that 'producer' passes to its argument. The file is replaced when
-// 'producer' returns, and stays as it was if it does not:
-//
-//     files.write_chunks("upload.bin", (write) { http.each_chunk(request, write) })
-write_chunks = [N](path : String, producer : ((Bytes) -> ()) <- (..N) -> ()) <- (files : #Files) -> () {
-	files.write_chunks(path, bound(producer))
-}
-
-// Adds to the end of a file.
-append = (path : String, text : String) <- (files : #Files) -> () { files.append(path, text) }
-
-// Removes a file. It is not a failure if there is none.
-delete = (path : String) <- (files : #Files) -> () { files.delete(path) }
-
-// Whether there is a file at the path.
-exists = (path : String) <- (files : #Files) -> Bool { files.exists(path) }
-
-// The names of the files and directories in a directory, in order.
-list = (path : String) <- (files : #Files) -> Array[String] { files.list(path) }
-
-// Creates a directory and those above it. It is not a failure if it exists.
-create_directory = (path : String) <- (files : #Files) -> () { files.create_directory(path) }
 
 // Runs 'body' with files that are kept in memory, starting with 'initial' as pairs of a path and what it holds, in
 // directories that exist. The result has the files that are left, in the order of their paths, which are normalized. Every
@@ -158,14 +318,14 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			read_bytes  = (path : String) -> Bytes { as_bytes(contents(path)) },
 			write       = put,
 			write_bytes = put,
-			read_chunks = (path : String, consume : (Bytes) -> ()) {
+			read_chunks = [N](path : String, consume : (Bytes) <- (..N) -> ()) {
 				data = as_bytes(contents(path))
 				@if(binary.is_empty(data), (), consume(data))
 			},
-			write_chunks = (path : String, producer : ((Bytes) -> ()) -> ()) {
+			write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) {
 				// Before anything is produced, as with a real file.
 				change(path, (entries : Entries, _ : String) -> Entries { entries })
-				put(path, binary.concat(coroutines.collect(producer)))
+				put(path, binary.concat(coroutines.collect(produce)))
 			},
 			append = (path : String, text : String) {
 				change(path, (entries : Entries, key : String) -> Entries {
@@ -220,9 +380,10 @@ with_directory = (entries : Entries, path : String) -> Entries {
 	 & (_) { entries }
 }
 
+// The text that a file holds, without the mark at its start.
 as_text =
-	  (text : String) -> String { text }
-	& (data : Bytes) -> String { encoding.from_utf8_lossy(data) }
+	  (text : String) -> String { strings.starts_with(text, "\u{feff}") |> (#True()) { strings.skip(text, 1) } & (#False()) { text } }
+	& (data : Bytes) -> String { as_text(encoding.from_utf8_lossy(data)) }
 
 as_bytes =
 	  (text : String) -> Bytes { encoding.to_utf8(text) }

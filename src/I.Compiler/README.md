@@ -311,8 +311,9 @@ instead calls `main` of [`std/testing`](../../pkgs/std/src/testing.i) with every
 A module imports what [`std/prelude`](../../pkgs/std/src/prelude.i) imports without writing it. The front end adds only the
 items that the module mentions, and then [`Modules.prune`](Modules.fs) leaves out of every dependency the functions that
 nothing reaches, with the regions that only those functions use. So a program pays for what it uses:
-`print("hello")` compiles two regions, the one that runs `main` and the one behind `raise`. Each region is compiled
-once and cached.
+`print("hello")` compiles nine small regions, the one that runs `main` and those behind `raise` and the services that
+`main` can need. Each region is compiled once and cached, so only the first program that a new toolchain compiles waits
+for them, 1.6 seconds in place of 0.4.
 
 ### All errors, and only errors
 

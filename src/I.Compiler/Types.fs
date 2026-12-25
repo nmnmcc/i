@@ -801,9 +801,9 @@ type Algebra(holds: string -> Ty -> bool) =
                         walk a.Output sign
                         for _, service in a.Needs.Services do walk service -sign
                         if sign > 0 then
-                            for v in a.Needs.Variables do
-                                for d, _ in a.Needs.Services do
-                                    if not (v.Lacks.Contains d) then v.Lacks <- v.Lacks.Add d
+                            for v in parameters do
+                                if a.Needs.Variables.Contains v then
+                                    for d, _ in a.Needs.Services do v.Lacks <- v.Lacks.Add d
                 | ArrayOf e -> walk e sign
                 | Union xs
                 | Con(_, _, xs) -> for y in xs do walk y sign
@@ -1009,7 +1009,12 @@ and Bounds(algebra: Algebra, parameters: Var list, states: Set<Var>) =
     member _.All() : Map<Var, Argument> = instances |> List.map (fun (_, f) -> f, value f) |> Map.ofList
 
     /// Makes a usable as b.
-    member x.Flow(a: Ty, b: Ty) = x.FlowIn(a, b, Set.empty)
+    member x.Flow(a: Ty, b: Ty) =
+        if algebra.IsEmpty a then
+            // What has no values, such as an expression with an error, has no element of any type either.
+            for v in typeVars b do
+                if v.Flexible && v.Kind <> Some NeedKind then addLower v (TypeArgument never)
+        else x.FlowIn(a, b, Set.empty)
 
     member private x.FlowIn(a: Ty, b: Ty, seen: Set<Ty * Ty>) =
         if not (seen.Contains((a, b))) && (hasFlexible a || hasFlexible b) then

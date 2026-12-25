@@ -25,8 +25,13 @@ type ModuleSource =
 /// What a module shows to its importers, as internal names. A nominal type whose constructor it does not show is only
 /// one of the types.
 type Surface =
-    { Values: Map<string, string>
+    { Path: string
+      /// The names that the module exports, also those that the program does not use.
+      Names: Set<string>
+      Values: Map<string, string>
       Types: Map<string, string>
+      /// The functions that values of the nominal types have, each with the name of the type.
+      Functions: Map<string, string>
       /// Whether the module can fail to show a name only because it has an error, which is reported there.
       Excuses: string -> bool }
 
@@ -60,7 +65,12 @@ let private member' (scope: Scope) pos (alias: string) (name: string) (table: Su
         | Some found -> found
         | None ->
             if not (surface.Excuses name) then
-                scope.Faults.Report("3.14", pos, $"The module '{alias}' does not export '{name}'.")
+                let hint =
+                    match surface.Functions.TryFind name with
+                    | Some service ->
+                        $" It is a function of '{service}': a function that uses it names this service, as in '<- ({alias} : {service})'."
+                    | None -> ""
+                scope.Faults.Report("3.14", pos, $"The module '{alias}' does not export '{name}'.{hint}")
             Broken
 
 let private typeName (scope: Scope) pos (name: string) =
@@ -140,10 +150,21 @@ and private expression (scope: Scope) (Expr(p, node) as e) : Expr =
         at (Var Broken)
     | Var v -> at (Var(find scope scope.Values scope.Bound v))
     | Get(Expr(_, Var alias), KLab name) when
-        scope.Modules.ContainsKey alias && not (scope.Bound.Contains alias) && not (scope.Values.ContainsKey alias)
+        scope.Modules.ContainsKey alias
+        && (Ast.isNominal name || not (scope.Bound.Contains alias || scope.Values.ContainsKey alias))
         ->
         at (Var(member' scope p alias name (fun s -> s.Values)))
-    | Get(a, k) -> at (Get(go a, k))
+    | Get(a, k) ->
+        match a, k with
+        | Expr(_, Var alias), KLab name ->
+            match scope.Modules.TryFind alias with
+            | Some surface when surface.Names.Contains name ->
+                let explanation =
+                    $"The module '{surface.Path}' exports '{name}', but '{alias}' is a value here. Import the name, as in '({name}) = {surface.Path}'."
+                scope.Faults.Explain("4.13", p, explanation)
+            | _ -> ()
+        | _ -> ()
+        at (Get(go a, k))
     | Set items -> at (Set(List.map (item scope) items))
     | Call(f, a) -> at (Call(go f, go a))
     | Give(a, b) -> at (Give(go a, go b))
@@ -391,7 +412,8 @@ type Linked =
       Resolve: TypeX -> TypeX }
 
 /// Resolves the names of a module. 'imports' has what each of its imports shows, if there is such a module. 'excuses'
-/// tells the names that the module would define if it had no errors, and 'builtin' those that need no definition.
+/// tells the names that the module would define if it had no errors, 'names' has those that it exports, also if the
+/// program does not use them, and 'builtin' tells those that need no definition.
 /// 'weave' compiles the regions of the module, given its own resolved statements and the names that can be visible to a
 /// region.
 let link
@@ -399,6 +421,7 @@ let link
     (builtin: string -> bool)
     (weave: Stmt list -> (string * string) list -> Woven)
     (excuses: string -> bool)
+    (names: Set<string>)
     (imports: (Import * Surface option) list)
     (m: ModuleSource)
     : Linked =
@@ -458,8 +481,19 @@ let link
     let exported = set [ for export in m.File.Exports -> export.Name ]
     let final = scope
     { Surface =
-        { Values = Map [ for pair in shown do match pair.Value with Some value, _ -> yield pair.Key, value | _ -> () ]
+        { Path = m.Module
+          Names = names
+          Values = Map [ for pair in shown do match pair.Value with Some value, _ -> yield pair.Key, value | _ -> () ]
           Types = Map [ for pair in shown do match pair.Value with _, Some type' -> yield pair.Key, type' | _ -> () ]
+          Functions =
+            Map [ for s in m.File.Statements do
+                      match s with
+                      | TypeDef(_, name, _, TypeX(_, TSet(items, _))) when Ast.isNominal name && exported.Contains name ->
+                          for item in items do
+                              match item with
+                              | KLab label, TypeX(_, (TFn _ | TGeneric _)) -> yield label, name
+                              | _ -> ()
+                      | _ -> () ]
           Excuses = fun name -> excuses name || exported.Contains name && not (shown.ContainsKey name) }
       Statements = woven.Place(resolve final)
       Resolve = typeX final }

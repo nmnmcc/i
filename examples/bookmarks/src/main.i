@@ -36,7 +36,7 @@ demonstrate = () {
 	()
 }
 
-main = () {
+main = () <- (process : #Process) {
 	arrays.get(process.arguments(), 0)
 	|> (#Some("serve")) {
 		port = arrays.get(process.arguments(), 1) |> options.bind(strings.parse_int) |> options.default_value(8080)

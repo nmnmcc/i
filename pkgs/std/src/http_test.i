@@ -161,13 +161,13 @@ a_client_changes_requests = () {
 		signed = http.map_request(client, (message) { http.with_header(message, "Authorization", "Ada") })
 		found = () <- (_ : http.#Http) { http.body_text(http.get("/")) }
 		testing.equal((found(), found() <- (signed)), ("nobody", "Ada"))
-		testing.equal(http.receive(get("/"), http.body_text) <- (signed), "Ada")
+		testing.equal(signed.receive(get("/"), http.body_text), "Ada")
 	})
 }
 
 some_answers_have_no_body = () {
-	http.fixed((message) { http.text("a", status = message.method |> ("PUT") { 304 } & (_) { 200 }) }, () {
-		testing.equal(http.send(http.request("HEAD", "/")).body, "")
+	http.fixed((message) { http.text("a", status = message.method |> ("PUT") { 304 } & (_) { 200 }) }, () <- (client : http.#Http) {
+		testing.equal(client.send(http.request("HEAD", "/")).body, "")
 		testing.equal(http.put("/", "x").body, "")
 		testing.equal(http.post("/", "x").body, "a")
 	})
@@ -177,7 +177,7 @@ some_answers_have_no_body = () {
 a_request_that_cannot_be_sent_fails = () {
 	sent = (method : String, headers : Array[(String, String)]) {
 		unexpected = (_ : http.#Request) -> http.#Response { panic("It has been sent.") }
-		raised = testing.raises(() { http.fixed(unexpected, () { http.send(http.request(method, "/", headers = headers)) }) })
+		raised = testing.raises(() { http.fixed(unexpected, () <- (client : http.#Http) { client.send(http.request(method, "/", headers = headers)) }) })
 		raised |> (http.#InvalidRequest(message)) { message } & (_) { "" }
 	}
 	broken = "The value of the header 'X-A' has a line break or another control character."

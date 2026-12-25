@@ -403,9 +403,13 @@ and Fiber(body: Func<Task>) =
     inherit SynchronizationContext()
 
     static let run = SendOrPostCallback(fun fiber -> (nonNull fiber :?> Fiber).Run())
+    static let start = ContextCallback(fun fiber -> (nonNull fiber :?> Fiber).Begin())
 
     /// The bubble that the task is in, which is that of the task that made it.
     let mutable bubble : Bubble | null = Bubble.Current
+
+    /// The 'AsyncLocal' values of the code that made the task, which the task starts with, as a 'Task' of .NET does.
+    let context : ExecutionContext | null = ExecutionContext.Capture()
 
     /// The thread that runs the task, or null while it waits or is about to run.
     [<DefaultValue>]
@@ -489,6 +493,12 @@ and Fiber(body: Func<Task>) =
     member val State: objnull = null with get, set
 
     member private x.Run() =
+        match context with
+        // The code that made the task has suppressed the flow of its context.
+        | null -> x.Begin()
+        | context -> ExecutionContext.Run(context, start, x)
+
+    member private x.Begin() =
         let task =
             try body.Invoke() with error -> Task.FromException error
         if task.IsCompleted then x.End task

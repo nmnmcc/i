@@ -313,7 +313,7 @@ race_first = [A, N](tasks : Array[() <- (..N) -> A]) -> A {
 contest = [A, N](count : Int, task : (Int, () -> ()) <- (..N) -> A) -> A { fastest(count, #False(), task) }
 
 // The result of the task, or '#None' if it was cancelled because it did not end in time.
-timeout = [A, N](duration : time.#Duration, task : () <- (..N) -> A) <- (_ : #Clock) -> Option[A] {
+timeout = [A, N](duration : time.#Duration, task : () <- (..N) -> A) <- (clock : #Clock) -> Option[A] {
 	within(
 		() { clock.sleep(duration.milliseconds) },
 		task,

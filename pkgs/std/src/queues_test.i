@@ -3,7 +3,7 @@
 
 (
 	std/arrays,
-	std/clock,
+	(#Clock) = std/clock,
 	(catch, raise) = std/failures,
 	(#None, #Some, Option) = std/options,
 	std/queues,
@@ -99,7 +99,7 @@ a_cancelled_task_takes_nothing = () {
 }
 
 // The others keep their values.
-the_first_queue_with_a_value_is_chosen = () {
+the_first_queue_with_a_value_is_chosen = () <- (clock : #Clock) {
 	numbers = queues.unbounded[Int]()
 	full = queues.bounded[Int](1)
 	full.offer(1)
@@ -138,7 +138,7 @@ what_follows_the_choice_is_not_disturbed = () {
 	testing.equal(total, 6)
 }
 
-an_option_that_is_not_chosen_cleans_up = () {
+an_option_that_is_not_chosen_cleans_up = () <- (clock : #Clock) {
 	first = queues.unbounded[Int]()
 	second = queues.unbounded[Int]()
 	log = queues.unbounded[String]()
@@ -172,7 +172,7 @@ no_queue_is_forgotten = () {
 }
 
 // Options fail at the time at which values arrive. Each value is taken once or is still in the queue.
-no_value_is_lost = () {
+no_value_is_lost = () <- (clock : #Clock) {
 	values = queues.unbounded[Int]()
 	(_, taken) = tasks.both(
 		() {

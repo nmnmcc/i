@@ -3,13 +3,13 @@
 
 (
 	std/arrays,
-	std/clock,
+	(#Clock) = std/clock,
 	std/console,
 	(show) = std/core,
 	(raise) = std/failures,
-	std/files,
-	std/log,
-	std/process,
+	(#Files) = std/files,
+	(#Log) = std/log,
+	(#Process) = std/process,
 	std/random,
 	std/schema,
 	std/scopes,
@@ -60,7 +60,7 @@ a_panic_that_is_expected_has_a_message = () {
 	testing.equal((kept.value, kept.output), ("first", "cleaned up\n"))
 }
 
-steps_share_what_the_test_made = () {
+steps_share_what_the_test_made = () <- (files : #Files) {
 	files.write("shared.txt", "0")
 	testing.each(arrays.of(1, 2, 3), (n : Int) {
 		files.append("shared.txt", show(n))
@@ -68,14 +68,14 @@ steps_share_what_the_test_made = () {
 	testing.step("the steps have run in their order", () { testing.equal(files.read("shared.txt"), "0123") })
 }
 
-each_test_has_a_world_of_its_own = () {
+each_test_has_a_world_of_its_own = () <- (process : #Process, log : #Log, files : #Files) {
 	testing.equal(files.list("."), arrays.of())
 	testing.equal(process.arguments(), arrays.of())
 	console.print("shown only if the test fails")
 	log.warn("this as well")
 }
 
-time_passes_only_while_everything_waits = () {
+time_passes_only_while_everything_waits = () <- (clock : #Clock) {
 	testing.equal(time.format(time.now()), "2000-01-01T00:00:00Z")
 	clock.sleep(1500)
 	testing.equal(clock.now(), 946684801500)
@@ -85,8 +85,8 @@ what_is_deferred_runs_when_the_test_ends = () {
 	scopes.defer(() { console.print("released") })
 }
 
-the_real_world_is_in_reach = () {
-	now = testing.real(() { clock.now() })
+the_real_world_is_in_reach = () <- (clock : #Clock) {
+	now = testing.real(() <- (clock : #Clock) { clock.now() })
 	testing.check(now > clock.now(), "The computer has the wrong time.")
 }
 

@@ -200,11 +200,11 @@ a_path_chooses_the_most_specific_route = () {
 }
 
 a_route_answers_its_method = () {
-	library(() {
+	library(() <- (client : http.#Http) {
 		wrong = http.put(base <> "/books", "")
 		testing.equal((wrong.status, http.header(wrong, "Allow")), (405, #Some("GET, HEAD, POST")))
 		testing.equal(http.put(base <> "/nothing", "").status, 404)
-		head = http.send(http.request("HEAD", base <> "/books"))
+		head = client.send(http.request("HEAD", base <> "/books"))
 		testing.equal((head.status, head.body), (200, ""))
 	})
 }

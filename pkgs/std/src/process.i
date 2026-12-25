@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// The process of the program: its arguments, its environment, and how it ends.
+// The process of the program: its arguments, its environment, and how it ends. '#Process' is the service that has them,
+// and 'main' receives 'live'.
 
 (
 	std/arrays,
@@ -11,27 +12,46 @@
 
 (
 	#Process(..),
-	arguments,
-	variable,
-	exit,
+	live,
 	fixed,
 )
 
+--- C#
+using System;
+using System.Threading.Tasks;
+
+public static string[] CommandLine() => global::I.Runtime.Runtime.Arguments;
+
+public static ValueTask<R> EnvironmentValue<R>(string name, Func<string, ValueTask<R>> some, Func<ValueTask<R>> none)
+{
+    var value = Environment.GetEnvironmentVariable(name);
+    return value == null ? none() : some(value);
+}
+
+public static void Terminate(long status) => Environment.Exit(checked((int)status));
+
+--- i
 #Process = (
+	// The arguments of the program after its name. 'i run' passes those that follow '--'.
 	arguments = () -> Array[String],
-	variable  = (String) -> Option[String],
-	exit      = (Int) -> Never,
+	// The value of an environment variable, if it is set.
+	variable = (String) -> Option[String],
+	// Ends the program at once with an exit status, without the cleanups of the functions that run. Prefer to return it
+	// from 'main', which lets every function finish.
+	exit = (Int) -> Never,
 )
 
-// The arguments of the program after its name. 'i run' passes those that follow '--'.
-arguments = () <- (process : #Process) -> Array[String] { process.arguments() }
-
-// The value of an environment variable, if it is set.
-variable = (name : String) <- (process : #Process) -> Option[String] { process.variable(name) }
-
-// Ends the program at once with an exit status, without the cleanups of the functions that run. Prefer to return it from
-// 'main', which lets every function finish.
-exit = (status : Int) <- (process : #Process) -> Never { process.exit(status) }
+// The process that runs the program.
+live = #Process(
+	arguments = command_line,
+	variable = (name : String) -> Option[String] {
+		environment_value(name, (value : String) -> Option[String] { #Some(value) }, () -> Option[String] { #None() })
+	},
+	exit = (status : Int) -> Never {
+		terminate(status)
+		panic("process.exit: the program did not end.")
+	},
+)
 
 // Runs 'body' with the given arguments and environment variables, as pairs of a name and a value. 'exit' stops the
 // program with a message.

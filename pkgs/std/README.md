@@ -16,18 +16,27 @@ A function that reads a file, the time, or a random number says so in its type, 
 greet = (name : String) { print("Hello, " <> name <> "!") } // (String) <- (#Console) -> ()
 ```
 
-The compiler infers this, so you write it only when you write the whole type of a function. `main` can need the
-services of the real world, which [`host`](src/host.i) provides. Any other caller can provide something else:
+The compiler infers what a function needs from the functions that it calls. A function that uses a service itself names
+it, and then calls the functions that the service has:
 
 ```
-greets_by_name = () {
-	result = console.capture("", () { greet("i") }) // no console is touched
-	testing.equal(result.output, "Hello, i!\n")
+count_lines = (path : String) <- (files : #Files) { arrays.length(strings.lines(files.read(path))) }
+```
+
+`main` can need the services of the real world, which [`host`](src/host.i) provides. Any other caller can provide
+something else:
+
+```
+counts_the_lines = () {
+	kept = files.memory(arrays.of(("a.txt", "one\ntwo")), () { count_lines("a.txt") }) // no file is touched
+	testing.equal(kept.value, 2)
 }
 ```
 
 There is nothing new to learn here. A service is a set whose members are functions, and a need is what a function lacks
-(Section 4 of the [specification](../../SPEC.md)). The ideas of effect systems, such as those of
+(Section 4 of the [specification](../../SPEC.md)). The module of a service has its type, such as `#Files`; `live`, the
+service of the real world; what stands in for it in a test; and the functions that do more than to pass a call on, such
+as `clock.elapsed` and `random.shuffle`. The ideas of effect systems, such as those of
 [Effect](https://github.com/Effect-TS/effect), are those of the language:
 
 | Idea | In i |
@@ -41,6 +50,21 @@ There is nothing new to learn here. A service is a set whose members are functio
 | A fiber, and its supervision | `tasks.start`, in a scope |
 | Giving up on a failure that nothing can answer | `or_panic(body)` |
 | A test double | another value of the service type |
+
+A service of your own is made in the same way. If it uses other services, a function that names them makes it:
+
+```
+#Mail = (send = (String, String) -> ())
+
+welcome = (member : String) <- (mail : #Mail) { mail.send(member, "Welcome!") }
+
+// Mail that is written to the log instead of being sent.
+logged = () <- (log : #Log) -> #Mail {
+	#Mail(send = (to : String, text : String) { log.info("To " <> to <> ": " <> text) })
+}
+
+main = () { welcome("ada@example.com") <- (logged()) } // info: To ada@example.com: Welcome!
+```
 
 | Service | Real world | Without it |
 |---|---|---|
@@ -144,7 +168,7 @@ queues.select(arrays.of(
 	() { jobs.take() |> (#Some(job)) { work(job) } & (#None()) { () } },
 	() { stop.take() |> (_) { print("stopping") } },
 	() {
-		clock.sleep(1000)
+		time.sleep(time.seconds(1))
 		print("nothing to do")
 	},
 ))
@@ -159,8 +183,8 @@ tasks wait for each other, and the program stops with a panic instead of never e
 
 ```
 clock.virtual(0, () {
-	found = tasks.timeout(time.hours(1), () { clock.sleep(7200000) })
-	print(show(found) <> " after " <> show(clock.now())) // #None() after 3600000
+	found = tasks.timeout(time.hours(1), () { time.sleep(time.hours(2)) })
+	print(show(found) <> " at " <> show(time.now())) // #None() at #Instant(milliseconds = 3600000)
 })
 ```
 
@@ -187,7 +211,9 @@ program stops while it computes the answer, is answered with 500 and reported; t
 and its key in PEM, the server speaks HTTPS:
 
 ```
-server.listen(hello, 443, "0.0.0.0", files.read("fullchain.pem"), files.read("privkey.pem"))
+main = () <- (files : #Files) {
+	server.listen(hello, 443, "0.0.0.0", files.read("fullchain.pem"), files.read("privkey.pem"))
+}
 ```
 
 Each request that is being answered is a task, and `concurrency`, 1024 unless `server.listen` says otherwise, bounds
@@ -232,15 +258,18 @@ or_panic(() { files.write_chunks("upload.bin", (write) { http.each_chunk(request
 A server reads the body of a request when the handler asks for it. `http.body_text` and `http.body_bytes` take all of
 it, up to `limit` bytes of `server.listen`, 30 MB unless it says otherwise; `http.each_chunk`, `http.each_line`, and
 `http.each_event` take it as it comes, however long it is. A client sends a body in parts with `http.parts`, and reads
-a response as it arrives with `http.receive`:
+a response as it arrives with the function `receive` of the service:
 
 ```
-http.online(() {
-	http.receive(http.request("GET", "https://example.com/events"), (response) {
+follow = (url : String) <- (client : #Http) {
+	client.receive(http.request("GET", url), (response) {
 		http.each_event(response, (event) { print(event.data) })
 	})
-	http.post("https://example.com/upload", http.parts((write) { files.read_chunks("video.mp4", write) }))
-})
+}
+
+upload = (url : String, path : String) <- (files : #Files) {
+	http.post(url, http.parts((write) { files.read_chunks(path, write) }))
+}
 ```
 
 On an M5 Pro, 1 GiB goes up to a server that writes it to a file in 0.9 seconds, and comes down again from the file in
@@ -309,9 +338,22 @@ sql.open("library.db", () {
 })
 ```
 
-`sql.transaction` makes changes that happen together or not at all, and `sql.migrate` runs the steps that have not run
-on the database yet. A transaction inside another one is a part of it, and tasks that run such parts at the same time do
-not disturb each other. `sql.memory` is a database that lives as long as its function, which is all that a test needs.
+`sql.migrate` runs the steps that have not run on the database yet. A transaction makes changes that happen together or
+not at all:
+
+```
+move = (from : Int, to : Int) <- (db : #Sql) {
+	db.transaction(() {
+		_ = sql.execute("update account set total = total - 1 where id = ?", from)
+		sql.execute("update account set total = total + 1 where id = ?", to).changed
+	})
+}
+```
+
+It belongs to the task that runs it, so every statement of the function is a part of it, also in functions that it calls
+and in tasks that it starts. A transaction inside another one is a part of that, and tasks that run such parts at the
+same time do not disturb each other. `sql.memory` is a database that lives as long as its function, which is all that a
+test needs.
 
 `orm` defines a table once, with the schemas that describe data everywhere else, and gives each column a type:
 
@@ -344,13 +386,13 @@ A failure is `SqlError`: `#Busy`, `#Violation` of a constraint, `#Mismatch` of a
 | [`results`](src/results.i) | outcomes that succeed or fail | `Result`, `#Ok`, `#Error`, `results.collect` |
 | [`failures`](src/failures.i) | `raise`, `catch`, and `or_panic` | all |
 | [`scopes`](src/scopes.i) | how long resources and tasks live | `ensure`, `#Scope`, `scopes.run`, `scopes.acquire` |
-| [`console`](src/console.i) | standard input, output, and error | `print`, `console.read_line` |
-| [`files`](src/files.i) | files of text and bytes, and directories | `files.read`, `#Files` |
-| [`clock`](src/clock.i) | the time, and waiting | `clock.sleep`, `#Clock` |
-| [`random`](src/random.i) | pseudo-random numbers | `random.int`, `#Random` |
+| [`console`](src/console.i) | standard input, output, and error | `print`, `#Console` |
+| [`files`](src/files.i) | files of text and bytes, and directories | `#Files`, `files.memory` |
+| [`clock`](src/clock.i) | the time, and waiting | `#Clock`, `clock.elapsed` |
+| [`random`](src/random.i) | pseudo-random numbers | `#Random`, `random.int` |
 | [`samples`](src/samples.i) | values that a schema accepts, for examples and tests | `samples.of` |
-| [`process`](src/process.i) | arguments, environment variables, exit status | `process.arguments` |
-| [`log`](src/log.i) | messages about what a program does | `log.info`, `#Log` |
+| [`process`](src/process.i) | arguments, environment variables, exit status | `#Process`, `process.fixed` |
+| [`log`](src/log.i) | messages about what a program does | `#Log`, `log.prefixed` |
 | [`host`](src/host.i) | what runs `main` | |
 | [`arrays`](src/arrays.i) | arrays: make, transform, search, sort, group | `arrays.of`, `arrays.map` |
 | [`lists`](src/lists.i) | linked lists | `List`, `#Cons`, `#Nil`, `lists.fold` |

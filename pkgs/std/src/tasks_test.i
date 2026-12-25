@@ -3,7 +3,7 @@
 
 (
 	std/arrays,
-	std/clock,
+	(#Clock, elapsed) = std/clock,
 	(raise) = std/failures,
 	(#None, #Some) = std/options,
 	(#Error, #Ok) = std/results,
@@ -31,6 +31,7 @@
 	many_tasks_are_cancelled_in_real_time,
 	a_cleanup_is_not_cancelled,
 	a_task_does_not_see_what_another_one_set,
+	a_task_sees_what_was_set_when_it_was_made,
 )
 
 --- C#
@@ -50,7 +51,7 @@ public static bool IsMarked() => Mark.Value;
 Ended = states.#State[Array[String]]
 
 // A task that takes this time, and says when it ends, also by being cancelled.
-waiting = (milliseconds : Int, value : String) <- (ended : Ended) {
+waiting = (milliseconds : Int, value : String) <- (clock : #Clock, ended : Ended) {
 	() {
 		scopes.ensure(
 			() {
@@ -66,7 +67,7 @@ waiting = (milliseconds : Int, value : String) <- (ended : Ended) {
 }
 
 all_tasks_run_at_the_same_time = () {
-	took = clock.elapsed(() {
+	took = elapsed(() {
 		states.run(arrays.of(), () { tasks.all(arrays.of(waiting(30, "a"), waiting(20, "b"), waiting(10, "c"))) })
 	})
 	testing.equal(took.value, (arrays.of("a", "b", "c"), arrays.of("c", "b", "a")))
@@ -74,9 +75,9 @@ all_tasks_run_at_the_same_time = () {
 	testing.equal(tasks.map(arrays.of(), (n : Int) { n }), arrays.of())
 }
 
-a_limit_bounds_the_tasks_that_run = () {
+a_limit_bounds_the_tasks_that_run = () <- (clock : #Clock) {
 	running = (limit : Int) {
-		clock.elapsed(() { tasks.map(arrays.range(0, 10), (_ : Int) { clock.sleep(100) }, limit = limit) }).milliseconds
+		elapsed(() { tasks.map(arrays.range(0, 10), (_ : Int) { clock.sleep(100) }, limit = limit) }).milliseconds
 	}
 	testing.equal((running(1), running(3), running(10), running(99)), (1000, 400, 100, 100))
 	testing.equal(tasks.replicate(3, () { 1 }), arrays.of(1, 1, 1))
@@ -89,7 +90,7 @@ many_tasks_run = () {
 
 two_tasks_have_results_of_their_own_types = () { testing.equal(tasks.both(() { 1 }, () { "two" }), (1, "two")) }
 
-a_failure_cancels_the_others = () {
+a_failure_cancels_the_others = () <- (clock : #Clock) {
 	(raised, ended) = states.run(arrays.of(), () {
 		testing.raises(() {
 			tasks.all(arrays.of(
@@ -124,7 +125,7 @@ the_first_end_wins_a_strict_race = () {
 	testing.equal(won, "fast")
 }
 
-a_task_has_a_limit_of_time = () {
+a_task_has_a_limit_of_time = () <- (clock : #Clock) {
 	(found, ended) = states.run(arrays.of(), () {
 		early = tasks.timeout(time.seconds(1), waiting(999, "early"))
 		(early, tasks.timeout(time.seconds(1), waiting(1001, "late")))
@@ -133,7 +134,7 @@ a_task_has_a_limit_of_time = () {
 	testing.equal(clock.now(), 946684801999)
 }
 
-a_task_in_the_background_has_an_end = () {
+a_task_in_the_background_has_an_end = () <- (clock : #Clock) {
 	scopes.run(() {
 		good = tasks.start(() { 1 })
 		bad = tasks.start(() -> Int { raise("no") })
@@ -153,7 +154,7 @@ a_task_in_the_background_has_an_end = () {
 	testing.equal(sum, 49995000)
 }
 
-a_task_decides_that_it_has_won = () {
+a_task_decides_that_it_has_won = () <- (clock : #Clock) {
 	(won, ended) = states.run(arrays.of(), () {
 		tasks.contest(2, (index : Int, win : () -> ()) {
 			index == 0 |> (#True()) {
@@ -211,7 +212,7 @@ a_task_is_cancelled_after_a_cleanup_that_computes = () {
 }
 
 many_tasks_are_cancelled_in_real_time = () {
-	testing.real(() {
+	testing.real(() <- (clock : #Clock) {
 		found = tasks.map(arrays.range(0, 1000), (n : Int) {
 			n % 2 == 0
 			|> (#True()) { tasks.timeout(time.seconds(60), () { clock.sleep(1) }) }
@@ -221,7 +222,7 @@ many_tasks_are_cancelled_in_real_time = () {
 	})
 }
 
-a_cleanup_is_not_cancelled = () {
+a_cleanup_is_not_cancelled = () <- (clock : #Clock) {
 	(found, whole) = states.run(#False(), () <- (whole : states.#State[Bool]) {
 		tasks.timeout(time.milliseconds(20), () {
 			scopes.ensure(() { clock.sleep(10) }, () {
@@ -247,4 +248,15 @@ a_task_does_not_see_what_another_one_set = () {
 		}, limit = 1)
 	})
 	testing.equal(arrays.distinct(arrays.concat(marks)), arrays.of((#False(), #False())))
+}
+
+a_task_sees_what_was_set_when_it_was_made = () {
+	found = states.run(#False(), () <- (inside : states.#State[Bool]) {
+		marked(() {
+			(seen, _) = tasks.both(is_marked, () { () })
+			_ = inside.update((_) { seen })
+			()
+		})
+	})
+	testing.equal((found.1, is_marked()), (#True(), #False()))
 }

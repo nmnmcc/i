@@ -484,8 +484,8 @@ insert = [R, N](table : #Table[R, N], value : N) <- (db : #Sql) -> Int {
 }
 
 // Adds several rows, all of them or none.
-insert_all = [R, N](table : #Table[R, N], values : Array[N]) {
-	sql.transaction(() {
+insert_all = [R, N](table : #Table[R, N], values : Array[N]) <- (db : #Sql) {
+	db.transaction(() {
 		arrays.each(values, (value : N) {
 			_ = insert(table, value)
 			()

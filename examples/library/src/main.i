@@ -21,7 +21,7 @@ shown = [A, E, N](what : String, attempt : () <- (..N, #Fail[E]) -> A, result : 
 	 & (#Error(error)) { print(what <> ": " <> show(error)) }
 }
 
-visit = (base : String) {
+visit = (base : String) <- (clock : #Clock) {
 	number = (made : (id = Int)) -> String { show(made.id) }
 	shown("add", () { api.call(add, base, (), (title = "Emma", author = "Jane Austen")) }, number)
 	shown("add", () { api.call(add, base, (), (title = "Ulysses", author = "James Joyce")) }, number)
@@ -83,7 +83,7 @@ serve = (port : Int) {
 	})
 }
 
-main = () {
+main = () <- (process : #Process) {
 	arguments = process.arguments()
 	arrays.get(arguments, 0)
 	|> (#Some("serve")) {

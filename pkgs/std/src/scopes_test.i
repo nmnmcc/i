@@ -3,7 +3,7 @@
 
 (
 	std/arrays,
-	std/clock,
+	(#Clock, elapsed) = std/clock,
 	std/console,
 	(raise) = std/failures,
 	(#None, #Some) = std/options,
@@ -44,7 +44,7 @@ said = [N](body : () <- (..N, console.#Console) -> ()) -> Array[String] {
 }
 
 // What was opened later can use what was opened before it.
-what_is_opened_last_is_closed_first = () {
+what_is_opened_last_is_closed_first = () <- (clock : #Clock) {
 	lines = said(() {
 		scopes.run(() {
 			log = open("log")
@@ -82,7 +82,7 @@ a_scope_ends_by_a_failure = () {
 	testing.equal(lines, arrays.of("open a", "close a", "failed"))
 }
 
-a_scope_ends_by_cancellation = () {
+a_scope_ends_by_cancellation = () <- (clock : #Clock) {
 	lines = said(() {
 		found = tasks.timeout(time.milliseconds(20), () {
 			scopes.run(() {
@@ -95,15 +95,15 @@ a_scope_ends_by_cancellation = () {
 	testing.equal(lines, arrays.of("open a", "close a"))
 }
 
-a_task_ends_with_its_scope = () {
+a_task_ends_with_its_scope = () <- (clock : #Clock) {
 	left = scopes.run(() { tasks.start(() { clock.sleep(20000) }) })
 	testing.equal(left.await(), tasks.#Cancelled())
 	testing.equal(clock.now(), 946684800000)
 }
 
 // Ending a scope takes as long as the slowest cleanup, and not as long as all of them.
-cleanups_run_at_the_same_time_for_tasks = () {
-	took = clock.elapsed(() {
+cleanups_run_at_the_same_time_for_tasks = () <- (clock : #Clock) {
+	took = elapsed(() {
 		scopes.run(() {
 			arrays.each(arrays.range(0, 100), (_ : Int) {
 				_ = tasks.start(() { scopes.ensure(() { clock.sleep(20000) }, () { clock.sleep(30) }) })
@@ -127,7 +127,7 @@ a_cleanup_follows_a_body = () {
 }
 
 // Takes jobs, and does what it has taken to the end, however it is cancelled.
-worker = (jobs : queues.#Queue[Int]) <- (done : states.#State[Array[Int]], _ : clock.#Clock) -> () {
+worker = (jobs : queues.#Queue[Int]) <- (done : states.#State[Array[Int]], clock : #Clock) -> () {
 	scopes.uncancellable(() {
 		scopes.cancellable(jobs.take) |> (#None()) { () } & (#Some(job)) {
 			clock.sleep(60)
@@ -146,7 +146,7 @@ a_step_is_done_as_a_whole = () {
 	testing.equal(jobs.take(), #Some(3))
 }
 
-a_cleanup_cannot_be_cancelled = () {
+a_cleanup_cannot_be_cancelled = () <- (clock : #Clock) {
 	lines = said(() {
 		found = tasks.timeout(time.milliseconds(20), () {
 			scopes.ensure(() { clock.sleep(20000) }, () {

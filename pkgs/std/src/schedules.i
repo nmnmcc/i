@@ -13,7 +13,7 @@
 
 (
 	std/arrays,
-	std/clock,
+	(#Clock) = std/clock,
 	(to_float, to_int) = std/core,
 	(catch) = std/failures,
 	std/math,
@@ -111,7 +111,7 @@ retry_from = [A, E, N, M](
 	schedule : Schedule[(..M)],
 	again    : (E) -> Bool,
 	count    : Int,
-) <- (fail : #Fail[E]) -> A {
+) <- (clock : #Clock, fail : #Fail[E]) -> A {
 	catch(task)
 	|> (#Ok(value)) { value }
 	 & (#Error(error)) {
@@ -135,7 +135,7 @@ repeat = [A, N, M](
 	repeat_from(task, schedule, again, 0)
 }
 
-repeat_from = [A, N, M](task : () <- (..N) -> A, schedule : Schedule[(..M)], again : (A) -> Bool, count : Int) -> A {
+repeat_from = [A, N, M](task : () <- (..N) -> A, schedule : Schedule[(..M)], again : (A) -> Bool, count : Int) <- (clock : #Clock) -> A {
 	value = task()
 	again(value)
 	|> (#True()) { schedule(count) } & (#False()) { #None() }

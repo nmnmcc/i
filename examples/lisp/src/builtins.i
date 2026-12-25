@@ -48,7 +48,7 @@ names = arrays.of(
 Arithmetic = (Int, Int) -> Int & (Float, Float) -> Float
 Comparison = (Int, Int) -> Bool & (Float, Float) -> Bool
 
-call = (name : String, arguments : List[Value]) -> Value {
+call = (name : String, arguments : List[Value]) <- (console : #Console) -> Value {
 	(name, arguments)
 	|> (("+", _)) { accumulate(name, #Integer(0), arguments, (a, b) { a + b }) }
 	 & (("*", _)) { accumulate(name, #Integer(1), arguments, (a, b) { a * b }) }

@@ -3,7 +3,7 @@
 
 (
 	std/arrays,
-	std/console,
+	(#Console, print, print_error) = std/console,
 	(#None, #Some) = std/options,
 	std/testing,
 )
@@ -16,9 +16,9 @@
 )
 
 what_is_written_is_kept = () {
-	kept = console.capture("", () {
-		console.print("a")
-		console.print_error("b")
+	kept = console.capture("", () <- (console : #Console) {
+		print("a")
+		print_error("b")
 		console.write("c")
 		1
 	})
@@ -26,12 +26,12 @@ what_is_written_is_kept = () {
 }
 
 input_is_read_by_line = () {
-	read = console.capture("first\n\nlast", () { arrays.init(4, (_ : Int) { console.read_line() }) })
+	read = console.capture("first\n\nlast", () <- (console : #Console) { arrays.init(4, (_ : Int) { console.read_line() }) })
 	testing.equal(read.value, arrays.of(#Some("first"), #Some(""), #Some("last"), #None()))
 }
 
 the_rest_of_the_input_is_read = () {
-	read = console.capture("first\nsecond\nthird", () {
+	read = console.capture("first\nsecond\nthird", () <- (console : #Console) {
 		_ = console.read_line()
 		(console.read_all(), console.read_all(), console.read_line())
 	})
@@ -39,8 +39,8 @@ the_rest_of_the_input_is_read = () {
 }
 
 a_silent_console_keeps_nothing = () {
-	testing.equal(console.silent(() {
-		console.print("unheard")
+	testing.equal(console.silent(() <- (console : #Console) {
+		print("unheard")
 		(console.read_line(), console.read_all())
 	}), (#None(), ""))
 }

@@ -9,9 +9,9 @@
 	(show) = std/core,
 	std/encoding,
 	(catch, raise) = std/failures,
-	std/files,
+	(#Files) = std/files,
 	(#Some) = std/options,
-	std/process,
+	(#Process) = std/process,
 	std/queues,
 	std/random,
 	(#Error) = std/results,
@@ -46,7 +46,7 @@ on_disk = [A, E](body : (String) <- (#Fail[E], files.#Files) -> A) <- (_ : testi
 
 // What each of a series of operations in a directory gives, or the failure that it raises. The message of a failure of
 // the system is that of the system.
-story = (root : String) <- (_ : files.#Files) -> Array[String] {
+story = (root : String) <- (files : #Files) -> Array[String] {
 	said = queues.unbounded[String]()
 	tell = [A](what : String, body : () <- (#Fail[files.FileError], files.#Files) -> A) {
 		result = catch(body) |> (#Error(files.#IoError(path, _))) { "an error at " <> path } & (other) { show(other) }
@@ -57,7 +57,7 @@ story = (root : String) <- (_ : files.#Files) -> Array[String] {
 	tell("append", () { files.append(at("a.txt"), "two é😀") })
 	tell("append to nothing", () { files.append(at("new.txt"), "") })
 	tell("read", () { files.read(at("a.txt")) })
-	tell("read lines", () { files.read_lines(at("./x/../a.txt")) })
+	tell("read lines", () { strings.lines(files.read(at("./x/../a.txt"))) })
 	tell("read bytes", () { files.read_bytes(at("a.txt")) })
 	tell("read nothing", () { files.read(at("gone.txt")) })
 	tell("read the bytes of nothing", () { files.read_bytes(at("gone.txt")) })
@@ -104,7 +104,7 @@ story = (root : String) <- (_ : files.#Files) -> Array[String] {
 	queues.drain(said)
 }
 
-files_on_disk_are_as_files_in_memory = () {
+files_on_disk_are_as_files_in_memory = () <- (files : #Files) {
 	real = on_disk(story)
 	files.create_directory("a/directory")
 	found = story("a/directory")
@@ -113,7 +113,7 @@ files_on_disk_are_as_files_in_memory = () {
 }
 
 a_large_file_has_several_parts = () {
-	on_disk((root) {
+	on_disk((root) <- (files : #Files) {
 		data = encoding.to_utf8(strings.repeat("0123456789", 20000))
 		files.write_bytes(root <> "/large", data)
 		parts = queues.unbounded[bytes.Bytes]()
@@ -127,7 +127,7 @@ a_large_file_has_several_parts = () {
 
 // Whoever reads the file while it is written, or after that has failed, reads what it held.
 a_failed_write_leaves_the_file = () {
-	on_disk((root) {
+	on_disk((root) <- (files : #Files) {
 		path = root <> "/a"
 		files.write(path, "before")
 		raised = testing.raises(() {
@@ -142,7 +142,7 @@ a_failed_write_leaves_the_file = () {
 }
 
 the_process_has_variables = () {
-	testing.real(() { process.variable("PATH") |> (#Some(_)) { () } & (_) { testing.fail("There is always a PATH.") } })
+	testing.real(() <- (process : #Process) { process.variable("PATH") |> (#Some(_)) { () } & (_) { testing.fail("There is always a PATH.") } })
 }
 
 random_numbers_differ = () {

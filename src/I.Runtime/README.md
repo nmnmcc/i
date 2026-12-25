@@ -160,6 +160,10 @@ whether it has been cancelled, and it is the .NET `SynchronizationContext` of it
 asks the context how to continue, so the rest runs as part of the same fiber, on the processor of whoever woke it.
 Nothing goes through the thread pool of .NET, and a region finds the task that it is part of in `Fiber.Current`.
 
+A fiber starts with the `AsyncLocal` values of the code that made it, as a `Task` of .NET does, and what it sets is seen
+by the tasks that it starts and by nobody else. So a region can keep there what belongs to a task and all that the task
+does, such as the transaction of `std/sql`.
+
 Tasks that must take turns, such as those that change one variable, use `Permits`. A `SemaphoreSlim` of .NET does the
 same, but continues who waited by way of the thread pool: ten tasks that change one `#State` then need 3,660 ns for each
 change instead of 350.

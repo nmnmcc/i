@@ -12,12 +12,17 @@
 // A request that gets an answer succeeds, whatever its status. 'expect_success' raises one that is not a success. To
 // limit the time that a request takes, put it in 'tasks.timeout'.
 //
-// A body is a text, bytes, or parts. 'send' gives a response whole: a text if its content type says so and names no
-// encoding that .NET does not know, and bytes otherwise. A server receives the body of a request in parts, and so does 'receive' that of a response. 'body_text'
-// and 'body_bytes' give the whole body, whichever it is, and 'each_chunk', 'each_line', and 'each_event' take it as it
-// comes, without keeping it:
+// 'get', 'post', 'put', 'patch', and 'delete' send the usual requests. The client itself sends any request, with 'send'
+// or 'receive', and a function that uses it names the service:
 //
-//     http.receive(http.request("GET", url), (response) { http.each_chunk(response, save) })
+//     download = (url : String, save : (Bytes) -> ()) <- (client : #Http) {
+//         client.receive(http.request("GET", url), (response) { http.each_chunk(response, save) })
+//     }
+//
+// A body is a text, bytes, or parts. 'send' gives a response whole: a text if its content type says so and names no
+// encoding that .NET does not know, and bytes otherwise. A server receives the body of a request in parts, and so does
+// 'receive' that of a response. 'body_text' and 'body_bytes' give the whole body, whichever it is, and 'each_chunk',
+// 'each_line', and 'each_event' take it as it comes, without keeping it.
 //
 // A body in parts is made by a function that passes each part to its argument, and returns after the last one:
 //
@@ -82,8 +87,6 @@
 	verified,
 	#Event(..),
 	event,
-	send,
-	receive,
 	map_request,
 	request,
 	get,
@@ -408,15 +411,15 @@ public static async ValueTask<R> Exchange<R>(
 }
 
 // Sends a request and calls 'answered' when the answer starts to arrive, while the connection is open.
-public static async ValueTask Open(
+public static async ValueTask<R> Open<R>(
     string authority,
     string method,
     string url,
     string[] names,
     string[] values,
     HttpContent content,
-    Func<long, string[], string[], Stream, ValueTask> answered,
-    Func<long, string, ValueTask> failed)
+    Func<long, string[], string[], Stream, ValueTask<R>> answered,
+    Func<long, string, ValueTask<R>> failed)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -435,16 +438,12 @@ public static async ValueTask Open(
     {
         refused = Explain(e, cancellation);
     }
-    if (refused.Kind >= 0)
-    {
-        await failed(refused.Kind, refused.Reason);
-        return;
-    }
+    if (refused.Kind >= 0) return await failed(refused.Kind, refused.Reason);
     using (response)
     using (source)
     {
         var fields = Fields(response);
-        await answered((long)response.StatusCode, fields.Names, fields.Values, source);
+        return await answered((long)response.StatusCode, fields.Names, fields.Values, source);
     }
 }
 
@@ -682,13 +681,13 @@ private sealed class Link
 }
 
 // Connects, calls 'connected' with the connection, and closes it afterwards.
-public static async ValueTask Dial(
+public static async ValueTask<R> Dial<R>(
     string authority,
     string url,
     string[] names,
     string[] values,
-    Func<WebSocket, ValueTask> connected,
-    Func<long, string, ValueTask> failed)
+    Func<WebSocket, ValueTask<R>> connected,
+    Func<long, string, ValueTask<R>> failed)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -715,8 +714,7 @@ public static async ValueTask Dial(
     {
         refused = Explain(e, cancellation);
     }
-    if (refused.Kind >= 0) await failed(refused.Kind, refused.Reason);
-    else await connected(socket);
+    return refused.Kind >= 0 ? await failed(refused.Kind, refused.Reason) : await connected(socket);
 }
 
 // ---- Lines and events ----
@@ -863,16 +861,16 @@ HttpError = #Unreachable | #InvalidUrl | #InvalidRequest
 // depth of calls.
 Handler = [N](#Request) <- (..N, #Fail[#Response]) -> #Response
 
-// 'send' gives the response when all of it has arrived. 'receive' passes it to a function as soon as it starts to
-// arrive, and its body is read while the function runs. 'connect' passes a WebSocket to a function.
+// What sends requests, which 'online' and 'fixed' provide.
 #Http = (
-	send    = (#Request) <- (#Fail[HttpError]) -> #Response,
-	receive = (#Request, (#Response) -> ()) <- (#Fail[HttpError]) -> (),
-	connect = (#Request, (#Socket) -> ()) <- (#Fail[HttpError]) -> (),
+	// Sends a request and waits for the whole response.
+	send = (#Request) <- (#Fail[HttpError]) -> #Response,
+	// Sends a request and passes the response to a function as soon as it starts to arrive, such as a large file or a
+	// stream of events. The body can be read only inside the function, whose result is that of the call.
+	receive = [A, N](#Request, (#Response) <- (..N) -> A) <- (..N, #Fail[HttpError]) -> A,
+	// Asks for a WebSocket with a request and passes it to a function. The connection closes when the function returns.
+	connect = [A, N](#Request, (#Socket) <- (..N) -> A) <- (..N, #Fail[HttpError]) -> A,
 )
-
-// Sends a request and waits for the whole response.
-send = (message : #Request) <- (http : #Http) -> #Response { http.send(message) }
 
 // A client that sends every request of 'client' as 'change' makes it, such as with a header that authorizes it:
 //
@@ -882,22 +880,13 @@ map_request = [N](client : #Http, change : (#Request) <- (..N) -> #Request) -> #
 	changed = bound(change)
 	#Http(
 		send = (message : #Request) -> #Response { client.send(changed(message)) },
-		receive = (message : #Request, consume : (#Response) -> ()) {
+		receive = [A, N](message : #Request, consume : (#Response) <- (..N) -> A) -> A {
 			client.receive(changed(message), consume)
 		},
-		connect = (message : #Request, talk : (#Socket) -> ()) {
+		connect = [A, N](message : #Request, talk : (#Socket) <- (..N) -> A) -> A {
 			client.connect(changed(message), talk)
 		},
 	)
-}
-
-// Sends a request and runs 'consume' with the response while it arrives, such as a large file or a stream of events.
-// The result is that of 'consume'. The body can be read only inside 'consume'.
-receive = [A, N](message : #Request, consume : (#Response) <- (..N) -> A) <- (http : #Http) -> A {
-	cell(#None(), (read : () -> Option[A], write : (Option[A]) -> (), _ : ((Option[A]) -> Option[A]) -> Option[A]) -> A {
-		http.receive(message, bound((response : #Response) { write(#Some(consume(response))) }))
-		read() |> (#Some(result)) { result } & (#None()) { panic("http: the client did not pass on a response.") }
-	})
 }
 
 request = (
@@ -909,24 +898,24 @@ request = (
 	#Request(method = method, url = url, headers = headers, body = body)
 }
 
-get = (url : String, headers : Array[(String, String)] = arrays.of()) -> #Response {
-	send(request("GET", url, headers = headers))
+get = (url : String, headers : Array[(String, String)] = arrays.of()) <- (client : #Http) -> #Response {
+	client.send(request("GET", url, headers = headers))
 }
 
-post = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) -> #Response {
-	send(request("POST", url, body = body, headers = headers))
+post = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) <- (client : #Http) -> #Response {
+	client.send(request("POST", url, body = body, headers = headers))
 }
 
-put = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) -> #Response {
-	send(request("PUT", url, body = body, headers = headers))
+put = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) <- (client : #Http) -> #Response {
+	client.send(request("PUT", url, body = body, headers = headers))
 }
 
-patch = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) -> #Response {
-	send(request("PATCH", url, body = body, headers = headers))
+patch = (url : String, body : Body, headers : Array[(String, String)] = arrays.of()) <- (client : #Http) -> #Response {
+	client.send(request("PATCH", url, body = body, headers = headers))
 }
 
-delete = (url : String, headers : Array[(String, String)] = arrays.of()) -> #Response {
-	send(request("DELETE", url, headers = headers))
+delete = (url : String, headers : Array[(String, String)] = arrays.of()) <- (client : #Http) -> #Response {
+	client.send(request("DELETE", url, headers = headers))
 }
 
 // The body of a request or a response as a text. Bytes are read as UTF-8, and what is not UTF-8 becomes U+FFFD.
@@ -967,12 +956,8 @@ connect = [A, N](
 	url     : String,
 	talk    : (#Socket) <- (..N) -> A,
 	headers : Array[(String, String)] = arrays.of(),
-) <- (http : #Http) -> A {
-	cell(#None(), (read : () -> Option[A], write : (Option[A]) -> (), _ : ((Option[A]) -> Option[A]) -> Option[A]) -> A {
-		held = bound(talk)
-		http.connect(request("GET", url, headers = headers), (socket : #Socket) { write(#Some(held(socket))) })
-		read() |> (#Some(result)) { result } & (#None()) { panic("http: the client did not connect.") }
-	})
+) <- (client : #Http) -> A {
+	client.connect(request("GET", url, headers = headers), talk)
 }
 
 // Calls 'consume' with each message until the connection closes.
@@ -1312,7 +1297,7 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (_ :
 				(kind : Int, reason : String) -> #Response { fail.raise(problem(message.url, kind, reason)) },
 			)
 		},
-		receive = (given : #Request, consume : (#Response) -> ()) <- (fail : #Fail[HttpError]) {
+		receive = [A, N](given : #Request, consume : (#Response) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
 			message = sendable(given)
 			open(
 				authority,
@@ -1321,26 +1306,26 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (_ :
 				names_of(message.headers),
 				values_of(message.headers),
 				content_of(message.body),
-				(status : Int, found : Array[String], given : Array[String], source : System.IO.Stream) {
+				(status : Int, found : Array[String], given : Array[String], source : System.IO.Stream) -> A {
 					broken = (reason : String) { fail.raise(problem(message.url, 0, reason)) }
 					content = arriving(source, 9223372036854775807, broken, () { () })
 					consume(#Response(status = status, headers = arrays.zip(found, given), body = content))
 				},
-				(kind : Int, reason : String) { fail.raise(problem(message.url, kind, reason)) },
+				(kind : Int, reason : String) -> A { fail.raise(problem(message.url, kind, reason)) },
 			)
 		},
-		connect = (given : #Request, talk : (#Socket) -> ()) <- (fail : #Fail[HttpError]) {
+		connect = [A, N](given : #Request, talk : (#Socket) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
 			message = sendable(given)
 			dial(
 				authority,
 				message.url,
 				names_of(message.headers),
 				values_of(message.headers),
-				(raw : System.Net.WebSockets.WebSocket) {
+				(raw : System.Net.WebSockets.WebSocket) -> A {
 					socket = linked(raw, 9223372036854775807)
 					ensure(() { talk(socket) }, socket.close)
 				},
-				(kind : Int, reason : String) { fail.raise(problem(message.url, kind, reason)) },
+				(kind : Int, reason : String) -> A { fail.raise(problem(message.url, kind, reason)) },
 			)
 		},
 	))
@@ -1378,13 +1363,13 @@ fixed = [A, N, M](handler : Handler[(..N)], body : () <- (..M, #Http) -> A) -> A
 	})
 	body() <- (#Http(
 		send = (message : #Request) -> #Response { collected(answer(message)) },
-		receive = (message : #Request, consume : (#Response) -> ()) {
+		receive = [A, N](message : #Request, consume : (#Response) <- (..N) -> A) -> A {
 			response = answer(message)
 			response.body
 			|> (_ : #Upgrade) { consume(upgrade_required()) }
 			 & (content : Body) { consume(with_body(response, in_parts(content))) }
 		},
-		connect = (message : #Request, talk : (#Socket) -> ()) <- (fail : #Fail[HttpError]) {
+		connect = [A, N](message : #Request, talk : (#Socket) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
 			answer(message).body
 			|> (upgrade : #Upgrade) { meet(upgrade.serve, talk) }
 			 & (_ : Body) {
@@ -1399,10 +1384,11 @@ upgrade_required = () -> #Response { text("Upgrade Required", status = 426) }
 
 // Runs both sides of a connection in memory at the same time. Closing either side closes the connection, as it does
 // over a network; a side that returns, or fails, closes it too.
-meet = (serve : (#Socket) -> (), talk : (#Socket) -> ()) {
+meet = [A, N](serve : (#Socket) -> (), talk : (#Socket) <- (..N) -> A) -> A {
+	talking = bound(talk)
 	up = queues.unbounded[Message]()
 	down = queues.unbounded[Message]()
-	cell(#True(), (is_open : () -> Bool, _ : (Bool) -> (), update : ((Bool) -> Bool) -> Bool) {
+	cell(#True(), (is_open : () -> Bool, _ : (Bool) -> (), update : ((Bool) -> Bool) -> Bool) -> A {
 		// 'update' lets one caller at a time in, so nothing is offered to a queue that another is closing.
 		sender = (queue : #Queue[Message]) -> (Message) -> () {
 			(message : Message) {
@@ -1440,7 +1426,7 @@ meet = (serve : (#Socket) -> (), talk : (#Socket) -> ()) {
 				_ = serving.await()
 				()
 			})
-			ensure(() { talk(client) }, shut)
+			ensure(() { talking(client) }, shut)
 		})
 	})
 }

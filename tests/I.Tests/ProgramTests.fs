@@ -181,7 +181,7 @@ let ``An error in the last call of main points at main`` () =
 [<Fact>]
 let ``A function whose service does not fit is told why`` () =
     let text =
-        "handler = (request : #Request) -> #Response { http.text(files.read(\"x\")) }\n"
+        "handler = (request : #Request) <- (files : #Files) -> #Response { http.text(files.read(\"x\")) }\n"
         + "main = () { server.listen(handler, 8080) }\n"
     try
         Support.compileValid [] [ Project.script "handler.i" text ] |> ignore

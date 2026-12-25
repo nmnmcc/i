@@ -275,12 +275,12 @@ a_table_is_checked_against_the_database = () {
 		orm.check(authors.all)
 		orm.check(wrote.all)
 	})
-	sql.memory(() {
+	sql.memory(() <- (db : sql.#Sql) {
 		differs = (columns : String) {
-			sql.script("drop table if exists person; create table person " <> columns)
+			db.script("drop table if exists person; create table person " <> columns)
 			testing.raises(() { orm.check(people.all) }) |> (sql.#Rejected(message)) { message } & (_) { "" }
 		}
-		sql.script("create table person (id integer primary key, name varchar(80) not null, boss bigint, more any)")
+		db.script("create table person (id integer primary key, name varchar(80) not null, boss bigint, more any)")
 		orm.check(people.all)
 		testing.each(
 			arrays.of(
@@ -298,7 +298,7 @@ a_table_is_checked_against_the_database = () {
 			),
 			((columns, message)) { testing.equal(differs(columns), "The column " <> message) },
 		)
-		sql.script("drop table person")
+		db.script("drop table person")
 		testing.equal(
 			testing.raises(() { orm.check(people.all) }),
 			sql.#Rejected(message = "The column 'person.id' is not in the database."),
@@ -390,11 +390,11 @@ every_kind_of_data_has_a_column = () {
 			" ",
 		),
 	)
-	sql.memory(() {
+	sql.memory(() <- (db : sql.#Sql) {
 		orm.create(kinds.all)
 		orm.check(kinds.all)
 		// The database fills in what the statement leaves out.
-		sql.script("insert into kind (ratio, size, later) values (2.5, 3, 4)")
+		db.script("insert into kind (ratio, size, later) values (2.5, 3, 4)")
 		row = (
 			flag    = #True(),
 			picture = encoding.to_utf8("é"),

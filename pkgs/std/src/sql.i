@@ -10,7 +10,16 @@
 //     })
 //
 // A statement takes its values as parameters, written '?', so that data is never read as SQL. 'all' and 'first' read
-// rows with a schema, by the names of the columns. 'transaction' makes changes that happen together or not at all.
+// rows with a schema, by the names of the columns. The database itself runs scripts, and transactions, whose changes
+// happen together or not at all:
+//
+//     move = (from : Int, to : Int) <- (db : #Sql) {
+//         db.transaction(() {
+//             _ = sql.execute("update account set total = total - 1 where id = ?", from)
+//             sql.execute("update account set total = total + 1 where id = ?", to).changed
+//         })
+//     }
+//
 // 'memory' is a database that lives as long as its function, which is all that a test needs. A failure is 'SqlError':
 // '#Busy' after five seconds of waiting for another writer, '#Violation' of a constraint, '#Mismatch' of a row with its
 // schema, and '#Rejected' for every other refusal.
@@ -18,7 +27,7 @@
 (
 	std/arrays,
 	(Bytes) = std/bytes,
-	(bound, if, show) = std/core,
+	(if, show) = std/core,
 	std/encoding,
 	(catch, raise) = std/failures,
 	(#Files) = std/files,
@@ -27,7 +36,6 @@
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	data = std/schema,
-	(cell) = std/states,
 )
 
 (
@@ -46,8 +54,6 @@
 	all,
 	first,
 	execute,
-	script,
-	transaction,
 	or_panic,
 	migrate,
 	from_json,
@@ -140,20 +146,17 @@ private sealed class Refused(int kind, string message) : Exception(message)
     public int Kind => kind;
 }
 
-// What statements go to: the scope of a transaction, or the pool that lends a connection for as long as it is used.
-private interface ISource
-{
-    ValueTask<T> Use<T>(Func<Scope, ValueTask<T>> work);
-}
-
-private sealed class Pool(string file, int size) : ISource, IDisposable
+// The connections to a file. Each serves one statement or one transaction at a time.
+private sealed class Pool(string file, int size) : IDisposable
 {
     private readonly Permits free = new(size);
     private readonly ConcurrentStack<Connection> idle = new();
+    // The transaction that the current task is in, to which everything belongs that the task does with the database.
+    private readonly AsyncLocal<Scope> current = new();
 
     public async ValueTask<T> Use<T>(Func<Scope, ValueTask<T>> work)
     {
-        Scope.VerifyInnermost(this);
+        if (current.Value is { } transaction) return await transaction.Use(work);
         // A task that waits for a connection holds no thread.
         if (!free.TryTake())
         {
@@ -172,12 +175,51 @@ private sealed class Pool(string file, int size) : ISource, IDisposable
         try
         {
             if (!idle.TryPop(out connection)) connection = await Connection.Open(file);
-            return await new Scope(connection, 0, this).Use(work);
+            return await work(new Scope(connection, 0));
         }
         finally
         {
             if (connection != null) idle.Push(connection);
             free.Give();
+        }
+    }
+
+    // Runs 'body' in a transaction, or in a savepoint of the one that the current task is in.
+    public ValueTask<R> Transact<R>(Func<ValueTask<R>> body) => Use(async outside =>
+    {
+        var (connection, depth) = (outside.Connection, outside.Depth);
+        // A writer takes its place at once, so that two cannot wait for each other.
+        await connection.Script(depth == 0 ? "begin immediate" : $"savepoint i{depth}");
+        var inside = new Scope(connection, depth + 1);
+        var done = false;
+        try
+        {
+            current.Value = inside;
+            var result = await body();
+            await inside.End();
+            await connection.Script(depth == 0 ? "commit" : $"release i{depth}");
+            done = true;
+            return result;
+        }
+        finally
+        {
+            if (!done)
+            {
+                await inside.End();
+                await Undo(connection, depth == 0 ? "rollback" : $"rollback to i{depth}; release i{depth}");
+            }
+        }
+    });
+
+    // SQLite can have ended the transaction itself, so what undoing it says does not matter.
+    private static async ValueTask Undo(Connection connection, string text)
+    {
+        try
+        {
+            await connection.Script(text);
+        }
+        catch (Exception e) when (e is Refused or OperationCanceledException)
+        {
         }
     }
 
@@ -187,30 +229,23 @@ private sealed class Pool(string file, int size) : ISource, IDisposable
     }
 }
 
-// A connection outside a transaction, or inside one. It does one thing at a time: a statement, or a transaction inside
-// it, so that tasks that share it cannot undo or keep the changes of one another.
-private sealed class Scope(Connection connection, int depth, ISource outer) : ISource
+// A connection, inside as many transactions as 'depth' says. It does one thing at a time: a statement, or a transaction
+// inside it, so that tasks that share it cannot undo or keep the changes of one another.
+private sealed class Scope(Connection connection, int depth)
 {
-    // The transaction that the current task is in.
-    private static readonly AsyncLocal<Scope> Current = new();
     private readonly Permits free = new(1);
+    private bool ended;
 
     public Connection Connection => connection;
-
-    // What a transaction is a part of is in use until the transaction ends, so one that used it would wait for itself.
-    public static void VerifyInnermost(ISource source)
-    {
-        for (var inside = Current.Value; inside != null; inside = inside.Outer as Scope)
-            if (inside.Outer == source)
-                throw new ProgramStoppedException("sql: inside a transaction, only the database of that transaction can be used.");
-    }
+    public int Depth => depth;
 
     public async ValueTask<T> Use<T>(Func<Scope, ValueTask<T>> work)
     {
-        VerifyInnermost(this);
         await free.Take();
         try
         {
+            // The connection belongs to somebody else by now.
+            if (ended) throw new Refused(3, "The transaction that this task belongs to has ended.");
             return await work(this);
         }
         finally
@@ -219,37 +254,12 @@ private sealed class Scope(Connection connection, int depth, ISource outer) : IS
         }
     }
 
-    private ISource Outer => outer;
-
-    // Runs 'body' in a transaction, or in a savepoint of the one that is open.
-    public async ValueTask Transaction(Func<object, ValueTask> body)
+    // Waits for the statement that a task of the transaction is running, and refuses those that come later.
+    public async ValueTask End()
     {
-        // A writer takes its place at once, so that two cannot wait for each other.
-        await connection.Script(depth == 0 ? "begin immediate" : $"savepoint i{depth}");
-        var done = false;
-        try
-        {
-            Current.Value = new Scope(connection, depth + 1, this);
-            await body(Current.Value);
-            await connection.Script(depth == 0 ? "commit" : $"release i{depth}");
-            done = true;
-        }
-        finally
-        {
-            if (!done) await Undo(depth == 0 ? "rollback" : $"rollback to i{depth}; release i{depth}");
-        }
-    }
-
-    // SQLite can have ended the transaction itself, so what undoing it says does not matter.
-    private async ValueTask Undo(string text)
-    {
-        try
-        {
-            await connection.Script(text);
-        }
-        catch (Exception e) when (e is Refused or OperationCanceledException)
-        {
-        }
+        await free.Take(CancellationToken.None);
+        ended = true;
+        free.Give();
     }
 }
 
@@ -457,8 +467,8 @@ private sealed class Connection : IDisposable
 
 }
 
-public static async ValueTask Opened(
-    string file, long connections, Func<object, ValueTask> body, Func<long, string, ValueTask> failed)
+public static async ValueTask<R> Opened<R>(
+    string file, long connections, Func<object, ValueTask<R>> body, Func<long, string, ValueTask<R>> failed)
 {
     if (connections < 1) throw new ProgramStoppedException("sql.open: 'connections' must be greater than 0.");
     using var pool = new Pool(file, (int)Math.Min(connections, 1000));
@@ -472,12 +482,11 @@ public static async ValueTask Opened(
     {
         refused = e;
     }
-    if (refused != null) await failed(refused.Kind, refused.Message);
-    await body(pool);
+    return refused != null ? await failed(refused.Kind, refused.Message) : await body(pool);
 }
 
 public static async ValueTask<R> RunOn<R>(
-    object source,
+    object pool,
     string text,
     object[] values,
     Func<ValueTask<object>> nothing,
@@ -488,7 +497,7 @@ public static async ValueTask<R> RunOn<R>(
     var none = await nothing();
     try
     {
-        answer = await ((ISource)source).Use(scope => scope.Connection.Run(text, values, none));
+        answer = await ((Pool)pool).Use(scope => scope.Connection.Run(text, values, none));
     }
     catch (Refused e)
     {
@@ -497,11 +506,11 @@ public static async ValueTask<R> RunOn<R>(
     return await done(answer.Columns, answer.Rows, answer.Changed, answer.Id);
 }
 
-public static async ValueTask ScriptOn(object source, string text, Func<long, string, ValueTask> failed)
+public static async ValueTask ScriptOn(object pool, string text, Func<long, string, ValueTask> failed)
 {
     try
     {
-        await ((ISource)source).Use(async scope =>
+        await ((Pool)pool).Use(async scope =>
         {
             await scope.Connection.Script(text);
             return 0;
@@ -513,19 +522,16 @@ public static async ValueTask ScriptOn(object source, string text, Func<long, st
     }
 }
 
-public static async ValueTask Transact(object source, Func<object, ValueTask> body, Func<long, string, ValueTask> failed)
+public static async ValueTask<R> Transact<R>(
+    object pool, Func<ValueTask<R>> body, Func<long, string, ValueTask<R>> failed)
 {
     try
     {
-        await ((ISource)source).Use(async scope =>
-        {
-            await scope.Transaction(body);
-            return 0;
-        });
+        return await ((Pool)pool).Transact(body);
     }
     catch (Refused e)
     {
-        await failed(e.Kind, e.Message);
+        return await failed(e.Kind, e.Message);
     }
 }
 
@@ -551,12 +557,16 @@ Value = Int | Float | String | Bytes | #Null
 
 SqlError = #Busy | #Violation | #Rejected | #Mismatch
 
-// The database that statements go to, which 'open' and 'memory' provide. 'run' takes one statement and its values,
-// 'script' several statements without values, and 'transaction' calls its function with the database of a transaction.
+// The database that statements go to, which 'open' and 'memory' provide.
 #Sql = (
-	run         = (String, Array[Value]) <- (#Fail[SqlError]) -> #Answer,
-	script      = (String) <- (#Fail[SqlError]) -> (),
-	transaction = ((#Sql) -> ()) <- (#Fail[SqlError]) -> (),
+	// Runs one statement with its values. 'all', 'first', 'query', 'rows', and 'execute' are more convenient.
+	run = (String, Array[Value]) <- (#Fail[SqlError]) -> #Answer,
+	// Runs several statements, separated by ';', which take no values.
+	script = (String) <- (#Fail[SqlError]) -> (),
+	// Runs a function in a transaction: what it does with the database is kept when it returns, and undone when it
+	// fails. That includes the tasks that it starts, which cannot use the database once it has returned. A transaction
+	// inside another one is a savepoint of it.
+	transaction = [A, N](() <- (..N) -> A) <- (..N, #Fail[SqlError]) -> A,
 )
 
 // Opens the database in a file, which is created if it is not there, and calls 'body' with it. At most 'connections'
@@ -569,15 +579,12 @@ open = [A, N](path : String, body : () <- (..N, #Sql) -> A, connections : Int = 
 memory = [A, N](body : () <- (..N, #Sql) -> A) -> A { during(":memory:", 1, body) }
 
 during = [A, N](path : String, connections : Int, body : () <- (..N, #Sql) -> A) <- (fail : #Fail[SqlError]) -> A {
-	cell(#None(), (read : () -> Option[A], write : (Option[A]) -> (), _ : ((Option[A]) -> Option[A]) -> Option[A]) -> A {
-		opened(
-			path,
-			connections,
-			bound((source : Any) { write(#Some(body() <- (service(source)))) }),
-			(kind : Int, message : String) { fail.raise(problem(kind, message)) },
-		)
-		read() |> (#Some(result)) { result } & (#None()) { panic("sql: the function did not return.") }
-	})
+	opened(
+		path,
+		connections,
+		(pool : Any) -> A { body() <- (service(pool)) },
+		(kind : Int, message : String) -> A { fail.raise(problem(kind, message)) },
+	)
 }
 
 // The rows of a query, each with its values in the order of the columns.
@@ -611,18 +618,6 @@ execute = (statement : String, ..values : Value) <- (db : #Sql) -> (changed = In
 	(changed = answer.changed, id = answer.id)
 }
 
-// Runs several statements, separated by ';', which take no values.
-script = (statements : String) <- (db : #Sql) { db.script(statements) }
-
-// Runs 'body' in a transaction: its changes are kept when it returns, and undone when it fails. A transaction inside
-// another one is a savepoint of it. 'body' has the database of the transaction, and cannot use the one outside.
-transaction = [A, N](body : () <- (..N, #Sql) -> A) <- (db : #Sql) -> A {
-	cell(#None(), (read : () -> Option[A], write : (Option[A]) -> (), _ : ((Option[A]) -> Option[A]) -> Option[A]) -> A {
-		db.transaction(bound((within : #Sql) { write(#Some(body() <- (within))) }))
-		read() |> (#Some(result)) { result } & (#None()) { panic("sql: the function did not return.") }
-	})
-}
-
 // Runs 'body', stops with what the database raises, and passes every other failure on. It is for a place where the
 // database is not expected to fail, such as a handler of a server, in which only that request fails:
 //
@@ -640,16 +635,16 @@ or_panic = [A, E, N](body : () <- (..N, #Fail[E | SqlError]) -> A) -> A {
 // Brings the database up to date. Each step is a script that changes the tables, and those that have not run on this
 // database yet run in order, in one transaction. The database keeps how many have run, so a step is never changed once
 // it has: a change is a new step.
-migrate = (steps : Array[String]) <- (fail : #Fail[SqlError]) {
-	transaction(() {
+migrate = (steps : Array[String]) <- (db : #Sql, fail : #Fail[SqlError]) {
+	db.transaction(() {
 		done = first(data.int, "pragma user_version") |> (#Some(count)) { count } & (#None()) { 0 }
 		total = arrays.length(steps)
 		@if(
 			done > total,
 			fail.raise(#Rejected(message = "The database has had " <> show(done) <> " steps, but the program has " <> show(total) <> ".")),
-			arrays.each(arrays.range(done, total), (index : Int) { script(arrays.at(steps, index)) }),
+			arrays.each(arrays.range(done, total), (index : Int) { db.script(arrays.at(steps, index)) }),
 		)
-		@if(done < total, script("pragma user_version = " <> show(total)), ())
+		@if(done < total, db.script("pragma user_version = " <> show(total)), ())
 	})
 }
 
@@ -751,11 +746,11 @@ member = (members : Array[(String, data.Shape)], name : String) -> data.Shape {
 	 & (#None()) -> data.Shape { data.#Anything() }
 }
 
-service = (source : Any) -> #Sql {
+service = (pool : Any) -> #Sql {
 	#Sql(
 		run = (statement : String, values : Array[Value]) <- (fail : #Fail[SqlError]) -> #Answer {
 			run_on(
-				source,
+				pool,
 				statement,
 				values,
 				() -> Any { #Null() },
@@ -766,13 +761,13 @@ service = (source : Any) -> #Sql {
 			)
 		},
 		script = (statements : String) <- (fail : #Fail[SqlError]) {
-			script_on(source, statements, (kind : Int, message : String) { fail.raise(problem(kind, message)) })
+			script_on(pool, statements, (kind : Int, message : String) { fail.raise(problem(kind, message)) })
 		},
-		transaction = (body : (#Sql) -> ()) <- (fail : #Fail[SqlError]) {
+		transaction = [A, N](body : () <- (..N) -> A) <- (fail : #Fail[SqlError]) -> A {
 			transact(
-				source,
-				bound((within : Any) { body(service(within)) }),
-				(kind : Int, message : String) { fail.raise(problem(kind, message)) },
+				pool,
+				body,
+				(kind : Int, message : String) -> A { fail.raise(problem(kind, message)) },
 			)
 		},
 	)

@@ -368,6 +368,13 @@ print = (n : Int) { n + 1 }
 arrays = (print(1))
 x = arrays
 //: x : (Int)
+== 3.14 ok A value hides the functions of a module, and not its types
+found = (path : String) <- (files : #Files) {
+	catch(() { files.read(path) }) |> (#Error(files.#NotFound(_))) { files.#NotFound("no " <> path) } & (_) { files.#NotFound("") }
+}
+main = () { found("missing") == files.#NotFound("no missing") |> (#True()) { () } & (#False()) { panic("hidden") } }
+== 3.14 err=4.13 A function of a module is not a key of the value that hides it
+main = () <- (clock : #Clock) { _ = clock.elapsed(() { clock.sleep(1) }); () }
 == 3.14 ok A program that is one file imports the library
 (
 	table = std/maps,
@@ -581,6 +588,8 @@ x = same(1, "a")
 //: x : Bool
 == 4.3 err=4.5 A value of which nothing is known fits no other type
 f = (a : Any) { a + 1 }
+== 4.5 err=3.10 An argument that is not defined is one mistake
+main = () { _ = arrays.map(numbers, (n) { n + 1 }); () }
 == 4.5 err A value of which nothing is known is not a function
 f = (a : Any) { a(1) }
 == 4.13 err A value of which nothing is known has no key
@@ -814,6 +823,11 @@ copy = (path : String) <- (s : #Store) { s.each(path, (part) <- (c : #Timer) { r
 x = { () { copy("a") <- (store, #Timer(now = () { 5 })) } }
 //: copy : (path : String) <- (#Fail[Int | String], #Store, #Timer) -> ()
 //: x : () <- (#Fail[Int | String]) -> ()
+== 4.6 ok A function that receives such a service leaves its functions as they are
+#Store = (each = [N](String, (String) <- (..N) -> ()) <- (..N, #Fail[Int]) -> ())
+with_store = [N](body : () <- (..N, #Store) -> ()) { body() <- (#Store(each = [N](path : String, consume : (String) <- (..N) -> ()) { consume(path) })) }
+x = () { with_store(() <- (s : #Store) { s.each("a", (part) { raise(part) }) }) }
+//: x : () <- (#Fail[Int | String]) -> ()
 == 4.6 err Needs that are combined contradict each other
 #Setting = [A](value = A)
 f : [N](() <- (..N) -> Int) <- (..N, #Setting[Int]) -> Int = [N](body : () <- (..N) -> Int) <- (s : #Setting[Int]) { body() + s.value }
@@ -1028,6 +1042,10 @@ f = (x : #A | #B) { x.k }
 f = (x : Option[(Int)]) { x.0 }
 == 4.13 err The value is not a set
 a = (..1)
+== 4.14 err=3.10 A service that is not defined is one mistake
+#Timer = (now = () -> Int)
+read = () <- (c : #Timer) { c.now() }
+main = () { _ = read() <- (timer); () }
 == 4.14 ok A provided service is no longer required
 now = () <- (c : #Timer) { c.now() }
 a = now() <- (#Timer(now = () { 40 }))
@@ -1073,7 +1091,7 @@ main = () -> Int { 0 }
 == 5.1 err The entry point takes no arguments
 main = (n : Int) { () }
 == 5.1 ok The entry point can need the services of the host
-main = () {
+main = () <- (clock : #Clock, log : #Log) {
 	_ = clock.now()
 	_ = random.int(0, 2)
 	log.info("started")
@@ -1083,7 +1101,9 @@ main = () {
 #Timer = (now = () -> Int)
 main = () <- (c : #Timer) { _ = c.now(); () }
 == 5.1 stop=#NotFound("missing") A failure that nothing handles ends the program
-main = () { print(files.read("missing")) }
+main = () <- (files : #Files) { print(files.read("missing")) }
+== 5.1 err=3.14 A function of a service is not one of its module
+main = () { _ = clock.now(); () }
 == 5.1 err=4.12 A function that needs a service says so in its type
 greet : (String) -> () = (name : String) { print(name) }
 == 5.2 ok A function receives the services of its caller
@@ -1163,7 +1183,7 @@ main = () {
 	result.output == "cleanup\n" && result.value == #Error("x") |> (#True()) { () } & (#False()) { panic("ensure") }
 }
 == 5.5 stop=boom A cleanup runs after a panic, also in the background, and then the program stops
-main = () {
+main = () <- (clock : #Clock) {
 	scopes.run(() {
 		scopes.defer(() { print("released") })
 		_ = tasks.start(() { panic("boom") })
@@ -1222,7 +1242,7 @@ main = () {
 	arrays.length(both) == 2 |> (#True()) { () } & (#False()) { panic("length") }
 }
 == 5.6 ok A started task says how it has ended
-main = () {
+main = () <- (clock : #Clock) {
 	ends = scopes.run(() {
 		good = tasks.start(() { 1 })
 		bad = tasks.start(() -> Int { raise("no") })
@@ -1241,7 +1261,7 @@ main = () {
 	()
 }
 == 5.6 stop=boom A panic of a task that nobody waits for stops the program
-main = () {
+main = () <- (clock : #Clock) {
 	scopes.run(() {
 		_ = tasks.start(() { panic("boom") })
 		clock.sleep(20000)
@@ -1280,14 +1300,14 @@ main = () {
 }
 == 5.6 ok The time of a virtual clock passes when every task waits
 main = () {
-	clock.virtual(0, () {
+	clock.virtual(0, () <- (clock : #Clock) {
 		_ = tasks.map(arrays.range(0, 100), (n : Int) { clock.sleep(n * 3600000) }, limit = 100)
 		clock.now() == 356400000 |> (#True()) { () } & (#False()) { panic(show(clock.now())) }
 	})
 }
 == 5.6 stop=waits Tasks that wait for each other stop under a virtual clock
 main = () {
-	clock.virtual(0, () {
+	clock.virtual(0, () <- (clock : #Clock) {
 		_ = tasks.both(queues.unbounded[Int]().take, () { clock.sleep(1000) })
 		()
 	})
@@ -1332,14 +1352,17 @@ double = (n : Int) -> Int { n * 2 }
 	reaches_the_real_world,
 )
 doubles_a_number = () { testing.equal(double(2), 4) }
-each_test_has_its_own_world = () {
+each_test_has_its_own_world = () <- (clock : #Clock, files : #Files) {
 	print("not shown")
 	clock.sleep(86400000)
 	files.write("a.txt", "a")
 	testing.equal(time.format(time.now(), "yyyy-MM-dd"), "2000-01-02")
 	testing.step("a failure is a value", () { testing.equal(testing.raises(() { raise(7) }), 7) })
 }
-reaches_the_real_world = () { testing.check(testing.real(clock.now) > clock.now(), "The clock is behind.") }
+reaches_the_real_world = () <- (clock : #Clock) {
+	now = testing.real(() <- (clock : #Clock) { clock.now() })
+	testing.check(now > clock.now(), "The clock is behind.")
+}
 == 5.7 err A test module exports something else
 //module app/numbers_test
 (

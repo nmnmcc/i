@@ -35,6 +35,7 @@ module Errors =
 /// 'Never', whose values fit everywhere, so that it causes no further errors.
 type Faults() =
     let found = System.Collections.Generic.List<Fault>()
+    let explanations = System.Collections.Generic.Dictionary<struct (string * Pos), string>()
     let mutable attempts = 0
 
     /// Whether an error is collected here. Otherwise the caller tries something else.
@@ -43,7 +44,18 @@ type Faults() =
     member _.Count = found.Count
 
     member _.Add(rule: string, message: string, pos: Pos option) =
-        if message <> "" then found.Add { Rule = rule; Message = message; Pos = pos }
+        if message <> "" then
+            let explanation =
+                match pos with
+                | Some pos ->
+                    match explanations.TryGetValue(struct (rule, pos)) with
+                    | true, explanation -> " " + explanation
+                    | _ -> ""
+                | None -> ""
+            found.Add { Rule = rule; Message = message + explanation; Pos = pos }
+
+    /// Says what the error of a rule at a place means, if there is one. A step before the one that finds it knows.
+    member _.Explain(rule: string, pos: Pos, explanation: string) = explanations[struct (rule, pos)] <- explanation
 
     /// Reports an error that does not keep the analysis from going on.
     member x.Report(rule: string, pos: Pos, message: string) =
@@ -282,7 +294,7 @@ module Ast =
         let rec go (bound: Set<string>) (acc: Set<string>) (Expr(_, n) as e) =
             match n with
             | Var v -> if bound.Contains v then acc else acc.Add v
-            | Get(Expr(_, Var m), KLab name) when not (bound.Contains m) && module_ m -> acc.Add $"{m}.{name}"
+            | Get(Expr(_, Var m), KLab name) when (isNominal name || not (bound.Contains m)) && module_ m -> acc.Add $"{m}.{name}"
             | Macro(f, items) ->
                 let acc = if bound.Contains f then acc else acc.Add f
                 items |> List.fold (fun acc (Elem e | Field(_, e) | Spread e) -> go bound acc e) acc

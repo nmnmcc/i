@@ -737,7 +737,8 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
             if apart.Count = 0 then Some scope else None
         let weave = weave faults algebra define (Interop.referencePaths ()) m.Module parsed.Number regions
         let surfaces = [ for import, unit in imports -> import, unit |> Option.map (fun unit -> unit.Linked.Surface) ]
-        let linked = Modules.link faults isBuiltin weave parsed.Excuses surfaces m
+        let names = set [ for export in parsed.File.Exports -> export.Name ]
+        let linked = Modules.link faults isBuiltin weave parsed.Excuses names surfaces m
         let expander = expand faults linked.Statements
         let statements = expander.Statements
         // The names of a program that is one file are not unique, so they have a scope of their own.

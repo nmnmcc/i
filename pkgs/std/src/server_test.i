@@ -106,8 +106,8 @@ a_request_reaches_the_handler = () {
 			bytes.length(http.body_bytes(message)),
 		)))
 	}
-	both_ways(handler, (address) {
-		found = (message : #Request) { http.body_text(http.send(message)) }
+	both_ways(handler, (address) <- (client : #Http) {
+		found = (message : #Request) { http.body_text(client.send(message)) }
 		plain = http.request("GET", address)
 		testing.equal(found(plain), show(("GET", "/", arrays.of(), #None(), #None(), "", 0)))
 		headers = arrays.of(("X-Name", "é"), ("Content-Type", "text/x"))
@@ -125,13 +125,13 @@ a_response_reaches_the_client = () {
 		 }
 		 & (_) { http.text("found") }
 	}
-	both_ways(handler, (address) {
+	both_ways(handler, (address) <- (client : #Http) {
 		raised = http.get(address <> "/raised")
 		testing.equal((raised.status, raised.body), (418, "short and stout"))
 		testing.equal(http.header(raised, "content-type"), #Some("text/plain; charset=utf-8"))
 		twice = arrays.filter(http.get(address <> "/twice").headers, (header) { header.0 == "X-A" })
 		testing.equal(twice, arrays.of(("X-A", "1"), ("X-A", "é")))
-		head = http.send(http.request("HEAD", address))
+		head = client.send(http.request("HEAD", address))
 		testing.equal((head.status, head.body, http.is_success(head)), (200, "", #True()))
 	})
 }
@@ -195,7 +195,7 @@ requests_are_answered_at_the_same_time = () {
 a_client_that_gives_up_leaves_the_handler = () {
 	began = queues.unbounded[String]()
 	left = queues.unbounded[String]()
-	handler = (_ : #Request) -> #Response {
+	handler = (_ : #Request) <- (clock : #Clock) -> #Response {
 		scopes.ensure(
 			() {
 				began.offer("began")
@@ -222,8 +222,8 @@ events_arrive_as_they_are_written = () {
 			send(http.event("second\nof two lines", name = "note", id = "2"))
 		})
 	}
-	both_ways(handler, (address) {
-		found = http.receive(http.request("GET", address), (response) {
+	both_ways(handler, (address) <- (client : #Http) {
+		found = client.receive(http.request("GET", address), (response) {
 			testing.equal(http.header(response, "Content-Type"), #Some("text/event-stream"))
 			coroutines.collect((yield : (http.#Event) -> ()) {
 				http.each_event(response, (event) {
@@ -251,24 +251,24 @@ bodies_are_sent_in_parts = () {
 		 & ("/echo") { http.stream((write) { http.each_chunk(message, write) }, "text/plain") }
 		 & (_) { http.stream((write) { arrays.each(arrays.range(0, 100), (_ : Int) { write(part) }) }) }
 	}
-	both_ways(handler, (address) {
+	both_ways(handler, (address) <- (client : #Http) {
 		sent = http.parts((write) { arrays.each(arrays.range(0, 100), (_ : Int) { write(part) }) })
 		testing.equal(http.post(address <> "/count", sent).body, "6553600")
-		testing.equal(http.receive(http.request("GET", address), counted), 6553600)
+		testing.equal(client.receive(http.request("GET", address), counted), 6553600)
 		testing.equal(bytes.length(http.body_bytes(http.get(address))), 6553600)
 		lines = http.parts((write) {
 			write("one\r\ntw")
 			write("o\n\nlas")
 			write(encoding.to_utf8("t"))
 		})
-		found = http.receive(http.request("POST", address <> "/echo", body = lines), (response) {
+		found = client.receive(http.request("POST", address <> "/echo", body = lines), (response) {
 			coroutines.collect((yield : (String) -> ()) { http.each_line(response, yield) })
 		})
 		testing.equal(found, arrays.of("one", "two", "", "last"))
 	})
 }
 
-ticking = (send : (String) -> (), number : Int) <- (_ : #Clock) -> () {
+ticking = (send : (String) -> (), number : Int) <- (clock : #Clock) -> () {
 	send(show(number))
 	clock.sleep(5)
 	ticking(send, number + 1)
@@ -280,9 +280,9 @@ a_client_leaves_a_response_that_does_not_end = () {
 	handler = (_ : #Request) -> #Response {
 		http.events((send) { scopes.ensure(() { ticking(send, 0) }, () { left.offer("cleaned up") }) })
 	}
-	both_ways(handler, (address) {
+	both_ways(handler, (address) <- (client : #Http) {
 		raised = testing.raises(() {
-			http.receive(http.request("GET", address), (response) {
+			client.receive(http.request("GET", address), (response) {
 				http.each_event(response, (event) {
 					event.data == "3" |> (#True()) { raise("enough") } & (#False()) { () }
 				})
@@ -330,7 +330,7 @@ messages_go_both_ways = () {
 
 a_closed_connection_ends_the_messages = () {
 	left = queues.unbounded[String]()
-	handler = (message : #Request) -> #Response {
+	handler = (message : #Request) <- (clock : #Clock) -> #Response {
 		http.path(message)
 		|> ("/three") {
 			http.websocket((socket) { arrays.each(arrays.range(0, 3), (n : Int) { socket.send(show(n)) }) })
@@ -366,7 +366,7 @@ a_closed_connection_ends_the_messages = () {
 // It asks whether there is anybody left to send to.
 a_side_only_sends = () {
 	left = queues.unbounded[String]()
-	tick = (socket : #Socket, count : Int) <- (_ : #Clock) -> () {
+	tick = (socket : #Socket, count : Int) <- (clock : #Clock) -> () {
 		socket.is_open() |> (#False()) { () } & (#True()) {
 			socket.send(show(count))
 			clock.sleep(10)

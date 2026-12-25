@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// The console: standard input, output, and error. A function that uses it needs '#Console', so its type says so.
-// 'main' receives the real console; a test provides another one, such as 'capture'.
+// The console: standard input, output, and error. '#Console' is the service that has them. 'print' needs it, and a
+// function that reads names it:
+//
+//     name = () <- (console : #Console) -> String { console.read_line() |> (#Some(line)) { line } & (#None()) { "" } }
+//
+// 'main' receives 'live', the console of the process. A test provides another one, such as 'capture'.
 
 (
 	std/arrays,
@@ -14,36 +18,127 @@
 
 (
 	#Console(..),
+	live,
 	print,
-	write,
 	print_error,
-	read_line,
-	read_all,
 	capture,
 	silent,
 )
 
+--- C#
+using System;
+using System.IO;
+using System.Threading.Tasks;
+using I.Runtime;
+
+public static ValueTask Write(string text) => Write(global::System.Console.Out, text);
+
+public static ValueTask WriteError(string text) => Write(global::System.Console.Error, text);
+
+// As in Go, the tasks that write take turns, so at most one thread waits for whoever reads. Both streams have the same
+// turn, because .NET writes to one of them at a time.
+private static readonly Permits writing = new(1);
+
+private static async ValueTask Write(TextWriter stream, string text)
+{
+    await writing.Take();
+    try
+    {
+        stream.Write(text);
+    }
+    finally
+    {
+        writing.Give();
+    }
+}
+
+public static async ValueTask<R> Line<R>(Func<string, ValueTask<R>> some, Func<ValueTask<R>> none)
+{
+    var line = await Input.Take(true);
+    return line == null ? await none() : await some(line);
+}
+
+public static async ValueTask<string> ReadToEnd() => await Input.Take(false) ?? "";
+
+// Standard input. Reading it blocks a thread, so one task reads at a time, on a thread that is not of the scheduler. A
+// task that is cancelled stops waiting, and what arrives later is for the next one that asks.
+private static class Input
+{
+    private static readonly Permits turn = new(1);
+    private static readonly StreamReader stream =
+        new(global::System.Console.OpenStandardInput(), global::System.Console.InputEncoding, false);
+    private static char[] buffer = new char[4096];
+    private static int start, end;
+    private static Task<int> reading;
+
+    // The next line or all that is left, or null at the end.
+    public static async ValueTask<string> Take(bool line)
+    {
+        await turn.Take();
+        try
+        {
+            var searched = 0;
+            while (true)
+            {
+                var at = line ? Array.IndexOf(buffer, '\n', start + searched, end - start - searched) : -1;
+                searched = end - start;
+                if (at < 0 && await More()) continue;
+                if (start == end) return null;
+                var stop = at < 0 ? end : at;
+                var text = new string(buffer, start, stop - start);
+                start = at < 0 ? end : at + 1;
+                return line && text.EndsWith('\r') ? text[..^1] : text;
+            }
+        }
+        finally
+        {
+            turn.Give();
+        }
+    }
+
+    // Waits for more of the input, and says whether there was any.
+    private static async ValueTask<bool> More()
+    {
+        if (reading == null)
+        {
+            Array.Copy(buffer, start, buffer, 0, end - start);
+            end -= start;
+            start = 0;
+            if (end == buffer.Length) Array.Resize(ref buffer, 2 * end);
+            reading = Task.Run(() => stream.Read(buffer, end, buffer.Length - end));
+        }
+        var count = await reading.WaitAsync(Fiber.Cancellation);
+        reading = null;
+        end += count;
+        return count > 0;
+    }
+}
+
+--- i
 #Console = (
-	write       = (String) -> (),
+	// Writes to standard output, without a line break.
+	write = (String) -> (),
+	// Writes to standard error, without a line break.
 	write_error = (String) -> (),
-	read_line   = () -> Option[String],
-	read_all    = () -> String,
+	// The next line of standard input, without its line break, or '#None' at the end of the input.
+	read_line = () -> Option[String],
+	// The rest of standard input.
+	read_all = () -> String,
+)
+
+// The console of the process.
+live = #Console(
+	write       = write,
+	write_error = write_error,
+	read_line   = () -> Option[String] { line((text : String) -> Option[String] { #Some(text) }, () -> Option[String] { #None() }) },
+	read_all    = read_to_end,
 )
 
 // Writes a line to standard output.
 print = (text : String) <- (console : #Console) -> () { console.write(text <> "\n") }
 
-// Writes to standard output without a line break.
-write = (text : String) <- (console : #Console) -> () { console.write(text) }
-
 // Writes a line to standard error.
 print_error = (text : String) <- (console : #Console) -> () { console.write_error(text <> "\n") }
-
-// The next line of standard input, without its line break, or '#None' at the end of the input.
-read_line = () <- (console : #Console) -> Option[String] { console.read_line() }
-
-// The rest of standard input.
-read_all = () <- (console : #Console) -> String { console.read_all() }
 
 // The line that was read last, and the input that is left.
 Input = (line = Option[String], rest = String)

@@ -1200,6 +1200,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let at = Ast.exprPos services
         let parts =
             match algebra.Members given with
+            // A service with an error, which is reported.
+            | [] -> giveUp at
             | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) -> parts
             | _ -> fail "4.14" at $"The right side of '<-' must be a list of services, but it is {show given}."
         let have = Dictionary<Def, Ty>()
@@ -1411,11 +1413,12 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                   match given with
                   | Some given when not a.Parameters.IsEmpty -> yield! algebra.Accepted(a, given)
                   | _ -> yield a.Input ]
-        // Whether the arguments that are typed so far can have the types of an input.
+        // Whether the arguments that are typed so far can have the types of an input. One without a value, such as one that
+        // has an error, can have any.
         let compatible (input: Ty) =
             Array.forall2 (fun (t: Ty option) (k: Key option) ->
                 match t, k with
-                | Some t, Some k -> algebra.Meets(t, typeAt k input)
+                | Some t, Some k -> algebra.IsEmpty t || algebra.Meets(t, typeAt k input)
                 | _ -> true) types keys
         // What item i is expected to be. This is known only when one branch remains.
         let expected i =

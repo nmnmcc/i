@@ -41,13 +41,17 @@ public static ValueTask<R> Cell<T, R>(
 private sealed class Variable<T>
 {
     private readonly Permits free = new(1);
-    // Whether the current task is inside a change of this variable.
-    private readonly AsyncLocal<bool> held = new();
+    // The task that is inside a change of this variable. The tasks that it starts are not, though they see the value.
+    private readonly AsyncLocal<object> holder = new();
     public T Value;
+
+    private static object Current => (object)Fiber.Current ?? Outside;
+    private static readonly object Outside = new();
+    private bool IsHeld => holder.Value is { } task && task == Current;
 
     public async ValueTask Put(T next)
     {
-        if (held.Value)
+        if (IsHeld)
         {
             Value = next;
             return;
@@ -59,16 +63,16 @@ private sealed class Variable<T>
 
     public async ValueTask<T> Update(Func<T, ValueTask<T>> change)
     {
-        if (held.Value) return Value = await change(Value);
+        if (IsHeld) return Value = await change(Value);
         await free.Take();
         try
         {
-            held.Value = true;
+            holder.Value = Current;
             return Value = await change(Value);
         }
         finally
         {
-            held.Value = false;
+            holder.Value = null;
             free.Give();
         }
     }

@@ -218,7 +218,7 @@ Measured on an Apple M5 Pro, median of 15 runs:
 
 | Program | `dotnet` | Native | Size of the native file |
 |---|---|---|---|
-| Print one line | 32 ms | 6 ms | 4.5 MB |
+| Print one line | 32 ms | 6 ms | 4.6 MB |
 | [`examples/raytracer`](../../examples/raytracer) | 472 ms | 241 ms | 4.9 MB |
 | The tests of [`pkgs/std`](../../pkgs/std) | 576 ms | 352 ms | 22 MB |
 
