@@ -19,7 +19,9 @@ let private calls : (string * string) list =
       "tasks.map(arrays.of(1), (x) { x }, limit = ^\"a\")", "'limit' must be Int, but it is \"a\"."
       "arrays.fold(^1, 2, (a, b) { a + b })", "'items' must be Array[A], but it is 1."
       "sql.all(schema.int, \"select ?\", ^print)", "Argument 3 must be Value, but it is (text : String) <- (#Console) -> ()."
-      "arrays.each(arrays.of(1), ^(x) { x })", "'action' must be (1) <- (..N) -> (), but it is (1) -> 1." ]
+      "arrays.each(arrays.of(1), ^(x) { x })", "'action' must be (1) <- (..N) -> (), but it is (1) -> 1."
+      "(a : Bool) { ^@if(a && (a || a), 1, 2) }",
+      "The patterns are not exhaustive. Missing: ((#True())). Note that '( )' makes a set; group with '{ }'." ]
 
 let mistakes = TheoryData<string, string>()
 for code, message in calls do

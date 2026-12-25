@@ -243,6 +243,8 @@ let ``Completion knows the scope, the value before a dot, and the call`` () =
     // The text after the cursor does not have to parse.
     Assert.Equal<string list>([ "x"; "y" ], offered (point + "main = () {\n\tp = #Point(x = 1, y = 2)\n\tprint(show(p.¦\n}\n\nlast = 1\n"))
     Assert.Equal<string list>([ "x"; "y" ], offered (point + "main = () {\n\tp = #Point(x = 1, y = 2)\n\tq = p.¦\n\tprint(show(q))\n}\n"))
+    // A label can have the name of a module that is not imported, such as 'std/drivers'.
+    Assert.Equal<string list>([ "x"; "y" ], offered (point + "main = () {\n\tp = (drivers = #Point(x = 1, y = 2))\n\tprint(show(p.drivers.¦))\n}\n"))
     // The labels that the call does not have yet come first.
     Assert.Equal<string list>([ "right = "; "up = " ], List.truncate 2 (offered (point + "main = () { move(#Point(x = 1, y = 2), ¦) }\n")))
     Assert.Equal<string list>([ "right = "; "up = " ], List.truncate 2 (offered (point + "main = () { #Point(x = 1, y = 2) |> move(¦) }\n")))

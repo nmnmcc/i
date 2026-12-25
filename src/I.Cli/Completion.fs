@@ -269,10 +269,12 @@ let private labelsIn (view: View) (owner: Symbol option) (t: Ty) : Suggestion li
 let private members (attempt: Attempt) (dot: Pos) : Suggestion list =
     let view = attempt.View
     let before = token view.Unit dot -1 |> Option.bind (fun (at, _) -> view.Unit.Names.Value.Occurrences |> Seq.tryFind (fun o -> o.Pos = at))
+    // A name that follows another '.' is a label, even if there is a module with this name.
+    let isLabel = (match token view.Unit dot -2 with Some(_, { Text = "." }) -> true | _ -> false)
     match before with
     | Some { Symbol = Symbol.Module path } -> unitAt view path |> Option.map (exportsOf view) |> Option.defaultValue []
     // The name of a module that is not imported yet.
-    | Some { Symbol = Unknown alias } ->
+    | Some { Symbol = Unknown alias } when not isLabel ->
         [ for other in importable view do
               let path = other.Source.Module
               if aliasOfPath path = alias then

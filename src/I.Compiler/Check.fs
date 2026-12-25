@@ -964,14 +964,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             if not taken && x.CanMatch(p, rest) then x.Bind(p, rest, bindings)
             else
                 if final && not (algebra.IsEmpty input) then
-                    // A value in parentheses is often meant to be the value itself.
-                    let hint =
-                        algebra.Members input
-                        |> List.collect (function Con(None, _, parts) -> parts | _ -> [])
-                        |> List.map x.Grouping
-                        |> List.tryFind ((<>) "")
-                        |> Option.defaultValue ""
-                    faults.Report("4.7", p.Pos, $"This branch is unreachable.{hint}")
+                    faults.Report("4.7", p.Pos, $"This branch is unreachable.{x.ArgumentGrouping input}")
                 x.Bind(p, never, bindings)
             let t, m = x.Body(branch, bindings, env, hint)
             outputs.Add t
@@ -981,7 +974,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 for e in Option.toList extent do
                     if seen.Add e && not (x.IsLiteral e) then handled <- algebra.Extend(handled, e)
         if not (algebra.IsEmpty rest) then
-            faults.Report("4.7", pos, $"The patterns are not exhaustive. Missing: {x.ShowMissing(rest, 3)}.")
+            let hint = x.ArgumentGrouping rest
+            faults.Report("4.7", pos, $"The patterns are not exhaustive. Missing: {x.ShowMissing(rest, 3)}.{hint}")
         algebra.UnionOf(List.ofSeq outputs), need
 
     /// A branch with this input and the names and defaults of its pattern.
@@ -1382,6 +1376,14 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | _ -> false
         if algebra.Members found |> List.exists wraps then " Note that '( )' makes a set; group with '{ }'."
         else ""
+
+    /// As 'Grouping', for the values in the input of a function.
+    member private x.ArgumentGrouping(input: Ty) =
+        algebra.Members input
+        |> List.collect (function Con(None, _, parts) -> parts | _ -> [])
+        |> List.map x.Grouping
+        |> List.tryFind ((<>) "")
+        |> Option.defaultValue ""
 
     member private x.Invoke(f: Expr, argument: Expr, env: Env, hint: Ty option, pos: Pos) : Outcome =    // [4.5] [4.9] [4.10]
         match f with
