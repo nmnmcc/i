@@ -469,7 +469,9 @@ let private callable
         | None -> fail $"'{shown}' is a type. {shape}"
     let result =
         match algebra.Members t with
-        | [ FunctionType _ as f ] -> algebra.Apply(f, unitType)
+        // Nobody would give an argument for a parameter that can go without one.
+        | [ FunctionType(_, arrows) as f ] when arrows |> List.forall (fun arrow -> arrow.Input = unitType) ->
+            algebra.Apply(f, unitType)
         | _ -> None
     match result with
     | Some(r, need) when need.Variables.IsEmpty && algebra.Fits(r, Union results) ->
@@ -506,7 +508,8 @@ let private entry
         else
             let main = Modules.unique root "main"
             callable "5.1" scope algebra run.Value "The host" [ unitType; tInt ]
-                "It must be a function of type () -> () or () -> Int." (main, "main", position)
+                "It must be a function of type () -> () or () -> Int. The service '#Process' has the arguments of the program."
+                (main, "main", position)
             // The call has the position of 'main', so that a report of an error that 'main' raises in a tail call,
             // which leaves no frame of its own, points at 'main' rather than at the last definition that ran before it.
             let at = defaultArg position builtinPos

@@ -764,7 +764,8 @@ with labels takes it by name, as in `record |> ((key, n)) { key }`.
 If a file defines `main` at the top level, running the program evaluates the definitions in order and then calls
 `run(main)` of the module `std/host`. `run` is an ordinary function, and its parameter states what `main` can be:
 
-- `main` MUST accept `()` and return `()` or `Int`. An `Int` result is the exit status, and `()` is status 0.
+- `main` MUST be a function without parameters, not even optional ones, that returns `()` or `Int`. An `Int` result is
+  the exit status, and `()` is status 0. The arguments of the program are those of the service `#Process`.
 - `main` can need the services that the parameter of `run` lists, and no others. `run` provides them.
 
 | Service | Module | Provides access to |
@@ -899,7 +900,7 @@ A **test module** is a module whose name ends with `_test`. It is a part of its 
 or its tests are run, and never when another package depends on it. A module that is not a test module MUST NOT import
 one.
 
-A test module exports only **tests**. A test is a function that accepts `()` and returns `()`, and that needs only the
+A test module exports only **tests**. A test is a function without parameters that returns `()`, and that needs only the
 services that the last parameter of `case` of `std/testing` lists. Running the tests of a package evaluates its
 definitions in order. Instead of calling `main` (Section 5.1), it then calls `main` of `std/testing` with every test,
 in the order of the modules by their paths, and of the exports in each.

@@ -94,7 +94,6 @@ that go on where they stopped when the program starts again.
 - The editor cannot find or rename the uses of a label of a type without a nominal name, such as `(x = Int)`, because no
   definition owns it.
 - A macro that never ends stops the language server, because .NET cannot end a thread.
-- A labeled constructor that is called by position gets a weak diagnostic.
 - `i publish` fails on ARM64 for a program with a method that has more than 256 places where it waits, because of a
   defect of Native AOT in .NET 11. .NET 12 has the fix, and a backport to .NET 11 is
   [requested](https://github.com/dotnet/runtime/issues/139825).

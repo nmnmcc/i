@@ -1118,6 +1118,8 @@ f = (n : Int ? n) { 1 } & (n : Int) { 2 }
 main = () -> Int { 0 }
 == 5.1 err The entry point takes no arguments
 main = (n : Int) { () }
+== 5.1 err The entry point has no parameters that can go without an argument
+main = (..names : String) { print(strings.join(arrays.of(..names), " ")) }
 == 5.1 ok The entry point can need the services of the host
 main = () <- (clock : #Clock, log : #Log) {
 	_ = clock.now()

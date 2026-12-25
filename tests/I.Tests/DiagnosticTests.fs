@@ -12,6 +12,15 @@ let private calls : (string * string) list =
     [ "print(^1)", "'text' must be String, but it is 1."
       "print(^{ (1) })", "'text' must be String, but it is (1). Note that '( )' makes a set; group with '{ }'."
       "print^()", "The argument is (), but the function is (text : String) <- (#Console) -> (). 'text' has no argument."
+      "time.#Duration^(1)",
+      "The argument is (1), but the function is (milliseconds = Int) -> #Duration. The parameter 'milliseconds' has a label, so write 'milliseconds = ...'."
+      "time.seconds(1) |> (^time.#Duration(n)) { n }",
+      "The set of '#Duration' is #Duration, which does not match the shape of the pattern. The member 'milliseconds' has a label, so write 'milliseconds' or 'milliseconds = ...'."
+      // The property adds 'String' to what its function can raise, which has it already.
+      "http.fixed(^(_) { testing.property(schema.int, (_) { raise(\"\" <> \"\") }); http.text(\"\") }, () { () })",
+      "'handler' needs #Fail[String], but it is called with #Fail[#Response]. Handle the other failures in the function, such as with 'catch'."
+      "print^(\"a\", \"b\")",
+      "The argument is (\"a\", \"b\"), but the function is (text : String) <- (#Console) -> (). There are more arguments than parameters."
       "arrays.map(^\"abc\", (x) { x })", "'items' must be Array[A], but it is \"abc\"."
       "arrays.map(arrays.of(1), ^(x : String) { x })",
       "'change' must be (1) <- (..N) -> String, but it is (x : String) -> String."

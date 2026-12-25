@@ -442,7 +442,15 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                           | KPos _, Some name -> yield { Key = key; Name = Some name; Optional = false }
                           | _ -> () ]
                 if (arrange names keys false more expected).IsNone then
-                    fail "4.8" p $"The set of '{name}' is {show body}, which does not match the shape of the pattern."
+                    // A pattern by position, where only members with labels are left.
+                    let taken = keys @ [ for name in names do yield! Option.toList (Option.map KLab name.Name) ]
+                    let left = expected |> List.tryPick (function KLab label when not (List.contains (KLab label) taken) -> Some label | _ -> None)
+                    let advice =
+                        match left with
+                        | Some label when keys |> List.exists (function KPos _ -> true | KLab _ -> false) ->
+                            $" The member '{label}' has a label, so write '{label}' or '{label} = ...'."
+                        | _ -> ""
+                    fail "4.8" p $"The set of '{name}' is {show body}, which does not match the shape of the pattern.{advice}"
                 if subs |> List.exists (fun (_, q) -> q.Default.IsSome) then
                     fail "4.16" p "A constructed value has every key, so its pattern has no defaults."
                 Fields(Some definition, subs, more, None)
@@ -1298,7 +1306,16 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                           | None -> { Key = key; Name = None; Optional = true } ]
                 match unknown, arrange lenient wanted rest false keys with
                 | Some label, _ -> Error $" There is no parameter '{label}'."
-                | None, None -> Error " There are more arguments than parameters."
+                | None, None ->
+                    // An argument by position, where only parameters with labels are left.
+                    let isLabeled key = match key with KLab _ -> true | KPos _ -> false
+                    let left =
+                        [ for p in a.Parameters -> p.Key ] @ wanted
+                        |> List.tryPick (function KLab label when not (List.contains (KLab label) keys) -> Some label | _ -> None)
+                    match left with
+                    | Some label when not (List.forall isLabeled keys) ->
+                        Error $" The parameter '{label}' has a label, so write '{label} = ...'."
+                    | _ -> Error " There are more arguments than parameters."
                 | None, Some placed ->
                     let received = set [ for _, target in placed do yield! Option.toList target ]
                     let missing =

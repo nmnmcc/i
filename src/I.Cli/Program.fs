@@ -59,7 +59,7 @@ type private PublishArguments =
             | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
 
 type private TestArguments =
-    | [<MainCommand>] Files of directory: string list
+    | [<MainCommand; Unique>] Project of directory: string
     | [<AltCommandLine("-f"); Unique>] Filter of text: string
     | [<AltCommandLine("-v"); Unique>] Verbose
     | [<Unique>] Json
@@ -78,7 +78,7 @@ type private TestArguments =
     interface IArgParserTemplate with
         member this.Usage =
             match this with
-            | Files _ -> "A project directory. The default is the current one."
+            | Project _ -> "A project directory. The default is the current one."
             | Filter _ -> "Run only the tests whose name contains the text. A name is as in 'shop/prices_test/discounts'."
             | Verbose -> "Also report the tests that pass, and those that are skipped."
             | Json -> "Report each test as a line of JSON, for a program that reads the report."
@@ -200,7 +200,7 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
                   if a.Contains <@ TestArguments.Verbose @> then "--verbose"
                   if a.Contains <@ TestArguments.Json @> then "--json"
                   if a.Contains <@ TestArguments.Fresh @> then "--fresh" ])
-          Files = a.GetResult(<@ TestArguments.Files @>, [])
+          Files = Option.toList (a.TryGetResult <@ TestArguments.Project @>)
           References = a.GetResults <@ TestArguments.Reference @>
           Languages = a.GetResults <@ TestArguments.Language @>
           Configuration =

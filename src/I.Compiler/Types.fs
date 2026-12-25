@@ -870,7 +870,8 @@ type Algebra(holds: string -> Ty -> bool) =
         | App(d, arguments) -> let list = arguments |> List.map x.Show |> String.concat ", " in $"{d.Name}[{list}]"
         | Union [] -> "Never"
         | Union xs ->
-            let shown = xs |> List.map (fun y -> x.ShowIn(y, false))
+            // What takes the place of a type parameter can be a member that is there already.
+            let shown = xs |> List.distinct |> List.map (fun y -> x.ShowIn(y, false))
             // A type with very many members, such as that of a table, is shortened.
             if shown.Length <= 12 then String.concat " | " shown
             else String.concat " | " (List.take 8 shown @ [ "..."; List.last shown ])
