@@ -1261,8 +1261,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let remaining = needOf (need.Services |> List.filter (fun (d, _) -> not (have.ContainsKey d))) need.Variables
         t, merge remaining givenNeed pos
 
-    /// What to add to a mismatch that says which argument is wrong, if the function has one branch.
-    member private _.Mismatch(f: Ty, input: Ty) : string =
+    /// Which argument has the wrong type, or otherwise what else is wrong with the arguments, if the function has one
+    /// branch. 'parts' are the types of the arguments at 'keys'.
+    member private _.Mismatch(f: Ty, keys: Key list, parts: Ty list) : Result<Key * string, string> =
         // Whether a type says what it is without a type parameter, whose argument is not known here.
         let rec concrete (t: Ty) =
             match t with
@@ -1278,10 +1279,12 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | Atom _
             | Constant _
             | Foreign _ -> true
-        match algebra.Members f, algebra.Members input with
-        | [ FunctionType(variables, [ a ]) ], [ Con(None, keys, parts) ] ->
+        match algebra.Members f with
+        | [ FunctionType(variables, [ a ]) ] ->
             match a.Input with
-            | Con(None, wanted, _) ->
+            | Con(None, wanted, _)
+            | Variadic(wanted, _, _) ->
+                let rest = match a.Input with Variadic _ -> true | _ -> false
                 let parameter key = a.Parameters |> List.tryFind (fun p -> p.Key = key)
                 let described key =
                     match key, parameter key with
@@ -1299,9 +1302,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                           match parameter key with
                           | Some p -> { p with Optional = true }
                           | None -> { Key = key; Name = None; Optional = true } ]
-                match unknown, arrange lenient wanted false false keys with
-                | Some label, _ -> $" There is no parameter '{label}'."
-                | None, None -> " There are more arguments than parameters."
+                match unknown, arrange lenient wanted rest false keys with
+                | Some label, _ -> Error $" There is no parameter '{label}'."
+                | None, None -> Error " There are more arguments than parameters."
                 | None, Some placed ->
                     let received = set [ for _, target in placed do yield! Option.toList target ]
                     let missing =
@@ -1309,12 +1312,12 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                         |> List.tryFind (fun key ->
                             not (received.Contains key)
                             && not (parameter key |> Option.exists (fun p -> p.Optional)))
-                    // A function whose service the parameter provides as another type, such as a handler that can
-                    // raise more than the server answers.
-                    let service =
-                        List.zip placed parts
-                        |> List.tryPick (fun ((_, target), part) ->
-                            match algebra.Members(typeAt target.Value a.Input), algebra.Members part with
+                    // Says how an argument differs from the type of its parameter.
+                    let different key expected part =
+                        // A function whose service the parameter provides as another type, such as a handler that can
+                        // raise more than the server answers.
+                        let service =
+                            match algebra.Members expected, algebra.Members part with
                             | [ FunctionType(_, [ expected ]) ], [ FunctionType(_, [ actual ]) ] ->
                                 actual.Needs.Services
                                 |> List.tryPick (fun (d, needed) ->
@@ -1326,22 +1329,50 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                                         let advice =
                                             if d.Name <> "#Fail" then ""
                                             else " Handle the other failures in the function, such as with 'catch'."
-                                        $" {described target.Value} needs {show needed}, but it is called with \
+                                        $"{described key} needs {show needed}, but it is called with \
                                           {show provided}.{advice}"))
-                            | _ -> None)
+                            | _ -> None
+                        service
+                        |> Option.defaultWith (fun () -> $"{described key} must be {show expected}, but it is {show part}.")
+                    // The first argument that does not fit what those before it have determined.
+                    let wrong () =
+                        let bounds = Bounds(algebra, variables, algebra.Study(variables, [ a ]))
+                        let input = (bounds.Instantiate a).Input
+                        let given = List.zip placed parts |> List.map (fun ((_, target), part) -> target.Value, part)
+                        List.zip keys given
+                        |> List.indexed
+                        |> List.tryPick (fun (i, (own, (key, part))) ->
+                            let wanted = typeAt key input
+                            let before = algebra.Subst (bounds.Known()) wanted
+                            bounds.Flow(part, wanted)
+                            let after = algebra.Subst (bounds.Known()) wanted
+                            bounds.Settle wanted
+                            let solution = bounds.All()
+                            let fits (key, part) = algebra.Fits(part, algebra.Subst solution (typeAt key input))
+                            if not (fits (key, part)) then Some(own, different key after part)
+                            elif not (List.forall fits (List.take i given)) then Some(own, different key before part)
+                            else None)
                     match missing with
-                    | Some key -> $" {described key} has no argument."
-                    | None when service.IsSome -> service.Value
-                    | None when variables.IsEmpty ->
-                        List.zip placed parts
-                        |> List.tryPick (fun ((_, target), part) ->
-                            let expected = typeAt target.Value a.Input
-                            if algebra.Fits(part, expected) then None
-                            else Some $" {described target.Value} is {show expected}, but its argument is {show part}.")
-                        |> Option.defaultValue ""
-                    | None -> ""
-            | _ -> ""
-        | _ -> ""
+                    | Some key -> Error $" {described key} has no argument."
+                    | None ->
+                        // Types that contradict each other have no solution to show.
+                        match (try wrong () with CompileError _ -> None) with
+                        | Some found -> Ok found
+                        | None -> Error ""
+            | _ -> Error ""
+        | _ -> Error ""
+
+    /// The place of the argument at a key, or that of all arguments if a spread item hides it.
+    member private _.PlaceOf(argument: Expr, key: Key) : Pos =
+        match argument with
+        | Expr(_, Set items) when not (items |> List.exists (function Spread _ -> true | _ -> false)) ->
+            let positions = [ for item in items do match item with Elem e -> yield e | _ -> () ]
+            let found =
+                match key with
+                | KPos i -> List.tryItem i positions
+                | KLab label -> items |> List.tryPick (function Field(l, e) when l = label -> Some e | _ -> None)
+            Ast.exprPos (defaultArg found argument)
+        | _ -> Ast.exprPos argument
 
     /// What to add to a mismatch in which a value in parentheses takes the place of the value itself.
     member private _.Grouping(found: Ty) =
@@ -1376,17 +1407,18 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                     let hint = x.Grouping a + x.Grouping b
                     fail "4.15" pos $"'{operator}' compares {show a} and {show b}, which have no common value.{hint}"
             | _ -> ()
-            let parts =
+            let keys, parts =
                 match algebra.Members input with
-                | [ Con(None, _, parts) ] -> parts
-                | _ -> []
+                | [ Con(None, keys, parts) ] -> keys, parts
+                | _ -> [], []
             let outputs =
                 [ for g in functions ->
                     match algebra.Apply(g, input) with
                     | None ->
                         let hint = parts |> List.map x.Grouping |> List.tryFind ((<>) "") |> Option.defaultValue ""
-                        let why = x.Mismatch(g, input)
-                        fail "4.5" pos $"The argument is {show input}, but the function is {show g}.{why}{hint}"
+                        match x.Mismatch(g, keys, parts) with
+                        | Ok(key, message) -> fail "4.5" (x.PlaceOf(argument, key)) (message + hint)
+                        | Error why -> fail "4.5" pos $"The argument is {show input}, but the function is {show g}.{why}{hint}"
                     | Some(output, m) ->
                         need <- merge need m pos
                         output ]
@@ -1483,6 +1515,15 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | _ -> None
         let flow i (hint: Ty option) =
             hint |> Option.iter (fun h -> bounds.Flow(types[i].Value, h))
+        // Reports the argument because of which nothing says what a function among the others receives.
+        let blame () =
+            match functions with
+            | [ f ] when keys |> Array.forall Option.isSome ->
+                let given = Array.zip keys types |> Array.map (fun (k, t) -> k.Value, defaultArg t never) |> Array.sortBy fst
+                match x.Mismatch(f, [ for key, _ in given -> key ], [ for _, part in given -> part ]) with
+                | Ok(key, message) -> fail "4.5" (x.PlaceOf(argument, key)) message
+                | Error _ -> ()
+            | _ -> ()
         let late = List<int>()
         for i in 0 .. items.Length - 1 do
             if not (isSpread i) then
@@ -1493,7 +1534,14 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 let typed () =
                     visit i hint
                     flow i hint
-                if not (hint |> Option.exists hasFlexible) then typed ()
+                if hint.IsNone then
+                    try faults.Tentatively typed
+                    with
+                    | CompileError("4.9", _, _) ->
+                        blame ()
+                        typed ()
+                    | CompileError _ when faults.Collects -> typed ()
+                elif not (hint |> Option.exists hasFlexible) then typed ()
                 else
                     try faults.Tentatively typed
                     with
@@ -1505,6 +1553,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             // that never fails.
             for i in 0 .. items.Length - 1 do
                 if not (isSpread i || late.Contains i) then expected i |> Option.iter bounds.Settle
+            if late |> Seq.exists (fun i -> (expected i).IsNone) then blame ()
             let same (a: Argument) (b: Argument) =
                 match a, b with
                 | TypeArgument p, TypeArgument q -> p = q || algebra.Same(p, q)

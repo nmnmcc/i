@@ -11,6 +11,7 @@
     <Compile Include="EditorTests.fs" />
     <Compile Include="EditorSampleTests.fs" />
     <Compile Include="MistakeTests.fs" />
+    <Compile Include="DiagnosticTests.fs" />
     <Compile Include="ProgramTests.fs" />
     <Compile Include="TestingTests.fs" />
     <Compile Include="StandardLibraryTests.fs" />

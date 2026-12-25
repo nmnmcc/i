@@ -87,7 +87,7 @@ let ``An error in the argument of a macro has its own place`` () =
     Assert.NotEqual(0, code)
     Assert.Contains("argument.i(5,17)", errors)
     match (Assert.Throws<CompileErrors>(fun () -> Support.compileValid [] (program "strings.length(2)") |> ignore)) :> exn with
-    | CompileErrors [ { Pos = Some pos } ] -> Assert.Equal((5, 22), (pos.Line, pos.Column))
+    | CompileErrors [ { Pos = Some pos } ] -> Assert.Equal((5, 23), (pos.Line, pos.Column))
     | _ -> failwith "Unexpected exception."
 
 /// The errors of a program that must not compile.
@@ -149,7 +149,7 @@ let ``All mistakes of a program are reported at once`` () =
         [ 0, 2, 28, "3.14"  // 'volume' is not exported.
           0, 3, 2, "3.13"   // 'many/nothing' does not exist.
           0, 6, 14, "3.10"  // '#Circle' is not imported.
-          0, 7, 24, "4.5"   // 2 is not a String.
+          0, 7, 25, "4.5"   // 2 is not a String.
           0, 8, 20, "3.10"  // '#Circle' again.
           0, 9, 8, "3.10"   // 'quarter' is not defined.
           0, 12, 44, "6.4"  // Two errors of C#.
