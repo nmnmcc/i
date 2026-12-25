@@ -118,7 +118,8 @@ the same task since it last looked, and asks that task to yield. A function that
 to call itself, asks `Scheduler.Preempting` where it starts, which is one read of a field. On a naive `fib`, which does
 nothing else, it costs about 6%.
 
-- A function that can wait queues the rest of its task and returns, which gives the thread to the next one.
+- A function that can wait returns, which gives the thread to the next task, and the rest of its task is queued. That is
+  done after it has returned, so that no other thread runs the task before this one has left it.
 - A function that cannot wait has its state on the stack of the thread, so the thread keeps it, hands over its processor,
   and sleeps until its turn comes again. So does a function that can wait inside a call through a delegate that returns
   no task, or deep in a recursion, which would be slow to set aside.
@@ -130,7 +131,7 @@ The last two hold a thread for each task, so they happen only while there are fe
 processors. A thread that has had no processor for two seconds ends.
 
 So a task that computes does not stop the others, however it computes. Measured on an M5 Pro with 15 cores: while 300
-tasks compute in functions that cannot wait, a sleep of 50 ms takes at most 73 ms.
+tasks compute in functions that cannot wait, the longest of 400 sleeps of 50 ms took 100 ms.
 
 Each of those tasks holds a thread, and a garbage collection visits the stack of each. With 100 that allocate all the
 time, the work takes 1.4 times as long as with a thread for each task and no preemption; with 10 or 300 there is no
@@ -163,7 +164,8 @@ A `Bubble` knows when none of its tasks can go on before another one does. It is
 time of the next task that sleeps has come. A task counts as one that can go on unless the code that waits says
 otherwise with `Bubble.Idle`, as queues, `Permits`, and `std/tasks` do. So a wait that nobody has thought of, such as for
 the network, keeps the time from passing, but never makes it pass too early. A task that is in no bubble pays one
-comparison for each piece of it that runs.
+comparison for each piece of it that runs. Code that reaches the real world, as `testing.real` does, leaves the bubble
+for that time with `Bubble.Leave`.
 
 How tasks belong together is not the business of the runtime: [`std/tasks`](../../pkgs/std/src/tasks.i) starts fibers,
 cancels them, and waits for them to end, with what any package can use.

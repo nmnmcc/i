@@ -1346,7 +1346,9 @@ type private Emitter
                 il.Emit(OpCodes.Brfalse, onward)
                 if shell.Waits then
                     il.Emit(OpCodes.Call, Member.method' typeof<Scheduler> "Preempt")
-                    il.Emit(OpCodes.Call, awaiter typeof<Task>)
+                    il.Emit(OpCodes.Brfalse, onward)
+                    il.Emit(OpCodes.Call, Member.getter typeof<Turn> "Next")
+                    il.Emit(OpCodes.Call, (Member.method' typeof<AsyncHelpers> "UnsafeAwaitAwaiter").MakeGenericMethod typeof<Turn>)
                 else
                     il.Emit(OpCodes.Call, Member.method' typeof<Scheduler> "Relinquish")
                 il.MarkLabel onward

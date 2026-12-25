@@ -128,6 +128,14 @@ public static async ValueTask<R> Attempt<E, X, Y, R>(
     return await failed(Runtime.Message(error), Places);
 }
 
+// Runs 'body' apart from the tasks that the clock of the test waits for.
+public static async ValueTask<R> Outside<R>(Func<ValueTask<R>> body)
+{
+    R result = default;
+    await Bubble.Leave(async () => result = await body());
+    return result;
+}
+
 // What a panic of 'body' says. 'body' runs as a task for the same reason as a test does.
 public static async ValueTask<R> Panicking<R>(
     Func<ValueTask> body, Func<string, ValueTask<R>> panicked, Func<ValueTask<R>> returned)
@@ -254,7 +262,7 @@ skip = (reason : String) <- (test : #Test) -> Never { test.skip(reason) }
 // Runs 'body' with the real world instead of that of the test, such as to reach a server.
 real = [A, N](body : () <- (..N, #Console, #Files, #Clock, #Random, #Process, #Log, #Network) -> A) <- (test : #Test) -> A {
 	world = test.world
-	body() <- (world.console, world.files, world.clock, world.random, world.process, world.log, world.network)
+	outside(() { body() <- (world.console, world.files, world.clock, world.random, world.process, world.log, world.network) })
 }
 
 // Runs a test or a step within a limit, if that is not 0, and tells 'begin' how it ends.

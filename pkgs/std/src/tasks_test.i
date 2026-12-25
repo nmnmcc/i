@@ -26,6 +26,8 @@
 	a_task_in_the_background_has_an_end,
 	a_task_decides_that_it_has_won,
 	a_task_that_computes_is_cancelled,
+	more_tasks_compute_than_there_are_processors,
+	a_task_is_cancelled_after_a_cleanup_that_computes,
 	many_tasks_are_cancelled_in_real_time,
 	a_cleanup_is_not_cancelled,
 )
@@ -164,6 +166,33 @@ a_task_that_computes_is_cancelled = () {
 		briefly = time.milliseconds(20)
 		testing.equal(tasks.timeout(briefly, () { endless(0) }), #None())
 		testing.equal(tasks.timeout(briefly, () { circling((n : Int) -> Int { n }, 0) }), #None())
+	})
+}
+
+// Each has its turn, and so has what cancels it.
+more_tasks_compute_than_there_are_processors = () {
+	testing.real(() {
+		ended = tasks.map(arrays.range(0, 60), (n : Int) {
+			tasks.timeout(time.milliseconds(10), () {
+				n % 2 |> (0) { endless(0) } & (_) { circling((n : Int) -> Int { n }, 0) }
+			})
+		}, limit = 20)
+		testing.equal(arrays.count(ended, (one) { one == #None() }), 60)
+	})
+}
+
+counted = (n : Int) -> Int { n == 0 |> (#True()) { 0 } & (#False()) { counted(n - 1) } }
+
+a_task_is_cancelled_after_a_cleanup_that_computes = () {
+	testing.real(() {
+		ended = tasks.timeout(time.milliseconds(2), () {
+			_ = scopes.ensure(() { 0 }, () {
+				_ = counted(5000000)
+				()
+			})
+			endless(0)
+		})
+		testing.equal(ended, #None())
 	})
 }
 

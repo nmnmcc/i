@@ -266,10 +266,6 @@ type internal Processor() =
     [<DefaultValue>]
     val mutable Owner: Worker | null
 
-    /// Whether the owner runs a task, and does not look for one.
-    [<DefaultValue>]
-    val mutable Busy: bool
-
     /// How many time slices have begun, and the number that the monitor saw last.
     [<DefaultValue>]
     val mutable Slices: int
@@ -322,6 +318,11 @@ and [<Sealed>] internal Worker() =
     /// The address of the stack where the thread looks for work.
     [<DefaultValue>]
     val mutable StackBase: nativeint
+
+    /// Whether the thread runs a task, and does not look for one. Only the thread itself says so: its processor can
+    /// change while the task runs.
+    [<DefaultValue>]
+    val mutable Busy: bool
 
     /// 1 if the monitor has asked the task that runs on the thread to yield.
     [<DefaultValue>]
@@ -484,7 +485,10 @@ and Fiber(body: Func<Task>) =
     /// While it is true, cancellation waits. Only the code of the task itself sets it.
     member x.Shielded
         with get () = x.shielded
-        and set (value: bool) = x.shielded <- value
+        and set (value: bool) =
+            x.shielded <- value
+            // What was asked of the thread in the meantime, it has not done.
+            if not value && x.IsCancelled then x.Interrupt()
 
     /// What 'Shielded' was where the code that set it was called, for a part of that code that can be cancelled again.
     member x.WasShielded
@@ -498,9 +502,13 @@ and Fiber(body: Func<Task>) =
             match Volatile.Read(&x.source) with
             | null -> ()
             | source -> source.Cancel()
-            match Volatile.Read(&x.worker) with
-            | null -> ()
-            | worker -> Scheduler.Ask worker |> ignore
+            x.Interrupt()
+
+    /// Asks the thread that runs the task, if one does, to look whether the task is cancelled.
+    member private x.Interrupt() =
+        match Volatile.Read(&x.worker) with
+        | null -> ()
+        | worker -> Scheduler.Ask worker |> ignore
 
     /// The token for what the task waits for now, which is never cancelled while the task is shielded.
     member x.Token : CancellationToken =
@@ -525,8 +533,9 @@ and Fiber(body: Func<Task>) =
         Interlocked.MemoryBarrier()
         if x.cancelled = 1 && not x.shielded then Scheduler.Ask worker |> ignore
 
-    member internal x.Leave() =
-        Volatile.Write(&x.worker, null)
+    /// The thread no longer runs the task. Another one can already run the next piece of it.
+    member internal x.Leave(worker: Worker) =
+        Interlocked.CompareExchange(&x.worker, null, worker) |> ignore
         match bubble with
         | null -> ()
         | bubble -> bubble.Change(x, -1)
@@ -570,20 +579,35 @@ and [<Sealed>] Bubble(idle: Action) =
         | null -> invalidOp "Only a task can be in a bubble."
         | fiber ->
             let before = fiber.Bubble
-            // This is the piece that runs now. For the bubble around this one, it does so until 'body' has returned.
-            let change (bubble: Bubble | null) =
-                fiber.Bubble <- bubble
-                fiber.Idles <- null
-                fiber.Pieces <- 1
-                fiber.Counted <- true
             task {
                 active <- 1
-                change x
+                Bubble.Move(fiber, x)
                 try do! body.Invoke()
                 finally
                     x.Close()
-                    change before
+                    Bubble.Move(fiber, before)
             }
+
+    /// Calls 'body' as a part of the current task, which is in no bubble until 'body' has returned: what it waits for
+    /// can come from outside, whatever it is.
+    static member Leave(body: Func<Task>) : Task =
+        match Fiber.Current with
+        | null -> body.Invoke()
+        | fiber ->
+            let before = fiber.Bubble
+            task {
+                Bubble.Move(fiber, null)
+                try do! body.Invoke()
+                finally Bubble.Move(fiber, before)
+            }
+
+    /// The piece of the task that runs now is in the bubble from here on. For the bubble that it was in, it runs until
+    /// it comes back.
+    static member private Move(fiber: Fiber, bubble: Bubble | null) =
+        fiber.Bubble <- bubble
+        fiber.Idles <- null
+        fiber.Pieces <- 1
+        fiber.Counted <- true
 
     member private x.Close() = lock x (fun () -> active <- Int32.MinValue / 2)
 
@@ -642,7 +666,7 @@ and [<Sealed>] Scheduler private () =
     [<ThreadStatic; DefaultValue>]
     static val mutable private current: Worker | null
 
-    static let complete = SendOrPostCallback(fun source -> (nonNull source :?> TaskCompletionSource).SetResult())
+    static let resume = SendOrPostCallback(fun rest -> (nonNull rest :?> Action).Invoke())
 
     let processors = Array.init Environment.ProcessorCount (fun _ -> Processor())
     /// What was woken outside the threads of the scheduler, by a timer or by input. It goes first, so that a task that
@@ -698,9 +722,7 @@ and [<Sealed>] Scheduler private () =
         let processor = Interlocked.Exchange(&worker.Held, null)
         match processor with
         | null -> ()
-        | processor ->
-            processor.Busy <- false
-            processor.Owner <- null
+        | processor -> processor.Owner <- null
         processor
 
     /// Finds a thread for a processor.
@@ -732,7 +754,10 @@ and [<Sealed>] Scheduler private () =
         if idleCount > 0 then
             if Volatile.Read(&searching) = 0 && Interlocked.CompareExchange(&searching, 1, 0) = 0 then
                 match x.TakeIdle() with
-                | null -> Interlocked.Decrement(&searching) |> ignore
+                | null ->
+                    Interlocked.Decrement(&searching) |> ignore
+                    // Others can have relied on this search.
+                    x.WakeMonitor()
                 | processor -> x.Employ(processor, true)
         elif Volatile.Read(&monitor) <> 1 then x.WakeMonitor()
 
@@ -757,17 +782,10 @@ and [<Sealed>] Scheduler private () =
         Interlocked.MemoryBarrier()
         if x.Waiting then x.Wake()
 
-    /// Waits until the thread is given a processor.
+    /// Waits until the thread is given a processor. It can be in the middle of a task, and goes on with it then.
     member private _.Await(worker: Worker) =
         worker.Gate.Wait()
         worker.Gate.Reset()
-
-    /// The same, for a thread that is in the middle of a task, and goes on with it.
-    member private x.Resume(worker: Worker) =
-        x.Await worker
-        match worker.Processor with
-        | null -> ()
-        | processor -> processor.Busy <- true
 
     /// The same, for a thread that has nothing else to do. The result is false if it has waited for long, and ends.
     member private x.Linger(worker: Worker) : bool =
@@ -816,13 +834,13 @@ and [<Sealed>] Scheduler private () =
                         x.EndSearch worker
                         // There may be more where this came from.
                         x.Wake()
-                    processor.Busy <- true
+                    worker.Busy <- true
                     let work = item :?> Work
                     SynchronizationContext.SetSynchronizationContext work.Fiber
                     work.Fiber.Enter worker
                     work.Run()
-                    work.Fiber.Leave()
-                    processor.Busy <- false
+                    work.Fiber.Leave worker
+                    worker.Busy <- false
 
     member private _.EndSearch(worker: Worker) =
         if worker.Searching then
@@ -888,6 +906,7 @@ and [<Sealed>] Scheduler private () =
     // Preemption
 
     /// Asks what runs on a thread to yield, or to end if it is cancelled. The result is false if it was asked before.
+    /// Whoever does what was asked withdraws it first and looks afterwards, or it would withdraw what it did not see.
     static member internal Ask(worker: Worker) : bool =
         Interlocked.Exchange(&worker.Asked, 1) = 0 && Interlocked.Increment(&requests) > 0
 
@@ -899,14 +918,13 @@ and [<Sealed>] Scheduler private () =
     /// Gives the processor of a thread to what waits, and returns when the thread has a turn again. The stack of the
     /// task stays on the thread, so this works at any depth and in any method.
     member private x.Park(worker: Worker) =
-        x.Forgive worker
         /// Waits behind the others for a processor, and hands over the one that the thread has, unless the monitor has
         /// taken it.
         let leave (pass: (Processor | null) -> unit) =
             let processor = x.Detach worker
             turns.Enqueue worker
             pass processor
-            x.Resume worker
+            x.Await worker
         match worker.Processor with
         | null -> leave (fun _ -> x.Wake())
         | processor ->
@@ -940,13 +958,12 @@ and [<Sealed>] Scheduler private () =
             for processor in processors do
                 match processor.Owner with
                 | null -> ()
-                | worker when processor.Busy && processor.Slices = processor.Seen && x.Waiting ->
+                | worker when worker.Busy && processor.Slices = processor.Seen && x.Waiting ->
                     // The same work for a whole slice.
                     if Scheduler.Ask worker then ()
                     elif Volatile.Read(&threads) < limit
                          && obj.ReferenceEquals(Interlocked.CompareExchange(&worker.Held, null, processor), processor) then
                         // It has not yielded since the last look.
-                        processor.Busy <- false
                         processor.Owner <- null
                         x.Employ(processor, false)
                 | _ -> ()
@@ -967,7 +984,7 @@ and [<Sealed>] Scheduler private () =
         let fiber = Fiber.Current
         match fiber with
         | null -> ()
-        | fiber -> fiber.Leave()
+        | fiber -> fiber.Leave worker
         try task.Wait()
         finally
             match x.TakeIdle() with
@@ -975,7 +992,7 @@ and [<Sealed>] Scheduler private () =
                 woken.Enqueue worker
                 x.Wake()
             | processor -> x.Give(processor, worker)
-            x.Resume worker
+            x.Await worker
             match fiber with
             | null -> ()
             | fiber ->
@@ -985,29 +1002,25 @@ and [<Sealed>] Scheduler private () =
     /// Whether a task has been asked to yield or to end. Each function asks when it starts.
     static member Preempting = requests <> 0
 
-    /// Ends the current task if it is cancelled, and lets others run if it has been asked to: it then continues after
-    /// those that wait. It is for a function that can wait.
-    static member Preempt() : Task =
+    /// Ends the current task if it is cancelled. The result is whether it is to let others run, if it has been asked to:
+    /// it then waits for a 'Turn'. It is for a function that can wait.
+    static member Preempt() : bool =
         match Scheduler.current with
-        | null -> Task.CompletedTask
-        | worker when worker.Asked = 0 -> Task.CompletedTask
+        | null -> false
+        | worker when worker.Asked = 0 -> false
         | worker ->
             match Fiber.Current with
             // The task cannot give up the thread here, or setting a deep stack aside would take long.
             | null ->
                 Scheduler.Relinquish()
-                Task.CompletedTask
+                false
             | _ when worker.Pinned > 0 || worker.StackBase - Scheduler.StackAddress() > shallow ->
                 Scheduler.Relinquish()
-                Task.CompletedTask
+                false
             | fiber ->
                 instance.Forgive worker
                 fiber.ThrowIfCancelled()
-                if instance.Waiting then
-                    let turn = TaskCompletionSource()
-                    instance.Defer(Work(fiber, complete, turn))
-                    turn.Task
-                else Task.CompletedTask
+                instance.Waiting
 
     /// The same, for a function that cannot wait.
     static member Relinquish() =
@@ -1015,15 +1028,15 @@ and [<Sealed>] Scheduler private () =
         | null -> ()
         | worker when worker.Asked = 0 -> ()
         | worker ->
+            instance.Forgive worker
             match Fiber.Current with
             | null -> ()
-            | fiber when fiber.IsCancelled && not fiber.Shielded ->
-                instance.Forgive worker
-                fiber.ThrowIfCancelled()
-            | _ -> ()
+            | fiber -> fiber.ThrowIfCancelled()
             instance.Park worker
 
-    /// Adds work that goes behind all other.
+    /// Adds the rest of a task behind all other work.
+    static member internal Defer(fiber: Fiber, rest: Action) = instance.Defer(Work(fiber, resume, rest))
+
     member private x.Defer(work: Work) =
         turns.Enqueue work
         x.Wake()
@@ -1070,20 +1083,35 @@ and [<Sealed>] Scheduler private () =
         | worker -> if not task.IsCompleted then instance.Block(worker, task)
         task.GetAwaiter().GetResult()
 
+/// What a task waits for to let others run: it continues after those that wait. A 'Task' would not do, because another
+/// thread could complete it before this one has left the function that waits.
+[<Sealed; AllowNullLiteral>]
+type Turn private () =
+    static member val Next = Turn()
+
+    interface Runtime.CompilerServices.ICriticalNotifyCompletion with
+        member _.OnCompleted rest = Scheduler.Defer(nonNull Fiber.Current, rest)
+        member _.UnsafeOnCompleted rest = Scheduler.Defer(nonNull Fiber.Current, rest)
+
 /// Permits to do what only so many tasks can do at a time, such as to change a variable that they share. A task that waits
 /// for a permit holds no thread, and the one that has waited longest gets the next. It continues on the processor of
 /// the task that gives the permit back, whereas a semaphore of .NET would send it through the thread pool.
 [<Sealed>]
 type Permits(count: int) =
-    let home = Bubble.Current
+    /// The bubble whose tasks alone have asked for permits, so that only they give them back.
+    let mutable home = Bubble.Current
 
     /// Those that wait, in order, which is also the lock.
     let waiting = LinkedList<TaskCompletionSource>()
     let mutable free = count
 
+    let ask () =
+        if not (isNull home) && not (Object.ReferenceEquals(home, Bubble.Current)) then home <- null
+
     /// Whether there was a permit, which the caller now has.
     member _.TryTake() : bool =
         lock waiting (fun () ->
+            ask ()
             let found = free > 0
             if found then free <- free - 1
             found)
@@ -1093,6 +1121,7 @@ type Permits(count: int) =
 
     member _.Take(cancellation: CancellationToken) : ValueTask =
         let queue () : LinkedListNode<TaskCompletionSource> | null =
+            ask ()
             if free > 0 then
                 free <- free - 1
                 null

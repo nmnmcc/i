@@ -24,11 +24,24 @@
 	a_clock_inside_a_clock_has_a_time_of_its_own,
 	the_time_that_passes_is_measured,
 	tasks_that_wait_for_each_other_are_noticed,
+	code_outside_of_the_tasks_can_hold_a_state,
 	the_clock_of_the_computer_runs,
 )
 
 --- C#
 using System;
+using System.Threading;
+using System.Threading.Tasks;
+
+// Runs a function on a thread that belongs to no task, and returns when the function says that it has started.
+public static Task Elsewhere(Func<Action, ValueTask> body)
+{
+    var started = new TaskCompletionSource();
+    _ = Task.Run(async () => await body(started.SetResult));
+    return started.Task;
+}
+
+public static void Work() => Thread.Sleep(50);
 
 // Calls a function from .NET code that cannot wait, so that it holds its thread.
 public static long Twice(Func<long, long> body) => body(1) + body(2);
@@ -175,6 +188,22 @@ tasks_that_wait_for_each_other_are_noticed = () {
 		})
 	})
 	testing.equal(message, "Every task waits for another one, so none of them can go on.")
+}
+
+// A task that waits for the state does not wait for another task.
+code_outside_of_the_tasks_can_hold_a_state = () {
+	_ = states.run(0, () <- (count : states.#State[Int]) {
+		elsewhere((started : () -> ()) {
+			_ = count.update((n) {
+				started()
+				work()
+				n + 1
+			})
+			()
+		})
+		testing.equal(count.update((n) { n + 1 }), 2)
+	})
+	()
 }
 
 the_clock_of_the_computer_runs = () {
