@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+// What tools, resources, and prompts of the Model Context Protocol answer with when a text or a record is not enough. A
+// procedure whose output is 'content', 'message', or an array of them says that itself, and every protocol can carry it.
+
+(
+	(Bytes) = std/bytes,
+	(if) = std/core,
+	std/encoding,
+	(Json) = std/json,
+	(#Map) = std/maps,
+	(#None, #Some, Option) = std/options,
+	data = std/schema,
+)
+
+(
+	#Text(..),
+	#Image(..),
+	#Audio(..),
+	#Link(..),
+	#File(..),
+	#Blob(..),
+	Content,
+	content,
+	#Message(..),
+	message,
+	write,
+	read,
+	written_resource,
+)
+
+#Text = (text = String)
+
+// 'media_type' is one such as "image/png".
+#Image = (data = Bytes, media_type = String)
+
+#Audio = (data = Bytes, media_type = String)
+
+// A resource that the reader can fetch if it wants to. What is not known is an empty text.
+#Link = (uri = String, name = String, description = String, media_type = String)
+
+// A resource itself: a text, or bytes.
+#File = (uri = String, text = String, media_type = String)
+
+#Blob = (uri = String, data = Bytes, media_type = String)
+
+Content = #Text | #Image | #Audio | #Link | #File | #Blob
+
+content = data.named(
+	"Content",
+	@data.of(
+		#Text(text = data.string),
+		#Image(data = data.bytes, media_type = data.string),
+		#Audio(data = data.bytes, media_type = data.string),
+		#Link(uri = data.string, name = data.string, description = data.string, media_type = data.string),
+		#File(uri = data.string, text = data.string, media_type = data.string),
+		#Blob(uri = data.string, data = data.bytes, media_type = data.string),
+	),
+	identity = "std/mcp.Content",
+)
+
+// What someone says in a conversation, of which a prompt is the beginning.
+#Message = (role = "user" | "assistant", content = Content)
+
+message = data.named(
+	"Message",
+	@data.of(#Message(role = data.one_of("user", "assistant"), content = content)),
+	identity = "std/mcp.Message",
+)
+
+// The content as the protocol writes it.
+write = (found : Content) -> Json {
+	found
+	|> (#Text(text)) { json.object(("type", "text"), ("text", text)) }
+	 & (#Image(data, media_type)) {
+		json.object(("type", "image"), ("data", encoding.to_base64(data)), ("mimeType", media_type))
+	 }
+	 & (#Audio(data, media_type)) {
+		json.object(("type", "audio"), ("data", encoding.to_base64(data)), ("mimeType", media_type))
+	 }
+	 & (#Link(uri, name, description, media_type)) {
+		json.object(("type", "resource_link"), ("uri", uri), ("name", name))
+		|> said("description", description)
+		|> said("mimeType", media_type)
+	 }
+	 & (resource : #File | #Blob) { json.object(("type", "resource"), ("resource", written_resource(resource))) }
+}
+
+written_resource = (resource : #File | #Blob) -> Json {
+	resource
+	|> (#File(uri, text, media_type)) { json.object(("uri", uri), ("text", text)) |> said("mimeType", media_type) }
+	 & (#Blob(uri, data, media_type)) {
+		json.object(("uri", uri), ("blob", encoding.to_base64(data))) |> said("mimeType", media_type)
+	 }
+}
+
+// The members with one more, unless its text is empty.
+said = (members : #Map[String, Json], name : String, text : String) -> #Map[String, Json] {
+	@if(text == "", members, maps.insert(members, name, text))
+}
+
+// The content that the protocol wrote, and '#None' for a kind that is not known here. A resource by itself, as in an
+// answer to 'resources/read', is a '#File' or a '#Blob'.
+read = (value : Json) -> Option[Content] {
+	text = (name : String) -> String { json.get(value, name) |> (#Some(found : String)) { found } & (_) { "" } }
+	bytes_in = (name : String) -> Bytes {
+		encoding.from_base64(text(name)) |> (#Some(found)) { found } & (#None()) { bytes.empty() }
+	}
+	text("type")
+	|> ("text") { #Some(#Text(text = text("text"))) }
+	 & ("image") { #Some(#Image(data = bytes_in("data"), media_type = text("mimeType"))) }
+	 & ("audio") { #Some(#Audio(data = bytes_in("data"), media_type = text("mimeType"))) }
+	 & ("resource_link") {
+		#Some(#Link(uri = text("uri"), name = text("name"), description = text("description"), media_type = text("mimeType")))
+	 }
+	 & ("resource") { options.bind(json.get(value, "resource"), read) }
+	 & ("") {
+		@if(
+			options.is_some(json.get(value, "blob")),
+			#Some(#Blob(uri = text("uri"), data = bytes_in("blob"), media_type = text("mimeType"))),
+			#Some(#File(uri = text("uri"), text = text("text"), media_type = text("mimeType"))),
+		)
+	 }
+	 & (_) { #None() }
+}

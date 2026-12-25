@@ -24,6 +24,7 @@
 	(#Log) = std/log,
 	(#Map) = std/maps,
 	std/math,
+	std/mcp,
 	(#None, #Some, Option) = std/options,
 	std/orm,
 	std/paths,

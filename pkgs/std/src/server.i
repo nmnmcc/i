@@ -34,6 +34,7 @@
 	(#Request, Handler) = std/http,
 	(#Log) = std/log,
 	(#Error, #Ok) = std/results,
+	(#Duration) = std/time,
 )
 
 (
@@ -70,6 +71,7 @@ public static async ValueTask<R> Serving<R>(
     string key,
     long concurrency,
     long connections,
+    long quiet,
     Func<string, string, string[], string[], bool, Stream, Action<string>, Action,
         Action<long, string[], string[], string>,
         Action<long, string[], string[], Bytes>,
@@ -80,6 +82,7 @@ public static async ValueTask<R> Serving<R>(
 {
     if (concurrency < 1) throw new ProgramStoppedException("server: 'concurrency' must be greater than 0.");
     if (connections < 1) throw new ProgramStoppedException("server: 'connections' must be greater than 0.");
+    if (quiet < 1) throw new ProgramStoppedException("server: 'quiet' must be greater than 0.");
     // .NET loads an assembly when it is first needed, and remembers a failure for good. The one that writes the first
     // line of every response is loaded now, so that a server that once has no file to open it with can still recover.
     _ = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(200);
@@ -109,10 +112,11 @@ public static async ValueTask<R> Serving<R>(
     using var stopping = CancellationTokenSource.CreateLinkedTokenSource(Fiber.Cancellation);
     var handler = new Handler(answer);
     // A client that no longer answers is found out.
-    var alive = TimeSpan.FromSeconds(30);
-    application.UseWebSockets(new WebSocketOptions { KeepAliveInterval = alive, KeepAliveTimeout = alive });
+    var interval = TimeSpan.FromMilliseconds(Math.Min(quiet, int.MaxValue));
+    var patience = TimeSpan.FromSeconds(30);
+    application.UseWebSockets(new WebSocketOptions { KeepAliveInterval = interval, KeepAliveTimeout = patience });
     var places = new Permits((int)Math.Min(concurrency, int.MaxValue));
-    application.Run(context => Respond(context, handler, places, stopping.Token));
+    application.Run(context => Respond(context, handler, places, interval, stopping.Token));
     try
     {
         await application.StartAsync();
@@ -193,7 +197,8 @@ private sealed class Unmanaged : IHostLifetime
 // Waits until the task is cancelled.
 public static ValueTask Forever() => new(Task.Delay(System.Threading.Timeout.Infinite, Fiber.Cancellation));
 
-private static async Task Respond(HttpContext context, Handler handler, Permits places, CancellationToken stopping)
+private static async Task Respond(
+    HttpContext context, Handler handler, Permits places, TimeSpan quiet, CancellationToken stopping)
 {
     var request = context.Request;
     var target = context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget;
@@ -245,7 +250,7 @@ private static async Task Respond(HttpContext context, Handler handler, Permits 
         // thread while it waits, so only the number of connections bounds how many there are.
         places.Give();
         holds = false;
-        if (response.Parts != null) await Flow(context, response, wanted.Token);
+        if (response.Parts != null) await Flow(context, response, quiet, wanted.Token);
         else response = await Accept(context, response, gone, stopping);
     }
     var fiber = new Fiber(Work);
@@ -339,7 +344,8 @@ private static Answered Plain(HttpResponse target, int status, string text)
 }
 
 // Sends the parts of a body as they are written. A client that no longer reads cancels the function that writes them.
-private static async Task Flow(HttpContext context, Answered response, CancellationToken cancellation)
+private static async Task Flow(
+    HttpContext context, Answered response, TimeSpan quiet, CancellationToken cancellation)
 {
     var target = context.Response;
     Prepare(target, response);
@@ -349,6 +355,38 @@ private static async Task Flow(HttpContext context, Answered response, Cancellat
     // Tasks of the function can write at the same time, and it can keep what it writes with.
     var gate = new Permits(1);
     var open = true;
+    // Whether something was written since the last look, and whether a comment can come next in a stream of events.
+    var busy = false;
+    var between = target.ContentType?.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase) == true;
+    using var looks = new PeriodicTimer(quiet);
+    var alive = between ? KeepAlive() : Task.CompletedTask;
+    async Task KeepAlive()
+    {
+        try
+        {
+            while (await looks.WaitForNextTickAsync(cancellation))
+            {
+                await gate.Take(cancellation);
+                try
+                {
+                    if (!busy && between)
+                    {
+                        await target.Body.WriteAsync(":\n\n"u8.ToArray(), cancellation);
+                        await target.Body.FlushAsync(cancellation);
+                    }
+                    busy = false;
+                }
+                finally
+                {
+                    gate.Give();
+                }
+            }
+        }
+        catch (Exception e) when (e is IOException or OperationCanceledException)
+        {
+            // The client has left, which cancels the function that writes as well.
+        }
+    }
     try
     {
         await response.Parts(async part =>
@@ -360,6 +398,8 @@ private static async Task Flow(HttpContext context, Answered response, Cancellat
                 if (part.Length == 0) return;
                 try
                 {
+                    busy = true;
+                    between = part.Memory.Span.EndsWith("\n\n"u8);
                     await target.Body.WriteAsync(part.Memory, cancellation);
                     await target.Body.FlushAsync(cancellation);
                 }
@@ -376,6 +416,8 @@ private static async Task Flow(HttpContext context, Answered response, Cancellat
     }
     finally
     {
+        looks.Dispose();
+        await alive;
         await gate.Take(CancellationToken.None);
         open = false;
         gate.Give();
@@ -399,7 +441,8 @@ private static void Prepare(HttpResponse target, Answered response)
 // can take whole. 'concurrency' is the most requests whose answers are computed at the same time; further ones wait. An
 // answer that stays open, in parts or over a WebSocket, holds no thread and does not count. 'connections' is the most
 // connections that are open at the same time; the server closes further ones as they arrive, so that they cannot use up
-// what the system lets a program hold open.
+// what the system lets a program hold open. A proxy, or a client, closes a connection on which nothing arrives for a
+// while, so a stream of events gets a comment, and a WebSocket a ping, whenever nothing was sent for as long as 'quiet'.
 serve = [A, N, M](
 	handler     : Handler[(..N)],
 	body        : (String) <- (..M) -> A,
@@ -410,6 +453,7 @@ serve = [A, N, M](
 	limit       : Int = 30000000,
 	concurrency : Int = 1024,
 	connections : Int = 8192,
+	quiet       : #Duration = time.seconds(15),
 ) <- (_ : #Network) -> A {
 	answer = (
 		method    : String,
@@ -444,7 +488,7 @@ serve = [A, N, M](
 			})
 		 }
 	}
-	serving(host, port, certificate, key, concurrency, connections, answer, body)
+	serving(host, port, certificate, key, concurrency, connections, quiet.milliseconds, answer, body)
 }
 
 // Serves requests until its task is cancelled, as Ctrl+C or a signal to terminate does with the whole program.
@@ -457,6 +501,7 @@ listen = [N](
 	limit       : Int = 30000000,
 	concurrency : Int = 1024,
 	connections : Int = 8192,
+	quiet       : #Duration = time.seconds(15),
 ) <- (_ : #Network, log : #Log) {
 	serve(
 		handler,
@@ -471,5 +516,6 @@ listen = [N](
 		limit,
 		concurrency,
 		connections,
+		quiet,
 	)
 }

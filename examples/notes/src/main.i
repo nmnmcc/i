@@ -1,26 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Offers the same notes over several protocols, visits each of them, and shows that a caller sees no difference. With the
-// argument 'serve', it serves all of them until it is interrupted, on port 8080 or the port that follows, and with
-// 'stdio' it answers JSON-RPC on standard input, as the program that starts it asks.
+// argument 'serve', it serves all of them until it is interrupted, on port 8080 or the port that follows. With 'stdio' it
+// answers JSON-RPC on standard input, as the program that starts it asks, and with 'mcp' the Model Context Protocol.
 
 (
 	(visit) = notes/client,
-	(endpoints) = notes/contract,
+	(endpoints, features) = notes/contract,
 	(handlers, in_memory) = notes/service,
+	mcp_client = std/mcp/client,
 )
 
 // Each protocol is a function from the handlers to a server, and the path of a request says which one it is for.
 application = () {
 	rest = api.described("Notes", "1.0", handlers(), endpoints)
 	calls = json_rpc.handler(json_rpc.described("Notes", "1.0", handlers()))
+	tools = mcp.handler(model_context())
 	(request : #Request) {
 		http.path(request)
 		|> ("/rpc") { calls(request) }
 		 & ("/socket") { json_rpc.websocket(handlers()) }
+		 & ("/mcp") { tools(request) }
 		 & (_) { rest(request) }
 	}
 }
+
+// The notes for programs with a language model: the procedures are tools, and a note is also a resource.
+model_context = () { mcp.server("Notes", "1.0", handlers(), features) }
 
 // Visits the notes on each way that there is. A protocol gives the client an '#Remote', and that is all.
 demonstrate = () {
@@ -37,6 +43,10 @@ demonstrate = () {
 	show_visit("JSON-RPC over a WebSocket", served((address) {
 		http.connect(address <> "/socket", (socket) { json_rpc.connect(json_rpc.over(socket), visit) })
 	}))
+	show_visit("Model Context Protocol", served((address) {
+		connection = mcp_client.connect(address <> "/mcp", "visitor", "1.0")
+		visit() <- (mcp_client.remote(connection, features))
+	}))
 }
 
 main = () <- (process : #Process) {
@@ -47,5 +57,6 @@ main = () <- (process : #Process) {
 		in_memory(() { server.listen(application(), port) })
 	}
 	 & (#Some("stdio")) { in_memory(() { json_rpc.stdio(json_rpc.described("Notes", "1.0", handlers())) }) }
+	 & (#Some("mcp")) { in_memory(() { mcp.stdio(model_context()) }) }
 	 & (_) { demonstrate() }
 }

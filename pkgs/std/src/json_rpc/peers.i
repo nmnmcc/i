@@ -19,7 +19,8 @@
 	(#None, #Some, Option) = std/options,
 	(#Queue) = std/queues,
 	(#Error, #Ok) = std/results,
-	(#Unexpected, #Unreachable) = std/rpc,
+	(#Failed, #Unexpected, #Unreachable, RpcError) = std/rpc,
+	data = std/schema,
 	(ensure) = std/scopes,
 	std/states,
 	std/tasks,
@@ -36,7 +37,11 @@
 	notification,
 	result,
 	error,
+	error_object,
 	unreadable,
+	issues_data,
+	invalid,
+	refusal,
 	#Channel(..),
 	over,
 	lines,
@@ -106,16 +111,49 @@ notification = (method : String, params : Json) -> Json {
 result = (id : Json, value : Json) -> Json { json.object(("jsonrpc", "2.0"), ("id", id), ("result", value)) }
 
 error = (id : Json, code : Int, message : String, detail : Option[Json] = #None()) -> Json {
-	written = detail
-		|> (#Some(value)) { json.object(("code", code), ("message", message), ("data", value)) }
-		 & (#None()) { json.object(("code", code), ("message", message)) }
-	json.object(("jsonrpc", "2.0"), ("id", id), ("error", written))
+	json.object(("jsonrpc", "2.0"), ("id", id), ("error", error_object(code, message, detail)))
+}
+
+error_object = (code : Int, message : String, detail : Option[Json] = #None()) -> Json {
+	detail
+	|> (#Some(value)) { json.object(("code", code), ("message", message), ("data", value)) }
+	 & (#None()) { json.object(("code", code), ("message", message)) }
 }
 
 wrong = (id : Json) -> Json { error(id, -32600, "Invalid Request") }
 
 // The answer to a text that is not JSON.
 unreadable = error(#Null(), -32700, "Parse error")
+
+// ---- Errors ----
+
+issue_schema = @data.of(data.#Issue(path = data.string, message = data.string))
+
+issues_schema = @data.of((issues = data.array(issue_schema)))
+
+// What is wrong with an input, as the data of an error.
+issues_data = (issues : Array[data.#Issue]) -> Json { data.encode(issues_schema, (issues = issues)) }
+
+// The error for an input that a schema does not accept.
+invalid = (issues : Array[data.#Issue]) -> Json { error_object(-32602, "Invalid params", #Some(issues_data(issues))) }
+
+// The error of a message as that of a call. The codes of the protocol have a status with the same meaning.
+refusal = (error : Json) -> #Failed | RpcError {
+	text = json.get(error, "message") |> (#Some(text : String)) { text } & (_) { json.stringify(error) }
+	detail = json.get(error, "data") |> options.default_value(#Null())
+	json.get(error, "code")
+	|> (#Some(-32602)) {
+		data.validate(issues_schema, detail)
+		|> (#Ok(found)) { data.#Invalid(issues = found.issues) }
+		 & (#Error(_)) { data.#Invalid(issues = arrays.of(data.#Issue(path = "$", message = text))) }
+	}
+	 & (#Some(-32601)) { #Unexpected(status = 404, message = text) }
+	 & (#Some(-32603)) { #Unexpected(status = 500, message = text) }
+	 & (#Some(-32600)) { #Unexpected(status = 400, message = text) }
+	 & (#Some(-32700)) { #Unexpected(status = 400, message = text) }
+	 & (#Some(code : Int)) { #Failed(error = detail, status = code, message = text) }
+	 & (_) { #Unexpected(status = 500, message = text) }
+}
 
 // ---- Channels ----
 

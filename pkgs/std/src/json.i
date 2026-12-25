@@ -159,7 +159,7 @@ parse = (text : String) <- (fail : #Fail[#BadJson]) -> Json {
 stringify = (value : Json, indent : String = "") -> String { render(value, indent, "") }
 
 // An object with these members, such as 'json.object(("name", "Ada"), ("born", 1815))'.
-object = (..members : (String, Json)) -> Json { maps.of_array(arrays.of(..members)) }
+object = (..members : (String, Json)) -> #Map[String, Json] { maps.of_array(arrays.of(..members)) }
 
 // The member of an object, if the value is an object that has it.
 get = (value : Json, name : String) -> Option[Json] {

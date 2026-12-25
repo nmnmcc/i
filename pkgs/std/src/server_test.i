@@ -33,6 +33,7 @@
 	requests_are_answered_at_the_same_time,
 	a_client_that_gives_up_leaves_the_handler,
 	events_arrive_as_they_are_written,
+	a_quiet_stream_shows_that_it_is_alive,
 	bodies_are_sent_in_parts,
 	a_client_leaves_a_response_that_does_not_end,
 	what_writes_a_body_can_fail,
@@ -234,6 +235,32 @@ events_arrive_as_they_are_written = () {
 		})
 		testing.equal(found, arrays.of(http.event("first"), http.event("second\nof two lines", name = "note", id = "2")))
 		testing.equal(soon(seen), "second\nof two lines")
+	})
+}
+
+a_quiet_stream_shows_that_it_is_alive = () {
+	handler = (_ : #Request) -> #Response {
+		http.events((send) <- (clock : #Clock) {
+			send("first")
+			clock.sleep(300)
+			send("second")
+		})
+	}
+	testing.real(() {
+		server.serve(handler, (address) {
+			http.online(() <- (client : #Http) {
+				lines = client.receive(http.request("GET", address), (response) {
+					coroutines.collect((yield : (String) -> ()) { http.each_line(response, yield) })
+				})
+				comments = arrays.filter(lines, (line) { line == ":" })
+				testing.equal(arrays.length(comments) > 0, #True())
+				testing.equal(arrays.distinct(lines), arrays.of("data: first", "", ":", "data: second"))
+				events = client.receive(http.request("GET", address), (response) {
+					coroutines.collect((yield : (http.#Event) -> ()) { http.each_event(response, yield) })
+				})
+				testing.equal(events, arrays.of(http.event("first"), http.event("second")))
+			})
+		}, quiet = time.milliseconds(50))
 	})
 }
 

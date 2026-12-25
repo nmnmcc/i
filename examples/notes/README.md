@@ -1,14 +1,17 @@
 # Notes
 
-A program that keeps notes and offers them over HTTP and JSON-RPC, on a connection for each call, on one for many calls,
-and on standard input and output. It visits itself in each of these ways and prints what the visitor saw, which is the
-same every time.
+A program that keeps notes and offers them over HTTP, over JSON-RPC, and to language models over the Model Context
+Protocol: on a connection for each call, on one for many calls, and on standard input and output. It visits itself in
+each of these ways and prints what the visitor saw, which is the same every time.
 
 ## What it demonstrates
 
 - **One description, many protocols.** [`contract`](src/contract.i) says what the procedures take, answer, and raise. A
   protocol is a function from the handlers to a server, and for the client a value of `#Remote`. Neither
   [`service`](src/service.i) nor [`client`](src/client.i) changes when a protocol is added.
+- **Tools for a model.** Over the Model Context Protocol, each procedure is a tool, whose description and schema are
+  those of the contract, and a note is also a resource with the address `notes://1`. `follow_notes` is a tool that lasts
+  until the client cancels it, and each note is a message about its progress.
 - **News.** `follow_notes` is a subscription: the notes that there are, and then each new one. The service publishes to a
   topic, which passes a note to everyone who follows. It subscribes before it looks at what there is, so that no note is
   missed in between.
@@ -21,7 +24,7 @@ same every time.
 | Module | Contents |
 |---|---|
 | [`main`](src/main.i) | the protocols, and visits over each of them |
-| [`contract`](src/contract.i) | the procedures, and where they are in the HTTP interface |
+| [`contract`](src/contract.i) | the procedures, where they are in the HTTP interface, and what is a resource |
 | [`service`](src/service.i) | what answers each procedure, and where the notes are |
 | [`client`](src/client.i) | the calls and their results |
 | [`service_test`](src/service_test.i) | tests of the handlers |
@@ -34,4 +37,5 @@ $ curl -s http://127.0.0.1:8080/notes --json '{"title": "Bread", "text": "flour,
 $ curl -s http://127.0.0.1:8080/rpc --json '{"jsonrpc": "2.0", "id": 1, "method": "find_note", "params": [1]}'
 $ curl -sN http://127.0.0.1:8080/news       # each new note, until you stop it
 $ echo '{"jsonrpc": "2.0", "id": 1, "method": "rpc.discover"}' | i run examples/notes -- stdio
+$ claude mcp add notes -- i run examples/notes -- mcp     # or another program that has a model
 ```

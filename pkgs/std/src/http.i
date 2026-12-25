@@ -55,6 +55,7 @@
 	(Json) = std/json,
 	(#None, #Some, Option) = std/options,
 	(#Queue) = std/queues,
+	std/regex,
 	(#Error, #Ok) = std/results,
 	data = std/schema,
 	(ensure) = std/scopes,
@@ -1163,7 +1164,8 @@ event = (data : String, name : String = "message", id : String = "") -> #Event {
 	#Event(data = data, name = name, id = id)
 }
 
-// A response that sends events as 'producer' writes them. A text is an event with the name "message".
+// A response that sends events as 'producer' writes them. A text is an event with the name "message". Its headers say that
+// what is between the server and the client keeps nothing back.
 events = [N](producer : ((String | #Event) -> ()) <- (..N) -> (), status : Int = 200) -> #Response {
 	held = bound(producer)
 	stream(
@@ -1171,6 +1173,8 @@ events = [N](producer : ((String | #Event) -> ()) <- (..N) -> (), status : Int =
 		"text/event-stream",
 		status,
 	)
+	|> with_header("Cache-Control", "no-cache")
+	|> with_header("X-Accel-Buffering", "no")
 }
 
 framed =
@@ -1364,10 +1368,10 @@ problem = (url : String, kind : Int, reason : String) -> HttpError {
 fixed = [A, N, M](handler : Handler[(..N)], body : () <- (..M, #Http) -> A) -> A {
 	// The requests come from 'body', and the services of the handler from here.
 	answer = bound((message : #Request) -> #Response {
-		arrived = with_body(sendable(message), in_parts(message.body))
+		arrived = received(with_body(sendable(message), in_parts(message.body)))
 		response = catch(() { handler(arrived) }) |> (#Ok(found)) { verified(found) } & (#Error(found)) { verified(found) }
 		bodiless = message.method == "HEAD" || response.status == 204 || response.status == 304
-		@if(bodiless, with_body(response, ""), response)
+		received(@if(bodiless, with_body(response, ""), response))
 	})
 	body() <- (#Http(
 		send = (message : #Request) -> #Response { collected(answer(message)) },
@@ -1438,6 +1442,15 @@ meet = [A, N](serve : (#Socket) -> (), talk : (#Socket) <- (..N) -> A) -> A {
 		})
 	})
 }
+
+// The message as it arrives: a network loses the spaces around the value of a header.
+received = (#Request(method, url, headers, body)) {
+	#Request(method = method, url = url, headers = arrays.map(headers, bare), body = body)
+} & (#Response(status, headers, body)) {
+	#Response(status = status, headers = arrays.map(headers, bare), body = body)
+}
+
+bare = (header : (String, String)) -> (String, String) { (header.0, regex.replace(header.1, "^[ \t]+|[ \t]+$", "")) }
 
 with_body =
 	  (#Request(method, url, headers, ..), body : Body) {

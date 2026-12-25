@@ -1,0 +1,208 @@
+{
+	"prompts/list": {
+		"_meta": {
+			"io.modelcontextprotocol/serverInfo": {
+				"name": "library",
+				"version": "1.0.0"
+			}
+		},
+		"cacheScope": "private",
+		"prompts": [
+			{
+				"arguments": [
+					{
+						"name": "title",
+						"required": true
+					},
+					{
+						"name": "tone",
+						"required": false
+					}
+				],
+				"description": "Begins a review.",
+				"name": "review"
+			}
+		],
+		"resultType": "complete",
+		"ttlMs": 0
+	},
+	"resources/list": {
+		"_meta": {
+			"io.modelcontextprotocol/serverInfo": {
+				"name": "library",
+				"version": "1.0.0"
+			}
+		},
+		"cacheScope": "private",
+		"resources": [
+			{
+				"mimeType": "application/json",
+				"name": "count_books",
+				"title": "How many",
+				"uri": "books://count"
+			}
+		],
+		"resultType": "complete",
+		"ttlMs": 0
+	},
+	"resources/templates/list": {
+		"_meta": {
+			"io.modelcontextprotocol/serverInfo": {
+				"name": "library",
+				"version": "1.0.0"
+			}
+		},
+		"cacheScope": "private",
+		"resourceTemplates": [
+			{
+				"description": "Finds a book by its number.",
+				"mimeType": "application/json",
+				"name": "find_book",
+				"uriTemplate": "books://{id}"
+			},
+			{
+				"mimeType": "image/png",
+				"name": "cover",
+				"uriTemplate": "books://{id}/cover"
+			}
+		],
+		"resultType": "complete",
+		"ttlMs": 0
+	},
+	"server/discover": {
+		"_meta": {
+			"io.modelcontextprotocol/serverInfo": {
+				"name": "library",
+				"version": "1.0.0"
+			}
+		},
+		"cacheScope": "private",
+		"capabilities": {
+			"completions": {},
+			"prompts": {},
+			"resources": {},
+			"tools": {}
+		},
+		"instructions": "Ask for one book at a time.",
+		"resultType": "complete",
+		"supportedVersions": [
+			"2026-07-28"
+		],
+		"ttlMs": 0
+	},
+	"tools/list": {
+		"_meta": {
+			"io.modelcontextprotocol/serverInfo": {
+				"name": "library",
+				"version": "1.0.0"
+			}
+		},
+		"cacheScope": "private",
+		"resultType": "complete",
+		"tools": [
+			{
+				"annotations": {
+					"destructiveHint": true,
+					"idempotentHint": true,
+					"openWorldHint": true,
+					"readOnlyHint": false
+				},
+				"description": "Burns a book.",
+				"inputSchema": {
+					"properties": {
+						"id": {
+							"description": "The number in the catalog",
+							"type": "integer"
+						}
+					},
+					"required": [
+						"id"
+					],
+					"type": "object"
+				},
+				"name": "burn_book",
+				"title": "Burn a book"
+			},
+			{
+				"annotations": {
+					"destructiveHint": false,
+					"idempotentHint": true,
+					"openWorldHint": true,
+					"readOnlyHint": true
+				},
+				"description": "Finds a book by its number.",
+				"inputSchema": {
+					"properties": {
+						"id": {
+							"description": "The number in the catalog",
+							"type": "integer"
+						}
+					},
+					"required": [
+						"id"
+					],
+					"type": "object"
+				},
+				"name": "find_book",
+				"outputSchema": {
+					"properties": {
+						"id": {
+							"type": "integer"
+						},
+						"title": {
+							"description": "As on the cover",
+							"type": "string"
+						}
+					},
+					"required": [
+						"id",
+						"title"
+					],
+					"type": "object"
+				}
+			},
+			{
+				"annotations": {
+					"destructiveHint": false,
+					"idempotentHint": true,
+					"openWorldHint": true,
+					"readOnlyHint": true
+				},
+				"inputSchema": {
+					"properties": {
+						"value": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"value"
+					],
+					"type": "object"
+				},
+				"name": "say"
+			},
+			{
+				"annotations": {
+					"destructiveHint": false,
+					"idempotentHint": false,
+					"openWorldHint": true,
+					"readOnlyHint": true
+				},
+				"inputSchema": {
+					"properties": {
+						"id": {
+							"description": "The number in the catalog",
+							"type": "integer"
+						}
+					},
+					"required": [
+						"id"
+					],
+					"type": "object"
+				},
+				"name": "pages"
+			}
+		],
+		"ttlMs": 0
+	}
+}

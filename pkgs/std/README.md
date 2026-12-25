@@ -109,8 +109,10 @@ A value that the schema does not accept raises `#Invalid` with every issue and i
 | `#Circle(radius = s), #Square(side = t)` | `#Circle \| #Square` | an object with `"$type": "Circle"` |
 
 `@schema.of` is a macro that writes calls of ordinary functions, such as `schema.field`, `schema.both`, and
-`schema.record`. A schema that it cannot write, such as one with another representation in JSON, is made with
-`schema.transform` or as a value of `#Schema`. The shape of the data is a value too (`schema.#Object`,
+`schema.record`. If the members have other names in JSON, `schema.renamed` says which: `|> schema.renamed(schema.camel_case)`
+reads and writes `created_at` as `createdAt`. A schema that the macro cannot write, such as one with another
+representation in JSON, is made with `schema.transform` or as a value of `#Schema`. `schema.keyword` adds a keyword to
+the JSON Schema that i has no function for. The shape of the data is a value too (`schema.#Object`,
 `schema.#Union`, and so on), so that a program or a library can derive other things from it.
 
 ## Concurrent work
@@ -233,7 +235,9 @@ main = () <- (files : #Files) {
 
 Each request that is being answered is a task, and `concurrency`, 1024 unless `server.listen` says otherwise, bounds
 how many handlers compute at the same time, and further requests wait. Streams and WebSockets, which stay open, no longer
-count once they have begun, so that they never keep other requests waiting. `connections`, 8192 by default, bounds what
+count once they have begun, so that they never keep other requests waiting. When nothing was sent on one for 15 seconds,
+or as long as `quiet` says, a comment between two events or a ping over the WebSocket keeps proxies from closing it.
+`connections`, 8192 by default, bounds what
 is open at all, below what .NET lets a program hold on macOS.
 
 A client sends requests with the services that `http.online` gives it, and a test gives it `http.fixed`, which answers
@@ -415,7 +419,68 @@ notification `rpc.item` with the `id` of the call and the `item`, and the answer
 The notification `rpc.cancel` with an `id` ends a call that its caller no longer wants. To other programs, everything
 else is plain JSON-RPC: StreamJsonRpc, the library of .NET, calls such a server and answers such a client.
 
-[`examples/notes`](../../examples/notes) offers one service over HTTP and all three ways of JSON-RPC.
+### Model Context Protocol
+
+`mcp` offers the same handlers to programs with a language model, over HTTP or standard input and output:
+
+```
+features = arrays.of(
+	mcp.resource("books://{id}", find_book), // what a program can read, at an address
+	mcp.prompt(review_book),                 // how a conversation begins, which a person chooses
+)
+
+library = () { mcp.server("library", "1.0.0", handlers(), features, instructions = "Ask for one book at a time.") }
+
+server.listen(mcp.handler(library()), 8080)
+mcp.stdio(library())
+```
+
+Every procedure that is not a feature is a tool, with its summary as the description and its input as the schema.
+`mcp.tool` gives it a title and other hints, such as `destructive`. A tool answers with a text if its output is one, with
+pictures and other contents if the schema is `mcp.content` or an array of it, and otherwise with data. An error of the
+procedure, and an input that does not fit, are answers as well, so that the model can read them and do better.
+
+A handler that needs `#Client` can use the program that calls it. `mcp.progress(3.0, 10.0)` tells how far it is, and
+`mcp.ask` asks a person:
+
+```
+seat = mcp.form("seat", "Where would you like to sit?", @schema.of((row = schema.int, window = schema.bool)))
+
+rpc.handle(book_flight, (flight) {
+	mcp.ask(seat)
+	|> (mcp.#Accepted(wish)) { reserve(flight, wish.row, wish.window) }
+	 & (_ : mcp.#Declined | mcp.#Cancelled) { "Nothing was booked." }
+})
+```
+
+No request waits for the person. The question is the answer to the first request, and the client sends the request again
+with what the person said, so the handler runs again from its beginning, and `mcp.ask` returns: ask before you change
+anything. The answers to earlier questions travel with the client, signed. Give the copies of a server that share
+their clients the same `secret`.
+
+`mcp.handler` refuses the pages of other sites, except for `origins`, because a page in a browser could otherwise use a
+server on the same computer. It does not know who calls: as with any handler of HTTP, the function around it decides
+that.
+
+The other side is `std/mcp/client`. It lists and calls whatever a server has, and with the descriptions it is an
+`#Remote`:
+
+```
+connection = client.connect("http://localhost:8080", "visitor", "1.0.0")
+arrays.each(client.tools(connection), (tool) { print(tool.name) })
+visit() <- (client.remote(connection, features))
+```
+
+This is the revision 2026-07-28 of the protocol. A server passes all scenarios that the
+[conformance suite](https://github.com/modelcontextprotocol/conformance) 0.2.0 requires for it, and it works with the
+official C# SDK 2.5.0 in both directions. Clients of the three revisions before can use tools, resources, prompts, and
+completions, but such a client cannot be asked and does not hear of changes. The client of `std` speaks only the present
+revision. Sampling, roots, and logging, which the revision advises against, have no functions of their own;
+`mcp.question` reaches the first two. The extension for tasks, and signing in with OAuth, are not there. A call of a small
+tool takes 31 µs in the server without the network, one of the same procedure 15 µs as JSON-RPC and 6 µs with `api`.
+
+[`examples/notes`](../../examples/notes) offers one service over HTTP, all three ways of JSON-RPC, and the Model Context
+Protocol.
 
 ### Another protocol
 
@@ -567,6 +632,8 @@ the statements that all of them have to answer in the same way.
 | [`rpc`](src/rpc.i) | procedures described once, for every protocol | `rpc.query`, `rpc.handle`, `rpc.call` |
 | [`api`](src/api.i) | procedures over HTTP: server, client, OpenAPI | `api.get`, `api.router`, `api.client` |
 | [`json_rpc`](src/json_rpc.i) | procedures as JSON-RPC: HTTP, WebSockets, standard input and output | `json_rpc.handler`, `json_rpc.stdio` |
+| [`mcp`](src/mcp.i) | procedures as tools, resources, and prompts for language models | `mcp.server`, `mcp.stdio`, `mcp.ask` |
+| [`mcp/client`](src/mcp/client.i) | the other side of the Model Context Protocol | `client.connect`, `client.tools` |
 | [`protocols`](src/protocols.i) | what a protocol has to do, as steps of a test | `protocols.verify` |
 | [`sql`](src/sql.i) | databases: statements, rows, transactions, migrations, and what a driver provides | `sql.all`, `#Sql`, `SqlError` |
 | [`sqlite`](src/sqlite.i) | the driver of SQLite | `sqlite.open`, `sqlite.memory` |

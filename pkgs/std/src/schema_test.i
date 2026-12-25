@@ -38,6 +38,8 @@
 	a_sequence_describes_its_size,
 	two_kinds_of_data_can_have_one_name,
 	text_becomes_a_tuple,
+	members_have_other_names_in_json,
+	a_schema_has_any_keyword,
 )
 
 #User = (name = String, born = Int, tags = Array[String], nickname = Option[String], role = "admin" | "member")
@@ -365,4 +367,37 @@ text_becomes_a_tuple = () {
 	testing.equal(schema.from_text(pair.shape, "1, a"), arrays.of(1, "a"))
 	// The one too many is there, so that it is reported.
 	testing.equal(schema.from_text(pair.shape, "1, a, b"), arrays.of(1, "a", "b"))
+}
+
+members_have_other_names_in_json = () {
+	size = @schema.of((width_in_pixels = schema.int))
+	event = @schema.of((created_at = schema.int, id = schema.default(schema.int, 0), sizes = schema.array(size)))
+		|> schema.renamed(schema.camel_case)
+	text = "{'createdAt':1,'id':2,'sizes':[{'width_in_pixels':3}]}"
+	testing.equal(through(event, text), text)
+	testing.equal(schema.parse(event, strings.replace(text, "'", "\"")).created_at, 1)
+	testing.equal(through(event, "{'created_at':1,'sizes':[]}"), "$.createdAt: This member is required.")
+	testing.equal(
+		through(event, "{'createdAt':'1','sizes':[{}]}"),
+		"$.createdAt: Expected an integer, but found a string.\n$.sizes[0].width_in_pixels: This member is required.",
+	)
+	required = json.get(schema.json_schema(event), "required")
+	testing.equal(required, #Some(arrays.of("createdAt", "sizes")))
+	// Each case of a union has its own members.
+	place = @schema.of(#Page(items = schema.array(schema.int), next = schema.optional(schema.string)), #Nowhere())
+		|> schema.renamed(("next") { "@next" } & (name) { name })
+	testing.equal(through(place, "{'$type':'Page','items':[1],'@next':'a'}"), "{'$type':'Page','@next':'a','items':[1]}")
+	testing.equal(through(place, "{'$type':'Page','items':[],'@next':1}"), "$['@next']: Expected a string, but found an integer.")
+	testing.equal(through(place, "'Nowhere'"), "'Nowhere'")
+	testing.equal(
+		testing.panics(() { @schema.of((a = schema.int, b = schema.int)) |> schema.renamed((_) { "c" }) }),
+		"schema.renamed: two members have the same name in JSON.",
+	)
+}
+
+a_schema_has_any_keyword = () {
+	testing.equal(
+		schema.json_schema(schema.int |> schema.keyword("examples", arrays.of(1, 2))),
+		json.object(("type", "integer"), ("examples", arrays.of(1, 2))),
+	)
 }

@@ -54,6 +54,8 @@
 	format,
 	keyword,
 	named,
+	renamed,
+	camel_case,
 	lazy,
 	#Fields(..),
 	member,
@@ -421,6 +423,92 @@ lazy = [A](schema : () -> #Schema[A]) -> #Schema[A] {
 		read  = (value : Json) -> Result[A, Array[#Issue]] { schema().read(value) },
 		write = (value : A) -> Json { schema().write(value) },
 	)
+}
+
+// The same record, or cases, with other names for the members in JSON, which 'rename' makes of the names here. It is for
+// data of others, such as that of a service that writes "createdAt":
+//
+//     event = @schema.of((created_at = schema.string)) |> schema.renamed(schema.camel_case)
+//
+// It does not change the members of these members, which have schemas of their own.
+renamed = [A](schema : #Schema[A], rename : (String) -> String) -> #Schema[A] {
+	(shape, names) = other_names(schema.shape, rename)
+	there = maps.of_array(names)
+	here = maps.of_array(arrays.map(names, (pair : (String, String)) -> (String, String) { (pair.1, pair.0) }))
+	@if(
+		maps.size(there) == maps.size(here),
+		(),
+		panic("schema.renamed: two members have the same name in JSON."),
+	)
+	with_names = (value : Json, names : #Map[String, String], others : (String) -> Bool) -> Json {
+		value
+		|> (members : #Map[String, Json]) -> Json {
+			arrays.choose(maps.to_array(members), (member : (String, Json)) -> Option[(String, Json)] {
+				maps.get(names, member.0)
+				|> (#Some(name)) { #Some((name, member.1)) }
+				 & (#None()) { @if(others(member.0), #Some(member), #None()) }
+			})
+			|> maps.of_array
+		}
+		 & (_) -> Json { value }
+	}
+	// The place of an issue is one in the JSON.
+	placed = (issue : #Issue) -> #Issue {
+		arrays.find(names, (pair : (String, String)) -> Bool {
+			start = "$." <> pair.0
+			rest = strings.skip(issue.path, strings.length(start))
+			strings.starts_with(issue.path, start) && arrays.contains(arrays.of("", ".", "["), strings.take(rest, 1))
+		})
+		|> (#Some((own, other))) {
+			#Issue(path = member_of(other) <> strings.skip(issue.path, strings.length(own) + 2), message = issue.message)
+		}
+		 & (#None()) { issue }
+	}
+	#Schema(
+		shape = shape,
+		read = (value : Json) -> Result[A, Array[#Issue]] {
+			// A name that is only one here is not known there.
+			schema.read(with_names(value, here, (name : String) -> Bool { not(maps.contains_key(there, name)) }))
+			|> results.map_error((issues : Array[#Issue]) -> Array[#Issue] { arrays.map(issues, placed) })
+		},
+		write = (value : A) -> Json { with_names(schema.write(value), there, (_ : String) -> Bool { #True() }) },
+	)
+}
+
+// The shape with other names for its members, and each name with the other one.
+other_names = (shape : Shape, rename : (String) -> String) -> (Shape, Array[(String, String)]) {
+	both = (members : Array[(String, Shape)]) -> Array[(String, String)] {
+		arrays.map(members, (member : (String, Shape)) -> (String, String) { (member.0, rename(member.0)) })
+	}
+	changed = (members : Array[(String, Shape)]) -> Array[(String, Shape)] {
+		arrays.map(members, (member : (String, Shape)) -> (String, Shape) { (rename(member.0), member.1) })
+	}
+	shape
+	|> (#Named(name, identity, inner)) {
+		(other, names) = other_names(inner, rename)
+		(#Named(name, identity, other), names)
+	}
+	 & (#Noted(inner, note)) {
+		(other, names) = other_names(inner, rename)
+		(#Noted(other, note), names)
+	 }
+	 & (#Object(members)) { (#Object(changed(members)), both(members)) }
+	 & (#Union(cases)) {
+		others = arrays.map(cases, (case : (String, Shape)) -> (String, Shape) { (case.0, other_names(case.1, rename).0) })
+		names = arrays.flat_map(cases, (case : (String, Shape)) -> Array[(String, String)] { other_names(case.1, rename).1 })
+		(#Union(others), arrays.distinct(names))
+	 }
+	 & (_) { panic("schema.renamed: only a record and cases have members.") }
+}
+
+// A name as many write it in JSON: "created_at" is "createdAt".
+camel_case = (name : String) -> String {
+	parts = strings.split(name, "_")
+	first = arrays.at(parts, 0)
+	rest = arrays.map(arrays.skip(parts, 1), (part : String) -> String {
+		strings.to_upper(strings.take(part, 1)) <> strings.skip(part, 1)
+	})
+	first <> strings.join(rest, "")
 }
 
 // ---- Objects and tuples ----

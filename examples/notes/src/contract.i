@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // What the program offers, whoever calls it and however the call arrives. Nothing here knows a protocol, except for the
-// endpoints, which say where the procedures are in the HTTP interface.
+// endpoints, which say where the procedures are in the HTTP interface, and the features, which say what is more than a
+// tool for a model.
 
 (
 	#Note(..),
@@ -11,6 +12,7 @@
 	search_notes,
 	follow_notes,
 	endpoints,
+	features,
 )
 
 #Note = (id = Int, title = String, text = String)
@@ -47,3 +49,5 @@ endpoints = arrays.of(
 	api.post("/notes", add_note, status = 201),
 	api.get("/news", follow_notes),
 )
+
+features = arrays.of(mcp.resource("notes://{id}", find_note))

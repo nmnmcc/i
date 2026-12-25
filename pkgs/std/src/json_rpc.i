@@ -33,7 +33,7 @@
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
-	(#About, #Failed, #Handler, #Remote, RpcError) = std/rpc,
+	(#About, #Failed, #Handler, #Remote) = std/rpc,
 	data = std/schema,
 	std/scopes,
 	std/states,
@@ -90,10 +90,6 @@ input_of = (shape : data.Shape, params : Option[Json]) -> Json {
 
 is_nothing = (shape : data.Shape) -> Bool { data.members(shape) == #Some(arrays.of()) }
 
-issue_schema = @data.of(data.#Issue(path = data.string, message = data.string))
-
-issues_schema = @data.of((issues = data.array(issue_schema)))
-
 // ---- The side that answers ----
 
 // The handlers by their names. JSON-RPC keeps those that begin with 'rpc.' for itself.
@@ -138,7 +134,7 @@ answer = [N](known : #Map[String, #Handler[(..N)]]) -> { (#Call, (String, Json) 
 			@if(streams && options.is_none(call.id), #None(), {
 				catch(() { handler.accept(input_of(about.input, call.params)) })
 				|> (#Error(data.#Invalid(issues))) {
-					#Some(peers.error(id, -32602, "Invalid params", #Some(data.encode(issues_schema, (issues = issues)))))
+					#Some(peers.error(id, -32602, "Invalid params", #Some(peers.issues_data(issues))))
 				}
 				 & (#Ok(work)) {
 					states.cell(#Null(), (read : () -> Json, write : (Json) -> (), _ : ((Json) -> Json) -> Json) -> Option[Json] {
@@ -261,27 +257,9 @@ item = (take : (Json) -> ()) -> { (#Call) -> () } {
 
 // Takes the answer of a call, and raises an error.
 finish = (about : #About, message : Json, take : (Json) -> ()) -> () {
-	json.get(message, "error") |> (#Some(error)) { raise(refusal(error)) } & (#None()) { () }
+	json.get(message, "error") |> (#Some(error)) { raise(peers.refusal(error)) } & (#None()) { () }
 	result = json.get(message, "result") |> options.default_value(#Null())
 	@if(about.kind == "subscription", (), take(@if(is_nothing(about.output), json.object(), result)))
-}
-
-// The error of a message as that of a call. The codes of the protocol have a status with the same meaning.
-refusal = (error : Json) -> #Failed | RpcError {
-	text = json.get(error, "message") |> (#Some(text : String)) { text } & (_) { json.stringify(error) }
-	detail = json.get(error, "data") |> options.default_value(#Null())
-	json.get(error, "code")
-	|> (#Some(-32602)) {
-		data.validate(issues_schema, detail)
-		|> (#Ok(found)) { data.#Invalid(issues = found.issues) }
-		 & (#Error(_)) { data.#Invalid(issues = arrays.of(data.#Issue(path = "$", message = text))) }
-	}
-	 & (#Some(-32601)) { rpc.#Unexpected(status = 404, message = text) }
-	 & (#Some(-32603)) { rpc.#Unexpected(status = 500, message = text) }
-	 & (#Some(-32600)) { rpc.#Unexpected(status = 400, message = text) }
-	 & (#Some(-32700)) { rpc.#Unexpected(status = 400, message = text) }
-	 & (#Some(code : Int)) { #Failed(error = detail, status = code, message = text) }
-	 & (_) { rpc.#Unexpected(status = 500, message = text) }
 }
 
 // ---- Documentation ----
