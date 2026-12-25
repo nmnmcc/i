@@ -383,7 +383,8 @@ and [<Sealed>] internal Worker() =
     val mutable Searching: bool
 
     /// Where the thread waits for a processor.
-    member val Gate = new ManualResetEventSlim(false)
+    /// It does not spin: the thread has already looked for work several times when it waits.
+    member val Gate = new ManualResetEventSlim(false, 0)
 
     member x.Processor = Volatile.Read(&x.Held)
 
@@ -1700,9 +1701,15 @@ type Runtime private () =
             if Runtime.IsPanic second && not (obj.ReferenceEquals(first, second)) then Runtime.Report second
             first
 
+    /// The setting of .NET for how long a thread of the thread pool spins before it sleeps.
+    static member private Spinning = "System.Threading.ThreadPool.UnfairSemaphoreSpinLimit"
+
     /// Runs the program on the scheduler, and returns its exit status.
     static member Run(body: Func<Task<obj>>) : int =
         Console.OutputEncoding <- Encoding.UTF8
+        // The thread pool only passes on what has arrived, and the scheduler runs it, so the threads of the pool do not
+        // spin before they sleep. A program that waits for one answer after another takes a third of the processor time.
+        if isNull (AppContext.GetData Runtime.Spinning) then AppContext.SetData(Runtime.Spinning, "0")
         try
             match Scheduler.Result(fun () -> body.Invoke()) with
             | :? int64 as n -> int n

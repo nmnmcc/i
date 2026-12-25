@@ -49,7 +49,7 @@ from = [A](schema : data.#Schema[A], variable : (String) -> Option[String], pref
 			given = read(schema.shape, prefix, #True(), variable)
 				|> (#Some(value)) { maps.insert(maps.empty(), "", value) }
 				 & (#None()) { maps.empty() }
-			data.field("", schema).read(given, (_ : String) { "$." })
+			data.member(given, (_ : String) { "$." }, "", schema)
 		 }
 	found
 	|> (#Ok(value)) { value }

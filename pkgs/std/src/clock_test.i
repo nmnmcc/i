@@ -25,6 +25,7 @@
 	the_time_that_passes_is_measured,
 	tasks_that_wait_for_each_other_are_noticed,
 	code_outside_of_the_tasks_can_hold_a_state,
+	code_outside_of_the_tasks_can_sleep,
 	the_clock_of_the_computer_runs,
 )
 
@@ -204,6 +205,18 @@ code_outside_of_the_tasks_can_hold_a_state = () {
 		testing.equal(count.update((n) { n + 1 }), 2)
 	})
 	()
+}
+
+// The time goes on when it has woken such code, which it does not wait for.
+code_outside_of_the_tasks_can_sleep = () <- (clock : #Clock) {
+	start = clock.now()
+	elsewhere((started : () -> ()) {
+		started()
+		clock.sleep(5)
+	})
+	work()
+	clock.sleep(10)
+	testing.equal(clock.now() - start, 10)
 }
 
 the_clock_of_the_computer_runs = () {

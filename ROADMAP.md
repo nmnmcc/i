@@ -86,16 +86,19 @@ of handlers to a server, and each client is a layer:
   when the function that it is given cannot, so higher-order code pays this: the ray tracer of the examples takes 11%
   longer with `dotnet` and 28% longer as a native executable than before functions could wait. Compiling such functions
   twice, as Koka does, would repay it.
-- `queues.select` of two queues takes 2.2 µs if one of them has a value, and 4.9 µs if it has to wait. ZIO, which also
-  starts a fiber for each side, takes 1.7 and 2.7 µs for `raceFirst`; Go 1.27.4, which starts none, 35 and 124 ns.
-- `tasks.timeout` takes 3.6 µs around a task that ends at once, and 7.8 µs around one that waits (ZIO: 2.5 and 3.9),
+- `queues.select` of two queues takes 1.8 µs if both have a value, and 7 µs if one has, because the task that waits for
+  the other is cancelled, which takes an exception of .NET. ZIO, which also starts a fiber for each side, takes 1.7 to
+  2.7 µs for `raceFirst`; Go 1.27.4, which starts none, 35 to 124 ns.
+- `tasks.timeout` takes 3.6 µs around a task that ends at once, and 8.4 µs around one that waits (ZIO: 2.5 and 3.9),
   because the clock is waited for by a task, which has to be cancelled.
+- A schema reads JSON, so a row of a database becomes JSON before it becomes a value of the program: the ORM takes 1.1 µs
+  longer than `sql.rows` for each row of five columns, of which reading a time takes 0.2 µs.
 - Only `clock.virtual` notices that all tasks wait for each other. Without it, such a program does not end and does not
   say why. Go reports such a deadlock.
 - A program that starts very many small tasks spends most of its time in garbage collection: with 64 MB for the youngest
   generation (`DOTNET_GCgen0size=0x4000000`), 100,000 tasks in a tree take 135 ns each instead of 504.
-- A task that is started in a scope and joined takes 2.4 µs, ten times as long as one of `tasks.map`: its handle consists
-  of functions, which each cost memory.
+- A task that is started in a scope and joined takes 1 µs, about four times as long as one of `tasks.map`: its handle
+  consists of functions, which each cost memory.
 - While nobody reads standard output, nothing can be written to standard error either, because .NET writes to one of them
   at a time on Linux and macOS. A task that is in the middle of writing is cancelled when that has ended, as in Go.
 - Each part of a body or of a file passes between a thread of .NET and one of i, which costs a transfer on one computer

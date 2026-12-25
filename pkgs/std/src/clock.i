@@ -57,8 +57,8 @@ public static async Task Pause(long milliseconds)
 private sealed class Time
 {
     private readonly Bubble bubble;
-    // In the order in which they wake. It is also the lock.
-    private readonly PriorityQueue<TaskCompletionSource, (long At, long Order)> sleepers = new();
+    // In the order in which they wake, each with whether it is in the bubble. It is also the lock.
+    private readonly PriorityQueue<(TaskCompletionSource End, bool Counts), (long At, long Order)> sleepers = new();
     private readonly Fiber owner;
     private long now;
     private long order;
@@ -85,7 +85,7 @@ private sealed class Time
         if (milliseconds <= 0) return;
         var cancellation = Fiber.Cancellation;
         var sleeper = new TaskCompletionSource();
-        lock (sleepers) sleepers.Enqueue(sleeper, (now + milliseconds, order++));
+        lock (sleepers) sleepers.Enqueue((sleeper, Bubble.Current == bubble), (now + milliseconds, order++));
         using (cancellation.UnsafeRegister(_ => sleeper.TrySetCanceled(cancellation), null))
             await Bubble.Idle(bubble, sleeper.Task);
     }
@@ -94,14 +94,16 @@ private sealed class Time
     {
         while (true)
         {
-            TaskCompletionSource next;
+            (TaskCompletionSource End, bool Counts) next;
             lock (sleepers)
             {
                 if (!sleepers.TryDequeue(out next, out var wakes)) break;
-                if (next.Task.IsCompleted) continue;
+                if (next.End.Task.IsCompleted) continue;
                 Volatile.Write(ref now, wakes.At);
             }
-            if (next.TrySetResult()) return;
+            // The bubble does not notice when a task from outside, such as one that a request to a server has started,
+            // waits again, so the time goes on without it.
+            if (next.End.TrySetResult() && next.Counts) return;
         }
         if (!Stopped)
         {

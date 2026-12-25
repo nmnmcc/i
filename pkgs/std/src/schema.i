@@ -55,9 +55,7 @@
 	named,
 	lazy,
 	#Fields(..),
-	no_fields,
-	field,
-	both,
+	member,
 	record,
 	tuple,
 	#Variant(..),
@@ -161,47 +159,48 @@ Note =
 // A value that a schema does not accept, with everything that is wrong with it.
 #Invalid = (issues = Array[#Issue])
 
-// 'read' takes a value and its place, and 'write' is its reverse.
+// 'read' takes a value, and 'write' is its reverse. The place of an issue starts at that value, and what reads a value
+// that contains it says where that is.
 #Schema = [A](
 	shape = Shape,
-	read  = (Json, String) -> Result[A, Array[#Issue]],
+	read  = (Json) -> Result[A, Array[#Issue]],
 	write = (A) -> Json,
 )
 
 string = #Schema(
 	shape = #Text(),
-	read = (value : Json, path : String) -> Result[String, Array[#Issue]] {
-		value |> (text : String) { #Ok(text) } & (_) { mismatch(value, "a string", path) }
+	read = (value : Json) -> Result[String, Array[#Issue]] {
+		value |> (text : String) { #Ok(text) } & (_) { mismatch(value, "a string") }
 	},
 	write = (text : String) -> Json { text },
 )
 
 int = #Schema(
 	shape = #Integer(),
-	read = (value : Json, path : String) -> Result[Int, Array[#Issue]] {
+	read = (value : Json) -> Result[Int, Array[#Issue]] {
 		value
 		|> (number : Int) { #Ok(number) }
-		 & (number : Float) { whole(number, path) }
-		 & (_) { mismatch(value, "an integer", path) }
+		 & (number : Float) { whole(number) }
+		 & (_) { mismatch(value, "an integer") }
 	},
 	write = (number : Int) -> Json { number },
 )
 
 float = #Schema(
 	shape = #Number(),
-	read = (value : Json, path : String) -> Result[Float, Array[#Issue]] {
+	read = (value : Json) -> Result[Float, Array[#Issue]] {
 		value
 		|> (number : Float) { #Ok(number) }
 		 & (number : Int) { #Ok(to_float(number)) }
-		 & (_) { mismatch(value, "a number", path) }
+		 & (_) { mismatch(value, "a number") }
 	},
 	write = (number : Float) -> Json { number },
 )
 
 bool = #Schema(
 	shape = #Boolean(),
-	read = (value : Json, path : String) -> Result[Bool, Array[#Issue]] {
-		value |> (flag : Bool) { #Ok(flag) } & (_) { mismatch(value, "a boolean", path) }
+	read = (value : Json) -> Result[Bool, Array[#Issue]] {
+		value |> (flag : Bool) { #Ok(flag) } & (_) { mismatch(value, "a boolean") }
 	},
 	write = (flag : Bool) -> Json { flag },
 )
@@ -209,14 +208,14 @@ bool = #Schema(
 // Bytes, which JSON writes in Base64.
 bytes = #Schema(
 	shape = #Noted(#Text(), #Format("byte")),
-	read = (value : Json, path : String) -> Result[Bytes, Array[#Issue]] {
+	read = (value : Json) -> Result[Bytes, Array[#Issue]] {
 		value
 		|> (text : String) {
 			encoding.from_base64(text)
 			|> (#Some(found)) { #Ok(found) }
-			 & (#None()) { failed(path, "Expected bytes in Base64.") }
+			 & (#None()) { failed("Expected bytes in Base64.") }
 		}
-		 & (_) { mismatch(value, "a string", path) }
+		 & (_) { mismatch(value, "a string") }
 	},
 	write = (data : Bytes) -> Json { encoding.to_base64(data) },
 )
@@ -224,7 +223,7 @@ bytes = #Schema(
 // Any JSON, as it is.
 anything = #Schema(
 	shape = #Anything(),
-	read  = (value : Json, _ : String) -> Result[Json, Array[#Issue]] { #Ok(value) },
+	read  = (value : Json) -> Result[Json, Array[#Issue]] { #Ok(value) },
 	write = (value : Json) -> Json { value },
 )
 
@@ -232,14 +231,15 @@ anything = #Schema(
 array = [A](element : #Schema[A]) -> #Schema[Array[A]] {
 	#Schema(
 		shape = #Sequence(element.shape),
-		read = (value : Json, path : String) -> Result[Array[A], Array[#Issue]] {
+		read = (value : Json) -> Result[Array[A], Array[#Issue]] {
 			value
 			|> (items : Array[Json]) {
 				every(arrays.map_indexed(items, (index : Int, item : Json) -> Result[A, Array[#Issue]] {
-					element.read(item, path <> "[" <> show(index) <> "]")
+					read = element.read(item)
+					read |> (#Ok(_)) { read } & (#Error(issues)) { #Error(moved(issues, element_of(show(index)))) }
 				}))
 			}
-			 & (_) { mismatch(value, "an array", path) }
+			 & (_) { mismatch(value, "an array") }
 		},
 		write = (values : Array[A]) -> Json { arrays.map(values, (item : A) -> Json { element.write(item) }) },
 	)
@@ -249,15 +249,17 @@ array = [A](element : #Schema[A]) -> #Schema[Array[A]] {
 dictionary = [A](member : #Schema[A]) -> #Schema[#Map[String, A]] {
 	#Schema(
 		shape = #Dictionary(member.shape),
-		read = (value : Json, path : String) -> Result[#Map[String, A], Array[#Issue]] {
+		read = (value : Json) -> Result[#Map[String, A], Array[#Issue]] {
 			value
 			|> (members : #Map[String, Json]) {
 				read = arrays.map(maps.to_array(members), (pair : (String, Json)) -> Result[(String, A), Array[#Issue]] {
-					results.map(member.read(pair.1, below(path, pair.0)), (found : A) -> (String, A) { (pair.0, found) })
+					member.read(pair.1)
+					|> (#Ok(found)) { #Ok((pair.0, found)) }
+					 & (#Error(issues)) { #Error(moved(issues, member_of(pair.0))) }
 				})
 				results.map(every(read), (pairs : Array[(String, A)]) -> #Map[String, A] { maps.of_array(pairs) })
 			}
-			 & (_) { mismatch(value, "an object", path) }
+			 & (_) { mismatch(value, "an object") }
 		},
 		write = (values : #Map[String, A]) -> Json { maps.map_values(values, (item : A) -> Json { member.write(item) }) },
 	)
@@ -267,10 +269,10 @@ dictionary = [A](member : #Schema[A]) -> #Schema[#Map[String, A]] {
 optional = [A](schema : #Schema[A]) -> #Schema[Option[A]] {
 	#Schema(
 		shape = #Nullable(schema.shape),
-		read = (value : Json, path : String) -> Result[Option[A], Array[#Issue]] {
+		read = (value : Json) -> Result[Option[A], Array[#Issue]] {
 			value
 			|> (#Null()) { #Ok(#None()) }
-			 & (_) { results.map(schema.read(value, path), (found : A) -> Option[A] { #Some(found) }) }
+			 & (_) { results.map(schema.read(value), (found : A) -> Option[A] { #Some(found) }) }
 		},
 		write = (option : Option[A]) -> Json {
 			option |> (#Some(found)) { schema.write(found) } & (#None()) { #Null() }
@@ -282,8 +284,8 @@ optional = [A](schema : #Schema[A]) -> #Schema[Option[A]] {
 default = [A](schema : #Schema[A], value : A) -> #Schema[A] {
 	#Schema(
 		shape = #Noted(schema.shape, #Default(schema.write(value))),
-		read = (found : Json, path : String) -> Result[A, Array[#Issue]] {
-			found |> (#Null()) { #Ok(value) } & (_) { schema.read(found, path) }
+		read = (found : Json) -> Result[A, Array[#Issue]] {
+			found |> (#Null()) { #Ok(value) } & (_) { schema.read(found) }
 		},
 		write = schema.write,
 	)
@@ -295,12 +297,12 @@ one_of = [A](..values : A) -> #Schema[A] {
 	choices = arrays.map(known, (value : A) -> Json { literal(value) })
 	#Schema(
 		shape = #Choice(choices),
-		read = (value : Json, path : String) -> Result[A, Array[#Issue]] {
+		read = (value : Json) -> Result[A, Array[#Issue]] {
 			arrays.find_index(choices, (choice : Json) -> Bool { choice == value })
 			|> (#Some(index)) { #Ok(arrays.at(known, index)) }
 			 & (#None()) {
 				expected = arrays.map(choices, (choice : Json) -> String { json.stringify(choice) }) |> strings.join(", ")
-				failed(path, "Expected one of " <> expected <> ".")
+				failed("Expected one of " <> expected <> ".")
 			 }
 		},
 		write = (value : A) -> Json { literal(value) },
@@ -311,7 +313,7 @@ one_of = [A](..values : A) -> #Schema[A] {
 transform = [A, B](schema : #Schema[A], to : (A) -> B, from : (B) -> A) -> #Schema[B] {
 	#Schema(
 		shape = schema.shape,
-		read  = (value : Json, path : String) -> Result[B, Array[#Issue]] { results.map(schema.read(value, path), to) },
+		read  = (value : Json) -> Result[B, Array[#Issue]] { results.map(schema.read(value), to) },
 		write = (value : B) -> Json { schema.write(from(value)) },
 	)
 }
@@ -320,10 +322,10 @@ transform = [A, B](schema : #Schema[A], to : (A) -> B, from : (B) -> A) -> #Sche
 transform_or = [A, B](schema : #Schema[A], to : (A) -> Result[B, String], from : (B) -> A) -> #Schema[B] {
 	judged(#Schema(
 		shape = schema.shape,
-		read = (value : Json, path : String) -> Result[B, Array[#Issue]] {
-			schema.read(value, path)
+		read = (value : Json) -> Result[B, Array[#Issue]] {
+			schema.read(value)
 			|> (#Ok(found)) {
-				to(found) |> (#Ok(made)) { #Ok(made) } & (#Error(message)) { failed(path, message) }
+				to(found) |> (#Ok(made)) { #Ok(made) } & (#Error(message)) { failed(message) }
 			}
 			 & (#Error(issues)) { #Error(issues) }
 		},
@@ -339,10 +341,9 @@ check = [A](schema : #Schema[A], accepts : (A) -> Bool, message : String) -> #Sc
 refined = [A](schema : #Schema[A], accepts : (A) -> Bool, message : String) -> #Schema[A] {
 	#Schema(
 		shape = schema.shape,
-		read = (value : Json, path : String) -> Result[A, Array[#Issue]] {
-			schema.read(value, path)
-			|> (#Ok(found)) { @if(accepts(found), #Ok(found), failed(path, message)) }
-			 & (#Error(issues)) { #Error(issues) }
+		read = (value : Json) -> Result[A, Array[#Issue]] {
+			read = schema.read(value)
+			read |> (#Ok(found)) { @if(accepts(found), read, failed(message)) } & (#Error(_)) { read }
 		},
 		write = schema.write,
 	)
@@ -407,7 +408,7 @@ named = [A](name : String, schema : #Schema[A], identity : String = name) -> #Sc
 lazy = [A](schema : () -> #Schema[A]) -> #Schema[A] {
 	#Schema(
 		shape = #Lazy(() -> Shape { schema().shape }),
-		read  = (value : Json, path : String) -> Result[A, Array[#Issue]] { schema().read(value, path) },
+		read  = (value : Json) -> Result[A, Array[#Issue]] { schema().read(value) },
 		write = (value : A) -> Json { schema().write(value) },
 	)
 }
@@ -422,83 +423,58 @@ lazy = [A](schema : () -> #Schema[A]) -> #Schema[A] {
 	write  = (A) -> Array[(String, Json)],
 )
 
-no_fields = #Fields(
-	shapes = arrays.of(),
-	read   = (_ : #Map[String, Json], _ : (String) -> String) -> Result[(), Array[#Issue]] { #Ok(()) },
-	write  = (_ : ()) -> Array[(String, Json)] { arrays.of() },
-)
-
-// One member. It can be absent if its schema is 'optional' or has a 'default'.
-field = [A](name : String, schema : #Schema[A]) -> #Fields[A] {
-	#Fields(
-		shapes = arrays.of((name, schema.shape)),
-		read = (members : #Map[String, Json], place : (String) -> String) -> Result[A, Array[#Issue]] {
-			maps.get(members, name)
-			|> (#Some(found)) { schema.read(found, place(name)) }
-			 & (#None()) {
-				@if(
-					omissible(schema.shape),
-					schema.read(#Null(), place(name)),
-					failed(place(name), "This member is required."),
-				)
-			 }
-		},
-		write = (value : A) -> Array[(String, Json)] { arrays.of((name, schema.write(value))) },
-	)
+// One of the members of an object, with the place of each. It can be absent if its schema is 'optional' or has a
+// 'default'.
+member = [A](
+	members : #Map[String, Json],
+	place   : (String) -> String,
+	name    : String,
+	schema  : #Schema[A],
+) -> Result[A, Array[#Issue]] {
+	found = maps.get(members, name)
+		|> (#Some(value)) { schema.read(value) }
+		 & (#None()) { @if(omissible(schema.shape), schema.read(#Null()), failed("This member is required.")) }
+	found |> (#Ok(_)) { found } & (#Error(issues)) { #Error(moved(issues, place(name))) }
 }
 
-// The members of the first and then those of the second. What is wrong with either is reported.
-both = [A, B](first : #Fields[A], second : #Fields[B]) -> #Fields[(A, B)] {
-	#Fields(
-		shapes = arrays.append(first.shapes, second.shapes),
-		read = (members : #Map[String, Json], place : (String) -> String) -> Result[(A, B), Array[#Issue]] {
-			one = first.read(members, place)
-			other = second.read(members, place)
-			(one, other)
-			|> ((#Ok(a), #Ok(b))) { #Ok((a, b)) }
-			 & (_) { #Error(arrays.append(issues_of(one), issues_of(other))) }
-		},
-		write = (value : (A, B)) -> Array[(String, Json)] {
-			arrays.append(first.write(value.0), second.write(value.1))
-		},
-	)
-}
-
-// An object with these members as a value of the program. 'make' makes the value from what was read, and 'take' is
-// its reverse.
-record = [A, B](fields : #Fields[A], make : (A) -> B, take : (B) -> A) -> #Schema[B] {
+// An object with these members.
+record = [A](fields : #Fields[A]) -> #Schema[A] {
 	#Schema(
 		shape = #Object(fields.shapes),
-		read = (value : Json, path : String) -> Result[B, Array[#Issue]] {
+		read = (value : Json) -> Result[A, Array[#Issue]] {
 			value
-			|> (members : #Map[String, Json]) { results.map(fields.read(members, member_of(path)), make) }
-			 & (_) { mismatch(value, "an object", path) }
+			|> (members : #Map[String, Json]) { fields.read(members, member_of) }
+			 & (_) { mismatch(value, "an object") }
 		},
-		write = (value : B) -> Json { object_of(fields, take(value)) },
+		write = (value : A) -> Json { object_of(fields, value) },
 	)
 }
 
 // Data of which there is none, such as the body of a request that has none: an empty object.
-nothing = record(no_fields, (_ : ()) -> () { () }, (_ : ()) -> () { () })
+nothing = record(#Fields(
+	shapes = arrays.of(),
+	read   = (_ : #Map[String, Json], _ : (String) -> String) -> Result[(), Array[#Issue]] { #Ok(()) },
+	write  = (_ : ()) -> Array[(String, Json)] { arrays.of() },
+))
 
 // As 'record', for data that JSON writes as an array. The names of the fields are the positions.
-tuple = [A, B](fields : #Fields[A], make : (A) -> B, take : (B) -> A) -> #Schema[B] {
+tuple = [A](fields : #Fields[A]) -> #Schema[A] {
 	count = arrays.length(fields.shapes)
 	#Schema(
 		shape = #Tuple(arrays.map(fields.shapes, (entry : (String, Shape)) -> Shape { entry.1 })),
-		read = (value : Json, path : String) -> Result[B, Array[#Issue]] {
+		read = (value : Json) -> Result[A, Array[#Issue]] {
 			value
 			|> (items : Array[Json]) {
 				@if(
 					arrays.length(items) == count,
-					results.map(fields.read(positions(items), element_of(path)), make),
-					failed(path, "Expected " <> counted(count, "element") <> ", but found " <> show(arrays.length(items)) <> "."),
+					fields.read(positions(items), element_of),
+					failed("Expected " <> counted(count, "element") <> ", but found " <> show(arrays.length(items)) <> "."),
 				)
 			}
-			 & (_) { mismatch(value, "an array", path) }
+			 & (_) { mismatch(value, "an array") }
 		},
-		write = (value : B) -> Json {
-			arrays.map(fields.write(take(value)), (entry : (String, Json)) -> Json { entry.1 })
+		write = (value : A) -> Json {
+			arrays.map(fields.write(value), (entry : (String, Json)) -> Json { entry.1 })
 		},
 	)
 }
@@ -509,17 +485,15 @@ tuple = [A, B](fields : #Fields[A], make : (A) -> B, take : (B) -> A) -> #Schema
 #Variant = [A](
 	name   = String,
 	shapes = Array[(String, Shape)],
-	read   = (#Map[String, Json], String) -> Result[A, Array[#Issue]],
+	read   = (#Map[String, Json]) -> Result[A, Array[#Issue]],
 )
 
 // The case with this name and these members.
-variant = [A, B](name : String, fields : #Fields[A], make : (A) -> B) -> #Variant[B] {
+variant = [A](name : String, fields : #Fields[A]) -> #Variant[A] {
 	#Variant(
 		name   = name,
 		shapes = fields.shapes,
-		read = (members : #Map[String, Json], path : String) -> Result[B, Array[#Issue]] {
-			results.map(fields.read(members, member_of(path)), make)
-		},
+		read   = (members : #Map[String, Json]) -> Result[A, Array[#Issue]] { fields.read(members, member_of) },
 	)
 }
 
@@ -532,24 +506,24 @@ tagged = [A](name : String, fields : #Fields[A], value : A) -> Json {
 union = [A](..variants : #Variant[A], write = write : (A) -> Json) -> #Schema[A] {
 	known = arrays.of(..variants)
 	names = arrays.map(known, (entry : #Variant[A]) -> String { entry.name }) |> strings.join(", ")
-	select = (name : String, members : #Map[String, Json], path : String) -> Result[A, Array[#Issue]] {
+	select = (name : String, members : #Map[String, Json]) -> Result[A, Array[#Issue]] {
 		arrays.find(known, (entry : #Variant[A]) -> Bool { entry.name == name })
-		|> (#Some(entry)) { entry.read(members, path) }
-		 & (#None()) { failed(path, "Expected one of " <> names <> ", but found " <> name <> ".") }
+		|> (#Some(entry)) { entry.read(members) }
+		 & (#None()) { failed("Expected one of " <> names <> ", but found " <> name <> ".") }
 	}
 	#Schema(
 		shape = #Union(arrays.map(known, (entry : #Variant[A]) -> (String, Shape) {
 			(entry.name, #Object(entry.shapes))
 		})),
-		read = (value : Json, path : String) -> Result[A, Array[#Issue]] {
+		read = (value : Json) -> Result[A, Array[#Issue]] {
 			value
-			|> (name : String) { select(name, maps.empty(), path) }
+			|> (name : String) { select(name, maps.empty()) }
 			 & (members : #Map[String, Json]) {
 				maps.get(members, "$type")
-				|> (#Some(name : String)) { select(name, members, path) }
-				 & (_) { failed(path, "Expected a member '$type' that is one of " <> names <> ".") }
+				|> (#Some(name : String)) { select(name, members) }
+				 & (_) { failed("Expected a member '$type' that is one of " <> names <> ".") }
 			 }
-			 & (_) { mismatch(value, "a string or an object", path) }
+			 & (_) { mismatch(value, "a string or an object") }
 		},
 		write = write,
 	)
@@ -558,7 +532,7 @@ union = [A](..variants : #Variant[A], write = write : (A) -> Json) -> #Schema[A]
 // ---- Using a schema ----
 
 // The value that the JSON describes, or everything that is wrong with it.
-validate = [A](schema : #Schema[A], value : Json) -> Result[A, Array[#Issue]] { schema.read(value, "$") }
+validate = [A](schema : #Schema[A], value : Json) -> Result[A, Array[#Issue]] { schema.read(value) }
 
 // The value that the JSON describes. What is wrong with it is raised.
 decode = [A](schema : #Schema[A], value : Json) -> A {
@@ -784,51 +758,53 @@ parts = (text : String) -> Array[String] {
 
 // ---- Helpers ----
 
-failed = (path : String, message : String) {
-	#Error(arrays.of(#Issue(path = path, message = message)))
+failed = (message : String) { #Error(arrays.of(#Issue(path = "$", message = message))) }
+
+// The issues of a value, as those of the value that has it at this place.
+moved = (issues : Array[#Issue], place : String) -> Array[#Issue] {
+	arrays.map(issues, (issue : #Issue) -> #Issue {
+		#Issue(path = place <> strings.skip(issue.path, 1), message = issue.message)
+	})
 }
 
 counted = (count : Int, unit : String) -> String { show(count) <> " " <> unit <> @if(count == 1, "", "s") }
 
-mismatch = (value : Json, expected : String, path : String) {
-	failed(path, "Expected " <> expected <> ", but found " <> json.kind(value) <> ".")
+mismatch = (value : Json, expected : String) {
+	failed("Expected " <> expected <> ", but found " <> json.kind(value) <> ".")
 }
 
-// The place of a member of the object at a place.
-below = (path : String, name : String) -> String {
-	@if(
-		regex.is_match(name, "^[A-Za-z_][A-Za-z0-9_]*$"),
-		path <> "." <> name,
-		path <> "[" <> json.stringify(name) <> "]",
-	)
+// The place of a member of an object, and that of an element of an array.
+member_of = (name : String) -> String {
+	@if(regex.is_match(name, "^[A-Za-z_][A-Za-z0-9_]*$"), "$." <> name, "$[" <> json.stringify(name) <> "]")
 }
 
-member_of = (path : String) -> (String) -> String { (name : String) { below(path, name) } }
+element_of = (index : String) -> String { "$[" <> index <> "]" }
 
-element_of = (path : String) -> (String) -> String { (index : String) { path <> "[" <> index <> "]" } }
-
-whole = (number : Float, path : String) -> Result[Int, Array[#Issue]] {
+whole = (number : Float) -> Result[Int, Array[#Issue]] {
 	// Converting a number outside the range of Int would stop the program.
 	in_range = number >= -9223372036854775808.0 && number < 9223372036854775808.0
 	@if(
 		in_range && number == to_float(to_int(number)),
 		#Ok(to_int(number)),
-		failed(path, "Expected an integer, but found " <> show(number) <> "."),
+		failed("Expected an integer, but found " <> show(number) <> "."),
 	)
 }
 
 // The values of results that all succeeded, or the issues of all that failed.
 every = [A](read : Array[Result[A, Array[#Issue]]]) -> Result[Array[A], Array[#Issue]] {
-	issues = arrays.flat_map(read, (result : Result[A, Array[#Issue]]) -> Array[#Issue] { issues_of(result) })
 	@if(
-		arrays.is_empty(issues),
+		arrays.forall(read, (result : Result[A, Array[#Issue]]) -> Bool { result |> (#Ok(_)) { #True() } & (_) { #False() } }),
 		#Ok(arrays.map(read, (result : Result[A, Array[#Issue]]) -> A { results.get(result) })),
-		#Error(issues),
+		#Error(arrays.flat_map(read, (result : Result[A, Array[#Issue]]) -> Array[#Issue] { issues_of(result) })),
 	)
 }
 
 issues_of = [A](result : Result[A, Array[#Issue]]) -> Array[#Issue] {
 	result |> (#Ok(_)) { arrays.of() } & (#Error(issues)) { issues }
+}
+
+issues_of_all = (..results : Result[Any, Array[#Issue]]) -> Array[#Issue] {
+	arrays.flat_map(arrays.of(..results), (result : Result[Any, Array[#Issue]]) -> Array[#Issue] { issues_of(result) })
 }
 
 literal = (value : Any) -> Json {
@@ -850,7 +826,7 @@ constrained = [A](schema : #Schema[A], note : Note, accepts : (A) -> Bool, messa
 
 // A schema that says of its own shape which values it reads.
 judged = [A](schema : #Schema[A]) -> #Schema[A] {
-	noted(schema, #Accepts((value : Json) -> Bool { schema.read(value, "$") |> (#Ok(_)) { #True() } & (#Error(_)) { #False() } }))
+	noted(schema, #Accepts((value : Json) -> Bool { schema.read(value) |> (#Ok(_)) { #True() } & (#Error(_)) { #False() } }))
 }
 
 // Whether a member with this shape can be absent.
@@ -947,35 +923,66 @@ numbered = (values : Array[#Syntax]) -> Array[(String, #Syntax)] {
 	})
 }
 
-// 'both(field("a", s), both(field("b", t), no_fields))'
-fields_syntax = (members : Array[(String, #Syntax)]) -> #Syntax {
-	arrays.fold_back(members, `no_fields, (rest : #Syntax, member : (String, #Syntax)) -> #Syntax {
-		syntax.call(`both, arrays.of(syntax.call(`field, arrays.of(syntax.text(member.0), member.1)), rest))
-	})
-}
-
-// The value at an index of the nested pairs that reading the fields yields.
-read_at = (parts : #Syntax, index : Int) -> #Syntax {
-	@if(index == 0, syntax.at(parts, 0), read_at(syntax.at(parts, 1), index - 1))
-}
-
-// A function that makes the value from the nested pairs, given what to do with the values.
-make_syntax = (count : Int, finish : (Array[#Syntax]) -> #Syntax) -> #Syntax {
-	parts = syntax.fresh("parts")
-	values = arrays.map(arrays.range(0, count), (index : Int) -> #Syntax { read_at(parts, index) })
-	syntax.function(arrays.of((arrays.of(parts), finish(values))))
-}
-
-// The nested pairs of these values.
-nest = (values : Array[#Syntax]) -> #Syntax {
-	arrays.fold_back(values, `(), (rest : #Syntax, value : #Syntax) -> #Syntax { syntax.set(arrays.of(value, rest)) })
-}
-
-// A function that takes the nested pairs out of a value, given how to reach each member.
-take_syntax = (count : Int, reach : (#Syntax, Int) -> #Syntax) -> #Syntax {
+// The '#Fields' of these members. 'make' writes the value from those of its members, and 'reach' a member of the value:
+//
+//     {
+//         schema0 = schema.string
+//         schema1 = schema.int
+//         #Fields(
+//             shapes = arrays.of(("name", schema0.shape), ("born", schema1.shape)),
+//             read = (members, place) {
+//                 read0 = member(members, place, "name", schema0)
+//                 read1 = member(members, place, "born", schema1)
+//                 (read0, read1) |> (#Ok(x0), #Ok(x1)) { #Ok((name = x0, born = x1)) } & (_, _) { #Error(issues_of_all(read0, read1)) }
+//             },
+//             write = (value) { arrays.of(("name", schema0.write(value.name)), ("born", schema1.write(value.born))) },
+//         )
+//     }
+fields_syntax = (
+	members : Array[(String, #Syntax)],
+	make    : (Array[#Syntax]) -> #Syntax,
+	reach   : (#Syntax, Int) -> #Syntax,
+) -> #Syntax {
+	each = [A](make : (Int, String) -> A) -> Array[A] {
+		arrays.map_indexed(members, (index : Int, member : (String, #Syntax)) -> A { make(index, member.0) })
+	}
+	names = (prefix : String) -> Array[#Syntax] {
+		each((index : Int, _ : String) -> #Syntax { syntax.fresh(prefix <> show(index)) })
+	}
+	schemas = names("schema")
+	results = names("read")
+	values = names("x")
+	given = syntax.fresh("members")
+	place = syntax.fresh("place")
 	value = syntax.fresh("value")
-	values = arrays.map(arrays.range(0, count), (index : Int) -> #Syntax { reach(value, index) })
-	syntax.function(arrays.of((arrays.of(value), nest(values))))
+	shapes = each((index : Int, name : String) -> #Syntax {
+		syntax.set(arrays.of(syntax.text(name), syntax.get(arrays.at(schemas, index), "shape")))
+	})
+	read = each((index : Int, name : String) -> (#Syntax, #Syntax) {
+		(arrays.at(results, index), syntax.call(`member, arrays.of(given, place, syntax.text(name), arrays.at(schemas, index))))
+	})
+	written = each((index : Int, name : String) -> #Syntax {
+		write = syntax.get(arrays.at(schemas, index), "write")
+		syntax.set(arrays.of(syntax.text(name), syntax.call(write, arrays.of(reach(value, index)))))
+	})
+	made = syntax.call(`#Ok, arrays.of(make(values)))
+	accepted = arrays.map(values, (value : #Syntax) -> #Syntax { syntax.constructed({ `#Ok }.1, arrays.of(value), arrays.of()) })
+	refused = syntax.call(`#Error, arrays.of(syntax.call(`issues_of_all, results)))
+	result = @if(
+		arrays.is_empty(members),
+		made,
+		syntax.call(syntax.function(arrays.of((accepted, made), (results, refused))), results),
+	)
+	syntax.block(
+		arrays.map_indexed(members, (index : Int, member : (String, #Syntax)) -> (#Syntax, #Syntax) {
+			(arrays.at(schemas, index), member.1)
+		}),
+		syntax.apply(`#Fields, arrays.of(), arrays.of(
+			("shapes", syntax.call(`{ arrays.of }, shapes)),
+			("read", syntax.function(arrays.of((arrays.of(given, place), syntax.block(read, result))))),
+			("write", syntax.function(arrays.of((arrays.of(value), syntax.call(`{ arrays.of }, written))))),
+		)),
+	)
 }
 
 object_syntax = (
@@ -983,18 +990,14 @@ object_syntax = (
 	finish  : (Array[(String, #Syntax)]) -> #Syntax,
 ) -> #Syntax {
 	names = arrays.map(members, (member : (String, #Syntax)) -> String { member.0 })
-	make = make_syntax(arrays.length(members), (values : Array[#Syntax]) -> #Syntax { finish(arrays.zip(names, values)) })
-	take = take_syntax(arrays.length(members), (value : #Syntax, index : Int) -> #Syntax {
-		syntax.get(value, arrays.at(names, index))
-	})
-	syntax.call(`record, arrays.of(fields_syntax(members), make, take))
+	make = (values : Array[#Syntax]) -> #Syntax { finish(arrays.zip(names, values)) }
+	reach = (value : #Syntax, index : Int) -> #Syntax { syntax.get(value, arrays.at(names, index)) }
+	syntax.call(`record, arrays.of(fields_syntax(members, make, reach)))
 }
 
 tuple_syntax = (items : Array[#Syntax], finish : (Array[#Syntax]) -> #Syntax) -> #Syntax {
 	members = arrays.map_indexed(items, (index : Int, item : #Syntax) -> (String, #Syntax) { (show(index), item) })
-	make = make_syntax(arrays.length(items), finish)
-	take = take_syntax(arrays.length(items), (value : #Syntax, index : Int) -> #Syntax { syntax.at(value, index) })
-	syntax.call(`tuple, arrays.of(fields_syntax(members), make, take))
+	syntax.call(`tuple, arrays.of(fields_syntax(members, finish, syntax.at)))
 }
 
 nominal_syntax = (constructor : (name = String, set = #Syntax)) -> #Syntax {
@@ -1044,23 +1047,25 @@ Case = (binding = (#Syntax, #Syntax), variant = #Syntax, pattern = #Syntax, body
 
 case_syntax = (constructor : (name = String, set = #Syntax), fields : #Syntax) -> Case {
 	(labeled, members) = members_of(constructor.set)
-	count = arrays.length(members)
 	labels = arrays.map(members, (member : (String, #Syntax)) -> String { member.0 })
 	tag = syntax.text(tag_of(constructor.name))
 	callee = syntax.var(constructor.name)
-	make = make_syntax(count, (values : Array[#Syntax]) -> #Syntax {
+	make = (values : Array[#Syntax]) -> #Syntax {
 		@if(labeled, syntax.apply(callee, arrays.of(), arrays.zip(labels, values)), syntax.call(callee, values))
-	})
-	names = arrays.map(arrays.range(0, count), (index : Int) -> #Syntax { syntax.fresh("x" <> show(index)) })
+	}
+	reach = (value : #Syntax, index : Int) -> #Syntax {
+		@if(labeled, syntax.get(value, arrays.at(labels, index)), syntax.at(value, index))
+	}
+	names = arrays.map_indexed(members, (index : Int, _ : (String, #Syntax)) -> #Syntax { syntax.fresh("x" <> show(index)) })
 	pattern = @if(
 		labeled,
 		syntax.constructed(constructor.name, arrays.of(), arrays.zip(labels, names)),
 		syntax.constructed(constructor.name, names, arrays.of()),
 	)
 	(
-		binding = (fields, fields_syntax(members)),
-		variant = syntax.call(`variant, arrays.of(tag, fields, make)),
+		binding = (fields, fields_syntax(members, make, reach)),
+		variant = syntax.call(`variant, arrays.of(tag, fields)),
 		pattern = pattern,
-		body    = syntax.call(`tagged, arrays.of(tag, fields, nest(names))),
+		body    = syntax.call(`tagged, arrays.of(tag, fields, make(names))),
 	)
 }

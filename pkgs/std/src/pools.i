@@ -17,7 +17,6 @@
 	(catch, raise) = std/failures,
 	(#Error, #Ok) = std/results,
 	std/scopes,
-	std/tasks,
 	std/time,
 )
 
@@ -31,22 +30,34 @@
 --- C#
 using System;
 using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
 using I.Runtime;
 
-private sealed class Pool(int size, Func<ValueTask<object>> open, Func<object, ValueTask> close, Func<object, double, ValueTask<bool>> works)
+// A clock in milliseconds, which only goes forward.
+private readonly record struct Clock(Func<ValueTask<long>> Now, Func<long, ValueTask> Sleep);
+
+private sealed class Pool(
+    int size, long patience, Clock clock,
+    Func<ValueTask<object>> open, Func<object, ValueTask> close, Func<object, double, ValueTask<bool>> works)
 {
     private readonly Permits free = new(size);
+    // The tasks that wait for a permit, in the order in which they came: when that takes too long, and what ends it.
+    private readonly LinkedList<(long Due, CancellationTokenSource Wait)> waiting = new();
+    // The task that ends the waits, or null while there are none, and why it could not.
+    private Fiber watcher;
+    private Exception broken;
     // Each with the time since which nobody has used it.
     private readonly ConcurrentStack<(object Item, long Since)> idle = new();
     private volatile bool ended;
 
     public async ValueTask<R> Lend<T, R>(
-        Func<Func<ValueTask>, ValueTask> patiently, Func<object, ValueTask<T>> opened, Func<T, ValueTask<R>> work, Func<bool, ValueTask<R>> refused)
+        Func<object, ValueTask<T>> opened, Func<T, ValueTask<R>> work, Func<bool, ValueTask<R>> refused)
     {
-        if (!free.TryTake() && !await Wait(patiently)) return await refused(false);
+        if (!free.TryTake() && !await Wait()) return await refused(false);
         try
         {
             if (ended) return await refused(true);
@@ -76,24 +87,67 @@ private sealed class Pool(int size, Func<ValueTask<object>> open, Func<object, V
         }
     }
 
-    // Whether there was a permit in time. A task that waits for it holds no thread.
-    private async ValueTask<bool> Wait(Func<Func<ValueTask>, ValueTask> patiently)
+    // Whether there was a permit in time. A task that waits for it holds no thread, and one task watches the time for all
+    // of them: a timer for each would cost more than most waits take.
+    private async ValueTask<bool> Wait()
     {
-        var taken = false;
+        var now = await clock.Now();
+        var due = patience < long.MaxValue - now ? now + patience : long.MaxValue;
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(Fiber.Cancellation);
+        var place = new LinkedListNode<(long, CancellationTokenSource)>((due, wait));
+        lock (waiting)
+        {
+            waiting.AddLast(place);
+            if (watcher == null && !ended) (watcher = new Fiber(Watch)).Start();
+        }
         try
         {
-            await patiently(async () =>
-            {
-                await free.Take(Fiber.Cancellation);
-                taken = true;
-            });
-            // One that came just when the time was over is used.
-            return taken;
+            await free.Take(wait.Token);
+            return true;
         }
-        catch
+        catch (OperationCanceledException) when (!Fiber.Cancellation.IsCancellationRequested)
         {
-            if (taken) free.Give();
-            throw;
+            if (broken != null) ExceptionDispatchInfo.Throw(broken);
+            return false;
+        }
+        finally
+        {
+            lock (waiting) waiting.Remove(place);
+        }
+    }
+
+    private async Task Watch()
+    {
+        try
+        {
+            while (true)
+            {
+                var now = await clock.Now();
+                long due;
+                lock (waiting)
+                {
+                    foreach (var one in waiting)
+                        if (one.Due <= now) one.Wait.Cancel();
+                        else break;
+                    var next = waiting.First;
+                    while (next != null && next.Value.Due <= now) next = next.Next;
+                    if (next == null)
+                    {
+                        watcher = null;
+                        return;
+                    }
+                    due = next.Value.Due;
+                }
+                await clock.Sleep(due - now);
+            }
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            lock (waiting)
+            {
+                (broken, watcher) = (e, null);
+                foreach (var one in waiting) one.Wait.Cancel();
+            }
         }
     }
 
@@ -101,16 +155,24 @@ private sealed class Pool(int size, Func<ValueTask<object>> open, Func<object, V
     public async ValueTask End()
     {
         for (var i = 0; i < size; i++) await free.Take(CancellationToken.None);
-        ended = true;
+        Fiber last;
+        lock (waiting) (ended, last) = (true, watcher);
+        last?.Cancel();
         for (var i = 0; i < size; i++) free.Give();
         while (idle.TryPop(out var found)) await close(found.Item);
+        if (last != null)
+            await Bubble.Idle(Bubble.Current, last.Ended).ConfigureAwait(
+                ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
     }
 }
 
 public static object Make<T, O>(
-    long size, Func<ValueTask<O>> open, Func<T, ValueTask> close, Func<T, double, ValueTask<bool>> works) =>
+    long size, long patience, Func<ValueTask<long>> now, Func<long, ValueTask> sleep,
+    Func<ValueTask<O>> open, Func<T, ValueTask> close, Func<T, double, ValueTask<bool>> works) =>
     new Pool(
         (int)Math.Min(size, int.MaxValue),
+        patience,
+        new Clock(now, sleep),
         async () => await open(),
         item => close((T)item),
         (item, idle) => works((T)item, idle));
@@ -118,12 +180,8 @@ public static object Make<T, O>(
 public static ValueTask End(object pool) => ((Pool)pool).End();
 
 public static ValueTask<R> Lend<T, O, R>(
-    object pool,
-    Func<Func<ValueTask>, ValueTask> patiently,
-    Func<O, ValueTask<T>> opened,
-    Func<T, ValueTask<R>> work,
-    Func<bool, ValueTask<R>> refused) =>
-    ((Pool)pool).Lend(patiently, found => opened((O)found), work, refused);
+    object pool, Func<O, ValueTask<T>> opened, Func<T, ValueTask<R>> work, Func<bool, ValueTask<R>> refused) =>
+    ((Pool)pool).Lend(found => opened((O)found), work, refused);
 
 --- i
 // 'use' calls a function with one that nobody else uses meanwhile.
@@ -149,6 +207,9 @@ run = [A, E, B, N, M, K](
 	@if(size > 0, (), panic("pools.run: 'size' must be greater than 0."))
 	pool = make(
 		size,
+		patience.milliseconds,
+		clock.ticks,
+		clock.sleep,
 		() -> #Ok[A] | #Error[E] { catch(open) },
 		(item : A) { scopes.uncancellable(() { catch(() { close(item) }) |> (#Ok(_)) { () } }) },
 		works,
@@ -158,10 +219,6 @@ run = [A, E, B, N, M, K](
 			body(#Pool[A, E](use = [C, L](work : (A) <- (..L) -> C) <- (_ : #Fail[E | #Full | #Ended]) -> C {
 				lend(
 					pool,
-					(wait : () -> ()) {
-						_ = tasks.timeout(patience, wait) <- (clock)
-						()
-					},
 					(opened : #Ok[A] | #Error[E]) -> A {
 						opened |> (#Ok(item)) { item } & (#Error(failure)) { raise(failure) }
 					},

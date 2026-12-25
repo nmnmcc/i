@@ -261,10 +261,28 @@ module TypeConstructors =
     let hasFlexible t = typeVars t |> Set.exists (fun v -> v.Flexible)
     let needHasFlexible n = needVars n |> Set.exists (fun v -> v.Flexible)
 
+module private Pairs =
+    /// Compares pairs of types. The hash code of an F# list depends only on its first elements, which are the same in
+    /// the many types that come of matching the members of a wide set.
+    let comparer =
+        let rec code (t: Ty) =
+            match t with
+            | Con(d, _, parts) -> combined (hash d) parts
+            | Variadic(_, parts, element) -> combined (code element) parts
+            | App(d, arguments) -> combined (hash d) arguments
+            | Union members -> combined 1 members
+            | ArrayOf element -> System.HashCode.Combine(2, code element)
+            | t -> hash t
+        and combined first (parts: Ty list) =
+            parts |> List.fold (fun state part -> System.HashCode.Combine(state, code part)) first
+        { new IEqualityComparer<struct (Ty * Ty)> with
+            member _.Equals(struct (a, b), struct (c, d)) = a = c && b = d
+            member _.GetHashCode(struct (a, b)) = System.HashCode.Combine(code a, code b) }
+
 /// The operations on types. An instance caches results, so use one instance for one compilation.
 type Algebra(holds: string -> Ty -> bool) =
-    let proven = HashSet<struct (Ty * Ty)>()
-    let refuted = HashSet<struct (Ty * Ty)>()
+    let proven = HashSet<struct (Ty * Ty)>(Pairs.comparer)
+    let refuted = HashSet<struct (Ty * Ty)>(Pairs.comparer)
 
     member x.Subst (m: Map<Var, Argument>) (t: Ty) : Ty =
         if m.IsEmpty || not (typeVars t |> Set.exists m.ContainsKey) then t

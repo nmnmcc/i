@@ -3,10 +3,12 @@
 
 (
 	std/arrays,
-	(if) = std/core,
-	(raise) = std/failures,
+	(#Clock) = std/clock,
+	(if, show) = std/core,
+	(catch, raise) = std/failures,
 	(#None) = std/options,
 	std/pools,
+	(#Error, #Ok) = std/results,
 	std/states,
 	std/tasks,
 	std/testing,
@@ -17,6 +19,8 @@
 	one_that_is_free_is_used_again,
 	no_more_than_the_size_are_made,
 	who_waits_too_long_is_told,
+	each_waits_as_long_as_the_others,
+	a_clock_that_fails_fails_who_waits,
 	one_that_does_not_work_is_replaced,
 	one_that_cannot_be_made_is_a_failure,
 	all_are_closed_at_the_end,
@@ -78,6 +82,30 @@ who_waits_too_long_is_told = () {
 		})
 		pool.use((_) { () })
 	}, size = 1, patience = time.milliseconds(10))
+}
+
+each_waits_as_long_as_the_others = () {
+	pools.run(() { 1 }, (_) { () }, (pool) {
+		answers = tasks.map(arrays.of(0, 1, 4, 8, 30), (after : Int) <- (clock : #Clock) {
+			clock.sleep(after)
+			came = clock.ticks()
+			catch(() { pool.use((_) { clock.sleep(@if(after == 0, 13, 1)) }) }) |> (#Ok(_)) { "used" } & (#Error(_)) {
+				"refused after " <> show(clock.ticks() - came)
+			}
+		}, limit = 5)
+		// The one of 4 has its turn at 13, and that of 8 at 14.
+		testing.equal(answers, arrays.of("used", "refused after 10", "used", "used", "used"))
+	}, size = 1, patience = time.milliseconds(10))
+}
+
+a_clock_that_fails_fails_who_waits = () <- (clock : #Clock) {
+	stopped = #Clock(..clock, sleep = (_ : Int) { panic("The clock has stopped.") })
+	pools.run(() { 1 }, (_) { () }, (pool) {
+		pool.use((_) {
+			testing.equal(testing.panics(() { catch(() { pool.use((_) { () }) }) }), "The clock has stopped.")
+		})
+		pool.use((_) { () })
+	}, size = 1) <- (stopped)
 }
 
 one_that_does_not_work_is_replaced = () {

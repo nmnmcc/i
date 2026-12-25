@@ -115,6 +115,11 @@ queues belong to all processors: `woken` for what a timer or the network has wok
 that mostly waits is not held up by those that compute; and `turns` for what has been preempted, which goes last. Every
 61st pick reverses that, so that nothing can be kept out.
 
+**Sleeping.** A thread that has found no work sleeps, and does not spin first. The threads of the .NET
+thread pool, which hand over what arrives from the network, do not spin either: `Runtime.Run` sets
+`System.Threading.ThreadPool.UnfairSemaphoreSpinLimit` to 0, unless the program has set it. An HTTP server that answers one
+connection then uses 52 µs of processor time for each request instead of 155, and answers 5% to 10% more of them.
+
 **Changing hands.** A thread that cannot go on hands its processor to another thread, and continues when it is given one
 again. This is the only mechanism for everything that follows.
 

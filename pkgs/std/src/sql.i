@@ -77,6 +77,7 @@
 	migrate,
 	from_json,
 	to_json,
+	record_of,
 	kind_of,
 )
 
@@ -373,7 +374,7 @@ query = (statement : String, ..values : Value) <- (db : #Sql) -> Array[#Map[Stri
 // any other schema reads the only column.
 all = [A](row : data.#Schema[A], statement : String, ..values : Value) <- (db : #Sql) -> Array[A] {
 	answer = db.run(statement, arrays.of(..values))
-	arrays.map(answer.rows, (found : Array[Value]) -> A { read(row, answer.columns, found) })
+	arrays.map(answer.rows, reader(row, answer.columns))
 }
 
 // The first row of a query, read as by 'all', if there is one.
@@ -394,7 +395,8 @@ each = [A, N](
 	..values : Value,
 ) <- (db : #Sql) {
 	db.stream(statement, arrays.of(..values), (part : #Answer) {
-		arrays.each(part.rows, (found : Array[Value]) { take(read(row, part.columns, found)) })
+		read = reader(row, part.columns)
+		arrays.each(part.rows, (found : Array[Value]) { take(read(found)) })
 	})
 }
 
@@ -518,12 +520,15 @@ from_json = (value : Json, shape : data.Shape) -> Value {
 	value |> (_ : #Null) -> Value { #Null() } & (given) -> Value { stored(given, kind_of(shape)) }
 }
 
-// The JSON that a schema of this shape reads from the value of a column.
-to_json = (value : Value, shape : data.Shape) -> Json {
-	value
-	|> (_ : #Null) -> Json { #Null() }
-	 & (moment : #Instant) -> Json { time.format(moment) }
-	 & (given) -> Json { loaded(given, kind_of(shape)) }
+// What makes the JSON that a schema of this shape reads from the values of a column.
+to_json = (shape : data.Shape) -> (Value) -> Json {
+	load = loaded(kind_of(shape))
+	(value : Value) -> Json {
+		value
+		|> (_ : #Null) -> Json { #Null() }
+		 & (moment : #Instant) -> Json { time.format(moment) }
+		 & (given) -> Json { load(given) }
+	}
 }
 
 stored = (value : Json, kind : Kind) -> Value {
@@ -549,14 +554,22 @@ instant = (text : String) -> Value {
 	@if(regex.is_match(text, "\\.[0-9]{4}"), text, { time.parse(text) |> (#Some(found)) { found } & (#None()) { text } })
 }
 
-loaded = (value : Int | Float | String | Bytes, kind : Kind) -> Json {
+loaded = (kind : Kind) -> (Int | Float | String | Bytes) -> Json {
 	kind
-	|> ("boolean") -> Json { value |> (number : Int) -> Json { number != 0 } & (other) -> Json { plain(other) } }
-	 & ("json") -> Json { value |> (text : String) -> Json { parsed(text) } & (other) -> Json { plain(other) } }
+	|> ("boolean") {
+		(value : Int | Float | String | Bytes) -> Json {
+			value |> (number : Int) -> Json { number != 0 } & (other) -> Json { plain(other) }
+		}
+	}
+	 & ("json") {
+		(value : Int | Float | String | Bytes) -> Json {
+			value |> (text : String) -> Json { parsed(text) } & (other) -> Json { plain(other) }
+		}
+	 }
 	 // A database gives the sum of integers as a decimal, which it writes as a text.
-	 & ("integer") -> Json { exact(value, strings.parse_int) }
-	 & ("float") -> Json { exact(value, strings.parse_float) }
-	 & (_) -> Json { plain(value) }
+	 & ("integer") { (value : Int | Float | String | Bytes) -> Json { exact(value, strings.parse_int) } }
+	 & ("float") { (value : Int | Float | String | Bytes) -> Json { exact(value, strings.parse_float) } }
+	 & (_) { plain }
 }
 
 exact = (value : Int | Float | String | Bytes, parse : (String) -> Option[Int | Float]) -> Json {
@@ -586,21 +599,41 @@ bare = (shape : data.Shape) -> data.Shape {
 	 & (_) -> data.Shape { shape }
 }
 
-// A row as the data that a schema reads.
-read = [A](row : data.#Schema[A], columns : Array[String], found : Array[Value]) <- (fail : #Fail[SqlError]) -> A {
+// What makes the JSON object of the values of these columns, which start at an index of a row. Every row has the same
+// names, so their map is made once, and a row only replaces what is in it.
+record_of = (columns : Array[(String, data.Shape)]) -> (Array[Value], Int) -> Json {
+	places = maps.of_array(arrays.map_indexed(columns, (index : Int, column : (String, data.Shape)) {
+		(column.0, (index = index, load = to_json(column.1)))
+	}))
+	(values : Array[Value], from : Int) -> Json {
+		maps.map_values(places, (place : (index = Int, load = (Value) -> Json)) -> Json {
+			place.load(arrays.at(values, from + place.index))
+		})
+	}
+}
+
+// What reads the rows that have these columns with a schema.
+reader = [A](row : data.#Schema[A], columns : Array[String]) -> (Array[Value]) <- (#Fail[SqlError]) -> A {
 	document = bare(row.shape)
-		|> (data.#Object(members)) -> Json {
-			maps.of_array(arrays.map_indexed(columns, (index : Int, name : String) -> (String, Json) {
-				(name, to_json(arrays.at(found, index), member(members, name)))
-			}))
+		|> (data.#Object(members)) -> (Array[Value]) -> Json {
+			record = record_of(arrays.map(columns, (name : String) { (name, member(members, name)) }))
+			(found : Array[Value]) -> Json { record(found, 0) }
 		}
-		 & (data.#Tuple(items)) -> Json {
-			arrays.map_indexed(found, (index : Int, value : Value) -> Json {
-				to_json(value, arrays.get(items, index) |> (#Some(item)) { item } & (#None()) { data.#Anything() })
-			})
+		 & (data.#Tuple(items)) -> (Array[Value]) -> Json {
+			loads = arrays.map(items, to_json)
+			(found : Array[Value]) -> Json {
+				arrays.map_indexed(found, (index : Int, value : Value) -> Json {
+					arrays.get(loads, index) |> (#Some(load)) -> Json { load(value) } & (#None()) -> Json { to_json(data.#Anything())(value) }
+				})
+			}
 		 }
-		 & (other) -> Json { to_json(arrays.at(found, 0), other) }
-	data.validate(row, document) |> (#Ok(made)) { made } & (#Error(issues)) { fail.raise(#Mismatch(issues = issues)) }
+		 & (other) -> (Array[Value]) -> Json {
+			load = to_json(other)
+			(found : Array[Value]) -> Json { load(arrays.at(found, 0)) }
+		 }
+	(found : Array[Value]) <- (fail : #Fail[SqlError]) -> A {
+		data.validate(row, document(found)) |> (#Ok(made)) { made } & (#Error(issues)) { fail.raise(#Mismatch(issues = issues)) }
+	}
 }
 
 member = (members : Array[(String, data.Shape)], name : String) -> data.Shape {

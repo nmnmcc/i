@@ -394,7 +394,9 @@ let ``The tests run again after each change`` () =
             if line.StartsWith "Changed: " then read <- []
             read <- withoutTimes line :: read
     let change (name: string) (text: string) (expected: string list) =
-        File.WriteAllText(path $"src/{name}", text)
+        // A file that gets its name when it is complete is one change, and not one for each step of writing it.
+        File.WriteAllText(path "next", text)
+        File.Move(path "next", path $"src/{name}", true)
         let changed = "Changed: " + Path.Combine("src", name)
         expect [ changed ]
         expect expected

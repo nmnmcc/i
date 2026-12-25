@@ -224,15 +224,17 @@ under = (name : #Syntax, members : Array[(String, #Syntax)], all : (#Syntax) -> 
 }
 
 // A table: 'R' is a row as it is read, and 'N' is a new one, without the key that the database numbers. 'name' is what a
-// query calls it, and 'stored' what the database does. 'commons' has the subqueries that it consists of.
+// query calls it, and 'stored' what the database does. 'selection' has every column, and 'commons' the subqueries that it
+// consists of.
 #Table = [R, N](
-	name    = String,
-	stored  = String,
-	key     = String,
-	columns = Array[(String, data.Shape)],
-	row     = data.#Schema[R],
-	new     = data.#Schema[N],
-	commons = Array[(String, #Fragment)],
+	name      = String,
+	stored    = String,
+	key       = String,
+	columns   = Array[(String, data.Shape)],
+	row       = data.#Schema[R],
+	new       = data.#Schema[N],
+	selection = #Selection[R],
+	commons   = Array[(String, #Fragment)],
 )
 
 // SQL with the values of its parameters, which are written '?'.
@@ -254,13 +256,17 @@ define = [R, N](
 	row    : data.#Schema[R],
 	new    : data.#Schema[N],
 ) -> #Table[R, N] {
+	columns = members_of(row.shape)
 	#Table(
 		name    = name,
 		stored  = stored,
 		key     = key,
-		columns = members_of(row.shape),
+		columns = columns,
 		row     = row,
 		new     = new,
+		selection = record(row, arrays.map(columns, (member : (String, data.Shape)) -> (String, #Fragment) {
+			(member.0, plain(reference(name, member.0)))
+		})),
 		commons = arrays.of(),
 	)
 }
@@ -411,10 +417,10 @@ some =
 present = [A](schema : data.#Schema[Option[A]]) -> data.#Schema[A] {
 	data.#Schema(
 		shape = filled(schema.shape),
-		read = (document : Json, path : String) {
-			schema.read(document, path)
+		read = (document : Json) {
+			schema.read(document)
 			|> (#Ok(#Some(value))) { #Ok(value) }
-			 & (#Ok(#None())) { #Error(arrays.of(data.#Issue(path = path, message = "Expected a value, but found null."))) }
+			 & (#Ok(#None())) { #Error(arrays.of(data.#Issue(path = "$", message = "Expected a value, but found null."))) }
 			 & (#Error(issues)) { #Error(issues) }
 		},
 		write = (value : A) -> Json { schema.write(#Some(value)) },
@@ -479,8 +485,9 @@ desc = [A](given : Operand[A]) -> #Order { #Order(sql = given.sql, direction = "
 
 // ---- Queries ----
 
-// What a query takes from each row, and how that is read from the values of its columns.
-#Selection = [A](columns = Array[#Fragment], read = (Array[Value]) <- (#Fail[SqlError]) -> A)
+// What a query takes from each row. 'read' receives the values of a row, and the index of the first that this selection
+// has to read.
+#Selection = [A](columns = Array[#Fragment], read = (Array[Value], Int) <- (#Fail[SqlError]) -> A)
 
 // A query whose rows are values of 'A'. The functions below refine it, and 'all', 'first', 'count', 'each', 'update', and
 // 'delete' run it.
@@ -503,7 +510,7 @@ desc = [A](given : Operand[A]) -> #Order { #Order(sql = given.sql, direction = "
 // Every row of a table.
 from = [R, N](table : #Table[R, N]) -> #Query[R] {
 	#Query(
-		selection  = whole(table),
+		selection  = table.selection,
 		source     = sourced(table),
 		commons    = table.commons,
 		conditions = arrays.of(),
@@ -561,13 +568,13 @@ locked = [A](
 
 // Each row of the query with each row of the table for which the condition holds.
 join = [A, R, N](query : #Query[A], table : #Table[R, N], on : Operand[Bool]) -> #Query[(A, R)] {
-	with_table(query, table, on, " join ", pair(query.selection, whole(table)))
+	with_table(query, table, on, " join ", pair(query.selection, table.selection))
 }
 
 // As 'join', but a row of the query for which there is no row of the table is kept, with '#None'. A selection of single
 // columns of the table takes them with 'optional', since they are NULL in such a row.
 left_join = [A, R, N](query : #Query[A], table : #Table[R, N], on : Operand[Bool]) -> #Query[(A, Option[R])] {
-	with_table(query, table, on, " left join ", pair(query.selection, optional(whole(table))))
+	with_table(query, table, on, " left join ", pair(query.selection, optional(table.selection)))
 }
 
 with_table = [A, B, R, N](
@@ -637,30 +644,21 @@ single = [A](query : #Query[A], operation : String) -> #Query[A] {
 
 // One column, to select.
 only = [A](given : Operand[A]) -> #Selection[A] {
+	load = sql.to_json(given.schema.shape)
 	#Selection(
 		columns = arrays.of(given.sql),
-		read = (values : Array[Value]) -> A {
-			checked(given.schema, sql.to_json(arrays.at(values, 0), given.schema.shape))
-		},
+		read    = (values : Array[Value], from : Int) -> A { checked(given.schema, load(arrays.at(values, from))) },
 	)
 }
 
 // Every column of a table.
-whole = [R, N](table : #Table[R, N]) -> #Selection[R] {
-	record(table.row, arrays.map(table.columns, (member : (String, data.Shape)) -> (String, #Fragment) {
-		(member.0, plain(reference(table.name, member.0)))
-	}))
-}
+whole = [R, N](table : #Table[R, N]) -> #Selection[R] { table.selection }
 
 record = [R](row : data.#Schema[R], columns : Array[(String, #Fragment)]) -> #Selection[R] {
-	members = members_of(row.shape)
+	document = sql.record_of(members_of(row.shape))
 	#Selection(
 		columns = arrays.map(columns, (column : (String, #Fragment)) -> #Fragment { column.1 }),
-		read = (values : Array[Value]) -> R {
-			checked(row, maps.of_array(arrays.map_indexed(members, (index : Int, member : (String, data.Shape)) -> (String, Json) {
-				(member.0, sql.to_json(arrays.at(values, index), member.1))
-			})))
-		},
+		read    = (values : Array[Value], from : Int) -> R { checked(row, document(values, from)) },
 	)
 }
 
@@ -669,20 +667,22 @@ pair = [A, B](first : #Selection[A], second : #Selection[B]) -> #Selection[(A, B
 	before = arrays.length(first.columns)
 	#Selection(
 		columns = arrays.append(first.columns, second.columns),
-		read = (values : Array[Value]) -> (A, B) {
-			(first.read(arrays.take(values, before)), second.read(arrays.skip(values, before)))
+		read = (values : Array[Value], from : Int) -> (A, B) {
+			(first.read(values, from), second.read(values, from + before))
 		},
 	)
 }
 
 // A selection that is '#None' where all its columns are NULL, as those of a row that a left join did not find are.
 optional = [A](selection : #Selection[A]) -> #Selection[Option[A]] {
+	count = arrays.length(selection.columns)
 	#Selection(
 		columns = selection.columns,
-		read = (values : Array[Value]) -> Option[A] {
-			arrays.forall(values, (value : Value) -> Bool { value |> (_ : #Null) { #True() } & (_) { #False() } })
-			|> (#True()) { #None() }
-			 & (#False()) { #Some(selection.read(values)) }
+		read = (values : Array[Value], from : Int) -> Option[A] {
+			is_empty = arrays.forall(arrays.range(from, from + count), (index : Int) -> Bool {
+				arrays.at(values, index) |> (_ : #Null) { #True() } & (_) { #False() }
+			})
+			@if(is_empty, #None(), #Some(selection.read(values, from)))
 		},
 	)
 }
@@ -694,7 +694,7 @@ select = [A, B](query : #Query[A], selection : #Selection[B]) -> #Query[B] {
 
 // The rows of the query.
 all = [A](query : #Query[A]) -> Array[A] {
-	arrays.map(answered(statement(query)).rows, (found : Array[Value]) -> A { query.selection.read(found) })
+	arrays.map(answered(statement(query)).rows, (found : Array[Value]) -> A { query.selection.read(found, 0) })
 }
 
 // The first row of the query, if there is one.
@@ -717,7 +717,7 @@ count = [A](query : #Query[A]) -> Int {
 each = [A, N](query : #Query[A], take : (A) <- (..N) -> ()) <- (db : #Sql) {
 	made = statement(query)
 	db.stream(made.text, made.values, (part : sql.#Answer) {
-		arrays.each(part.rows, (found : Array[Value]) { take(query.selection.read(found)) })
+		arrays.each(part.rows, (found : Array[Value]) { take(query.selection.read(found, 0)) })
 	})
 }
 
@@ -1008,7 +1008,7 @@ changed_table = [A](query : #Query[A], operation : String) {
 
 returned = [A](made : #Fragment, selection : #Selection[A]) -> Array[A] {
 	answer = answered(glued(arrays.of(made, plain(" returning "), glued(selection.columns, ", ")), ""))
-	arrays.map(answer.rows, (found : Array[Value]) -> A { selection.read(found) })
+	arrays.map(answer.rows, (found : Array[Value]) -> A { selection.read(found, 0) })
 }
 
 // Every column of a table that a statement calls as the database does.

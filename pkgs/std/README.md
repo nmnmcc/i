@@ -465,6 +465,7 @@ the statements that all of them have to answer in the same way.
 | [`api`](src/api.i) | interfaces described once: server, client, OpenAPI | `api.get`, `api.router` |
 | [`sql`](src/sql.i) | databases: statements, rows, transactions, migrations, and what a driver provides | `sql.all`, `#Sql`, `SqlError` |
 | [`sqlite`](src/sqlite.i) | the driver of SQLite | `sqlite.open`, `sqlite.memory` |
+| [`drivers`](src/drivers.i) | what the driver of a database has to do, as steps of a test | `drivers.verify` |
 | [`orm`](src/orm.i) | tables with typed columns, and queries over them | `@orm.table`, `orm.from` |
 | [`math`](src/math.i) | numbers and bits | `math.sqrt` |
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |

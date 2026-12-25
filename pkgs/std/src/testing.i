@@ -450,12 +450,12 @@ replayed = (choices : Array[Int], skip : (String) -> Never) -> #Random {
 }
 
 // The simplest failure that is reached by leaving choices out and by making them less, one step after another. It stops
-// after 2,000 runs or 5 seconds.
+// after 2,000 runs or 20 seconds.
 simplest = [N](first : Trial, try : (Array[Int]) <- (..N) -> Trial) <- (test : #Test) -> Trial {
 	start = test.world.clock.ticks()
 	cell((best = first, tried = 0), (search : () -> (best = Trial, tried = Int), _, update) {
 		choices = () { search().best.choices }
-		ended = () { search().tried >= 2000 || test.world.clock.ticks() - start > 5000 }
+		ended = () { search().tried >= 2000 || test.world.clock.ticks() - start > 20000 }
 		// Whether these choices also fail, and are simpler, so that the search goes on from them.
 		better = (changed : Array[Int]) -> Bool {
 			next = try(changed)
