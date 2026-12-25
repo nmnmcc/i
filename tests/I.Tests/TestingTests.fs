@@ -49,6 +49,7 @@ let private tried (use': string -> unit) =
 	is_skipped,
 	has_steps,
 	starts_a_task_that_panics,
+	has_a_property,
 )
 
 --- C#
@@ -88,6 +89,10 @@ starts_a_task_that_panics = () {
 	_ = tasks.start(() { panic("in the background") })
 	clock.sleep(1000)
 }
+
+has_a_property = () {
+	testing.property(schema.int, (n) { testing.check(n < 10, "It is not less than 10.") })
+}
 """
         use' directory.FullName
     finally
@@ -115,16 +120,16 @@ let ``The command reports every way in which a test can end`` () =
             $"""passed tried/parts_test/passes
 failed tried/parts_test/writes_and_fails
     Expected 2, but got 1.
-    at {source}(27,15)
+    at {source}(28,15)
     It wrote:
         a line
 failed tried/parts_test/panics
     Index 7 is out of range.
-    at {source}(33,38)
+    at {source}(34,38)
 failed tried/parts_test/does_not_expect_a_failure
     #Broken(name = "gear")
     at {Path.Combine("src", "parts.i")}(9,18)
-    at {source}(35,52)
+    at {source}(36,52)
 failed tried/parts_test/waits_for_nobody
     Every task waits for another one, so none of them can go on.
 failed tried/parts_test/waits_for_nobody_in_a_cleanup
@@ -142,12 +147,18 @@ failed tried/parts_test/has_steps
 passed tried/parts_test/has_steps/1
 failed tried/parts_test/has_steps/2
     It is two.
-    at {source}(50,70)
+    at {source}(51,70)
 passed tried/parts_test/has_steps/3
 failed tried/parts_test/starts_a_task_that_panics
     in the background
-    at {source}(53,28)
-3 passed, 11 failed, 1 skipped
+    at {source}(54,28)
+failed tried/parts_test/has_a_property
+    It is not less than 10.
+    at {source}(59,50)
+    at {source}(59,18)
+    It wrote:
+        With 10
+3 passed, 12 failed, 1 skipped
 """
         Assert.Equal(expected.ReplaceLineEndings "\n", withoutTimes output)
         // What was built is not built again, and the other commands do not see the tests.
@@ -156,6 +167,11 @@ failed tried/parts_test/starts_a_task_that_panics
         let code, output, errors = command directory [ "--filter"; "nothing"; "." ]
         Assert.Equal((0, "0 passed\n"), (code, withoutTimes output))
         Assert.Equal("No test has a name that contains 'nothing'.\n", errors)
+        // Every value with which a property fails leads to the simplest one.
+        for seed in [ "7"; "-3" ] do
+            let code, output, _ = command directory [ "--filter"; "property"; "--seed"; seed ]
+            Assert.Equal(1, code)
+            Assert.Contains("With 10\n", output)
         let code, output, _ = command directory [ "--filter"; "has_steps"; "--json" ]
         Assert.Equal(1, code)
         let lines = [ for line in output.TrimEnd().Split '\n' -> JsonDocument.Parse(line).RootElement ]

@@ -64,6 +64,7 @@ type private TestArguments =
     | [<AltCommandLine("-v"); Unique>] Verbose
     | [<Unique>] Json
     | [<Unique>] Timeout of seconds: int
+    | [<Unique>] Seed of number: int64
     | [<AltCommandLine("-r")>] Reference of assembly: string
     | [<AltCommandLine("-l")>] Language of assembly: string
     | [<Unique>] Release
@@ -77,6 +78,7 @@ type private TestArguments =
             | Verbose -> "Also report the tests that pass, and those that are skipped."
             | Json -> "Report each test as a line of JSON, for a program that reads the report."
             | Timeout _ -> "How long a test can run. The default is 60 seconds."
+            | Seed _ -> "Give the tests other random numbers than usual, so that a property is tried with other values."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
             | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
             | Release -> "Optimize the program. Runtime errors then name fewer places."
@@ -163,6 +165,9 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
                   | None -> ()
                   match a.TryGetResult <@ TestArguments.Timeout @> with
                   | Some seconds -> $"--timeout={seconds}"
+                  | None -> ()
+                  match a.TryGetResult <@ TestArguments.Seed @> with
+                  | Some number -> $"--seed={number}"
                   | None -> ()
                   if a.Contains <@ TestArguments.Verbose @> then "--verbose"
                   if a.Contains <@ TestArguments.Json @> then "--json" ])

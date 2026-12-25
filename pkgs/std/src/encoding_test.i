@@ -6,6 +6,7 @@
 	std/bytes,
 	std/encoding,
 	(#None, #Some) = std/options,
+	std/schema,
 	std/strings,
 	std/testing,
 )
@@ -17,6 +18,7 @@
 	hexadecimal,
 	percent_encoding,
 	html,
+	what_is_encoded_is_decoded,
 )
 
 // The bytes 255 and 254, which are not text.
@@ -65,4 +67,16 @@ percent_encoding = () {
 
 html = () {
 	testing.equal(encoding.to_html("<a href=\"x\">Tom & Jerry's</a>"), "&lt;a href=&quot;x&quot;&gt;Tom &amp; Jerry&#39;s&lt;/a&gt;")
+}
+
+what_is_encoded_is_decoded = () {
+	testing.property(schema.bytes, (value) {
+		testing.equal(encoding.from_base64(encoding.to_base64(value)), #Some(value))
+		testing.equal(encoding.from_base64_url(encoding.to_base64_url(value)), #Some(value))
+		testing.equal(encoding.from_hex(encoding.to_hex(value)), #Some(value))
+	})
+	testing.property(schema.string, (text) {
+		testing.equal(encoding.from_utf8(encoding.to_utf8(text)), #Some(text))
+		testing.equal(encoding.from_url(encoding.to_url(text)), #Some(text))
+	})
 }

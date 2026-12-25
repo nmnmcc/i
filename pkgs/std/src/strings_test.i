@@ -3,8 +3,11 @@
 
 (
 	std/arrays,
+	(show) = std/core,
 	std/math,
 	(#None, #Some) = std/options,
+	std/random,
+	std/schema,
 	std/strings,
 	std/testing,
 )
@@ -21,6 +24,8 @@
 	numbers_are_read,
 	numbers_are_written,
 	characters_have_kinds,
+	texts_follow_their_laws,
+	numbers_are_read_as_they_are_shown,
 )
 
 characters_are_code_units = () {
@@ -124,4 +129,23 @@ characters_have_kinds = () {
 	testing.equal((strings.is_digit("7"), strings.is_digit("x"), strings.is_digit("77")), (#True(), #False(), #False()))
 	testing.equal((strings.is_letter("é"), strings.is_letter("7")), (#True(), #False()))
 	testing.equal((strings.is_whitespace("\t"), strings.is_whitespace("")), (#True(), #False()))
+}
+
+texts_follow_their_laws = () {
+	testing.property(@schema.of((schema.string, schema.string |> schema.max_length(2))), ((text, part)) {
+		testing.equal(strings.from_codes(strings.codes(text)), text)
+		testing.equal(strings.concat(strings.chars(text)), text)
+		at = random.int(-2, strings.length(text) + 3)
+		testing.equal(strings.take(text, at) <> strings.skip(text, at), text)
+		testing.equal(strings.join(strings.split(text, "a"), "a"), text)
+		testing.equal(strings.contains(text, part), strings.index_of(text, part) != #None())
+		testing.check(strings.starts_with(part <> text, part) && strings.ends_with(text <> part, part), "It is there.")
+		testing.equal(strings.trim(text), strings.trim_end(strings.trim_start(text)))
+		strings.index_of(text, part) |> (#Some(index)) { testing.check(strings.starts_with(strings.skip(text, index), part), "") } & (#None()) { () }
+	})
+}
+
+numbers_are_read_as_they_are_shown = () {
+	testing.property(schema.int, (n) { testing.equal(strings.parse_int(show(n)), #Some(n)) })
+	testing.property(schema.float, (x) { testing.equal(strings.parse_float(show(x)), #Some(x)) })
 }

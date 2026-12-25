@@ -9,6 +9,7 @@
 	std/maps,
 	std/math,
 	(#None, #Some) = std/options,
+	std/schema,
 	std/testing,
 )
 
@@ -19,6 +20,7 @@
 	bytes_are_found,
 	bytes_are_equal_by_what_they_hold,
 	bytes_have_an_order,
+	bytes_are_like_an_array,
 )
 
 word = encoding.to_utf8("hello, hello")
@@ -66,4 +68,14 @@ bytes_have_an_order = () {
 	testing.equal((compare(bytes.take(word, 4), bytes.take(word, 5)), compare(encoding.to_utf8("b"), word)), (-1, -1))
 	ages = maps.of_array(arrays.of((encoding.to_utf8("b"), 2), (encoding.to_utf8("a"), 1)))
 	testing.equal(maps.values(ages), arrays.of(1, 2))
+}
+
+bytes_are_like_an_array = () {
+	testing.property(@schema.of((schema.bytes, schema.bytes)), ((a, b)) {
+		testing.equal(bytes.of_array(bytes.to_array(a)), a)
+		testing.equal(bytes.to_array(bytes.concat(arrays.of(a, b))), arrays.append(bytes.to_array(a), bytes.to_array(b)))
+		testing.equal(compare(a, b), compare(bytes.to_array(a), bytes.to_array(b)))
+		at = bytes.length(a)
+		testing.equal((bytes.take(bytes.concat(arrays.of(a, b)), at), bytes.skip(bytes.concat(arrays.of(a, b)), at)), (a, b))
+	})
 }

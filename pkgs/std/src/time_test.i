@@ -22,6 +22,7 @@
 	a_duration_is_described,
 	instants_are_json,
 	sleeping_takes_the_time_of_the_clock,
+	every_instant_has_a_text_and_a_calendar,
 )
 
 at = (text : String) -> time.#Instant { options.get(time.parse(text)) }
@@ -109,4 +110,13 @@ sleeping_takes_the_time_of_the_clock = () {
 	testing.equal(time.elapsed_since(start), time.days(400))
 	time.sleep(time.days(-1))
 	testing.equal(time.elapsed_since(start), time.days(400))
+}
+
+every_instant_has_a_text_and_a_calendar = () {
+	testing.property(time.schema, (moment) {
+		testing.equal(time.parse(time.format(moment)), #Some(moment))
+		date = time.calendar(moment)
+		again = time.instant(date.year, month = date.month, day = date.day, hour = date.hour, minute = date.minute, second = date.second, millisecond = date.millisecond)
+		testing.equal(again, #Some(moment))
+	})
 }

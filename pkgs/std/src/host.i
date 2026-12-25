@@ -303,7 +303,14 @@ public static async Task Pause(long milliseconds)
     if (milliseconds > 0) await Task.Delay(TimeSpan.FromMilliseconds(milliseconds), Fiber.Cancellation);
 }
 
-public static long RandomBits() => global::System.Random.Shared.NextInt64(long.MinValue, long.MaxValue);
+// The bound has 64 bits without a sign, and 0 stands for 2 to the power of 64.
+public static long RandomBelow(long bound)
+{
+    var source = global::System.Random.Shared;
+    if (bound > 0) return source.NextInt64(bound);
+    var bits = (source.NextInt64(1L << 32) << 32) | source.NextInt64(1L << 32);
+    return bound == 0 ? bits : (long)Math.BigMul((ulong)bits, (ulong)bound, out _);
+}
 
 public static string[] CommandLine() => global::I.Runtime.Runtime.Arguments;
 
@@ -371,7 +378,7 @@ run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Netw
 		ticks = () -> Int { monotonic() },
 		sleep = (milliseconds : Int) { pause(milliseconds) },
 	)
-	random = #Random(next = () -> Int { random_bits() })
+	random = #Random(below = random_below)
 	process = #Process(
 		arguments = () -> Array[String] { command_line() },
 		variable = (name : String) -> Option[String] {

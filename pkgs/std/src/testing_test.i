@@ -11,7 +11,9 @@
 	std/log,
 	std/process,
 	std/random,
+	std/schema,
 	std/scopes,
+	std/states,
 	std/testing,
 	std/time,
 )
@@ -25,6 +27,10 @@
 	time_passes_only_while_everything_waits,
 	what_is_deferred_runs_when_the_test_ends,
 	the_real_world_is_in_reach,
+	a_property_finds_the_simplest_failure,
+	a_property_holds_for_every_value,
+	a_property_leaves_out_what_the_test_skips,
+	a_property_that_fails_once_is_reported,
 )
 
 an_assertion_says_what_it_expected = () {
@@ -65,7 +71,6 @@ steps_share_what_the_test_made = () {
 each_test_has_a_world_of_its_own = () {
 	testing.equal(files.list("."), arrays.of())
 	testing.equal(process.arguments(), arrays.of())
-	testing.equal(random.int(0, 1000), random.seeded(0, () { random.int(0, 1000) }))
 	console.print("shown only if the test fails")
 	log.warn("this as well")
 }
@@ -83,4 +88,65 @@ what_is_deferred_runs_when_the_test_ends = () {
 the_real_world_is_in_reach = () {
 	now = testing.real(() { clock.now() })
 	testing.check(now > clock.now(), "The computer has the wrong time.")
+}
+
+// What a test writes that fails for a value.
+simplest = [A, E](described : schema.#Schema[A], body : (A) <- (testing.#Test, random.#Random, #Fail[E]) -> ()) <- (_ : testing.#Test, _ : random.#Random) -> String {
+	console.capture("", () { random.seeded(0, () { testing.raises(() { testing.property(described, body) }) }) }).output
+}
+
+numbers = schema.array(schema.int)
+
+a_property_finds_the_simplest_failure = () {
+	testing.equal(simplest(schema.int, (n) { testing.check(n < 1000, "") }), "With 1000\n")
+	testing.equal(simplest(schema.int, (n) { testing.check(n >= 0, "") }), "With -1\n")
+	testing.equal(simplest(numbers, (xs) { testing.equal(arrays.sort(xs), xs) }), "With arrays.of(1, 0)\n")
+	testing.equal(simplest(numbers, (xs) { testing.check(arrays.length(xs) < 3, "") }), "With arrays.of(0, 0, 0)\n")
+	testing.equal(simplest(schema.string, (text) { testing.not_equal(text, text <> "") }), "With \"\"\n")
+	record = @schema.of((name = schema.string, sizes = numbers))
+	testing.equal(simplest(record, (one) { testing.check(arrays.sum(one.sizes) < 7, "") }), "With (name = \"\", sizes = arrays.of(7))\n")
+	// The choices of the body are made simpler as well.
+	kept = console.capture("", () {
+		testing.raises(() {
+			testing.property(numbers, (xs) {
+				index = random.int(0, 100)
+				console.print("index " <> show(index))
+				testing.check(index < 50 || arrays.is_empty(xs), "")
+			})
+		})
+	})
+	testing.equal(kept.output, "With arrays.of(0)\nindex 50\n")
+	kept_panic = console.capture("", () { testing.panics(() { testing.property(schema.int, (n) { testing.equal(arrays.at(arrays.of(0), n), 0) }) }) })
+	testing.equal((kept_panic.value, kept_panic.output), ("Index 1 is out of range.", "With 1\n"))
+}
+
+a_property_holds_for_every_value = () {
+	count = [A](described : schema.#Schema[A], runs : Int) -> Int {
+		states.run(0, () <- (count : states.#State[Int]) {
+			testing.property(described, (_) {
+				_ = count.update((n) { n + 1 })
+				()
+			}, runs = runs)
+		}).1
+	}
+	testing.equal((count(schema.int, 100), count(numbers, 7)), (100, 7))
+}
+
+a_property_leaves_out_what_the_test_skips = () {
+	testing.property(schema.int, (n) {
+		n % 2 == 0 |> (#True()) { () } & (#False()) { testing.skip("It is odd.") }
+		testing.not_equal(n % 2, 1)
+	})
+}
+
+// Whether it fails depends on something else than the value.
+a_property_that_fails_once_is_reported = () {
+	(message, _) = states.run(0, () <- (count : states.#State[Int]) {
+		testing.raises(() {
+			testing.property(schema.bool, (_) {
+				count.update((n) { n + 1 }) == 5 |> (#True()) { testing.fail("now") } & (#False()) { () }
+			})
+		})
+	})
+	testing.equal(message, "It failed for this value, but not when it was repeated: now")
 }

@@ -22,12 +22,13 @@ let private modules =
 /// it.
 let everyExport () =
     // The prelude only imports, and 'host' runs 'main', so the program reaches it that way.
+    let imported (name: string) = "m_" + name.Replace('/', '_')
     let library = modules |> List.filter (fun (name, _) -> name <> "prelude" && name <> "host")
-    let imports = [ for name, _ in library -> $"m_{name} = std/{name}" ] |> String.concat ",\n\t"
+    let imports = [ for name, _ in library -> $"{imported name} = std/{name}" ] |> String.concat ",\n\t"
     let references =
         [ for name, exports in library do
               for export in exports do
-                  if Char.IsAsciiLetterLower export.Name[0] then yield $"\t_ = m_{name}.{export.Name}" ]
+                  if Char.IsAsciiLetterLower export.Name[0] then yield $"\t_ = {imported name}.{export.Name}" ]
     let body = String.concat "\n" references
     $"(\n\t{imports},\n)\n\nreferences = () {{\n{body}\n\t()\n}}\n\nmain = () {{ print(\"\") }}\n"
 

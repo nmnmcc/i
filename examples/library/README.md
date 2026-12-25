@@ -16,7 +16,8 @@ endpoint.
   failure of the database stops the request: `sql.or_panic` removes it from the failures of a handler and keeps the
   others.
 - **Tests.** [`lending_test`](src/lending_test.i) checks what the library does without its HTTP interface. Each test
-  has a database in memory and a clock of its own, on which two weeks pass at once.
+  has a database in memory and a clock of its own, on which two weeks pass at once. One of them tries histories that
+  nobody wrote: `testing.property` makes them from a schema, and compares the library with a map of who has which book.
 - **Time as a service.** The overdue books are found twenty days later without waiting, with `clock.virtual`.
 
 ## Modules

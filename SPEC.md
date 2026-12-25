@@ -903,9 +903,9 @@ in the order of the modules by their paths, and of the exports in each.
 - A test has **failed** when it raises a failure (Section 5.5) or panics (Section 5.3), or when a step of it has. The
   other tests MUST run in either case. The exit status is 1 if a test has failed, and otherwise 0.
 - Tests run at the same time, and MUST be reported in their order. Their services are not shared: `#Clock` is a
-  virtual clock (Section 5.6) that starts with the year 2000, `#Random` gives the same numbers in every run, `#Files`
-  has no files, `#Process` has no arguments and no variables, and what a test writes to `#Console` and `#Log` is shown
-  if it fails.
+  virtual clock (Section 5.6) that starts with the year 2000, `#Random` gives the same numbers in every run unless
+  other ones are asked for, `#Files` has no files, `#Process` has no arguments and no variables, and what a test writes
+  to `#Console` and `#Log` is shown if it fails.
 - `real(body)` calls `body` with the services that `main` receives.
 
 ## 6.  Interoperation with .NET

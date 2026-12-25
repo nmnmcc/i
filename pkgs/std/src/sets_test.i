@@ -3,6 +3,7 @@
 
 (
 	std/arrays,
+	std/schema,
 	std/sets,
 	std/testing,
 )
@@ -12,6 +13,7 @@
 	a_set_does_not_change,
 	sets_are_combined,
 	elements_are_visited_in_order,
+	sets_follow_their_laws,
 )
 
 low = sets.of_array(arrays.of(3, 1, 2, 3))
@@ -45,4 +47,17 @@ sets_are_combined = () {
 elements_are_visited_in_order = () {
 	testing.equal(sets.fold(low, "", (text, n) { text <> arrays.at(arrays.of("-", "a", "b", "c"), n) }), "abc")
 	testing.equal(sets.to_array(sets.filter(low, (n) { n != 2 })), arrays.of(1, 3))
+}
+
+numbers = schema.array(schema.int |> schema.minimum(0) |> schema.maximum(20))
+
+sets_follow_their_laws = () {
+	testing.property(@schema.of((numbers, numbers)), ((first, second)) {
+		(a, b) = (sets.of_array(first), sets.of_array(second))
+		testing.equal(sets.to_array(a), arrays.sort(arrays.distinct(first)))
+		testing.equal(sets.union(a, b), sets.of_array(arrays.append(first, second)))
+		testing.equal(sets.union(sets.difference(a, b), sets.intersect(a, b)), a)
+		testing.equal(sets.is_subset(a, b), sets.is_empty(sets.difference(a, b)))
+		testing.equal(sets.intersect(a, b), sets.intersect(b, a))
+	})
 }

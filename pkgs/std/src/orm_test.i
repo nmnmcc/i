@@ -27,6 +27,7 @@
 	a_table_is_checked_against_the_database,
 	names_are_quoted,
 	a_mistake_in_a_program_is_a_panic,
+	every_row_comes_back_as_it_was,
 )
 
 books = @orm.table(
@@ -325,5 +326,33 @@ a_mistake_in_a_program_is_a_panic = () {
 			testing.panics(() { orm.definition(authors.all, orm.unique(books.title)) }),
 			"orm: the constraint on 'book.title' is not of the table 'author'.",
 		)
+	})
+}
+
+kept = @orm.table(
+	"kept",
+	(
+		number = schema.int,
+		ratio  = schema.float,
+		flag   = schema.bool,
+		text   = schema.string,
+		data   = schema.bytes,
+		note   = schema.optional(schema.string),
+		list   = schema.array(schema.optional(schema.int)),
+		any    = schema.anything,
+	),
+	key = "id",
+)
+
+every_row_comes_back_as_it_was = () {
+	sql.memory(() {
+		orm.create(kept.all)
+		testing.property(schema.array(kept.all.new), (rows) {
+			_ = orm.delete(orm.from(kept.all))
+			orm.insert_all(kept.all, rows)
+			found = orm.from(kept.all) |> orm.order_by(orm.asc(kept.id)) |> orm.all
+			testing.equal(arrays.map(found, (row) { (row.number, row.ratio, row.flag, row.text) }), arrays.map(rows, (row) { (row.number, row.ratio, row.flag, row.text) }))
+			testing.equal(arrays.map(found, (row) { (row.data, row.note, row.list, row.any) }), arrays.map(rows, (row) { (row.data, row.note, row.list, row.any) }))
+		})
 	})
 }

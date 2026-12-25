@@ -7,6 +7,8 @@
 	std/maps,
 	(#None, #Some) = std/options,
 	std/random,
+	std/schema,
+	std/sets,
 	std/testing,
 )
 
@@ -20,6 +22,7 @@
 	the_least_and_the_greatest_key_are_found,
 	every_order_of_changes_makes_the_same_map,
 	a_large_map_has_every_key,
+	a_map_is_like_pairs,
 )
 
 ages = maps.of_array(arrays.of(("bo", 7), ("al", 9), ("cy", 5)))
@@ -92,4 +95,22 @@ a_large_map_has_every_key = () {
 	testing.equal(maps.size(large), 20000)
 	testing.equal(maps.get(large, 19999), #Some(399960001))
 	testing.equal(maps.size(maps.filter(large, (key, _) { key % 2 == 0 })), 10000)
+}
+
+pairs = schema.array(@schema.of((schema.int |> schema.minimum(0) |> schema.maximum(20), schema.int)))
+
+// The pairs of an array, of which the last one with a key counts, say what a map has to do.
+a_map_is_like_pairs = () {
+	testing.property(pairs, (pairs) {
+		map = maps.of_array(pairs)
+		value = (key : Int) { arrays.find(arrays.reverse(pairs), ((other, _)) { other == key }) |> (#Some(pair)) { #Some(pair.1) } & (#None()) { #None() } }
+		keys = arrays.range(0, 21)
+		testing.equal(arrays.map(keys, (key) { maps.get(map, key) }), arrays.map(keys, value))
+		testing.equal(maps.keys(map), sets.to_array(sets.of_array(arrays.map(pairs, ((key, _)) { key }))))
+		testing.equal(maps.size(map), arrays.length(maps.to_array(map)))
+		key = random.int(0, 21)
+		without = maps.remove(map, key)
+		testing.equal((maps.get(without, key), maps.contains_key(without, key)), (#None(), #False()))
+		testing.equal(maps.insert(without, key, 7), maps.insert(map, key, 7))
+	})
 }

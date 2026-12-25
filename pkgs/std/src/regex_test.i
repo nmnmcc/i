@@ -5,6 +5,7 @@
 	std/arrays,
 	(#None, #Some) = std/options,
 	std/regex,
+	std/schema,
 	std/strings,
 	std/testing,
 )
@@ -19,6 +20,7 @@
 	matching_takes_time_in_proportion_to_the_text,
 	a_text_is_matched_as_it_is,
 	a_pattern_that_is_not_valid_panics,
+	an_escaped_text_matches_itself,
 )
 
 a_match_has_a_place_and_groups = () {
@@ -75,4 +77,11 @@ a_text_is_matched_as_it_is = () {
 
 a_pattern_that_is_not_valid_panics = () {
 	testing.equal(testing.panics(() { regex.is_match("a", "(a$") }), "Invalid pattern '(a$' at offset 3. Not enough )'s.")
+}
+
+an_escaped_text_matches_itself = () {
+	testing.property(schema.string, (text) {
+		testing.check(regex.is_match(text, "^" <> regex.escape(text) <> "$"), "It is that text.")
+		testing.equal(strings.join(arrays.map(regex.find_all(text, "[^ ]+| +"), (found) { found.text }), ""), text)
+	})
 }

@@ -651,6 +651,8 @@ affinity = (declaration : String) -> String {
 declared = (shape : data.Shape) -> String {
 	shape
 	|> (data.#Nullable(inner)) -> String { stored_as(inner) }
+	 // Any JSON, of which null is one.
+	 & (data.#Anything()) -> String { stored_as(shape) }
 	 & (data.#Noted(inner, data.#Default(value))) -> String { declared(inner) <> " default " <> literal(value, inner) }
 	 & (data.#Noted(inner, note)) -> String { @if(sql.is_binary(note), "blob not null", declared(inner)) }
 	 & (data.#Named(_, _, inner)) -> String { declared(inner) }

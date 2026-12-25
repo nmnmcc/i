@@ -6,6 +6,7 @@
 	(#Cons, #Nil, List) = std/lists,
 	std/math,
 	(#None, #Some) = std/options,
+	std/schema,
 	std/strings,
 	std/testing,
 )
@@ -20,6 +21,7 @@
 	parts_are_taken,
 	elements_are_sorted,
 	a_long_list_takes_no_stack,
+	lists_do_what_arrays_do,
 )
 
 numbers = lists.of_array(arrays.of(5, 3, 8))
@@ -93,4 +95,14 @@ a_long_list_takes_no_stack = () {
 	testing.equal(lists.sum(lists.map(long, (x) { x * 2 })), 39999800000)
 	testing.equal(lists.length(lists.of_array(lists.to_array(long))), 200000)
 	testing.equal(long, lists.range(0, 200000))
+}
+
+lists_do_what_arrays_do = () {
+	testing.property(schema.array(schema.int |> schema.minimum(-50) |> schema.maximum(50)), (xs) {
+		list = lists.of_array(xs)
+		testing.equal(lists.to_array(list), xs)
+		testing.equal(lists.to_array(lists.reverse(list)), arrays.reverse(xs))
+		testing.equal(lists.to_array(lists.sort(list)), arrays.sort(xs))
+		testing.equal((lists.length(list), lists.sum(list)), (arrays.length(xs), arrays.sum(xs)))
+	})
 }

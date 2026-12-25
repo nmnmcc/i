@@ -7,6 +7,7 @@
 	std/maps,
 	std/math,
 	(#None, #Some) = std/options,
+	std/schema,
 	std/strings,
 	std/testing,
 )
@@ -22,6 +23,7 @@
 	a_mistake_has_a_place,
 	half_of_a_surrogate_pair_is_no_text,
 	json_can_be_deep,
+	every_value_is_read_as_it_was_written,
 )
 
 json_is_read = () {
@@ -119,4 +121,11 @@ json_can_be_deep = () {
 	nested = (depth : Int) { strings.repeat("[", depth) <> strings.repeat("]", depth) }
 	testing.equal(json.stringify(json.parse(nested(512))), nested(512))
 	testing.equal(testing.raises(() { json.parse(nested(513)) }).line, 1)
+}
+
+every_value_is_read_as_it_was_written = () {
+	testing.property(schema.anything, (value) {
+		testing.equal(json.parse(json.stringify(value)), value)
+		testing.equal(json.parse(json.stringify(value, indent = "  ")), value)
+	})
 }

@@ -8,6 +8,8 @@
 	(raise) = std/failures,
 	std/math,
 	(#None, #Some) = std/options,
+	std/random,
+	std/schema,
 	std/strings,
 	std/testing,
 )
@@ -31,6 +33,8 @@
 	numbers_are_added,
 	extremes_are_found,
 	a_failure_in_a_function_is_raised,
+	arrays_follow_their_laws,
+	sorting_keeps_the_order_of_equals,
 )
 
 arrays_are_made = () {
@@ -200,4 +204,31 @@ a_failure_in_a_function_is_raised = () {
 		arrays.sort_with(arrays.of(2, 1, 3), (a, b) { a == 3 || b == 3 |> (#True()) { raise("three") } & (#False()) { compare(a, b) } })
 	})
 	testing.equal(stopped, "three")
+}
+
+numbers = schema.array(schema.int |> schema.minimum(-50) |> schema.maximum(50))
+
+arrays_follow_their_laws = () {
+	testing.property(numbers, (xs) {
+		sorted = arrays.sort(xs)
+		testing.check(arrays.forall(arrays.windows(sorted, 2), (pair) { arrays.at(pair, 0) <= arrays.at(pair, 1) }), "In order.")
+		testing.equal(arrays.sort(arrays.reverse(xs)), sorted)
+		testing.equal(arrays.reverse(sorted), arrays.sort_descending(xs))
+		testing.equal(arrays.reverse(arrays.reverse(xs)), xs)
+		testing.equal(arrays.concat(arrays.chunks(xs, 3)), xs)
+		testing.equal(arrays.unzip(arrays.zip(xs, sorted)), (xs, sorted))
+		at = random.int(-2, arrays.length(xs) + 3)
+		testing.equal(arrays.append(arrays.take(xs, at), arrays.skip(xs, at)), xs)
+		(even, odd) = arrays.partition(xs, (n) { n % 2 == 0 })
+		testing.equal(arrays.sort(arrays.append(even, odd)), sorted)
+		testing.equal(arrays.contains(xs, 7), arrays.exists(xs, (n) { n == 7 }))
+	})
+}
+
+// Of elements that are equal in the order, the one that was first stays first.
+sorting_keeps_the_order_of_equals = () {
+	testing.property(schema.array(schema.int |> schema.minimum(0) |> schema.maximum(3)), (keys) {
+		sorted = arrays.sort_by(arrays.indexed(keys), ((_, key)) { key })
+		testing.equal(sorted, arrays.sort_by(sorted, ((index, key)) { (key, index) }))
+	})
 }

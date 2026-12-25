@@ -13,6 +13,7 @@
 	only_one_of_many_gets_a_book,
 	what_does_not_exist_is_refused,
 	books_are_overdue_when_their_time_has_passed,
+	every_history_leaves_a_book_with_one_member,
 )
 
 // Runs 'body' with a library that has two books and two members.
@@ -70,6 +71,45 @@ books_are_overdue_when_their_time_has_passed = () {
 		testing.each(days, (row) {
 			time.sleep(time.between(time.now(), time.add(start, time.days(row.day))))
 			testing.equal(arrays.length(lending.overdue()), row.overdue)
+		})
+	})
+}
+
+#Lending = (book = Int, member = Int)
+#Return = (book = Int)
+
+// What the two members can do with the two books, in any order.
+history = () {
+	number = schema.int |> schema.minimum(1) |> schema.maximum(2)
+	schema.array(@schema.of(#Lending(book = number, member = number), #Return(book = number)))
+}
+
+// A map from each book that is lent to the name of its borrower says what the library has to do.
+every_history_leaves_a_book_with_one_member = () {
+	testing.property(history(), (steps) {
+		stocked(() {
+			borrowers = arrays.fold(steps, maps.empty(), (borrowers : #Map[Int, String], step) {
+				step
+				|> (#Lending(book, member)) {
+					lent = catch(() { lending.lend(book, member, 14) }) |> results.map((_) { () })
+					maps.get(borrowers, book)
+					|> (#Some(name)) {
+						testing.equal(lent, #Error(#Lent(book = book, to = name)))
+						borrowers
+					}
+					 & (#None()) {
+						testing.equal(lent, #Ok(()))
+						maps.insert(borrowers, book, arrays.at(arrays.of("Ada", "Grace"), member - 1))
+					 }
+				}
+				 & (#Return(book)) {
+					returned = catch(() { lending.give_back(book) })
+					testing.equal(returned, @if(maps.contains_key(borrowers, book), #Ok(()), #Error(#NotLent(book = book))))
+					maps.remove(borrowers, book)
+				 }
+			})
+			found = arrays.map(lending.catalog(), (book) { book.borrower })
+			testing.equal(found, arrays.of(maps.get(borrowers, 1), maps.get(borrowers, 2)))
 		})
 	})
 }

@@ -39,11 +39,14 @@
 	(#Cons, #Nil, List, to_array) = std/lists,
 	(#Log) = std/log,
 	(#Map) = std/maps,
+	std/math,
 	(#None, #Some, Option) = std/options,
 	(#Process) = std/process,
 	std/queues,
 	(#Random) = std/random,
 	(#Error, #Ok) = std/results,
+	std/samples,
+	(#Schema) = std/schema,
 	std/scopes,
 	(cell) = std/states,
 	std/strings,
@@ -61,6 +64,7 @@
 	#Test,
 	step,
 	each,
+	property,
 	skip,
 	real,
 	#Case,
@@ -135,6 +139,10 @@ public static async ValueTask<R> Outside<R>(Func<ValueTask<R>> body)
     await Bubble.Leave(async () => result = await body());
     return result;
 }
+
+// Whether the choices 'a' are simpler than 'b': fewer, or as many of which the first that differs is less.
+public static bool Simpler(long[] a, long[] b) =>
+    a.Length < b.Length || a.Length == b.Length && a.AsSpan().SequenceCompareTo(b) < 0;
 
 // What a panic of 'body' says. 'body' runs as a task for the same reason as a test does.
 public static async ValueTask<R> Panicking<R>(
@@ -218,6 +226,8 @@ World = (
 	process = #Process,
 	log     = #Log,
 	network = #Network,
+	// Where the random numbers of every test start.
+	seed = Int,
 )
 
 #Running = ()
@@ -254,6 +264,157 @@ step = [E, N](name : String, body : () <- (..N, #Test, #Fail[E]) -> ()) <- (test
 // Runs a step for each row of a table. The row is its name.
 each = [A, E, N](rows : Array[A], body : (A) <- (..N, #Test, #Fail[E]) -> ()) <- (_ : #Test) -> () {
 	arrays.each(rows, (row : A) { step(show(row), () { body(row) }) })
+}
+
+// Runs 'body' with 'runs' values that the schema accepts, small ones first, to find one for which it fails:
+//
+//     nothing_is_lost = () {
+//         testing.property(schema.array(schema.int), (xs) {
+//             testing.equal(arrays.reverse(arrays.reverse(xs)), xs)
+//         })
+//     }
+//
+// The test then fails with the simplest such value that is found, which its output shows. The values are the same in
+// every run, unless 'i test --seed' asks for others. 'body' can make further choices with '#Random', which are made simpler as well. A value that 'body' skips
+// does not count, and the test is skipped if there is no other.
+property = [A, E, N](
+	schema : #Schema[A],
+	body   : (A) <- (..N, #Console, #Random, #Test, #Fail[E]) -> (),
+	runs   : Int = 100,
+) <- (test : #Test, random : #Random, _ : #Fail[E | String]) -> () {
+	silent = #Console(write = (_) { () }, write_error = (_) { () }, read_line = () { #None() }, read_all = () { "" })
+	// 'choose' makes the source of the choices, with a function that gives the value up.
+	try = (size : Int, choose : ((String) -> Never) -> #Random) -> Trial {
+		recorded((keep : (#Random) -> #Random, seen : (String) -> ()) -> Outcome {
+			observed(test.name, test.world, (_) { (_) { () } }, time.milliseconds(0), () <- (own : #Test) {
+				random = keep(choose(own.skip))
+				value = samples.of(schema, size) <- (random)
+				seen(show(value))
+				body(value) <- (silent, random)
+			})
+		})
+	}
+	search = (run : Int, passed : Int, reason : String) -> () {
+		size = run * 20 / runs
+		run == runs
+		|> (#True()) { passed == 0 |> (#True()) { test.skip(reason) } & (#False()) { () } }
+		 & (#False()) {
+			tried = try(size, (_ : (String) -> Never) { random })
+			(tried.outcome, tried.value)
+			|> ((#Passed(), _)) { search(run + 1, passed + 1, reason) }
+			 & ((#Skipped(reason), _)) { search(run + 1, passed, reason) }
+			 & ((#Failed(message, ..), #None())) { panic(message) }
+			 & ((#Failed(message, ..), #Some(_))) {
+				least = simplest(tried, (choices) { try(size, (skip : (String) -> Never) { replayed(choices, skip) }) })
+				choices = replayed(least.choices, test.skip)
+				value = samples.of(schema, size) <- (choices)
+				print("With " <> show(value))
+				body(value) <- (choices)
+				// What depends on time or on the order of tasks can pass now.
+				raise("It failed for this value, but not when it was repeated: " <> message)
+			 }
+		 }
+	}
+	search(0, 0, "'runs' is 0.")
+}
+
+// A run of a property: the choices that were made, the value that came of them, if one did, and how it ended.
+Trial = (choices = Array[Int], value = Option[String], outcome = Outcome)
+
+// Runs 'body' with a function that makes a source remember its choices, and one that remembers the value.
+recorded = [N](body : ((#Random) -> #Random, (String) -> ()) <- (..N) -> Outcome) -> Trial {
+	none : (made = List[Int], value = Option[String]) = (made = #Nil(), value = #None())
+	cell(none, (get : () -> (made = List[Int], value = Option[String]), _, update) {
+		keep = (source : #Random) -> #Random {
+			#Random(below = (bound : Int) -> Int {
+				choice = source.below(bound)
+				_ = update((before) { (made = #Cons(choice, before.made), value = before.value) })
+				choice
+			})
+		}
+		outcome = body(keep, (value : String) {
+			_ = update((before) { (made = before.made, value = #Some(value)) })
+			()
+		})
+		(choices = arrays.reverse(to_array(get().made)), value = get().value, outcome = outcome)
+	})
+}
+
+// Makes these choices, as far as they are possible, and then the simplest ones. What wants many more of those would
+// want them without end, such as a value that a check accepts, and is given up.
+replayed = (choices : Array[Int], skip : (String) -> Never) -> #Random {
+	rest = queues.unbounded[Int]()
+	arrays.each(arrays.append(choices, arrays.repeat(0, 100)), rest.offer)
+	rest.close()
+	#Random(below = (bound : Int) -> Int {
+		rest.take()
+		|> (#Some(choice)) { bound > 0 && { choice >= bound || choice < 0 } |> (#True()) { bound - 1 } & (#False()) { choice } }
+		 & (#None()) { skip("There are no more choices.") }
+	})
+}
+
+// The simplest failure that is reached by leaving choices out and by making them less, one step after another. It stops
+// after 2,000 runs or 5 seconds.
+simplest = [N](first : Trial, try : (Array[Int]) <- (..N) -> Trial) <- (test : #Test) -> Trial {
+	start = test.world.clock.ticks()
+	cell((best = first, tried = 0), (search : () -> (best = Trial, tried = Int), _, update) {
+		choices = () { search().best.choices }
+		ended = () { search().tried >= 2000 || test.world.clock.ticks() - start > 5000 }
+		// Whether these choices also fail, and are simpler, so that the search goes on from them.
+		better = (changed : Array[Int]) -> Bool {
+			next = try(changed)
+			fails = (next.outcome, next.value) |> ((#Failed(..), #Some(_))) { #True() } & (_) { #False() }
+			found = fails && simpler(next.choices, choices())
+			_ = update((before) { (best = @if(found, next, before.best), tried = before.tried + 1) })
+			found
+		}
+		// From the end to the start, because what comes later depends on what comes before.
+		left_out = (width : Int, from : Int) -> () {
+			now = choices()
+			narrower = @if(width > 8, width / 2, width - 1)
+			width == 0 || ended()
+			|> (#True()) { () }
+			 & (#False()) {
+				from < 0
+				|> (#True()) { left_out(narrower, arrays.length(now) - narrower) }
+				 & (#False()) {
+					_ = better(arrays.append(arrays.take(now, from), arrays.skip(now, from + width)))
+					left_out(width, math.min(from, arrays.length(choices())) - @if(width > 8, width / 2, 1))
+				 }
+			 }
+		}
+		// Between a choice that does not fail, as far as is known, and the one that does.
+		halved = (index : Int, low : Int) -> () {
+			now = choices()
+			high = arrays.get(now, index) |> (#Some(choice)) { choice } & (#None()) { 0 }
+			high - low <= 1 || ended()
+			|> (#True()) { () }
+			 & (#False()) {
+				middle = low + { high - low } / 2
+				less = arrays.set(now, index, middle)
+				// The next choice is often one below a limit that this one sets, so it also tries the greatest.
+				lower = better(less) || { index + 1 < arrays.length(now) && better(arrays.set(less, index + 1, math.max_int)) }
+				halved(index, @if(lower, low, middle))
+			 }
+		}
+		made_less = (index : Int) -> () {
+			now = choices()
+			index >= arrays.length(now) || ended()
+			|> (#True()) { () }
+			 & (#False()) {
+				arrays.at(now, index) <= 0 || better(arrays.set(now, index, 0)) |> (#True()) { () } & (#False()) { halved(index, 0) }
+				made_less(index + 1)
+			 }
+		}
+		onward = () -> () {
+			before = choices()
+			left_out(arrays.length(before), 0)
+			made_less(0)
+			choices() == before || ended() |> (#True()) { () } & (#False()) { onward() }
+		}
+		onward()
+		search().best
+	})
 }
 
 // Ends the test, which has neither passed nor failed, such as one that this computer cannot run.
@@ -366,12 +527,12 @@ kept = [A, N](body : (#Console) <- (..N) -> A) -> (results = A, output = String)
 alone = [E](
 	console : #Console,
 	body    : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, scopes.#Scope, #Test, #Fail[E]) -> (),
-) <- (_ : #Test, _ : #Fail[E]) -> () {
+) <- (test : #Test, _ : #Fail[E]) -> () {
 	message = (level : String) -> (String) -> () { (text : String) { console.write_error(level <> ": " <> text <> "\n") } }
 	log = #Log(debug = message("debug"), info = message("info"), warn = message("warning"), error = message("error"))
 	// The year 2000.
 	clock.virtual(946684800000, () {
-		random.seeded(0, () {
+		random.seeded(test.world.seed, () {
 			process.fixed(arrays.of(), arrays.of(), () {
 				_ = files.memory(arrays.of(), () { scopes.run(() { body() <- (console, log) }) })
 				()
@@ -385,7 +546,8 @@ Totals = (passed = Int, failed = Int, skipped = Int)
 // Runs the tests and reports them in their order. The status is 1 if one has failed.
 //
 // '--filter=text' runs only the tests whose name contains the text, '--timeout=seconds' limits the time of each,
-// '--verbose' also reports those that pass, and '--json' reports each as a line of JSON.
+// '--seed=number' gives the tests other random numbers, '--verbose' also reports those that pass, and '--json' reports
+// each as a line of JSON.
 main = (cases : Array[#Case]) <- (
 	console : #Console,
 	files   : #Files,
@@ -395,6 +557,8 @@ main = (cases : Array[#Case]) <- (
 	log     : #Log,
 	network : #Network,
 ) -> Int {
+	arguments = process.arguments()
+	number = (name : String, usual : Int) { option(arguments, name) |> options.bind(strings.parse_int) |> options.default_value(usual) }
 	world = (
 		console = console,
 		files   = files,
@@ -403,10 +567,9 @@ main = (cases : Array[#Case]) <- (
 		process = process,
 		log     = log,
 		network = network,
+		seed    = number("--seed=", 0),
 	)
-	arguments = process.arguments()
 	filter = option(arguments, "--filter=") |> options.default_value("")
-	seconds = option(arguments, "--timeout=") |> options.bind(strings.parse_int) |> options.default_value(60)
 	report = arrays.contains(arguments, "--json")
 		|> (#True()) { as_json }
 		 & (#False()) {
@@ -416,7 +579,7 @@ main = (cases : Array[#Case]) <- (
 	chosen = arrays.filter(cases, (one : #Case) { strings.contains(one.name, filter) })
 	start = clock.ticks()
 	@if(arrays.is_empty(chosen), console.write_error("No test has a name that contains '" <> filter <> "'.\n"), ())
-	totals = all(chosen, world, time.seconds(seconds), report)
+	totals = all(chosen, world, time.seconds(number("--timeout=", 60)), report)
 	print(summary(totals, clock.ticks() - start, arrays.contains(arguments, "--json")))
 	@if(totals.failed > 0, 1, 0)
 }

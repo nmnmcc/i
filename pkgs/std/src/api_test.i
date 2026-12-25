@@ -27,6 +27,7 @@
 	an_unknown_answer_is_raised_with_its_status,
 	a_document_describes_the_routes,
 	a_route_answers_with_the_document,
+	every_kind_of_value_comes_through,
 )
 
 #Book = (id = Int, title = String)
@@ -286,4 +287,26 @@ a_route_answers_with_the_document = () {
 		})
 	})
 	()
+}
+
+every_kind_of_value_comes_through = () {
+	fields = @schema.of((
+		word    = schema.string |> schema.min_length(1),
+		number  = schema.int,
+		ratio   = schema.float,
+		flag    = schema.bool,
+		tags    = schema.array(schema.string),
+		numbers = schema.array(schema.int),
+		pair    = @schema.of((schema.string, schema.int)),
+		limit   = schema.optional(schema.int),
+		data    = schema.bytes,
+	))
+	echo = api.post("/echo/{word}/{number}", schema.anything, fields) |> api.parameters(fields)
+	handler = api.router(api.handle(echo, (found, _) { found }))
+	http.fixed(handler, () {
+		testing.property(@schema.of((fields, schema.anything)), ((given, body)) {
+			given.word == "." || given.word == ".." |> (#True()) { testing.skip("It has no address.") } & (#False()) { () }
+			testing.equal(api.call(echo, base, given, body), given)
+		})
+	})
 }

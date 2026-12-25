@@ -101,6 +101,7 @@
 	#MaxItems(..),
 	#Format(..),
 	#Default(..),
+	#Accepts(..),
 )
 
 --- C#
@@ -145,10 +146,12 @@ Shape =
 #MaxItems = (Int)
 #Format = (String)
 #Default = (Json)
+// What a function decides, which no document can say.
+#Accepts = ((Json) -> Bool)
 
 Note =
 	#Description | #Minimum | #Maximum | #MinLength | #MaxLength | #Pattern | #MinItems | #MaxItems | #Format |
-	#Default
+	#Default | #Accepts
 
 // ---- Schemas ----
 
@@ -315,7 +318,7 @@ transform = [A, B](schema : #Schema[A], to : (A) -> B, from : (B) -> A) -> #Sche
 
 // As 'transform', but 'to' can refuse a value and say why.
 transform_or = [A, B](schema : #Schema[A], to : (A) -> Result[B, String], from : (B) -> A) -> #Schema[B] {
-	#Schema(
+	judged(#Schema(
 		shape = schema.shape,
 		read = (value : Json, path : String) -> Result[B, Array[#Issue]] {
 			schema.read(value, path)
@@ -325,11 +328,15 @@ transform_or = [A, B](schema : #Schema[A], to : (A) -> Result[B, String], from :
 			 & (#Error(issues)) { #Error(issues) }
 		},
 		write = (value : B) -> Json { schema.write(from(value)) },
-	)
+	))
 }
 
 // Only the values that 'accepts' accepts. The message says what is expected.
 check = [A](schema : #Schema[A], accepts : (A) -> Bool, message : String) -> #Schema[A] {
+	judged(refined(schema, accepts, message))
+}
+
+refined = [A](schema : #Schema[A], accepts : (A) -> Bool, message : String) -> #Schema[A] {
 	#Schema(
 		shape = schema.shape,
 		read = (value : Json, path : String) -> Result[A, Array[#Issue]] {
@@ -642,7 +649,7 @@ document = (shape : Shape, found : Found) -> (#Map[String, Json], Found) {
 	 & (#Lazy(later)) { document(later(), found) }
 	 & (#Noted(inner, note)) {
 		(body, more) = document(inner, found)
-		(maps.insert(body, keyword(note), content(note)), more)
+		(keyword(note) |> (#Some(member)) { maps.insert(body, member.0, member.1) } & (#None()) { body }, more)
 	 }
 }
 
@@ -701,29 +708,19 @@ case_schema = (name : String, shape : Shape, found : Found) -> (#Map[String, Jso
 	 & (_) { document(shape, found) }
 }
 
-keyword : (Note) -> String =
-	  (#Description(_)) { "description" }
-	& (#Minimum(_)) { "minimum" }
-	& (#Maximum(_)) { "maximum" }
-	& (#MinLength(_)) { "minLength" }
-	& (#MaxLength(_)) { "maxLength" }
-	& (#Pattern(_)) { "pattern" }
-	& (#MinItems(_)) { "minItems" }
-	& (#MaxItems(_)) { "maxItems" }
-	& (#Format(_)) { "format" }
-	& (#Default(_)) { "default" }
-
-content : (Note) -> Json =
-	  (#Description(text)) { text }
-	& (#Minimum(bound)) { bound }
-	& (#Maximum(bound)) { bound }
-	& (#MinLength(length)) { length }
-	& (#MaxLength(length)) { length }
-	& (#Pattern(expression)) { expression }
-	& (#MinItems(count)) { count }
-	& (#MaxItems(count)) { count }
-	& (#Format(name)) { name }
-	& (#Default(value)) { value }
+// What a document says of a note, if it can say it.
+keyword : (Note) -> Option[(String, Json)] =
+	  (#Description(text)) { #Some(("description", text)) }
+	& (#Minimum(bound)) { #Some(("minimum", bound)) }
+	& (#Maximum(bound)) { #Some(("maximum", bound)) }
+	& (#MinLength(length)) { #Some(("minLength", length)) }
+	& (#MaxLength(length)) { #Some(("maxLength", length)) }
+	& (#Pattern(expression)) { #Some(("pattern", expression)) }
+	& (#MinItems(count)) { #Some(("minItems", count)) }
+	& (#MaxItems(count)) { #Some(("maxItems", count)) }
+	& (#Format(name)) { #Some(("format", name)) }
+	& (#Default(value)) { #Some(("default", value)) }
+	& (#Accepts(_)) { #None() }
 
 object = (..members : (String, Json)) -> #Map[String, Json] { maps.of_array(arrays.of(..members)) }
 
@@ -848,7 +845,12 @@ noted = [A](schema : #Schema[A], note : Note) -> #Schema[A] {
 }
 
 constrained = [A](schema : #Schema[A], note : Note, accepts : (A) -> Bool, message : String) -> #Schema[A] {
-	noted(check(schema, accepts, message), note)
+	noted(refined(schema, accepts, message), note)
+}
+
+// A schema that says of its own shape which values it reads.
+judged = [A](schema : #Schema[A]) -> #Schema[A] {
+	noted(schema, #Accepts((value : Json) -> Bool { schema.read(value, "$") |> (#Ok(_)) { #True() } & (#Error(_)) { #False() } }))
 }
 
 // Whether a member with this shape can be absent.

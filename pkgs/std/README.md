@@ -348,6 +348,7 @@ A failure is `SqlError`: `#Busy`, `#Violation` of a constraint, `#Mismatch` of a
 | [`files`](src/files.i) | files of text and bytes, and directories | `files.read`, `#Files` |
 | [`clock`](src/clock.i) | the time, and waiting | `clock.sleep`, `#Clock` |
 | [`random`](src/random.i) | pseudo-random numbers | `random.int`, `#Random` |
+| [`samples`](src/samples.i) | values that a schema accepts, for examples and tests | `samples.of` |
 | [`process`](src/process.i) | arguments, environment variables, exit status | `process.arguments` |
 | [`log`](src/log.i) | messages about what a program does | `log.info`, `#Log` |
 | [`host`](src/host.i) | what runs `main` | |
@@ -410,8 +411,37 @@ test needs, calls the rest of the test, and releases it.
 | `panics(body)` | the message with which `body` panics, for a mistake that has to be noticed |
 | `step(name, body)` | a part with a name of its own; if it fails, the test has failed, and the next part still runs |
 | `each(rows, body)` | a step for each row of a table |
+| `property(schema, body)` | tries `body` with 100 values that the schema accepts, and reports the simplest that fails |
 | `skip(reason)` | ends a test that cannot run here |
 | `real(body)` | runs a part with the services of the real world |
+
+A table has the cases that somebody thought of. `property` tries those that nobody did: it makes values that a
+[schema](src/schema.i) accepts, among them the greatest integer, an empty text, and an emoji, and looks for one that
+fails. This property says that text is the same after it is split and joined:
+
+```
+nothing_is_lost = () {
+	testing.property(schema.string, (text) {
+		testing.equal(strings.join(strings.words(text), " "), text)
+	})
+}
+```
+
+It is wrong, and the test shows the simplest text for which it is:
+
+```console
+failed shop/words_test/nothing_is_lost (0.031s)
+    Expected " ", but got "".
+    at src/words_test.i(14,16)
+    at src/words_test.i(13,17)
+    It wrote:
+        With " "
+```
+
+The schema can be one that the program has already, and no generator has to be written: [`samples`](src/samples.i)
+follows its shape, its bounds, and its patterns. Every value comes from a sequence of random choices, and a failure is
+made simpler by leaving choices out and making them less, as in [Hypothesis](https://hypothesis.works), so what comes
+out is a value that the schema accepts as well. The values are the same in every run; `i test --seed 7` tries others.
 
 Each test has a world of its own: a virtual clock that starts with the year 2000 and passes only while all tasks of the
 test wait, so that waiting for a day takes no time; random numbers that are the same in every run; files in memory, of

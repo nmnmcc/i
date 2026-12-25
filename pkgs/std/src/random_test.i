@@ -23,7 +23,7 @@ drawn = [A](count : Int, draw : () <- (random.#Random) -> A) <- (_ : random.#Ran
 
 a_seed_decides_the_numbers = () {
 	draw = (seed : Int) { random.seeded(seed, () { drawn(3, () { random.int(0, 100) }) }) }
-	testing.equal(draw(1), arrays.of(65, 19, 90))
+	testing.equal(draw(1), arrays.of(56, 74, 97))
 	testing.equal(draw(1), draw(1))
 	testing.not_equal(draw(1), draw(2))
 }
