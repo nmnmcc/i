@@ -57,40 +57,57 @@ the drivers publish as native code without warnings.
 
 ## Next
 
-The order is the order of dependence: each item is verified with the tools of the earlier ones. The list is what
-[Effect](https://github.com/Effect-TS/effect) has, `std` does not, and a program on a server needs.
+The order is the order of dependence: each item is verified with the tools of the earlier ones. The first item is what the
+work on `std` has shown about the language. The others are what [Effect](https://github.com/Effect-TS/effect) has, `std`
+does not, and a program on a server needs.
 
-### 1. The computer around a program
+### 1. Types with every operation on sets
+
+A type is a set of values, so what can be said about sets can be written as a type: `A & B`, `A - B`, and the other keys of a
+set, as in `(name = String, ..)`. All rules about types become one question, whether a set has a value; the compiler already
+asks no other. Then follow:
+
+- `Data`, the set of the values that can be written as source and read back as the same values. Comparing, hashing, and the
+  keys of a map ask for it, where a function stops the program today. A type says how its values are written, as a map does
+  with `maps.of_array(...)`.
+- `@f(x)` for every function: a call that happens earlier, while the program compiles. It can be given types that are
+  written, so that a schema follows from the definition of a type.
+- Functions of a foreign region say whether they only compute. Today they can do more than their type says.
+
+### 2. The computer around a program
 
 `std/commands` runs other programs, with streams for their input and output, and ends them with the scope that started
 them. `#Files` gets what it lacks: copying, renaming, what is known of a file, temporary files, removing a directory with
 its contents, and news of changes. `std/hashes` and `#Random` get what secrets need: random bytes that nobody can guess,
 and hashes for passwords.
 
-### 2. The command line, described once
+### 3. The command line, described once
 
 A schema describes the arguments of a program as it describes the body of a request. From it follow the parser, the help,
 the messages about what is wrong, and the completions of the shell.
 
-### 3. Who is asking
+### 4. Who is asking
 
 Cookies, sessions, signed tokens (JOSE), and the headers with which a server lets the pages of other sites call it. A
 procedure says what it needs to know of its caller, and every protocol above carries that.
 
-### 4. What a program is doing
+### 5. What a program is doing
 
 Spans and measurements beside the messages of `#Log`, which follow a call from one program to the next and leave in the
 format of OpenTelemetry.
 
-### 5. Work that outlives a program
+### 6. Work that outlives a program
 
 A cache with a limit of size and time, queues that a database keeps, times at which to do something (cron), and steps
 that go on where they stopped when the program starts again.
 
 ## Known limits
 
-- Checking nested type aliases takes exponential time: 0.3 s at depth 8, 7.8 s at depth 16.
-- `show` of a map or a set writes the nodes of its tree.
+- `show` of a map or a set writes the nodes of its tree, and the names that it writes for infinity and for what is not a
+  number cannot be read back.
+- When a macro reads a file through a foreign region, nothing notices that the file has changed: `i test`, also with
+  `--fresh`, reports the result of the program that was compiled with the old one.
+- Two builds of one project at the same time can delete the files that the other one has generated, so one of them fails.
 - The editor cannot find or rename the uses of a label of a type without a nominal name, such as `(x = Int)`, because no
   definition owns it.
 - A macro that never ends stops the language server, because .NET cannot end a thread.

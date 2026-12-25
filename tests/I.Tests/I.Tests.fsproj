@@ -5,6 +5,7 @@
   <ItemGroup>
     <Compile Include="Verifier.fs" />
     <Compile Include="Support.fs" />
+    <Compile Include="TypeTests.fs" />
     <Compile Include="ExampleTests.fs" />
     <Compile Include="FormatTests.fs" />
     <Compile Include="IndexTests.fs" />

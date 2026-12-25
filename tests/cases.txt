@@ -650,6 +650,20 @@ Num = Int
 a : Num = 3
 b = #Meter(a)
 //: b : #Meter
+== 4.2 ok A recursive type passes through the parameter of another type
+Rest = [A] (..A)
+Tree = Rest[Tree] | Int
+Other = Rest[Other] | Int | String
+grown = (tree : Tree) -> Other { tree }
+found = grown((1, (2, 3), ()))
+//: found : Other
+== 4.2 ok A set of any number of itself
+Tree = (..Tree) | Int
+Even = (..Odd) | Int
+Odd = (Even, ..Even) | String
+flat = (tree : Tree) { tree }
+wrap = (tree : Even) -> Odd { (1, tree) }
+//: wrap : (tree : Even) -> Odd
 == 4.2 err=4.12 A new type differs from the set inside it
 #Meter = (Int)
 a : #Meter = 3

@@ -10,6 +10,8 @@
     <Compile Include="Format.fs" />
     <Compile Include="Records.fs" />
     <Compile Include="Types.fs" />
+    <Compile Include="Emptiness.fs" />
+    <Compile Include="Algebra.fs" />
     <Compile Include="Interop.fs" />
     <Compile Include="Check.fs" />
     <Compile Include="Emit.fs" />

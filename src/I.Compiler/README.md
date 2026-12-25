@@ -11,7 +11,9 @@
 | [`Project.fs`](Project.fs) | reading `i.toml` |
 | [`Language.fs`](Language.fs) | foreign regions and the interface of their languages |
 | [`Format.fs`](Format.fs) | the [one layout](../I.Cli/README.md#layout) of source text |
-| [`Types.fs`](Types.fs) | the algebra of types |
+| [`Types.fs`](Types.fs) | what a type consists of |
+| [`Emptiness.fs`](Emptiness.fs) | whether a set has a value, the one question behind the rules about types |
+| [`Algebra.fs`](Algebra.fs) | unions, functions, needs, and type arguments |
 | [`Interop.fs`](Interop.fs) | conversions between i types and .NET types |
 | [`Check.fs`](Check.fs) | names, types, and needs |
 | [`Emit.fs`](Emit.fs) | IL generation |
@@ -59,7 +61,8 @@ rests on this list. A test compares it with the tokens of every file in the repo
 
 ## 2. Types as sets
 
-[`Types.fs`](Types.fs) is the mathematical core. It knows nothing about programs.
+[`Types.fs`](Types.fs), [`Emptiness.fs`](Emptiness.fs), and [`Algebra.fs`](Algebra.fs) are the mathematical core. They know
+nothing about programs.
 
 ```fsharp
 type Ty =
@@ -74,9 +77,19 @@ type Ty =
     | Foreign of string
 ```
 
-Everything the checker asks is one of a few set questions.
+Everything the checker asks about types is one question: **does a set have a value?**
 
-### Is A a subset of B? (`Fits`)
+| Asked | Means |
+|---|---|
+| does A fit B? (`Fits`) | does no value of A lie outside B? |
+| are A and B separable? (not `Meets`) | does no value lie in both? |
+| is A empty? (`IsEmpty`) | does no value lie in A? |
+
+`hasValue inside outside` answers it: is there a value in every type of `inside` and in no member of `outside`? It takes
+one member of each type of `inside`, which leaves a few sets, arrays, literals, or functions, and looks for a value among
+them.
+
+### Sets with several keys
 
 For `Int` or `String` it is membership. For sets it is subtle. Consider pairs:
 
@@ -87,14 +100,14 @@ Yes: together the two rows cover every pair. Now:
 > Does `(Bool, Bool)` fit `(#True, #True) | (#False, #False)`?
 
 No: `(#False, #True)` is in neither. Comparing key by key is not enough, since each key of the left side *is* covered
-by the union of the rows. The method `Covered` turns the search for a counterexample around. A value outside every
-row must, for each row, miss it at *some* key. So it tries every way of assigning each row to a key. If one
-assignment leaves every key uncovered, picking a missing value at each key builds a counterexample. In the second
-question, assign the first row to the first key and the second row to the second key: the first key can be `#False`,
-the second `#True`.
+by the union of the rows. A value outside a row misses it at *some* key. So `escapes` takes the first row and splits what is
+left into cases: outside at the first key, or inside there and outside at the second, and so on. Each case is a set with
+smaller types at its keys, for which the next row is asked. In the second question, one case leaves `(#False, Bool)` after
+the first row. After the second row, `(#False, #True)` is left of it, which is the counterexample.
 
-The search is exponential in the worst case. In programs the rows are few, rows that cannot overlap are dropped
-first, and the search stops as soon as a key is covered.
+The cases have no value in common. That matters, because cases that overlap multiply with each row: for the 1,024 rows of
+ten `Bool`, a prototype with such cases had not ended after a minute. The compiler takes 0.2 seconds. A row that meets
+nothing of a case is passed over.
 
 ### Recursive types
 
@@ -103,13 +116,21 @@ List = [A] #Nil | #Cons[A]
 #Cons = [A](A, List[A])
 ```
 
-Asking whether one list type fits another asks the same question again, one level down. The answer is to **assume
-it is true** while proving it: if no counterexample turns up, none exists, because values are finite. `FitsIn` keeps
-these assumptions on a *trail*. Results are cached only when the outermost question succeeds, because an inner
-success may rest on an assumption that later fails. Failures can be cached at once: an assumption only ever helps a
-proof, so what fails with it fails without it.
+Asking whether one list type fits another asks the same question again, one level down. Values are finite, so if there is
+a value at all, there is one that is found without asking the same question on the way. `hasValue` therefore keeps the
+questions that it is answering on a *trail*, and says **no** when one comes back.
 
-`IsEmpty` and `Meets` ("might these overlap?") recurse the same way, with the opposite default.
+Each answer is kept, so a type that occurs many times is studied once, and names of names of names cost no more than their
+number. A value that was found is final. That there is none can rest on a question further up the trail, whose answer is not
+known yet. Such an answer waits in a table (`tentative`) until that question is answered: if it has no value, the answers
+that wait for it are final too, and if it has one, they are forgotten and found again when they are needed.
+
+While a question is open, only its absence of values may rest on an assumption. Where more follows from an answer, such as
+that a row can be passed over or that a member of a union adds nothing, the compiler asks `hasNone`, which counts only what
+is certain.
+
+[`TypeTests.fs`](../../tests/I.Tests/TypeTests.fs) compares the answers with lists of values, and for recursive types with a
+tree automaton. The automaton is exact but looks at all types at once, so it serves as a judge and not as a compiler.
 
 ### Functions and needs
 

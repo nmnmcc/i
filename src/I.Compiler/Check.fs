@@ -208,7 +208,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             let parts = [ for _, t in sorted -> x.Type(t, env) ]
             match rest with
             | None -> plainSet keys parts
-            | Some element -> algebra.VariadicOf(keys, parts, x.Type(element, env))
+            | Some element -> variadicSet keys parts (x.Type(element, env))
         | TNeeds(_, variables) ->
             let message =
                 if variables.Length > 1 then "'..' can be used only once."

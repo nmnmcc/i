@@ -95,7 +95,7 @@ syntax tree
    │  Macro.fs       templates and '@' calls are expanded (by running them)
    ▼
 expanded tree
-   │  Check.fs       names, types, needs          uses Types.fs and Interop.fs
+   │  Check.fs       names, types, needs          uses Algebra.fs and Interop.fs
    ▼
 checked tree + facts
    │  Emit.fs        IL, with all types erased
