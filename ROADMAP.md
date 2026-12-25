@@ -37,24 +37,18 @@ each with services of its own, and reports failures with their places. A service
 error. `testing.property` tries a function with values that a schema accepts, and finds the simplest one that fails.
 `testing.snapshot` compares a text with a file that `i test --update` writes, and `i test --bench` measures the time and
 the memory that a `testing.benchmark` takes. `i test --coverage` lists the statements that no test has reached, down to
-the branches of a line.
+the branches of a line. `i test --watch` shows the result about a second after a source is saved.
 
 ## Next
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones.
 
-### 1. Tests find what nobody thought of
-
-What `i test` does not have yet of Go's `testing` and of `@effect/vitest`:
-
-- Results that are kept until what a test depends on changes, and a watch mode.
-
-### 2. The editor knows every name
+### 1. The editor knows every name
 
 Hover, go to definition, references, rename, completion, and document symbols at every place where a name is written,
 including imports, labels, types, patterns, `std`, and foreign regions, and code lenses that run tests.
 
-### 3. Databases beyond SQLite
+### 2. Databases beyond SQLite
 
 - A query is a fragment of text and values. A dialect is a value that says how one database writes it. A driver runs
   statements on one connection. Sessions, transactions, and migrations are written once, in i.
@@ -64,7 +58,7 @@ including imports, labels, types, patterns, `std`, and foreign regions, and code
 - The query features that Drizzle users rely on: aggregates and grouping, `returning`, upsert, subqueries, set
   operations, common table expressions, row locks, streaming, and relations.
 
-### 4. One description of a procedure, many protocols
+### 3. One description of a procedure, many protocols
 
 A procedure is data: its name, input, output, errors, and whether it streams. Each protocol is a function from a list
 of handlers to a server, and each client is a layer:

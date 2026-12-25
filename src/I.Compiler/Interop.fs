@@ -79,11 +79,13 @@ let private paths = List<string>()
 /// The paths of the referenced assemblies.
 let referencePaths () = lock references (fun () -> List.ofSeq paths)
 
+/// Adds an assembly, if it is not one of them already: a process can compile a program again and again.
 let addReference (path: string) =
-    let assembly = Assembly.LoadFrom(Path.GetFullPath path)
+    let path = Path.GetFullPath path
     lock references (fun () ->
-        references.Add assembly
-        paths.Add(Path.GetFullPath path))
+        if not (paths.Contains path) then
+            references.Add(Assembly.LoadFrom path)
+            paths.Add path)
 
 let private platform =
     lazy

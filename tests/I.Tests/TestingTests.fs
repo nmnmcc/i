@@ -353,6 +353,57 @@ doubled = () { testing.equal(@twice(2), 4) }
     finally directory.Delete true
 
 [<Fact>]
+let ``The tests run again after each change`` () =
+    let directory = Directory.CreateTempSubdirectory "i-test-watch-"
+    let path (name: string) = Path.Combine(directory.FullName, name)
+    Directory.CreateDirectory(path "src") |> ignore
+    File.WriteAllText(path "i.toml", "name = \"tried\"\n")
+    let source (body: string) = $"(\n\tone,\n)\n\none = () {{\n\t{body}\n}}\n"
+    File.WriteAllText(path "src/a_test.i", source "testing.equal(1, 1)")
+    let start =
+        Diagnostics.ProcessStartInfo(
+            "dotnet", [ Path.Combine(AppContext.BaseDirectory, "i.dll"); "test"; "--watch" ],
+            WorkingDirectory = directory.FullName, RedirectStandardOutput = true, RedirectStandardError = true)
+    use child = nonNull (Diagnostics.Process.Start start)
+    use lines = new Collections.Concurrent.BlockingCollection<string>()
+    let add (e: Diagnostics.DataReceivedEventArgs) = match e.Data with null -> () | line -> lines.Add line
+    child.OutputDataReceived.Add add
+    child.ErrorDataReceived.Add add
+    child.BeginOutputReadLine()
+    child.BeginErrorReadLine()
+    /// The lines until this one, without the times.
+    let until (last: string) =
+        let mutable read = []
+        while List.tryHead read <> Some last do
+            let mutable line = ""
+            let more = lines.TryTake(&line, TimeSpan.FromMinutes 1.0)
+            Assert.True(more, $"There was no line '{last}' after:\n" + String.concat "\n" (List.rev read))
+            if line <> "" then read <- withoutTimes line :: read
+        List.rev read
+    let change (name: string) (text: string) =
+        File.WriteAllText(path $"src/{name}", text)
+        until ("Changed: " + Path.Combine("src", name)) |> ignore
+    let waiting = "Waiting for a change."
+    try
+        Assert.Equal<string list>([ "1 passed"; waiting ], until waiting)
+        change "a_test.i" (source "testing.equal(1, 2)")
+        Assert.Equal<string list>([ "failed tried/a_test/one"; "    Expected 2, but got 1." ], List.take 2 (until waiting))
+        // A program with an error is not run, and the next change is awaited.
+        change "a_test.i" (source "testing.equal(1, two)")
+        Assert.Contains("'two' is not defined", String.concat "\n" (until waiting))
+        // A run that takes long does not hold up the next change.
+        change "a_test.i" (source "testing.real(() {\n\t\tprint(\"asleep\")\n\t\tclock.sleep(600000)\n\t})")
+        until "asleep" |> ignore
+        change "a_test.i" (source "testing.equal(2, 2)")
+        Assert.Equal<string list>([ "1 passed"; waiting ], until waiting)
+        change "b_test.i" (source "testing.equal(3, 3)")
+        Assert.Equal<string list>([ "2 passed"; waiting ], until waiting)
+    finally
+        child.Kill true
+        child.WaitForExit()
+        directory.Delete true
+
+[<Fact>]
 let ``A package without tests says so`` () =
     let code, output, _ = command (Support.pathOf "examples/packages") []
     Assert.Equal(0, code)

@@ -68,6 +68,7 @@ type private TestArguments =
     | [<AltCommandLine("-u"); Unique>] Update
     | [<AltCommandLine("-b"); Unique>] Bench
     | [<AltCommandLine("-c"); Unique>] Coverage
+    | [<AltCommandLine("-w"); Unique>] Watch
     | [<AltCommandLine("-r")>] Reference of assembly: string
     | [<AltCommandLine("-l")>] Language of assembly: string
     | [<Unique>] Release
@@ -83,6 +84,7 @@ type private TestArguments =
             | Timeout _ -> "How long a test can run. The default is 60 seconds."
             | Bench -> "Measure the benchmarks, one test at a time, as a release build."
             | Coverage -> "Report the statements of the package that no test has reached."
+            | Watch -> "Run the tests again after each change of a source, until Ctrl+C is pressed."
             | Update -> "Write the snapshots with which the tests compare, in the directory 'snapshots' of the project."
             | Seed _ -> "Give the tests other random numbers than usual, so that a property is tried with other values."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
@@ -122,13 +124,18 @@ type private Arguments =
             | Fmt _ -> "Write source files in their one layout."
             | Lsp -> "Serve an editor with the Language Server Protocol."
 
+type private TestRun =
+    | Once
+    | Native
+    | Watched
+
 type private Command =
     | Running
     | Building of output: string option
     | Compiling of tests: bool * assembly: string * output: string option
     | Publishing of output: string option
     /// The arguments are for 'main' of 'std/testing'.
-    | Testing of native: bool * arguments: string list
+    | Testing of kind: TestRun * arguments: string list
     | Checking
     | ShowingTypes
 
@@ -163,6 +170,8 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
           Configuration = Compiler.Release
           Arguments = [||] }
     | Test a ->
+        if a.Contains <@ TestArguments.Watch @> && a.Contains <@ TestArguments.Native @> then
+            a.Raise "'--native' takes too long to build after each change. Leave out '--native' or '--watch'."
         if a.Contains <@ TestArguments.Coverage @> then
             for other, name in
                 [ a.Contains <@ TestArguments.Bench @>, "--bench"
@@ -171,7 +180,9 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
                 if other then a.Raise $"'{name}' makes a release build, which does not note what runs. Leave out '{name}' or '--coverage'."
         { Command =
             Testing(
-                a.Contains <@ TestArguments.Native @>,
+                (if a.Contains <@ TestArguments.Native @> then Native
+                 elif a.Contains <@ TestArguments.Watch @> then Watched
+                 else Once),
                 [ match a.TryGetResult <@ TestArguments.Filter @> with
                   | Some text -> "--filter=" + text
                   | None -> ()
@@ -280,27 +291,46 @@ let private publish (project: Project.Project) (intermediate: string) (output: s
         let frameworks = Compiler.frameworks project.Sources
         Publish.publish project.Name assemblies project.Packages frameworks (path (intermediate + "/native")) (path output))
 
-/// 0: success. 1: the program has errors. 2: the command line or a file is wrong.
+/// Shows the error that stops 'body'. 0: success. 1: the program has errors. 2: the command line or a file is wrong.
+let private guarded (sources: Project.Source list ref) (keep: string -> unit) (body: unit -> int) : int =
+    try body ()
+    with
+    | CompileError(rule, message, pos) ->
+        let diagnostic = Compiler.render sources.Value rule message pos
+        eprintfn "%s" diagnostic
+        keep diagnostic
+        1
+    | :? IOException
+    | :? UnauthorizedAccessException
+    | :? BadImageFormatException as e ->
+        eprintfn "error: %s" e.Message
+        2
+
 let private execute (invocation: Invocation) : int =
-    let mutable sources = []
-    try
+    let sources = ref []
+    // MSBuild keeps only the first line of a diagnostic, so the command that started it reads the file.
+    let keep (diagnostic: string) =
+        match invocation.Command with
+        | Compiling(tests, _, _) -> File.WriteAllText(Build.diagnosticsFile tests ".", diagnostic + "\n")
+        | _ -> ()
+    guarded sources keep (fun () ->
         Languages.Register(I.Languages.CSharp())
         Languages.Register(I.Languages.FSharp())
         List.iter Languages.RegisterFrom invocation.Languages
         let compile name references =
             List.iter Interop.addReference references
-            Compiler.compile invocation.Configuration name [] sources
+            Compiler.compile invocation.Configuration name [] sources.Value
         let inspect references =
             List.iter Interop.addReference references
             match invocation.Command with
             | ShowingTypes ->
-                for n, t in fst (Compiler.types sources) do printfn "%s : %s" n t
-            | _ -> Compiler.check [] sources |> ignore
+                for n, t in fst (Compiler.types sources.Value) do printfn "%s : %s" n t
+            | _ -> Compiler.check [] sources.Value |> ignore
             0
         match projectDirectory invocation.Files with
         | None ->
             let file = List.exactlyOne invocation.Files
-            sources <- [ Project.file file ]
+            sources.Value <- [ Project.file file ]
             let name = string (Path.GetFileNameWithoutExtension file)
             match invocation.Command with
             | Checking
@@ -321,9 +351,9 @@ let private execute (invocation: Invocation) : int =
                 try
                     let assemblies = Path.Combine(work.FullName, "managed")
                     Compiler.write assemblies name image invocation.References |> ignore
-                    let frameworks = Compiler.frameworks sources
+                    let frameworks = Compiler.frameworks sources.Value
                     Publish.publish name assemblies [] frameworks (Path.Combine(work.FullName, "native")) (defaultArg output "publish")
-                    |> published sources
+                    |> published sources.Value
                 finally work.Delete true
             | Running ->
                 let image = compile name invocation.References
@@ -338,7 +368,7 @@ let private execute (invocation: Invocation) : int =
                 | Compiling(tests, _, _) -> tests
                 | _ -> false
             let project = Project.load tests directory
-            sources <- project.Sources
+            sources.Value <- project.Sources
             match invocation.Command with
             | Compiling(_, path, outputDirectory) ->
                 // MSBuild passes every reference, including those of the project.
@@ -360,17 +390,27 @@ let private execute (invocation: Invocation) : int =
                 | None ->
                     eprintfn "error: Run 'i build' first, to restore the packages of the project."
                     2
-            | Testing _ when not (sources |> List.exists (fun s -> Project.isTest s.Module)) ->
+            | Testing _ when not (sources.Value |> List.exists (fun s -> Project.isTest s.Module)) ->
                 printfn "The package '%s' has no tests. A test is a function that a module exports whose name ends with '_test'." project.Name
                 0
-            | Testing(native, arguments) ->
-                let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
-                let built =
-                    if native then publish project "obj/test/publish" "obj/test/publish/out"
-                    else Build.build project invocation.Configuration "obj/test/bin"
-                match built with
-                | Ok program -> Build.run program [| yield! arguments; $"--directory={Path.GetFullPath directory}" |]
-                | Error code -> code
+            | Testing(kind, arguments) ->
+                let arguments = arguments @ [ $"--directory={Path.GetFullPath directory}" ]
+                let load () =
+                    let project = Project.load true directory
+                    sources.Value <- project.Sources
+                    { project with References = project.References @ List.map Path.GetFullPath invocation.References }
+                match kind with
+                | Watched ->
+                    let compile (project: Project.Project) =
+                        compile project.Name (Build.references project |> Option.defaultValue project.References)
+                    Watch.tests invocation.Configuration arguments load compile (guarded sources ignore)
+                | _ ->
+                    let built =
+                        if kind = Native then publish (load ()) "obj/test/publish" "obj/test/publish/out"
+                        else Build.build (load ()) invocation.Configuration "obj/test/bin"
+                    match built with
+                    | Ok program -> Build.run program (Array.ofList arguments)
+                    | Error code -> code
             | Building output ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
                 match Build.build project invocation.Configuration (defaultArg output "bin") with
@@ -380,25 +420,12 @@ let private execute (invocation: Invocation) : int =
                 | Error code -> code
             | Publishing output ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
-                publish project "obj/publish" (defaultArg output "publish") |> published sources
+                publish project "obj/publish" (defaultArg output "publish") |> published sources.Value
             | Running ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
                 match Build.build project invocation.Configuration "bin" with
                 | Ok assembly -> Build.run assembly invocation.Arguments
-                | Error code -> code
-    with
-    | CompileError(rule, message, pos) ->
-        let diagnostic = Compiler.render sources rule message pos
-        eprintfn "%s" diagnostic
-        match invocation.Command with
-        | Compiling(tests, _, _) -> File.WriteAllText(Build.diagnosticsFile tests ".", diagnostic + "\n")
-        | _ -> ()
-        1
-    | :? IOException
-    | :? UnauthorizedAccessException
-    | :? BadImageFormatException as e ->
-        eprintfn "error: %s" e.Message
-        2
+                | Error code -> code)
 
 [<EntryPoint>]
 let main argv =
