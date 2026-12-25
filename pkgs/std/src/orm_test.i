@@ -735,7 +735,7 @@ many_rows_are_added = () {
 	})
 }
 
-// SQLite does not have them, so only the statement can be looked at here.
+// SQLite does not need them.
 locks_are_a_part_of_the_statement = () {
 	jobs = orm.from(authors.all) |> orm.select(orm.only(authors.id)) |> orm.limit(1)
 	testing.equal(
@@ -750,7 +750,8 @@ locks_are_a_part_of_the_statement = () {
 		),
 	)
 	library(() {
-		testing.raises(() { orm.all(orm.locked(jobs)) }) |> (_ : sql.#Rejected) { () } & (_) { testing.fail("SQLite took the lock.") }
+		testing.equal(orm.all(orm.locked(jobs)), arrays.of(1))
+		testing.equal(orm.count(orm.locked(jobs)), 1)
 	})
 }
 

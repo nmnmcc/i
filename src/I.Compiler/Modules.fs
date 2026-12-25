@@ -477,9 +477,11 @@ let link
             Excuses = fun name -> excuses name || woven.Missing.Contains name && not (builtin name) }
     let shown = Dictionary<string, string option * string option>()
     // The names that the module defines and those that it imports are exported alike.
+    let listed = HashSet<string>()
     for export in m.File.Exports do
         let name = export.Name
         let report message = faults.Report("3.14", export.Pos, message)
+        if not (listed.Add name) then report $"'{name}' is exported more than once."
         match scope.Types.TryFind name, scope.Values.TryFind name with
         | Some type', constructor when export.Constructor ->
             if not (Ast.isNominal name) then report $"'{name}' has no constructor."

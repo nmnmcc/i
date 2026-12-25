@@ -1,0 +1,5 @@
+try 1: write to Ada
+try 1: tidy up
+try 3: print the report
+done: print the report (3), write to Ada (1), tidy up (1)
+given up: write to nobody (4)

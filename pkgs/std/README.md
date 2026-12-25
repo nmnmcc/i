@@ -419,7 +419,8 @@ orm.from(authors.all)
 definitions differ from the database, and `orm.missing` writes the SQL that adds what the database lacks, to become the
 next step. It never guesses that a column has a new name, and says in a comment what a person has to decide.
 
-[`examples/library`](../../examples/library) is a service with a database.
+[`examples/library`](../../examples/library) is a service with a database, and [`examples/jobs`](../../examples/jobs) is a
+program for four databases.
 
 A driver is a `sql.#Driver`: how to connect, and a value that says how the database writes what differs from the others.
 Sessions, transactions, migrations, and queries are written once, above it. `drivers.verify` checks one in a test, with

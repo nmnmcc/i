@@ -62,3 +62,8 @@ jobs:
           dotnet-quality: preview
       - run: dotnet run --project src/I.Cli -c Release -- test pkgs/postgresql
       - run: dotnet run --project src/I.Cli -c Release -- test pkgs/mysql
+      # The example does the same with each server as with a database in memory.
+      - run: |
+          for url in "$I_POSTGRESQL" "$I_MYSQL" "$I_MARIADB"; do
+            dotnet run --project src/I.Cli -c Release -- run examples/jobs -- "$url" | diff - examples/jobs/expected.out
+          done

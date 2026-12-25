@@ -587,6 +587,7 @@ dialect = sql.#Dialect(
 	// A lock belongs to the server, so its name has that of the database. Changes to tables end the transaction.
 	lock             = "do get_lock(sha1(concat('i_migrations ', database())), 1000000)",
 	unlock           = "do release_lock(sha1(concat('i_migrations ', database()))); start transaction; savepoint i_transaction",
+	locks_rows       = #True(),
 	returning        = #False(),
 	no_values        = "() values ()",
 	kind             = type_of,

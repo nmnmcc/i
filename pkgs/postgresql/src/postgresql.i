@@ -603,6 +603,7 @@ dialect = sql.#Dialect(
 	// The number stands for the migrations of i.
 	lock             = "select pg_advisory_xact_lock(7596549421863)",
 	unlock           = "",
+	locks_rows       = #True(),
 	returning        = #True(),
 	no_values        = "default values",
 	kind             = type_of,

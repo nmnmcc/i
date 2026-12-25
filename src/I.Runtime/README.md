@@ -118,7 +118,9 @@ that mostly waits is not held up by those that compute; and `turns` for what has
 **Sleeping.** A thread that has found no work sleeps, and does not spin first. The threads of the .NET
 thread pool, which hand over what arrives from the network, do not spin either: `Runtime.Run` sets
 `System.Threading.ThreadPool.UnfairSemaphoreSpinLimit` to 0, unless the program has set it. An HTTP server that answers one
-connection then uses 52 µs of processor time for each request instead of 155, and answers 5% to 10% more of them.
+connection then uses 52 µs of processor time for each request instead of 155, and answers 5% to 10% more of them. The
+price is that two tasks that do nothing but hand values to each other take about 15% longer, because the system has to
+wake a thread more often.
 
 **Changing hands.** A thread that cannot go on hands its processor to another thread, and continues when it is given one
 again. This is the only mechanism for everything that follows.
@@ -153,7 +155,7 @@ tasks fill a queue that five others empty, and `tree` starts ten tasks that each
 
 | | start | hand over | share | tree |
 |---|---|---|---|---|
-| i | 220 | 660 | 210 | 530 |
+| i | 220 | 800 | 210 | 530 |
 | ZIO 2.1.22 on JDK 25 | 325 | 705 | 138 | 50 |
 | Go 1.27.4 | 181 | 158 | 33 | 117 |
 

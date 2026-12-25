@@ -30,6 +30,7 @@ Then some programs of a few hundred lines:
 | [`dispatch`](dispatch) | concurrent workers, queues, retries, and settings |
 | [`bookmarks`](bookmarks) | a web service and its client from one description |
 | [`library`](library) | a database: tables with typed columns, migrations, transactions, and an HTTP interface over them |
+| [`jobs`](jobs) | workers that share a table, in SQLite, PostgreSQL, MySQL, or MariaDB |
 
 The tests compile and run every project, and compare what it prints with `expected.out`. To write a new expected
 output, run the tests with the environment variable `I_ACCEPT` set to `1`, and review the difference.

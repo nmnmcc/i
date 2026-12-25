@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name = "jobs"
+
+[dependencies]
+postgresql = { toolchain = true }
+mysql = { toolchain = true }

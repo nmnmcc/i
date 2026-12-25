@@ -575,6 +575,7 @@ dialect = #Dialect(
 	commit           = "commit",
 	lock             = "",
 	unlock           = "",
+	locks_rows       = #False(),
 	returning        = #True(),
 	no_values        = "default values",
 	kind             = kind_of,

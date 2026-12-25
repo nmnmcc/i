@@ -16,10 +16,15 @@ let programs =
            for path in Directory.GetDirectories(Support.pathOf "examples") |> Array.sort do
                yield $"examples/{Path.GetFileName path}" |])
 
-let private sources (program: string) =
+/// The sources of a program, and the assemblies that it needs beside it.
+let private load (program: string) =
     let path = Support.pathOf program
-    if Directory.Exists path then (Project.load false path).Sources
-    else [ Project.file path ]
+    if Directory.Exists path then
+        let project = Project.load false path
+        let references = Support.referencesOf project
+        List.iter Interop.addReference references
+        project.Sources, references
+    else [ Project.file path ], []
 
 let private expected (program: string) =
     let path = Support.pathOf program
@@ -28,7 +33,8 @@ let private expected (program: string) =
 
 [<Theory; MemberData(nameof programs)>]
 let ``A program produces the expected output`` (program: string) =
-    let code, output, errors = Support.run (Support.compileValid [] (sources program))
+    let sources, references = load program
+    let code, output, errors = Support.runBeside references (Support.compileValid [] sources)
     let actual = output + errors + (if code = 0 then "" else $"exit {code}\n")
     if Environment.GetEnvironmentVariable "I_ACCEPT" = "1" then File.WriteAllText(expected program, actual)
     else Assert.Equal(File.ReadAllText(expected program), actual)
@@ -37,9 +43,10 @@ let ``A program produces the expected output`` (program: string) =
 [<Theory; MemberData(nameof programs)>]
 let ``A release build produces the expected output`` (program: string) =
     Support.register ()
-    let image = Compiler.compile Compiler.Release Verifier.AssemblyName [] (sources program)
+    let sources, references = load program
+    let image = Compiler.compile Compiler.Release Verifier.AssemblyName [] sources
     Assert.Empty(Verifier.verify image)
-    let code, output, errors = Support.run image
+    let code, output, errors = Support.runBeside references image
     let actual = output + errors + (if code = 0 then "" else $"exit {code}\n")
     Assert.Equal(File.ReadAllText(expected program), actual)
 

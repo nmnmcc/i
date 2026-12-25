@@ -329,8 +329,8 @@ an export, from `main` in the module of the entry point, from a foreign region, 
 such as `_ = expression`.
 
 A top-level name that is not exported can only be used in its module. `#T` exports the nominal type, so that other
-modules cannot construct it or match it with a pattern. `#T(..)` also exports the constructor. Importing a name that
-the module does not export is an error.
+modules cannot construct it or match it with a pattern. `#T(..)` also exports the constructor. Exporting a name twice is
+an error, and so is importing a name that the module does not export.
 
 The **standard library** is the package `std`, which every package depends on; a package cannot have that name. A
 module of a program also imports what the module `std/prelude` imports, as if it wrote these imports, with two

@@ -557,7 +557,7 @@ offset = [A](query : #Query[A], count : Int) -> #Query[A] { #Query(..query, skip
 
 // Locks the rows until the transaction ends: with "update" against every other, or with "share" only against changes. If
 // another transaction has a row, the query waits for it, skips the row, or fails with '#Busy'. This is how workers share
-// a table of jobs. SQLite has no such locks, because one transaction writes at a time.
+// a table of jobs. SQLite runs one transaction after another, so there the query is written without locks.
 locked = [A](
 	query    : #Query[A],
 	strength : "update" | "share" = "update",
@@ -694,7 +694,7 @@ select = [A, B](query : #Query[A], selection : #Selection[B]) -> #Query[B] {
 
 // The rows of the query.
 all = [A](query : #Query[A]) -> Array[A] {
-	arrays.map(answered(statement(query)).rows, (found : Array[Value]) -> A { query.selection.read(found, 0) })
+	arrays.map(answered(statement(suited(query))).rows, (found : Array[Value]) -> A { query.selection.read(found, 0) })
 }
 
 // The first row of the query, if there is one.
@@ -704,7 +704,7 @@ first = [A](query : #Query[A]) -> Option[A] {
 
 // The number of rows of the query.
 count = [A](query : #Query[A]) -> Int {
-	inside = #Query(..query, orders = @if(query.most < 0 && query.skipped == 0, arrays.of(), query.orders))
+	inside = #Query(..suited(query), orders = @if(query.most < 0 && query.skipped == 0, arrays.of(), query.orders))
 	counted = glued(
 		arrays.of(with_commons(query.commons), plain("select count(*) from ("), body_of(inside, positions(query)), plain(") as \"counted\"")),
 		"",
@@ -715,7 +715,7 @@ count = [A](query : #Query[A]) -> Int {
 // Calls a function with each row of the query, and never holds more than some of them, however many there are. The
 // function has to use another connection for statements of its own, so it cannot run any in a transaction.
 each = [A, N](query : #Query[A], take : (A) <- (..N) -> ()) <- (db : #Sql) {
-	made = statement(query)
+	made = statement(suited(query))
 	db.stream(made.text, made.values, (part : sql.#Answer) {
 		arrays.each(part.rows, (found : Array[Value]) { take(query.selection.read(found, 0)) })
 	})
@@ -751,6 +751,11 @@ with_many = [A, K, B, N](
 
 // The SQL of a query, to look at it, or to ask the database how it runs it.
 statement = [A](query : #Query[A]) -> #Fragment { joined(with_commons(query.commons), body_of(query, arrays.of())) }
+
+// The query as this database takes it.
+suited = [A](query : #Query[A]) <- (db : #Sql) -> #Query[A] {
+	@if(query.lock == "" || db.dialect.locks_rows, query, #Query(..query, lock = ""))
+}
 
 with_commons = (commons : Array[(String, #Fragment)]) -> #Fragment {
 	listed("with ", arrays.map(commons, (each : (String, #Fragment)) -> #Fragment {
@@ -1100,9 +1105,10 @@ index_name = (given : #Constraint) -> String {
 
 listed_names = (given : #Constraint) -> String { " (" <> strings.join(arrays.map(given.columns, quoted), ", ") <> ")" }
 
-// Creates the table and its indexes, if they are not there. A database that has data is changed by 'sql.migrate'.
+// Creates the table and its indexes, if they are not there. Programs that start at the same time wait for each other. A
+// database that has data is changed by 'sql.migrate'.
 create = [R, N](table : #Table[R, N], ..constraints : #Constraint) <- (db : #Sql) {
-	db.script(definition(table, ..constraints))
+	sql.exclusively(() { db.script(definition(table, ..constraints)) })
 }
 
 // Fails unless the database has the table with these columns, of these types and as free to be NULL, and with this key,

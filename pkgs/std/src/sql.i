@@ -61,7 +61,6 @@
 	Kind,
 	quoted,
 	on_conflict,
-	Constraint,
 	Isolation,
 	#Usual(..),
 	#Snapshot(..),
@@ -74,6 +73,7 @@
 	each,
 	execute,
 	or_panic,
+	exclusively,
 	migrate,
 	from_json,
 	to_json,
@@ -184,6 +184,8 @@ Isolation = #Usual | #Snapshot | #Serializable
 	// The statements before and after what only one program can do at a time, in a transaction.
 	lock   = String,
 	unlock = String,
+	// Whether a query locks rows with 'for update'. A database whose transactions take turns has no use for that.
+	locks_rows = Bool,
 	// Whether 'insert', 'update', and 'delete' can end with 'returning'.
 	returning = Bool,
 	// What follows 'insert into table' for a row that is only its key.
@@ -420,6 +422,16 @@ or_panic = [A, E, N](body : () <- (..N, #Fail[E | SqlError]) -> A) -> A {
 	 }
 }
 
+// Runs a function in a transaction, while no other program does so with the same database: what changes tables, which two
+// programs cannot always do at the same time. MySQL keeps each change to a table at once.
+exclusively = [A, N](body : () <- (..N) -> A) <- (db : #Sql) -> A {
+	scripted = (script : String) { @if(script == "", (), db.script(script)) }
+	db.transaction(() {
+		scripted(db.dialect.lock)
+		scopes.ensure(body, () { scripted(db.dialect.unlock) })
+	})
+}
+
 // Brings the database up to date. Each step has a name and a script that changes the tables, and those that have not run
 // on this database yet run in order:
 //
@@ -433,32 +445,27 @@ or_panic = [A, E, N](body : () <- (..N, #Fail[E | SqlError]) -> A) -> A {
 // transaction, except in MySQL, which keeps each change to a table at once, so a step has one such change there.
 migrate = (..steps : (String, String)) <- (db : #Sql, fail : #Fail[SqlError]) {
 	wanted = arrays.of(..steps)
-	db.transaction(() {
-		scopes.ensure(
-			() {
-				db.script(db.dialect.lock <> "; create table if not exists i_migrations (number integer primary key, name varchar(255) not null, checksum char(64) not null, ran_at timestamp not null default current_timestamp)")
-				done = arrays.map(rows("select name, checksum from i_migrations order by number"), (row : Array[Value]) {
-					(arrays.at(row, 0), arrays.at(row, 1))
-				})
-				arrays.each(arrays.range(0, arrays.length(done)), (index : Int) {
-					differs(arrays.at(done, index), arrays.get(wanted, index))
-					|> (#Some(reason)) { fail.raise(#Rejected(message = "Step " <> show(index + 1) <> " of the database " <> reason)) }
-					 & (#None()) { () }
-				})
-				arrays.each(arrays.range(arrays.length(done), arrays.length(wanted)), (index : Int) {
-					(name, script) = arrays.at(wanted, index)
-					db.script(script)
-					_ = execute(
-						"insert into i_migrations (number, name, checksum) values (?, ?, ?)",
-						index + 1,
-						name,
-						checksum(script),
-					)
-					()
-				})
-			},
-			() { @if(db.dialect.unlock == "", (), db.script(db.dialect.unlock)) },
-		)
+	exclusively(() {
+		db.script("create table if not exists i_migrations (number integer primary key, name varchar(255) not null, checksum char(64) not null, ran_at timestamp not null default current_timestamp)")
+		done = arrays.map(rows("select name, checksum from i_migrations order by number"), (row : Array[Value]) {
+			(arrays.at(row, 0), arrays.at(row, 1))
+		})
+		arrays.each(arrays.range(0, arrays.length(done)), (index : Int) {
+			differs(arrays.at(done, index), arrays.get(wanted, index))
+			|> (#Some(reason)) { fail.raise(#Rejected(message = "Step " <> show(index + 1) <> " of the database " <> reason)) }
+			 & (#None()) { () }
+		})
+		arrays.each(arrays.range(arrays.length(done), arrays.length(wanted)), (index : Int) {
+			(name, script) = arrays.at(wanted, index)
+			db.script(script)
+			_ = execute(
+				"insert into i_migrations (number, name, checksum) values (?, ?, ?)",
+				index + 1,
+				name,
+				checksum(script),
+			)
+			()
+		})
 	})
 }
 

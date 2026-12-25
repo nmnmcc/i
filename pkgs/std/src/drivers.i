@@ -445,6 +445,14 @@ steps_run_once = () {
 	})
 }
 
+tables_are_created_once = () {
+	clean(() {
+		_ = tasks.map(arrays.range(0, 8), (_) { orm.create(books.all, orm.index(books.year)) })
+		testing.equal(orm.count(orm.from(books.all)), 0)
+		orm.check(books.all)
+	})
+}
+
 // ---- Queries ----
 
 conditions_choose_the_rows = () {
@@ -736,25 +744,19 @@ a_table_is_compared_with_the_database = () {
 rows_are_locked = () {
 	library(() <- (db : sql.#Sql) {
 		first = orm.from(authors.all) |> orm.limit(1) |> orm.select(orm.only(authors.id))
-		@if(
-			db.dialect.name == "sqlite",
-			testing.equal(kind(testing.raises(() { orm.all(orm.locked(first)) })), "rejected"),
-			{
-				orm.insert_all(authors.all, arrays.init(39, (n) { (name = "a" <> show(n)) }))
-				// Workers take a job each, and none of them waits for another one.
-				take = () {
-					db.transaction(() {
-						orm.all(orm.locked(first, others = "skip"))
-						|> arrays.map((id) { orm.delete(orm.from(authors.all) |> orm.where(orm.eq(authors.id, id))) })
-						|> arrays.sum
-					})
-				}
-				_ = orm.delete(orm.from(wrote.all))
-				taken = tasks.map(arrays.range(0, 40), (_) { take() })
-				testing.equal((arrays.sum(taken), orm.count(orm.from(authors.all))), (40 - orm.count(orm.from(authors.all)), 40 - arrays.sum(taken)))
-				testing.check(arrays.sum(taken) > 0, "Nobody took a job.")
-			},
-		)
+		orm.insert_all(authors.all, arrays.init(39, (n) { (name = "a" <> show(n)) }))
+		_ = orm.delete(orm.from(wrote.all))
+		// Workers take a job each, and none of them waits for another one.
+		take = () {
+			db.transaction(() {
+				orm.all(orm.locked(first, others = "skip"))
+				|> arrays.map((id) { orm.delete(orm.from(authors.all) |> orm.where(orm.eq(authors.id, id))) })
+				|> arrays.sum
+			})
+		}
+		taken = arrays.sum(tasks.map(arrays.range(0, 40), (_) { take() }))
+		testing.equal(orm.count(orm.from(authors.all)), 40 - taken)
+		testing.check(taken > 0, "Nobody took a job.")
 	})
 }
 
@@ -774,6 +776,7 @@ verify = () {
 	testing.step("tasks share a transaction", tasks_share_a_transaction)
 	testing.step("no change is lost among tasks", no_change_is_lost_among_tasks)
 	testing.step("steps run once", steps_run_once)
+	testing.step("tables are created once", tables_are_created_once)
 	testing.step("conditions choose the rows", conditions_choose_the_rows)
 	testing.step("rows have an order and a window", rows_have_an_order_and_a_window)
 	testing.step("tables are joined", tables_are_joined)

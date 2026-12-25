@@ -33,11 +33,13 @@ let referencesOf (project: Project.Project) : string list =
 
 /// What the tests need before the first of them runs. Their builds do not share the server of MSBuild. Tests run at the
 /// same time and end processes, which can leave a server that no longer answers, and then each build takes 1 s longer
-/// and says so. The packages of the toolchain are restored once, and not by several tests at the same time.
+/// and says so. NuGet packages are restored once, and not by several tests at the same time.
 type Preparations() =
     do
         Environment.SetEnvironmentVariable("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
-        for directory in Directory.GetDirectories(pathOf "pkgs") do referencesOf (Project.load true directory) |> ignore
+        for packages in [ "pkgs"; "examples" ] do
+            for directory in Directory.GetDirectories(pathOf packages) do
+                referencesOf (Project.load true directory) |> ignore
 
 [<assembly: AssemblyFixture(typeof<Preparations>)>]
 do ()
@@ -57,11 +59,10 @@ let evaluate (image: byte[]) =
     let program = nonNull ((Assembly.Load image).GetType "$Program")
     (nonNull (program.GetMethod "Run")).Invoke(null, null) |> ignore
 
-/// Runs a compiled program in a separate process that starts in the given directory, as a user would.
-let runIn (start: string) (arguments: string list) (image: byte[]) : int * string * string =
+let private runWithFiles (references: string list) (start: string) (arguments: string list) (image: byte[]) =
     let directory = Directory.CreateTempSubdirectory "i-test-"
     try
-        let path = Compiler.write directory.FullName Verifier.AssemblyName image []
+        let path = Compiler.write directory.FullName Verifier.AssemblyName image references
         let start =
             ProcessStartInfo(
                 "dotnet", path :: arguments,
@@ -71,6 +72,13 @@ let runIn (start: string) (arguments: string list) (image: byte[]) : int * strin
         Assert.False(result.ExitStatus.Canceled, "The program did not end within two minutes.\n" + result.StandardOutput)
         result.ExitStatus.ExitCode, result.StandardOutput, result.StandardError
     finally directory.Delete(recursive = true)
+
+/// Runs a compiled program in a separate process that starts in the given directory, as a user would.
+let runIn (start: string) (arguments: string list) (image: byte[]) : int * string * string =
+    runWithFiles [] start arguments image
+
+/// Runs a compiled program that needs these assemblies, such as those of NuGet packages.
+let runBeside (references: string list) (image: byte[]) = runWithFiles references Environment.CurrentDirectory [] image
 
 let runWith (arguments: string list) (image: byte[]) = runIn Environment.CurrentDirectory arguments image
 
