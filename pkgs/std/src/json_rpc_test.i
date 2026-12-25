@@ -1,0 +1,344 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+(
+	std/arrays,
+	(#Console) = std/console,
+	(show) = std/core,
+	(raise) = std/failures,
+	std/http,
+	std/json,
+	std/json_rpc,
+	(#None, #Some) = std/options,
+	std/protocols,
+	std/queues,
+	std/rpc,
+	std/schema,
+	(ensure) = std/scopes,
+	std/server,
+	std/strings,
+	std/tasks,
+	std/testing,
+)
+
+(
+	http_carries_every_call,
+	a_channel_carries_every_call,
+	a_web_socket_carries_every_call,
+	a_web_socket_over_a_network_carries_every_call,
+	messages_are_those_of_the_specification,
+	parameters_have_names_or_positions,
+	an_answer_has_the_codes_of_the_protocol,
+	an_error_of_another_server_is_understood,
+	both_sides_can_call,
+	what_has_arrived_is_answered_before_the_end,
+	what_a_handler_prints_is_no_message,
+	a_call_is_cancelled_by_its_id,
+	an_id_belongs_to_one_call_at_a_time,
+	a_closed_channel_ends_the_calls,
+	a_request_has_to_be_json,
+	a_document_describes_the_methods,
+)
+
+address = "http://library/rpc"
+
+// Two ends of a channel in memory.
+pair = () {
+	there = queues.unbounded[String]()
+	back = queues.unbounded[String]()
+	(
+		json_rpc.#Channel(receive = back.take, send = there.offer),
+		json_rpc.#Channel(receive = there.take, send = back.offer),
+		() {
+			there.close()
+			back.close()
+		},
+	)
+}
+
+// Runs 'body' with one end of a channel, on whose other end these handlers answer.
+joined = [A, N, M](handlers : Array[rpc.#Handler[(..N)]], body : (json_rpc.#Channel) <- (..M) -> A) -> A {
+	(near, far, close) = pair()
+	(_, result) = tasks.both(() { json_rpc.serve(handlers, far) }, () { ensure(() { body(near) }, close) })
+	result
+}
+
+http_carries_every_call = () {
+	protocols.verify((handlers, body) { http.fixed(json_rpc.handler(handlers), () { body(json_rpc.client(address)) }) })
+}
+
+a_channel_carries_every_call = () {
+	protocols.verify((handlers, body) {
+		joined(handlers, (channel) { json_rpc.connect(channel, () <- (remote : rpc.#Remote) { body(remote) }) })
+	})
+}
+
+over_web_socket = (address : String, body : (rpc.#Remote) -> ()) {
+	http.connect(address, (socket) {
+		json_rpc.connect(json_rpc.over(socket), () <- (remote : rpc.#Remote) { body(remote) })
+	})
+}
+
+a_web_socket_carries_every_call = () {
+	protocols.verify((handlers, body) {
+		http.fixed((_) { json_rpc.websocket(handlers) }, () { over_web_socket(address, body) })
+	})
+}
+
+a_web_socket_over_a_network_carries_every_call = () {
+	protocols.verify((handlers, body) {
+		testing.real(() {
+			server.serve((_) { json_rpc.websocket(handlers) }, (address) { http.online(() { over_web_socket(address, body) }) })
+		})
+	})
+}
+
+numbers = rpc.query("subtract", @schema.of((minuend = schema.int, subtrahend = schema.int)), schema.int)
+sum = rpc.query("sum", schema.array(schema.int), schema.int)
+update = rpc.mutation("update", schema.array(schema.int), schema.nothing)
+get_data = rpc.query("get_data", schema.nothing, @schema.of((schema.string, schema.int)))
+
+arithmetic = arrays.of(
+	rpc.handle(numbers, (given) { given.minuend - given.subtrahend }),
+	rpc.handle(sum, (given) { arrays.sum(given) }),
+	rpc.handle(update, (_) { () }),
+	rpc.handle(get_data, (_) { ("hello", 5) }),
+)
+
+// The examples of the specification, https://www.jsonrpc.org/specification#examples.
+messages_are_those_of_the_specification = () {
+	http.fixed(json_rpc.handler(arithmetic), () {
+		sent = (text : String) -> String {
+			http.body_text(http.post(address, text, arrays.of(("Content-Type", "application/json"))))
+		}
+		same = (text : String, answer : String) {
+			testing.equal(json.parse(sent(text)), json.parse(answer))
+		}
+		same("{\"jsonrpc\": \"2.0\", \"method\": \"subtract\", \"params\": [42, 23], \"id\": 1}", "{\"jsonrpc\": \"2.0\", \"result\": 19, \"id\": 1}")
+		same("{\"jsonrpc\": \"2.0\", \"method\": \"subtract\", \"params\": [23, 42], \"id\": 2}", "{\"jsonrpc\": \"2.0\", \"result\": -19, \"id\": 2}")
+		same(
+			"{\"jsonrpc\": \"2.0\", \"method\": \"subtract\", \"params\": {\"subtrahend\": 23, \"minuend\": 42}, \"id\": 3}",
+			"{\"jsonrpc\": \"2.0\", \"result\": 19, \"id\": 3}",
+		)
+		testing.equal(sent("{\"jsonrpc\": \"2.0\", \"method\": \"update\", \"params\": [1,2,3,4,5]}"), "")
+		testing.equal(sent("{\"jsonrpc\": \"2.0\", \"method\": \"foobar\"}"), "")
+		same(
+			"{\"jsonrpc\": \"2.0\", \"method\": \"foobar\", \"id\": \"1\"}",
+			"{\"jsonrpc\": \"2.0\", \"error\": {\"code\": -32601, \"message\": \"Method not found\"}, \"id\": \"1\"}",
+		)
+		unreadable = "{\"jsonrpc\": \"2.0\", \"error\": {\"code\": -32700, \"message\": \"Parse error\"}, \"id\": null}"
+		same("{\"jsonrpc\": \"2.0\", \"method\": \"foobar, \"params\": \"bar\", \"baz]", unreadable)
+		wrong = "{\"jsonrpc\": \"2.0\", \"error\": {\"code\": -32600, \"message\": \"Invalid Request\"}, \"id\": null}"
+		same("{\"jsonrpc\": \"2.0\", \"method\": 1, \"params\": \"bar\"}", wrong)
+		same("[{\"jsonrpc\": \"2.0\", \"method\": \"sum\", \"params\": [1,2,4], \"id\": \"1\"},{\"jsonrpc\": \"2.0\", \"method\"]", unreadable)
+		same("[]", wrong)
+		same("[1]", "[" <> wrong <> "]")
+		same("[1,2,3]", "[" <> wrong <> "," <> wrong <> "," <> wrong <> "]")
+		same(
+			"[{\"jsonrpc\": \"2.0\", \"method\": \"sum\", \"params\": [1,2,4], \"id\": \"1\"},"
+				<> "{\"jsonrpc\": \"2.0\", \"method\": \"update\", \"params\": [7]},"
+				<> "{\"jsonrpc\": \"2.0\", \"method\": \"subtract\", \"params\": [42,23], \"id\": \"2\"},"
+				<> "{\"foo\": \"boo\"},"
+				<> "{\"jsonrpc\": \"2.0\", \"method\": \"foo.get\", \"params\": {\"name\": \"myself\"}, \"id\": \"5\"},"
+				<> "{\"jsonrpc\": \"2.0\", \"method\": \"get_data\", \"id\": \"9\"}]",
+			"[{\"jsonrpc\": \"2.0\", \"result\": 7, \"id\": \"1\"},"
+				<> "{\"jsonrpc\": \"2.0\", \"result\": 19, \"id\": \"2\"},"
+				<> wrong
+				<> ",{\"jsonrpc\": \"2.0\", \"error\": {\"code\": -32601, \"message\": \"Method not found\"}, \"id\": \"5\"},"
+				<> "{\"jsonrpc\": \"2.0\", \"result\": [\"hello\", 5], \"id\": \"9\"}]",
+		)
+		testing.equal(sent("[{\"jsonrpc\": \"2.0\", \"method\": \"update\", \"params\": [1]},{\"jsonrpc\": \"2.0\", \"method\": \"sum\"}]"), "")
+	})
+}
+
+// What the server answers to a call with these members, without the members that every answer has.
+answered = [N](handlers : Array[rpc.#Handler[()]], members : String) {
+	http.fixed(json_rpc.handler(handlers), () {
+		text = "{\"jsonrpc\": \"2.0\", \"id\": 1, " <> members <> "}"
+		http.body_text(http.post(address, text, arrays.of(("Content-Type", "application/json"))))
+		|> strings.replace("\"id\":1,\"jsonrpc\":\"2.0\",", "")
+		|> strings.replace(",\"id\":1,\"jsonrpc\":\"2.0\"", "")
+	})
+}
+
+parameters_have_names_or_positions = () {
+	twice = rpc.query("twice", schema.int, schema.int)
+	next = rpc.query("next", schema.optional(schema.int), schema.optional(schema.int))
+	handlers = arrays.of(
+		rpc.handle(twice, (number) { number * 2 }),
+		rpc.handle(next, (#Some(number)) { #Some(number + 1) } & (#None()) { #None() }),
+		rpc.handle(numbers, (given) { given.minuend - given.subtrahend }),
+	)
+	testing.equal(answered(handlers, "\"method\": \"twice\", \"params\": [4]"), "{\"result\":8}")
+	testing.equal(answered(handlers, "\"method\": \"next\", \"params\": [4]"), "{\"result\":5}")
+	testing.equal(answered(handlers, "\"method\": \"next\", \"params\": [null]"), "{\"result\":null}")
+	testing.equal(answered(handlers, "\"method\": \"next\""), "{\"result\":null}")
+	issue = (path : String, message : String) {
+		"{\"error\":{\"code\":-32602,\"data\":{\"issues\":[{\"message\":\"" <> message <> "\",\"path\":\"" <> path <> "\"}]},\"message\":\"Invalid params\"}}"
+	}
+	testing.equal(answered(handlers, "\"method\": \"twice\", \"params\": [4, 5]"), issue("$", "Expected an integer, but found an array."))
+	testing.equal(answered(handlers, "\"method\": \"subtract\", \"params\": [1, 2, 3]"), issue("$", "Expected at most 2 parameters."))
+	testing.equal(answered(handlers, "\"method\": \"subtract\", \"params\": [1]"), issue("$.subtrahend", "This member is required."))
+}
+
+#Gone = (id = Int)
+
+an_answer_has_the_codes_of_the_protocol = () {
+	find = rpc.query("find", schema.int, schema.string, rpc.errors(@schema.of(#Gone(id = schema.int)), status = 410))
+	count = rpc.subscription("count", schema.int, schema.int)
+	handlers = arrays.of(
+		rpc.handle(find, (id) { raise(#Gone(id = id)) }),
+		rpc.publish(count, (until, send) { arrays.each(arrays.range(0, until), send) }),
+	)
+	testing.equal(answered(handlers, "\"method\": \"find\", \"params\": [4]"), "{\"error\":{\"code\":410,\"data\":{\"id\":4},\"message\":\"#Gone(id = 4)\"}}")
+	item = (number : String) { "data: {\"jsonrpc\":\"2.0\",\"method\":\"rpc.item\",\"params\":{\"id\":1,\"item\":" <> number <> "}}\n\n" }
+	testing.equal(answered(handlers, "\"method\": \"count\", \"params\": [2]"), item("0") <> item("1") <> "data: {\"result\":null}\n\n")
+	reserved = rpc.handle(rpc.query("rpc.find", schema.nothing, schema.int), (_) { 1 })
+	message = "json_rpc: 'rpc.find' cannot be the name of a procedure, because JSON-RPC keeps the names that begin with 'rpc.'."
+	testing.equal(testing.panics(() { json_rpc.handler(arrays.of(reserved)) }), message)
+}
+
+an_error_of_another_server_is_understood = () {
+	raised = (answer : String, status : Int = 200) {
+		http.fixed((_) { http.with_header(http.text(answer, status = status), "Content-Type", "application/json") }, () {
+			testing.raises(() { rpc.call(sum, arrays.of(1)) <- (json_rpc.client(address)) })
+		})
+	}
+	error = (members : String) { raised("{\"jsonrpc\": \"2.0\", \"id\": 1, \"error\": {" <> members <> "}}") }
+	issue = schema.#Issue(path = "$", message = "No.")
+	testing.equal(error("\"code\": -32602, \"message\": \"No.\", \"data\": 7"), schema.#Invalid(issues = arrays.of(issue)))
+	testing.equal(error("\"code\": -32601, \"message\": \"No.\""), rpc.#Unexpected(status = 404, message = "No."))
+	testing.equal(error("\"code\": -32603, \"message\": \"No.\""), rpc.#Unexpected(status = 500, message = "No."))
+	testing.equal(error("\"code\": -32700, \"message\": \"No.\""), rpc.#Unexpected(status = 400, message = "No."))
+	testing.equal(error("\"code\": -32000, \"message\": \"Busy.\""), rpc.#Unexpected(status = -32000, message = "Busy."))
+	testing.equal(raised("{}"), rpc.#Unexpected(status = 200, message = "{}"))
+	testing.equal(raised("Bad gateway", status = 502), rpc.#Unexpected(status = 502, message = "Bad gateway"))
+}
+
+both_sides_can_call = () {
+	name = rpc.query("name", schema.nothing, schema.string)
+	(near, far, close) = pair()
+	named = (own : String) { arrays.of(rpc.handle(name, (_) { own })) }
+	(first, second) = tasks.both(
+		() { json_rpc.connect(near, () { rpc.call(name, ()) }, named("near")) },
+		() { json_rpc.connect(far, () { rpc.call(name, ()) }, named("far")) },
+	)
+	close()
+	testing.equal((first, second), ("far", "near"))
+}
+
+// What the handlers write to standard output and to standard error for these lines of standard input.
+spoken = (handlers : Array[rpc.#Handler[(#Console)]], ..texts : String) {
+	input = queues.unbounded[String]()
+	output = queues.unbounded[String]()
+	errors = queues.unbounded[String]()
+	arrays.each(arrays.of(..texts), input.offer)
+	input.close()
+	json_rpc.stdio(handlers) <- (#Console(write = output.offer, write_error = errors.offer, read_line = input.take, read_all = () { "" }))
+	output.close()
+	errors.close()
+	(queues.drain(output), queues.drain(errors))
+}
+
+call = (id : Int, method : String, params : String) -> String {
+	"{\"jsonrpc\":\"2.0\",\"id\":" <> show(id) <> ",\"method\":\"" <> method <> "\",\"params\":" <> params <> "}"
+}
+
+result = (id : Int, value : String) -> String { "{\"id\":" <> show(id) <> ",\"jsonrpc\":\"2.0\",\"result\":" <> value <> "}\n" }
+
+what_has_arrived_is_answered_before_the_end = () {
+	(output, _) = spoken(arithmetic, call(1, "sum", "[1,2]"), call(2, "sum", "[3,4]"), call(3, "update", "[]"))
+	testing.equal(arrays.sort(output), arrays.of(result(1, "3"), result(2, "7"), result(3, "null")))
+}
+
+what_a_handler_prints_is_no_message = () {
+	say = rpc.query("say", schema.string, schema.string)
+	handler = rpc.handle(say, (word) <- (console : #Console) {
+		console.write(word)
+		word
+	})
+	testing.equal(spoken(arrays.of(handler), call(1, "say", "[\"hi\"]")), (arrays.of(result(1, "\"hi\"")), arrays.of("hi")))
+}
+
+a_call_is_cancelled_by_its_id = () {
+	begun = queues.unbounded[String]()
+	ended = queues.unbounded[String]()
+	wait = rpc.query("wait", schema.string, schema.nothing)
+	handler = rpc.handle(wait, (name) {
+		begun.offer(name)
+		ensure(() {
+			_ = queues.unbounded[Int]().take()
+			()
+		}, () { ended.offer(name) })
+	})
+	joined(arrays.of(handler), (channel) {
+		channel.send(call(7, "wait", "[\"first\"]"))
+		channel.send(call(8, "wait", "[\"second\"]"))
+		_ = begun.take()
+		_ = begun.take()
+		channel.send("{\"jsonrpc\":\"2.0\",\"method\":\"rpc.cancel\",\"params\":{\"id\":8}}")
+		testing.equal(ended.take(), #Some("second"))
+		channel.send("{\"jsonrpc\":\"2.0\",\"method\":\"rpc.cancel\",\"params\":{\"id\":7}}")
+		testing.equal(ended.take(), #Some("first"))
+		// A call that was cancelled is not answered.
+		channel.send(call(9, "gone", "[]"))
+		answer = channel.receive() |> (#Some(text)) { text } & (#None()) { "" }
+		testing.check(strings.contains(answer, "\"id\":9"), answer)
+	})
+}
+
+an_id_belongs_to_one_call_at_a_time = () {
+	go = queues.unbounded[Int]()
+	wait = rpc.query("wait", schema.nothing, schema.optional(schema.int))
+	joined(arrays.of(rpc.handle(wait, (_) { go.take() })), (channel) {
+		channel.send(call(1, "wait", "[]"))
+		channel.send(call(1, "wait", "[]"))
+		testing.equal(channel.receive(), #Some("{\"error\":{\"code\":-32600,\"message\":\"Invalid Request\"},\"id\":null,\"jsonrpc\":\"2.0\"}"))
+		go.offer(5)
+		testing.equal(channel.receive(), #Some(strings.trim(result(1, "5"))))
+		channel.send(call(1, "wait", "[]"))
+		go.offer(6)
+		testing.equal(channel.receive(), #Some(strings.trim(result(1, "6"))))
+	})
+}
+
+a_closed_channel_ends_the_calls = () {
+	(near, _, close) = pair()
+	lost = rpc.#Unreachable(message = "The connection was closed before the end of 'sum'.")
+	json_rpc.connect(near, () {
+		raised = tasks.both(
+			() { testing.raises(() { rpc.call(sum, arrays.of(1)) }) },
+			close,
+		)
+		testing.equal(raised.0, lost)
+		testing.equal(testing.raises(() { rpc.call(sum, arrays.of(1)) }), lost)
+	})
+}
+
+a_request_has_to_be_json = () {
+	http.fixed(json_rpc.handler(arithmetic), () {
+		testing.equal(http.post(address, call(1, "sum", "[1]")).status, 415)
+		got = http.get(address)
+		testing.equal((got.status, http.header(got, "Allow")), (405, #Some("POST")))
+	})
+}
+
+a_document_describes_the_methods = () {
+	#Point = (x = Float, y = Float)
+	#Outside = ()
+	point = @schema.of(#Point(x = schema.float, y = schema.float))
+	outside = rpc.errors(@schema.of(#Outside()), status = 422)
+	handlers = arrays.of(
+		rpc.handle(numbers, (given) { given.minuend }),
+		rpc.handle(rpc.mutation("move", @schema.of((point = point, by = schema.optional(schema.float))), point, outside, "Moves a point"), (given) { given.point }),
+		rpc.publish(rpc.subscription("points", schema.int, point), (_, _) { () }),
+		rpc.handle(sum, (_) { 0 }),
+		rpc.handle(rpc.query("clamp", @schema.of((low = schema.optional(schema.int), value = schema.int)), schema.int), (given) { given.value }),
+		rpc.handle(rpc.query("larger", @schema.of((schema.int, schema.int)), schema.int), (given) { given.0 }),
+		rpc.handle(rpc.mutation("rename", schema.dictionary(schema.string), schema.nothing), (_) { () }),
+	)
+	document = json_rpc.openrpc("Points", "1.0", handlers)
+	testing.snapshot(json.stringify(document, indent = "\t") <> "\n", "openrpc.json")
+	discover = rpc.query("rpc.discover", schema.nothing, schema.anything)
+	testing.equal(rpc.call(discover, ()) <- (rpc.local(json_rpc.described("Points", "1.0", handlers))), document)
+}

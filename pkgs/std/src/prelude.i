@@ -19,6 +19,7 @@
 	(#Network) = std/host,
 	(#Http, #Request, #Response) = std/http,
 	(Json) = std/json,
+	std/json_rpc,
 	(#Cons, #Nil, List) = std/lists,
 	(#Log) = std/log,
 	(#Map) = std/maps,
@@ -46,4 +47,5 @@
 	std/tasks,
 	std/testing,
 	std/time,
+	std/topics,
 )

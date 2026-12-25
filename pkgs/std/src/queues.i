@@ -30,6 +30,8 @@
 	#Queue(..),
 	bounded,
 	unbounded,
+	sliding,
+	dropping,
 	select,
 	each,
 	drain,
@@ -46,9 +48,10 @@ using I.Runtime;
 // Calls 'body' with the operations of a new queue. A capacity of 0 is no limit.
 public static ValueTask<R> Open<T, O, R>(
     long capacity,
+    long surplus,
     Func<Func<T, ValueTask>, Func<Func<T, ValueTask<O>>, Func<ValueTask<O>>, ValueTask<O>>, Action, ValueTask<R>> body)
 {
-    var line = new Line<T>(capacity > 0 ? capacity : long.MaxValue);
+    var line = new Line<T>(capacity > 0 ? capacity : long.MaxValue, (Surplus)surplus);
     async ValueTask Put(T value)
     {
         if ((await line.Pass(true, value)).Closed)
@@ -62,9 +65,13 @@ public static ValueTask<R> Open<T, O, R>(
     return body(Put, Next, line.Close);
 }
 
+// What happens to a value that is offered to a full queue: its task waits, or the oldest value is forgotten for it, or it
+// is forgotten itself. The module of i below names them by their numbers.
+private enum Surplus { Waits, ReplacesOldest, IsDropped }
+
 // The queue, which works as a channel of Go: either values are in it, or tasks wait for them, and tasks wait to add a
 // value only while it is full. Whoever makes a step possible does it for the task that has waited longest.
-private sealed class Line<T>(long capacity)
+private sealed class Line<T>(long capacity, Surplus surplus)
 {
     private readonly Bubble home = Bubble.Current;
     private Guard guard;
@@ -103,7 +110,7 @@ private sealed class Line<T>(long capacity)
     {
         Waiter<T> served = null;
         guard.Enter();
-        var possible = closed || (adds ? values.Count < capacity : values.Count > 0);
+        var possible = closed || (adds ? values.Count < capacity || surplus != Surplus.Waits : values.Count > 0);
         if (!possible)
         {
             if (waiter != null) waiter.Place = (adds ? givers : takers).AddLast(waiter);
@@ -112,8 +119,13 @@ private sealed class Line<T>(long capacity)
         else if (adds && !closed)
         {
             served = First(takers);
-            if (served == null) values.Enqueue(value);
-            else served.Value = value;
+            if (served != null) served.Value = value;
+            else if (values.Count < capacity) values.Enqueue(value);
+            else if (surplus == Surplus.ReplacesOldest)
+            {
+                values.Dequeue();
+                values.Enqueue(value);
+            }
         }
         else if (!adds && values.Count > 0)
         {
@@ -272,7 +284,7 @@ public static async ValueTask<R> Offered<R>(object choice, Action others, Func<V
 }
 
 --- i
-// 'offer' adds a value, and waits while the queue is full. 'take' removes the value that has been in the queue for the
+// 'offer' adds a value, and waits while the queue is full if it is 'bounded'. 'take' removes the value that has been in the queue for the
 // longest, and waits while the queue is empty; it is '#None' when the queue is closed and empty. 'close' says that no
 // more values will be offered: offering one after it stops the program. Tasks that wait, to offer or to take, are
 // served in the order in which they began to wait.
@@ -282,13 +294,21 @@ public static async ValueTask<R> Offered<R>(object choice, Action others, Func<V
 	close = () -> (),
 )
 
-// A queue that holds at most 'capacity' values, which must be greater than 0.
-bounded = [A](capacity : Int) -> #Queue[A] {
-	@if(capacity > 0, queue[A](capacity), panic("queues.bounded: 'capacity' must be greater than 0."))
-}
+// A queue that holds at most 'capacity' values. While it is full, 'offer' waits.
+bounded = [A](capacity : Int) -> #Queue[A] { limited[A]("bounded", capacity, 0) }
 
 // A queue without a limit: 'offer' never waits.
-unbounded = [A]() -> #Queue[A] { queue[A](0) }
+unbounded = [A]() -> #Queue[A] { queue[A](0, 0) }
+
+// A queue that keeps the last 'capacity' values: 'offer' never waits, and forgets the oldest value of a full queue.
+sliding = [A](capacity : Int) -> #Queue[A] { limited[A]("sliding", capacity, 1) }
+
+// A queue that keeps the first 'capacity' values: 'offer' never waits, and does nothing if the queue is full.
+dropping = [A](capacity : Int) -> #Queue[A] { limited[A]("dropping", capacity, 2) }
+
+limited = [A](name : String, capacity : Int, surplus : Int) -> #Queue[A] {
+	@if(capacity > 0, queue[A](capacity, surplus), panic("queues." <> name <> ": 'capacity' must be greater than 0."))
+}
 
 // Runs the first of the options whose turn at a queue comes, and returns its result:
 //
@@ -327,8 +347,8 @@ taken = [A](queue : #Queue[A], before : List[A]) -> List[A] {
 	 & (#None()) { before }
 }
 
-queue = [A](capacity : Int) -> #Queue[A] {
-	open(capacity, (
+queue = [A](capacity : Int, surplus : Int) -> #Queue[A] {
+	open(capacity, surplus, (
 		put    : (A) -> (),
 		next   : ((A) -> Option[A], () -> Option[A]) -> Option[A],
 		finish : () -> (),

@@ -98,6 +98,7 @@
 	with_header,
 	with_query,
 	is_success,
+	media_type,
 	is_textual,
 	body_text,
 	body_bytes,
@@ -1072,6 +1073,13 @@ find_header = (headers : Array[(String, String)], name : String) -> Option[Strin
 	arrays.find(headers, (pair : (String, String)) -> Bool { strings.to_lower(pair.0) == wanted })
 	|> (#Some(pair)) { #Some(pair.1) }
 	 & (#None()) { #None() }
+}
+
+// The type of the body, in lower case and without parameters, such as "application/json". It is empty if the message does
+// not say it.
+media_type = (message : #Request | #Response) -> String {
+	given = header(message, "Content-Type") |> options.default_value("")
+	arrays.at(strings.split(given, ";"), 0) |> strings.trim |> strings.to_lower
 }
 
 // The message with a header in place of any that has its name.

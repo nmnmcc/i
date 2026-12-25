@@ -60,6 +60,7 @@
 	described,
 	openapi,
 	client,
+	reached,
 )
 
 // A procedure at a method and a path. 'path' has its parts, of which a name in braces is a member of the input. 'query'
@@ -476,13 +477,7 @@ read_body = (body : #Body, message : #Request) -> Json {
 #NotJson = ()
 
 // A page of another site can send any other type without the consent of the server, along with the cookies of the server.
-is_json = (message : #Request | #Response) -> Bool { kind_of(message) == "application/json" }
-
-// The media type of a message, without parameters such as the encoding.
-kind_of = (message : #Request | #Response) -> String {
-	given = http.header(message, "Content-Type") |> options.default_value("")
-	arrays.at(strings.split(given, ";"), 0) |> strings.trim |> strings.to_lower
-}
+is_json = (message : #Request) -> Bool { http.media_type(message) == "application/json" }
 
 // ---- Client ----
 
@@ -502,7 +497,7 @@ client = (base : String, endpoints : Array[#Endpoint] = arrays.of()) <- (network
 	})
 }
 
-// The result of 'body', whose failures of the network are those of a call.
+// The result of 'body', in which a failure of the network is that of a call. Other protocols over HTTP use it as well.
 reached = [A, N](body : () <- (..N, #Fail[http.HttpError | #Failed | RpcError]) -> A) -> A {
 	catch(body)
 	|> (#Ok(value)) { value }
@@ -551,7 +546,7 @@ take_events = (endpoint : #Endpoint, response : #Response, take : (Json) -> ()) 
 
 // Raises what an answer says that is not the one of the endpoint.
 raise_refusal = (status : Int, response : #Response, text : String) -> Never {
-	kind_of(response)
+	http.media_type(response)
 	|> ("application/problem+json") {
 		catch(() { data.parse(problem_schema, text) })
 		|> (#Ok(found)) { raise(data.#Invalid(issues = found.issues)) }

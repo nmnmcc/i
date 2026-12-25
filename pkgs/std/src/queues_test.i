@@ -17,6 +17,7 @@
 (
 	values_keep_their_order,
 	a_full_queue_lets_offer_wait,
+	a_queue_can_forget_values,
 	a_closed_queue_has_an_end,
 	tasks_share_a_queue,
 	a_pipeline_has_several_stages,
@@ -51,6 +52,18 @@ a_full_queue_lets_offer_wait = () {
 	testing.equal(queue.take(), #Some(1))
 	queue.offer(3)
 	testing.equal(queue.take(), #Some(3))
+}
+
+a_queue_can_forget_values = () {
+	kept = (queue : queues.#Queue[Int]) {
+		arrays.each(arrays.range(0, 5), queue.offer)
+		first = queue.take()
+		queue.offer(5)
+		queue.close()
+		(first, queues.drain(queue))
+	}
+	testing.equal(kept(queues.sliding[Int](3)), (#Some(2), arrays.of(3, 4, 5)))
+	testing.equal(kept(queues.dropping[Int](3)), (#Some(0), arrays.of(1, 2, 5)))
 }
 
 a_closed_queue_has_an_end = () {
@@ -198,4 +211,5 @@ no_value_is_lost = () <- (clock : #Clock) {
 
 a_queue_has_room_for_one_at_least = () {
 	testing.equal(testing.panics(() { queues.bounded[Int](0) }), "queues.bounded: 'capacity' must be greater than 0.")
+	testing.equal(testing.panics(() { queues.sliding[Int](-1) }), "queues.sliding: 'capacity' must be greater than 0.")
 }

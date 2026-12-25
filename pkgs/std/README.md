@@ -155,7 +155,9 @@ the cleanups have run.
 | take the first result, or the first end, or give up | `tasks.race`, `tasks.race_first`, `tasks.timeout` |
 | finish a step that was begun, although the task is cancelled | `scopes.uncancellable` |
 | hand values from producers to consumers, at their pace | `queues.bounded`, `queues.each` |
+| keep only the latest values, or the first ones, for whoever is slow | `queues.sliding`, `queues.dropping` |
 | wait for whichever of several queues comes first | `queues.select` |
+| tell something to everyone who wants to know | `topics.unbounded`, `topics.each` |
 | share a number or a collection between tasks | `states.run`, and `update` |
 | try again, or do something again | `schedules.retry`, `schedules.repeat` |
 | read settings from the environment | `config.load`, with a schema |
@@ -176,6 +178,19 @@ queues.select(arrays.of(
 
 Each option is a task, so a choice between two queues takes 2 to 5 µs. A program that hands over millions of values each
 second gives them all to one queue instead.
+
+A queue hands each value to one task. A topic hands it to all who are subscribed when it is published, each of whom has a
+queue of its own:
+
+```
+added = topics.unbounded[#Note]()
+
+topics.each(added, (note) { print(note.title) }) // one task, or many
+added.publish(note)                              // another
+```
+
+`topics.bounded` lets the publisher wait for the slowest subscriber, and `topics.sliding` and `topics.dropping` let a slow
+one miss values, as the queues of these names do. A value takes about 1 µs for each subscriber.
 
 `clock.virtual` tests all of this without waiting. Its time stands still while a task can go on, and jumps to the next
 one that sleeps when none can, so hours pass at once and tasks always wake in the same order. If none sleeps either, the
@@ -325,7 +340,7 @@ handlers = () {
 	arrays.of(
 		rpc.handle(find_book, (given) { load(given.id) }), // can raise '#NoSuchBook'
 		rpc.handle(add_book, (given) { save(given.title) }),
-		rpc.publish(new_books, (_, send) { queues.each(added, send) }),
+		rpc.publish(new_books, (_, send) { topics.each(added, send) }),
 	)
 }
 ```
@@ -373,6 +388,34 @@ Of the endpoints that fit a request, the most specific one answers, whatever the
 which nothing handles an endpoint, or whose path names what the input does not have. `api.described` is a router that
 also answers `GET /openapi.json` with the document. A router with 20 endpoints takes 4 µs for a request, with reading
 the input and writing the answer.
+
+### JSON-RPC
+
+`json_rpc` carries the same handlers as JSON-RPC 2.0, over whatever takes texts in both directions:
+
+```
+server.listen(json_rpc.handler(handlers()), 8080)              // a request for each call or batch
+(request) { json_rpc.websocket(handlers()) }                   // a connection for many calls
+json_rpc.stdio(handlers())                                     // a line of standard input for each message
+
+visit() <- (json_rpc.client("http://localhost:8080"))
+http.connect(url, (socket) { json_rpc.connect(json_rpc.over(socket), visit) })
+```
+
+The name of a procedure is the method. An input with members is the parameters by name, and a caller can also give them by
+position; any other input is the only parameter. An error of the procedure has its status as the code and itself as the
+data, and an input that does not fit has the code -32602 with the issues. `json_rpc.connect` also takes handlers, because
+on a connection both sides can call. Calls run at the same time, so one that builds on another waits for its answer.
+
+With `json_rpc.stdio`, what a handler prints goes to standard error, so that it cannot be taken for a message.
+`json_rpc.described` adds the method `rpc.discover`, which answers with an OpenRPC document.
+
+JSON-RPC has no subscriptions, but it keeps the methods that begin with `rpc.` for extensions. Each item is the
+notification `rpc.item` with the `id` of the call and the `item`, and the answer to the call says that it has ended.
+The notification `rpc.cancel` with an `id` ends a call that its caller no longer wants. To other programs, everything
+else is plain JSON-RPC: StreamJsonRpc, the library of .NET, calls such a server and answers such a client.
+
+[`examples/notes`](../../examples/notes) offers one service over HTTP and all three ways of JSON-RPC.
 
 ### Another protocol
 
@@ -515,6 +558,7 @@ the statements that all of them have to answer in the same way.
 | [`paths`](src/paths.i) | paths of files, as text | `paths.join` |
 | [`tasks`](src/tasks.i) | functions that run at the same time, with cancellation | `tasks.map` |
 | [`queues`](src/queues.i) | bounded queues between tasks, and a choice between several | `queues.bounded`, `queues.select` |
+| [`topics`](src/topics.i) | values that reach everyone who is subscribed | `topics.unbounded`, `topics.each` |
 | [`pools`](src/pools.i) | things that are costly to make, such as connections, shared by tasks | `pools.run` |
 | [`schedules`](src/schedules.i) | when to try or to do something again | `schedules.retry` |
 | [`config`](src/config.i) | settings from environment variables, described by schemas | `config.load` |
@@ -522,6 +566,7 @@ the statements that all of them have to answer in the same way.
 | [`server`](src/server.i) | an HTTP server | `server.listen` |
 | [`rpc`](src/rpc.i) | procedures described once, for every protocol | `rpc.query`, `rpc.handle`, `rpc.call` |
 | [`api`](src/api.i) | procedures over HTTP: server, client, OpenAPI | `api.get`, `api.router`, `api.client` |
+| [`json_rpc`](src/json_rpc.i) | procedures as JSON-RPC: HTTP, WebSockets, standard input and output | `json_rpc.handler`, `json_rpc.stdio` |
 | [`protocols`](src/protocols.i) | what a protocol has to do, as steps of a test | `protocols.verify` |
 | [`sql`](src/sql.i) | databases: statements, rows, transactions, migrations, and what a driver provides | `sql.all`, `#Sql`, `SqlError` |
 | [`sqlite`](src/sqlite.i) | the driver of SQLite | `sqlite.open`, `sqlite.memory` |
