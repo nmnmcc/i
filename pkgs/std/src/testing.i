@@ -49,9 +49,11 @@
 	std/samples,
 	(#Schema) = std/schema,
 	std/scopes,
+	std/sets,
 	(cell) = std/states,
 	std/strings,
 	std/tasks,
+	std/testing/cache,
 	std/testing/coverage,
 	std/time,
 )
@@ -312,9 +314,8 @@ World = (
 	seed = Int,
 	// Whether the tests run to be measured.
 	measures = Bool,
-	// The directory of the project, and whether to write its snapshots.
-	directory = String,
-	update    = Bool,
+	// Whether to write the snapshots of the project.
+	update = Bool,
 )
 
 #Running = ()
@@ -327,7 +328,11 @@ World = (
 #Measured = (median = Float, least = Float, most = Float, bytes = Float)
 
 End = #Passed | #Skipped | #Failed
-Outcome = End | #Measured
+
+// It has passed in an earlier run, and nothing that it depends on has changed since.
+#Cached = ()
+
+Outcome = End | #Measured | #Cached
 
 // How a test or a step has ended, and how long it took.
 Result = (name = String, outcome = Outcome, milliseconds = Int)
@@ -515,7 +520,7 @@ simplest = [N](first : Trial, try : (Array[Int]) <- (..N) -> Trial) <- (test : #
 //
 // 'i test --update' writes the files whose text is another one now, or that are not there. Review what has changed.
 snapshot = (actual : String, name : String) <- (test : #Test, _ : #Fail[String]) -> () {
-	path = paths.join(test.world.directory, "snapshots", name)
+	path = paths.join("snapshots", name)
 	kept = real(() <- (files : #Files) { catch(() { files.read(path) }) })
 	text = kept |> (#Ok(found)) { strings.replace(found, "\r\n", "\n") } & (#Error(_)) { "" }
 	(kept, text == actual, test.world.update)
@@ -528,7 +533,7 @@ snapshot = (actual : String, name : String) <- (test : #Test, _ : #Fail[String])
 			})
 		})
 		written
-		|> (#Ok(_)) { test.world.console.write_error("wrote " <> paths.join("snapshots", name) <> "\n") }
+		|> (#Ok(_)) { test.world.console.write_error("wrote " <> path <> "\n") }
 		 & (#Error(what)) { raise("The snapshot '" <> name <> "' cannot be written: " <> show(what)) }
 	 }
 	 & ((#Error(files.#NotFound(_)), _, _)) { raise("There is no snapshot '" <> name <> "'. 'i test --update' writes it.") }
@@ -626,17 +631,18 @@ too_long = (limit : time.#Duration) -> End { failure("It did not end within " <>
 // A failure that no place in the source has caused.
 failure = (message : String) -> End { #Failed(message = message, places = () -> Array[String] { arrays.of() }) }
 
-// A test with its name, for 'main'.
-#Case = (name = String, run = (World, time.#Duration) -> Report)
+// A test with its name, for 'main'. 'code' identifies what it runs.
+#Case = (name = String, code = String, run = (World, time.#Duration) -> Report)
 
 Report = (results = Array[Result], output = String)
 
 // Makes a test of a function, and of what a test provides. 'i test' runs a program that calls it for each test.
 case = [E](
 	name : String,
+	code : String,
 	body : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, scopes.#Scope, #Test, #Fail[E]) -> (),
 ) -> #Case {
-	#Case(name = name, run = (world : World, limit : time.#Duration) -> Report {
+	#Case(name = name, code = code, run = (world : World, limit : time.#Duration) -> Report {
 		kept((console : #Console) -> Array[Result] {
 			cell(maps.empty(), (get : () -> Progress, _ : (Progress) -> (), update : ((Progress) -> Progress) -> Progress) {
 				now = world.clock.ticks
@@ -698,14 +704,17 @@ alone = [E](
 	})
 }
 
-Totals = (passed = Int, failed = Int, skipped = Int)
+// 'cached' tells how many of those that passed did so in an earlier run.
+Totals = (passed = Int, cached = Int, failed = Int, skipped = Int)
 
 // Runs the tests and reports them in their order. The status is 1 if one has failed.
 //
-// '--filter=text' runs only the tests whose name contains the text, '--timeout=seconds' limits the time of each,
-// '--seed=number' gives the tests other random numbers, '--update' writes the snapshots, which are in the project at
-// '--directory=path', '--bench' measures the benchmarks, '--coverage' reports the statements that no test has reached,
-// '--verbose' also reports the tests that pass, and '--json' reports each as a line of JSON.
+// The program starts in the directory of the project. '--filter=text' runs only the tests whose name contains the text,
+// '--timeout=seconds' limits the time of each, '--seed=number' gives the tests other random numbers, '--update' writes
+// the snapshots, '--bench' measures the benchmarks, '--coverage' reports the statements that no test has reached,
+// '--verbose' also reports the tests that pass, and '--json' reports each as a line of JSON. '--results=path' names the
+// file that keeps the tests that have passed. They do not run again until something changes on which they depend, or
+// '--fresh' is given.
 main = (cases : Array[#Case]) <- (
 	console : #Console,
 	files   : #Files,
@@ -719,17 +728,16 @@ main = (cases : Array[#Case]) <- (
 	measures = arrays.contains(arguments, "--bench")
 	number = (name : String, usual : Int) { option(arguments, name) |> options.bind(strings.parse_int) |> options.default_value(usual) }
 	world = (
-		console   = console,
-		files     = files,
-		clock     = clock,
-		random    = random,
-		process   = process,
-		log       = log,
-		network   = network,
-		seed      = number("--seed=", 0),
-		directory = option(arguments, "--directory=") |> options.default_value("."),
-		update    = arrays.contains(arguments, "--update"),
-		measures  = measures,
+		console  = console,
+		files    = files,
+		clock    = clock,
+		random   = random,
+		process  = process,
+		log      = log,
+		network  = network,
+		seed     = number("--seed=", 0),
+		update   = arrays.contains(arguments, "--update"),
+		measures = measures,
 	)
 	filter = option(arguments, "--filter=") |> options.default_value("")
 	report = arrays.contains(arguments, "--json")
@@ -741,44 +749,108 @@ main = (cases : Array[#Case]) <- (
 	chosen = arrays.filter(cases, (one : #Case) { strings.contains(one.name, filter) })
 	start = clock.ticks()
 	@if(arrays.is_empty(chosen), console.write_error("No test has a name that contains '" <> filter <> "'.\n"), ())
-	totals = all(chosen, world, time.seconds(number("--timeout=", @if(measures, 0, 60))), report)
-	@if(arrays.contains(arguments, "--coverage"), report_coverage(world.directory, arrays.contains(arguments, "--json")), ())
+	place = option(arguments, "--results=")
+	before = place |> options.map(cache.load) |> options.default_value(maps.empty())
+	usable = @if(arrays.contains(arguments, "--fresh"), maps.empty(), before)
+	(totals, passed) = all(chosen, world, time.seconds(number("--timeout=", @if(measures, 0, 60))), report, options.is_some(place), usable)
+	place |> (#Some(path)) { keep(path, cases, chosen, before, passed) } & (#None()) { () }
+	@if(arrays.contains(arguments, "--coverage"), report_coverage(arrays.contains(arguments, "--json")), ())
 	print(summary(totals, clock.ticks() - start, arrays.contains(arguments, "--json")))
 	@if(totals.failed > 0, 1, 0)
 }
 
+// Keeps the tests that have passed, and those that have not run this time.
+keep = (
+	path   : String,
+	cases  : Array[#Case],
+	chosen : Array[#Case],
+	before : #Map[String, cache.Kept],
+	passed : Array[(String, cache.Kept)],
+) <- (console : #Console, _ : #Files) -> () {
+	names = (some : Array[#Case]) { sets.of_array(arrays.map(some, (one) { one.name })) }
+	left = sets.difference(names(cases), names(chosen))
+	kept = arrays.filter(maps.to_array(before), ((name, _)) { sets.contains(left, name) })
+	after = maps.of_array(arrays.append(kept, passed))
+	@if(after == before, (), {
+		catch(() { cache.store(path, after) })
+		|> (#Ok(_)) { () }
+		 & (#Error(what)) { console.write_error("'" <> path <> "' cannot be written: " <> show(what) <> "\n") }
+	})
+}
+
 // Reports what the tests have not reached, and writes it for other programs.
-report_coverage = (directory : String, as_json : Bool) <- (console : #Console, files : #Files) -> () {
+report_coverage = (as_json : Bool) <- (console : #Console, files : #Files) -> () {
 	covered = coverage.covered()
 	console.write(@if(as_json, coverage.as_json(covered), coverage.as_text(covered)))
-	path = paths.join(directory, "obj", "test", "coverage.lcov")
+	path = paths.join("obj", "test", "coverage.lcov")
 	catch(() { files.write(path, coverage.as_lcov(covered)) })
 	|> (#Ok(_)) { () }
 	 & (#Error(what)) { console.write_error("'" <> path <> "' cannot be written: " <> show(what) <> "\n") }
 }
 
-// Runs several tests at a time, and reports each when those before it have been reported.
+// Runs a test, or reports what 'known' says about it if that is still true. If the test has passed and its result is to
+// be kept, the second value is what there is to keep.
+once = (
+	one   : #Case,
+	world : World,
+	limit : time.#Duration,
+	keeps : Bool,
+	known : #Map[String, cache.Kept],
+) <- (files : #Files, process : #Process) -> (Report, Option[cache.Kept]) {
+	code = one.code <> " " <> show(world.seed)
+	is_usable = (kept : cache.Kept) {
+		kept.code == code
+			&& { limit.milliseconds == 0 || arrays.at(kept.steps, 0).milliseconds <= limit.milliseconds }
+			&& cache.is_current(kept)
+	}
+	run = () -> (Report, Option[cache.Kept]) {
+		(value = report, asked = asked) = cache.watched(world.console, files, process, (console, files, process) {
+			one.run((..world, console = console, files = files, process = process), limit)
+		})
+		has_passed = arrays.forall(report.results, (result) { result.outcome == #Passed() })
+		steps = arrays.map(report.results, (result) { (name = result.name, milliseconds = result.milliseconds) })
+		(report, @if(has_passed, #Some((code = code, steps = steps, asked = asked)), #None()))
+	}
+	keeps
+	|> (#False()) { (one.run(world, limit), #None()) }
+	 & (#True()) {
+		maps.get(known, one.name)
+		|> (#Some(kept) ? is_usable(kept)) {
+			again = arrays.map(kept.steps, (step) -> Result { (name = step.name, outcome = #Cached(), milliseconds = step.milliseconds) })
+			((results = again, output = ""), #Some(kept))
+		}
+		 & (_) { run() }
+	 }
+}
+
+// Runs several tests at a time, and reports each when those before it have been reported. The second value is what there
+// is to keep.
 all = (
 	cases  : Array[#Case],
 	world  : World,
 	limit  : time.#Duration,
 	report : (Result, String) -> String,
-) <- (_ : #Console) -> Totals {
+	keeps  : Bool,
+	known  : #Map[String, cache.Kept],
+) <- (_ : #Console, _ : #Files, _ : #Process) -> (Totals, Array[(String, cache.Kept)]) {
 	ended = arrays.map(cases, (_ : #Case) { queues.unbounded[Report]() })
-	(_, totals) = tasks.both(
+	(kept, totals) = tasks.both(
 		() {
 			tasks.map(arrays.range(0, arrays.length(cases)), (index : Int) {
-				arrays.at(ended, index).offer(arrays.at(cases, index).run(world, limit))
+				one = arrays.at(cases, index)
+				(report, kept) = once(one, world, limit, keeps, known)
+				arrays.at(ended, index).offer(report)
+				kept |> options.map((kept) { (one.name, kept) })
 			}, limit = @if(world.measures, 1, 16))
 		},
 		() {
-			none = (passed = 0, failed = 0, skipped = 0)
+			none = (passed = 0, cached = 0, failed = 0, skipped = 0)
 			arrays.fold(ended, none, (before : Totals, next : queues.#Queue[Report]) -> Totals {
 				next.take() |> (#Some(done)) { shown(done, before, report) } & (#None()) { before }
 			})
 		},
 	)
-	totals
+	(totals, arrays.choose(kept, (one) { one }))
 }
 
 // Reports a test, with what it wrote, and then its steps.
@@ -791,9 +863,10 @@ shown = (done : Report, before : Totals, report : (Result, String) -> String) <-
 
 counted = (before : Totals, outcome : Outcome) -> Totals {
 	outcome
-	|> (_ : #Passed | #Measured) { (passed = before.passed + 1, failed = before.failed, skipped = before.skipped) }
-	 & (#Skipped(..)) { (passed = before.passed, failed = before.failed, skipped = before.skipped + 1) }
-	 & (#Failed(..)) { (passed = before.passed, failed = before.failed + 1, skipped = before.skipped) }
+	|> (_ : #Passed | #Measured) { (..before, passed = before.passed + 1) }
+	 & (#Cached()) { (..before, passed = before.passed + 1, cached = before.cached + 1) }
+	 & (#Skipped(..)) { (..before, skipped = before.skipped + 1) }
+	 & (#Failed(..)) { (..before, failed = before.failed + 1) }
 }
 
 option = (arguments : Array[String], name : String) -> Option[String] {
@@ -817,6 +890,7 @@ as_text = (result : Result, output : String, verbose : Bool) -> String {
 	name = result.name <> " (" <> in_seconds(result.milliseconds) <> ")\n"
 	result.outcome
 	|> (#Passed()) { @if(verbose, "passed " <> name, "") }
+	 & (#Cached()) { @if(verbose, "passed " <> result.name <> " (cached)\n", "") }
 	 & (#Measured(median, least, most, bytes)) {
 		range = " (" <> in_unit(least) <> " to " <> in_unit(most) <> ")"
 		result.name <> ": " <> in_unit(median) <> range <> ", " <> show(to_int(bytes)) <> " bytes\n"
@@ -840,6 +914,7 @@ as_json = (result : Result, output : String) -> String {
 	}
 	members = result.outcome
 		|> (#Passed()) { common("passed") }
+		 & (#Cached()) { arrays.append(common("passed"), arrays.of(("cached", #True()))) }
 		 & (#Measured(median, least, most, bytes)) {
 			numbers = arrays.of(("nanoseconds", median), ("least", least), ("most", most), ("bytes", bytes))
 			arrays.append(common("passed"), numbers)
@@ -855,6 +930,7 @@ summary = (totals : Totals, milliseconds : Int, as_json : Bool) -> String {
 	as_json |> (#True()) {
 		json.stringify(json.object(
 			("passed", totals.passed),
+			("cached", totals.cached),
 			("failed", totals.failed),
 			("skipped", totals.skipped),
 			("milliseconds", milliseconds),
@@ -862,6 +938,11 @@ summary = (totals : Totals, milliseconds : Int, as_json : Bool) -> String {
 	} & (#False()) {
 		skipped = @if(totals.skipped == 0, "", ", " <> show(totals.skipped) <> " skipped")
 		failed = @if(totals.failed == 0, "", ", " <> show(totals.failed) <> " failed")
-		show(totals.passed) <> " passed" <> failed <> skipped <> " (" <> in_seconds(milliseconds) <> ")"
+		cached = @if(
+			totals.cached == 0,
+			"",
+			@if(totals.cached == totals.passed, ", all cached", ", " <> show(totals.cached) <> " of them cached"),
+		)
+		show(totals.passed) <> " passed" <> cached <> failed <> skipped <> " (" <> in_seconds(milliseconds) <> ")"
 	}
 }

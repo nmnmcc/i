@@ -905,6 +905,8 @@ in the order of the modules by their paths, and of the exports in each.
 
 - A test has **failed** when it raises a failure (Section 5.5) or panics (Section 5.3), or when a step of it has. The
   other tests MUST run in either case. The exit status is 1 if a test has failed, and otherwise 0.
+- A test that has passed in an earlier run MAY be reported without running again, if neither the modules on which it
+  depends have changed nor what it has read with the services that `real` gives it.
 - Tests run at the same time, and MUST be reported in their order. Their services are not shared: `#Clock` is a
   virtual clock (Section 5.6) that starts with the year 2000, `#Random` gives the same numbers in every run unless
   other ones are asked for, `#Files` has no files, `#Process` has no arguments and no variables, and what a test writes

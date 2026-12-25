@@ -21,7 +21,7 @@ let packages =
 let ``The tests of a package pass`` (package: string) =
     let project = Project.load true (Support.pathOf package)
     let code, output, errors =
-        Support.runWith [ $"--directory={project.Directory}" ] (Support.compileValid [] project.Sources)
+        Support.runIn project.Directory [] (Support.compileValid [] project.Sources)
     Assert.True((code = 0), output + errors)
 
 /// A project with a test for each way in which one can end, below a directory that is deleted afterward.
@@ -99,14 +99,17 @@ has_a_property = () {
     finally
         directory.Delete true
 
-let private command (directory: string) (arguments: string list) =
+let private commandWith (variables: (string * string) list) (directory: string) (arguments: string list) =
     let start =
         Diagnostics.ProcessStartInfo(
             "dotnet", Path.Combine(AppContext.BaseDirectory, "i.dll") :: "test" :: arguments,
             WorkingDirectory = directory, RedirectStandardOutput = true, RedirectStandardError = true)
+    for name, value in variables do start.Environment[name] <- value
     let result = Diagnostics.Process.RunAndCaptureText(start, TimeSpan.FromMinutes 2.0)
     Assert.False(result.ExitStatus.Canceled, "'i test' did not end within two minutes.\n" + result.StandardOutput)
     result.ExitStatus.ExitCode, result.StandardOutput, result.StandardError
+
+let private command = commandWith []
 
 /// The time of a test is different in every run.
 let private withoutTimes (text: string) = Text.RegularExpressions.Regex.Replace(text, @" \([0-9.]+m?s\)", "")
@@ -164,7 +167,7 @@ failed tried/parts_test/has_a_property
         Assert.Equal(expected.ReplaceLineEndings "\n", withoutTimes output)
         // What was built is not built again, and the other commands do not see the tests.
         let code, output, _ = command directory [ "--filter"; "passes" ]
-        Assert.Equal((0, "1 passed\n"), (code, withoutTimes output))
+        Assert.Equal((0, "1 passed, all cached\n"), (code, withoutTimes output))
         let code, output, errors = command directory [ "--filter"; "nothing"; "." ]
         Assert.Equal((0, "0 passed\n"), (code, withoutTimes output))
         Assert.Equal("No test has a name that contains 'nothing'.\n", errors)
@@ -210,6 +213,7 @@ let ``A snapshot is written when it is asked for`` () =
         // The other line endings of a checkout on Windows are not a difference.
         File.WriteAllText(path "snapshots/numbers/list.txt", (File.ReadAllText(path "snapshots/numbers/list.txt")).Replace("\n", "\r\n"))
         Assert.Equal((0, "1 passed", ""), report [])
+        Assert.Equal((0, "1 passed, all cached", ""), report [])
         write "seven\\neight"
         let changed =
             """failed tried/list_test/listed
@@ -401,7 +405,7 @@ let ``The tests run again after each change`` () =
         // A run that takes long does not hold up the next change.
         change "a_test.i" (source "testing.real(() <- (clock : #Clock) {\n\t\tprint(\"asleep\")\n\t\tclock.sleep(600000)\n\t})") [ "asleep" ]
         change "a_test.i" (source "testing.equal(2, 2)") [ "1 passed"; waiting ]
-        change "b_test.i" (source "testing.equal(3, 3)") [ "2 passed"; waiting ]
+        change "b_test.i" (source "testing.equal(3, 3)") [ "2 passed, 1 of them cached"; waiting ]
     finally
         child.Kill true
         child.WaitForExit()
@@ -412,3 +416,73 @@ let ``A package without tests says so`` () =
     let code, output, _ = command (Support.pathOf "examples/packages") []
     Assert.Equal(0, code)
     Assert.StartsWith("The package 'packages' has no tests.", output)
+
+/// A class of its own, which xunit runs at the same time as the others.
+module Kept =
+    [<Fact>]
+    let ``A test runs again when something has changed on which it depends`` () =
+        let directory = Directory.CreateTempSubdirectory "i-test-cache-"
+        try
+            let write (name: string) (text: string) =
+                let path = Path.Combine(directory.FullName, name)
+                Directory.CreateDirectory(string (Path.GetDirectoryName path)) |> ignore
+                File.WriteAllText(path, text)
+            write "i.toml" "name = \"tried\"\n"
+            write "data/one.txt" "1"
+            write "src/one.i" "(\n\tone,\n)\n\none = 1\n"
+            write "src/two.i" "(\n\t(one) = tried/one,\n)\n\n(\n\ttwo,\n)\n\ntwo = one + one\n"
+            write "src/one_test.i"
+                """(
+	(one) = tried/one,
+)
+
+(
+	is_in_a_file,
+)
+
+is_in_a_file = () {
+	testing.step("read", () { testing.equal(testing.real(() <- (files : #Files) { files.read("data/one.txt") }), show(one)) })
+}
+"""
+            write "src/two_test.i" "(\n\t(two) = tried/two,\n)\n\n(\n\tis_two,\n)\n\nis_two = () { testing.equal(two, 2) }\n"
+            write "src/other_test.i"
+                "(\n\tis_not_set,\n)\n\nis_not_set = () {\n\ttesting.equal(testing.real(() <- (process : #Process) { process.variable(\"TRIED\") }), #Some(\"1\"))\n}\n"
+            let mutable variable = "1"
+            let report (arguments: string list) =
+                let _, output, errors = commandWith [ "TRIED", variable ] directory.FullName arguments
+                Assert.Equal("", errors)
+                (withoutTimes output).TrimEnd()
+            let last (arguments: string list) = Array.last ((report arguments).Split '\n')
+            Assert.Equal("4 passed", report [])
+            let cached =
+                [ "passed tried/one_test/is_in_a_file (cached)"
+                  "passed tried/one_test/is_in_a_file/read (cached)"
+                  "passed tried/other_test/is_not_set (cached)"
+                  "passed tried/two_test/is_two (cached)"
+                  "4 passed, all cached" ]
+            Assert.Equal<string list>(cached, List.ofArray ((report [ "--verbose" ]).Split '\n'))
+            // The directory in which the command runs makes no difference.
+            let _, output, _ = commandWith [ "TRIED", "1" ] (Path.GetTempPath()) [ directory.FullName; "--json" ]
+            let lines = [ for line in output.TrimEnd().Split '\n' -> JsonDocument.Parse(line).RootElement ]
+            Assert.Equal<int list>([ 4; 4; 0 ], [ for name in [ "passed"; "cached"; "failed" ] -> (List.last lines).GetProperty(name).GetInt32() ])
+            Assert.True(lines[0].GetProperty("cached").GetBoolean())
+            // The code of a module on which only one test depends, and then of one on which two depend.
+            write "src/two.i" "(\n\t(one) = tried/one,\n)\n\n(\n\ttwo,\n)\n\ntwo = one * 2\n"
+            Assert.Equal("4 passed, 3 of them cached", report [])
+            write "src/one.i" "(\n\tone,\n)\n\none = 2 - 1\n"
+            Assert.Equal("4 passed, 1 of them cached", report [])
+            // A failure is not kept, and what has passed before with the same file still holds.
+            write "data/one.txt" "2"
+            Assert.Equal("2 passed, all cached, 2 failed", last [])
+            Assert.Equal("2 passed, all cached, 2 failed", last [])
+            write "data/one.txt" "1"
+            Assert.Equal("4 passed, 2 of them cached", last [])
+            variable <- "2"
+            Assert.Equal("3 passed, all cached, 1 failed", last [])
+            variable <- "1"
+            // A run of some of the tests keeps what is known of the others.
+            Assert.Equal("1 passed", report [ "--filter"; "other" ])
+            Assert.Equal("4 passed, all cached", report [])
+            for option in [ [ "--fresh" ]; [ "--update" ]; [ "--seed"; "1" ] ] do Assert.Equal("4 passed", report option)
+            Assert.Equal("4 passed", last [ "--coverage" ])
+        finally directory.Delete true

@@ -60,7 +60,7 @@ let ``A native executable behaves as the program does`` () =
 
 [<Fact>]
 let ``The standard library passes its tests as a native executable`` () =
-    Assert.Matches("^[0-9]+ passed ", native [ "test"; "--native"; Support.pathOf "pkgs/std" ])
+    Assert.Matches("^[0-9]+ passed ", native [ "test"; "--native"; "--fresh"; Support.pathOf "pkgs/std" ])
 
 /// The project has C# and F# regions and passes functions across them. It is built before it is published, so that
 /// its program is up to date when only the output directory is new.

@@ -6,6 +6,7 @@ module I.Compiler.Compiler
 open System
 open System.Collections.Generic
 open System.IO
+open System.Security.Cryptography
 open System.Text
 open I.Compiler.Check
 
@@ -472,10 +473,13 @@ let private call pos (f: string) (arguments: Expr list) =
 /// What running a program evaluates after its definitions. A program calls 'std/host.run(main)' [5.1]. With the modules
 /// that hold its tests, it runs these instead [5.7]:
 ///
-///     run(() { testing.main(arrays.of(testing.case("shop/prices_test/discounts", discounts), ...)) })
+///     run(() { testing.main(arrays.of(testing.case("shop/prices_test/discounts", code, discounts), ...)) })
+///
+/// 'code' identifies the code of the module of a test, and of all that the module uses.
 let private entry
     (definesMain: bool)
     (tests: (string * string * Pos) list)
+    (code: string -> string)
     (root: string)
     (position: Pos option)
     (scope: Env)
@@ -503,7 +507,8 @@ let private entry
                   callable "5.7" scope algebra case "A test module" [ unitType ]
                       "A test module exports only tests, which are functions of type () -> ()."
                       (name, shown, Some pos)
-                  call pos case [ Expr(pos, Lit(LStr $"{path}/{shown}")); Expr(pos, Var name) ] ]
+                  let text value = Expr(pos, Lit(LStr value))
+                  call pos case [ text $"{path}/{shown}"; text (code path); Expr(pos, Var name) ] ]
         let runner =
             call builtinPos (Modules.unique testingModule "main") [ call builtinPos (Modules.unique "std/arrays" "of") cases ]
         let body =
@@ -515,9 +520,19 @@ let private entry
               Body = runner }
         call builtinPos run.Value [ Expr(builtinPos, Fn([], [ body ])) ]
 
+/// Identifies texts by their content.
+let private digest (texts: string list) : string =
+    use hash = IncrementalHash.CreateHash HashAlgorithmName.SHA256
+    for text in texts do
+        hash.AppendData(BitConverter.GetBytes text.Length)
+        hash.AppendData(Encoding.UTF8.GetBytes text)
+    Convert.ToHexString(hash.GetHashAndReset(), 0, 16)
+
 /// A module as it is written.
 type Parsed =
     { Source: Source
+      /// Identifies the text.
+      Digest: string
       /// The number of the file in positions.
       Number: int
       File: SourceFile
@@ -610,6 +625,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
             let file, excuses = Parser.parseParts faults number text
             let parsed =
                 { Source = source
+                  Digest = digest [ source.Text ]
                   Number = number
                   File = file
                   Regions = regions
@@ -821,7 +837,30 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                     root.Parsed.File.Statements |> List.tryPick (function
                         | Let(p, pattern, _) when List.contains "main" (Ast.patNames pattern) -> Some p
                         | _ -> None)
-                let start () = entry loaded.DefinesMain loaded.Tests loaded.Root position root.Scope checker
+                let toolchain =
+                    lazy
+                        [ yield string Environment.Version
+                          for t in [ typeof<Faults>; typeof<I.Runtime.SetValue> ] do
+                              yield string t.Assembly.ManifestModule.ModuleVersionId
+                          yield! Languages.Identities
+                          yield! Interop.referenceIdentities () ]
+                /// What a test runs is the code of its module, of the modules that this one uses, and of those that run it.
+                let codes = Dictionary<string, string>()
+                let codeOf (path: string) =
+                    match codes.TryGetValue path with
+                    | true, code -> code
+                    | _ ->
+                        let used =
+                            [ for path in [ path; testingModule; hostModule ] do
+                                  yield! current[path].Before
+                                  yield current[path] ]
+                            |> List.map (fun unit -> $"{unit.Module.Module} {unit.Parsed.Digest}")
+                            |> List.distinct
+                            |> List.sort
+                        let code = digest (toolchain.Value @ used)
+                        codes[path] <- code
+                        code
+                let start () = entry loaded.DefinesMain loaded.Tests codeOf loaded.Root position root.Scope checker
                 last <- entered.Attempt((fun () -> unitValue), start)
                 checker.Expr(last, root.Scope, None) |> ignore
                 entered.All

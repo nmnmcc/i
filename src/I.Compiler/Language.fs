@@ -124,6 +124,13 @@ type Languages private () =
     /// The shared framework of ASP.NET Core, the one that a region can use in addition to .NET.
     static member AspNet = "Microsoft.AspNetCore.App"
 
+    /// The builds of the assemblies that define languages.
+    static member Identities : string list =
+        lock languages (fun () ->
+            [ for language in languages.Values -> string (language.GetType().Assembly.ManifestModule.ModuleVersionId) ]
+            |> List.distinct
+            |> List.sort)
+
     /// Records the shared frameworks that a generated assembly needs.
     static member internal Require(assembly: string, frameworks: string list) =
         lock required (fun () -> required[assembly] <- frameworks)

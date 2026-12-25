@@ -30,6 +30,9 @@ let references (project: Project.Project) : string list option =
 let diagnosticsFile (tests: bool) (directory: string) =
     Path.Combine(directory, intermediate tests, "diagnostics.txt")
 
+/// Where the tests that have passed are kept, below the project directory. Each build has results of its own.
+let results (build: string) = Path.Combine(intermediate true, $"results-{build}.json")
+
 let private generate (project: Project.Project) (output: string) : string =
     let compiler = Assembly.GetExecutingAssembly().Location
     let version = Environment.Version
@@ -54,13 +57,17 @@ let private generate (project: Project.Project) (output: string) : string =
     // shell could read as something else.
     let relative = files + "/$(Configuration)/$(TargetFramework)"
     let tests = if project.Tests then " --tests" else ""
-    // Another build of the compiler, with another standard library, must build the program again. The identity of
-    // its assemblies is written here, so that the file changes, and the file is an input of the compilation.
+    // Another build of the compiler, with another standard library, or another version of .NET must build the program
+    // again. The identity of the assemblies is written here, so that the file changes, and the file is an input of the
+    // compilation.
     let identity =
-        [ Assembly.GetExecutingAssembly()
-          typeof<Compiler.Configuration>.Assembly
-          typeof<I.Runtime.SetValue>.Assembly ]
-        |> List.map (fun a -> string a.ManifestModule.ModuleVersionId)
+        [ for a in
+              [ Assembly.GetExecutingAssembly()
+                typeof<Compiler.Configuration>.Assembly
+                typeof<I.Runtime.SetValue>.Assembly ] do
+              yield string a.ManifestModule.ModuleVersionId
+          yield! Languages.Identities
+          yield string version ]
         |> String.concat " "
     $"""<!-- Generated from {Project.FileName}. Changes are overwritten. -->
 <Project>
@@ -151,8 +158,8 @@ extern int private execvp(string file, string[] arguments)
 
 /// Runs a program that was built, with the console of this process. Where the system can, the program takes the place
 /// of this process, so that a signal that is sent to it, such as by a service manager that stops it, reaches the
-/// program.
-let run (program: string) (arguments: string[]) : int =
+/// program. It starts in the given directory.
+let run (directory: string) (program: string) (arguments: string[]) : int =
     // An assembly needs the host of .NET. A native executable is a program itself.
     let file, arguments =
         if program.EndsWith(".dll", StringComparison.Ordinal) then "dotnet", [| program; yield! arguments |]
@@ -160,10 +167,11 @@ let run (program: string) (arguments: string[]) : int =
     if not (OperatingSystem.IsWindows()) then
         Console.Out.Flush()
         Console.Error.Flush()
+        Environment.CurrentDirectory <- directory
         // The array of arguments that C expects ends with a null pointer.
         execvp (file, [| file; yield! arguments; Unchecked.defaultof<string> |]) |> ignore
     // Windows sends Ctrl+C to every process of the console, so this one only waits for the program.
-    use child = nonNull (Process.Start(ProcessStartInfo(file, arguments)))
+    use child = nonNull (Process.Start(ProcessStartInfo(file, arguments, WorkingDirectory = directory)))
     use _ = Console.CancelKeyPress.Subscribe(fun press -> press.Cancel <- true)
     child.WaitForExit()
     child.ExitCode

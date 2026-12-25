@@ -487,6 +487,9 @@ follows its shape, its bounds, and its patterns. Every value comes from a sequen
 made simpler by leaving choices out and making them less, as in [Hypothesis](https://hypothesis.works), so what comes
 out is a value that the schema accepts as well. The values are the same in every run; `i test --seed 7` tries others.
 
+A test that has passed runs again only when its code has changed, or a file of the project or an environment variable
+that it has read with `real`: `i test` [keeps the result](../../src/I.Cli/README.md#results-that-are-kept).
+
 `i test --coverage` lists the statements that [no test has reached](../../src/I.Cli/README.md#coverage).
 
 A document or generated code is easier to review than to write. `snapshot` compares such a text with a file of the

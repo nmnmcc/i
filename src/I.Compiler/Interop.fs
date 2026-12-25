@@ -79,6 +79,10 @@ let private paths = List<string>()
 /// The paths of the referenced assemblies.
 let referencePaths () = lock references (fun () -> List.ofSeq paths)
 
+/// The builds of the referenced assemblies, in an order that does not depend on their paths.
+let referenceIdentities () : string list =
+    lock references (fun () -> [ for a in references -> string a.ManifestModule.ModuleVersionId ] |> List.sort)
+
 /// Adds an assembly, if it is not one of them already: a process can compile a program again and again.
 let addReference (path: string) =
     let path = Path.GetFullPath path

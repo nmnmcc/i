@@ -41,9 +41,9 @@ let private observe (changes: BlockingCollection<string>) (directory: string) : 
     watcher.EnableRaisingEvents <- true
     watcher
 
-/// Runs a program until it ends, or until a source changes.
-let private run (changes: BlockingCollection<string>) (program: string) (arguments: string list) =
-    use child = nonNull (Process.Start(ProcessStartInfo("dotnet", program :: arguments)))
+/// Runs a program in a directory until it ends, or until a source changes.
+let private run (changes: BlockingCollection<string>) (directory: string) (program: string) (arguments: string list) =
+    use child = nonNull (Process.Start(ProcessStartInfo("dotnet", program :: arguments, WorkingDirectory = directory)))
     while not (child.WaitForExit 20) && changes.Count = 0 do ()
     if not child.HasExited then
         child.Kill true
@@ -94,7 +94,7 @@ let tests
                       | None -> directory, observe changes directory ]
             match build project with
             | Ok program ->
-                run changes program arguments
+                run changes project.Directory program arguments
                 0
             | Error code -> code)
         |> ignore

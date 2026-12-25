@@ -94,6 +94,7 @@ to reach. What only the package uses can be in a module of its own, from which t
 | `--verbose` | also report the tests that pass or are skipped |
 | `--timeout <seconds>` | how long a test can run, 60 seconds if it is not given |
 | `--bench` | measure the [benchmarks](../../pkgs/std#testing), one test at a time and without a limit, as a release build |
+| `--fresh` | run every test, also one [whose result is known](#results-that-are-kept) |
 | `--watch` | run the tests [again after each change](#watching) |
 | `--coverage` | report the statements of the package that [no test has reached](#coverage) |
 | `--update` | write the [snapshots](../../pkgs/std#testing) with which the tests compare |
@@ -102,8 +103,37 @@ to reach. What only the package uses can be in a module of its own, from which t
 | `--native` | run the tests as a [native executable](#native-executables) |
 
 The exit status is 1 if a test fails. The compiler turns the tests into a program that calls `main` of `std/testing`
-with them, as Go generates a `main` for its tests, and MSBuild builds it in `obj/test`. If nothing has changed, only
-the tests run: those of `examples/library` then take 0.7 s in all, and 2.6 s after a change.
+with them, as Go generates a `main` for its tests, and MSBuild builds it in `obj/test`. The tests run in the directory of
+the project, wherever `i test` is called.
+
+### Results that are kept
+
+A test that has passed does not run again until something changes on which it depends:
+
+```console
+$ i test examples/library
+13 passed (0.162s)
+$ i test examples/library
+13 passed, all cached (0.051s)
+```
+
+As with `go test`, a result holds as long as these are the same:
+
+- the code of the module of the test, and of every module on which it depends;
+- the compiler, the runtime, the version of .NET, the assemblies that the project references, and the kind of the build;
+- the number of `--seed`;
+- every file of the project that the test has read, looked for, or listed, and every environment variable that it has
+  read, through the services that [`real`](../../pkgs/std#testing) gives it. A snapshot is such a file.
+
+So a change of one module runs only the tests that can notice it. A test that has failed or was skipped runs every time,
+and so does one that needed longer than `--timeout` allows. `--bench`, `--coverage`, and `--update` run every test,
+because of what it does while it runs. The results are in `obj/test`, by the name of each test, with a digest of each
+answer and not the answer itself.
+
+What a test learns in another way is not noticed: over the network, from the real clock, from a file outside of the
+project, or in a foreign region that reads a file itself. After a change there, use `--fresh`.
+
+The 723 tests of `std` take 2.8 s on an M5 Pro when they run, and 0.07 s when nothing has changed.
 
 ### Watching
 
@@ -111,8 +141,7 @@ the tests run: those of `examples/library` then take 0.7 s in all, and 2.6 s aft
 until Ctrl+C is pressed. A change during a run ends that run. The compiler stays in memory, so the result of a change to
 `examples/library` is there after 1.0 s on an M5 Pro, instead of 3.1 s. It is most useful with `--filter`.
 
-Every run runs all of the tests, and none reports a result that was kept from before. Tests run at the same time, and
-their clocks do not wait: the 706 of `std` take 2.4 s, which is less than it takes to compile them.
+Every run reports all of the tests, and runs those that [the change concerns](#results-that-are-kept).
 
 ### Coverage
 

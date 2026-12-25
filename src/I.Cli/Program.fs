@@ -69,6 +69,7 @@ type private TestArguments =
     | [<AltCommandLine("-b"); Unique>] Bench
     | [<AltCommandLine("-c"); Unique>] Coverage
     | [<AltCommandLine("-w"); Unique>] Watch
+    | [<Unique>] Fresh
     | [<AltCommandLine("-r")>] Reference of assembly: string
     | [<AltCommandLine("-l")>] Language of assembly: string
     | [<Unique>] Release
@@ -85,6 +86,7 @@ type private TestArguments =
             | Bench -> "Measure the benchmarks, one test at a time, as a release build."
             | Coverage -> "Report the statements of the package that no test has reached."
             | Watch -> "Run the tests again after each change of a source, until Ctrl+C is pressed."
+            | Fresh -> "Run every test, also those that have passed and depend on nothing that has changed."
             | Update -> "Write the snapshots with which the tests compare, in the directory 'snapshots' of the project."
             | Seed _ -> "Give the tests other random numbers than usual, so that a property is tried with other values."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
@@ -196,7 +198,8 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
                   if a.Contains <@ TestArguments.Bench @> then "--bench"
                   if a.Contains <@ TestArguments.Coverage @> then "--coverage"
                   if a.Contains <@ TestArguments.Verbose @> then "--verbose"
-                  if a.Contains <@ TestArguments.Json @> then "--json" ])
+                  if a.Contains <@ TestArguments.Json @> then "--json"
+                  if a.Contains <@ TestArguments.Fresh @> then "--fresh" ])
           Files = a.GetResult(<@ TestArguments.Files @>, [])
           References = a.GetResults <@ TestArguments.Reference @>
           Languages = a.GetResults <@ TestArguments.Language @>
@@ -395,7 +398,12 @@ let private execute (invocation: Invocation) : int =
                 printfn "The package '%s' has no tests. A test is a function that a module exports whose name ends with '_test'." project.Name
                 0
             | Testing(kind, arguments) ->
-                let arguments = arguments @ [ $"--directory={Path.GetFullPath directory}" ]
+                let arguments =
+                    [ yield! arguments
+                      // With these, the tests run for what they do, and not only to find out whether they pass.
+                      if not (List.exists (fun option -> List.contains option arguments) [ "--bench"; "--coverage"; "--update" ]) then
+                          let build = if kind = Native then "native" else (string invocation.Configuration).ToLowerInvariant()
+                          yield $"--results={Build.results build}" ]
                 let load () =
                     let project = Project.load true directory
                     sources.Value <- project.Sources
@@ -410,7 +418,7 @@ let private execute (invocation: Invocation) : int =
                         if kind = Native then publish (load ()) "obj/test/publish" "obj/test/publish/out"
                         else Build.build (load ()) invocation.Configuration "obj/test/bin"
                     match built with
-                    | Ok program -> Build.run program (Array.ofList arguments)
+                    | Ok program -> Build.run project.Directory program (Array.ofList arguments)
                     | Error code -> code
             | Building output ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
@@ -425,7 +433,7 @@ let private execute (invocation: Invocation) : int =
             | Running ->
                 let project = { project with References = project.References @ List.map Path.GetFullPath invocation.References }
                 match Build.build project invocation.Configuration "bin" with
-                | Ok assembly -> Build.run assembly invocation.Arguments
+                | Ok assembly -> Build.run Environment.CurrentDirectory assembly invocation.Arguments
                 | Error code -> code)
 
 [<EntryPoint>]
