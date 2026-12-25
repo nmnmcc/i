@@ -5,9 +5,31 @@ namespace I.Compiler
 
 open System.Collections.Generic
 
+/// The values of one kind that an intersection or a difference leaves.
+type private Cell =
+    { /// What stands beside the kind, because nothing else says both: type parameters and .NET types, of whose values nothing
+      /// is known.
+      Beside: Ty list
+      /// The set, the array, and so on that the values are, or 'Any'.
+      Kind: Ty
+      /// What the values are not. Others come in the reverse order.
+      Literals: Set<Lit>
+      Others: Ty list }
+
+    member cell.With(t: Ty) = if List.contains t cell.Beside then cell else { cell with Beside = cell.Beside @ [ t ] }
+    member cell.Outside : Ty list = List.rev cell.Others @ [ for l in cell.Literals -> Constant l ]
+
+    member cell.Type : Ty =
+        let inside = if cell.Kind = Top && not cell.Beside.IsEmpty then cell.Beside else cell.Beside @ [ cell.Kind ]
+        whereOf inside cell.Outside
+
 /// The operations on types. An instance caches results, so use one instance for one compilation.
 type Algebra(holds: string -> Ty -> bool) =
     let mutable emptiness : Emptiness | null = null
+    /// The members of intersections and differences, and those that are being determined.
+    let parts = Dictionary<Ty, Ty list>(Structure.comparer)
+    let dividing = HashSet<Ty>(Structure.comparer)
+    let recursive = Dictionary<Def, bool>(HashIdentity.Reference)
 
     /// Made at the first question, because it asks this object about names and functions.
     member private x.Emptiness : Emptiness =
@@ -32,6 +54,7 @@ type Algebra(holds: string -> Ty -> bool) =
                 Union(xs |> List.collect (fun y -> match x.Subst m y with Union zs -> zs | z -> [ z ]))
             | Con(d, keys, parts) -> Con(d, keys, parts |> List.map (x.Subst m))
             | Variadic(keys, parts, element) -> variadicSet keys (List.map (x.Subst m) parts) (x.Subst m element)
+            | Where(inside, outside) -> Where(List.map (x.Subst m) inside, List.map (x.Subst m) outside)
             | App(d, arguments) -> App(d, arguments |> List.map (x.Subst m))
             | Row need -> Row(x.SubstNeed m need)
             | Top
@@ -120,7 +143,14 @@ type Algebra(holds: string -> Ty -> bool) =
 
     /// Expands names and returns the members of a union [4.2].
     member x.Members(t: Ty) : Ty list =
-        x.Unfold t |> List.map (function Variadic(keys, parts, element) -> x.VariadicOf(keys, parts, element) | m -> m)
+        x.Unfold t
+        |> List.collect (function
+            | Variadic(keys, parts, element) -> [ x.VariadicOf(keys, parts, element) ]
+            | Where(inside, outside) -> x.Parts(inside, outside)
+            | m -> [ m ])
+
+    /// What the values of a type are, as far as their use goes: the members, where 'Int' stands for 'Int - 0'.
+    member x.Kinds(t: Ty) : Ty list = x.Members t |> List.map kindOf
 
     /// Whether the parameters occur only in sets and arrays, where a larger argument gives a larger type.
     member private x.Covariant(t: Ty, parameters: Set<Var>, seen: HashSet<Ty>) : bool =
@@ -133,8 +163,11 @@ type Algebra(holds: string -> Ty -> bool) =
            | ArrayOf e -> x.Covariant(e, parameters, seen)
            | Con(_, _, parts) -> parts |> List.forall (fun p -> x.Covariant(p, parameters, seen))
            | Variadic(_, parts, element) -> element :: parts |> List.forall (fun p -> x.Covariant(p, parameters, seen))
+           | Where(inside, outside) ->
+               inside |> List.forall (fun t -> x.Covariant(t, parameters, seen))
+               && outside |> List.forall (fun t -> Set.intersect (typeVars t) parameters |> Set.isEmpty)
            | App _
-           | Union _ -> x.Members t |> List.forall (fun m -> x.Covariant(m, parameters, seen))
+           | Union _ -> x.Unfold t |> List.forall (fun m -> x.Covariant(m, parameters, seen))
            | Top
            | Atom _
            | Constant _
@@ -167,6 +200,7 @@ type Algebra(holds: string -> Ty -> bool) =
                | Variadic(_, parts, element) -> element :: parts |> List.forall (fun p -> x.IsTestableIn(p, seen))
                | Con(Some d, _, parts) ->
                    List.forall2 (fun widest part -> x.Fits(widest, part) || x.IsTestableIn(part, seen)) (snd (x.Widest d)) parts
+               | Where(inside, outside) -> inside @ outside |> List.forall (fun t -> x.IsTestableIn(t, seen))
                | TVar _
                | FunctionType _ -> x.IsEmpty m
                | App _
@@ -241,10 +275,18 @@ type Algebra(holds: string -> Ty -> bool) =
                 for y in List.rev inner do todo.AddFirst y |> ignore
             | Constant l ->
                 if present.Add l then constants.Add l
-            | _ when x.Emptiness.IsSurelyEmpty t || result.Exists(fun o -> x.Emptiness.SurelyFits(t, o)) -> ()
+            | _ when x.Emptiness.IsSurelyEmpty t || result.Exists(fun o -> not (Structure.areApart t o) && x.Emptiness.SurelyFits(t, o)) -> ()
             | _ ->
-                result.RemoveAll(fun o -> x.Emptiness.SurelyFits(o, t)) |> ignore
+                result.RemoveAll(fun o -> not (Structure.areApart t o) && x.Emptiness.SurelyFits(o, t)) |> ignore
                 // Two plain set types that differ at only one key become one type.
+                // 'Int - 0' and '0' are 'Int'.
+                let restored (part: Ty) (other: Ty) =
+                    match part with
+                    | Where(inside, outside) ->
+                        match outside |> List.filter (fun o -> not (x.Emptiness.SurelyFits(o, other))) with
+                        | left when left.Length = outside.Length -> None
+                        | left -> Some(whereOf inside left)
+                    | _ -> None
                 let merged =
                     match t with
                     | Con(None, keys, parts) ->
@@ -263,13 +305,31 @@ type Algebra(holds: string -> Ty -> bool) =
                                 | _ -> None
                             | _ -> None)
                     | _ -> None
-                match merged with
-                | Some(old, replacement) ->
+                match merged, restored t (Union(List.ofSeq result)) with
+                | Some(old, replacement), _ ->
                     result.Remove old |> ignore
                     todo.AddFirst replacement |> ignore
-                | None -> result.Add t
+                | None, Some replacement -> todo.AddFirst replacement |> ignore
+                | None, None ->
+                    match result |> Seq.tryPick (fun o -> restored o t |> Option.map (fun whole -> o, whole)) with
+                    | Some(old, replacement) ->
+                        result.Remove old |> ignore
+                        todo.AddFirst replacement |> ignore
+                    | None -> ()
+                    result.Add t
+        // The literals take their places in the types that lack them.
+        for i in 0 .. (if constants.Count = 0 then 0 else result.Count) - 1 do
+            match result[i] with
+            | Where(inside, outside) ->
+                result[i] <- whereOf inside (outside |> List.filter (function Constant l -> not (present.Contains l) | _ -> true))
+            | _ -> ()
         let absorbed (l: Lit) =
-            result.Exists(fun o -> o = Top || o = Atom(baseOf l))
+            result.Exists(fun o ->
+                match o with
+                | Top -> true
+                | Atom name -> name = baseOf l
+                | Where _ -> x.Emptiness.SurelyFits(Constant l, o)
+                | _ -> false)
         let members = [ for l in constants do if not (absorbed l) then yield Constant l ] @ List.ofSeq result
         match members with
         | [ one ] -> one
@@ -297,6 +357,8 @@ type Algebra(holds: string -> Ty -> bool) =
         | Variadic(keys, parts, element) -> x.VariadicOf(keys, List.map widen parts, widen element)
         | ArrayOf element -> ArrayOf(widen element)
         | App(d, arguments) -> App(d, List.map widen arguments)
+        // What a value is not is as narrow as what one literal is.
+        | Where(inside, _) -> inside |> List.map widen |> List.reduce (fun a b -> x.Both(a, b))
         | Top
         | Atom _
         | Foreign _
@@ -304,30 +366,241 @@ type Algebra(holds: string -> Ty -> bool) =
         | FunctionType _
         | Row _ -> t
 
-    /// Returns a type whose values satisfy both types [4.6].
+    /// The values that are in both types [4.1].
     member x.Both(a: Ty, b: Ty) : Ty =
         if x.Emptiness.SurelyFits(a, b) then a
         elif x.Emptiness.SurelyFits(b, a) then b
+        else x.UnionOf(x.Parts([ a; b ], []))
+
+    /// The values of 'a' that are not in 'b' [4.1].
+    member x.Without(a: Ty, b: Ty) : Ty =
+        if b = never || x.Emptiness.AreSurelySeparate(a, b) then a else x.UnionOf(x.Parts([ a ], [ b ]))
+
+    /// An intersection or a difference at a key of a set. Without an end, a recursive type would be written out here, so its
+    /// name stays.
+    member private x.At(inside: Ty list, outside: Ty list) : Ty =
+        let t = Where(inside, outside)
+        if inside @ outside |> List.exists x.IsRecursive then
+            if x.Emptiness.IsSurelyEmpty t then never
+            else
+                match inside |> List.tryFind (fun one -> x.Emptiness.SurelyFits(one, t)) with
+                | Some whole -> whole
+                | None ->
+                    // The same types in one order, so that a recursive type comes back to types that were seen.
+                    let rec flat (inside: Ty list) (outside: Ty list) =
+                        let nested = inside |> List.map (function Where(i, o) -> flat i o | t -> [ t ], [])
+                        List.collect fst nested, List.collect snd nested @ outside
+                    let inside, outside = flat inside outside
+                    Where(List.distinct inside |> List.sort, List.distinct outside |> List.sort)
         else
-            match x.Members a, x.Members b with
-            | [ p ], [ q ] ->
-                match p, q with
-                | Con(d, k, ps), Con(e, l, qs) when d = e && k = l -> Con(d, k, List.map2 (fun r s -> x.Both(r, s)) ps qs)
-                | Variadic(k, ps, e), Variadic(l, qs, f) ->
-                    let count = max (positionCount k) (positionCount l)
-                    let keys, ps = expand k ps e count
-                    let other, qs = expand l qs f count
-                    if keys <> other then never
-                    else x.VariadicOf(keys, List.map2 (fun r s -> x.Both(r, s)) ps qs, x.Both(e, f))
-                | (Variadic _ as v), Con(None, keys, parts)
-                | Con(None, keys, parts), (Variadic _ as v) ->
-                    match partsAt keys v with
-                    | Some other -> Con(None, keys, List.map2 (fun r s -> x.Both(r, s)) parts other)
-                    | None -> never
-                | ArrayOf r, ArrayOf s -> ArrayOf(x.Both(r, s))
-                | FunctionType([], f), FunctionType([], g) -> FunctionType([], x.JoinArrows(f @ g))
-                | _ -> never
-            | ps, qs -> x.UnionOf [ for p in ps do for q in qs do x.Both(p, q) ]
+            match inside, outside with
+            | [ a; b ], _ -> x.Both(a, b)
+            | _ -> x.Without(inside.Head, outside.Head)
+
+    /// Whether a name in a type stands for a type that refers to itself.
+    member private x.IsRecursive(t: Ty) : bool =
+        match t with
+        | App(d, _) ->
+            match recursive.TryGetValue d with
+            | true, answer -> answer
+            | _ ->
+                let seen = HashSet<Def>()
+                let rec reaches (t: Ty) =
+                    match t with
+                    | App(e, arguments) -> e = d || List.exists reaches arguments || seen.Add e && Option.exists reaches e.Body
+                    | Con(_, _, parts)
+                    | Union parts -> List.exists reaches parts
+                    | Variadic(_, parts, element) -> List.exists reaches (element :: parts)
+                    | Where(inside, outside) -> List.exists reaches (inside @ outside)
+                    | ArrayOf element -> reaches element
+                    | FunctionType(_, arrows) ->
+                        arrows |> List.exists (fun a -> reaches a.Input || reaches a.Output || List.exists (snd >> reaches) a.Needs.Services)
+                    | Row need -> List.exists (snd >> reaches) need.Services
+                    | Top
+                    | Atom _
+                    | Constant _
+                    | Foreign _
+                    | TVar _ -> false
+                let answer = Option.exists reaches d.Body
+                recursive[d] <- answer
+                answer
+        | Union types -> List.exists x.IsRecursive types
+        | Where(inside, outside) -> List.exists x.IsRecursive (inside @ outside)
+        | _ -> false
+
+    /// The members of an intersection or a difference: sets, arrays, and so on, whose parts are intersections and differences.
+    /// What cannot be written without 'Where' remains one, such as 'Int - 0', 'Any - Int', and 'A & Int'.
+    member private x.Parts(inside: Ty list, outside: Ty list) : Ty list =
+        let t = Where(inside, outside)
+        match parts.TryGetValue t with
+        | true, found -> found
+        // A recursive type leads to itself.
+        | _ when not (dividing.Add t) -> [ t ]
+        | _ ->
+            try
+                let whole = [ { Beside = []; Kind = Top; Literals = Set.empty; Others = [] } ]
+                let left = outside |> List.fold (fun cells t -> x.Remove(cells, t)) (inside |> List.fold (fun cells t -> x.Narrow(cells, t)) whole)
+                let found = left |> List.map (fun c -> c.Type) |> List.filter (x.Emptiness.IsSurelyEmpty >> not)
+                if not x.Emptiness.IsOpen then parts[t] <- found
+                found
+            finally
+                dividing.Remove t |> ignore
+
+    /// The values of the cells that are in a type.
+    member private x.Narrow(cells: Cell list, t: Ty) : Cell list =
+        [ for cell in cells do
+              for m in x.Unfold t do
+                  match m with
+                  | Where(inside, outside) ->
+                      let within = inside |> List.fold (fun cells t -> x.Narrow(cells, t)) [ cell ]
+                      yield! outside |> List.fold (fun cells t -> x.Remove(cells, t)) within
+                  | Top -> yield cell
+                  | TVar _
+                  | Foreign _ -> yield cell.With m
+                  | FunctionType _ when cell.Kind.IsFunctionType ->
+                      // Two types with other names for a parameter have no function type that says both.
+                      match x.Common(cell.Kind, m) with
+                      | Some joined when x.Emptiness.SurelyFits(joined, cell.Kind) && x.Emptiness.SurelyFits(joined, m) ->
+                          yield { cell with Kind = joined }
+                      | _ -> yield cell.With m
+                  | m ->
+                      match x.Common(cell.Kind, m) with
+                      | Some kind ->
+                          let within = [ { cell with Kind = kind; Literals = Set.empty; Others = [] } ]
+                          yield! cell.Outside |> List.fold (fun cells t -> x.Remove(cells, t)) within
+                      | None -> () ]
+
+    /// The common values of two members that are neither type parameters nor .NET types, if there can be any.
+    member private x.Common(a: Ty, b: Ty) : Ty option =
+        let set (d: Def option) keys ps qs =
+            let parts = List.map2 (fun p q -> x.At([ p; q ], [])) ps qs
+            if List.contains never parts then None else Some(Con(d, keys, parts))
+        match a, b with
+        | Top, t
+        | t, Top -> Some t
+        | Constant l, (Constant _ | Atom _) -> if b = a || b = Atom(baseOf l) then Some a else None
+        | Atom _, Constant _ -> x.Common(b, a)
+        | Atom _, Atom _ -> if a = b then Some a else None
+        | Con(d, k, ps), Con(e, l, qs) when d = e && k = l -> set d k ps qs
+        | Variadic(k, ps, e), Variadic(l, qs, f) when labelsOf k = labelsOf l ->
+            let count = max (positionCount k) (positionCount l)
+            let keys, ps = expand k ps e count
+            let _, qs = expand l qs f count
+            let parts = List.map2 (fun p q -> x.At([ p; q ], [])) ps qs
+            if List.contains never parts then None else Some(x.VariadicOf(keys, parts, x.At([ e; f ], [])))
+        | (Variadic _ as v), Con(None, keys, ps)
+        | Con(None, keys, ps), (Variadic _ as v) -> partsAt keys v |> Option.bind (set None keys ps)
+        | ArrayOf p, ArrayOf q -> Some(ArrayOf(x.At([ p; q ], [])))
+        | FunctionType(bound, f), FunctionType(other, g) -> Some(FunctionType(List.distinct (bound @ other), x.JoinArrows(f @ g)))
+        | _ -> None
+
+    /// The values of the cells that are not in a type.
+    member private x.Remove(cells: Cell list, t: Ty) : Cell list =
+        let all = x.Unfold t
+        cells
+        |> List.collect (fun cell ->
+            match cell.Kind, all with
+            | Con(d, keys, parts), _ :: _ :: _ ->
+                // The sets with the same keys are removed together, because each could divide what the others leave.
+                let rows, others = all |> List.partition (function Con(e, l, _) -> e = d && l = keys | _ -> false)
+                let rows = rows |> List.choose (function Con(_, _, row) -> Some row | _ -> None)
+                let cells = x.RemoveRows(parts, rows) |> List.map (fun parts -> { cell with Kind = Con(d, keys, parts) })
+                x.RemoveEach(cells, others)
+            | _ -> x.RemoveEach([ cell ], all))
+
+    member private x.RemoveEach(cells: Cell list, members: Ty list) : Cell list =
+        members |> List.fold (fun cells m -> cells |> List.collect (fun cell -> x.RemoveMember(cell, m))) cells
+
+    /// The parts of the sets that remain without the sets that have the parts of a row.
+    member private x.RemoveRows(parts: Ty list, rows: Ty list list) : Ty list list =
+        match parts, rows with
+        | _, [] -> [ parts ]
+        | [], _ -> []
+        | [ part ], _ ->
+            match x.At([ part ], [ Union(List.map List.head rows) ]) with
+            | Union [] -> []
+            | rest -> [ [ rest ] ]
+        | part :: further, _ when rows |> List.forall (fun row -> row.Head.IsConstant) ->
+            // Rows with different literals have nothing in common, so each divides only the sets with its literal.
+            let groups = rows |> List.groupBy List.head
+            [ match x.At([ part ], [ Union(List.map fst groups) ]) with
+              | Union [] -> ()
+              | rest -> yield rest :: further
+              for literal, rows in groups do
+                  match x.At([ part; literal ], []) with
+                  | Union [] -> ()
+                  | own -> for rest in x.RemoveRows(further, List.map List.tail rows) do yield own :: rest ]
+        | _ -> rows |> List.fold (fun left row -> left |> List.collect (fun parts -> x.RemoveRow(parts, row))) [ parts ]
+
+    /// The same for one row. The first key at which a set is not in the row tells the results apart: results that overlap
+    /// would multiply with each row that follows.
+    member private x.RemoveRow(parts: Ty list, row: Ty list) : Ty list list =
+        [ let mutable parts = parts
+          for i, q in List.indexed row do
+              if not (List.contains never parts) then
+                  match x.At([ parts[i] ], [ q ]) with
+                  | Union [] -> ()
+                  | rest -> yield List.updateAt i rest parts
+                  parts <- List.updateAt i (x.At([ parts[i]; q ], [])) parts ]
+
+    member private x.RemoveMember(cell: Cell, m: Ty) : Cell list =
+        let sets (parts: Ty list) (row: Ty list) (make: Ty list -> Ty) =
+            x.RemoveRow(parts, row) |> List.map (fun parts -> { cell with Kind = make parts })
+        match cell.Kind, m with
+        | _, Top -> []
+        | _, Where(inside, outside) ->
+            // A value is not in 'A & B - C' if it is not in 'A'; or in 'A', but not in 'B'; or in both and in 'C'.
+            [ let mutable within = [ cell ]
+              for t in inside do
+                  yield! x.Remove(within, t)
+                  within <- x.Narrow(within, t)
+              for t in outside do
+                  yield! x.Narrow(within, t)
+                  within <- x.Remove(within, t) ]
+        | Constant l, (Constant _ | Atom _) -> if m = cell.Kind || m = Atom(baseOf l) then [] else [ cell ]
+        | Atom name, Constant l -> [ if baseOf l = name then { cell with Literals = cell.Literals.Add l } else cell ]
+        | Atom _, Atom _ -> if m = cell.Kind then [] else [ cell ]
+        | Con(d, k, ps), Con(e, l, qs) -> if d = e && k = l then sets ps qs (fun parts -> Con(d, k, parts)) else [ cell ]
+        | Con(None, keys, ps), Variadic _ ->
+            match partsAt keys m with
+            | Some qs -> sets ps qs (fun parts -> Con(None, keys, parts))
+            | None -> [ cell ]
+        | Variadic(k, ps, e), (Con(None, l, _) | Variadic(l, _, _)) when labelsOf k = labelsOf l ->
+            let least = positionCount l
+            // The sets with fewer positions than those of 'm' stay.
+            let shorter =
+                [ for count in positionCount k .. least - 1 -> let keys, parts = expand k ps e count in { cell with Kind = Con(None, keys, parts) } ]
+            match m with
+            | Con(_, _, qs) when least < positionCount k -> ignore qs; [ cell ]
+            | Con(_, _, qs) ->
+                let _, parts = expand k ps e least
+                let keys, longer = expand k ps e (least + 1)
+                shorter
+                @ sets parts qs (fun parts -> Con(None, l, parts))
+                @ [ { cell with Kind = Variadic(keys, longer, e) } ]
+            | Variadic(_, qs, f) ->
+                let count = max least (positionCount k)
+                let keys, parts = expand k ps e count
+                let _, others = expand l qs f count
+                shorter
+                @ sets parts others (fun parts -> Variadic(keys, parts, e))
+                @ (if x.Emptiness.SurelyFits(e, f) then []
+                   else
+                       match x.Common(Variadic(keys, parts, e), Variadic(keys, others, Top)) with
+                       // Some further position is not in 'f', which nothing but the difference says.
+                       | Some kind -> [ { cell with Kind = kind; Others = m :: cell.Others } ]
+                       | None -> [])
+            | _ -> [ cell ]
+        | Top, _ when cell.Beside.IsEmpty && Structure.isValue m && cell.Others |> List.forall (fun o -> Structure.isValue o && o <> m) ->
+            [ { cell with Others = m :: cell.Others } ]
+        | _ when x.Emptiness.AreSurelySeparate(cell.Type, m) -> [ cell ]
+        | _ when x.Emptiness.SurelyFits(cell.Type, m) -> []
+        | _, Constant l -> [ { cell with Literals = cell.Literals.Add l } ]
+        | _ ->
+            let isIn (t: Ty) (other: Ty) = x.Emptiness.SurelyFits(other, t)
+            [ { cell with
+                  Literals = cell.Literals |> Set.filter (Constant >> isIn m >> not)
+                  Others = m :: List.filter (isIn m >> not) cell.Others } ]
 
     /// Combines branches that have equal requirements and output [4.5].
     member x.JoinArrows(arrows: Signature list) : Signature list =
@@ -431,7 +704,8 @@ type Algebra(holds: string -> Ty -> bool) =
                                     for d, _ in a.Needs.Services do v.Lacks <- v.Lacks.Add d
                 | ArrayOf e -> walk e sign
                 | Union xs
-                | Con(_, _, xs) -> for y in xs do walk y sign
+                | Con(_, _, xs)
+                | Where(xs, _) -> for y in xs do walk y sign
                 | Variadic(_, xs, element) -> for y in element :: xs do walk y sign
                 | App _ -> if seen.Add(struct (t, sign)) then for m in x.Members t do walk m sign
                 | TVar _
@@ -482,6 +756,18 @@ type Algebra(holds: string -> Ty -> bool) =
             // A type with very many members, such as that of a table, is shortened.
             if shown.Length <= 12 then String.concat " | " shown
             else String.concat " | " (List.take 8 shown @ [ "..."; List.last shown ])
+        | Where(inside, outside) ->
+            match (if x.IsRecursive t then [ t ] else x.Parts(inside, outside)) with
+            | [ Where(inside, outside) ] ->
+                let operand (t: Ty) =
+                    match t with
+                    | Union(_ :: _ :: _)
+                    | Where _ -> "{ " + x.ShowIn(t, false) + " }"
+                    | t -> x.ShowIn(t, false)
+                let shown = List.map operand outside
+                let shown = if shown.Length <= 12 then shown else List.take 8 shown @ [ "..."; List.last shown ]
+                String.concat " - " (String.concat " & " (List.map operand inside) :: shown)
+            | members -> x.ShowIn(Union members, top)
         | Variadic(keys, parts, rest) ->
             let shown = List.map2 (fun k p -> element k (x.Show p)) keys parts
             let positions, labels = List.splitAt (positionCount keys) shown
@@ -508,7 +794,10 @@ type Algebra(holds: string -> Ty -> bool) =
         | FunctionType(parameters, arrows) ->
             let arrow a =
                 let needs = if a.Needs = noNeed then "" else " <- " + x.ShowNeed a.Needs
-                x.ShowInput a + needs + " -> " + x.ShowIn(a.Output, false)
+                // After '->', '&' starts the next branch.
+                let isGrouped = x.Kinds a.Output <> x.Members a.Output && (x.ShowIn(a.Output, false)).Contains " & "
+                let output = x.ShowIn(a.Output, false)
+                x.ShowInput a + needs + " -> " + (if isGrouped then "{ " + output + " }" else output)
             let text = arrows |> List.map arrow |> String.concat " & "
             let text =
                 if parameters.IsEmpty then text
@@ -574,8 +863,10 @@ and Bounds(algebra: Algebra, parameters: Var list, states: Set<Var>) =
         |> Map.ofList
 
     let flexible t =
+        // A value for 'A & T' or 'A - T' is one for 'A'. Whether it is in the rest is seen when 'A' is known.
         match t with
         | TVar v when v.Flexible -> Some v
+        | Where(inside, _) -> inside |> List.tryPick (function TVar v when v.Flexible -> Some v | _ -> None)
         | _ -> None
 
     let addUpper v bound =
@@ -672,7 +963,7 @@ and Bounds(algebra: Algebra, parameters: Var list, states: Set<Var>) =
                         | None ->
                             let similar =
                                 concrete |> List.filter (fun t ->
-                                    match m, t with
+                                    match kindOf m, kindOf t with
                                     | ArrayOf _, ArrayOf _
                                     | FunctionType _, FunctionType _ -> true
                                     | Atom p, Atom q
@@ -684,7 +975,7 @@ and Bounds(algebra: Algebra, parameters: Var list, states: Set<Var>) =
                                     | Variadic(k, _, _), Variadic(l, _, _) -> labelsOf k = labelsOf l
                                     | _ -> false)
                             for t in similar do
-                                match m, t with
+                                match kindOf m, kindOf t with
                                 | Con(_, _, ps), Con(_, _, qs) -> List.iter2 (fun p q -> x.FlowIn(p, q, seen)) ps qs
                                 | Con(_, keys, ps), Variadic _ ->
                                     List.iter2 (fun p q -> x.FlowIn(p, q, seen)) ps (partsAt keys t).Value

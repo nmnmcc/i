@@ -87,7 +87,7 @@ let internal definitionOf (view: View) (symbol: Symbol) : (Compiler.Unit * Occur
 let internal partOf (view: View) (name: string) (t: Ty) : Ty option =
     let algebra = view.Program.Algebra
     let found =
-        [ for m in algebra.Members t do
+        [ for m in algebra.Kinds t do
               match m with
               | FunctionType(_, arrows) ->
                   for arrow in arrows do
@@ -95,7 +95,7 @@ let internal partOf (view: View) (name: string) (t: Ty) : Ty option =
                           match arrow.Parameters |> List.tryFind (fun p -> p.Name = Some name) with
                           | Some parameter -> parameter.Key
                           | None -> KLab name
-                      for input in algebra.Members arrow.Input do yield! Option.toList (partAt key input)
+                      for input in algebra.Kinds arrow.Input do yield! Option.toList (partAt key input)
               | m -> yield! Option.toList (partAt (KLab name) m) ]
     if found.IsEmpty then None else Some(algebra.UnionOf found)
 

@@ -1,0 +1,10 @@
+numbers, mixed, numbers
+numbers, mixed
+a number, zero, text
+(20, 0)
+number, letter, "b", (1, 2)
+(7, "x")
+#Some("x")
+word, no word, no word
+0 and 1, 2, three
+(3, "three", "nothing")

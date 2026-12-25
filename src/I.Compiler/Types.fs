@@ -95,6 +95,8 @@ and Ty =
     | App of Def * Ty list
     | ArrayOf of Ty
     | Union of Ty list
+    /// The values that are in each type of 'inside' and in no type of 'outside': 'A & B' and 'A - B' [4.1].
+    | Where of inside: Ty list * outside: Ty list
     | FunctionType of Var list * Signature list
     | TVar of Var
     /// The argument of a name for a parameter that stands for needs [4.6]. It occurs only among the arguments of 'App'.
@@ -146,6 +148,12 @@ module TypeConstructors =
     /// A set with these keys and any number of further positions in 'element'.
     let variadicSet keys parts element =
         if element = never then Con(None, keys, parts) else Variadic(keys, parts, element)
+
+    /// The values that are in each type of 'inside' and in no type of 'outside'.
+    let whereOf (inside: Ty list) (outside: Ty list) =
+        match inside, outside with
+        | [ one ], [] -> one
+        | _ -> Where(inside, outside)
 
     let positionCount (keys: Key list) = keys |> List.sumBy (function KPos _ -> 1 | KLab _ -> 0)
     let labelsOf (keys: Key list) = keys |> List.choose (function KLab l -> Some l | KPos _ -> None)
@@ -241,6 +249,7 @@ module TypeConstructors =
         | Union xs
         | App(_, xs)
         | Con(_, _, xs) -> xs |> List.fold (fun acc x -> Set.union acc (typeVars x)) Set.empty
+        | Where(inside, outside) -> inside @ outside |> List.fold (fun acc x -> Set.union acc (typeVars x)) Set.empty
         | Variadic(_, xs, element) -> xs |> List.fold (fun acc x -> Set.union acc (typeVars x)) (typeVars element)
         | Row need -> needVars need
 
@@ -260,6 +269,14 @@ module TypeConstructors =
             [ for v in d.Params ->
                   if v.Kind = Some NeedKind then Row { Services = []; Variables = Set.singleton v } else TVar v ]
         )
+
+    /// What the values of a member of a type are, without the values that it does not have and without what is not known: 'Int'
+    /// for 'Int - 0' and for 'A & Int'.
+    let kindOf (member': Ty) =
+        let isOpaque t = match t with Top | TVar _ | Foreign _ -> true | _ -> false
+        match member' with
+        | Where(inside, _) -> List.tryFind (isOpaque >> not) inside |> Option.defaultValue inside.Head
+        | t -> t
 
     let hasFlexible t = typeVars t |> Set.exists (fun v -> v.Flexible)
     let needHasFlexible n = needVars n |> Set.exists (fun v -> v.Flexible)

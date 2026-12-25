@@ -21,6 +21,8 @@ module private Numbers =
         elif b |> Array.forall (fun n -> contains n a) then a
         else Array.append a b |> Array.distinct |> Array.sort
 
+    let concat (all: int[] list) = Array.concat all |> Array.distinct |> Array.sort
+
     let comparer =
         { new IEqualityComparer<int[]> with
             member _.Equals(a, b) = ReadOnlySpan(a).SequenceEqual(ReadOnlySpan b)
@@ -34,29 +36,51 @@ module private Numbers =
             member _.Equals(struct (a, b), struct (c, d)) = comparer.Equals(a, c) && comparer.Equals(b, d)
             member _.GetHashCode(struct (a, b)) = HashCode.Combine(comparer.GetHashCode a, comparer.GetHashCode b) }
 
+/// Types compared by what is written, not by their values.
+module internal Structure =
+    // The hash code of an F# list depends only on its first elements, which are the same in the many types that come of
+    // matching the members of a wide set.
+    let rec private code (t: Ty) =
+        match t with
+        | Con(d, _, parts) -> combined (hash d) parts
+        | Variadic(_, parts, element) -> combined (code element) parts
+        | App(d, arguments) -> combined (hash d) arguments
+        | Union members -> combined 1 members
+        | Where(inside, outside) -> combined (combined 3 inside) outside
+        | ArrayOf element -> HashCode.Combine(2, code element)
+        | t -> hash t
+
+    and private combined first (parts: Ty list) = parts |> List.fold (fun state part -> HashCode.Combine(state, code part)) first
+
+    /// Whether it is plain to see that two members have no common value: they have different literals somewhere, or keys.
+    let rec areApart (a: Ty) (b: Ty) =
+        match a, b with
+        | Constant l, Constant k -> l <> k
+        | Constant l, Atom name
+        | Atom name, Constant l -> baseOf l <> name
+        | Atom m, Atom n -> m <> n
+        | Con(d, k, ps), Con(e, l, qs) -> d <> e || k <> l || List.exists2 areApart ps qs
+        | _ -> false
+
+    /// Whether a type is written with literals only, so that it holds one value.
+    let rec isValue (t: Ty) =
+        match t with
+        | Constant _ -> true
+        | Con(_, _, parts) -> List.forall isValue parts
+        | _ -> false
+
+    let comparer =
+        { new IEqualityComparer<Ty> with
+            member _.Equals(a, b) = LanguagePrimitives.PhysicalEquality a b || a = b
+            member _.GetHashCode t = code t }
+
 /// Decides whether a value is in all of some types and in none of others. 'unfold' lists the members of the union that a type
 /// is, with names replaced by what they stand for, 'holds' says whether a .NET type can hold the values of a type, and 'fits'
 /// whether every function that is in all of some function types is in another one.
 type internal Emptiness(unfold: Ty -> Ty list, holds: string -> Ty -> bool, fits: Ty list -> Ty -> bool) =
     /// Each type has a number, so that a question about types is short, and equal questions are found fast.
     let types = List<Ty>()
-    let numbers =
-        // The hash code of an F# list depends only on its first elements, which are the same in the many types that come
-        // of matching the members of a wide set.
-        let rec code (t: Ty) =
-            match t with
-            | Con(d, _, parts) -> combined (hash d) parts
-            | Variadic(_, parts, element) -> combined (code element) parts
-            | App(d, arguments) -> combined (hash d) arguments
-            | Union members -> combined 1 members
-            | ArrayOf element -> HashCode.Combine(2, code element)
-            | t -> hash t
-        and combined first (parts: Ty list) = parts |> List.fold (fun state part -> HashCode.Combine(state, code part)) first
-        Dictionary<Ty, int>(
-            { new IEqualityComparer<Ty> with
-                member _.Equals(a, b) = LanguagePrimitives.PhysicalEquality a b || a = b
-                member _.GetHashCode t = code t }
-        )
+    let numbers = Dictionary<Ty, int>(Structure.comparer)
     /// The numbers of the members of a type, and of the types at the keys of a member, once they are asked for.
     let membersOf = List<int[] | null>()
     let partsOf = List<int[] | null>()
@@ -179,7 +203,7 @@ type internal Emptiness(unfold: Ty -> Ty list, holds: string -> Ty -> bool, fits
         trail[key] <- depth
         let mutable answer = None
         try
-            answer <- Some(choose [] inside 0 outside)
+            answer <- Some(choose [] (List.ofArray inside) outside)
         finally
             let least = assumed
             assumed <- outer
@@ -205,18 +229,34 @@ type internal Emptiness(unfold: Ty -> Ty list, holds: string -> Ty -> bool, fits
         assumed <- Int32.MaxValue
         try not (hasValue inside outside) && assumed = Int32.MaxValue finally assumed <- outer
 
-    /// Takes one member of each type that a value has to be in.
-    and choose (chosen: int list) (inside: int[]) (next: int) (outside: int[]) : bool =
-        if next = inside.Length then isLeft chosen outside
-        else
-            atoms inside[next]
+    /// Takes one member of each of the types 'open'' that a value has to be in, beside the members that are taken.
+    and choose (chosen: int list) (open': int list) (outside: int[]) : bool =
+        match open' with
+        | [] -> isOutside chosen outside
+        | t :: rest ->
+            atoms t
             |> Array.exists (fun n ->
-                chosen |> List.forall (fun other -> not (apart types[other] types[n]))
-                && choose (n :: chosen) inside (next + 1) outside)
+                match types[n] with
+                | Where(inside, others) ->
+                    let others = others |> List.map (numberOf >> atoms)
+                    choose chosen (List.map numberOf inside @ rest) (Numbers.concat (outside :: others))
+                | _ ->
+                    chosen |> List.forall (fun other -> not (apart types[other] types[n]))
+                    && choose (n :: chosen) rest outside)
+
+    /// Replaces the intersections and differences of 'outside'. A value is not in 'A & B - C' if it is not in 'A', not in 'B',
+    /// or in 'C'.
+    and isOutside (chosen: int list) (outside: int[]) : bool =
+        match outside |> Array.tryPick (fun n -> match types[n] with Where(i, o) -> Some(n, i, o) | _ -> None) with
+        | None -> isLeft chosen outside
+        | Some(n, inside, others) ->
+            let outside = outside |> Array.filter ((<>) n)
+            inside |> List.exists (fun t -> isOutside chosen (Numbers.union outside (atoms (numberOf t))))
+            || others |> List.exists (fun t -> choose chosen [ numberOf t ] outside)
 
     /// Whether a value that is in each of these members is in no member of 'outside'.
     and isLeft (chosen: int list) (outside: int[]) : bool =
-        if chosen |> List.exists (fun n -> Numbers.contains n outside) then false
+        if Numbers.contains top outside || chosen |> List.exists (fun n -> Numbers.contains n outside) then false
         else
             // Of the values of a type parameter and of a .NET type nothing is known, and other types never hold all of 'Any'.
             let concrete = chosen |> List.filter (fun n -> match types[n] with Top | TVar _ | Foreign _ -> false | _ -> true)
@@ -317,11 +357,16 @@ type internal Emptiness(unfold: Ty -> Ty list, holds: string -> Ty -> bool, fits
 
     member _.IsEmpty(t: Ty) : bool = not (hasValue [| numberOf t |] [||])
 
-    /// The same as 'Fits' and 'IsEmpty', unless a question about recursive types is open and its answer matters. Then they
-    /// say no, so that a type that is made meanwhile keeps all its values.
+    /// Whether a question is being answered, on whose assumptions other answers can rest.
+    member _.IsOpen : bool = trail.Count > 0
+
+    /// The same as 'Fits', 'IsEmpty', and not 'Meets', unless a question about recursive types is open and its answer
+    /// matters. Then they say no, so that a type that is made meanwhile keeps all its values.
     member _.SurelyFits(a: Ty, b: Ty) : bool =
         let a, b = numberOf a, numberOf b
         a = b || hasNone [| a |] (atoms b)
+
+    member _.AreSurelySeparate(a: Ty, b: Ty) : bool = hasNone (Numbers.add (numberOf a) [| numberOf b |]) [||]
 
     member _.IsSurelyEmpty(t: Ty) : bool =
         match t with

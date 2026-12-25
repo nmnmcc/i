@@ -6,6 +6,7 @@ the program are imported by `main`, which is also how a larger program is put to
 | Module | Contents |
 |---|---|
 | [`shapes`](src/shapes.i) | sets, and functions with one branch for each kind of them |
+| [`numbers`](src/numbers.i) | types as sets of values: literals, unions, and differences |
 | [`recursion`](src/recursion.i) | repetition |
 | [`services`](src/services.i) | what a function needs from its caller |
 | [`main`](src/main.i) | the entry point |

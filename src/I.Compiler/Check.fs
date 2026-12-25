@@ -123,6 +123,8 @@ let rec private mentions (TypeX(_, t)) (parameters: string list) : bool =
     match t with
     | TName(n, arguments) -> List.contains n parameters || arguments |> List.exists (fun a -> mentions a parameters)
     | TOr xs -> xs |> List.exists (fun a -> mentions a parameters)
+    | TBoth(a, b)
+    | TWithout(a, b) -> mentions a parameters || mentions b parameters
     | TGroup x -> mentions x parameters
     | TSet(xs, rest) ->
         xs |> List.exists (fun (_, a) -> mentions a parameters)
@@ -150,6 +152,8 @@ let rec private needNames (TypeX(_, t)) : Set<string> =
     match t with
     | TName(_, arguments) -> all arguments
     | TOr xs -> all xs
+    | TBoth(a, b)
+    | TWithout(a, b) -> all [ a; b ]
     | TGroup inner -> needNames inner
     | TSet(xs, rest) -> all (List.map snd xs @ Option.toList rest)
     | TNeeds(services, variables) -> Set.union (set variables) (all services)
@@ -174,6 +178,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
     let parameterCache = Dictionary<Expr, Var list>(HashIdentity.Reference)
     let typeParameterCache = Dictionary<TypeX, Var list>(HashIdentity.Reference)
     let definitionCache = Dictionary<Stmt, Def>(HashIdentity.Reference)
+    // The intersections and differences in the definitions that are being read, whose names have no types yet.
+    let mutable isDefining = false
+    let combined = List<TypeX * Ty>()
 
     let cached (cache: Dictionary<'k, 'v>) key (make: unit -> 'v) =
         match cache.TryGetValue key with
@@ -202,6 +209,13 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             Foreign name
         | TOr members ->
             Union(members |> List.collect (fun m -> match x.Type(m, env) with Union ys -> ys | y -> [ y ]))
+        | TBoth(a, b)
+        | TWithout(a, b) ->
+            let a, b = x.Type(a, env), x.Type(b, env)
+            let t = match node with TBoth _ -> Where([ a; b ], []) | _ -> Where([ a ], [ b ])
+            // While definitions are read, the types that they name are not known yet.
+            if isDefining then combined.Add((syntax, t)) else x.HasValues(syntax, t)
+            t
         | TSet(elements, rest) ->
             let sorted = elements |> List.sortBy fst
             let keys = List.map fst sorted
@@ -278,7 +292,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             match generic target with
             | None ->
                 let t = x.Type(target, env)
-                match algebra.Members t with
+                match algebra.Kinds t with
                 | [ FunctionType(parameters, arrows) ] when not parameters.IsEmpty ->
                     x.Instance(parameters, arrows, arguments, env, "4.2", p)
                 | _ -> fail "4.2" p $"'{show t}' takes no type arguments."
@@ -288,6 +302,17 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                     fail "4.2" p $"This type takes {variables.Length} type arguments, but {arguments.Length} were given."
                 let solution = Map(List.zip variables (x.TypeArguments(variables, arguments, env)))
                 algebra.Subst solution t
+
+    /// Fails if a written intersection or difference has no values [4.1].
+    member private _.HasValues(TypeX(p, node), t: Ty) =
+        if algebra.IsEmpty t then
+            let sets =
+                match t with
+                | Where([ a; b ], []) when [ a; b ] |> List.forall (fun t -> algebra.Kinds t |> List.exists (function Con(None, _, _) -> true | _ -> false)) ->
+                    " A set type holds the sets with exactly its keys."
+                | _ -> ""
+            let what = match node with TBoth _ -> "intersection" | _ -> "difference"
+            fail "4.1" p $"This {what} has no values.{sets} The type without values is 'Never'."
 
     /// The parameters of a generic type that is written in place, and the type that they are used in.
     member private x.Parameterized(syntax: TypeX, names: string list, body: TypeX, env: Env) : Var list * Ty =
@@ -301,7 +326,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
     member private _.Generalize(parameters: Var list, body: Ty, otherwise: unit -> Ty) : Ty =
         if parameters.IsEmpty then body
         else
-            match algebra.Members body with
+            match algebra.Kinds body with
             | [ FunctionType(bound, arrows) ] -> FunctionType(parameters @ bound, arrows)
             | _ -> otherwise ()
 
@@ -387,7 +412,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let members =
             match t with
             | App(d, _) when d.Body.IsNone -> [ Con(Some d, [], []) ]
-            | _ -> algebra.Members t
+            | _ -> algebra.Kinds t
         match members with
         | [ Con(Some d, _, _) ] -> d, t
         | _ -> fail "4.6" p $"'{show t}' is not a constructed type, so it cannot be a service."
@@ -656,24 +681,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             Variadic(keys, x.EachSub(subs, keys, parts, fun q part -> x.Covers(q, part)), element)
         | _ -> t
 
-    /// Determines whether some value in t can match p.
-    member private x.CanMatch(p: Pat, t: Ty) : bool =
-        match p.Shape with
-        | Name _
-        | Wildcard -> not (algebra.IsEmpty t)
-        | Annotated(_, u) -> algebra.Meets(t, u)
-        | Literal l ->
-            let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
-            members
-            |> List.exists (function
-                | TVar _
-                | Top -> true
-                | m -> m = Constant l || m = Atom(baseOf l))
-        | Fields _ ->
-            let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
-            members |> List.exists (function TVar _ -> true | m -> x.CanMatchMember(p, m))
-
-    /// The set that a pattern can match when nothing is known about a value. A value of type 'Any' stands for it.
+    /// The set that a pattern can match when nothing is known about a value, such as one of type 'Any'.
     member private _.Widest(p: Pat) : Ty =                                           // [4.8]
         match p.Shape with
         | Fields(Some d, _, _, _) ->
@@ -687,116 +695,60 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | None -> Con(None, keys, parts)
         | _ -> Top
 
-    /// The members of a type, as a set pattern sees them.
+    /// The members of a type that have a value, as a set pattern sees them.
     member private x.Shapes(p: Pat, t: Ty) : Ty list =
-        algebra.Members t |> List.map (function Top -> x.Widest p | m -> m)
+        algebra.Kinds t |> List.filter (algebra.IsEmpty >> not) |> List.map (function Top -> x.Widest p | m -> m)
 
-    member private x.CanMatchMember(p: Pat, m: Ty) : bool =
-        match p.Shape, m with
-        | Fields _, Top -> x.CanMatchMember(p, x.Widest p)
-        | Fields(d, _, _, _), Con(e, keys, parts) ->
-            d = e
-            && match x.SubsFor(p, keys) with
-               | Some subs ->
-                   List.forall2 (fun k part ->
-                       match subs |> List.tryFind (fun (j, _) -> j = k) with
-                       | Some(_, q) -> x.CanMatch(q, part)
-                       | None -> true) keys parts
-               | None -> false
-        | Fields(None, _, _, _), Variadic(keys, parts, element) ->
-            match x.Shortest(p, keys) with
-            | Some count ->
-                let own, values = expand keys parts element count
-                x.CanMatchMember(p, Con(None, own, values))
-            | None -> false
-        | _ -> false
-
-    /// The values of t that p can match. It can be more than p matches, such as for a literal.
-    member private x.Within(t: Ty, p: Pat) : Ty =
+    /// The set of the values in t that p matches, and of others that are not in t [4.7].
+    member private x.Matched(p: Pat, t: Ty) : Ty =
         match p.Shape with
         | Name _
         | Wildcard -> t
-        | Literal l ->
-            let matches m = m = Constant l || m = Atom(baseOf l)
-            if algebra.Members t |> List.exists matches then Constant l else t
-        | Annotated(_, u) -> algebra.UnionOf(algebra.Members t |> List.filter (fun m -> algebra.Meets(m, u)))
+        | Literal l -> Constant l
+        | Annotated(_, u) -> u
         | Fields _ ->
-            algebra.Members t
-            |> List.filter (fun m -> x.CanMatchMember(p, m))
-            |> List.map (fun m ->
-                match m with
-                | Con(d, keys, parts) ->
-                    Con(d, keys, x.EachSub((x.SubsFor(p, keys)).Value, keys, parts, fun q part -> x.Within(part, q)))
-                | _ -> m)
-            |> algebra.UnionOf
+            algebra.UnionOf
+                [ for m in x.Shapes(p, t) do
+                      yield! x.MatchedMember(p, (match m with TVar _ | Foreign _ -> x.Widest p | m -> m)) ]
 
-    /// What remains of a variadic set after a pattern that can match it [4.7]. Only a pattern whose subpatterns cannot
-    /// fail removes anything.
-    member private x.Unmatched(p: Pat, keys: Key list, parts: Ty list, element: Ty) : Ty list =
-        let instance count =
-            let own, values = expand keys parts element count
-            Con(None, own, values)
-        match p.Shape with
-        | Fields(_, subs, more, rest) ->
+    member private x.MatchedMember(p: Pat, m: Ty) : Ty list =
+        let matched keys parts = x.SubsFor(p, keys) |> Option.map (fun subs -> x.EachSub(subs, keys, parts, fun q part -> x.Matched(q, part)))
+        match p.Shape, m with
+        | Fields(d, _, _, _), Con(e, keys, parts) when d = e ->
+            matched keys parts |> Option.map (fun parts -> Con(d, keys, parts)) |> Option.toList
+        | Fields(None, subs, more, rest), Variadic(keys, parts, element) ->
             // From this number of positions on, the pattern treats every number alike.
             let top = max (positionCount keys) (positionCount (List.map fst subs)) + 1
-            let removed count =
-                (x.Placement(p, x.KeysWith(keys, count))).IsSome && algebra.IsEmpty(x.Minus(instance count, p))
-            let all =
-                (more || rest.IsSome)
-                && removed top
-                && match rest with
-                   | Some { Shape = Annotated(_, u) } -> algebra.Fits(element, u)
-                   | _ -> true
-            let counts = [ positionCount keys .. top - 1 ]
-            if not all && not (List.exists removed counts) then [ Variadic(keys, parts, element) ]
-            else
-                let shorter = [ for count in counts do if not (removed count) then yield instance count ]
-                if all then shorter
-                else
-                    let own, values = expand keys parts element top
-                    shorter @ [ Variadic(own, values, element) ]
-        | _ -> [ Variadic(keys, parts, element) ]
+            [ for count in positionCount keys .. top - 1 do
+                  let own, values = expand keys parts element count
+                  yield! x.MatchedMember(p, Con(None, own, values)) ]
+            @ (if not more && rest.IsNone then []
+               else
+                   let keys, parts = expand keys parts element top
+                   let further = match rest with Some { Shape = Annotated(_, u) } -> u | _ -> element
+                   matched keys parts |> Option.map (fun parts -> algebra.VariadicOf(keys, parts, further)) |> Option.toList)
+        | _ -> []
 
-    /// Removes from t the values that p is certain to match [4.7].
-    member private x.Minus(t: Ty, p: Pat) : Ty =
-        let remaining =
-            [ for m in algebra.Members t do
-                  match p.Shape with
-                  | Name _
-                  | Wildcard -> ()
-                  | _ when algebra.IsEmpty m -> ()
-                  | Literal l -> if m <> Constant l then yield m
-                  | Annotated(_, u) ->
-                      if not (algebra.Fits(m, u)) then
-                          // A value of 'Any', of a base type, or of a type parameter shows at run time whether it has a
-                          // testable type.
-                          let known = m = Top || (match m with Atom _ | TVar _ -> true | _ -> false)
-                          if algebra.Meets(m, u) && not (known && algebra.IsTestable u) then
-                              fail "4.8" p.Pos $"Whether {show m} is {show u} cannot be determined at run time."
-                          yield m
-                  | Fields _ ->
-                      if not (x.CanMatchMember(p, m)) then yield m
-                      else
-                          match m with
-                          | Con(d, keys, parts) ->
-                              // The first key that does not match, so that the results share no values:
-                              // (A - p, B, C) | (A within p, B - q, C) | (A within p, B within q, C - r).
-                              // Results that overlap multiply with each branch that follows.
-                              let subs = (x.SubsFor(p, keys)).Value
-                              let mutable earlier = parts
-                              for i, k in List.indexed keys do
-                                  match subs |> List.tryFind (fun (j, _) -> j = k) with
-                                  | Some(_, q) ->
-                                      let part = earlier[i]
-                                      yield Con(d, keys, List.updateAt i (x.Minus(part, q)) earlier)
-                                      earlier <- List.updateAt i (x.Within(part, q)) earlier
-                                  | None -> ()
-                          | Variadic(keys, parts, element) -> yield! x.Unmatched(p, keys, parts, element)
-                          // Some value is not the set of the pattern.
-                          | Top -> yield m
-                          | _ -> () ]
-        algebra.UnionOf remaining
+    /// Whether some value in t matches p.
+    member private x.CanMatch(p: Pat, t: Ty) : bool = algebra.Meets(t, x.Matched(p, t))
+
+    /// Fails if a value of t does not show at run time whether it is in a type that p names [4.8].
+    member private x.Distinguish(p: Pat, t: Ty) =
+        match p.Shape with
+        | Name _
+        | Wildcard
+        | Literal _ -> ()
+        | Annotated(_, u) ->
+            if not (algebra.IsTestable u) then
+                for m in algebra.Members t do
+                    if not (algebra.Fits(m, u)) && algebra.Meets(m, u) then
+                        fail "4.8" p.Pos $"Whether {show m} is {show u} cannot be determined at run time."
+        | Fields(_, subs, _, rest) ->
+            let members = x.Shapes(p, t) |> List.filter (fun m -> x.CanMatch(p, m)) |> List.map (fun m -> x.View(p, m))
+            for key, q in subs do x.Distinguish(q, algebra.UnionOf [ for m in members -> typeAt key m ])
+            for r in Option.toList rest do
+                let taken = positionCount (List.map fst subs)
+                x.Distinguish(r, algebra.UnionOf(members |> List.collect (positionsFrom taken)))
 
     /// The set that '..name' binds: the positions of a member from 'first' on, counted from 0 again.
     member private _.Remainder(first: int, member': Ty) : Ty =
@@ -817,14 +769,14 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         | Wildcard
         | Literal _ -> ()
         | Annotated(n, u) ->
-            x.Minus(t, p) |> ignore
+            x.Distinguish(p, t)
             n |> Option.iter (fun n -> bind p n u)
         | Fields(_, subs, _, rest) ->
-            let members = x.Shapes(p, t) |> List.filter (algebra.IsEmpty >> not)
+            let members = x.Shapes(p, t)
             if members |> List.exists (function TVar _ -> true | _ -> false) && not (Ast.patNames p.Source).IsEmpty then
                 fail "4.8" p.Pos "A value of a type parameter is opaque, so no name can be bound from it."
             let matching =
-                members |> List.filter (fun m -> x.CanMatchMember(p, m)) |> List.map (fun m -> x.View(p, m))
+                members |> List.filter (fun m -> x.CanMatch(p, m)) |> List.map (fun m -> x.View(p, m))
             for k, q in subs do
                 x.Bind(q, algebra.UnionOf [ for m in matching -> typeAt k m ], names)
             rest
@@ -848,12 +800,10 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         | Fields(d, subs, _, rest) ->
             let members =
                 x.Shapes(p, t)
-                |> List.filter (fun m ->
-                    not (algebra.IsEmpty m)
-                    && match m with
-                       | Con(e, _, _) -> e = d
-                       | Variadic _ -> d.IsNone
-                       | _ -> false)
+                |> List.filter (function
+                    | Con(e, _, _) -> e = d
+                    | Variadic _ -> d.IsNone
+                    | _ -> false)
                 |> List.map (fun m -> x.View(p, m))
             for k, q in subs do
                 x.Reaches(q, algebra.UnionOf [ for m in members -> typeAt k m ])
@@ -871,7 +821,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 match k with
                 | KLab l -> $"{l} = {inner}"
                 | KPos _ -> inner) keys parts
-        let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
+        let members = algebra.Kinds t |> List.filter (algebra.IsEmpty >> not)
         match members |> List.tryFind (function Con _ | Variadic _ -> true | _ -> false) with
         | Some(Con(d, keys, parts)) when depth > 0 ->
             let body = shown keys parts |> String.concat ", "
@@ -921,66 +871,44 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         | _ -> ()
         defaultArg written t, merge need m (Ast.exprPos branch.Body)
 
-    /// The set of the values that a pattern matches, whatever reaches it, if a type can say it.
-    member private x.Extent(p: Pat) : Ty option =
-        match p.Shape with
-        | Name _
-        | Wildcard -> Some Top
-        | Literal l -> Some(Constant l)
-        | Annotated(_, t) -> Some t
-        | Fields(_, _, true, _) -> None
-        | Fields(d, subs, false, rest) ->
-            let sorted = subs |> List.sortBy fst
-            let parts = [ for _, q in sorted -> x.Extent q ]
-            if List.exists Option.isNone parts then None
-            else
-                let keys, parts = List.map fst sorted, List.map Option.get parts
-                match rest with
-                | None -> Some(Con(d, keys, parts))
-                | Some { Shape = Annotated(_, element) } -> Some(algebra.VariadicOf(keys, parts, element))
-                | Some _ -> Some(algebra.VariadicOf(keys, parts, Top))
-
-    /// Whether a set of values is written with literals only, at every key.
-    member private x.IsLiteral(extent: Ty) : bool =
-        match extent with
-        | Constant _ -> true
-        | Con(_, _ :: _, parts) -> List.forall x.IsLiteral parts
-        | _ -> false
-
     /// Checks branches whose input type is known, and removes what each one handles [4.7].
     member private x.Cases(branches: Branch list, input: Ty, env: Env, hint: Ty option, pos: Pos) : Outcome =
+        x.CasesOf(branches, input, env, hint, pos, None)
+
+    /// The same for one of the branches of a function type. Those of the function that take none of its input belong to
+    /// others, so 'reached' notes the ones that do.
+    member private x.CasesOf(branches: Branch list, input: Ty, env: Env, hint: Ty option, pos: Pos, reached: HashSet<Branch> option) : Outcome =
         let mutable rest = input
-        // What earlier branches certainly take. 'Any' and base types lose nothing when one value or one type of
-        // them is taken, so what remains cannot tell that a branch takes it again. Patterns of literals, of which a
-        // function can have very many, are only compared with each other.
-        let seen = HashSet<Ty>()
-        let mutable handled = never
+        // A function can have very many branches with literals. They are removed together, and until then compared only with
+        // each other.
+        let literals = HashSet<Ty>()
+        let remove () =
+            if literals.Count > 0 then
+                rest <- algebra.Without(rest, Union(List.ofSeq literals))
+                literals.Clear()
         let outputs = List<Ty>()
         let mutable need = noNeed
         for branch, p in List.zip branches (x.Branches(branches, env)) do
             x.Reaches(p, input)
             let bindings = Dictionary<string, Ty>()
-            let extent = x.Extent p
-            // A branch with a default also takes sets that have fewer keys.
-            let taken =
-                final
-                && p.Parameters |> List.forall (fun q -> not q.Optional)
-                && extent
-                   |> Option.exists (fun e ->
-                       seen.Contains e
-                       || not (algebra.IsEmpty handled || algebra.IsEmpty e) && algebra.Fits(e, handled))
-            if not taken && x.CanMatch(p, rest) then x.Bind(p, rest, bindings)
-            else
+            let matched = x.Matched(p, rest)
+            let isLiteral = Structure.isValue matched
+            if not isLiteral then remove ()
+            let isReached = not (literals.Contains matched) && algebra.Meets(rest, matched)
+            if isReached then
+                reached |> Option.iter (fun all -> all.Add branch |> ignore)
+                x.Bind(p, rest, bindings)
+            elif reached.IsNone then
                 if final && not (algebra.IsEmpty input) then
                     faults.Report("4.7", p.Pos, $"This branch is unreachable.{x.ArgumentGrouping input}")
                 x.Bind(p, never, bindings)
-            let t, m = x.Body(branch, bindings, env, hint)
-            outputs.Add t
-            need <- merge need m pos
+            if isReached || reached.IsNone then
+                let t, m = x.Body(branch, bindings, env, hint)
+                outputs.Add t
+                need <- merge need m pos
             if branch.Guard.IsNone then
-                rest <- x.Minus(rest, p)
-                for e in Option.toList extent do
-                    if seen.Add e && not (x.IsLiteral e) then handled <- algebra.Extend(handled, e)
+                if isLiteral then literals.Add matched |> ignore else rest <- algebra.Without(rest, matched)
+        remove ()
         if not (algebra.IsEmpty rest) then
             let hint = x.ArgumentGrouping rest
             faults.Report("4.7", pos, $"The patterns are not exhaustive. Missing: {x.ShowMissing(rest, 3)}.{hint}")
@@ -1027,8 +955,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let mutable rest = domain
         for branch, (p, _, _) in Seq.zip branches result do
             x.Reaches(p, domain)
-            let remaining = x.Minus(rest, p)
-            if branch.Guard.IsNone then rest <- remaining
+            x.Distinguish(p, rest)
+            if branch.Guard.IsNone then rest <- algebra.Without(rest, x.Matched(p, rest))
         List.ofSeq result
 
     member private x.Function(e: Expr, env: Env, hint: Ty option, domainOnly: bool) : Ty =
@@ -1042,7 +970,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         List.iter2 (fun n v -> env.Types[n] <- Parameter v) names variables
         let expected =
             match hint with
-            | Some h -> algebra.Members h |> List.choose (function FunctionType(parameters, arrows) -> Some(parameters, arrows) | _ -> None)
+            | Some h -> algebra.Kinds h |> List.choose (function FunctionType(parameters, arrows) -> Some(parameters, arrows) | _ -> None)
             | None -> []
         match expected with
         // From outside [4.9].
@@ -1051,14 +979,19 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             if arrows |> List.exists (fun a -> not a.Parameters.IsEmpty) then
                 let patterns = x.Branches(branches, env)
                 for a in arrows do x.Promises(a, patterns)
+            let reached = if arrows.Length > 1 then Some(HashSet<Branch>(HashIdentity.Reference)) else None
             let signatures =
                 [ for a in arrows ->
                     let t, n =
                         if domainOnly then never, noNeed
                         else
                             let hint = if hasFlexible a.Output then None else Some a.Output
-                            x.Cases(branches, a.Input, env, hint, pos)
+                            x.CasesOf(branches, a.Input, env, hint, pos, reached)
                     { a with Needs = n; Output = t } ]
+            for all in Option.toList reached do
+                if final && not domainOnly && not (arrows |> List.forall (fun a -> algebra.IsEmpty a.Input)) then
+                    for branch in branches do
+                        if not (all.Contains branch) then faults.Report("4.7", Ast.patPos branch.Pat, "This branch is unreachable.")
             FunctionType([], signatures)
         | _ ->
             let heads = x.Heads(branches, env)
@@ -1128,7 +1061,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             t.Value, need
         | Instantiate(target, arguments) ->                                           // [4.10]
             let t, need = x.Expr(target, env, None)
-            match algebra.Members t with
+            match algebra.Kinds t with
             | [ FunctionType(parameters, arrows) ] when not parameters.IsEmpty ->
                 x.Instance(parameters, arrows, arguments, env, "4.10", pos), need
             | _ -> fail "4.10" pos $"{show t} has no type parameters."
@@ -1136,7 +1069,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             let t, need = x.Expr(target, env, None)
             facts.Note(pos, t)
             let parts =
-                [ for m in algebra.Members t do
+                [ for m in algebra.Kinds t do
                       if not (algebra.IsEmpty m) then
                           match partAt key m with
                           | Some t -> yield t
@@ -1148,7 +1081,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             let shape =
                 match hint with
                 | Some h ->
-                    match algebra.Members h |> List.filter (function Con(None, _, _) | Variadic _ -> true | _ -> false) with
+                    match algebra.Kinds h |> List.filter (function Con(None, _, _) | Variadic _ -> true | _ -> false) with
                     | [ one ] -> Some one
                     | _ -> None
                 | None -> None
@@ -1197,7 +1130,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                       | Elem _ -> yield place t row, empty
                       | Field(l, _) -> yield (elements.Add(KLab l, t), next, rest), empty
                       | Spread inner ->
-                          for m in algebra.Members t do
+                          for m in algebra.Kinds t do
                               if algebra.IsEmpty m then yield row, true
                               else
                                   let keys, parts, further =
@@ -1239,14 +1172,14 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let given, givenNeed = x.Expr(services, env, None)
         let at = Ast.exprPos services
         let parts =
-            match algebra.Members given with
+            match algebra.Kinds given with
             // A service with an error, which is reported.
             | [] -> giveUp at
             | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) -> parts
             | _ -> fail "4.14" at $"The right side of '<-' must be a list of services, but it is {show given}."
         let have = Dictionary<Def, Ty>()
         for part in parts do
-            match algebra.Members part with
+            match algebra.Kinds part with
             | [ Con(Some d, _, _) ] ->
                 if have.ContainsKey d then fail "4.14" at $"'{d.Name}' is provided twice."
                 have[d] <- part
@@ -1274,6 +1207,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | App(_, xs)
             | Union xs -> List.forall concrete xs
             | Variadic(_, xs, element) -> List.forall concrete (element :: xs)
+            | Where(inside, outside) -> List.forall concrete (inside @ outside)
             | ArrayOf element -> concrete element
             | FunctionType(_, arrows) -> arrows |> List.forall (fun a -> concrete a.Input && concrete a.Output)
             | Row need -> need.Variables.IsEmpty && need.Services |> List.forall (snd >> concrete)
@@ -1281,7 +1215,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | Atom _
             | Constant _
             | Foreign _ -> true
-        match algebra.Members f with
+        match algebra.Kinds f with
         | [ FunctionType(variables, [ a ]) ] ->
             match a.Input with
             | Con(None, wanted, _)
@@ -1328,7 +1262,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                         // A function whose service the parameter provides as another type, such as a handler that can
                         // raise more than the server answers.
                         let service =
-                            match algebra.Members expected, algebra.Members part with
+                            match algebra.Kinds expected, algebra.Kinds part with
                             | [ FunctionType(_, [ expected ]) ], [ FunctionType(_, [ actual ]) ] ->
                                 actual.Needs.Services
                                 |> List.tryPick (fun (d, needed) ->
@@ -1391,12 +1325,12 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             match t with
             | Con(None, [ KPos 0 ], _) -> true
             | _ -> false
-        if algebra.Members found |> List.exists wraps then " Note that '( )' makes a set; group with '{ }'."
+        if algebra.Kinds found |> List.exists wraps then " Note that '( )' makes a set; group with '{ }'."
         else ""
 
     /// As 'Grouping', for the values in the input of a function.
     member private x.ArgumentGrouping(input: Ty) =
-        algebra.Members input
+        algebra.Kinds input
         |> List.collect (function Con(None, _, parts) -> parts | _ -> [])
         |> List.map x.Grouping
         |> List.tryFind ((<>) "")
@@ -1412,7 +1346,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             if algebra.IsEmpty q then never, need else t, merge need m pos
         | _ ->
             let ft, need = x.Expr(f, env, None)
-            let functions = algebra.Members ft |> List.filter (algebra.IsEmpty >> not)
+            let functions = algebra.Kinds ft |> List.filter (algebra.IsEmpty >> not)
             for m in functions do
                 match m with
                 | FunctionType _ -> ()
@@ -1420,14 +1354,14 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             let input, argumentNeed = x.Arguments(argument, functions, env)
             let mutable need = merge need argumentNeed pos
             // Values that can have no common value are never equal, so comparing them is a mistake [4.15].
-            match f, algebra.Members input with
+            match f, algebra.Kinds input with
             | Expr(_, Var("==" | "!=" as operator)), [ Con(None, _, [ a; b ]) ] when final ->
                 if not (algebra.IsEmpty a || algebra.IsEmpty b || algebra.Meets(a, b)) then
                     let hint = x.Grouping a + x.Grouping b
                     fail "4.15" pos $"'{operator}' compares {show a} and {show b}, which have no common value.{hint}"
             | _ -> ()
             let keys, parts =
-                match algebra.Members input with
+                match algebra.Kinds input with
                 | [ Con(None, keys, parts) ] -> keys, parts
                 | _ -> [], []
             let outputs =
@@ -1478,7 +1412,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 | Elem _ -> position <- position + 1
                 | Spread _ ->
                     let counts =
-                        algebra.Members types[j].Value
+                        algebra.Kinds types[j].Value
                         |> List.choose (function
                             | Con(_, keys, _) -> Some(keys |> List.filter (function KPos _ -> true | _ -> false) |> List.length)
                             | _ -> None)
@@ -1515,7 +1449,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             let anySpread = Seq.exists isSpread (seq { 0 .. items.Length - 1 })
             let candidates =
                 [ for input in inputs do
-                      for m in algebra.Members input do
+                      for m in algebra.Kinds input do
                           match m with
                           | Con(_, ks, _) ->
                               let present = keys |> Array.forall (function Some k -> List.contains k ks | None -> true)
@@ -1995,7 +1929,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 | Some p ->
                     if not (algebra.IsEmpty t) && not (x.CanMatch(p, t)) then
                         fail "4.7" p.Pos $"{show t} cannot match this pattern."
-                    let rest = x.Minus(t, p)
+                    x.Distinguish(p, t)
+                    let rest = algebra.Without(t, x.Matched(p, t))
                     if not (algebra.IsEmpty rest) then
                         faults.Report("4.7", p.Pos, $"The patterns are not exhaustive. Missing: {x.ShowMissing(rest, 3)}.")
                     x.Reaches(p, t)
@@ -2062,6 +1997,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                         if own.ContainsKey n then references[name].Add((n, arguments, p)) else parameter bound n
                     List.iter (scan bound) arguments
                 | TOr xs -> List.iter (scan bound) xs
+                | TBoth(a, b)
+                | TWithout(a, b) -> List.iter (scan bound) [ a; b ]
                 | TGroup t -> scan bound t
                 | TSet(xs, rest) ->
                     xs |> List.iter (snd >> scan bound)
@@ -2156,17 +2093,22 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                     | Con(_, keys, elements) when definition.IsNominal -> Con(Some definition, keys, elements)
                     | _ -> t)
         let known (name: string) = not env.Types[name].IsUnknown
-        for name in List.concat order do
-            let otherwise () =
-                forget name
-                own[name].Body <- Some never
-            if known name then faults.Attempt(otherwise, fun () -> define name) else otherwise ()
+        isDefining <- true
+        try
+            for name in List.concat order do
+                let otherwise () =
+                    forget name
+                    own[name].Body <- Some never
+                if known name then faults.Attempt(otherwise, fun () -> define name) else otherwise ()
+        finally
+            isDefining <- false
         for _, p, name, _, _ in parts do
             // Follows the members of a union that no set, array, or function guards. An alias can pass an argument
             // through to such a place, so its parameters stand for their arguments.
             let rec dive (t: Ty) (path: Set<Def * Ty list>) (arguments: Map<Var, Ty>) =
                 match t with
                 | Union xs -> for y in xs do dive y path arguments
+                | Where(inside, outside) -> for y in inside @ outside do dive y path arguments
                 | TVar v ->
                     match arguments.TryFind v with
                     | Some a -> dive a path Map.empty
@@ -2183,6 +2125,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 forget name
                 own[name].Body <- Some never
             faults.Attempt(otherwise, fun () -> dive (applied own[name]) Set.empty Map.empty)
+        let written = List.ofSeq combined
+        combined.Clear()
+        for syntax, t in written do faults.Attempt(ignore, fun () -> x.HasValues(syntax, t))
         for pair in own do
             let d = pair.Value
             if d.IsNominal && known pair.Key then

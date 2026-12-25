@@ -350,7 +350,9 @@ does not mention. A definition in a module therefore hides a name of the library
 | `C(...)`, where `C` is a constructor | sets made by `C`, within the definition of `C` |
 | `Array[T]` | arrays whose elements are all in `T`, including the empty array |
 | function type | see Section 4.5 |
-| `A \| B` | the values of `A` and the values of `B` |
+| `A \| B` | the values that are in `A` or in `B` |
+| `A & B` | the values that are in `A` and in `B` |
+| `A - B` | the values that are in `A` and not in `B` |
 | `Any` | every value |
 | `Never` | none |
 | type parameter | unknown values |
@@ -366,8 +368,19 @@ is `String`.
 If the type at some key is empty, the whole set type is empty. `(..Never)` is `()`. Values of recursive types are finite; a recursive
 type that cannot produce a value is empty.
 
-When types are combined, empty members and members that fit another member are removed, and two plain set types
-with the same keys that differ at only one key are merged. This does not change the set of values.
+`&` and `-` are read from left to right, before `|`: `A | B & C - D` is `A | { { B & C } - D }`. A set type has exactly the
+keys that it writes, so `(a = Int) & (b = Int)` holds no set. An intersection or a difference that is written and has no
+values is an error; the type without values is `Never`.
+
+```
+NonZero = Int - 0
+Weekend = Day & { "saturday" | "sunday" }
+present = [A](value : A - #None) -> A { value }
+```
+
+When types are combined, empty members and members that fit another member are removed, two plain set types with the
+same keys that differ at only one key are merged, and `A - B | B` is `A | B`. An intersection or a difference of sets is
+written as sets: `(Int, Bool) - (0, #True)` is `(Int - 0, Bool) | (0, #False)`. This does not change the set of values.
 
 ### 4.2.  Type Definitions
 
@@ -393,7 +406,7 @@ arguments, a type with parameters MUST be a function type: it is the type of a g
 each use determines.
 
 A type can refer to itself, with two restrictions: an alias MUST NOT refer to itself without passing through a set,
-an array, or a function; and within a group of mutually referring definitions, each argument of a reference into the
+an array, or a function, also not in an intersection or a difference; and within a group of mutually referring definitions, each argument of a reference into the
 group MUST be either exactly a parameter of the current definition or contain none of its parameters. An argument for
 a parameter that is used in `..N` is exactly a parameter if it is `(..N)`, where `N` is at the same place in the
 current definition. A reference that passes through the argument of another alias has not passed through anything.
@@ -410,7 +423,8 @@ function-type = input-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / 
 input-type    = "(" list-of-input-item ")"
 input-item    = [ name ":" / name "=" ] type [ "=" "_" ] / ".." type
 need          = type / ".." up-name
-union         = single *( "|" single )
+union         = part *( "|" part )
+part          = single *( ( "&" / "-" ) single )
 single        = type-name [ type-arguments ] / dot-net-type / literal / set-type / "{" type "}" [ type-arguments ]
 dot-net-type  = upper *word 1*( "." 1*word )
 set-type      = "(" list-of-type-item ")"
@@ -418,46 +432,50 @@ type-item     = type / name "=" type / ".." type
 ```
 
 A set type has at most one `..`, and only items with a label follow it. The set type of a nominal type has none.
+In what follows the `->` of a function type, `&` starts the next branch, so an intersection is written in `{ }` there.
 In a type, `{ }` only groups. A line break MUST NOT precede the `[` of `type-arguments`.
 
 ### 4.3.  Fits
 
-`A` fits `B` when every value of `A` is a value of `B`. `Never` fits every type, and every type fits a type that has
-the member `Any`. Otherwise, after aliases are expanded, every non-empty member `m` of `A` MUST satisfy:
+`A` **fits** `B` when every value of `A` is a value of `B`: when `A - B` has no values. Two types are **separable** when
+they have no common value: when `A & B` has none. So there is one question, whether some value is in all of the types
+*P* and in none of the types *N*.
 
-- `Int`, `Float`, `String`, type parameter: `B` has the same member.
-- A literal type: `B` has the same literal type, or its base type, which is `Int`, `Float`, or `String`.
-- `Array[T]`: `B` has `Array[U]`, and `T` fits `U`.
-- Function: `B` has a function type that it fits by Section 4.5.
-- Set or constructor with `P1 ... Pk` at its keys: take the members of `B` with the same constructor and keys, and,
-  for a plain set, the sets with further positions in `B` that have these keys. Assign each of them to one key. For every possible assignment, there MUST be a key `i` such that `Pi` fits the
-  union of the types at key `i` of the members assigned to it. With no keys, it suffices that `B` has such a member.
+1. Names stand for their types. One member of each union of *P* is tried after the other, and each member of a union of *N*
+   is a type of *N*. For `A & B` in *P*, both are in *P*, and for `A - B`, `A` is in *P* and `B` in *N*. A value is outside
+   of `A & B` when it is outside of `A` or of `B`, and outside of `A - B` when it is outside of `A` or in `B`; each way is
+   tried.
+2. There is no value if two members of *P* are separable by Section 4.4, or if `Any` or a member of *P* is in *N*.
+3. Otherwise the members of *P* are of one kind. `Any`, type parameters, and .NET types beside them are left out: what else
+   their values are is not known, so if nothing remains, there is a value.
+   - `Int`, `Float`, `String`: there is a value. No number of literals exhausts them.
+   - A literal type: there is a value, unless its base type is in *N*.
+   - `Array[T]`: there is a value, unless *N* has an `Array[U]` such that no value is in all of the `T` and not in `U`.
+   - Functions: there is a value, unless one of them, or their branches together, fits a function type of *N* by Section
+     4.5.
+   - Sets with the same keys: there is a value if at each key some value is in all of the types at that key, and the sets
+     of *N* do not take all of these sets away. A set is outside of a set type when its value at some key is, so each set
+     type of *N* with the same constructor and keys is tried at each key.
+   - Sets with further positions: let `n` be the largest number of written positions among the types. With each number of
+     positions up to `n`, they are sets with fixed keys. With more, a set can have a value outside of `U` at a further
+     position, so a type of *N* with `..U` counts only if all further values of *P* are in `U`.
 
-The last rule is removal: if some assignment leaves every key uncovered, picking one missing value at each key
-builds a value that is not in `B`.
-
-- Sets with further positions in `T`: `B` MUST have sets with further positions in some `U` such that `T` fits `U`,
-  and with the same labels. Let `n` be the largest number of written positions among these and `m`. With each number
-  of positions below `n` that `m` allows, `m` is a set with fixed keys, which MUST fit `B` by the rule above; with `n`
-  positions, it MUST fit the members found here.
-
-When the same question arises again while it is being answered, the answer is yes.
+When the same question arises again while it is being answered, the answer to it is no. Values are finite, so if there is
+a value, there is one that does not contain another value that answers the question.
 
 ### 4.4.  Separable
 
-Two types are **separable** when they certainly have no common value. For members:
+Two members are **separable** when they certainly have no common value:
 
 - Literal types of different values are separable, and a literal type is separable from the other base types.
-- `Any` and a type parameter are not separable from any non-empty member. Two functions, two arrays, or two .NET types are not
+- `Any` and a type parameter are not separable from any member. Two functions, two arrays, or two .NET types are not
   separable.
 - A .NET type is not separable from an i type whose values it can hold. Every value of i is a .NET object
   (Section 6.2), so `System.Object` holds every value, and `System.IComparable` holds numbers and strings.
-- Sets and constructors are separable if their constructors differ, their keys differ, or they are separable at
-  some key. Sets with further positions are compared with other sets at the smallest number of positions that both
-  allow, and they are separable if there is none.
+- Sets and constructors are separable if their constructors differ or their keys differ. Those with the same keys are
+  separable if they are at some key. Sets with further positions are separable from sets that they cannot have as many
+  positions as, or whose labels differ.
 - Other members of different kinds are separable.
-
-When the same question arises again while it is being answered, the answer is that they are separable.
 
 ### 4.5.  Functions
 
@@ -504,20 +522,17 @@ nothing; the needs of its body plus the services that it lists become the needs 
 
 ### 4.7.  Branches and Removal
 
-**Removing** a pattern `p` from a type `T` removes the values of `T` that are certain to match `p`. For each member
-`m` of `T`:
+A pattern `p` **matches** a set of values:
 
-| `p` | Result |
+| `p` | Values |
 |---|---|
-| name, `_` | all removed |
-| literal | removed if `m` is its literal type; otherwise unchanged |
-| `x : U`, `_ : U` | removed if `m` fits `U`; unchanged if separable, or if `m` is `Any` or a base type and `U` is testable; otherwise an error by Section 4.8 |
-| `C(...)`, `(...)` | unchanged if `m` is `Any`, or the constructor or keys differ; otherwise, for each subpattern, replace that key by "it minus the subpattern", keep the other keys, and unite the results |
+| name, `_` | all |
+| literal | its value |
+| `x : U`, `_ : U` | those of `U` |
+| `C(...)`, `(...)` | the sets with this constructor and these keys, each value of which its subpattern matches |
 
-In this table, `..x : U` stands for `x : U` at each position that it takes. A set with further positions is unchanged
-unless every subpattern removes all of its key, and every further value fits the type that is written after `..`.
-Then a pattern with `..` removes every number of positions that it can match, and a pattern without `..` removes its
-own number of positions.
+In this table, `..x : U` stands for `x : U` at each position that it takes, and `..` allows any key that it takes.
+**Removing** `p` from a type `T` leaves the difference of `T` and this set (Section 4.1).
 
 ```abnf
 pattern       = ( name / ignored / "_" ) [ ":" type ] / literal
@@ -531,10 +546,8 @@ subpattern    = [ name "=" ] pattern
 
 When the input type `T` is known, starting with the first branch:
 
-1. If no value of the remaining type can match the branch and `T` is not empty, the branch is unreachable, which is
-   an error. So is a branch that only repeats earlier ones: its pattern is that of an earlier branch without a guard,
-   or matches nothing outside the types that earlier patterns without a guard name. This finds a repeated branch also
-   where `Any` or a base type remains, from which one type or value takes nothing away.
+1. If the branch matches no value of the remaining type and `T` is not empty, the branch is unreachable, which is an
+   error.
 2. The names are given their types by Section 4.8, and the guard and the block are checked. A guard MUST fit
    `Bool`.
 3. The pattern of a branch without a guard is removed from the remaining type.
@@ -546,19 +559,17 @@ branches, and their needs are combined. A binding `p = e` is checked as if it ha
 
 When pattern `p` matches type `T`, its names receive these types:
 
-- `x`: `T`. `x : U`: `U`, but every member of `T` MUST fit `U` or be separable from it; otherwise the two cannot be
-  told apart at run time. A member that is `Any`, a base type, or a type parameter can also be narrowed to a testable
-  `U`, which is defined below, such as `String` to `"yes" | "no"`, or `E` to a type of errors. This applies
-  to every value that reaches the pattern: in a function with several branches, that is the inputs of all the
-  branches, without what earlier branches take.
+- `x`: `T`, which is what earlier branches leave: in `(0) { ... } & (n) { ... }` for an `Int`, `n` is `Int - 0`.
+- `x : U`: `U`, but if `U` is not testable, every member of `T` MUST fit `U` or be separable from it; otherwise the two
+  cannot be told apart at run time.
 - `C(...)`, `(...)`: take the members of `T` that may match, place their keys by Section 4.16, and match each
   subpattern against the union of their types at its key.
 - `..x`: the set of the positions that it takes. `..x : U`: `(..U)`, and each of those values MUST fit `U` or be
-  separable from it, as above.
+  separable from it, unless `U` is testable, as above.
 
 A type is **testable** when a value alone shows whether it is in the type: `Int`, `Float`, `String`, a literal type,
-`Any`, a .NET type, `Array[U]` with a testable `U`, sets with testable types at their keys, and a union of testable types. A type of a
-constructor `C` is testable if, at each key, the type holds everything that `C` can put there, or is testable.
+`Any`, a .NET type, `Array[U]` with a testable `U`, sets with testable types at their keys, and a union, an intersection,
+or a difference of testable types. A type of a constructor `C` is testable if, at each key, the type holds everything that `C` can put there, or is testable.
 Functions and type parameters are not testable. The test of an array reads its elements.
 
 A pattern `C(...)` or `(...)` also matches a member `Any`, as the set that it describes. Its keys then have the type
@@ -600,6 +611,7 @@ The arguments are "placed into" the input type, and each type parameter records 
 | Case | Action |
 |---|---|
 | `b` is an undetermined parameter | it receives `a`; multiple receipts are united |
+| `b` is `A & T` or `A - T`, and `A` is an undetermined parameter | `A` receives `a` |
 | `a` is an undetermined parameter | record that it cannot exceed `b` |
 | neither contains an undetermined parameter | nothing |
 | otherwise | for each member of `a`, find a member of `b` of the same kind (same constructor and keys, or both arrays or functions, where a set with fixed keys is also of the kind of a set with further positions), and repeat on the parts; function inputs go in reverse. If there is none, place the member into the undetermined parameter in `b`; more than one such parameter is an error |
@@ -614,7 +626,7 @@ wrong choice causes an error and never an unsound acceptance.
 **State.** A parameter is **state** when functions among the inputs both receive values of it and return them, as the
 step of `fold` does, or the `get` and `put` of a service. A literal that starts a state does not fix it: the parameter
 can take the base type of each literal that stands alone in what it received, so that a count that starts at `0` is an
-`Int`. It takes it when a written type bounds the parameter and holds the base type, and when the arguments that are
+`Int`, and `A` for `A - B`. It takes it when a written type bounds the parameter and holds the base type, and when the arguments that are
 checked again by Section 4.11 fail with the literal type. Otherwise the literal type is kept, so
 `fold(turns, "red", change)` with a `change` that answers only `"red"` and `"green"` has the type `"red" | "green"`.
 
@@ -943,8 +955,9 @@ Other integer types, `Single`, and generic types have no i equivalent. `Bytes` i
 (Section 6.3), an immutable sequence of bytes, so a signature that has it receives the value itself, without a
 copy.
 
-A literal type crosses to .NET as its base type. .NET cannot promise a literal type, so a function with a literal
-type in a parameter is not exported to regions, and a nominal type with a literal type in a field has no class.
+A literal type crosses to .NET as its base type, and `Int - 0` as `Int`. .NET cannot promise a literal type or a
+difference, so a function with one in a parameter is not exported to regions, and a nominal type with one in a field has no
+class.
 
 ### 6.3.  .NET Types
 
@@ -1202,7 +1215,8 @@ function-type = input-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / 
 input-type    = "(" list-of-input-item ")"
 input-item    = [ name ":" / name "=" ] type [ "=" "_" ] / ".." type
 need          = type / ".." up-name
-union         = single *( "|" single )
+union         = part *( "|" part )
+part          = single *( ( "&" / "-" ) single )
 single        = type-name [ type-arguments ] / dot-net-type / literal / set-type / "{" type "}" [ type-arguments ]
 dot-net-type  = upper *word 1*( "." 1*word )
 set-type      = "(" list-of-type-item ")"

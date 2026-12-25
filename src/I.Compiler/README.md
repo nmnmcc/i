@@ -71,6 +71,7 @@ type Ty =
     | Variadic of Key list * Ty list * Ty  // a set with any number of further positions
     | ArrayOf of Ty
     | Union of Ty list                     // Union [] is Never
+    | Where of Ty list * Ty list           // in each of these types, and in none of those
     | FunctionType of Var list * Signature list
     | App of Def * Ty list                 // a named type, not yet expanded
     | TVar of Var
@@ -108,6 +109,17 @@ the first row. After the second row, `(#False, #True)` is left of it, which is t
 The cases have no value in common. That matters, because cases that overlap multiply with each row: for the 1,024 rows of
 ten `Bool`, a prototype with such cases had not ended after a minute. The compiler takes 0.2 seconds. A row that meets
 nothing of a case is passed over.
+
+### Intersections and differences
+
+`A & B` is `Where([ A; B ], [])`, and `A - B` is `Where([ A ], [ B ])`: the same two lists as those of the question, so
+`hasValue` only has to append them. What a program can do with such a value is another matter: a set has keys, and
+`Where` has none. `Members` therefore writes it as sets where it can. `(Int, Bool) - (0, #True)` becomes
+`(Int - 0, Bool) | (0, #False)`, split like the rows above. What nothing simpler says stays, such as `Int - 0` or `A & Int`,
+and `Kinds` gives those who only want to use such a value what it is: an `Int`.
+
+A recursive type would be written out without an end this way. So at the keys of a set its name stays, as in
+`#Cons(Int, List[Int] - #Nil)`, until somebody asks for the members of that key.
 
 ### Recursive types
 
@@ -164,10 +176,14 @@ downward only, and it is only ever used to type a function or a set that could n
 
 ### Exhaustiveness is subtraction
 
-`Cases` keeps `rest`, initially the input type. For each branch: if nothing in `rest` can match, the branch is
-unreachable. Otherwise bind the names, check the block, and remove what the pattern is *certain* to match
-(`Minus`). A literal or a guard removes nothing, since neither is certain. If anything remains at the end, it is
-the missing case, and it is printed.
+A pattern is a set too: `Matched` returns the values that it matches. So `Cases` needs only the algebra. It keeps `rest`,
+initially the input type. If `rest` and the set of a branch have no common value, the branch is unreachable. Otherwise
+bind the names, whose types come from `rest`, check the block, and subtract the set. A guard is not certain to hold, so a
+branch with one subtracts nothing. If anything remains at the end, it is the missing case, and it is printed.
+
+Since every type can be subtracted, this is exact: after the branch `(0)`, an `Int` is `Int - 0`, and a second branch `(0)` is
+found without a rule of its own. Only the cost needs care. A function can have thousands of branches with literals, and
+removing them one after the other takes quadratic time, so `Cases` collects them and removes them together.
 
 ### Recursion
 

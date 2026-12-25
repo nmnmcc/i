@@ -4,6 +4,7 @@
 // 'recursion.sum', unless the import lists the name.
 
 (
+	tour/numbers,
 	tour/recursion,
 	(#Greeting, greet, half, stamp) = tour/services,
 	(#Circle, #Rectangle, area) = tour/shapes,
@@ -12,6 +13,9 @@
 main = () {
 	print(show(area(#Circle(radius = 1.0))))
 	print(show(area(#Rectangle(width = 2.0, height = 3.5))))
+
+	print(show(numbers.hours("friday")))
+	print(numbers.percent(3, 4) <> ", " <> numbers.percent(3, 0))
 
 	print(show(recursion.sum(10000000, 0)))
 	print(show(recursion.even(1000001)))

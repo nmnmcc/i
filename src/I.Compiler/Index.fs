@@ -192,6 +192,10 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
             List.iter go services
             x.Variables(scope, variables, layout |> Option.bind (fun l -> l.IndexOf at))
         | TOr types -> List.iter go types
+        | TBoth(a, b)
+        | TWithout(a, b) ->
+            go a
+            go b
         | TFn arrows ->
             for arrow in arrows do
                 x.Type(scope, owner, arrow.Input)

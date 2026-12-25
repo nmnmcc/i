@@ -319,7 +319,7 @@ let private weave
                                             | KLab l -> Names.pascal l
                                             | KPos n -> $"Item{n + 1}"
                                         let clr =
-                                            match algebra.Members part with
+                                            match algebra.Kinds part with
                                             | [ Con(Some inner, _, _) ] when inner.Name <> "#True" && inner.Name <> "#False" ->
                                                 recordOf inner
                                             | [ FunctionType([], [ a ]) ] when a.Needs = noNeed ->
@@ -456,7 +456,7 @@ let private callable
     (name: string, shown: string, pos: Pos option)
     =
     let provided =
-        match algebra.Members (scope.TryName library).Value with
+        match algebra.Kinds (scope.TryName library).Value with
         | [ FunctionType(_, [ { Input = Con(_, _, parameters) } ]) ] ->
             match List.last parameters with
             | FunctionType(_, [ parameter ]) -> parameter.Needs.Services
@@ -468,7 +468,7 @@ let private callable
         | Some t -> t
         | None -> fail $"'{shown}' is a type. {shape}"
     let result =
-        match algebra.Members t with
+        match algebra.Kinds t with
         // Nobody would give an argument for a parameter that can go without one.
         | [ FunctionType(_, arrows) as f ] when arrows |> List.forall (fun arrow -> arrow.Input = unitType) ->
             algebra.Apply(f, unitType)
@@ -816,7 +816,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
         let receiver (at: Pos) =
             match facts.Types.TryGetValue at with
             | true, t ->
-                match algebra.Members t |> List.map (function Con(Some d, _, _) -> Some d.Name | _ -> None) |> List.distinct with
+                match algebra.Kinds t |> List.map (function Con(Some d, _, _) -> Some d.Name | _ -> None) |> List.distinct with
                 | [ Some name ] when name.Contains '~' || m.Module = "" -> Some(Modules.symbol name)
                 | _ -> None
             | _ -> None

@@ -165,6 +165,9 @@ and TypeNode =
     /// key can be left out, and the type of each parameter, and the type T of `..T`.
     | TParameters of (Key * string option * bool * TypeX) list * TypeX option
     | TOr of TypeX list
+    /// `A & B` and `A - B`: the values of both types, and those of the first that are not in the second.
+    | TBoth of TypeX * TypeX
+    | TWithout of TypeX * TypeX
     | TFn of Arrow list
     /// A type with parameters, `[A, B] T`. A name can stand for it, as for any type [4.2].
     | TGeneric of string list * TypeX

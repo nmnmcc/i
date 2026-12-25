@@ -230,8 +230,9 @@ main = () {
 	{ name((1, 2)) == "pair" } && { name(("a", "b", "c")) == "strings" } && { name(()) == "strings" }
 	|> (#True()) { () } & (#False()) { panic("values") }
 }
-== 4.8 err A set of any length cannot be told apart from other such sets
-name = (x : (..Int)) { "numbers" } & (x : (..String)) { "strings" }
+== 4.8 ok Sets of any length are told apart by their values
+name = (_ : (..Int)) { "numbers" } & (_ : (..String)) { "strings" }
+//: name : ((..Int)) -> "numbers" & ((..String)) -> "numbers" | "strings"
 == 3.9 ok The pipeline passes the left side as the first argument
 sub = (a : Int, b : Int) { a - b }
 a = 5 |> sub(3)
@@ -597,6 +598,20 @@ x = same(1, "a")
 //: x : Bool
 == 4.3 err=4.5 A value of which nothing is known fits no other type
 f = (a : Any) { a + 1 }
+== 4.5 ok An intersection after the arrow is in braces
+f : (Int) -> { Int & { 1 | 2 } } = (_) { 1 }
+g : (Int) -> Int & (String) -> String - "" = (_ : Int) { 1 } & (_ : String) { "a" }
+//: f : (Int) -> 1 | 2
+== 4.7 ok Each branch of a function type has branches of its own
+size : (Int) -> Int & (String | #None) -> String = (n : Int) { n } & (#None()) { "" } & (text) { text }
+a = size(1)
+b = size("a")
+//: a : Int
+//: b : String
+== 4.7 err A branch that no branch of the function type reaches
+size : (Int) -> Int & (String) -> String = (n : Int) { n } & (text : String) { text } & (#None()) { 1 }
+== 4.5 err=3.5 After the arrow, '&' starts a branch
+f : (Int) -> Int & String = (_) { 1 }
 == 4.5 err=3.10 An argument that is not defined is one mistake
 main = () { _ = arrays.map(numbers, (n) { n + 1 }); () }
 == 4.5 err A value of which nothing is known is not a function
@@ -605,6 +620,10 @@ f = (a : Any) { a(1) }
 f = (a : Any) { a.name }
 == 4.13 err A value of which nothing is known cannot be spread
 f = (a : Any) { (..a) }
+== 4.7 err A branch takes a literal again
+f = (n : Int) { n |> (0) { 1 } & (1) { 2 } & (0) { 3 } & (_) { 4 } }
+== 4.7 err A branch takes what an earlier branch takes from any value
+f = (value : Any) { value |> (_ : Int) { 1 } & (_ : 0 | 1) { 2 } & (_) { 3 } }
 == 4.7 err The values that no pattern takes remain
 f : (Any) -> Int = (n : Int) { n } & (_ : String) { 0 }
 == 4.7 err A set pattern does not take every value
@@ -644,6 +663,40 @@ main = () {
 }
 == 4.8 err A type parameter cannot be tested at run time
 f = [A](a : A, x : Any) { x |> (b : A) { b } & (_) { a } }
+== 4.1 ok Intersections and differences are types
+NonZero = Int - 0
+half = (n : NonZero) { 100 / n }
+Letter = "a" | "b" | "c"
+rest : Letter - "a" - "b" = "c"
+common : Letter & { "b" | "d" } = "b"
+pair : (Int, Letter) & (Any, "a" | "x") = (1, "a")
+order : "d" | Letter & Any - "a" = "d"
+a = half(5)
+//: a : Int
+//: rest : "c"
+//: common : "b"
+//: pair : (Int, "a")
+//: order : "b" | "c" | "d"
+== 4.1 err=4.5 A difference does not have the values that it leaves out
+half = (n : Int - 0) { 100 / n }
+a = half(0)
+== 4.1 err=4.5 A variable number does not fit a difference
+half = (n : Int - 0) { 100 / n }
+f = (n : Int) { half(n) }
+== 4.1 err An intersection without values
+T = Int & String
+== 4.1 err A set type holds the sets with exactly its keys
+T = (a = Int) & (b = Int)
+== 4.1 err A difference without values
+Letter = "a" | "b"
+T = Letter - String
+== 4.1 ok A difference of sets is written as sets
+Pair = (Int, Bool) - (0, #True)
+f = (pair : Pair) { pair |> ((0, flag)) { flag } & (_) { "other" } }
+//: f : (pair : Pair) -> #False | "other"
+== 4.1 ok What a difference leaves out comes back with a union
+f = (n : Int) { n |> (0) { 0 } & (other) { other } }
+//: f : (n : Int) -> Int
 == 4.2 ok A set on the right side creates a new type; any other right side is an alias
 #Meter = (Int)
 Num = Int
@@ -664,6 +717,16 @@ Odd = (Even, ..Even) | String
 flat = (tree : Tree) { tree }
 wrap = (tree : Even) -> Odd { (1, tree) }
 //: wrap : (tree : Even) -> Odd
+== 4.2 ok A difference of recursive types
+#Nil = ()
+#Cons = [A](A, List[A])
+List = [A] #Nil | #Cons[A]
+Filled = [A] List[A] - #Nil
+head = [A](list : Filled[A]) -> A { list |> (#Cons(first, _)) { first } }
+a = head(#Cons(1, #Nil()))
+//: a : 1
+== 4.2 err A type cannot be what it is not
+T = Any - T
 == 4.2 err=4.12 A new type differs from the set inside it
 #Meter = (Int)
 a : #Meter = 3
@@ -785,9 +848,11 @@ f = (x : L) -> Odd | () { x }
 == 4.4 ok Different constructors are always separable
 f = (x : Int | String) { x |> (n : Int) { n } & (_s : String) { 0 } }
 //: f : (x : Int | String) -> Int
-== 4.4 err=4.8 A .NET type that can hold a number is not separable from it
+== 4.4 ok A .NET type that can hold a number is not separable from it
 Object = System.Object
-f = (n : Int) { 1 } & (o : Object) { 2 }
+f = (_n : Int) { 1 } & (_o : Object) { 2 }
+a = f(1)
+//: a : 1 | 2
 == 4.4 ok A .NET type that cannot hold a number is separable from it
 Builder = System.Text.StringBuilder
 f = (_n : Int) { 1 } & (_b : Builder) { 2 }
@@ -906,10 +971,15 @@ f = (#P(age = n, ..)) { n }
 f = (#Some(a, b)) { a }
 == 4.8 err A value of a type parameter cannot be inspected
 f = [A](x : A | #Some[Int]) { x |> (#Some(n)) { n } & (_) { 0 } }
-== 4.8 err The element type of an array cannot be tested
-f = (x : Array[Int] | Array[String]) { x |> (a : Array[Int]) { 1 } & (_) { 2 } }
-== 4.8 err A branch of a function cannot test the element type of an array
-f = (xs : Array[Int]) { 1 } & (ys : Array[String]) { 2 }
+== 4.8 ok Arrays are told apart by their elements
+f = (x : Array[Int] | Array[String]) { x |> (_a : Array[Int]) { 1 } & (_) { 2 } }
+g = (_xs : Array[Int]) { 1 } & (_ys : Array[String]) { 2 }
+//: f : (x : Array[Int] | Array[String]) -> 1 | 2
+== 4.8 ok A name has the type that earlier branches leave
+code = (number : Int) { number |> (0) { "none" } & (other) { other } }
+kept = [A](value : A | #None) { value |> (#None()) { "none" } & (other) { other } }
+//: code : (number : Int) -> "none" | Int - 0
+//: kept : [A](value : A | #None) -> "none" | A - #None
 == 4.8 err A branch of a function cannot test the type of a function
 f = (g : (Int) -> Int) { 1 } & (h : (Int) -> String) { 2 }
 == 4.8 ok A branch takes what the earlier branches leave
@@ -947,6 +1017,16 @@ a = lend(() { 1 }, (made) { made |> (#Ok(n)) { show(n) } })
 b = lend(() { @if(1 < 2, raise("no"), 1) }, (made) { made |> (#Ok(_)) { "" } & (#Error(why)) { why <> "!" } })
 //: a : String
 //: b : String
+== 4.10 ok A value for a difference or an intersection determines the type parameter
+present = [A](value : A - #None) -> A { value }
+number = [A](value : A & { Int | String }) -> A { value }
+a = present(3)
+b = number("x")
+//: a : 3
+//: b : "x"
+== 4.10 err=4.5 A value that the difference leaves out
+present = [A](value : A - #None) -> A { value }
+a = present(#None())
 == 4.10 err=4.9 No other argument could have told
 apply = [A](f : (A) -> Int) { f }
 g = apply((x) { x + 1 })

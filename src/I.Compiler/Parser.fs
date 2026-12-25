@@ -426,8 +426,16 @@ let private primaryType: P<TypeX> =
         position .>>. (literal <|> (sym "-" >>. number |>> negated)) |>> fun (p, l) -> TypeX(p, TLiteral l)
     choice [ dotNetType; named; grouped; setType; single ] <?> "a type"
 
-let private union: P<TypeX> =
-    position .>>. sepBy1 primaryType (sym "|")
+/// The members of a union, each with `&` and `-` from left to right. After the `->` of a function type, `&` starts the
+/// next branch.
+let private unionOf (isResult: bool) : P<TypeX> =
+    let operator =
+        let without = sym "-" >>% fun p a b -> TypeX(p, TWithout(a, b))
+        if isResult then without else without <|> (sym "&" >>% fun p a b -> TypeX(p, TBoth(a, b)))
+    let part =
+        pipe3 position primaryType (many (operator .>>. primaryType)) (fun p first others ->
+            others |> List.fold (fun a (make, b) -> make p a b) first)
+    position .>>. sepBy1 part (sym "|")
     |>> function
         | _, [ single ] -> single
         | p, members -> TypeX(p, TOr members)
@@ -439,7 +447,7 @@ arrowRef.Value <-
         (sym ".." >>. upperName |>> Choice2Of2) <|> (typeSyntax |>> Choice1Of2)
     let requirements = sym "<-" >>. sym "(" >>. items ")" requirement
     let output =
-        (position .>> startsArrow .>>. arrow |>> fun (p, a) -> TypeX(p, TFn [ a ])) <|> union
+        (position .>> startsArrow .>>. arrow |>> fun (p, a) -> TypeX(p, TFn [ a ])) <|> unionOf true
     pipe4 inputType (opt requirements) (sym "->") output (fun input needs () output ->
         let needs = defaultArg needs []
         { Input = input
@@ -453,7 +461,7 @@ let private typeWith (isResult: bool) : P<TypeX> =
     let arrows =
         if isResult then arrow |>> List.singleton else sepBy1 arrow (sym "&")
     let plain = position .>> startsArrow .>>. arrows |>> fun (p, a) -> TypeX(p, TFn a)
-    let body = plain <|> union
+    let body = plain <|> unionOf isResult
     let generic = pipe3 position typeParameters body (fun p parameters t -> TypeX(p, TGeneric(parameters, t)))
     generic <|> body
 

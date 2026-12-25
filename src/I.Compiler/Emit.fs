@@ -485,10 +485,10 @@ type private Emitter
             let answer (value: bool) =
                 ldint il (if value then 1 else 0)
                 il.Emit OpCodes.Ret
-            let members = algebra.Members t |> List.filter (algebra.IsEmpty >> not)
+            let members = algebra.Kinds t |> List.filter (algebra.IsEmpty >> not)
+            let refined, target = algebra.Members u |> List.filter (algebra.IsEmpty >> not) |> List.partition (function Where _ -> true | _ -> false)
             let target =
-                algebra.Members u
-                |> List.filter (algebra.IsEmpty >> not)
+                target
                 // A .NET type can hold values of other representations, so it is tried first.
                 |> List.sortBy (function Foreign _ -> 0 | _ -> 1)
             // Nothing is known about a value of type 'Any', or of a type parameter that is narrowed to a testable type.
@@ -510,6 +510,20 @@ type private Emitter
                           | Constant value -> yield Atom(baseOf value)
                           | _ -> () ]
                     |> List.distinct
+            // An intersection is in each of its types, and a difference is not in the others.
+            for m in refined do
+                match m with
+                | Where(inside, outside) ->
+                    let otherwise = il.DefineLabel()
+                    let isIn (u: Ty) (otherwise: OpCode * Label) =
+                        il.Emit OpCodes.Ldarg_0
+                        il.Emit(OpCodes.Call, test t u)
+                        il.Emit(fst otherwise, snd otherwise)
+                    for u in inside do isIn u (OpCodes.Brfalse, otherwise)
+                    for u in outside do isIn u (OpCodes.Brtrue, otherwise)
+                    answer true
+                    il.MarkLabel otherwise
+                | _ -> ()
             // Where u is not testable, the checker requires that a value of a type parameter belongs to it.
             if unknown && target |> List.contains Top then answer true
             elif source |> List.exists (function TVar _ -> true | _ -> false) then answer true
@@ -556,7 +570,7 @@ type private Emitter
                         il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Shape")
                         il.Emit(OpCodes.Ldsfld, shape d keys)
                         il.Emit(OpCodes.Bne_Un, next)
-                    | Variadic _ | Top | TVar _ | App _ | Union _ | Row _ -> failwith "Unexpected member."
+                    | Variadic _ | Top | TVar _ | App _ | Union _ | Where _ | Row _ -> failwith "Unexpected member."
                     // A base type or a literal type is in u if u holds its base type or a .NET type that holds it, or
                     // if the value is one of the literals of u.
                     let scalar =

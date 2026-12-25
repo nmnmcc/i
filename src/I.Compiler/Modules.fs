@@ -96,6 +96,8 @@ let rec private typeX (scope: Scope) (TypeX(p, node)) : TypeX =
         | TParameters(elements, rest) ->
             TParameters([ for k, name, optional, t in elements -> k, name, optional, go t ], Option.map go rest)
         | TOr members -> TOr(List.map go members)
+        | TBoth(a, b) -> TBoth(go a, go b)
+        | TWithout(a, b) -> TWithout(go a, go b)
         | TGroup t -> TGroup(go t)
         | TForeign name -> TForeign name
         | TLiteral value -> TLiteral value

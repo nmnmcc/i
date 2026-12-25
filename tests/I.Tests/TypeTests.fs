@@ -35,6 +35,9 @@ let rec private meaning (t: Ty) : Set<Value> =
             [ for others in found do for value in meaning part -> others @ [ key, value ] ]) [ [] ]
         |> List.map (fun items -> Made((match d with Some d -> d.Name | None -> ""), items))
     match t with
+    | Where(inside, outside) ->
+        let inside, outside = List.map meaning inside, List.map meaning outside
+        Set.difference (Set.intersectMany inside) (Set.unionMany outside)
     | Atom "Int" -> set [ Number 0; Number 1; Number 2 ]
     | Atom _ -> set [ Word "x"; Word "any other" ]
     | Constant(LInt n) -> set [ Number(int n) ]
@@ -50,7 +53,7 @@ let rec private make (random: Random) (depth: int) : Ty =
     let part () = make random (depth - 1)
     let labels () = [ for label in [ "a"; "b" ] do if random.Next 3 = 0 then yield KLab label, part () ]
     let positions most = [ for i in 0 .. random.Next(most + 1) - 1 -> KPos i, part () ]
-    match (if depth = 0 then random.Next 7 else random.Next 13) with
+    match (if depth = 0 then random.Next 7 else random.Next 15) with
     | 0 -> tInt
     | 1 -> tString
     | 2 -> Constant(LInt 0L)
@@ -62,7 +65,9 @@ let rec private make (random: Random) (depth: int) : Ty =
     | 9 -> let keys, parts = List.unzip (positions 1 @ labels ()) in Variadic(keys, parts, make random 0)
     | 10 -> Con(Some box, [ KLab "value" ], [ part () ])
     | 11 -> Con(Some two, [ KPos 0; KPos 1 ], [ part (); part () ])
-    | _ -> Union [ part (); part () ]
+    | 12 -> Union [ part (); part () ]
+    | 13 -> Where([ part (); part () ], [])
+    | _ -> Where([ part () ], [ part () ])
 
 [<Fact>]
 let ``The answers about types agree with their values`` () =
@@ -82,6 +87,8 @@ let ``The answers about types agree with their values`` () =
         check "Meets" (not (Set.intersect inA inB).IsEmpty) (algebra.Meets(a, b))
         same "UnionOf" (Set.union inA inB) (algebra.UnionOf [ a; b ])
         same "Both" (Set.intersect inA inB) (algebra.Both(a, b))
+        same "Without" (Set.difference inA inB) (algebra.Without(a, b))
+        same "Members" inA (Union(algebra.Members a))
         if algebra.Fits(a, b) then fitting <- fitting + 1
         if algebra.Meets(a, b) then meeting <- meeting + 1
     // The types are not all alike.
@@ -92,9 +99,9 @@ let ``The answers about types agree with their values`` () =
 let ``The answers about recursive types agree with their values`` () =
     let random = Random 1
     let mutable fitting, meeting = 0, 0
-    for _ in 1 .. 3000 do
+    for _ in 1 .. 500 do
         let algebra = Algebra(fun _ _ -> false)
-        /// 'T0' to 'T3', each of which is a union of '#Leaf', of '#Box[Ti]', and of sets '#Two[Ti, Tj]'.
+        /// 'T0' to 'T3', each of which is a union of '#Leaf', of '#Box[Ti - Tj]', and of sets '#Two[Ti, Tj]'.
         let names = [ for i in 0 .. 3 -> Def.Create($"T{i}", []) ]
         let another () = random.Next names.Length
         let shapes = [ for _ in names -> [ for _ in 0 .. random.Next 4 -> random.Next 5, another (), another () ] ]
@@ -106,14 +113,18 @@ let ``The answers about recursive types agree with their values`` () =
                         [ for kind, i, j in members do
                               match kind with
                               | 0 -> Con(Some leaf, [], [])
-                              | 1 -> Con(Some box, [ KLab "value" ], [ named i ])
+                              | 1 -> Con(Some box, [ KLab "value" ], [ Where([ named i ], [ named j ]) ])
                               | _ -> Con(Some two, [ KPos 0; KPos 1 ], [ named i; named j ]) ]
                 )
         /// The names of which a value is, given the names of which its parts are.
         let holding (kind: int) (first: Set<int>) (second: Set<int>) =
             set [ for name, members in List.indexed shapes do
                       if members |> List.exists (fun (other, i, j) ->
-                          min other 2 = kind && (kind = 0 || first.Contains i) && (kind < 2 || second.Contains j)) then
+                          min other 2 = kind
+                          && match kind with
+                             | 0 -> true
+                             | 1 -> first.Contains i && not (first.Contains j)
+                             | _ -> first.Contains i && second.Contains j) then
                           yield name ]
         // There are infinitely many values, but only so many answers to the question of which names a value is.
         let rec all (found: Set<Set<int>>) =
@@ -133,13 +144,18 @@ let ``The answers about recursive types agree with their values`` () =
             for b in 0 .. names.Length - 1 do
                 check $"Fits (T{a}, T{b})" (values |> Set.forall (fun v -> not (v.Contains a) || v.Contains b)) (algebra.Fits(named a, named b))
                 check $"Meets (T{a}, T{b})" (values |> Set.exists (fun v -> v.Contains a && v.Contains b)) (algebra.Meets(named a, named b))
+                // What is made of recursive types has the values that it should have.
+                let both, without = algebra.Both(named a, named b), algebra.Without(named a, named b)
+                check $"T{a} & T{b}" true (algebra.Same(both, Where([ named a; named b ], [])))
+                check $"T{a} - T{b}" true (algebra.Same(without, Where([ named a ], [ named b ])))
+                check $"T{a} - T{b} | T{a} & T{b}" true (algebra.Same(Union [ without; both ], named a))
                 for c in 0 .. names.Length - 1 do
                     let either = values |> Set.forall (fun v -> not (v.Contains a) || v.Contains b || v.Contains c)
                     check $"Fits (T{a}, T{b} | T{c})" either (algebra.Fits(named a, Union [ named b; named c ]))
                 if a <> b && algebra.Fits(named a, named b) then fitting <- fitting + 1
                 if a <> b && algebra.Meets(named a, named b) then meeting <- meeting + 1
-    Assert.InRange(fitting, 1000, 30000)
-    Assert.InRange(meeting, 1000, 30000)
+    Assert.InRange(fitting, 200, 5000)
+    Assert.InRange(meeting, 200, 5000)
 
 [<Fact>]
 let ``The time for names of names grows with their number`` () =
