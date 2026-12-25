@@ -1,8 +1,8 @@
 # Library
 
-A service that lends books: a SQLite database, an HTTP interface over it, and a client that visits it. The program
-starts the server on a free port of this computer, with a database in memory and a clock that it moves, and calls every
-endpoint.
+A service that lends books: a SQLite database, procedures over it with an HTTP interface, and a client that visits it.
+The program starts the server on a free port of this computer, with a database in memory and a clock that it moves, and
+calls every procedure.
 
 ## What it demonstrates
 
@@ -18,8 +18,8 @@ endpoint.
 - **Tests.** [`lending_test`](src/lending_test.i) checks what the library does without its HTTP interface. Each test
   has a database in memory and a clock of its own, on which two weeks pass at once. One of them tries histories that
   nobody wrote: `testing.property` makes them from a schema, and compares the library with a map of who has which book.
-  [`service_test`](src/service_test.i) calls the HTTP interface with its typed client, but without a port:
-  `http.fixed` passes each request to the service itself.
+  [`service_test`](src/service_test.i) calls the procedures as a client does, but without a server: `rpc.local` passes
+  each call to the handlers themselves.
 - **Time as a service.** The overdue books are found twenty days later without waiting, with `clock.virtual`.
 
 ## Modules
@@ -31,13 +31,13 @@ endpoint.
 | [`lending`](src/lending.i) | what the library does, as functions on its database |
 | [`lending_test`](src/lending_test.i) | the tests of `lending` |
 | [`service_test`](src/service_test.i) | the tests of `contract` and `service` |
-| [`contract`](src/contract.i) | the endpoints, and the status of each failure |
-| [`service`](src/service.i) | what answers each endpoint |
+| [`contract`](src/contract.i) | the procedures, the status of each failure, and the endpoints |
+| [`service`](src/service.i) | what answers each procedure |
 
 ```console
 $ i test examples/library
 $ i run examples/library
 $ i run examples/library -- serve 9000       # keeps the data in 'library.db' of the current directory
-$ curl -s -X POST http://127.0.0.1:9000/books -d '{"title": "Emma", "author": "Jane Austen"}'
+$ curl -s http://127.0.0.1:9000/books --json '{"title": "Emma", "author": "Jane Austen"}'
 $ curl -s http://127.0.0.1:9000/books
 ```

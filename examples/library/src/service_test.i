@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The tests of the HTTP interface. 'http.fixed' passes each request of the client to the service itself, so a test
-// needs no port, and all tests can run at the same time.
+// The tests of the service. 'rpc.local' passes each call to the handlers themselves, so a test needs no server, and all
+// tests can run at the same time.
 
 (
-	(add, enroll, give_back, late, lend, list) = library/contract,
+	(add_book, enroll, lend_book, list_books, list_overdue, return_book) = library/contract,
 	(#Book, #Lent, #NoSuchBook, #NoSuchMember, #NotLent) = library/lending,
-	(routes) = library/service,
+	(handlers) = library/service,
 	(prepare) = library/tables,
 )
 
@@ -17,17 +17,14 @@
 	a_book_needs_a_title,
 )
 
-base = "http://library"
-
 // Runs 'body' as a client of a library that has a book and a member.
-visited = [A, E, N](body : () <- (..N, #Sql, #Http, #Fail[E]) -> A) -> A {
+visited = [A, E, N](body : () <- (..N, #Sql, #Remote, #Fail[E]) -> A) -> A {
 	sqlite.memory(() {
 		prepare()
-		http.fixed(api.router(..routes()), () {
-			testing.equal(api.call(add, base, (), (title = "Emma", author = "Jane Austen")), (id = 1))
-			testing.equal(api.call(enroll, base, (), (name = "Ada")), (id = 1))
-			body()
-		})
+		remote = rpc.local(handlers())
+		testing.equal(rpc.call(add_book, (title = "Emma", author = "Jane Austen")) <- (remote), (id = 1))
+		testing.equal(rpc.call(enroll, (name = "Ada")) <- (remote), (id = 1))
+		body() <- (remote)
 	})
 }
 
@@ -36,37 +33,36 @@ a_book_goes_to_a_member_and_comes_back = () {
 		arrays.of(#Book(id = 1, title = "Emma", author = "Jane Austen", borrower = borrower))
 	}
 	visited(() {
-		testing.equal(api.call(lend, base, (id = 1), (member = 1, days = 14)), (due = "2000-01-15"))
-		testing.equal(api.call(list, base, (), ()), emma(#Some("Ada")))
-		api.call(give_back, base, (id = 1), ())
-		testing.equal(api.call(list, base, (), ()), emma(#None()))
+		testing.equal(rpc.call(lend_book, (id = 1, member = 1, days = 14)), (due = "2000-01-15"))
+		testing.equal(rpc.call(list_books, ()), emma(#Some("Ada")))
+		rpc.call(return_book, (id = 1))
+		testing.equal(rpc.call(list_books, ()), emma(#None()))
 	})
 }
 
 each_refusal_reaches_the_client = () {
 	visited(() {
-		lent = (book : Int, member : Int) { testing.raises(() { api.call(lend, base, (id = book), (member = member, days = 1)) }) }
+		lent = (book : Int, member : Int) { testing.raises(() { rpc.call(lend_book, (id = book, member = member, days = 1)) }) }
 		testing.equal(lent(9, 1), #NoSuchBook(book = 9))
 		testing.equal(lent(1, 9), #NoSuchMember(member = 9))
-		testing.equal(testing.raises(() { api.call(give_back, base, (id = 1), ()) }), #NotLent(book = 1))
-		_ = api.call(lend, base, (id = 1), (member = 1, days = 1))
+		testing.equal(testing.raises(() { rpc.call(return_book, (id = 1)) }), #NotLent(book = 1))
+		_ = rpc.call(lend_book, (id = 1, member = 1, days = 1))
 		testing.equal(lent(1, 1), #Lent(book = 1, to = "Ada"))
 	})
 }
 
 an_overdue_book_is_listed = () <- (clock : #Clock) {
 	visited(() {
-		_ = api.call(lend, base, (id = 1), (member = 1, days = 14))
-		testing.equal(api.call(late, base, (), ()), arrays.of())
+		_ = rpc.call(lend_book, (id = 1, member = 1, days = 14))
+		testing.equal(rpc.call(list_overdue, ()), arrays.of())
 		clock.sleep(time.days(15).milliseconds)
-		testing.equal(api.call(late, base, (), ()), arrays.of(("Emma", "Ada")))
+		testing.equal(rpc.call(list_overdue, ()), arrays.of(("Emma", "Ada")))
 	})
 }
 
 a_book_needs_a_title = () {
 	visited(() {
-		testing.raises(() { api.call(add, base, (), (title = "", author = "Jane Austen")) })
-		|> (http.#Status(status, ..)) { testing.equal(status, 400) }
-		 & (other) { testing.fail(show(other)) }
+		testing.raises(() { rpc.call(add_book, (title = "", author = "Jane Austen")) })
+		|> testing.equal(schema.#Invalid(issues = arrays.of(schema.#Issue(path = "$.title", message = "Expected at least 1 character."))))
 	})
 }

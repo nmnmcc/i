@@ -301,28 +301,85 @@ tasks put in a queue, and stops the second when the client leaves. A function th
 `http.fixed` runs both sides in memory, so a test needs no network. A browser lets any page connect with the cookies of
 the server, so a server that trusts them checks the header `Origin`.
 
-`api` describes an interface once, with schemas. The server, a client whose calls have types, and an OpenAPI document
-follow from the description:
+## Procedures
+
+`rpc` describes what a program offers to others, whatever protocol carries the calls. A procedure is data: its name, and
+the schemas of what it takes, what it answers, and what can go wrong. A query changes nothing, a mutation can, and a
+subscription answers with items as they come.
 
 ```
-book = @schema.of((id = schema.int, title = schema.string))
-missing = @schema.of(#NoSuchBook(id = schema.int))
+book = @schema.of(#Book(id = schema.int, title = schema.string))
+numbered = @schema.of((id = schema.int))
+missing = rpc.errors(@schema.of(#NoSuchBook(id = schema.int)), status = 404)
 
-get_book = api.get("/books/{id}", book)
-	|> api.parameters(@schema.of((id = schema.int)))
-	|> api.failing(missing, status = 404)
-
-server.listen(api.router(api.handle(get_book, (found, _) { load(found.id) })), 8080)
-
-found = api.call(get_book, "http://localhost:8080", (id = 7), ()) // raises '#NoSuchBook' as the server did
+find_book = rpc.query("find_book", numbered, book, missing)
+add_book = rpc.mutation("add_book", @schema.of((title = schema.string)), book)
+new_books = rpc.subscription("new_books", schema.nothing, book)
 ```
 
-Of the routes that fit a request, the most specific one answers, whatever their order: `/books/new` before `/books/{id}`.
-Two routes of which neither is more specific stop the program when it makes the router, as in Go. A route of `GET` also
-answers `HEAD`.
+One side makes a list of handlers. An answer or an error that the description does not have is a compile error, and so
+is a subscription that is handled like a query:
 
-[`examples/bookmarks`](../../examples/bookmarks) is such a service, with authorization and logging as middleware and
-services.
+```
+handlers = () {
+	arrays.of(
+		rpc.handle(find_book, (given) { load(given.id) }), // can raise '#NoSuchBook'
+		rpc.handle(add_book, (given) { save(given.title) }),
+		rpc.publish(new_books, (_, send) { queues.each(added, send) }),
+	)
+}
+```
+
+The other side calls, with the service `#Remote`. What a handler raises is what the call raises:
+
+```
+visit = () {
+	print(rpc.call(find_book, (id = 7)).title)
+	rpc.subscribe(new_books, (), (book) { print(book.title) })
+}
+```
+
+A call can also fail with an `RpcError`: `rpc.#Unreachable`, `schema.#Invalid` with the issues if the server does not
+accept the input, and `rpc.#Unexpected` for every other answer, with a status whose numbers are those of HTTP in all
+protocols. `rpc.local(handlers())` is an `#Remote` within one program, which is what a test needs:
+`visit() <- (rpc.local(handlers()))`.
+
+Who calls is not a part of a procedure. A handler that has to know it needs a service of the program, which the function
+around the server provides from the request, as [`examples/bookmarks`](../../examples/bookmarks) does.
+
+### HTTP
+
+`api` gives procedures a method and a path. From the endpoints follow a server, a client, and an OpenAPI document:
+
+```
+endpoints = arrays.of(
+	api.get("/books/{id}", find_book),
+	api.post("/books", add_book, status = 201),
+)
+
+server.listen(api.router(handlers(), endpoints), 8080)
+
+visit() <- (api.client("http://localhost:8080", endpoints))
+```
+
+A name in braces is a part of the path, and `{?page,tag}` at the end are parameters of the query. The other members of
+the input are in the query for `get` and `delete`, and otherwise in the body. A procedure without an endpoint is called
+with `POST` at its name, `/new_books`, so a program that only calls itself needs no endpoints at all. A subscription is
+a stream of server-sent events, which a browser reads with `EventSource`; an event with the name `end` or `failure` is
+the last one, so that a lost connection is never taken for the end.
+
+Of the endpoints that fit a request, the most specific one answers, whatever their order: `/books/new` before
+`/books/{id}`. The program stops when it makes a router in which two endpoints fit and neither is more specific, in
+which nothing handles an endpoint, or whose path names what the input does not have. `api.described` is a router that
+also answers `GET /openapi.json` with the document. A router with 20 endpoints takes 4 µs for a request, with reading
+the input and writing the answer.
+
+### Another protocol
+
+A protocol is a function from handlers to a server, and one that makes an `#Remote`. `rpc.#Handler` and `rpc.#About`
+have what they need, and nothing in `api` is out of the reach of a program. `protocols.verify` checks in a test that a
+protocol carries every kind of value, every error, and every item, that calls do not wait for each other, and that a
+subscriber who leaves ends the work.
 
 ## Database
 
@@ -463,7 +520,9 @@ the statements that all of them have to answer in the same way.
 | [`config`](src/config.i) | settings from environment variables, described by schemas | `config.load` |
 | [`http`](src/http.i) | requests, responses, and the client | `http.get`, `#Request`, `#Http` |
 | [`server`](src/server.i) | an HTTP server | `server.listen` |
-| [`api`](src/api.i) | interfaces described once: server, client, OpenAPI | `api.get`, `api.router` |
+| [`rpc`](src/rpc.i) | procedures described once, for every protocol | `rpc.query`, `rpc.handle`, `rpc.call` |
+| [`api`](src/api.i) | procedures over HTTP: server, client, OpenAPI | `api.get`, `api.router`, `api.client` |
+| [`protocols`](src/protocols.i) | what a protocol has to do, as steps of a test | `protocols.verify` |
 | [`sql`](src/sql.i) | databases: statements, rows, transactions, migrations, and what a driver provides | `sql.all`, `#Sql`, `SqlError` |
 | [`sqlite`](src/sqlite.i) | the driver of SQLite | `sqlite.open`, `sqlite.memory` |
 | [`drivers`](src/drivers.i) | what the driver of a database has to do, as steps of a test | `drivers.verify` |

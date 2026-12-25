@@ -2021,9 +2021,12 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         // Find the references within this group of definitions, and the type parameters of enclosing functions.
         let references = Dictionary<string, List<string * TypeX list * Pos>>()
         let outer = Dictionary<string, HashSet<Var>>()
+        // The arguments that each definition passes to a named type of this group or of another.
+        let passed = Dictionary<string, List<Def * TypeX list>>()
         for _, _, name, parameters, body in parts do
             references[name] <- List()
             outer[name] <- HashSet()
+            passed[name] <- List()
             let parameter (bound: string list) (n: string) =
                 if not (List.contains n bound) then
                     match env.TryType n with
@@ -2034,6 +2037,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 match node with
                 | TName(n, arguments) ->
                     if not (List.contains n bound) then
+                        match env.TryType n with
+                        | Some(Named d) when not arguments.IsEmpty -> passed[name].Add((d, arguments))
+                        | _ -> ()
                         if own.ContainsKey n then references[name].Add((n, arguments, p)) else parameter bound n
                     List.iter (scan bound) arguments
                 | TOr xs -> List.iter (scan bound) xs
@@ -2095,9 +2101,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let needs = dict [ for _, _, name, _, body in parts -> name, needNames body ]
         let stands (name: string) (parameter: string) =
             needs[name].Contains parameter
-            || references[name]
-               |> Seq.exists (fun (target, arguments, _) ->
-                   let target = own[target]
+            || passed[name]
+               |> Seq.exists (fun (target, arguments) ->
                    let parameters = List.skip target.Captured target.Params
                    parameters.Length = arguments.Length
                    && List.zip parameters arguments

@@ -32,6 +32,7 @@
 	(#Random) = std/random,
 	std/regex,
 	(#Error, #Ok, Result) = std/results,
+	(#Remote, RpcError) = std/rpc,
 	std/schedules,
 	(#Schema) = std/schema,
 	(#Scope, ensure) = std/scopes,

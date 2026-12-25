@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// What the service offers, described once. The server answers these endpoints, the client calls them, and the
-// OpenAPI document lists them.
+// What the service offers, described once: its procedures, and where each of them is in the HTTP interface. The server
+// answers them, the client calls them, and the OpenAPI document lists them.
 
 (
 	#Bookmark(..),
 	#NotFound(..),
 	#AlreadySaved(..),
 	#Unauthorized(..),
-	bookmark,
-	list,
-	find,
-	add,
-	remove,
+	list_bookmarks,
+	find_bookmark,
+	add_bookmark,
+	remove_bookmark,
+	endpoints,
 )
 
 #Bookmark = (id = Int, url = String, title = String, tags = Array[String])
@@ -36,27 +36,30 @@ draft = @schema.of((
 	tags  = schema.default(schema.array(schema.string), arrays.of()),
 ))
 
-id = @schema.of((id = schema.int))
+numbered = @schema.of((id = schema.int))
 
-not_found = @schema.of(#NotFound(id = schema.int))
+missing = rpc.errors(@schema.of(#NotFound(id = schema.int)), status = 404)
 
-refusal = @schema.of(#AlreadySaved(url = schema.string), #Unauthorized())
+refused = rpc.errors(@schema.of(#AlreadySaved(url = schema.string), #Unauthorized()), arrays.of(("AlreadySaved", 409), ("Unauthorized", 401)))
 
-list = api.get("/bookmarks", schema.array(bookmark))
-	|> api.parameters(@schema.of((tag = schema.optional(schema.string))))
-	|> api.summary("All bookmarks, or those with a tag")
+not_removed = rpc.errors(@schema.of(#NotFound(id = schema.int), #Unauthorized()), arrays.of(("NotFound", 404), ("Unauthorized", 401)))
 
-find = api.get("/bookmarks/{id}", bookmark)
-	|> api.parameters(id)
-	|> api.failing(not_found, status = 404)
-	|> api.summary("One bookmark")
+list_bookmarks = rpc.query(
+	"list_bookmarks",
+	@schema.of((tag = schema.optional(schema.string))),
+	schema.array(bookmark),
+	summary = "All bookmarks, or those with a tag",
+)
 
-add = api.post("/bookmarks", draft, bookmark)
-	|> api.status(201)
-	|> api.failing(refusal, statuses = arrays.of(("AlreadySaved", 409), ("Unauthorized", 401)))
-	|> api.summary("Saves a bookmark")
+find_bookmark = rpc.query("find_bookmark", numbered, bookmark, missing, summary = "One bookmark")
 
-remove = api.delete("/bookmarks/{id}", schema.nothing)
-	|> api.parameters(id)
-	|> api.failing(@schema.of(#NotFound(id = schema.int), #Unauthorized()), status = 404)
-	|> api.summary("Removes a bookmark")
+add_bookmark = rpc.mutation("add_bookmark", draft, bookmark, refused, summary = "Saves a bookmark")
+
+remove_bookmark = rpc.mutation("remove_bookmark", numbered, schema.nothing, not_removed, summary = "Removes a bookmark")
+
+endpoints = arrays.of(
+	api.get("/bookmarks", list_bookmarks),
+	api.get("/bookmarks/{id}", find_bookmark),
+	api.post("/bookmarks", add_bookmark, status = 201),
+	api.delete("/bookmarks/{id}", remove_bookmark),
+)

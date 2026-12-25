@@ -5,16 +5,15 @@
 
 (
 	(visit) = bookmarks/client,
-	(logged) = bookmarks/middleware,
-	(routes) = bookmarks/service,
+	(endpoints) = bookmarks/contract,
+	(identified, logged) = bookmarks/middleware,
+	(handlers) = bookmarks/service,
 )
 
 token = "open sesame"
 
 // The service, with its OpenAPI document at '/openapi.json'.
-application = () {
-	logged(api.router(..routes(token), api.described("Bookmarks", "1.0", ..routes(token))))
-}
+application = () { api.described("Bookmarks", "1.0", handlers(), endpoints) |> identified(token) |> logged }
 
 demonstrate = () {
 	_ = states.run(maps.empty(), () {

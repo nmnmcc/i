@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Uses the service at an address through the contract. Calls have the types of the endpoints, and an error of an
-// endpoint arrives as the value that the server raised.
+// Uses the service at an address through the contract. Calls have the types of the procedures, and an error arrives as
+// the value that the server raised.
 
 (
-	(#Bookmark, add, find, list, remove) = bookmarks/contract,
+	(#Bookmark, add_bookmark, endpoints, find_bookmark, list_bookmarks, remove_bookmark) = bookmarks/contract,
 )
 
 (
@@ -31,21 +31,23 @@ visit = (base : String, token : String) {
 	manual = (url = "https://example.com/manual", title = "The manual", tags = arrays.of("docs"))
 	paper = (url = "https://example.com/paper", title = "The paper", tags = arrays.of("docs", "research"))
 
-	shown("add without a token", () { api.call(add, base, (), manual) }, line)
+	stranger = api.client(base, endpoints)
+	owner = api.client(base, endpoints) <- (signed(token))
 
-	owner = signed(token)
-	shown("add", () { api.call(add, base, (), manual) <- (owner) }, line)
-	shown("add", () { api.call(add, base, (), paper) <- (owner) }, line)
-	shown("add again", () { api.call(add, base, (), manual) <- (owner) }, line)
+	shown("add without a token", () { rpc.call(add_bookmark, manual) <- (stranger) }, line)
+	shown("add", () { rpc.call(add_bookmark, manual) <- (owner) }, line)
+	shown("add", () { rpc.call(add_bookmark, paper) <- (owner) }, line)
+	shown("add again", () { rpc.call(add_bookmark, manual) <- (owner) }, line)
 
 	all = (found : Array[#Bookmark]) -> String { strings.join(arrays.map(found, line), "; ") }
-	shown("tagged research", () { api.call(list, base, (tag = #Some("research")), ()) }, all)
-	shown("find 2", () { api.call(find, base, (id = 2), ()) }, line)
-	shown("find 7", () { api.call(find, base, (id = 7), ()) }, line)
-	shown("remove 1", () { api.call(remove, base, (id = 1), ()) <- (owner) }, (_ : ()) { "done" })
-	shown("list", () { api.call(list, base, (tag = #None()), ()) }, all)
+	shown("tagged research", () { rpc.call(list_bookmarks, (tag = #Some("research"))) <- (stranger) }, all)
+	shown("find 2", () { rpc.call(find_bookmark, (id = 2)) <- (stranger) }, line)
+	shown("find 7", () { rpc.call(find_bookmark, (id = 7)) <- (stranger) }, line)
+	shown("remove 1", () { rpc.call(remove_bookmark, (id = 1)) <- (owner) }, (_ : ()) { "done" })
+	shown("list", () { rpc.call(list_bookmarks, (tag = #None())) <- (stranger) }, all)
 
 	// A request that the contract does not accept is answered with the reasons.
-	bad = http.post(base <> "/bookmarks", "{\"url\": \"ftp://example.com\", \"title\": \"\"}")
+	content = arrays.of(("Content-Type", "application/json"))
+	bad = http.post(base <> "/bookmarks", "{\"url\": \"ftp://example.com\", \"title\": \"\"}", content)
 	print("bad request: " <> show(bad.status) <> " " <> http.body_text(bad))
 }

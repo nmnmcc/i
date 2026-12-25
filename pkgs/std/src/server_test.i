@@ -15,8 +15,8 @@
 	(#Http, #Request, #Response, #Socket) = std/http,
 	std/log,
 	(#None, #Some, Option) = std/options,
+	std/protocols,
 	(#Queue) = std/queues,
-	std/schema,
 	std/scopes,
 	std/server,
 	std/strings,
@@ -47,7 +47,7 @@
 	an_unknown_encoding_gives_bytes,
 	a_request_can_have_the_whole_address,
 	a_server_listens_until_it_is_cancelled,
-	an_interface_is_called,
+	procedures_are_called_over_a_network,
 )
 
 --- C#
@@ -514,24 +514,8 @@ a_server_listens_until_it_is_cancelled = () {
 	})
 }
 
-#Unknown = (word = String)
-
-repeated = api.get("/words/{word}", schema.array(schema.string))
-	|> api.parameters(@schema.of((word = schema.string, times = schema.default(schema.int, 2), mark = schema.optional(schema.string))))
-	|> api.failing(@schema.of(#Unknown(word = schema.string)), status = 404)
-
-an_interface_is_called = () {
-	route = api.handle(repeated, (found, _) {
-		found.word == "none" |> (#True()) { raise(#Unknown(word = found.word)) } & (#False()) {
-			arrays.repeat(found.word <> options.default_value(found.mark, ""), found.times)
-		}
-	})
-	both_ways(api.router(route), (address) {
-		call = (word : String, times : Int, mark : Option[String]) {
-			api.call(repeated, address, (word = word, times = times, mark = mark), ())
-		}
-		testing.equal(call("a/b c,d?#é", 1, #Some("&=+%")), arrays.of("a/b c,d?#é&=+%"))
-		testing.equal(call("x", 3, #None()), arrays.of("x", "x", "x"))
-		testing.equal(testing.raises(() { call("none", 1, #None()) }), #Unknown(word = "none"))
+procedures_are_called_over_a_network = () {
+	protocols.verify((handlers, body) {
+		testing.real(() { server.serve(api.router(handlers), (address) { http.online(() { body(api.client(address)) }) }) })
 	})
 }

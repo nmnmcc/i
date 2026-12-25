@@ -1,42 +1,40 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Answers the endpoints of the contract. The bookmarks are in the service '#State', so a test or a different program
-// chooses where they live.
+// Answers the procedures of the contract. The bookmarks are in the service '#State', so a test or a different program
+// chooses where they live, and who calls is in the service '#Visitor'.
 
 (
-	(#AlreadySaved, #Bookmark, #NotFound, #Unauthorized, add, find, list, remove) = bookmarks/contract,
+	(#AlreadySaved, #Bookmark, #NotFound, #Unauthorized, add_bookmark, find_bookmark, list_bookmarks, remove_bookmark) = bookmarks/contract,
 )
 
 (
+	#Visitor(..),
 	Saved,
-	routes,
-	authorized,
+	handlers,
 )
+
+// Who sends a request. Only the owner can change something.
+#Visitor = (is_owner = Bool)
 
 Saved = #Map[Int, #Bookmark]
 
-// Whether a request carries the token that changes are allowed with.
-authorized = (request : #Request, token : String) -> Bool {
-	http.header(request, "Authorization")
-	|> (#Some(given)) { given == "Bearer " <> token }
-	 & (#None()) { #False() }
-}
+check_owner = () <- (visitor : #Visitor) { @if(visitor.is_owner, (), raise(#Unauthorized())) }
 
-routes = (token : String) <- (saved : #State[Saved]) {
+handlers = () <- (saved : #State[Saved]) {
 	arrays.of(
-		api.handle(list, (query, _) {
+		rpc.handle(list_bookmarks, (given) {
 			all = maps.values(saved.get())
-			query.tag
+			given.tag
 			|> (#Some(tag)) { arrays.filter(all, (each : #Bookmark) -> Bool { arrays.contains(each.tags, tag) }) }
 			 & (#None()) { all }
 		}),
-		api.handle(find, (query, _) {
-			maps.get(saved.get(), query.id)
+		rpc.handle(find_bookmark, (given) {
+			maps.get(saved.get(), given.id)
 			|> (#Some(found)) { found }
-			 & (#None()) { raise(#NotFound(id = query.id)) }
+			 & (#None()) { raise(#NotFound(id = given.id)) }
 		}),
-		api.handle(add, (_, draft) <- (request : #Request) {
-			@if(authorized(request, token), (), raise(#Unauthorized()))
+		rpc.handle(add_bookmark, (draft) {
+			check_owner()
 			// Looking for the address and storing it are one step, so two requests cannot both save it.
 			states.modify((before : Saved) -> (Saved, Option[#Bookmark]) {
 				arrays.exists(maps.values(before), (each : #Bookmark) -> Bool { each.url == draft.url })
@@ -50,12 +48,12 @@ routes = (token : String) <- (saved : #State[Saved]) {
 			|> (#Some(added)) { added }
 			 & (#None()) { raise(#AlreadySaved(url = draft.url)) }
 		}),
-		api.handle(remove, (query, _) <- (request : #Request) {
-			@if(authorized(request, token), (), raise(#Unauthorized()))
+		rpc.handle(remove_bookmark, (given) {
+			check_owner()
 			found = states.modify((before : Saved) -> (Saved, Bool) {
-				(maps.remove(before, query.id), maps.contains_key(before, query.id))
+				(maps.remove(before, given.id), maps.contains_key(before, given.id))
 			})
-			@if(found, (), raise(#NotFound(id = query.id)))
+			@if(found, (), raise(#NotFound(id = given.id)))
 		}),
 	)
 }

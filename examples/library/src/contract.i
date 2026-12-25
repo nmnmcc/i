@@ -1,19 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The HTTP interface, described once. The server answers these endpoints, the client calls them, and the OpenAPI
-// document lists them.
+// What the library offers, described once: its procedures, and where each of them is in the HTTP interface. The server
+// answers them, the client calls them, and the OpenAPI document lists them.
 
 (
 	(#Book, #Lent, #NoSuchBook, #NoSuchMember, #NotLent) = library/lending,
 )
 
 (
-	list,
-	add,
+	list_books,
+	add_book,
 	enroll,
-	lend,
-	give_back,
-	late,
+	lend_book,
+	return_book,
+	list_overdue,
+	endpoints,
 )
 
 book = @schema.of(#Book(id = schema.int, title = schema.string, author = schema.string, borrower = schema.optional(schema.string)))
@@ -22,32 +23,41 @@ name = schema.string |> schema.min_length(1)
 
 numbered = @schema.of((id = schema.int))
 
-refused = @schema.of(
-	#NoSuchBook(book = schema.int),
-	#NoSuchMember(member = schema.int),
-	#Lent(book = schema.int, to = schema.string),
+refused = rpc.errors(
+	@schema.of(
+		#NoSuchBook(book = schema.int),
+		#NoSuchMember(member = schema.int),
+		#Lent(book = schema.int, to = schema.string),
+	),
+	statuses = arrays.of(("NoSuchBook", 404), ("NoSuchMember", 404), ("Lent", 409)),
 )
 
-list = api.get("/books", schema.array(book))
-	|> api.summary("Every book, with who has it")
+not_lent = rpc.errors(@schema.of(#NotLent(book = schema.int)), status = 404)
 
-add = api.post("/books", @schema.of((title = name, author = name)), numbered)
-	|> api.status(201)
-	|> api.summary("Adds a book")
+loan = @schema.of((id = schema.int, member = schema.int, days = schema.int |> schema.minimum(1)))
 
-enroll = api.post("/members", @schema.of((name = name)), numbered)
-	|> api.status(201)
-	|> api.summary("Adds a member")
+list_books = rpc.query("list_books", schema.nothing, schema.array(book), summary = "Every book, with who has it")
 
-lend = api.post("/books/{id}/loan", @schema.of((member = schema.int, days = schema.int |> schema.minimum(1))), @schema.of((due = schema.string)))
-	|> api.parameters(numbered)
-	|> api.failing(refused, statuses = arrays.of(("NoSuchBook", 404), ("NoSuchMember", 404), ("Lent", 409)))
-	|> api.summary("Lends a book")
+add_book = rpc.mutation("add_book", @schema.of((title = name, author = name)), numbered, summary = "Adds a book")
 
-give_back = api.delete("/books/{id}/loan", schema.nothing)
-	|> api.parameters(numbered)
-	|> api.failing(@schema.of(#NotLent(book = schema.int)), status = 404)
-	|> api.summary("Takes a book back")
+enroll = rpc.mutation("enroll", @schema.of((name = name)), numbered, summary = "Adds a member")
 
-late = api.get("/overdue", schema.array(@schema.of((schema.string, schema.string))))
-	|> api.summary("The books that should be back, with who has them")
+lend_book = rpc.mutation("lend_book", loan, @schema.of((due = schema.string)), refused, summary = "Lends a book")
+
+return_book = rpc.mutation("return_book", numbered, schema.nothing, not_lent, summary = "Takes a book back")
+
+list_overdue = rpc.query(
+	"list_overdue",
+	schema.nothing,
+	schema.array(@schema.of((schema.string, schema.string))),
+	summary = "The books that should be back, with who has them",
+)
+
+endpoints = arrays.of(
+	api.get("/books", list_books),
+	api.post("/books", add_book, status = 201),
+	api.post("/members", enroll, status = 201),
+	api.post("/books/{id}/loan", lend_book),
+	api.delete("/books/{id}/loan", return_book),
+	api.get("/overdue", list_overdue),
+)

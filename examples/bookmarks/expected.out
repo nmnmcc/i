@@ -7,7 +7,7 @@ find 2: 2  The paper  https://example.com/paper  [docs, research]
 find 7: #NotFound(id = 7)
 remove 1: done
 list: 2  The paper  https://example.com/paper  [docs, research]
-bad request: 400 {"issues":[{"message":"Expected a string that matches ^https?://.","path":"$.url"},{"message":"Expected at least 1 character.","path":"$.title"}]}
+bad request: 400 {"issues":[{"message":"Expected a string that matches ^https?://.","path":"$.url"},{"message":"Expected at least 1 character.","path":"$.title"}],"status":400,"title":"Bad Request"}
 documented: /bookmarks /bookmarks/{id}
 the server logged:
   POST /bookmarks 401

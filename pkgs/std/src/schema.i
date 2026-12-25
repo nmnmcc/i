@@ -71,6 +71,8 @@
 	json_schema,
 	json_schemas,
 	plain,
+	members,
+	omissible,
 	from_text,
 	Shape,
 	#Anything(..),
@@ -708,6 +710,11 @@ plain = (shape : Shape) -> Shape {
 	|> (#Named(_, _, inner)) { plain(inner) }
 	 & (#Noted(inner, _)) { plain(inner) }
 	 & (_) { shape }
+}
+
+// The members of a record, and '#None' for a shape that is not one.
+members = (shape : Shape) -> Option[Array[(String, Shape)]] {
+	plain(shape) |> (#Object(found)) { #Some(found) } & (_) { #None() }
 }
 
 // The JSON that a text stands for where the data has this shape, such as a variable of the environment or a parameter

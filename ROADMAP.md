@@ -55,10 +55,10 @@ The order is the order of dependence: each item is verified with the tools of th
 
 ### 1. One description of a procedure, many protocols
 
-A procedure is data: its name, input, output, errors, and whether it streams. Each protocol is a function from a list
-of handlers to a server, and each client is a layer:
+A procedure is data: its name, input, output, errors, and whether it streams. `std/rpc` describes it, `std/api` carries it
+over HTTP with an OpenAPI document, and `protocols.verify` says what every protocol has to do. The others follow, each as a
+function from a list of handlers to a server, and one that makes a client:
 
-- HTTP with OpenAPI, and calls of i to i;
 - JSON-RPC 2.0;
 - the Model Context Protocol, revision 2026-07-28;
 - GraphQL, with queries, mutations, subscriptions, introspection, and batched loading of nested values;

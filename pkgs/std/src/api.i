@@ -1,28 +1,36 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// HTTP interfaces that are described once. An endpoint says what a request holds and what answers it, with schemas.
-// From the description follow a server, a client whose calls have types, and an OpenAPI document.
+// The procedures of 'std/rpc' over HTTP. An endpoint gives a procedure a method and a path. From the endpoints follow a
+// server, a client, and an OpenAPI document.
 //
-//     book = @schema.of((id = schema.int, title = schema.string))
-//     missing = @schema.of(#NoSuchBook(id = schema.int))
+//     find_book = rpc.query("find_book", @schema.of((id = schema.int)), book, missing)
+//     add_book = rpc.mutation("add_book", @schema.of((title = schema.string)), book)
 //
-//     get_book = api.get("/books/{id}", book)
-//         |> api.parameters(@schema.of((id = schema.int)))
-//         |> api.failing(missing, status = 404)
+//     endpoints = arrays.of(
+//         api.get("/books/{id}", find_book),
+//         api.post("/books", add_book, status = 201),
+//     )
 //
-//     handler = api.router(api.handle(get_book, (found, _) { load(found.id) }))
-//     server.listen(handler, 8080)                        // the server
-//     api.call(get_book, "http://localhost:8080", (id = 7), ())     // the client
+//     server.listen(api.router(handlers, endpoints), 8080)                              // the server
+//     rpc.call(find_book, (id = 7)) <- (api.client("http://localhost:8080", endpoints)) // the client
 //
-// A name in braces in a path is a member of the parameters; the other members of the parameters are the query, where a
-// sequence is written as one parameter for each element, such as '?tag=a&tag=b'. What a request holds that the schemas
-// do not accept is answered with 400 and the issues. A handler raises an error of the endpoint, and the client raises
-// the same value.
+// Where the members of the input are in a request follows from the path and the method:
 //
-// What a description does not cover, such as credentials, is what services and functions are for. A handler that
-// needs the request declares it, 'api.handle(get_book, (found, _) <- (message : http.#Request) { ... })', and a client
-// that adds a header provides an '#Http' of its own around another.
+// - A name in braces is a part of the path: "/books/{id}".
+// - Names after a question mark are the query: "/books{?title,tag}".
+// - The other members are the query of 'get' and 'delete', and otherwise the members of an object, which is the body.
+//
+// In a query, a sequence is one parameter for each element, such as '?tag=a&tag=b'. An input that is not a record is the
+// body itself. A procedure that has no endpoint is called with 'POST' at its name: "/find_book".
+//
+// The answer is JSON, and that of a subscription is a stream of server-sent events: one for each item, and then one with
+// the name "end", or one with the name "failure", its status, and its error. An error has the status that the procedure
+// names. A request that the schema does not accept is answered with 400 and the issues, as RFC 9457 writes problems, and
+// a body that is not of the type 'application/json' with 415.
+//
+// What a procedure does not cover, such as credentials, is what services and functions are for. The function around a
+// router looks at the request and provides a service, and a client that adds a header is given an '#Http' of its own.
 
 (
 	std/arrays,
@@ -34,241 +42,186 @@
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
+	(#About, #Failed, #Handler, #Procedure, #Remote, RpcError) = std/rpc,
 	data = std/schema,
+	(cell) = std/states,
 	std/strings,
 )
 
 (
 	#Endpoint(..),
-	#Failure(..),
-	#Route(..),
+	#Body(..),
 	get,
 	post,
 	put,
 	patch,
 	delete,
-	parameters,
-	failing,
-	status,
-	summary,
-	handle,
 	router,
-	call,
-	openapi,
 	described,
+	openapi,
+	client,
 )
 
-// The errors of an endpoint: how they are written, and the status of each by the name of its case.
-#Failure = [E](schema = data.#Schema[E], statuses = Array[(String, Int)], status = Int)
-
-// A request and its answers. 'P' is what the path and the query hold, 'B' the body, 'R' the result, and 'E' what can
-// go wrong.
-#Endpoint = [P, B, R, E](
-	method     = String,
-	path       = String,
-	summary    = String,
-	parameters = data.#Schema[P],
-	body       = data.#Schema[B],
-	response   = data.#Schema[R],
-	status     = Int,
-	failure    = Option[#Failure[E]],
+// A procedure at a method and a path. 'path' has its parts, of which a name in braces is a member of the input. 'query'
+// has the members that are in the query, and 'body' says what the body holds. 'status' is that of an answer, unless it
+// is an error.
+#Endpoint = (
+	method = String,
+	path   = Array[String],
+	query  = Array[(String, data.Shape)],
+	body   = Option[#Body],
+	status = Int,
+	about  = #About,
 )
+
+// What the body holds: the member with this name, or, if the name is empty, all of 'shape', which are the members that
+// are nowhere else, or an input that has no members.
+#Body = (member = String, shape = data.Shape)
 
 // ---- Endpoints ----
 
-get = [R](path : String, response : data.#Schema[R]) -> #Endpoint[(), (), R, Never] {
-	endpoint("GET", path, data.nothing, response)
+// In these functions, 'status' is that of an answer: 200 unless you say otherwise, or 204 if the answer holds nothing.
+// 'body' names a member that is the whole body, such as a list, or a text; the others are then in the query.
+
+get = [I, O, E](
+	path      : String,
+	procedure : #Procedure[I, O, E, "query" | "subscription"],
+	status    : Int = usual_status(procedure.about),
+) -> #Endpoint {
+	endpoint("GET", path, procedure.about, status, "")
 }
 
-post = [B, R](path : String, body : data.#Schema[B], response : data.#Schema[R]) -> #Endpoint[(), B, R, Never] {
-	endpoint("POST", path, body, response)
+post = [I, O, E](
+	path      : String,
+	procedure : #Procedure[I, O, E, rpc.Kind],
+	status    : Int = usual_status(procedure.about),
+	body      : String = "",
+) -> #Endpoint {
+	endpoint("POST", path, procedure.about, status, body)
 }
 
-put = [B, R](path : String, body : data.#Schema[B], response : data.#Schema[R]) -> #Endpoint[(), B, R, Never] {
-	endpoint("PUT", path, body, response)
+put = [I, O, E](
+	path      : String,
+	procedure : #Procedure[I, O, E, "mutation"],
+	status    : Int = usual_status(procedure.about),
+	body      : String = "",
+) -> #Endpoint {
+	endpoint("PUT", path, procedure.about, status, body)
 }
 
-patch = [B, R](path : String, body : data.#Schema[B], response : data.#Schema[R]) -> #Endpoint[(), B, R, Never] {
-	endpoint("PATCH", path, body, response)
+patch = [I, O, E](
+	path      : String,
+	procedure : #Procedure[I, O, E, "mutation"],
+	status    : Int = usual_status(procedure.about),
+	body      : String = "",
+) -> #Endpoint {
+	endpoint("PATCH", path, procedure.about, status, body)
 }
 
-delete = [R](path : String, response : data.#Schema[R]) -> #Endpoint[(), (), R, Never] {
-	endpoint("DELETE", path, data.nothing, response)
+delete = [I, O, E](
+	path      : String,
+	procedure : #Procedure[I, O, E, "mutation"],
+	status    : Int = usual_status(procedure.about),
+) -> #Endpoint {
+	endpoint("DELETE", path, procedure.about, status, "")
 }
 
-endpoint = [B, R](
-	method   : String,
-	path     : String,
-	body     : data.#Schema[B],
-	response : data.#Schema[R],
-) -> #Endpoint[(), B, R, Never] {
+usual_status = (about : #About) -> Int {
+	@if(is_nothing(about.output) && about.kind != "subscription", 204, 200)
+}
+
+// The endpoint of a procedure that has no other.
+default_endpoint = (about : #About) -> #Endpoint {
 	#Endpoint(
-		method     = method,
-		path       = path,
-		summary    = "",
-		parameters = data.nothing,
-		body       = body,
-		response   = response,
-		status     = @if(is_nothing(response.shape), 204, 200),
-		failure    = #None(),
+		method = "POST",
+		path   = arrays.of(encoding.to_url(about.name)),
+		query  = arrays.of(),
+		body   = @if(is_nothing(about.input), #None(), #Some(#Body(member = "", shape = about.input))),
+		status = usual_status(about),
+		about  = about,
 	)
 }
 
-// The endpoint with a path and a query that hold this.
-parameters = [P, Q, B, R, E](from : #Endpoint[P, B, R, E], described : data.#Schema[Q]) -> #Endpoint[Q, B, R, E] {
-	#Endpoint(
-		method     = from.method,
-		path       = from.path,
-		summary    = from.summary,
-		parameters = described,
-		body       = from.body,
-		response   = from.response,
-		status     = from.status,
-		failure    = from.failure,
+// Finds a place for each member of the input. A path that names what is not there stops the program.
+endpoint = (method : String, path : String, about : #About, status : Int, body : String) -> #Endpoint {
+	wrong = (message : String) { panic("api: '" <> method <> " " <> path <> "' " <> message) }
+	(before, after) = strings.index_of(path, "{?")
+		|> (#Some(at)) { (strings.take(path, at), strings.skip(path, at)) }
+		 & (#None()) { (path, "") }
+	parts = arrays.filter(strings.split(before, "/"), (part : String) -> Bool { part != "" })
+	named = @if(after == "", arrays.of[String](), strings.split(strings.slice(after, 2, strings.length(after) - 3), ","))
+	@if(
+		after != "" && not(strings.ends_with(after, "}")) || arrays.exists(parts, (part : String) -> Bool { not(is_name(part)) && has_brace(part) }),
+		wrong("has a brace that is not around a whole part."),
+		(),
 	)
-}
-
-// The endpoint with errors. 'statuses' pairs the name of a case with its status; a case that is not listed has
-// 'status', which is 422 unless you say otherwise: the request was understood and then refused.
-failing = [P, B, R, F](
-	from     : #Endpoint[P, B, R, Never],
-	errors   : data.#Schema[F],
-	statuses : Array[(String, Int)] = arrays.of(),
-	status   : Int = 422,
-) -> #Endpoint[P, B, R, F] {
-	#Endpoint(
-		method     = from.method,
-		path       = from.path,
-		summary    = from.summary,
-		parameters = from.parameters,
-		body       = from.body,
-		response   = from.response,
-		status     = from.status,
-		failure    = #Some(#Failure(schema = errors, statuses = statuses, status = status)),
-	)
-}
-
-// The endpoint with this status of success.
-status = [P, B, R, E](from : #Endpoint[P, B, R, E], code : Int) -> #Endpoint[P, B, R, E] {
-	#Endpoint(
-		method     = from.method,
-		path       = from.path,
-		summary    = from.summary,
-		parameters = from.parameters,
-		body       = from.body,
-		response   = from.response,
-		status     = code,
-		failure    = from.failure,
-	)
-}
-
-// The endpoint with a short description, for its documentation.
-summary = [P, B, R, E](from : #Endpoint[P, B, R, E], text : String) -> #Endpoint[P, B, R, E] {
-	#Endpoint(
-		method     = from.method,
-		path       = from.path,
-		summary    = text,
-		parameters = from.parameters,
-		body       = from.body,
-		response   = from.response,
-		status     = from.status,
-		failure    = from.failure,
-	)
-}
-
-// ---- Server ----
-
-// What a document says about a route.
-#Documented = (
-	method     = String,
-	path       = String,
-	summary    = String,
-	parameters = data.Shape,
-	body       = data.Shape,
-	response   = data.Shape,
-	status     = Int,
-	failure    = Option[(data.Shape, Array[(String, Int)], Int)],
-)
-
-// An endpoint with what answers it.
-#Route = [N](
-	document = #Documented,
-	answer   = (#Request, #Map[String, String]) <- (..N, #Fail[#Response]) -> #Response,
-)
-
-// Answers an endpoint. 'serve' receives the parameters and the body, and returns the result or raises an error of the
-// endpoint. It can also need the request that it answers.
-handle = [P, B, R, E, N](
-	endpoint : #Endpoint[P, B, R, E],
-	serve    : (P, B) <- (..N, #Request, #Fail[E]) -> R,
-) -> #Route[(..N)] {
-	#Route(
-		document = document_of(endpoint),
-		answer = (message : #Request, captured : #Map[String, String]) -> #Response {
-			found = read_parameters(endpoint.parameters, message, captured)
-			content = read_body(endpoint.body, message)
-			catch(() { serve(found, content) <- (message) })
-			|> (#Ok(result)) { succeeded(endpoint.response, endpoint.status, result) }
-			 & (#Error(error)) { failed(endpoint.failure, error) }
-		},
-	)
-}
-
-document_of = [P, B, R, E](endpoint : #Endpoint[P, B, R, E]) -> #Documented {
-	#Documented(
-		method     = endpoint.method,
-		path       = endpoint.path,
-		summary    = endpoint.summary,
-		parameters = endpoint.parameters.shape,
-		body       = endpoint.body.shape,
-		response   = endpoint.response.shape,
-		status     = endpoint.status,
-		failure    = endpoint.failure
-			|> (#Some(failure)) { #Some((failure.schema.shape, failure.statuses, failure.status)) }
-			 & (#None()) { #None() },
-	)
-}
-
-invalid = [A](issues : Array[data.#Issue]) <- (fail : #Fail[#Response]) -> A {
-	members = arrays.map(issues, (issue : data.#Issue) -> Json {
-		json.object(("path", issue.path), ("message", issue.message))
+	in_path = arrays.map(arrays.filter(parts, is_name), name_of)
+	known = members(about.input)
+	placed = arrays.concat(arrays.of(in_path, named, @if(body == "", arrays.of(), arrays.of(body))))
+	arrays.each(placed, (name : String) {
+		@if(
+			arrays.exists(known, (member : (String, data.Shape)) -> Bool { member.0 == name }),
+			(),
+			wrong("names '" <> name <> "', which the input of '" <> about.name <> "' does not have."),
+		)
+		@if(
+			arrays.count(placed, (other : String) -> Bool { other == name }) == 1,
+			(),
+			wrong("names '" <> name <> "' twice."),
+		)
 	})
-	fail.raise(http.json_response(json.object(("issues", members)), status = 400))
-}
-
-read_parameters = [P](schema : data.#Schema[P], message : #Request, captured : #Map[String, String]) -> P {
-	found = arrays.fold(
-		members(schema.shape),
-		maps.empty(),
-		(found : #Map[String, Json], member : (String, data.Shape)) -> #Map[String, Json] {
-			parameter(member.0, member.1, message, captured)
-			|> (#Some(value)) { maps.insert(found, member.0, value) }
-			 & (#None()) { found }
-		},
+	shape_of = (name : String) -> data.Shape {
+		arrays.find(known, (member : (String, data.Shape)) -> Bool { member.0 == name })
+		|> (#Some(member)) { member.1 }
+		 & (#None()) { data.#Anything() }
+	}
+	rest = arrays.filter(known, (member : (String, data.Shape)) -> Bool { not(arrays.contains(placed, member.0)) })
+	bodiless = method == "GET" || method == "DELETE"
+	@if(
+		bodiless && not(is_record(about.input)),
+		wrong("has no body, and the input of '" <> about.name <> "' has no members, which could be in the query."),
+		(),
 	)
-	data.validate(schema, found) |> (#Ok(value)) { value } & (#Error(issues)) { invalid(issues) }
+	listed = arrays.map(named, (name : String) -> (String, data.Shape) { (name, shape_of(name)) })
+	#Endpoint(
+		method = method,
+		path   = parts,
+		query  = @if(bodiless || body != "", arrays.append(listed, rest), listed),
+		body = @if(
+			bodiless,
+			#None(),
+			@if(
+				body != "",
+				#Some(#Body(member = body, shape = shape_of(body))),
+				@if(
+					arrays.is_empty(rest) && is_record(about.input),
+					#None(),
+					// A document refers to the input by its name if the body is all of it.
+					#Some(#Body(member = "", shape = @if(arrays.is_empty(placed), about.input, data.#Object(rest)))),
+				),
+			),
+		),
+		status = status,
+		about  = about,
+	)
 }
 
-// The value of a parameter: from the path, or from the query, which gives each element of a sequence by itself.
-parameter = (name : String, shape : data.Shape, message : #Request, captured : #Map[String, String]) -> Option[Json] {
-	maps.get(captured, name)
-	|> (#Some(text)) { #Some(data.from_text(shape, text)) }
-	 & (#None()) {
-		given = http.queries(message, name)
-		elements(shape)
-		|> (#None()) {
-			arrays.get(given, 0) |> options.map((text : String) -> Json { data.from_text(shape, text) })
-		}
-		 & (#Some(element)) {
-			@if(
-				arrays.is_empty(given) && is_optional(shape),
-				#None(),
-				#Some(arrays.map(arrays.indexed(given), (entry : (Int, String)) -> Json {
-					data.from_text(element(entry.0), entry.1)
-				})),
-			)
-		 }
-	 }
+is_name = (part : String) -> Bool { strings.starts_with(part, "{") && strings.ends_with(part, "}") }
+
+has_brace = (part : String) -> Bool { strings.contains(part, "{") || strings.contains(part, "}") }
+
+name_of = (part : String) -> String { strings.slice(part, 1, strings.length(part) - 2) }
+
+members = (shape : data.Shape) -> Array[(String, data.Shape)] {
+	data.members(shape) |> options.default_value(arrays.of())
+}
+
+is_record = (shape : data.Shape) -> Bool { options.is_some(data.members(shape)) }
+
+is_nothing = (shape : data.Shape) -> Bool { data.members(shape) == #Some(arrays.of()) }
+
+is_sequence = (shape : data.Shape) -> Bool {
+	data.plain(shape) |> (data.#Sequence(_)) { #True() } & (_) { #False() }
 }
 
 // The shape of each element of a sequence or a tuple, by its position.
@@ -282,357 +235,544 @@ elements = (shape : data.Shape) -> Option[(Int) -> data.Shape] {
 	 & (_) { #None() }
 }
 
-read_body = [B](schema : data.#Schema[B], message : #Request) -> B {
-	value = @if(
-		is_nothing(schema.shape),
-		json.object(),
-		catch(() { json.parse(http.body_text(message)) })
-		|> (#Ok(found)) { found }
-		 & (#Error(problem)) {
-			invalid(arrays.of(data.#Issue(path = "$", message = "Expected JSON: " <> problem.message)))
-		 },
-	)
-	data.validate(schema, value) |> (#Ok(found)) { found } & (#Error(issues)) { invalid(issues) }
-}
+// ---- Server ----
 
-succeeded = [R](schema : data.#Schema[R], code : Int, result : R) -> #Response {
-	@if(is_nothing(schema.shape), http.empty(code), http.json_response(data.encode(schema, result), status = code))
-}
+// An endpoint with what answers it.
+#Route = [N](endpoint = #Endpoint, handler = #Handler[(..N)])
 
-failed = [E](failure : Option[#Failure[E]], error : E) -> #Response {
-	failure
-	|> (#Some(described)) {
-		http.json_response(data.encode(described.schema, error), status = status_of(described, error))
-	}
-	 & (#None()) { panic("api: an endpoint without errors raised one.") }
-}
+// The routes by the parts of their paths: those that end here, those that continue with a certain part, and those that
+// continue with any.
+#Node = [N](
+	routes = Array[#Route[(..N)]],
+	parts  = #Map[String, #Node[(..N)]],
+	any    = Option[#Node[(..N)]],
+)
 
-// The status with which an error is answered.
-status_of = [E](described : #Failure[E], error : E) -> Int {
-	name = case_name(data.encode(described.schema, error), described.schema.shape)
-	arrays.find(described.statuses, (pair : (String, Int)) -> Bool { pair.0 == name })
-	|> (#Some(pair)) { pair.1 }
-	 & (#None()) { described.status }
-}
-
-// The name of the case that was written: its '$type' member, its name, or the name of the data.
-case_name = (written : Json, shape : data.Shape) -> String {
-	written
-	|> (name : String) { name }
-	 & (fields : #Map[String, Json]) {
-		maps.get(fields, "$type") |> (#Some(name : String)) { name } & (_) { shape_name(shape) }
-	 }
-	 & (_) { shape_name(shape) }
-}
-
-shape_name = (shape : data.Shape) -> String {
-	shape
-	|> (data.#Named(name, _, _)) { name }
-	 & (data.#Noted(inner, _)) { shape_name(inner) }
-	 & (_) { "" }
-}
-
-// The handler that answers these routes. A path without a route is answered with 404, and a method that its path does
-// not have with 405. A literal part of a path is preferred to a name in braces. If two routes answer the same request
-// and neither is more specific, the program stops. A route for GET answers HEAD as well.
-router = [N](..routes : #Route[(..N)]) -> http.Handler[(..N)] {
-	ordered = arrays.sort_by(arrays.of(..routes), (route : #Route[(..N)]) -> Int {
-		arrays.count(pattern(route.document.path), is_name)
-	})
-	documents = arrays.map(ordered, (route : #Route[(..N)]) -> #Documented { route.document })
-	arrays.each(documents, (one : #Documented) {
-		check_names(one.method, one.path, one.parameters)
-	})
-	arrays.each_indexed(documents, (index : Int, one : #Documented) {
-		arrays.each(arrays.skip(documents, index + 1), (other : #Documented) {
+// The handler that answers these procedures. A path without a procedure is answered with 404, and a method that its
+// path does not have with 405. A literal part of a path is preferred to a name in braces. An endpoint for 'GET' answers
+// 'HEAD' as well. The program stops if two endpoints answer the same request and neither is more specific, or if an
+// endpoint has no handler.
+router = [N](
+	handlers  : Array[#Handler[(..N)]],
+	endpoints : Array[#Endpoint] = arrays.of(),
+) -> http.Handler[(..N)] {
+	routes = routes_of(handlers, endpoints)
+	arrays.each_indexed(routes, (index : Int, one : #Route[(..N)]) {
+		arrays.each(arrays.skip(routes, index + 1), (other : #Route[(..N)]) {
 			@if(
-				one.method == other.method && conflict(pattern(one.path), pattern(other.path)),
-				panic("api: '" <> spelled(one) <> "' and '" <> spelled(other) <> "' answer the same request, and neither is more specific."),
+				one.endpoint.method == other.endpoint.method && conflict(one.endpoint.path, other.endpoint.path),
+				panic("api: '" <> spelled(one.endpoint) <> "' and '" <> spelled(other.endpoint) <> "' answer the same request, and neither is more specific."),
 				(),
 			)
 		})
 	})
-	(message : #Request) -> #Response { dispatch(ordered, message) }
-}
-
-spelled = (route : #Documented) -> String { route.method <> " " <> route.path }
-
-// Whether there is a path that both patterns match, although neither has only what the other matches too.
-conflict = (one : Array[String], other : Array[String]) -> Bool {
-	parts = arrays.zip(one, other)
-	// Each part of the first is at least as specific as that of the second.
-	within = (parts : Array[(String, String)]) -> Bool {
-		arrays.forall(parts, (pair : (String, String)) -> Bool { is_name(pair.1) || pair.0 == pair.1 })
+	tree = arrays.fold(routes, no_routes(), (node : #Node[(..N)], route : #Route[(..N)]) -> #Node[(..N)] {
+		with_route(node, route, 0)
+	})
+	(message : #Request) -> #Response {
+		segments = http.segments(message)
+		dispatch(matching(tree, segments, 0), message, segments)
 	}
-	narrower = within(parts)
-	wider = within(arrays.map(parts, (pair : (String, String)) -> (String, String) { (pair.1, pair.0) }))
-	arrays.length(one) == arrays.length(other)
-		&& arrays.forall(parts, (pair : (String, String)) -> Bool { is_name(pair.0) || is_name(pair.1) || pair.0 == pair.1 })
-		&& narrower == wider
 }
 
-// Stops the program if the path has a name that is not a member of the parameters, which nothing could read or write.
-check_names = (method : String, path : String, parameters : data.Shape) -> () {
-	known = arrays.map(members(parameters), (member : (String, data.Shape)) -> String { member.0 })
-	arrays.each(arrays.filter(pattern(path), is_name), (part : String) {
+// Every handler with its endpoints.
+routes_of = [N](handlers : Array[#Handler[(..N)]], endpoints : Array[#Endpoint]) -> Array[#Route[(..N)]] {
+	known = rpc.by_name(handlers)
+	arrays.each(endpoints, (endpoint : #Endpoint) {
 		@if(
-			arrays.contains(known, named(part)),
+			maps.contains_key(known, endpoint.about.name),
 			(),
-			panic("api: the parameters of '" <> method <> " " <> path <> "' do not have '" <> named(part) <> "'."),
+			panic("api: nothing handles '" <> endpoint.about.name <> "' of '" <> spelled(endpoint) <> "'."),
 		)
+	})
+	arrays.flat_map(handlers, (handler : #Handler[(..N)]) -> Array[#Route[(..N)]] {
+		found = arrays.filter(endpoints, (endpoint : #Endpoint) -> Bool { endpoint.about.name == handler.about.name })
+		@if(arrays.is_empty(found), arrays.of(default_endpoint(handler.about)), found)
+		|> arrays.map((endpoint : #Endpoint) -> #Route[(..N)] { #Route(endpoint = endpoint, handler = handler) })
 	})
 }
 
-dispatch = [N](routes : Array[#Route[(..N)]], message : #Request) -> #Response {
-	segments = http.segments(message)
-	matching = arrays.filter(routes, (route : #Route[(..N)]) -> Bool { matches(pattern(route.document.path), segments) })
-	arrays.is_empty(matching)
-	|> (#True()) { http.text("Not Found", status = 404) }
-	 & (#False()) {
-		found = (method : String) -> Option[#Route[(..N)]] {
-			arrays.find(matching, (route : #Route[(..N)]) -> Bool { route.document.method == method })
+spelled = (endpoint : #Endpoint) -> String { endpoint.method <> " " <> address_of(endpoint) }
+
+address_of = (endpoint : #Endpoint) -> String { "/" <> strings.join(endpoint.path, "/") }
+
+// Whether there is a path that both patterns match, although neither has only what the other matches too.
+conflict = (one : Array[String], other : Array[String]) -> Bool {
+	arrays.length(one) == arrays.length(other) && {
+		parts = arrays.zip(one, other)
+		// Each part of the first is at least as specific as that of the second.
+		within = (parts : Array[(String, String)]) -> Bool {
+			arrays.forall(parts, (pair : (String, String)) -> Bool { is_name(pair.1) || pair.0 == pair.1 })
 		}
-		given = found(message.method)
-		chosen = @if(options.is_none(given) && message.method == "HEAD", found("GET"), given)
-		chosen
-		|> (#Some(route)) { route.answer(message, captures(pattern(route.document.path), segments)) }
-		 & (#None()) {
-			methods = arrays.map(matching, (route : #Route[(..N)]) -> String { route.document.method })
-				|> arrays.flat_map((method : String) -> Array[String] {
-					@if(method == "GET", arrays.of("GET", "HEAD"), arrays.of(method))
-				})
-				|> arrays.distinct
-				|> strings.join(", ")
-			http.with_header(http.text("Method Not Allowed", status = 405), "Allow", methods)
-		 }
+		narrower = within(parts)
+		wider = within(arrays.map(parts, (pair : (String, String)) -> (String, String) { (pair.1, pair.0) }))
+		meets = arrays.forall(parts, (pair : (String, String)) -> Bool { is_name(pair.0) || is_name(pair.1) || pair.0 == pair.1 })
+		meets && narrower == wider
+	}
+}
+
+no_routes = [N]() -> #Node[(..N)] { #Node(routes = arrays.of(), parts = maps.empty(), any = #None()) }
+
+with_route = [N](node : #Node[(..N)], route : #Route[(..N)], depth : Int) -> #Node[(..N)] {
+	arrays.get(route.endpoint.path, depth)
+	|> (#None()) { #Node(..node, routes = arrays.append(node.routes, arrays.of(route))) }
+	 & (#Some(part)) {
+		deeper = (found : Option[#Node[(..N)]]) -> #Node[(..N)] {
+			with_route(options.default_value(found, no_routes()), route, depth + 1)
+		}
+		@if(is_name(part), #Node(..node, any = #Some(deeper(node.any))), {
+			literal = encoding.from_url(part) |> options.default_value(part)
+			#Node(..node, parts = maps.insert(node.parts, literal, deeper(maps.get(node.parts, literal))))
+		})
 	 }
 }
 
-pattern = (path : String) -> Array[String] {
-	strings.split(path, "/") |> arrays.filter((part : String) -> Bool { part != "" })
+// The routes of a path, the most specific one first.
+matching = [N](node : #Node[(..N)], segments : Array[String], depth : Int) -> Array[#Route[(..N)]] {
+	arrays.get(segments, depth)
+	|> (#None()) { node.routes }
+	 & (#Some(segment)) {
+		below = (found : Option[#Node[(..N)]]) -> Array[#Route[(..N)]] {
+			found |> (#Some(next)) { matching(next, segments, depth + 1) } & (#None()) { arrays.of() }
+		}
+		arrays.append(below(maps.get(node.parts, segment)), below(node.any))
+	 }
 }
 
-is_name = (part : String) -> Bool { strings.starts_with(part, "{") && strings.ends_with(part, "}") }
-
-named = (part : String) -> String { strings.slice(part, 1, strings.length(part) - 2) }
-
-matches = (parts : Array[String], segments : Array[String]) -> Bool {
-	arrays.length(parts) == arrays.length(segments)
-		&& arrays.forall(arrays.zip(parts, segments), (pair : (String, String)) -> Bool { is_name(pair.0) || pair.0 == pair.1 })
+dispatch = [N](matching : Array[#Route[(..N)]], message : #Request, segments : Array[String]) -> #Response {
+	found = (method : String) -> Option[#Route[(..N)]] {
+		arrays.find(matching, (route : #Route[(..N)]) -> Bool { route.endpoint.method == method })
+	}
+	given = found(message.method)
+	@if(options.is_none(given) && message.method == "HEAD", found("GET"), given)
+	|> (#Some(route)) { answer(route, message, segments) }
+	 & (#None()) {
+		methods = arrays.map(matching, (route : #Route[(..N)]) -> String { route.endpoint.method })
+			|> arrays.flat_map((method : String) -> Array[String] {
+				@if(method == "GET", arrays.of("GET", "HEAD"), arrays.of(method))
+			})
+			|> arrays.distinct
+		@if(
+			arrays.is_empty(matching),
+			http.text("Not Found", status = 404),
+			http.with_header(http.text("Method Not Allowed", status = 405), "Allow", strings.join(methods, ", ")),
+		)
+	 }
 }
 
-captures = (parts : Array[String], segments : Array[String]) -> #Map[String, String] {
-	arrays.fold(
-		arrays.zip(parts, segments),
-		maps.empty(),
-		(found : #Map[String, String], pair : (String, String)) -> #Map[String, String] {
-			@if(is_name(pair.0), maps.insert(found, named(pair.0), pair.1), found)
-		},
+answer = [N](route : #Route[(..N)], message : #Request, segments : Array[String]) -> #Response {
+	endpoint = route.endpoint
+	catch(() { route.handler.accept(read_input(endpoint, message, segments)) })
+	|> (#Error(data.#Invalid(issues))) { problem(issues) }
+	 & (#Error(#NotJson())) { http.text("The body has to be of the type application/json.", status = 415) }
+	 & (#Ok(run)) {
+		@if(
+			endpoint.about.kind == "subscription",
+			http.events((send : (String | http.#Event) -> ()) {
+				catch(() { run((item : Json) { send(json.stringify(item)) }) })
+				|> (#Ok(_)) { send(http.event("null", name = "end")) }
+				 & (#Error(failed)) {
+					send(http.event(json.stringify(json.object(("status", failed.status), ("error", failed.error))), name = "failure"))
+				 }
+			}, status = endpoint.status),
+			cell(#Null(), (read : () -> Json, write : (Json) -> (), _ : ((Json) -> Json) -> Json) -> #Response {
+				catch(() { run(write) })
+				|> (#Ok(_)) {
+					@if(
+						is_nothing(endpoint.about.output),
+						http.empty(endpoint.status),
+						http.json_response(read(), status = endpoint.status),
+					)
+				}
+				 & (#Error(failed)) { http.json_response(failed.error, status = failed.status) }
+			}),
+		)
+	 }
+}
+
+// What a server says of a request that a schema does not accept, as RFC 9457 writes problems.
+#Problem = (title = String, status = Int, issues = Array[data.#Issue])
+
+problem_schema = @data.of(#Problem(
+	title  = data.string,
+	status = data.int,
+	issues = data.array(@data.of(data.#Issue(path = data.string, message = data.string))),
+))
+
+problem = (issues : Array[data.#Issue]) -> #Response {
+	content = data.stringify(problem_schema, #Problem(title = "Bad Request", status = 400, issues = issues))
+	http.with_header(http.text(content, status = 400), "Content-Type", "application/problem+json")
+}
+
+// The input that a request holds. What does not fit is left as it is, so that the schema says where it is wrong.
+read_input = (endpoint : #Endpoint, message : #Request, segments : Array[String]) -> Json {
+	start = endpoint.body
+		|> (#None()) { json.object() }
+		 & (#Some(body)) { read_body(body, message) }
+	start
+	|> (found : #Map[String, Json]) {
+		shapes = members(endpoint.about.input)
+		with_path = arrays.fold(
+			arrays.zip(endpoint.path, segments),
+			found,
+			(found : #Map[String, Json], pair : (String, String)) -> #Map[String, Json] {
+				is_name(pair.0)
+				|> (#False()) { found }
+				 & (#True()) {
+					name = name_of(pair.0)
+					arrays.find(shapes, (member : (String, data.Shape)) -> Bool { member.0 == name })
+					|> (#Some(member)) { maps.insert(found, name, data.from_text(member.1, pair.1)) }
+					 & (#None()) { found }
+				 }
+			},
+		)
+		arrays.fold(
+			endpoint.query,
+			with_path,
+			(found : #Map[String, Json], member : (String, data.Shape)) -> #Map[String, Json] {
+				from_query(member.1, http.queries(message, member.0))
+				|> (#Some(value)) { maps.insert(found, member.0, value) }
+				 & (#None()) { maps.remove(found, member.0) }
+			},
+		)
+	}
+	 & (other) { other }
+}
+
+// The value of a member that a query gives with these texts. A sequence has one for each element.
+from_query = (shape : data.Shape, given : Array[String]) -> Option[Json] {
+	elements(shape)
+	|> (#None()) { arrays.get(given, 0) |> options.map((text : String) -> Json { data.from_text(shape, text) }) }
+	 & (#Some(element)) {
+		@if(
+			arrays.is_empty(given) && data.omissible(shape),
+			#None(),
+			#Some(arrays.map(arrays.indexed(given), (entry : (Int, String)) -> Json {
+				data.from_text(element(entry.0), entry.1)
+			})),
+		)
+	 }
+}
+
+read_body = (body : #Body, message : #Request) -> Json {
+	place = @if(body.member == "", "$", "$." <> body.member)
+	text = http.body_text(message)
+	// A body that is not there has no members, and the schema says which ones have to be.
+	missing = text == "" && body.member == "" && is_record(body.shape)
+	@if(missing || is_json(message), (), raise(#NotJson()))
+	value = @if(
+		missing,
+		json.object(),
+		catch(() { json.parse(text) })
+		|> (#Ok(found)) { found }
+		 & (#Error(wrong)) {
+			raise(data.#Invalid(issues = arrays.of(data.#Issue(path = place, message = "Expected JSON: " <> wrong.message))))
+		 },
 	)
+	@if(body.member == "", value, json.object((body.member, value)))
 }
 
-members = (shape : data.Shape) -> Array[(String, data.Shape)] {
-	data.plain(shape) |> (data.#Object(found)) { found } & (_) { arrays.of() }
-}
+// A request whose body is of another type, or of none.
+#NotJson = ()
 
-is_nothing = (shape : data.Shape) -> Bool {
-	data.plain(shape) |> (data.#Object(found)) { arrays.is_empty(found) } & (_) { #False() }
+// A page of another site can send any other type without the consent of the server, along with the cookies of the server.
+is_json = (message : #Request | #Response) -> Bool { kind_of(message) == "application/json" }
+
+// The media type of a message, without parameters such as the encoding.
+kind_of = (message : #Request | #Response) -> String {
+	given = http.header(message, "Content-Type") |> options.default_value("")
+	arrays.at(strings.split(given, ";"), 0) |> strings.trim |> strings.to_lower
 }
 
 // ---- Client ----
 
-// Sends the request of an endpoint to the server at 'base', such as "http://localhost:8080". An error of the endpoint
-// is raised as the server raised it. A response that is neither a result nor an error is raised as 'http.#Status'.
-call = [P, B, R, E](
-	endpoint   : #Endpoint[P, B, R, E],
-	base       : String,
-	parameters : P,
-	body       : B,
-) <- (client : #Http) -> R {
-	check_names(endpoint.method, endpoint.path, endpoint.parameters.shape)
-	written = data.encode(endpoint.parameters, parameters)
-		|> (found : #Map[String, Json]) { found }
-		 & (_) { maps.empty() }
-	parts = pattern(endpoint.path)
-	value_of = (part : String) -> String { as_text(maps.get(written, named(part))) }
-	path = arrays.map(parts, (part : String) -> String { @if(is_name(part), encoding.to_url(value_of(part)), part) })
-	address = base <> "/" <> strings.join(path, "/")
-	// No encoding keeps these from leading to another address, such as that of all books instead of one.
-	arrays.exists(parts, (part : String) -> Bool { is_name(part) && arrays.contains(arrays.of("", ".", ".."), value_of(part)) })
-	|> (#True()) { raise(http.#InvalidUrl(url = address)) }
-	 & (#False()) { () }
-	in_path = arrays.map(arrays.filter(parts, is_name), named)
-	rest = arrays.filter(maps.to_array(written), (pair : (String, Json)) -> Bool {
-		not(arrays.contains(in_path, pair.0)) && pair.1 != #Null()
+// What calls the procedures of the server at 'base', such as "http://localhost:8080". The endpoints are those that the
+// server has; a procedure without one is called at its name.
+client = (base : String, endpoints : Array[#Endpoint] = arrays.of()) <- (network : #Http) -> #Remote {
+	#Remote(ask = (about : #About, input : Json, take : (Json) -> ()) {
+		endpoint = arrays.find(endpoints, (endpoint : #Endpoint) -> Bool { endpoint.about.name == about.name })
+			|> (#Some(found)) { found }
+			 & (#None()) { default_endpoint(about) }
+		message = write_input(endpoint, base, input)
+		reached(() {
+			about.kind == "subscription"
+			|> (#True()) { network.receive(message, (response : #Response) { take_events(endpoint, response, take) }) }
+			 & (#False()) { take_answer(endpoint, network.send(message), take) }
+		})
 	})
-	query = arrays.flat_map(rest, (pair : (String, Json)) -> Array[(String, String)] {
-		pair.1
-		|> (items : Array[Json]) {
-			arrays.map(items, (item : Json) -> (String, String) { (pair.0, as_text(#Some(item))) })
-		}
-		 & (other) { arrays.of((pair.0, as_text(#Some(other)))) }
+}
+
+// The result of 'body', whose failures of the network are those of a call.
+reached = [A, N](body : () <- (..N, #Fail[http.HttpError | #Failed | RpcError]) -> A) -> A {
+	catch(body)
+	|> (#Ok(value)) { value }
+	 & (#Error(http.#Unreachable(message, ..))) { raise(rpc.#Unreachable(message = message)) }
+	 & (#Error(http.#InvalidUrl(url))) { raise(rpc.#Unreachable(message = "'" <> url <> "' is not an address.")) }
+	 & (#Error(http.#InvalidRequest(message))) { raise(rpc.#Unreachable(message = message)) }
+	 & (#Error(other : #Failed | RpcError)) { raise(other) }
+}
+
+take_answer = (endpoint : #Endpoint, response : #Response, take : (Json) -> ()) -> () {
+	text = http.body_text(response)
+	@if(
+		response.status != endpoint.status,
+		raise_refusal(response.status, response, text),
+		@if(is_nothing(endpoint.about.output), take(json.object()), {
+			catch(() { json.parse(text) })
+			|> (#Ok(value)) { take(value) }
+			 & (#Error(_)) { raise(rpc.#Unexpected(status = response.status, message = text)) }
+		}),
+	)
+}
+
+// The end of a stream has to say that it is the end. Otherwise, the connection was lost.
+take_events = (endpoint : #Endpoint, response : #Response, take : (Json) -> ()) -> () {
+	@if(response.status != endpoint.status, raise_refusal(response.status, response, http.body_text(response)), ())
+	cell(#False(), (ended : () -> Bool, write : (Bool) -> (), _ : ((Bool) -> Bool) -> Bool) {
+		http.each_event(response, (event : http.#Event) {
+			unknown = () { raise(rpc.#Unexpected(status = response.status, message = event.data)) }
+			value = catch(() { json.parse(event.data) }) |> (#Ok(found)) { found } & (#Error(_)) { unknown() }
+			event.name
+			|> ("message") { take(value) }
+			 & ("end") { write(#True()) }
+			 & ("failure") {
+				(json.get(value, "status"), json.get(value, "error"))
+				|> ((#Some(status : Int), #Some(error))) {
+					raise(#Failed(error = error, status = status, message = json.stringify(error)))
+				}
+				 & (_) { unknown() }
+			 }
+			 // A later version of the server can say more.
+			 & (_) { () }
+		})
+		@if(ended(), (), raise(rpc.#Unreachable(message = "The connection was lost before the end of '" <> endpoint.about.name <> "'.")))
 	})
-	url = http.with_query(address, query)
-	sent = is_nothing(endpoint.body.shape)
-		|> (#True()) { http.request(endpoint.method, url) }
-		 & (#False()) {
-			http.request(
-				endpoint.method,
-				url,
-				body    = json.stringify(data.encode(endpoint.body, body)),
-				headers = arrays.of(("Content-Type", "application/json; charset=utf-8")),
-			)
-		 }
-	answer = client.send(sent)
-	answer.status == endpoint.status
-	|> (#True()) {
-		value = @if(is_nothing(endpoint.response.shape), json.object(), json.parse(http.body_text(answer)))
-		data.decode(endpoint.response, value)
+}
+
+// Raises what an answer says that is not the one of the endpoint.
+raise_refusal = (status : Int, response : #Response, text : String) -> Never {
+	kind_of(response)
+	|> ("application/problem+json") {
+		catch(() { data.parse(problem_schema, text) })
+		|> (#Ok(found)) { raise(data.#Invalid(issues = found.issues)) }
+		 & (#Error(_)) { raise(rpc.#Unexpected(status = status, message = text)) }
 	}
-	 & (#False()) { raise_answer(endpoint.failure, answer) }
+	 & (_) {
+		catch(() { json.parse(text) })
+		|> (#Ok(error)) { raise(#Failed(error = error, status = status, message = text)) }
+		 & (#Error(_)) { raise(rpc.#Unexpected(status = status, message = text)) }
+	 }
+}
+
+// The request that holds an input.
+write_input = (endpoint : #Endpoint, base : String, input : Json) -> #Request {
+	written = input |> (found : #Map[String, Json]) { found } & (_) { maps.empty() }
+	path = arrays.map(endpoint.path, (part : String) -> String { @if(is_name(part), path_text(written, name_of(part)), part) })
+	query = arrays.flat_map(endpoint.query, (member : (String, data.Shape)) -> Array[(String, String)] {
+		maps.get(written, member.0)
+		|> (#Some(#Null())) { arrays.of() }
+		 & (#None()) { arrays.of() }
+		 & (#Some(items : Array[Json])) {
+			arrays.map(items, (item : Json) -> (String, String) { (member.0, as_text(item)) })
+		 }
+		 & (#Some(other)) { arrays.of((member.0, as_text(other))) }
+	})
+	start = @if(strings.ends_with(base, "/"), base, base <> "/")
+	url = http.with_query(start <> strings.join(path, "/"), query)
+	endpoint.body
+	|> (#None()) { http.request(endpoint.method, url) }
+	 & (#Some(body)) {
+		elsewhere = arrays.append(
+			arrays.map(arrays.filter(endpoint.path, is_name), name_of),
+			arrays.map(endpoint.query, (member : (String, data.Shape)) -> String { member.0 }),
+		)
+		content = @if(
+			body.member != "",
+			maps.get(written, body.member) |> options.default_value(#Null()),
+			input |> (found : #Map[String, Json]) -> Json { arrays.fold(elsewhere, found, maps.remove) } & (other) -> Json { other },
+		)
+		http.request(
+			endpoint.method,
+			url,
+			body    = json.stringify(content),
+			headers = arrays.of(("Content-Type", "application/json; charset=utf-8")),
+		)
+	 }
+}
+
+// A member as a part of a path. No encoding keeps some texts from leading to another address, such as that of all books
+// instead of one.
+path_text = (written : #Map[String, Json], name : String) -> String {
+	text = maps.get(written, name) |> (#Some(value)) { as_text(value) } & (#None()) { "" }
+	@if(
+		arrays.contains(arrays.of("", ".", ".."), text),
+		raise(data.#Invalid(issues = arrays.of(data.#Issue(path = "$." <> name, message = "'" <> text <> "' cannot be a part of a path.")))),
+		encoding.to_url(text),
+	)
 }
 
 // The text of a value in a path or in a query.
-as_text = (value : Option[Json]) -> String {
+as_text = (value : Json) -> String {
 	value
-	|> (#Some(text : String)) { text }
-	 & (#Some(items : Array[Json])) {
-		arrays.map(items, (item : Json) -> String { as_text(#Some(item)) }) |> strings.join(",")
-	 }
-	 & (#Some(#Null())) { "" }
-	 & (#Some(other)) { json.stringify(other) }
-	 & (#None()) { "" }
-}
-
-// Raises the error that the response describes.
-raise_answer = [A, E](failure : Option[#Failure[E]], answer : #Response) -> A {
-	unknown = () { raise(http.#Status(status = answer.status, body = http.body_text(answer))) }
-	failure
-	|> (#Some(described)) {
-		// An error that has no members can be read from any object, so the status decides as well.
-		catch(() { data.parse(described.schema, http.body_text(answer)) })
-		|> (#Ok(error)) { @if(status_of(described, error) == answer.status, raise(error), unknown()) }
-		 & (#Error(_)) { unknown() }
-	}
-	 & (#None()) { unknown() }
+	|> (text : String) { text }
+	 & (items : Array[Json]) { arrays.map(items, as_text) |> strings.join(",") }
+	 & (#Null()) { "" }
+	 & (other) { json.stringify(other) }
 }
 
 // ---- Documentation ----
 
-// The OpenAPI 3.1 document of these routes. The schemas of named data are under 'components'.
-openapi = [N](title : String, version : String, ..routes : #Route[(..N)]) -> Json {
-	documents = arrays.map(arrays.of(..routes), (route : #Route[(..N)]) -> #Documented { route.document })
-	shapes = arrays.flat_map(documents, shapes_of)
+// As 'router', with one more path: 'GET /openapi.json' is answered with the document.
+described = [N](
+	title     : String,
+	version   : String,
+	handlers  : Array[#Handler[(..N)]],
+	endpoints : Array[#Endpoint] = arrays.of(),
+) -> http.Handler[(..N)] {
+	document = openapi(title, version, handlers, endpoints)
+	about = rpc.query("openapi", data.nothing, data.anything)
+	router(
+		arrays.append(handlers, arrays.of(rpc.handle(about, (_ : ()) -> Json { document }))),
+		arrays.append(endpoints, arrays.of(get("/openapi.json", about))),
+	)
+}
+
+// The OpenAPI document of these procedures. The schemas of named data are under 'components'. The version is 3.1, or 3.2
+// if there is a subscription, which 3.1 cannot describe.
+openapi = [N](
+	title     : String,
+	version   : String,
+	handlers  : Array[#Handler[(..N)]],
+	endpoints : Array[#Endpoint] = arrays.of(),
+) -> Json {
+	listed = arrays.map(routes_of(handlers, endpoints), (route : #Route[(..N)]) -> #Endpoint { route.endpoint })
+	shapes = arrays.flat_map(listed, shapes_of)
 	(schemas, definitions) = data.json_schemas(shapes, "#/components/schemas/")
 	(paths, _) = arrays.fold(
-		documents,
+		listed,
 		(maps.empty(), 0),
-		(state : (#Map[String, Json], Int), route : #Documented) -> (#Map[String, Json], Int) {
-			used = arrays.slice(schemas, state.1, arrays.length(shapes_of(route)))
-			before = maps.get(state.0, route.path) |> (#Some(found : #Map[String, Json])) { found } & (_) { maps.empty() }
-			entry = maps.insert(before, strings.to_lower(route.method), operation(route, used))
-			(maps.insert(state.0, route.path, entry), state.1 + arrays.length(used))
+		(state : (#Map[String, Json], Int), endpoint : #Endpoint) -> (#Map[String, Json], Int) {
+			used = arrays.slice(schemas, state.1, arrays.length(shapes_of(endpoint)))
+			address = address_of(endpoint)
+			before = maps.get(state.0, address) |> (#Some(found : #Map[String, Json])) { found } & (_) { maps.empty() }
+			entry = maps.insert(before, strings.to_lower(endpoint.method), operation(endpoint, used))
+			(maps.insert(state.0, address, entry), state.1 + arrays.length(used))
 		},
 	)
+	streams = arrays.exists(listed, (endpoint : #Endpoint) -> Bool { endpoint.about.kind == "subscription" })
 	json.object(
-		("openapi", "3.1.0"),
+		("openapi", @if(streams, "3.2.0", "3.1.0")),
 		("info", json.object(("title", title), ("version", version))),
 		("paths", paths),
 		("components", json.object(("schemas", definitions))),
 	)
 }
 
-// A route that answers 'GET /openapi.json' with the document of these routes.
-described = [N, M](title : String, version : String, ..routes : #Route[(..N)]) -> #Route[(..M)] {
-	document = openapi(title, version, ..routes)
-	handle(get("/openapi.json", data.anything), (_ : (), _ : ()) -> Json { document })
+// The members in the address, each with whether it is in the path.
+parameters_of = (endpoint : #Endpoint) -> Array[(String, data.Shape, Bool)] {
+	names = arrays.map(arrays.filter(endpoint.path, is_name), name_of)
+	arrays.append(
+		arrays.filter(members(endpoint.about.input), (member : (String, data.Shape)) -> Bool { arrays.contains(names, member.0) })
+		|> arrays.map((member : (String, data.Shape)) -> (String, data.Shape, Bool) { (member.0, member.1, #True()) }),
+		arrays.map(endpoint.query, (member : (String, data.Shape)) -> (String, data.Shape, Bool) { (member.0, member.1, #False()) }),
+	)
 }
 
-// The errors of a route by status, each as the shape of its cases.
-cases_by_status = (route : #Documented) -> Array[(Int, data.Shape)] {
-	route.failure
-	|> (#None()) { arrays.of() }
-	 & (#Some((shape, statuses, fallback))) {
-		code_of = (name : String) -> Int {
-			arrays.find(statuses, (pair : (String, Int)) -> Bool { pair.0 == name })
-			|> (#Some(pair)) { pair.1 }
-			 & (#None()) { fallback }
-		}
-		data.plain(shape)
-		|> (data.#Union(cases)) {
-			codes = arrays.distinct(arrays.sort(arrays.map(cases, (entry : (String, data.Shape)) -> Int {
-				code_of(entry.0)
-			})))
-			arrays.map(codes, (code : Int) -> (Int, data.Shape) {
-				(code, data.#Union(arrays.filter(cases, (entry : (String, data.Shape)) -> Bool { code_of(entry.0) == code })))
-			})
-		}
-		 & (_) { arrays.of((code_of(shape_name(shape)), shape)) }
-	 }
-}
-
-// The shapes that the document of a route needs, in the order in which 'operation' takes their schemas.
-shapes_of = (route : #Documented) -> Array[data.Shape] {
+// The shapes that the document of an endpoint needs, in the order in which 'operation' takes their schemas.
+shapes_of = (endpoint : #Endpoint) -> Array[data.Shape] {
 	arrays.concat(arrays.of(
-		arrays.map(members(route.parameters), (member : (String, data.Shape)) -> data.Shape { member.1 }),
-		arrays.of(route.body, route.response),
-		arrays.map(cases_by_status(route), (entry : (Int, data.Shape)) -> data.Shape { entry.1 }),
+		arrays.of(endpoint.about.output, problem_schema.shape),
+		endpoint.body |> (#Some(body)) { arrays.of(body.shape) } & (#None()) { arrays.of() },
+		arrays.map(endpoint.about.errors, (entry : (Int, data.Shape)) -> data.Shape { entry.1 }),
+		arrays.map(parameters_of(endpoint), (parameter : (String, data.Shape, Bool)) -> data.Shape { parameter.1 }),
 	))
 }
 
-content = (schema : Json) -> Json { json.object(("application/json", json.object(("schema", schema)))) }
+content = (kind : String, schema : Json) -> Json { json.object((kind, json.object(("schema", schema)))) }
 
-operation = (route : #Documented, schemas : Array[Json]) -> Json {
-	names = arrays.map(arrays.filter(pattern(route.path), is_name), named)
-	listed = members(route.parameters)
-	count = arrays.length(listed)
-	parameters = arrays.map(arrays.indexed(listed), (entry : (Int, (String, data.Shape))) -> Json {
-		name = entry.1.0
-		in_path = arrays.contains(names, name)
+operation = (endpoint : #Endpoint, schemas : Array[Json]) -> Json {
+	about = endpoint.about
+	after_body = @if(options.is_some(endpoint.body), 3, 2)
+	after_errors = after_body + arrays.length(about.errors)
+	listed = parameters_of(endpoint)
+	parameters = arrays.map(arrays.indexed(listed), (entry : (Int, (String, data.Shape, Bool))) -> Json {
+		(name, shape, in_path) = entry.1
 		json.object(
 			("name", name),
 			("in", @if(in_path, "path", "query")),
 			// No element of a sequence in a query is the empty one, so a request does not have to give it.
-			("required", in_path || not(is_optional(entry.1.1) || is_sequence(entry.1.1))),
-			("schema", arrays.at(schemas, entry.0)),
+			("required", in_path || not(data.omissible(shape) || is_sequence(shape))),
+			("schema", arrays.at(schemas, after_errors + entry.0)),
 		)
 	})
-	answered = is_nothing(route.response)
-		|> (#True()) { json.object(("description", "Success.")) }
-		 & (#False()) { json.object(("description", "Success."), ("content", content(arrays.at(schemas, count + 1)))) }
-	refused = arrays.map(arrays.indexed(cases_by_status(route)), (entry : (Int, (Int, data.Shape))) -> (String, Json) {
-		body = arrays.at(schemas, count + 2 + entry.0)
-		(show(entry.1.0), json.object(("description", "An error."), ("content", content(body))))
-	})
-	checked = @if(
-		count == 0 && is_nothing(route.body),
-		arrays.of(),
-		arrays.of(("400", json.object(("description", "The request is not valid.")))),
-	)
-	responses = maps.of_array(arrays.concat(arrays.of(checked, arrays.of((show(route.status), answered)), refused)))
-	base = maps.of_array(arrays.of(("responses", responses)))
-	titled = @if(route.summary == "", base, maps.insert(base, "summary", route.summary))
-	with_parameters = @if(count == 0, titled, maps.insert(titled, "parameters", parameters))
-	@if(
-		is_nothing(route.body),
-		with_parameters,
-		maps.insert(
-			with_parameters,
-			"requestBody",
-			json.object(("required", #True()), ("content", content(arrays.at(schemas, count)))),
+	output = arrays.at(schemas, 0)
+	streams = about.kind == "subscription"
+	errors = arrays.zip(about.errors, arrays.skip(schemas, after_body))
+	answered = @if(
+		streams,
+		json.object(
+			("description", "The items, as they come."),
+			("content", events_content(output, arrays.map(errors, (entry : ((Int, data.Shape), Json)) -> Json { entry.1 }))),
+		),
+		@if(
+			is_nothing(about.output),
+			json.object(("description", "Success.")),
+			json.object(("description", "Success."), ("content", content("application/json", output))),
 		),
 	)
+	// The errors of a subscription are events.
+	refused = arrays.map(@if(streams, arrays.of(), errors), (entry : ((Int, data.Shape), Json)) -> (String, Json) {
+		(show(entry.0.0), json.object(("description", "An error."), ("content", content("application/json", entry.1))))
+	})
+	checked = @if(
+		is_nothing(about.input),
+		arrays.of(),
+		arrays.of((
+			"400",
+			json.object(
+				("description", "The request is not valid."),
+				("content", content("application/problem+json", arrays.at(schemas, 1))),
+			),
+		)),
+	)
+	responses = maps.of_array(arrays.concat(arrays.of(checked, arrays.of((show(endpoint.status), answered)), refused)))
+	maps.of_array(arrays.concat(arrays.of(
+		arrays.of(("operationId", about.name), ("responses", responses)),
+		@if(about.summary == "", arrays.of(), arrays.of(("summary", about.summary))),
+		@if(arrays.is_empty(listed), arrays.of(), arrays.of(("parameters", parameters))),
+		endpoint.body
+		|> (#None()) { arrays.of() }
+		 & (#Some(_)) {
+			arrays.of((
+				"requestBody",
+				json.object(("required", #True()), ("content", content("application/json", arrays.at(schemas, 2)))),
+			))
+		 },
+	)))
 }
 
-is_optional = (shape : data.Shape) -> Bool {
-	shape
-	|> (data.#Nullable(_)) { #True() }
-	 & (data.#Noted(_, data.#Default(_))) { #True() }
-	 & (data.#Noted(inner, _)) { is_optional(inner) }
-	 & (data.#Named(_, _, inner)) { is_optional(inner) }
-	 & (_) { #False() }
-}
-
-is_sequence = (shape : data.Shape) -> Bool {
-	data.plain(shape) |> (data.#Sequence(_)) { #True() } & (_) { #False() }
+// What OpenAPI 3.2 says of a stream: each event, whose data is a text that holds JSON.
+events_content = (item : Json, errors : Array[Json]) -> Json {
+	event = (name : String, required : Array[Json], schema : Json) -> Json {
+		written = json.object(("type", "string"), ("contentMediaType", "application/json"), ("contentSchema", schema))
+		json.object(
+			("type", "object"),
+			("properties", json.object(("event", json.object(("const", name))), ("data", written))),
+			("required", required),
+		)
+	}
+	failure = json.object(
+		("type", "object"),
+		("properties", json.object(("status", json.object(("type", "integer"))), ("error", json.object(("anyOf", errors))))),
+		("required", arrays.of("status", "error")),
+	)
+	events = arrays.append(
+		arrays.of(
+			// An event without a name is a message.
+			event("message", arrays.of("data"), item),
+			event("end", arrays.of("event", "data"), json.object(("type", "null"))),
+		),
+		@if(arrays.is_empty(errors), arrays.of(), arrays.of(event("failure", arrays.of("event", "data"), failure))),
+	)
+	json.object(("text/event-stream", json.object(("itemSchema", json.object(("oneOf", events))))))
 }
