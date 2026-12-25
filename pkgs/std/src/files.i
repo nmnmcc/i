@@ -181,13 +181,9 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			},
 			create_directory = (path : String) <- (fail : #Fail[FileError]) -> () {
 				key = paths.normalize(path)
-				(found(path), under_file(get(), paths.directory(key)))
-				|> ((_ : Contents, _)) { fail.raise(#IoError(path, "A file has this path.")) }
-				 & ((_, #True())) { fail.raise(#NotFound(path)) }
-				 & (_) {
-					_ = update((entries : Entries) -> Entries { with_directory(entries, key) })
-					()
-				 }
+				@if(under_file(get(), key), fail.raise(#IoError(path, "A file is in the way.")), ())
+				_ = update((entries : Entries) -> Entries { with_directory(entries, key) })
+				()
 			},
 		))
 		(value = value, files = arrays.choose(maps.to_array(get()), ((path : String, held : Contents | #Directory)) -> Option[(String, Contents)] {

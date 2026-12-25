@@ -271,7 +271,9 @@ public static async ValueTask<R> MakeDirectory<R>(
 {
     var error = await Attempt(() =>
     {
-        Directory.CreateDirectory(path);
+        try { Directory.CreateDirectory(path); }
+        // A directory that is missing is created, so a file is in the way. Windows says so, and other systems do not.
+        catch (DirectoryNotFoundException e) { throw new IOException(e.Message, e); }
         return Task.CompletedTask;
     });
     return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
