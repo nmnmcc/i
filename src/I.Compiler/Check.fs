@@ -1501,6 +1501,10 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                     // Again, to report every error in the argument.
                     | CompileError _ when faults.Collects -> typed ()
         if late.Count > 0 then                                                       // [4.11]
+            // What another item could have determined, and did not, has no values, such as the failures of a function
+            // that never fails.
+            for i in 0 .. items.Length - 1 do
+                if not (isSpread i || late.Contains i) then expected i |> Option.iter bounds.Settle
             let same (a: Argument) (b: Argument) =
                 match a, b with
                 | TypeArgument p, TypeArgument q -> p = q || algebra.Same(p, q)

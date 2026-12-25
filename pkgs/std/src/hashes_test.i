@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
+// See RUNTIME-EXCEPTION for the additional permission for your programs.
+
+(
+	std/arrays,
+	std/bytes,
+	(not) = std/core,
+	std/encoding,
+	std/hashes,
+	std/testing,
+)
+
+(
+	digests_are_those_of_the_standard,
+	keyed_digests_are_those_of_the_standard,
+	only_equal_digests_are_the_same,
+)
+
+// The examples of FIPS 180-4.
+digests_are_those_of_the_standard = () {
+	testing.each(
+		arrays.of(
+			("", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"),
+			("abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
+			(
+				"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+				"248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1",
+			),
+		),
+		((text, digest)) {
+			testing.equal(encoding.to_hex(hashes.sha256(text)), digest)
+			testing.equal(encoding.to_hex(hashes.sha256(encoding.to_utf8(text))), digest)
+		},
+	)
+}
+
+// The second case of RFC 4231.
+keyed_digests_are_those_of_the_standard = () {
+	testing.equal(
+		encoding.to_hex(hashes.hmac_sha256("what do ya want for nothing?", "Jefe")),
+		"5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
+	)
+}
+
+only_equal_digests_are_the_same = () {
+	digest = hashes.sha256("abc")
+	testing.check(hashes.same(digest, hashes.sha256("abc")), "They are digests of the same text.")
+	testing.check(not(hashes.same(digest, hashes.sha256("abd"))), "They are digests of different texts.")
+	testing.check(not(hashes.same(digest, bytes.of_array(arrays.of(1, 2)))), "A part is not the whole.")
+}

@@ -15,6 +15,8 @@
 	std/schema,
 	std/scopes,
 	(#Sql) = std/sql,
+	std/sqlite,
+	std/states,
 	std/strings,
 	std/tasks,
 	std/testing,
@@ -37,6 +39,10 @@
 	a_task_does_not_outlive_its_transaction,
 	steps_run_once,
 	a_failed_step_changes_nothing,
+	steps_wait_for_each_other,
+	a_violation_names_its_constraint,
+	rows_come_one_after_the_other,
+	a_known_statement_sees_a_changed_table,
 	a_file_keeps_what_was_written,
 	tasks_change_a_file_at_the_same_time,
 	a_reader_does_not_wait_for_a_writer,
@@ -66,20 +72,21 @@ kind =
 	  (_ : sql.#Busy) { "busy" }
 	& (_ : sql.#Violation) { "violation" }
 	& (_ : sql.#Rejected) { "rejected" }
+	& (_ : sql.#Unreachable) { "unreachable" }
 	& (_ : sql.#Mismatch) { "mismatch" }
 
 count = () { sql.first(schema.int, "select count(*) from point") }
 
 // A table with the numbers from 1 to 3.
 with_points = [A, N](body : () <- (..N, #Sql) -> A) {
-	sql.memory(() <- (db : #Sql) {
+	sqlite.memory(() <- (db : #Sql) {
 		db.script("create table point (x integer primary key); insert into point values (1), (2), (3)")
 		body()
 	})
 }
 
 a_value_comes_back_as_it_was = () {
-	sql.memory(() <- (db : #Sql) {
+	sqlite.memory(() <- (db : #Sql) {
 		db.script("create table kept (value any)")
 		testing.each(
 			arrays.of(
@@ -123,7 +130,7 @@ a_row_is_read_by_the_names_of_its_columns = () {
 }
 
 a_row_is_read_with_a_schema = () {
-	sql.memory(() <- (db : #Sql) {
+	sqlite.memory(() <- (db : #Sql) {
 		db.script("create table book (title text, year integer, read integer, tags text, note text)")
 		_ = sql.execute("insert into book values (?, ?, ?, ?, ?)", "Emma", 1815, 1, "[\"novel\"]", #Null())
 		book = @schema.of((
@@ -147,7 +154,7 @@ a_row_is_read_with_a_schema = () {
 }
 
 a_refusal_has_a_kind = () {
-	sql.memory(() <- (db : #Sql) {
+	sqlite.memory(() <- (db : #Sql) {
 		db.script("create table one (x integer not null unique); create table two (x references one (x)); insert into one values (1)")
 		testing.each(
 			arrays.of(
@@ -244,7 +251,7 @@ a_panic_undoes_a_transaction = () {
 
 // Each undoes only what it did itself, although all of them share the connection of the transaction around them.
 transactions_inside_one_do_not_mix = () <- (clock : #Clock) {
-	sql.memory(() <- (db : #Sql) {
+	sqlite.memory(() <- (db : #Sql) {
 		db.script("create table point (x integer primary key)")
 		db.transaction(() {
 			_ = tasks.map(arrays.range(0, 20), (n : Int) {
@@ -299,44 +306,108 @@ a_task_does_not_outlive_its_transaction = () {
 }
 
 steps_run_once = () {
-	sql.memory(() <- (db : #Sql) {
-		steps = arrays.of("create table entry (body text not null)")
-		sql.migrate(steps)
-		sql.migrate(steps)
+	sqlite.memory(() <- (db : #Sql) {
+		create = ("create entry", "create table entry (body text not null)")
+		rate = ("rate entries", "alter table entry add column stars integer not null default 0")
+		sql.migrate(create)
+		sql.migrate(create)
 		db.script("insert into entry values ('kept')")
-		sql.migrate(arrays.append(steps, arrays.of("alter table entry add column stars integer not null default 0")))
+		sql.migrate(create, rate)
 		testing.equal(sql.rows("select body, stars from entry"), arrays.of(arrays.of("kept", 0)))
-		// A program that is older than its database stops.
+		refused = (..steps : (String, String)) {
+			testing.raises(() { sql.migrate(..steps) }) |> (sql.#Rejected(message)) { message } & (_) { "" }
+		}
+		testing.equal(refused(create), "Step 2 of the database is 'rate entries', which the program does not have.")
 		testing.equal(
-			testing.raises(() { sql.migrate(steps) }),
-			sql.#Rejected(message = "The database has had 2 steps, but the program has 1."),
+			refused(create, ("add a title", "alter table entry add column title text")),
+			"Step 2 of the database is 'rate entries', but that of the program is 'add a title'.",
+		)
+		testing.equal(
+			refused(("create entry", "create table entry (text text not null)"), rate),
+			"Step 1 of the database is 'create entry', whose script has changed since it ran. A change is a new step.",
 		)
 	})
 }
 
 a_failed_step_changes_nothing = () {
-	sql.memory(() {
-		testing.equal(kind(testing.raises(() { sql.migrate(arrays.of("create table kept (x)", "not sql")) })), "rejected")
+	sqlite.memory(() {
+		create = ("create kept", "create table kept (x)")
+		testing.equal(kind(testing.raises(() { sql.migrate(create, ("fail", "not sql")) })), "rejected")
 		testing.equal(kind(testing.raises(() { sql.rows("select * from kept") })), "rejected")
-		sql.migrate(arrays.of("create table kept (x)", "insert into kept values (1)"))
+		sql.migrate(create, ("fill kept", "insert into kept values (1)"))
 		testing.equal(sql.rows("select x from kept"), arrays.of(arrays.of(1)))
+	})
+}
+
+// Programs that start together do not run a step twice.
+steps_wait_for_each_other = () {
+	on_disk((path) {
+		_ = tasks.map(arrays.range(0, 8), (_ : Int) {
+			sqlite.open(path, () {
+				sql.migrate(("create total", "create table total (n integer)"), ("start", "insert into total values (0)"))
+			})
+		})
+		testing.equal(sqlite.open(path, () { sql.first(schema.int, "select count(*) from total") }), #Some(1))
+	})
+}
+
+a_violation_names_its_constraint = () {
+	sqlite.memory(() <- (db : #Sql) {
+		db.script("create table a (x integer primary key, y text not null unique, z integer references a (x) check (z < 9))")
+		db.script("insert into a values (1, 'taken', null)")
+		broken = (statement : String) {
+			testing.raises(() { sql.execute(statement) }) |> (sql.#Violation(constraint, ..)) { constraint } & (_) { "" }
+		}
+		testing.equal(broken("insert into a values (1, 'b', null)"), "unique")
+		testing.equal(broken("insert into a values (2, 'taken', null)"), "unique")
+		testing.equal(broken("insert into a values (2, null, null)"), "not null")
+		testing.equal(broken("insert into a values (2, 'b', 3)"), "foreign key")
+		testing.equal(broken("insert into a values (2, 'b', 10)"), "check")
+	})
+}
+
+rows_come_one_after_the_other = () {
+	sqlite.memory(() <- (db : #Sql) {
+		db.script("create table point (x integer)")
+		db.script("with recursive n(i) as (select 1 union all select i + 1 from n where i < 1000) insert into point select i from n")
+		(_, total) = states.run(0, () <- (sum : states.#State[Int]) {
+			sql.each(schema.int, (x) { sum.put(sum.get() + x) }, "select x from point where x > ?", 0)
+		})
+		testing.equal(total, 500500)
+		// It can stop before the end, and the connection is free again.
+		testing.equal(testing.raises(() { sql.each(schema.int, (x) { raise(x) }, "select x from point order by x") }), 1)
+		testing.equal(count(), #Some(1000))
+		said = testing.raises(() { sql.each(schema.int, (_) { db.script("delete from point") }, "select x from point") })
+		testing.equal(kind(said), "rejected")
+		testing.equal(count(), #Some(1000))
+	})
+}
+
+// A statement that is kept for the next time follows a change of its table.
+a_known_statement_sees_a_changed_table = () {
+	sqlite.memory(() <- (db : #Sql) {
+		db.script("create table a (x); insert into a values (1)")
+		read = () { sql.query("select * from a") }
+		testing.equal(read(), arrays.of(maps.of_array(arrays.of(("x", 1)))))
+		db.script("alter table a add column y default 2")
+		testing.equal(read(), arrays.of(maps.of_array(arrays.of(("x", 1), ("y", 2)))))
 	})
 }
 
 a_file_keeps_what_was_written = () {
 	on_disk((path) {
-		written = sql.open(path, () <- (db : #Sql) {
+		written = sqlite.open(path, () <- (db : #Sql) {
 			db.script("create table point (x)")
 			sql.execute("insert into point values (1)").changed
 		})
-		testing.equal((written, sql.open(path, () { count() })), (1, #Some(1)))
+		testing.equal((written, sqlite.open(path, () { count() })), (1, #Some(1)))
 	})
 }
 
 // A transaction that reads and then writes sees what the others have written.
 tasks_change_a_file_at_the_same_time = () {
 	on_disk((path) {
-		sql.open(path, () <- (db : #Sql) {
+		sqlite.open(path, () <- (db : #Sql) {
 			db.script("create table total (n integer); insert into total values (0)")
 			read = () { sql.first(schema.int, "select n from total") |> (#Some(n)) { n } & (#None()) { -1 } }
 			_ = tasks.map(arrays.range(0, 50), (_ : Int) {
@@ -352,7 +423,7 @@ tasks_change_a_file_at_the_same_time = () {
 
 a_reader_does_not_wait_for_a_writer = () {
 	on_disk((path) {
-		sql.open(path, () <- (db : #Sql) {
+		sqlite.open(path, () <- (db : #Sql) {
 			db.script("create table point (x)")
 			writes = queues.unbounded[String]()
 			has_read = queues.unbounded[String]()
@@ -389,15 +460,15 @@ a_statement_can_be_cancelled = () {
 a_file_that_is_no_database_is_refused = () {
 	on_disk((path) <- (files : #Files) {
 		files.write(path, strings.repeat("This is not a database. ", 100))
-		testing.equal(kind(testing.raises(() { sql.open(path, () { count() }) })), "rejected")
-		testing.equal(kind(testing.raises(() { sql.open(path <> "/none/a.db", () { count() }) })), "rejected")
-		said = testing.panics(() { sql.open(path, () { count() }, connections = 0) })
-		testing.equal(said, "sql.open: 'connections' must be greater than 0.")
+		testing.equal(kind(testing.raises(() { sqlite.open(path, () { count() }) })), "rejected")
+		testing.equal(kind(testing.raises(() { sqlite.open(path <> "/none/a.db", () { count() }) })), "rejected")
+		said = testing.panics(() { sqlite.open(path, () { count() }, connections = 0) })
+		testing.equal(said, "pools.run: 'size' must be greater than 0.")
 	})
 }
 
 a_failure_can_be_a_panic = () {
-	sql.memory(() {
+	sqlite.memory(() {
 		testing.equal(sql.or_panic(() { sql.rows("select 1") }), arrays.of(arrays.of(1)))
 		testing.equal(testing.raises(() { sql.or_panic(() { raise("mine") }) }), "mine")
 		said = testing.panics(() { sql.or_panic(() { sql.rows("select * from nowhere") }) })

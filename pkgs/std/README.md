@@ -326,20 +326,27 @@ services.
 
 ## Database
 
-`sql` is SQLite, the database that comes with the system, so there is nothing to install. A database is open for the
+`sql` runs statements, `orm` builds them from tables with typed columns, and a driver connects them to a database. The
+driver of SQLite, `sqlite`, is a part of the library, because SQLite comes with the system. A database is open for the
 time of a function, and a statement takes its values as parameters, so that data is never read as SQL:
 
 ```
-sql.open("library.db", () {
-	sql.migrate(arrays.of("create table book (id integer primary key, title text not null, year integer not null)"))
+sqlite.open("library.db", () {
+	sql.migrate(("books", "create table book (id integer primary key, title text not null, year integer not null)"))
 	added = sql.execute("insert into book (title, year) values (?, ?)", "Emma", 1815)
 	titles = sql.all(schema.string, "select title from book where year < ?", 1900) // an 'Array[String]'
 	print(show((added.id, titles)))
 })
 ```
 
-`sql.migrate` runs the steps that have not run on the database yet. A transaction makes changes that happen together or
-not at all:
+`sql.each` passes the rows on as they come, for a result that does not fit in memory. `sqlite.memory` is a database that
+lives as long as its function, which is all that a test needs.
+
+`sql.migrate` runs the steps that have not run on the database yet, in one transaction, while other programs that start
+at the same time wait. Each step has a name, and the database keeps a digest of its SQL, so a step that was edited after
+it ran, or that is missing, is an error and not a surprise.
+
+A transaction makes changes that happen together or not at all:
 
 ```
 move = (from : Int, to : Int) <- (db : #Sql) {
@@ -352,30 +359,64 @@ move = (from : Int, to : Int) <- (db : #Sql) {
 
 It belongs to the task that runs it, so every statement of the function is a part of it, also in functions that it calls
 and in tasks that it starts. A transaction inside another one is a part of that, and tasks that run such parts at the
-same time do not disturb each other. `sql.memory` is a database that lives as long as its function, which is all that a
-test needs.
+same time do not disturb each other.
+
+A failure is `SqlError`: `#Busy`, `#Violation` with the kind of the constraint, `#Unreachable`, `#Mismatch` of a row
+with its schema, or `#Rejected`. `sql.or_panic` stops with those and passes every other failure on, for a place such as
+a handler of a server.
+
+### Tables and queries
 
 `orm` defines a table once, with the schemas that describe data everywhere else, and gives each column a type:
 
 ```
-books = @orm.table("book", (title = schema.string, year = schema.int), key = "id")
+books = @orm.table("book", (title = schema.string, author = schema.int, year = schema.int), key = "id")
 
-_ = orm.insert(books.all, (title = "Emma", year = 1815))
+_ = orm.insert(books.all, (title = "Emma", author = 1, year = 1815))
 old = orm.from(books.all)
 	|> orm.where(orm.lt(books.year, 1900))
 	|> orm.order_by(orm.asc(books.title))
-	|> orm.all // Array[(id = Int, title = String, year = Int)]
+	|> orm.all // Array[(id = Int, title = String, author = Int, year = Int)]
 ```
 
 `orm.eq(books.year, "1815")` does not compile. A query is a value, built by functions, so a part of it can be kept in a
-variable or made by a function. `orm.join` and `orm.left_join` give rows of several tables, `orm.select` some of their
-columns, and `orm.condition` adds what the functions cannot say, in SQL. A table that is joined with itself gets a
-second name, as in `people.aliased("boss")`. `orm.create` creates a table from its definition, and `orm.check` compares
-a definition with what the database holds.
+variable or made by a function, and it is used where a value or a table is:
 
-A failure is `SqlError`: `#Busy`, `#Violation` of a constraint, `#Mismatch` of a row with its schema, or `#Rejected`.
-`sql.or_panic` stops with those and passes every other failure on, for a place such as a handler of a server.
-[`examples/library`](../../examples/library) is such a service.
+```
+wrote = orm.from(books.all) |> orm.select(orm.only(books.author))
+orm.from(authors.all) |> orm.where(orm.among(authors.id, wrote))
+
+busy = @orm.subquery(
+	"busy",
+	orm.from(books.all) |> orm.group_by(books.author),
+	(author = books.author, books = orm.count_all(), latest = orm.max(books.year)),
+)
+orm.from(authors.all)
+|> orm.join(busy.all, orm.same(busy.author, authors.id))
+|> orm.where(orm.gt(busy.books, 5))
+|> orm.select(@orm.fields((name = authors.name, latest = busy.latest)))
+```
+
+| To | Use |
+|---|---|
+| compare | `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `like`, `among`; `same` for two columns; `exists` |
+| combine conditions | `all_of`, `any_of`, `negate` |
+| take more tables | `join`, `left_join`, `union`, `union_all`, `intersect`, `except`, `with_many` |
+| compute | `count_all`, `count_of`, `sum`, `sum_float`, `average`, `min`, `max`, `otherwise`, with `group_by` and `having` |
+| choose what to read | `select` with `only`, `pair`, `optional`, or `@orm.fields`; `distinct` |
+| read | `all`, `first`, `count`, `each` |
+| change | `insert`, `insert_all`, `insert_new`, `upsert`, `update`, `delete`, and those that return rows, such as `insert_returning` |
+| share work between programs | `locked` |
+
+`orm.expression` is what the functions cannot say, in SQL, with the type of its result:
+`orm.expression(schema.int, "length(?)", books.title.sql)`. A table that is joined with itself gets a second name, as in
+`people.aliased("boss")`. `orm.statement` shows the SQL of a query.
+
+`orm.create` creates a table from its definition. For a database that has data, `orm.check` stops a program whose
+definitions differ from the database, and `orm.missing` writes the SQL that adds what the database lacks, to become the
+next step. It never guesses that a column has a new name, and says in a comment what a person has to decide.
+
+[`examples/library`](../../examples/library) is a service with a database.
 
 ## Modules
 
@@ -405,15 +446,18 @@ A failure is `SqlError`: `#Busy`, `#Violation` of a constraint, `#Mismatch` of a
 | [`regex`](src/regex.i) | regular expressions | `regex.find` |
 | [`time`](src/time.i) | instants, durations, the calendar, and time zones | `time.parse`, `time.schema` |
 | [`encoding`](src/encoding.i) | Base64, hexadecimal, percent-encoding, HTML, UTF-8 | `encoding.to_base64` |
+| [`hashes`](src/hashes.i) | digests, with and without a key | `hashes.sha256` |
 | [`paths`](src/paths.i) | paths of files, as text | `paths.join` |
 | [`tasks`](src/tasks.i) | functions that run at the same time, with cancellation | `tasks.map` |
 | [`queues`](src/queues.i) | bounded queues between tasks, and a choice between several | `queues.bounded`, `queues.select` |
+| [`pools`](src/pools.i) | things that are costly to make, such as connections, shared by tasks | `pools.run` |
 | [`schedules`](src/schedules.i) | when to try or to do something again | `schedules.retry` |
 | [`config`](src/config.i) | settings from environment variables, described by schemas | `config.load` |
 | [`http`](src/http.i) | requests, responses, and the client | `http.get`, `#Request`, `#Http` |
 | [`server`](src/server.i) | an HTTP server | `server.listen` |
 | [`api`](src/api.i) | interfaces described once: server, client, OpenAPI | `api.get`, `api.router` |
-| [`sql`](src/sql.i) | the database SQLite: statements, rows, transactions, migrations | `sql.open`, `#Sql`, `SqlError` |
+| [`sql`](src/sql.i) | databases: statements, rows, transactions, migrations, and what a driver provides | `sql.all`, `#Sql`, `SqlError` |
+| [`sqlite`](src/sqlite.i) | the driver of SQLite | `sqlite.open`, `sqlite.memory` |
 | [`orm`](src/orm.i) | tables with typed columns, and queries over them | `@orm.table`, `orm.from` |
 | [`math`](src/math.i) | numbers and bits | `math.sqrt` |
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |

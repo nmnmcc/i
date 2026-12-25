@@ -22,8 +22,8 @@ their types: everything is data and functions.
 ## Done
 
 The language with types as sets, inferred needs, macros, and foreign C# and F# regions; `i run`, `build`, `publish`,
-`test`, `check`, `types`, `fmt`, and `lsp`; and `std` with effects, data, concurrency, HTTP on both sides, and SQLite with
-typed queries.
+`test`, `check`, `types`, `fmt`, and `lsp`; and `std` with effects, data, concurrency, HTTP on both sides, and SQL
+with typed queries.
 
 Waiting costs no thread, and computing does not stop others (Section 5.6 of the specification). The functions that can
 wait, which the compiler finds, are runtime-async methods of .NET 11, on a scheduler that preempts as that of Go does.
@@ -51,13 +51,9 @@ The order is the order of dependence: each item is verified with the tools of th
 
 ### 1. Databases beyond SQLite
 
-- A query is a fragment of text and values. A dialect is a value that says how one database writes it. A driver runs
-  statements on one connection. Sessions, transactions, and migrations are written once, in i.
-- SQLite, PostgreSQL, and MySQL, each driver in a package of its own, tested against real servers.
-- Migrations with names and checksums that hold a lock while they run, and a comparison of tables with the database
-  that never guesses a rename. Today only the number of steps is compared.
-- The query features that Drizzle users rely on: aggregates and grouping, `returning`, upsert, subqueries, set
-  operations, common table expressions, row locks, streaming, and relations.
+`std/sql` and `std/orm` know no database: a driver runs statements on one connection, and a dialect is a value that says
+how a database writes what differs. SQLite is the first driver. PostgreSQL and MySQL follow, each in a package of its own,
+tested against real servers.
 
 ### 2. One description of a procedure, many protocols
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Tables with typed columns, and queries over them, on the database of 'std/sql'. A table is defined once, with the
+// Tables with typed columns, and queries over them, on the databases of 'std/sql'. A table is defined once, with the
 // schemas that also describe its rows as JSON:
 //
 //     books = @orm.table("book", (title = schema.string, year = schema.int, read = schema.bool), key = "id")
@@ -9,7 +9,7 @@
 // 'books.all' is the table, whose rows are '(id = Int, title = String, year = Int, read = Bool)', and 'books.title' is
 // its column of titles. 'key' names a column of integers that the database numbers itself, so a new row has no 'id':
 //
-//     sql.open("library.db", () {
+//     sqlite.open("library.db", () {
 //         orm.create(books.all)
 //         _ = orm.insert(books.all, (title = "Emma", year = 1815, read = #True()))
 //         old = orm.from(books.all) |> orm.where(orm.lt(books.year, 1900)) |> orm.order_by(orm.asc(books.title))
@@ -17,11 +17,20 @@
 //     })
 //
 // A column takes only values of its type, and values are always parameters of the statement, never a part of its text.
-// 'aliased' is the same table under another name, which a query that joins a table with itself needs:
+//
+// A query is a value. It takes whole rows, unless 'select' says what else: a column, or a record of columns and of what
+// the database computes, for each row or for each group of rows:
+//
+//     orm.from(books.all)
+//     |> orm.group_by(books.year)
+//     |> orm.select(@orm.fields((year = books.year, books = orm.count_all())))
+//
+// 'subquery' makes a table of a query, for others to use. 'aliased' is the same table under another name, which a query
+// that joins a table with itself needs:
 //
 //     people = @orm.table("person", (name = schema.string, boss = schema.optional(schema.int)), key = "id")
 //     bosses = people.aliased("boss")
-//     orm.from(people.all) |> orm.join(bosses.all, orm.condition("person.boss = boss.id"))
+//     orm.from(people.all) |> orm.join(bosses.all, orm.same(orm.some(people.boss), bosses.id))
 
 (
 	std/arrays,
@@ -41,16 +50,23 @@
 
 (
 	table,
+	fields,
+	subquery,
 	#Table(..),
 	#Column(..),
+	#Expression(..),
+	#Fragment(..),
+	Operand,
 	#Selection(..),
 	#Query(..),
-	#Condition(..),
 	#Order(..),
 	#Change(..),
 	#Constraint(..),
 	define,
 	column,
+	record,
+	derived,
+	expression,
 	eq,
 	ne,
 	lt,
@@ -60,37 +76,68 @@
 	like,
 	among,
 	same,
+	exists,
 	all_of,
 	any_of,
 	negate,
-	condition,
+	some,
+	otherwise,
+	count_all,
+	count_of,
+	sum,
+	sum_float,
+	average,
+	min,
+	max,
 	asc,
 	desc,
 	from,
 	where,
+	group_by,
+	having,
+	distinct,
 	order_by,
 	limit,
 	offset,
+	locked,
 	join,
 	left_join,
+	union,
+	union_all,
+	intersect,
+	except,
 	only,
+	whole,
 	pair,
 	optional,
 	select,
 	all,
 	first,
 	count,
+	each,
+	with_many,
+	statement,
 	insert,
 	insert_all,
+	insert_new,
+	insert_returning,
+	upsert,
+	proposed,
 	set,
+	set_to,
 	update,
+	update_returning,
 	delete,
+	delete_returning,
 	unique,
+	primary,
 	references,
 	index,
+	together,
 	definition,
 	create,
 	check,
+	missing,
 )
 
 // ---- Tables ----
@@ -98,37 +145,84 @@
 // '@orm.table(name, columns)' is a table of these columns, each with its schema: the table as 'all', a column with the
 // same name as each, and 'aliased'. With 'key', it has one column more, of integers that the database numbers.
 table = (name : #Syntax, columns : #Syntax, key : #Syntax = `"") -> #Syntax {
-	members = syntax.fields(syntax.unbraced(columns))
-	names = arrays.map(members, (member : (String, #Syntax)) -> String { member.0 })
+	members = named_fields(columns, "@orm.table", "(title = schema.string)")
 	numbered = key.1
 	@if(
-		key.0 == "String"
-			&& not(arrays.contains(names, numbered))
-			&& not(arrays.exists(arrays.of("all", "aliased"), (taken : String) -> Bool { arrays.contains(names, taken) || numbered == taken })),
-		expanded(name, members, numbered),
-		panic("'@orm.table' takes a name, a set such as '(title = schema.string)', and 'key' as text. A column cannot be the key, or be named 'all' or 'aliased'."),
+		key.0 == "String" && numbered != "all" && numbered != "aliased"
+			&& not(arrays.exists(members, (member : (String, #Syntax)) -> Bool { member.0 == numbered })),
+		(),
+		panic("@orm.table: 'key' is the name of a further column, as text."),
+	)
+	keyed = @if(numbered == "", members, arrays.append(arrays.of((numbered, `{ data.int })), members))
+	under(name, keyed, (known_as : #Syntax) -> #Syntax {
+		row = data.of(syntax.labeled(keyed))
+		new = data.of(syntax.labeled(members))
+		syntax.call(`define, arrays.of(known_as, name, syntax.text(numbered), row, new))
+	})
+}
+
+// '@orm.fields(columns)' is a selection of a record, such as '(title = books.title, written = orm.count_all())'.
+fields = (columns : #Syntax) -> #Syntax {
+	members = named_fields(columns, "@orm.fields", "(title = books.title)")
+	syntax.call(`record, arrays.of(data.of(syntax.labeled(schemas_of(members))), fragments_of(members)))
+}
+
+// '@orm.subquery(name, query, columns)' is a table of what a query selects, with 'all', the columns, and 'aliased' as
+// those of 'table':
+//
+//     busy = @orm.subquery("busy", orm.from(books.all) |> orm.group_by(books.author), (
+//         author = books.author,
+//         books  = orm.count_all(),
+//     ))
+//     orm.from(authors.all) |> orm.join(busy.all, orm.same(busy.author, authors.id)) |> orm.where(orm.gt(busy.books, 9))
+subquery = (name : #Syntax, query : #Syntax, columns : #Syntax) -> #Syntax {
+	members = named_fields(columns, "@orm.subquery", "(author = books.author)")
+	schemas = schemas_of(members)
+	under(name, schemas, (known_as : #Syntax) -> #Syntax {
+		syntax.call(`derived, arrays.of(known_as, name, query, data.of(syntax.labeled(schemas)), fragments_of(members)))
+	})
+}
+
+named_fields = (columns : #Syntax, macro : String, example : String) -> Array[(String, #Syntax)] {
+	members = syntax.fields(syntax.unbraced(columns))
+	@if(
+		arrays.exists(members, (member : (String, #Syntax)) -> Bool { member.0 == "all" || member.0 == "aliased" }),
+		panic(macro <> ": a column cannot be named 'all' or 'aliased'. Write the others as in '" <> example <> "'."),
+		members,
 	)
 }
 
-expanded = (name : #Syntax, members : Array[(String, #Syntax)], key : String) -> #Syntax {
-	keyed = @if(key == "", members, arrays.append(arrays.of((key, `{ data.int })), members))
-	row = data.of(syntax.labeled(keyed))
-	new = data.of(syntax.labeled(members))
+schemas_of = (members : Array[(String, #Syntax)]) -> Array[(String, #Syntax)] {
+	arrays.map(members, (member : (String, #Syntax)) -> (String, #Syntax) {
+		given = member.1
+		(member.0, `{ { ~given }.schema })
+	})
+}
+
+fragments_of = (members : Array[(String, #Syntax)]) -> #Syntax {
+	syntax.call(`{ arrays.of }, arrays.map(members, (member : (String, #Syntax)) -> #Syntax {
+		label = syntax.text(member.0)
+		given = member.1
+		`{ (~label, { ~given }.sql) }
+	}))
+}
+
+// The set of a table and its columns, and the function 'aliased', which makes that set for another name.
+under = (name : #Syntax, members : Array[(String, #Syntax)], all : (#Syntax) -> #Syntax) -> #Syntax {
 	known_as = syntax.fresh("known_as")
-	columns = arrays.map(keyed, (member : (String, #Syntax)) -> (String, #Syntax) {
+	columns = arrays.map(members, (member : (String, #Syntax)) -> (String, #Syntax) {
 		(member.0, syntax.call(`column, arrays.of(known_as, name, syntax.text(member.0), member.1)))
 	})
-	all = syntax.call(`define, arrays.of(known_as, name, syntax.text(key), row, new))
-	body = syntax.labeled(arrays.append(arrays.of(("all", all)), columns))
+	body = syntax.labeled(arrays.append(arrays.of(("all", all(known_as))), columns))
 	made = syntax.function(arrays.of((arrays.of(known_as), body)))
 	`{
-		under = (given : String) { given |> ~made }
-		(..under(~name), aliased = under)
+		called = (given : String) { given |> ~made }
+		(..called(~name), aliased = called)
 	}
 }
 
 // A table: 'R' is a row as it is read, and 'N' is a new one, without the key that the database numbers. 'name' is what a
-// query calls it, and 'stored' what the database does.
+// query calls it, and 'stored' what the database does. 'commons' has the subqueries that it consists of.
 #Table = [R, N](
 	name    = String,
 	stored  = String,
@@ -136,10 +230,20 @@ expanded = (name : #Syntax, members : Array[(String, #Syntax)], key : String) ->
 	columns = Array[(String, data.Shape)],
 	row     = data.#Schema[R],
 	new     = data.#Schema[N],
+	commons = Array[(String, #Fragment)],
 )
 
+// SQL with the values of its parameters, which are written '?'.
+#Fragment = (text = String, values = Array[Value])
+
 // A column of a table, of values that its schema describes.
-#Column = [A](table = String, stored = String, name = String, schema = data.#Schema[A])
+#Column = [A](sql = #Fragment, schema = data.#Schema[A], stored = String, name = String)
+
+// What the database computes, and the schema that reads it. A condition is an expression of 'Bool'.
+#Expression = [A](sql = #Fragment, schema = data.#Schema[A])
+
+// What stands for a value of each row, or of each group of rows.
+Operand = [A] #Column[A] | #Expression[A]
 
 define = [R, N](
 	name   : String,
@@ -148,11 +252,30 @@ define = [R, N](
 	row    : data.#Schema[R],
 	new    : data.#Schema[N],
 ) -> #Table[R, N] {
-	#Table(name = name, stored = stored, key = key, columns = members_of(row.shape), row = row, new = new)
+	#Table(
+		name    = name,
+		stored  = stored,
+		key     = key,
+		columns = members_of(row.shape),
+		row     = row,
+		new     = new,
+		commons = arrays.of(),
+	)
 }
 
 column = [A](table : String, stored : String, name : String, schema : data.#Schema[A]) -> #Column[A] {
-	#Column(table = table, stored = stored, name = name, schema = schema)
+	#Column(sql = plain(reference(table, name)), schema = schema, stored = stored, name = name)
+}
+
+derived = [A, R](
+	name    : String,
+	stored  : String,
+	query   : #Query[A],
+	row     : data.#Schema[R],
+	columns : Array[(String, #Fragment)],
+) -> #Table[R, R] {
+	made = body_of(select(query, record(row, columns)), arrays.map(columns, (column : (String, #Fragment)) -> String { column.0 }))
+	#Table(..define(name, stored, "", row, row), commons = merged(query.commons, arrays.of((stored, made))))
 }
 
 members_of = (shape : data.Shape) -> Array[(String, data.Shape)] {
@@ -162,107 +285,214 @@ members_of = (shape : data.Shape) -> Array[(String, data.Shape)] {
 	 & (_) -> Array[(String, data.Shape)] { panic("orm: the rows of a table are records.") }
 }
 
-// ---- Conditions and orders ----
+// ---- Expressions ----
 
-// A condition in SQL, with the values of its parameters.
-#Condition = (text = String, values = Array[Value])
+// An expression that is written in SQL, for what the functions cannot say. Each '?' takes the next of the parts: a value,
+// or the 'sql' of a column or of another expression:
+//
+//     orm.expression(schema.int, "? % ?", books.year.sql, 100)
+expression = [A](schema : data.#Schema[A], text : String, ..parts : Value | #Fragment) -> #Expression[A] {
+	pieces = strings.split(text, "?")
+	given = arrays.of(..parts)
+	@if(
+		arrays.length(pieces) != arrays.length(given) + 1,
+		panic(
+			"orm.expression: the text has " <> show(arrays.length(pieces) - 1) <> " times '?', but there are "
+				<> show(arrays.length(given)) <> " values.",
+		),
+		(),
+	)
+	rest = arrays.map_indexed(given, (index : Int, part : Value | #Fragment) -> #Fragment {
+		made = part |> (found : #Fragment) -> #Fragment { found } & (value) -> #Fragment { parameter(value) }
+		joined(made, plain(arrays.at(pieces, index + 1)))
+	})
+	#Expression(sql = glued(arrays.append(arrays.of(plain(arrays.at(pieces, 0))), rest), ""), schema = schema)
+}
 
 // The column is equal to the value. '#None' is equal to '#None', as in i.
-eq = [A](column : #Column[A], value : A) -> #Condition { compared(column, "is", value) }
+eq = [A](left : Operand[A], value : A) -> #Expression[Bool] {
+	is_nothing(left.schema, value)
+	|> (#True()) { truth(joined(left.sql, plain(" is null"))) }
+	 & (#False()) { compared(left, " = ", value) }
+}
 
-// The column is not equal to the value.
-ne = [A](column : #Column[A], value : A) -> #Condition { compared(column, "is not", value) }
+// The column is not equal to the value. '#None' is not equal to a value, as in i.
+ne = [A](left : Operand[A], value : A) -> #Expression[Bool] {
+	is_nothing(left.schema, value)
+	|> (#True()) { truth(joined(left.sql, plain(" is not null"))) }
+	 & (#False()) {
+		differs = compared(left, " <> ", value)
+		@if(can_be_null(left.schema.shape), any_of(differs, truth(joined(left.sql, plain(" is null")))), differs)
+	 }
+}
 
 // The column is less than the value.
-lt = [A](column : #Column[A], value : A) -> #Condition { compared(column, "<", value) }
+lt = [A](left : Operand[A], value : A) -> #Expression[Bool] { compared(left, " < ", value) }
 
 // The column is less than the value, or equal to it.
-le = [A](column : #Column[A], value : A) -> #Condition { compared(column, "<=", value) }
+le = [A](left : Operand[A], value : A) -> #Expression[Bool] { compared(left, " <= ", value) }
 
 // The column is greater than the value.
-gt = [A](column : #Column[A], value : A) -> #Condition { compared(column, ">", value) }
+gt = [A](left : Operand[A], value : A) -> #Expression[Bool] { compared(left, " > ", value) }
 
 // The column is greater than the value, or equal to it.
-ge = [A](column : #Column[A], value : A) -> #Condition { compared(column, ">=", value) }
+ge = [A](left : Operand[A], value : A) -> #Expression[Bool] { compared(left, " >= ", value) }
 
-// The text of the column matches a pattern, in which '%' is any text and '_' any character. Case is ignored for the
-// letters of ASCII.
-like = (column : #Column[String] | #Column[Option[String]], pattern : String) -> #Condition {
-	#Condition(text = reference(column.table, column.name) <> " like ?", values = arrays.of(pattern))
+// The text of the column matches a pattern, in which '%' is any text and '_' any character. The database decides whether
+// case matters: it does in PostgreSQL, and does not for the letters of ASCII in SQLite.
+like = (left : Operand[String] | Operand[Option[String]], pattern : String) -> #Expression[Bool] {
+	truth(glued(arrays.of(left.sql, parameter(pattern)), " like "))
 }
 
-// The column is one of the values. Nothing is one of none.
-among = [A](column : #Column[A], values : Array[A]) -> #Condition {
-	@if(
-		arrays.is_empty(values),
-		#Condition(text = "0", values = arrays.of()),
-		#Condition(
-			text   = reference(column.table, column.name) <> " in (" <> marks(arrays.length(values)) <> ")",
-			values = arrays.map(values, (value : A) -> Value { encoded(column.schema, value) }),
-		),
-	)
+// The column is one of the values, or of those that a query selects. Nothing is one of none.
+among = [A](left : Operand[A], values : Array[A] | #Query[A]) -> #Expression[Bool] {
+	inside = values
+		|> (query : #Query[A]) -> #Fragment { statement(query) }
+		 & (items) -> #Fragment {
+			glued(arrays.map(items, (item : A) -> #Fragment { parameter(encoded(left.schema, item)) }), ", ")
+		 }
+	@if(inside.text == "", truth(plain("1 = 0")), truth(glued(arrays.of(left.sql, plain(" in ("), inside, plain(")")), "")))
 }
 
-// Two columns are equal, as in the condition of a join.
-same = [A](left : #Column[A], right : #Column[A]) -> #Condition {
-	#Condition(text = reference(left.table, left.name) <> " = " <> reference(right.table, right.name), values = arrays.of())
+// Two columns are equal, as in the condition of a join. NULL is equal to nothing here, not even to itself.
+same = [A](left : Operand[A], right : Operand[A]) -> #Expression[Bool] {
+	truth(glued(arrays.of(left.sql, right.sql), " = "))
+}
+
+// The query has a row. Its conditions can mention the columns of the query around it.
+exists = [A](query : #Query[A]) -> #Expression[Bool] {
+	truth(glued(arrays.of(plain("exists ("), statement(query), plain(")")), ""))
 }
 
 // Every condition holds.
-all_of = (..conditions : #Condition) -> #Condition { combined(arrays.of(..conditions), " and ", "1") }
+all_of = (..conditions : Operand[Bool]) -> #Expression[Bool] { combined(arrays.of(..conditions), " and ", "1 = 1") }
 
 // At least one condition holds.
-any_of = (..conditions : #Condition) -> #Condition { combined(arrays.of(..conditions), " or ", "0") }
+any_of = (..conditions : Operand[Bool]) -> #Expression[Bool] { combined(arrays.of(..conditions), " or ", "1 = 0") }
 
 // The condition does not hold.
-negate = (given : #Condition) -> #Condition { #Condition(text = "not (" <> given.text <> ")", values = given.values) }
+negate = (given : Operand[Bool]) -> #Expression[Bool] { truth(glued(arrays.of(plain("not ("), given.sql, plain(")")), "")) }
 
-// A condition written in SQL, with its values, for what the others cannot say.
-condition = (text : String, ..values : Value) -> #Condition { #Condition(text = text, values = arrays.of(..values)) }
-
-combined = (conditions : Array[#Condition], joint : String, none : String) -> #Condition {
-	@if(
-		arrays.is_empty(conditions),
-		#Condition(text = none, values = arrays.of()),
-		#Condition(
-			text   = arrays.map(conditions, (each : #Condition) -> String { "(" <> each.text <> ")" }) |> strings.join(joint),
-			values = arrays.flat_map(conditions, (each : #Condition) -> Array[Value] { each.values }),
-		),
-	)
+combined = (conditions : Array[Operand[Bool]], joint : String, none : String) -> #Expression[Bool] {
+	truth(@if(arrays.is_empty(conditions), plain(none), together_as(arrays.map(conditions, (each : Operand[Bool]) { each.sql }), joint)))
 }
 
-compared = [A](column : #Column[A], operator : String, value : A) -> #Condition {
-	#Condition(
-		text   = reference(column.table, column.name) <> " " <> operator <> " ?",
-		values = arrays.of(encoded(column.schema, value)),
-	)
+together_as = (conditions : Array[#Fragment], joint : String) -> #Fragment {
+	glued(arrays.map(conditions, (each : #Fragment) -> #Fragment { glued(arrays.of(plain("("), each, plain(")")), "") }), joint)
 }
 
-// The order of the rows by a column.
-#Order = (text = String)
+compared = [A](left : Operand[A], operator : String, value : A) -> #Expression[Bool] {
+	truth(glued(arrays.of(left.sql, parameter(encoded(left.schema, value))), operator))
+}
 
-// Lowest first.
-asc = [A](column : #Column[A]) -> #Order { #Order(text = reference(column.table, column.name) <> " asc") }
+truth = (sql : #Fragment) -> #Expression[Bool] { #Expression(sql = sql, schema = data.bool) }
+
+is_nothing = [A](schema : data.#Schema[A], value : A) -> Bool {
+	encoded(schema, value) |> (_ : #Null) { #True() } & (_) { #False() }
+}
+
+can_be_null = (shape : data.Shape) -> Bool {
+	shape
+	|> (_ : data.#Nullable | data.#Anything) { #True() }
+	 & (data.#Noted(inner, _)) { can_be_null(inner) }
+	 & (data.#Named(_, _, inner)) { can_be_null(inner) }
+	 & (data.#Lazy(make)) { can_be_null(make()) }
+	 & (_) { #False() }
+}
+
+// A column that can be empty, as one of values, for comparing it with a column that cannot. An empty one is equal to none
+// of them, so it is for rows in which the column has a value.
+some = [A](given : Operand[Option[A]]) -> #Expression[A] {
+	schema = given.schema
+	#Expression(sql = given.sql, schema = data.#Schema(
+		shape = filled(schema.shape),
+		read = (document : Json, path : String) {
+			schema.read(document, path)
+			|> (#Ok(#Some(value))) { #Ok(value) }
+			 & (#Ok(#None())) { #Error(arrays.of(data.#Issue(path = path, message = "Expected a value, but found null."))) }
+			 & (#Error(issues)) { #Error(issues) }
+		},
+		write = (value : A) -> Json { schema.write(#Some(value)) },
+	))
+}
+
+filled = (shape : data.Shape) -> data.Shape {
+	shape
+	|> (data.#Nullable(inner)) -> data.Shape { inner }
+	 & (data.#Noted(inner, _)) -> data.Shape { filled(inner) }
+	 & (data.#Named(_, _, inner)) -> data.Shape { filled(inner) }
+	 & (data.#Lazy(make)) -> data.Shape { filled(make()) }
+	 & (_) -> data.Shape { shape }
+}
+
+// The value, or another one where there is none.
+otherwise = [A](given : Operand[Option[A]], value : A) -> #Expression[A] {
+	present = some(given)
+	made = glued(arrays.of(plain("coalesce("), given.sql, plain(", "), parameter(encoded(present.schema, value)), plain(")")), "")
+	#Expression(sql = made, schema = present.schema)
+}
+
+// The number of rows in each group, or in all.
+count_all = () -> #Expression[Int] { #Expression(sql = plain("count(*)"), schema = data.int) }
+
+// The number of rows in which the column has a value, or of the different values that it has.
+count_of = [A](given : Operand[A], is_distinct : Bool = #False()) -> #Expression[Int] {
+	#Expression(sql = called(@if(is_distinct, "count(distinct ", "count("), given.sql), schema = data.int)
+}
+
+// The sum of a column, or '#None' if there are no values. That of a column that can be empty is
+// 'orm.sum(orm.some(column))', as with the next two.
+sum = (given : Operand[Int]) -> #Expression[Option[Int]] { aggregate("sum(", given.sql, data.int) }
+
+// The sum of a column of fractions, or '#None' if there are no values.
+sum_float = (given : Operand[Float]) -> #Expression[Option[Float]] { aggregate("sum(", given.sql, data.float) }
+
+// The average of a column, or '#None' if there are no values.
+average = (given : Operand[Int] | Operand[Float]) -> #Expression[Option[Float]] { aggregate("avg(", given.sql, data.float) }
+
+// The least value of a column, or '#None' if there is none.
+min = [A](given : Operand[A]) -> #Expression[Option[A]] { aggregate("min(", given.sql, given.schema) }
+
+// The greatest value of a column, or '#None' if there is none.
+max = [A](given : Operand[A]) -> #Expression[Option[A]] { aggregate("max(", given.sql, given.schema) }
+
+aggregate = [A](name : String, given : #Fragment, schema : data.#Schema[A]) -> #Expression[Option[A]] {
+	#Expression(sql = called(name, given), schema = data.optional(schema))
+}
+
+called = (name : String, given : #Fragment) -> #Fragment { glued(arrays.of(plain(name), given, plain(")")), "") }
+
+// The order of the rows by an expression. 'direction' is " asc" or " desc".
+#Order = (sql = #Fragment, direction = String)
+
+// Lowest first. The database decides whether NULL is the lowest or the highest: the highest in PostgreSQL, and the
+// lowest in the others.
+asc = [A](given : Operand[A]) -> #Order { #Order(sql = given.sql, direction = " asc") }
 
 // Highest first.
-desc = [A](column : #Column[A]) -> #Order { #Order(text = reference(column.table, column.name) <> " desc") }
+desc = [A](given : Operand[A]) -> #Order { #Order(sql = given.sql, direction = " desc") }
 
 // ---- Queries ----
 
 // What a query takes from each row, and how that is read from the values of its columns.
-#Selection = [A](columns = Array[String], read = (Array[Value]) <- (#Fail[SqlError]) -> A)
+#Selection = [A](columns = Array[#Fragment], read = (Array[Value]) <- (#Fail[SqlError]) -> A)
 
-// A query whose rows are values of 'A'. The functions below refine it, and 'all', 'first', 'count', 'update', and
+// A query whose rows are values of 'A'. The functions below refine it, and 'all', 'first', 'count', 'each', 'update', and
 // 'delete' run it.
 #Query = [A](
-	selection  = #Selection[A],
-	source     = String,
-	joins      = Array[String],
-	bound_by   = Array[Value],
-	conditions = Array[#Condition],
+	selection = #Selection[A],
+	// The tables, or the statement if the query is a combination of others.
+	source     = #Fragment,
+	commons    = Array[(String, #Fragment)],
+	conditions = Array[#Fragment],
+	groups     = Array[#Fragment],
+	having     = Array[#Fragment],
 	orders     = Array[#Order],
 	most       = Int,
 	skipped    = Int,
+	lock       = String,
+	distinct   = Bool,
+	kind       = "table" | "tables" | "combination",
 )
 
 // Every row of a table.
@@ -270,98 +500,161 @@ from = [R, N](table : #Table[R, N]) -> #Query[R] {
 	#Query(
 		selection  = whole(table),
 		source     = sourced(table),
-		joins      = arrays.of(),
-		bound_by   = arrays.of(),
+		commons    = table.commons,
 		conditions = arrays.of(),
+		groups     = arrays.of(),
+		having     = arrays.of(),
 		orders     = arrays.of(),
 		most       = -1,
 		skipped    = 0,
+		lock       = "",
+		distinct   = #False(),
+		kind       = "table",
 	)
 }
 
 // Only the rows for which the condition also holds.
-where = [A](query : #Query[A], given : #Condition) -> #Query[A] {
-	#Query(
-		selection  = query.selection,
-		source     = query.source,
-		joins      = query.joins,
-		bound_by   = query.bound_by,
-		conditions = arrays.append(query.conditions, arrays.of(given)),
-		orders     = query.orders,
-		most       = query.most,
-		skipped    = query.skipped,
-	)
+where = [A](query : #Query[A], given : Operand[Bool]) -> #Query[A] {
+	#Query(..single(query, "where"), conditions = arrays.append(query.conditions, arrays.of(given.sql)))
 }
+
+// One row for each value of the expression. If the query is grouped already, one for each combination of values. What it
+// selects is computed for each group.
+group_by = [A, B](query : #Query[A], by : Operand[B]) -> #Query[A] {
+	#Query(..single(query, "group_by"), groups = arrays.append(query.groups, arrays.of(by.sql)))
+}
+
+// Only the groups for which the condition also holds, such as 'orm.gt(orm.count_all(), 1)'.
+having = [A](query : #Query[A], given : Operand[Bool]) -> #Query[A] {
+	#Query(..single(query, "having"), having = arrays.append(query.having, arrays.of(given.sql)))
+}
+
+// Without the rows that are equal to another one in all that the query selects.
+distinct = [A](query : #Query[A]) -> #Query[A] { #Query(..single(query, "distinct"), distinct = #True()) }
 
 // Sorted by these orders, after those that the query has already.
 order_by = [A](query : #Query[A], ..orders : #Order) -> #Query[A] {
-	#Query(
-		selection  = query.selection,
-		source     = query.source,
-		joins      = query.joins,
-		bound_by   = query.bound_by,
-		conditions = query.conditions,
-		orders     = arrays.append(query.orders, arrays.of(..orders)),
-		most       = query.most,
-		skipped    = query.skipped,
-	)
+	#Query(..query, orders = arrays.append(query.orders, arrays.of(..orders)))
 }
 
 // At most this many rows.
-limit = [A](query : #Query[A], count : Int) -> #Query[A] { window(query, math.max(0, count), query.skipped) }
+limit = [A](query : #Query[A], count : Int) -> #Query[A] { #Query(..query, most = math.max(0, count)) }
 
 // Without the first rows.
-offset = [A](query : #Query[A], count : Int) -> #Query[A] { window(query, query.most, math.max(0, count)) }
+offset = [A](query : #Query[A], count : Int) -> #Query[A] { #Query(..query, skipped = math.max(0, count)) }
 
-window = [A](query : #Query[A], most : Int, skipped : Int) -> #Query[A] {
-	#Query(
-		selection  = query.selection,
-		source     = query.source,
-		joins      = query.joins,
-		bound_by   = query.bound_by,
-		conditions = query.conditions,
-		orders     = query.orders,
-		most       = most,
-		skipped    = skipped,
-	)
+// Locks the rows until the transaction ends: with "update" against every other, or with "share" only against changes. If
+// another transaction has a row, the query waits for it, skips the row, or fails with '#Busy'. This is how workers share
+// a table of jobs. SQLite has no such locks, because one transaction writes at a time.
+locked = [A](
+	query    : #Query[A],
+	strength : "update" | "share" = "update",
+	others   : "wait" | "skip" | "fail" = "wait",
+) -> #Query[A] {
+	#Query(..query, lock = " for " <> strength <> { others |> ("skip") { " skip locked" } & ("fail") { " nowait" } & (_) { "" } })
 }
 
 // Each row of the query with each row of the table for which the condition holds.
-join = [A, R, N](query : #Query[A], table : #Table[R, N], on : #Condition) -> #Query[(A, R)] {
-	joined(query, table, on, "join", pair(query.selection, whole(table)))
+join = [A, R, N](query : #Query[A], table : #Table[R, N], on : Operand[Bool]) -> #Query[(A, R)] {
+	with_table(query, table, on, " join ", pair(query.selection, whole(table)))
 }
 
 // As 'join', but a row of the query for which there is no row of the table is kept, with '#None'. A selection of single
 // columns of the table takes them with 'optional', since they are NULL in such a row.
-left_join = [A, R, N](query : #Query[A], table : #Table[R, N], on : #Condition) -> #Query[(A, Option[R])] {
-	joined(query, table, on, "left join", pair(query.selection, optional(whole(table))))
+left_join = [A, R, N](query : #Query[A], table : #Table[R, N], on : Operand[Bool]) -> #Query[(A, Option[R])] {
+	with_table(query, table, on, " left join ", pair(query.selection, optional(whole(table))))
 }
 
-joined = [A, B, R, N](
+with_table = [A, B, R, N](
 	query     : #Query[A],
 	table     : #Table[R, N],
-	on        : #Condition,
+	on        : Operand[Bool],
 	kind      : String,
 	selection : #Selection[B],
 ) -> #Query[B] {
 	#Query(
-		selection  = selection,
-		source     = query.source,
-		joins      = arrays.append(query.joins, arrays.of(kind <> " " <> sourced(table) <> " on " <> on.text)),
-		bound_by   = arrays.append(query.bound_by, on.values),
-		conditions = query.conditions,
-		orders     = query.orders,
-		most       = query.most,
-		skipped    = query.skipped,
+		..single(query, "join"),
+		selection = selection,
+		source    = glued(arrays.of(query.source, plain(kind), sourced(table), plain(" on "), on.sql), ""),
+		commons   = merged(query.commons, table.commons),
+		kind      = "tables",
+	)
+}
+
+// The rows of either query, without those that are equal to another one. The result can be sorted by what the first query
+// selects, and limited. For more, make it a 'subquery'.
+union = [A](first : #Query[A], second : #Query[A]) -> #Query[A] { combination(first, " union ", second) }
+
+// The rows of either query, one after the other.
+union_all = [A](first : #Query[A], second : #Query[A]) -> #Query[A] { combination(first, " union all ", second) }
+
+// The rows that both queries have, each once.
+intersect = [A](first : #Query[A], second : #Query[A]) -> #Query[A] { combination(first, " intersect ", second) }
+
+// The rows of the first query that the second one does not have, each once.
+except = [A](first : #Query[A], second : #Query[A]) -> #Query[A] { combination(first, " except ", second) }
+
+combination = [A](first : #Query[A], word : String, second : #Query[A]) -> #Query[A] {
+	#Query(
+		selection  = first.selection,
+		source     = glued(arrays.of(side(first), side(second)), word),
+		commons    = merged(first.commons, second.commons),
+		conditions = arrays.of(),
+		groups     = arrays.of(),
+		having     = arrays.of(),
+		orders     = arrays.of(),
+		most       = -1,
+		skipped    = 0,
+		lock       = "",
+		distinct   = #False(),
+		kind       = "combination",
+	)
+}
+
+// A query as a part of a combination. SQLite allows an order, a limit, and another combination only in a subquery.
+side = [A](query : #Query[A]) -> #Fragment {
+	body = body_of(query, positions(query))
+	@if(
+		query.kind == "combination" || not(arrays.is_empty(query.orders)) || query.most >= 0 || query.skipped > 0,
+		glued(arrays.of(plain("select * from ("), body, plain(") as \"side\"")), ""),
+		body,
+	)
+}
+
+// The rows of a combination are not those of a table any more.
+single = [A](query : #Query[A], operation : String) -> #Query[A] {
+	@if(
+		query.kind == "combination",
+		panic("orm." <> operation <> ": the query combines others. Use it through '@orm.subquery'."),
+		query,
 	)
 }
 
 // One column, to select.
-only = [A](column : #Column[A]) -> #Selection[A] {
+only = [A](given : Operand[A]) -> #Selection[A] {
 	#Selection(
-		columns = arrays.of(reference(column.table, column.name)),
+		columns = arrays.of(given.sql),
 		read = (values : Array[Value]) -> A {
-			checked(column.schema, sql.to_json(arrays.at(values, 0), column.schema.shape))
+			checked(given.schema, sql.to_json(arrays.at(values, 0), given.schema.shape))
+		},
+	)
+}
+
+// Every column of a table.
+whole = [R, N](table : #Table[R, N]) -> #Selection[R] {
+	record(table.row, arrays.map(table.columns, (member : (String, data.Shape)) -> (String, #Fragment) {
+		(member.0, plain(reference(table.name, member.0)))
+	}))
+}
+
+record = [R](row : data.#Schema[R], columns : Array[(String, #Fragment)]) -> #Selection[R] {
+	members = members_of(row.shape)
+	#Selection(
+		columns = arrays.map(columns, (column : (String, #Fragment)) -> #Fragment { column.1 }),
+		read = (values : Array[Value]) -> R {
+			checked(row, maps.of_array(arrays.map_indexed(members, (index : Int, member : (String, data.Shape)) -> (String, Json) {
+				(member.0, sql.to_json(arrays.at(values, index), member.1))
+			})))
 		},
 	)
 }
@@ -373,35 +666,6 @@ pair = [A, B](first : #Selection[A], second : #Selection[B]) -> #Selection[(A, B
 		columns = arrays.append(first.columns, second.columns),
 		read = (values : Array[Value]) -> (A, B) {
 			(first.read(arrays.take(values, before)), second.read(arrays.skip(values, before)))
-		},
-	)
-}
-
-// The same rows, but of each only what the selection takes.
-select = [A, B](query : #Query[A], selection : #Selection[B]) -> #Query[B] {
-	#Query(
-		selection  = selection,
-		source     = query.source,
-		joins      = query.joins,
-		bound_by   = query.bound_by,
-		conditions = query.conditions,
-		orders     = query.orders,
-		most       = query.most,
-		skipped    = query.skipped,
-	)
-}
-
-// Every column of a table.
-whole = [R, N](table : #Table[R, N]) -> #Selection[R] {
-	#Selection(
-		columns = arrays.map(table.columns, (member : (String, data.Shape)) -> String {
-			reference(table.name, member.0)
-		}),
-		read = (values : Array[Value]) -> R {
-			members = arrays.map_indexed(table.columns, (index : Int, member : (String, data.Shape)) -> (String, Json) {
-				(member.0, sql.to_json(arrays.at(values, index), member.1))
-			})
-			checked(table.row, maps.of_array(members))
 		},
 	)
 }
@@ -418,171 +682,405 @@ optional = [A](selection : #Selection[A]) -> #Selection[Option[A]] {
 	)
 }
 
+// The same rows, but of each only what the selection takes.
+select = [A, B](query : #Query[A], selection : #Selection[B]) -> #Query[B] {
+	#Query(..single(query, "select"), selection = selection)
+}
+
 // The rows of the query.
-all = [A](query : #Query[A]) <- (db : #Sql) -> Array[A] {
-	(text, values) = selected(query)
-	arrays.map(db.run(text, values).rows, (found : Array[Value]) -> A { query.selection.read(found) })
+all = [A](query : #Query[A]) -> Array[A] {
+	arrays.map(answered(statement(query)).rows, (found : Array[Value]) -> A { query.selection.read(found) })
 }
 
 // The first row of the query, if there is one.
 first = [A](query : #Query[A]) -> Option[A] {
-	arrays.get(all(window(query, @if(query.most == 0, 0, 1), query.skipped)), 0)
+	arrays.get(all(#Query(..query, most = @if(query.most == 0, 0, 1))), 0)
 }
 
 // The number of rows of the query.
-count = [A](query : #Query[A]) <- (db : #Sql) -> Int {
-	(text, values) = selected(query)
-	db.run("select count(*) from (" <> text <> ")", values).rows
-	|> (found : Array[Array[Value]]) -> Int {
-		arrays.at(arrays.at(found, 0), 0) |> (number : Int) -> Int { number } & (_) -> Int { 0 }
-	}
+count = [A](query : #Query[A]) -> Int {
+	inside = #Query(..query, orders = @if(query.most < 0 && query.skipped == 0, arrays.of(), query.orders))
+	counted = glued(
+		arrays.of(with_commons(query.commons), plain("select count(*) from ("), body_of(inside, positions(query)), plain(") as \"counted\"")),
+		"",
+	)
+	number_of(answered(counted))
 }
 
-selected = [A](query : #Query[A]) -> (String, Array[Value]) {
-	window = @if(
-		query.most < 0 && query.skipped == 0,
-		"",
-		" limit " <> show(query.most) <> " offset " <> show(query.skipped),
-	)
-	orders = @if(
-		arrays.is_empty(query.orders),
-		"",
-		" order by " <> strings.join(arrays.map(query.orders, (order : #Order) -> String { order.text }), ", "),
-	)
-	(filter, values) = filtered(query.conditions)
-	joins = arrays.fold(query.joins, "", (text : String, next : String) -> String { text <> " " <> next })
-	text = "select " <> strings.join(query.selection.columns, ", ") <> " from " <> query.source <> joins <> filter <> orders <> window
-	(text, arrays.append(query.bound_by, values))
+// Calls a function with each row of the query, and never holds more than some of them, however many there are. The
+// function has to use another connection for statements of its own, so it cannot run any in a transaction.
+each = [A, N](query : #Query[A], take : (A) <- (..N) -> ()) <- (db : #Sql) {
+	made = statement(query)
+	db.stream(made.text, made.values, (part : sql.#Answer) {
+		arrays.each(part.rows, (found : Array[Value]) { take(query.selection.read(found)) })
+	})
 }
 
-filtered = (conditions : Array[#Condition]) -> (String, Array[Value]) {
+// Each of the rows, such as authors, with the rows of a query that belong to it, such as their books: those in which the
+// column is its key. They have the order of the query. It takes one statement for every few thousand rows:
+//
+//     orm.with_many(orm.all(orm.from(authors.all)), (author) { author.id }, orm.from(books.all), books.author)
+with_many = [A, K, B, N](
+	rows   : Array[A],
+	key    : (A) <- (..N) -> K,
+	query  : #Query[B],
+	column : Operand[K],
+) -> Array[(A, Array[B])] {
+	keyed = arrays.map(rows, (row : A) -> (Value, A) { (encoded(column.schema, key(row)), row) })
+	found = arrays.chunks(arrays.distinct(arrays.map(keyed, (entry : (Value, A)) -> Value { entry.0 })), 5000)
+		|> arrays.flat_map((keys : Array[Value]) -> Array[(K, B)] {
+			inside = glued(arrays.map(keys, parameter), ", ")
+			query
+			|> where(truth(glued(arrays.of(column.sql, plain(" in ("), inside, plain(")")), "")))
+			|> select(pair(only(column), query.selection))
+			|> all
+		})
+	groups = maps.of_array(arrays.group_by(found, (each : (K, B)) -> Value { encoded(column.schema, each.0) }))
+	arrays.map(keyed, (entry : (Value, A)) -> (A, Array[B]) {
+		own = maps.get(groups, entry.0) |> (#Some(some)) { some } & (#None()) { arrays.of() }
+		(entry.1, arrays.map(own, (each : (K, B)) -> B { each.1 }))
+	})
+}
+
+// ---- Statements ----
+
+// The SQL of a query, to look at it, or to ask the database how it runs it.
+statement = [A](query : #Query[A]) -> #Fragment { joined(with_commons(query.commons), body_of(query, arrays.of())) }
+
+with_commons = (commons : Array[(String, #Fragment)]) -> #Fragment {
+	listed("with ", arrays.map(commons, (each : (String, #Fragment)) -> #Fragment {
+		glued(arrays.of(plain(quoted(each.0) <> " as ("), each.1, plain(")")), "")
+	}), " ")
+}
+
+// The statement without its subqueries. The names, if there are any, are those of the columns.
+body_of = [A](query : #Query[A], names : Array[String]) -> #Fragment {
+	columns = @if(
+		arrays.is_empty(names),
+		query.selection.columns,
+		arrays.map_indexed(query.selection.columns, (index : Int, column : #Fragment) -> #Fragment {
+			joined(column, plain(" as " <> quoted(arrays.at(names, index))))
+		}),
+	)
+	chosen = @if(
+		query.kind == "combination",
+		arrays.of(query.source),
+		arrays.of(
+			plain(@if(query.distinct, "select distinct ", "select ")),
+			glued(columns, ", "),
+			plain(" from "),
+			query.source,
+			filtered(" where ", query.conditions),
+			listed(" group by ", query.groups, ""),
+			filtered(" having ", query.having),
+		),
+	)
+	orders = arrays.map(query.orders, (order : #Order) -> #Fragment { joined(ordered(query, order), plain(order.direction)) })
+	window = @if(query.most < 0 && query.skipped == 0, "", " limit " <> show(@if(query.most < 0, 9223372036854775807, query.most)))
+		<> @if(query.skipped == 0, "", " offset " <> show(query.skipped))
+	glued(arrays.append(chosen, arrays.of(listed(" order by ", orders, ""), plain(window <> query.lock))), "")
+}
+
+// The rows of a combination have no table, so they are sorted by the position of a column.
+ordered = [A](query : #Query[A], order : #Order) -> #Fragment {
 	@if(
-		arrays.is_empty(conditions),
-		("", arrays.of()),
-		where_clause(combined(conditions, " and ", "1")),
+		query.kind != "combination",
+		order.sql,
+		{
+			arrays.find_index(query.selection.columns, (column : #Fragment) -> Bool { column == order.sql })
+			|> (#Some(index)) -> #Fragment { plain(show(index + 1)) }
+			 & (#None()) -> #Fragment {
+				panic("orm.order_by: a combination of queries is sorted by what they select, and not by '" <> order.sql.text <> "'.")
+			 }
+		},
 	)
 }
 
-where_clause = (given : #Condition) -> (String, Array[Value]) { (" where " <> given.text, given.values) }
+positions = [A](query : #Query[A]) -> Array[String] {
+	arrays.map_indexed(query.selection.columns, (index : Int, _ : #Fragment) -> String { "c" <> show(index) })
+}
+
+filtered = (word : String, conditions : Array[#Fragment]) -> #Fragment {
+	arrays.length(conditions)
+	|> (0) { plain("") }
+	 & (1) { joined(plain(word), arrays.at(conditions, 0)) }
+	 & (_) { joined(plain(word), together_as(conditions, " and ")) }
+}
+
+listed = (word : String, items : Array[#Fragment], after : String) -> #Fragment {
+	@if(arrays.is_empty(items), plain(""), glued(arrays.of(plain(word), glued(items, ", "), plain(after)), ""))
+}
+
+merged = (commons : Array[(String, #Fragment)], more : Array[(String, #Fragment)]) -> Array[(String, #Fragment)] {
+	arrays.append(commons, arrays.filter(more, (each : (String, #Fragment)) -> Bool {
+		arrays.find(commons, (known : (String, #Fragment)) -> Bool { known.0 == each.0 })
+		|> (#None()) { #True() }
+		 & (#Some(known)) {
+			known == each
+			|> (#True()) { #False() }
+			 & (#False()) { panic("orm: two subqueries are named '" <> each.0 <> "'.") }
+		 }
+	}))
+}
+
+answered = (made : #Fragment) <- (db : #Sql) -> sql.#Answer { db.run(made.text, made.values) }
+
+number_of = (answer : sql.#Answer) -> Int {
+	arrays.at(arrays.at(answer.rows, 0), 0) |> (number : Int) { number } & (_) { 0 }
+}
+
+plain = (text : String) -> #Fragment { #Fragment(text = text, values = arrays.of()) }
+
+parameter = (value : Value) -> #Fragment { #Fragment(text = "?", values = arrays.of(value)) }
+
+joined = (left : #Fragment, right : #Fragment) -> #Fragment {
+	#Fragment(text = left.text <> right.text, values = arrays.append(left.values, right.values))
+}
+
+glued = (parts : Array[#Fragment], separator : String) -> #Fragment {
+	#Fragment(
+		text   = strings.join(arrays.map(parts, (part : #Fragment) -> String { part.text }), separator),
+		values = arrays.flat_map(parts, (part : #Fragment) -> Array[Value] { part.values }),
+	)
+}
 
 // ---- Changes ----
 
-// Adds a row, and returns the number that the database gave its key.
+// Adds a row, and returns the number that the database gave its key, or 0 if the table has no key.
 insert = [R, N](table : #Table[R, N], value : N) <- (db : #Sql) -> Int {
-	members = members_of(table.new.shape)
-	document = table.new.write(value) |> (found : #Map[String, Json]) { found } & (_) { panic("orm: a new row is a record.") }
-	values = arrays.map(members, (member : (String, data.Shape)) -> Value {
-		sql.from_json(maps.get(document, member.0) |> (#Some(found)) { found } & (#None()) { #Null() }, member.1)
-	})
-	names = arrays.map(members, (member : (String, data.Shape)) -> String { quoted(member.0) }) |> strings.join(", ")
-	text = @if(
-		arrays.is_empty(members),
-		"insert into " <> quoted(table.stored) <> " default values",
-		"insert into " <> quoted(table.stored) <> " (" <> names <> ") values (" <> marks(arrays.length(members)) <> ")",
+	made = inserted(table, arrays.of(value))
+	@if(
+		table.key != "" && db.dialect.returning,
+		number_of(answered(joined(made, plain(" returning " <> quoted(table.key))))),
+		{
+			answer = answered(made)
+			@if(table.key == "", 0, answer.id)
+		},
 	)
-	db.run(text, values).id
+}
+
+// Adds a row, and returns it as the database has it, with its key. MySQL cannot do this.
+insert_returning = [R, N](table : #Table[R, N], value : N) -> R {
+	returned(inserted(table, arrays.of(value)), written_columns(table)) |> arrays.at(0)
 }
 
 // Adds several rows, all of them or none.
 insert_all = [R, N](table : #Table[R, N], values : Array[N]) <- (db : #Sql) {
-	db.transaction(() {
-		arrays.each(values, (value : N) {
-			_ = insert(table, value)
-			()
-		})
+	// SQLite takes at most 32,766 values in one statement, and the others 65,535.
+	size = math.max(1, math.min(1000, 30000 / math.max(1, arrays.length(members_of(table.new.shape)))))
+	add = (rows : Array[N]) {
+		_ = answered(inserted(table, rows))
+		()
+	}
+	arrays.length(values)
+	|> (0) { () }
+	 & (count) {
+		@if(count <= size, add(values), db.transaction(() { arrays.each(arrays.chunks(values, size), add) }))
+	 }
+}
+
+// Adds a row unless there is one already that has the same values in the columns of the constraint, which is 'unique' or
+// 'primary', and tells whether it did.
+insert_new = [R, N](table : #Table[R, N], value : N, by : #Constraint) <- (db : #Sql) -> Bool {
+	answered(joined(inserted(table, arrays.of(value)), plain(db.dialect.instead(arrays.map(by.columns, quoted), arrays.of())))).changed > 0
+}
+
+// Adds a row, or if there is one already that has the same values in the columns of the constraint, which is 'unique' or
+// 'primary', changes that one. Without 'changes', it takes over all the values. A change can use the value that the
+// column has, and the one that it was to receive:
+//
+//     one_per_isbn = orm.unique(stock.isbn)
+//     orm.upsert(stock.all, (isbn = "0141439580", copies = 3), one_per_isbn,
+//         orm.set_to(stock.copies, orm.expression(schema.int, "? + ?", stock.copies.sql, orm.proposed(stock.copies).sql)))
+upsert = [R, N](table : #Table[R, N], value : N, by : #Constraint, ..changes : #Change) <- (db : #Sql) {
+	given = arrays.of(..changes)
+	others = arrays.filter(names_of(table.new.shape), (name : String) -> Bool { not(arrays.contains(by.columns, name)) })
+	taken = arrays.map(@if(arrays.is_empty(others), by.columns, others), (name : String) -> #Change {
+		#Change(column = name, sql = plain(db.dialect.proposed(quoted(name))))
 	})
+	list = arrays.map(@if(arrays.is_empty(given), taken, given), assigned)
+	instead = db.dialect.instead(arrays.map(by.columns, quoted), arrays.map(list, (each : #Fragment) -> String { each.text }))
+	values = arrays.flat_map(list, (each : #Fragment) -> Array[Value] { each.values })
+	_ = answered(joined(inserted(table, arrays.of(value)), #Fragment(text = instead, values = values)))
+	()
+}
+
+// In a change of 'upsert', the value that the column would have received.
+proposed = [A](column : #Column[A]) <- (db : #Sql) -> #Expression[A] {
+	#Expression(sql = plain(db.dialect.proposed(quoted(column.name))), schema = column.schema)
+}
+
+inserted = [R, N](table : #Table[R, N], rows : Array[N]) -> #Fragment {
+	members = members_of(table.new.shape)
+	tuples = arrays.map(rows, (row : N) -> #Fragment {
+		document = table.new.write(row) |> (found : #Map[String, Json]) { found } & (_) { panic("orm: a new row is a record.") }
+		values = arrays.map(members, (member : (String, data.Shape)) -> #Fragment {
+			value = maps.get(document, member.0) |> (#Some(found)) { found } & (#None()) { #Null() }
+			parameter(sql.from_json(value, member.1))
+		})
+		listed("(", values, ")")
+	})
+	names = arrays.map(members, (member : (String, data.Shape)) -> #Fragment { plain(quoted(member.0)) })
+	// A row that is only its key has no values to write.
+	@if(
+		arrays.is_empty(members),
+		plain("insert into " <> quoted(table.stored) <> " default values"),
+		glued(arrays.of(plain("insert into " <> quoted(table.stored)), listed(" (", names, ") values "), glued(tuples, ", ")), ""),
+	)
 }
 
 // A new value for a column.
-#Change = (column = String, value = Value)
+#Change = (column = String, sql = #Fragment)
 
 // The change of a column to a value.
 set = [A](column : #Column[A], value : A) -> #Change {
-	#Change(column = column.name, value = encoded(column.schema, value))
+	#Change(column = column.name, sql = parameter(encoded(column.schema, value)))
 }
 
-// Changes the rows of the query, which takes a whole table and has no joins, and returns how many there were.
-update = [A](query : #Query[A], ..changes : #Change) <- (db : #Sql) -> Int {
+// The change of a column to what the database computes, such as 'orm.expression(schema.int, "? + 1", counter.total.sql)'.
+set_to = [A](column : #Column[A], value : Operand[A]) -> #Change { #Change(column = column.name, sql = value.sql) }
+
+assigned = (change : #Change) -> #Fragment { joined(plain(quoted(change.column) <> " = "), change.sql) }
+
+// Changes the rows of the query, which takes a whole table, and returns how many there were.
+update = [A](query : #Query[A], ..changes : #Change) -> Int {
 	list = arrays.of(..changes)
-	plain(query, "update")
-	(filter, values) = filtered(query.conditions)
-	assignments = arrays.map(list, (change : #Change) -> String { quoted(change.column) <> " = ?" }) |> strings.join(", ")
-	text = "update " <> query.source <> " set " <> assignments <> filter
-	@if(
-		arrays.is_empty(list),
-		0,
-		db.run(text, arrays.append(arrays.map(list, (change : #Change) -> Value { change.value }), values)).changed,
+	@if(arrays.is_empty(list), 0, answered(updated(query, list)).changed)
+}
+
+// Changes the rows of the query as 'update' does, and returns them as they are then. There must be a change. MySQL cannot
+// do this.
+update_returning = [A](query : #Query[A], ..changes : #Change) -> Array[A] {
+	returned(updated(query, arrays.of(..changes)), query.selection)
+}
+
+updated = [A](query : #Query[A], changes : Array[#Change]) -> #Fragment {
+	changed_table(query, "update")
+	glued(
+		arrays.of(
+			with_commons(query.commons),
+			plain("update "),
+			query.source,
+			plain(" set "),
+			glued(arrays.map(changes, assigned), ", "),
+			filtered(" where ", query.conditions),
+		),
+		"",
 	)
 }
 
-// Removes the rows of the query, which takes a whole table and has no joins, and returns how many there were.
-delete = [A](query : #Query[A]) <- (db : #Sql) -> Int {
-	plain(query, "delete")
-	(filter, values) = filtered(query.conditions)
-	db.run("delete from " <> query.source <> filter, values).changed
+// Removes the rows of the query, which takes a whole table, and returns how many there were.
+delete = [A](query : #Query[A]) -> Int { answered(deleted(query)).changed }
+
+// Removes the rows of the query as 'delete' does, and returns them. MySQL cannot do this.
+delete_returning = [A](query : #Query[A]) -> Array[A] { returned(deleted(query), query.selection) }
+
+deleted = [A](query : #Query[A]) -> #Fragment {
+	changed_table(query, "delete")
+	glued(arrays.of(with_commons(query.commons), plain("delete from "), query.source, filtered(" where ", query.conditions)), "")
 }
 
-plain = [A](query : #Query[A], operation : String) {
+changed_table = [A](query : #Query[A], operation : String) {
+	is_plain = arrays.is_empty(query.groups) && not(query.distinct) && query.lock == "" && query.most < 0 && query.skipped == 0
 	@if(
-		arrays.is_empty(query.joins) && query.most < 0 && query.skipped == 0,
+		query.kind == "table" && is_plain,
 		(),
-		panic("orm." <> operation <> ": the query cannot have joins, a limit, or an offset."),
+		panic("orm." <> operation <> ": the query cannot have joins, groups, 'distinct', a lock, a limit, or an offset."),
 	)
+}
+
+returned = [A](made : #Fragment, selection : #Selection[A]) -> Array[A] {
+	answer = answered(glued(arrays.of(made, plain(" returning "), glued(selection.columns, ", ")), ""))
+	arrays.map(answer.rows, (found : Array[Value]) -> A { selection.read(found) })
+}
+
+// Every column of a table that a statement calls as the database does.
+written_columns = [R, N](table : #Table[R, N]) -> #Selection[R] {
+	record(table.row, arrays.map(table.columns, (member : (String, data.Shape)) -> (String, #Fragment) {
+		(member.0, plain(quoted(member.0)))
+	}))
 }
 
 // ---- The definition of tables ----
 
-// What a table requires of a column beyond its type.
-#Constraint = (table = String, column = String, clause = String, separately = Bool)
+// What a table requires of its columns beyond their types. 'clause' follows the names of the columns.
+#Constraint = (
+	table   = String,
+	columns = Array[String],
+	kind    = "unique" | "primary key" | "foreign key" | "index",
+	clause  = String,
+)
 
 // No two rows have the same value.
-unique = [A](column : #Column[A]) -> #Constraint {
-	#Constraint(table = column.stored, column = column.name, clause = " unique", separately = #False())
-}
+unique = [A](column : #Column[A]) -> #Constraint { constraint(column.stored, column.name, "unique") }
+
+// The column identifies the row, in a table without a key that the database numbers.
+primary = [A](column : #Column[A]) -> #Constraint { constraint(column.stored, column.name, "primary key") }
 
 // The value is one of another column, which is a key or unique. 'removed' says what happens to the row when the one it
 // refers to is removed: "cascade" removes it too, and "set null" empties the column.
-references = [A](column : #Column[A] | #Column[Option[A]], target : #Column[A], removed : String = "") -> #Constraint {
+references = [A](
+	column  : #Column[A] | #Column[Option[A]],
+	target  : #Column[A],
+	removed : "" | "cascade" | "set null" = "",
+) -> #Constraint {
 	rule = @if(removed == "", "", " on delete " <> removed)
-	#Constraint(
-		table      = column.stored,
-		column     = column.name,
-		clause     = " references " <> quoted(target.stored) <> " (" <> quoted(target.name) <> ")" <> rule,
-		separately = #False(),
-	)
+	constraint(column.stored, column.name, "foreign key", " references " <> quoted(target.stored) <> " (" <> quoted(target.name) <> ")" <> rule)
 }
 
 // An index, which makes looking rows up by the column fast.
-index = [A](column : #Column[A]) -> #Constraint {
-	name = quoted(column.stored <> "_" <> column.name)
-	#Constraint(
-		table      = column.stored,
-		column     = column.name,
-		clause     = "create index if not exists " <> name <> " on " <> quoted(column.stored) <> " (" <> quoted(column.name) <> ")",
-		separately = #True(),
+index = [A](column : #Column[A]) -> #Constraint { constraint(column.stored, column.name, "index") }
+
+// 'unique', 'primary', or 'index' of one more column, such as 'orm.unique(seat.row) |> orm.together(seat.number)': the
+// two together have no value twice, or are looked up together.
+together = [A](given : #Constraint, column : #Column[A]) -> #Constraint {
+	@if(
+		given.kind == "foreign key" || given.table != column.stored,
+		panic("orm.together: '" <> column.stored <> "." <> column.name <> "' cannot be a part of this constraint."),
+		#Constraint(..given, columns = arrays.append(given.columns, arrays.of(column.name))),
 	)
 }
 
-// The SQL that creates the table and its indexes, if they are not there: a step for 'sql.migrate'.
-definition = [R, N](table : #Table[R, N], ..constraints : #Constraint) -> String {
+constraint = (
+	table  : String,
+	column : String,
+	kind   : "unique" | "primary key" | "foreign key" | "index",
+	clause : String = "",
+) -> #Constraint {
+	#Constraint(table = table, columns = arrays.of(column), kind = kind, clause = clause)
+}
+
+// The SQL that creates the table and its indexes, if they are not there, in the words of the database.
+definition = [R, N](table : #Table[R, N], ..constraints : #Constraint) <- (db : #Sql) -> String {
 	given = arrays.of(..constraints)
 	arrays.each(given, (each : #Constraint) {
 		@if(
 			each.table == table.stored,
 			(),
-			panic("orm: the constraint on '" <> each.table <> "." <> each.column <> "' is not of the table '" <> table.stored <> "'."),
+			panic("orm: the constraint on '" <> each.table <> "." <> arrays.at(each.columns, 0) <> "' is not of the table '" <> table.stored <> "'."),
 		)
 	})
 	columns = arrays.map(table.columns, (member : (String, data.Shape)) -> String {
-		kind = @if(member.0 == table.key, "integer primary key", declared(member.1))
-		clauses = arrays.filter(given, (each : #Constraint) -> Bool { each.column == member.0 && not(each.separately) })
-			|> arrays.map((each : #Constraint) -> String { each.clause })
-		quoted(member.0) <> " " <> kind <> strings.join(clauses, "")
+		quoted(member.0) <> " " <> @if(member.0 == table.key, db.dialect.key, declared(member.1))
 	})
-	indexes = arrays.filter(given, (each : #Constraint) -> Bool { each.separately })
-		|> arrays.map((each : #Constraint) -> String { "; " <> each.clause })
-	"create table if not exists " <> quoted(table.stored) <> " (" <> strings.join(columns, ", ") <> ")" <> strings.join(indexes, "")
+	(separate, inside) = arrays.partition(given, (each : #Constraint) -> Bool {
+		each.kind == "index" && not(db.dialect.declares_indexes)
+	})
+	rules = arrays.map(inside, (each : #Constraint) -> String {
+		each.kind <> @if(each.kind == "index", " " <> index_name(each), "") <> listed_names(each) <> each.clause
+	})
+	indexes = arrays.map(separate, (each : #Constraint) -> String {
+		"; create index if not exists " <> index_name(each) <> " on " <> quoted(table.stored) <> listed_names(each)
+	})
+	"create table if not exists " <> quoted(table.stored) <> " (" <> strings.join(arrays.append(columns, rules), ", ") <> ")"
+		<> strings.join(indexes, "")
 }
+
+index_name = (given : #Constraint) -> String {
+	quoted(strings.join(arrays.append(arrays.of(given.table), given.columns), "_"))
+}
+
+listed_names = (given : #Constraint) -> String { " (" <> strings.join(arrays.map(given.columns, quoted), ", ") <> ")" }
 
 // Creates the table and its indexes, if they are not there. A database that has data is changed by 'sql.migrate'.
 create = [R, N](table : #Table[R, N], ..constraints : #Constraint) <- (db : #Sql) {
@@ -593,7 +1091,7 @@ create = [R, N](table : #Table[R, N], ..constraints : #Constraint) <- (db : #Sql
 // so that a program whose definition and database differ stops at its start. More columns in the database are not
 // looked at.
 check = [R, N](table : #Table[R, N]) <- (db : #Sql, fail : #Fail[SqlError]) {
-	found = db.run("select name, type, \"notnull\", pk from pragma_table_info(?)", arrays.of(table.stored)).rows
+	found = db.run(db.dialect.columns, arrays.of(table.stored)).rows
 	arrays.each(table.columns, (member : (String, data.Shape)) {
 		arrays.find(found, (each : Array[Value]) -> Bool { arrays.at(each, 0) == member.0 })
 		|> (#Some(each)) { difference(member, each, member.0 == table.key) }
@@ -605,20 +1103,44 @@ check = [R, N](table : #Table[R, N]) <- (db : #Sql, fail : #Fail[SqlError]) {
 	})
 }
 
+// The SQL that adds what the database lacks of the table, or all of it, to be the next step of 'sql.migrate'. What it
+// cannot decide is a comment: a column that differs, or that only the database has, which can be one with another name.
+// It is empty if there is nothing to do.
+missing = [R, N](table : #Table[R, N], ..constraints : #Constraint) <- (db : #Sql) -> String {
+	found = db.run(db.dialect.columns, arrays.of(table.stored)).rows
+	named = (name : String) -> Option[Array[Value]] {
+		arrays.find(found, (each : Array[Value]) -> Bool { arrays.at(each, 0) == name })
+	}
+	comment = (name : String, how : String) -> String { "-- '" <> table.stored <> "." <> name <> "' " <> how <> "." }
+	steps = arrays.choose(table.columns, (member : (String, data.Shape)) -> Option[String] {
+		named(member.0)
+		|> (#Some(each)) {
+			options.map(difference(member, each, member.0 == table.key), (how : String) -> String { comment(member.0, how) })
+		}
+		 & (#None()) {
+			#Some("alter table " <> quoted(table.stored) <> " add column " <> quoted(member.0) <> " " <> declared(member.1) <> ";")
+		 }
+	})
+	known = names_of(table.row.shape)
+	others = arrays.choose(found, (each : Array[Value]) -> Option[String] {
+		name = text_of(arrays.at(each, 0))
+		@if(arrays.exists(known, (own : String) -> Bool { own == name }), #None(), #Some(comment(name, "is only in the database")))
+	})
+	@if(arrays.is_empty(found), definition(table, ..constraints), strings.join(arrays.append(steps, others), "\n"))
+}
+
 // How the column that the database describes, by its name, type, 'not null' and 'primary key', differs from the member.
-difference = (member : (String, data.Shape), found : Array[Value], key : Bool) -> Option[String] {
-	declaration = declared(member.1)
-	wanted = @if(key, "integer", affinity(strings.split(declaration, " ") |> arrays.at(0)))
-	actual = affinity(arrays.at(found, 1) |> (text : String) -> String { text } & (_) -> String { "" })
-	required = strings.contains(declaration, "not null")
-	// The key is never NULL, which SQLite does not say of it.
+difference = (member : (String, data.Shape), found : Array[Value], is_key : Bool) <- (db : #Sql) -> Option[String] {
+	wanted = @if(is_key, db.dialect.kind("integer", 0), kind_of(member.1))
+	actual = text_of(arrays.at(found, 1))
+	required = is_key || not(can_be_null(member.1))
 	filled = arrays.at(found, 2) == 1
 	@if(
-		actual != wanted && not(actual == "numeric" && { wanted == "integer" || wanted == "real" }),
+		not(db.dialect.fits(wanted, actual)),
 		#Some("holds " <> actual <> " in the database, and " <> wanted <> " in the program"),
 		@if(
-			key,
-			@if(arrays.at(found, 3) == 1, #None(), #Some("is not the primary key in the database")),
+			is_key && arrays.at(found, 3) != 1,
+			#Some("is not the primary key in the database"),
 			@if(
 				required == filled,
 				#None(),
@@ -628,66 +1150,67 @@ difference = (member : (String, data.Shape), found : Array[Value], key : Bool) -
 	)
 }
 
-// What SQLite makes of the name of a type: the first of these that the name contains decides.
-affinities = arrays.of(
-	("int", "integer"),
-	("char", "text"),
-	("clob", "text"),
-	("text", "text"),
-	("blob", "blob"),
-	("real", "real"),
-	("floa", "real"),
-	("doub", "real"),
-)
-
-affinity = (declaration : String) -> String {
-	name = strings.to_lower(declaration)
-	arrays.find(affinities, (rule : (String, String)) -> Bool { strings.contains(name, rule.0) })
-	|> (#Some(rule)) { rule.1 }
-	 & (#None()) { @if(name == "", "blob", "numeric") }
-}
+text_of = (value : Value) -> String { value |> (text : String) { text } & (_) { "" } }
 
 // The declaration of a column: its type, whether it can be NULL, and its default.
 declared = (shape : data.Shape) -> String {
-	shape
-	|> (data.#Nullable(inner)) -> String { stored_as(inner) }
-	 // Any JSON, of which null is one.
-	 & (data.#Anything()) -> String { stored_as(shape) }
-	 & (data.#Noted(inner, data.#Default(value))) -> String { declared(inner) <> " default " <> literal(value, inner) }
-	 & (data.#Noted(inner, note)) -> String { @if(sql.is_binary(note), "blob not null", declared(inner)) }
-	 & (data.#Named(_, _, inner)) -> String { declared(inner) }
-	 & (data.#Lazy(make)) -> String { declared(make()) }
-	 & (_) -> String { stored_as(shape) <> " not null" }
+	kind_of(shape) <> @if(can_be_null(shape), "", " not null") <> {
+		default_of(shape) |> (#Some(value)) { " default (" <> literal(value, shape) <> ")" } & (#None()) { "" }
+	}
 }
 
-// The type of SQLite that holds values of the shape.
-stored_as = (shape : data.Shape) -> String {
+default_of = (shape : data.Shape) -> Option[Json] {
 	shape
-	|> (_ : data.#Integer | data.#Boolean) -> String { "integer" }
-	 & (_ : data.#Number) -> String { "real" }
-	 & (data.#Noted(inner, note)) -> String { @if(sql.is_binary(note), "blob", stored_as(inner)) }
-	 & (data.#Named(_, _, inner)) -> String { stored_as(inner) }
-	 & (data.#Lazy(make)) -> String { stored_as(make()) }
-	 & (data.#Nullable(inner)) -> String { stored_as(inner) }
-	 & (data.#Choice(values)) -> String { choice_type(values) }
-	 & (_) -> String { "text" }
+	|> (data.#Noted(_, data.#Default(value))) -> Option[Json] { #Some(value) }
+	 & (data.#Noted(inner, _)) -> Option[Json] { default_of(inner) }
+	 & (data.#Named(_, _, inner)) -> Option[Json] { default_of(inner) }
+	 & (data.#Lazy(make)) -> Option[Json] { default_of(make()) }
+	 & (_) -> Option[Json] { #None() }
+}
+
+// The type of a column that holds values of the shape.
+kind_of = (shape : data.Shape, longest : Int = 0) <- (db : #Sql) -> String {
+	of = (kind : sql.Kind) -> String { db.dialect.kind(kind, longest) }
+	shape
+	|> (_ : data.#Integer) -> String { of("integer") }
+	 & (_ : data.#Boolean) -> String { of("boolean") }
+	 & (_ : data.#Number) -> String { of("float") }
+	 & (_ : data.#Text) -> String { of("text") }
+	 & (data.#Noted(inner, note)) -> String {
+		note
+		|> (data.#Format("byte")) -> String { of("bytes") }
+		 & (data.#Format("date-time")) -> String { of("time") }
+		 & (data.#Format("date")) -> String { of("date") }
+		 & (data.#Format("uuid")) -> String { of("uuid") }
+		 & (data.#MaxLength(length)) -> String { kind_of(inner, length) }
+		 & (_) -> String { kind_of(inner, longest) }
+	 }
+	 & (data.#Named(_, _, inner)) -> String { kind_of(inner, longest) }
+	 & (data.#Lazy(make)) -> String { kind_of(make(), longest) }
+	 & (data.#Nullable(inner)) -> String { kind_of(inner, longest) }
+	 & (data.#Choice(values)) -> String { of(choice_kind(values)) }
+	 & (_) -> String { of("json") }
 }
 
 // A column that holds values of several kinds has the type that changes none of them.
-choice_type = (values : Array[Json]) -> String {
-	types = arrays.distinct(arrays.map(values, (value : Json) -> String {
-		value |> (_ : Int | Bool) { "integer" } & (_ : Float) { "real" } & (_ : String) { "text" } & (_) { "blob" }
+choice_kind = (values : Array[Json]) -> sql.Kind {
+	kinds = arrays.distinct(arrays.map(values, (value : Json) -> sql.Kind {
+		value |> (_ : Int) { "integer" } & (_ : Bool) { "boolean" } & (_ : Float) { "float" } & (_ : String) { "text" } & (_) { "mixed" }
 	}))
-	@if(arrays.length(types) == 1, arrays.at(types, 0), "blob")
+	@if(arrays.length(kinds) == 1, arrays.at(kinds, 0), "mixed")
 }
 
-literal = (value : Json, shape : data.Shape) -> String {
-	sql.from_json(value, shape)
-	|> (number : Int) -> String { show(number) }
-	 & (number : Float) -> String { show(number) }
-	 & (text : String) -> String { "'" <> strings.replace(text, "'", "''") <> "'" }
-	 & (data : Bytes) -> String { "x'" <> encoding.to_hex(data) <> "'" }
-	 & (_) -> String { "null" }
+literal = (value : Json, shape : data.Shape) <- (db : #Sql) -> String {
+	value
+	|> (flag : Bool) -> String { @if(flag, "true", "false") }
+	 & (_) -> String {
+		sql.from_json(value, shape)
+		|> (number : Int) -> String { show(number) }
+		 & (number : Float) -> String { show(number) }
+		 & (text : String) -> String { "'" <> strings.replace(text, "'", "''") <> "'" }
+		 & (data : Bytes) -> String { db.dialect.bytes(encoding.to_hex(data)) }
+		 & (_) -> String { "null" }
+	 }
 }
 
 // ---- Helpers ----
@@ -700,15 +1223,15 @@ checked = [A](schema : data.#Schema[A], document : Json) <- (fail : #Fail[SqlErr
 	 & (#Error(issues)) { fail.raise(sql.#Mismatch(issues = issues)) }
 }
 
+names_of = (shape : data.Shape) -> Array[String] {
+	arrays.map(members_of(shape), (member : (String, data.Shape)) -> String { member.0 })
+}
+
 quoted = (name : String) -> String { "\"" <> strings.replace(name, "\"", "\"\"") <> "\"" }
 
 reference = (table : String, name : String) -> String { quoted(table) <> "." <> quoted(name) }
 
 // The table as a query names it.
-sourced = [R, N](table : #Table[R, N]) -> String {
-	@if(table.name == table.stored, quoted(table.stored), quoted(table.stored) <> " as " <> quoted(table.name))
-}
-
-marks = (count : Int) -> String {
-	arrays.map(arrays.range(0, count), (_ : Int) -> String { "?" }) |> strings.join(", ")
+sourced = [R, N](table : #Table[R, N]) -> #Fragment {
+	plain(@if(table.name == table.stored, quoted(table.stored), quoted(table.stored) <> " as " <> quoted(table.name)))
 }

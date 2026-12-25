@@ -65,7 +65,7 @@ modules out, except `i check`, which checks them as well.
 )
 
 a_book_is_lent_to_one_member = () {
-	sql.memory(() {
+	sqlite.memory(() {
 		prepare()
 		...
 		testing.equal(testing.raises(() { lending.lend(1, 2, 14) }), #Lent(book = 1, to = "Grace"))

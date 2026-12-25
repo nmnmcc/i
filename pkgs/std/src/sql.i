@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// SQLite, the database that comes with the system. A database is open for the time of a function, which queries it:
+// Databases that are queried with SQL. A driver opens one for the time of a function: 'std/sqlite', which needs no
+// server, or the packages 'postgresql' and 'mysql'. What follows is the same for all of them:
 //
-//     sql.open("library.db", () {
-//         sql.migrate(arrays.of("create table book (id integer primary key, title text not null)"))
+//     sqlite.open("library.db", () {
+//         sql.migrate(("create book", "create table book (id integer primary key, title text not null)"))
 //         added = sql.execute("insert into book (title) values (?)", "Emma")
 //         print(show(sql.query("select * from book where id = ?", added.id)))
 //     })
@@ -20,39 +21,52 @@
 //         })
 //     }
 //
-// 'memory' is a database that lives as long as its function, which is all that a test needs. A failure is 'SqlError':
-// '#Busy' after five seconds of waiting for another writer, '#Violation' of a constraint, '#Mismatch' of a row with its
-// schema, and '#Rejected' for every other refusal.
+// Names are quoted with '"' and texts with "'" in every database, as the standard says.
 
 (
 	std/arrays,
 	(Bytes) = std/bytes,
+	(#Clock) = std/clock,
 	(if, show) = std/core,
 	std/encoding,
 	(catch, raise) = std/failures,
-	(#Files) = std/files,
+	std/hashes,
 	(#Null, Json) = std/json,
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
+	std/pools,
 	(#Error, #Ok) = std/results,
 	data = std/schema,
+	std/scopes,
+	std/states,
+	std/strings,
 )
 
 (
 	Value,
-	#Answer,
+	#Answer(..),
 	#Sql(..),
 	#Busy(..),
 	#Violation(..),
+	#Unreachable(..),
 	#Rejected(..),
 	#Mismatch(..),
 	SqlError,
+	#Driver(..),
+	#Connection(..),
+	#Dialect(..),
+	Kind,
+	Constraint,
+	Isolation,
+	#Usual(..),
+	#Snapshot(..),
+	#Serializable(..),
 	open,
-	memory,
 	rows,
 	query,
 	all,
 	first,
+	each,
 	execute,
 	or_panic,
 	migrate,
@@ -63,491 +77,47 @@
 
 --- C#
 using System;
-using System.Collections.Concurrent;
-using System.Collections.Generic;
-using System.Reflection;
-using System.Runtime.InteropServices;
-using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
-using I.Runtime;
 
-// The SQLite of the system: Windows has 'winsqlite3', and other systems a 'libsqlite3'.
-private static class Native
+// A value that a function can replace for its task, and for the tasks that it starts, until it returns.
+sealed class Ambient(object usual)
 {
-    static Native() => NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Find);
-
-    private static IntPtr Find(string name, Assembly assembly, DllImportSearchPath? path)
-    {
-        if (name != "sqlite3") return IntPtr.Zero;
-        var files = OperatingSystem.IsWindows() ? new[] { "winsqlite3.dll", "sqlite3.dll" }
-            : OperatingSystem.IsMacOS() ? new[] { "libsqlite3.dylib" }
-            : new[] { "libsqlite3.so.0", "libsqlite3.so" };
-        foreach (var file in files)
-            if (NativeLibrary.TryLoad(file, out var handle)) return handle;
-        return IntPtr.Zero;
-    }
-
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_open_v2(byte[] file, out IntPtr db, int flags, IntPtr vfs);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_close_v2(IntPtr db);
-    [DllImport("sqlite3")]
-    public static extern void sqlite3_interrupt(IntPtr db);
-    [DllImport("sqlite3")]
-    public static extern IntPtr sqlite3_errmsg(IntPtr db);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_prepare_v2(IntPtr db, IntPtr text, int length, out IntPtr statement, out IntPtr tail);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_step(IntPtr statement);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_finalize(IntPtr statement);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_bind_parameter_count(IntPtr statement);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_bind_null(IntPtr statement, int index);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_bind_int64(IntPtr statement, int index, long value);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_bind_double(IntPtr statement, int index, double value);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_bind_text(IntPtr statement, int index, byte[] value, int length, IntPtr destructor);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_bind_blob(IntPtr statement, int index, byte[] value, int length, IntPtr destructor);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_bind_zeroblob(IntPtr statement, int index, int length);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_column_count(IntPtr statement);
-    [DllImport("sqlite3")]
-    public static extern IntPtr sqlite3_column_name(IntPtr statement, int column);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_column_type(IntPtr statement, int column);
-    [DllImport("sqlite3")]
-    public static extern long sqlite3_column_int64(IntPtr statement, int column);
-    [DllImport("sqlite3")]
-    public static extern double sqlite3_column_double(IntPtr statement, int column);
-    [DllImport("sqlite3")]
-    public static extern IntPtr sqlite3_column_text(IntPtr statement, int column);
-    [DllImport("sqlite3")]
-    public static extern IntPtr sqlite3_column_blob(IntPtr statement, int column);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_column_bytes(IntPtr statement, int column);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_changes(IntPtr db);
-    [DllImport("sqlite3")]
-    public static extern int sqlite3_total_changes(IntPtr db);
-    [DllImport("sqlite3")]
-    public static extern long sqlite3_last_insert_rowid(IntPtr db);
+    public readonly AsyncLocal<object> Replaced = new();
+    public object Value => Replaced.Value ?? usual;
 }
 
-// A refusal of SQLite, before it becomes a failure of i. 'Kind' 1 is busy, 2 a violation, and 3 any other.
-private sealed class Refused(int kind, string message) : Exception(message)
+public static object Local(object value) => new Ambient(value);
+
+public static object ValueOf(object local) => ((Ambient)local).Value;
+
+public static async ValueTask<R> During<R>(object local, object value, Func<ValueTask<R>> body)
 {
-    public int Kind => kind;
-}
-
-// The connections to a file. Each serves one statement or one transaction at a time.
-private sealed class Pool(string file, int size) : IDisposable
-{
-    private readonly Permits free = new(size);
-    private readonly ConcurrentStack<Connection> idle = new();
-    // The transaction that the current task is in, to which everything belongs that the task does with the database.
-    private readonly AsyncLocal<Scope> current = new();
-
-    public async ValueTask<T> Use<T>(Func<Scope, ValueTask<T>> work)
-    {
-        if (current.Value is { } transaction) return await transaction.Use(work);
-        // A task that waits for a connection holds no thread.
-        if (!free.TryTake())
-        {
-            using var patience = CancellationTokenSource.CreateLinkedTokenSource(Fiber.Cancellation);
-            patience.CancelAfter(Patience);
-            try
-            {
-                await free.Take(patience.Token);
-            }
-            catch (OperationCanceledException) when (!Fiber.Cancellation.IsCancellationRequested)
-            {
-                throw new Refused(1, "Every connection is in use.");
-            }
-        }
-        Connection connection = null;
-        try
-        {
-            if (!idle.TryPop(out connection)) connection = await Connection.Open(file);
-            return await work(new Scope(connection, 0));
-        }
-        finally
-        {
-            if (connection != null) idle.Push(connection);
-            free.Give();
-        }
-    }
-
-    // Runs 'body' in a transaction, or in a savepoint of the one that the current task is in.
-    public ValueTask<R> Transact<R>(Func<ValueTask<R>> body) => Use(async outside =>
-    {
-        var (connection, depth) = (outside.Connection, outside.Depth);
-        // A writer takes its place at once, so that two cannot wait for each other.
-        await connection.Script(depth == 0 ? "begin immediate" : $"savepoint i{depth}");
-        var inside = new Scope(connection, depth + 1);
-        var done = false;
-        try
-        {
-            current.Value = inside;
-            var result = await body();
-            await inside.End();
-            await connection.Script(depth == 0 ? "commit" : $"release i{depth}");
-            done = true;
-            return result;
-        }
-        finally
-        {
-            if (!done)
-            {
-                await inside.End();
-                await Undo(connection, depth == 0 ? "rollback" : $"rollback to i{depth}; release i{depth}");
-            }
-        }
-    });
-
-    // SQLite can have ended the transaction itself, so what undoing it says does not matter.
-    private static async ValueTask Undo(Connection connection, string text)
-    {
-        try
-        {
-            await connection.Script(text);
-        }
-        catch (Exception e) when (e is Refused or OperationCanceledException)
-        {
-        }
-    }
-
-    public void Dispose()
-    {
-        while (idle.TryPop(out var connection)) connection.Dispose();
-    }
-}
-
-// A connection, inside as many transactions as 'depth' says. It does one thing at a time: a statement, or a transaction
-// inside it, so that tasks that share it cannot undo or keep the changes of one another.
-private sealed class Scope(Connection connection, int depth)
-{
-    private readonly Permits free = new(1);
-    private bool ended;
-
-    public Connection Connection => connection;
-    public int Depth => depth;
-
-    public async ValueTask<T> Use<T>(Func<Scope, ValueTask<T>> work)
-    {
-        await free.Take();
-        try
-        {
-            // The connection belongs to somebody else by now.
-            if (ended) throw new Refused(3, "The transaction that this task belongs to has ended.");
-            return await work(this);
-        }
-        finally
-        {
-            free.Give();
-        }
-    }
-
-    // Waits for the statement that a task of the transaction is running, and refuses those that come later.
-    public async ValueTask End()
-    {
-        await free.Take(CancellationToken.None);
-        ended = true;
-        free.Give();
-    }
-}
-
-// How long to wait for a connection, or for another writer to finish, in milliseconds.
-private const int Patience = 5000;
-
-private sealed class Connection : IDisposable
-{
-    private readonly IntPtr handle;
-
-    private Connection(string file)
-    {
-        // Read and write, create the file, and let every thread use the connection.
-        var status = Native.sqlite3_open_v2(Encoding.UTF8.GetBytes(file + "\0"), out handle, 0x2 | 0x4 | 0x10000, IntPtr.Zero);
-        if (status != 0)
-        {
-            var reason = handle == IntPtr.Zero ? "Not enough memory." : Message();
-            Native.sqlite3_close_v2(handle);
-            throw new Refused(3, $"Cannot open '{file}': {reason}");
-        }
-    }
-
-    public static async ValueTask<Connection> Open(string file)
-    {
-        var connection = new Connection(file);
-        try
-        {
-            await connection.Script("pragma foreign_keys = on; pragma journal_mode = wal");
-            return connection;
-        }
-        catch
-        {
-            connection.Dispose();
-            throw;
-        }
-    }
-
-    public void Dispose() => Native.sqlite3_close_v2(handle);
-
-    private string Message() => Marshal.PtrToStringUTF8(Native.sqlite3_errmsg(handle)) ?? "";
-
-    private Refused Refusal(int status)
-    {
-        // A task that is cancelled interrupts its statement, and fails as a cancelled task does.
-        Fiber.Cancellation.ThrowIfCancellationRequested();
-        var kind = (status & 0xff) switch { 5 or 6 => 1, 19 => 2, _ => 3 };
-        return new Refused(kind, Message());
-    }
-
-    private IntPtr Prepare(IntPtr text, out IntPtr tail)
-    {
-        var status = Native.sqlite3_prepare_v2(handle, text, -1, out var statement, out tail);
-        if (status != 0) throw Refusal(status);
-        return statement;
-    }
-
-    // SQLite would wait for another writer on the thread. A task waits without one, and tries again. A statement that
-    // was refused because the database is busy has changed nothing.
-    private static async ValueTask<T> Retrying<T>(Func<T> work)
-    {
-        var waited = 0;
-        var pause = 1;
-        while (true)
-        {
-            try
-            {
-                return work();
-            }
-            catch (Refused e) when (e.Kind == 1 && waited < Patience)
-            {
-            }
-            await Task.Delay(pause, Fiber.Cancellation);
-            waited += pause;
-            pause = Math.Min(pause * 2, 50);
-        }
-    }
-
-    // Runs statements one after another, which take no values.
-    public async ValueTask Script(string text)
-    {
-        var buffer = Marshal.StringToCoTaskMemUTF8(text);
-        try
-        {
-            var next = buffer;
-            while (true)
-            {
-                var statement = await Retrying(() =>
-                {
-                    var prepared = Prepare(next, out var rest);
-                    if (prepared == IntPtr.Zero) return prepared;
-                    var status = Native.sqlite3_step(prepared);
-                    while (status == 100) status = Native.sqlite3_step(prepared);
-                    if (status != 101)
-                    {
-                        var refusal = Refusal(status);
-                        Native.sqlite3_finalize(prepared);
-                        throw refusal;
-                    }
-                    next = rest;
-                    return prepared;
-                });
-                if (statement == IntPtr.Zero) return;
-                Native.sqlite3_finalize(statement);
-            }
-        }
-        finally
-        {
-            Marshal.FreeCoTaskMem(buffer);
-        }
-    }
-
-    // Runs one statement with its values.
-    public ValueTask<(string[], object[][], long, long)> Run(string text, object[] values, object nothing) =>
-        Retrying(() => Once(text, values, nothing));
-
-    private (string[], object[][], long, long) Once(string text, object[] values, object nothing)
-    {
-        using var interrupt = Fiber.Cancellation.Register(() => Native.sqlite3_interrupt(handle));
-        var buffer = Marshal.StringToCoTaskMemUTF8(text);
-        var statement = IntPtr.Zero;
-        try
-        {
-            statement = Prepare(buffer, out var tail);
-            if (statement == IntPtr.Zero) throw new Refused(3, "There is no statement.");
-            var second = Prepare(tail, out _);
-            if (second != IntPtr.Zero)
-            {
-                Native.sqlite3_finalize(second);
-                throw new Refused(3, "There is more than one statement. 'script' runs several.");
-            }
-            var wanted = Native.sqlite3_bind_parameter_count(statement);
-            if (wanted != values.Length)
-                throw new Refused(3, $"The statement's parameter count is {wanted}, but the value count is {values.Length}.");
-            for (var i = 0; i < values.Length; i++)
-            {
-                var status = Bind(statement, i + 1, values[i]);
-                if (status != 0) throw Refusal(status);
-            }
-            var columns = new string[Native.sqlite3_column_count(statement)];
-            for (var c = 0; c < columns.Length; c++)
-                columns[c] = Marshal.PtrToStringUTF8(Native.sqlite3_column_name(statement, c)) ?? "";
-            var before = Native.sqlite3_total_changes(handle);
-            var found = new List<object[]>();
-            while (true)
-            {
-                var status = Native.sqlite3_step(statement);
-                if (status == 101) break;
-                if (status != 100) throw Refusal(status);
-                var row = new object[columns.Length];
-                for (var c = 0; c < row.Length; c++) row[c] = Column(statement, c, nothing);
-                found.Add(row);
-            }
-            var changed = Native.sqlite3_total_changes(handle) == before ? 0 : Native.sqlite3_changes(handle);
-            return (columns, found.ToArray(), changed, Native.sqlite3_last_insert_rowid(handle));
-        }
-        finally
-        {
-            Native.sqlite3_finalize(statement);
-            Marshal.FreeCoTaskMem(buffer);
-        }
-    }
-
-    private static int Bind(IntPtr statement, int index, object value)
-    {
-        // SQLite takes a copy. A null pointer would mean NULL, so an empty value is given in another way.
-        var copy = new IntPtr(-1);
-        switch (value)
-        {
-            case long number:
-                return Native.sqlite3_bind_int64(statement, index, number);
-            case double number:
-                return Native.sqlite3_bind_double(statement, index, number);
-            case string text:
-                var encoded = Encoding.UTF8.GetBytes(text + "\0");
-                return Native.sqlite3_bind_text(statement, index, encoded, encoded.Length - 1, copy);
-            case Bytes data when data.Length == 0:
-                return Native.sqlite3_bind_zeroblob(statement, index, 0);
-            case Bytes data:
-                return Native.sqlite3_bind_blob(statement, index, data.Memory.ToArray(), data.Length, copy);
-            default:
-                return Native.sqlite3_bind_null(statement, index);
-        }
-    }
-
-    private static object Column(IntPtr statement, int column, object nothing)
-    {
-        switch (Native.sqlite3_column_type(statement, column))
-        {
-            case 1:
-                return Native.sqlite3_column_int64(statement, column);
-            case 2:
-                return Native.sqlite3_column_double(statement, column);
-            case 3:
-                var text = Native.sqlite3_column_text(statement, column);
-                return Marshal.PtrToStringUTF8(text, Native.sqlite3_column_bytes(statement, column));
-            case 4:
-                var data = Native.sqlite3_column_blob(statement, column);
-                var copy = new byte[Native.sqlite3_column_bytes(statement, column)];
-                if (copy.Length > 0) Marshal.Copy(data, copy, 0, copy.Length);
-                return Bytes.Own(copy);
-            default:
-                return nothing;
-        }
-    }
-
-}
-
-public static async ValueTask<R> Opened<R>(
-    string file, long connections, Func<object, ValueTask<R>> body, Func<long, string, ValueTask<R>> failed)
-{
-    if (connections < 1) throw new ProgramStoppedException("sql.open: 'connections' must be greater than 0.");
-    using var pool = new Pool(file, (int)Math.Min(connections, 1000));
-    Refused refused = null;
-    try
-    {
-        // A file that cannot be opened is refused before the function runs.
-        await pool.Use(_ => ValueTask.FromResult(0));
-    }
-    catch (Refused e)
-    {
-        refused = e;
-    }
-    return refused != null ? await failed(refused.Kind, refused.Message) : await body(pool);
-}
-
-public static async ValueTask<R> RunOn<R>(
-    object pool,
-    string text,
-    object[] values,
-    Func<ValueTask<object>> nothing,
-    Func<string[], object[][], long, long, ValueTask<R>> done,
-    Func<long, string, ValueTask<R>> failed)
-{
-    (string[] Columns, object[][] Rows, long Changed, long Id) answer;
-    var none = await nothing();
-    try
-    {
-        answer = await ((Pool)pool).Use(scope => scope.Connection.Run(text, values, none));
-    }
-    catch (Refused e)
-    {
-        return await failed(e.Kind, e.Message);
-    }
-    return await done(answer.Columns, answer.Rows, answer.Changed, answer.Id);
-}
-
-public static async ValueTask ScriptOn(object pool, string text, Func<long, string, ValueTask> failed)
-{
-    try
-    {
-        await ((Pool)pool).Use(async scope =>
-        {
-            await scope.Connection.Script(text);
-            return 0;
-        });
-    }
-    catch (Refused e)
-    {
-        await failed(e.Kind, e.Message);
-    }
-}
-
-public static async ValueTask<R> Transact<R>(
-    object pool, Func<ValueTask<R>> body, Func<long, string, ValueTask<R>> failed)
-{
-    try
-    {
-        return await ((Pool)pool).Transact(body);
-    }
-    catch (Refused e)
-    {
-        return await failed(e.Kind, e.Message);
-    }
+    ((Ambient)local).Replaced.Value = value;
+    return await body();
 }
 
 --- i
-// A value of a column, or of a parameter.
+// A value of a column, or of a parameter. What a database has beyond these is a text, as it writes it, and a boolean is
+// 0 or 1.
 Value = Int | Float | String | Bytes | #Null
 
 // What a statement gives: the names of the columns and the rows, how many rows it changed, and the id of the row that
-// was inserted last.
+// was inserted last, if the database tells it. PostgreSQL does not, but every statement can end with 'returning id'.
 #Answer = (columns = Array[String], rows = Array[Array[Value]], changed = Int, id = Int)
 
-// Waiting for another writer took too long.
+// Another transaction was in the way for too long, or both waited for each other. Trying again can succeed.
 #Busy = (message = String)
 
-// A constraint, such as 'unique', 'not null', or a foreign key, does not allow the change.
-#Violation = (message = String)
+// A constraint does not allow the change. A program can answer to one that is expected, such as a name that is taken:
+//
+//     catch(() { add_member(name) }) |> (#Error(sql.#Violation(constraint = "unique", ..))) { "It is taken." } & ...
+#Violation = (message = String, constraint = Constraint)
+
+Constraint = "unique" | "foreign key" | "not null" | "check" | "other"
+
+// The database cannot be reached, or the connection to it was lost. Whether the last statement ran is not known then.
+#Unreachable = (message = String)
 
 // The statement or the database is not acceptable: a syntax error, an unknown table, or a file that is not a database.
 #Rejected = (message = String)
@@ -555,36 +125,201 @@ Value = Int | Float | String | Bytes | #Null
 // A row does not fit the schema that it is read with.
 #Mismatch = (issues = Array[data.#Issue])
 
-SqlError = #Busy | #Violation | #Rejected | #Mismatch
+SqlError = #Busy | #Violation | #Unreachable | #Rejected | #Mismatch
 
-// The database that statements go to, which 'open' and 'memory' provide.
+// The database that statements go to, which a driver provides, such as 'sqlite.open'.
 #Sql = (
 	// Runs one statement with its values. 'all', 'first', 'query', 'rows', and 'execute' are more convenient.
 	run = (String, Array[Value]) <- (#Fail[SqlError]) -> #Answer,
+	// Runs one statement and calls a function with its rows as they come, some at a time. 'each' is more convenient.
+	stream = [N](String, Array[Value], (#Answer) <- (..N) -> ()) <- (..N, #Fail[SqlError]) -> (),
 	// Runs several statements, separated by ';', which take no values.
 	script = (String) <- (#Fail[SqlError]) -> (),
 	// Runs a function in a transaction: what it does with the database is kept when it returns, and undone when it
 	// fails. That includes the tasks that it starts, which cannot use the database once it has returned. A transaction
 	// inside another one is a savepoint of it.
-	transaction = [A, N](() <- (..N) -> A) <- (..N, #Fail[SqlError]) -> A,
+	transaction = [A, N](() <- (..N) -> A, isolation : Isolation = _) <- (..N, #Fail[SqlError]) -> A,
+	// How this database writes what differs from the others.
+	dialect = #Dialect,
 )
 
-// Opens the database in a file, which is created if it is not there, and calls 'body' with it. At most 'connections'
-// statements run at once; while a transaction writes, others can still read.
-open = [A, N](path : String, body : () <- (..N, #Sql) -> A, connections : Int = 8) <- (_ : #Files) -> A {
-	during(path, connections, body)
+// What a transaction sees of others that run at the same time: what they have finished, as the database usually does it;
+// nothing that was finished after its first statement; or nothing that could not also have happened with one
+// transaction after the other. The last two can fail with '#Busy', and then the transaction has to run again.
+Isolation = #Usual | #Snapshot | #Serializable
+
+#Usual = ()
+#Snapshot = ()
+#Serializable = ()
+
+// ---- What a driver provides ----
+
+// A way to a database: how to connect to it, and its dialect.
+#Driver = (connect = () <- (#Fail[SqlError]) -> #Connection, dialect = #Dialect)
+
+// A connection, which one task uses at a time. A statement that is cancelled leaves it as it was, or not working.
+#Connection = (
+	run    = (String, Array[Value]) <- (#Fail[SqlError]) -> #Answer,
+	stream = [N](String, Array[Value], (#Answer) <- (..N) -> ()) <- (..N, #Fail[SqlError]) -> (),
+	script = (String) <- (#Fail[SqlError]) -> (),
+	// Whether it can be used again after nobody has used it for so many milliseconds.
+	works = (Float) -> Bool,
+	close = () -> (),
+)
+
+// How a database writes what differs from the others.
+#Dialect = (
+	// "sqlite", "postgresql", or "mysql".
+	name = String,
+	// The statements that begin a transaction and keep its changes.
+	begin  = (Isolation) -> String,
+	commit = String,
+	// The statements before and after what only one program can do at a time, in a transaction.
+	lock   = String,
+	unlock = String,
+	// Whether 'insert', 'update', and 'delete' can end with 'returning'.
+	returning = Bool,
+	// The type of a column, whose texts have at most so many characters if the number is not 0, and that of a key that
+	// the database numbers.
+	kind = (Kind, Int) -> String,
+	key  = String,
+	// Whether a table declares its indexes itself, as 'index name (columns)'. The others have a statement for each.
+	declares_indexes = Bool,
+	// Whether a column of the database, whose type is the second, holds what one of the first type does.
+	fits = (String, String) -> Bool,
+	// How bytes are written in a statement, given their hexadecimal digits.
+	bytes = (String) -> String,
+	// A query for the columns of a table, whose name is its value: the name of each, its type, whether it is never
+	// NULL, and whether it is the key, as 0 or 1.
+	columns = String,
+	// What follows an 'insert' to change the row that is there instead: the columns whose values are taken, and the
+	// changes, or to leave it as it is if there are none. 'proposed' is the value that a column would have received.
+	instead  = (Array[String], Array[String]) -> String,
+	proposed = (String) -> String,
+)
+
+// What a column holds. "mixed" is for values of several kinds, none of which the database may change.
+Kind = "integer" | "boolean" | "float" | "text" | "bytes" | "json" | "time" | "date" | "uuid" | "mixed"
+
+// ---- Sessions ----
+
+// The connections that a task uses: those of the database, or the one of the transaction that it is in.
+#Session = (connections = pools.#Pool[#Connection, SqlError], depth = Int, is_alone = Bool)
+
+// The only connection is reading rows, so nothing else can happen on it.
+#Reading = ()
+
+// Opens a database through its driver and calls 'body' with it. At most 'connections' statements run at once.
+open = [A, N](driver : #Driver, body : () <- (..N, #Sql) -> A, connections : Int = 8) -> A {
+	pools.run(
+		driver.connect,
+		(connection : #Connection) { connection.close() },
+		(all : pools.#Pool[#Connection, SqlError]) -> A {
+			// A database that cannot be opened is refused before the function runs.
+			lent(all, (_ : #Connection) { () })
+			body() <- (service(driver.dialect, local(#Session(connections = all, depth = 0, is_alone = connections == 1))))
+		},
+		size  = connections,
+		works = (connection : #Connection, idle : Float) -> Bool { connection.works(idle) },
+	)
 }
 
-// Calls 'body' with a new database in memory, which is gone when 'body' returns.
-memory = [A, N](body : () <- (..N, #Sql) -> A) -> A { during(":memory:", 1, body) }
+// Calls 'work' with a connection.
+lent = [A, N](
+	connections : pools.#Pool[#Connection, SqlError],
+	work        : (#Connection) <- (..N) -> A,
+) <- (fail : #Fail[SqlError]) -> A {
+	connections.use(work) <- (#Fail(
+		raise = (problem : SqlError | pools.#Full | pools.#Ended) -> Never {
+			problem
+			|> (_ : pools.#Full) { fail.raise(#Busy(message = "Every connection is in use.")) }
+			 & (_ : pools.#Ended) {
+				fail.raise(#Rejected(message = "The transaction that this task belongs to has ended."))
+			 }
+			 & (other) { fail.raise(other) }
+		},
+	))
+}
 
-during = [A, N](path : String, connections : Int, body : () <- (..N, #Sql) -> A) <- (fail : #Fail[SqlError]) -> A {
-	opened(
-		path,
-		connections,
-		(pool : Any) -> A { body() <- (service(pool)) },
-		(kind : Int, message : String) -> A { fail.raise(problem(kind, message)) },
+session = (current : Any) <- (fail : #Fail[SqlError]) -> #Session {
+	value_of(current)
+	|> (found : #Session) -> #Session { found }
+	 & (_) -> #Session {
+		fail.raise(#Rejected(message = "The function that takes the rows of a statement cannot use the same connection."))
+	 }
+}
+
+service = (dialect : #Dialect, current : Any) <- (clock : #Clock) -> #Sql {
+	#Sql(
+		run = (statement : String, values : Array[Value]) <- (_ : #Fail[SqlError]) -> #Answer {
+			lent(session(current).connections, (connection : #Connection) -> #Answer { connection.run(statement, values) })
+		},
+		stream = [N](
+			statement : String,
+			values    : Array[Value],
+			take      : (#Answer) <- (..N) -> (),
+		) <- (_ : #Fail[SqlError]) {
+			here = session(current)
+			lent(here.connections, (connection : #Connection) {
+				connection.stream(statement, values, (part : #Answer) {
+					@if(here.is_alone, during(current, #Reading(), () { take(part) }), take(part))
+				})
+			})
+		},
+		script = (statements : String) <- (_ : #Fail[SqlError]) {
+			lent(session(current).connections, (connection : #Connection) { connection.script(statements) })
+		},
+		transaction = [A, N](body : () <- (..N) -> A, isolation : Isolation = #Usual()) <- (_ : #Fail[SqlError]) -> A {
+			here = session(current)
+			point = "savepoint i" <> show(here.depth)
+			(begin, keep, undo) = @if(
+				here.depth == 0,
+				(dialect.begin(isolation), dialect.commit, "rollback"),
+				(point, "release " <> point, "rollback to " <> point <> "; release " <> point),
+			)
+			lent(here.connections, (connection : #Connection) -> A {
+				atomic(connection, begin, keep, undo, () -> A {
+					// Its tasks take turns, and none of them can use the connection once 'body' has returned.
+					pools.run(
+						() { connection },
+						(_ : #Connection) { () },
+						(only : pools.#Pool[#Connection, SqlError]) -> A {
+							during(current, #Session(connections = only, depth = here.depth + 1, is_alone = #True()), body)
+						},
+						size = 1,
+					) <- (clock)
+				})
+			})
+		},
+		dialect = dialect,
 	)
+}
+
+// Runs 'body' between the statements 'begin' and 'keep', and runs 'undo' unless all of them succeed.
+atomic = [A, N](
+	connection : #Connection,
+	begin      : String,
+	keep       : String,
+	undo       : String,
+	body       : () <- (..N) -> A,
+) <- (_ : #Fail[SqlError]) -> A {
+	states.cell(#False(), (is_kept : () -> Bool, put : (Bool) -> (), _ : ((Bool) -> Bool) -> Bool) -> A {
+		scopes.ensure(
+			() {
+				connection.script(begin)
+				result = body()
+				connection.script(keep)
+				put(#True())
+				result
+			},
+			() { @if(is_kept(), (), attempted(connection, undo)) },
+		)
+	})
+}
+
+// The database can have ended the transaction itself, so what it says does not matter.
+attempted = (connection : #Connection, statements : String) {
+	catch(() { connection.script(statements) }) |> (_) { () }
 }
 
 // The rows of a query, each with its values in the order of the columns.
@@ -612,6 +347,23 @@ first = [A](row : data.#Schema[A], statement : String, ..values : Value) -> Opti
 	arrays.get(all(row, statement, ..values), 0)
 }
 
+// Calls a function with each row of a query, read as by 'all', and never holds more than some of them, however many there
+// are:
+//
+//     sql.each(schema.string, (title) { print(title) }, "select title from book")
+//
+// The function has to use another connection for statements of its own, so it cannot run any in a transaction.
+each = [A, N](
+	row       : data.#Schema[A],
+	take      : (A) <- (..N) -> (),
+	statement : String,
+	..values : Value,
+) <- (db : #Sql) {
+	db.stream(statement, arrays.of(..values), (part : #Answer) {
+		arrays.each(part.rows, (found : Array[Value]) { take(read(row, part.columns, found)) })
+	})
+}
+
 // Runs a statement that changes data, such as 'insert', and tells how many rows it changed and the id of the new one.
 execute = (statement : String, ..values : Value) <- (db : #Sql) -> (changed = Int, id = Int) {
 	answer = db.run(statement, arrays.of(..values))
@@ -632,20 +384,66 @@ or_panic = [A, E, N](body : () <- (..N, #Fail[E | SqlError]) -> A) -> A {
 	 }
 }
 
-// Brings the database up to date. Each step is a script that changes the tables, and those that have not run on this
-// database yet run in order, in one transaction. The database keeps how many have run, so a step is never changed once
-// it has: a change is a new step.
-migrate = (steps : Array[String]) <- (db : #Sql, fail : #Fail[SqlError]) {
+// Brings the database up to date. Each step has a name and a script that changes the tables, and those that have not run
+// on this database yet run in order:
+//
+//     sql.migrate(
+//         ("create book", "create table book (id integer primary key, title text not null)"),
+//         ("add the year", "alter table book add column year integer"),
+//     )
+//
+// The database keeps their names and checksums in the table 'i_migrations'. A step is never edited or removed once it
+// has run: a change is a new step. Programs that start at the same time wait for each other. The steps run in one
+// transaction, except in MySQL, which keeps each change to a table at once, so a step has one such change there.
+migrate = (..steps : (String, String)) <- (db : #Sql, fail : #Fail[SqlError]) {
+	wanted = arrays.of(..steps)
 	db.transaction(() {
-		done = first(data.int, "pragma user_version") |> (#Some(count)) { count } & (#None()) { 0 }
-		total = arrays.length(steps)
-		@if(
-			done > total,
-			fail.raise(#Rejected(message = "The database has had " <> show(done) <> " steps, but the program has " <> show(total) <> ".")),
-			arrays.each(arrays.range(done, total), (index : Int) { db.script(arrays.at(steps, index)) }),
+		scopes.ensure(
+			() {
+				db.script(db.dialect.lock <> "; create table if not exists i_migrations (number integer primary key, name varchar(255) not null, checksum char(64) not null, ran_at timestamp not null default current_timestamp)")
+				done = arrays.map(rows("select name, checksum from i_migrations order by number"), (row : Array[Value]) {
+					(arrays.at(row, 0), arrays.at(row, 1))
+				})
+				arrays.each(arrays.range(0, arrays.length(done)), (index : Int) {
+					differs(arrays.at(done, index), arrays.get(wanted, index))
+					|> (#Some(reason)) { fail.raise(#Rejected(message = "Step " <> show(index + 1) <> " of the database " <> reason)) }
+					 & (#None()) { () }
+				})
+				arrays.each(arrays.range(arrays.length(done), arrays.length(wanted)), (index : Int) {
+					(name, script) = arrays.at(wanted, index)
+					db.script(script)
+					_ = execute(
+						"insert into i_migrations (number, name, checksum) values (?, ?, ?)",
+						index + 1,
+						name,
+						checksum(script),
+					)
+					()
+				})
+			},
+			() { @if(db.dialect.unlock == "", (), db.script(db.dialect.unlock)) },
 		)
-		@if(done < total, db.script("pragma user_version = " <> show(total)), ())
 	})
+}
+
+checksum = (script : String) -> String { hashes.sha256(script) |> encoding.to_hex }
+
+// Why a step that the database has had, with its name and checksum, is not that of the program.
+differs = (done : (Value, Value), wanted : Option[(String, String)]) -> Option[String] {
+	named = (name : Value) -> String { name |> (text : String) -> String { "'" <> text <> "'" } & (_) -> String { "''" } }
+	wanted
+	|> (#None()) -> Option[String] { #Some("is " <> named(done.0) <> ", which the program does not have.") }
+	 & (#Some(step)) -> Option[String] {
+		@if(
+			done.0 != step.0,
+			#Some("is " <> named(done.0) <> ", but that of the program is " <> named(step.0) <> "."),
+			@if(
+				done.1 == checksum(step.1),
+				#None(),
+				#Some("is " <> named(done.0) <> ", whose script has changed since it ran. A change is a new step."),
+			),
+		)
+	 }
 }
 
 // The value of a column that holds what a schema of this shape writes as this JSON: objects, arrays, and unions as
@@ -707,7 +505,16 @@ loaded = (value : Int | Float | String | Bytes, shape : data.Shape) -> Json {
 		|> (#Some(choice)) -> Json { choice }
 		 & (#None()) -> Json { plain(value) }
 	 }
+	 // A database gives the sum of integers as a decimal, which it writes as a text.
+	 & (_ : data.#Integer) -> Json { exact(value, strings.parse_int) }
+	 & (_ : data.#Number) -> Json { exact(value, strings.parse_float) }
 	 & (_) -> Json { plain(value) }
+}
+
+exact = (value : Int | Float | String | Bytes, parse : (String) -> Option[Int | Float]) -> Json {
+	value
+	|> (text : String) -> Json { parse(text) |> (#Some(number)) -> Json { number } & (#None()) -> Json { text } }
+	 & (other) -> Json { plain(other) }
 }
 
 plain = (value : Int | Float | String | Bytes) -> Json {
@@ -744,49 +551,4 @@ member = (members : Array[(String, data.Shape)], name : String) -> data.Shape {
 	arrays.find(members, (entry : (String, data.Shape)) -> Bool { entry.0 == name })
 	|> (#Some(entry)) -> data.Shape { entry.1 }
 	 & (#None()) -> data.Shape { data.#Anything() }
-}
-
-service = (pool : Any) -> #Sql {
-	#Sql(
-		run = (statement : String, values : Array[Value]) <- (fail : #Fail[SqlError]) -> #Answer {
-			run_on(
-				pool,
-				statement,
-				values,
-				() -> Any { #Null() },
-				(columns : Array[String], found : Array[Array[Any]], changed : Int, id : Int) -> #Answer {
-					#Answer(columns = columns, rows = arrays.map(found, row_of), changed = changed, id = id)
-				},
-				(kind : Int, message : String) -> #Answer { fail.raise(problem(kind, message)) },
-			)
-		},
-		script = (statements : String) <- (fail : #Fail[SqlError]) {
-			script_on(pool, statements, (kind : Int, message : String) { fail.raise(problem(kind, message)) })
-		},
-		transaction = [A, N](body : () <- (..N) -> A) <- (fail : #Fail[SqlError]) -> A {
-			transact(
-				pool,
-				body,
-				(kind : Int, message : String) -> A { fail.raise(problem(kind, message)) },
-			)
-		},
-	)
-}
-
-row_of = (found : Array[Any]) -> Array[Value] { arrays.map(found, value_of) }
-
-value_of = (raw : Any) -> Value {
-	raw
-	|> (number : Int) -> Value { number }
-	 & (number : Float) -> Value { number }
-	 & (text : String) -> Value { text }
-	 & (data : Bytes) -> Value { data }
-	 & (_) -> Value { #Null() }
-}
-
-problem = (kind : Int, message : String) -> SqlError {
-	kind
-	|> (1) -> SqlError { #Busy(message = message) }
-	 & (2) -> SqlError { #Violation(message = message) }
-	 & (_) -> SqlError { #Rejected(message = message) }
 }

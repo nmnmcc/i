@@ -18,7 +18,7 @@
 
 // Runs 'body' with a library that has two books and two members.
 stocked = [A, E, N](body : () <- (..N, #Sql, #Fail[E]) -> A) -> A {
-	sql.memory(() {
+	sqlite.memory(() {
 		prepare()
 		_ = lending.add("Emma", "Jane Austen")
 		_ = lending.add("Ulysses", "James Joyce")

@@ -117,17 +117,17 @@ endless = "with recursive c(x) as (select 1 union all select x + 1 from c) selec
 
 main = () {
 	outcome = catch(() {
-		sql.open("PATH", () <- (db : #Sql) {
+		sqlite.open("PATH", () <- (db : #Sql) {
 			db.script("create table counter (n integer not null); insert into counter values (0)")
 			_ = tasks.map(arrays.range(0, 100), (_ : Int) -> Int { increment() }, 32)
 			print(show(sql.first(schema.int, "select n from counter")))
 			stopped = tasks.timeout(time.milliseconds(300), () { sql.rows(endless) })
 			print(show(stopped))
 		})
-		sql.open("PATH", () { print(show(sql.first(schema.int, "select n from counter"))) })
+		sqlite.open("PATH", () { print(show(sql.first(schema.int, "select n from counter"))) })
 	})
 	print(show(outcome))
-	print(catch(() { sql.open("PATH/inside/a/file", () { "opened" }) }) |> (#Ok(text)) { text } & (#Error(_)) { "refused" })
+	print(catch(() { sqlite.open("PATH/inside/a/file", () { "opened" }) }) |> (#Ok(text)) { text } & (#Error(_)) { "refused" })
 }
 """
         let path = Path.Combine(directory.FullName, "test.db").Replace('\\', '/')

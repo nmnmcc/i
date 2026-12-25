@@ -934,6 +934,8 @@ and Bounds(algebra: Algebra, parameters: Var list, states: Set<Var>) =
     // Set when inference fails with the literal types of states, and when it does not converge with any.
     let mutable widenStates = false
     let mutable widenAll = false
+    // The parameters that count as known, although nothing may have reached them.
+    let mutable settled = Set.empty<Var>
     let lower = Dictionary<Var, Argument>()
     let upper = Dictionary<Var, List<Argument>>()
 
@@ -1003,13 +1005,18 @@ and Bounds(algebra: Algebra, parameters: Var list, states: Set<Var>) =
     member _.WidenStates() = widenStates <- true
     /// Gives up all literal types, for inference that does not converge with them.
     member _.WidenAll() = widenAll <- true
+    /// Counts the type parameters in a type as known: those that received nothing are 'Never'.
+    member _.Settle(t: Ty) =
+        for v in typeVars t do
+            if v.Flexible && v.Kind <> Some NeedKind then settled <- settled.Add v
     member _.InstantiateType t = algebra.Subst substitution t
     member _.Instantiate(a: Signature) = algebra.SubstArrow substitution a
 
-    /// Returns the arguments of the parameters that have a bound.
+    /// Returns the arguments of the parameters that have a bound, and of those that are settled.
     member _.Known() : Map<Var, Argument> =
         instances
-        |> List.choose (fun (_, f) -> if lower.ContainsKey f || upper.ContainsKey f then Some(f, value f) else None)
+        |> List.choose (fun (_, f) ->
+            if lower.ContainsKey f || upper.ContainsKey f || settled.Contains f then Some(f, value f) else None)
         |> Map.ofList
 
     member _.All() : Map<Var, Argument> = instances |> List.map (fun (_, f) -> f, value f) |> Map.ofList

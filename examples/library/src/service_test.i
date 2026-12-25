@@ -21,7 +21,7 @@ base = "http://library"
 
 // Runs 'body' as a client of a library that has a book and a member.
 visited = [A, E, N](body : () <- (..N, #Sql, #Http, #Fail[E]) -> A) -> A {
-	sql.memory(() {
+	sqlite.memory(() {
 		prepare()
 		http.fixed(api.router(..routes()), () {
 			testing.equal(api.call(add, base, (), (title = "Emma", author = "Jane Austen")), (id = 1))

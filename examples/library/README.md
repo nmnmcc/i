@@ -8,8 +8,8 @@ endpoint.
 
 - **Tables with typed columns.** [`tables`](src/tables.i) defines each table once. A query that compares a column with
   a value of another type does not compile, and the rows of a query have the types of the columns.
-- **Migrations that are checked.** The history of the database is a list of SQL steps. `orm.check` compares what they
-  made with the definitions when the program starts.
+- **Migrations that are checked.** The history of the database is a list of steps in SQL, each with a name. `orm.check`
+  compares what they made with the definitions when the program starts.
 - **Changes that happen together.** [`lending`](src/lending.i) looks for a book and lends it in one transaction, so of
   20 who ask for it at once only one gets it. A unique index says the same in the database itself.
 - **Errors that stay apart.** A failure of the library, such as `#Lent`, reaches the client with a status of its own. A

@@ -920,6 +920,15 @@ a = use((n) { n + 1 }, 2)
 compose = [A, B, C](x : A, f : (A) -> B, g : (B) -> C) { g(f(x)) }
 a = compose(1, (n) { #Some(n) }, (#Some(m)) { m < 0 })
 //: a : Bool
+== 4.10 ok What another argument leaves open has no values
+lend = [A, E](open : () <- (#Fail[E]) -> A, use : (Result[A, E]) -> String) { use(catch(open)) }
+a = lend(() { 1 }, (made) { made |> (#Ok(n)) { show(n) } })
+b = lend(() { @if(1 < 2, raise("no"), 1) }, (made) { made |> (#Ok(_)) { "" } & (#Error(why)) { why <> "!" } })
+//: a : String
+//: b : String
+== 4.10 err=4.9 No other argument could have told
+apply = [A](f : (A) -> Int) { f }
+g = apply((x) { x + 1 })
 == 4.10 ok Type arguments can be written
 same = [A](a : A) { a }
 x = same[Int](1)

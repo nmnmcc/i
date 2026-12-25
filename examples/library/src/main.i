@@ -69,7 +69,7 @@ visit = (base : String) <- (clock : #Clock) {
 demonstrate = () {
 	// The first of March 2026.
 	clock.virtual(1772323200000, () {
-		sql.memory(() {
+		sqlite.memory(() {
 			prepare()
 			server.serve(application(), (address : String) { http.online(() { visit(address) }) })
 		})
@@ -77,7 +77,7 @@ demonstrate = () {
 }
 
 serve = (port : Int) {
-	sql.open("library.db", () {
+	sqlite.open("library.db", () {
 		prepare()
 		server.listen(application(), port)
 	})

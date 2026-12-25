@@ -628,7 +628,8 @@ a parameter that no code declares (Section 6.4); it stays generic.
 other items from left to right. When only one branch of the function matches the keys and is not separable from the
 known items, that branch gives each item its expectation. An item that fails by Section 4.9 while its expectation
 contains an undetermined parameter is set aside. Finally, the items set aside are checked repeatedly by Section
-4.11, each time with the parameters known so far.
+4.11, each time with the parameters known so far. A type parameter in the expectation of an item that was not set aside
+counts as known: if it received nothing, it is `Never`, such as the failures of a function that never fails.
 
 ### 4.11.  Repeated Inference
 

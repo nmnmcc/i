@@ -17,8 +17,9 @@ members = @orm.table("member", (name = schema.string), key = "id")
 // 'due' is a time in milliseconds.
 loans = @orm.table("loan", (book = schema.int, member = schema.int, due = schema.int, returned = schema.bool), key = "id")
 
-// A step that has run is never edited: a change to a table is a new step.
-history = arrays.of(
+// Each step has a name. A step that has run is never edited: a change to a table is a new step.
+tables = (
+	"the tables",
 	lines(
 		"create table book (id integer primary key, title text not null, author text not null);",
 		"create table member (id integer primary key, name text not null);",
@@ -30,15 +31,16 @@ history = arrays.of(
 		"    returned integer not null",
 		");",
 	),
-	// The database itself keeps a book from being lent twice, whatever the program does.
-	"create unique index one_open_loan on loan (book) where returned = 0",
 )
+
+// The database itself keeps a book from being lent twice, whatever the program does.
+one_open_loan = ("one open loan", "create unique index one_open_loan on loan (book) where returned = 0")
 
 lines = (..text : String) -> String { strings.join(arrays.of(..text), "\n") }
 
 // Brings the database up to date, and stops if it is not what the definitions above describe.
 prepare = () {
-	sql.migrate(history)
+	sql.migrate(tables, one_open_loan)
 	orm.check(books.all)
 	orm.check(members.all)
 	orm.check(loans.all)

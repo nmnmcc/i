@@ -4,11 +4,14 @@
 (
 	std/arrays,
 	std/bytes,
+	std/core,
 	std/encoding,
 	(#None, #Some, Option) = std/options,
 	std/orm,
 	std/schema,
 	std/sql,
+	std/sqlite,
+	std/states,
 	std/strings,
 	std/testing,
 )
@@ -26,12 +29,28 @@
 	several_rows_are_added_together,
 	a_row_that_does_not_fit_is_a_mismatch,
 	a_table_is_checked_against_the_database,
+	what_the_database_lacks_is_a_step,
 	names_are_quoted,
 	a_mistake_in_a_program_is_a_panic,
 	every_row_comes_back_as_it_was,
 	every_kind_of_data_has_a_column,
 	a_choice_of_any_kinds_comes_back,
 	a_row_can_be_only_its_key,
+	the_database_computes,
+	rows_are_grouped,
+	equal_rows_are_taken_once,
+	a_query_is_a_part_of_another,
+	a_subquery_is_a_table,
+	queries_are_combined,
+	rows_come_one_after_the_other,
+	rows_have_rows_that_belong_to_them,
+	a_row_is_there_or_added,
+	changes_return_their_rows,
+	a_column_is_changed_by_what_it_has,
+	several_columns_are_a_key,
+	many_rows_are_added,
+	locks_are_a_part_of_the_statement,
+	mistakes_in_a_query_are_panics,
 )
 
 books = @orm.table(
@@ -61,7 +80,7 @@ new_book = (title : String, year : Int, read : Bool = #False(), note : Option[St
 
 // A database with four books, of which the first has the author Austen.
 library = [A, N](body : () <- (..N, sql.#Sql) -> A) -> A {
-	sql.memory(() {
+	sqlite.memory(() {
 		orm.create(books.all, orm.unique(books.title), orm.index(books.year))
 		orm.create(authors.all)
 		orm.create(wrote.all, orm.references(wrote.author, authors.id), orm.references(wrote.book, books.id, "cascade"))
@@ -82,28 +101,37 @@ shelf = orm.from(books.all)
 titles = shelf |> orm.order_by(orm.asc(books.title)) |> orm.select(orm.only(books.title))
 
 a_definition_is_sql = () {
-	testing.equal(
-		orm.definition(books.all, orm.unique(books.title), orm.index(books.year)),
-		strings.join(
-			arrays.of(
-				"create table if not exists \"book\" (\"id\" integer primary key, \"title\" text not null unique,",
-				"\"year\" integer not null, \"read\" integer not null, \"note\" text, \"tags\" text not null, \"cover\" blob,",
-				"\"price\" real not null default 1.5, \"state\" text not null);",
-				"create index if not exists \"book_year\" on \"book\" (\"year\")",
+	sqlite.memory(() {
+		testing.equal(
+			orm.definition(books.all, orm.unique(books.title), orm.index(books.year)),
+			strings.join(
+				arrays.of(
+					"create table if not exists \"book\" (\"id\" integer primary key, \"title\" text not null,",
+					"\"year\" integer not null, \"read\" integer not null, \"note\" text, \"tags\" text not null, \"cover\" blob,",
+					"\"price\" real not null default (1.5), \"state\" text not null, unique (\"title\"));",
+					"create index if not exists \"book_year\" on \"book\" (\"year\")",
+				),
+				" ",
 			),
-			" ",
-		),
-	)
-	testing.equal(
-		orm.definition(wrote.all, orm.references(wrote.author, authors.id), orm.references(wrote.book, books.id, "cascade")),
-		strings.join(
-			arrays.of(
-				"create table if not exists \"wrote\" (\"author\" integer not null references \"author\" (\"id\"),",
-				"\"book\" integer not null references \"book\" (\"id\") on delete cascade)",
+		)
+		testing.equal(
+			orm.definition(
+				wrote.all,
+				orm.references(wrote.author, authors.id),
+				orm.references(wrote.book, books.id, "cascade"),
+				orm.primary(wrote.author) |> orm.together(wrote.book),
 			),
-			" ",
-		),
-	)
+			strings.join(
+				arrays.of(
+					"create table if not exists \"wrote\" (\"author\" integer not null, \"book\" integer not null,",
+					"foreign key (\"author\") references \"author\" (\"id\"),",
+					"foreign key (\"book\") references \"book\" (\"id\") on delete cascade,",
+					"primary key (\"author\", \"book\"))",
+				),
+				" ",
+			),
+		)
+	})
 }
 
 a_row_comes_back_as_it_was = () {
@@ -152,7 +180,7 @@ conditions_choose_the_rows = () {
 				(orm.all_of(), "Dubliners Emma Persuasion Ulysses"),
 				(orm.any_of(), ""),
 				(orm.negate(orm.any_of(orm.eq(books.year, 1815), orm.eq(books.year, 1922))), "Dubliners Persuasion"),
-				(orm.condition("length(\"book\".\"title\") > ?", 7), "Dubliners Persuasion"),
+				(orm.expression(schema.bool, "length(\"book\".\"title\") > ?", 7), "Dubliners Persuasion"),
 			),
 			((condition, expected)) { testing.equal(strings.join(titles |> orm.where(condition) |> orm.all, " "), expected) },
 		)
@@ -203,12 +231,12 @@ tables_are_joined = () {
 }
 
 a_table_is_joined_with_itself = () {
-	sql.memory(() {
+	sqlite.memory(() {
 		orm.create(people.all)
 		ada = orm.insert(people.all, (name = "Ada", boss = #None()))
 		orm.insert_all(people.all, arrays.of((name = "Grace", boss = #Some(ada)), (name = "Alan", boss = #Some(ada))))
 		bosses = people.aliased("boss")
-		on = orm.condition("\"person\".\"boss\" = \"boss\".\"id\"")
+		on = orm.expression(schema.bool, "\"person\".\"boss\" = \"boss\".\"id\"")
 		pairs = orm.from(people.all)
 			|> orm.left_join(bosses.all, on)
 			|> orm.order_by(orm.asc(people.name))
@@ -275,7 +303,7 @@ a_table_is_checked_against_the_database = () {
 		orm.check(authors.all)
 		orm.check(wrote.all)
 	})
-	sql.memory(() <- (db : sql.#Sql) {
+	sqlite.memory(() <- (db : sql.#Sql) {
 		differs = (columns : String) {
 			db.script("drop table if exists person; create table person " <> columns)
 			testing.raises(() { orm.check(people.all) }) |> (sql.#Rejected(message)) { message } & (_) { "" }
@@ -292,7 +320,7 @@ a_table_is_checked_against_the_database = () {
 				("(id integer, name text not null, boss integer)", "'person.id' is not the primary key in the database."),
 				(
 					"(id integer primary key, name blob not null, boss integer)",
-					"'person.name' holds blob in the database, and text in the program.",
+					"'person.name' holds BLOB in the database, and text in the program.",
 				),
 				("(id integer primary key, name text not null)", "'person.boss' is not in the database."),
 			),
@@ -306,8 +334,29 @@ a_table_is_checked_against_the_database = () {
 	})
 }
 
+what_the_database_lacks_is_a_step = () {
+	sqlite.memory(() <- (db : sql.#Sql) {
+		all = orm.missing(authors.all, orm.unique(authors.name))
+		testing.equal(all, orm.definition(authors.all, orm.unique(authors.name)))
+		sql.migrate(("authors", all))
+		testing.equal(orm.missing(authors.all), "")
+		db.script("create table person (id integer primary key, full_name text not null, name blob)")
+		testing.equal(
+			orm.missing(people.all),
+			strings.join(
+				arrays.of(
+					"-- 'person.name' holds BLOB in the database, and text in the program.",
+					"alter table \"person\" add column \"boss\" integer;",
+					"-- 'person.full_name' is only in the database.",
+				),
+				"\n",
+			),
+		)
+	})
+}
+
 names_are_quoted = () {
-	sql.memory(() {
+	sqlite.memory(() {
 		orders = @orm.table("order", (group = schema.string, select = schema.int), key = "from")
 		orm.create(orders.all, orm.index(orders.group))
 		orm.check(orders.all)
@@ -321,10 +370,10 @@ names_are_quoted = () {
 a_mistake_in_a_program_is_a_panic = () {
 	library(() {
 		joined = shelf |> orm.join(wrote.all, orm.same(wrote.book, books.id))
-		testing.equal(testing.panics(() { orm.delete(joined) }), "orm.delete: the query cannot have joins, a limit, or an offset.")
+		testing.equal(testing.panics(() { orm.delete(joined) }), "orm.delete: the query cannot have joins, groups, 'distinct', a lock, a limit, or an offset.")
 		testing.equal(
 			testing.panics(() { orm.update(orm.limit(shelf, 1), orm.set(books.year, 1)) }),
-			"orm.update: the query cannot have joins, a limit, or an offset.",
+			"orm.update: the query cannot have joins, groups, 'distinct', a lock, a limit, or an offset.",
 		)
 		testing.equal(
 			testing.panics(() { orm.definition(authors.all, orm.unique(books.title)) }),
@@ -349,7 +398,7 @@ kept = @orm.table(
 )
 
 every_row_comes_back_as_it_was = () {
-	sql.memory(() {
+	sqlite.memory(() {
 		orm.create(kept.all)
 		testing.property(schema.array(kept.all.new), (rows) {
 			_ = orm.delete(orm.from(kept.all))
@@ -378,19 +427,19 @@ kinds = @orm.table(
 )
 
 every_kind_of_data_has_a_column = () {
-	testing.equal(
-		orm.definition(kinds.all),
-		strings.join(
-			arrays.of(
-				"create table if not exists \"kind\" (\"flag\" integer not null default 1,",
-				"\"picture\" blob not null default x'c3a9', \"word\" text not null default 'it''s',",
-				"\"count\" integer default null, \"ratio\" real not null, \"level\" integer not null default 2,",
-				"\"size\" real not null, \"later\" integer not null, \"scan\" blob)",
+	sqlite.memory(() <- (db : sql.#Sql) {
+		testing.equal(
+			orm.definition(kinds.all),
+			strings.join(
+				arrays.of(
+					"create table if not exists \"kind\" (\"flag\" integer not null default (true),",
+					"\"picture\" blob not null default (x'c3a9'), \"word\" text not null default ('it''s'),",
+					"\"count\" integer default (null), \"ratio\" real not null, \"level\" integer not null default (2),",
+					"\"size\" real not null, \"later\" integer not null, \"scan\" blob)",
+				),
+				" ",
 			),
-			" ",
-		),
-	)
-	sql.memory(() <- (db : sql.#Sql) {
+		)
 		orm.create(kinds.all)
 		orm.check(kinds.all)
 		// The database fills in what the statement leaves out.
@@ -417,7 +466,7 @@ a_choice_of_any_kinds_comes_back = () {
 		"mark",
 		(mixed = schema.one_of("a", 1, 2.5), flag = schema.one_of(#True(), #False()), name = schema.one_of("1", "2")),
 	)
-	sql.memory(() {
+	sqlite.memory(() {
 		orm.create(marks.all)
 		orm.check(marks.all)
 		rows = arrays.of(
@@ -433,8 +482,270 @@ a_choice_of_any_kinds_comes_back = () {
 
 a_row_can_be_only_its_key = () {
 	ticks = @orm.table("tick", (), key = "id")
-	sql.memory(() {
+	sqlite.memory(() {
 		orm.create(ticks.all)
 		testing.equal((orm.insert(ticks.all, ()), orm.insert(ticks.all, ())), (1, 2))
 	})
+}
+
+the_database_computes = () {
+	library(() {
+		totals = @orm.fields((
+			rows      = orm.count_all(),
+			notes     = orm.count_of(books.note),
+			states    = orm.count_of(books.state, is_distinct = #True()),
+			years     = orm.sum(books.year),
+			prices    = orm.sum_float(books.price),
+			usual     = orm.average(books.year),
+			oldest    = orm.min(books.year),
+			last      = orm.max(books.title),
+			last_note = orm.max(orm.otherwise(books.note, "")),
+		))
+		testing.equal(
+			orm.all(shelf |> orm.select(totals)),
+			arrays.of((
+				rows      = 4,
+				notes     = 1,
+				states    = 1,
+				years     = #Some(7468),
+				prices    = #Some(10.0),
+				usual     = #Some(1867.0),
+				oldest    = #Some(1815),
+				last      = #Some("Ulysses"),
+				last_note = #Some("a novel"),
+			)),
+		)
+		// There is nothing to add up in no rows.
+		none = shelf |> orm.where(orm.eq(books.year, 1)) |> orm.select(orm.pair(orm.only(orm.sum(books.year)), orm.only(orm.count_all())))
+		testing.equal(orm.all(none), arrays.of((#None(), 0)))
+		// What it computes can also be compared, and sorted by.
+		length = orm.expression(schema.int, "length(?)", books.title.sql)
+		sorted = shelf |> orm.where(orm.gt(length, 4)) |> orm.order_by(orm.desc(length)) |> orm.select(orm.pair(orm.only(books.title), orm.only(length)))
+		testing.equal(orm.all(sorted), arrays.of(("Persuasion", 10), ("Dubliners", 9), ("Ulysses", 7)))
+		// A column of booleans is a condition.
+		testing.equal((orm.count(shelf |> orm.where(books.read)), orm.count(shelf |> orm.where(orm.negate(books.read)))), (1, 3))
+		century = orm.expression(schema.int, "? / ? + ?", books.year.sql, 100, 1)
+		testing.equal(orm.count(shelf |> orm.where(orm.eq(century, 20))), 2)
+	})
+}
+
+rows_are_grouped = () {
+	library(() {
+		_ = orm.insert(books.all, new_book("Howards End", 1910, read = #True()))
+		by_state = shelf
+			|> orm.group_by(books.read)
+			|> orm.order_by(orm.asc(books.read))
+			|> orm.select(@orm.fields((read = books.read, books = orm.count_all(), newest = orm.max(books.year))))
+		testing.equal(
+			orm.all(by_state),
+			arrays.of((read = #False(), books = 3, newest = #Some(1922)), (read = #True(), books = 2, newest = #Some(1910))),
+		)
+		testing.equal(orm.all(by_state |> orm.having(orm.gt(orm.count_all(), 2)) |> orm.select(orm.only(books.read))), arrays.of(#False()))
+		// The number of groups, and not of rows.
+		testing.equal(orm.count(by_state), 2)
+		testing.equal(orm.count(by_state |> orm.group_by(books.year)), 5)
+	})
+}
+
+equal_rows_are_taken_once = () {
+	library(() {
+		states = shelf |> orm.select(orm.only(books.state))
+		testing.equal((orm.all(orm.distinct(states)), orm.count(orm.distinct(states)), orm.count(states)), (arrays.of("new"), 1, 4))
+	})
+}
+
+a_query_is_a_part_of_another = () {
+	library(() {
+		with_author = orm.from(wrote.all) |> orm.select(orm.only(wrote.book))
+		testing.equal(titles |> orm.where(orm.among(books.id, with_author)) |> orm.all, arrays.of("Emma"))
+		testing.equal(titles |> orm.where(orm.negate(orm.among(books.id, with_author))) |> orm.count, 3)
+		// The conditions of the inner query can use the columns of the outer one.
+		by_someone = orm.exists(orm.from(wrote.all) |> orm.where(orm.same(wrote.book, books.id)))
+		testing.equal(titles |> orm.where(by_someone) |> orm.all, arrays.of("Emma"))
+		testing.equal(titles |> orm.where(orm.eq(books.year, 1922)) |> orm.where(orm.negate(by_someone)) |> orm.all, arrays.of("Ulysses"))
+	})
+}
+
+a_subquery_is_a_table = () {
+	library(() {
+		orm.insert_all(wrote.all, arrays.of((author = 1, book = 3)))
+		busy = @orm.subquery("busy", orm.from(wrote.all) |> orm.group_by(wrote.author), (author = wrote.author, books = orm.count_all()))
+		found = orm.from(authors.all)
+			|> orm.join(busy.all, orm.same(busy.author, authors.id))
+			|> orm.where(orm.gt(busy.books, 1))
+			|> orm.select(@orm.fields((name = authors.name, books = busy.books)))
+		testing.equal(orm.all(found), arrays.of((name = "Austen", books = 2)))
+		testing.equal((orm.count(found), orm.all(orm.from(busy.all))), (1, arrays.of((author = 1, books = 2))))
+		// It can be used twice, and another subquery can be made of it.
+		other = busy.aliased("other")
+		testing.equal(orm.from(busy.all) |> orm.join(other.all, orm.same(busy.author, other.author)) |> orm.count, 1)
+		most = @orm.subquery("most", orm.from(busy.all), (books = orm.otherwise(orm.max(busy.books), 0)))
+		testing.equal(
+			orm.from(busy.all) |> orm.join(most.all, orm.same(busy.books, most.books)) |> orm.select(orm.only(busy.author)) |> orm.all,
+			arrays.of(1),
+		)
+		// The rows to change can be chosen by it.
+		wanted = orm.from(busy.all) |> orm.select(orm.only(busy.author))
+		renamed = orm.from(authors.all) |> orm.where(orm.among(authors.id, wanted))
+		testing.equal(orm.update(renamed, orm.set(authors.name, "Jane Austen")), 1)
+	})
+}
+
+queries_are_combined = () {
+	library(() {
+		old = shelf |> orm.where(orm.lt(books.year, 1900)) |> orm.select(orm.only(books.title))
+		long = shelf |> orm.where(orm.like(books.title, "%s")) |> orm.select(orm.only(books.title))
+		sorted = (query : orm.#Query[String]) { query |> orm.order_by(orm.asc(books.title)) |> orm.all }
+		testing.equal(sorted(orm.union(old, long)), arrays.of("Dubliners", "Emma", "Persuasion", "Ulysses"))
+		testing.equal(orm.count(orm.union_all(old, old)), 4)
+		testing.equal(sorted(orm.intersect(shelf |> orm.select(orm.only(books.title)), long)), arrays.of("Dubliners", "Ulysses"))
+		testing.equal(sorted(orm.except(old, shelf |> orm.where(books.read) |> orm.select(orm.only(books.title)))), arrays.of("Persuasion"))
+		// A part can have a limit of its own, and so can the whole.
+		newest = shelf |> orm.order_by(orm.desc(books.year)) |> orm.limit(1) |> orm.select(orm.only(books.title))
+		oldest = shelf |> orm.order_by(orm.asc(books.year)) |> orm.limit(1) |> orm.select(orm.only(books.title))
+		testing.equal(sorted(orm.union(newest, oldest)), arrays.of("Emma", "Ulysses"))
+		testing.equal(sorted(orm.except(orm.union(old, long), newest) |> orm.limit(2)), arrays.of("Dubliners", "Emma"))
+	})
+}
+
+rows_come_one_after_the_other = () {
+	library(() {
+		(_, found) = states.run("", () <- (seen : states.#State[String]) {
+			titles |> orm.each((title) { seen.put(seen.get() <> title <> ".") })
+		})
+		testing.equal(found, "Dubliners.Emma.Persuasion.Ulysses.")
+	})
+}
+
+rows_have_rows_that_belong_to_them = () {
+	library(() {
+		_ = orm.insert(authors.all, (name = "Joyce"))
+		_ = orm.insert(authors.all, (name = "Nobody"))
+		orm.insert_all(wrote.all, arrays.of((author = 2, book = 2), (author = 2, book = 4)))
+		written = shelf |> orm.join(wrote.all, orm.same(wrote.book, books.id)) |> orm.order_by(orm.asc(books.title)) |> orm.select(orm.only(books.title))
+		found = orm.with_many(orm.all(orm.from(authors.all)), (author) { author.id }, written, wrote.author)
+		testing.equal(
+			arrays.map(found, ((author, own)) { (author.name, own) }),
+			arrays.of(("Austen", arrays.of("Emma")), ("Joyce", arrays.of("Dubliners", "Ulysses")), ("Nobody", arrays.of())),
+		)
+		none = orm.from(authors.all) |> orm.where(orm.eq(authors.id, 99)) |> orm.all
+		testing.equal(arrays.length(orm.with_many(none, (author) { author.id }, written, wrote.author)), 0)
+	})
+}
+
+stock = @orm.table("stock", (isbn = schema.string, copies = schema.int, place = schema.optional(schema.string)))
+
+one_per_isbn = orm.unique(stock.isbn)
+
+a_row_is_there_or_added = () {
+	sqlite.memory(() {
+		orm.create(stock.all, one_per_isbn)
+		held = () { orm.from(stock.all) |> orm.order_by(orm.asc(stock.isbn)) |> orm.all }
+		emma = (copies : Int, place : Option[String]) { (isbn = "emma", copies = copies, place = place) }
+		testing.equal(
+			(orm.insert_new(stock.all, emma(1, #None()), one_per_isbn), orm.insert_new(stock.all, emma(5, #None()), one_per_isbn)),
+			(#True(), #False()),
+		)
+		testing.equal(held(), arrays.of(emma(1, #None())))
+		orm.upsert(stock.all, emma(2, #Some("A1")), one_per_isbn)
+		testing.equal(held(), arrays.of(emma(2, #Some("A1"))))
+		more = orm.set_to(stock.copies, orm.expression(schema.int, "? + ?", stock.copies.sql, orm.proposed(stock.copies).sql))
+		orm.upsert(stock.all, emma(3, #None()), one_per_isbn, more)
+		orm.upsert(stock.all, (isbn = "ulysses", copies = 3, place = #None()), one_per_isbn, more)
+		testing.equal(held(), arrays.of(emma(5, #Some("A1")), (isbn = "ulysses", copies = 3, place = #None())))
+	})
+}
+
+changes_return_their_rows = () {
+	library(() {
+		added = orm.insert_returning(authors.all, (name = "Joyce"))
+		testing.equal(added, (id = 2, name = "Joyce"))
+		joyce = orm.from(authors.all) |> orm.where(orm.eq(authors.name, "Joyce"))
+		testing.equal(orm.update_returning(joyce, orm.set(authors.name, "James Joyce")), arrays.of((id = 2, name = "James Joyce")))
+		testing.equal(orm.update_returning(joyce, orm.set(authors.name, "Nobody")), arrays.of())
+		removed = orm.from(authors.all) |> orm.where(orm.eq(authors.id, 2)) |> orm.select(orm.only(authors.name))
+		testing.equal(orm.delete_returning(removed), arrays.of("James Joyce"))
+		testing.equal(orm.count(orm.from(authors.all)), 1)
+	})
+}
+
+a_column_is_changed_by_what_it_has = () {
+	library(() {
+		later = orm.set_to(books.year, orm.expression(schema.int, "? + ?", books.year.sql, 100))
+		testing.equal(shelf |> orm.where(orm.lt(books.year, 1900)) |> orm.update(later, orm.set(books.read, #False())), 2)
+		testing.equal(
+			shelf |> orm.order_by(orm.asc(books.id)) |> orm.select(orm.pair(orm.only(books.year), orm.only(books.read))) |> orm.all,
+			arrays.of((1915, #False()), (1922, #False()), (1917, #False()), (1914, #False())),
+		)
+	})
+}
+
+seats = @orm.table("seat", (row = schema.string, number = schema.int, guest = schema.string))
+
+several_columns_are_a_key = () {
+	sqlite.memory(() {
+		seat = orm.primary(seats.row) |> orm.together(seats.number)
+		orm.create(seats.all, seat, orm.index(seats.guest) |> orm.together(seats.row))
+		orm.insert_all(seats.all, arrays.of((row = "A", number = 1, guest = "Ada"), (row = "A", number = 2, guest = "Alan"), (row = "B", number = 1, guest = "Grace")))
+		problem = testing.raises(() { orm.insert(seats.all, (row = "A", number = 2, guest = "Edsger")) })
+		testing.check(problem |> (sql.#Violation(constraint = "unique", ..)) { #True() } & (_) { #False() }, "The seat is taken.")
+		orm.upsert(seats.all, (row = "A", number = 2, guest = "Edsger"), seat)
+		testing.equal(orm.from(seats.all) |> orm.where(orm.eq(seats.number, 2)) |> orm.select(orm.only(seats.guest)) |> orm.all, arrays.of("Edsger"))
+	})
+}
+
+many_rows_are_added = () {
+	sqlite.memory(() {
+		orm.create(seats.all, orm.primary(seats.row) |> orm.together(seats.number))
+		rows = arrays.init(2500, (index) { (row = "A", number = index, guest = "g" <> core.show(index)) })
+		orm.insert_all(seats.all, rows)
+		testing.equal(orm.from(seats.all) |> orm.order_by(orm.asc(seats.number)) |> orm.all, rows)
+		// All of them, or none.
+		_ = orm.delete(orm.from(seats.all) |> orm.where(orm.lt(seats.number, 2400)))
+		testing.check(refused(testing.raises(() { orm.insert_all(seats.all, rows) })), "Some of the seats are taken.")
+		testing.equal(orm.count(orm.from(seats.all)), 100)
+	})
+}
+
+// SQLite does not have them, so only the statement can be looked at here.
+locks_are_a_part_of_the_statement = () {
+	jobs = orm.from(authors.all) |> orm.select(orm.only(authors.id)) |> orm.limit(1)
+	testing.equal(
+		arrays.of(
+			orm.statement(orm.locked(jobs)).text,
+			orm.statement(orm.locked(jobs, others = "skip")).text,
+			orm.statement(orm.locked(jobs, "share", others = "fail")).text,
+		),
+		arrays.map(
+			arrays.of("update", "update skip locked", "share nowait"),
+			(lock) { "select \"author\".\"id\" from \"author\" limit 1 for " <> lock },
+		),
+	)
+	library(() {
+		testing.raises(() { orm.all(orm.locked(jobs)) }) |> (_ : sql.#Rejected) { () } & (_) { testing.fail("SQLite took the lock.") }
+	})
+}
+
+mistakes_in_a_query_are_panics = () {
+	one = shelf |> orm.select(orm.only(books.title))
+	both = orm.union(one, one)
+	testing.equal(testing.panics(() { both |> orm.where(books.read) }), "orm.where: the query combines others. Use it through '@orm.subquery'.")
+	testing.equal(
+		testing.panics(() { orm.statement(both |> orm.order_by(orm.asc(books.year))) }),
+		"orm.order_by: a combination of queries is sorted by what they select, and not by '\"book\".\"year\"'.",
+	)
+	testing.equal(
+		testing.panics(() { orm.expression(schema.int, "? + ?", 1) }),
+		"orm.expression: the text has 2 times '?', but there are 1 values.",
+	)
+	testing.equal(
+		testing.panics(() { orm.unique(books.title) |> orm.together(authors.name) }),
+		"orm.together: 'author.name' cannot be a part of this constraint.",
+	)
+	first = @orm.subquery("some", one, (title = books.title))
+	second = @orm.subquery("some", one, (title = orm.otherwise(books.note, "")))
+	testing.equal(
+		testing.panics(() { orm.from(first.all) |> orm.join(second.all, orm.same(first.title, second.title)) }),
+		"orm: two subqueries are named 'some'.",
+	)
 }
