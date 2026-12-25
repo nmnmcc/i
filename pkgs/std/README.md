@@ -115,6 +115,15 @@ representation in JSON, is made with `schema.transform` or as a value of `#Schem
 the JSON Schema that i has no function for. The shape of the data is a value too (`schema.#Object`,
 `schema.#Union`, and so on), so that a program or a library can derive other things from it.
 
+`protobuf` is one of these: the same schema also describes a message of Protocol Buffers, which has numbers in place of
+names and so takes fewer bytes.
+
+```
+message = protobuf.message(user)
+data = protobuf.encode(message, ada)          // 8 bytes, where the JSON has 26
+print(protobuf.document(message.definitions)) // the '.proto' file for other programs
+```
+
 ## Concurrent work
 
 Tasks are functions that run at the same time. One that waits holds no thread, so a program can have as many as its
@@ -233,6 +242,9 @@ main = () <- (files : #Files) {
 }
 ```
 
+One port speaks HTTP/1.1 and HTTP/2, and a handler does not see which. A client uses HTTP/2 if a server with HTTPS offers
+it; without HTTPS nothing is offered, so an address that begins with `h2c://` says that the server is known to speak it.
+
 Each request that is being answered is a task, and `concurrency`, 1024 unless `server.listen` says otherwise, bounds
 how many handlers compute at the same time, and further requests wait. Streams and WebSockets, which stay open, no longer
 count once they have begun, so that they never keep other requests waiting. When nothing was sent on one for 15 seconds,
@@ -290,6 +302,10 @@ upload = (url : String, path : String) <- (files : #Files) {
 	http.post(url, http.parts((write) { files.read_chunks(path, write) }))
 }
 ```
+
+What comes after a body, such as whether all of it could be made, is a trailer: the function that writes the parts returns
+the trailers, as an array like that of the headers, and `chunks` of an `http.#Stream` returns them to the client. .NET
+sends them only with HTTP/2, so a client of HTTP/1.1 is disconnected in place of getting a response that seems complete.
 
 On an M5 Pro, 1 GiB goes up to a server that writes it to a file in 0.9 seconds, and comes down again from the file in
 1.1 seconds, with client and server in one process that peaks at 105 MB of memory.
@@ -487,6 +503,68 @@ uses events. `@defer`, `@stream`, and federation are not there.
 A small query takes 23 µs in the server without the network, and 79 µs if its document has not come before, because the
 server remembers documents. One of 100 records with 5 members each takes 0.5 ms, as with JSON-RPC, and 0.7 ms with a link.
 
+### gRPC
+
+`grpc` makes the handlers a service whose messages are Protocol Buffers, for programs in other languages and for many
+small calls:
+
+```
+library = grpc.service("library.v1.Library", handlers())
+server.listen(grpc.handler(library, grpc.reflection(library)), 8080)
+
+visit() <- (grpc.client("http://localhost:8080", "library.v1.Library"))
+```
+
+The procedure `find_book` is the method `FindBook`, and a subscription answers with a stream. `grpc.document(library)` is
+the `.proto` file from which others make their clients, and `grpc.reflection` tells it to tools that ask the server:
+
+```console
+$ grpcurl -plaintext -d '{"id": 7}' localhost:8080 library.v1.Library/FindBook
+```
+
+| Schema | Type |
+|---|---|
+| `schema.int` | `int64`, or `int32` if its bounds fit in 32 bits |
+| a nominal type, or data with `schema.named` | a message with that name; data without a name is defined where it is used |
+| a union | a message with a `oneof` |
+| a union of cases without members, and `schema.one_of` for words | an `enum` |
+| `schema.array`, `schema.dictionary`, and `schema.optional` | `repeated`, `map`, and `optional` |
+| a tuple | a message with the fields `item_1`, `item_2`, and so on |
+| `time.schema` | `google.protobuf.Timestamp` |
+| `schema.anything` | a `string` with JSON |
+
+The number of a field is its place, so add a new member at the end, and leave the old ones where they are. Where that is
+too little, keep the `.proto` file and give it to both sides. Then its numbers count, whatever the order in the schema, and a
+procedure that does not fit stops the program when it starts. A service that somebody else has written is described in the
+same way, with only those members that the program wants to know:
+
+```
+definitions = protobuf.parse(files.read("library.proto"))
+grpc.service("library.v1.Library", handlers(), definitions)
+grpc.client("https://library.example", "library.v1.Library", definitions)
+```
+
+An error of a procedure ends the call with the code for its status, such as `NOT_FOUND` for 404, and is itself a message in
+the details, so that a client of i raises what the handler raised. An input that does not fit is `INVALID_ARGUMENT` with a
+`google.rpc.BadRequest`, which names each member. A call that takes longer than its caller allows is cancelled, and so is
+one that its caller leaves.
+
+The handler is one of HTTP like the others. `grpc.is_call(request)` says whether a request is for it, so that a server can
+have one port for everything. It also answers gRPC-Web, for browsers, which cannot read trailers. Messages are compressed
+with gzip when the caller compresses its own, which the client does with `compresses = #True()`, and `limit` is the most
+bytes of one, 4 MiB unless you say otherwise.
+
+The [conformance suite](https://github.com/connectrpc/conformance) 1.0.9 of Connect calls with one message and with one
+or many answers over gRPC and gRPC-Web, both versions of HTTP, HTTPS, and gzip: the server passes all of these 868 cases,
+and the client all 470 of gRPC. Both work with Grpc.Net 2 of .NET in both directions. Methods that take a stream of
+messages are not there, because no procedure has more than one input. The reader of `.proto` files agrees with `protoc`
+36.2 about each of the 7,512 files of [googleapis](https://github.com/googleapis/googleapis) that it was given. Groups, an
+old way to write a message within another, and the extensions of `proto2` are not there.
+
+A call of a small procedure takes 10 µs in the server without the network, between `api` with 7 µs and JSON-RPC with
+16 µs. Over the loopback, with 64 calls at a time, a server of i answers 50,000 calls each second of a client of
+Grpc.Net, and a server of ASP.NET Core 150,000.
+
 ### Model Context Protocol
 
 `mcp` offers the same handlers to programs with a language model, over HTTP or standard input and output:
@@ -548,7 +626,7 @@ revision. Sampling, roots, and logging, which the revision advises against, have
 tool takes 31 µs in the server without the network, one of the same procedure 15 µs as JSON-RPC and 6 µs with `api`.
 
 [`examples/notes`](../../examples/notes) offers one service over HTTP, all three ways of JSON-RPC, both ways of GraphQL,
-and the Model Context Protocol.
+gRPC, and the Model Context Protocol.
 
 ### Another protocol
 
@@ -684,9 +762,10 @@ the statements that all of them have to answer in the same way.
 | [`bytes`](src/bytes.i) | immutable sequences of bytes | `Bytes`, `bytes.slice` |
 | [`json`](src/json.i) | JSON as ordinary values of i | `Json`, `json.parse` |
 | [`schema`](src/schema.i) | data described once: decoding, validation, encoding, JSON Schema | `#Schema`, `@schema.of` |
+| [`protobuf`](src/protobuf.i) | data as messages of Protocol Buffers, and `.proto` files | `protobuf.message`, `protobuf.encode` |
 | [`regex`](src/regex.i) | regular expressions | `regex.find` |
 | [`time`](src/time.i) | instants, durations, the calendar, and time zones | `time.parse`, `time.schema` |
-| [`encoding`](src/encoding.i) | Base64, hexadecimal, percent-encoding, HTML, UTF-8 | `encoding.to_base64` |
+| [`encoding`](src/encoding.i) | Base64, hexadecimal, percent-encoding, HTML, UTF-8, gzip | `encoding.to_base64` |
 | [`hashes`](src/hashes.i) | digests, with and without a key | `hashes.sha256` |
 | [`paths`](src/paths.i) | paths of files, as text | `paths.join` |
 | [`tasks`](src/tasks.i) | functions that run at the same time, with cancellation | `tasks.map` |
@@ -701,6 +780,7 @@ the statements that all of them have to answer in the same way.
 | [`api`](src/api.i) | procedures over HTTP: server, client, OpenAPI | `api.get`, `api.router`, `api.client` |
 | [`json_rpc`](src/json_rpc.i) | procedures as JSON-RPC: HTTP, WebSockets, standard input and output | `json_rpc.handler`, `json_rpc.stdio` |
 | [`graphql`](src/graphql.i) | procedures as GraphQL: types, links, HTTP, events, and WebSockets | `graphql.handler`, `graphql.link`, `graphql.client` |
+| [`grpc`](src/grpc.i) | procedures as gRPC: a service, its `.proto` file, reflection, and the client | `grpc.service`, `grpc.handler`, `grpc.client` |
 | [`mcp`](src/mcp.i) | procedures as tools, resources, and prompts for language models | `mcp.server`, `mcp.stdio`, `mcp.ask` |
 | [`mcp/client`](src/mcp/client.i) | the other side of the Model Context Protocol | `client.connect`, `client.tools` |
 | [`protocols`](src/protocols.i) | what a protocol has to do, as steps of a test | `protocols.verify` |

@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package a.b;
+
+service S {
+  rpc One(M) returns (M.N);
+
+  rpc Two(stream M) returns (stream M) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message M {
+  message N {
+    map<string, Kind> kinds = 1;
+  }
+
+  int32 plain = 1;
+  optional string with_options = 2;
+  repeated int32 many = 3 [packed = false];
+
+  oneof choice {
+    N n = 7;
+    N other = 8;
+  }
+}
+
+enum Kind {
+  option allow_alias = true;
+  KIND_NONE = 0;
+  KIND_LESS = -1;
+  KIND_FEWER = -1;
+}

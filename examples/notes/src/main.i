@@ -2,11 +2,12 @@
 
 // Offers the same notes over several protocols, visits each of them, and shows that a caller sees no difference. With the
 // argument 'serve', it serves all of them until it is interrupted, on port 8080 or the port that follows. With 'stdio' it
-// answers JSON-RPC on standard input, as the program that starts it asks, and with 'mcp' the Model Context Protocol.
+// answers JSON-RPC on standard input, as the program that starts it asks, and with 'mcp' the Model Context Protocol. With
+// 'proto' it prints the definitions for programs that call it with gRPC.
 
 (
 	(visit) = notes/client,
-	(endpoints, features) = notes/contract,
+	(endpoints, features, service_name) = notes/contract,
 	(handlers, in_memory, links) = notes/service,
 	mcp_client = std/mcp/client,
 )
@@ -17,15 +18,20 @@ application = () {
 	calls = json_rpc.handler(json_rpc.described("Notes", "1.0", handlers()))
 	graph = graphql.handler(handlers(), links())
 	tools = mcp.handler(model_context())
+	remote_calls = grpc.handler(library(), grpc.reflection(library()))
 	(request : #Request) {
 		http.path(request)
-		|> ("/rpc") { calls(request) }
+		|> (_ ? grpc.is_call(request)) { remote_calls(request) }
+		 & ("/rpc") { calls(request) }
 		 & ("/socket") { json_rpc.websocket(handlers()) }
 		 & ("/graphql") { graph(request) }
 		 & ("/mcp") { tools(request) }
 		 & (_) { rest(request) }
 	}
 }
+
+// The notes as a service of gRPC.
+library = () { grpc.service(service_name, handlers()) }
 
 // The notes for programs with a language model: the procedures are tools, and a note is also a resource.
 model_context = () { mcp.server("Notes", "1.0", handlers(), features) }
@@ -47,6 +53,7 @@ demonstrate = () {
 	}))
 	show_visit("GraphQL", served((address) { visit() <- (graphql.client(address <> "/graphql")) }))
 	show_visit("GraphQL over a WebSocket", served((address) { graphql.connect(address <> "/graphql", visit) }))
+	show_visit("gRPC", served((address) { visit() <- (grpc.client(address, service_name)) }))
 	show_visit("Model Context Protocol", served((address) {
 		connection = mcp_client.connect(address <> "/mcp", "visitor", "1.0")
 		visit() <- (mcp_client.remote(connection, features))
@@ -61,6 +68,7 @@ main = () <- (process : #Process) {
 		in_memory(() { server.listen(application(), port) })
 	}
 	 & (#Some("stdio")) { in_memory(() { json_rpc.stdio(json_rpc.described("Notes", "1.0", handlers())) }) }
+	 & (#Some("proto")) { in_memory(() { print(grpc.document(library())) }) }
 	 & (#Some("mcp")) { in_memory(() { mcp.stdio(model_context()) }) }
 	 & (_) { demonstrate() }
 }

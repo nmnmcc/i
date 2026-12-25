@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // What the program offers, whoever calls it and however the call arrives. Nothing here knows a protocol, except for the
-// endpoints, which say where the procedures are in the HTTP interface, and the features, which say what is more than a
-// tool for a model.
+// endpoints, which say where the procedures are in the HTTP interface, the features, which say what is more than a tool
+// for a model, and the name of the service.
 
 (
 	#Note(..),
@@ -14,6 +14,7 @@
 	follow_notes,
 	endpoints,
 	features,
+	service_name,
 )
 
 #Note = (id = Int, title = String, text = String)
@@ -50,5 +51,8 @@ endpoints = arrays.of(
 	api.post("/notes", add_note, status = 201),
 	api.get("/news", follow_notes),
 )
+
+// What the service is called with gRPC. A change that breaks its clients would be a 'v2'.
+service_name = "notes.v1.Notes"
 
 features = arrays.of(mcp.resource("notes://{id}", find_note))

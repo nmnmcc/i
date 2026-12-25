@@ -45,21 +45,47 @@ The editor knows every name: `i lsp` explains it, finds its definition and its u
 wherever it is written, including imports, labels, types, patterns, `std`, and the calls in foreign regions. A test asks
 these questions about names from all i code of this repository.
 
+A procedure is data: its name, input, output, errors, and whether it streams. `std/rpc` describes it, and a protocol is a
+function from a list of handlers to a server, and one that makes a client: `std/api` over HTTP with an OpenAPI document,
+`std/json_rpc` with an OpenRPC document, `std/graphql`, `std/grpc` with Protocol Buffers, and `std/mcp` for language
+models. All of them pass the steps of `protocols.verify`, and the last four were checked against the conformance suite,
+the reference implementation, or a library of somebody else.
+
 `std/sql` and `std/orm` know no database: a driver runs statements on one connection, and a dialect is a value that says
 how a database writes what differs. SQLite, PostgreSQL, MySQL, and MariaDB pass the same tests against real servers, and
 the drivers publish as native code without warnings.
 
 ## Next
 
-The order is the order of dependence: each item is verified with the tools of the earlier ones.
+The order is the order of dependence: each item is verified with the tools of the earlier ones. The list is what
+[Effect](https://github.com/Effect-TS/effect) has, `std` does not, and a program on a server needs.
 
-### 1. One description of a procedure, many protocols
+### 1. The computer around a program
 
-A procedure is data: its name, input, output, errors, and whether it streams. `std/rpc` describes it, `std/api` carries it
-over HTTP with an OpenAPI document, `std/json_rpc` over HTTP, WebSockets, and standard input and output with an OpenRPC
-document, `std/graphql` lets a client choose the parts of an answer, `std/mcp` offers it to language models, and
-`protocols.verify` says what every protocol has to do. The last one follows, as a function from a list of handlers to a
-server, and one that makes a client: gRPC with Protocol Buffers.
+`std/commands` runs other programs, with streams for their input and output, and ends them with the scope that started
+them. `#Files` gets what it lacks: copying, renaming, what is known of a file, temporary files, removing a directory with
+its contents, and news of changes. `std/hashes` and `#Random` get what secrets need: random bytes that nobody can guess,
+and hashes for passwords.
+
+### 2. The command line, described once
+
+A schema describes the arguments of a program as it describes the body of a request. From it follow the parser, the help,
+the messages about what is wrong, and the completions of the shell.
+
+### 3. Who is asking
+
+Cookies, sessions, signed tokens (JOSE), and the headers with which a server lets the pages of other sites call it. A
+procedure says what it needs to know of its caller, and every protocol above carries that.
+
+### 4. What a program is doing
+
+Spans and measurements beside the messages of `#Log`, which follow a call from one program to the next and leave in the
+format of OpenTelemetry.
+
+### 5. Work that outlives a program
+
+A cache with a limit of size and time, queues that a database keeps, times at which to do something (cron), and steps
+that go on where they stopped when the program starts again.
 
 ## Known limits
 
@@ -90,6 +116,10 @@ server, and one that makes a client: gRPC with Protocol Buffers.
   because the clock is waited for by a task, which has to be cancelled.
 - A schema reads JSON, so a row of a database becomes JSON before it becomes a value of the program: the ORM takes 1.1 µs
   longer than `sql.rows` for each row of five columns, of which reading a time takes 0.2 µs.
+- `protobuf.document` writes one file for each package, so two packages that use each other's types cannot be written: the
+  definitions of Protocol Buffers do not allow files that import each other. Definitions that follow from schemas have
+  one package.
+- A gRPC method that takes a stream of messages cannot be called or offered, because a procedure has one input.
 - Only `clock.virtual` notices that all tasks wait for each other. Without it, such a program does not end and does not
   say why. Go reports such a deadlock.
 - A program that starts very many small tasks spends most of its time in garbage collection: with 64 MB for the youngest

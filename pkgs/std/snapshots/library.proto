@@ -1,0 +1,33 @@
+syntax = "proto3";
+
+package test.v1;
+
+service Library {
+  // Finds a book by its number.
+  // Errors: NoSuchBook (NOT_FOUND), Closed (UNAVAILABLE).
+  rpc FindBook(FindBookRequest) returns (Book) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // Errors: NoSuchBook (NOT_FOUND), Closed (UNAVAILABLE).
+  rpc WatchBooks(WatchBooksRequest) returns (stream Book);
+}
+
+message FindBookRequest {
+  int32 id = 1;
+}
+
+message Book {
+  int64 id = 1;
+  string title = 2;
+}
+
+message NoSuchBook {
+  int64 id = 1;
+}
+
+message Closed {}
+
+message WatchBooksRequest {
+  int64 count = 1;
+}

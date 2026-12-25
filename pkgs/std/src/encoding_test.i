@@ -18,6 +18,7 @@
 	hexadecimal,
 	percent_encoding,
 	html,
+	gzip,
 	what_is_encoded_is_decoded,
 )
 
@@ -67,6 +68,29 @@ percent_encoding = () {
 
 html = () {
 	testing.equal(encoding.to_html("<a href=\"x\">Tom & Jerry's</a>"), "&lt;a href=&quot;x&quot;&gt;Tom &amp; Jerry&#39;s&lt;/a&gt;")
+}
+
+gzip = () {
+	text = strings.repeat("over and ", 1000)
+	small = encoding.to_gzip(text)
+	testing.check(bytes.length(small) < 200, "The text is not compressed.")
+	testing.equal(encoding.from_gzip(small), #Some(encoding.to_utf8(text)))
+	testing.equal(encoding.from_gzip(encoding.to_gzip("")), #Some(bytes.empty()))
+	// What 'gzip' of a command line writes for "hi".
+	other = options.get(encoding.from_base64("H4sIAAAAAAAAA8vIBACsKpPYAgAAAA=="))
+	testing.equal(encoding.from_gzip(other), #Some(encoding.to_utf8("hi")))
+	testing.equal(encoding.from_gzip(bytes.concat(arrays.of(other, other))), #Some(encoding.to_utf8("hihi")))
+	testing.step("a limit leaves out the rest", () {
+		testing.equal(encoding.from_gzip(small, 4), #Some(encoding.to_utf8("over")))
+		testing.equal(encoding.from_gzip(small, 9000), #Some(encoding.to_utf8(text)))
+	})
+	testing.step("what is not gzip, or not all of it, is nothing", () {
+		testing.equal(encoding.from_gzip(encoding.to_utf8("over and over and over")), #None())
+		testing.equal(encoding.from_gzip(bytes.empty()), #None())
+		testing.equal(encoding.from_gzip(bytes.take(small, bytes.length(small) - 9)), #None())
+		testing.equal(encoding.from_gzip(bytes.take(small, 12)), #None())
+		testing.equal(encoding.from_gzip(bytes.concat(arrays.of(small, encoding.to_utf8("more")))), #None())
+	})
 }
 
 what_is_encoded_is_decoded = () {

@@ -29,7 +29,7 @@ Then some programs of a few hundred lines:
 | [`catalog`](catalog) | data described once: JSON in and out, schemas, time |
 | [`dispatch`](dispatch) | concurrent workers, queues, retries, and settings |
 | [`bookmarks`](bookmarks) | a web service and its client from one description |
-| [`notes`](notes) | the same service over HTTP, JSON-RPC, GraphQL, and the Model Context Protocol, with news for those who follow it |
+| [`notes`](notes) | the same service over HTTP, JSON-RPC, GraphQL, gRPC, and the Model Context Protocol, with news for those who follow it |
 | [`library`](library) | a database: tables with typed columns, migrations, transactions, and an HTTP interface over them |
 | [`jobs`](jobs) | workers that share a table, in SQLite, PostgreSQL, MySQL, or MariaDB |
 

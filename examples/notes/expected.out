@@ -34,6 +34,12 @@ GraphQL over a WebSocket
   followed:  Bread, Soup, Tea
   note 9:    #Error(#NoSuchNote(id = 9))
   no title:  #Error(#Invalid(issues = arrays.of(#Issue(message = "Expected at least 1 character.", path = "$.title"))))
+gRPC
+  added:     1 Bread
+  with salt: Bread, Soup
+  followed:  Bread, Soup, Tea
+  note 9:    #Error(#NoSuchNote(id = 9))
+  no title:  #Error(#Invalid(issues = arrays.of(#Issue(message = "Expected at least 1 character.", path = "$.title"))))
 Model Context Protocol
   added:     1 Bread
   with salt: Bread, Soup

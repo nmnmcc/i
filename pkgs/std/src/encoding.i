@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Encodings of text and bytes: Base64, hexadecimal, percent-encoding, HTML, and UTF-8. The bytes of a text are its
+// Encodings of text and bytes: Base64, hexadecimal, percent-encoding, HTML, UTF-8, and gzip. The bytes of a text are its
 // UTF-8. Decoding what is not valid yields '#None'.
 
 (
@@ -23,11 +23,16 @@
 	to_url,
 	from_url,
 	to_html,
+	to_gzip,
+	from_gzip,
 )
 
 --- C#
 using System;
+using System.Buffers;
+using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
 using System.Linq;
 using System.Net;
 using System.Text;
@@ -91,6 +96,33 @@ public static ValueTask<R> Unurl<R>(string text, Func<string, ValueTask<R>> foun
     return Text(Bytes.Own(data[..count]), found, missing);
 }
 
+public static Bytes Gzip(Bytes data)
+{
+    var target = new byte[GZipEncoder.GetMaxCompressedLength(data.Length)];
+    if (!GZipEncoder.TryCompress(data.Memory.Span, target, out var count, quality: 1)) throw new UnreachableException();
+    return Bytes.Own(target[..count]);
+}
+
+public static ValueTask<R> Gunzip<R>(Bytes data, long limit, Func<Bytes, ValueTask<R>> found, Func<ValueTask<R>> missing)
+{
+    using var decoder = new GZipDecoder();
+    var source = data.Memory.Span;
+    var target = new ArrayBufferWriter<byte>();
+    while (true)
+    {
+        var room = target.GetSpan();
+        var left = limit - target.WrittenCount;
+        var status = decoder.Decompress(source, left < room.Length ? room[..(int)left] : room, out var read, out var written);
+        source = source[read..];
+        target.Advance(written);
+        if (status is OperationStatus.InvalidData or OperationStatus.NeedMoreData) return missing();
+        if (target.WrittenCount >= limit || (status == OperationStatus.Done && source.IsEmpty))
+            return found(Bytes.Own(target.WrittenSpan.ToArray()));
+        // The data can have several parts, each with its own beginning.
+        if (status == OperationStatus.Done) decoder.Reset();
+    }
+}
+
 // A text as the content of an element or an attribute of HTML.
 public static string ToHtml(string text) => WebUtility.HtmlEncode(text);
 
@@ -135,6 +167,15 @@ from_hex = (encoded : String) -> Option[Bytes] {
 // The text that percent-encoding stands for. '+' is itself, as in a path; only a query writes a space so.
 from_url = (encoded : String) -> Option[String] {
 	unurl(encoded, (found : String) -> Option[String] { #Some(found) }, () -> Option[String] { #None() })
+}
+
+// Bytes, or the bytes of a text, as fewer bytes, in the format of gzip. This favors speed over the last bytes.
+to_gzip = (value : String) -> Bytes { gzip(utf8(value)) } & (value : Bytes) -> Bytes { gzip(value) }
+
+// The bytes that were compressed with gzip. 'limit' is the most that the result has, and the rest is left out, because a few
+// bytes can stand for more than the memory holds.
+from_gzip = (data : Bytes, limit : Int = 9223372036854775807) -> Option[Bytes] {
+	gunzip(data, limit, (found : Bytes) -> Option[Bytes] { #Some(found) }, () -> Option[Bytes] { #None() })
 }
 
 url_safe = (encoded : String) -> String {

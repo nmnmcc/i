@@ -1,0 +1,17 @@
+syntax = "proto3";
+
+package a.b;
+
+message Size {
+  int32 a = 1;
+}
+
+message Book {
+  message Size {
+    int32 b = 1;
+  }
+
+  Size inner = 1;
+  a.b.Size outer = 2;
+  a.b.Size also = 3;
+}

@@ -1,0 +1,90 @@
+syntax = "proto3";
+
+package test.v1;
+
+message Everything {
+  enum Size {
+    SIZE_UNSPECIFIED = 0;
+    SIZE_SMALL = 1;
+    SIZE_VERY_LARGE = 2;
+  }
+
+  message Flags {
+    repeated bool value = 1;
+  }
+
+  message Rows {
+    repeated int64 value = 1;
+  }
+
+  message Holes {
+    optional string value = 1;
+  }
+
+  message Pair {
+    string item_1 = 1;
+    int64 item_2 = 2;
+  }
+
+  message Lists {
+    repeated Figure value = 1;
+  }
+
+  message Inner {
+    repeated string words = 1;
+    string other = 2;
+  }
+
+  // One word.
+  // It has no spaces.
+  string word = 1;
+  int64 number = 2;
+  int32 small = 3;
+  double ratio = 4;
+  bool flag = 5;
+  bytes data = 6;
+  Size size = 7;
+  Color color = 8;
+  optional int64 limit = 9;
+  repeated int64 numbers = 10;
+  optional Flags flags = 11;
+  repeated Rows rows = 12;
+  repeated Holes holes = 13;
+  Pair pair = 14;
+  map<string, int64> counts = 15;
+  map<string, Lists> lists = 16;
+  repeated Figure figures = 17;
+  optional Inner inner = 18;
+  repeated string tags = 19;
+  optional int64 level = 20;
+  Shelf shelf = 21;
+}
+
+enum Color {
+  COLOR_UNSPECIFIED = 0;
+  COLOR_RED = 1;
+  COLOR_DARK_GREEN = 2;
+}
+
+message Figure {
+  message Circle {
+    double radius = 1;
+  }
+
+  message Square {
+    double side = 1;
+  }
+
+  message Nothing {}
+
+  oneof kind {
+    Circle circle = 1;
+    Square square = 2;
+    Nothing nothing = 3;
+  }
+}
+
+message Shelf {
+  string name = 1;
+  repeated Shelf shelves = 2;
+}

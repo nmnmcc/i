@@ -1,8 +1,8 @@
 # Notes
 
-A program that keeps notes and offers them over HTTP, over JSON-RPC, with GraphQL, and to language models over the Model
-Context Protocol: on a connection for each call, on one for many calls, and on standard input and output. It visits
-itself in each of these ways and prints what the visitor saw, which is the same every time.
+A program that keeps notes and offers them over HTTP, over JSON-RPC, with GraphQL, with gRPC, and to language models over
+the Model Context Protocol: on a connection for each call, on one for many calls, and on standard input and output. It
+visits itself in each of these ways and prints what the visitor saw, which is the same every time.
 
 ## What it demonstrates
 
@@ -11,6 +11,8 @@ itself in each of these ways and prints what the visitor saw, which is the same 
   [`service`](src/service.i) nor [`client`](src/client.i) changes when a protocol is added.
 - **Notes that lead to others.** With GraphQL a client says what it needs in one request. [`service`](src/service.i) links
   `related` to a note, which finds the related ones of all notes in an answer at once. The types follow from the contract.
+- **A service for other languages.** With gRPC the same procedures are the service `notes.v1.Notes`. The argument `proto`
+  prints its definitions, from which other programs make their clients, and tools ask the server for them.
 - **Tools for a model.** Over the Model Context Protocol, each procedure is a tool, whose description and schema are
   those of the contract, and a note is also a resource with the address `notes://1`. `follow_notes` is a tool that lasts
   until the client cancels it, and each note is a message about its progress.
@@ -39,6 +41,8 @@ $ curl -s http://127.0.0.1:8080/notes --json '{"title": "Bread", "text": "flour,
 $ curl -s http://127.0.0.1:8080/rpc --json '{"jsonrpc": "2.0", "id": 1, "method": "find_note", "params": [1]}'
 $ curl -s http://127.0.0.1:8080/graphql --json '{"query": "{ searchNotes(words: \"salt\") { title related { title } } }"}'
 $ curl -sN http://127.0.0.1:8080/news       # each new note, until you stop it
+$ grpcurl -plaintext -d '{"words": "salt"}' 127.0.0.1:8080 notes.v1.Notes/SearchNotes
+$ i run examples/notes -- proto             # the definitions for other languages
 $ echo '{"jsonrpc": "2.0", "id": 1, "method": "rpc.discover"}' | i run examples/notes -- stdio
 $ claude mcp add notes -- i run examples/notes -- mcp     # or another program that has a model
 ```
