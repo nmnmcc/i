@@ -521,12 +521,21 @@ a_socket_follows_its_protocol = () {
 a_socket_carries_several_requests = () {
 	// The requests end before the connection does, because the last one waits for the others.
 	hold = queues.unbounded[()]()
+	// What is cancelled waits here, because it could otherwise take what the other waits for before it notices.
+	never = queues.unbounded[()]()
 	wait = rpc.query("wait", schema.int, schema.int)
 	handlers = arrays.of(rpc.handle(wait, (id) {
-		@if(id == 1, {
+		id
+		|> (1) {
 			_ = hold.take()
 			()
-		}, @if(id == 3, hold.offer(()), ()))
+		}
+		 & (3) { hold.offer(()) }
+		 & (4) {
+			_ = never.take()
+			()
+		 }
+		 & (_) { () }
 		id
 	}))
 	ask = (id : String, value : Int) { "{\"id\":\"" <> id <> "\",\"type\":\"subscribe\",\"payload\":{\"query\":\"{ wait(value: " <> show(value) <> ") }\"}}" }
@@ -549,7 +558,7 @@ a_socket_carries_several_requests = () {
 				testing.check(strings.starts_with(next(), "{\"id\":\"b\",\"type\":\"error\",\"payload\":[{"), "It is no error.")
 			})
 			testing.step("too many requests at the same time", () {
-				socket.send(ask("b", 1))
+				socket.send(ask("b", 4))
 				socket.send(ask("c", 2))
 				testing.equal(next(), "{\"id\":\"c\",\"type\":\"error\",\"payload\":[{\"message\":\"Too many requests run at the same time.\"}]}")
 			})
