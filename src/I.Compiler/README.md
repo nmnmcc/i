@@ -201,6 +201,11 @@ Definitions at the top level are evaluated once, so they are static fields, and 
 functions inside functions are closures. Mutual recursion between closures needs a small trick: all closures of a
 block are created first and their fields are filled in afterwards.
 
+The definitions of each module are evaluated by a method of its own, one after another in the order of the
+dependencies. .NET does not optimize a very large method, and then saves every local variable at every place where the
+method waits, so one method for the whole program grows with the square of its size: the tests of `std` in one method
+started in 0.47 s and made a native executable of 28.9 MB, instead of 0.10 s and 25.2 MB.
+
 ### Which functions can wait
 
 C# and F# make a method asynchronous when its author says so, with `async` or `task { }`, because even an `async`

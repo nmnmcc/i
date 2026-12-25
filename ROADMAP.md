@@ -82,6 +82,9 @@ of handlers to a server, and each client is a layer:
 - `i publish` fails on ARM64 for a program with a method that has more than 256 places where it waits, because of a
   defect of Native AOT in .NET 11. .NET 12 has the fix, and a backport to .NET 11 is
   [requested](https://github.com/dotnet/runtime/issues/139825).
+- A module whose definitions become a method of more than 1 MB of ARM64 code can get wrong floating-point constants with
+  `i publish`: in a method of 2.3 MB, Native AOT of .NET 11 loaded them from an address in the code. No module of this
+  repository comes near that size.
 - At most 1,000 more tasks than there are processors take turns at computing in functions that cannot wait; beyond
   that, other tasks wait until one of them returns. Each such task holds a thread, and many of them slow down garbage
   collection (see [the scheduler](src/I.Runtime/README.md#the-scheduler)).

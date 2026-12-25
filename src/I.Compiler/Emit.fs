@@ -203,6 +203,7 @@ type private Emitter
     let tests = Dictionary<struct (Ty * Ty), MethodBuilder>()
     let mutable classes = 0
     let mutable globals = 0
+    let mutable parts = 0
     /// The source of each function that has a method with a parameter for each argument, and the scope of its names.
     let definitions = Dictionary<MethodBuilder, struct (Expr * Ctx)>(HashIdentity.Reference)
     /// Makes the calls that a function left in tail position, until there is a value.
@@ -1802,6 +1803,31 @@ type private Emitter
             | _ -> ()
         found
 
+    /// Emits the definitions of each module as a method of its own, which this one calls. In one method for all of them,
+    /// the code would grow with the square of the program, because .NET does not optimize a method of that size, and
+    /// then keeps every local variable at every place where it waits.
+    member private x.EmitModules(ctx: Ctx, statements: Stmt list) : Ctx =
+        let file (Let({ File = file }, _, _) | Do({ File = file }, _) | TypeDef({ File = file }, _, _, _)) = file
+        let modules =
+            List.foldBack (fun statement modules ->
+                match modules with
+                | (next :: _ as same) :: others when file next = file statement -> (statement :: same) :: others
+                | _ -> [ statement ] :: modules) statements []
+        (ctx, modules) ||> List.fold (fun ctx statements ->
+            parts <- parts + 1
+            let define = asynchronous (programType.DefineMethod($"Define{parts}", publicStatic, task, Type.EmptyTypes))
+            let il = define.GetILGenerator()
+            let services = il.DeclareLocal typeof<Services>
+            il.Emit OpCodes.Ldnull
+            il.Emit(OpCodes.Stloc, services)
+            let inner = x.EmitGlobals({ ctx with IL = il; Services = Local services }, statements)
+            il.Emit OpCodes.Ldnull
+            il.Emit OpCodes.Ret
+            ctx.IL.Emit(OpCodes.Call, define)
+            await ctx.IL
+            ctx.IL.Emit OpCodes.Pop
+            { ctx with Globals = inner.Globals })
+
     /// Emits the code of the program. The expression is the body of the static method '$Program.Run'.
     member x.Walk(root: Expr, predefined: (string * Predefinition * (ILGenerator -> unit)) list) : MethodBuilder =
         let run = asynchronous (programType.DefineMethod("Run", publicStatic, task, Type.EmptyTypes))
@@ -1829,7 +1855,7 @@ type private Emitter
         // The blocks that enclose the program are evaluated once, so their names are global.
         let rec enter (ctx: Ctx) (e: Expr) =
             match e with
-            | Expr(_, Block(statements, last)) -> enter (x.EmitGlobals(ctx, statements)) last
+            | Expr(_, Block(statements, last)) -> enter (x.EmitModules(ctx, statements)) last
             | _ ->
                 mark ctx (Ast.exprPos e)
                 x.Emit(ctx, false, e)
