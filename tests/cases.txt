@@ -248,6 +248,8 @@ b = 1 |> 2
 a = { f = () { g() }; g = () { 1 }; f() }
 b = { a = "s"; a }
 //: b : "s"
+== 3.10 err What a name without a definition decides is no further error
+f = (n : Int) { missing == n || n == 2 |> (#True()) { 1 } & (#False()) { 2 } }
 == 3.10 err The name does not exist
 a = b
 == 3.10 err A name is defined twice in one block
@@ -1484,6 +1486,15 @@ MOVE 1 TO X.
 == 6.4 err A region does not compile
 --- C#
 public static long Bad() => "text";
+== 6.4 err A macro needs a region that does not compile
+--- C#
+public static long Two() => "two";
+--- i
+doubled = (n : #Syntax) {
+	_ = two()
+	`{ ~n + ~n }
+}
+x = @doubled(1)
 == 6.4 err=3.11 A value is used above its region
 x = one()
 --- C#

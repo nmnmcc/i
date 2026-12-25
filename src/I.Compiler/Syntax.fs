@@ -190,10 +190,12 @@ and Stmt =
 
 /// One item of the imports of a module [3.14].
 type Import =
-    { Pos: Pos
+    { /// The place of the item, and of the path in it.
+      Pos: Pos
+      At: Pos
       Alias: string option
       /// Exported names that are also used without the module name.
-      Names: string list
+      Names: (Pos * string) list
       Path: string }
 
 /// One item of the exports of a module [3.14].
@@ -214,6 +216,24 @@ module Ast =
 
     let exprPos (Expr(p, _)) = p
     let patPos (Pattern(p, _)) = p
+
+    /// The place of the first token of an expression. That of a call or an operator is in the middle of it.
+    let rec exprStart (Expr(p, node)) : Pos =
+        match node with
+        | Call(f, Expr(_, Set items)) ->
+            match items with
+            | (Elem first | Spread first) :: _ -> min (exprStart f) (exprStart first)
+            | _ -> exprStart f
+        | Get(e, _)
+        | Give(e, _)
+        | Instantiate(e, _) -> exprStart e
+        | _ -> p
+
+    /// The place of the first token of a pattern. That of one with a default is its '='.
+    let rec patStart (Pattern(p, node)) : Pos =
+        match node with
+        | PDefault(inner, _) -> patStart inner
+        | _ -> p
 
     let stmtPos statement =
         match statement with

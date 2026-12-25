@@ -58,6 +58,11 @@ type Env(up: Env) =
     member _.Names = names
     member _.Types = types
 
+    /// Removes the names and types for which 'holds' is true.
+    member _.Forget(holds: string -> bool) =
+        for name in Seq.filter holds (List.ofSeq names.Keys) do names.Remove name |> ignore
+        for name in Seq.filter holds (List.ofSeq types.Keys) do types.Remove name |> ignore
+
     member x.TryName(n: string) : Ty option =
         match names.TryGetValue n with
         | true, t -> Some t
@@ -1320,7 +1325,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         | Expr(fpos, Fn([], branches)) ->
             let q, need = x.Expr(argument, env, None)
             let t, m = x.Cases(branches, q, env, hint, fpos)
-            t, (if algebra.IsEmpty q then need else merge need m pos)
+            // Without an argument, the function is not called.
+            if algebra.IsEmpty q then never, need else t, merge need m pos
         | _ ->
             let ft, need = x.Expr(f, env, None)
             let functions = algebra.Members ft |> List.filter (algebra.IsEmpty >> not)

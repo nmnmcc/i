@@ -4,6 +4,8 @@
 |---|---|
 | [`Syntax.fs`](Syntax.fs) | the syntax tree and diagnostics |
 | [`Parser.fs`](Parser.fs) | text to syntax tree |
+| [`Tokens.fs`](Tokens.fs) | the tokens of a text and their places, for the formatter and the index of names |
+| [`Index.fs`](Index.fs) | every name of a module, with its place and what it stands for |
 | [`Unused.fs`](Unused.fs) | names that are bound, imported, or defined and never used |
 | [`Modules.fs`](Modules.fs) | the names of a module, and the order of modules |
 | [`Project.fs`](Project.fs) | reading `i.toml` |
@@ -49,6 +51,11 @@ and you can predict it without reading it.
 `startsFunction` skips to the matching `)` and looks at the next token. Similarly, `x : T = e` is a binding but `x`
 alone is an expression; `statement` tries to read a pattern followed by `=`, and if it cannot, backtracks and reads
 an expression.
+
+**Names.** [`Index.fs`](Index.fs) walks the tree once and lists every name that is written: its place, and what it stands
+for, such as a parameter, a definition of a module, or the label of a field. The tree does not say where a label stands,
+so the walk asks the tokens: in `(day = 14)`, it is two tokens before the value. The report of names that nothing uses
+rests on this list. A test compares it with the tokens of every file in the repository, so no name can be left out.
 
 ## 2. Types as sets
 

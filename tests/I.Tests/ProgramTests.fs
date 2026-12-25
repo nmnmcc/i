@@ -139,7 +139,7 @@ let ``All mistakes of a program are reported at once`` () =
         |> List.map (fun (name, text) -> { Project.script $"{name}.i" text with Module = $"many/{name}"; Packages = [ "many" ] })
     let found = [ for fault in faultsOf sources -> let pos = fault.Pos.Value in pos.File, pos.Line, pos.Column, fault.Rule ]
     let expected =
-        [ 0, 2, 2, "3.14"   // 'volume' is not exported.
+        [ 0, 2, 28, "3.14"  // 'volume' is not exported.
           0, 3, 2, "3.13"   // 'many/nothing' does not exist.
           0, 6, 14, "3.10"  // '#Circle' is not imported.
           0, 7, 24, "4.5"   // 2 is not a String.

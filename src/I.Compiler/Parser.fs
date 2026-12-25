@@ -780,9 +780,9 @@ let private headerGroup (item: P<'a>) : P<'a list> =
 let private importItem: P<Import> =
     let path =
         lowerName .>>. many1 (sym "/" >>. lowerName) |>> fun (first, rest) -> String.Join("/", first :: rest)
-    let names = sym "(" >>. items ")" (lowerName <|> typeName) .>> sym "="
-    pipe4 position (opt (attempt (lowerName .>> sym "="))) (opt names) path (fun p alias names path ->
-        { Pos = p; Alias = alias; Names = defaultArg names []; Path = path })
+    let names = sym "(" >>. items ")" (position .>>. (lowerName <|> typeName)) .>> sym "="
+    pipe5 position (opt (attempt (lowerName .>> sym "="))) (opt names) position path (fun p alias names at path ->
+        { Pos = p; At = at; Alias = alias; Names = defaultArg names []; Path = path })
 
 let private exportItem: P<Export> =
     let all = opt (sym "(" >>. sym ".." >>. sym ")")

@@ -363,13 +363,14 @@ type Expander(faults: Faults, evaluate: Evaluate, imported: Expander list, state
         | _ -> None
 
     /// Returns the definitions that a name needs, in the order in which they are evaluated, with their macros expanded.
-    /// Types are always among them, because they cost little.
-    member private x.Needed(name: string) : Stmt list =
+    /// Types are always among them, because they cost little. What needs a definition with an error does not run.
+    member private x.Needed(name: string, pos: Pos) : Stmt list =
         let expanders = imported @ [ x ]
         let needed = HashSet<Stmt>(HashIdentity.Reference)
         let pending = Stack<string>([ name ])
         while pending.Count > 0 do
             let name = pending.Pop()
+            if name = Broken then giveUp pos
             match expanders |> List.tryFind (fun e -> e.Defines name) with
             | Some owner ->
                 match owner.Expanded name with
@@ -418,7 +419,7 @@ type Expander(faults: Faults, evaluate: Evaluate, imported: Expander list, state
             let body = Expr(pos, Call(Expr(pos, Var name), arguments))
             let branch =
                 { BPos = pos; Pat = pattern; Guard = None; Services = []; Result = Some syntax; Body = Expr(pos, Block([], body)) }
-            let assembly = evaluate (x.Needed name) (Expr(pos, Fn([], [ branch ])))
+            let assembly = evaluate (x.Needed(name, pos)) (Expr(pos, Fn([], [ branch ])))
             let program = nonNull (assembly.GetType "$Program")
             let run = nonNull (program.GetMethod "Run")
             let f =

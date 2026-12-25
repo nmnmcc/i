@@ -12,56 +12,7 @@ module I.Compiler.Formatter
 open System
 open System.Collections.Generic
 open System.Text
-
-type private Kind =
-    /// A name, a number, or a string.
-    | Word
-    | Symbol
-    | Comment
-
-type private Token = { Kind: Kind; Text: string }
-
-/// The tokens of one line. A token cannot cross a line.
-let private tokens (line: string) : Token list =
-    let result = List<Token>()
-    let mutable i = 0
-    let take (kind: Kind) (length: int) =
-        result.Add { Kind = kind; Text = line.Substring(i, length) }
-        i <- i + length
-    let run (start: int) (holds: char -> bool) =
-        let mutable j = start
-        while j < line.Length && holds line[j] do j <- j + 1
-        j
-    let isWord (c: char) = Char.IsAsciiLetterOrDigit c || c = '_'
-    let digit (c: char) = Char.IsAsciiDigit c
-    while i < line.Length do
-        let c = line[i]
-        if c = ' ' || c = '\t' then i <- i + 1
-        elif c = '/' && i + 1 < line.Length && line[i + 1] = '/' then take Comment (line.Length - i)
-        elif c = '"' then
-            let mutable j = i + 1
-            while line[j] <> '"' do j <- j + (if line[j] = '\\' then 2 else 1)
-            take Word (j + 1 - i)
-        elif digit c then
-            let mutable j = run i digit
-            // The digits after '.' are a key, so they are never the start of a float [3.2].
-            let afterDot = result.Count > 0 && result[result.Count - 1].Text = "."
-            if not afterDot && j + 1 < line.Length && line[j] = '.' && digit line[j + 1] then
-                j <- run (j + 1) digit
-                if j < line.Length && line[j] = 'e' then
-                    let exponent = if j + 1 < line.Length && line[j + 1] = '-' then j + 2 else j + 1
-                    j <- run exponent digit
-            take Word (j - i)
-        elif isWord c || c = '#' then take Word (run (i + 1) isWord - i)
-        else
-            let symbol =
-                Parser.symbols
-                |> Array.find (fun s -> String.CompareOrdinal(line, i, s, 0, s.Length) = 0)
-            take Symbol symbol.Length
-    List.ofSeq result
-
-let private opens (t: Token) = t.Text = "(" || t.Text = "[" || t.Text = "{"
-let private closes (t: Token) = t.Text = ")" || t.Text = "]" || t.Text = "}"
+open I.Compiler.Tokens
 
 /// Whether a token can be the last one of an expression or a type.
 let private endsValue (t: Token) = t.Kind = Word || closes t
@@ -130,7 +81,7 @@ let private read (source: string) : Line[] =
                    foreign <- language <> "i"
                    Some(raw.TrimEnd())
                | None -> if foreign then Some raw else None
-           let all = if verbatim.IsSome then [] else tokens raw
+           let all = if verbatim.IsSome then [] else Tokens.ofLine raw
            let comment = all |> List.tryLast |> Option.filter (fun t -> t.Kind = Comment)
            yield
                lineOf
@@ -255,7 +206,7 @@ let private statementsOnLines (nodes: List<Node>) =
             i <- i + 1
 
 let private comma () : Node =
-    { Token = { Kind = Symbol; Text = "," }
+    { Token = { Kind = Symbol; Text = ","; Column = 0 }
       Break = false
       Blank = false
       Above = []

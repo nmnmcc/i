@@ -411,14 +411,14 @@ let private calledByRegions (regions: Region list) =
 
 /// What a module binds, imports, or defines and never uses, with the rule and the message about each. A module without
 /// a path is a program that is one file: it has no importers, so its top-level definitions are not looked at.
-let private idle (path: string) (file: SourceFile) (calls: string list) (entry: string list) =
-    let imports = [ for pos, message in Unused.imports file calls -> "3.14", pos, None, message ]
-    let bindings = [ for pos, name, message in Unused.bindings file.Statements -> "3.10", pos, Some name, message ]
+let private idle (names: Index.Module) (file: SourceFile) (calls: string list) (entry: string list) =
+    let imports = [ for pos, message in Unused.imports names file calls -> "3.14", pos, None, message ]
+    let bindings = [ for binding, message in Unused.bindings names -> "3.10", binding.Pos, Some binding, message ]
     let definitions =
-        if path = "" then
+        if names.Path = "" then
             []
         else
-            [ for pos, name in Unused.definitions file (entry @ calls) ->
+            [ for pos, name in Unused.definitions names file (entry @ calls) ->
                   "3.14", pos, None, $"'{name}' is neither exported nor used. Remove it, or export it." ]
     imports @ bindings @ definitions
 
@@ -561,6 +561,23 @@ type Unit =
       Scope: Env
       Faults: Fault list }
 
+/// What the names mean that a definition of a module does not bind. 'receiver' gives the type of the value before a '.'.
+let private outer (receiver: Pos -> Index.Symbol option) (linked: Modules.Linked) : Index.Outer =
+    let find (values: Map<string, string>) (types: Map<string, string>) (name: string) =
+        match values.TryFind name |> Option.orElse (types.TryFind name) with
+        | Some found -> Modules.symbol found
+        | None when isBuiltin name -> Index.Builtin name
+        | None -> Index.Unknown name
+    { Name = find linked.Values linked.Types
+      Module = fun alias -> linked.Modules.TryFind alias |> Option.map (fun s -> s.Path, find s.Values s.Types)
+      Receiver = receiver }
+
+/// The names of a module.
+let names (unit: Unit) : Index.Module =
+    let text, _ = Regions.split "" unit.Parsed.Source.Text
+    let layout = Tokens.Layout(unit.Parsed.Number, text)
+    Index.build layout (outer (fun _ -> None) unit.Linked) (fun _ _ -> ()) unit.Module.Module unit.Parsed.File
+
 type Program =
     { /// The modules in the order in which they are evaluated.
       Units: Unit list
@@ -599,6 +616,8 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
     let numbers = Dictionary<struct (string * string), int>()
     let known = Dictionary<int, Parsed>()
     let units = Dictionary<int, Unit>()
+    /// The paths of the modules whose definitions are in 'shared'.
+    let defined = HashSet<string>()
     /// What macros have run while the program was compiled, with the places that they note.
     let macros = List<Reflection.Assembly * Pos[]>()
 
@@ -685,7 +704,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                       for import in m.File.Imports do
                           if Project.isTest import.Path then
                               let message = $"'{import.Path}' is a test module, which only 'i test' reads."
-                              (faultsOf m.Module).Report("5.7", import.Pos, message) ]
+                              (faultsOf m.Module).Report("5.7", import.At, message) ]
         // Only a program with an entry point needs what runs it.
         let runs =
             [ if definesMain || not tests.IsEmpty then yield hostModule, "run"
@@ -736,6 +755,10 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
 
     let analyze (parsed: Parsed) (m: Modules.ModuleSource) (regions: Region list) (imports: (Import * Unit option) list) : Unit =
         let faults = Faults()
+        // A region must not see what the module defined before it changed.
+        if m.Module <> "" && not (defined.Add m.Module) then
+            let suffix = "~" + m.Module
+            shared.Forget(fun name -> name.EndsWith(suffix, StringComparison.Ordinal))
         let before = List<Unit>()
         for _, import in imports do
             match import with
@@ -781,9 +804,9 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
     /// argument, and can use a name of its caller.
     let unused (unit: Unit) (entry: string list) : Fault list =
         let expanded = lazy Unused.mentioned unit.Statements
-        [ for rule, pos, bound, message in idle unit.Module.Module unit.Parsed.File unit.Parsed.Calls entry do
+        [ for rule, pos, bound, message in idle (names unit) unit.Parsed.File unit.Parsed.Calls entry do
               match bound with
-              | Some name when expanded.Value.Contains(struct (pos, name)) -> ()
+              | Some binding when expanded.Value.Contains(struct (binding.Node, binding.Name)) -> ()
               | _ -> yield { Rule = rule; Message = message; Pos = Some pos } ]
 
     /// The entry point or the tests, checked and called, after the definitions of the program.

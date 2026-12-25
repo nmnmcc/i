@@ -1,8 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <Compile Include="Syntax.fs" />
-    <Compile Include="Unused.fs" />
     <Compile Include="Parser.fs" />
+    <Compile Include="Tokens.fs" />
+    <Compile Include="Index.fs" />
+    <Compile Include="Unused.fs" />
     <Compile Include="Modules.fs" />
     <Compile Include="Language.fs" />
     <Compile Include="Format.fs" />

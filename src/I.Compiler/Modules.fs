@@ -6,11 +6,18 @@
 module I.Compiler.Modules
 
 open System.Collections.Generic
+open I.Compiler.Index
 open System.Text.RegularExpressions
 
 /// A name that is unique in the program: the name, and the path of its module after a '~', which no source name has. The
 /// names of a program that is one file, whose module path is empty, do not change.
 let unique (path: string) (name: string) = if path = "" then name else $"{name}~{path}"
+
+/// The path of the module and the name of what an internal name stands for.
+let symbol (internal': string) : Symbol =
+    match internal'.IndexOf '~' with
+    | -1 -> Global("", internal')
+    | i -> Global(internal'.Substring(i + 1), internal'.Substring(0, i))
 
 /// Removes the paths of modules from a name or a message.
 let display (text: string) = Regex.Replace(text, @"(?<=\w)~[a-z][\w/]*", "")
@@ -234,8 +241,6 @@ let private definitions (statements: Stmt list) =
     let types = set [ for s in statements do match s with TypeDef(_, n, _, _) -> n | _ -> () ]
     values, types
 
-let private aliasOf (import: Import) = defaultArg import.Alias (Seq.last (import.Path.Split '/'))
-
 /// A module of the standard library, before and after what no program can reach is left out.
 type LibrarySource =
     { Source: ModuleSource
@@ -268,7 +273,7 @@ let prune
     let imported =
         dict [ for m in library ->
                  m.Source.Module,
-                 Map [ for import in m.Source.File.Imports do for name in import.Names -> name, import.Path ] ]
+                 Map [ for import in m.Source.File.Imports do for _, name in import.Names -> name, import.Path ] ]
     let reachable = HashSet<struct (string * string)>()
     let regions = HashSet<string>()
     let pending = Stack<string * string>()
@@ -277,7 +282,7 @@ let prune
     /// Reaches what a name that module 'm' mentions denotes there.
     let mention (m: ModuleSource) =
         let aliases = Map [ for import in m.File.Imports -> aliasOf import, import.Path ]
-        let imported = Map [ for import in m.File.Imports do for name in import.Names -> name, import.Path ]
+        let imported = Map [ for import in m.File.Imports do for _, name in import.Names -> name, import.Path ]
         fun (name: string) ->
             match name.Split '.' with
             | [| alias; name |] -> aliases.TryFind alias |> Option.iter (fun path -> reach path name)
@@ -296,7 +301,7 @@ let prune
             | _ -> ()
     for m in program do
         for import in m.File.Imports do
-            for name in import.Names do
+            for _, name in import.Names do
                 if not (Ast.isNominal name) then reach import.Path name
         for statement in m.File.Statements do
             match statement with
@@ -338,7 +343,7 @@ let prune
                 | _ -> true)
         let file =
             { Imports =
-                [ for import in file.Imports -> { import with Names = List.filter (kept import.Path) import.Names } ]
+                [ for import in file.Imports -> { import with Names = List.filter (snd >> kept import.Path) import.Names } ]
               Exports = file.Exports |> List.filter (fun export -> kept path export.Name)
               Statements = statements }
         { m with Source = { m.Source with File = file }; HasRegions = regions.Contains path } ]
@@ -353,7 +358,7 @@ let order (faults: ModuleSource -> Faults) (modules: ModuleSource list) : (Modul
         if visited.Add m.Module then
             let imports =
                 [ for import in m.File.Imports do
-                      let report message = (faults m).Report("3.13", import.Pos, message)
+                      let report message = (faults m).Report("3.13", import.At, message)
                       let package = import.Path.Split('/')[0]
                       let target =
                           match byPath.TryGetValue import.Path with
@@ -384,11 +389,11 @@ let withPrelude (prelude: Import list) (used: Set<string>) (m: ModuleSource) : M
               types
               set [ for import in m.File.Imports do
                         yield aliasOf import
-                        yield! import.Names ] ]
+                        yield! List.map snd import.Names ] ]
     let added =
         [ for import in prelude do
               let alias = aliasOf import
-              let names = import.Names |> List.filter (fun n -> used.Contains n && not (taken.Contains n))
+              let names = import.Names |> List.filter (fun (_, n) -> used.Contains n && not (taken.Contains n))
               let aliased = used.Contains alias && not (taken.Contains alias)
               if aliased || not names.IsEmpty then
                   // A name that no source can write, when the module uses the alias for something else.
@@ -407,6 +412,11 @@ type Woven =
 type Linked =
     { /// What the modules that import the module see.
       Surface: Surface
+      /// The internal names of what the module can mention: its own, those that it imports, and the modules by their
+      /// aliases.
+      Values: Map<string, string>
+      Types: Map<string, string>
+      Modules: Map<string, Surface>
       Statements: Stmt list
       /// A type as the module writes it, with internal names.
       Resolve: TypeX -> TypeX }
@@ -441,20 +451,20 @@ let link
     let taken = HashSet<string>(Seq.append values types)
     for import, surface in imports do
         match surface with
-        | None -> missing.UnionWith(aliasOf import :: import.Names)
+        | None -> missing.UnionWith(aliasOf import :: List.map snd import.Names)
         | Some surface ->
             let alias = aliasOf import
             if scope.Modules.ContainsKey alias || values.Contains alias then
                 faults.Report("3.10", import.Pos, $"'{alias}' is defined more than once.")
             scope <- { scope with Modules = scope.Modules.Add(alias, surface) }
-            for name in import.Names do
+            for at, name in import.Names do
                 let value, type' = surface.Values.TryFind name, surface.Types.TryFind name
                 if value.IsNone && type'.IsNone then
                     if not (surface.Excuses name) then
-                        faults.Report("3.14", import.Pos, $"The module '{import.Path}' does not export '{name}'.")
+                        faults.Report("3.14", at, $"The module '{import.Path}' does not export '{name}'.")
                     missing.Add name |> ignore
                 elif not (taken.Add name) then
-                    faults.Report("3.10", import.Pos, $"'{name}' is defined more than once.")
+                    faults.Report("3.10", at, $"'{name}' is defined more than once.")
                 else
                     value |> Option.iter (fun v -> scope <- { scope with Values = scope.Values.Add(name, v) })
                     type' |> Option.iter (fun t -> scope <- { scope with Types = scope.Types.Add(name, t) })
@@ -495,5 +505,8 @@ let link
                               | _ -> ()
                       | _ -> () ]
           Excuses = fun name -> excuses name || exported.Contains name && not (shown.ContainsKey name) }
+      Values = final.Values
+      Types = final.Types
+      Modules = final.Modules
       Statements = woven.Place(resolve final)
       Resolve = typeX final }
