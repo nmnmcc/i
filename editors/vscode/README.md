@@ -2,16 +2,30 @@
 
 Highlighting for i and for the C#, F#, and HTML regions, and a client of `i lsp`.
 
-| In | Diagnostics | Completion | Hover | Go to definition |
-|---|---|---|---|---|
-| i code | all errors | top-level names | types of top-level names | top-level definitions |
-| C# and F# regions | all errors | yes | yes | in the region, and to the i definitions that it calls |
-| HTML regions | | through the HTML support of Visual Studio Code | | |
+| In | Diagnostics | Completion | Hover | Go to definition | References and rename |
+|---|---|---|---|---|---|
+| i code | all errors | yes | yes | yes | yes, also in the regions that call a function |
+| C# and F# regions | all errors | yes | yes | in the region, and to the i definitions that it calls | of i functions |
+| HTML regions | | through the HTML support of Visual Studio Code | | | |
+
+In i code, this works for every name, wherever it is written: imports, exports, labels, types, patterns, macros, and
+what `std` defines. There is also:
+
+- Completion offers names that the file does not import yet, and adds the import.
+- Rename tries the change first. It refuses a name that would cause an error or give another name a new meaning, and
+  says why.
+- A module has the path of its file. When you rename or move a file or a directory in the explorer, the imports follow.
+- Quick fixes import a missing name, remove an unused import, and mark an unused parameter with `_`. To remove all
+  unused imports, select **Organize Imports**.
+- **Run** above an entry point and **Run test** above a test start `i run` and `i test` in the terminal.
+- Names have the color of what they denote. While you hold Ctrl+Alt (Ctrl+Option on macOS), the editor shows the types
+  that the compiler inferred.
+- The code of an error is a link to the section of the specification that explains it.
 
 The extension formats a `.i` file when you save it, in the [one layout](../../src/I.Cli/README.md#layout) of `i fmt`,
 and indents with tabs.
 
-Refactoring, code fixes, analyzers, and debugging are not provided.
+Refactoring and code fixes in regions, analyzers, and debugging are not provided.
 
 The extension turns off color decorators in `.i` files. Visual Studio Code otherwise takes a name such as `#Add` or
 `#Face` for a color.

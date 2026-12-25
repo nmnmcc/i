@@ -263,9 +263,30 @@ one that is not.
 
 ## The language server
 
-`i lsp` serves editors with the Language Server Protocol on standard input and output.
-[`LanguageServer.fs`](LanguageServer.fs) checks the program on every change. In i code it answers from the compiler;
-in a region it asks the language of the region through `ILanguageService`.
+`i lsp` serves editors with the Language Server Protocol on standard input and output. In i code it answers from the
+compiler; in a region it asks the language of the region through `ILanguageService`.
+
+| File | What it does |
+|---|---|
+| [`Workspace.fs`](Workspace.fs) | finds the programs that a file is part of, and analyzes them with the text of the editor |
+| [`Editor.fs`](Editor.fs) | says what a name means, and where it is defined and used, and changes it everywhere |
+| [`Completion.fs`](Completion.fs) | says what can be written at a place, and what makes an error go away |
+| [`LanguageServer.fs`](LanguageServer.fs) | puts the answers into the form of the protocol |
+
+The first three know nothing of the protocol. Three decisions keep them simple:
+
+- **Nothing is cached but what the compiler has analyzed.** Each question reads the project from the disk again, which
+  takes 1 to 3 ms, so there is no copy that can be out of date.
+- **A change is tried before it is offered.** Completion puts a name at the cursor and asks the checker what it sees
+  there. Rename analyzes the program with the new name, and refuses if there is an error or if any name means
+  something else than before.
+- **One thread owns all state.** Requests wait in a queue. Checking the whole program waits for a pause of 150 ms in the
+  typing, and gives way to a request.
+
+Measured on an M5 Pro with [`examples/library`](../../examples/library): the first answer after 1.3 s, or 3.9 s if the
+regions of the program are not compiled yet, the errors of a change after 0.2 s, of which 0.15 s is the pause,
+completion in 30 to 130 ms, and hover and go to definition in 3 to 5 ms. In [`pkgs/std`](../../pkgs/std), a change of
+`std/arrays`, on which most modules depend, shows its errors after 1.3 s.
 
 ## Commands are prefixes of one pipeline
 

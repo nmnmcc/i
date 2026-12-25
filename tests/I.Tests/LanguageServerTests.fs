@@ -14,6 +14,10 @@ open Xunit
 type Editor() =
     let reported = new BlockingCollection<JToken>()
 
+    /// The server asks to be told about files that change.
+    [<JsonRpcMethod("client/registerCapability", UseSingleObjectParameterDeserialization = true)>]
+    member _.Register(_: JToken) : objnull = null
+
     [<JsonRpcMethod("textDocument/publishDiagnostics", UseSingleObjectParameterDeserialization = true)>]
     member _.Publish(p: JToken) = reported.Add p
 
@@ -65,18 +69,23 @@ let ``The language server answers in i code and in regions`` () =
         /// The position of a text in a line of the corrected source, counted from 0.
         let find (line: int) (text: string) = lines[line].IndexOf(text, StringComparison.Ordinal)
 
-        request "initialize" (json {| |}) |> ignore
+        request "initialize" (json {| initializationOptions = {| runs = true |} |}) |> ignore
+        notify "initialized" (json {| |})
         notify "textDocument/didOpen" (json {| textDocument = {| uri = uri; text = source |} |})
         // 'Size' returns an 'int', which has no i type.
         let diagnostics = editor.Next()
-        Assert.Contains("Size", (List.exactlyOne diagnostics).Value<string>("message") |> nonNull)
+        let diagnostic = List.exactlyOne diagnostics
+        Assert.Contains("Size", diagnostic.Value<string>("message") |> nonNull)
+        // The error leads to the section that explains it.
+        let link = string (diagnostic.SelectToken "codeDescription.href")
+        Assert.EndsWith("/SPEC.md#62--types", link)
 
         notify "textDocument/didChange" (json {| textDocument = {| uri = uri |}; contentChanges = [| {| text = fixed' |} |] |})
         Assert.Empty(editor.Next())
 
         // Members of a string in C#, and in F#.
         let labels line character =
-            [ for item in request "textDocument/completion" (at line character) -> item.Value<string>("label") |> nonNull ]
+            [ for item in nonNull (request "textDocument/completion" (at line character)).["items"] -> item.Value<string>("label") |> nonNull ]
         Assert.Contains("Length", labels 3 (find 3 "Length;"))
         Assert.Contains("ToUpperInvariant", labels 5 (find 5 "ToUpperInvariant"))
 
@@ -90,10 +99,39 @@ let ``The language server answers in i code and in regions`` () =
         let line (result: JToken) = int (string (nonNull (nonNull (nonNull result["range"]).["start"]).["line"]))
         Assert.Equal(0, line (request "textDocument/definition" (at 2 (find 2 "Twice("))))
 
+        // From there to both calls, and to the definition.
+        let references =
+            json
+                {| textDocument = {| uri = uri |}
+                   position = {| line = 0; character = 0 |}
+                   context = {| includeDeclaration = true |} |}
+        Assert.Equal<int list>([ 0; 2; 2 ], [ for place in request "textDocument/references" references -> line place ])
+
+        // What is offered in i code tells more when somebody looks at it.
+        let offered = nonNull (request "textDocument/completion" (at 7 (find 7 "quadruple" + 1))).["items"]
+        let item = offered |> Seq.find (fun item -> item.Value<string>("label") = "twice")
+        Assert.Equal("(n : Int) -> Int", (request "completionItem/resolve" item).Value<string>("detail"))
+
+        // Each token has five numbers.
+        let colors = nonNull (request "textDocument/semanticTokens/full" (json {| textDocument = {| uri = uri |} |})).["data"]
+        Assert.Equal<int list>([ 0; 0; 5; 2; 1; 0; 9; 1; 4; 1 ], [ for number in Seq.truncate 10 colors -> int (string number) ])
+
+        // The program can be started from its entry point.
+        let lens = Seq.exactlyOne (request "textDocument/codeLens" (json {| textDocument = {| uri = uri |} |}))
+        Assert.Equal("Run", string (lens.SelectToken "command.title"))
+        Assert.Equal<string list>(
+            [ "run"; Path.Combine(directory.FullName, "a.i") ],
+            [ for argument in nonNull (lens.SelectToken "command.arguments") -> string argument ])
+
+        // A name that cannot change says why.
+        let rename = json {| textDocument = {| uri = uri |}; position = {| line = 0; character = 0 |}; newName = "main" |}
+        let refused = Assert.Throws<AggregateException>(fun () -> request "textDocument/rename" rename |> ignore)
+        Assert.True(refused.Message.Contains "defined more than once", refused.Message)
+
         notify "textDocument/didChange" (json {| textDocument = {| uri = uri |}; contentChanges = [| {| text = "main = () {\n      print( \"a\" )\n}\n" |} |] |})
         editor.Next() |> ignore
         let edits = request "textDocument/formatting" (json {| textDocument = {| uri = uri |} |})
-        Assert.Equal("main = () {\n\tprint(\"a\")\n}\n", (nonNull (Seq.exactlyOne edits).["newText"]).Value<string>())
+        Assert.Equal("\tprint(\"a\")\n", (nonNull (Seq.exactlyOne edits).["newText"]).Value<string>())
     finally
         server.Kill()
         directory.Delete(recursive = true)

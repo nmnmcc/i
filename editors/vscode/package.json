@@ -35,7 +35,9 @@
         "editor.colorDecorators": false,
         "editor.detectIndentation": false,
         "editor.formatOnSave": true,
-        "editor.insertSpaces": false
+        "editor.inlayHints.enabled": "offUnlessPressed",
+        "editor.insertSpaces": false,
+        "editor.semanticHighlighting.enabled": true
       }
     },
     "configuration": {

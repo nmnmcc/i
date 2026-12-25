@@ -8,8 +8,15 @@
     <Compile Include="Build.fs" />
     <Compile Include="Watch.fs" />
     <Compile Include="Publish.fs" />
+    <Compile Include="Workspace.fs" />
+    <Compile Include="Editor.fs" />
+    <Compile Include="Completion.fs" />
     <Compile Include="LanguageServer.fs" />
     <Compile Include="Program.fs" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- The language server links an error to the section that explains it. -->
+    <EmbeddedResource Include="../../SPEC.md" LogicalName="SPEC.md" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Argu" />

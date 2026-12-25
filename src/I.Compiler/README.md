@@ -298,6 +298,11 @@ parse -> link -> compile the regions -> expand -> check
 The result is a `Unit`: the statements of the module, their types, and its errors. It never changes. A `Session` keeps
 the units, and analyzes a module again only if its text is another, or a module that it imports has a new unit.
 
+An editor asks for more than errors. A unit also has `Facts`, the type of each name and of what stands before each `.`,
+which the checker notes as it goes, and `Names`, the index of its names. `Analyze` with `only` stops at the modules that
+one file needs, and `Try` analyzes one module with another text, for a question such as "what could be written here?",
+without a trace in the session.
+
 Linking gives every top-level definition a name that is unique in the program: `area` of the module `drawing/shapes`
 becomes `area~drawing/shapes`, which no source can write. Then all modules can share one scope and one block. Generating
 code starts when no module has an error.

@@ -22,7 +22,7 @@ let bindings (m: Index.Module) : (Index.Binding * string) list =
 /// The bindings that something mentions in statements after the expansion of macros, by their nodes.
 let mentioned (statements: Stmt list) : HashSet<struct (Pos * string)> =
     let outer: Index.Outer =
-        { Name = Index.Unknown; Module = (fun _ -> None); Receiver = (fun _ -> None) }
+        { Name = Index.Unknown; Module = (fun _ -> None); Receiver = (fun _ -> None); Label = (fun _ -> None) }
     HashSet(
         seq {
             for statement in statements do

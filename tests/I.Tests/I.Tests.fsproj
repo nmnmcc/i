@@ -8,6 +8,8 @@
     <Compile Include="ExampleTests.fs" />
     <Compile Include="FormatTests.fs" />
     <Compile Include="IndexTests.fs" />
+    <Compile Include="EditorTests.fs" />
+    <Compile Include="EditorSampleTests.fs" />
     <Compile Include="MistakeTests.fs" />
     <Compile Include="ProgramTests.fs" />
     <Compile Include="TestingTests.fs" />

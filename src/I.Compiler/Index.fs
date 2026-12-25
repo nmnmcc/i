@@ -30,7 +30,9 @@ type Occurrence =
       Text: string
       Symbol: Symbol
       /// The name gets its meaning here.
-      Defines: bool }
+      Defines: bool
+      /// The label that a name in a pattern takes as well: in '#Point(x, y)', 'x' is a label of '#Point' [4.16].
+      Takes: Symbol option }
 
 /// A name that a branch or a block binds.
 type Binding =
@@ -49,7 +51,9 @@ type Outer =
       /// The path of the module that an alias stands for, and the meaning of the names after 'alias.'.
       Module: string -> (string * (string -> Symbol)) option
       /// The nominal type of the value before the '.' at a place, if the checker knows it.
-      Receiver: Pos -> Symbol option }
+      Receiver: Pos -> Symbol option
+      /// The label that the name at a place of a pattern takes, if the checker knows one.
+      Label: Pos -> string option }
 
 /// The bindings that are visible, by name.
 type Scope = Map<string, Binding>
@@ -73,6 +77,9 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
     let free = HashSet<string>(StringComparer.Ordinal)
     let aliases = HashSet<string>(StringComparer.Ordinal)
 
+    /// The labels that names in patterns take, by the places of the names.
+    let taken = Dictionary<Pos, Symbol>()
+
     let isWritten (name: string) = isName name
 
     let near (at: Pos) (distance: int) =
@@ -81,7 +88,9 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
         | None -> at
 
     let add (defines: bool) (at: Pos) (text: string) (symbol: Symbol) =
-        if isWritten text then occurrences.Add { Pos = at; Text = text; Symbol = symbol; Defines = defines }
+        if isWritten text then
+            let label = match taken.TryGetValue at with | true, label when defines -> Some label | _ -> None
+            occurrences.Add { Pos = at; Text = text; Symbol = symbol; Defines = defines; Takes = label }
 
     let mention = add false
 
@@ -103,6 +112,7 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
 
     /// Notes a name that can be written with a module, as 'm.name'. Its first token is at 'at'.
     let qualified (scope: Scope) (at: Pos) (name: string) : Symbol =
+        probe at scope
         match name.Split '.' with
         | [| alias; name |] ->
             aliases.Add alias |> ignore
@@ -200,7 +210,9 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
 
     /// Notes the variables for needs that are written as '..N' in the brackets that open at an index.
     member private _.Variables(scope: Scope, names: string list, opener: int option) =
-        for at, name in Seq.zip (rests opener) names do mention at name (meaning scope name)
+        for at, name in Seq.zip (rests opener) names do
+            probe at scope
+            mention at name (meaning scope name)
 
     /// What an expression that is called stands for, so that the labels of the call are those of its parameters.
     member private x.Target(scope: Scope, Expr(at, node)) : Owner =
@@ -341,7 +353,10 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
             |> List.fold (fun scope (key, q) ->
                 match key with
                 | KLab name -> label false owner (near (Ast.patStart q) -2) name
-                | KPos _ -> ()
+                | KPos _ ->
+                    let at = Ast.patStart q
+                    outer.Label at |> Option.iter (fun name ->
+                        taken[at] <- match owner with Some owner -> Label(owner, name) | None -> Unknown name)
                 x.Pattern(scope, around, binder, q)) scope
         match rest with
         | Some rest -> x.Pattern(scope, around, binder, rest)
@@ -404,28 +419,50 @@ type Module =
       /// The names in the imports and in the exports.
       Header: Occurrence list
       /// The statements with their names.
-      Statements: (Stmt * Survey) list }
+      Statements: (Stmt * Survey) list
+      /// The i functions that the foreign regions define and call. The text is the name that their language uses.
+      Regions: Occurrence list
+      /// Where each symbol gets its meaning in this module.
+      Definitions: Lazy<IReadOnlyDictionary<Symbol, Occurrence>> }
 
     member x.Occurrences : Occurrence seq =
         seq {
             yield! x.Header
             for _, survey in x.Statements do yield! survey.Occurrences
+            yield! x.Regions
         }
 
 let aliasOf (import: Import) = defaultArg import.Alias (Seq.last (import.Path.Split '/'))
 
 /// Finds the names of a module as it is written.
-let build (layout: Layout) (outer: Outer) (probe: Pos -> Scope -> unit) (path: string) (file: SourceFile) : Module =
+let build
+    (layout: Layout)
+    (outer: Outer)
+    (probe: Pos -> Scope -> unit)
+    (path: string)
+    (file: SourceFile)
+    (regions: Occurrence list)
+    : Module =
+    let mention (at: Pos) (text: string) (symbol: Symbol) =
+        { Pos = at; Text = text; Symbol = symbol; Defines = false; Takes = None }
     let header =
         [ for import in file.Imports do
               match import.Alias with
-              | Some alias -> yield { Pos = import.Pos; Text = alias; Symbol = Module import.Path; Defines = false }
+              | Some alias -> yield mention import.Pos alias (Module import.Path)
               | None -> ()
               for at, name in import.Names do
-                  yield { Pos = at; Text = name; Symbol = outer.Name name; Defines = false }
-              yield { Pos = import.At; Text = import.Path; Symbol = Module import.Path; Defines = false }
+                  yield mention at name (outer.Name name)
+              yield mention import.At import.Path (Module import.Path)
           for export in file.Exports do
-              yield { Pos = export.Pos; Text = export.Name; Symbol = outer.Name export.Name; Defines = false } ]
+              yield mention export.Pos export.Name (outer.Name export.Name) ]
+    let statements = [ for s in file.Statements -> s, survey (Some layout) outer probe path s ]
+    let definitions () : IReadOnlyDictionary<Symbol, Occurrence> =
+        let found = Dictionary<Symbol, Occurrence>()
+        for o in Seq.append (statements |> Seq.collect (fun (_, survey) -> survey.Occurrences)) regions do
+            if o.Defines then found.TryAdd(o.Symbol, o) |> ignore
+        found
     { Path = path
       Header = header
-      Statements = [ for s in file.Statements -> s, survey (Some layout) outer probe path s ] }
+      Statements = statements
+      Regions = regions
+      Definitions = lazy definitions () }

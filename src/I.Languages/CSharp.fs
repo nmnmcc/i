@@ -9,6 +9,7 @@ open System.IO
 open System.Text
 open Microsoft.CodeAnalysis
 open Microsoft.CodeAnalysis.CSharp
+open Microsoft.CodeAnalysis.CSharp.Syntax
 open Microsoft.CodeAnalysis.Completion
 open Microsoft.CodeAnalysis.FindSymbols
 open Microsoft.CodeAnalysis.QuickInfo
@@ -152,6 +153,21 @@ type CSharp() =
             Some(ask document (min (target.Start + column - 1) target.End))
 
     interface ILanguageService with
+        member _.Definitions(region) =
+            let text, placed = CSharpSource.generate false region [] "Region"
+            let members =
+                (CSharpSyntaxTree.ParseText text).GetRoot().ChildNodes()
+                |> Seq.choose (function :? ClassDeclarationSyntax as c when c.Identifier.Text = "Region" -> Some c.Members | _ -> None)
+                |> Seq.concat
+            [ for m in members do
+                  match m with
+                  | :? MethodDeclarationSyntax as m when m.Modifiers.Any SyntaxKind.PublicKeyword && m.Modifiers.Any SyntaxKind.StaticKeyword ->
+                      let at = m.Identifier.GetLocation().GetLineSpan().StartLinePosition
+                      match Array.IndexOf(placed, at.Line) with
+                      | -1 -> ()
+                      | index -> yield m.Identifier.Text, region.Line + index, at.Character + 1
+                  | _ -> () ]
+
         member this.Complete(region, imports, references, line, column) =
             this.Edit(region, imports, references, line, column, fun document position ->
                 let service = nonNull (CompletionService.GetService document)
@@ -192,3 +208,21 @@ type CSharp() =
                             |> Option.map (fun i -> Imported i.Name)
                         | index -> Some(InRegion(region.Line + index, at.Character + 1)))
             |> Option.flatten
+
+        member this.References(region, imports, references, line, column) =
+            let _, placed = CSharpSource.generate false region imports "Region"
+            this.Edit(region, imports, references, line, column, fun document position ->
+                let symbol = SymbolFinder.FindSymbolAtPositionAsync(document, position).Result
+                if isNull (box symbol) then []
+                else
+                    [ for found in SymbolFinder.FindReferencesAsync(symbol, document.Project.Solution).Result do
+                          for location in found.Definition.Locations do
+                              if location.IsInSource then yield location
+                          for reference in found.Locations -> reference.Location ]
+                    |> List.choose (fun location ->
+                        let at = location.GetLineSpan().StartLinePosition
+                        match Array.IndexOf(placed, at.Line) with
+                        | -1 -> None
+                        | index -> Some(region.Line + index, at.Character + 1))
+                    |> List.distinct)
+            |> Option.defaultValue []

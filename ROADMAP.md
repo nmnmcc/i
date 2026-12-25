@@ -41,16 +41,15 @@ the branches of a line. `i test --watch` shows the result about a second after a
 test that has passed runs again only when its code, a file of the project, or an environment variable on which it depends
 has changed.
 
+The editor knows every name: `i lsp` explains it, finds its definition and its uses, completes it, and renames it,
+wherever it is written, including imports, labels, types, patterns, `std`, and the calls in foreign regions. A test asks
+these questions about names from all i code of this repository.
+
 ## Next
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones.
 
-### 1. The editor knows every name
-
-Hover, go to definition, references, rename, completion, and document symbols at every place where a name is written,
-including imports, labels, types, patterns, `std`, and foreign regions, and code lenses that run tests.
-
-### 2. Databases beyond SQLite
+### 1. Databases beyond SQLite
 
 - A query is a fragment of text and values. A dialect is a value that says how one database writes it. A driver runs
   statements on one connection. Sessions, transactions, and migrations are written once, in i.
@@ -60,7 +59,7 @@ including imports, labels, types, patterns, `std`, and foreign regions, and code
 - The query features that Drizzle users rely on: aggregates and grouping, `returning`, upsert, subqueries, set
   operations, common table expressions, row locks, streaming, and relations.
 
-### 3. One description of a procedure, many protocols
+### 2. One description of a procedure, many protocols
 
 A procedure is data: its name, input, output, errors, and whether it streams. Each protocol is a function from a list
 of handlers to a server, and each client is a layer:
@@ -75,6 +74,9 @@ of handlers to a server, and each client is a layer:
 
 - Checking nested type aliases takes exponential time: 0.3 s at depth 8, 7.8 s at depth 16.
 - `show` of a map or a set writes the nodes of its tree.
+- The editor cannot find or rename the uses of a label of a type without a nominal name, such as `(x = Int)`, because no
+  definition owns it.
+- A macro that never ends stops the language server, because .NET cannot end a thread.
 - A labeled constructor that is called by position gets a weak diagnostic.
 - `i publish` fails on ARM64 for a program with a method that has more than 256 places where it waits, because of a
   defect of Native AOT in .NET 11. .NET 12 has the fix, and a backport to .NET 11 is

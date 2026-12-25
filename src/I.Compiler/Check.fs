@@ -27,8 +27,20 @@ and PatShape =
     /// A set or constructor pattern.
     | Fields of Def option * (Key * Pat) list * more: bool * rest: Pat option
 
-/// What the checker learns that the back end needs.
-type Facts() =
+/// What the checker learns that the back end needs. An editor also wants the types of names, which 'noting' keeps.
+type Facts(noting: bool) =
+    let types = Dictionary<Pos, Ty>()
+    let labels = Dictionary<Pos, string>()
+    new() = Facts false
+    /// The types of names by their places, and of the value before a '.' by the place of the '.'. The type of a service
+    /// that a branch lists has the place where its type is written.
+    member _.Types : IReadOnlyDictionary<Pos, Ty> = types
+    /// The checker can visit a place again when it knows more, so the last type counts.
+    member _.Note(at: Pos, t: Ty) = if noting then types[at] <- t
+    /// The labels that names at positions of patterns take, by the places of the names: in '#Point(x, y)', 'x' is the
+    /// label 'x' as well [4.16].
+    member _.Labels : IReadOnlyDictionary<Pos, string> = labels
+    member _.NoteLabel(at: Pos, label: string) = if noting then labels[at] <- label
     /// The constructor or type of each pattern.
     member val Patterns = Dictionary<Pattern, Pat>(HashIdentity.Reference)
     /// The types of the values that can reach a pattern with a type annotation.
@@ -62,6 +74,16 @@ type Env(up: Env) =
     member _.Forget(holds: string -> bool) =
         for name in Seq.filter holds (List.ofSeq names.Keys) do names.Remove name |> ignore
         for name in Seq.filter holds (List.ofSeq types.Keys) do types.Remove name |> ignore
+
+    /// Runs a step without the names and types for which 'holds' is true.
+    member x.Without(holds: string -> bool, step: unit -> 'a) : 'a =
+        let kept (table: Dictionary<string, 'b>) = [ for pair in table do if holds pair.Key then yield pair ]
+        let keptNames, keptTypes = kept names, kept types
+        x.Forget holds
+        try step ()
+        finally
+            for pair in keptNames do names[pair.Key] <- pair.Value
+            for pair in keptTypes do types[pair.Key] <- pair.Value
 
     member x.TryName(n: string) : Ty option =
         match names.TryGetValue n with
@@ -537,7 +559,11 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                       match target with
                       | Some target ->
                           match subs |> List.tryFind (fun (j, _) -> j = target), rest with
-                          | Some(_, q), _ -> yield key, q
+                          | Some(_, q), _ ->
+                              match key, target with
+                              | KLab label, KPos _ -> facts.NoteLabel(q.Pos, label)
+                              | _ -> ()
+                              yield key, q
                           | None, Some rest ->
                               let shape =
                                   match rest.Shape with
@@ -775,13 +801,16 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
 
     /// Gives each name in a pattern its type [4.8].
     member private x.Bind(p: Pat, t: Ty, names: IDictionary<string, Ty>) =
+        let bind (p: Pat) (name: string) (t: Ty) =
+            names[name] <- t
+            facts.Note(p.Pos, t)
         match p.Shape with
-        | Name n -> names[n] <- t
+        | Name n -> bind p n t
         | Wildcard
         | Literal _ -> ()
         | Annotated(n, u) ->
             x.Minus(t, p) |> ignore
-            n |> Option.iter (fun n -> names[n] <- u)
+            n |> Option.iter (fun n -> bind p n u)
         | Fields(_, subs, _, rest) ->
             let members = x.Shapes(p, t) |> List.filter (algebra.IsEmpty >> not)
             if members |> List.exists (function TVar _ -> true | _ -> false) && not (Ast.patNames p.Source).IsEmpty then
@@ -794,11 +823,11 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             |> Option.iter (fun r ->
                 let taken = positionCount (List.map fst subs)
                 match r.Shape with
-                | Name n -> names[n] <- algebra.UnionOf [ for m in matching -> x.Remainder(taken, m) ]
+                | Name n -> bind r n (algebra.UnionOf [ for m in matching -> x.Remainder(taken, m) ])
                 | Annotated(n, u) ->
                     // 'u' is the type of each item.
                     x.Bind(r, algebra.UnionOf(matching |> List.collect (positionsFrom taken)), Dictionary())
-                    n |> Option.iter (fun n -> names[n] <- algebra.VariadicOf([], [], u))
+                    n |> Option.iter (fun n -> bind r n (algebra.VariadicOf([], [], u)))
                 | _ -> ())
 
     /// Records the values that can reach a pattern, for run-time type tests.
@@ -858,6 +887,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             [ for name, t in branch.Services do
                   let definition, service = x.Service(t, env)
                   inner.Names[name] <- service
+                  facts.Note((let (TypeX(at, _)) = t in at), service)
                   yield name, definition, service ]
         if (services |> List.map (fun (_, d, _) -> d) |> List.distinct).Length < services.Length then
             faults.Report("4.6", Ast.patPos branch.Pat, "A service is listed twice.")
@@ -1086,7 +1116,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         | Lit l -> Constant l, noNeed
         | Var n ->
             match env.TryName n with
-            | Some t -> t, noNeed
+            | Some t ->
+                facts.Note(pos, t)
+                t, noNeed
             | None -> fail "3.10" pos $"The name '{n}' is not defined."
         | Fn _ -> x.Function(e, env, hint, false), noNeed
         | Block(statements, last) ->
@@ -1100,6 +1132,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | _ -> fail "4.10" pos $"{show t} has no type parameters."
         | Get(target, key) ->                                                         // [4.13]
             let t, need = x.Expr(target, env, None)
+            facts.Note(pos, t)
             let parts =
                 [ for m in algebra.Members t do
                       if not (algebra.IsEmpty m) then
@@ -1826,7 +1859,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             |> Array.choose (fun (i, p) ->
                 match p with
                 | Some { Shape = Annotated(name, t) } ->
-                    name |> Option.iter (fun n -> env.Names[n] <- t)
+                    name |> Option.iter (fun n ->
+                        env.Names[n] <- t
+                        facts.Note(patterns[i].Value.Pos, t))
                     Some i
                 | None when lets[i].IsLet -> Some i
                 | _ -> None)
@@ -1863,7 +1898,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                         for i, t in next do env.Names[name i] <- t
                 finally
                     final <- keep
-                for i in group do x.Function(right lets[i], env, None, false) |> ignore
+                for i in group do
+                    x.Function(right lets[i], env, None, false) |> ignore
+                    facts.Note(patterns[i].Value.Pos, env.Names[name i])
                 noNeed
             else
                 let i = first

@@ -1,285 +1,485 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/// A server for the Language Server Protocol on standard input and output. In i code it answers from the compiler;
-/// in a foreign region it asks the language of the region.
+/// A server for the Language Server Protocol on standard input and output. One thread owns all that the server knows and
+/// answers one request after another. When it has none, it checks the programs whose files are open.
 module I.Cli.LanguageServer
 
 open System
+open System.Collections.Concurrent
 open System.Collections.Generic
 open System.IO
+open System.Reflection
+open System.Text.RegularExpressions
+open System.Threading
+open System.Threading.Tasks
+open Newtonsoft.Json
 open Newtonsoft.Json.Linq
 open StreamJsonRpc
 open I.Compiler
+open I.Cli.Workspace
+open I.Cli.Editor
+open I.Cli.Completion
+
+/// How long the server waits for the next change before it checks the programs, in milliseconds.
+[<Literal>]
+let private Pause = 150
 
 /// An object that is serialized as JSON.
 let private json (value: 'a) : obj = nonNull (box value)
 
+/// A part of an answer that can be missing.
+let private optional (value: obj option) : objnull =
+    match value with
+    | Some value -> value
+    | None -> null
+
+let private isTrue (value: JToken | null) (otherwise: bool) =
+    match value with
+    | null -> otherwise
+    | value -> string value = "True"
+
 let private pathOf (uri: string) = Uri(uri).LocalPath
-let private uriOf (path: string) = Uri(Path.GetFullPath path).AbsoluteUri
+let private uriOf (path: string) = Uri(path).AbsoluteUri
 
-let rec private projectOf (directory: string | null) : string option =
-    match directory with
-    | null -> None
-    | d when File.Exists(Path.Combine(d, Project.FileName)) -> Some d
-    | d -> projectOf (Path.GetDirectoryName d)
+/// The protocol counts lines and characters from 0.
+let private position (at: Place) = {| line = at.Line - 1; character = at.Column - 1 |}
+let private range (r: Range) = {| start = position r.From; ``end`` = position r.To |}
+let private location (r: Range) = json {| uri = uriOf r.Path; range = range r |}
 
-let private isWord (c: char) = Char.IsAsciiLetterOrDigit c || c = '_'
+let private textEdit (edit: Edit) = {| range = range edit.Range; newText = edit.Text |}
 
-/// The name at a column, and the module alias before it, if any.
-let private wordAt (line: string) (column: int) : (string option * string) =
-    let column = min column line.Length
-    let mutable first = column
-    while first > 0 && (isWord line[first - 1] || line[first - 1] = '#') do first <- first - 1
-    let mutable last = column
-    while last < line.Length && (isWord line[last] || line[last] = '#') do last <- last + 1
-    let word = line.Substring(first, last - first)
-    let qualifier =
-        if first > 1 && line[first - 1] = '.' && isWord line[first - 2] then
-            let mutable start = first - 1
-            while start > 0 && isWord line[start - 1] do start <- start - 1
-            Some(line.Substring(start, first - 1 - start))
-        else None
-    qualifier, word
+let private workspaceEdit (edits: Edit list) =
+    let changes = Dictionary<string, obj>()
+    for path, edits in edits |> List.groupBy (fun e -> e.Range.Path) do
+        changes[uriOf path] <- json [| for edit in edits -> textEdit edit |]
+    {| changes = changes |}
 
-/// The methods of the protocol. StreamJsonRpc requires a public type.
+/// The numbers of CompletionItemKind.
+let private completionKind (kind: Kind) =
+    match kind with
+    | Function -> 3
+    | Value
+    | Parameter -> 6
+    | Type -> 7
+    | Module -> 9
+    | Label -> 5
+    | Keyword -> 14
+
+/// The numbers of SymbolKind.
+let private symbolKind (kind: Kind) =
+    match kind with
+    | Function -> 12
+    | Type -> 23
+    | Module -> 2
+    | Label -> 8
+    | Value
+    | Parameter
+    | Keyword -> 13
+
+let private tokenTypes = [| "namespace"; "type"; "function"; "variable"; "parameter"; "property" |]
+
+let private tokenType (kind: Kind) =
+    match kind with
+    | Module -> 0
+    | Type -> 1
+    | Function -> 2
+    | Value
+    | Keyword -> 3
+    | Parameter -> 4
+    | Label -> 5
+
+let private markdown (language: string) (code: string) (text: string) =
+    let code = if code = "" then "" else $"```{language}\n{code}\n```"
+    let text = if code <> "" && text <> "" then "\n\n" + text else text
+    {| kind = "markdown"; value = code + text |}
+
+/// Where the specification explains the rule of an error. The headings name the sections.
+let private explanations =
+    lazy
+        let assembly = Assembly.GetExecutingAssembly()
+        use stream = nonNull (assembly.GetManifestResourceStream "SPEC.md")
+        use reader = new StreamReader(stream)
+        dict
+            [ for heading in Regex.Matches(reader.ReadToEnd(), @"^#+ ((\d+\.\d+)\. .*?)\r?$", RegexOptions.Multiline) do
+                  // GitHub makes the name of a heading this way.
+                  let anchor = Regex.Replace(heading.Groups[1].Value.ToLowerInvariant(), @"[^\w\- ]", "").Replace(' ', '-')
+                  yield heading.Groups[2].Value, $"https://github.com/nmnmcc/i/blob/main/SPEC.md#{anchor}" ]
+
+/// The methods of the protocol. StreamJsonRpc requires a public type, and calls them in the order of the messages.
 type Server(rpc: JsonRpc) =
-    let documents = Dictionary<string, string>()
-    /// The types of the top-level names at the last successful check of each file.
-    let known = Dictionary<string, (string * string) list>()
-    let published = HashSet<string>()
+    let workspace = Workspace()
+    let queue = new BlockingCollection<unit -> unit>()
+    /// The files with diagnostics, by the program that they were found in.
+    let published = Dictionary<string, Set<string>>()
+    let mutable changed = false
+    /// What was offered last. The editor asks for more about the one that somebody looks at.
+    let mutable offered : Suggestion[] = [||]
+    /// Whether the editor can run the commands of this server's code lenses.
+    let mutable runs = false
 
-    let sources (path: string) : Project.Source list =
-        let current (source: Project.Source) =
-            match documents.TryGetValue(Path.GetFullPath source.Path) with
-            | true, text -> { source with Text = text }
-            | _ -> source
-        match projectOf (Path.GetDirectoryName path) with
-        | Some directory ->
-            let project = Project.load true directory
-            List.iter Interop.addReference project.References
-            let all = List.map current project.Sources
-            if all |> List.exists (fun s -> Path.GetFullPath s.Path = path) then all
-            else [ current (Project.script path "") ]
-        | None -> [ current (Project.script path "") ]
+    let notify (name: string) (parameters: obj) = rpc.NotifyWithParameterObjectAsync(name, parameters) |> ignore
 
     let publish (path: string) (diagnostics: obj list) =
-        rpc.NotifyWithParameterObjectAsync(
-            "textDocument/publishDiagnostics",
-            {| uri = uriOf path; diagnostics = Array.ofList diagnostics |})
-        |> ignore
+        notify "textDocument/publishDiagnostics" (json {| uri = uriOf path; diagnostics = Array.ofList diagnostics |})
 
-    let analyze (path: string) =
-        for other in published do publish other []
-        published.Clear()
-        // Severity 1 is an error. Tag 1 marks what is not needed, which an editor fades.
-        let diagnostic (tags: int list) (fault: Fault) =
-            let line, column = match fault.Pos with Some p -> p.Line - 1, p.Column - 1 | None -> 0, 0
+    /// Reports what is wrong with a program. The last report about a file counts, so one without errors gets an empty one.
+    let check (root: string, sources: Project.Source list) =
+        let session = workspace.SessionFor sources
+        let diagnostic (tags: int list) (fault: Fault) : string * obj =
+            let source = fault.Pos |> Option.bind (fun at -> session.SourceOf at.File)
+            let path = match source with Some source -> source.Path | None -> sources.Head.Path
+            let line, column = match fault.Pos with Some at when source.IsSome -> at.Line, at.Column | _ -> 1, 1
+            let text =
+                match source with
+                | Some source -> (source.Text.Split '\n' |> Array.tryItem (line - 1) |> Option.defaultValue "").TrimEnd '\r'
+                | None -> ""
+            // The word or the symbol at the place.
+            let length =
+                match Tokens.ofLine text |> List.tryFind (fun t -> t.Column = column) with
+                | Some token -> token.Text.Length
+                | None -> 1
+            let link =
+                match explanations.Value.TryGetValue fault.Rule with
+                | true, link -> Some(json {| href = link |})
+                | _ -> None
+            path,
             json
-                {| range = {| start = {| line = line; character = column |}
-                              ``end`` = {| line = line; character = column + 1 |} |}
+                {| range = range { Path = path; From = { Line = line; Column = column }; To = { Line = line; Column = column + length } }
                    severity = 1
                    code = Compiler.identifier fault.Rule
+                   codeDescription = optional link
                    source = "i"
                    tags = List.toArray tags
                    message = Modules.display fault.Message |}
-        let report (file: string) (diagnostics: obj list) =
-            published.Add file |> ignore
-            publish file diagnostics
-        try
-            Compiler.onLargeStack (fun () ->
-                let all = sources path
-                let program = Compiler.Session([], [], false).Analyze all
-                known[path] <- Compiler.types (Project.packageOf all.Head.Module) program
-                let found =
-                    [ for fault in program.Faults -> fault.Pos, diagnostic [] fault
-                      for fault in program.Unused -> fault.Pos, diagnostic [ 1 ] fault ]
-                let file (pos: Pos option) =
-                    match pos with
-                    | Some p when p.File >= 0 && p.File < all.Length -> all[p.File].Path
-                    | _ -> path
-                let files = found |> List.groupBy (fst >> file)
-                for file, diagnostics in files do report file (List.map snd diagnostics)
-                if not (List.exists (fst >> (=) path) files) then publish path [])
-        with
-        | Compiler.Rejected faults -> report path (List.map (diagnostic []) faults)
-        | e -> report path [ diagnostic [] { Rule = "0"; Message = e.Message; Pos = None } ]
-
-    let text (path: string) =
-        match documents.TryGetValue path with
-        | true, t -> t
-        | _ -> File.ReadAllText path
-
-    /// The region that contains a line, if any.
-    let regionAt (path: string) (line: int) =
-        let _, regions = Regions.split path (text path)
-        regions |> List.tryFind (fun r -> line >= r.Line && line < r.Line + r.Text.Split('\n').Length)
-
-    let serviceOf (region: Region) =
-        match Languages.Find region.Language with
-        | Some(:? ILanguageService as service) -> Some service
-        | _ -> None
-
-    /// The line and column of a top-level definition, in this file or else in another file of the project.
-    let definition (path: string) (name: string) : (string * int * int) option =
-        let all = sources path
-        let current, others = all |> List.partition (fun s -> Path.GetFullPath s.Path = path)
-        current @ others
-        |> List.tryPick (fun source ->
+        let found =
             try
-                let body, _ = Regions.split source.Path source.Text
-                let statements = (Parser.parseModule 0 body).Statements
-                statements
-                |> List.tryPick (function
-                    | Let(p, pattern, _) when List.contains name (Ast.patNames pattern) -> Some(source.Path, p.Line, p.Column)
-                    | TypeDef(p, n, _, _) when n = name -> Some(source.Path, p.Line, p.Column)
-                    | _ -> None)
-            with CompileError _ -> None)
+                let program = session.Analyze(sources, proceed = fun () -> queue.Count = 0)
+                // Tag 1 marks what is not needed, which an editor fades.
+                [ for fault in program.Faults -> diagnostic [] fault
+                  for fault in program.Unused -> diagnostic [ 1 ] fault ]
+            with Compiler.Rejected faults -> List.map (diagnostic []) faults
+        let files = List.groupBy fst found
+        let before = match published.TryGetValue root with | true, files -> files | _ -> Set.empty
+        for path, diagnostics in files do publish path (List.map snd diagnostics)
+        for path in before - set (List.map fst files) do publish path []
+        // A file that is open gets a report also if nothing is wrong.
+        for source in sources do
+            if workspace.IsOpen source.Path && not (List.exists (fst >> (=) source.Path) files) && not (before.Contains source.Path) then
+                publish source.Path []
+        published[root] <- set (List.map fst files)
 
-    let shortName (qualified: string) =
-        match qualified.LastIndexOf '.' with
-        | -1 -> qualified
-        | i -> qualified.Substring(i + 1)
+    let checkAll () =
+        let programs =
+            try workspace.Programs
+            with Compiler.Rejected faults ->
+                notify "window/showMessage" (json {| ``type`` = 1; message = faults.Head.Message |})
+                []
+        for root in List.ofSeq published.Keys do
+            if not (List.exists (fst >> (=) root) programs) then
+                for path in published[root] do publish path []
+                published.Remove root |> ignore
+        List.iter check programs
 
-    let position (p: JToken) =
-        let at = nonNull p["position"]
-        pathOf ((nonNull p["textDocument"]).Value<string>("uri") |> nonNull),
-        int (string (nonNull at["line"])) + 1,
-        int (string (nonNull at["character"])) + 1
+    /// Runs what the editor asks for. The compiler is recursive, so the thread has a large stack.
+    let work () =
+        while true do
+            let mutable next = Unchecked.defaultof<unit -> unit>
+            if queue.TryTake(&next, (if changed then Pause else Timeout.Infinite)) then next ()
+            else
+                try
+                    checkAll ()
+                    changed <- false
+                with
+                | :? OperationCanceledException -> ()
+                | e ->
+                    changed <- false
+                    eprintfn "%O" e
 
-    let lineOf (path: string) (line: int) =
-        let lines = (text path).Split '\n'
-        if line <= lines.Length then lines[line - 1].TrimEnd '\r' else ""
+    do Thread(work, 256 * 1024 * 1024, IsBackground = true).Start()
 
-    let location (path: string) (line: int) (column: int) =
-        let start = {| line = line - 1; character = column - 1 |}
-        json {| uri = uriOf path; range = {| start = start; ``end`` = start |} |}
+    /// Answers a request after those before it. An answer that nobody waits for is not looked up.
+    let ask (token: CancellationToken) (answer: unit -> objnull) : Task<objnull> =
+        let result = TaskCompletionSource<objnull>(TaskCreationOptions.RunContinuationsAsynchronously)
+        queue.Add(fun () ->
+            if token.IsCancellationRequested then result.SetCanceled token
+            else
+                try result.SetResult(answer ())
+                with
+                | Refused message -> result.SetException(LocalRpcException(message, ErrorCode = -32803))
+                // The program is being changed, and cannot be read now. Its errors are reported.
+                | Compiler.Rejected _
+                | :? IOException -> result.SetResult null
+                | e ->
+                    eprintfn "%O" e
+                    result.SetResult null)
+        result.Task
+
+    /// Takes a change of the files.
+    let update (change: unit -> unit) =
+        queue.Add(fun () ->
+            change ()
+            changed <- true)
+
+    let documentOf (p: JToken) = pathOf (nonNull ((nonNull p["textDocument"]).Value<string>("uri")))
+    let placeOf (p: JToken) = { Line = int (string (nonNull p["line"])) + 1; Column = int (string (nonNull p["character"])) + 1 }
+
+    /// Answers a request about a file, or about a place in it.
+    let about (p: JToken) (token: CancellationToken) (answer: View -> objnull) =
+        ask token (fun () -> match workspace.View(documentOf p) with Some view -> answer view | None -> null)
+    let aboutPlace (p: JToken) (token: CancellationToken) (answer: View -> Place -> objnull) =
+        about p token (fun view -> answer view (placeOf (nonNull p["position"])))
 
     [<JsonRpcMethod("initialize", UseSingleObjectParameterDeserialization = true)>]
-    member _.Initialize(_: JToken) : obj =
+    member _.Initialize(p: JToken) : obj =
+        let folders =
+            match p.SelectToken "workspaceFolders" with
+            | :? JArray as folders -> [ for folder in folders -> pathOf (nonNull (folder.Value<string>("uri"))) ]
+            | _ ->
+                match p.SelectToken "rootUri" with
+                | null -> []
+                | uri when uri.Type = JTokenType.String -> [ pathOf (string uri) ]
+                | _ -> []
+        workspace.Folders <- folders |> List.filter Directory.Exists
+        runs <- isTrue (p.SelectToken "initializationOptions.runs") false
         json
             {| capabilities =
-                {| textDocumentSync = 1
-                   completionProvider = {| triggerCharacters = [| "." |] |}
+                {| textDocumentSync = {| openClose = true; change = 1; save = true |}
+                   completionProvider = {| triggerCharacters = [| "."; "#"; "/" |]; resolveProvider = true |}
+                   signatureHelpProvider = {| triggerCharacters = [| "("; "," |] |}
                    hoverProvider = true
                    definitionProvider = true
-                   documentFormattingProvider = true |} |}
+                   referencesProvider = true
+                   documentHighlightProvider = true
+                   documentSymbolProvider = true
+                   workspaceSymbolProvider = true
+                   renameProvider = {| prepareProvider = true |}
+                   codeActionProvider = {| codeActionKinds = [| "quickfix"; "source.organizeImports" |] |}
+                   codeLensProvider = {| resolveProvider = false |}
+                   inlayHintProvider = true
+                   semanticTokensProvider =
+                    {| legend = {| tokenTypes = tokenTypes; tokenModifiers = [| "declaration" |] |}
+                       full = true |}
+                   documentFormattingProvider = true
+                   workspace =
+                    {| workspaceFolders = {| supported = true; changeNotifications = true |}
+                       fileOperations =
+                        {| willRename =
+                            {| filters =
+                                [| {| scheme = "file"; pattern = {| glob = "**/*.i"; matches = "file" |} |}
+                                   {| scheme = "file"; pattern = {| glob = "**/src/**"; matches = "folder" |} |} |] |} |} |} |}
+               serverInfo = {| name = "i" |} |}
 
     [<JsonRpcMethod("initialized", UseSingleObjectParameterDeserialization = true)>]
-    member _.Initialized(_: JToken) = ()
+    member _.Initialized(_: JToken) =
+        // Files can change outside the editor. An editor that cannot tell has the next change or save instead.
+        let watchers = [| for pattern in [ "**/*.i"; "**/i.toml" ] -> {| globPattern = pattern |} |]
+        let registration = {| id = "files"; ``method`` = "workspace/didChangeWatchedFiles"; registerOptions = {| watchers = watchers |} |}
+        task {
+            try
+                let! _ = rpc.InvokeWithParameterObjectAsync<JToken>("client/registerCapability", {| registrations = [| registration |] |})
+                ()
+            with e -> eprintfn "%s" e.Message
+        }
+        |> ignore
+
+    [<JsonRpcMethod("workspace/didChangeWatchedFiles", UseSingleObjectParameterDeserialization = true)>]
+    member _.DidChangeWatchedFiles(_: JToken) = update ignore
+
+    [<JsonRpcMethod("workspace/didChangeWorkspaceFolders", UseSingleObjectParameterDeserialization = true)>]
+    member _.DidChangeWorkspaceFolders(p: JToken) =
+        let folders (name: string) =
+            [ for folder in nonNull (p.SelectToken("event." + name)) -> pathOf (nonNull (folder.Value<string>("uri"))) ]
+        let added, removed = folders "added", folders "removed"
+        update (fun () -> workspace.Folders <- List.except removed workspace.Folders @ added)
 
     [<JsonRpcMethod("textDocument/didOpen", UseSingleObjectParameterDeserialization = true)>]
     member _.DidOpen(p: JToken) =
-        let document = nonNull p["textDocument"]
-        let path = pathOf (nonNull (document.Value<string>("uri")))
-        documents[path] <- nonNull (document.Value<string>("text"))
-        analyze path
+        let path = documentOf p
+        let text = nonNull ((nonNull p["textDocument"]).Value<string>("text"))
+        update (fun () -> workspace.Open(path, text))
 
     [<JsonRpcMethod("textDocument/didChange", UseSingleObjectParameterDeserialization = true)>]
     member _.DidChange(p: JToken) =
-        let path = pathOf (nonNull ((nonNull p["textDocument"]).Value<string>("uri")))
-        let change = nonNull (nonNull p["contentChanges"]).Last
-        documents[path] <- nonNull (change.Value<string>("text"))
-        analyze path
+        let path = documentOf p
+        let text = nonNull ((nonNull (nonNull p["contentChanges"]).Last).Value<string>("text"))
+        update (fun () -> workspace.Open(path, text))
+
+    [<JsonRpcMethod("textDocument/didSave", UseSingleObjectParameterDeserialization = true)>]
+    member _.DidSave(_: JToken) = update ignore
 
     [<JsonRpcMethod("textDocument/didClose", UseSingleObjectParameterDeserialization = true)>]
     member _.DidClose(p: JToken) =
-        documents.Remove(pathOf (nonNull ((nonNull p["textDocument"]).Value<string>("uri")))) |> ignore
+        let path = documentOf p
+        update (fun () -> workspace.Close path)
 
     /// Replaces the document with its one layout. A document that does not parse is left as it is.
     [<JsonRpcMethod("textDocument/formatting", UseSingleObjectParameterDeserialization = true)>]
-    member _.Formatting(p: JToken) : obj =
-        let path = pathOf (nonNull ((nonNull p["textDocument"]).Value<string>("uri")))
-        let source = text path
-        try
-            let result = Compiler.onLargeStack (fun () -> Formatter.format 0 path source)
-            if result = source then json [||]
-            else
-                let lines = source.Split '\n'
-                let stop = {| line = lines.Length - 1; character = lines[lines.Length - 1].Length |}
-                json [| {| range = {| start = {| line = 0; character = 0 |}; ``end`` = stop |}; newText = result |} |]
-        with CompileError _ -> json [||]
-
-    [<JsonRpcMethod("textDocument/completion", UseSingleObjectParameterDeserialization = true)>]
-    member _.Completion(p: JToken) : obj =
-        let path, line, column = position p
-        // The numbers of CompletionItemKind.
-        let kind name =
-            match name with
-            | "function" -> 3
-            | "type" -> 7
-            | "keyword" -> 14
-            | "value" -> 6
-            | _ -> 2
-        let items =
-            match regionAt path line with
-            | Some region ->
-                match serviceOf region with
-                | Some service ->
-                    Compiler.onLargeStack (fun () ->
-                        service.Complete(region, Languages.ImportsOf region, Interop.referencePaths (), line, column))
-                | None -> []
-            | None ->
-                let qualifier, _ = wordAt (lineOf path line) (column - 1)
-                let names = match known.TryGetValue path with | true, n -> n | _ -> []
-                [ for name, type' in names do
-                      let label = shortName name
-                      let kind = if type'.Contains "->" then "function" else "value"
-                      match qualifier with
-                      | Some alias ->
-                          if name.Contains($"/{alias}.", StringComparison.Ordinal) then yield { Label = label; Kind = kind }
-                      | None -> yield { Label = label; Kind = kind } ]
-                |> List.distinct
-        json [| for item in items -> {| label = item.Label; kind = kind item.Kind |} |]
+    member _.Formatting(p: JToken, token: CancellationToken) =
+        ask token (fun () ->
+            let path = documentOf p
+            json [| for edit in laidOut path (workspace.Text path) -> textEdit edit |])
 
     [<JsonRpcMethod("textDocument/hover", UseSingleObjectParameterDeserialization = true)>]
-    member _.Hover(p: JToken) : objnull =
-        let path, line, column = position p
-        let shown =
-            match regionAt path line with
-            | Some region ->
-                serviceOf region
-                |> Option.bind (fun service ->
-                    Compiler.onLargeStack (fun () ->
-                        service.Hover(region, Languages.ImportsOf region, Interop.referencePaths (), line, column)))
-                |> Option.map (fun t -> region.Language, t)
-            | None ->
-                let _, word = wordAt (lineOf path line) (column - 1)
-                match known.TryGetValue path with
-                | true, names ->
-                    names
-                    |> List.tryFind (fun (name, _) -> shortName name = word)
-                    |> Option.map (fun (name, type') -> "i", $"{shortName name} : {type'}")
-                | _ -> None
-        match shown with
-        | Some(language, content) ->
-            let tag =
-                match language with
-                | "C#" -> "csharp"
-                | "F#" -> "fsharp"
-                | other -> other
-            json {| contents = {| kind = "markdown"; value = $"```{tag}\n{content}\n```" |} |}
-        | None -> null
+    member _.Hover(p: JToken, token: CancellationToken) =
+        aboutPlace p token (fun view at ->
+            match hover view at with
+            | None -> null
+            | Some found ->
+                json
+                    {| contents = markdown found.Language found.Code found.Text
+                       range = optional (found.Range |> Option.map (range >> json)) |})
 
     [<JsonRpcMethod("textDocument/definition", UseSingleObjectParameterDeserialization = true)>]
-    member _.Definition(p: JToken) : objnull =
-        let path, line, column = position p
-        let _, word = wordAt (lineOf path line) (column - 1)
-        let named (name: string) =
-            definition path name |> Option.map (fun (file, l, c) -> location file l c)
-        let found =
-            match regionAt path line with
-            | Some region ->
-                serviceOf region
-                |> Option.bind (fun service ->
-                    Compiler.onLargeStack (fun () ->
-                        service.Definition(region, Languages.ImportsOf region, Interop.referencePaths (), line, column)))
-                |> Option.bind (function
-                    | InRegion(l, c) -> Some(location path l c)
-                    | Imported name -> named name)
-            | None -> named word
-        match found with
-        | Some value -> value
-        | None -> null
+    member _.Definition(p: JToken, token: CancellationToken) =
+        aboutPlace p token (fun view at -> match definition view at with Some place -> location place | None -> null)
+
+    [<JsonRpcMethod("textDocument/references", UseSingleObjectParameterDeserialization = true)>]
+    member _.References(p: JToken, token: CancellationToken) =
+        let definitions = isTrue (p.SelectToken "context.includeDeclaration") true
+        ask token (fun () ->
+            json [| for place in references workspace (documentOf p) (placeOf (nonNull p["position"])) definitions -> location place |])
+
+    [<JsonRpcMethod("textDocument/documentHighlight", UseSingleObjectParameterDeserialization = true)>]
+    member _.Highlight(p: JToken, token: CancellationToken) =
+        // Kind 2 is a place that reads a name, and 3 one that writes it.
+        aboutPlace p token (fun view at ->
+            json [| for place, defines in highlights view at -> {| range = range place; kind = (if defines then 3 else 2) |} |])
+
+    [<JsonRpcMethod("textDocument/prepareRename", UseSingleObjectParameterDeserialization = true)>]
+    member _.PrepareRename(p: JToken, token: CancellationToken) =
+        aboutPlace p token (fun view at ->
+            let place, name = renamed view at
+            json {| range = range place; placeholder = name |})
+
+    [<JsonRpcMethod("textDocument/rename", UseSingleObjectParameterDeserialization = true)>]
+    member _.Rename(p: JToken, token: CancellationToken) =
+        let name = nonNull (p.Value<string>("newName"))
+        ask token (fun () -> json (workspaceEdit (rename workspace (documentOf p) (placeOf (nonNull p["position"])) name)))
+
+    /// A module has the path of its file, so its imports follow the file.
+    [<JsonRpcMethod("workspace/willRenameFiles", UseSingleObjectParameterDeserialization = true)>]
+    member _.WillRenameFiles(p: JToken, token: CancellationToken) =
+        let files =
+            [ for file in nonNull p["files"] ->
+                  pathOf (nonNull (file.Value<string>("oldUri"))), pathOf (nonNull (file.Value<string>("newUri"))) ]
+        ask token (fun () -> json (workspaceEdit [ for before, after in files do yield! moved workspace before after ]))
+
+    [<JsonRpcMethod("textDocument/completion", UseSingleObjectParameterDeserialization = true)>]
+    member _.Completion(p: JToken, token: CancellationToken) =
+        aboutPlace p token (fun view at ->
+            let place, found, isIncomplete = complete view at
+            offered <- Array.ofList found
+            let item (number: int) (s: Suggestion) =
+                {| label = s.Name
+                   labelDetails = optional (if s.Module = "" then None else Some(json {| description = s.Module |}))
+                   kind = completionKind s.Kind
+                   sortText = $"{s.Rank}{s.Name}"
+                   filterText = s.Name
+                   textEdit = {| range = range place; newText = s.Insert |}
+                   additionalTextEdits = [| for edit in s.Edits -> textEdit edit |]
+                   data = number |}
+            json {| isIncomplete = isIncomplete; items = Array.mapi item offered |})
+
+    [<JsonRpcMethod("completionItem/resolve", UseSingleObjectParameterDeserialization = true)>]
+    member _.Resolve(item: JToken, token: CancellationToken) =
+        ask token (fun () ->
+            match Array.tryItem (int (string (nonNull item["data"]))) offered with
+            | Some s when s.Name = string (nonNull item["label"]) ->
+                let add (name: string) (text: string) (value: string -> obj) =
+                    if text <> "" then item[name] <- JToken.FromObject(value text)
+                add "detail" s.Detail.Value json
+                add "documentation" s.Docs.Value (fun text -> json (markdown "" "" text))
+            | _ -> ()
+            item)
+
+    [<JsonRpcMethod("textDocument/signatureHelp", UseSingleObjectParameterDeserialization = true)>]
+    member _.SignatureHelp(p: JToken, token: CancellationToken) =
+        aboutPlace p token (fun view at ->
+            match signature view at with
+            | None -> null
+            | Some(shapes, active) ->
+                json
+                    {| signatures =
+                        [| for shape in shapes ->
+                               {| label = shape.Text
+                                  parameters = [| for first, last in shape.Parameters -> {| label = [| first; last |] |} |]
+                                  // A number past the end marks no parameter.
+                                  activeParameter = defaultArg shape.Active shape.Parameters.Length |} |]
+                       activeSignature = active |})
+
+    [<JsonRpcMethod("textDocument/documentSymbol", UseSingleObjectParameterDeserialization = true)>]
+    member _.DocumentSymbol(p: JToken, token: CancellationToken) =
+        let rec entry (o: Outline) : obj =
+            json
+                {| name = o.Name
+                   detail = o.Detail
+                   kind = symbolKind o.Kind
+                   range = range o.Whole
+                   selectionRange = range o.Selection
+                   children = [| for child in o.Children -> entry child |] |}
+        about p token (fun view -> json [| for o in outline view -> entry o |])
+
+    [<JsonRpcMethod("workspace/symbol", UseSingleObjectParameterDeserialization = true)>]
+    member _.WorkspaceSymbol(p: JToken, token: CancellationToken) =
+        ask token (fun () ->
+            json
+                [| for name, kind, from, place in search workspace (string (p.Value<string>("query"))) ->
+                       {| name = name; kind = symbolKind kind; containerName = from; location = location place |} |])
+
+    [<JsonRpcMethod("textDocument/semanticTokens/full", UseSingleObjectParameterDeserialization = true)>]
+    member _.SemanticTokens(p: JToken, token: CancellationToken) =
+        about p token (fun view ->
+            let mutable line, column = 1, 1
+            // Each token is relative to the one before it.
+            json
+                {| data =
+                    [| for at, length, kind, defines in colors view do
+                           yield at.Line - line
+                           yield (if at.Line = line then at.Column - column else at.Column - 1)
+                           yield length
+                           yield tokenType kind
+                           yield (if defines then 1 else 0)
+                           line <- at.Line
+                           column <- at.Column |] |})
+
+    [<JsonRpcMethod("textDocument/inlayHint", UseSingleObjectParameterDeserialization = true)>]
+    member _.InlayHint(p: JToken, token: CancellationToken) =
+        let line (name: string) = int (string (nonNull (p.SelectToken $"range.{name}.line"))) + 1
+        about p token (fun view ->
+            json
+                [| for at, text in hints view (line "start") (line "end") ->
+                       {| position = position at
+                          label = " : " + (if text.Length <= 60 then text else text.Substring(0, 57) + "...")
+                          kind = 1
+                          tooltip = optional (if text.Length <= 60 then None else Some(json (markdown "i" text ""))) |} |])
+
+    [<JsonRpcMethod("textDocument/codeAction", UseSingleObjectParameterDeserialization = true)>]
+    member _.CodeAction(p: JToken, token: CancellationToken) =
+        let at (name: string) = placeOf (nonNull (p.SelectToken("range." + name)))
+        let only =
+            match p.SelectToken "context.only" with
+            | :? JArray as kinds -> [ for kind in kinds -> string kind ]
+            | _ -> [ "quickfix" ]
+        let wants (kind: string) = only |> List.exists (fun o -> kind = o || kind.StartsWith(o + ".", StringComparison.Ordinal))
+        about p token (fun view ->
+            json
+                [| if wants "quickfix" then
+                       for fix in fixes view (at "start") (at "end") do
+                           yield json {| title = fix.Title; kind = "quickfix"; edit = workspaceEdit fix.Changes |}
+                   if wants "source.organizeImports" then
+                       match organize view with
+                       | [] -> ()
+                       | edits ->
+                           yield json {| title = "Remove unused imports"; kind = "source.organizeImports"; edit = workspaceEdit edits |} |])
+
+    [<JsonRpcMethod("textDocument/codeLens", UseSingleObjectParameterDeserialization = true)>]
+    member _.CodeLens(p: JToken, token: CancellationToken) =
+        if not runs then ask token (fun () -> json [||])
+        else
+            about p token (fun view ->
+                json
+                    [| for place, title, arguments in Editor.runs view ->
+                           {| range = range place; command = {| title = title; command = "i.run"; arguments = Array.ofList arguments |} |} |])
 
     [<JsonRpcMethod("shutdown")>]
     member _.Shutdown() : objnull = null
@@ -294,6 +494,7 @@ let serve () : int =
     // Code that runs while the program compiles must not write into the protocol.
     Console.SetOut Console.Error
     use formatter = new JsonMessageFormatter()
+    formatter.JsonSerializer.NullValueHandling <- NullValueHandling.Ignore
     use handler = new HeaderDelimitedMessageHandler(output, input, formatter)
     use rpc = new JsonRpc(handler)
     rpc.AddLocalRpcTarget(Server rpc)

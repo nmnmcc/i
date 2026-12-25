@@ -20,7 +20,7 @@ let private standard = lazy (Project.load false (Project.bundled "std")).Sources
 
 /// Every package depends on 'std' [3.14]. A project lists it like any dependency; a program that is one file gets it
 /// here.
-let private withStandard (sources: Source list) =
+let withStandard (sources: Source list) =
     if sources |> List.exists (fun s -> Project.packageOf s.Module = "std") then sources
     else sources @ standard.Value
 
@@ -154,6 +154,22 @@ let private foreignName = Text.RegularExpressions.Regex("^[a-z][a-z0-9_]*$")
 let private callsImports =
     Text.RegularExpressions.Regex(@"(?<![\w.:]|\busing\s+|\bstatic\s+|\bopen\s+)I\s*\.\s*@?([A-Za-z][A-Za-z0-9]*)?")
 
+/// The i functions that a region defines and calls, with their places. 'name' tells what a name means there.
+let private foreignNames (path: string) (file: int) (name: string -> Index.Symbol) (region: Region) : Index.Occurrence list =
+    let occurrence line column (text: string) symbol defines : Index.Occurrence =
+        { Pos = { File = file; Line = line; Column = column }; Text = text; Symbol = symbol; Defines = defines; Takes = None }
+    [ match Languages.Find region.Language with
+      | Some(:? ILanguageService as service) ->
+          for written, line, column in service.Definitions region do
+              yield occurrence line column written (Index.Global(path, Names.fromDotNet written)) true
+      | _ -> ()
+      for line, text in Array.indexed (region.Text.Split '\n') do
+          for call in callsImports.Matches text do
+              let written = call.Groups[1]
+              if written.Success then
+                  let symbol = name (Names.fromDotNet written.Value)
+                  yield occurrence (region.Line + line) (written.Index + 1) written.Value symbol false ]
+
 /// The names of the i functions that a region calls. One is empty if it is not written yet.
 let private calledBy (region: Region) : string list =
     [ for call in callsImports.Matches region.Text ->
@@ -210,12 +226,10 @@ let private emit
 let private isBuiltin : string -> bool =
     let known =
         lazy
-            let root = (foundationOf []).Scope
-            HashSet<string>(
-                seq {
-                    for name in root.Names.Keys -> name
-                    for name in root.Types.Keys -> name
-                })
+            let rec names (scope: Env) : string seq =
+                if isNull scope then Seq.empty
+                else Seq.concat [ Seq.cast<string> scope.Names.Keys; Seq.cast scope.Types.Keys; names scope.Up ]
+            HashSet<string>(names (foundationOf []).Scope)
     fun name -> not (Char.IsAsciiLetter name[0] || name[0] = '#') || known.Value.Contains name
 
 /// Compiles the regions of a module and returns the statements that stand for them [6.4]. 'own' has the statements of
@@ -543,6 +557,18 @@ type Parsed =
       /// Whether a name can be missing only because its definition does not parse.
       Excuses: string -> bool }
 
+/// What the names mean that a definition of a module does not bind. 'receiver' gives the type of the value before a '.'.
+let private meanings (receiver: Pos -> Index.Symbol option) (facts: Facts) (linked: Modules.Linked) : Index.Outer =
+    let find (values: Map<string, string>) (types: Map<string, string>) (name: string) =
+        match values.TryFind name |> Option.orElse (types.TryFind name) with
+        | Some found -> Modules.symbol found
+        | None when isBuiltin name -> Index.Builtin name
+        | None -> Index.Unknown name
+    { Name = find linked.Values linked.Types
+      Module = fun alias -> linked.Modules.TryFind alias |> Option.map (fun s -> s.Path, find s.Values s.Types)
+      Receiver = receiver
+      Label = fun at -> match facts.Labels.TryGetValue at with | true, label -> Some label | _ -> None }
+
 /// A module after every step before the code is generated. It does not change. It is replaced when its text or a module
 /// that it imports changes.
 [<ReferenceEquality>]
@@ -559,24 +585,14 @@ type Unit =
       /// The statements with internal names, the regions, and without macros.
       Statements: Stmt list
       Scope: Env
-      Faults: Fault list }
-
-/// What the names mean that a definition of a module does not bind. 'receiver' gives the type of the value before a '.'.
-let private outer (receiver: Pos -> Index.Symbol option) (linked: Modules.Linked) : Index.Outer =
-    let find (values: Map<string, string>) (types: Map<string, string>) (name: string) =
-        match values.TryFind name |> Option.orElse (types.TryFind name) with
-        | Some found -> Modules.symbol found
-        | None when isBuiltin name -> Index.Builtin name
-        | None -> Index.Unknown name
-    { Name = find linked.Values linked.Types
-      Module = fun alias -> linked.Modules.TryFind alias |> Option.map (fun s -> s.Path, find s.Values s.Types)
-      Receiver = receiver }
-
-/// The names of a module.
-let names (unit: Unit) : Index.Module =
-    let text, _ = Regions.split "" unit.Parsed.Source.Text
-    let layout = Tokens.Layout(unit.Parsed.Number, text)
-    Index.build layout (outer (fun _ -> None) unit.Linked) (fun _ _ -> ()) unit.Module.Module unit.Parsed.File
+      /// What the checker has learned about the module, in a session that lasts.
+      Facts: Facts
+      Faults: Fault list
+      /// The tokens of the i code of the module.
+      Layout: Lazy<Tokens.Layout>
+      /// Finds the names of the module as it is written, and tells what is visible where one is mentioned.
+      Survey: (Pos -> Index.Scope -> unit) -> Index.Module
+      Names: Lazy<Index.Module> }
 
 type Program =
     { /// The modules in the order in which they are evaluated.
@@ -620,6 +636,11 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
     let defined = HashSet<string>()
     /// What macros have run while the program was compiled, with the places that they note.
     let macros = List<Reflection.Assembly * Pos[]>()
+    /// The module that 'Try' analyzes. Its definitions stay apart from those that other modules see.
+    let mutable tried : int option = None
+
+    /// Whether an internal name is of a module.
+    let isOf (path: string) (name: string) = path <> "" && name.EndsWith("~" + path, StringComparison.Ordinal)
 
     let numberOf (source: Source) =
         let key = struct (source.Path, source.Module)
@@ -755,10 +776,10 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
 
     let analyze (parsed: Parsed) (m: Modules.ModuleSource) (regions: Region list) (imports: (Import * Unit option) list) : Unit =
         let faults = Faults()
+        // The names of a program that is one file are not unique, so they have a scope of their own.
+        let apart = m.Module = "" || tried = Some parsed.Number
         // A region must not see what the module defined before it changed.
-        if m.Module <> "" && not (defined.Add m.Module) then
-            let suffix = "~" + m.Module
-            shared.Forget(fun name -> name.EndsWith(suffix, StringComparison.Ordinal))
+        if not apart && not (defined.Add m.Module) then shared.Forget(isOf m.Module)
         let before = List<Unit>()
         for _, import in imports do
             match import with
@@ -780,14 +801,32 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
         let linked = Modules.link faults isBuiltin weave parsed.Excuses names surfaces m
         let expander = expand faults linked.Statements
         let statements = expander.Statements
-        // The names of a program that is one file are not unique, so they have a scope of their own.
-        let scope = if m.Module = "" then Env shared else shared
+        let scope = if apart then Env shared else shared
+        let facts = if lasting then Facts true else foundation.Facts
         let refuse (need: Need) (place: Pos) =
             if need <> noNeed then
                 let message =
                     $"A top-level value cannot use a service, but this needs {algebra.ShowNeed need}. Use the service in a function."
                 faults.Report("4.14", place, message)
-        Checker(algebra, (if lasting then Facts() else foundation.Facts), faults).Define(statements, scope, refuse)
+        Checker(algebra, facts, faults).Define(statements, scope, refuse)
+        /// The nominal type of the value before a '.', if it has one.
+        let receiver (at: Pos) =
+            match facts.Types.TryGetValue at with
+            | true, t ->
+                match algebra.Members t |> List.map (function Con(Some d, _, _) -> Some d.Name | _ -> None) |> List.distinct with
+                | [ Some name ] when name.Contains '~' || m.Module = "" -> Some(Modules.symbol name)
+                | _ -> None
+            | _ -> None
+        let layout =
+            lazy
+                let text, _ = Regions.split "" parsed.Source.Text
+                Tokens.Layout(parsed.Number, text)
+        let survey (probe: Pos -> Index.Scope -> unit) =
+            let names = meanings receiver facts linked
+            // Only an editor asks for the names in regions.
+            let foreign =
+                if lasting then List.collect (foreignNames m.Module parsed.Number names.Name) parsed.Regions else []
+            Index.build layout.Value names probe m.Module parsed.File foreign
         { Parsed = parsed
           Module = m
           Regions = regions
@@ -797,14 +836,18 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
           Expander = expander
           Statements = statements
           Scope = scope
-          Faults = faults.All }
+          Facts = facts
+          Faults = faults.All
+          Layout = layout
+          Survey = survey
+          Names = lazy survey (fun _ _ -> ()) }
 
     /// The names of a module without errors that it binds, imports, or defines and never uses [3.10] [3.14]. A name that a
     /// pattern binds counts as used if it is mentioned as it is written, or after expansion: a macro can drop an
     /// argument, and can use a name of its caller.
     let unused (unit: Unit) (entry: string list) : Fault list =
         let expanded = lazy Unused.mentioned unit.Statements
-        [ for rule, pos, bound, message in idle (names unit) unit.Parsed.File unit.Parsed.Calls entry do
+        [ for rule, pos, bound, message in idle unit.Names.Value unit.Parsed.File unit.Parsed.Calls entry do
               match bound with
               | Some binding when expanded.Value.Contains(struct (binding.Node, binding.Name)) -> ()
               | _ -> yield { Rule = rule; Message = message; Pos = Some pos } ]
@@ -812,8 +855,40 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
     /// The entry point or the tests, checked and called, after the definitions of the program.
     let mutable last = unitValue
 
-    /// Analyzes a program, whose sources are those of its package and then those of its dependencies.
-    member _.Analyze(sources: Source list) : Program =
+    /// A module as it is written, also one that the program does not import.
+    member _.Parse(source: Source) : Parsed = parse source
+
+    /// The source whose number is in a position.
+    member _.SourceOf(file: int) : Source option =
+        match known.TryGetValue file with
+        | true, parsed -> Some parsed.Source
+        | _ -> None
+
+    /// Analyzes one module with another text. What the session knows about the program does not change.
+    member x.Try(sources: Source list, changed: Source) : Unit =
+        let number = numberOf changed
+        let is (source: Source) = source.Path = changed.Path && source.Module = changed.Module
+        let keep (table: Dictionary<int, 'a>) =
+            match table.TryGetValue number with
+            | true, value -> fun () -> table[number] <- value
+            | _ -> fun () -> table.Remove number |> ignore
+        let restore = [ keep known; keep units ]
+        tried <- Some number
+        try
+            shared.Without(
+                isOf changed.Module,
+                fun () ->
+                    let program = x.Analyze([ for s in sources -> if is s then changed else s ], only = changed.Module)
+                    List.last program.Units)
+        finally
+            tried <- None
+            for step in restore do step ()
+
+    /// Analyzes a program, whose sources are those of its package and then those of its dependencies. With 'only', the
+    /// modules that this one does not need are left out. 'proceed' is asked before each module, and ends the analysis if
+    /// it is false. The next one goes on from there.
+    member _.Analyze(sources: Source list, ?only: string, ?proceed: unit -> bool) : Program =
+        let proceed = defaultArg proceed (fun () -> true)
         let found = Dictionary<string, Faults>()
         let faultsOf (path: string) =
             match found.TryGetValue path with
@@ -825,8 +900,21 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
         let loaded = load faultsOf sources
         let regions = dict [ for m, regions in loaded.Modules -> m.Module, regions ]
         let current = Dictionary<string, Unit>()
+        let arranged = Modules.order (fun m -> faultsOf m.Module) (List.map fst loaded.Modules)
+        let arranged =
+            match only with
+            | None -> arranged
+            | Some path ->
+                // Each module follows those that it imports, so that walking backwards meets who needs a module first.
+                let needed = HashSet<string>([ path ])
+                let reached =
+                    [ for m, imports in List.rev arranged do
+                          if needed.Contains m.Module then
+                              for _, target in imports do target |> Option.iter (fun t -> needed.Add t.Module |> ignore)
+                              yield m, imports ]
+                List.rev reached
         let ordered =
-            [ for m, imports in Modules.order (fun m -> faultsOf m.Module) (List.map fst loaded.Modules) do
+            [ for m, imports in arranged do
                   let parsed = loaded.Parsed[m.Module]
                   let imports = [ for import, target in imports -> import, target |> Option.map (fun t -> current[t.Module]) ]
                   let unit =
@@ -836,7 +924,9 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                           && unit.Module.File.Imports = m.File.Imports
                           && unit.Imports = List.map snd imports
                           -> unit
-                      | _ -> analyze parsed m regions[m.Module] imports
+                      | _ ->
+                          if not (proceed ()) then raise (OperationCanceledException())
+                          analyze parsed m regions[m.Module] imports
                   units[parsed.Number] <- unit
                   current[m.Module] <- unit
                   yield unit ]
@@ -852,7 +942,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                      && Project.packageOf path = Project.packageOf sources.Head.Module then
                       yield! unused unit (if path = loaded.Root then [ "main" ] else []) ]
         let faults =
-            if not faults.IsEmpty then faults
+            if not faults.IsEmpty || only.IsSome then faults
             else
                 let entered = Faults()
                 let checker = Checker(algebra, foundation.Facts, entered)

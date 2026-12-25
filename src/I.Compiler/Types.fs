@@ -891,8 +891,8 @@ type Algebra(holds: string -> Ty -> bool) =
                     $"[{names}]{text}"
             if top then text else "{ " + text + " }"
 
-    /// The input of a branch, with the names of its parameters and `= _` at each that can be left out.
-    member private x.ShowInput(a: Signature) : string =
+    /// The parameters of a branch as a function type writes them, each with its key. One that can be left out has `= _`.
+    member x.ShowParameters(a: Signature) : (Key * string) list =
         let shown (keys: Key list) (parts: Ty list) =
             List.map2 (fun key part ->
                 let parameter = a.Parameters |> List.tryFind (fun p -> p.Key = key)
@@ -902,15 +902,21 @@ type Algebra(holds: string -> Ty -> bool) =
                     | KPos _, Some { Name = Some name } -> $"{name} : {x.Show part}"
                     | KPos _, _ -> x.Show part
                 match parameter with
-                | Some { Optional = true } -> text + " = _"
-                | _ -> text) keys parts
+                | Some { Optional = true } -> key, text + " = _"
+                | _ -> key, text) keys parts
         match a.Input with
-        | Con(None, keys, parts) when not a.Parameters.IsEmpty ->
-            let body = shown keys parts |> String.concat ", "
-            $"({body})"
-        | Variadic(keys, parts, rest) when not a.Parameters.IsEmpty ->
+        | Con(None, keys, parts) -> shown keys parts
+        | Variadic(keys, parts, rest) ->
             let positions, labels = List.splitAt (positionCount keys) (shown keys parts)
-            let body = positions @ [ $"..{x.ShowIn(rest, false)}" ] @ labels |> String.concat ", "
+            positions @ [ KPos positions.Length, $"..{x.ShowIn(rest, false)}" ] @ labels
+        | input -> [ KPos 0, x.Show input ]
+
+    /// The input of a branch, with the names of its parameters.
+    member private x.ShowInput(a: Signature) : string =
+        match a.Input with
+        | Con(None, _, _)
+        | Variadic _ when not a.Parameters.IsEmpty ->
+            let body = x.ShowParameters a |> List.map snd |> String.concat ", "
             $"({body})"
         | Union members when not a.Parameters.IsEmpty ->
             members |> List.map (fun m -> x.ShowInput { a with Input = m }) |> String.concat " | "

@@ -102,9 +102,13 @@ type Target =
 /// What an editor needs in a region. A language implements it to support editors. Lines and columns are those of the
 /// file, and start at 1.
 type ILanguageService =
+    /// The functions that a region defines, as they are written there, with their places.
+    abstract Definitions: region: Region -> (string * int * int) list
     abstract Complete: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> Completion list
     abstract Hover: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> string option
     abstract Definition: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> Target option
+    /// The places in the region where the name at a place is written, with that of its definition.
+    abstract References: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> (int * int) list
 
 /// The languages of regions, and the assemblies that they generate.
 [<AbstractClass; Sealed>]

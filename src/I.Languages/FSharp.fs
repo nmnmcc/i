@@ -9,6 +9,7 @@ open System.Text
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.EditorServices
+open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
 open FSharp.Compiler.Tokenization
 open I.Compiler
@@ -145,6 +146,32 @@ type FSharp() =
             | FSharpCheckFileAnswer.Aborted -> None
 
     interface ILanguageService with
+        member _.Definitions(region) =
+            let text, before = FSharpSource.generate false region [] "Region"
+            let file = "region.fs"
+            let options = { FSharpParsingOptions.Default with SourceFiles = [| file |] }
+            let parsed = checker.Value.ParseFile(file, SourceText.ofString text, options) |> Async.RunSynchronously
+            let rec named (pattern: SynPat) =
+                match pattern with
+                | SynPat.LongIdent(longDotId = SynLongIdent(id = [ name ]); accessibility = None)
+                | SynPat.Named(ident = SynIdent(name, _); accessibility = None) -> [ name ]
+                | SynPat.Typed(pat = inner)
+                | SynPat.Paren(pat = inner) -> named inner
+                | _ -> []
+            [ match parsed.ParseTree with
+              | ParsedInput.ImplFile(ParsedImplFileInput(contents = contents)) ->
+                  for SynModuleOrNamespace(decls = declarations) in contents do
+                      for declaration in declarations do
+                          match declaration with
+                          | SynModuleDecl.Let(bindings = bindings) ->
+                              for SynBinding(headPat = pattern) in bindings do
+                                  for name in named pattern do
+                                      let at = name.idRange
+                                      if at.StartLine > before then
+                                          yield name.idText, region.Line + at.StartLine - before - 1, at.StartColumn + 1
+                          | _ -> ()
+              | _ -> () ]
+
         member this.Complete(region, imports, references, line, column) =
             this.Edit(region, imports, references, line, fun parsed checked' line text ->
                 let partial = QuickParse.GetPartialLongNameEx(text, min (column - 2) (text.Length - 1))
@@ -186,3 +213,20 @@ type FSharp() =
                         |> Option.map (fun i -> Imported i.Name)
                     | _ -> None)
             |> Option.flatten
+
+        member this.References(region, imports, references, line, column) =
+            let _, before = FSharpSource.generate false region imports "Region"
+            this.Edit(region, imports, references, line, fun _ checked' line text ->
+                match QuickParse.GetCompleteIdentifierIsland true text (column - 1) with
+                | None -> []
+                | Some(island, finish, _) ->
+                    match checked'.GetSymbolUseAtLocation(line, finish, text, List.ofArray (island.Split '.')) with
+                    | None -> []
+                    | Some symbol ->
+                        [ for found in checked'.GetUsesOfSymbolInFile symbol.Symbol do
+                              let at = found.Range
+                              // The range of a qualified name ends with the name.
+                              let start = at.EndColumn - symbol.Symbol.DisplayNameCore.Length + 1
+                              if at.StartLine > before then yield region.Line + at.EndLine - before - 1, start ]
+                        |> List.distinct)
+            |> Option.defaultValue []
