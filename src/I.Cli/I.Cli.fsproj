@@ -15,6 +15,11 @@
     <Compile Include="Program.fs" />
   </ItemGroup>
   <ItemGroup>
+    <!-- .NET waits 100 ms after the last new method before it counts calls to find the code worth optimizing, and a command
+         calls new methods until it ends. Without the wait, 'i check pkgs/std' takes 3.4 s instead of 5.4 s. -->
+    <RuntimeHostConfigurationOption Include="System.Runtime.TieredCompilation.CallCountingDelayMs" Value="0" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The language server links an error to the section that explains it. -->
     <EmbeddedResource Include="../../SPEC.md" LogicalName="SPEC.md" />
   </ItemGroup>
