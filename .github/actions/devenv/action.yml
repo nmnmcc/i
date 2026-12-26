@@ -8,6 +8,7 @@ runs:
     - uses: cachix/cachix-action@v18
       with:
         name: devenv
+    # The devenv of the nixpkgs that devenv.lock names. It is in the binary cache, and it changes only with the lock.
     - name: Install devenv
       shell: bash
-      run: nix profile add nixpkgs#devenv
+      run: nix profile add "github:NixOS/nixpkgs/$(jq --raw-output '.nodes["nixpkgs-src"].locked.rev' devenv.lock)#devenv"
