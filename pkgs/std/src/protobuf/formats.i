@@ -15,6 +15,7 @@
 	std/encoding,
 	(catch, raise) = std/failures,
 	(#Null, Json) = std/json,
+	(csharp) = std/languages,
 	(#Map) = std/maps,
 	std/math,
 	(#None, #Some, Option) = std/options,
@@ -31,7 +32,7 @@
 	format_of,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;

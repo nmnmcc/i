@@ -4,6 +4,10 @@
 // What nearly every program uses: the conditional, values as text, order, and conversion between numbers.
 
 (
+	(csharp) = std/languages,
+)
+
+(
 	if,
 	not,
 	show,
@@ -14,7 +18,7 @@
 	bound,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Generic;
 using I.Runtime;

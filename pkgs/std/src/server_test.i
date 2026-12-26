@@ -15,6 +15,7 @@
 	(catch, raise) = std/failures,
 	(#Network) = std/host,
 	(#Http, #Request, #Response, #Socket) = std/http,
+	(csharp) = std/languages,
 	std/log,
 	(#None, #Some, Option) = std/options,
 	std/protocols,
@@ -61,7 +62,7 @@
 	procedures_are_called_over_a_network,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.IO;
 using System.Net.Sockets;

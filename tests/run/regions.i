@@ -7,7 +7,7 @@
 
 #Person = (name = String, age = Int)
 
---- C#
+--- csharp
 public static string Describe(Person person) => $"{person.Name}, {person.Age}";
 public static Person Older(Person person) => new(person.Name, person.Age + 1);
 

@@ -114,7 +114,7 @@ type CSharp() =
             let id = Host.identifier region imports references
             let className = "Region" + id
             let image = Host.image ("i.csharp." + id) (fun () -> CSharp.Emit(region, imports, references, id, className))
-            Host.compiled image $"{CSharpSource.scope}.{className}" (not imports.IsEmpty)
+            Host.compiled region image $"{CSharpSource.scope}.{className}" (not imports.IsEmpty)
 
     static member private Emit
         (region: Region, imports: ImportedFunction list, references: string list, id: string, className: string)
@@ -141,7 +141,8 @@ type CSharp() =
                               let location = error.Location.GetMappedLineSpan()
                               let at = location.StartLinePosition
                               let inside = location.Path = region.Path
-                              { Message = $"{error.Id}: {error.GetMessage Globalization.CultureInfo.InvariantCulture}"
+                              { Rule = "6.4"
+                                Message = $"{error.Id}: {error.GetMessage Globalization.CultureInfo.InvariantCulture}"
                                 Line = (if inside then at.Line + 1 else region.Line)
                                 Column = (if inside then at.Character + 1 else 1) } ]
             )

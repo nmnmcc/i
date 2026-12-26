@@ -221,7 +221,12 @@ let internal extent (unit: Compiler.Unit) (number: int) : (Pos * Pos) option =
     let last = if number + 1 < statements.Length then index (number + 1) else Some layout.Tokens.Length
     match index number, last with
     | Some first, Some next when next > first ->
-        let at, final = layout.Tokens[next - 1]
+        // A region can follow the statement, with i code in it.
+        let isOutside (i: int) =
+            let line = (fst layout.Tokens[i]).Line
+            unit.Parsed.Regions |> List.forall (fun r -> line < r.Line - 1 || line >= r.Line + r.Text.Split('\n').Length)
+        let last = seq { next - 1 .. -1 .. first } |> Seq.find (fun i -> i = first || isOutside i)
+        let at, final = layout.Tokens[last]
         Some(fst layout.Tokens[first], { at with Column = at.Column + final.Text.Length })
     | _ -> None
 
@@ -306,9 +311,15 @@ let internal regionAt (view: View) (at: Place) : (Region * ILanguageService opti
     view.Unit.Parsed.Regions
     |> List.tryFind (fun r -> at.Line >= r.Line && at.Line < r.Line + r.Text.Split('\n').Length)
     |> Option.map (fun region ->
-        match Languages.Find region.Language with
+        match Languages.CompilerOf region with
         | Some(:? ILanguageService as service) -> region, Some service
         | _ -> region, None)
+
+/// Whether a place is in a region whose language spells names as .NET does [6.4]. Other languages spell them as i does.
+let internal isDotNet (view: View) (at: Place) : bool =
+    match regionAt view at with
+    | Some(_, service) -> service.IsSome
+    | None -> false
 
 let internal served (view: View) (at: Place) (ask: ILanguageService -> Region -> ImportedFunction list -> string list -> 'a) : 'a option =
     match regionAt view at with
@@ -336,7 +347,7 @@ let hover (view: View) (at: Place) : Hover option =
     match regionAt view at, known with
     // An i function that a region calls. The language knows the most about what the region defines.
     | Some _, Some o when not o.Defines -> own
-    | Some(region, _), _ ->
+    | Some(region, Some _), _ ->
         served view at (fun service region imports references -> service.Hover(region, imports, references, at.Line, at.Column))
         |> Option.flatten
         |> Option.map (fun code ->
@@ -346,13 +357,13 @@ let hover (view: View) (at: Place) : Hover option =
                 | "F#" -> "fsharp"
                 | other -> other
             { Language = language; Code = code; Text = ""; Range = None })
-    | None, _ -> own
+    | _ -> own
 
 let definition (view: View) (at: Place) : Range option =
     let place (symbol: Symbol) =
         definitionOf view symbol |> Option.bind (fun (_, o) -> rangeOf view o.Pos o.Text.Length)
     match nameAt view.Unit at with
-    | Some o when not (o.Defines && (regionAt view at).IsSome) -> place o.Symbol
+    | Some o when not (o.Defines && isDotNet view at) -> place o.Symbol
     | _ ->
         served view at (fun service region imports references -> service.Definition(region, imports, references, at.Line, at.Column))
         |> Option.flatten
@@ -371,7 +382,7 @@ type private Use =
     { Range: Range
       Text: string
       Defines: bool
-      /// The place is in a region, which spells names as its language does [6.4].
+      /// The place is in a region that spells names as .NET does [6.4].
       Foreign: bool
       /// The name in a pattern stands for a label too [4.16], and the symbol is that of the name or that of the label.
       Pair: (bool * string) option }
@@ -394,7 +405,8 @@ let private uses (view: View) (symbol: Symbol) : Use list =
               if o.Symbol = symbol || o.Takes = Some symbol then yield! at o.Pos o false
           for o in names.Regions do
               if o.Symbol = symbol then
-                  yield! at o.Pos o true
+                  let isForeign = isDotNet { view with Unit = unit } { Line = o.Pos.Line; Column = o.Pos.Column }
+                  yield! at o.Pos o isForeign
                   if o.Defines then
                       for line, column in inRegion view unit { Line = o.Pos.Line; Column = o.Pos.Column } do
                           yield! at { o.Pos with Line = line; Column = column } o true ]
@@ -533,7 +545,7 @@ let rename (workspace: Workspace) (path: string) (at: Place) (name: string) : Ed
                 | Symbol.Global(_, name) when inRegions -> name
                 | _ -> o.Text.TrimStart '_'
             let name = if Ast.isNominal written && not (Ast.isNominal name) then "#" + name else name
-            let own = if inRegions && not (isType written) then Names.fromDotNet name else name
+            let own = if isDotNet view at && not (isType written) then Names.fromDotNet name else name
             if not (validName.IsMatch own) || isType written <> isType own || Ast.isNominal written <> Ast.isNominal own then
                 let kind =
                     if Ast.isNominal written then "'#' and an uppercase letter"
@@ -555,6 +567,8 @@ let rename (workspace: Workspace) (path: string) (at: Place) (name: string) : Ed
                           if place.Foreign && Ast.isNominal own then own.Substring 1
                           elif place.Foreign && Char.IsAsciiLetterUpper place.Text[0] then Names.pascal own
                           elif place.Foreign then Names.camel own
+                          // A language can write the name of a nominal type without the '#'.
+                          elif Ast.isNominal own && not (place.Text.StartsWith '#') then own.Substring 1
                           elif place.Text.StartsWith '_' then "_" + own
                           else
                               match place.Pair with
@@ -689,8 +703,10 @@ let search (workspace: Workspace) (text: string) : (string * Kind * string * Ran
 /// The names of the i code of a file, in their order, each with what it denotes and whether it is defined there.
 let colors (view: View) : (Place * int * Kind * bool) list =
     let names = view.Unit.Names.Value
-    [ for o in Seq.append names.Header (names.Statements |> Seq.collect (fun (_, survey) -> survey.Occurrences)) do
-          yield { Line = o.Pos.Line; Column = o.Pos.Column }, o.Text.Length, kindOf view o.Text o.Symbol (typeAt view o), o.Defines ]
+    [ for o in names.Occurrences do
+          let at = { Line = o.Pos.Line; Column = o.Pos.Column }
+          // An editor has the grammars of the languages of .NET.
+          if not (isDotNet view at) then yield at, o.Text.Length, kindOf view o.Text o.Symbol (typeAt view o), o.Defines ]
     |> List.distinctBy (fun (at, _, _, _) -> at)
     |> List.sortBy (fun (at, _, _, _) -> at)
 

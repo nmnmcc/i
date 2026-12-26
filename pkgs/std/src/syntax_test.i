@@ -17,6 +17,8 @@
 	a_constructor_takes_a_set,
 	a_macro_writes_a_function_for_a_type,
 	an_expression_uses_a_name,
+	a_function_is_a_language,
+	an_expression_replaces_a_name,
 )
 
 #Circle = (radius = Float)
@@ -89,4 +91,32 @@ uses_x = (body : #Syntax) -> Bool { syntax.mentions(body, `x) }
 an_expression_uses_a_name = () {
 	testing.equal(@uses_x((x : Int) { x + 1 }), #True())
 	testing.equal(@uses_x((y : Int) { y + 1 }), #False())
+}
+
+// A constant in each line: a name, and an expression.
+constants = (_ : String, text : String) <- (_ : #Compiler) -> #Syntax {
+	lines = arrays.indexed(strings.lines(text))
+	syntax.combined(arrays.map(lines, (line : (Int, String)) -> #Syntax {
+		words = strings.split(line.1, ": ")
+		name = arrays.at(words, 0)
+		value = syntax.expression(arrays.at(words, 1), line.0 + 1, strings.length(name) + 3)
+		syntax.definitions(arrays.of((syntax.var(name), value)))
+	}))
+}
+
+--- constants
+double: 21 * 2
+twice: double * 2
+--- i
+
+a_function_is_a_language = () { testing.equal((double, twice), (42, 84)) }
+
+// 'x' in place of 'it' in an expression.
+with_it = (expression : #Syntax, x : #Syntax) -> #Syntax { syntax.replace(expression, "it", x) }
+
+an_expression_replaces_a_name = () {
+	other = 2
+	testing.equal(@with_it(it + other * it, 5), 15)
+	testing.equal(@with_it(other, 5), 2)
+	testing.equal(@with_it({ (it : Int) { it } }(1), 5), 5)
 }

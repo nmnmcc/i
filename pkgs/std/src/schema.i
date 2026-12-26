@@ -15,6 +15,7 @@
 	std/encoding,
 	(catch, raise) = std/failures,
 	(#Null, Json) = std/json,
+	(csharp) = std/languages,
 	maps = (#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	std/regex,
@@ -113,7 +114,7 @@
 	#Keyword(..),
 )
 
---- C# pure
+--- csharp pure
 // The number of characters, as JSON Schema counts them: a pair of surrogates is one.
 public static long Characters(string text)
 {

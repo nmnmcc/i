@@ -7,6 +7,7 @@
 	std/console,
 	(show) = std/core,
 	std/coroutines,
+	(csharp) = std/languages,
 	std/queues,
 	std/scopes,
 	std/states,
@@ -29,7 +30,7 @@
 	the_clock_of_the_computer_runs,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Threading;
 using System.Threading.Tasks;

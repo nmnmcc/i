@@ -430,7 +430,7 @@ type Module =
       Header: Occurrence list
       /// The statements with their names.
       Statements: (Stmt * Survey) list
-      /// The i functions that the foreign regions define and call. The text is the name that their language uses.
+      /// The names in regions and on their dividers. The text is the name that the language uses.
       Regions: Occurrence list
       /// Where each symbol gets its meaning in this module.
       Definitions: Lazy<IReadOnlyDictionary<Symbol, Occurrence>> }

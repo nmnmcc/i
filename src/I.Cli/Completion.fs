@@ -132,8 +132,10 @@ let private wordAt (line: string) (column: int) (isPart: char -> bool) : int * i
 let private isWord (c: char) = Char.IsAsciiLetterOrDigit c || c = '_'
 
 /// Puts a name in place of the word at the cursor. What follows it may not parse yet, so another attempt leaves out the
-/// rest of the definition and closes its brackets.
+/// rest of the definition and closes its brackets. In a region, the language reads its text with the name, and what it parses as
+/// i code tells what the name is.
 let private attempt (view: View) (at: Place) : Attempt option =
+    let inRegion = (regionAt view at).IsSome
     let source = view.Unit.Parsed.Source
     let lines = linesOf view.Unit
     let line = lines[at.Line - 1]
@@ -170,13 +172,16 @@ let private attempt (view: View) (at: Place) : Attempt option =
         else [ "completion_here", "completion_here"; "Completion", "Completion" ]
     seq {
         for name, _ as written in names do yield name, whole (snd written)
-        for name, _ as written in names do yield name, cut (snd written)
+        if not inRegion then
+            for name, _ as written in names do yield name, cut (snd written)
     }
     |> Seq.tryPick (fun (name, text) ->
         let unit = view.Session.Try(view.Sources, { source with Text = String.Join("\n", text) })
         let mutable scope = Map.empty
         let names = unit.Survey(fun at visible -> if at = place then scope <- visible)
-        let written = names.Occurrences |> Seq.exists (fun o -> o.Pos = place && o.Text = name && not o.Defines)
+        let written =
+            names.Occurrences |> Seq.exists (fun o -> o.Pos = place && o.Text = name && not o.Defines)
+            && (unit.Layout.Value.IndexOf place).IsSome
         if not written then None
         else
             let others = view.Program.Units |> List.filter (fun u -> u.Module.Module <> unit.Module.Module)
@@ -433,8 +438,9 @@ let complete (view: View) (at: Place) : Range * Suggestion list * bool =
     let line = (linesOf view.Unit)[at.Line - 1]
     let first, _ = wordAt line (at.Column - 1) (fun c -> isWord c || c = '#')
     let range = { Path = view.Unit.Parsed.Source.Path; From = { at with Column = first + 1 }; To = at }
-    match regionAt view at with
-    | Some _ ->
+    let region = regionAt view at
+    match region with
+    | Some(_, Some _) ->
         let found = served view at (fun service region imports references -> service.Complete(region, imports, references, at.Line, at.Column))
         let kind (name: string) =
             match name with
@@ -446,8 +452,8 @@ let complete (view: View) (at: Place) : Range * Suggestion list * bool =
         [ for item in Option.defaultValue [] found -> plain 0 "" item.Label (kind item.Kind) ],
         false
     | None when isProse line at.Column -> range, [], false
-    | None ->
-        match header view at with
+    | _ ->
+        match (if region.IsNone then header view at else None) with
         | Some(range, found) -> range, found, false
         | None ->
             match attempt view at with
@@ -474,7 +480,7 @@ type Shape =
 
 /// The branches of the function whose arguments are written at a place, and the one that fits these.
 let signature (view: View) (at: Place) : (Shape list * int) option =
-    match attempt view at with
+    match (if isDotNet view at then None else attempt view at) with
     | None -> None
     | Some attempt ->
         match callAround attempt.View.Unit attempt.At with

@@ -10,6 +10,7 @@
 	(catch, raise) = std/failures,
 	(#Files) = std/files,
 	(#Null) = std/json,
+	(csharp) = std/languages,
 	std/maps,
 	(#None, #Some) = std/options,
 	std/queues,
@@ -55,7 +56,7 @@
 	sqlite_does_what_every_driver_does,
 )
 
---- C#
+--- csharp
 using System.IO;
 
 public static string MakeDirectory() => Directory.CreateTempSubdirectory("i-test-").FullName.Replace('\\', '/');

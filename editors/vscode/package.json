@@ -1,7 +1,7 @@
 {
   "name": "i-language",
   "displayName": "i",
-  "description": "Language support for i, with C#, F#, and HTML in foreign regions.",
+  "description": "Language support for i, with regions in C#, F#, HTML, and every language that is written in i.",
   "version": "0.1.0",
   "publisher": "nmnmcc",
   "license": "GPL-3.0-or-later",
@@ -11,7 +11,7 @@
   "capabilities": {
     "untrustedWorkspaces": {
       "supported": "limited",
-      "description": "Only highlighting is available. The language server runs macros and plug-ins of the code that it checks."
+      "description": "Only highlighting is available. The language server runs the macros and languages of the code that it checks."
     }
   },
   "contributes": {

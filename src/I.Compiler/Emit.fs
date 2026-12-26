@@ -117,7 +117,7 @@ let private op name = Member.method' typeof<Operations> name
 let SyntaxNumber = 3
 
 /// The numbers of the constructors that every program has.
-let Numbers = Map [ "#True", 1; "#False", 2; "#Syntax", SyntaxNumber; "#Foreign", 4 ]
+let Numbers = Map [ "#True", 1; "#False", 2; "#Syntax", SyntaxNumber; "#Foreign", 4; "#Compiler", 5 ]
 
 /// The number of a constructor in the shapes of its values. Those of 'wellKnown' are the same in every program.
 let numberOf (wellKnown: IReadOnlyDictionary<Def, int>) (d: Def) : int =

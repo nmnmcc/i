@@ -109,7 +109,7 @@ let ``An F# printf call that a native executable cannot run is reported`` () =
     let text =
         String.concat
             "\n"
-            [ "--- F#"
+            [ "--- fsharp"
               "let strings (s: string) = sprintf \"%s and %-4s 100%%\" s s"
               "let interpolated (n: int64) = printfn $\"%d{n}\""
               "let number (n: int64) = sprintf \"%s: %d\" \"n\" n" ]

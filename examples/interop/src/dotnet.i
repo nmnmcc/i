@@ -19,7 +19,7 @@
 	dispose,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Immutable;
 using System.Linq;

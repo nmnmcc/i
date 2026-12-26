@@ -34,6 +34,7 @@
 	(catch) = std/failures,
 	(#Network) = std/host,
 	(#Request, Handler) = std/http,
+	(csharp) = std/languages,
 	(#Log) = std/log,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
@@ -45,7 +46,7 @@
 	listen,
 )
 
---- C# pure Microsoft.AspNetCore.App
+--- csharp pure Microsoft.AspNetCore.App
 using System;
 using System.Buffers;
 using System.Collections.Generic;

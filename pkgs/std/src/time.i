@@ -7,6 +7,7 @@
 (
 	(#Clock) = std/clock,
 	(if, show) = std/core,
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	data = std/schema,
@@ -60,7 +61,7 @@
 	offset      = Int,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Globalization;
 using System.Linq;

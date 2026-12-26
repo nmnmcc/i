@@ -16,6 +16,7 @@
 	std/arrays,
 	(#Clock) = std/clock,
 	(catch, raise) = std/failures,
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	(#Scope) = std/scopes,
@@ -37,7 +38,7 @@
 	timeout,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Immutable;
 using System.Runtime.ExceptionServices;

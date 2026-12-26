@@ -16,7 +16,7 @@
 #Square = (side = Float)
 Shape = #Circle | #Square
 
---- C# pure
+--- csharp pure
 using System;
 using System.Globalization;
 
@@ -36,7 +36,7 @@ public static Option<(double, string)> Measure(string text)
         : new None();
 }
 
---- F# pure
+--- fsharp pure
 // A union of F# stands for the nominal types that its cases name, and 'option' for 'Option'.
 type Shape =
     | Circle of radius: float

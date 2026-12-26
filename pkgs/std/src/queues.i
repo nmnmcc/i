@@ -21,6 +21,7 @@
 (
 	std/arrays,
 	(if) = std/core,
+	(csharp) = std/languages,
 	(#Cons, #Nil, List, to_array) = std/lists,
 	(#None, #Some, Option) = std/options,
 	std/tasks,
@@ -37,7 +38,7 @@
 	drain,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Generic;
 using System.Runtime.ExceptionServices;

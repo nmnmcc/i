@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Starts 'i lsp'. The server answers in i, C#, and F#. In HTML regions, the extension asks the HTML support of
-// Visual Studio Code through a virtual document that contains only the region.
+// Starts 'i lsp', which answers in i and in the regions of every language. In regions of 'html', the extension asks the HTML
+// support of Visual Studio Code through a virtual document that contains only the region.
 const vscode = require("vscode");
 const { LanguageClient } = require("vscode-languageclient/node");
 
@@ -9,14 +9,14 @@ const scheme = "i-html";
 const virtualDocuments = new Map();
 let client;
 
-/** Returns the text of the HTML region that contains a line, with all other lines blank, or undefined. */
+/** Returns the text of the 'html' region that contains a line, with all other lines blank, or undefined. */
 function htmlRegion(text, line) {
   const lines = text.split("\n");
   let start = -1;
   for (let n = line; n >= 0; n--) {
     const divider = /^---[ \t]+(\S+)/.exec(lines[n]);
     if (divider) {
-      if (divider[1] !== "HTML" || n === line) return undefined;
+      if (divider[1] !== "html" || n === line) return undefined;
       start = n + 1;
       break;
     }

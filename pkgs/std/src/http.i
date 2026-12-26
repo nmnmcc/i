@@ -63,6 +63,7 @@
 	(catch) = std/failures,
 	(#Network) = std/host,
 	(Json) = std/json,
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Queue) = std/queues,
 	std/regex,
@@ -210,7 +211,7 @@ Handler = [N](#Request) <- (..N, #Fail[#Response]) -> #Response
 	connect = [A, N](#Request, (#Socket) <- (..N) -> A) <- (..N, #Fail[HttpError]) -> A,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Buffers;
 using System.Collections.Concurrent;

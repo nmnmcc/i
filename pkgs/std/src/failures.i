@@ -5,6 +5,7 @@
 
 (
 	(show) = std/core,
+	(csharp) = std/languages,
 	(#Error, #Ok, Result) = std/results,
 )
 
@@ -14,7 +15,7 @@
 	or_panic,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Threading.Tasks;
 using I.Runtime;

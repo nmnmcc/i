@@ -10,7 +10,7 @@
 | [`Modules.fs`](Modules.fs) | the names of a module, and the order of modules |
 | [`Project.fs`](Project.fs) | reading `i.toml` |
 | [`Reads.fs`](Reads.fs) | what a program has read while it was compiled, and whether it is still the same |
-| [`Language.fs`](Language.fs) | foreign regions and the interface of their languages |
+| [`Language.fs`](Language.fs) | the regions of a file, and the interface of the compilers of C# and F# |
 | [`Format.fs`](Format.fs) | the [one layout](../I.Cli/README.md#layout) of source text |
 | [`Structs.fs`](Structs.fs) | the structs and unions of .NET that stand for types of i |
 | [`Types.fs`](Types.fs) | what a type consists of |
@@ -367,6 +367,20 @@ keeps the digests: a session analyzes the module again when one of them differs,
 MSBuild. So `std/host` and what it imports are analyzed before every other module that has a call of `@`. A function that
 needs services takes 17 ms to compile on an M5 Pro, and a call of it less than 1 ms.
 
+**A region is a call.** `--- name argument` and the lines below it are `@name("argument", "text")` (Section 7.4), and nothing else
+in the compiler knows about languages: `withRegions` in [`Compiler.fs`](Compiler.fs) writes the calls into the module, and
+`link` in [`Modules.fs`](Modules.fs) makes each call at the top level in its turn, because the call can mention the names above it
+and defines names for what is below. The service `#Compiler` is what the compiler offers to such a function. `parse` is the
+parser of i, so a language that is written in i uses i for the parts that are i code. `compile` is the way to C# and F#.
+
+**Places are the whole interface to an editor.** `parse` and `at` give syntax a place in the text of the region. It is not a
+part of the value, so a macro cannot see it, but errors, hover, renaming, and completion rest on it: a text that `parse` has read
+at its own place is i code of the file, with tokens and names like any other. To complete a name, the editor puts one at the
+cursor and lets the language read the text again.
+
+The first call that a process makes takes 0.1 s on an M5 Pro, because .NET compiles what makes calls then. `i check` of a program
+that prints a line takes 0.5 s.
+
 **Hygiene.** A name that a template binds gets a suffix containing `#`, which no source program can write, and a
 fresh number in every expansion. So a macro's `value` can never capture yours.
 
@@ -434,7 +448,7 @@ items that the module mentions, and then [`Modules.prune`](Modules.fs) leaves ou
 nothing reaches, with the regions that only those functions use. So a program pays for what it uses:
 `print("hello")` compiles nine small regions, the one that runs `main` and those behind `raise` and the services that
 `main` can need. Each region is compiled once and cached, so only the first program that a new toolchain compiles waits
-for them, 1.6 seconds in place of 0.4. A release build also leaves out the functions that only calls of `@` have used, such
+for them, 1.8 seconds in place of 0.5. A program also leaves out the functions that only calls of `@` have used, such
 as those behind `@schema.of`: the assembly of [`examples/library`](../../examples/library) is 20% smaller for it, and its
 native executable 7%.
 

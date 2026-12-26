@@ -12,6 +12,7 @@
 	std/arrays,
 	data = std/bytes,
 	(to_float) = std/core,
+	(csharp) = std/languages,
 	(cell) = std/states,
 )
 
@@ -27,7 +28,7 @@
 	seeded,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Immutable;
 using System.Linq;

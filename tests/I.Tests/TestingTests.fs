@@ -69,7 +69,7 @@ let private tried (use': string -> unit) =
 	has_a_property,
 )
 
---- C#
+--- csharp
 public static void Hang() { System.Threading.Thread.Sleep(System.Threading.Timeout.Infinite); }
 
 --- i
@@ -197,9 +197,9 @@ let private calls =
 	computes,
 )
 
---- C#
+--- csharp
 public static long Processors() => System.Environment.ProcessorCount;
---- C# pure
+--- csharp pure
 public static long Twice(long n) => 2 * n;
 --- i
 asks = () { testing.check(processors() > 0, "There is no processor.") }

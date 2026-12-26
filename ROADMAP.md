@@ -21,7 +21,7 @@ their types: everything is data and functions.
 
 ## Done
 
-The language with types as sets, inferred needs, macros, and foreign C# and F# regions; `i run`, `build`, `publish`,
+The language with types as sets, inferred needs, macros, and regions in other languages; `i run`, `build`, `publish`,
 `test`, `check`, `types`, `fmt`, and `lsp`; and `std` with effects, data, concurrency, HTTP on both sides, and SQL
 with typed queries.
 
@@ -31,6 +31,11 @@ branch leaves exactly what it does not take. `Data` is the type of the values th
 a program. `@` calls any function while the program compiles, also one that reads files, and what it has read is a part of
 the program. A schema follows from a type that is written once. A foreign function needs `#Foreign`, unless its region is
 marked `pure`.
+
+A region is a call of `@` with a text, and a language is the function that it calls. `csharp`, `fsharp`, and `html` are functions
+of `std`, and a program can define others in the same way. Such a function has the parser of i and the compilers of C# and F#
+as the service `#Compiler`, which is the step towards a compiler that is written in i: what is a function of this service today
+can become a function of a package, one at a time, and no program notices.
 
 Waiting costs no thread, and computing does not stop others (Section 5.6 of the specification). The functions that can
 wait, which the compiler finds, are runtime-async methods of .NET 11, on a scheduler that preempts as that of Go does.
@@ -49,8 +54,8 @@ test that has passed runs again only when its code, a file of the project, or an
 has changed.
 
 The editor knows every name: `i lsp` explains it, finds its definition and its uses, completes it, and renames it,
-wherever it is written, including imports, labels, types, patterns, `std`, and the calls in foreign regions. A test asks
-these questions about names from all i code of this repository.
+wherever it is written, including imports, labels, types, patterns, `std`, the calls in foreign regions, and the i code in regions
+of other languages. A test asks these questions about names from all i code of this repository.
 
 A procedure is data: its name, input, output, errors, and whether it streams. `std/rpc` describes it, and a protocol is a
 function from a list of handlers to a server, and one that makes a client: `std/api` over HTTP with an OpenAPI document,

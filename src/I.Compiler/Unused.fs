@@ -31,7 +31,7 @@ let mentioned (statements: Stmt list) : HashSet<struct (Pos * string)> =
         }
     )
 
-/// What a module imports and neither uses nor exports, given the names that its regions call.
+/// What a module imports and neither uses nor exports, given the names that its calls at the top level use.
 let imports (m: Index.Module) (file: SourceFile) (calls: string list) : (Pos * string) list =
     let exported = set [ for export in file.Exports -> export.Name ]
     let used (name: string) =
@@ -41,15 +41,16 @@ let imports (m: Index.Module) (file: SourceFile) (calls: string list) : (Pos * s
     [ for import in file.Imports do
           let alias = Index.aliasOf import
           let idle = import.Names |> List.filter (snd >> used >> not)
-          let mentionsModule = m.Statements |> List.exists (fun (_, survey) -> survey.Aliases.Contains alias)
+          let mentionsModule =
+              List.contains alias calls || m.Statements |> List.exists (fun (_, survey) -> survey.Aliases.Contains alias)
           if idle.Length = import.Names.Length && not mentionsModule then
               yield import.At, $"Nothing that '{import.Path}' provides is used. Remove the import."
           else
               for at, name in idle -> at, $"'{name}' is imported and never used." ]
 
 /// The top-level definitions of a module of a package that nothing reaches. The roots are what the module exports and
-/// what runs without being mentioned: the entry point, what its regions call, and what a definition that binds no name
-/// mentions.
+/// what runs without being mentioned: the entry point, what its calls at the top level use, and what a definition that binds
+/// no name mentions.
 let definitions (m: Index.Module) (file: SourceFile) (roots: string list) : (Pos * string) list =
     let defined =
         [ for statement, survey in m.Statements ->

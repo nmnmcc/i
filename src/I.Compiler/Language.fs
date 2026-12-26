@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/// Section 6.4 of SPEC.md: foreign regions, and the interface that a language of a region implements.
+/// Regions [7.4], and the interface of the compilers of .NET languages, which a language of a region can call [6.4].
 namespace I.Compiler
 
 open System
@@ -12,18 +12,21 @@ open System.Text.RegularExpressions
 
 /// The lines between a divider and the next one.
 type Region =
-    { Language: string
-      /// Whether the divider line promises that the types of the functions say everything that these do.
-      IsPure: bool
+    { /// The function that reads the text, as the divider names it.
+      Language: string
       /// The rest of the divider line.
       Argument: string
       Text: string
       Path: string
       /// The line of the first line of the text.
-      Line: int }
+      Line: int
+      /// The column at which the name of the language starts.
+      Column: int
+      /// The column at which the argument starts.
+      ArgumentColumn: int }
 
 /// An error in a region, at a line and column of its file.
-type RegionFault = { Message: string; Line: int; Column: int }
+type RegionFault = { Rule: string; Message: string; Line: int; Column: int }
 
 exception RegionError of RegionFault list
 
@@ -54,19 +57,16 @@ module ForeignTypes =
         | Generic _
         | GenericArray _ -> typeof<obj>
 
-type ForeignExport =
-    /// A public static method.
-    | Function of name: string * MethodInfo
-    /// A constant.
-    | Text of name: string * value: string
-
 type Compiled =
-    { Exports: ForeignExport list
+    { /// The public static methods, by the names that the language gives them.
+      Exports: (string * MethodInfo) list
+      /// Whether the author promises that the types of the functions say everything that these do.
+      IsPure: bool
       /// A static method that receives a delegate for each import, in order. It is absent when there are no imports.
       Binder: MethodInfo option }
 
 type ILanguage =
-    /// The name that a divider line uses.
+    /// The name by which '#Compiler' finds it.
     abstract Name: string
     /// Compiles one region. 'references' are the paths of the assemblies that the program uses. Report the errors in
     /// the region with 'RegionError'.
@@ -128,6 +128,7 @@ type Languages private () =
     static let loaded = Dictionary<string, Assembly>()
     static let imported = Dictionary<struct (string * int), ImportedFunction list>()
     static let required = Dictionary<string, string list>()
+    static let compilers = Dictionary<struct (string * string), ILanguage>()
 
     static do
         AssemblyLoadContext.Default.add_Resolving (fun _ name ->
@@ -158,14 +159,19 @@ type Languages private () =
     static member Register(language: ILanguage) =
         lock languages (fun () -> languages[language.Name] <- language)
 
-    /// Registers every language that an assembly defines.
-    static member RegisterFrom(path: string) =
-        for t in Assembly.LoadFrom(Path.GetFullPath path).GetExportedTypes() do
-            if typeof<ILanguage>.IsAssignableFrom t && not t.IsAbstract then
-                Languages.Register(nonNull (Activator.CreateInstance t) :?> ILanguage)
-
     static member internal Record(region: Region, imports: ImportedFunction list) =
         lock imported (fun () -> imported[struct (region.Path, region.Line)] <- imports)
+
+    /// Takes note that a language of a file passes its text to a compiler, for the editor.
+    static member internal Learn(region: Region, language: ILanguage) =
+        lock compilers (fun () -> compilers[struct (region.Path, region.Language)] <- language)
+
+    /// The compiler that reads a region as it is written, if the program has been compiled.
+    static member CompilerOf(region: Region) : ILanguage option =
+        lock compilers (fun () ->
+            match compilers.TryGetValue(struct (region.Path, region.Language)) with
+            | true, language -> Some language
+            | _ -> None)
 
     /// The imports of a region when its program was last compiled.
     static member ImportsOf(region: Region) : ImportedFunction list =
@@ -192,6 +198,21 @@ type Languages private () =
                 loaded[name] <- assembly
                 assembly)
 
+    /// The text that stands for a public static method of a generated assembly in syntax [7.2].
+    static member NameOf(method': MethodInfo) : string =
+        let owner = nonNull method'.DeclaringType
+        $"{owner.Assembly.GetName().Name}!{owner.FullName}!{method'.Name}"
+
+    /// The method that a text stands for, if there is one.
+    static member MethodOf(name: string) : MethodInfo option =
+        match name.Split '!' with
+        | [| assembly; owner; method' |] ->
+            lock images (fun () ->
+                match loaded.TryGetValue assembly with
+                | true, assembly -> Option.ofObj (assembly.GetType owner) |> Option.bind (fun t -> Option.ofObj (t.GetMethod method'))
+                | _ -> None)
+        | _ -> None
+
     /// The image of a generated assembly.
     static member TryImage(name: string) : byte[] option =
         lock images (fun () ->
@@ -200,15 +221,14 @@ type Languages private () =
             | _ -> None)
 
 module Regions =
-    let private dividerLine =
-        Regex(@"^---[ \t]+(?<language>\S+)(?:[ \t]+(?<pure>pure)(?=\s|$))?(?:[ \t]+(?<argument>.*?))?[ \t]*\r?$")
+    let private dividerLine = Regex(@"^---[ \t]+(?<language>\S+)(?:[ \t]+(?<argument>.*?))?[ \t]*\r?$")
 
     /// The language that a divider line names, if the line is one.
     let internal divider (line: string) : string option =
         let m = dividerLine.Match line
         if m.Success then Some m.Groups["language"].Value else None
 
-    /// Splits a file into its i text, in which the lines of foreign regions are blank, and its regions.
+    /// Splits a file into its i text, in which the lines of regions of other languages are blank, and these regions.
     let split (path: string) (text: string) : string * Region list =
         let lines = text.Split '\n'
         let regions = List<Region>()
@@ -228,11 +248,12 @@ module Regions =
                            else
                                Some
                                    { Language = written "language"
-                                     IsPure = m.Groups["pure"].Success
                                      Argument = written "argument"
                                      Text = ""
                                      Path = path
-                                     Line = index + 2 }
+                                     Line = index + 2
+                                     Column = m.Groups["language"].Index + 1
+                                     ArgumentColumn = m.Groups["argument"].Index + 1 }
                        ""
                    elif current.IsSome then
                        body.Add(lines[index].TrimEnd '\r')

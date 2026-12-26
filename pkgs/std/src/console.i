@@ -10,6 +10,7 @@
 
 (
 	std/arrays,
+	(csharp) = std/languages,
 	(#Cons, #Nil, List, to_array) = std/lists,
 	(#None, #Some, Option) = std/options,
 	(cell) = std/states,
@@ -25,7 +26,7 @@
 	silent,
 )
 
---- C#
+--- csharp
 using System;
 using System.IO;
 using System.Threading.Tasks;

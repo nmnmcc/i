@@ -9,13 +9,17 @@
 // waits for it, so the test is fast and always gives the same result.
 
 (
+	(csharp) = std/languages,
+)
+
+(
 	#Clock(..),
 	live,
 	elapsed,
 	virtual,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Generic;
 using System.Threading;

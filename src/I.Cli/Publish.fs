@@ -21,7 +21,7 @@ let private printfCall =
 let warnings (sources: Project.Source list) : string list =
     [ for source in sources do
           for region in snd (Regions.split source.Path source.Text) do
-              if region.Language = "F#" then
+              if region.Language = "fsharp" then
                   for call in printfCall.Matches region.Text do
                       let line = region.Line + (region.Text.Substring(0, call.Index) |> Seq.filter ((=) '\n') |> Seq.length)
                       yield

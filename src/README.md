@@ -89,7 +89,7 @@ needs no `async`, `await`, or `yield`.
 ```
 source text
    │  Parser.fs      FParsec grammar, automatic ';', syntax tree
-   │  Modules.fs     names of modules become unique, and modules become one block
+   │  Modules.fs     names become unique, and regions of other languages become definitions (by calling the languages)
    ▼
 syntax tree
    │  Macro.fs       templates and '@' calls are expanded (by running them)

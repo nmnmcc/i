@@ -1,6 +1,6 @@
 # std: the standard library
 
-The library of i is an ordinary package. It is written in i, and where it needs .NET it has `--- C#` regions, which
+The library of i is an ordinary package. It is written in i, and where it needs .NET it has `--- csharp` regions, which
 are the same regions that any program can write. It has no access that a program lacks, so it is also the largest
 example of how to write an i library. It is a project like any other: `i check pkgs/std` checks it.
 
@@ -799,7 +799,9 @@ the statements that all of them have to answer in the same way.
 | [`math`](src/math.i) | numbers and bits | `math.sqrt` |
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |
 | [`coroutines`](src/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |
-| [`syntax`](src/syntax.i) | syntax for macros, and what a type consists of | `syntax.labeled`, `syntax.form_of` |
+| [`syntax`](src/syntax.i) | syntax for macros and languages, and what a type consists of | `syntax.labeled`, `syntax.form_of` |
+| [`languages`](src/languages.i) | the languages of regions that the compiler of the toolchain reads | `--- csharp`, `--- fsharp` |
+| [`html`](src/html.i) | HTML in a region, as a `String` | `--- html page` |
 | [`testing`](src/testing.i) | tests, and what they say about values | `testing.equal`, `testing.step` |
 
 [`prelude.i`](src/prelude.i) is the list of what every module imports without writing it. A module that defines or
@@ -921,12 +923,17 @@ it fails at once and says so.
 
 ## Writing a module
 
-A module reaches .NET through a region at its top, before the i definitions that use it:
+A module reaches .NET through a region at its top, before the i definitions that use it. The modules of `std` have no prelude, so
+they import the language:
 
 ```
+(
+	(csharp) = std/languages,
+)
+
 (length, is_empty)
 
---- C# pure
+--- csharp pure
 using System.Collections.Immutable;
 
 public static long Length<T>(ImmutableArray<T> items) => items.Length;
@@ -951,12 +958,13 @@ that can fail a `Result`, and one with several results a tuple:
 
 ```
 (
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
 
 (index_of)
 
---- C# pure
+--- csharp pure
 using System;
 
 public static Option<long> IndexOf(string text, string part)

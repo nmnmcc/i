@@ -7,6 +7,7 @@
 	std/arrays,
 	(if, not, show) = std/core,
 	std/json,
+	(csharp) = std/languages,
 	std/sets,
 	std/strings,
 )
@@ -19,7 +20,7 @@
 	as_lcov,
 )
 
---- C#
+--- csharp
 public static string[] SourceFiles() => global::I.Runtime.Coverage.Files();
 
 public static long[] LinesOf(string file, bool hasRun) => global::I.Runtime.Coverage.Lines(file, hasRun);

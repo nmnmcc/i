@@ -5,6 +5,10 @@
 // bit operations use all 64 bits.
 
 (
+	(csharp) = std/languages,
+)
+
+(
 	pi,
 	e,
 	infinity,
@@ -46,7 +50,7 @@
 	wrapping_multiply,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using I.Runtime;
 

@@ -9,6 +9,7 @@
 // at the end, so that '^[a-z]+$' accepts "name\n". With '(?m)', '^' and '$' match at the start and the end of each line.
 
 (
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -26,7 +27,7 @@
 // What a pattern matched: the text, the index at which it starts, and what each group in parentheses matched.
 #Match = (text = String, index = Int, groups = Array[String])
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;

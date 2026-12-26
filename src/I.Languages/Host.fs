@@ -32,9 +32,13 @@ let private generator =
     [ typeof<Compiled>.Assembly; typeof<I.Runtime.SetValue>.Assembly; Assembly.GetExecutingAssembly() ]
     |> List.map (fun a -> string a.ManifestModule.ModuleVersionId)
 
-/// The argument of a C# or F# region names a shared framework.
-let frameworks (region: Region) : string list =
-    if region.Argument = "" then [] else [ region.Argument ]
+/// What a C# or F# region says about itself: 'pure', and the name of a shared framework.
+let private options (region: Region) : bool * string list =
+    match List.ofArray (region.Argument.Split(' ', StringSplitOptions.RemoveEmptyEntries)) with
+    | "pure" :: rest -> true, rest
+    | rest -> false, rest
+
+let frameworks (region: Region) : string list = snd (options region)
 
 /// A name for all that decides the content of a region, so that equal regions have equal names.
 let identifier (region: Region) (imports: ImportedFunction list) (program: string list) =
@@ -79,12 +83,11 @@ let image (name: string) (compile: unit -> byte[]) : byte[] =
         bytes
 
 /// Exports the public static methods of the type of a region. The methods of nested types are not exported.
-let compiled (image: byte[]) (typeName: string) (hasImports: bool) : Compiled =
+let compiled (region: Region) (image: byte[]) (typeName: string) (hasImports: bool) : Compiled =
     let t = nonNull ((Languages.Load image).GetType typeName)
     let methods =
         t.GetMethods(BindingFlags.Public ||| BindingFlags.Static ||| BindingFlags.DeclaredOnly)
         |> Array.filter (fun m -> not m.IsSpecialName && m.Name <> "iBind")
-    let exports =
-        [ for m in methods -> Function(m.Name, m) ]
-    { Exports = exports
+    { Exports = [ for m in methods -> m.Name, m ]
+      IsPure = fst (options region)
       Binder = if hasImports then Some(nonNull (t.GetMethod "iBind")) else None }

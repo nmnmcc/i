@@ -6,6 +6,7 @@
 
 (
 	(compare, not) = std/core,
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -66,7 +67,7 @@
 	max_by,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;

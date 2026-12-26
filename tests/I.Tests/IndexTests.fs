@@ -23,7 +23,9 @@ let private programs () : (string * Project.Source list) list =
 /// What is wrong with the names of a module: each token that is a name has one meaning.
 let private mistakes (unit: Compiler.Unit) : string list =
     let layout = unit.Layout.Value
-    let index = { unit.Names.Value with Regions = [] }
+    // A region has i code where its language has parsed some.
+    let names = unit.Names.Value
+    let index = { names with Regions = [ for o in names.Regions do if (layout.IndexOf o.Pos).IsSome then yield o ] }
     let found = Dictionary<Pos, Index.Occurrence list>()
     for occurrence in index.Occurrences do
         found[occurrence.Pos] <- occurrence :: (match found.TryGetValue occurrence.Pos with | true, others -> others | _ -> [])

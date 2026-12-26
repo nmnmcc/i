@@ -10,6 +10,7 @@
 // a copy, or as 'I.Runtime.Bytes', which is the value itself.
 
 (
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -30,7 +31,7 @@
 	starts_with,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using I.Runtime;
 

@@ -17,6 +17,7 @@
 	(if) = std/core,
 	std/coroutines,
 	std/encoding,
+	(csharp) = std/languages,
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	std/paths,
@@ -47,7 +48,7 @@
 
 FileError = #NotFound | #Denied | #IoError
 
---- C#
+--- csharp
 using System;
 using System.IO;
 using System.Linq;

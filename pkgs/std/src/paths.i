@@ -6,6 +6,7 @@
 
 (
 	std/arrays,
+	(csharp) = std/languages,
 )
 
 (
@@ -21,7 +22,7 @@
 	segments,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Generic;
 using System.IO;

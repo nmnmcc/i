@@ -9,6 +9,7 @@
 	(bound, if, show) = std/core,
 	std/encoding,
 	(#Status, failure) = std/grpc/statuses,
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	std/regex,
 	std/states,
@@ -22,7 +23,7 @@
 	from_text,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Buffers.Binary;
 using I.Runtime;

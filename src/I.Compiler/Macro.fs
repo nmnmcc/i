@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-/// Section 7 of SPEC.md: syntax as values, templates, and macro expansion. Expansion precedes type checking.
+/// Section 7 of SPEC.md: syntax as values, templates, and the calls that the compiler makes. Expansion precedes type checking.
 module I.Compiler.Macro
 
 // The F# reflection functions represent None as null, so this file cannot satisfy the nullness checker.
@@ -27,9 +27,13 @@ type private Syntax =
     /// Syntax with the place where it is written. A macro does not see the place.
     | At of Pos * Syntax
 
+/// The kind of syntax that reports an error, with its message. The rule can follow, which is otherwise that of languages.
+[<Literal>]
+let private Mistake = "Error"
+
 /// The places of the arguments of a macro, by the identity of the values that the macro receives for them. What the
 /// macro puts into its result as it is keeps its place, for the errors in it.
-type private Places = Dictionary<obj, Pos>
+type private Places = Collections.Concurrent.ConcurrentDictionary<obj, Pos>
 
 // ---- the encoding, derived from the unions in Syntax.fs ----
 
@@ -74,6 +78,9 @@ let private layoutOf (t: Type) : Layout =
                          Read = FSharpValue.PreComputeUnionReader case
                          Make = FSharpValue.PreComputeUnionConstructor case } |] })
 
+/// What syntax does not show: a place, and the constructors that the module of a foreign function can use.
+let private isHidden (t: Type) = t = typeof<Pos> || t = typeof<Map<string, string>>
+
 let rec private encode (value: obj) (t: Type) : Syntax =
     if t = typeof<string> then Node("String", value :?> string, [])
     elif t = typeof<int> then Node("Int", string (value :?> int), [])
@@ -99,17 +106,22 @@ let rec private encode (value: obj) (t: Type) : Syntax =
         match value :?> TypeX with
         | TypeX(_, TInsert inserted) -> Insert inserted
         | TypeX(at, node) -> At(at, encode (box node) typeof<TypeNode>)
+    elif t = typeof<MethodInfo> then Node("String", Languages.NameOf(value :?> MethodInfo), [])
     elif isList t then
         let element = t.GetGenericArguments()[0]
         Node("List", "", [ for item in (value :?> Collections.IEnumerable) -> encode item element ])
     else
         let layout = layoutOf t
         let case = layout.Cases[layout.Tag value]
-        match case.Read value, case.Fields with
-        // A case that holds one string, such as Var, keeps it in the text of the node.
-        | [| :? string as s |], [ _ ] -> Node(case.Name, s, [])
-        | values, types ->
-            Node(case.Name, "", [ for v, vt in Seq.zip values types do if vt <> typeof<Pos> then yield encode v vt ])
+        let node =
+            match case.Read value, case.Fields with
+            // A case that holds one string, such as Var, keeps it in the text of the node.
+            | [| :? string as s |], [ _ ] -> Node(case.Name, s, [])
+            | values, types ->
+                Node(case.Name, "", [ for v, vt in Seq.zip values types do if not (isHidden vt) then yield encode v vt ])
+        match value with
+        | :? Stmt as statement -> At(Ast.stmtPos statement, node)
+        | _ -> node
 
 exception private Malformed
 
@@ -121,11 +133,12 @@ let rec private decode (pos: Pos) (t: Type) (syntax: Syntax) : obj =
     | Node(kind, text, kids) ->
     let expect k = if kind <> k then raise Malformed
     let fields (types: Type list) =
-        let wanted = types |> List.filter ((<>) typeof<Pos>)
+        let wanted = types |> List.filter (isHidden >> not)
         if wanted.Length <> kids.Length then raise Malformed
         let mutable rest = kids
         [| for ft in types do
                if ft = typeof<Pos> then yield box pos
+               elif isHidden ft then yield box Map.empty<string, string>
                else
                    yield decode pos ft rest.Head
                    rest <- rest.Tail |]
@@ -163,6 +176,11 @@ let rec private decode (pos: Pos) (t: Type) (syntax: Syntax) : obj =
     elif t = typeof<Pattern> then box (Pattern(pos, decode pos typeof<PatNode> syntax :?> PatNode))
     elif t = typeof<TypeX> && kind = Given && not kids.IsEmpty then decode pos t kids.Head
     elif t = typeof<TypeX> then box (TypeX(pos, decode pos typeof<TypeNode> syntax :?> TypeNode))
+    elif t = typeof<MethodInfo> then
+        expect "String"
+        match Languages.MethodOf text with
+        | Some found -> box found
+        | None -> raise Malformed
     elif isList t then
         expect "List"
         let element = t.GetGenericArguments()[0]
@@ -310,6 +328,19 @@ let rec private ofValue (places: Places) (serial: int) (value: obj) : Syntax =
     | true, at -> At(at, syntax)
     | _ -> syntax
 
+/// Syntax without the errors that it reports: an element of a list that is one is left out, and any other is unknown.
+let rec private withoutErrors (report: Pos -> string option -> string -> unit) (pos: Pos) (s: Syntax) : Syntax =
+    let rec isError s = match s with At(_, inner) -> isError inner | Node(Mistake, _, _) -> true | _ -> false
+    match s with
+    | At(at, inner) -> At(at, withoutErrors report at inner)
+    | Insert _ -> s
+    | Node(Mistake, message, kids) ->
+        report pos (match kids with Node("String", rule, _) :: _ -> Some rule | _ -> None) message
+        Node("Var", Broken, [])
+    | Node(kind, text, kids) ->
+        let left = [ for kid in kids -> kid, withoutErrors report pos kid ]
+        Node(kind, text, [ for kid, sound in left do if kind <> "List" || not (isError kid) then yield sound ])
+
 /// Checks the properties that the parser guarantees and that later passes rely on.
 let rec private validate (pos: Pos) (e: Expr) =
     let (Expr(_, node)) = e
@@ -329,6 +360,24 @@ let rec private validate (pos: Pos) (e: Expr) =
         | _ -> invalid ()
     | _ -> ()
     List.iter (validate pos) (Ast.children e)
+
+/// A name that a definition can have, also one that a template has renamed, or that is of a module.
+let private definable =
+    Text.RegularExpressions.Regex @"^(_?[a-z][a-z0-9_]*|_|#?[A-Z][A-Za-z0-9]*)(#\d+)?(~.+)?$"
+
+/// The same for definitions.
+let private validateDefinition (pos: Pos) (statement: Stmt) =
+    let define (name: string) =
+        if not (definable.IsMatch name) then fail "7.1" pos $"'{name}' is not a valid name."
+    match statement with
+    | Let(_, pattern, value) ->
+        List.iter define (Ast.patNames pattern)
+        match value with
+        | Expr(_, (External _ | Bind _)) -> ()
+        | _ -> validate pos value
+    | TypeDef(_, name, _, _) -> define name
+    | Do(_, Expr(_, Macro _)) -> ()
+    | Do _ -> fail "7.1" pos "The macro returned an expression where only definitions can appear."
 
 /// The expression that has a value of 'Data' [7.1]. 'constructor' tells the name of a constructor by its number.
 let rec private written (pos: Pos) (constructor: int -> string) (value: obj) : Expr =
@@ -375,7 +424,7 @@ type Callee =
 type Definitions =
     { Callee: string -> Callee
       /// Checks a function that makes a call. The result is the type of what it returns, or none if that is syntax, and
-      /// whether the call needs services.
+      /// whether the call needs services that the library provides.
       Check: Expr -> TypeX option * bool
       /// The value of an expression.
       Value: Expr -> obj
@@ -397,10 +446,70 @@ type Host =
       /// Takes note of a path that a call is about to read.
       Note: string -> unit }
 
-/// A function that an invocation calls while the program compiles, given its arguments.
-type private Target = I.Runtime.SetValue -> Task<obj>
+/// A function that an invocation calls while the program compiles, given its arguments and the service '#Compiler'.
+type private Target = I.Runtime.SetValue -> I.Runtime.SetValue -> Task<obj>
 
-let private withoutServices (f: obj) : Target = fun arguments -> (f :?> I.Runtime.Function).Invoke(arguments, null)
+let private withoutServices (f: obj) : Target =
+    fun arguments compiler -> (f :?> I.Runtime.Function).Invoke(arguments, I.Runtime.Services.Add(null, compiler))
+
+/// What is wrong with a text that '#Compiler' reads: the place, the rule, and the message.
+type Mistakes = (Pos * string * string) list
+
+/// Reads a text in a language of .NET for a call, given the name of the language, its options, and the text.
+type Compile = string * string * string -> Result<Stmt list, Mistakes>
+
+/// A call has no place for the definitions of another language if its result is an expression.
+let private compilesNothing: Compile =
+    fun _ -> invalidOp "'compile' gives definitions, which can only appear at the top level of a file."
+
+let private compilerShape = I.Runtime.Shape.Get(Emit.Numbers["#Compiler"], "#Compiler", 0, "at\ncompile\nparse")
+
+/// The text of a region in its file.
+type Written =
+    { /// Finds a line and a column of the text.
+      Find: int -> int -> Pos
+      /// Receives each text that was parsed as i, with the place where it starts.
+      Note: Pos * string -> unit }
+
+/// The service '#Compiler' of a call at a place [7.1]. If the call is not a region, everything is at the place of the call.
+let private compilerFor (places: Places) (pos: Pos) (region: Written option) (compile: Compile) : I.Runtime.SetValue =
+    let place (line: int) (column: int) =
+        match region with
+        | Some written -> written.Find line column
+        | None -> pos
+    let provided (call: obj[] -> obj) =
+        { new I.Runtime.Function() with
+            member _.Invoke(arguments, _) = Task.FromResult(call arguments.Fields) }
+    let number (value: obj) = int (value :?> int64)
+    let mistakes (found: Mistakes) =
+        Node("List", "", [ for at, rule, message in found -> At(at, Node(Mistake, message, [ Node("String", rule, []) ])) ])
+    let at (fields: obj[]) =
+        // An equal value of its own, because the place is that of the value.
+        let node = fields[0] :?> I.Runtime.SetValue
+        let copy = I.Runtime.SetValue(node.Shape, node.Fields)
+        places[copy] <- place (number fields[1]) (number fields[2])
+        box copy
+    let compile (fields: obj[]) =
+        match compile (string fields[0], string fields[1], string fields[2]) with
+        | Ok statements -> toValue places (encode (box statements) typeof<Stmt list>)
+        | Error found -> toValue places (mistakes found)
+    let parse (fields: obj[]) =
+        let from = place (number fields[1]) (number fields[2])
+        let read () =
+            // The text stands where it is in the file, so that the parser counts its places from there.
+            let before = String('\n', from.Line - 1) + String(' ', from.Column - 1)
+            encode (box (Parser.parseText from.File (before + string fields[0]))) typeof<Stmt list>
+        let rec placed s =
+            match s with
+            | At(at, inner) -> At((if region.IsSome then at else pos), placed inner)
+            | Node(kind, text, kids) -> Node(kind, text, List.map placed kids)
+            | Insert _ -> s
+        region |> Option.iter (fun written -> written.Note(from, string fields[0]))
+        let syntax =
+            try placed (read ())
+            with CompileError(rule, message, at) -> mistakes [ (if region.IsSome then defaultArg at pos else pos), rule, message ]
+        toValue places syntax
+    I.Runtime.SetValue(compilerShape, [| provided at; provided compile; provided parse |])
 
 /// A set with values by position.
 let private positions (values: obj[]) = I.Runtime.SetValue(I.Runtime.Shape.Get(0, "", values.Length, ""), values)
@@ -446,6 +555,9 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
     member x.Statements : Stmt list = List.map x.Statement statements
 
     member private _.Defines(name: string) = definitions.ContainsKey name
+
+    /// Whether an invocation in the module can name this function.
+    member x.Knows(name: string) = x :: imported |> List.exists (fun e -> e.Defines name)
 
     /// The definition of a type of the module, and whether another module can use it: not that of a nominal type whose
     /// constructor is not exported [3.14].
@@ -604,10 +716,10 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
             let number = Emit.Numbers["#Foreign"]
             I.Runtime.Services(number, I.Runtime.SetValue(I.Runtime.Shape.Get(number, "#Foreign", 0, ""), [||]), null)
         definitions,
-        fun arguments ->
+        fun arguments compiler ->
             let body =
                 { new I.Runtime.Function() with
-                    member _.Invoke(_, services) = target.Invoke(arguments, services) }
+                    member _.Invoke(_, services) = target.Invoke(arguments, I.Runtime.Services.Add(services, compiler)) }
             provider.Invoke(positions [| host.Directory; note; body |], permission)
 
     /// Prepares a call of a function of the module. 'caller' has the invocation, whose arguments by name are the last ones,
@@ -694,7 +806,18 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
                 else definitions, withoutServices (definitions.Value wrapper)
             target, I.Runtime.Shape.Get(0, "", given.Length, ""), given, definitions, result
 
-    member private x.Invoke(scope: Set<string>, pos: Pos, name: string, types: TypeX list, items: Item list) : Expr =
+    /// Makes a call, and gives its result to 'read', with the number of the expansion.
+    member private x.Call
+        (
+            scope: Set<string>,
+            pos: Pos,
+            region: Written option,
+            compile: Compile,
+            name: string,
+            types: TypeX list,
+            items: Item list,
+            read: Definitions -> TypeX option -> (obj -> Syntax) -> obj -> 'a
+        ) : 'a =
         let owner =
             match x :: imported |> List.tryFind (fun e -> e.Defines name) with
             | Some owner -> owner
@@ -712,7 +835,7 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
         if List.distinct labels <> labels then fail "7.1" pos $"An argument of '@{name}' is given twice."
         let arguments = unnamed @ List.map snd named
         let target, shape, given, definitions, resultType = owner.Prepare(x, scope, pos, name, types, labels, arguments)
-        let places = Places(HashIdentity.Reference)
+        let places = Places(HashIdentity.Reference: IEqualityComparer<obj>)
         let values =
             [| for t, argument in given ->
                    match t, argument with
@@ -724,14 +847,20 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
                    | _, Type t -> toValue places (x.Syntax(scope, t)) |]
         let result =
             try
-                I.Runtime.Scheduler.Complete(fun () -> target (I.Runtime.SetValue(shape, values)))
+                I.Runtime.Scheduler.Complete(fun () -> target (I.Runtime.SetValue(shape, values)) (compilerFor places pos region compile))
             with e -> fail "7.1" pos $"'{name}' failed while the program compiled: {e.Message}"
         serial <- serial + 1
-        let expression =
+        let report at rule message = faults.Report(defaultArg rule (if region.IsSome then "7.4" else "7.1"), at, message)
+        let made = read definitions resultType (ofValue places serial >> withoutErrors report pos) result
+        depth <- depth - 1
+        made
+
+    member private x.Invoke(scope: Set<string>, pos: Pos, name: string, types: TypeX list, items: Item list) : Expr =
+        x.Call(scope, pos, None, compilesNothing, name, types, items, fun definitions resultType syntaxOf result ->
             match resultType with
             | None ->
                 let expression =
-                    try decode pos typeof<Expr> (ofValue places serial result) :?> Expr
+                    try decode pos typeof<Expr> (syntaxOf result) :?> Expr
                     with Malformed -> fail "7.1" pos $"'{name}' returned syntax that is not a valid expression."
                 validate pos expression
                 map x.Replace scope expression
@@ -742,6 +871,22 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
                     | None -> fail "7.1" pos $"The result of '@{name}' has a value of a type that only a function knows."
                 // The value has the type that the call would have [7.1].
                 let name = $"result#{serial}"
-                Expr(pos, Block([ Let(pos, Pattern(pos, PAnn(Some name, t)), written pos constructor result) ], Expr(pos, Var name)))
-        depth <- depth - 1
-        expression
+                Expr(pos, Block([ Let(pos, Pattern(pos, PAnn(Some name, t)), written pos constructor result) ], Expr(pos, Var name))))
+
+    /// The definitions that a call at the top level gives [7.1], which can be a region. 'compile' reads the languages of .NET
+    /// for it.
+    member x.Definitions
+        (pos: Pos, region: Written option, compile: Compile, name: string, types: TypeX list, items: Item list)
+        : Stmt list =
+        x.Call(Set.empty, pos, region, compile, name, types, items, fun _ resultType syntaxOf result ->
+            if resultType.IsSome then fail "7.1" pos $"'@{name}' has a value, and only definitions can appear at the top level of a file."
+            // An error in place of the definitions.
+            let rec isBroken s = match s with At(_, inner) -> isBroken inner | Node("Var", name, _) -> name = Broken | _ -> false
+            let statements =
+                try
+                    match syntaxOf result with
+                    | found when isBroken found -> []
+                    | found -> decode pos typeof<Stmt list> found :?> Stmt list
+                with Malformed -> fail "7.1" pos $"'{name}' returned syntax that is not a list of definitions."
+            for statement in statements do validateDefinition (Ast.stmtPos statement) statement
+            List.map (mapStmt lowerQuotes Set.empty) statements)

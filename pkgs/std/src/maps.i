@@ -11,6 +11,7 @@
 	std/arrays,
 	(compare, hash, show) = std/core,
 	std/coroutines,
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -38,7 +39,7 @@
 	max,
 )
 
---- C# pure
+--- csharp pure
 using System.Collections.Immutable;
 using System.Linq;
 using I.Runtime;

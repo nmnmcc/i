@@ -154,9 +154,9 @@ The grammar applies to the token sequence that results from Section 3.4. A rule 
 `[ x *( "," x ) [ "," ] ]`. Brackets MUST match. The complete grammar is collected in Appendix A.
 
 ```abnf
-file        = statements                       ; only definitions, Section 3.12
+file        = statements                       ; Section 3.12
 statements  = *";" [ statement *( 1*";" statement ) *";" ]
-statement   = type-def / binding / expression
+statement   = type-def / binding / expression  ; at the top level, an expression is an invocation, Section 7.1
 type-def    = type-name "=" type
 binding     = pattern "=" expression
 block       = "{" statements "}"
@@ -264,7 +264,7 @@ the right denote the predefined ones of Section 4.15, regardless of definitions 
 | `a \|> f`, where `f` does not end with a call | `f(a)` |
 
 After expansion there are nine kinds of expression: literal, name, set, call, function, block, key access,
-provision (`e <- s`), and type arguments (`f[T]`). Section 6 adds foreign regions, whose exports are definitions.
+provision (`e <- s`), and type arguments (`f[T]`). Section 6.4 adds the methods that foreign regions export.
 
 ### 3.10.  Names
 
@@ -297,7 +297,7 @@ earlier statement. Therefore only functions can refer to themselves.
 ### 3.12.  Block Values
 
 The last statement of a block MUST be an expression, which is the value of the block. The top level of a file
-contains only definitions.
+contains only definitions and invocations that give definitions (Section 7.1), such as the regions of the file (Section 7.4).
 
 ### 3.13.  Modules
 
@@ -338,7 +338,7 @@ package itself uses, and `prices` exports from them only what is meant for other
 
 A module MUST use or export every name that it imports. A module of a package, unlike a program that is one file, MUST
 also use every name that it defines at the top level and does not export. A definition is used when it is reached from
-an export, from `main` in the module of the entry point, from a foreign region, or from a definition that binds no name,
+an export, from `main` in the module of the entry point, from a region, or from a definition that binds no name,
 such as `_ = expression`.
 
 A top-level name that is not exported can only be used in its module. `#T` exports the nominal type, and `#T(..)` also
@@ -739,6 +739,9 @@ Bool = #True | #False
 #Fail = [E](raise = (E) -> Never)
 #Syntax = (String, String, Array[#Syntax])                      see Section 7.2
 #Foreign = ()                                                   see Section 6.4
+#Compiler = (parse = (text : String, line : Int, column : Int) -> #Syntax,
+             at = (syntax : #Syntax, line : Int, column : Int) -> #Syntax,
+             compile = (language : String, options : String, text : String) -> #Syntax)    see Section 7.1
 
 + - * / %    : (Int, Int) -> Int & (Float, Float) -> Float
 negation     : (Int) -> Int & (Float) -> Float
@@ -753,7 +756,8 @@ two operands MUST NOT be separable (Section 4.4). Values that can have no common
 equal, so such a comparison is a mistake, such as `(n % 2) == 0`, which compares a set that holds an integer with an
 integer. `( )` makes a set; `{ }` groups.
 
-A program MUST NOT use the constructor of `#Foreign` as a value: only the host has one (Section 5.1).
+A program MUST NOT use the constructor of `#Foreign` or `#Compiler`: only the host has the one (Section 5.1), and only the
+compiler the other.
 
 Everything else is in the standard library
 (Section 3.14), which is written in i and in foreign regions.
@@ -1044,18 +1048,19 @@ types.
 
 ### 6.4.  Foreign Regions
 
-A line that starts with `---`, then spaces and the name of a language, is a **divider**. The lines after it, up to
-the next divider or the end of the file, are a **region** of that language. The name `i` returns to i. The word `pure` can
-follow the name, and the rest of the line is the argument of the region. A language is provided by the implementation or
-by a plug-in.
+The functions `csharp` and `fsharp` of the module `std/languages` are languages (Section 7.4) that give their text to
+`compile` of `#Compiler` (Section 7.1). A text that `compile` reads is a **foreign region**. Its options are the word `pure`,
+which can be absent, and then the name of a .NET shared framework that the region uses in addition to .NET; a region sees no
+framework that it does not name. An implementation MUST support `Microsoft.AspNetCore.App`, and MUST report a framework
+that it does not support. A program that uses such a region needs the framework where it runs; a native executable includes
+it.
 
-The argument of a `C#` or `F#` region is the name of a .NET shared framework that the region uses in addition to
-.NET; a region sees no framework that it does not name. An implementation MUST support
-`Microsoft.AspNetCore.App`, and MUST report a framework that it does not support. A program that uses such a region
-needs the framework where it runs; a native executable includes it.
+| Language | A region contains | Exports |
+|---|---|---|
+| `C#` | `using` directives, then members of a static class | `public static` methods |
+| `F#` | the declarations of a module | functions that are not `private` |
 
-A region defines the public functions that its language exports, each under its name with a lowercase first letter,
-as if the definitions stood where the region is. Section 3.11 applies, so a value MUST NOT be used above its region.
+A foreign region defines the functions that it exports. It sees the i names that are defined above it or imported.
 
 Names are respelled when they cross, so each side follows its own conventions:
 
@@ -1067,7 +1072,7 @@ Names are respelled when they cross, so each side follows its own conventions:
 
 The public fields of the struct of a nominal type are its labels, spelled as in C#. Type names are the same on both
 sides. An exported name MUST be an i name after it is respelled. It is an error when two names that a region sees have
-the same spelling, such as `a1` and `a_1`. The argument of an `HTML` region is an i name and is not respelled.
+the same spelling, such as `a1` and `a_1`.
 
 A region calls the i functions as members of `I`, such as `I.HttpGet()` in C# and `I.httpGet ()` in F#, so their
 names hide no name of .NET. C# cannot call a function named `i`.
@@ -1108,10 +1113,10 @@ two as that type.
 #Circle = (radius = Float)
 #Square = (side = Float)
 Shape = #Circle | #Square
---- C# pure
+--- csharp pure
 public static Option<long> Half(long n) => n % 2 == 0 ? new Some<long>(n / 2) : new None();
 public static double Area(Shape shape) => shape switch { Circle(var r) => 3.14 * r * r, Square(var s) => s * s };
---- F# pure
+--- fsharp pure
 let third n = if n % 3L = 0L then Some(n / 3L) else None
 --- i
 // half  : (n : Int) -> Option[Int]
@@ -1137,10 +1142,10 @@ on the divider removes this need. It is a promise of the author, which an implem
 a result, the functions of the region read and change only what they receive as arguments and what their needs stand for.
 
 ```
---- C# pure
+--- csharp pure
 public static double Sqrt(double x) => System.Math.Sqrt(x);
 public static bool HasFile(string path, [Need] Foreign foreign) => System.IO.File.Exists(path);
---- C#
+--- csharp
 public static long Processors() => System.Environment.ProcessorCount;
 --- i
 // sqrt       : (x : Float) -> Float
@@ -1162,7 +1167,7 @@ A function that an exported method receives can have needs. The exported functio
 method calls what it receives with the services of its own call. In this example, `change` can raise:
 
 ```
---- C#
+--- csharp
 public static ImmutableArray<B> Map<A, B>(ImmutableArray<A> items, System.Func<A, B> change) => ...
 --- i
 // map : [A, B, N](Array[A], (A) <- (..N) -> B) <- (..N) -> Array[B]
@@ -1170,12 +1175,6 @@ public static ImmutableArray<B> Map<A, B>(ImmutableArray<A> items, System.Func<A
 
 `raise` and coroutines unwind the stack with .NET exceptions. A region that catches every exception intercepts them,
 so it SHOULD rethrow the exceptions that it does not handle.
-
-| Language | A region contains | Exports |
-|---|---|---|
-| `C#` | `using` directives, then members of a static class | `public static` methods |
-| `F#` | the declarations of a module | functions that are not `private` |
-| `HTML` | any text | one `String`, whose name is the argument |
 
 ## 7.  Macros
 
@@ -1188,7 +1187,8 @@ so it SHOULD rethrow the exceptions that it does not handle.
 - A parameter of type `#Syntax` receives the syntax of its argument. A function that has one is also called a **macro**.
 - Any other parameter receives the value of its argument, which is evaluated while the program compiles as well. The
   argument MUST NOT use a name that a function or a block binds, because the name has no value yet.
-- A result of type `#Syntax` replaces the invocation. It is expanded again.
+- A result of type `#Syntax` replaces the invocation. It is expanded again. At the top level of a file, it MUST be a list of
+  definitions, `#Syntax("List", "", definitions)`, which stand where the invocation is.
 - Any other result MUST be in `Data`. The invocation then has the value of the result, and the type that the call has
   without `@`.
 
@@ -1211,8 +1211,8 @@ position or by name, as in a call [4.16], so a macro can have parameters with de
 spread, because the number of arguments is fixed when the program is compiled.
 
 The function, and the definitions that it and the evaluated arguments use, are compiled first. They MUST NOT depend on
-the definition that contains the invocation. A call that terminates abnormally is an error. An implementation MAY limit the
-depth of expansion.
+the definition that contains the invocation, and those of an invocation at the top level MUST stand above it or in another
+module. A call that terminates abnormally is an error. An implementation MAY limit the depth of expansion.
 
 **Services.** The function `expand` of the module `std/host` makes a call that needs services, as `run` does for `main`
 (Section 5.1). Its parameter states what the call can need:
@@ -1230,6 +1230,22 @@ page = @text("page.html")           // what the file holds when the program is c
 A relative path starts at the directory of the package with the invocation, or at that of the file if this is a whole
 program. What a call has read is a part of the program, as the source files are: an implementation that keeps a compiled
 program MUST compile it again when that has changed. The modules on which `std/host` depends MUST NOT contain such a call.
+
+**The compiler.** A call that the compiler makes can also need the predefined service `#Compiler`, which no program has while
+it runs:
+
+| Function | Result |
+|---|---|
+| `parse(text, line, column)` | the statements of a text in i that starts at a place, as a list |
+| `at(syntax, line, column)` | the same syntax, at a place |
+| `compile(language, options, text)` | the definitions of a text in `C#` or `F#` (Section 6.4), for an invocation at the top level |
+
+A place is a line and a column of the text of a region (Section 7.4), which count from 1. Line 0 is the rest of the divider. An
+implementation reports what is wrong with a syntax at its place, and an editor finds there what a name means. In any other
+invocation, every place is that of the invocation.
+
+**Errors.** `#Syntax("Error", message, arrays.of())` is an error at the place of this syntax. It can stand where any syntax can,
+so one call can report several, and it is how `parse` and `compile` report theirs. A program with an error does not run.
 
 ### 7.2.  Syntax and Templates
 
@@ -1269,17 +1285,46 @@ expression, and code outside the template cannot refer to it. A template does no
 pattern binds: they are those of the value that is inserted, and are not renamed. `std/syntax` defines `fresh`, which
 yields the syntax of a name that no source can write, for a binding that a macro introduces for its own use. In a module, a name that a template uses and that
 denotes a top-level or imported name of the module of the macro refers to that definition. Any other name that a
-template uses but does not bind refers to whatever that name denotes where the macro is invoked.
+template uses but does not bind refers to whatever that name denotes where the macro is invoked. The same holds for every name
+that is made from a text, as `parse` and `var` of `std/syntax` do, and code outside can refer to a definition with such a name.
+
+### 7.4.  Languages
+
+A line that starts with `---`, then spaces and the name of a function, is a **divider**. The text after it, up to the
+next divider or the end of the file, is a **region**. A region is an invocation at the top level of the file (Section 7.1):
+
+```
+--- name argument
+text
+```
+
+is `@name("argument", "text")`. The argument is the rest of the divider without the spaces around it, and can be empty.
+The text has line feeds between its lines, and ends before the line break that precedes the next divider. The name is written as in an
+invocation, `name` or `m.name`, and MUST denote a function that is imported or stands above the region.
+
+A **language** is a function that can be called in this way: `(String, String) -> #Syntax`. Nothing else makes it one, and no
+language is a part of i except i itself. The name `i` on a divider denotes the language of this document, in which every file
+starts. The standard library defines three others: `csharp` and `fsharp` (Section 6.4), and `html`, which gives its text the name
+that the argument states.
+
+```
+shout = (name : String, text : String) -> #Syntax {
+	syntax.definitions(arrays.of((syntax.var(name), syntax.text(strings.to_upper(text)))))
+}
+--- shout greeting
+hello
+--- i
+main = () { print(greeting) }          // HELLO
+```
+
+A divider is found before the tokens of Section 3.2, so a region can contain any line that is not a divider.
 
 ## 8.  Security Considerations
 
 **Compiling a program runs code.** A macro is executed by the compiler, with the permissions of the compiler, and
-can loop or exhaust memory. A call that the compiler makes can read any file that the compiler can (Section 7.1). A language of a region runs in the compiler, as does whatever its compiler loads, such as
-type providers. Compiling untrusted source code is as dangerous as running it. The same applies to any tool that
-compiles, such as an editor service.
-
-**Regions and plug-ins run code.** A language plug-in runs in the compiler. The code of a region has the access of
-the program.
+can loop or exhaust memory. A call that the compiler makes can read any file that the compiler can (Section 7.1). A language is
+such a function (Section 7.4), and the compiler of a foreign region runs what it loads, such as type providers. Compiling
+untrusted source code is as dangerous as running it. The same applies to any tool that compiles, such as an editor service.
 
 **Programs are not sandboxed.** A region gives a program access to everything that .NET exposes to the process.
 Needs (Section 4.6) describe what a function requires from its caller. They are a means of composition, not a
@@ -1332,7 +1377,7 @@ plain         = %x20-21 / %x23-5B / %x5D-10FFFF / HTAB
 escape        = "\" ( %x6E / %x74 / %x72 / DQUOTE / "\" / ( %x75 "{" 1*6HEXDIG "}" ) )
 
 ; statements
-file          = statements
+file          = statements                       ; in which each region is an invocation, Section 7.4
 statements    = *";" [ statement *( 1*";" statement ) *";" ]
 statement     = type-def / binding / expression
 type-def      = type-name "=" type

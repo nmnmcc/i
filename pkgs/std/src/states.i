@@ -12,6 +12,7 @@
 // is lost; 'get' followed by 'put' is two steps, between which another task can write.
 
 (
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -22,7 +23,7 @@
 	cell,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Threading;
 using System.Threading.Tasks;

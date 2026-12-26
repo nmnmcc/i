@@ -37,10 +37,10 @@ let private json (value: 'a) : obj = nonNull (box value)
 
 let private source =
     """twice = (n : Int) { n * 2 }
---- C#
+--- csharp
 public static long Quadruple(long n) => I.Twice(I.Twice(n));
 public static int Size(string s) => s.Length;
---- F#
+--- fsharp
 let shout (text: string) = text.ToUpperInvariant()
 --- i
 main = () { print(show(quadruple(1))) }

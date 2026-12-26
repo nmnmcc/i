@@ -32,6 +32,7 @@
 	(catch, raise) = std/failures,
 	std/hashes,
 	(#Null, Json) = std/json,
+	(csharp) = std/languages,
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	std/pools,
@@ -81,7 +82,7 @@
 	kind_of,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Threading;
 using System.Threading.Tasks;

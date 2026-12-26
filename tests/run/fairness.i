@@ -9,7 +9,7 @@
 	std/time,
 )
 
---- C#
+--- csharp
 private static readonly System.Threading.ManualResetEventSlim Gate = new();
 
 // Waits for 'Open' without giving its thread back, as a blocking call of .NET does.

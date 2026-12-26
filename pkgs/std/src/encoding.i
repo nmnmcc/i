@@ -6,6 +6,7 @@
 
 (
 	(Bytes) = std/bytes,
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	std/strings,
 )
@@ -27,7 +28,7 @@
 	from_gzip,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Buffers;
 using System.Diagnostics;

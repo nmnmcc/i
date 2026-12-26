@@ -11,6 +11,7 @@
 
 (
 	(Bytes) = std/bytes,
+	(csharp) = std/languages,
 )
 
 (
@@ -19,7 +20,7 @@
 	same,
 )
 
---- C# pure
+--- csharp pure
 using System.Security.Cryptography;
 using System.Text;
 using I.Runtime;

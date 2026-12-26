@@ -233,14 +233,14 @@ let layouts =
         "}" ]
       "foreign regions are kept",
       [ "a=1"
-        "--- C#   "
+        "--- csharp   "
         "  public static long F()  =>   1;"
         ""
         ""
         "--- i"
         "b=2" ],
       [ "a = 1"
-        "--- C#"
+        "--- csharp"
         "  public static long F()  =>   1;"
         ""
         ""

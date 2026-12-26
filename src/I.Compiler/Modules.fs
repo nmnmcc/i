@@ -253,24 +253,22 @@ let private definitions (statements: Stmt list) =
     let types = set [ for s in statements do match s with TypeDef(_, n, _, _) -> n | _ -> () ]
     values, types
 
-/// A module of the standard library, before and after what no program can reach is left out.
+/// A module of the standard library.
 type LibrarySource =
     { Source: ModuleSource
-      /// The i functions that the regions of the module call.
-      Calls: string list
-      /// The module has regions that are to be compiled.
-      HasRegions: bool }
+      /// The names that the regions of the module can mean.
+      Calls: string list }
 
 /// Leaves of each module of the standard library only what the program can reach, so that a program pays for what it
-/// uses: the functions and values that nothing mentions are not checked, and a region that defines none of the names
-/// that are mentioned is not compiled. Types stay, because they cost little. 'builtin' tells the names that need no
-/// definition, and 'roots' are names that the compiler itself mentions.
+/// uses: the functions and values that nothing mentions are not checked, and the regions of a module of which nothing
+/// mentions a name that they can define are not read. Types stay, because they cost little. 'builtin' tells the names that
+/// need no definition, and 'roots' are names that the compiler itself mentions.
 let prune
     (builtin: string -> bool)
     (roots: (string * string) list)
     (program: ModuleSource list)
     (library: LibrarySource list)
-    : LibrarySource list =
+    : ModuleSource list =
     let modules = dict [ for m in library -> m.Source.Module, m ]
     let bindings =
         dict [ for m in library ->
@@ -281,6 +279,9 @@ let prune
                                for name in Ast.patNames pattern -> name, value
                            | _ -> () ] ]
     let types = dict [ for m in library -> m.Source.Module, snd (definitions m.Source.File.Statements) ]
+    let calls =
+        dict [ for m in library ->
+                 m.Source.Module, [ for s in m.Source.File.Statements do match s with Do(_, call) -> yield call | _ -> () ] ]
     /// The names that each module imports, with the module that each is from.
     let imported =
         dict [ for m in library ->
@@ -328,9 +329,11 @@ let prune
             | Some value, _ -> mentions m.Source value
             // A name that the module imports and exports.
             | None, Some origin -> reach origin name
-            // Any other name that the module does not bind is one of its regions.
-            | None, None when m.HasRegions && not (types[path].Contains name) ->
-                if regions.Add path then List.iter (mention m.Source) m.Calls
+            // Any other name that the module does not bind is one that its calls at the top level define.
+            | None, None when calls[path] <> [] && not (types[path].Contains name) ->
+                if regions.Add path then
+                    List.iter (mentions m.Source) calls[path]
+                    List.iter (mention m.Source) m.Calls
             // A value that the program constructs can be shown.
             | None, None -> if Ast.isNominal name && bindings[path].ContainsKey sourceFunction then reach path sourceFunction
         | _ -> ()
@@ -353,13 +356,14 @@ let prune
                 | Let(_, pattern, _) ->
                     let names = Ast.patNames pattern |> List.filter (fun n -> not (n.StartsWith '_'))
                     names.IsEmpty || names |> List.exists (fun name -> reachable.Contains(struct (path, name)))
-                | _ -> true)
+                | Do _ -> regions.Contains path
+                | TypeDef _ -> true)
         let file =
             { Imports =
                 [ for import in file.Imports -> { import with Names = List.filter (snd >> kept import.Path) import.Names } ]
               Exports = file.Exports |> List.filter (fun export -> kept path export.Name)
               Statements = statements }
-        { m with Source = { m.Source with File = file }; HasRegions = regions.Contains path } ]
+        { m.Source with File = file } ]
 
 /// Orders modules so that each follows the modules that it imports, and returns each with these. An import that cannot
 /// be followed is reported, and has no module. 'faults' takes the errors of a module.
@@ -414,12 +418,16 @@ let withPrelude (prelude: Import list) (used: Set<string>) (m: ModuleSource) : M
                   yield { import with Names = names; Alias = Some alias } ]
     { m with File = { m.File with Imports = m.File.Imports @ added } }
 
-/// The foreign regions of a module, compiled: the names that they define, and how to place their statements.
+/// What a call at the top level of a module gives [7.1].
 type Woven =
-    { Names: Set<string>
-      Place: Stmt list -> Stmt list
-      /// The names that the regions with errors may define.
-      Missing: IReadOnlySet<string> }
+    { /// The definitions, with the names that the module can use as it writes them.
+      Statements: Stmt list
+      /// The names that it would define if it had no errors.
+      Missing: string list
+      /// The names of the module that it uses.
+      Used: string list
+      /// The texts that it has parsed as i, with their places in the file.
+      Code: (Pos * string) list }
 
 /// The names of a module after linking.
 type Linked =
@@ -431,18 +439,24 @@ type Linked =
       Types: Map<string, string>
       Modules: Map<string, Surface>
       Statements: Stmt list
+      /// The definitions that the calls at the top level give, as the module would write them.
+      Given: Stmt list
+      /// The names of the module that these calls use.
+      Used: string list
+      /// The texts that these calls have parsed as i, with their places in the file.
+      Code: (Pos * string) list
       /// A type as the module writes it, with internal names.
       Resolve: TypeX -> TypeX }
 
 /// Resolves the names of a module. 'imports' has what each of its imports shows, if there is such a module. 'excuses'
 /// tells the names that the module would define if it had no errors, 'names' has those that it exports, also if the
 /// program does not use them, and 'builtin' tells those that need no definition.
-/// 'weave' compiles the regions of the module, given its own resolved statements and the names that can be visible to a
-/// region.
+/// 'weave' makes a call at the top level, given the resolved statements above it and the names that are visible there, as
+/// the module writes them and as the program does.
 let link
     (faults: Faults)
     (builtin: string -> bool)
-    (weave: Stmt list -> (string * string) list -> Woven)
+    (weave: Stmt -> Lazy<Stmt list> -> (string * string) list -> Woven)
     (excuses: string -> bool)
     (names: Set<string>)
     (imports: (Import * Surface option) list)
@@ -481,15 +495,33 @@ let link
                 else
                     value |> Option.iter (fun v -> scope <- { scope with Values = scope.Values.Add(name, v) })
                     type' |> Option.iter (fun t -> scope <- { scope with Types = scope.Types.Add(name, t) })
-    let resolve (scope: Scope) = [ for s in m.File.Statements -> statement scope (unique m.Module) s ]
-    // The errors of names are reported once the regions have defined theirs.
-    // A type is not among the values if it has no constructor, or one that another module keeps.
-    let hidden = scope.Types |> Map.filter (fun name _ -> not (scope.Values.ContainsKey name))
-    let woven = weave (resolve { scope with Faults = Faults() }) (Map.toList scope.Values @ Map.toList hidden)
-    scope <-
-        { scope with
-            Values = woven.Names |> Set.fold (fun table n -> table.Add(n, unique m.Module n)) scope.Values
-            Excuses = fun name -> excuses name || woven.Missing.Contains name && not (builtin name) }
+    /// The statements of the module, with what its calls at the top level give in their places.
+    let written = List<Stmt>()
+    let given = List<Stmt>()
+    let used = HashSet<string>()
+    let code = List<Pos * string>()
+    let absent = HashSet<string>()
+    scope <- { scope with Excuses = fun name -> excuses name || absent.Contains name && not (builtin name) }
+    let rec place (depth: int) (s: Stmt) =
+        match s with
+        | Do(at, _) ->
+            if depth > 200 then fail "7.1" at "The expansion of this call does not terminate."
+            // The errors of names are reported once every call has defined its own.
+            let quiet = { scope with Faults = Faults() }
+            let above = lazy [ for s in written -> statement quiet (unique m.Module) s ]
+            // A type is not among the values if it has no constructor, or one that another module keeps.
+            let hidden = scope.Types |> Map.filter (fun name _ -> not (scope.Values.ContainsKey name))
+            let woven = weave (statement scope id s) above (Map.toList scope.Values @ Map.toList hidden)
+            let values, types = definitions woven.Statements
+            let add (names: Set<string>) table = names |> Set.fold (fun (table: Map<_, _>) n -> table.Add(n, unique m.Module n)) table
+            scope <- { scope with Values = add values scope.Values; Types = add types scope.Types }
+            absent.UnionWith woven.Missing
+            used.UnionWith woven.Used
+            code.AddRange woven.Code
+            given.AddRange woven.Statements
+            List.iter (place (depth + 1)) woven.Statements
+        | _ -> written.Add s
+    for s in m.File.Statements do faults.Attempt(ignore, fun () -> place 0 s)
     let shown = Dictionary<string, string option * string option>()
     // The names that the module defines and those that it imports are exported alike.
     let listed = HashSet<string>()
@@ -513,7 +545,7 @@ let link
           Values = Map [ for pair in shown do match pair.Value with Some value, _ -> yield pair.Key, value | _ -> () ]
           Types = Map [ for pair in shown do match pair.Value with _, Some type' -> yield pair.Key, type' | _ -> () ]
           Functions =
-            Map [ for s in m.File.Statements do
+            Map [ for s in written do
                       match s with
                       | TypeDef(_, name, _, TypeX(_, TSet(items, _))) when Ast.isNominal name && exported.Contains name ->
                           for item in items do
@@ -525,5 +557,8 @@ let link
       Values = final.Values
       Types = final.Types
       Modules = final.Modules
-      Statements = woven.Place(resolve final)
+      Statements = [ for s in written -> statement final (unique m.Module) s ]
+      Given = List.ofSeq given
+      Used = List.ofSeq used
+      Code = List.ofSeq code
       Resolve = typeX final }

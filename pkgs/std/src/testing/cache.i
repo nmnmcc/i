@@ -15,6 +15,7 @@
 	std/encoding,
 	(catch) = std/failures,
 	(#Files, FileError) = std/files,
+	(csharp) = std/languages,
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	std/paths,
@@ -35,7 +36,7 @@
 	store,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Security.Cryptography;
 using System.Threading.Tasks;

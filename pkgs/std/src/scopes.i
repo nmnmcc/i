@@ -13,6 +13,7 @@
 
 (
 	(catch) = std/failures,
+	(csharp) = std/languages,
 	(#Ok) = std/results,
 )
 
@@ -26,7 +27,7 @@
 	cancellable,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Generic;
 using System.Runtime.ExceptionServices;

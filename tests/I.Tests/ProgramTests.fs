@@ -167,7 +167,7 @@ length = strings.length(2)
 around = perimeter(#Circle(radius = 1.0))
 half = quarter(1) * 2
 twice = (n : Int) { external(n) }
---- C#
+--- csharp
 public static long External(long n) => n * tow;
 public static long Other(long n) => n.Size;
 --- i

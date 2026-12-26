@@ -97,7 +97,7 @@ type FSharp() =
             let id = Host.identifier region imports references
             let moduleName = "Region" + id
             let image = Host.image ("i.fsharp." + id) (fun () -> this.Emit(region, imports, references, id, moduleName))
-            Host.compiled image moduleName (not imports.IsEmpty)
+            Host.compiled region image moduleName (not imports.IsEmpty)
 
     member private _.Emit
         (region: Region, imports: ImportedFunction list, references: string list, id: string, moduleName: string)
@@ -124,7 +124,8 @@ type FSharp() =
                 [ for error in diagnostics do
                       if error.Severity = FSharpDiagnosticSeverity.Error then
                           let inside = Path.GetFileName error.Range.FileName = Path.GetFileName region.Path
-                          { Message = $"{error.ErrorNumberText}: {error.Message.ReplaceLineEndings(String.Empty)}"
+                          { Rule = "6.4"
+                            Message = $"{error.ErrorNumberText}: {error.Message.ReplaceLineEndings(String.Empty)}"
                             Line = (if inside then error.StartLine else region.Line)
                             Column = (if inside then error.StartColumn + 1 else 1) } ]
             if errors.IsEmpty then File.ReadAllBytes output else raise (RegionError errors)

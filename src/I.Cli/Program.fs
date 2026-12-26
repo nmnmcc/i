@@ -11,7 +11,6 @@ open I.Compiler
 type private SourceArguments =
     | [<MainCommand>] Files of file: string list
     | [<AltCommandLine("-r")>] Reference of assembly: string
-    | [<AltCommandLine("-l")>] Language of assembly: string
     | [<Unique>] Release
 
     interface IArgParserTemplate with
@@ -19,7 +18,6 @@ type private SourceArguments =
             match this with
             | Files _ -> "A file that is a whole program, or a project directory. The default is the current one."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
-            | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
             | Release -> "Optimize the program. Runtime errors then name fewer places."
 
 type private BuildArguments =
@@ -29,7 +27,6 @@ type private BuildArguments =
     | [<Unique; Hidden>] Assembly of path: string
     | [<Unique; Hidden>] References of file: string
     | [<Unique; Hidden>] Tests
-    | [<AltCommandLine("-l")>] Language of assembly: string
     | [<Unique>] Release
 
     interface IArgParserTemplate with
@@ -41,14 +38,12 @@ type private BuildArguments =
             | Assembly _ -> "Used by MSBuild: compile the project in the current directory to one assembly."
             | References _ -> "Used by MSBuild: a file that lists the assemblies of '--reference', one on each line."
             | Tests -> "Used by MSBuild: compile the tests of the project as well."
-            | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
             | Release -> "Optimize the program. Runtime errors then name fewer places."
 
 type private PublishArguments =
     | [<MainCommand>] Files of file: string list
     | [<AltCommandLine("-r")>] Reference of assembly: string
     | [<AltCommandLine("-o"); Unique>] Output of directory: string
-    | [<AltCommandLine("-l")>] Language of assembly: string
 
     interface IArgParserTemplate with
         member this.Usage =
@@ -56,7 +51,6 @@ type private PublishArguments =
             | Files _ -> "A file that is a whole program, or a project directory. The default is the current one."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
             | Output _ -> "The output directory. The default is 'publish'."
-            | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
 
 type private TestArguments =
     | [<MainCommand; Unique>] Project of directory: string
@@ -71,7 +65,6 @@ type private TestArguments =
     | [<AltCommandLine("-w"); Unique>] Watch
     | [<Unique>] Fresh
     | [<AltCommandLine("-r")>] Reference of assembly: string
-    | [<AltCommandLine("-l")>] Language of assembly: string
     | [<Unique>] Release
     | [<Unique>] Native
 
@@ -90,7 +83,6 @@ type private TestArguments =
             | Update -> "Write the snapshots with which the tests compare, in the directory 'snapshots' of the project."
             | Seed _ -> "Give the tests other random numbers than usual, so that a property is tried with other values."
             | Reference _ -> "A .NET assembly that the program uses. Repeatable."
-            | Language _ -> "An assembly that defines languages for foreign regions. Repeatable."
             | Release -> "Optimize the program. Runtime errors then name fewer places."
             | Native -> "Run the tests as a native executable, which 'i publish' makes of a program."
 
@@ -145,7 +137,6 @@ type private Invocation =
     { Command: Command
       Files: string list
       References: string list
-      Languages: string list
       Configuration: Compiler.Configuration
       /// What follows '--' on the command line.
       Arguments: string[] }
@@ -155,7 +146,6 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
         { Command = command
           Files = a.GetResult(<@ SourceArguments.Files @>, [])
           References = a.GetResults <@ SourceArguments.Reference @>
-          Languages = a.GetResults <@ SourceArguments.Language @>
           Configuration = if a.Contains <@ SourceArguments.Release @> then Compiler.Release else Compiler.Debug
           Arguments = [||] }
     match arguments.GetSubCommand() with
@@ -168,7 +158,6 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
         { Command = Publishing(a.TryGetResult <@ PublishArguments.Output @>)
           Files = a.GetResult(<@ PublishArguments.Files @>, [])
           References = a.GetResults <@ PublishArguments.Reference @>
-          Languages = a.GetResults <@ PublishArguments.Language @>
           Configuration = Compiler.Release
           Arguments = [||] }
     | Test a ->
@@ -202,7 +191,6 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
                   if a.Contains <@ TestArguments.Fresh @> then "--fresh" ])
           Files = Option.toList (a.TryGetResult <@ TestArguments.Project @>)
           References = a.GetResults <@ TestArguments.Reference @>
-          Languages = a.GetResults <@ TestArguments.Language @>
           Configuration =
             if a.Contains <@ TestArguments.Release @> || a.Contains <@ TestArguments.Bench @> then Compiler.Release
             else Compiler.Debug
@@ -218,7 +206,6 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
             @ (match a.TryGetResult <@ BuildArguments.References @> with
                | Some file -> List.ofArray (File.ReadAllLines file)
                | None -> [])
-          Languages = a.GetResults <@ BuildArguments.Language @>
           Configuration = if a.Contains <@ BuildArguments.Release @> then Compiler.Release else Compiler.Debug
           Arguments = [||] }
 
@@ -320,7 +307,6 @@ let private execute (invocation: Invocation) : int =
     guarded sources keep (fun () ->
         Languages.Register(I.Languages.CSharp())
         Languages.Register(I.Languages.FSharp())
-        List.iter Languages.RegisterFrom invocation.Languages
         let compileNoting note name references =
             List.iter Interop.addReference references
             Compiler.compileNoting note invocation.Configuration name [] sources.Value

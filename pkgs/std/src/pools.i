@@ -15,6 +15,7 @@
 	(#Clock) = std/clock,
 	(if) = std/core,
 	(catch, raise) = std/failures,
+	(csharp) = std/languages,
 	(#Error, #Ok) = std/results,
 	std/scopes,
 	std/time,
@@ -27,7 +28,7 @@
 	run,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;

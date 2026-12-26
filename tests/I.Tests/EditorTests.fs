@@ -72,7 +72,7 @@ area = (shape : Shape) -> Float {
 	&  (#Square(side = a)) { a * a }
 }
 
---- C#
+--- csharp
 public static double Quarter(double all) => Part(all, 4);
 static double Part(double all, double count) => all / count;
 --- i
@@ -154,7 +154,7 @@ let ``A new name replaces the old one everywhere`` () =
     let parts =
         "(\n\t#Pair(..),\n\tsum,\n)\n\n#Pair = (left = Int, right = Int)\n\n"
         + "sum = (pair : #Pair, scale : Int) -> Int { pair |> (#Pair(left, right)) { times(left + right, scale) } }\n\n"
-        + "--- C#\npublic static long Times(long a, long b) => a * b;\n"
+        + "--- csharp\npublic static long Times(long a, long b) => a * b;\n"
     let after (edited: string) (old: string) (name: string) =
         afterRename (files (main.Replace(edited, edited.Replace(old, old + "¦"))) parts) name
     // A function, with its import and its export.
@@ -185,9 +185,9 @@ let ``A new name replaces the old one everywhere`` () =
 let ``A new name of a type replaces the name of its class in regions`` () =
     // Neither a text nor a comment changes, and 'System.Clock' would be another type.
     let source =
-        "#Clock = (now = () -> Int)\n\n--- C#\n// A Clock.\n"
+        "#Clock = (now = () -> Int)\n\n--- csharp\n// A Clock.\n"
         + "public static long Now([Need] Clock clock) => clock.Now();\npublic static string Name() => \"Clock\";\n"
-        + "--- F#\nlet later (clock: Clock) = clock.Now.Invoke() + 1L // Clock\n--- i\n"
+        + "--- fsharp\nlet later (clock: Clock) = clock.Now.Invoke() + 1L // Clock\n--- i\n"
         + "main = () <- (clock : #Clock) { print(show((now(), later(clock), name()))) }\n"
     let expected =
         source.Replace("#Clock", "#Watch").Replace("[Need] Clock", "[Need] Watch").Replace("(clock: Clock)", "(clock: Watch)")
@@ -199,10 +199,10 @@ let ``A new name of a type replaces the name of its class in regions`` () =
 [<Fact>]
 let ``A region leads to the unions of i and to their cases`` () =
     let source =
-        "#Circle = (radius = Float)\n#Square = (side = Float)\n\n// A shape.\nShape = #Circle | #Square\n\n--- C# pure\n"
+        "#Circle = (radius = Float)\n#Square = (side = Float)\n\n// A shape.\nShape = #Circle | #Square\n\n--- csharp pure\n"
         + "public static double Area(Shape shape) => shape switch { Circle(var r) => 3 * r * r, Square s => s.Side };\n"
         + "public static Option<Shape> First() => new Some<Shape>(new Square(1));\n"
-        + "--- F# pure\nlet same (shape: Shape) = shape\n--- i\n"
+        + "--- fsharp pure\nlet same (shape: Shape) = shape\n--- i\n"
         + "main = () { print(show((area(#Circle(radius = 1.0)), first(), same(#Square(side = 1.0))))) }\n"
     let marked (place: string) = source.Replace(place.Replace("¦", ""), place)
     let target place =
@@ -222,13 +222,93 @@ let ``A region leads to the unions of i and to their cases`` () =
     equal (source.Replace("Circle", "Ring")) (after "#Cir¦cle =" "Ring")
     // A name that a region opens is not one of i.
     let source =
-        "#Match = (index = Int)\n\n--- C# pure\nusing System.Text.RegularExpressions;\n"
+        "#Match = (index = Int)\n\n--- csharp pure\nusing System.Text.RegularExpressions;\n"
         + "public static global::Match Find(string text) { Match found = Regex.Match(text, \"b\"); return new(found.Index); }\n"
-        + "--- F# pure\nopen System.Text.RegularExpressions\nlet place (text: string) = (Regex.Match(text, \"b\") : Match).Index |> int64\n--- i\n"
+        + "--- fsharp pure\nopen System.Text.RegularExpressions\nlet place (text: string) = (Regex.Match(text, \"b\") : Match).Index |> int64\n--- i\n"
         + "main = () { print(show((find(\"ab\"), place(\"ab\")))) }\n"
     equal
         (source.Replace("#Match", "#Place").Replace("global::Match", "global::Place"))
         (List.exactlyOne (afterRename [ "a.i", source.Replace("#Match", "#Mat¦ch") ] "#Place"))
+
+[<Fact>]
+let ``A region leads to the names of i, whatever its language`` () =
+    let language =
+        "// Constants, one in each line.\nconstants = (_ : String, text : String) <- (compiler : #Compiler) -> #Syntax {\n"
+        + "\tcompiler.parse(text, 1, 1)\n}\n\n"
+        + "// A state.\n#Closed = ()\n\nfirst_state = () { #Closed() }\n\n"
+    let source = language + "--- constants\nlast_state = first_state\nstart = #Closed()\n--- i\nmain = () { print(show((last_state(), start))) }\n"
+    let marked (place: string) = source.Replace(place.Replace("¦", ""), place)
+    let target place =
+        inFile (marked place) (fun view at ->
+            match definition view at with
+            | Some found -> found.From.Line
+            | None -> 0)
+    Assert.Equal(2, target "--- const¦ants")
+    Assert.Equal(9, target "= first¦_state\n")
+    Assert.Equal(7, target "start = #Clo¦sed()")
+    inFile (marked "--- const¦ants") (fun view at -> Assert.Contains("Constants, one in each line.", (hover view at).Value.Text))
+    inFile (marked "start = #Clo¦sed()") (fun view at -> Assert.Contains("A state.", (hover view at).Value.Text))
+    let after (place: string) (name: string) = List.exactlyOne (afterRename [ "a.i", marked place ] name)
+    equal (source.Replace("first_state", "the_first")) (after "= first¦_state\n" "the_first")
+    equal (source.Replace("first_state", "the_first")) (after "first¦_state = ()" "the_first")
+    equal (source.Replace("#Closed", "#Shut")) (after "start = #Clo¦sed()" "#Shut")
+    equal (source.Replace("last_state", "final_state")) (after "show((last¦_state" "final_state")
+    equal (source.Replace("constants", "definitions_of")) (after "--- const¦ants" "definitions_of")
+
+/// A template language and a language of names, written in i, with a region of each.
+let private templates =
+    "letter = (header : String, text : String) <- (compiler : #Compiler) -> #Syntax {\n"
+    + "\tparts = strings.split(text, \"|\")\n"
+    + "\tbefore = syntax.text(arrays.at(parts, 0))\n"
+    + "\tvalue = syntax.expression(arrays.at(parts, 1), 1, strings.length(arrays.at(parts, 0)) + 2)\n"
+    + "\tfunction = syntax.expression(header <> \" -> String { body }\", 0, 1)\n"
+    + "\tsyntax.definitions(arrays.of((syntax.var(\"letter_to\"), syntax.replace(function, \"body\", `{ ~before <> ~value }))))\n}\n\n"
+    + "// Doubles a text.\ntwice = (text : String, times : Int) -> String { strings.repeat(text, times * 2) }\n\n"
+    + "--- letter (person : String, count : Int)\nDon't \"worry, |twice(person, count)|\n"
+    + "--- i\nmain = () { print(letter_to(\"Ada\", 1)) }\n"
+
+[<Fact>]
+let ``The i code in a region of any language has the help of the editor`` () =
+    let marked (place: string) =
+        let found = templates.Replace(place.Replace("¦", ""), place)
+        Assert.NotEqual<string>(templates, found)
+        found
+    let suggested (text: string) =
+        inFile text (fun view at ->
+            let _, found, _ = complete view at
+            [ for s in found -> s.Name ])
+    // The parameters are those on the divider.
+    let names = suggested (templates.Replace("|twice(person, count)|", "|twice(per¦, count)|"))
+    Assert.Contains("person", names)
+    Assert.Contains("count", names)
+    Assert.Contains("twice", names)
+    Assert.DoesNotContain("parts", names)
+    Assert.Contains("to_upper", suggested (templates.Replace("|twice(person, count)|", "|strings.¦|")))
+    Assert.Contains("String", suggested (templates.Replace("(person : String,", "(person : Str¦,")))
+    // The rest of the text is no i code.
+    Assert.Empty(suggested (templates.Replace("Don't", "Don¦'t")))
+    inFile (marked "twice(person, ¦count)|") (fun view at ->
+        let shapes, active = (signature view at).Value
+        Assert.Equal("twice(text : String, times : Int) -> String", shapes[active].Text)
+        Assert.Equal(Some 1, shapes[active].Active))
+    let code (place: string) = inFile (marked place) (fun view at -> (hover view at).Value.Code)
+    Assert.Equal("person : String", code "|twice(per¦son")
+    Assert.Equal("count : Int", code "String, cou¦nt : Int)\nDon't")
+    Assert.Equal("letter_to : (person : String, count : Int) -> String", code "print(letter_¦to")
+    let after (place: string) (name: string) = List.exactlyOne (afterRename [ "a.i", marked place ] name)
+    equal (templates.Replace("person", "reader")) (after "|twice(per¦son" "reader")
+    equal (templates.Replace("person", "reader")) (after "--- letter (per¦son" "reader")
+    inFile (templates + "¦") (fun view _ ->
+        let lines = templates.Split '\n'
+        let line = Array.findIndex (fun (l: string) -> l.StartsWith "--- letter") lines + 1
+        let colored =
+            [ for at, length, kind, defines in colors view do
+                  if at.Line = line || at.Line = line + 1 then
+                      yield $"""{kind} {lines[at.Line - 1].Substring(at.Column - 1, length)}{(if defines then "!" else "")}""" ]
+        Assert.Equal<string list>(
+            [ "Function letter"; "Parameter person!"; "Type String"; "Parameter count!"; "Type Int"
+              "Function twice"; "Parameter person"; "Parameter count" ],
+            colored))
 
 [<Fact>]
 let ``A new name that changes the meaning of the program is refused`` () =

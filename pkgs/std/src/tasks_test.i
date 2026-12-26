@@ -5,6 +5,7 @@
 	std/arrays,
 	(#Clock, elapsed) = std/clock,
 	(raise) = std/failures,
+	(csharp) = std/languages,
 	(#None, #Some) = std/options,
 	(#Error, #Ok) = std/results,
 	std/scopes,
@@ -34,7 +35,7 @@
 	a_task_sees_what_was_set_when_it_was_made,
 )
 
---- C# pure
+--- csharp pure
 private static readonly System.Threading.AsyncLocal<bool> Mark = new();
 
 // Runs 'body' with a mark, which .NET gives to nobody else.

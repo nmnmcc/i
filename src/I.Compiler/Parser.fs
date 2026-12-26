@@ -815,7 +815,8 @@ let private exportItem: P<Export> =
 let private file: P<Stmt list> =
     statements eof
     >>= fun body ->
-        match body |> List.tryPick (function Do(p, _) -> Some p | _ -> None) with
+        // A call that the compiler makes gives definitions here [7.1].
+        match body |> List.tryPick (function Do(_, Expr(_, Macro _)) -> None | Do(p, _) -> Some p | _ -> None) with
         | Some p -> reject "3.12" p "Only definitions can appear at the top level of a file."
         | None -> preturn body
 
@@ -872,6 +873,9 @@ let private run (parser: P<'a>) (fileNumber: int) (source: string) : 'a = runTo 
 
 /// Parses a source file, which contains only definitions.
 let parseFile (fileNumber: int) (source: string) : Stmt list = run file fileNumber source
+
+/// Parses definitions and expressions, for a call that the compiler makes [7.1].
+let parseText (fileNumber: int) (source: string) : Stmt list = run (statements eof) fileNumber source
 
 /// Parses a source file that can import and export names.
 let parseModule (fileNumber: int) (source: string) : SourceFile = run moduleFile fileNumber source

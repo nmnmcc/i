@@ -36,6 +36,7 @@
 	(#Files) = std/files,
 	(#Network) = std/host,
 	std/json,
+	(csharp) = std/languages,
 	(#Cons, #Nil, List, to_array) = std/lists,
 	(#Log) = std/log,
 	(#Map) = std/maps,
@@ -86,7 +87,7 @@ End = #Passed | #Skipped | #Failed
 // It tells the places in the source at which the test was.
 #Failed = (message = String, places = () -> Array[String])
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;

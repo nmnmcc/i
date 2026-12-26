@@ -8,6 +8,7 @@
 (
 	std/arrays,
 	(if, show) = std/core,
+	(csharp) = std/languages,
 	(#Map) = std/maps,
 	(#None, Option) = std/options,
 	std/strings,
@@ -24,7 +25,7 @@
 	kind,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Immutable;
 using System.Globalization;

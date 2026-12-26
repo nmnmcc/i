@@ -1,12 +1,13 @@
 # i for Visual Studio Code
 
-Highlighting for i and for the C#, F#, and HTML regions, and a client of `i lsp`.
+Highlighting for i and for the regions of `csharp`, `fsharp`, and `html`, and a client of `i lsp`.
 
 | In | Diagnostics | Completion | Hover | Go to definition | References and rename |
 |---|---|---|---|---|---|
 | i code | all errors | yes | yes | yes | yes, also in the regions that call a function |
 | C# and F# regions | all errors | yes | yes | in the region, and to the i definitions that it calls | of i functions |
-| HTML regions | | through the HTML support of Visual Studio Code | | | |
+| regions of a language that is written in i | all errors | of the i code in them | of the i names in them | yes | yes, with the i code |
+| `html` regions | | through the HTML support of Visual Studio Code | | | |
 
 In i code, this works for every name, wherever it is written: imports, exports, labels, types, patterns, macros, and
 what `std` defines. There is also:
@@ -40,5 +41,9 @@ $ code --extensionDevelopmentPath="$PWD" ../../examples
 
 Set `i.server.command` to `["dotnet", "<repository>/src/I.Cli/bin/Debug/net11.0/i.dll", "lsp"]`.
 
-The server checks the program on every change. Macros and language plug-ins run when it does, so the server does not
+A language that is written in i needs nothing for the editor: it says where its syntax comes from, with `parse` and `at` of
+`#Compiler` (Section 7.1 of the [specification](../../SPEC.md)). Completion offers the names of i, and not the words of the
+language itself. The extension does not color these words either.
+
+The server checks the program on every change. Macros and languages run when it does, so the server does not
 start in an untrusted workspace.

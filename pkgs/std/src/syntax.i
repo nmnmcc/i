@@ -18,6 +18,7 @@
 	var,
 	fresh,
 	text,
+	number,
 	set,
 	labeled,
 	get,
@@ -27,6 +28,11 @@
 	function,
 	constructed,
 	block,
+	definitions,
+	combined,
+	expression,
+	error,
+	replace,
 	fields,
 	elements,
 	name_of,
@@ -112,6 +118,43 @@ constructed = (name : String, positions : Array[#Syntax], labels : Array[(String
 block = (bindings : Array[(#Syntax, #Syntax)], result : #Syntax) -> #Syntax {
 	statements = arrays.map(bindings, (binding : (#Syntax, #Syntax)) -> #Syntax { node("Let", binding.0, binding.1) })
 	node("Block", node("List", ..statements), result)
+}
+
+// Definitions, for a call at the top level of a file: 'a = x'. Each has the syntax of a name, or of another pattern.
+definitions = (bindings : Array[(#Syntax, #Syntax)]) -> #Syntax {
+	node("List", ..arrays.map(bindings, (binding : (#Syntax, #Syntax)) -> #Syntax { node("Let", binding.0, binding.1) }))
+}
+
+// Several lists of definitions, and errors among them, as one list.
+combined = (parts : Array[#Syntax]) -> #Syntax {
+	node("List", ..arrays.flat_map(parts, (part : #Syntax) -> Array[#Syntax] {
+		part |> (#Syntax("List", _, items)) { items } & (_) { arrays.of(part) }
+	}))
+}
+
+// The expression in a text that starts at a line and a column of a region. A text that holds anything else is an error.
+expression = (text : String, line : Int, column : Int) <- (compiler : #Compiler) -> #Syntax {
+	parsed = compiler.parse(text, line, column).2
+	only = arrays.length(parsed) == 1 |> (#True()) { arrays.at(parsed, 0) } & (#False()) { node("None") }
+	only
+	|> (#Syntax("Do", _, _)) { child(only, 0) }
+	 & (#Syntax("Error", _, _)) { only }
+	 & (_) { compiler.at(error("One expression belongs here."), line, column) }
+}
+
+// An error, for the place of this syntax. A macro can return it instead of what it cannot make, and the compiler goes on, so
+// that one call can report several.
+error = (message : String) -> #Syntax { #Syntax("Error", message, arrays.of()) }
+
+// Syntax with other syntax in place of a name, wherever an expression mentions it. What does not mention it stays the same
+// value, because the compiler knows the place of each value.
+replace = (syntax : #Syntax, name : String, by : #Syntax) -> #Syntax {
+	syntax
+	|> (#Syntax("Var", found, _) ? found == name) { by }
+	 & (#Syntax(kind, text, children)) {
+		changed = arrays.map(children, (child : #Syntax) -> #Syntax { replace(child, name, by) })
+		changed == children |> (#True()) { syntax } & (#False()) { #Syntax(kind, text, changed) }
+	 }
 }
 
 // A call: 'f(a, b)'.
@@ -326,6 +369,7 @@ node = (kind : String, ..children : #Syntax) -> #Syntax { #Syntax(kind, "", arra
 
 child = (syntax : #Syntax, index : Int) -> #Syntax { arrays.at(syntax.2, index) }
 
+// The syntax of an integer.
 number = (value : Int) -> #Syntax { #Syntax("Int", show(value), arrays.of()) }
 
 set_pattern = (items : Array[(#Syntax, #Syntax)]) -> #Syntax {

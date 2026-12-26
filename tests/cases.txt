@@ -156,7 +156,7 @@ main = () {
 == 3.8 err=4.12 A set is not spread into an array by itself
 keep = (..numbers : Int) -> Array[Int] { numbers }
 == 6.4 ok A params array of a region takes any number of arguments
---- C#
+--- csharp
 public static long Total(long start, params long[] numbers)
 {
     foreach (var n in numbers) start += n;
@@ -168,7 +168,7 @@ main = () {
 	|> (#True()) { () } & (#False()) { panic("params") }
 }
 == 6.4 ok A params array can be one that cannot change
---- C# pure
+--- csharp pure
 using System.Collections.Immutable;
 public static ImmutableArray<T> All<T>(params ImmutableArray<T> items) => items;
 public static string Joined(string separator, params ImmutableArray<string> parts) => string.Join(separator, parts);
@@ -180,7 +180,7 @@ main = () {
 	|> (#True()) { () } & (#False()) { panic("params") }
 }
 == 6.4 err=4.5 A further argument of a region has the type of its params array
---- C#
+--- csharp
 public static long Count(params long[] numbers) => numbers.Length;
 --- i
 x = count(1, "a")
@@ -1419,7 +1419,7 @@ main = () <- (clock : #Clock, log : #Log) {
 #Timer = (now = () -> Int)
 main = () <- (c : #Timer) { _ = c.now(); () }
 == 5.1 ok The host gives the permission to call any foreign function
---- C#
+--- csharp
 public static long Processors() => System.Environment.ProcessorCount;
 --- i
 main = () <- (foreign : #Foreign) {
@@ -1715,7 +1715,7 @@ serves = () { server.listen((_ : #Request) { http.empty() }, 0) }
 	counts,
 )
 counts = () { testing.check(processors() > 0, "There is no processor.") }
---- C#
+--- csharp
 public static long Processors() => System.Environment.ProcessorCount;
 == 5.7 err A module of the program imports a test module
 //module app/main
@@ -1775,7 +1775,7 @@ to_source = (bit : #Bit) -> Int { bit.0 }
 #Bit = (Int)
 to_source = (bit : #Bit) <- (clock : #Clock) -> String { show(clock.now()) }
 == 6.1 ok .NET is reached through a region
---- C#
+--- csharp
 public static long Twice(long x) => x * 2;
 --- i
 main = () { twice(21) == 42 |> (#True()) { () } & (#False()) { panic("region") } }
@@ -1784,7 +1784,7 @@ size : [A](Array[A]) -> Int = @extern("i.length")
 == 6.1 err=4.12 A .NET member is not named by a string
 sqrt : (Float) -> Float = "System.Math.Sqrt"
 == 6.2 ok Values cross in both directions
---- C#
+--- csharp
 public static string Join(string separator, string[] items) => string.Join(separator, items);
 public static bool Positive(double x) => x > 0;
 --- i
@@ -1792,7 +1792,7 @@ main = () {
 	(join("-", arrays.of("a", "b")), positive(3.0)) == ("a-b", #True()) |> (#True()) { () } & (#False()) { panic("values") }
 }
 == 6.2 ok An array of i does not change when .NET changes what it receives
---- C# pure
+--- csharp pure
 using System.Collections.Immutable;
 public static T[] Reversed<T>(T[] items) { System.Array.Reverse(items); return items; }
 public static long[] Raised(long[] items) { items[0]++; return items; }
@@ -1813,7 +1813,7 @@ main = () {
 	expect(forgotten() && { own == arrays.of("mine") })
 }
 == 6.2 ok An array that cannot change is shared with .NET
---- C# pure
+--- csharp pure
 using System.Collections.Immutable;
 using System.Runtime.InteropServices;
 public static ImmutableArray<T> Same<T>(ImmutableArray<T> items) => items;
@@ -1835,7 +1835,7 @@ main = () {
 }
 == 6.2 ok The elements of an array cross like values of their type
 #Point = (x = Int, y = Int)
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Immutable;
 using System.Linq;
@@ -1859,19 +1859,19 @@ main = () {
 	expect(arrays.map(adders(), (add) { add(1) }) == arrays.of(2, 3))
 }
 == 6.2 err=6.4 A region cannot change an array that it shares
---- C#
+--- csharp
 using System.Collections.Immutable;
 public static ImmutableArray<T> First<T>(ImmutableArray<T> items, T item) { items[0] = item; return items; }
 == 6.2 err A .NET type without an i equivalent
---- C#
+--- csharp
 public static int Size(string s) => s.Length;
 == 6.2 err An array of a .NET type without an i equivalent
---- C#
+--- csharp
 using System.Collections.Immutable;
 public static ImmutableArray<int> Sizes(string s) => [s.Length];
 == 6.3 ok A .NET type
 Builder = System.Text.StringBuilder
---- C#
+--- csharp
 using System.Text;
 public static StringBuilder Create() => new();
 public static StringBuilder Push(StringBuilder b, long n) => b.Append(n);
@@ -1882,10 +1882,10 @@ main = () { render(create()) == "7" |> (#True()) { () } & (#False()) { panic("bu
 == 6.3 err The .NET type does not exist
 Missing = No.Such.Type
 == 6.4 ok The functions of a pure region need what they state
---- C# pure
+--- csharp pure
 public static double Sqrt(double x) => System.Math.Sqrt(x);
 public static bool HasFile(string path, [Need] Foreign foreign) => System.IO.File.Exists(path);
---- C#
+--- csharp
 public static long Processors() => System.Environment.ProcessorCount;
 --- i
 two = sqrt(4.0)
@@ -1893,25 +1893,25 @@ two = sqrt(4.0)
 //: has_file : (path : String) <- (#Foreign) -> Bool
 //: processors : () <- (#Foreign) -> Int
 == 6.4 err=4.14 A top-level value cannot depend on a function that is not pure
---- C#
+--- csharp
 public static double Sqrt(double x) => System.Math.Sqrt(x);
 --- i
 two = sqrt(4.0)
 == 6.4 err=4.12 A function says that it calls one that is not pure
---- C#
+--- csharp
 public static double Sqrt(double x) => System.Math.Sqrt(x);
 --- i
 root : (Float) -> Float = (x : Float) { sqrt(x) }
 == 6.4 ok A macro calls a region that calls i functions
 twice = (n : Int) { n * 2 }
---- C# pure
+--- csharp pure
 public static long Quadruple(long n) => I.Twice(I.Twice(n));
 --- i
 main = () { @quadruple(3) == 12 |> (#True()) { () } & (#False()) { panic("region") } }
 == 6.4 ok A struct of a region is a value, and a change of one is a change of a copy
 #Point = (x = Int, y = Int, name = String)
 norm = (p : #Point) { p.x * p.x + p.y * p.y }
---- C# pure
+--- csharp pure
 using System.Linq;
 public static Point Right(Point p) => p with { X = p.X + 1 };
 public static long Moved(Point p)
@@ -1921,7 +1921,7 @@ public static long Moved(Point p)
     return I.Norm(p) + other.X;
 }
 public static long Different(Point[] points) => points.Distinct().Count();
---- F# pure
+--- fsharp pure
 let up (p: Point) =
     let mutable moved = p
     moved.Y <- p.Y + 1L
@@ -1937,11 +1937,11 @@ main = () {
 }
 == 6.4 err A struct of a region is never null
 #Point = (x = Int, y = Int)
---- C#
+--- csharp
 public static Point None() => null;
 == 6.4 ok A set without labels is a tuple
 halves = (n : Int) -> (Int, Int) { (n / 2, n - n / 2) }
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Immutable;
 using System.Linq;
@@ -1952,7 +1952,7 @@ public static ImmutableArray<(string, long)> Lengths(ImmutableArray<string> item
 public static string Text() { var (a, b) = I.Halves(5); return $"{a} {b}"; }
 public static (Func<long>, Func<long, long>) Both(long n) => (() => n, x => x + n);
 public static ValueTuple Unit() => default;
---- F# pure
+--- fsharp pure
 let turned (a: int64, b: string) = b, a
 let sum (items: (int64 * int64)[]) = Array.sumBy (fun (a, b) -> a + b) items
 let quotient (struct (a: int64, b: int64)) = struct (a / b, a % b)
@@ -1965,14 +1965,14 @@ main = () {
 	|> (#True()) { () } & (#False()) { panic("wrong") }
 }
 == 6.4 err The cases of a union of a region are tuples of the same length
---- C# pure
+--- csharp pure
 public union Pair((long, long), (string, string));
 public static long Count(Pair pair) => 0;
 --- i
 main = () { print(show(count((1, 2)))) }
 == 6.4 err=6.2 A region calls a function that takes a set with labels
 distance = (from : (x = Int)) -> Int { from.x }
---- C# pure
+--- csharp pure
 public static long Far() => I.Distance(default);
 --- i
 main = () { print(show(far())) }
@@ -1981,7 +1981,7 @@ main = () { print(show(far())) }
 #Square = (side = Float)
 Shape = #Circle | #Square
 halve = (n : Int) -> #None | #Some[Int] { @if(n > 2, #Some(n / 2), #None()) }
---- C# pure
+--- csharp pure
 using System.Threading.Tasks;
 public static double Area(Shape shape) => shape switch { Circle(var r) => r * r * 3, Square(var s) => s * s };
 public static Shape Grow(Shape shape) => shape switch { Circle c => c with { Radius = c.Radius + 1 }, Square(var s) => new Square(s + 1) };
@@ -2004,7 +2004,7 @@ main = () {
 #Node = [A](left = Tree[A], value = A, right = Tree[A])
 Tree = [A] #Leaf | #Node[A]
 Word = Int | String | Bool | Array[Word]
---- C# pure
+--- csharp pure
 using System.Collections.Immutable;
 using System.Linq;
 public static Option<T> First<T>(ImmutableArray<T> items) => items.IsEmpty ? new None() : new Some<T>(items[0]);
@@ -2032,7 +2032,7 @@ main = () {
 	|> (#True()) { () } & (#False()) { panic("wrong") }
 }
 == 6.4 ok A region declares a union
---- C# pure
+--- csharp pure
 public union Size(long, string);
 public static Size Of(bool isKnown) => isKnown ? 1 : "unknown";
 public static string Text(Size size) => size switch { long n => $"{n}", string s => s };
@@ -2043,61 +2043,61 @@ main = () {
 }
 == 6.4 err A switch of a region forgets a case
 Size = Int | String
---- C# pure
+--- csharp pure
 public static long Count(Size size) => size switch { long n => n };
 --- i
 main = () { print(show(count(1))) }
 == 6.4 err A match of a region forgets a case
---- F# pure
+--- fsharp pure
 let count size = match size with Some n -> n + 1L
 --- i
 main = () { print(show(count(#Some(1)))) }
 == 6.4 err The cases of a union of a region are arrays
---- C# pure
+--- csharp pure
 public union Items(long[], string[]);
 public static long Count(Items items) => 0;
 --- i
 main = () { print(show(count(arrays.of(1)))) }
 == 6.4 err A union of a region contains itself
---- C# pure
+--- csharp pure
 public union Items(long, System.Collections.Immutable.ImmutableArray<Items>);
 public static long Count(Items items) => 0;
 --- i
 main = () { print(show(count(1))) }
 == 6.4 stop=returned null A union of a region holds nothing
---- C# pure
+--- csharp pure
 public static Option<long> Nothing() => default;
 --- i
 main = () { print(show(nothing())) }
 == 6.4 err=6.2 The cases of a union of i are made by the same constructor
 Choice = #Some[Int] | #Some[String]
---- C# pure
+--- csharp pure
 public static long Choose(Choice choice) => 0;
 --- i
 main = () { print(show(choose(#Some(1)))) }
 == 6.4 err=6.2 A region calls a generic function that takes a union of its type parameter
 opened = [A](option : Option[A], other : A) -> A { option |> (#Some(value)) { value } & (#None()) { other } }
---- C# pure
+--- csharp pure
 public static long Three() => I.Opened<long>(new Some<long>(3), 4);
 --- i
 main = () { print(show(three())) }
 == 6.4 err=6.2 A region calls a function whose union has no name
 #Off = ()
 level = (n : Int) -> #Off | Int { @if(n == 0, #Off(), n) }
---- C# pure
+--- csharp pure
 public static string Text() => $"{I.Level(1)}";
 --- i
 main = () { print(text()) }
 == 6.4 ok What a region opens hides the types of i
 #Random = (seed = Int)
 List = [A] #None | #Some[A]
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Generic;
 public static long Count() => new List<long> { 1, 2 }.Count + new global::Random(3).Seed;
---- C# pure
+--- csharp pure
 public static long Seed(Random random) => random.Seed;
---- F# pure
+--- fsharp pure
 let length () = int64 (List.length [ 1; 2 ])
 --- i
 same = (list : List[Int]) -> List[Int] { list }
@@ -2108,7 +2108,7 @@ main = () { (count(), length(), seed(#Random(seed = 4)), same(#None())) == (5, 2
 #Person = (name = String, email = Option[String])
 halve = (n : Int) -> Option[Int] { @if(n > 2, #Some(n / 2), #None()) }
 parsed = (text : String) -> #Ok[Int] | #Error[String] { @if(text == "1", #Ok(1), #Error(text)) }
---- F# pure
+--- fsharp pure
 type Shape = Circle of radius: float | Square of side: float
 let grow shape = match shape with Circle r -> Circle(r + 1.0) | Square s -> Square(s + 1.0)
 let half n = I.halve n |> Option.map (fun n -> n + 100L)
@@ -2127,42 +2127,42 @@ main = () {
 	|> (#True()) { () } & (#False()) { panic("wrong") }
 }
 == 6.4 err A case of an F# union names no type
---- F# pure
+--- fsharp pure
 type Shape = Circle of radius: float
 let area (Circle r) = r
 --- i
 main = () { () }
 == 6.4 err A case of an F# union has other fields than the type that it names
 #Circle = (radius = Float)
---- F# pure
+--- fsharp pure
 type Shape = Circle of width: float
 let area (Circle r) = r
 --- i
 main = () { print(show(area(#Circle(radius = 1.0)))) }
 == 6.4 err=6.4 A field of a case of an F# union has another type
 #Circle = (radius = Float)
---- F# pure
+--- fsharp pure
 type Shape = Circle of radius: int64
 let area (Circle r) = r
 --- i
 main = () { print(show(area(#Circle(radius = 1.0)))) }
 == 6.4 ok A region uses the struct of a nominal type without calling i functions
 #Range = (start = Int, finish = Int)
---- C# pure
+--- csharp pure
 public static long Length() { var r = new Range(1, 9); return r.Finish - r.Start; }
 --- i
 x = length()
 //: x : Int
 == 6.4 ok A C# region and i call each other
 twice = (n : Int) { n * 2 }
---- C#
+--- csharp
 public static long Quadruple(long n) => I.Twice(I.Twice(n));
 --- i
 main = () { quadruple(3) == 12 |> (#True()) { () } & (#False()) { panic("region") } }
 == 6.4 ok An F# region and an HTML region
---- F#
+--- fsharp
 let length (text: string) = int64 text.Length
---- HTML page
+--- html page
 <p></p>
 --- i
 main = () { length(page) == 7 |> (#True()) { () } & (#False()) { panic("page") } }
@@ -2170,10 +2170,10 @@ main = () { length(page) == 7 |> (#True()) { () } & (#False()) { panic("page") }
 max_size = (n : Int) { n + 1 }
 #Limits = (upper_bound = Int)
 limit = (l : #Limits) { l.upper_bound }
---- C#
+--- csharp
 public static long HTTPGet() => I.MaxSize(1) + I.Limit(new Limits(5));
 public static long ParseJSON(Limits l) => l.UpperBound;
---- F#
+--- fsharp
 let twiceUpper () = I.maxSize 1L * 2L
 --- i
 main = () {
@@ -2183,31 +2183,27 @@ main = () {
 == 6.4 err Two i names have the same .NET name
 a1 = () { 1 }
 a_1 = () { 2 }
---- C#
+--- csharp
 public static long One() => I.A1();
 == 6.4 ok An i function hides no .NET name
 math = () { 2 }
---- C#
+--- csharp
 using System;
 public static double Root() => Math.Sqrt(I.Math() * 2);
 --- i
 main = () { root() == 2.0 |> (#True()) { () } & (#False()) { panic("root") } }
 == 6.4 err An i function is called without its prefix
 twice = (n : Int) { n * 2 }
---- C#
+--- csharp
 public static long Four() => Twice(2);
 == 6.4 err An exported name is not an i name
---- C#
+--- csharp
 public static long _hidden() => 1;
-== 6.4 err The language is not known
-x = 1
---- COBOL
-MOVE 1 TO X.
 == 6.4 err A region does not compile
---- C#
+--- csharp
 public static long Bad() => "text";
 == 6.4 err A macro needs a region that does not compile
---- C#
+--- csharp
 public static long Two() => "two";
 --- i
 doubled = (n : #Syntax) {
@@ -2217,10 +2213,10 @@ doubled = (n : #Syntax) {
 x = @doubled(1)
 == 6.4 err=3.11 A value is used above its region
 x = one()
---- C# pure
+--- csharp pure
 public static long One() => 1;
 == 6.4 ok A region exports generic functions
---- C#
+--- csharp
 public static T Choose<T>(bool first, T a, T b) => first ? a : b;
 public static T Last<T>(T[] items) => items[items.Length - 1];
 --- i
@@ -2228,12 +2224,12 @@ main = () {
 	(choose(#False(), "a", "b"), last(arrays.of(1, 2))) == ("b", 2) |> (#True()) { () } & (#False()) { panic("generic") }
 }
 == 6.4 ok An F# region exports a generic function
---- F#
+--- fsharp
 let second (items: 'a[]) = items[1]
 --- i
 main = () { second(arrays.of("a", "b")) == "b" |> (#True()) { () } & (#False()) { panic("generic") } }
 == 6.4 ok A function that a region receives keeps its services
---- C#
+--- csharp
 using System;
 public static R[] Twice<T, R>(T item, Func<T, R> change) => new[] { change(item), change(item) };
 --- i
@@ -2245,7 +2241,7 @@ main = () {
 	(add(1) <- (given), later(2) <- (given)) == (arrays.of(11, 11), arrays.of(12, 12)) |> (#True()) { () } & (#False()) { panic("needs") }
 }
 == 6.4 err A type parameter of an exported function has no constraint
---- C#
+--- csharp
 public static T Make<T>() where T : new() => new T();
 == 6.4 ok A region calls generic functions, functions with needs, and higher-order functions
 #Point = (x = Int, y = Int)
@@ -2254,7 +2250,7 @@ head = [A](items : Array[A]) { arrays.slice(items, 0, 1) }
 apply = (f : (Int) -> Int, n : Int) { f(n) }
 stamp = (m : String) <- (clock : #Timer) { show(clock.now()) <> " " <> m }
 norm = (p : #Point) { p.x * p.x + p.y * p.y }
---- C#
+--- csharp
 public static long Sum() => I.First(1L, 2L) + I.Head([10L])[0] + I.Apply(n => n * 3, 4);
 public static string Text() => I.First("a", "b") + (I.First(true, false) ? "y" : "n");
 public static string Stamped([Need] Timer clock) => I.Stamp("x", clock) + I.Stamp("y", new Timer(() => 7));
@@ -2271,7 +2267,7 @@ main = () {
 text = [A](a : A) { show(a) }
 first = [A](a : A, _b : A) { a }
 head = [A](items : Array[A]) { arrays.slice(items, 0, 1) }
---- C# pure
+--- csharp pure
 using System.Collections.Immutable;
 public static string Texts() => I.Text(5) + I.Text(ImmutableArray.Create(1L, 2L)) + I.Text(new[] { "a" });
 public static long Picked() => I.First(ImmutableArray.Create(1L, 2L), [])[1] + I.First(new[] { 3L }, [])[0];
@@ -2285,7 +2281,7 @@ main = () {
 == 6.4 ok An F# region declares a need
 #Timer2 = (now = () -> Int)
 identity = [A](a : A) { a }
---- F#
+--- fsharp
 let read (n: int64, [<Need>] clock: Timer2) = I.identity (n + clock.Now.Invoke())
 --- i
 main = () {
@@ -2293,20 +2289,20 @@ main = () {
 	r == 3 |> (#True()) { () } & (#False()) { panic("need") }
 }
 == 6.4 ok A region names a shared framework that it uses
---- C# Microsoft.AspNetCore.App
+--- csharp Microsoft.AspNetCore.App
 public static string Search(string value) =>
     Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString("/s", "q", value);
 --- i
 main = () { search("a b") == "/s?q=a%20b" |> (#True()) { () } & (#False()) { panic("framework") } }
 == 6.4 err A region sees no shared framework that it does not name
---- C#
+--- csharp
 public static string Search(string value) =>
     Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString("/s", "q", value);
 == 6.4 err The shared framework of a region is not available
---- C# Microsoft.WindowsDesktop.App
+--- csharp Microsoft.WindowsDesktop.App
 public static long One() => 1;
 == 6.4 ok A method of a region that returns a task is waited for
---- C#
+--- csharp
 public static async System.Threading.Tasks.Task<long> Later(long value)
 {
     await System.Threading.Tasks.Task.Delay(1);
@@ -2317,7 +2313,7 @@ main = () {
 	later(1) == 1 |> (#True()) { () } & (#False()) { panic("value") }
 }
 == 6.4 ok A delegate that returns a task waits for the i function
---- C#
+--- csharp
 public static async System.Threading.Tasks.Task<long> Twice(System.Func<System.Threading.Tasks.ValueTask<long>> next) =>
     await next() + await next();
 --- i
@@ -2329,11 +2325,11 @@ main = () {
 	twice(later) == 42 |> (#True()) { () } & (#False()) { panic("value") }
 }
 == 6.4 err A task is only a result
---- C#
+--- csharp
 public static long Wait(System.Threading.Tasks.Task<long> task) => 0;
 --- i
 == 6.4 ok A delegate that a region passes to i takes i functions
---- C#
+--- csharp
 public static R Apply<R>(System.Func<System.Func<System.Func<long, long>, long, long>, R> body) =>
     body((change, n) => change(change(n)));
 --- i
@@ -2343,16 +2339,16 @@ main = () {
 }
 == 6.4 ok A region calls a function that needs a range of services
 twice = [N](f : (Int) <- (..N) -> Int, n : Int) { f(f(n)) }
---- C#
+--- csharp
 public static long Twelve() => I.Twice(n => n * 2, 3);
 --- i
 main = () { twelve() == 12 |> (#True()) { () } & (#False()) { panic("range") } }
 == 6.4 err A need of an exported function comes last
 #Timer = (now = () -> Int)
---- C#
+--- csharp
 public static long Read([Need] Timer clock, long n) => n;
 == 6.4 err A need of an exported function is a nominal type
---- C#
+--- csharp
 public static long Read([Need] long n) => n;
 == 7.1 ok A macro receives syntax and returns syntax
 first = (a : #Syntax, _b : #Syntax) { a }
@@ -2666,20 +2662,20 @@ y = x == "b"
 
 == 6.2 err=6.2 A struct of a region has no literal type in a field
 #Request = (method = "GET" | "POST")
---- C#
+--- csharp
 public static string Method(Request request) => request.Method;
 --- i
 main = () { print(method(#Request(method = "GET"))) }
 
 == 6.2 ok A byte array of .NET is Bytes
---- C# pure
+--- csharp pure
 public static byte[] Reverse(byte[] data) { System.Array.Reverse(data); return data; }
 public static long Count(I.Runtime.Bytes data) => data.Length;
 --- i
 x : Bytes = reverse(bytes.of_array(arrays.of(1, 2, 255)))
 main = () { count(x) == 3 |> (#True()) { () } & (#False()) { panic("wrong count") } }
 == 6.2 err A single byte has no i equivalent
---- C#
+--- csharp
 public static byte First(byte[] data) => data[0];
 --- i
 x = first(arrays.of(1))
@@ -2803,7 +2799,7 @@ x = f(c = "x", d = "y")
 f = (a : Int, b : Int = 1) { a + b }
 x = f(b = 2)
 == 6.4 ok The arguments of a function of a region can be given by the names of its parameters
---- C# pure
+--- csharp pure
 public static string Label(string first_name, long count) => $"{first_name}:{count}";
 public static string Join(string separator, params string[] parts) => string.Join(separator, parts);
 --- i
@@ -2849,7 +2845,7 @@ main = () {
     expect(f(1.5) == "other")
 }
 == 6.2 ok 'object' of .NET is 'Any'
---- C# pure
+--- csharp pure
 public static string Kind(object value) => value.GetType().Name;
 public static object Count(params object[] items) => items.Length;
 public static object Words() => new[] { "a", "b" };
@@ -2878,3 +2874,116 @@ numbers = () -> #Box[Int] {
     other : #Box[String] = keep(numbers)
     #Box(get = () -> Int { 1 })
 }
+== 7.1 ok A call at the top level gives definitions
+constant = (name : String, value : Int) -> #Syntax {
+	syntax.definitions(arrays.of((syntax.var(name), syntax.number(value))))
+}
+@constant("seven", 3 + 4)
+twice_seven = seven * 2
+@constant(name = "one", value = 1)
+expect = (#True()) { () } & (#False()) { panic("wrong") }
+//: twice_seven : Int
+main = () { expect(twice_seven == 14 && one == 1) }
+== 7.1 err A call at the top level gives an expression
+seven = () -> #Syntax { `7 }
+@seven()
+== 7.1 err A call at the top level gives a value
+seven = () { 7 }
+@seven()
+== 7.1 err The function of a call at the top level is defined below
+@constant("seven")
+constant = (name : String) -> #Syntax { syntax.definitions(arrays.of((syntax.var(name), `7))) }
+== 7.1 err=3.10 Two calls define the same name
+constant = (name : String) -> #Syntax { syntax.definitions(arrays.of((syntax.var(name), `7))) }
+@constant("seven")
+@constant("seven")
+== 7.1 err=3.12 An expression at the top level is no call of the compiler
+print("a")
+== 7.1 ok The compiler parses a text
+calculated = (text : String) <- (_ : #Compiler) -> #Syntax {
+	syntax.expression(text, 1, 1)
+}
+n = 4
+main = () { @calculated("n * { n + 1 }") == 20 |> (#True()) { () } & (#False()) { panic("wrong") } }
+== 7.1 err=3.5 The text that the compiler parses is not i
+calculated = (text : String) <- (_ : #Compiler) -> #Syntax {
+	syntax.expression(text, 1, 1)
+}
+main = () { @calculated("n * ") }
+== 7.1 err A macro reports an error
+even = (n : Int) -> #Syntax { n % 2 == 0 |> (#True()) { syntax.number(n) } & (#False()) { syntax.error("The number is odd.") } }
+main = () { print(show(@even(3))) }
+== 7.1 ok The compiler compiles a text that a function makes
+constant = (name : String, value : Int) <- (compiler : #Compiler) -> #Syntax {
+	compiler.compile("C#", "pure", "public static long " <> name <> "() => " <> show(value) <> ";")
+}
+@constant("Seven", 7)
+main = () { seven() == 7 |> (#True()) { () } & (#False()) { panic("wrong") } }
+== 7.1 err Only a call at the top level compiles C#
+seven = () <- (compiler : #Compiler) -> #Syntax { compiler.compile("C#", "", "public static long Seven() => 7;") }
+main = () { print(show(@seven())) }
+== 7.1 err=5.1 A program that runs has no compiler
+main = () <- (compiler : #Compiler) { print(show(compiler.parse("1", 1, 1))) }
+== 4.15 err=3.10 Only the compiler makes the service of the compiler
+f = (syntax : #Syntax, _ : Int, _ : Int) -> #Syntax { syntax }
+c = #Compiler(at = f, parse = (_, _, _) { panic("") }, compile = (_, _, _) { panic("") })
+== 7.3 ok A name that a macro makes from a text is visible
+counter = (name : String) -> #Syntax { syntax.definitions(arrays.of((syntax.var(name), `{ (n : Int) { n + step } }))) }
+step = 2
+@counter("next")
+main = () { next(1) == 3 |> (#True()) { () } & (#False()) { panic("wrong") } }
+== 7.4 ok A function is a language
+shout = (name : String, text : String) -> #Syntax {
+	syntax.definitions(arrays.of((syntax.var(name), syntax.text(strings.to_upper(text)))))
+}
+--- shout greeting
+hello,
+you
+--- i
+main = () { greeting == "HELLO,\nYOU" |> (#True()) { () } & (#False()) { panic(greeting) } }
+== 7.4 ok A divider without an argument
+pairs = (argument : String, text : String) <- (compiler : #Compiler) -> #Syntax { compiler.parse("size" <> argument <> " = " <> text, 1, 1) }
+--- pairs
+40 + 2
+--- pairs   _2   
+43
+--- i
+main = () { (size, size_2) == (42, 43) |> (#True()) { () } & (#False()) { panic("wrong") } }
+== 7.4 err The language is not known
+x = 1
+--- COBOL
+MOVE 1 TO X.
+== 7.4 err The language is defined below its region
+--- shout greeting
+hello
+--- i
+shout = (name : String, text : String) -> #Syntax { syntax.definitions(arrays.of((syntax.var(name), syntax.text(text)))) }
+== 7.4 err=4.5 The function does not take what a region gives
+one = (n : Int) -> #Syntax { syntax.definitions(arrays.of((syntax.var("one"), syntax.number(n)))) }
+--- one
+1
+== 7.4 err A language reports an error
+nothing = (_ : String, text : String) <- (compiler : #Compiler) -> #Syntax { compiler.at(syntax.error("Not '" <> text <> "'."), 1, 1) }
+--- nothing
+this
+== 7.4 err=4.5 The code in a region has a type error
+code = (_ : String, text : String) <- (compiler : #Compiler) -> #Syntax { compiler.parse(text, 1, 1) }
+--- code
+n = 1 + "a"
+== 7.4 ok The language is a function of a module
+(
+	page = std/html,
+)
+--- page.html start
+<p></p>
+--- i
+main = () { start == "<p></p>" |> (#True()) { () } & (#False()) { panic(start) } }
+== 7.4 err=3.14 The module does not have the language
+(
+	page = std/html,
+)
+--- page.htm start
+<p></p>
+== 7.4 err A page needs a name
+--- html
+<p></p>

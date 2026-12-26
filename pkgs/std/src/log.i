@@ -14,6 +14,7 @@
 (
 	std/arrays,
 	(#Console) = std/console,
+	(csharp) = std/languages,
 	(#Cons, #Nil, List, to_array) = std/lists,
 	(#Some) = std/options,
 	(#Process) = std/process,
@@ -31,7 +32,7 @@
 	capture,
 )
 
---- C# pure
+--- csharp pure
 using System.Text;
 using I.Runtime;
 

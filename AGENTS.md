@@ -25,7 +25,8 @@ The test suite fails if a rule has no examples. Diagnostic identifiers come from
 - Use an established library of the .NET and F# ecosystem before you write your own. The compiler uses FParsec and
   Tomlyn, the languages of foreign regions use Roslyn and FSharp.Compiler.Service, the command line uses Argu and StreamJsonRpc, and the
   tests use xunit and ILVerify.
-- `I.Compiler` does not reference a foreign language. Languages implement `ILanguage`.
+- `I.Compiler` does not reference the compiler of a foreign language: C# and F# implement `ILanguage`. Every other language of a
+  region is a function that is written in i.
 - The packages in `pkgs/` come with the toolchain. They are ordinary packages: the toolchain gives none of them a
   private mechanism. `std`, the standard library, reaches .NET only through foreign regions, and every public function
   has a comment. See [`pkgs/README.md`](pkgs/README.md).

@@ -67,7 +67,28 @@ let ofLine (line: string) : Token list =
 let opens (t: Token) = t.Text = "(" || t.Text = "[" || t.Text = "{"
 let closes (t: Token) = t.Text = ")" || t.Text = "]" || t.Text = "}"
 
-/// The tokens of the i code of a file, in which the lines of foreign regions are blank, without the comments.
+/// The i code of a file, in which the lines of regions are blank, with the texts in regions that are i code too. A language can
+/// parse more than the file has, such as a name that it has made, so a text counts up to the first difference.
+let withCode (file: string) (blank: string) (code: (Pos * string) list) : string =
+    if code.IsEmpty then blank
+    else
+        let lines, result = file.Split '\n', blank.Split '\n'
+        for from, text in code do
+            let mutable same = true
+            for i, part in Array.indexed (text.Split '\n') do
+                let line = from.Line - 1 + i
+                same <- same && line < lines.Length
+                if same then
+                    let start = if i = 0 then from.Column - 1 else 0
+                    let written = lines[line].TrimEnd '\r'
+                    let rest = written.Substring(min start written.Length)
+                    let length = Seq.zip rest part |> Seq.takeWhile (fun (a, b) -> a = b) |> Seq.length
+                    same <- length = part.Length
+                    let old = result[line].PadRight(start + length)
+                    result[line] <- old.Substring(0, start) + rest.Substring(0, length) + old.Substring(start + length)
+        String.Join("\n", result)
+
+/// The tokens of the i code of a file, without the comments.
 type Layout(file: int, text: string) =
     let tokens =
         [| for number, line in Array.indexed (text.Split '\n') do

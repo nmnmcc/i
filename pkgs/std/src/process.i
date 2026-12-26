@@ -7,6 +7,7 @@
 (
 	std/arrays,
 	(show) = std/core,
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -16,7 +17,7 @@
 	fixed,
 )
 
---- C#
+--- csharp
 using System;
 using System.Threading.Tasks;
 

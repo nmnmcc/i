@@ -2262,7 +2262,12 @@ let preludeSource =
 Bool = #True | #False
 #Fail = [E](raise = (E) -> Never)
 #Syntax = (String, String, Array[#Syntax])
-#Foreign = ()"""
+#Foreign = ()
+#Compiler = (
+	parse = (text : String, line : Int, column : Int) -> #Syntax,
+	at = (syntax : #Syntax, line : Int, column : Int) -> #Syntax,
+	compile = (language : String, options : String, text : String) -> #Syntax,
+)"""
 
 let private numeric = "(Int, Int) -> Int & (Float, Float) -> Float"
 let private comparison = "(Int, Int) -> Bool & (Float, Float) -> Bool"
@@ -2294,8 +2299,8 @@ let prelude (checker: Checker) (statements: Stmt list) : Env =
     for n in [ "True"; "False"; "Foreign" ] do
         env.Types["%" + n] <- env.Types["#" + n]
         env.Names["%" + n] <- env.Names["#" + n]
-    // Only the compiler makes one, for the host [5.1].
-    env.Names.Remove "#Foreign" |> ignore
+    // Only the compiler makes one: for the host [5.1], and for the calls that it makes itself [7.1].
+    for name in [ "#Foreign"; "#Compiler" ] do env.Names.Remove name |> ignore
     for name, t in operators do
         env.Names[name] <- checker.Type(Parser.parseType t, env)
     env

@@ -13,6 +13,7 @@
 (
 	std/arrays,
 	(#Null) = std/json,
+	(csharp) = std/languages,
 	(#None, #Some) = std/options,
 	results = (#Error, #Ok, Result) = std/results,
 	(#Answer, #Connection, #Dialect, #Sql, SqlError, Value) = std/sql,
@@ -24,7 +25,7 @@
 	memory,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;

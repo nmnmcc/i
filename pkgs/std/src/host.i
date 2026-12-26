@@ -12,6 +12,7 @@
 	(#Console, print_error) = std/console,
 	(catch) = std/failures,
 	(#Denied, #Files, FileError) = std/files,
+	(csharp) = std/languages,
 	(#Log) = std/log,
 	std/paths,
 	(#Process) = std/process,
@@ -25,7 +26,7 @@
 	expand,
 )
 
---- C#
+--- csharp
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;

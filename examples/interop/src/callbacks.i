@@ -22,7 +22,7 @@ first = [A](a : A, _b : A) { a }
 #Clock = (now = () -> Int)
 stamp = (message : String) <- (clock : #Clock) { show(clock.now()) <> " " <> message }
 
---- C# pure
+--- csharp pure
 using System.Collections.Immutable;
 using System.Linq;
 
@@ -38,11 +38,11 @@ public static string Greet(string name) => $"Hello, {name}!";
 public static string Pick() => I.First("a", "b") + I.First(1L, 2L);
 public static string Log([Need] Clock clock) => I.Stamp("started", clock);
 
---- F# pure
+--- fsharp pure
 open System
 
 let shout (text: string) = text.ToUpperInvariant()
 let clamped (n: int64) = Math.Clamp(I.quadruple n, 0L, 100L)
 
---- HTML page
+--- html page
 <h1>Hello</h1>

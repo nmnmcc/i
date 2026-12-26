@@ -5,6 +5,7 @@
 // is a String of one unit, or its code as an Int. Comparisons are by code unit, without regard to a culture.
 
 (
+	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -48,7 +49,7 @@
 	is_whitespace,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Globalization;
 using System.Linq;

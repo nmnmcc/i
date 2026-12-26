@@ -1,11 +1,11 @@
 # C#, F#, and HTML
 
-.NET is reached through foreign regions, which start at a line such as `--- C#`. The public functions of a region are
+.NET is reached through foreign regions, which start at a line such as `--- csharp`. The public functions of a region are
 names of its module, and a region calls i functions as members of `I`. Names are respelled when they cross, so each
 language keeps its conventions.
 
 The compiler cannot see what a function in another language does, so a function of a region needs `#Foreign`, which only
-`main` receives. The word `pure`, as in `--- C# pure`, is the promise of the author that the type of each function says all
+`main` receives. The word `pure`, as in `--- csharp pure`, is the promise of the author that the type of each function says all
 that it does; such a function needs nothing.
 
 A value of i does not change. .NET shares an array of i as an `ImmutableArray<T>`, and gets a copy that it can change as a

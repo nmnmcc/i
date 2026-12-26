@@ -4,6 +4,10 @@
 // Values that may be absent.
 
 (
+	(csharp) = std/languages,
+)
+
+(
 	Option,
 	#None(..),
 	#Some(..),
@@ -70,7 +74,7 @@ each = [A, N](option : Option[A], action : (A) <- (..N) -> ()) -> () {
 	option |> (#Some(value)) { action(value) } & (#None()) { () }
 }
 
---- C# pure
+--- csharp pure
 using System.Collections.Immutable;
 
 // 'arrays.of', which this module cannot import: 'std/arrays' imports it.

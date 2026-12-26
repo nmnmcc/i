@@ -10,6 +10,7 @@
 	std/encoding,
 	(catch, raise) = std/failures,
 	(#Files) = std/files,
+	(csharp) = std/languages,
 	(#Some) = std/options,
 	(#Process) = std/process,
 	std/queues,
@@ -28,7 +29,7 @@
 	random_numbers_differ,
 )
 
---- C#
+--- csharp
 using System.IO;
 
 public static string MakeDirectory() => Directory.CreateTempSubdirectory("i-test-").FullName.Replace('\\', '/');

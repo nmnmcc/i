@@ -4,6 +4,10 @@
 // Coroutines [5.4]: a function that can pause, and continue where it paused.
 
 (
+	(csharp) = std/languages,
+)
+
+(
 	Step,
 	#Done(..),
 	#Wait(..),
@@ -12,7 +16,7 @@
 	drive,
 )
 
---- C# pure
+--- csharp pure
 using System;
 using System.Collections.Generic;
 using System.Collections.Immutable;
