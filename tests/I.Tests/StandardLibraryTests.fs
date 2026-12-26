@@ -179,11 +179,11 @@ let ``The writers of a database file write in the order in which they come`` () 
 	std/sql,
 )
 
-// Holds the turn to write for half a second, and says when it has it.
+// Holds the turn to write for a second, and says when it has it.
 hold = (held : queues.#Queue[()]) <- (db : #Sql) {
 	db.transaction(() {
 		held.offer(())
-		time.sleep(time.milliseconds(500))
+		time.sleep(time.milliseconds(1000))
 	})
 }
 
@@ -197,9 +197,10 @@ main = () {
 				_ = held.take()
 				// The database is read while another one writes.
 				print(show(tasks.timeout(time.milliseconds(200), () { sql.first(schema.int, "select count(*) from log") })))
+				// Far enough apart that each has come before the next one starts, also on a busy computer.
 				writers = arrays.map(arrays.range(0, 20), (n : Int) {
 					writer = tasks.start(() { sql.execute("insert into log (n) values (?)", n).changed })
-					time.sleep(time.milliseconds(5))
+					time.sleep(time.milliseconds(25))
 					writer
 				})
 				holder.join()
