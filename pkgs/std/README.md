@@ -318,7 +318,30 @@ types to answer with, `http.preferred(request, kinds)` is the one that the heade
 `http.cookie(request, name)` reads a cookie, and `http.with_cookie` sets one. A cookie is, unless you say otherwise, sent
 only over HTTPS, hidden from the scripts of pages, and not sent with requests of other sites (`SameSite=Lax`);
 `http.without_cookie` makes a browser forget it. The client keeps no cookies, so what it receives for one request is
-never sent with another.
+never sent with another. `http.form_value` reads a field of a form that a browser sends.
+
+`sessions` remembers a browser between its requests, such as who has signed in. The data stays on the server, the
+browser holds only the random name of its session, and the handler reads and changes it with the service `#Session`:
+
+```
+greeting = (request : #Request) <- (session : #Session[String]) -> #Response {
+	http.query(request, "name")
+	|> (#Some(name)) {
+		session.start(name) // signing in begins a new session
+		http.text("Welcome, " <> name)
+	 }
+	 & (#None()) { http.text("You are " <> options.default_value(session.get(), "a stranger")) }
+}
+
+main = () {
+	sessions.memory(() { server.listen(sessions.handler(greeting, schema.string), 8080) })
+}
+```
+
+A session ends 24 hours after it has begun, unless `lifetime` says otherwise, and `session.end` ends it at once. The
+store keeps only a digest of each name. `sessions.memory` keeps sessions for one server while it runs; `database.store`
+of `std/sessions/database` keeps them in SQLite, PostgreSQL, MySQL, or MariaDB, for several servers and across restarts.
+The [guestbook](../../examples/guestbook) shows it.
 
 Pages of other sites may call a handler only as far as it allows them (CORS), which `http.cors` does, also for the
 requests with which a browser asks first:
@@ -918,6 +941,7 @@ the statements that all of them have to answer in the same way.
 | [`config`](src/config.i) | settings from environment variables, described by schemas | `config.load` |
 | [`http`](src/http.i) | requests, responses, and the client | `http.get`, `#Request`, `#Http` |
 | [`server`](src/server.i) | an HTTP server | `server.listen` |
+| [`sessions`](src/sessions.i) | what a server remembers of a browser, kept in memory or a database | `sessions.handler`, `sessions.memory` |
 | [`rpc`](src/rpc.i) | procedures described once, for every protocol | `rpc.query`, `rpc.handle`, `rpc.call` |
 | [`api`](src/api.i) | procedures over HTTP: server, client, OpenAPI | `api.get`, `api.router`, `api.client` |
 | [`json_rpc`](src/json_rpc.i) | procedures as JSON-RPC: HTTP, WebSockets, standard input and output | `json_rpc.handler`, `json_rpc.stdio` |

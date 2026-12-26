@@ -104,6 +104,12 @@ shell. An error of the procedure ends the program with status 1, and wrong argum
 do. Decided against: combinators that describe options apart from the data, as Effect and ZIO have, which would be a
 second description, and a `main` whose parameters are the options, which would need a macro.
 
+**A session is a name in a cookie and data in a store,** so that a server can end it at once, as when somebody signs out
+or changes a password. The store knows only a digest of the name, and what the handler changes is written when it has
+returned, as the session manager `scs` of Go does. Decided against: keeping the data in the cookie itself, signed, as
+the `id-cookie` of Racket does, which a server cannot take back before it expires; `jose` does that for those who want
+it.
+
 **The HTTP client keeps no cookies,** as the client of Go keeps none until it is given a jar. A server that calls
 another service would otherwise send the cookies that it has received for one user with the requests of another. Decided
 against: the cookie container of .NET, which all requests of a program share.

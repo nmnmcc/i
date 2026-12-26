@@ -1,0 +1,8 @@
+POST /messages text=Hello -> 403 Sign in first.
+POST /sign-in name=Ada -> 303
+POST /messages text=Hello%2C+%3Cworld%3E%21 -> 303
+POST /sign-out  -> 303
+GET /  -> 200
+  <li><b>Ada</b>: Hello, &lt;world&gt;!</li>
+  <form method=post action=/sign-in><input name=name required><button>Sign in</button></form>
+POST /messages text=Again -> 403 Sign in first.

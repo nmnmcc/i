@@ -26,6 +26,7 @@
 	(#Error, #Ok) = std/results,
 	std/schedules,
 	std/schema,
+	std/sessions/database,
 	std/sql,
 	std/states,
 	std/strings,
@@ -828,4 +829,20 @@ verify = () {
 	testing.step("a table is compared with the database", a_table_is_compared_with_the_database)
 	testing.step("a table gets what it lacks", a_table_gets_what_it_lacks)
 	testing.step("rows are locked", rows_are_locked)
+	testing.step("sessions are kept", sessions_are_kept)
+}
+
+sessions_are_kept = () <- (db : sql.#Sql) {
+	db.script("drop table if exists driver_session")
+	store = database.store("driver_session")
+	// Making it again finds the table that is there.
+	_ = database.store("driver_session")
+	end = time.add(time.now(), time.minutes(1))
+	store.save("a", "1", end)
+	store.save("a", "2", end)
+	testing.equal(store.load("a"), #Some(("2", end)))
+	store.delete("a")
+	testing.equal(store.load("a"), #None())
+	store.save("b", "3", time.subtract(time.now(), time.seconds(1)))
+	testing.equal(store.load("b"), #None())
 }
