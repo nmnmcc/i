@@ -2276,6 +2276,21 @@ main = () {
 	r = (http_get(), parse_json(#Limits(upper_bound = 3)), twice_upper())
 	r == (7, 3, 4) |> (#True()) { () } & (#False()) { panic(show(r)) }
 }
+== 6.4 ok A region exports names that every .NET type has
+--- csharp pure
+public static string ToString(long n) => "no. " + n;
+public static bool Equals(long n) => n == 1;
+public static long GetHashCode(long n) => n + 1;
+public static string GetType(long n) => "a number";
+--- i
+main = () {
+	r = (to_string(1), equals(1), get_hash_code(1), get_type(1))
+	r == ("no. 1", #True(), 2, "a number") |> (#True()) { () } & (#False()) { panic(show(r)) }
+}
+== 6.4 err A region overloads an exported function
+--- csharp pure
+public static long Size(long n) => n;
+public static long Size(string s) => s.Length;
 == 6.4 err Two i names have the same .NET name
 a1 = () { 1 }
 a_1 = () { 2 }

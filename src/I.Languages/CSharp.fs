@@ -150,20 +150,41 @@ type CSharp() =
                     .WithSpecificDiagnosticOptions [ KeyValuePair("CS8509", ReportDiagnostic.Error) ])
         use stream = new MemoryStream()
         let result = compilation.Emit stream
+        /// An error at a place of the compilation, or at the start of the region if the place is in the generated code.
+        let failure (location: Location) (message: string) =
+            let span = location.GetMappedLineSpan()
+            let at = span.StartLinePosition
+            let inside = span.Path = region.Path
+            { Rule = "6.4"
+              Message = message
+              Line = (if inside then at.Line + 1 else region.Line)
+              Column = (if inside then at.Character + 1 else 1) }
         if not result.Success then
             raise (
                 RegionError
                     [ for error in result.Diagnostics do
                           if error.Severity = DiagnosticSeverity.Error then
-                              let location = error.Location.GetMappedLineSpan()
-                              let at = location.StartLinePosition
-                              let inside = location.Path = region.Path
-                              { Rule = "6.4"
-                                Message = $"{error.Id}: {error.GetMessage Globalization.CultureInfo.InvariantCulture}"
-                                Line = (if inside then at.Line + 1 else region.Line)
-                                Column = (if inside then at.Character + 1 else 1) } ]
+                              let message = error.GetMessage Globalization.CultureInfo.InvariantCulture
+                              failure error.Location $"{error.Id}: {message}" ]
             )
-        stream.ToArray()
+        // An i name stands for one function, so an exported function cannot be overloaded.
+        let exported =
+            (nonNull (compilation.GetTypeByMetadataName $"{CSharpSource.scope}.{className}")).GetMembers()
+            |> Seq.choose (function
+                | :? IMethodSymbol as m when
+                    m.MethodKind = MethodKind.Ordinary && m.IsStatic && m.DeclaredAccessibility = Accessibility.Public
+                    ->
+                    Some m
+                | _ -> None)
+        match
+            [ for name, methods in exported |> Seq.groupBy (fun m -> m.Name) do
+                  match Seq.tryItem 1 methods with
+                  | Some second ->
+                      failure second.Locations[0] $"'{name}' is overloaded, and an exported function cannot be."
+                  | None -> () ]
+        with
+        | [] -> stream.ToArray()
+        | errors -> raise (RegionError errors)
 
     /// Opens the source of a region as a document of a workspace, and passes it with the position of the cursor.
     member private _.Edit

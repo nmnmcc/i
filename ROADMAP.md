@@ -77,8 +77,6 @@ and a program that leans on the types.
 
 Each entry is removed when a test holds it.
 
-- A method of a C# region with a name that every object of .NET has, such as `ToString`, or with overloads, stops the
-  compiler with an exception.
 - A server that stops cancels the requests that it is answering, so a client does not learn whether its change was made.
 - SQLite with 8 connections, the default, fails writers with `#Busy`: 16 of 100,000 transactions of 1,000 tasks, and
   none with one connection.

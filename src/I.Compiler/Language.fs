@@ -214,11 +214,15 @@ type Languages private () =
 
     /// The method that a text stands for, if there is one.
     static member MethodOf(name: string) : MethodInfo option =
+        // A name stands for a method that the type itself declares: what every object has, such as 'ToString', is not one
+        // of them.
+        let declared = BindingFlags.Public ||| BindingFlags.Static ||| BindingFlags.DeclaredOnly
         match name.Split '!' with
         | [| assembly; owner; method' |] ->
             lock images (fun () ->
                 match loaded.TryGetValue assembly with
-                | true, assembly -> Option.ofObj (assembly.GetType owner) |> Option.bind (fun t -> Option.ofObj (t.GetMethod method'))
+                | true, assembly ->
+                    Option.ofObj (assembly.GetType owner) |> Option.bind (fun t -> Option.ofObj (t.GetMethod(method', declared)))
                 | _ -> None)
         | _ -> None
 
