@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# The JavaScript packages of the repository. devenv installs their dependencies when you enter it.
+packages:
+  - editors/vscode

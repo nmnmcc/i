@@ -33,13 +33,20 @@ The extension turns off color decorators in `.i` files. Visual Studio Code other
 
 ## Run from the repository
 
+The extension is a package of the pnpm workspace at the root of the repository, and does not start without its
+dependencies. The development environment installs them when you enter it; without it, run `pnpm install`.
+
 ```console
 $ dotnet build
-$ cd editors/vscode && npm install
-$ code --extensionDevelopmentPath="$PWD" ../../examples
+$ code --extensionDevelopmentPath="$PWD/editors/vscode" examples
 ```
 
-Set `i.server.command` to `["dotnet", "<repository>/src/I.Cli/bin/Debug/net11.0/i.dll", "lsp"]`.
+To install the extension from the repository instead, also on a remote machine, run **Developer: Install Extension from
+Location...** and choose this directory.
+
+In the development environment, `i` is the compiler of the repository, so the default `i.server.command` works when the
+direnv extension loads the environment. Without it, set `i.server.command` to
+`["dotnet", "<repository>/src/I.Cli/bin/Debug/net11.0/i.dll", "lsp"]`.
 
 A language that is written in i needs nothing for the editor: it says where its syntax comes from, with `parse` and `at` of
 `#Compiler` (Section 7.1 of the [specification](../../SPEC.md)). Completion offers the names of i, and not the words of the
