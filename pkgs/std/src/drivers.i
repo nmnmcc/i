@@ -741,6 +741,28 @@ a_table_is_compared_with_the_database = () {
 	})
 }
 
+// A table with rows gets the columns and the constraints that it lacks, and then lacks nothing.
+a_table_gets_what_it_lacks = () {
+	clean(() <- (db : sql.#Sql) {
+		name = schema.string |> schema.max_length(40)
+		before = @orm.table("driver_account", (owner = name), key = "id")
+		orm.create(before.all)
+		_ = orm.insert(before.all, (owner = "Ada"))
+		accounts = @orm.table("driver_account", (owner = name, iban = schema.optional(name), boss = schema.optional(schema.int)), key = "id")
+		constraints = () {
+			orm.missing(
+				accounts.all,
+				orm.unique(accounts.iban),
+				orm.index(accounts.owner),
+				orm.references(orm.some(accounts.boss), accounts.id),
+			)
+		}
+		db.script(constraints())
+		testing.equal(constraints(), "")
+		orm.check(accounts.all)
+	})
+}
+
 rows_are_locked = () {
 	library(() <- (db : sql.#Sql) {
 		first = orm.from(authors.all) |> orm.limit(1) |> orm.select(orm.only(authors.id))
@@ -789,5 +811,6 @@ verify = () {
 	testing.step("changes return their rows", changes_return_their_rows)
 	testing.step("names are quoted", names_are_quoted)
 	testing.step("a table is compared with the database", a_table_is_compared_with_the_database)
+	testing.step("a table gets what it lacks", a_table_gets_what_it_lacks)
 	testing.step("rows are locked", rows_are_locked)
 }

@@ -77,7 +77,6 @@ and a program that leans on the types.
 
 Each entry is removed when a test holds it.
 
-- `orm.missing` writes a step that fails on a table with rows, and leaves out a unique constraint.
 - `tasks.timeout` and Ctrl+C do not stop the loops of `std/arrays`: with a limit of 100 ms, `fold` runs for 3.9 s and
   returns its result.
 - A pattern of `std/regex` that is not valid stops the program, also when it comes from a user.

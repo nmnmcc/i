@@ -1024,12 +1024,14 @@ written_columns = [R, N](table : #Table[R, N]) -> #Selection[R] {
 
 // ---- The definition of tables ----
 
-// What a table requires of its columns beyond their types. 'clause' follows the names of the columns.
+// What a table requires of its columns beyond their types. 'clause' follows the names of the columns, and 'target' is the
+// table and the column that a foreign key refers to.
 #Constraint = (
 	table   = String,
 	columns = Array[String],
 	kind    = "unique" | "primary key" | "foreign key" | "index",
 	clause  = String,
+	target  = Option[(String, String)],
 )
 
 // No two rows have the same value.
@@ -1039,14 +1041,16 @@ unique = [A](column : #Column[A]) -> #Constraint { constraint(column.stored, col
 primary = [A](column : #Column[A]) -> #Constraint { constraint(column.stored, column.name, "primary key") }
 
 // The value is one of another column, which is a key or unique. 'removed' says what happens to the row when the one it
-// refers to is removed: "cascade" removes it too, and "set null" empties the column.
+// refers to is removed: "cascade" removes it too, and "set null" empties the column. A column that can be empty refers
+// with 'orm.some'.
 references = [A](
 	column  : #Column[A],
 	target  : #Column[A],
 	removed : "" | "cascade" | "set null" = "",
 ) -> #Constraint {
 	rule = @if(removed == "", "", " on delete " <> removed)
-	constraint(column.stored, column.name, "foreign key", " references " <> quoted(target.stored) <> " (" <> quoted(target.name) <> ")" <> rule)
+	clause = " references " <> quoted(target.stored) <> " (" <> quoted(target.name) <> ")" <> rule
+	constraint(column.stored, column.name, "foreign key", clause, #Some((target.stored, target.name)))
 }
 
 // An index, which makes looking rows up by the column fast.
@@ -1067,20 +1071,26 @@ constraint = (
 	column : String,
 	kind   : "unique" | "primary key" | "foreign key" | "index",
 	clause : String = "",
+	target : Option[(String, String)] = #None(),
 ) -> #Constraint {
-	#Constraint(table = table, columns = arrays.of(column), kind = kind, clause = clause)
+	#Constraint(table = table, columns = arrays.of(column), kind = kind, clause = clause, target = target)
+}
+
+// Stops the program if a constraint is not of the table.
+belonging = (table : String, given : Array[#Constraint]) {
+	arrays.each(given, (each : #Constraint) {
+		@if(
+			each.table == table,
+			(),
+			panic("orm: the constraint on '" <> each.table <> "." <> arrays.at(each.columns, 0) <> "' is not of the table '" <> table <> "'."),
+		)
+	})
 }
 
 // The SQL that creates the table and its indexes, if they are not there, in the words of the database.
 definition = [R, N](table : #Table[R, N], ..constraints : #Constraint) <- (db : #Sql) -> String {
 	given = arrays.of(..constraints)
-	arrays.each(given, (each : #Constraint) {
-		@if(
-			each.table == table.stored,
-			(),
-			panic("orm: the constraint on '" <> each.table <> "." <> arrays.at(each.columns, 0) <> "' is not of the table '" <> table.stored <> "'."),
-		)
-	})
+	belonging(table.stored, given)
 	columns = arrays.map(table.columns, (member : (String, data.Shape)) -> String {
 		quoted(member.0) <> " " <> @if(member.0 == table.key, db.dialect.key, declared(member.1))
 	})
@@ -1126,31 +1136,146 @@ check = [R, N](table : #Table[R, N]) <- (db : #Sql, fail : #Fail[SqlError]) {
 	})
 }
 
-// The SQL that adds what the database lacks of the table, or all of it, to be the next step of 'sql.migrate'. What it
-// cannot decide is a comment: a column that differs, or that only the database has, which can be one with another name.
-// It is empty if there is nothing to do.
+// The SQL that adds what the database lacks of the table, its columns and the constraints that are given, or all of it,
+// to be the next step of 'sql.migrate'. What it cannot do safely is a comment that says what to do: a column that differs,
+// or that only the database has, which can be one with another name, a column that has no value for the rows that are
+// there, and a constraint that the database cannot add to them. It is empty if there is nothing to do.
 missing = [R, N](table : #Table[R, N], ..constraints : #Constraint) <- (db : #Sql) -> String {
+	given = arrays.of(..constraints)
+	belonging(table.stored, given)
 	found = db.run(db.dialect.columns, arrays.of(table.stored)).rows
-	named = (name : String) -> Option[Array[Value]] {
-		arrays.find(found, (each : Array[Value]) -> Bool { arrays.at(each, 0) == name })
-	}
-	comment = (name : String, how : String) -> String { "-- '" <> table.stored <> "." <> name <> "' " <> how <> "." }
-	steps = arrays.choose(table.columns, (member : (String, data.Shape)) -> Option[String] {
-		named(member.0)
+	@if(arrays.is_empty(found), definition(table, ..constraints), strings.join(changes(table, given, found), "\n"))
+}
+
+// The statements and comments that bring a table that is there to its definition.
+changes = [R, N](table : #Table[R, N], given : Array[#Constraint], found : Array[Array[Value]]) <- (db : #Sql) -> Array[String] {
+	stored = arrays.map(found, (each : Array[Value]) -> String { text_of(arrays.at(each, 0)) })
+	added = arrays.filter(table.columns, (member : (String, data.Shape)) -> Bool { not(arrays.contains(stored, member.0)) })
+	new = arrays.map(added, (member : (String, data.Shape)) -> String { member.0 })
+	blocked = arrays.choose(added, (member : (String, data.Shape)) -> Option[String] {
+		@if(why_not(member, given) == "", #None(), #Some(member.0))
+	})
+	columns = arrays.choose(table.columns, (member : (String, data.Shape)) -> Option[String] {
+		arrays.find(found, (each : Array[Value]) -> Bool { arrays.at(each, 0) == member.0 })
 		|> (#Some(each)) {
-			options.map(difference(member, each, member.0 == table.key), (how : String) -> String { comment(member.0, how) })
+			options.map(difference(member, each, member.0 == table.key), (how : String) -> String { noted(table, member.0, how) })
 		}
-		 & (#None()) {
-			#Some("alter table " <> quoted(table.stored) <> " add column " <> quoted(member.0) <> " " <> declared(member.1) <> ";")
+		 & (#None()) { #Some(addition(table, member, given)) }
+	})
+	key = arrays.choose(found, (each : Array[Value]) -> Option[String] {
+		@if(arrays.at(each, 3) == 1, #Some(text_of(arrays.at(each, 0))), #None())
+	})
+	indexes = indexes_of(table.stored)
+	references = references_of(table.stored)
+	rules = arrays.choose(given, (each : #Constraint) -> Option[String] {
+		on = quoted(table.stored) <> listed_names(each)
+		arrays.find(each.columns, (column : String) -> Bool { arrays.contains(blocked, column) })
+		|> (#Some(column)) -> Option[String] { #Some("-- The " <> each.kind <> " of " <> on <> " waits for the column '" <> column <> "'.") }
+		 & (#None()) -> Option[String] {
+			each.kind
+			|> ("unique") -> Option[String] {
+				there = same_members(key, each.columns)
+					|| arrays.exists(indexes, (index : (Bool, Array[String])) -> Bool { index.0 && same_members(index.1, each.columns) })
+				// Every row that is there gets the same value in a new column with a default.
+				equal = arrays.forall(each.columns, (column : String) -> Bool { arrays.contains(new, column) && has_default(table, column) })
+				made = "create unique index " <> index_name(each) <> " on " <> on <> ";"
+				@if(
+					there,
+					#None(),
+					@if(equal, #Some("-- The rows that are there have the same value: give them their own, then run: " <> made), #Some(made)),
+				)
+			}
+			 & ("index") -> Option[String] {
+				there = begins(key, each.columns)
+					|| arrays.exists(indexes, (index : (Bool, Array[String])) -> Bool { begins(index.1, each.columns) })
+				@if(there, #None(), #Some("create index " <> index_name(each) <> " on " <> on <> ";"))
+			 }
+			 & ("foreign key") -> Option[String] {
+				column = arrays.at(each.columns, 0)
+				there = each.target |> (#Some(target)) { arrays.contains(references, (column, target)) } & (#None()) { #False() }
+				@if(
+					// SQLite adds the key with its column, or not at all.
+					there || not(db.dialect.alters_keys) && arrays.contains(new, column),
+					#None(),
+					@if(
+						db.dialect.alters_keys,
+						#Some("alter table " <> quoted(table.stored) <> " add foreign key" <> listed_names(each) <> each.clause <> ";"),
+						#Some("-- SQLite cannot add a foreign key to '" <> column <> "', which is there: make the table anew in a step of your own."),
+					),
+				)
+			 }
+			 & ("primary key") -> Option[String] {
+				@if(same_members(key, each.columns), #None(), #Some("-- The primary key " <> on <> " cannot be changed: make the table anew."))
+			 }
 		 }
 	})
 	known = names_of(table.row.shape)
 	others = arrays.choose(found, (each : Array[Value]) -> Option[String] {
 		name = text_of(arrays.at(each, 0))
-		@if(arrays.exists(known, (own : String) -> Bool { own == name }), #None(), #Some(comment(name, "is only in the database")))
+		@if(arrays.exists(known, (own : String) -> Bool { own == name }), #None(), #Some(noted(table, name, "is only in the database")))
 	})
-	@if(arrays.is_empty(found), definition(table, ..constraints), strings.join(arrays.append(steps, others), "\n"))
+	arrays.concat(arrays.of(columns, rules, others))
 }
+
+// A comment about a column.
+noted = [R, N](table : #Table[R, N], column : String, how : String) -> String { "-- '" <> table.stored <> "." <> column <> "' " <> how <> "." }
+
+// The statement that adds a column, or the comment that says why it cannot be added to the rows that are there.
+addition = [R, N](table : #Table[R, N], member : (String, data.Shape), given : Array[#Constraint]) <- (_ : #Sql) -> String {
+	(name, shape) = member
+	reason = why_not(member, given)
+	@if(
+		reason == "",
+		"alter table " <> quoted(table.stored) <> " add column " <> quoted(name) <> " " <> declared(shape) <> inline_key(name, given) <> ";",
+		noted(table, name, reason),
+	)
+}
+
+// Why a column cannot be added to a table that has rows, or an empty text if it can.
+why_not = (member : (String, data.Shape), given : Array[#Constraint]) <- (db : #Sql) -> String {
+	(name, shape) = member
+	refers = arrays.exists(given, (each : #Constraint) -> Bool { each.kind == "foreign key" && arrays.contains(each.columns, name) })
+	has_value = not(default_of(shape) == #None())
+	@if(
+		not(can_be_null(shape) || has_value),
+		"has no value for the rows that are there: give its schema a default, as 'schema.default' does, or add it as optional and fill it in a step of your own",
+		@if(refers && has_value && not(db.dialect.alters_keys), "cannot be added to SQLite with both a default and a foreign key: add it without the default", ""),
+	)
+}
+
+// The foreign key that SQLite takes with the column, because it cannot add one later.
+inline_key = (name : String, given : Array[#Constraint]) <- (db : #Sql) -> String {
+	keys = arrays.choose(given, (each : #Constraint) -> Option[String] {
+		@if(each.kind == "foreign key" && arrays.contains(each.columns, name), #Some(each.clause), #None())
+	})
+	@if(db.dialect.alters_keys, "", strings.join(keys, ""))
+}
+
+// Whether each index of the table is unique, and its columns in order.
+indexes_of = (table : String) <- (db : #Sql) -> Array[(Bool, Array[String])] {
+	arrays.group_by(db.run(db.dialect.indexes, arrays.of(table)).rows, (row : Array[Value]) -> String { text_of(arrays.at(row, 0)) })
+	|> arrays.map((found : (String, Array[Array[Value]])) -> (Bool, Array[String]) {
+		(arrays.at(arrays.at(found.1, 0), 1) == 1, arrays.map(found.1, (row : Array[Value]) -> String { text_of(arrays.at(row, 2)) }))
+	})
+}
+
+// Each column of the table that refers to a column of a table.
+references_of = (table : String) <- (db : #Sql) -> Array[(String, (String, String))] {
+	arrays.map(db.run(db.dialect.foreign_keys, arrays.of(table)).rows, (row : Array[Value]) -> (String, (String, String)) {
+		(text_of(arrays.at(row, 0)), (text_of(arrays.at(row, 1)), text_of(arrays.at(row, 2))))
+	})
+}
+
+has_default = [R, N](table : #Table[R, N], column : String) -> Bool {
+	arrays.exists(table.columns, (member : (String, data.Shape)) -> Bool { member.0 == column && not(default_of(member.1) == #None()) })
+}
+
+same_members = (first : Array[String], second : Array[String]) -> Bool {
+	arrays.length(first) == arrays.length(second) && arrays.forall(second, (each : String) -> Bool { arrays.contains(first, each) })
+}
+
+// Whether the columns start with these, so that an index on them serves a lookup by these.
+begins = (columns : Array[String], start : Array[String]) -> Bool { arrays.take(columns, arrays.length(start)) == start }
 
 // How the column that the database describes, by its name, type, 'not null' and 'primary key', differs from the member.
 difference = (member : (String, data.Shape), found : Array[Value], is_key : Bool) <- (db : #Sql) -> Option[String] {

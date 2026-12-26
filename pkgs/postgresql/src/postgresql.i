@@ -600,6 +600,29 @@ dialect = sql.#Dialect(
 		),
 		" ",
 	),
-	instead  = sql.on_conflict,
-	proposed = (column : String) -> String { "excluded." <> column },
+	// Indexes on expressions and partial indexes do not show what is asked for.
+	indexes = strings.join(
+		arrays.of(
+			"select c.relname::text, i.indisunique::int, a.attname::text from pg_index i",
+			"join pg_class c on c.oid = i.indexrelid",
+			"join unnest(i.indkey::int2[]) with ordinality k(number, position) on true",
+			"join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.number",
+			"where i.indrelid = to_regclass(quote_ident(?)) and i.indpred is null and i.indexprs is null",
+			"order by 1, k.position",
+		),
+		" ",
+	),
+	foreign_keys = strings.join(
+		arrays.of(
+			"select a.attname::text, t.relname::text, b.attname::text from pg_constraint c",
+			"join pg_class t on t.oid = c.confrelid",
+			"join pg_attribute a on a.attrelid = c.conrelid and a.attnum = c.conkey[1]",
+			"join pg_attribute b on b.attrelid = c.confrelid and b.attnum = c.confkey[1]",
+			"where c.conrelid = to_regclass(quote_ident(?)) and c.contype = 'f' and array_length(c.conkey, 1) = 1",
+		),
+		" ",
+	),
+	alters_keys = #True(),
+	instead     = sql.on_conflict,
+	proposed    = (column : String) -> String { "excluded." <> column },
 )

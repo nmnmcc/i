@@ -740,8 +740,10 @@ orm.from(authors.all)
 `people.aliased("boss")`. `orm.statement` shows the SQL of a query.
 
 `orm.create` creates a table from its definition. For a database that has data, `orm.check` stops a program whose
-definitions differ from the database, and `orm.missing` writes the SQL that adds what the database lacks, to become the
-next step. It never guesses that a column has a new name, and says in a comment what a person has to decide.
+definitions differ from the database, and `orm.missing` writes the SQL that adds what the database lacks, columns and the
+constraints that you give it, to become the next step. The step does not fail on the rows that are there: what would, such
+as a column that is never NULL and has no default, is a comment that says what to do. It never guesses that a column has a
+new name.
 
 [`examples/library`](../../examples/library) is a service with a database, and [`examples/jobs`](../../examples/jobs) is a
 program for four databases.

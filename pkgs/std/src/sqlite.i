@@ -665,7 +665,10 @@ dialect = #Dialect(
 	text  = sql.quoted,
 	bytes = (digits : String) -> String { "x'" <> digits <> "'" },
 	// SQLite does not say of the key that it is never NULL.
-	columns  = "select name, type, \"notnull\" or pk > 0, pk = 1 from pragma_table_info(?)",
-	instead  = sql.on_conflict,
-	proposed = (column : String) -> String { "excluded." <> column },
+	columns      = "select name, type, \"notnull\" or pk > 0, pk > 0 from pragma_table_info(?)",
+	indexes      = "select i.name, i.\"unique\", c.name from pragma_index_list(?) i, pragma_index_info(i.name) c where not i.partial order by i.name, c.seqno",
+	foreign_keys = "select \"from\", \"table\", \"to\" from pragma_foreign_key_list(?)",
+	alters_keys  = #False(),
+	instead      = sql.on_conflict,
+	proposed     = (column : String) -> String { "excluded." <> column },
 )

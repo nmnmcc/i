@@ -580,6 +580,21 @@ dialect = sql.#Dialect(
 		),
 		" ",
 	),
+	indexes = strings.join(
+		arrays.of(
+			"select index_name, 1 - non_unique, column_name from information_schema.statistics",
+			"where table_schema = database() and table_name = ? order by index_name, seq_in_index",
+		),
+		" ",
+	),
+	foreign_keys = strings.join(
+		arrays.of(
+			"select column_name, referenced_table_name, referenced_column_name from information_schema.key_column_usage",
+			"where table_schema = database() and table_name = ? and referenced_table_name is not null",
+		),
+		" ",
+	),
+	alters_keys = #True(),
 	// A row that is there already is a violation. MySQL can ignore it only together with other mistakes.
 	instead = (_ : Array[String], changes : Array[String]) -> String {
 		@if(arrays.is_empty(changes), "", " on duplicate key update " <> strings.join(changes, ", "))

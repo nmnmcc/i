@@ -209,6 +209,14 @@ Isolation = #Usual | #Snapshot | #Serializable
 	// A query for the columns of a table, whose name is its value: the name of each, its type, whether it is never
 	// NULL, and whether it is the key, as 0 or 1.
 	columns = String,
+	// A query for the indexes of a table, whose name is its value: the name of the index, whether it is unique, as 0 or
+	// 1, and the name of a column, a row for each column in order.
+	indexes = String,
+	// A query for the foreign keys of a table, whose name is its value: the column, and the table and the column that it
+	// refers to.
+	foreign_keys = String,
+	// Whether 'alter table' can add a foreign key to a column that is there.
+	alters_keys = Bool,
 	// What follows an 'insert' to change the row that is there instead: the columns whose values are taken, and the
 	// changes, or to leave it as it is if there are none. For the latter it can be empty, and then the violation tells
 	// that there is such a row. 'proposed' is the value that a column would have received.

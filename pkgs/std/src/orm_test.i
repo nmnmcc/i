@@ -31,6 +31,7 @@
 	a_row_that_does_not_fit_is_a_mismatch,
 	a_table_is_checked_against_the_database,
 	what_the_database_lacks_is_a_step,
+	a_step_keeps_the_rows_and_adds_the_constraints,
 	times_are_compared_as_times,
 	names_are_quoted,
 	a_mistake_in_a_program_is_a_panic,
@@ -354,6 +355,68 @@ what_the_database_lacks_is_a_step = () {
 				"\n",
 			),
 		)
+	})
+}
+
+// An account as it was, and as the program has it now.
+first_account = @orm.table("account", (owner = schema.string), key = "id")
+
+accounts = @orm.table(
+	"account",
+	(
+		owner   = schema.string,
+		iban    = schema.optional(schema.string),
+		balance = schema.int,
+		note    = schema.default(schema.string, "none"),
+		boss    = schema.optional(schema.int),
+	),
+	key = "id",
+)
+
+// The step runs on a database with rows, so what would fail on them is a comment.
+a_step_keeps_the_rows_and_adds_the_constraints = () {
+	sqlite.memory(() <- (db : sql.#Sql) {
+		orm.create(first_account.all)
+		orm.insert_all(first_account.all, arrays.of((owner = "Ada"), (owner = "Grace")))
+		constraints = () {
+			orm.missing(
+				accounts.all,
+				orm.unique(accounts.iban),
+				orm.unique(accounts.note),
+				orm.index(accounts.owner),
+				orm.references(orm.some(accounts.boss), accounts.id),
+			)
+		}
+		step = constraints()
+		testing.equal(
+			step,
+			strings.join(
+				arrays.of(
+					"alter table \"account\" add column \"iban\" text;",
+					"-- 'account.balance' has no value for the rows that are there: give its schema a default, as 'schema.default' does, or add it as optional and fill it in a step of your own.",
+					"alter table \"account\" add column \"note\" text not null default ('none');",
+					"alter table \"account\" add column \"boss\" integer references \"account\" (\"id\");",
+					"create unique index \"account_iban\" on \"account\" (\"iban\");",
+					"-- The rows that are there have the same value: give them their own, then run: create unique index \"account_note\" on \"account\" (\"note\");",
+					"create index \"account_owner\" on \"account\" (\"owner\");",
+				),
+				"\n",
+			),
+		)
+		sql.migrate(("accounts", step))
+		testing.equal(
+			constraints(),
+			strings.join(
+				arrays.of(
+					"-- 'account.balance' has no value for the rows that are there: give its schema a default, as 'schema.default' does, or add it as optional and fill it in a step of your own.",
+					"create unique index \"account_note\" on \"account\" (\"note\");",
+				),
+				"\n",
+			),
+		)
+		db.script("update account set iban = 'DE1' where owner = 'Ada'")
+		testing.check(refused(testing.raises(() { db.script("update account set iban = 'DE1' where owner = 'Grace'") })), "The IBAN is unique.")
+		testing.check(refused(testing.raises(() { db.script("update account set boss = 99") })), "There is no such account.")
 	})
 }
 
