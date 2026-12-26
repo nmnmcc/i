@@ -1108,18 +1108,7 @@ and Bounds(algebra: Algebra, parameters: Var list, states: Set<Var>) =
         match f, g with
         | FunctionType(parameters, arrows), FunctionType(_, targets) ->
             for target in targets do
-                let candidates =
-                    if not parameters.IsEmpty then
-                        let input = algebra.Subst (x.Known()) target.Input
-                        match algebra.Apply(f, input) with
-                        | Some(output, need) when not (hasFlexible input) ->
-                            [ { Input = input; Needs = need; Output = output; Parameters = [] } ]
-                        | _ -> []
-                    else
-                        [ for a in arrows do
-                              if algebra.Takes(a, target.Input) then
-                                  yield { a with Input = algebra.InputFor(a, target.Input) } ]
-                for c in candidates do
+                let flow (c: Signature) =
                     x.FlowIn(target.Input, c.Input, seen)
                     x.FlowIn(c.Output, target.Output, seen)
                     let rows = target.Needs.Variables |> Set.toList |> List.filter (fun v -> v.Flexible)
@@ -1137,4 +1126,33 @@ and Bounds(algebra: Algebra, parameters: Var list, states: Set<Var>) =
                     | _ -> ()
                     for v in c.Needs.Variables do
                         if v.Flexible then addUpper v (NeedArgument target.Needs)
+                if not parameters.IsEmpty then
+                    let input = algebra.Subst (x.Known()) target.Input
+                    match algebra.Apply(f, input) with
+                    | Some(output, need) when not (hasFlexible input) ->
+                        flow { Input = input; Needs = need; Output = output; Parameters = [] }
+                    | _ -> ()
+                else
+                    x.FlowBranches(arrows, target.Input, flow)
         | _ -> ()
+
+    /// Passes on what the branches say that take what is known to come in, so that 'math.max' on integers yields only
+    /// integers. What one yields can be what another one takes, so they are asked again until no more of them do. If none
+    /// takes it, all of them are asked, and the check that follows says what is wrong.
+    member private x.FlowBranches(arrows: Signature list, input: Ty, flow: Signature -> unit) =
+        let fitting (given: Ty) (branches: Signature list) = branches |> List.partition (fun a -> algebra.Takes(a, given))
+        let possible, _ = fitting input arrows
+        // A parameter of which nothing is known yet can be anything.
+        let known () =
+            let unknown =
+                [ for v in typeVars input do
+                      if v.Flexible && v.Kind <> Some NeedKind then v, TypeArgument Top ]
+            algebra.Subst (Map.fold (fun m v bound -> Map.add v bound m) (Map.ofList unknown) (x.Known())) input
+        let rec ask (rest: Signature list) (isFirst: bool) =
+            match fitting (known ()) rest with
+            | [], _ when isFirst -> for a in rest do flow { a with Input = algebra.InputFor(a, input) }
+            | [], _ -> ()
+            | found, others ->
+                for a in found do flow { a with Input = algebra.InputFor(a, input) }
+                ask others false
+        ask possible true

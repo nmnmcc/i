@@ -1211,6 +1211,31 @@ a = present(#None())
 == 4.10 err=4.9 No other argument could have told
 apply = [A](f : (A) -> Int) { f }
 g = apply((x) { x + 1 })
+== 4.10 ok A function with several branches counts only where it applies
+main = () {
+	largest : Int = arrays.fold(arrays.of(-1, 5, 2), 0, math.max)
+	sizes : Array[Int] = arrays.map(arrays.of(-1, 5), math.abs)
+	largest == 5 && sizes == arrays.of(1, 5) |> (#True()) { () } & (#False()) { panic("branches") }
+}
+== 4.10 ok What a branch yields can make another one apply
+#Start = ()
+#Running = ()
+#Done = ()
+
+advance =
+	  (_ : #Start, _ : Int) -> #Running { #Running() }
+	& (_ : #Running, _ : Int) -> #Done { #Done() }
+	& (_ : #Done, _ : Int) -> #Done { #Done() }
+
+main = () {
+	last : #Start | #Running | #Done = arrays.fold(arrays.range(0, 2), #Start(), advance)
+	last == #Done() |> (#True()) { () } & (#False()) { panic("branches") }
+}
+== 4.10 err=4.5 A function with several branches that no argument fits
+main = () {
+	_ = arrays.fold(arrays.of("one", "two"), 0, math.max)
+	()
+}
 == 4.10 ok Type arguments can be written
 same = [A](a : A) { a }
 x = same[Int](1)

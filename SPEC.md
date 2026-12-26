@@ -649,7 +649,10 @@ The arguments are "placed into" the input type, and each type parameter records 
 | otherwise | for each member of `a`, find a member of `b` of the same kind (same constructor and keys, or both arrays or functions, where sets are of one kind if each allows the keys that the other writes), and repeat on the parts; function inputs go in reverse. If there is none, place the member into the undetermined parameter in `b`; more than one such parameter is an error |
 
 Needs work the same way: corresponding services go in reverse, and the excess goes into `..N`. When `a` is a
-function with type parameters, it is first applied to the input of `b`.
+function with type parameters, it is first applied to the input of `b`. When it has several branches, only those that
+take what the parameters of that input have received are placed, where a parameter that has received nothing can be
+anything. What they yield counts as received, so they are asked again until no further branch takes it; if no branch
+takes it, all of them are placed. So the `step` of `fold(integers, 0, math.max)` yields only integers.
 
 The value of a parameter is what it received; otherwise, the recorded bound that fits all other bounds, and it is
 an error if there is none; otherwise `Never` or the empty need. The result is then checked by Section 4.5, so a

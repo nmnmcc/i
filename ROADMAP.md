@@ -77,8 +77,6 @@ and a program that leans on the types.
 
 Each entry is removed when a test holds it.
 
-- `arrays.fold(items, 0, math.max)` does not compile, because a function with several branches gives all of them to the
-  type parameter.
 - Some errors mislead: a wrong key in a constructor pattern, two types with one name
   (`'length' must be #Duration, but it is #Duration`), a suggestion that leads to another error, a union that a region
   cannot name, and a type without values that is reported as an unreachable branch.
