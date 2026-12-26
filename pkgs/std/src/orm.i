@@ -36,6 +36,7 @@
 	std/arrays,
 	(Bytes) = std/bytes,
 	(if, not, show) = std/core,
+	decimals = (#Decimal) = std/decimal,
 	std/encoding,
 	(catch) = std/failures,
 	(#Null, Json) = std/json,
@@ -1345,6 +1346,7 @@ literal = (value : Json, shape : data.Shape) <- (db : #Sql) -> String {
 		 & (text : String) -> String { db.dialect.text(text) }
 		 & (data : Bytes) -> String { db.dialect.bytes(encoding.to_hex(data)) }
 		 & (moment : #Instant) -> String { db.dialect.text(time.format(moment, db.dialect.time)) }
+		 & (number : #Decimal) -> String { db.dialect.text(decimals.text(number)) }
 		 & (_) -> String { "null" }
 	 }
 }

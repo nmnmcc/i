@@ -114,7 +114,11 @@ let private member' (scope: Scope) pos (alias: string) (name: string) (table: Su
                         let listed = services |> List.map (fun service -> $"'{service}'") |> String.concat " and of "
                         $" It is a function of {listed}: a function that uses it names the service, as in '<- ({alias} : {services.Head})'."
                     | None -> ""
-                scope.Faults.Report("3.14", pos, $"The module '{alias}' does not export '{name}'.{hint}")
+                let message =
+                    // A constructor is a value and a type with one name, and a module can export only the type.
+                    if surface.Types.ContainsKey name then $"The module '{alias}' exports the type '{name}' and not its constructor."
+                    else $"The module '{alias}' does not export '{name}'.{hint}"
+                scope.Faults.Report("3.14", pos, message)
             Broken
 
 let private typeName (scope: Scope) pos (name: string) =

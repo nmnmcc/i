@@ -82,6 +82,11 @@ functions, as `async` makes them; leaving it to the program to interrupt a long 
 calls a function of i, because code that does so in a `finally`, as `std/pools` does to return a connection, would be
 left half done.
 
+**A decimal is a type of the library whose parts order as the numbers do:** its sign, the power of its first digit, and
+its digits, with those of a negative number complemented. So `==`, `compare`, sorting, and maps work on it without a
+special case, and the language has no new kind of value. Decided against: a built-in type, which needs literals and
+operators of its own, and `System.Decimal`, which holds 28 digits where a database holds more.
+
 ## .NET
 
 **Both sides share a value, and the one that wants to change it makes a copy.** The type in the signature says which it

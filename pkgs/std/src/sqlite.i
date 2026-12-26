@@ -7,13 +7,17 @@
 //     sqlite.open("library.db", () { sql.all(schema.string, "select title from book") })
 //     sqlite.memory(() { sql.rows("select 1") })
 //
-// See 'std/sql' for what a function can do with it. A database has one writer at a time: the writers of a program take
+// See 'std/sql' for what a function can do with it. SQLite has no decimal numbers: a column of them is
+// 'decimaltext collate decimal', which holds the text of each and orders it as the number. Its arithmetic is that of
+// 'Float', so compute in the program what must be exact.
+// A database has one writer at a time: the writers of a program take
 // turns in the order in which they come, so that none waits while later ones go first, and readers do not wait. A writer
 // waits for up to five seconds for its turn, or for another program, and then fails with '#Busy'. Foreign keys are
 // checked. A transaction is always '#Serializable'.
 
 (
 	std/arrays,
+	decimals = std/decimal,
 	(#Null) = std/json,
 	(csharp) = std/languages,
 	(#None, #Some) = std/options,
@@ -33,6 +37,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -44,6 +49,11 @@ using I.Runtime;
 private static class Native
 {
     static Native() => NativeLibrary.SetDllImportResolver(typeof(Native).Assembly, Find);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    public delegate int Collation(IntPtr state, int firstLength, IntPtr first, int secondLength, IntPtr second);
+    [DllImport("sqlite3")]
+    public static extern int sqlite3_create_collation_v2(IntPtr db, byte[] name, int encoding, IntPtr state, Collation compare, IntPtr destroy);
 
     private static IntPtr Find(string name, Assembly assembly, DllImportSearchPath? path)
     {
@@ -126,6 +136,38 @@ private sealed class Refused(int code, string message) : Exception(message)
     public bool IsBusy => (code & 0xff) is 5 or 6;
 }
 
+// The collation 'decimal', which orders the texts of decimals as the numbers, and other texts after them.
+private static readonly Native.Collation Decimals = (_, firstLength, first, secondLength, second) =>
+    Ordered(Marshal.PtrToStringUTF8(first, firstLength), Marshal.PtrToStringUTF8(second, secondLength));
+
+private static int Ordered(string first, string second)
+{
+    var isFirst = IsNumber(first, out var a);
+    var isSecond = IsNumber(second, out var b);
+    if (!isFirst || !isSecond) return isFirst ? -1 : isSecond ? 1 : string.CompareOrdinal(first, second);
+    if (a.Negative != b.Negative) return a.Negative ? -1 : 1;
+    var order = a.Whole.Length != b.Whole.Length ? a.Whole.Length.CompareTo(b.Whole.Length)
+        : string.CompareOrdinal(a.Whole, b.Whole) is var whole and not 0 ? whole
+        : string.CompareOrdinal(a.Fraction, b.Fraction);
+    return a.Negative ? -order : order;
+}
+
+// The parts of the text of a decimal: '-', digits, and '.' with digits, without the zeros that change nothing.
+private static bool IsNumber(string text, out (bool Negative, string Whole, string Fraction) number)
+{
+    number = default;
+    var start = text.StartsWith('-') ? 1 : 0;
+    var point = text.IndexOf('.');
+    var whole = text[start..(point < 0 ? text.Length : point)];
+    var fraction = point < 0 ? "" : text[(point + 1)..];
+    if (whole.Length == 0 || !whole.All(char.IsAsciiDigit)) return false;
+    if (point >= 0 && (fraction.Length == 0 || !fraction.All(char.IsAsciiDigit))) return false;
+    whole = whole.TrimStart('0');
+    fraction = fraction.TrimEnd('0');
+    number = (start == 1 && whole.Length + fraction.Length > 0, whole, fraction);
+    return true;
+}
+
 // How long to wait for another writer to finish, in milliseconds.
 private const int Patience = 5000;
 
@@ -158,6 +200,8 @@ private sealed class Connection
             Native.sqlite3_close_v2(handle);
             throw new Refused(1, $"Cannot open '{file}': {reason}");
         }
+        // SQLITE_UTF8. It fails only if memory runs out, which opening would have noticed.
+        Native.sqlite3_create_collation_v2(handle, "decimal\0"u8.ToArray(), 1, IntPtr.Zero, Decimals, IntPtr.Zero);
         turn = file == ":memory:" ? null : Turns.GetOrAdd(Path.GetFullPath(file), _ => new Permits(1));
     }
 
@@ -613,9 +657,14 @@ kind_of = (kind : sql.Kind, _ : Int) -> String {
 	kind
 	|> (_ : "integer" | "boolean") { "integer" }
 	 & ("float") { "real" }
+	 & ("decimal") { decimal_type }
 	 & ("bytes") { "blob" }
 	 & (_) { "text" }
 }
+
+// A column of decimals, whose values are texts. 'pragma_table_info' does not say the collation of a column, so the name of
+// its type does.
+decimal_type = "decimaltext collate decimal"
 
 // What SQLite makes of the name of a type: the first of these that the name contains decides.
 affinities = arrays.of(
@@ -658,12 +707,16 @@ dialect = #Dialect(
 	options          = "",
 	fits = (wanted : String, actual : String) -> Bool {
 		(left, right) = (affinity(wanted), affinity(actual))
-		left == right || right == "numeric" && { left == "integer" || left == "real" }
+		// Without its collation, a column of decimals would compare them as texts.
+		wanted == decimal_type
+		|> (#True()) { strings.to_lower(actual) == "decimaltext" }
+		 & (#False()) { left == right || right == "numeric" && { left == "integer" || left == "real" } }
 	},
 	// Times are compared as texts, so all of them have as many digits.
-	time  = "yyyy-MM-ddTHH:mm:ss.fffZ",
-	text  = sql.quoted,
-	bytes = (digits : String) -> String { "x'" <> digits <> "'" },
+	time    = "yyyy-MM-ddTHH:mm:ss.fffZ",
+	decimal = (number) { decimals.text(number) },
+	text    = sql.quoted,
+	bytes   = (digits : String) -> String { "x'" <> digits <> "'" },
 	// SQLite does not say of the key that it is never NULL.
 	columns      = "select name, type, \"notnull\" or pk > 0, pk > 0 from pragma_table_info(?)",
 	indexes      = "select i.name, i.\"unique\", c.name from pragma_index_list(?) i, pragma_index_info(i.name) c where not i.partial order by i.name, c.seqno",

@@ -56,7 +56,9 @@ let ``A call names the argument that is wrong`` (code: string, message: string) 
 
 /// Programs with one error.
 let private programs : (string * string) list =
-    [ "#Duration = (seconds = Int)\n\nwait = (length : #Duration) { length.seconds }\n\nmain = () {\n\t_ = wait(time.seconds(1))\n\t()\n}\n",
+    [ "(\n\tstd/decimal,\n)\n\nmain = () {\n\t_ = decimal.#Decimal(1, 1, \"1\")\n\t()\n}\n",
+      "The module 'decimal' exports the type '#Decimal' and not its constructor."
+      "#Duration = (seconds = Int)\n\nwait = (length : #Duration) { length.seconds }\n\nmain = () {\n\t_ = wait(time.seconds(1))\n\t()\n}\n",
       "'length' must be #Duration, but it is time.#Duration."
       // The union has a name, but one of its cases has no .NET type.
       "#Leaf = ()\n#Node = [A](value = A & Data)\nTree = [A] #Leaf | #Node[A]\nkeep = [A](t : Tree[A]) -> Tree[A] { t }\n--- csharp pure\npublic static long One() { I.Keep<long>(new Leaf()); return 1; }\n--- i\nmain = () { print(show(one())) }\n",

@@ -91,35 +91,29 @@ errors of such a change after 0.4 s, because it analyzes only what has changed.
 
 Packages come before the libraries, so that a new library need not be a part of the toolchain.
 
-### 3. Decimal numbers
-
-`Float` is binary and holds 0.1 only nearly, so money cannot be computed with it. A `numeric` column of PostgreSQL, or a
-`decimal` column of MySQL, is read as a text, or as a `Float` that loses digits without saying so. `std` gets a decimal
-type with a schema, which the drivers read and write.
-
-### 4. The computer around a program
+### 3. The computer around a program
 
 `std/commands` runs other programs, with streams for their input and output, and ends them with the scope that started
 them. `#Files` gets what it lacks: reading line by line, copying, renaming, what is known of a file, temporary files,
 removing a directory with its contents, and news of changes.
 
-### 5. The command line, described once
+### 4. The command line, described once
 
 A schema describes the arguments of a program as it describes the body of a request. From it follow the parser, the help,
 the messages about what is wrong, and the completions of the shell.
 
-### 6. Who is asking
+### 5. Who is asking
 
 Hashes for passwords in `std/hashes`, cookies, sessions, signed tokens (JOSE), and the headers with which a server lets
 the pages of other sites call it. A procedure says what it needs to know of its caller, and every protocol above carries
 that.
 
-### 7. What a program is doing
+### 6. What a program is doing
 
 Spans and measurements beside the messages of `#Log`, which follow a call from one program to the next and leave in the
 format of OpenTelemetry.
 
-### 8. Work that outlives a program
+### 7. Work that outlives a program
 
 A cache with a limit of size and time, queues that a database keeps, times at which to do something (cron), and steps
 that go on where they stopped when the program starts again.

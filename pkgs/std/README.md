@@ -108,8 +108,9 @@ A value that the schema does not accept raises `#Invalid` with every issue and i
 `@schema.of[T]()` writes the schema that follows from a type, and the keys that need more than their type says get a schema
 of their own, as `name` does here. It is a macro, which reads the definition of the type and writes calls of ordinary
 functions, such as `schema.record` and `schema.member`. An instant of `std/time` is a text of ISO 8601 and a duration a
-number of milliseconds, as their schemas `time.schema` and `time.duration_schema` write them. `@schema.of(...)` takes the
-schema of each key instead:
+number of milliseconds, as their schemas `time.schema` and `time.duration_schema` write them, and a decimal of
+`std/decimal` is a text, which keeps every digit, as `decimal.schema` writes it. `@schema.of(...)` takes the schema of
+each key instead:
 
 | `@schema.of(...)` | Value of the program | JSON |
 |---|---|---|
@@ -779,6 +780,7 @@ the statements that all of them have to answer in the same way.
 | [`maps`](src/maps.i) | immutable ordered maps | `#Map`, `maps.insert` |
 | [`sets`](src/sets.i) | immutable ordered sets | `#Set`, `sets.union` |
 | [`strings`](src/strings.i) | text and number parsing | `strings.split` |
+| [`decimal`](src/decimal.i) | exact decimal numbers, for money | `decimal.of`, `decimal.add` |
 | [`bytes`](src/bytes.i) | immutable sequences of bytes | `Bytes`, `bytes.slice` |
 | [`json`](src/json.i) | JSON as ordinary values of i | `Json`, `json.parse` |
 | [`schema`](src/schema.i) | data described once: decoding, validation, encoding, JSON Schema | `#Schema`, `@schema.of` |

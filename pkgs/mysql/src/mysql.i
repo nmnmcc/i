@@ -12,6 +12,7 @@
 // came before. A transaction that ended in this way fails, so that nobody relies on it.
 
 (
+	std/decimal,
 	std/sql,
 )
 
@@ -183,7 +184,7 @@ private sealed class Connection(MySqlConnection link, bool prepares, bool undoes
     private static MySqlParameter Parameter(object value) => value switch
     {
         Bytes data => new MySqlParameter { Value = data.Memory, MySqlDbType = MySqlDbType.LongBlob },
-        long or double or string => new MySqlParameter { Value = value },
+        long or double or string or decimal => new MySqlParameter { Value = value },
         _ => new MySqlParameter { Value = DBNull.Value },
     };
 
@@ -402,6 +403,11 @@ public static ValueTask<bool> Works(object connection, long idle) => ((Connectio
 
 // The columns, the rows, the number of rows that have changed, and the last identifier. 'V' is a value of i in a cell,
 // so a row reaches i without a copy.
+// A decimal of i as one of .NET, which holds 28 digits. A number with more stays a text, which keeps them.
+public static object Numeric(string text) =>
+    decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)
+    && number.ToString(CultureInfo.InvariantCulture) == text ? number : text;
+
 public static ValueTask<Result<(string[], ImmutableArray<ImmutableArray<V>>, long, long), (long, string)>> RunOn<V>(
     object connection, string text, ImmutableArray<object> values, object nothing) =>
     Attempt(connection, link => link.Run<V>(text, values, nothing));
@@ -467,11 +473,11 @@ open = [A, N](
 connected = (handle : Any) -> sql.#Connection {
 	sql.#Connection(
 		run = (statement : String, values : Array[sql.Value]) -> sql.#Answer {
-			(columns, rows, changed, id) = answer(run_on[sql.Value](handle, statement, values, nothing))
+			(columns, rows, changed, id) = answer(run_on[sql.Value](handle, statement, sent(values), nothing))
 			sql.#Answer(columns = columns, rows = rows, changed = changed, id = id)
 		},
 		stream = [N](statement : String, values : Array[sql.Value], take : (sql.#Answer) <- (..N) -> ()) {
-			answer(stream_on(handle, statement, values, nothing, (columns : Array[String], rows : Array[Array[sql.Value]]) {
+			answer(stream_on(handle, statement, sent(values), nothing, (columns : Array[String], rows : Array[Array[sql.Value]]) {
 				take(sql.#Answer(columns = columns, rows = rows, changed = 0, id = 0))
 			}))
 		},
@@ -479,6 +485,15 @@ connected = (handle : Any) -> sql.#Connection {
 		works  = (idle : Int) { works(handle, idle) },
 		close  = () { disconnect(handle) },
 	)
+}
+
+// The values with each decimal as one of .NET, which the driver sends as a number.
+sent = (values : Array[sql.Value]) -> Array[sql.Value | Any] {
+	arrays.map(values, (value : sql.Value) -> sql.Value | Any {
+		value
+		|> (number : decimal.#Decimal) -> sql.Value | Any { numeric(decimal.text(number)) }
+		 & (other) -> sql.Value | Any { other }
+	})
 }
 
 // What an operation has made. It fails with what a refusal means.
@@ -510,6 +525,8 @@ type_of = (kind : sql.Kind, longest : Int) -> String {
 	|> ("integer") { "bigint" }
 	 & ("boolean") { "boolean" }
 	 & ("float") { "double" }
+	 // The most digits that MySQL keeps, 35 of them before the point.
+	 & ("decimal") { "decimal(65, 30)" }
 	 & ("text") { @if(longest == 0 || longest > 768, "longtext", "varchar(" <> show(longest) <> ")") }
 	 & ("bytes") { "longblob" }
 	 // The type 'json' of MySQL changes what it holds, so that a value is not equal to itself any more.
@@ -524,7 +541,8 @@ type_of = (kind : sql.Kind, longest : Int) -> String {
 families = arrays.of(
 	arrays.of("bigint", "int", "mediumint", "smallint", "tinyint", "year"),
 	arrays.of("boolean", "bool"),
-	arrays.of("double", "float", "decimal"),
+	arrays.of("double", "float"),
+	arrays.of("decimal", "numeric"),
 	arrays.of("longblob", "mediumblob", "blob", "tinyblob", "varbinary", "binary"),
 	arrays.of("datetime", "timestamp"),
 	arrays.of("date"),
@@ -573,6 +591,8 @@ dialect = sql.#Dialect(
 	text    = text_of,
 	bytes   = (digits : String) -> String { "x'" <> digits <> "'" },
 	time    = "yyyy-MM-dd HH:mm:ss.fff",
+	// The driver sends it as a number: with a text, MySQL compares some expressions of decimals as two 'Float' values.
+	decimal = (number) -> sql.Value { number },
 	columns = strings.join(
 		arrays.of(
 			"select column_name, column_type, is_nullable = 'NO', column_key = 'PRI' from information_schema.columns",

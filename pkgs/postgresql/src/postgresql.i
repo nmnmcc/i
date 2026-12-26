@@ -13,6 +13,7 @@
 // taken, make what can fail a transaction of its own, which is a savepoint of the outer one.
 
 (
+	decimals = std/decimal,
 	std/sql,
 )
 
@@ -540,6 +541,7 @@ type_of = (kind : sql.Kind, longest : Int) -> String {
 	|> ("integer") { "bigint" }
 	 & ("boolean") { "boolean" }
 	 & ("float") { "double precision" }
+	 & ("decimal") { "numeric" }
 	 & ("text") { @if(longest == 0, "text", "varchar(" <> show(longest) <> ")") }
 	 & ("bytes") { "bytea" }
 	 & ("json") { "jsonb" }
@@ -553,7 +555,8 @@ type_of = (kind : sql.Kind, longest : Int) -> String {
 families = arrays.of(
 	arrays.of("bigint", "integer", "smallint"),
 	arrays.of("boolean"),
-	arrays.of("double precision", "real", "numeric"),
+	arrays.of("double precision", "real"),
+	arrays.of("numeric", "decimal"),
 	arrays.of("bytea"),
 	arrays.of("jsonb", "json"),
 	arrays.of("timestamp with time zone", "timestamp without time zone"),
@@ -591,6 +594,7 @@ dialect = sql.#Dialect(
 	text             = sql.quoted,
 	bytes            = (digits : String) -> String { "'\\x" <> digits <> "'::bytea" },
 	time             = "yyyy-MM-ddTHH:mm:ss.fffZ",
+	decimal          = (number) { decimals.text(number) },
 	columns = strings.join(
 		arrays.of(
 			"select a.attname::text, format_type(a.atttypid, a.atttypmod), a.attnotnull, exists (",

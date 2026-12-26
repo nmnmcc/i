@@ -28,6 +28,7 @@
 	(Bytes) = std/bytes,
 	(#Clock) = std/clock,
 	(if, show) = std/core,
+	decimals = (#Decimal) = std/decimal,
 	std/encoding,
 	(catch, raise) = std/failures,
 	std/hashes,
@@ -105,9 +106,10 @@ public static async ValueTask<R> During<R>(object local, object value, Func<Valu
 }
 
 --- i
-// A value of a column, or of a parameter. What a database has beyond these is a text, a time is one of ISO 8601, and a
-// boolean is 0 or 1. An instant can be a parameter, and each database receives it in the way in which it compares times.
-Value = Int | Float | String | Bytes | #Instant | #Null
+// A value of a column, or of a parameter. What a database has beyond these is a text, a time is one of ISO 8601, a
+// boolean is 0 or 1, and a decimal number is a text of its digits. An instant and a decimal can be parameters, and each
+// database receives them in the way in which it compares times and numbers.
+Value = Int | Float | String | Bytes | #Instant | #Decimal | #Null
 
 // What a statement gives: the names of the columns and the rows, how many rows it changed, and the id of the row that
 // was inserted last, if the database tells it. PostgreSQL does not, but every statement can end with 'returning id'.
@@ -164,8 +166,8 @@ Isolation = #Usual | #Snapshot | #Serializable
 // A way to a database: how to connect to it, and its dialect.
 #Driver = (connect = () <- (#Fail[SqlError]) -> #Connection, dialect = #Dialect)
 
-// A connection, which one task uses at a time. It receives no instants, but the texts that the dialect makes of them. A
-// statement that is cancelled leaves it as it was, or not working.
+// A connection, which one task uses at a time. It receives no instants, but the texts that the dialect makes of them, and
+// decimals as the dialect makes them. A statement that is cancelled leaves it as it was, or not working.
 #Connection = (
 	run    = (String, Array[Value]) <- (#Fail[SqlError]) -> #Answer,
 	stream = [N](String, Array[Value], (#Answer) <- (..N) -> ()) <- (..N, #Fail[SqlError]) -> (),
@@ -206,6 +208,8 @@ Isolation = #Usual | #Snapshot | #Serializable
 	bytes = (String) -> String,
 	// How an instant is written as a text, as a pattern of 'time.format'.
 	time = String,
+	// What a connection receives for a decimal: its text, or the decimal itself if the driver sends it as a number.
+	decimal = (decimals.#Decimal) -> Value,
 	// A query for the columns of a table, whose name is its value: the name of each, its type, whether it is never
 	// NULL, and whether it is the key, as 0 or 1.
 	columns = String,
@@ -225,7 +229,7 @@ Isolation = #Usual | #Snapshot | #Serializable
 )
 
 // What a column holds.
-Kind = "integer" | "boolean" | "float" | "text" | "bytes" | "json" | "time" | "date" | "uuid"
+Kind = "integer" | "boolean" | "float" | "decimal" | "text" | "bytes" | "json" | "time" | "date" | "uuid"
 
 // 'text' of the databases that have it as the standard does.
 quoted = (text : String) -> String { "'" <> strings.replace(text, "'", "''") <> "'" }
@@ -330,12 +334,15 @@ service = (dialect : #Dialect, current : Any) <- (clock : #Clock) -> #Sql {
 	)
 }
 
-// The values with each instant as a text.
+// The values with each instant as a text, and each decimal as the dialect sends it.
 written = (dialect : #Dialect, values : Array[Value]) -> Array[Value] {
 	@if(
-		arrays.exists(values, (value : Value) -> Bool { value |> (_ : #Instant) { #True() } & (_) { #False() } }),
+		arrays.exists(values, (value : Value) -> Bool { value |> (_ : #Instant | #Decimal) { #True() } & (_) { #False() } }),
 		arrays.map(values, (value : Value) -> Value {
-			value |> (moment : #Instant) -> Value { time.format(moment, dialect.time) } & (other) -> Value { other }
+			value
+			|> (moment : #Instant) -> Value { time.format(moment, dialect.time) }
+			 & (number : #Decimal) -> Value { dialect.decimal(number) }
+			 & (other) -> Value { other }
 		}),
 		values,
 	)
@@ -512,6 +519,7 @@ kind_of = (shape : data.Shape) -> Kind {
 		 & (data.#Format("date-time")) -> Kind { "time" }
 		 & (data.#Format("date")) -> Kind { "date" }
 		 & (data.#Format("uuid")) -> Kind { "uuid" }
+		 & (data.#Format("decimal")) -> Kind { "decimal" }
 		 & (_) -> Kind { kind_of(inner) }
 	 }
 	 & (data.#Named(_, _, inner)) -> Kind { kind_of(inner) }
@@ -543,6 +551,7 @@ to_json = (shape : data.Shape) -> (Value) -> Json {
 		value
 		|> (_ : #Null) -> Json { #Null() }
 		 & (moment : #Instant) -> Json { time.format(moment) }
+		 & (number : #Decimal) -> Json { decimals.text(number) }
 		 & (given) -> Json { load(given) }
 	}
 }
@@ -556,7 +565,11 @@ stored = (value : Json, kind : Kind) -> Value {
 		 & (number : Int) -> Value { number }
 		 & (number : Float) -> Value { number }
 		 & (text : String) -> Value {
-			kind |> ("bytes") -> Value { decoded(text) } & ("time") -> Value { instant(text) } & (_) -> Value { text }
+			kind
+			|> ("bytes") -> Value { decoded(text) }
+			 & ("time") -> Value { instant(text) }
+			 & ("decimal") -> Value { number_of(text) }
+			 & (_) -> Value { text }
 		 }
 		 & (_) -> Value { json.stringify(value) }
 	 }
@@ -564,6 +577,9 @@ stored = (value : Json, kind : Kind) -> Value {
 
 // The bytes of a text in Base64.
 decoded = (text : String) -> Value { encoding.from_base64(text) |> (#Some(found)) { found } & (#None()) { text } }
+
+// The decimal of a text. A text that writes none stays a text.
+number_of = (text : String) -> Value { decimals.parse(text) |> (#Some(found)) { found } & (#None()) { text } }
 
 // The instant of a text in ISO 8601. One that is more exact than an instant stays a text.
 instant = (text : String) -> Value {
@@ -584,8 +600,23 @@ loaded = (kind : Kind) -> (Int | Float | String | Bytes) -> Json {
 	 }
 	 // A database gives the sum of integers as a decimal, which it writes as a text.
 	 & ("integer") { (value : Int | Float | String | Bytes) -> Json { exact(value, strings.parse_int) } }
-	 & ("float") { (value : Int | Float | String | Bytes) -> Json { exact(value, strings.parse_float) } }
+	 & ("float") { (value : Int | Float | String | Bytes) -> Json { exact(value, held) } }
+	 & ("decimal") {
+		(value : Int | Float | String | Bytes) -> Json {
+			value |> (number : Int) -> Json { show(number) } & (other) -> Json { plain(other) }
+		}
+	 }
 	 & (_) { plain }
+}
+
+// The 'Float' of a text, if it holds every digit of it. A decimal with more stays a text, which a schema refuses,
+// rather than losing digits without saying so.
+held = (text : String) -> Option[Float] {
+	strings.parse_float(text)
+	|> (#Some(number)) -> Option[Float] {
+		decimals.parse(text) == decimals.parse(show(number)) |> (#True()) { #Some(number) } & (#False()) { #None() }
+	}
+	 & (#None()) -> Option[Float] { #None() }
 }
 
 exact = (value : Int | Float | String | Bytes, parse : (String) -> Option[Int | Float]) -> Json {

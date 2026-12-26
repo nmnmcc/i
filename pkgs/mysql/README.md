@@ -44,7 +44,8 @@ programs of MySQL give them: `ssl-mode`, `ssl-ca`, `ssl-cert`, `ssl-key`, `tls-v
 - **No `returning`.** MySQL cannot return the rows that a statement has changed. `orm.insert` still tells the key of the
   new row.
 - **Values.** Integers, booleans (as 0 or 1), floating-point numbers, texts, and binary data have the types that they
-  have in i. Times are texts of ISO 8601 in UTC, and a `decimal` is a text. A schema makes a value of the text.
+  have in i. Times are texts of ISO 8601 in UTC, and a `decimal` is a text, which `decimal.schema` reads with every
+  digit. A value that is a `decimal.#Decimal` is sent as a number, and the column of the ORM for it is `decimal(65, 30)`.
 - **Prepared statements.** A connection prepares a statement that it runs for the second time, up to 100 of them. Pass
   `prepared = #False()` to prepare none.
 

@@ -16,6 +16,7 @@
 	std/bytes,
 	(#Clock) = std/clock,
 	(if, show) = std/core,
+	std/decimal,
 	std/encoding,
 	(catch, raise) = std/failures,
 	std/json,
@@ -131,6 +132,7 @@ kinds = @orm.table(
 		moment  = schema.default(time.schema, time.#Instant(milliseconds = 1500)),
 		day     = schema.optional(schema.string |> schema.format("date")),
 		code    = schema.optional(schema.string |> schema.format("uuid")),
+		price   = schema.default(decimal.schema, decimal.of("1.50")),
 	),
 	key = "id",
 )
@@ -156,6 +158,7 @@ every_kind_of_value_comes_back = () {
 			moment  = time.#Instant(milliseconds = 1500),
 			day     = #None(),
 			code    = #None(),
+			price   = decimal.of("1.5"),
 		)
 		testing.equal(orm.all(orm.from(kinds.all)), arrays.of((id = 1, ..usual)))
 		rows = arrays.of(
@@ -174,8 +177,9 @@ every_kind_of_value_comes_back = () {
 				moment  = time.#Instant(milliseconds = 1798132200007),
 				day     = #Some("2026-12-24"),
 				code    = #Some("6f1c1d9e-2c0f-4b43-9d5b-0a4a5d1f7c11"),
+				price   = decimal.of("-1234567890123456.000000001"),
 			),
-			(..usual, count = #Some(9223372036854775807), size = -1.7976931348623157e308, mixed = 1),
+			(..usual, count = #Some(9223372036854775807), size = -1.7976931348623157e308, mixed = 1, price = decimal.of("10.25")),
 		)
 		_ = orm.delete(orm.from(kinds.all))
 		orm.insert_all(kinds.all, rows)
@@ -196,6 +200,17 @@ every_kind_of_value_comes_back = () {
 		testing.equal(found(orm.gt(kinds.moment, time.#Instant(milliseconds = 1501))), 1)
 		testing.equal(found(orm.eq(kinds.day, #Some("2026-12-24"))), 1)
 		testing.equal(found(orm.eq(kinds.code, #Some("6f1c1d9e-2c0f-4b43-9d5b-0a4a5d1f7c11"))), 1)
+		// Decimals compare as numbers, with every digit.
+		testing.equal(found(orm.eq(kinds.price, decimal.of("10.250"))), 1)
+		testing.equal(found(orm.gt(kinds.price, decimal.of("9"))), 1)
+		testing.equal(found(orm.eq(kinds.price, decimal.of("-1234567890123456.000000001"))), 1)
+		testing.equal(found(orm.eq(kinds.price, decimal.of("-1234567890123456.000000002"))), 0)
+		testing.equal(
+			orm.all(orm.from(kinds.all) |> orm.order_by(orm.asc(kinds.price)) |> orm.select(orm.only(kinds.price))),
+			arrays.of(decimal.of("-1234567890123456.000000001"), decimal.of("1.5"), decimal.of("10.25")),
+		)
+		testing.equal(sql.first(decimal.schema, "select max(price) from driver_kind"), #Some(decimal.of("10.25")))
+		testing.equal(sql.first(decimal.schema, "select price from driver_kind where price > ?", decimal.of("2")), #Some(decimal.of("10.25")))
 		// An instant is a value of any statement, and a text of ISO 8601 when it is read.
 		testing.equal(sql.first(time.schema, "select max(moment) from driver_kind where moment < ?", time.#Instant(milliseconds = 1501)), #Some(time.#Instant(milliseconds = 1500)))
 		db.script("delete from driver_kind")

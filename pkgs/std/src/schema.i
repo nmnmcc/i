@@ -12,6 +12,7 @@
 	std/arrays,
 	binary = (Bytes) = std/bytes,
 	(compare, if, not, show, to_float, to_int) = std/core,
+	decimals = std/decimal/decimal,
 	std/encoding,
 	(catch, raise) = std/failures,
 	(#Null, Json) = std/json,
@@ -37,6 +38,7 @@
 	bytes,
 	instant,
 	duration,
+	decimal,
 	anything,
 	nothing,
 	array,
@@ -431,6 +433,18 @@ duration = int
 	|> transform(
 		(count : Int) -> time.#Duration { time.#Duration(milliseconds = count) },
 		(length : time.#Duration) -> Int { length.milliseconds },
+	)
+
+// A decimal of 'std/decimal', as a text, which keeps the digits that a number of JSON would lose.
+decimal = string
+	|> format("decimal")
+	|> transform_or(
+		(text : String) {
+			decimals.parse(text)
+			|> (#Some(found)) { #Ok(found) }
+			 & (#None()) { #Error("Expected a decimal number, such as \"12.50\".") }
+		},
+		(number : decimals.#Decimal) -> String { decimals.text(number) },
 	)
 
 // Any other member of the JSON Schema of the data, such as "examples", "title", or one that a protocol defines. It checks
@@ -1323,6 +1337,7 @@ form_syntax = (type : #Syntax, of : (#Syntax) -> #Syntax, given : #Map[String, #
 	}
 	 & (syntax.#Name(name, ..) ? maps.is_empty(given) && name == instant_name) { `instant }
 	 & (syntax.#Name(name, ..) ? maps.is_empty(given) && name == duration_name) { `duration }
+	 & (syntax.#Name(name, ..) ? maps.is_empty(given) && name == decimal_name) { `decimal }
 	 & (syntax.#Name(name, ..) ? strings.starts_with(name, "#") && name != map_name) { one(called(type, of, given)) }
 	 & (_ ? not(maps.is_empty(given))) {
 		panic("@schema.of: '" <> syntax.type_text(type) <> "' has no keys, so none can have a schema of its own.")
@@ -1402,6 +1417,7 @@ option_names = names_of(@members_of_type[Option[Int]]())
 map_name = arrays.at(names_of(@members_of_type[#Map[String, Int]]()), 0)
 instant_name = arrays.at(names_of(@members_of_type[time.#Instant]()), 0)
 duration_name = arrays.at(names_of(@members_of_type[time.#Duration]()), 0)
+decimal_name = arrays.at(names_of(@members_of_type[decimals.#Decimal]()), 0)
 
 // The call of the constructor of a nominal type, with a schema for each key.
 called = (type : #Syntax, of : (#Syntax) -> #Syntax, given : #Map[String, #Syntax]) -> #Syntax {
