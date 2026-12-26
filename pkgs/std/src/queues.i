@@ -45,11 +45,8 @@ using System.Threading;
 using System.Threading.Tasks;
 using I.Runtime;
 
-// Calls 'body' with the operations of a new queue. A capacity of 0 is no limit.
-public static ValueTask<R> Open<T, O, R>(
-    long capacity,
-    long surplus,
-    Func<Func<T, ValueTask>, Func<Func<T, ValueTask<O>>, Func<ValueTask<O>>, ValueTask<O>>, Action, ValueTask<R>> body)
+// The operations of a new queue: add a value, take the next one, and close it. A capacity of 0 is no limit.
+public static (Func<T, ValueTask>, Func<ValueTask<Option<T>>>, Action) Open<T>(long capacity, long surplus)
 {
     var line = new Line<T>(capacity > 0 ? capacity : long.MaxValue, (Surplus)surplus);
     async ValueTask Put(T value)
@@ -57,12 +54,12 @@ public static ValueTask<R> Open<T, O, R>(
         if ((await line.Pass(true, value)).Closed)
             throw new ProgramStoppedException("A value was offered to a queue that is closed.");
     }
-    async ValueTask<O> Next(Func<T, ValueTask<O>> some, Func<ValueTask<O>> none)
+    async ValueTask<Option<T>> Next()
     {
         var (closed, value) = await line.Pass(false, default);
-        return closed ? await none() : await some(value);
+        return closed ? new None() : new Some<T>(value);
     }
-    return body(Put, Next, line.Close);
+    return (Put, Next, line.Close);
 }
 
 // What happens to a value that is offered to a full queue: its task waits, or the oldest value is forgotten for it, or it
@@ -348,17 +345,6 @@ taken = [A](queue : #Queue[A], before : List[A]) -> List[A] {
 }
 
 queue = [A](capacity : Int, surplus : Int) -> #Queue[A] {
-	open(capacity, surplus, (
-		put    : (A) -> (),
-		next   : ((A) -> Option[A], () -> Option[A]) -> Option[A],
-		finish : () -> (),
-	) -> #Queue[A] {
-		#Queue(
-			offer = put,
-			take = () -> Option[A] {
-				next((value : A) -> Option[A] { #Some(value) }, () -> Option[A] { #None() })
-			},
-			close = finish,
-		)
-	})
+	(offer, take, close) = open[A](capacity, surplus)
+	#Queue(offer = offer, take = take, close = close)
 }

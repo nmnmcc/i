@@ -354,7 +354,7 @@ let rec private written (pos: Pos) (constructor: int -> string) (value: obj) : E
         // One character for each byte, because an assembly can hold a long text as one constant.
         let text = String(Array.map char (bytes.Memory.ToArray()))
         let read = nonNull (typeof<I.Runtime.Conversions>.GetMethod "BytesOfText")
-        at (Call(at (External(read, true)), at (Node.Set [ Elem(at (Lit(LStr text))) ])))
+        at (Call(at (External(read, true, Map.empty)), at (Node.Set [ Elem(at (Lit(LStr text))) ])))
     | _ -> invalidArg "value" "The value is not data."
 
 /// What the function of an invocation makes of an argument [7.1].
@@ -514,10 +514,10 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
     /// region [6.4].
     member private x.Binding(definition: Stmt) : Stmt option =
         match definition with
-        | Let(_, _, Expr(_, External(method', _))) ->
+        | Let(_, _, Expr(_, External(method', _, _))) ->
             statements
             |> List.tryFind (function
-                | Let(_, _, Expr(_, Bind(binder, _))) -> binder.Module = method'.Module
+                | Let(_, _, Expr(_, Bind(binder, _, _))) -> binder.Module = method'.Module
                 | _ -> false)
             |> Option.map x.Statement
         | _ -> None

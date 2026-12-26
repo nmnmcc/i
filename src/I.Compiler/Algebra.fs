@@ -148,7 +148,7 @@ type Algebra(holds: string -> Ty -> bool) =
     member x.Kinds(t: Ty) : Ty list = x.Members t |> List.map kindOf
 
     /// Whether the parameters occur only in sets and arrays, where a larger argument gives a larger type.
-    member private x.Covariant(t: Ty, parameters: Set<Var>, seen: HashSet<Ty>) : bool =
+    member x.Covariant(t: Ty, parameters: Set<Var>, seen: HashSet<Ty>) : bool =
         Set.intersect (typeVars t) parameters |> Set.isEmpty
         || not (seen.Add t)
         || match t with
@@ -786,11 +786,12 @@ type Algebra(holds: string -> Ty -> bool) =
 
     member x.Show(t: Ty) : string = x.ShowIn(t, true)
 
-    /// The type 'Name[arguments]' for the values of a constructor, if the arguments can be recovered.
-    member private x.Named(d: Def, t: Ty) : Ty option =
+    /// The type 'Name[arguments]' that is this one, if there are such arguments.
+    member x.Named(d: Def, t: Ty) : Ty option =
         let bounds = Bounds(x, d.Params, Set.empty)
         let own = applied d
-        bounds.Flow(t, bounds.InstantiateType (x.Members own).Head)
+        let body = match x.Members own with [ one ] -> one | members -> Union members
+        bounds.Flow(t, bounds.InstantiateType body)
         try
             let named = x.Subst (bounds.All()) (bounds.InstantiateType own)
             if x.Same(named, t) then Some named else None

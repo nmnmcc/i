@@ -166,10 +166,11 @@ let private foreignNames (path: string) (file: int) (name: string -> Index.Symbo
       | Some(:? ILanguageService as service) ->
           for written, line, column in service.Definitions region do
               yield occurrence line column written (Index.Global(path, Names.fromDotNet written)) true
-          for written, line, column in service.Types region do
-              match name ("#" + written) with
-              | Index.Global _ as symbol -> yield occurrence line column written symbol false
-              | _ -> ()
+          let typesOf (written: string) =
+              if not (Char.IsAsciiLetterUpper written[0]) then []
+              else [ "#" + written; written ] |> List.map name |> List.filter _.IsGlobal
+          for written, line, column in service.Types(region, typesOf >> List.isEmpty >> not) do
+              for symbol in typesOf written do yield occurrence line column written symbol false
       | _ -> ()
       for line, text in Array.indexed (region.Text.Split '\n') do
           for call in callsImports.Matches text do
@@ -292,7 +293,7 @@ let private weave
                     | None -> fail "6.4" pos $"The language '{name}' is not known."
                 // Without the types of the functions that it calls, the errors of a region would only be consequences.
                 let unknown () : 'a = giveUp pos
-                let imports, structs =
+                let imports, structs, refused =
                     // Typing the definitions above a region takes time, so only those count that the region mentions.
                     let every =
                         [ yield! visible
@@ -302,12 +303,12 @@ let private weave
                     // Somebody who types a name wants to choose from all.
                     let unfinished = called |> List.exists (fun name -> not (List.exists (fst >> Names.pascal >> (=) name) every))
                     let mentioned (name: string) =
-                        if name.StartsWith '#' then
+                        if name.StartsWith '#' || Char.IsAsciiLetterUpper name[0] then
                             // A qualified name, such as 'System.Console', is not the struct of '#Console'.
-                            Text.RegularExpressions.Regex.IsMatch(region.Text, $@"(?<![\w.]){name.Substring 1}\b")
+                            Text.RegularExpressions.Regex.IsMatch(region.Text, $@"(?<![\w.]){name.TrimStart '#'}\b")
                         else unfinished || List.contains (Names.pascal name) called
                     let candidates = every |> List.filter (fst >> mentioned)
-                    if candidates.IsEmpty then [], []
+                    if candidates.IsEmpty then [], [], []
                     else
                         let scope =
                             place own
@@ -316,76 +317,43 @@ let private weave
                             |> selfContained elsewhere
                             |> define
                             |> Option.defaultWith unknown
-                        let checker = Checker(algebra, Facts(), Faults())
-                        let structs = Dictionary<string, Records.Record option>()
-                        /// The struct of a nominal type whose fields all have .NET types. The keys that another module
-                        /// does not show have no place in a region [3.14].
-                        let rec recordOf (d: Def) : Type option =
-                            match structs.TryGetValue d.Name with
-                            | true, r -> r |> Option.map (fun r -> r.Type)
-                            | _ ->
-                                structs[d.Name] <- None
-                                match d.Body with
-                                | Some(Con(Some _, keys, parts)) when
-                                    d.Params.IsEmpty && (keys.IsEmpty || d.Hidden < 0 || d.Hidden = file)
-                                    ->
-                                    let field (key: Key) (part: Ty) =
-                                        let name =
-                                            match key with
-                                            | KLab l -> Names.pascal l
-                                            | KPos n -> $"Item{n + 1}"
-                                        let clr =
-                                            match algebra.Kinds part with
-                                            | [ Con(Some inner, _, _) ] when inner.Name <> "#True" && inner.Name <> "#False" ->
-                                                recordOf inner
-                                            | [ FunctionType([], [ a ]) ] when a.Needs = noNeed ->
-                                                checker.ForeignSignature("", part, recordOf)
-                                                |> Option.bind (fun s ->
-                                                    let types = List.map ForeignTypes.erased s.Parameters
-                                                    let shapes = List.map Interop.shapeOf types
-                                                    match Interop.shapeOf (ForeignTypes.erased s.Result) with
-                                                    | Some result when List.forall Option.isSome shapes ->
-                                                        Interop.clrType (Interop.SFunction(List.choose id shapes, result))
-                                                    | _ -> None)
-                                            | _ ->
-                                                checker.ForeignSignature(
-                                                    "",
-                                                    FunctionType([], [ { Input = unitType; Needs = noNeed; Output = part; Parameters = [] } ]),
-                                                    recordOf)
-                                                |> Option.map (fun s -> ForeignTypes.erased s.Result)
-                                        clr |> Option.map (fun t -> name, t)
-                                    let fields = List.map2 field keys parts
-                                    let spelled = [ for f in fields do match f with Some(n, _) -> yield n | None -> () ]
-                                    if (List.distinct spelled).Length < spelled.Length then
-                                        fail "6.4" pos $"Two labels of '{Modules.display d.Name}' have the same .NET name."
-                                    if List.forall Option.isSome fields then
-                                        // The constructor takes the labels in the order of the definition.
-                                        let written = List.zip keys (List.choose id fields)
-                                        let ordered =
-                                            d.Written |> List.map (fun key -> written |> List.find (fst >> (=) key) |> snd)
-                                        let record = Records.declare d.Name ordered
-                                        structs[d.Name] <- Some record
-                                        Some record.Type
-                                    else None
-                                | _ -> None
-                        // Declare the structs of the nominal types that the region can name.
-                        for source, target in candidates do
-                            if source.StartsWith '#' then
-                                match scope.TryType target with
-                                | Some(Named d) -> recordOf d |> ignore
-                                | Some Unknown -> unknown ()
-                                | _ -> ()
+                        let types =
+                            [ for source, target in List.distinct (candidates @ every) do
+                                  if Char.IsAsciiLetterUpper source[0] || source[0] = '#' then
+                                      match scope.TryType target with
+                                      | Some(Named d) -> yield source, d
+                                      | _ -> () ]
+                        let isMentioned (source: string, _) = List.exists (fst >> (=) source) candidates
+                        for _, same in types |> List.filter isMentioned |> List.groupBy (fun (_, d) -> Structs.structName d.Name) do
+                            if same.Length > 1 then
+                                let written = String.Join(" and ", [ for source, _ in same -> $"'{source}'" ])
+                                fail "6.4" pos $"{written} have the same .NET name, '{Structs.structName (snd same.Head).Name}'."
+                        for _, target in candidates do
+                            if scope.TryType target = Some Unknown then unknown ()
+                        // A union that a function returns without a name can have one here. What the region mentions counts first.
+                        let signatures = Signatures(algebra, file, types, language.Unions)
+                        for _, d in List.filter isMentioned types do signatures.Declare d
                         let imports =
                             [ for source, target in candidates do
                                   if foreignName.IsMatch source then
                                       match scope.TryName target with
                                       | Some t when algebra.IsEmpty t -> unknown ()
                                       | Some t ->
-                                          match checker.ForeignSignature(source, t, recordOf) with
+                                          match signatures.Function(source, t) with
                                           | Some import -> yield import, target
                                           | None -> ()
                                       | None -> () ]
-                        imports, [ for r in structs.Values do match r with Some r -> r.Path | None -> () ]
+                        /// What the region could mean, as it writes it, that has no equivalent in .NET, with the reason.
+                        let refused =
+                            [ for source, d in List.filter isMentioned types do
+                                  match signatures.Reason d.Name with
+                                  | Some reason -> yield Structs.structName d.Name, source, reason
+                                  | None -> ()
+                              for source, _ in candidates do
+                                  match signatures.Reason source with
+                                  | Some reason -> yield language.Spelling source, source, reason
+                                  | None -> () ]
+                        imports, signatures.Paths, refused
                 for spelled, same in imports |> List.groupBy (fun (i, _) -> Names.pascal i.Name) do
                     if same.Length > 1 then
                         let written = String.Join(" and ", [ for i, _ in same -> $"'{i.Name}'" ])
@@ -400,7 +368,13 @@ let private weave
                     try language.Compile(region, List.map fst imports, references) with
                     | RegionError errors ->
                         for error in errors do
-                            faults.Report("6.4", { File = file; Line = error.Line; Column = error.Column }, error.Message)
+                            let at = { File = file; Line = error.Line; Column = error.Column }
+                            // The compiler of the language knows only that there is no such name.
+                            let isAbout (spelled: string, _, _) =
+                                Text.RegularExpressions.Regex.IsMatch(error.Message, $@"'{Text.RegularExpressions.Regex.Escape spelled}(<.*>)?'")
+                            match List.tryFind isAbout refused with
+                            | Some(_, name, reason) -> faults.Report("6.2", at, $"A region cannot use '{name}', because {reason}.")
+                            | None -> faults.Report("6.4", at, error.Message)
                         giveUp pos
                     | CompileError(rule, message, None) -> raise (CompileError(rule, message, Some pos))
                 let generated =
@@ -414,17 +388,18 @@ let private weave
                 for method' in generated do
                     let assembly = (nonNull method'.DeclaringType).Assembly
                     Languages.Require(string (assembly.GetName().Name), frameworks)
+                let constructors = Map [ for source, target in visible do if source.StartsWith '#' then yield source, target ]
                 [ match compiled.Binder with
                   | Some binder ->
                       let arguments = [ for _, target in imports -> Expr(pos, Var target) ]
-                      yield Let(pos, Pattern(pos, PWild), Expr(pos, Bind(binder, arguments)))
+                      yield Let(pos, Pattern(pos, PWild), Expr(pos, Bind(binder, arguments, constructors)))
                   | None -> ()
                   for export in compiled.Exports do
                       match export with
                       | Function(written, method') ->
                           let name = Names.fromDotNet written
                           add name
-                          yield Let(pos, Pattern(pos, PName(rename name)), Expr(pos, External(method', region.IsPure)))
+                          yield Let(pos, Pattern(pos, PName(rename name)), Expr(pos, External(method', region.IsPure, constructors)))
                       | Text(name, value) ->
                           add name
                           yield Let(pos, Pattern(pos, PName(rename name)), Expr(pos, Lit(LStr value))) ]
@@ -439,6 +414,22 @@ let private weave
 let private calledByRegions (regions: Region list) =
     List.collect calledBy regions |> List.filter ((<>) "")
 
+/// The names of i that regions use: the functions that they call, the types that they could mention, and the constructors that
+/// the unions of their language stand for.
+let private usedByRegions (regions: Region list) =
+    [ yield! calledByRegions regions
+      for region in regions do
+          match Languages.Find region.Language with
+          | Some language ->
+              // A name after a '.' is not one of i.
+              for word in Text.RegularExpressions.Regex.Matches(region.Text, @"(?<![\w.])[A-Z]\w*") do
+                  yield word.Value
+                  yield "#" + word.Value
+              for union in language.Unions do
+                  for case in Interop.namedCases union -> "#" + case.Name
+          | None -> () ]
+    |> List.distinct
+
 /// What a module binds, imports, or defines and never uses, with the rule and the message about each. A module without
 /// a path is a program that is one file: it has no importers, so its top-level definitions are not looked at.
 let private idle (names: Index.Module) (file: SourceFile) (calls: string list) (entry: string list) =
@@ -452,10 +443,10 @@ let private idle (names: Index.Module) (file: SourceFile) (calls: string list) (
                   "3.14", pos, None, $"'{name}' is neither exported nor used. Remove it, or export it." ]
     imports @ bindings @ definitions
 
-/// The names that occur in a module, and that its regions call. They decide which items of the prelude it imports.
+/// The names that occur in a module, and that its regions use. They decide which items of the prelude it imports.
 let private usedNames (text: string) (regions: Region list) =
     set [ for m in Text.RegularExpressions.Regex.Matches(text, "#?[A-Za-z][A-Za-z0-9_]*") -> m.Value
-          yield! calledByRegions regions ]
+          yield! usedByRegions regions ]
 
 let private unitValue = Expr(builtinPos, Set [])
 
@@ -662,7 +653,7 @@ let private used (statements: Stmt list) (last: Expr) : Stmt list =
         // Any value of the module can be shown, also one that a region makes [5.8].
         | Let(_, Pattern(_, PName name), value) when Modules.display name = Modules.sourceFunction -> keep (statement, value)
         | Let(_, Pattern(_, PName name), (Expr(_, (Fn _ | External _)) as value)) -> functions[name] <- (statement, value)
-        | Let(_, _, (Expr(_, Bind(binder, _)) as value)) -> binders[binder.Module] <- (statement, value)
+        | Let(_, _, (Expr(_, Bind(binder, _, _)) as value)) -> binders[binder.Module] <- (statement, value)
         | Let(_, _, value)
         | Do(_, value) -> keep (statement, value)
         | TypeDef _ -> kept.Add statement |> ignore
@@ -670,7 +661,7 @@ let private used (statements: Stmt list) (last: Expr) : Stmt list =
     while pending.Count > 0 do
         let value = pending.Pop()
         match value with
-        | Expr(_, External(method', _)) ->
+        | Expr(_, External(method', _, _)) ->
             match binders.TryGetValue method'.Module with
             | true, binder -> keep binder
             | _ -> ()
@@ -1012,7 +1003,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
     /// argument, and can use a name of its caller.
     let unused (unit: Unit) (entry: string list) : Fault list =
         let expanded = lazy Unused.mentioned unit.Statements
-        [ for rule, pos, bound, message in idle unit.Names.Value unit.Parsed.File unit.Parsed.Calls entry do
+        [ for rule, pos, bound, message in idle unit.Names.Value unit.Parsed.File (usedByRegions unit.Parsed.Regions) entry do
               match bound with
               | Some binding when expanded.Value.Contains(struct (binding.Node, binding.Name)) -> ()
               | _ -> yield { Rule = rule; Message = message; Pos = Some pos } ]

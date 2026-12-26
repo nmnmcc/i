@@ -241,19 +241,19 @@ public static ImmutableArray<R> Look<R>(
 // ---- Moments ----
 
 // The seconds since 1970 and the nanoseconds of a text of RFC 3339.
-public static R Moment<R>(string text, Func<long, long, R> found, Func<R> none)
+public static Option<(long, long)> Moment(string text)
 {
     var zone = text.EndsWith('Z') || text.EndsWith('z') ? text.Length - 1 : text.LastIndexOfAny(['+', '-']);
     var point = text.IndexOf('.');
     var end = point < 0 ? zone : point;
-    if (zone < 19 || end != 19) return none();
+    if (zone < 19 || end != 19) return new None();
     var digits = point < 0 ? "" : text[(point + 1)..zone];
-    if (point >= 0 && (digits.Length is 0 or > 9 || digits.Any(digit => !char.IsAsciiDigit(digit)))) return none();
+    if (point >= 0 && (digits.Length is 0 or > 9 || digits.Any(digit => !char.IsAsciiDigit(digit)))) return new None();
     return DateTimeOffset.TryParseExact(
         text[..19].ToUpperInvariant() + text[zone..].ToUpperInvariant(), "yyyy-MM-dd'T'HH:mm:ssK",
         CultureInfo.InvariantCulture, DateTimeStyles.None, out var moment)
-        ? found(moment.ToUnixTimeSeconds(), long.Parse(digits.PadRight(9, '0'), CultureInfo.InvariantCulture))
-        : none();
+        ? new Some<(long, long)>((moment.ToUnixTimeSeconds(), long.Parse(digits.PadRight(9, '0'), CultureInfo.InvariantCulture)))
+        : new None();
 }
 
 // The text of a moment, or an empty one if it is none that a calendar has. The fraction has 3, 6, or 9 digits.
@@ -596,14 +596,10 @@ moment_unit = #Unit(
 	kind = 2,
 	write = (value : Json) -> Bytes {
 		text = value |> (text : String) { text } & (_) { "" }
-		moment(
-			text,
-			(seconds : Int, nanos : Int) -> Bytes {
-				field = (number : Int, value : Int) -> Bytes { @if(value == 0, binary.empty(), tagged(number, 0, varint(value))) }
-				binary.concat(arrays.of(field(1, seconds), field(2, nanos)))
-			},
-			() -> Bytes { unfit("Expected a date and time, such as 2026-12-24T18:30:00Z, but found '" <> text <> "'.") },
-		)
+		field = (number : Int, value : Int) -> Bytes { @if(value == 0, binary.empty(), tagged(number, 0, varint(value))) }
+		moment(text)
+		|> (#Some((seconds, nanos))) { binary.concat(arrays.of(field(1, seconds), field(2, nanos))) }
+		 & (#None()) { unfit("Expected a date and time, such as 2026-12-24T18:30:00Z, but found '" <> text <> "'.") }
 	},
 	read = (_ : Int, content : Bytes, _ : Int) -> Json {
 		found = find_moment(content)

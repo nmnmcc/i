@@ -20,6 +20,7 @@
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	std/paths,
+	(#Error, #Ok, Result, or_raise) = std/results,
 	(cell) = std/states,
 	std/strings,
 )
@@ -35,6 +36,17 @@
 	memory,
 )
 
+// There is no file or directory at the path.
+#NotFound = (String)
+
+// The program may not access the path.
+#Denied = (String)
+
+// Another failure: the path and what went wrong.
+#IoError = (String, String)
+
+FileError = #NotFound | #Denied | #IoError
+
 --- C#
 using System;
 using System.IO;
@@ -43,69 +55,63 @@ using System.Text;
 using System.Threading.Tasks;
 using I.Runtime;
 
-// An operation on a file either succeeds or says what kind of failure stopped it: 0 for a path that does not exist,
-// 1 for one that may not be accessed, and 2 for anything else.
-public static async ValueTask<R> ReadBytes<R>(
-    string path, Func<Bytes, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+// What an operation on a path makes, or why it is not possible.
+public static async ValueTask<Result<Bytes, FileError>> ReadBytes(string path)
 {
-    Bytes data = null;
-    var error = await Attempt(async () => data = Bytes.Own(await File.ReadAllBytesAsync(path, Fiber.Cancellation)));
-    return error.Kind < 0 ? await done(data) : await failed(error.Kind, error.Message);
-}
-
-public static async ValueTask<R> WriteBytes<R>(
-    string path, Bytes data, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
-{
-    var error = await Attempt(async () =>
+    try
     {
-        using var file = File.Create(path);
-        await file.WriteAsync(data.Memory, Fiber.Cancellation);
-    });
-    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
+        return new Ok<Bytes>(Bytes.Own(await File.ReadAllBytesAsync(path, Fiber.Cancellation)));
+    }
+    catch (Exception e) when (IsFailure(path, e, out var error))
+    {
+        return new Error<FileError>(error);
+    }
 }
 
-public static async ValueTask<R> ReadChunks<R>(
-    string path, Func<Bytes, ValueTask> consume, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+public static ValueTask<Result<ValueTuple, FileError>> WriteBytes(string path, Bytes data) => Attempt(path, async () =>
+{
+    using var file = File.Create(path);
+    await file.WriteAsync(data.Memory, Fiber.Cancellation);
+});
+
+public static async ValueTask<Result<ValueTuple, FileError>> ReadChunks(string path, Func<Bytes, ValueTask> consume)
 {
     FileStream file = null;
-    var error = await Attempt(() =>
+    var opened = await Attempt(path, () =>
     {
         file = File.OpenRead(path);
         return Task.CompletedTask;
     });
-    if (error.Kind >= 0) return await failed(error.Kind, error.Message);
+    if (opened is Error<FileError>) return opened;
     using (file)
     {
         var buffer = new byte[64 * 1024];
         while (true)
         {
             var count = 0;
-            error = await Attempt(async () => count = await file.ReadAsync(buffer, Fiber.Cancellation));
-            if (error.Kind >= 0) return await failed(error.Kind, error.Message);
-            if (count == 0) return await done();
+            var read = await Attempt(path, async () => count = await file.ReadAsync(buffer, Fiber.Cancellation));
+            if (read is Error<FileError> || count == 0) return read;
             // Outside 'Attempt', so that what 'consume' does is not taken for a failure of this file.
             await consume(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
         }
     }
 }
 
-// The parts go to a file beside 'path', which takes its place when all of them have been written.
-public static async ValueTask<R> WriteChunks<R>(
-    string path,
-    Func<Func<Bytes, ValueTask>, ValueTask> produce,
-    Func<ValueTask<R>> done,
-    Func<long, string, ValueTask<R>> failed)
+// The parts go to a file beside 'path', which takes its place when all of them have been written. 'refuse' ends the
+// function that produces the parts when one cannot be written.
+public static async ValueTask<Result<ValueTuple, FileError>> WriteChunks(
+    string path, Func<Func<Bytes, ValueTask>, ValueTask> produce, Func<FileError, ValueTask> refuse)
 {
     var temporary = path + "." + Path.GetRandomFileName() + ".part";
     FileStream file = null;
-    var error = await Attempt(() =>
+    var done = await Attempt(path, () =>
     {
         // As every other way to write a file says it, and before anything is produced.
         if (Directory.Exists(path)) throw new UnauthorizedAccessException($"Access to the path '{path}' is denied.");
         file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write);
         return Task.CompletedTask;
     });
-    if (error.Kind >= 0) return await failed(error.Kind, error.Message);
+    if (done is Error<FileError>) return done;
     var moved = false;
     try
     {
@@ -113,19 +119,19 @@ public static async ValueTask<R> WriteChunks<R>(
         {
             await produce(async part =>
             {
-                var written = await Attempt(async () => await file.WriteAsync(part.Memory, Fiber.Cancellation));
-                if (written.Kind >= 0) await failed(written.Kind, written.Message);
+                var written = await Attempt(path, async () => await file.WriteAsync(part.Memory, Fiber.Cancellation));
+                if (written is Error<FileError>(var error)) await refuse(error);
             });
-            error = await Attempt(() => file.FlushAsync(Fiber.Cancellation));
+            done = await Attempt(path, () => file.FlushAsync(Fiber.Cancellation));
         }
-        if (error.Kind < 0) error = await Attempt(() =>
+        if (done is Error<FileError>) return done;
+        done = await Attempt(path, () =>
         {
             File.Move(temporary, path, true);
             return Task.CompletedTask;
         });
-        if (error.Kind >= 0) return await failed(error.Kind, error.Message);
-        moved = true;
-        return await done();
+        moved = done is Ok<ValueTuple>;
+        return done;
     }
     finally
     {
@@ -133,73 +139,63 @@ public static async ValueTask<R> WriteChunks<R>(
     }
 }
 
-public static async ValueTask<R> Append<R>(
-    string path, string text, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
-{
-    var error = await Attempt(() => File.AppendAllTextAsync(path, text, Fiber.Cancellation));
-    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
-}
+public static ValueTask<Result<ValueTuple, FileError>> Append(string path, string text) =>
+    Attempt(path, () => File.AppendAllTextAsync(path, text, Fiber.Cancellation));
 
-public static async ValueTask<R> Remove<R>(
-    string path, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+public static ValueTask<Result<ValueTuple, FileError>> Remove(string path) => Attempt(path, () =>
 {
-    var error = await Attempt(() =>
-    {
-        File.Delete(path);
-        return Task.CompletedTask;
-    });
-    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
-}
+    File.Delete(path);
+    return Task.CompletedTask;
+});
 
-public static async ValueTask<R> MakeDirectory<R>(
-    string path, Func<ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+public static ValueTask<Result<ValueTuple, FileError>> MakeDirectory(string path) => Attempt(path, () =>
 {
-    var error = await Attempt(() =>
-    {
-        try { Directory.CreateDirectory(path); }
-        // A directory that is missing is created, so a file is in the way. Windows says so, and other systems do not.
-        catch (DirectoryNotFoundException e) { throw new IOException(e.Message, e); }
-        return Task.CompletedTask;
-    });
-    return error.Kind < 0 ? await done() : await failed(error.Kind, error.Message);
-}
+    try { Directory.CreateDirectory(path); }
+    // A directory that is missing is created, so a file is in the way. Windows says so, and other systems do not.
+    catch (DirectoryNotFoundException e) { throw new IOException(e.Message, e); }
+    return Task.CompletedTask;
+});
 
-public static async ValueTask<R> ReadDirectory<R>(
-    string path, Func<string[], ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+public static Result<string[], FileError> ReadDirectory(string path)
 {
-    string[] names = null;
-    var error = await Attempt(() =>
+    try
     {
         // Systems name the failure differently if the path is that of a file.
         if (File.Exists(path)) throw new DirectoryNotFoundException($"'{path}' is not a directory.");
-        names = Directory.EnumerateFileSystemEntries(path)
-            .Select(entry => Path.GetFileName(entry)).OrderBy(name => name, StringComparer.Ordinal).ToArray();
-        return Task.CompletedTask;
-    });
-    return error.Kind < 0 ? await done(names) : await failed(error.Kind, error.Message);
+        return new Ok<string[]>(Directory.EnumerateFileSystemEntries(path)
+            .Select(entry => Path.GetFileName(entry)).OrderBy(name => name, StringComparer.Ordinal).ToArray());
+    }
+    catch (Exception e) when (IsFailure(path, e, out var error))
+    {
+        return new Error<FileError>(error);
+    }
 }
 
 public static bool IsFile(string path) => File.Exists(path);
 
-private static async ValueTask<(long Kind, string Message)> Attempt(Func<Task> operation)
+private static async ValueTask<Result<ValueTuple, FileError>> Attempt(string path, Func<Task> operation)
 {
     try
     {
         await operation();
-        return (-1, "");
+        return new Ok<ValueTuple>(default);
     }
-    catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+    catch (Exception e) when (IsFailure(path, e, out var error))
     {
-        return (0, e.Message);
+        return new Error<FileError>(error);
     }
-    catch (UnauthorizedAccessException e)
+}
+
+// Whether an exception is about the file, and the failure that it stands for.
+private static bool IsFailure(string path, Exception exception, out FileError error)
+{
+    error = exception switch
     {
-        return (1, e.Message);
-    }
-    catch (Exception e) when (e is IOException or ArgumentException or NotSupportedException)
-    {
-        return (2, e.Message);
-    }
+        FileNotFoundException or DirectoryNotFoundException => new NotFound(path),
+        UnauthorizedAccessException => new Denied(path),
+        _ => new IoError(path, exception.Message),
+    };
+    return exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
 }
 
 // Removes a file that is no longer wanted, if that is possible.
@@ -215,17 +211,6 @@ private static void Discard(string path)
 }
 
 --- i
-// There is no file or directory at the path.
-#NotFound = (String)
-
-// The program may not access the path.
-#Denied = (String)
-
-// Another failure: the path and what went wrong.
-#IoError = (String, String)
-
-FileError = #NotFound | #Denied | #IoError
-
 // What a file holds: a text, or bytes.
 Contents = String | Bytes
 
@@ -258,35 +243,20 @@ Contents = String | Bytes
 // The files of the computer.
 live = () <- (foreign : #Foreign) -> #Files {
 	#Files(
-		read       = (path : String) -> String { as_text(whole(path)) <- (foreign) },
-		read_bytes = (path : String) -> Bytes { whole(path) <- (foreign) },
-		read_chunks = [N](path : String, consume : (Bytes) <- (..N) -> ()) {
-			read_chunks(path, consume, done, refused(path)) <- (foreign)
+		read        = (path : String) -> String { as_text(or_raise(read_bytes(path))) <- (foreign) },
+		read_bytes  = (path : String) -> Bytes { or_raise(read_bytes(path)) <- (foreign) },
+		read_chunks = [N](path : String, consume : (Bytes) <- (..N) -> ()) { or_raise(read_chunks(path, consume)) <- (foreign) },
+		write       = (path : String, text : String) { or_raise(write_bytes(path, encoding.to_utf8(text))) <- (foreign) },
+		write_bytes = (path : String, data : Bytes) { or_raise(write_bytes(path, data)) <- (foreign) },
+		write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) <- (fail : #Fail[FileError]) {
+			or_raise(write_chunks(path, produce, (error : FileError) -> () { fail.raise(error) })) <- (foreign)
 		},
-		write       = (path : String, text : String) { write_bytes(path, encoding.to_utf8(text), done, refused(path)) <- (foreign) },
-		write_bytes = (path : String, data : Bytes) { write_bytes(path, data, done, refused(path)) <- (foreign) },
-		write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) {
-			write_chunks(path, produce, done, refused(path)) <- (foreign)
-		},
-		append = (path : String, text : String) { append(path, text, done, refused(path)) <- (foreign) },
-		delete = (path : String) { remove(path, done, refused(path)) <- (foreign) },
-		exists = (path : String) -> Bool { is_file(path) <- (foreign) },
-		list = (path : String) -> Array[String] {
-			read_directory(path, (names : Array[String]) -> Array[String] { names }, refused(path)) <- (foreign)
-		},
-		create_directory = (path : String) { make_directory(path, done, refused(path)) <- (foreign) },
+		append           = (path : String, text : String) { or_raise(append(path, text)) <- (foreign) },
+		delete           = (path : String) { or_raise(remove(path)) <- (foreign) },
+		exists           = (path : String) -> Bool { is_file(path) <- (foreign) },
+		list             = (path : String) -> Array[String] { or_raise(read_directory(path)) <- (foreign) },
+		create_directory = (path : String) { or_raise(make_directory(path)) <- (foreign) },
 	)
-}
-
-whole = (path : String) -> Bytes { read_bytes(path, (data : Bytes) -> Bytes { data }, refused(path)) }
-
-done = () -> () { () }
-
-// Raises what an operation on a path reports.
-refused = (path : String) <- (fail : #Fail[FileError]) -> (Int, String) -> Never {
-	(kind : Int, message : String) {
-		fail.raise(kind |> (0) { #NotFound(path) } & (1) { #Denied(path) } & (_) { #IoError(path, message) })
-	}
 }
 
 // Runs 'body' with files that are kept in memory, starting with 'initial' as pairs of a path and what it holds, in

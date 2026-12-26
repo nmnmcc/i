@@ -12,10 +12,12 @@
 | [`Reads.fs`](Reads.fs) | what a program has read while it was compiled, and whether it is still the same |
 | [`Language.fs`](Language.fs) | foreign regions and the interface of their languages |
 | [`Format.fs`](Format.fs) | the [one layout](../I.Cli/README.md#layout) of source text |
+| [`Structs.fs`](Structs.fs) | the structs and unions of .NET that stand for types of i |
 | [`Types.fs`](Types.fs) | what a type consists of |
 | [`Emptiness.fs`](Emptiness.fs) | whether a set has a value, the one question behind the rules about types |
 | [`Algebra.fs`](Algebra.fs) | unions, functions, needs, and type arguments |
 | [`Interop.fs`](Interop.fs) | conversions between i types and .NET types |
+| [`Signatures.fs`](Signatures.fs) | the .NET types that a region sees for the types and functions of i |
 | [`Check.fs`](Check.fs) | names, types, and needs |
 | [`Emit.fs`](Emit.fs) | IL generation |
 | [`Macro.fs`](Macro.fs) | syntax as values, and expansion |
@@ -371,10 +373,17 @@ fresh number in every expansion. So a macro's `value` can never capture yours.
 ## 6. Calling .NET
 
 i has no member access to .NET. A program writes C# or F# in a region (Section 6.4), and the public methods of the
-region are names of the program. The method signatures are the whole declaration: [`Interop.fs`](Interop.fs) maps
-each .NET type to a shape and each shape to a conversion, and `Emit` generates a `Function` class around the method,
-so it is a value like any other function. In the other direction, the i functions that a region calls are converted
-to delegates, and nominal set types to the structs that [`Records.fs`](Records.fs) declares.
+region are names of the program. The method signatures are the whole declaration: [`Interop.fs`](Interop.fs) finds the
+conversion of each .NET type, `Check` its type in i, and `Emit` generates a `Function` class around the method, so it is a
+value like any other function. In the other direction, [`Signatures.fs`](Signatures.fs) finds the .NET type of each type of i
+that a region mentions, and of the functions that it calls, which it receives as delegates.
+
+A nominal type is a struct there, and a union with a name is what `union` declares in C# 15: a struct with a constructor for
+each case and the case in `Value`. [`Structs.fs`](Structs.fs) writes both into an assembly of their own, whose name is the
+hash of the definitions, so two modules that see the same type see the same struct. A union boxes its case, which takes 24
+bytes for one with a number, but it can contain itself, and C# checks that a `switch` forgets no case. The conversions are methods, one for each type
+and direction. Returning an `Option<long>` and matching it takes 14 ns on an M5 Pro, as much as making and matching the
+`Option` in i, where calling back one of two functions takes 44 ns.
 
 An array of i is an `object[]`. A region sees it as an `ImmutableArray<T>` without a copy if its elements are values of i
 for .NET as well, which is so for a type parameter. The elements of an `Array[Int]` are objects to i and numbers to .NET,

@@ -197,6 +197,40 @@ let ``A new name of a type replaces the name of its class in regions`` () =
     equal expected (after "[Need] Clock" "[Need] Clo¦ck" "Watch")
 
 [<Fact>]
+let ``A region leads to the unions of i and to their cases`` () =
+    let source =
+        "#Circle = (radius = Float)\n#Square = (side = Float)\n\n// A shape.\nShape = #Circle | #Square\n\n--- C# pure\n"
+        + "public static double Area(Shape shape) => shape switch { Circle(var r) => 3 * r * r, Square s => s.Side };\n"
+        + "public static Option<Shape> First() => new Some<Shape>(new Square(1));\n"
+        + "--- F# pure\nlet same (shape: Shape) = shape\n--- i\n"
+        + "main = () { print(show((area(#Circle(radius = 1.0)), first(), same(#Square(side = 1.0))))) }\n"
+    let marked (place: string) = source.Replace(place.Replace("¦", ""), place)
+    let target place =
+        inFile (marked place) (fun view at ->
+            match definition view at with
+            | Some found -> Path.GetFileName found.Path, found.From.Line
+            | None -> $"Nothing is known of '{place}'.", 0)
+    Assert.Equal(("a.i", 5), target "Area(Sha¦pe")
+    Assert.Equal(("a.i", 5), target "(shape: Sha¦pe)")
+    Assert.Equal(("a.i", 1), target "Cir¦cle(var r)")
+    Assert.Equal("options.i", fst (target "static Opt¦ion<"))
+    Assert.Equal("options.i", fst (target "new So¦me<"))
+    let after (place: string) (name: string) = List.exactlyOne (afterRename [ "a.i", marked place ] name)
+    let expected = source.Replace("Shape =", "Form =").Replace("Shape shape", "Form shape").Replace("<Shape>", "<Form>").Replace(": Shape", ": Form")
+    equal expected (after "Sha¦pe =" "Form")
+    equal expected (after "Some<Sha¦pe>" "Form")
+    equal (source.Replace("Circle", "Ring")) (after "#Cir¦cle =" "Ring")
+    // A name that a region opens is not one of i.
+    let source =
+        "#Match = (index = Int)\n\n--- C# pure\nusing System.Text.RegularExpressions;\n"
+        + "public static global::Match Find(string text) { Match found = Regex.Match(text, \"b\"); return new(found.Index); }\n"
+        + "--- F# pure\nopen System.Text.RegularExpressions\nlet place (text: string) = (Regex.Match(text, \"b\") : Match).Index |> int64\n--- i\n"
+        + "main = () { print(show((find(\"ab\"), place(\"ab\")))) }\n"
+    equal
+        (source.Replace("#Match", "#Place").Replace("global::Match", "global::Place"))
+        (List.exactlyOne (afterRename [ "a.i", source.Replace("#Match", "#Mat¦ch") ] "#Place"))
+
+[<Fact>]
 let ``A new name that changes the meaning of the program is refused`` () =
     let refused (text: string) (name: string) = List.exactlyOne (afterRename [ "a.i", text ] name)
     equal "'user' has no definition, because 'log' takes every label."

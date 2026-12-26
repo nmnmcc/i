@@ -1939,6 +1939,213 @@ main = () {
 #Point = (x = Int, y = Int)
 --- C#
 public static Point None() => null;
+== 6.4 ok A set without labels is a tuple
+halves = (n : Int) -> (Int, Int) { (n / 2, n - n / 2) }
+--- C# pure
+using System;
+using System.Collections.Immutable;
+using System.Linq;
+public static (long, string) Pair(long n) => (n, $"{n}");
+public static (T, T) Twice<T>(T item) => (item, item);
+public static (long, long) Swap((long A, long B) pair) => (pair.B, pair.A);
+public static ImmutableArray<(string, long)> Lengths(ImmutableArray<string> items) => [.. items.Select(item => (item, (long)item.Length))];
+public static string Text() { var (a, b) = I.Halves(5); return $"{a} {b}"; }
+public static (Func<long>, Func<long, long>) Both(long n) => (() => n, x => x + n);
+public static ValueTuple Unit() => default;
+--- F# pure
+let turned (a: int64, b: string) = b, a
+let sum (items: (int64 * int64)[]) = Array.sumBy (fun (a, b) -> a + b) items
+let quotient (struct (a: int64, b: int64)) = struct (a / b, a % b)
+--- i
+main = () {
+	(get, add) = both(3)
+	(pair(3), twice("a"), swap((1, 2)), lengths(arrays.of("a", "bcd")), text(), get(), add(4), unit())
+	== ((3, "3"), ("a", "a"), (2, 1), arrays.of(("a", 1), ("bcd", 3)), "2 3", 3, 7, ())
+	&& { (turned(1, "x"), sum(arrays.of((1, 2), (3, 4))), quotient((7, 2))) == (("x", 1), 10, (3, 1)) }
+	|> (#True()) { () } & (#False()) { panic("wrong") }
+}
+== 6.4 err The cases of a union of a region are tuples of the same length
+--- C# pure
+public union Pair((long, long), (string, string));
+public static long Count(Pair pair) => 0;
+--- i
+main = () { print(show(count((1, 2)))) }
+== 6.4 err=6.2 A region calls a function that takes a set with labels
+distance = (from : (x = Int)) -> Int { from.x }
+--- C# pure
+public static long Far() => I.Distance(default);
+--- i
+main = () { print(show(far())) }
+== 6.4 ok A union of i is a union of C#
+#Circle = (radius = Float)
+#Square = (side = Float)
+Shape = #Circle | #Square
+halve = (n : Int) -> #None | #Some[Int] { @if(n > 2, #Some(n / 2), #None()) }
+--- C# pure
+using System.Threading.Tasks;
+public static double Area(Shape shape) => shape switch { Circle(var r) => r * r * 3, Square(var s) => s * s };
+public static Shape Grow(Shape shape) => shape switch { Circle c => c with { Radius = c.Radius + 1 }, Square(var s) => new Square(s + 1) };
+public static Option<long> Half(long n) => n % 2 == 0 ? new Some<long>(n / 2) : new None();
+public static async ValueTask<Result<string, long>> Later(bool good)
+{
+    await Task.Yield();
+    return good ? new Ok<string>("fine") : new Error<long>(4);
+}
+public static string Called(long n) => I.Halve(n) switch { Some<long>(var half) => $"{half}", None => "none" };
+--- i
+main = () {
+	shapes = (area(#Circle(radius = 1.0)), area(#Square(side = 2.0)), grow(#Circle(radius = 1.0)), grow(#Square(side = 2.0)))
+	shapes == (3.0, 4.0, #Circle(radius = 2.0), #Square(side = 3.0))
+	&& { (half(4), half(5), later(#True()), later(#False()), called(6), called(1)) == (#Some(2), #None(), #Ok("fine"), #Error(4), "3", "none") }
+	|> (#True()) { () } & (#False()) { panic("wrong") }
+}
+== 6.4 ok A union can have parameters, and contain itself
+#Leaf = ()
+#Node = [A](left = Tree[A], value = A, right = Tree[A])
+Tree = [A] #Leaf | #Node[A]
+Word = Int | String | Bool | Array[Word]
+--- C# pure
+using System.Collections.Immutable;
+using System.Linq;
+public static Option<T> First<T>(ImmutableArray<T> items) => items.IsEmpty ? new None() : new Some<T>(items[0]);
+public static long Sum(Tree<long> tree) => tree switch { Leaf => 0, Node<long>(var l, var v, var r) => Sum(l) + v + Sum(r) };
+public static Tree<T> Mirror<T>(Tree<T> tree) =>
+    tree switch { Leaf leaf => leaf, Node<T>(var l, var v, var r) => new Node<T>(Mirror(r), v, Mirror(l)) };
+public static string Spell(Word word) => word switch
+{
+    long n => $"{n}",
+    string s => $"'{s}'",
+    bool b => b ? "yes" : "no",
+    ImmutableArray<Word> a => "[" + string.Join(" ", a.Select(Spell)) + "]",
+};
+public static Word Words() => ImmutableArray.Create<Word>(1, "two", true, ImmutableArray.Create<Word>(3));
+public static System.Func<Option<long>, Option<long>> Twice() => o => o is Some<long>(var x) ? new Some<long>(x * 2) : o;
+--- i
+main = () {
+	small = #Node(left = #Leaf(), value = 3, right = #Leaf())
+	large = #Node(left = #Leaf(), value = 8, right = #Leaf())
+	tree = #Node(left = small, value = 5, right = large)
+	(first(arrays.of(arrays.of(1))), first(arrays.of()), sum(tree), mirror(tree), mirror(#Leaf()))
+	== (#Some(arrays.of(1)), #None(), 16, #Node(left = large, value = 5, right = small), #Leaf())
+	&& { (spell(words()), spell(arrays.of(1, "x")), words()) == ("[1 'two' yes [3]]", "[1 'x']", arrays.of(1, "two", #True(), arrays.of(3))) }
+	&& { (twice()(#Some(4)), twice()(#None())) == (#Some(8), #None()) }
+	|> (#True()) { () } & (#False()) { panic("wrong") }
+}
+== 6.4 ok A region declares a union
+--- C# pure
+public union Size(long, string);
+public static Size Of(bool isKnown) => isKnown ? 1 : "unknown";
+public static string Text(Size size) => size switch { long n => $"{n}", string s => s };
+--- i
+size : Int | String = of(#True())
+main = () {
+	(size, of(#False()), text(5), text("five")) == (1, "unknown", "5", "five") |> (#True()) { () } & (#False()) { panic("wrong") }
+}
+== 6.4 err A switch of a region forgets a case
+Size = Int | String
+--- C# pure
+public static long Count(Size size) => size switch { long n => n };
+--- i
+main = () { print(show(count(1))) }
+== 6.4 err A match of a region forgets a case
+--- F# pure
+let count size = match size with Some n -> n + 1L
+--- i
+main = () { print(show(count(#Some(1)))) }
+== 6.4 err The cases of a union of a region are arrays
+--- C# pure
+public union Items(long[], string[]);
+public static long Count(Items items) => 0;
+--- i
+main = () { print(show(count(arrays.of(1)))) }
+== 6.4 err A union of a region contains itself
+--- C# pure
+public union Items(long, System.Collections.Immutable.ImmutableArray<Items>);
+public static long Count(Items items) => 0;
+--- i
+main = () { print(show(count(1))) }
+== 6.4 stop=returned null A union of a region holds nothing
+--- C# pure
+public static Option<long> Nothing() => default;
+--- i
+main = () { print(show(nothing())) }
+== 6.4 err=6.2 The cases of a union of i are made by the same constructor
+Choice = #Some[Int] | #Some[String]
+--- C# pure
+public static long Choose(Choice choice) => 0;
+--- i
+main = () { print(show(choose(#Some(1)))) }
+== 6.4 err=6.2 A region calls a generic function that takes a union of its type parameter
+opened = [A](option : Option[A], other : A) -> A { option |> (#Some(value)) { value } & (#None()) { other } }
+--- C# pure
+public static long Three() => I.Opened<long>(new Some<long>(3), 4);
+--- i
+main = () { print(show(three())) }
+== 6.4 err=6.2 A region calls a function whose union has no name
+#Off = ()
+level = (n : Int) -> #Off | Int { @if(n == 0, #Off(), n) }
+--- C# pure
+public static string Text() => $"{I.Level(1)}";
+--- i
+main = () { print(text()) }
+== 6.4 ok What a region opens hides the types of i
+#Random = (seed = Int)
+List = [A] #None | #Some[A]
+--- C# pure
+using System;
+using System.Collections.Generic;
+public static long Count() => new List<long> { 1, 2 }.Count + new global::Random(3).Seed;
+--- C# pure
+public static long Seed(Random random) => random.Seed;
+--- F# pure
+let length () = int64 (List.length [ 1; 2 ])
+--- i
+same = (list : List[Int]) -> List[Int] { list }
+main = () { (count(), length(), seed(#Random(seed = 4)), same(#None())) == (5, 2, 4, #None()) |> (#True()) { () } & (#False()) { panic("wrong") } }
+== 6.4 ok A union of F# stands for the nominal types that its cases name
+#Circle = (radius = Float)
+#Square = (side = Float)
+#Person = (name = String, email = Option[String])
+halve = (n : Int) -> Option[Int] { @if(n > 2, #Some(n / 2), #None()) }
+parsed = (text : String) -> #Ok[Int] | #Error[String] { @if(text == "1", #Ok(1), #Error(text)) }
+--- F# pure
+type Shape = Circle of radius: float | Square of side: float
+let grow shape = match shape with Circle r -> Circle(r + 1.0) | Square s -> Square(s + 1.0)
+let half n = I.halve n |> Option.map (fun n -> n + 100L)
+let verified text = match I.parsed text with Ok n -> Ok(n + 1L) | Error e -> Error(e + "!")
+let first (items: 'T[]) = Array.tryHead items
+let later (n: int64) = task { return if n > 0L then Some [| n |] else None }
+let mail (person: Person) = match person.Email with Some mail -> mail | None -> "none"
+let without (person: Person) = Person(person.Name, None)
+--- i
+main = () {
+	ada = #Person(name = "Ada", email = #Some("ada"))
+	(grow(#Circle(radius = 1.0)), grow(#Square(side = 1.0)), half(6), half(1), verified("1"), verified("x"))
+	== (#Circle(radius = 2.0), #Square(side = 2.0), #Some(103), #None(), #Ok(2), #Error("x!"))
+	&& { (first(arrays.of("a")), first(arrays.of()), later(1), later(0)) == (#Some("a"), #None(), #Some(arrays.of(1)), #None()) }
+	&& { (mail(ada), without(ada)) == ("ada", #Person(name = "Ada", email = #None())) }
+	|> (#True()) { () } & (#False()) { panic("wrong") }
+}
+== 6.4 err A case of an F# union names no type
+--- F# pure
+type Shape = Circle of radius: float
+let area (Circle r) = r
+--- i
+main = () { () }
+== 6.4 err A case of an F# union has other fields than the type that it names
+#Circle = (radius = Float)
+--- F# pure
+type Shape = Circle of width: float
+let area (Circle r) = r
+--- i
+main = () { print(show(area(#Circle(radius = 1.0)))) }
+== 6.4 err=6.4 A field of a case of an F# union has another type
+#Circle = (radius = Float)
+--- F# pure
+type Shape = Circle of radius: int64
+let area (Circle r) = r
+--- i
+main = () { print(show(area(#Circle(radius = 1.0)))) }
 == 6.4 ok A region uses the struct of a nominal type without calling i functions
 #Range = (start = Int, finish = Int)
 --- C# pure

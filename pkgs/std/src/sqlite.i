@@ -14,6 +14,7 @@
 	std/arrays,
 	(#Null) = std/json,
 	(#None, #Some) = std/options,
+	results = (#Error, #Ok, Result) = std/results,
 	(#Answer, #Connection, #Dialect, #Sql, SqlError, Value) = std/sql,
 	std/strings,
 )
@@ -400,83 +401,61 @@ private sealed class Connection
     }
 }
 
-public static ValueTask<R> Connect<R>(
-    string file, Func<object, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed, [Need] Foreign foreign) =>
-    Opened(file, done, failed);
+public static ValueTask<Result<object, (long, string)>> Connect(string file, [Need] Foreign foreign) => Opened(file);
 
 // A database that is not in a file.
-public static ValueTask<R> ConnectMemory<R>(
-    Func<object, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed) =>
-    Opened(":memory:", done, failed);
+public static ValueTask<Result<object, (long, string)>> ConnectMemory() => Opened(":memory:");
 
-private static async ValueTask<R> Opened<R>(
-    string file, Func<object, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
+private static ValueTask<Result<object, (long, string)>> Opened(string file) => Attempt<object>(async () =>
 {
-    Connection connection = null;
-    Refused refused = null;
+    var connection = new Connection(file);
     try
     {
-        connection = new Connection(file);
         await connection.Script("pragma foreign_keys = on; pragma journal_mode = wal");
+        return connection;
     }
-    catch (Refused e)
+    catch (Refused)
     {
-        connection?.Close();
-        refused = e;
+        connection.Close();
+        throw;
     }
-    return refused == null ? await done(connection) : await failed(refused.Code, refused.Message);
-}
+});
 
 public static void Disconnect(object connection) => ((Connection)connection).Close();
 
-// 'V' is a value of i in a cell, so a row reaches i without a copy.
-public static async ValueTask<R> RunOn<V, R>(
+// The columns, the rows, the number of rows that have changed, and the last identifier. 'V' is a value of i in a cell, so
+// a row reaches i without a copy.
+public static ValueTask<Result<(string[], ImmutableArray<ImmutableArray<V>>, long, long), (long, string)>> RunOn<V>(
+    object connection, string text, ImmutableArray<object> values, object nothing) =>
+    Attempt(() => ((Connection)connection).Run<V>(text, values, nothing));
+
+public static ValueTask<Result<ValueTuple, (long, string)>> StreamOn<V>(
     object connection,
     string text,
     ImmutableArray<object> values,
     object nothing,
-    Func<string[], ImmutableArray<ImmutableArray<V>>, long, long, ValueTask<R>> done,
-    Func<long, string, ValueTask<R>> failed)
+    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take) => Attempt<ValueTuple>(async () =>
 {
-    (string[] Columns, ImmutableArray<ImmutableArray<V>> Rows, long Changed, long Id) answer;
-    try
-    {
-        answer = await ((Connection)connection).Run<V>(text, values, nothing);
-    }
-    catch (Refused e)
-    {
-        return await failed(e.Code, e.Message);
-    }
-    return await done(answer.Columns, answer.Rows, answer.Changed, answer.Id);
-}
+    await ((Connection)connection).Stream(text, values, nothing, take);
+    return default;
+});
 
-public static async ValueTask StreamOn<V>(
-    object connection,
-    string text,
-    ImmutableArray<object> values,
-    object nothing,
-    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take,
-    Func<long, string, ValueTask> failed)
+public static ValueTask<Result<ValueTuple, (long, string)>> ScriptOn(object connection, string text) => Attempt<ValueTuple>(async () =>
 {
-    try
-    {
-        await ((Connection)connection).Stream(text, values, nothing, take);
-    }
-    catch (Refused e)
-    {
-        await failed(e.Code, e.Message);
-    }
-}
+    await ((Connection)connection).Script(text);
+    return default;
+});
 
-public static async ValueTask ScriptOn(object connection, string text, Func<long, string, ValueTask> failed)
+// What an operation makes, or the code and the message with which SQLite refuses it.
+private static async ValueTask<Result<T, (long, string)>> Attempt<T>(Func<ValueTask<T>> operation)
 {
     try
     {
-        await ((Connection)connection).Script(text);
+        return new Ok<T>(await operation());
     }
     catch (Refused e)
     {
-        await failed(e.Code, e.Message);
+        return new Error<(long, string)>((e.Code, e.Message));
     }
 }
 
@@ -484,61 +463,40 @@ public static async ValueTask ScriptOn(object connection, string text, Func<long
 // Opens the database in a file, which is created if it is not there, and calls 'body' with it. At most 'connections'
 // statements run at once; while a transaction writes, others can still read.
 open = [A, N](path : String, body : () <- (..N, #Sql) -> A, connections : Int = 8) <- (foreign : #Foreign) -> A {
-	during((done : Connected, failed : Refused) { connect(path, done, failed) <- (foreign) }, connections, body)
+	during(() { connect(path) <- (foreign) }, connections, body)
 }
 
 // Calls 'body' with a new database in memory, which is gone when 'body' returns.
 memory = [A, N](body : () <- (..N, #Sql) -> A) -> A { during(connect_memory, 1, body) }
 
-Connected = (Any) -> #Connection
-Refused = (Int, String) -> #Connection
+// The code and the message with which SQLite refuses an operation.
+Refused = (Int, String)
 
-during = [A, N](link : (Connected, Refused) -> #Connection, connections : Int, body : () <- (..N, #Sql) -> A) -> A {
-	driver = sql.#Driver(
-		connect = () <- (fail : #Fail[SqlError]) -> #Connection {
-			link(connected, (code : Int, message : String) -> #Connection { fail.raise(problem(code, message)) })
-		},
-		dialect = dialect,
-	)
+during = [A, N](link : () -> Result[Any, Refused], connections : Int, body : () <- (..N, #Sql) -> A) -> A {
+	driver = sql.#Driver(connect = () { connected(answer(link())) }, dialect = dialect)
 	sql.open(driver, body, connections)
 }
 
 connected = (handle : Any) -> #Connection {
 	#Connection(
-		run = (statement : String, values : Array[Value]) <- (fail : #Fail[SqlError]) -> #Answer {
-			run_on(
-				handle,
-				statement,
-				values,
-				nothing,
-				(columns : Array[String], found : Array[Array[Value]], changed : Int, id : Int) -> #Answer {
-					#Answer(columns = columns, rows = found, changed = changed, id = id)
-				},
-				(code : Int, message : String) -> #Answer { fail.raise(problem(code, message)) },
-			)
+		run = (statement : String, values : Array[Value]) -> #Answer {
+			(columns, rows, changed, id) = answer(run_on[Value](handle, statement, values, nothing))
+			#Answer(columns = columns, rows = rows, changed = changed, id = id)
 		},
-		stream = [N](
-			statement : String,
-			values    : Array[Value],
-			take      : (#Answer) <- (..N) -> (),
-		) <- (fail : #Fail[SqlError]) {
-			stream_on(
-				handle,
-				statement,
-				values,
-				nothing,
-				(columns : Array[String], found : Array[Array[Value]]) {
-					take(#Answer(columns = columns, rows = found, changed = 0, id = 0))
-				},
-				(code : Int, message : String) { fail.raise(problem(code, message)) },
-			)
+		stream = [N](statement : String, values : Array[Value], take : (#Answer) <- (..N) -> ()) {
+			answer(stream_on(handle, statement, values, nothing, (columns : Array[String], rows : Array[Array[Value]]) {
+				take(#Answer(columns = columns, rows = rows, changed = 0, id = 0))
+			}))
 		},
-		script = (statements : String) <- (fail : #Fail[SqlError]) {
-			script_on(handle, statements, (code : Int, message : String) { fail.raise(problem(code, message)) })
-		},
-		works = (_ : Int) { #True() },
-		close = () { disconnect(handle) },
+		script = (statements : String) { answer(script_on(handle, statements)) },
+		works  = (_ : Int) { #True() },
+		close  = () { disconnect(handle) },
 	)
+}
+
+// What an operation has made. It fails with what a refusal means.
+answer = [A](result : Result[A, Refused]) <- (_ : #Fail[SqlError]) -> A {
+	result |> results.map_error(((code : Int, message : String)) -> SqlError { problem(code, message) }) |> results.or_raise()
 }
 
 nothing : Any = #Null()

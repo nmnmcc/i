@@ -374,12 +374,10 @@ private static MySqlSslMode Encryption(string mode) => mode.ToUpperInvariant() s
     _ => throw new FormatException(),
 };
 
-public static async ValueTask<R> Connect<R>(
-    string url, bool prepares, Func<object, ValueTask<R>> done, Func<string, ValueTask<R>> failed, [Need] Network network)
+// The connection, or why there is none.
+public static async ValueTask<Result<object, string>> Connect(string url, bool prepares, [Need] Network network)
 {
     MySqlConnection link = null;
-    Connection connection = null;
-    Refused refused = null;
     try
     {
         link = new MySqlConnection(Settings(url));
@@ -388,74 +386,55 @@ public static async ValueTask<R> Connect<R>(
             "set sql_mode = concat(@@sql_mode, ',ANSI_QUOTES,PIPES_AS_CONCAT,NO_BACKSLASH_ESCAPES,STRICT_ALL_TABLES'), "
                 + "time_zone = '+00:00', collation_connection = utf8mb4_bin; select @@innodb_rollback_on_timeout",
             link);
-        connection = new Connection(link, prepares, Convert.ToInt64(await command.ExecuteScalarAsync(Fiber.Cancellation)) != 0);
+        var undoes = Convert.ToInt64(await command.ExecuteScalarAsync(Fiber.Cancellation)) != 0;
+        return new Ok<object>(new Connection(link, prepares, undoes));
     }
     catch (Exception e) when (Refused.Covers(e))
     {
         if (link != null) await link.DisposeAsync();
-        refused = Refused.Of(e, true);
+        return new Error<string>(Refused.Of(e, true).Message);
     }
-    return refused == null ? await done(connection) : await failed(refused.Message);
 }
 
 public static ValueTask Disconnect(object connection) => ((Connection)connection).Close();
 
 public static ValueTask<bool> Works(object connection, long idle) => ((Connection)connection).Works(idle);
 
-// 'V' is a value of i in a cell, so a row reaches i without a copy.
-public static async ValueTask<R> RunOn<V, R>(
+// The columns, the rows, the number of rows that have changed, and the last identifier. 'V' is a value of i in a cell,
+// so a row reaches i without a copy.
+public static ValueTask<Result<(string[], ImmutableArray<ImmutableArray<V>>, long, long), (long, string)>> RunOn<V>(
+    object connection, string text, ImmutableArray<object> values, object nothing) =>
+    Attempt(connection, link => link.Run<V>(text, values, nothing));
+
+public static ValueTask<Result<ValueTuple, (long, string)>> StreamOn<V>(
     object connection,
     string text,
     ImmutableArray<object> values,
     object nothing,
-    Func<string[], ImmutableArray<ImmutableArray<V>>, long, long, ValueTask<R>> done,
-    Func<long, string, ValueTask<R>> failed)
+    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take) => Attempt<ValueTuple>(connection, async link =>
 {
-    var link = (Connection)connection;
-    (string[] Columns, ImmutableArray<ImmutableArray<V>> Rows, long Changed, long Id) answer;
-    try
-    {
-        answer = await link.Run<V>(text, values, nothing);
-    }
-    catch (Exception e) when (Refused.Covers(e))
-    {
-        var refused = link.Problem(e);
-        return await failed(refused.Number, refused.Message);
-    }
-    return await done(answer.Columns, answer.Rows, answer.Changed, answer.Id);
-}
+    await link.Stream(text, values, nothing, take);
+    return default;
+});
 
-public static async ValueTask StreamOn<V>(
-    object connection,
-    string text,
-    ImmutableArray<object> values,
-    object nothing,
-    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take,
-    Func<long, string, ValueTask> failed)
+public static ValueTask<Result<ValueTuple, (long, string)>> ScriptOn(object connection, string text) => Attempt<ValueTuple>(connection, async link =>
 {
-    var link = (Connection)connection;
-    try
-    {
-        await link.Stream(text, values, nothing, take);
-    }
-    catch (Exception e) when (Refused.Covers(e))
-    {
-        var refused = link.Problem(e);
-        await failed(refused.Number, refused.Message);
-    }
-}
+    await link.Script(text);
+    return default;
+});
 
-public static async ValueTask ScriptOn(object connection, string text, Func<long, string, ValueTask> failed)
+// What an operation makes, or the number and the message with which the server refuses it.
+private static async ValueTask<Result<T, (long, string)>> Attempt<T>(object connection, Func<Connection, ValueTask<T>> operation)
 {
     var link = (Connection)connection;
     try
     {
-        await link.Script(text);
+        return new Ok<T>(await operation(link));
     }
     catch (Exception e) when (Refused.Covers(e))
     {
         var refused = link.Problem(e);
-        await failed(refused.Number, refused.Message);
+        return new Error<(long, string)>((refused.Number, refused.Message));
     }
 }
 
@@ -473,10 +452,12 @@ open = [A, N](
 	prepared    : Bool = #True(),
 ) <- (network : #Network) -> A {
 	driver = sql.#Driver(
-		connect = () <- (fail : #Fail[SqlError]) -> sql.#Connection {
-			connect(url, prepared, connected, (message : String) -> sql.#Connection {
-				fail.raise(sql.#Unreachable(message = message))
-			}) <- (network)
+		connect = () -> sql.#Connection {
+			link = connect(url, prepared) <- (network)
+			link
+			|> results.map_error((message : String) -> SqlError { sql.#Unreachable(message = message) })
+			|> results.or_raise()
+			|> connected()
 		},
 		dialect = dialect,
 	)
@@ -485,40 +466,26 @@ open = [A, N](
 
 connected = (handle : Any) -> sql.#Connection {
 	sql.#Connection(
-		run = (statement : String, values : Array[sql.Value]) <- (fail : #Fail[SqlError]) -> sql.#Answer {
-			run_on(
-				handle,
-				statement,
-				values,
-				nothing,
-				(columns : Array[String], found : Array[Array[sql.Value]], changed : Int, id : Int) -> sql.#Answer {
-					sql.#Answer(columns = columns, rows = found, changed = changed, id = id)
-				},
-				(number : Int, message : String) -> sql.#Answer { fail.raise(problem(number, message)) },
-			)
+		run = (statement : String, values : Array[sql.Value]) -> sql.#Answer {
+			(columns, rows, changed, id) = answer(run_on[sql.Value](handle, statement, values, nothing))
+			sql.#Answer(columns = columns, rows = rows, changed = changed, id = id)
 		},
-		stream = [N](
-			statement : String,
-			values    : Array[sql.Value],
-			take      : (sql.#Answer) <- (..N) -> (),
-		) <- (fail : #Fail[SqlError]) {
-			stream_on(
-				handle,
-				statement,
-				values,
-				nothing,
-				(columns : Array[String], found : Array[Array[sql.Value]]) {
-					take(sql.#Answer(columns = columns, rows = found, changed = 0, id = 0))
-				},
-				(number : Int, message : String) { fail.raise(problem(number, message)) },
-			)
+		stream = [N](statement : String, values : Array[sql.Value], take : (sql.#Answer) <- (..N) -> ()) {
+			answer(stream_on(handle, statement, values, nothing, (columns : Array[String], rows : Array[Array[sql.Value]]) {
+				take(sql.#Answer(columns = columns, rows = rows, changed = 0, id = 0))
+			}))
 		},
-		script = (statements : String) <- (fail : #Fail[SqlError]) {
-			script_on(handle, statements, (number : Int, message : String) { fail.raise(problem(number, message)) })
-		},
-		works = (idle : Int) { works(handle, idle) },
-		close = () { disconnect(handle) },
+		script = (statements : String) { answer(script_on(handle, statements)) },
+		works  = (idle : Int) { works(handle, idle) },
+		close  = () { disconnect(handle) },
 	)
+}
+
+// What an operation has made. It fails with what a refusal means.
+answer = [A](result : Result[A, (Int, String)]) <- (_ : #Fail[SqlError]) -> A {
+	result
+	|> results.map_error(((number : Int, message : String)) -> SqlError { problem(number, message) })
+	|> results.or_raise()
 }
 
 nothing : Any = json.#Null()

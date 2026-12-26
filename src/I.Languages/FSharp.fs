@@ -15,11 +15,16 @@ open FSharp.Compiler.Tokenization
 open I.Compiler
 
 module private FSharpSource =
+    /// The namespaces and modules that a region opens.
+    let opens = RegularExpressions.Regex(@"(?m)^\s*open\s+([\w.]+)")
+
     let rec typeName (t: Type) : string =
         if t = typeof<Void> then "unit"
         elif t.IsArray then "(" + typeName (nonNull (t.GetElementType())) + ")[]"
         elif t.IsGenericType then
             let name = (nonNull t.FullName).Split('`')[0]
+            // F# writes 'Option' for the type that is 'FSharpOption' to others.
+            let name = if t.Assembly = typeof<list<int>>.Assembly then name.Replace(".FSharp.Core.FSharp", ".FSharp.Core.") else name
             let arguments = String.Join(", ", t.GetGenericArguments() |> Array.map typeName)
             $"global.{name}<{arguments}>"
         else "global." + (nonNull t.FullName).Replace('+', '.')
@@ -30,6 +35,9 @@ module private FSharpSource =
         let source = StringBuilder()
         let line (text: string) = source.Append(text).Append('\n') |> ignore
         line $"module {moduleName}"
+        // The types of i have no namespace, so they would hide 'Some' and other names of F#.
+        line "open FSharp.Core"
+        line "open FSharp.Collections"
         line "type Need = global.I.Runtime.NeedAttribute"
         let delegateType (i: ImportedFunction) =
             let types = [ for t in i.Parameters -> typeName (ForeignTypes.erased t) ]
@@ -81,6 +89,10 @@ type FSharp() =
 
         member _.Frameworks region = Host.frameworks region
 
+        member _.Spelling name = Names.camel name
+
+        member _.Unions = [ typedefof<option<_>>; typedefof<Result<_, _>> ]
+
         member this.Compile(region, imports, references) =
             let id = Host.identifier region imports references
             let moduleName = "Region" + id
@@ -100,6 +112,8 @@ type FSharp() =
                    yield "--noframework"
                    yield "--target:library"
                    yield "--optimize+"
+                   // A 'match' that leaves a value out would only fail when it gets that value.
+                   yield "--warnaserror+:25"
                    yield "--deterministic+"
                    yield "--nologo"
                    yield "-o:" + output
@@ -147,7 +161,9 @@ type FSharp() =
             | FSharpCheckFileAnswer.Aborted -> None
 
     interface ILanguageService with
-        member _.Types(region) =
+        member _.Types(region, isType) =
+            let opened = [ for found in FSharpSource.opens.Matches region.Text -> found.Groups[1].Value ]
+            let isOwn name = isType name && not (Interop.isOpened opened [ 0 .. 4 ] name)
             let tokenizer = FSharpSourceTokenizer([], Some "region.fs", None)
             let mutable state = FSharpTokenizerLexState.Initial
             [ for index, line in Array.indexed (region.Text.Split '\n') do
@@ -158,8 +174,9 @@ type FSharp() =
                       match tokens.ScanToken state with
                       | Some token, next ->
                           state <- next
-                          if token.TokenName = "IDENT" && previous <> "DOT" then
-                              yield line.Substring(token.LeftColumn, token.FullMatchedLength), region.Line + index, token.LeftColumn + 1
+                          let name = line.Substring(token.LeftColumn, token.FullMatchedLength)
+                          if token.TokenName = "IDENT" && previous <> "DOT" && isOwn name then
+                              yield name, region.Line + index, token.LeftColumn + 1
                           previous <- token.TokenName
                       | None, next ->
                           state <- next

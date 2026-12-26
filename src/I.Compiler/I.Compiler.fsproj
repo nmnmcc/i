@@ -8,11 +8,12 @@
     <Compile Include="Modules.fs" />
     <Compile Include="Language.fs" />
     <Compile Include="Format.fs" />
-    <Compile Include="Records.fs" />
+    <Compile Include="Structs.fs" />
     <Compile Include="Types.fs" />
     <Compile Include="Emptiness.fs" />
     <Compile Include="Algebra.fs" />
     <Compile Include="Interop.fs" />
+    <Compile Include="Signatures.fs" />
     <Compile Include="Check.fs" />
     <Compile Include="Emit.fs" />
     <Compile Include="Macro.fs" />

@@ -100,6 +100,9 @@ that go on where they stopped when the program starts again.
 - A macro that never ends stops the language server, because .NET cannot end a thread.
 - A region that calls a generic function of i with a struct of a nominal type, as in `I.First(new Point(1, 2), other)`,
   passes the struct itself. The function can return and compare it, but `show` writes only the name of the type.
+- A region cannot call a generic function of i whose parameters or result have a type parameter inside a nominal type or a
+  union, such as `(Option[A]) -> A`. It can define such a method itself.
+- A set with labels, such as `(x = Int)`, crosses to .NET only if its type has a name.
 - `i publish` fails on ARM64 for a program with a method that has more than 256 places where it waits, because of a
   defect of Native AOT in .NET 11. .NET 12 has the fix, and a backport to .NET 11 is
   [requested](https://github.com/dotnet/runtime/issues/139825).

@@ -6,6 +6,7 @@
 	(#Clock) = interop/callbacks,
 	interop/dotnet,
 	(#Machine, fits, here) = interop/machine,
+	shapes = (#Circle, #Square) = interop/shapes,
 )
 
 main = () {
@@ -25,6 +26,9 @@ main = () {
 	print(callbacks.page)
 	print(callbacks.pick())
 	print(callbacks.log() <- (#Clock(now = () { 9 })))
+
+	print(show((shapes.area(#Square(side = 1.5)), shapes.scaled(#Circle(radius = 1.0), 2.0))))
+	print(show((shapes.measure("2.5 cm"), shapes.measure("cm"), shapes.largest(arrays.of(1.0, 3.0)))))
 
 	machine = here()
 	print(show((machine.has_directory("."), fits(1) <- (machine))))

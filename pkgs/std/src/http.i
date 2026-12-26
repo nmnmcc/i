@@ -66,7 +66,7 @@
 	(#None, #Some, Option) = std/options,
 	(#Queue) = std/queues,
 	std/regex,
-	(#Error, #Ok) = std/results,
+	(#Error, #Ok, Result, or_raise) = std/results,
 	data = std/schema,
 	(ensure) = std/scopes,
 	(cell) = std/states,
@@ -136,11 +136,86 @@
 	fixed,
 )
 
+// What a message carries: a text, bytes, or a body in parts.
+Body = String | Bytes | #Stream
+
+// A body in parts. 'chunks' passes each part to its argument, in order, and returns after the last one with the trailers:
+// headers that come after the body, because they were not known before. 'whole' is all parts in one. 'parts' makes one.
+#Stream = (chunks = ((Bytes) -> ()) -> Array[(String, String)], whole = () -> Bytes)
+
+// 'url' is the whole address for a client, such as "https://example.com/users?page=2". Its scheme can be 'h2c' for a
+// server that speaks HTTP/2 without HTTPS. A header can occur more than once.
+#Request = (
+	method  = String,
+	url     = String,
+	headers = Array[(String, String)],
+	body    = Body,
+)
+
+// The body of a response can also turn the connection into a WebSocket, which 'websocket' says.
+#Response = (status = Int, headers = Array[(String, String)], body = Body | #Upgrade)
+
+#Upgrade = (serve = (#Socket) -> ())
+
+// A message of a WebSocket: a text or bytes.
+Message = String | Bytes
+
+// A WebSocket. 'send' sends a message, which is lost if the connection has closed. 'receive' waits for the next one, and
+// is '#None' when the connection has closed. 'close' closes it; returning from the function that received the socket does
+// that, too. It can say why: with a status, which is 1000 where nothing went wrong and from 4000 to 4999 for reasons of
+// your own, and with a text, of which the first 123 bytes arrive. 'closed' is what the other side said, if it has closed the connection.
+// 'is_open' says whether a message can still be sent, so that a function that only sends knows when to stop:
+//
+//     tick = (socket : http.#Socket, count : Int) {
+//         @if(socket.is_open(), {
+//             socket.send(show(count))
+//             time.sleep(time.seconds(1))
+//             tick(socket, count + 1)
+//         }, ())
+//     }
+#Socket = (
+	send    = (Message) -> (),
+	receive = () -> Option[Message],
+	is_open = () -> Bool,
+	close   = (status : Int = _, reason : String = _) -> (),
+	closed  = () -> Option[(Int, String)],
+)
+
+// No answer came: the name is not known, the connection was refused, or it was lost.
+#Unreachable = (url = String, message = String)
+
+// The address is not one that a request can be sent to.
+#InvalidUrl = (url = String)
+
+// The method, or a header, is not one that a request can have, so nothing has been sent.
+#InvalidRequest = (message = String)
+
+// An answer whose status is not a success.
+#Status = (status = Int, body = String)
+
+HttpError = #Unreachable | #InvalidUrl | #InvalidRequest
+
+// What answers requests: a server, or a test in place of one. Raising a response answers with it at once, from any
+// depth of calls.
+Handler = [N](#Request) <- (..N, #Fail[#Response]) -> #Response
+
+// What sends requests, which 'online' and 'fixed' provide.
+#Http = (
+	// Sends a request and waits for the whole response.
+	send = (#Request) <- (#Fail[HttpError]) -> #Response,
+	// Sends a request and passes the response to a function as soon as it starts to arrive, such as a large file or a
+	// stream of events. The body can be read only inside the function, whose result is that of the call.
+	receive = [A, N](#Request, (#Response) <- (..N) -> A) <- (..N, #Fail[HttpError]) -> A,
+	// Asks for a WebSocket with a request and passes it to a function. The connection closes when the function returns.
+	connect = [A, N](#Request, (#Socket) <- (..N) -> A) <- (..N, #Fail[HttpError]) -> A,
+)
+
 --- C# pure
 using System;
 using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -207,13 +282,13 @@ private static bool IsToken(string text) => text.Length > 0 && !text.AsSpan().Co
 // value of a header can be a secret, so it is not a part of the reason.
 public static string FlawOfMethod(string method) => IsToken(method) ? "" : $"'{method}' is not a method.";
 
-public static string FlawOfHeaders(string[] names, string[] values)
+public static string FlawOfHeaders(ImmutableArray<(string Name, string Value)> headers)
 {
-    foreach (var name in names)
+    foreach (var (name, _) in headers)
         if (!IsToken(name)) return $"'{name}' is not the name of a header.";
-    for (var i = 0; i < values.Length; i++)
-        if (values[i].Any(c => char.IsControl(c) && c != '\t'))
-            return $"The value of the header '{names[i]}' has a line break or another control character.";
+    foreach (var (name, value) in headers)
+        if (value.Any(c => char.IsControl(c) && c != '\t'))
+            return $"The value of the header '{name}' has a line break or another control character.";
     return "";
 }
 
@@ -227,11 +302,8 @@ public static string Location(string address)
     return result.ToString();
 }
 
-public static HttpContent TextContent(string text) => Content(Encoding.UTF8.GetBytes(text), "text/plain; charset=utf-8");
-
-public static HttpContent BytesContent(Bytes data) => Content(data.Memory, "application/octet-stream");
-
-public static HttpContent PartsContent(Func<Func<Bytes, ValueTask>, ValueTask> produce) => new Producer(produce);
+// What is sent: a text, bytes, or a function that writes the parts of a body to its argument and returns the trailers.
+public union Payload(string, Bytes, Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>>);
 
 private static HttpContent Content(ReadOnlyMemory<byte> data, string kind)
 {
@@ -242,19 +314,19 @@ private static HttpContent Content(ReadOnlyMemory<byte> data, string kind)
 
 private sealed class Producer : HttpContent
 {
-    private readonly Func<Func<Bytes, ValueTask>, ValueTask> produce;
+    private readonly Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>> produce;
 
-    // Runs when the last part has been sent, and holds what stopped 'produce'.
+    // Runs when the last part has been sent, and holds what stopped the function that writes them.
     public Action Sent = () => { };
     public ExceptionDispatchInfo Failure;
 
-    public Producer(Func<Func<Bytes, ValueTask>, ValueTask> produce)
+    public Producer(Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>> produce)
     {
         this.produce = produce;
         Headers.TryAddWithoutValidation("Content-Type", "application/octet-stream");
     }
 
-    // The client calls this on a thread of .NET, whose stack is not deep enough for 'produce'.
+    // The client calls this on a thread of .NET, whose stack is not deep enough for a function of i.
     protected override async Task SerializeToStreamAsync(
         Stream stream, TransportContext context, CancellationToken cancellation)
     {
@@ -301,8 +373,14 @@ private sealed class Producer : HttpContent
     }
 }
 
-private static HttpRequestMessage Build(string method, string url, string[] names, string[] values, HttpContent content)
+private static HttpRequestMessage Build(string method, string url, ImmutableArray<(string, string)> headers, Payload body)
 {
+    HttpContent content = body switch
+    {
+        string text => Content(Encoding.UTF8.GetBytes(text), "text/plain; charset=utf-8"),
+        Bytes data => Content(data.Memory, "application/octet-stream"),
+        Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>> parts => new Producer(parts),
+    };
     // Without HTTPS a server cannot say that it speaks HTTP/2, so the address does.
     var known = url.StartsWith("h2c://", StringComparison.OrdinalIgnoreCase);
     var request = new HttpRequestMessage(new HttpMethod(method), known ? "http://" + url[6..] : url)
@@ -314,12 +392,12 @@ private static HttpRequestMessage Build(string method, string url, string[] name
     content.Headers.ContentType = null;
     var empty = content.Headers.ContentLength == 0;
     if (!empty || method is "POST" or "PUT" or "PATCH") request.Content = content;
-    for (var i = 0; i < names.Length; i++)
-        if (!request.Headers.TryAddWithoutValidation(names[i], values[i]))
+    foreach (var (name, value) in headers)
+        if (!request.Headers.TryAddWithoutValidation(name, value))
         {
             // A header that is about the content.
             request.Content ??= content;
-            request.Content.Headers.TryAddWithoutValidation(names[i], values[i]);
+            request.Content.Headers.TryAddWithoutValidation(name, value);
         }
     // A body that says nothing about its content is what it was made of.
     if (!empty && request.Content is { Headers.ContentType: null } untyped) untyped.Headers.ContentType = kind;
@@ -348,33 +426,27 @@ private static async Task<HttpResponseMessage> Perform(
     return await Client(authority).SendAsync(request, completion, limit.Token);
 }
 
-// What kind of failure an exception is, or -1 if it is none of the request: 0 when no answer came, and 1 when the
-// request cannot be sent at all. A cancelled task abandons the request.
-private static (long Kind, string Reason) Explain(Exception e, CancellationToken cancellation) => e switch
+// Whether an exception is about the request, and the failure that it stands for: no answer came, or the request cannot be
+// sent at all. A cancelled task abandons the request.
+private static bool IsFailure(Exception exception, string url, CancellationToken cancellation, out HttpError error)
 {
-    UriFormatException or InvalidOperationException or NotSupportedException or ArgumentException or FormatException =>
-        (1, e.Message),
-    OperationCanceledException when !cancellation.IsCancellationRequested => (0, "The request took too long."),
-    HttpRequestException { InnerException: AuthenticationException cause } => (0, cause.Message),
-    HttpRequestException or IOException => (0, e.Message),
-    _ => (-1, ""),
-};
-
-private static (string[] Names, string[] Values) Fields(HttpResponseMessage response) =>
-    Flat(response.Headers.Concat(response.Content.Headers));
-
-private static (string[] Names, string[] Values) Flat(IEnumerable<KeyValuePair<string, IEnumerable<string>>> headers)
-{
-    var names = new List<string>();
-    var values = new List<string>();
-    foreach (var header in headers)
-        foreach (var value in header.Value)
-        {
-            names.Add(header.Key);
-            values.Add(value);
-        }
-    return (names.ToArray(), values.ToArray());
+    HttpError? found = exception switch
+    {
+        UriFormatException or InvalidOperationException or NotSupportedException or ArgumentException or FormatException =>
+            new InvalidUrl(url),
+        OperationCanceledException when !cancellation.IsCancellationRequested =>
+            new Unreachable(url, "The request took too long."),
+        HttpRequestException { InnerException: AuthenticationException cause } => new Unreachable(url, cause.Message),
+        WebSocketException => new Unreachable(url, exception.InnerException?.Message ?? exception.Message),
+        HttpRequestException or IOException => new Unreachable(url, exception.Message),
+        _ => null,
+    };
+    error = found.GetValueOrDefault();
+    return found.HasValue;
 }
+
+private static ImmutableArray<(string, string)> Flat(IEnumerable<KeyValuePair<string, IEnumerable<string>>> headers) =>
+    [.. from header in headers from value in header.Value select (header.Key, value)];
 
 // Whether .NET can read a text of this content type. It takes one that names no encoding for UTF-8.
 private static bool IsReadable(HttpContent content)
@@ -392,104 +464,93 @@ private static bool IsReadable(HttpContent content)
     }
 }
 
-// Sends a request and waits for the whole answer.
-public static async ValueTask<R> Exchange<R>(
+// Sends a request and waits for the whole answer: its status, its headers, and its body.
+public static async ValueTask<Result<(long, ImmutableArray<(string, string)>, Body), HttpError>> Exchange(
     string authority,
     string method,
     string url,
-    string[] names,
-    string[] values,
-    HttpContent content,
+    ImmutableArray<(string, string)> headers,
+    Payload payload,
     Func<string, ValueTask<bool>> textual,
-    Func<long, string[], string[], string, ValueTask<R>> answeredText,
-    Func<long, string[], string[], Bytes, ValueTask<R>> answeredBytes,
-    Func<long, string, ValueTask<R>> failed,
     [Need] Network network)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-    long status = 0;
-    string text = null;
-    byte[] data = null;
-    (string[] Names, string[] Values) fields = default;
-    (long Kind, string Reason) refused = (-1, "");
     try
     {
-        using var request = Build(method, url, names, values, content);
+        using var request = Build(method, url, headers, payload);
         using var response = await Perform(authority, request, HttpCompletionOption.ResponseContentRead, limit);
-        status = (long)response.StatusCode;
         var received = await response.Content.ReadAsByteArrayAsync(limit.Token);
-        if (received.Length == 0
-            || await textual(response.Content.Headers.ContentType?.ToString() ?? "") && IsReadable(response.Content))
-            text = await response.Content.ReadAsStringAsync(limit.Token);
-        else
-            data = received;
-        fields = Fields(response);
+        var isText = received.Length == 0
+            || await textual(response.Content.Headers.ContentType?.ToString() ?? "") && IsReadable(response.Content);
+        Body body = isText ? await response.Content.ReadAsStringAsync(limit.Token) : Bytes.Own(received);
+        var given = Flat(response.Headers.Concat(response.Content.Headers));
+        return new Ok<(long, ImmutableArray<(string, string)>, Body)>(((long)response.StatusCode, given, body));
     }
-    catch (Exception e) when (Explain(e, cancellation).Kind >= 0)
+    catch (Exception e) when (IsFailure(e, url, cancellation, out var error))
     {
-        refused = Explain(e, cancellation);
+        return new Error<HttpError>(error);
     }
-    if (refused.Kind >= 0) return await failed(refused.Kind, refused.Reason);
-    return data == null
-        ? await answeredText(status, fields.Names, fields.Values, text)
-        : await answeredBytes(status, fields.Names, fields.Values, Bytes.Own(data));
 }
 
-// Sends a request and calls 'answered' when the answer starts to arrive, while the connection is open.
-public static async ValueTask<R> Open<R>(
+// Sends a request and calls 'answered' when the answer starts to arrive, while the connection is open. It receives the
+// status, the headers, the body, and what tells the trailers.
+public static async ValueTask<Result<R, HttpError>> Open<R>(
     string authority,
     string method,
     string url,
-    string[] names,
-    string[] values,
-    HttpContent content,
-    Func<long, string[], string[], Stream, Func<string[]>, Func<string[]>, ValueTask<R>> answered,
-    Func<long, string, ValueTask<R>> failed,
+    ImmutableArray<(string, string)> headers,
+    Payload payload,
+    Func<long, ImmutableArray<(string, string)>, Stream, Func<ImmutableArray<(string, string)>>, ValueTask<R>> answered,
     [Need] Network network)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-    HttpResponseMessage response = null;
-    Stream source = null;
-    (long Kind, string Reason) refused = (-1, "");
+    HttpResponseMessage response;
+    Stream source;
     try
     {
-        using var request = Build(method, url, names, values, content);
+        using var request = Build(method, url, headers, payload);
         response = await Perform(authority, request, HttpCompletionOption.ResponseHeadersRead, limit);
         // A body that goes on for hours, such as a stream of events, is not late.
         limit.CancelAfter(System.Threading.Timeout.InfiniteTimeSpan);
         source = await response.Content.ReadAsStreamAsync(limit.Token);
     }
-    catch (Exception e) when (Explain(e, cancellation).Kind >= 0)
+    catch (Exception e) when (IsFailure(e, url, cancellation, out var error))
     {
-        refused = Explain(e, cancellation);
+        return new Error<HttpError>(error);
     }
-    if (refused.Kind >= 0) return await failed(refused.Kind, refused.Reason);
     using (response)
     using (source)
     {
-        var fields = Fields(response);
-        // They are known when the body has been read to its end.
-        var trailers = new Lazy<(string[] Names, string[] Values)>(() => Flat(response.TrailingHeaders));
-        return await answered((long)response.StatusCode, fields.Names, fields.Values, source,
-            () => trailers.Value.Names, () => trailers.Value.Values);
+        // The trailers are known when the body has been read to its end.
+        return new Ok<R>(await answered(
+            (long)response.StatusCode,
+            Flat(response.Headers.Concat(response.Content.Headers)),
+            source,
+            () => Flat(response.TrailingHeaders)));
     }
 }
 
 // ---- What arrives ----
 
-// Calls 'made' with the two ways to read a body that has not arrived yet. 'lost' says that it cannot be read further,
-// and 'oversized' that it is longer than 'limit' and was asked for whole. Neither returns.
-public static ValueTask<R> Incoming<R>(
+// The two ways to read a body that has not arrived yet: in parts, which returns the trailers, and whole. 'lost' says that it
+// cannot be read further, and 'oversized' that it is longer than 'limit' and was asked for whole. Neither returns.
+public static (Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>>, Func<ValueTask<Bytes>>) Incoming(
     Stream source,
     long limit,
     Func<string, ValueTask> lost,
     Func<ValueTask> oversized,
-    Func<Func<Func<Bytes, ValueTask>, ValueTask>, Func<ValueTask<Bytes>>, ValueTask<R>> made)
+    Func<ImmutableArray<(string, string)>> trailers)
 {
     var body = new Arriving(source, limit, lost, oversized);
-    return made(body.Each, body.Whole);
+    return (
+        async emit =>
+        {
+            await body.Each(emit);
+            return trailers();
+        },
+        body.Whole);
 }
 
 // It is read in parts once, or whole any number of times.
@@ -573,23 +634,24 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
 
 // ---- WebSockets ----
 
-// Calls 'made' with the ways to use a connection: send a text, send bytes, receive the next message, ask whether it is
-// open, close it, and ask what the other side said when it closed it, whose status is 0 until then.
-public static ValueTask<R> Wrap<R>(
-    WebSocket socket,
-    long limit,
-    Func<Func<string, ValueTask>, Func<Bytes, ValueTask>, Func<Func<string, ValueTask>, Func<Bytes, ValueTask>, ValueTask>,
-        Func<bool>, Func<long, string, ValueTask>, Func<long>, Func<string>, ValueTask<R>> made)
+// The ways to use a connection: send a message, receive the next one, ask whether it is open, close it, and ask what the
+// other side said when it closed it.
+public static (
+    Func<Message, ValueTask>,
+    Func<ValueTask<Option<Message>>>,
+    Func<bool>,
+    Func<long, string, ValueTask>,
+    Func<Option<(long, string)>>) Wrap(WebSocket socket, long limit)
 {
     var link = new Link(socket, limit);
-    return made(
-        text => link.Send(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text),
-        data => link.Send(data.Memory, WebSocketMessageType.Binary),
+    return (
+        link.Send,
         link.Receive,
         () => socket.State == WebSocketState.Open,
         link.Close,
-        () => (long)(socket.CloseStatus ?? 0),
-        () => socket.CloseStatusDescription ?? "");
+        () => socket.CloseStatus is { } status
+            ? new Some<(long, string)>(((long)status, socket.CloseStatusDescription ?? ""))
+            : new None());
 }
 
 // The beginning of a reason that has room in the message that closes a connection.
@@ -624,8 +686,13 @@ private sealed class Link
 
     // A message that has begun is sent as a whole, because .NET ends the connection, which other tasks use as well, when it
     // cannot finish one. A task that is cancelled meanwhile does not wait for that.
-    public async ValueTask Send(ReadOnlyMemory<byte> data, WebSocketMessageType kind)
+    public async ValueTask Send(Message message)
     {
+        var (data, kind) = message switch
+        {
+            string text => (Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text),
+            Bytes bytes => (bytes.Memory, WebSocketMessageType.Binary),
+        };
         await sending.Take();
         await Finish(data, kind).WaitAsync(global::I.Runtime.Fiber.Cancellation);
     }
@@ -647,22 +714,21 @@ private sealed class Link
         }
     }
 
-    // Calls 'text' or 'data' with the next message, or neither if the connection has closed. A wait that is cancelled
-    // loses nothing: the message is the next one that is received.
-    public async ValueTask Receive(Func<string, ValueTask> text, Func<Bytes, ValueTask> data)
+    // The next message, unless the connection has closed. A wait that is cancelled loses nothing: the message is the next
+    // one that is received.
+    public async ValueTask<Option<Message>> Receive()
     {
-        var message = default((WebSocketMessageType Kind, byte[] Content));
         try
         {
             // The message goes to the task that has waited longest.
-            message = await arrived.Reader.ReadAsync(global::I.Runtime.Fiber.Cancellation);
+            var (kind, content) = await arrived.Reader.ReadAsync(global::I.Runtime.Fiber.Cancellation);
+            return new Some<Message>(
+                kind == WebSocketMessageType.Text ? Encoding.UTF8.GetString(content) : Bytes.Own(content));
         }
         catch (ChannelClosedException)
         {
-            return;
+            return new None();
         }
-        if (message.Kind == WebSocketMessageType.Text) await text(Encoding.UTF8.GetString(message.Content));
-        else await data(Bytes.Own(message.Content));
     }
 
     // Says that nothing more will be sent, and waits a moment for the other side to say the same. What arrives until
@@ -733,25 +799,22 @@ private sealed class Link
 }
 
 // Connects, calls 'connected' with the connection, and closes it afterwards.
-public static async ValueTask<R> Dial<R>(
+public static async ValueTask<Result<R, HttpError>> Dial<R>(
     string authority,
     string url,
-    string[] names,
-    string[] values,
+    ImmutableArray<(string, string)> headers,
     Func<WebSocket, ValueTask<R>> connected,
-    Func<long, string, ValueTask<R>> failed,
     [Need] Network network)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
     using var socket = new ClientWebSocket();
-    (long Kind, string Reason) refused = (-1, "");
     try
     {
         // A header that occurs more than once is the same as one with all the values.
-        foreach (var header in names.Zip(values).GroupBy(header => header.First, StringComparer.OrdinalIgnoreCase))
+        foreach (var header in headers.GroupBy(header => header.Item1, header => header.Item2, StringComparer.OrdinalIgnoreCase))
         {
-            var value = string.Join(", ", header.Select(entry => entry.Second));
+            var value = string.Join(", ", header);
             // .NET compares the protocols with the one that the server chooses, so it has to know them.
             if (header.Key.Equals("Sec-WebSocket-Protocol", StringComparison.OrdinalIgnoreCase))
                 foreach (var protocol in value.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
@@ -773,15 +836,11 @@ public static async ValueTask<R> Dial<R>(
         limit.CancelAfter(Patience);
         await socket.ConnectAsync(new Uri(address), Client(authority), limit.Token);
     }
-    catch (WebSocketException e)
+    catch (Exception e) when (IsFailure(e, url, cancellation, out var error))
     {
-        refused = (0, e.InnerException?.Message ?? e.Message);
+        return new Error<HttpError>(error);
     }
-    catch (Exception e) when (Explain(e, cancellation).Kind >= 0)
-    {
-        refused = Explain(e, cancellation);
-    }
-    return refused.Kind >= 0 ? await failed(refused.Kind, refused.Reason) : await connected(socket);
+    return new Ok<R>(await connected(socket));
 }
 
 // ---- Lines and events ----
@@ -867,80 +926,6 @@ public static async ValueTask ReadEvents(
 }
 
 --- i
-
-// What a message carries: a text, bytes, or a body in parts.
-Body = String | Bytes | #Stream
-
-// A body in parts. 'chunks' passes each part to its argument, in order, and returns after the last one with the trailers:
-// headers that come after the body, because they were not known before. 'whole' is all parts in one. 'parts' makes one.
-#Stream = (chunks = ((Bytes) -> ()) -> Array[(String, String)], whole = () -> Bytes)
-
-// 'url' is the whole address for a client, such as "https://example.com/users?page=2". Its scheme can be 'h2c' for a
-// server that speaks HTTP/2 without HTTPS. A header can occur more than once.
-#Request = (
-	method  = String,
-	url     = String,
-	headers = Array[(String, String)],
-	body    = Body,
-)
-
-// The body of a response can also turn the connection into a WebSocket, which 'websocket' says.
-#Response = (status = Int, headers = Array[(String, String)], body = Body | #Upgrade)
-
-#Upgrade = (serve = (#Socket) -> ())
-
-// A message of a WebSocket: a text or bytes.
-Message = String | Bytes
-
-// A WebSocket. 'send' sends a message, which is lost if the connection has closed. 'receive' waits for the next one, and
-// is '#None' when the connection has closed. 'close' closes it; returning from the function that received the socket does
-// that, too. It can say why: with a status, which is 1000 where nothing went wrong and from 4000 to 4999 for reasons of
-// your own, and with a text, of which the first 123 bytes arrive. 'closed' is what the other side said, if it has closed the connection.
-// 'is_open' says whether a message can still be sent, so that a function that only sends knows when to stop:
-//
-//     tick = (socket : http.#Socket, count : Int) {
-//         @if(socket.is_open(), {
-//             socket.send(show(count))
-//             time.sleep(time.seconds(1))
-//             tick(socket, count + 1)
-//         }, ())
-//     }
-#Socket = (
-	send    = (Message) -> (),
-	receive = () -> Option[Message],
-	is_open = () -> Bool,
-	close   = (status : Int = _, reason : String = _) -> (),
-	closed  = () -> Option[(Int, String)],
-)
-
-// No answer came: the name is not known, the connection was refused, or it was lost.
-#Unreachable = (url = String, message = String)
-
-// The address is not one that a request can be sent to.
-#InvalidUrl = (url = String)
-
-// The method, or a header, is not one that a request can have, so nothing has been sent.
-#InvalidRequest = (message = String)
-
-// An answer whose status is not a success.
-#Status = (status = Int, body = String)
-
-HttpError = #Unreachable | #InvalidUrl | #InvalidRequest
-
-// What answers requests: a server, or a test in place of one. Raising a response answers with it at once, from any
-// depth of calls.
-Handler = [N](#Request) <- (..N, #Fail[#Response]) -> #Response
-
-// What sends requests, which 'online' and 'fixed' provide.
-#Http = (
-	// Sends a request and waits for the whole response.
-	send = (#Request) <- (#Fail[HttpError]) -> #Response,
-	// Sends a request and passes the response to a function as soon as it starts to arrive, such as a large file or a
-	// stream of events. The body can be read only inside the function, whose result is that of the call.
-	receive = [A, N](#Request, (#Response) <- (..N) -> A) <- (..N, #Fail[HttpError]) -> A,
-	// Asks for a WebSocket with a request and passes it to a function. The connection closes when the function returns.
-	connect = [A, N](#Request, (#Socket) <- (..N) -> A) <- (..N, #Fail[HttpError]) -> A,
-)
 
 // A client that sends every request of 'client' as 'change' makes it, such as with a header that authorizes it:
 //
@@ -1044,30 +1029,14 @@ each_message = [N](socket : #Socket, consume : (Message) <- (..N) -> ()) -> () {
 
 // The WebSocket of .NET as one of i. A message of more than 'limit' bytes closes the connection.
 linked = (socket : System.Net.WebSockets.WebSocket, limit : Int) -> #Socket {
-	wrap(socket, limit, (
-		send_text  : (String) -> (),
-		send_bytes : (Bytes) -> (),
-		next       : ((String) -> (), (Bytes) -> ()) -> (),
-		is_open    : () -> Bool,
-		close      : (Int, String) -> (),
-		status     : () -> Int,
-		reason     : () -> String,
-	) -> #Socket {
-		#Socket(
-			send = (message : Message) {
-				message |> (text : String) { send_text(text) } & (data : Bytes) { send_bytes(data) }
-			},
-			receive = () -> Option[Message] {
-				cell(#None(), (read : () -> Option[Message], write : (Option[Message]) -> (), _ : ((Option[Message]) -> Option[Message]) -> Option[Message]) -> Option[Message] {
-					next((text : String) { write(#Some(text)) }, (data : Bytes) { write(#Some(data)) })
-					read()
-				})
-			},
-			is_open = is_open,
-			close   = (status : Int = 1000, reason : String = "") { close(allowed(status), brief(reason)) },
-			closed  = () -> Option[(Int, String)] { @if(status() == 0, #None(), #Some((status(), reason()))) },
-		)
-	})
+	(send, receive, is_open, close, closed) = wrap(socket, limit)
+	#Socket(
+		send    = send,
+		receive = receive,
+		is_open = is_open,
+		close   = (status : Int = 1000, reason : String = "") { close(allowed(status), brief(reason)) },
+		closed  = closed,
+	)
 }
 
 // ---- Bodies in parts ----
@@ -1082,7 +1051,7 @@ parts = [N](producer : ((String | Bytes) -> ()) <- (..N) -> () | Array[(String, 
 		held((part : String | Bytes) { emit(bytes_of(part)) })
 		|> (()) { arrays.of() }
 		 & (trailers : Array[(String, String)]) {
-			flaw = flaw_of_headers(names_of(trailers), values_of(trailers))
+			flaw = flaw_of_headers(trailers)
 			@if(flaw == "", trailers, panic("http: " <> flaw))
 		 }
 	}
@@ -1100,23 +1069,17 @@ made_of = (chunks : ((Bytes) -> ()) -> Array[(String, String)]) -> #Stream {
 }
 
 // The body that a stream of .NET holds, which is read when it is asked for. 'lost' says that it cannot be read further,
-// and 'oversized' that it was asked for whole and is longer than 'limit'. Neither returns. 'names' and 'values' are the
-// trailers, once the body has been read.
+// and 'oversized' that it was asked for whole and is longer than 'limit'. Neither returns. 'trailers' gives the headers that
+// came after the body, once it has been read.
 arriving = (
 	source    : System.IO.Stream,
 	limit     : Int,
 	lost      : (String) -> (),
 	oversized : () -> (),
-	names     : () -> Array[String],
-	values    : () -> Array[String],
+	trailers  : () -> Array[(String, String)],
 ) -> #Stream {
-	incoming(source, limit, lost, oversized, (each : ((Bytes) -> ()) -> (), whole : () -> Bytes) -> #Stream {
-		chunks = (emit : (Bytes) -> ()) -> Array[(String, String)] {
-			each(emit)
-			arrays.zip(names(), values())
-		}
-		#Stream(chunks = chunks, whole = whole)
-	})
+	(chunks, whole) = incoming(source, limit, lost, oversized, trailers)
+	#Stream(chunks = chunks, whole = whole)
 }
 
 // Calls 'consume' with each part of the body of a request or a response as it comes. A text or bytes are one part.
@@ -1352,7 +1315,7 @@ verified = (response : #Response) -> #Response {
 		 & (_) { response.status >= 200 && response.status < 600 }
 	flaw = @if(
 		valid,
-		flaw_of_headers(names_of(response.headers), values_of(response.headers)),
+		flaw_of_headers(response.headers),
 		show(response.status) <> " is not the status of a response.",
 	)
 	@if(flaw == "", response, panic("http: " <> flaw))
@@ -1361,7 +1324,7 @@ verified = (response : #Response) -> #Response {
 // The request, if it can be sent.
 sendable = (message : #Request) <- (fail : #Fail[HttpError]) -> #Request {
 	flaw = flaw_of_method(message.method)
-		|> ("") { flaw_of_headers(names_of(message.headers), values_of(message.headers)) }
+		|> ("") { flaw_of_headers(message.headers) }
 		 & (found) { found }
 	@if(flaw == "", with_body(message, without_trailers(message.body)), fail.raise(#InvalidRequest(message = flaw)))
 }
@@ -1439,92 +1402,38 @@ decoded_form = (part : String) -> String { decoded(strings.replace(part, "+", " 
 // trusts those in place of the authorities of the system.
 online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (network : #Network) -> A {
 	body() <- (#Http(
-		send = (given : #Request) <- (fail : #Fail[HttpError]) -> #Response {
+		send = (given : #Request) -> #Response {
 			message = sendable(given)
-			answered = (status : Int, found : Array[String], given : Array[String], content : Body) -> #Response {
-				#Response(status = status, headers = arrays.zip(found, given), body = content)
-			}
-			exchange(
-				authority,
-				message.method,
-				message.url,
-				names_of(message.headers),
-				values_of(message.headers),
-				content_of(message.body),
-				(kind : String) -> Bool { is_textual(kind) },
-				(status : Int, found : Array[String], given : Array[String], content : String) -> #Response {
-					answered(status, found, given, content)
-				},
-				(status : Int, found : Array[String], given : Array[String], content : Bytes) -> #Response {
-					answered(status, found, given, content)
-				},
-				(kind : Int, reason : String) -> #Response { fail.raise(problem(message.url, kind, reason)) },
-			) <- (network)
+			answer = exchange(authority, message.method, message.url, message.headers, payload_of(message.body), (kind : String) -> Bool { is_textual(kind) }) <- (network)
+			(status, headers, content) = or_raise(answer)
+			#Response(status = status, headers = headers, body = content)
 		},
 		receive = [A, N](given : #Request, consume : (#Response) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
 			message = sendable(given)
-			open(
-				authority,
-				message.method,
-				message.url,
-				names_of(message.headers),
-				values_of(message.headers),
-				content_of(message.body),
-				(
-					status : Int,
-					found  : Array[String],
-					given  : Array[String],
-					source : System.IO.Stream,
-					names  : () -> Array[String],
-					values : () -> Array[String],
-				) -> A {
-					broken = (reason : String) { fail.raise(problem(message.url, 0, reason)) }
-					content = arriving(source, 9223372036854775807, broken, () { () }, names, values)
-					consume(#Response(status = status, headers = arrays.zip(found, given), body = content))
-				},
-				(kind : Int, reason : String) -> A { fail.raise(problem(message.url, kind, reason)) },
-			) <- (network)
+			broken = (reason : String) { fail.raise(#Unreachable(url = message.url, message = reason)) }
+			result = open(authority, message.method, message.url, message.headers, payload_of(message.body), (
+				status   : Int,
+				headers  : Array[(String, String)],
+				source   : System.IO.Stream,
+				trailers : () -> Array[(String, String)],
+			) -> A {
+				content = arriving(source, 9223372036854775807, broken, () { () }, trailers)
+				consume(#Response(status = status, headers = headers, body = content))
+			}) <- (network)
+			or_raise(result)
 		},
-		connect = [A, N](given : #Request, talk : (#Socket) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
+		connect = [A, N](given : #Request, talk : (#Socket) <- (..N) -> A) -> A {
 			message = sendable(given)
-			dial(
-				authority,
-				message.url,
-				names_of(message.headers),
-				values_of(message.headers),
-				(raw : System.Net.WebSockets.WebSocket) -> A {
-					socket = linked(raw, 9223372036854775807)
-					ensure(() { talk(socket) }, socket.close)
-				},
-				(kind : Int, reason : String) -> A { fail.raise(problem(message.url, kind, reason)) },
-			) <- (network)
+			result = dial(authority, message.url, message.headers, (raw : System.Net.WebSockets.WebSocket) -> A {
+				socket = linked(raw, 9223372036854775807)
+				ensure(() { talk(socket) }, socket.close)
+			}) <- (network)
+			or_raise(result)
 		},
 	))
 }
 
-names_of = (headers : Array[(String, String)]) -> Array[String] {
-	arrays.map(headers, (header : (String, String)) -> String { header.0 })
-}
-
-values_of = (headers : Array[(String, String)]) -> Array[String] {
-	arrays.map(headers, (header : (String, String)) -> String { header.1 })
-}
-
-content_of =
-	  (text : String) { text_content(text) }
-	& (data : Bytes) { bytes_content(data) }
-	& (stream : #Stream) {
-		parts_content((write : (Bytes) -> ()) {
-			_ = stream.chunks(write)
-			()
-		})
-	}
-
-problem = (url : String, kind : Int, reason : String) -> HttpError {
-	kind
-	|> (0) { #Unreachable(url = url, message = reason) }
-	 & (_) { #InvalidUrl(url = url) }
-}
+payload_of = (stream : #Stream) { stream.chunks } & (whole : String | Bytes) { whole }
 
 // Runs 'body' with a client whose requests 'handler' answers, without a network. What each side receives is what it
 // would over a network: the handler gets a body in parts, 'send' gives a text or bytes, and the answer to a request with

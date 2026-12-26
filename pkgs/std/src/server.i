@@ -35,6 +35,7 @@
 	(#Network) = std/host,
 	(#Request, Handler) = std/http,
 	(#Log) = std/log,
+	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	(#Duration) = std/time,
 )
@@ -48,6 +49,7 @@
 using System;
 using System.Buffers;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.IO;
 using System.IO.Pipelines;
 using System.Linq;
@@ -72,7 +74,12 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using I.Runtime;
 
-// Serves requests with 'answerText' or 'answerBytes' while 'body' runs, which receives the address.
+// What is sent: a text, bytes, or a function that writes the parts of a body to its argument and returns the trailers.
+public union Payload(string, Bytes, Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>>);
+
+// Serves requests with what 'answer' makes while 'body' runs, which receives the address. 'answer' receives the method,
+// the address, the headers, whether there is a body, the body, and what says that it is lost or too large. If the connection
+// becomes a WebSocket, the last part of the answer talks over it.
 public static async ValueTask<R> Serving<R>(
     string host,
     long port,
@@ -81,12 +88,7 @@ public static async ValueTask<R> Serving<R>(
     long concurrency,
     long connections,
     long quiet,
-    Func<string, string, string[], string[], bool, Stream, Action<string>, Action,
-        Action<long, string[], string[], string>,
-        Action<long, string[], string[], Bytes>,
-        Action<long, string[], string[], Func<Func<Bytes, ValueTask>, Action<string[], string[]>, ValueTask>>,
-        Action<long, string[], string[], Func<WebSocket, ValueTask>>,
-        ValueTask> answer,
+    Func<string, string, ImmutableArray<(string, string)>, bool, Stream, Action<string>, Action, ValueTask<(long, ImmutableArray<(string, string)>, Payload, Option<Func<WebSocket, ValueTask>>)>> answer,
     Func<string, ValueTask<R>> body,
     [Need] Network network)
 {
@@ -156,21 +158,15 @@ public static async ValueTask<R> Serving<R>(
 }
 
 private sealed record Handler(
-    Func<string, string, string[], string[], bool, Stream, Action<string>, Action,
-        Action<long, string[], string[], string>,
-        Action<long, string[], string[], Bytes>,
-        Action<long, string[], string[], Func<Func<Bytes, ValueTask>, Action<string[], string[]>, ValueTask>>,
-        Action<long, string[], string[], Func<WebSocket, ValueTask>>,
-        ValueTask> Answer);
+    Func<string, string, ImmutableArray<(string, string)>, bool, Stream, Action<string>, Action, ValueTask<(long, ImmutableArray<(string, string)>, Payload, Option<Func<WebSocket, ValueTask>>)>> Answer);
 
-// What a handler answers: a body, a function that writes it in parts, or a function that talks over a WebSocket.
+// What is sent: a body, a function that writes it in parts and returns the trailers, or one that talks over a WebSocket.
 private readonly record struct Answered(
     long Status,
-    string[] Names,
-    string[] Values,
+    ImmutableArray<(string Name, string Value)> Headers,
     ReadOnlyMemory<byte> Body,
     string Kind,
-    Func<Func<Bytes, ValueTask>, Action<string[], string[]>, ValueTask> Parts = null,
+    Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>> Parts = null,
     Func<WebSocket, ValueTask> Talk = null);
 
 // The request cannot be read further, or its body is longer than the handler may take whole. Both leave the handler as
@@ -297,14 +293,10 @@ private static async Task Respond(
     var address = target.StartsWith('/') ? $"{request.Scheme}://{request.Host}{target}"
         : target.Contains("://", StringComparison.Ordinal) ? target
         : $"{request.Scheme}://{request.Host}/{target}";
-    var names = new List<string>();
-    var values = new List<string>();
+    var headers = ImmutableArray.CreateBuilder<(string, string)>(request.Headers.Count);
     foreach (var header in request.Headers)
         foreach (var value in header.Value)
-        {
-            names.Add(header.Key);
-            values.Add(value ?? "");
-        }
+            headers.Add((header.Key, value ?? ""));
     var arrives = context.Features.Get<IHttpRequestBodyDetectionFeature>()?.CanHaveBody ?? false;
     Answered response = default;
     using var wanted = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted, stopping);
@@ -322,20 +314,22 @@ private static async Task Respond(
     CancellationTokenRegistration gone = default;
     async Task Work()
     {
-        await handler.Answer(
+        var (status, sent, payload, talk) = await handler.Answer(
             request.Method,
             address,
-            names.ToArray(),
-            values.ToArray(),
+            headers.DrainToImmutable(),
             arrives,
             arrives ? request.Body : Stream.Null,
             _ => throw new Lost(),
-            () => throw new TooLarge(),
-            (status, n, v, body) =>
-                response = new(status, n, v, Encoding.UTF8.GetBytes(body), "text/plain; charset=utf-8"),
-            (status, n, v, body) => response = new(status, n, v, body.Memory, "application/octet-stream"),
-            (status, n, v, parts) => response = new(status, n, v, default, "application/octet-stream", parts),
-            (status, n, v, talk) => response = new(status, n, v, default, "", Talk: talk));
+            () => throw new TooLarge());
+        response = payload switch
+        {
+            _ when talk is Some<Func<WebSocket, ValueTask>>(var serve) => new(status, sent, default, "", Talk: serve),
+            string text => new(status, sent, Encoding.UTF8.GetBytes(text), "text/plain; charset=utf-8"),
+            Bytes data => new(status, sent, data.Memory, "application/octet-stream"),
+            Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>> parts =>
+                new(status, sent, default, "application/octet-stream", parts),
+        };
         if (response.Parts == null && response.Talk == null) return;
         // An answer that stays open gives its place to a request whose answer is still to be computed. It holds no
         // thread while it waits, so only the number of connections bounds how many there are.
@@ -398,11 +392,9 @@ private static async Task<Answered> Accept(
 {
     if (!context.WebSockets.IsWebSocketRequest) return Plain(context.Response, 426, "Upgrade Required");
     string protocol = null;
-    for (var i = 0; i < response.Names.Length; i++)
-        if (response.Names[i].Equals("Sec-WebSocket-Protocol", StringComparison.OrdinalIgnoreCase))
-            protocol = response.Values[i];
-        else
-            context.Response.Headers.Append(response.Names[i], response.Values[i]);
+    foreach (var (name, value) in response.Headers)
+        if (name.Equals("Sec-WebSocket-Protocol", StringComparison.OrdinalIgnoreCase)) protocol = value;
+        else context.Response.Headers.Append(name, value);
     using var socket = await context.WebSockets.AcceptWebSocketAsync(protocol);
     gone.Dispose();
     try
@@ -433,7 +425,7 @@ private static async Task<Answered> Accept(
 private static Answered Plain(HttpResponse target, int status, string text)
 {
     target.Headers.Clear();
-    var response = new Answered(status, [], [], Encoding.UTF8.GetBytes(text), "text/plain; charset=utf-8");
+    var response = new Answered(status, [], Encoding.UTF8.GetBytes(text), "text/plain; charset=utf-8");
     Prepare(target, response);
     return response;
 }
@@ -449,7 +441,7 @@ private static async Task Flow(
     await target.StartAsync(cancellation);
     // While both sides send, the client may be waiting for something before it sends the rest.
     if (context.Features.Get<IHttpMinRequestBodyDataRateFeature>() is { } rate) rate.MinDataRate = null;
-    string[] names = [], values = [];
+    ImmutableArray<(string Name, string Value)> trailers;
     // Tasks of the function can write at the same time, and it can keep what it writes with.
     var gate = new Permits(1);
     var open = true;
@@ -487,7 +479,7 @@ private static async Task Flow(
     }
     try
     {
-        await response.Parts(async part =>
+        trailers = await response.Parts(async part =>
         {
             await gate.Take(cancellation);
             try
@@ -510,7 +502,7 @@ private static async Task Flow(
             {
                 gate.Give();
             }
-        }, (n, v) => (names, values) = (n, v));
+        });
     }
     finally
     {
@@ -520,22 +512,21 @@ private static async Task Flow(
         open = false;
         gate.Give();
     }
-    if (names.Length == 0) return;
+    if (trailers.IsEmpty) return;
     if (!target.SupportsTrailers())
     {
         // .NET sends trailers only with HTTP/2. Without them the response is not complete.
         context.Abort();
         return;
     }
-    for (var i = 0; i < names.Length; i++) target.AppendTrailer(names[i], values[i]);
+    foreach (var (name, value) in trailers) target.AppendTrailer(name, value);
 }
 
 // Sets the status and the headers. A body without a content type gets that of its kind.
 private static void Prepare(HttpResponse target, Answered response)
 {
     target.StatusCode = (int)response.Status;
-    for (var i = 0; i < response.Names.Length; i++)
-        target.Headers.Append(response.Names[i], response.Values[i]);
+    foreach (var (name, value) in response.Headers) target.Headers.Append(name, value);
     if ((response.Body.Length > 0 || response.Parts != null) && target.ContentType == null)
         target.ContentType = response.Kind;
 }
@@ -564,43 +555,30 @@ serve = [A, N, M](
 	answer = (
 		method    : String,
 		url       : String,
-		names     : Array[String],
-		values    : Array[String],
+		headers   : Array[(String, String)],
 		arrives   : Bool,
 		source    : System.IO.Stream,
 		lost      : (String) -> (),
 		oversized : () -> (),
-		respond   : (Int, Array[String], Array[String], String) -> (),
-		send      : (Int, Array[String], Array[String], Bytes) -> (),
-		flow      : (Int, Array[String], Array[String], ((Bytes) -> (), (Array[String], Array[String]) -> ()) -> ()) -> (),
-		upgrade   : (Int, Array[String], Array[String], (System.Net.WebSockets.WebSocket) -> ()) -> (),
 	) {
-		none = () -> Array[String] { arrays.of() }
-		content = arrives |> (#True()) { http.arriving(source, limit, lost, oversized, none, none) } & (#False()) { "" }
-		message = #Request(method = method, url = url, headers = arrays.zip(names, values), body = content)
+		none = () -> Array[(String, String)] { arrays.of() }
+		body = arrives |> (#True()) { http.arriving(source, limit, lost, oversized, none) } & (#False()) { "" }
+		message = #Request(method = method, url = url, headers = headers, body = body)
 		response = catch(() { handler(message) })
 			|> (#Ok(found)) { http.verified(found) }
 			 & (#Error(found)) { http.verified(found) }
-		names_of = (headers : Array[(String, String)]) -> Array[String] { arrays.map(headers, (header : (String, String)) -> String { header.0 }) }
-		values_of = (headers : Array[(String, String)]) -> Array[String] { arrays.map(headers, (header : (String, String)) -> String { header.1 }) }
-		sent_names = names_of(response.headers)
-		sent_values = values_of(response.headers)
-		response.body
-		|> (text : String) { respond(response.status, sent_names, sent_values, text) }
-		 & (data : Bytes) { send(response.status, sent_names, sent_values, data) }
-		 & (stream : http.#Stream) {
-			flow(response.status, sent_names, sent_values, (write : (Bytes) -> (), end : (Array[String], Array[String]) -> ()) {
-				trailers = stream.chunks(write)
-				end(names_of(trailers), values_of(trailers))
-			})
-		 }
-		 & (socket : http.#Upgrade) {
-			upgrade(response.status, sent_names, sent_values, (raw : System.Net.WebSockets.WebSocket) {
-				talking = http.linked(raw, limit)
-				socket.serve(talking)
-				talking.close()
-			})
-		 }
+		(payload, talk) = response.body
+			|> (upgrade : http.#Upgrade) {
+				serve = (raw : System.Net.WebSockets.WebSocket) {
+					socket = http.linked(raw, limit)
+					upgrade.serve(socket)
+					socket.close()
+				}
+				("", #Some(serve))
+			}
+			 & (stream : http.#Stream) { (stream.chunks, #None()) }
+			 & (whole : String | Bytes) { (whole, #None()) }
+		(response.status, response.headers, payload, talk)
 	}
 	serving(host, port, certificate, key, concurrency, connections, quiet.milliseconds, answer, body)
 }

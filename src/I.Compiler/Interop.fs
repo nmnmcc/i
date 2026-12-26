@@ -8,7 +8,9 @@ open System.Collections.Generic
 open System.Collections.Immutable
 open System.IO
 open System.Reflection
+open System.Runtime.CompilerServices
 open System.Threading.Tasks
+open FSharp.Reflection
 
 /// How a value crosses between i and .NET.
 type Marshal =
@@ -31,29 +33,13 @@ type Marshal =
     /// A delegate that .NET code passes to i and that takes delegates. The compiler writes the code that calls it,
     /// because converting an i function to a delegate at run time would need reflection.
     | MCallable of delegate': Type * parameters: Marshal list * result: Marshal
-    /// A nominal type to or from its .NET struct.
-    | MRecord of Type
+    /// A nominal type or a union, as the .NET type that stands for it. A type parameter of a method stays one here, because
+    /// it says what crosses unchanged.
+    | MStruct of Type
     /// A value of a type parameter, which crosses unchanged.
     | MOpaque
     /// A .NET task, or value task, whose result crosses as 'result'. i waits for it, without a thread.
     | MTask of taskType: Type * result: Marshal
-
-/// The shape of an i type, as far as interop is concerned.
-type Shape =
-    | SInt
-    | SFloat
-    | SString
-    | SBool
-    | SUnit
-    | SArray of Shape
-    | SForeign of string
-    | SFunction of Shape list * result: Shape
-    /// A nominal type, by its internal name.
-    | SRecord of string
-    /// A type parameter of an exported method.
-    | SParam of string
-    /// 'Any', which is 'object'.
-    | SAny
 
 /// The type of the result of a task or value task, which is 'Void' for one without a result, or None for another type.
 let awaited (clr: Type) : Type option =
@@ -72,8 +58,47 @@ let itemOf (clr: Type) : (Type * bool) option =
         Some(clr.GetGenericArguments()[0], true)
     else None
 
-/// The .NET type of an array of i.
-let sharedArray (item: Type) = typedefof<ImmutableArray<_>>.MakeGenericType item
+/// The constructors of a .NET union, each of which takes one of its cases, or none for another type [6.4].
+let casesOf (clr: Type) : ConstructorInfo list =
+    // A union can have its members in an interface instead, which no 'union' of C# does.
+    if clr.IsDefined(typeof<UnionAttribute>, false) && isNull (clr.GetNestedType "IUnionMembers") then
+        [ for constructor in clr.GetConstructors() do
+              if constructor.GetParameters().Length = 1 then yield constructor ]
+    else []
+
+/// The generic types of the tuples of .NET that are structs, by the number of their elements. A longer one nests them.
+let private tuples =
+    [| typeof<ValueTuple>
+       typedefof<ValueTuple<_>>
+       typedefof<ValueTuple<_, _>>
+       typedefof<ValueTuple<_, _, _>>
+       typedefof<ValueTuple<_, _, _, _>>
+       typedefof<ValueTuple<_, _, _, _, _>>
+       typedefof<ValueTuple<_, _, _, _, _, _>>
+       typedefof<ValueTuple<_, _, _, _, _, _, _>> |]
+
+/// The type of the tuples with a number of elements, if there is one.
+let tupleOf (count: int) : Type option = Array.tryItem count tuples
+
+/// The types of the elements of a tuple, or None for another type. An F# region makes tuples that are classes.
+let elementsOf (clr: Type) : Type list option =
+    let definition = if clr.IsGenericType then clr.GetGenericTypeDefinition() else clr
+    let elements = List.ofArray (clr.GetGenericArguments())
+    let isClass = definition.Namespace = "System" && definition.Name.StartsWith("Tuple`", StringComparison.Ordinal)
+    if Array.contains definition tuples || isClass && elements.Length < tuples.Length then Some elements else None
+
+/// The cases of an F# union, or none for another type. The lists of F# are no unions of i.
+let namedCases (clr: Type) : UnionCaseInfo list =
+    if FSharpType.IsUnion clr && clr.Namespace <> typeof<list<int>>.Namespace then List.ofArray (FSharpType.GetUnionCases clr)
+    else []
+
+/// The .NET type that crosses. A generic method has one instance, where each type parameter is 'Object', because every
+/// value of i is an object.
+let rec erased (clr: Type) : Type =
+    if not clr.ContainsGenericParameters then clr
+    elif clr.IsGenericParameter then typeof<obj>
+    elif clr.IsArray then (erased (nonNull (clr.GetElementType()))).MakeArrayType()
+    else clr.GetGenericTypeDefinition().MakeGenericType(Array.map erased (clr.GetGenericArguments()))
 
 /// A static method of a foreign region.
 type Method =
@@ -124,6 +149,12 @@ let findType (name: string) : Type option =
         |> Seq.tryPick (fun a ->
             try inAssembly (Assembly.Load(AssemblyName a)) with :? IOException -> None))
 
+/// Whether one of these namespaces has a type with this name, whose number of type parameters is one of 'arities'.
+let isOpened (namespaces: string list) (arities: int list) (name: string) : bool =
+    [ for space in namespaces do
+          for arity in arities -> if arity = 0 then $"{space}.{name}" else $"{space}.{name}`{arity}" ]
+    |> List.exists (fun name -> (findType name).IsSome)
+
 /// Whether an i value of the kind of a type can be an instance of a .NET type, which the run time would not tell
 /// apart. An i value is an 'Object', and can be what its own class is.
 let holds (name: string) (kind: Ty) : bool =
@@ -145,133 +176,53 @@ let holds (name: string) (kind: Ty) : bool =
     | Some clr -> representations |> List.exists clr.IsAssignableFrom
     | None -> false
 
+let private isDelegate (clr: Type) = clr.IsSubclassOf typeof<MulticastDelegate>
 
-/// The conversion of an array, if the .NET type is one, from that of its elements.
-let private marshalArray (convert: Type -> Marshal option) (clr: Type) : Marshal option =
-    itemOf clr |> Option.bind (fun (item, isShared) -> convert item |> Option.map (fun m -> MArray(m, item, isShared)))
+/// The conversion of what is the same in both directions. 'convert' is that of the elements of an array.
+let private common (convert: Type -> Marshal option) (clr: Type) : Marshal option =
+    if clr = typeof<int64> then Some MInt
+    elif clr = typeof<double> then Some MFloat
+    elif clr = typeof<string> then Some MString
+    elif clr = typeof<bool> then Some MBoolean
+    elif clr = typeof<Void> then Some MUnit
+    elif clr.IsGenericParameter then Some MOpaque
+    // A 'byte[]' of .NET is 'Bytes' in i.
+    elif clr = typeof<byte[]> then Some MBytes
+    elif (itemOf clr).IsSome then
+        let item, isShared = (itemOf clr).Value
+        convert item |> Option.map (fun m -> MArray(m, erased item, isShared))
+    elif (Structs.tryFind clr).IsSome || (elementsOf clr).IsSome || not (casesOf clr).IsEmpty || not (namedCases clr).IsEmpty then Some(MStruct clr)
+    // i waits for the result of a task, and has no value for the task.
+    elif clr.IsPrimitive || clr.IsGenericType || clr.IsByRef || clr.IsPointer || clr.IsArray || (awaited clr).IsSome then None
+    else Some(MObject clr)
 
-/// The conversion of an i value of a shape to a .NET type.
-let rec marshal (shape: Shape) (clr: Type) : Marshal option =
-    match shape with
-    | SInt when clr = typeof<int64> -> Some MInt
-    | SFloat when clr = typeof<double> -> Some MFloat
-    | SString when clr = typeof<string> -> Some MString
-    | SBool when clr = typeof<bool> -> Some MBoolean
-    | SUnit when clr = typeof<Void> -> Some MUnit
-    | SAny when clr = typeof<obj> -> Some(MObject clr)
-    // A generic method is instantiated with 'Object', which is what an i value is.
-    | SParam _ when clr = typeof<obj> -> Some MOpaque
-    | SFunction(arguments, result) when typeof<Delegate>.IsAssignableFrom clr && not clr.IsAbstract ->
-        let invoke = nonNull (clr.GetMethod "Invoke")
-        let parameters = invoke.GetParameters()
-        if parameters.Length <> arguments.Length then None
-        else
-            // Arguments flow from .NET to i, and the result flows from i to .NET.
-            let inward =
-                List.map2 (fun a (p: ParameterInfo) -> marshalFrom a p.ParameterType) arguments (List.ofArray parameters)
-            match marshalResult result invoke.ReturnType with
-            | Some r when List.forall Option.isSome inward -> Some(MFunction(clr, List.choose id inward, r, 0))
-            | _ -> None
-    | SForeign name when clr = typeof<byte[]> && name = bytesName -> Some MBytes
-    | SArray element -> marshalArray (marshal element) clr
-    | SRecord name ->
-        match Records.tryFind clr with
-        | Some record when record.Name = name -> Some(MRecord clr)
-        | _ -> None
-    | SForeign name when findType name = Some clr -> Some(MObject clr)
+/// The conversions of the parameters and the result of a delegate, if there are all.
+let private signature (parameter: Type -> Marshal option) (result: Type -> Marshal option) (clr: Type) =
+    let invoke = nonNull (clr.GetMethod "Invoke")
+    let parameters = [ for p in invoke.GetParameters() -> parameter p.ParameterType ]
+    match result invoke.ReturnType with
+    | Some result when List.forall Option.isSome parameters -> Some(List.choose id parameters, result)
     | _ -> None
 
-/// The conversion of an i value to what a .NET member returns or a delegate yields: a value, or a task of one.
-and marshalResult (shape: Shape) (clr: Type) : Marshal option =
+/// The conversion of what a .NET member returns or a delegate yields: a value, or a task of one.
+let private awaitedBy (convert: Type -> Marshal option) (clr: Type) : Marshal option =
     match awaited clr with
-    | Some result -> marshal shape result |> Option.map (fun m -> MTask(clr, m))
-    | None -> marshal shape clr
+    | Some result -> convert result |> Option.map (fun m -> MTask(erased clr, m))
+    | None -> convert clr
 
-/// The conversion of a .NET value to an i value of a shape.
-and marshalFrom (shape: Shape) (clr: Type) : Marshal option =
-    match shape with
-    | SFunction(arguments, result) when typeof<Delegate>.IsAssignableFrom clr ->
-        let invoke = nonNull (clr.GetMethod "Invoke")
-        let parameters = List.ofArray (invoke.GetParameters())
-        if parameters.Length <> arguments.Length then None
-        else
-            // The compiler writes the i function that calls the delegate.
-            let outward = List.map2 (fun a (p: ParameterInfo) -> marshal a p.ParameterType) arguments parameters
-            match resultFrom result invoke.ReturnType with
-            | Some inward when List.forall Option.isSome outward ->
-                Some(MCallable(clr, List.choose id outward, inward))
-            | _ -> None
-    | SFunction _ -> None
-    | SArray element -> marshalArray (marshalFrom element) clr
-    | _ -> marshal shape clr
+/// The conversion of an i value to a .NET type.
+let rec toClr (clr: Type) : Marshal option =
+    // Arguments flow from .NET to i, and the result flows from i to .NET.
+    if isDelegate clr then
+        signature fromClr (awaitedBy toClr) clr |> Option.map (fun (parameters, result) -> MFunction(erased clr, parameters, result, 0))
+    else common toClr clr
+
+/// The conversion of a value of a .NET type to an i value.
+and fromClr (clr: Type) : Marshal option =
+    // The compiler writes the i function that calls the delegate.
+    if isDelegate clr then
+        signature toClr (awaitedBy fromClr) clr |> Option.map (fun (parameters, result) -> MCallable(erased clr, parameters, result))
+    else common fromClr clr
 
 /// The conversion of what a .NET member returns, which can be a task that i waits for.
-and resultFrom (shape: Shape) (clr: Type) : Marshal option =
-    match awaited clr with
-    | Some result -> marshalFrom shape result |> Option.map (fun m -> MTask(clr, m))
-    | None -> marshalFrom shape clr
-
-/// The i shape of a .NET type of a foreign region.
-let rec shapeOf (clr: Type) : Shape option =
-    // A task is its result to i, which waits for it.
-    if (awaited clr).IsSome then shapeOf (awaited clr).Value
-    elif clr = typeof<int64> then Some SInt
-    elif clr = typeof<double> then Some SFloat
-    elif clr = typeof<string> then Some SString
-    elif clr = typeof<bool> then Some SBool
-    elif clr = typeof<obj> then Some SAny
-    elif (Records.tryFind clr).IsSome then Some(SRecord (Records.tryFind clr).Value.Name)
-    elif clr = typeof<Void> then Some SUnit
-    elif clr.IsGenericParameter then Some(SParam clr.Name)
-    // A 'byte[]' of .NET is 'Bytes' in i.
-    elif clr = typeof<byte[]> then Some(SForeign bytesName)
-    elif (itemOf clr).IsSome then shapeOf (fst (itemOf clr).Value) |> Option.map SArray
-    elif typeof<Delegate>.IsAssignableFrom clr then
-        let invoke = nonNull (clr.GetMethod "Invoke")
-        let parameters = [ for p in invoke.GetParameters() -> shapeOf p.ParameterType ]
-        match shapeOf invoke.ReturnType with
-        | Some result when List.forall Option.isSome parameters -> Some(SFunction(List.choose id parameters, result))
-        | _ -> None
-    elif clr.IsPrimitive || clr.IsGenericType || clr.IsByRef || clr.IsPointer then None
-    else clr.FullName |> Option.ofObj |> Option.map SForeign
-
-/// The .NET type that a value of an i shape has in a foreign region.
-let rec clrType (shape: Shape) : Type option =
-    match shape with
-    | SInt -> Some typeof<int64>
-    | SFloat -> Some typeof<double>
-    | SString -> Some typeof<string>
-    | SBool -> Some typeof<bool>
-    | SUnit -> Some typeof<Void>
-    | SArray element ->
-        match element with
-        | SUnit -> None
-        | _ -> clrType element |> Option.map sharedArray
-    | SForeign name -> findType name
-    | SAny -> Some typeof<obj>
-    // The caller declares the struct of a nominal type.
-    | SRecord _
-    | SParam _ -> None
-    | SFunction(arguments, result) ->
-        let parameters = List.map clrType arguments
-        if List.exists Option.isNone parameters || List.contains SUnit arguments then None
-        else
-            let parameters = Array.ofList (List.choose id parameters)
-            match result with
-            | SUnit when parameters.Length = 0 -> Some typeof<Action>
-            | SUnit -> Some(Linq.Expressions.Expression.GetActionType parameters)
-            | _ -> clrType result |> Option.map (fun r -> Linq.Expressions.Expression.GetFuncType(Array.append parameters [| r |]))
-
-/// Binds a static method of a foreign region, whose parameter types determine the i types.
-let foreign (method': MethodInfo) (arguments: Shape list) (services: Type list) (result: Shape) : Method option =
-    let parameters = method'.GetParameters() |> Array.truncate arguments.Length |> List.ofArray
-    let parameters = List.map2 (fun s (p: ParameterInfo) -> marshal s p.ParameterType) arguments parameters
-    match resultFrom result method'.ReturnType with
-    | Some r when List.forall Option.isSome parameters ->
-        Some
-            { Method = method'
-              Parameters = List.choose id parameters
-              Result = r
-              Services = services
-              Variadic = false }
-    | _ -> None
+let resultFrom (clr: Type) : Marshal option = awaitedBy fromClr clr

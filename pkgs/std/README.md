@@ -946,11 +946,26 @@ a parameter such as `[Need] Network network` or `[Need] Foreign foreign`.
 A region is compiled once and then cached (see [`I.Languages`](../src/I.Languages/README.md)). A region that does not
 call i functions, as here, costs nothing to type-check.
 
-A region cannot build an i value such as `#Some(x)`. Pass it a function for each case instead, and let i build the
-value:
+A region sees the types that are defined above it or imported, so a function that can find nothing returns an `Option`, one
+that can fail a `Result`, and one with several results a tuple:
 
 ```
-index_of = (text : String, part : String) -> Option[Int] {
-	search(text, part, (index : Int) -> Option[Int] { #Some(index) }, () -> Option[Int] { #None() })
+(
+	(#None, #Some, Option) = std/options,
+)
+
+(index_of)
+
+--- C# pure
+using System;
+
+public static Option<long> IndexOf(string text, string part)
+{
+    var index = text.IndexOf(part, StringComparison.Ordinal);
+    return index < 0 ? new None() : new Some<long>(index);
 }
 ```
+
+`results.or_raise` turns a `Result` into a failure of the service `#Fail`. A function that waits returns a `ValueTask`, and
+so do the delegates that it receives; a delegate in a field of a struct cannot, and holds a thread while it waits. So a region
+gets such functions as parameters, or in a tuple or a union of its own, as the bodies of `std/http` do.

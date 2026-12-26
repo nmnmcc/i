@@ -22,11 +22,8 @@ using System.Threading.Tasks;
 
 public static string[] CommandLine() => global::I.Runtime.Runtime.Arguments;
 
-public static ValueTask<R> EnvironmentValue<R>(string name, Func<string, ValueTask<R>> some, Func<ValueTask<R>> none)
-{
-    var value = Environment.GetEnvironmentVariable(name);
-    return value == null ? none() : some(value);
-}
+public static Option<string> EnvironmentValue(string name) =>
+    Environment.GetEnvironmentVariable(name) is string value ? new Some<string>(value) : new None();
 
 public static void Terminate(long status) => Environment.Exit(checked((int)status));
 
@@ -45,9 +42,7 @@ public static void Terminate(long status) => Environment.Exit(checked((int)statu
 live = () <- (foreign : #Foreign) -> #Process {
 	#Process(
 		arguments = () -> Array[String] { command_line() <- (foreign) },
-		variable = (name : String) -> Option[String] {
-			environment_value(name, (value : String) -> Option[String] { #Some(value) }, () -> Option[String] { #None() }) <- (foreign)
-		},
+		variable  = (name : String) -> Option[String] { environment_value(name) <- (foreign) },
 		exit = (status : Int) -> Never {
 			terminate(status) <- (foreign)
 			panic("process.exit: the program did not end.")

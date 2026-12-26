@@ -6,7 +6,9 @@ module I.Compiler.Check
 
 open System
 open System.Collections.Generic
+open System.Reflection
 open System.Text.RegularExpressions
+open FSharp.Reflection
 open I.Compiler
 
 /// A pattern whose types and constructors are resolved.
@@ -26,6 +28,20 @@ and PatShape =
     | Annotated of string option * Ty
     /// A set or constructor pattern.
     | Fields of Def option * (Key * Pat) list * Others<Pat>
+
+/// An element of a set, the member of its .NET type that holds it, and the conversions to .NET and from it.
+type Part = Key * Reflection.MemberInfo * Interop.Marshal * Interop.Marshal
+
+/// What a struct or a union of a region consists of. The parts are in the order in which .NET takes them.
+type Crossing =
+    /// A nominal type, or none for a tuple.
+    | ByFields of Def option * Part list
+    /// A union has a constructor for each case.
+    | ByCases of (Reflection.ConstructorInfo * Interop.Marshal * Interop.Marshal) list
+    /// An F# union has the number of its case, and a method that makes each one.
+    | ByNames of tag: Reflection.MemberInfo * (Def * Reflection.MethodInfo * Part list) list
+
+let keysOfParts (parts: Part list) : Key list = [ for key, _, _, _ in parts -> key ]
 
 /// What the checker learns that the back end needs. An editor also wants the types of names, which 'noting' keeps.
 type Facts(noting: bool) =
@@ -53,8 +69,8 @@ type Facts(noting: bool) =
     member val Externs = Dictionary<Expr, Interop.Method>(HashIdentity.Reference)
     /// The i functions that each 'Bind' passes to a region, converted to delegates.
     member val Binds = Dictionary<Expr, Interop.Marshal list>(HashIdentity.Reference)
-    /// The nominal type of each struct that a region uses, with its fields.
-    member val Records = Dictionary<Type, Def * (Key * Reflection.FieldInfo * Interop.Marshal * Interop.Marshal) list>()
+    /// What each struct that a region uses consists of. A type parameter of a method stays one in the types.
+    member val Structs = Dictionary<Type, Crossing>()
 
 type TypeEntry =
     | Named of Def
@@ -96,30 +112,6 @@ type Env(up: Env) =
         match types.TryGetValue n with
         | true, t -> Some t
         | _ -> if isNull up then None else up.TryType n
-
-/// Groups nodes that use each other (Tarjan). A group follows the groups that it uses.
-let private groups (nodes: 'a list) (edges: 'a -> 'a seq) : 'a list list =
-    let index = Dictionary<'a, int>()
-    let low = Dictionary<'a, int>()
-    let stack = Stack<'a>()
-    let result = List<'a list>()
-    let rec go v =
-        index[v] <- index.Count
-        low[v] <- index[v]
-        stack.Push v
-        for w in Seq.sort (edges v) do
-            if not (index.ContainsKey w) then
-                go w
-                low[v] <- min low[v] low[w]
-            elif stack.Contains w then low[v] <- min low[v] index[w]
-        if low[v] = index[v] then
-            let group = List<'a>()
-            while group.Count = 0 || group[group.Count - 1] <> v do
-                group.Add(stack.Pop())
-            result.Add(group |> Seq.sort |> List.ofSeq)
-    for v in nodes do
-        if not (index.ContainsKey v) then go v
-    List.ofSeq result
 
 /// Whether a type mentions one of the parameters.
 let rec private mentions (parameters: string list) (TypeX(_, node) as t) : bool =
@@ -1081,8 +1073,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             x.Build(items, types), need
         | Give(body, services) -> x.Give(body, services, env, hint, pos)
         | Call(f, argument) -> x.Invoke(f, argument, env, hint, pos)
-        | External(method', isPure) -> x.ForeignMethod(e, method', isPure, env, pos), noNeed
-        | Bind(method', functions) -> x.BindFunctions(e, method', functions, env, pos), noNeed
+        | External(method', isPure, constructors) -> x.ForeignMethod(e, method', isPure, constructors, env, pos), noNeed
+        | Bind(method', functions, constructors) -> x.BindFunctions(e, method', functions, constructors, env, pos), noNeed
         | Quote _
         | Unquote _
         | Macro _ -> failwith "Macros are expanded before type checking."
@@ -1594,102 +1586,172 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
 
     // ---- .NET ----
 
-    member private x.ShapeOf(t: Ty, env: Env option, pos: Pos) : Interop.Shape =
-        let unsupported () = fail "6.2" pos $"{show t} has no .NET equivalent."
-        match algebra.Members t with
-        | [ Top ] -> Interop.SAny
-        | [ Atom "Int" ] -> Interop.SInt
-        | [ Atom "Float" ] -> Interop.SFloat
-        | [ Atom "String" ] -> Interop.SString
-        | [ Foreign name ] -> Interop.SForeign name
-        | [ ArrayOf e ] -> Interop.SArray(x.ShapeOf(e, env, pos))
-        | [ FunctionType _ ] ->
-            let arguments, result = x.Signature(t, pos)
-            Interop.SFunction(arguments, result)
-        | [ Con(Some d, _, _) ] when d.Params.IsEmpty -> Interop.SRecord d.Name
-        | [ Con(None, [], []) ] -> Interop.SUnit
-        | [ Con(Some a, [], []); Con(Some b, [], []) ] when set [ a.Name; b.Name ] = set [ "#True"; "#False" ] -> Interop.SBool
-        | _ -> unsupported ()
+    /// The type of i that a .NET type of a region stands for [6.2] [6.4]. 'parameters' are those of a generic method.
+    member private x.TypeOf
+        (clr: Type, constructors: Map<string, string>, env: Env, parameters: Map<string, Var>, pos: Pos)
+        : Ty =
+        /// 'inside' are the unions around a type.
+        let rec typeOf (inside: Type list) (clr: Type) : Ty =
+            let inner = typeOf inside
+            match Interop.awaited clr with
+            // i waits for the result of a task.
+            | Some result -> inner result
+            | None ->
+                if clr = typeof<int64> then tInt
+                elif clr = typeof<double> then tFloat
+                elif clr = typeof<string> then tString
+                elif clr = typeof<obj> then Top
+                elif clr = typeof<Void> then unitType
+                elif clr = typeof<byte[]> then Foreign bytesName
+                elif clr.IsGenericParameter then TVar parameters[clr.Name]
+                elif clr = typeof<bool> then
+                    match env.TryType "%Bool" with
+                    | Some(Builtin t) -> t
+                    | _ -> failwith "The prelude does not define Bool."
+                elif (Interop.itemOf clr).IsSome then ArrayOf(inner (fst (Interop.itemOf clr).Value))
+                elif clr.IsSubclassOf typeof<Delegate> then
+                    let invoke = nonNull (clr.GetMethod "Invoke")
+                    let parts = [ for p in invoke.GetParameters() -> inner p.ParameterType ]
+                    let input = plainSet [ for i in 0 .. parts.Length - 1 -> KPos i ] parts
+                    FunctionType([], [ { Input = input; Needs = noNeed; Output = inner invoke.ReturnType; Parameters = [] } ])
+                else
+                    match Structs.tryFind clr, Interop.elementsOf clr with
+                    | Some s, _ -> App(x.DefinitionOf(s.Name, env, pos), [ for a in clr.GetGenericArguments() -> inner a ])
+                    | None, Some elements -> plainSet [ for i in 0 .. elements.Length - 1 -> KPos i ] (List.map inner elements)
+                    | None, None ->
+                        let inner (t: Type) =
+                            if List.contains clr inside then
+                                fail "6.4" pos $"The union '{clr.Name}' contains itself, so it needs a name in i. Define it there."
+                            typeOf (clr :: inside) t
+                        match Interop.casesOf clr, Interop.namedCases clr with
+                        | [], [] -> Foreign(nonNull clr.FullName)
+                        | [], cases ->
+                            algebra.UnionOf
+                                [ for case in cases do
+                                      let d, fields = x.CaseOf(case, constructors, env, pos)
+                                      let types = Map [ for key, field in fields -> key, inner field.PropertyType ]
+                                      let keys = [ for key in types.Keys -> key ]
+                                      match algebra.Named(d, Con(Some d, keys, [ for key in keys -> types[key] ])) with
+                                      | Some named -> yield named
+                                      | None ->
+                                          fail "6.4" pos
+                                              $"The case '{case.Name}' of '{clr.Name}' has fields of other types than '{Modules.display d.Name}'." ]
+                        | cases, _ -> algebra.UnionOf [ for c in cases -> inner (c.GetParameters()[0]).ParameterType ]
+        typeOf [] clr
 
-    /// What .NET receives as a value of a type. It has no name for a literal type and for 'Data', so it gets a larger one.
-    member private _.Outward(t: Ty) : Ty =
-        let rec outward (t: Ty) =
-            match t with
-            | Data -> Top
-            | ArrayOf element -> ArrayOf(outward element)
-            | t -> t
-        outward (algebra.Widen(t, true))
+    member private _.DefinitionOf(name: string, env: Env, pos: Pos) : Def =
+        match env.TryType name with
+        | Some(Named d) -> d
+        | _ -> fail "6.4" pos $"The type '{Modules.display name}' is not in scope."
 
-    member private x.Signature(t: Ty, pos: Pos) : Interop.Shape list * Interop.Shape =
-        match algebra.Members t with
-        | [ FunctionType([], [ a ]) ] when a.Needs = noNeed ->
-            match algebra.Members a.Input with
-            | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) ->
-                [ for p in parts -> x.ShapeOf(p, None, pos) ], x.ShapeOf(x.Outward a.Output, None, pos)
-            | _ -> fail "6.2" pos "The parameters of a function that crosses to .NET must be positional."
-        | _ -> fail "6.2" pos "A function that crosses to .NET cannot have type parameters or needs."
+    /// The nominal type that a case of an F# union stands for, and its fields with the keys that they have there.
+    member private x.CaseOf(case: UnionCaseInfo, constructors: Map<string, string>, env: Env, pos: Pos) : Def * (Key * PropertyInfo) list =
+        let union = case.DeclaringType.Name
+        match constructors.TryFind("#" + case.Name) with
+        | None ->
+            fail "6.4" pos $"The case '{case.Name}' of the F# union '{union}' stands for the nominal type '#{case.Name}', which is not in scope."
+        | Some name ->
+            let d = x.DefinitionOf(name, env, pos)
+            let fields = case.GetFields()
+            let fits (key: Key, field: PropertyInfo) =
+                match key with
+                | KPos _ -> true
+                | KLab label -> Names.fromDotNet field.Name = label
+            if d.Written.Length <> fields.Length || not (Seq.forall fits (Seq.zip d.Written fields)) then
+                fail "6.4" pos $"The case '{case.Name}' of the F# union '{union}' does not have the fields of '#{case.Name}'."
+            d, List.zip d.Written (List.ofArray fields)
 
-    member private x.TypeOfShape(shape: Interop.Shape, env: Env, parameters: Map<string, Var>) : Ty =
-        match shape with
-        | Interop.SInt -> tInt
-        | Interop.SFloat -> tFloat
-        | Interop.SString -> tString
-        | Interop.SBool ->
-            match env.TryType "%Bool" with
-            | Some(Builtin t) -> t
-            | _ -> failwith "The prelude does not define Bool."
-        | Interop.SUnit -> unitType
-        | Interop.SArray e -> ArrayOf(x.TypeOfShape(e, env, parameters))
-        | Interop.SParam name -> TVar parameters[name]
-        | Interop.SAny -> Top
-        | Interop.SForeign name -> Foreign name
-        | Interop.SRecord name ->
-            match env.TryType name with
-            | Some(Named d) -> App(d, [])
-            | _ -> failwith $"The type '{name}' is not in scope."
-        | Interop.SFunction(arguments, result) ->
-            let input =
-                plainSet
-                    [ for i in 0 .. arguments.Length - 1 -> KPos i ]
-                    [ for a in arguments -> x.TypeOfShape(a, env, parameters) ]
-            let output = x.TypeOfShape(result, env, parameters)
-            FunctionType([], [ { Input = input; Needs = noNeed; Output = output; Parameters = [] } ])
-
-    /// Records how to convert each struct in a .NET type, which nominal types in scope stand for.
-    member private x.UseStructs(clr: Type, env: Env, pos: Pos) : unit =
-        if clr.IsArray then x.UseStructs(nonNull (clr.GetElementType()), env, pos)
-        elif clr.IsGenericType then
-            for argument in clr.GetGenericArguments() do x.UseStructs(argument, env, pos)
-        else
-            match Records.tryFind clr with
-            | Some record when not (facts.Records.ContainsKey clr) ->
-                match env.TryType record.Name with
-                | Some(Named d) ->
-                    match d.Body with
-                    | Some(Con(_, keys, parts) as body) ->
-                        if not keys.IsEmpty then x.Reads(body, pos)
-                        // A struct can have a field of another, so record it before its fields.
-                        facts.Records[clr] <- (d, [])
-                        facts.Records[clr] <-
-                            (d,
-                             // In the order of the set, which the fields of the struct need not have.
-                             [ for key, part in List.zip keys parts do
-                                   let spelled =
-                                       match key with
-                                       | KLab l -> Names.pascal l
-                                       | KPos n -> $"Item{n + 1}"
-                                   let field = nonNull (clr.GetField spelled)
-                                   x.UseStructs(field.FieldType, env, pos)
-                                   let shape = x.ShapeOf(part, None, pos)
-                                   match Interop.marshal shape field.FieldType, Interop.marshalFrom shape field.FieldType with
-                                   | Some toClr, Some fromClr -> yield key, field, toClr, fromClr
-                                   | _ -> fail "6.4" pos $"'{field.Name}' has no .NET equivalent." ])
-                    | _ -> fail "6.4" pos $"'{record.Name}' is not a set."
-                | _ -> fail "6.4" pos $"The type '{clr.Name}' is not in scope."
-            | _ -> ()
+    /// Records how to convert each struct and union in a .NET type.
+    member private x.UseStructs(clr: Type, constructors: Map<string, string>, env: Env, pos: Pos) : unit =
+        let use' (t: Type) = x.UseStructs(t, constructors, env, pos)
+        let cross (inner: Type) =
+            use' inner
+            match Interop.toClr inner, Interop.fromClr inner with
+            | Some toClr, Some fromClr -> toClr, fromClr
+            | _ -> fail "6.4" pos $"'{clr.Name}' contains the .NET type '{inner.Name}', which has no i equivalent."
+        let declared, elements = Structs.tryFind clr, Interop.elementsOf clr
+        let cases, named = Interop.casesOf clr, Interop.namedCases clr
+        if clr.IsArray then use' (nonNull (clr.GetElementType()))
+        elif clr.IsSubclassOf typeof<Delegate> then
+            let invoke = nonNull (clr.GetMethod "Invoke")
+            for t in invoke.ReturnType :: [ for p in invoke.GetParameters() -> p.ParameterType ] do use' t
+        elif declared.IsNone && elements.IsNone && cases.IsEmpty && named.IsEmpty then
+            if clr.IsGenericType then
+                for argument in clr.GetGenericArguments() do use' argument
+        elif not (facts.Structs.ContainsKey clr) then
+            // The members of the type that crosses, where an 'Object' is in the place of each type parameter.
+            let erased = Interop.erased clr
+            // A struct can contain itself, so record it before what it contains.
+            facts.Structs[clr] <- ByCases []
+            let read (d: Def) =
+                match d.Body with
+                | Some(Con(_, keys, _) as body) when not keys.IsEmpty -> x.Reads(body, pos)
+                | _ -> ()
+            facts.Structs[clr] <-
+                if cases.IsEmpty && named.IsEmpty then
+                    let d = declared |> Option.map (fun s -> x.DefinitionOf(s.Name, env, pos))
+                    Option.iter read d
+                    let keys =
+                        match d, elements with
+                        | Some d, _ -> d.Written
+                        | _, elements -> [ for i in 0 .. elements.Value.Length - 1 -> KPos i ]
+                    /// A struct has fields, and a tuple that is a class has properties.
+                    let member' (t: Type) name : Reflection.MemberInfo * Type =
+                        match t.GetField name with
+                        | null ->
+                            let property = nonNull (t.GetProperty name)
+                            property, property.PropertyType
+                        | field -> field, field.FieldType
+                    ByFields(
+                        d,
+                        [ for key in keys do
+                              let spelled =
+                                  match key with
+                                  | KLab l -> Names.pascal l
+                                  | KPos n -> $"Item{n + 1}"
+                              let toClr, fromClr = cross (snd (member' clr spelled))
+                              yield key, fst (member' erased spelled), toClr, fromClr ])
+                elif cases.IsEmpty then
+                    ByNames(
+                        FSharpValue.PreComputeUnionTagMemberInfo erased,
+                        [ for case, erased in List.zip named (Interop.namedCases erased) do
+                              let d, fields = x.CaseOf(case, constructors, env, pos)
+                              read d
+                              yield
+                                  d,
+                                  FSharpValue.PreComputeUnionConstructorInfo erased,
+                                  [ for (key, field), member' in Seq.zip fields (erased.GetFields()) do
+                                        let toClr, fromClr = cross field.PropertyType
+                                        yield key, member', toClr, fromClr ] ])
+                else
+                    let converted =
+                        [ for case, constructor in List.zip cases (Interop.casesOf erased) do
+                              let toClr, fromClr = cross (case.GetParameters()[0]).ParameterType
+                              yield constructor, toClr, fromClr ]
+                    // i sees of an array and of a function only that it is one, and which constructor made a set.
+                    let rec kinds (m: Interop.Marshal) : string list =
+                        match m with
+                        | Interop.MArray _ -> [ "Array" ]
+                        | Interop.MFunction _ -> [ "Function" ]
+                        | Interop.MBytes -> [ bytesName ]
+                        | Interop.MObject t -> [ string t.FullName ]
+                        | Interop.MOpaque -> []
+                        | Interop.MStruct inner ->
+                            match facts.Structs[inner] with
+                            | ByFields(Some d, _) -> [ d.Name ]
+                            | ByFields(None, parts) -> [ $"{parts.Length} elements" ]
+                            | ByCases cases -> [ for _, toClr, _ in cases do yield! kinds toClr ]
+                            | ByNames(_, cases) -> [ for d, _, _ in cases -> d.Name ]
+                        | _ -> [ string m ]
+                    let all = [ for _, toClr, _ in converted do yield! kinds toClr ]
+                    if (List.distinct all).Length < all.Length then
+                        fail "6.4" pos $"i cannot tell the cases of the union '{clr.Name}' apart."
+                    ByCases converted
 
     /// The type of a method of a foreign region follows from its signature [6.4].
-    member private x.ForeignMethod(e: Expr, method': Reflection.MethodInfo, isPure: bool, env: Env, pos: Pos) : Ty =
+    member private x.ForeignMethod
+        (e: Expr, method': Reflection.MethodInfo, isPure: bool, constructors: Map<string, string>, env: Env, pos: Pos)
+        : Ty =
         let generics =
             if method'.IsGenericMethodDefinition then List.ofArray (method'.GetGenericArguments()) else []
         for t in generics do
@@ -1701,11 +1763,13 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let called =
             if generics.IsEmpty then method'
             else method'.MakeGenericMethod(Array.create generics.Length typeof<obj>)
-        let shape (t: Type) =
-            match Interop.shapeOf t with
-            | Some s ->
-                x.UseStructs(t, env, pos)
-                s
+        let cross (convert: Type -> Interop.Marshal option) (t: Type) =
+            match convert t with
+            | Some m ->
+                x.UseStructs(t, constructors, env, pos)
+                m
+            | None when (Interop.awaited t).IsSome ->
+                fail "6.4" pos $"'{method'.Name}' receives a task, which has no i equivalent. Only a result can be one."
             | None -> fail "6.2" pos $"'{method'.Name}' uses the .NET type '{t.Name}', which has no i equivalent."
         let parameters = List.ofArray (method'.GetParameters())
         let isParams (p: Reflection.ParameterInfo) =
@@ -1718,30 +1782,33 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             match List.tryLast arguments with
             | Some last -> needs.IsEmpty && isParams last
             | None -> false
-        let arguments = [ for p in arguments -> shape p.ParameterType ]
-        let result = shape method'.ReturnType
         let services =
             [ for p in needs do
-                  match shape p.ParameterType with
-                  | Interop.SRecord _ -> yield fst facts.Records[p.ParameterType], p.ParameterType
+                  cross Interop.toClr p.ParameterType |> ignore
+                  match facts.Structs.TryGetValue p.ParameterType with
+                  | true, ByFields(Some d, _) -> yield d, p.ParameterType
                   | _ -> fail "6.4" pos $"The need '{p.Name}' of '{method'.Name}' must be a nominal type." ]
         if (List.distinctBy fst services).Length < services.Length then fail "4.6" pos "A service is listed twice."
-        match Interop.foreign called arguments (List.map snd services) result with
-        | Some binding -> facts.Externs[e] <- { binding with Variadic = variadic }
-        | None -> fail "6.4" pos $"'{method'.Name}' has a signature that i cannot call."
+        facts.Externs[e] <-
+            { Method = called
+              Parameters = [ for p in arguments -> cross Interop.toClr p.ParameterType ]
+              Result = cross Interop.resultFrom method'.ReturnType
+              Services = List.map snd services
+              Variadic = variadic }
         let typeParameters =
             Map [ for t in generics -> t.Name, { Var.Create(Names.pascal t.Name) with Kind = Some TypeKind } ]
         // A function that the region receives keeps its services, and the region calls it with those of the call.
+        let types = [ for p in arguments -> x.TypeOf(p.ParameterType, constructors, env, typeParameters, pos) ]
+        let isFunction (t: Ty) = match t with FunctionType _ -> true | _ -> false
         let passed =
-            if not (arguments |> List.exists (function Interop.SFunction _ -> true | _ -> false)) then None
-            else
-                Some { Var.Create "N" with Added = true; Kind = Some NeedKind }
+            if not (List.exists isFunction types) then None
+            else Some { Var.Create "N" with Added = true; Kind = Some NeedKind }
         let variables = match passed with Some v -> Set.singleton v | None -> Set.empty
-        let parameterType (s: Interop.Shape) =
-            match x.TypeOfShape(s, env, typeParameters), s with
-            | FunctionType(bound, [ signature ]), Interop.SFunction _ ->
-                FunctionType(bound, [ { signature with Needs = needOf [] variables } ])
-            | t, _ -> t
+        let types =
+            [ for t in types ->
+                  match t with
+                  | FunctionType(bound, [ signature ]) -> FunctionType(bound, [ { signature with Needs = needOf [] variables } ])
+                  | t -> t ]
         // A region's function is called by name like any other, by the names that its signature gives [6.4].
         let names =
             let spelled =
@@ -1752,11 +1819,10 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                       yield { Key = KPos i; Name = Some name; Optional = false } ]
         let input =
             let keys count = [ for i in 0 .. count - 1 -> KPos i ]
-            match List.rev arguments with
-            | Interop.SArray element :: before when variadic ->
-                let fixedParts = List.map parameterType (List.rev before)
-                algebra.OpenOf(keys fixedParts.Length, fixedParts, parameterType element, never, [])
-            | _ -> plainSet (keys arguments.Length) (List.map parameterType arguments)
+            match List.rev types with
+            | ArrayOf element :: before when variadic ->
+                algebra.OpenOf(keys before.Length, List.rev before, element, never, [])
+            | _ -> plainSet (keys types.Length) types
         // Nobody has promised that the type says what the function does.
         let unknown =
             match env.TryType "%Foreign" with
@@ -1764,12 +1830,14 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | _ -> []
         let need = needOf [ for d in List.distinct (List.map fst services @ unknown) -> d, App(d, []) ] variables
         let bound = [ for t in generics -> typeParameters[t.Name] ] @ Option.toList passed
-        let output = x.TypeOfShape(result, env, typeParameters)
+        let output = x.TypeOf(method'.ReturnType, constructors, env, typeParameters, pos)
         FunctionType(bound, [ { Input = input; Needs = need; Output = output; Parameters = names } ])
 
     /// Converts each i function to the delegate that the region expects. The compiler chose the delegate types from
     /// the types of the functions, so they are not checked again.
-    member private x.BindFunctions(e: Expr, method': Reflection.MethodInfo, functions: Expr list, env: Env, pos: Pos) : Ty =
+    member private x.BindFunctions
+        (e: Expr, method': Reflection.MethodInfo, functions: Expr list, constructors: Map<string, string>, env: Env, pos: Pos)
+        : Ty =
         facts.Binds[e] <-
             [ for function', parameter in List.zip functions (List.ofArray (method'.GetParameters())) do
                   let t, _ = x.Expr(function', env, None)
@@ -1780,64 +1848,19 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                       match algebra.Members t with
                       | [ FunctionType(_, [ a ]) ] -> a.Needs.Services.Length
                       | _ -> 0
-                  for clr in invoke.ReturnType :: types do x.UseStructs(clr, env, pos)
-                  let convert (find: Interop.Shape -> Type -> Interop.Marshal option) (clr: Type) =
-                      match Interop.shapeOf clr |> Option.bind (fun s -> find s clr) with
+                  for clr in invoke.ReturnType :: types do x.UseStructs(clr, constructors, env, pos)
+                  let convert (find: Type -> Interop.Marshal option) (clr: Type) =
+                      match find clr with
                       | Some m -> m
                       | None -> fail "6.4" pos $"A region cannot receive the .NET type '{clr.Name}'."
                   yield
                       Interop.MFunction(
                           delegate',
-                          List.map (convert Interop.marshalFrom) types,
-                          convert Interop.marshal invoke.ReturnType,
+                          List.map (convert Interop.fromClr) types,
+                          convert Interop.toClr invoke.ReturnType,
                           needs
                       ) ]
         unitType
-
-    /// The .NET signature with which a region can call a value of a type, if it can. 'recordOf' returns the struct of
-    /// a nominal type.
-    member x.ForeignSignature(name: string, t: Ty, recordOf: Def -> Type option) : ImportedFunction option =
-        let pos = { File = 0; Line = 1; Column = 1 }
-        let rec value (t: Ty) : Type option =
-            match algebra.Members t with
-            | [ Con(Some d, _, _) ] when d.Name <> "#True" && d.Name <> "#False" -> recordOf d
-            | [ ArrayOf element ] -> value element |> Option.filter ((<>) typeof<Void>) |> Option.map Interop.sharedArray
-            | _ -> Interop.clrType (x.ShapeOf(t, None, pos))
-        try
-            match algebra.Members t with
-            | [ FunctionType(bound, [ a ]) ] when a.Needs.Variables |> Set.forall (fun v -> List.contains v bound) ->
-                let needVariables = a.Needs.Variables
-                // A region calls a function that needs '..N' without services, so N is empty.
-                let close (t: Ty) =
-                    match algebra.Members t with
-                    | [ FunctionType([], [ s ]) ] when
-                        s.Needs.Services.IsEmpty && Set.isSubset s.Needs.Variables needVariables
-                        ->
-                        FunctionType([], [ { s with Needs = noNeed } ])
-                    | _ -> t
-                let foreignType (t: Ty) =
-                    match close t with
-                    | TVar v when List.contains v bound -> Some(Generic v.Name)
-                    | ArrayOf(TVar v) when List.contains v bound -> Some(GenericArray v.Name)
-                    | closed when (typeVars closed).IsEmpty -> value closed |> Option.map Value
-                    | _ -> None
-                match algebra.Members a.Input with
-                | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) ->
-                    let parameters = List.map foreignType parts
-                    let services = [ for d, _ in a.Needs.Services -> recordOf d |> Option.map Value ]
-                    let result = foreignType (x.Outward a.Output)
-                    if List.forall Option.isSome (parameters @ services) && result.IsSome
-                       && not (parameters |> List.contains (Some(Value typeof<Void>))) then
-                        Some
-                            { Name = name
-                              Generics = [ for v in bound do if not (needVariables.Contains v) then yield v.Name ]
-                              Parameters = List.choose id (parameters @ services)
-                              Result = result.Value
-                              Needs = services.Length }
-                    else None
-                | _ -> None
-            | _ -> None
-        with CompileError _ -> None
 
     // ---- blocks [3.10] [3.11] [4.11] [4.12] ----
 
@@ -2046,7 +2069,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                     x.Bind(p, t, bound)
                     for pair in bound do env.Names[pair.Key] <- pair.Value
                     merge need (x.Defaults(p, bound, env)) pos
-        for group in groups [ 0 .. lets.Length - 1 ] (fun i -> Set.difference uses[i] annotated) do
+        for group in Graphs.groups [ 0 .. lets.Length - 1 ] (fun i -> Set.difference uses[i] annotated) do
             let otherwise () =
                 List.iter forget group
                 noNeed
@@ -2108,7 +2131,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 | TGeneric(names, t) -> scan (names @ bound) t
                 | _ -> List.iter (scan bound) (Ast.typeParts t)
             scan parameters body
-        let order = groups [ for _, _, name, _, _ in parts -> name ] (fun n -> [ for target, _, _ in references[n] -> target ])
+        let order = Graphs.groups [ for _, _, name, _, _ in parts -> name ] (fun n -> [ for target, _, _ in references[n] -> target ])
         for group in order do
             for name in group do
                 let parameters = [ for v in own[name].Params -> v.Name ]

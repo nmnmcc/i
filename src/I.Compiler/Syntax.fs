@@ -110,10 +110,11 @@ and Node =
     /// A generic function with type arguments, such as `map[Int, String]` [4.10].
     | Instantiate of Expr * TypeX list
     /// A .NET member or a runtime intrinsic [6.1].
-    /// A public static method of a foreign region [6.4]. The linker creates it after macro expansion.
-    | External of System.Reflection.MethodInfo * isPure: bool
+    /// A public static method of a foreign region [6.4]. The linker creates it after macro expansion. 'constructors' has the
+    /// internal names of the nominal types that the region can see, by those that they have there.
+    | External of System.Reflection.MethodInfo * isPure: bool * constructors: Map<string, string>
     /// Gives a region the i functions that it calls [6.4]. The linker creates it.
-    | Bind of System.Reflection.MethodInfo * Expr list
+    | Bind of System.Reflection.MethodInfo * Expr list * constructors: Map<string, string>
     /// A syntax template [7.2].
     | Quote of Expr
     /// An insertion into a template [7.2].
@@ -382,7 +383,7 @@ module Ast =
         | Instantiate(a, arguments) -> a :: List.collect typeInsertions arguments
         | Macro(_, arguments, items) ->
             List.collect typeInsertions arguments @ [ for (Elem e | Field(_, e) | Spread e) in items -> e ]
-        | Bind(_, args) -> args
+        | Bind(_, args, _) -> args
 
     /// Returns the names that an expression uses but does not bind [3.10]. 'module_' tells which names denote
     /// modules, so that a qualified name such as 'm.x' is returned whole.

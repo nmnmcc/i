@@ -118,8 +118,7 @@ public static async ValueTask<ImmutableArray<T>> Every<T>(long count, long limit
     return ImmutableCollectionsMarshal.AsImmutableArray(results);
 }
 
-public static async ValueTask<R> Pair<A, B, R>(
-    Func<ValueTask<A>> first, Func<ValueTask<B>> second, Func<A, B, ValueTask<R>> done)
+public static async ValueTask<(A, B)> Pair<A, B>(Func<ValueTask<A>> first, Func<ValueTask<B>> second)
 {
     A a = default;
     B b = default;
@@ -129,7 +128,7 @@ public static async ValueTask<R> Pair<A, B, R>(
         else b = await second();
         return 0;
     });
-    return await done(a, b);
+    return (a, b);
 }
 
 public static async ValueTask<T> Fastest<T>(long count, bool result, Func<long, Action, ValueTask<T>> task)
@@ -140,13 +139,9 @@ public static async ValueTask<T> Fastest<T>(long count, bool result, Func<long, 
     return winner;
 }
 
-// Starts a task that 'adopt' gives to a scope, and calls 'use' with functions that wait for its result and that cancel
-// it.
-public static async ValueTask<R> Launch<T, R>(
-    Func<ValueTask<T>> body,
-    Func<ValueTask<T>> cancelled,
-    Func<Action, Func<ValueTask>, Action<bool>> adopt,
-    Func<Func<ValueTask<T>>, Func<ValueTask>, ValueTask<R>> use)
+// Starts a task that 'adopt' gives to a scope. The functions wait for its result, and cancel it.
+public static (Func<ValueTask<T>>, Func<ValueTask>) Launch<T>(
+    Func<ValueTask<T>> body, Func<ValueTask<T>> cancelled, Func<Action, Func<ValueTask>, Action<bool>> adopt)
 {
     T result = default;
     Action<bool> ended = null;
@@ -179,7 +174,7 @@ public static async ValueTask<R> Launch<T, R>(
 
     ended = adopt(fiber.Cancel, () => End(CancellationToken.None));
     fiber.Start();
-    return await use(
+    return (
         async () =>
         {
             await End(Fiber.Cancellation);
@@ -195,8 +190,7 @@ public static async ValueTask<R> Launch<T, R>(
 public static R Leave<R>() => throw new OperationCanceledException("A task was joined that had been cancelled.");
 
 // Cancels 'task' when 'wait' returns. If the task ends at the same time, its result counts, so that nothing is lost.
-public static async ValueTask<R> Within<T, R>(
-    Func<ValueTask> wait, Func<ValueTask<T>> task, Func<T, ValueTask<R>> done, Func<ValueTask<R>> expired)
+public static async ValueTask<Option<T>> Within<T>(Func<ValueTask> wait, Func<ValueTask<T>> task)
 {
     var home = Bubble.Current;
     T result = default;
@@ -227,9 +221,9 @@ public static async ValueTask<R> Within<T, R>(
     await End(limit).ConfigureAwait(
         ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.SuppressThrowing);
     if (limit.Ended.IsFaulted) await limit.Ended;
-    if (late && fiber.Ended.IsCanceled && !Fiber.Cancellation.IsCancellationRequested) return await expired();
+    if (late && fiber.Ended.IsCanceled && !Fiber.Cancellation.IsCancellationRequested) return new None();
     await fiber.Ended;
-    return await done(result);
+    return new Some<T>(result);
 }
 
 --- i
@@ -258,19 +252,13 @@ Exit = [A, E] #Ok[A] | #Error[E] | #Cancelled
 //
 // A failure is kept for those who wait for the task.
 start = [A, E, N](body : () <- (..N, #Fail[E]) -> A) <- (scope : #Scope) -> #Task[A, E] {
-	launch(
-		() -> Exit[A, E] { catch(body) },
-		() -> Exit[A, E] { #Cancelled() },
-		scope.adopt,
-		(await : () -> Exit[A, E], cancel : () -> ()) -> #Task[A, E] {
-			#Task(
-				await = await,
-				join = () <- (_ : #Fail[E]) -> A {
-					await() |> (#Ok(value)) { value } & (#Error(error)) { raise(error) } & (#Cancelled()) { leave[Never]() }
-				},
-				cancel = cancel,
-			)
+	(await, cancel) = launch(() -> Exit[A, E] { catch(body) }, () -> Exit[A, E] { #Cancelled() }, scope.adopt)
+	#Task(
+		await = await,
+		join = () <- (_ : #Fail[E]) -> A {
+			await() |> (#Ok(value)) { value } & (#Error(error)) { raise(error) } & (#Cancelled()) { leave[Never]() }
 		},
+		cancel = cancel,
 	)
 }
 
@@ -296,7 +284,7 @@ map = [A, B, N](items : Array[A], change : (A) <- (..N) -> B, limit : Int = 16) 
 
 // Runs two tasks of different types at the same time.
 both = [A, B, N, M](first : () <- (..N) -> A, second : () <- (..M) -> B) -> (A, B) {
-	pair(first, second, (a : A, b : B) -> (A, B) { (a, b) })
+	pair(first, second)
 }
 
 // The result of the first task that returns one. The others are cancelled. If all fail, it raises the first failure.
@@ -316,10 +304,5 @@ contest = [A, N](count : Int, task : (Int, () -> ()) <- (..N) -> A) -> A { faste
 
 // The result of the task, or '#None' if it was cancelled because it did not end in time.
 timeout = [A, N](duration : time.#Duration, task : () <- (..N) -> A) <- (clock : #Clock) -> Option[A] {
-	within(
-		() { clock.sleep(duration.milliseconds) },
-		task,
-		(result : A) -> Option[A] { #Some(result) },
-		() -> Option[A] { #None() },
-	)
+	within(() { clock.sleep(duration.milliseconds) }, task)
 }

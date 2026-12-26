@@ -52,11 +52,8 @@ private static async ValueTask Write(TextWriter stream, string text)
     }
 }
 
-public static async ValueTask<R> Line<R>(Func<string, ValueTask<R>> some, Func<ValueTask<R>> none)
-{
-    var line = await Input.Take(true);
-    return line == null ? await none() : await some(line);
-}
+public static async ValueTask<Option<string>> Line() =>
+    await Input.Take(true) is string line ? new Some<string>(line) : new None();
 
 public static async ValueTask<string> ReadToEnd() => await Input.Take(false) ?? "";
 
@@ -131,10 +128,8 @@ live = () <- (foreign : #Foreign) -> #Console {
 	#Console(
 		write       = (text : String) { write(text) <- (foreign) },
 		write_error = (text : String) { write_error(text) <- (foreign) },
-		read_line = () -> Option[String] {
-			line((text : String) -> Option[String] { #Some(text) }, () -> Option[String] { #None() }) <- (foreign)
-		},
-		read_all = () -> String { read_to_end() <- (foreign) },
+		read_line   = () -> Option[String] { line() <- (foreign) },
+		read_all    = () -> String { read_to_end() <- (foreign) },
 	)
 }
 

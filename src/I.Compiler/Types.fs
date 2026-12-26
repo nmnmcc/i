@@ -389,3 +389,28 @@ module TypeConstructors =
 
     let hasFlexible t = typeVars t |> Set.exists (fun v -> v.Flexible)
     let needHasFlexible n = needVars n |> Set.exists (fun v -> v.Flexible)
+
+module Graphs =
+    /// Groups nodes that use each other (Tarjan). A group follows the groups that it uses.
+    let groups (nodes: 'a list) (edges: 'a -> 'a seq) : 'a list list =
+        let index = Dictionary<'a, int>()
+        let low = Dictionary<'a, int>()
+        let stack = Stack<'a>()
+        let result = List<'a list>()
+        let rec go v =
+            index[v] <- index.Count
+            low[v] <- index[v]
+            stack.Push v
+            for w in Seq.sort (edges v) do
+                if not (index.ContainsKey w) then
+                    go w
+                    low[v] <- min low[v] low[w]
+                elif stack.Contains w then low[v] <- min low[v] index[w]
+            if low[v] = index[v] then
+                let group = List<'a>()
+                while group.Count = 0 || group[group.Count - 1] <> v do
+                    group.Add(stack.Pop())
+                result.Add(group |> Seq.sort |> List.ofSeq)
+        for v in nodes do
+            if not (index.ContainsKey v) then go v
+        List.ofSeq result

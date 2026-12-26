@@ -1292,6 +1292,10 @@ type Operations private () =
 
     static member Bool(value: bool) : obj = if value then trueValue else falseValue
     static member IsTrue(value: obj) : bool = (value :?> SetValue).Shape.ConstructorId = 1
+    static member IsBool(value: obj) : bool =
+        match value with
+        | :? SetValue as set -> set.Shape.ConstructorId = trueShape.ConstructorId || set.Shape.ConstructorId = falseShape.ConstructorId
+        | _ -> false
 
     static member Add(a: obj, b: obj) : obj =
         match a with

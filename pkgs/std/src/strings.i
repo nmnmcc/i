@@ -118,17 +118,13 @@ public static bool StartsWith(string text, string part) => text.StartsWith(part,
 
 public static bool EndsWith(string text, string part) => text.EndsWith(part, StringComparison.Ordinal);
 
-public static ValueTask<R> Search<R>(string text, string part, Func<long, ValueTask<R>> found, Func<ValueTask<R>> missing)
-{
-    var at = text.IndexOf(part, StringComparison.Ordinal);
-    return at < 0 ? missing() : found(at);
-}
+// Where a part first occurs.
+public static Option<long> IndexOf(string text, string part) => Place(text.IndexOf(part, StringComparison.Ordinal));
 
-public static ValueTask<R> SearchLast<R>(string text, string part, Func<long, ValueTask<R>> found, Func<ValueTask<R>> missing)
-{
-    var at = text.LastIndexOf(part, StringComparison.Ordinal);
-    return at < 0 ? missing() : found(at);
-}
+// Where a part last occurs.
+public static Option<long> LastIndexOf(string text, string part) => Place(text.LastIndexOf(part, StringComparison.Ordinal));
+
+private static Option<long> Place(int index) => index < 0 ? new None() : new Some<long>(index);
 
 // Every occurrence of 'part' replaced with 'other'.
 public static string Replace(string text, string part, string other) =>
@@ -161,19 +157,21 @@ public static string Repeat(string text, long number)
 
 public static string Reverse(string text) => string.Concat(text.EnumerateRunes().Reverse().Select(r => r.ToString()));
 
-public static ValueTask<R> Integer<R>(string text, Func<long, ValueTask<R>> found, Func<ValueTask<R>> missing) =>
+// The integer that the whole string writes, with an optional sign.
+public static Option<long> ParseInt(string text) =>
     long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var value)
-        ? found(value)
-        : missing();
+        ? new Some<long>(value)
+        : new None();
 
-public static ValueTask<R> Number<R>(string text, Func<double, ValueTask<R>> found, Func<ValueTask<R>> missing)
+// The number that the whole string writes, with an optional sign, fraction, and exponent.
+public static Option<double> ParseFloat(string text)
 {
     const NumberStyles styles =
         NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
     // .NET reads 'NaN' and 'Infinity', and as infinity what is outside the range of Float.
     return double.TryParse(text, styles, CultureInfo.InvariantCulture, out var value) && double.IsFinite(value)
-        ? found(value)
-        : missing();
+        ? new Some<double>(value)
+        : new None();
 }
 
 // The number with the given number of digits after the point.
@@ -209,23 +207,3 @@ get = (text : String, index : Int) -> Option[String] {
 }
 
 take = (text : String, number : Int) -> String { slice(text, 0, number) }
-
-// Where a part first occurs.
-index_of = (text : String, part : String) -> Option[Int] {
-	search(text, part, (index : Int) -> Option[Int] { #Some(index) }, () -> Option[Int] { #None() })
-}
-
-// Where a part last occurs.
-last_index_of = (text : String, part : String) -> Option[Int] {
-	search_last(text, part, (index : Int) -> Option[Int] { #Some(index) }, () -> Option[Int] { #None() })
-}
-
-// The integer that the whole string writes, with an optional sign.
-parse_int = (text : String) -> Option[Int] {
-	integer(text, (value : Int) -> Option[Int] { #Some(value) }, () -> Option[Int] { #None() })
-}
-
-// The number that the whole string writes, with an optional sign, fraction, and exponent.
-parse_float = (text : String) -> Option[Float] {
-	number(text, (value : Float) -> Option[Float] { #Some(value) }, () -> Option[Float] { #None() })
-}

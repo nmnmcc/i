@@ -9,12 +9,14 @@ The compiler cannot see what a function in another language does, so a function 
 that it does; such a function needs nothing.
 
 A value of i does not change. .NET shares an array of i as an `ImmutableArray<T>`, and gets a copy that it can change as a
-`T[]`. A nominal type is a struct, so `point with { X = 1 }` in C# is another point.
+`T[]`. A nominal type is a struct, so `point with { X = 1 }` in C# is another point. A union with a name is a union of C# 15,
+so a region switches over a `Shape` and returns an `Option`, and a set without labels is a tuple.
 
 | Module | Contents |
 |---|---|
 | [`dotnet`](src/dotnet.i) | functions, types, and interfaces of .NET, wrapped in C# |
 | [`callbacks`](src/callbacks.i) | regions in C# and F# that call i functions, and an HTML page |
+| [`shapes`](src/shapes.i) | a union of i, an `Option`, and a tuple in C# and in F# |
 | [`machine`](src/machine.i) | a service whose functions are not pure |
 | [`main`](src/main.i) | the entry point |
 

@@ -1006,6 +1006,7 @@ Values that cross to .NET have these types:
 | `String` | `String` |
 | `Bool` | `Boolean` |
 | `()` as a result | `void` |
+| a set of at most seven positions, such as `(X, Y)` | the tuple `(X, Y)`, which is a `ValueTuple<X, Y>`, or a `System.Tuple<X, Y>`, which `x, y` makes in F# |
 | `Array[T]` | `System.Collections.Immutable.ImmutableArray<T>`, or `T[]` |
 | `Bytes` of `std/bytes` | `I.Runtime.Bytes`, or `Byte[]` |
 | a .NET type (Section 6.3) | that type |
@@ -1017,7 +1018,8 @@ Other integer types, `Single`, and other generic types have no i equivalent.
 **Values do not change.** An array and a `Bytes` have two .NET types, and a signature chooses. An `ImmutableArray<T>` and an
 `I.Runtime.Bytes` cannot change either, so both sides share the value, and code that wants another one makes it, as i does. A
 `T[]` and a `Byte[]` can change, so each is a copy: the side that receives it can do with it what it likes, and the other side
-does not notice. Where i chooses the type, as for the functions that a region calls, it is the one that both share.
+does not notice. Where i chooses the type, as for the functions that a region calls, it is the one that both share, and a tuple
+is a `ValueTuple`. The names that C# gives to the elements of a tuple do not cross.
 
 An `ImmutableArray<T>` is the array of i itself, whatever its length, if `T` is a type parameter, or if `T` is `object` and
 the array goes to .NET. The elements of other arrays, such as those of `Array[Int]`, have a type of their own in .NET, so an
@@ -1079,14 +1081,43 @@ Types correspond as follows, in addition to the table of Section 6.2:
 
 | i | .NET |
 |---|---|
-| a function without labels | a delegate, such as `Func` or `Action` |
-| a nominal set type without type parameters, `#T = (label = X, ...)` | a struct `T` with a public field for each label, and a constructor that takes them in the order of the definition |
+| a function without labels | a delegate, such as `Func` or `Action`, which returns no task where i chooses the type |
+| a nominal set type, `#T = [A](label = X, ...)` | a struct `T<A>` with a public field for each label, and with a constructor and a method `Deconstruct` that take them in the order of the definition |
+| a union with a name, `T = [A] X \| Y` | the struct that C# makes for `union T<A>(X, Y)` |
 | the need of a nominal type `#T` | a last parameter of the struct `T`, marked `Need` |
 
 A struct is a value, so a region that sets a field of one, or writes `point with { X = 1 }` in C#, changes no other.
-The struct of a nominal type exists for a region when the type is defined above it or imported, and every field has a .NET
+The struct of a type exists for a region when the type is defined above it or imported, and every field or case has a .NET
 type. If another module defines the type and does not export its constructor (Section 3.14), the struct exists only when
-the type has no keys. A union has no .NET type.
+the type has no keys. What a region brings into scope with `using` or `open`, and what F# has in scope, hides the types of i
+with the same names.
+
+**Unions.** A .NET type marked `Union`, as those that C# declares with `union` are, stands for the union of its cases, so a
+region can declare one of its own. i MUST be able to tell the cases apart: two of them cannot be arrays, functions, tuples with
+the same number of elements, or sets that the same constructor makes. `Bool` is `bool`, and not a union. If a type of i that
+crosses to .NET has a union without a name, the region sees the first union that has the same members, of those that it
+mentions, and then of the others in scope. Like the branches of a function (Section 4.7), a `switch` expression of C# and a
+`match` of F# MUST NOT leave a value out.
+
+An F# union stands for the union of the nominal types that its cases name. The case `Circle of radius: float` stands for
+`#Circle`, which MUST be in scope and have the same fields in the same order. A field for a label MUST have its name. So
+`option` stands for `Option`, and `Result` for `Result`, and an F# region sees a union of i with the members of one of these
+two as that type.
+
+```
+#Circle = (radius = Float)
+#Square = (side = Float)
+Shape = #Circle | #Square
+--- C# pure
+public static Option<long> Half(long n) => n % 2 == 0 ? new Some<long>(n / 2) : new None();
+public static double Area(Shape shape) => shape switch { Circle(var r) => 3.14 * r * r, Square(var s) => s * s };
+--- F# pure
+let third n = if n % 3L = 0L then Some(n / 3L) else None
+--- i
+// half  : (n : Int) -> Option[Int]
+// area  : (shape : Shape) -> Float
+// third : (n : Int) -> Option[Int]
+```
 
 In a region, a function with type parameters is a generic method, if each type parameter appears in the parameters or
 the result only alone or as the element of an array. A function that needs services is a method with one `Need`

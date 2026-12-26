@@ -249,6 +249,9 @@ type private Emitter
     let forceMethod = asynchronous (programType.DefineMethod("Force", publicStatic, task, [| typeof<obj> |]))
     /// The methods that convert the elements of an array, from one type to another.
     let arrays = Dictionary<struct (Interop.Marshal * Type * Type), MethodBuilder>()
+    /// The methods that make the struct of a value, and the value of a struct.
+    let toStructs = Dictionary<Type, MethodBuilder>()
+    let fromStructs = Dictionary<Type, MethodBuilder>()
     /// The offset of the last sequence point of each method.
     let marked = Dictionary<ILGenerator, int>(HashIdentity.Reference)
 
@@ -989,7 +992,7 @@ type private Emitter
             x.Define(ctx, shell)
             x.Instantiate(ctx, shell)
             finish ()
-        | Bind(method', functions) ->
+        | Bind(method', functions, _) ->
             for function', marshal in List.zip functions facts.Binds[e] do
                 value function'
                 x.ToClr(il, marshal, None)
@@ -1479,11 +1482,13 @@ type private Emitter
             load ctx arguments[i]
             x.ToClr(il, marshal, Some services)
         for service in m.Services do
-            let d, _ = facts.Records[service]
-            load ctx ctx.Services
-            ldint il (constructorId (Some d))
-            il.Emit(OpCodes.Call, Member.method' typeof<Services> "Find")
-            x.ToClr(il, Interop.MRecord service, None)
+            match facts.Structs[service] with
+            | ByFields(d, _) ->
+                load ctx ctx.Services
+                ldint il (constructorId d)
+                il.Emit(OpCodes.Call, Member.method' typeof<Services> "Find")
+            | _ -> invalidOp "A service has a nominal type."
+            x.ToClr(il, Interop.MStruct service, None)
         il.Emit(OpCodes.Call, m.Method)
         x.FromClr(il, m.Result, m.Method.ReturnType)
         il.Emit OpCodes.Ret
@@ -1629,7 +1634,7 @@ type private Emitter
             | true, definitions ->
                 load ctx targets[definedName statement]
                 let source = typeof<Func<obj, string>>
-                match Interop.marshal (Interop.SFunction([ Interop.SAny ], Interop.SString)) source with
+                match Interop.toClr source with
                 | Some marshal -> x.ToClr(il, marshal, None)
                 | None -> invalidOp "'show' cannot call the function."
                 let show = il.DeclareLocal source
@@ -1706,6 +1711,200 @@ type private Emitter
         | None -> il.Emit OpCodes.Ldnull
         il.Emit(OpCodes.Call, method')
 
+    /// The method that makes the struct of a value. A struct can contain itself, so each has a method.
+    member private x.StructToClr(clr: Type) : MethodBuilder =
+        match toStructs.TryGetValue clr with
+        | true, method' -> method'
+        | _ ->
+            let method' =
+                programType.DefineMethod(
+                    $"ToClr{toStructs.Count}", publicStatic, Interop.erased clr, [| typeof<obj>; typeof<Services> |])
+            toStructs[clr] <- method'
+            let il = method'.GetILGenerator()
+            let services = Some(fun () -> il.Emit OpCodes.Ldarg_1)
+            /// Pushes the elements of the set in the order in which .NET takes them.
+            let elements (fields: Part list) =
+                if not fields.IsEmpty then
+                    let data = il.DeclareLocal typeof<obj[]>
+                    il.Emit OpCodes.Ldarg_0
+                    castSet il
+                    il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Fields")
+                    il.Emit(OpCodes.Stloc, data)
+                    let keys = List.sort (keysOfParts fields)
+                    for key, _, toClr, _ in fields do
+                        il.Emit(OpCodes.Ldloc, data)
+                        ldint il (List.findIndex ((=) key) keys)
+                        il.Emit OpCodes.Ldelem_Ref
+                        x.ToClr(il, toClr, services)
+            match facts.Structs[clr] with
+            | ByFields(_, fields) ->
+                elements fields
+                let erased = Interop.erased clr
+                match erased.GetConstructors() with
+                | [| constructor |] -> il.Emit(OpCodes.Newobj, constructor)
+                // The empty tuple has none.
+                | _ ->
+                    let empty = il.DeclareLocal erased
+                    il.Emit(OpCodes.Ldloca, empty)
+                    il.Emit(OpCodes.Initobj, erased)
+                    il.Emit(OpCodes.Ldloc, empty)
+                il.Emit OpCodes.Ret
+            | ByNames(_, cases) ->
+                cases |> List.iteri (fun i (d, constructor, fields) ->
+                    let next = il.DefineLabel()
+                    if i < cases.Length - 1 then x.TestShape(il, Some d, keysOfParts fields, next)
+                    elements fields
+                    il.Emit(OpCodes.Call, constructor)
+                    il.Emit OpCodes.Ret
+                    il.MarkLabel next)
+            | ByCases cases ->
+                // A type parameter takes what no other case does.
+                let exact, others = cases |> List.partition (fun (_, toClr, _) -> toClr <> Interop.MOpaque)
+                let ordered = exact @ others
+                ordered |> List.iteri (fun i (constructor, toClr, _) ->
+                    let next = il.DefineLabel()
+                    // The type of the value says that it is one of the cases, so it is the last one if it is no other.
+                    if i < ordered.Length - 1 then x.Test(il, toClr, next)
+                    il.Emit OpCodes.Ldarg_0
+                    x.ToClr(il, toClr, services)
+                    il.Emit(OpCodes.Newobj, constructor)
+                    il.Emit OpCodes.Ret
+                    il.MarkLabel next)
+            method'
+
+    /// Continues at 'next' if the argument is not a set with these keys that the constructor of a nominal type made, or none.
+    member private _.TestShape(il: ILGenerator, d: Def option, keys: Key list, next: Label) =
+        il.Emit OpCodes.Ldarg_0
+        il.Emit(OpCodes.Isinst, typeof<SetValue>)
+        il.Emit(OpCodes.Brfalse, next)
+        il.Emit OpCodes.Ldarg_0
+        castSet il
+        il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Shape")
+        il.Emit(OpCodes.Ldsfld, shape d keys)
+        il.Emit(OpCodes.Bne_Un, next)
+
+    /// Continues at 'next' if the argument is not a value that crosses as this one does.
+    member private x.Test(il: ILGenerator, marshal: Interop.Marshal, next: Label) =
+        let isinst (clr: Type) =
+            il.Emit OpCodes.Ldarg_0
+            il.Emit(OpCodes.Isinst, clr)
+            il.Emit(OpCodes.Brfalse, next)
+        let any (tests: (Label -> unit) list) =
+            let found = il.DefineLabel()
+            for test in tests do
+                let other = il.DefineLabel()
+                test other
+                il.Emit(OpCodes.Br, found)
+                il.MarkLabel other
+            il.Emit(OpCodes.Br, next)
+            il.MarkLabel found
+        match marshal with
+        | Interop.MInt -> isinst typeof<int64>
+        | Interop.MFloat -> isinst typeof<double>
+        | Interop.MString -> isinst typeof<string>
+        | Interop.MBytes -> isinst typeof<Bytes>
+        | Interop.MArray _ -> isinst typeof<obj[]>
+        | Interop.MFunction _ -> isinst typeof<Function>
+        | Interop.MObject clr -> isinst clr
+        | Interop.MBoolean ->
+            il.Emit OpCodes.Ldarg_0
+            il.Emit(OpCodes.Call, op "IsBool")
+            il.Emit(OpCodes.Brfalse, next)
+        | Interop.MStruct clr ->
+            match facts.Structs[clr] with
+            | ByFields(d, fields) -> x.TestShape(il, d, keysOfParts fields, next)
+            | ByCases cases -> any [ for _, toClr, _ in cases -> fun next -> x.Test(il, toClr, next) ]
+            | ByNames(_, cases) -> any [ for d, _, fields in cases -> fun next -> x.TestShape(il, Some d, keysOfParts fields, next) ]
+        | Interop.MOpaque -> ()
+        | Interop.MUnit
+        | Interop.MCallable _
+        | Interop.MTask _ -> invalidOp "A union has no such case."
+
+    /// The method that makes a value of the struct that stands for it.
+    member private x.StructFromClr(clr: Type) : MethodBuilder =
+        match fromStructs.TryGetValue clr with
+        | true, method' -> method'
+        | _ ->
+            let erased = Interop.erased clr
+            let method' = programType.DefineMethod($"FromClr{fromStructs.Count}", publicStatic, typeof<obj>, [| erased |])
+            fromStructs[clr] <- method'
+            let il = method'.GetILGenerator()
+            /// Pushes a member of the argument. A class has those of its cases in classes that derive from it.
+            let get (m: Reflection.MemberInfo) : Type =
+                match m with
+                | :? Reflection.FieldInfo as field ->
+                    il.Emit OpCodes.Ldarg_0
+                    il.Emit(OpCodes.Ldfld, field)
+                    field.FieldType
+                | :? Reflection.PropertyInfo as property ->
+                    let getter = nonNull (property.GetGetMethod())
+                    if erased.IsValueType then
+                        il.Emit(OpCodes.Ldarga, 0s)
+                        il.Emit(OpCodes.Call, getter)
+                    else
+                        il.Emit OpCodes.Ldarg_0
+                        let owner = nonNull property.DeclaringType
+                        if owner <> erased then il.Emit(OpCodes.Castclass, owner)
+                        il.Emit(OpCodes.Callvirt, getter)
+                    property.PropertyType
+                | :? Reflection.MethodInfo as method' ->
+                    il.Emit OpCodes.Ldarg_0
+                    il.Emit(OpCodes.Call, method')
+                    method'.ReturnType
+                | _ -> invalidOp "Only a field, a property, and a method have a value."
+            /// Returns the set that these members of the argument make.
+            let made (d: Def option) (fields: Part list) =
+                let ctx =
+                    { IL = il; Globals = Map.empty; Locals = Map.empty; Services = Argument 0; Frame = None; Function = None
+                      Async = false; Ancestors = [] }
+                let ordered = fields |> List.sortBy (fun (key, _, _, _) -> key)
+                newSet ctx (shape d (keysOfParts ordered)) ordered.Length (fun i ->
+                    let _, m, _, fromClr = ordered[i]
+                    x.FromClr(il, fromClr, get m))
+                il.Emit OpCodes.Ret
+            match facts.Structs[clr] with
+            | ByFields(d, fields) -> made d fields
+            | ByNames(tag, cases) ->
+                let number = il.DeclareLocal typeof<int>
+                // F# represents some cases, such as 'None', as null, and has a static method that takes it.
+                match tag with
+                | :? Reflection.PropertyInfo when not erased.IsValueType ->
+                    il.Emit OpCodes.Ldarg_0
+                    il.Emit(OpCodes.Call, conversion "Opaque")
+                    il.Emit OpCodes.Pop
+                | _ -> ()
+                get tag |> ignore
+                il.Emit(OpCodes.Stloc, number)
+                cases |> List.iteri (fun i (d, _, fields) ->
+                    let next = il.DefineLabel()
+                    if i < cases.Length - 1 then
+                        il.Emit(OpCodes.Ldloc, number)
+                        ldint il i
+                        il.Emit(OpCodes.Bne_Un, next)
+                    made (Some d) fields
+                    il.MarkLabel next)
+            | ByCases cases ->
+                let value = il.DeclareLocal typeof<obj>
+                get (nonNull (erased.GetProperty "Value")) |> ignore
+                // The default value of a union holds nothing.
+                il.Emit(OpCodes.Call, conversion "Opaque")
+                il.Emit(OpCodes.Stloc, value)
+                let exact, others = cases |> List.partition (fun (_, _, fromClr) -> fromClr <> Interop.MOpaque)
+                let ordered = exact @ others
+                ordered |> List.iteri (fun i (constructor, _, fromClr) ->
+                    let case = (constructor.GetParameters()[0]).ParameterType
+                    let next = il.DefineLabel()
+                    if i < ordered.Length - 1 then
+                        il.Emit(OpCodes.Ldloc, value)
+                        il.Emit(OpCodes.Isinst, case)
+                        il.Emit(OpCodes.Brfalse, next)
+                    il.Emit(OpCodes.Ldloc, value)
+                    il.Emit(OpCodes.Unbox_Any, case)
+                    x.FromClr(il, fromClr, case)
+                    il.Emit OpCodes.Ret
+                    il.MarkLabel next)
+            method'
+
     /// Converts the i value on the stack. 'services' pushes the services that a converted function runs with.
     member private x.ToClr(il: ILGenerator, marshal: Interop.Marshal, services: (unit -> unit) option) =
         match marshal with
@@ -1725,21 +1924,11 @@ type private Emitter
             | Interop.MObject _ -> il.Emit(OpCodes.Call, (conversion "Unboxed").MakeGenericMethod item)
             | _ -> x.Each(il, element, typeof<obj>, item, services)
             if isShared then il.Emit(OpCodes.Call, asShared "AsImmutableArray" item)
-        | Interop.MRecord clr ->
-            let _, fields = facts.Records[clr]
-            il.Emit(OpCodes.Castclass, typeof<SetValue>)
-            let data = il.DeclareLocal typeof<SetValue>
-            il.Emit(OpCodes.Stloc, data)
-            let constructor = nonNull (Array.exactlyOne (clr.GetConstructors()))
-            for parameter in constructor.GetParameters() do
-                let index = fields |> List.findIndex (fun (_, field, _, _) -> field.Name = string parameter.Name)
-                let _, _, toClr, _ = fields[index]
-                il.Emit(OpCodes.Ldloc, data)
-                il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Fields")
-                ldint il index
-                il.Emit OpCodes.Ldelem_Ref
-                x.ToClr(il, toClr, services)
-            il.Emit(OpCodes.Newobj, constructor)
+        | Interop.MStruct clr ->
+            match services with
+            | Some push -> push ()
+            | None -> il.Emit OpCodes.Ldnull
+            il.Emit(OpCodes.Call, x.StructToClr clr)
         | Interop.MFunction(delegateType, parameters, result, needs) ->
             // A class that holds the i function. Its method is the target of the delegate.
             let t = newClass "Callback" typeof<obj>
@@ -1833,19 +2022,7 @@ type private Emitter
 
     member private x.FromClr(il: ILGenerator, marshal: Interop.Marshal, clr: Type) =
         match marshal with
-        | Interop.MRecord _ ->
-            let d, fields = facts.Records[clr]
-            let record = il.DeclareLocal clr
-            il.Emit(OpCodes.Stloc, record)
-            let keys = [ for key, _, _, _ in fields -> key ]
-            let inner =
-                { IL = il; Globals = Map.empty; Locals = Map.empty; Services = Argument 0; Frame = None; Function = None
-                  Async = true; Ancestors = [] }
-            newSet inner (shape (Some d) keys) fields.Length (fun i ->
-                let _, field, _, fromClr = fields[i]
-                il.Emit(OpCodes.Ldloc, record)
-                il.Emit(OpCodes.Ldfld, field)
-                x.FromClr(il, fromClr, field.FieldType))
+        | Interop.MStruct clr -> il.Emit(OpCodes.Call, x.StructFromClr clr)
         | Interop.MUnit -> il.Emit(OpCodes.Call, Member.getter typeof<Operations> "Unit")
         | Interop.MCallable(delegateType, parameters, result) ->
             // A function class that holds the delegate. Its methods convert the arguments and call it.

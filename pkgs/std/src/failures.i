@@ -5,7 +5,7 @@
 
 (
 	(show) = std/core,
-	(#Error, #Ok) = std/results,
+	(#Error, #Ok, Result) = std/results,
 )
 
 (
@@ -31,21 +31,20 @@ private sealed class Escaped : FailureException
     }
 }
 
-// Runs 'body' with a function that does not return: calling it ends 'body', and 'handle' receives the value.
-public static async ValueTask<R> Escape<E, X, R>(Func<Func<E, X>, ValueTask<R>> body, Func<E, ValueTask<R>> handle)
+// Runs 'body' with a function that does not return: calling it ends 'body', and its argument is the error.
+public static async ValueTask<Result<A, E>> Attempt<A, E, X>(Func<Func<E, X>, ValueTask<A>> body)
 {
     var tag = new object();
     var returned = false;
     try
     {
-        return await body(value => throw (returned
+        return new Ok<A>(await body(value => throw (returned
             ? new ProgramStoppedException("A failure was raised after the 'catch' that handles it returned.")
-            : (Exception)new Escaped(tag, value)));
+            : (Exception)new Escaped(tag, value))));
     }
     catch (Escaped e) when (ReferenceEquals(e.Tag, tag))
     {
-        returned = true;
-        return await handle((E)e.Value);
+        return new Error<E>((E)e.Value);
     }
     finally
     {
@@ -63,10 +62,7 @@ raise = [E](error : E) <- (fail : #Fail[E]) {
 
 // Runs 'body'. The result is '#Ok' with its value, or '#Error' with what it raised.
 catch = [A, E, N](body : () <- (..N, #Fail[E]) -> A) -> #Ok[A] | #Error[E] {
-	escape(
-		(exit : (E) -> Never) -> #Ok[A] | #Error[E] { #Ok(body() <- (#Fail(raise = exit))) },
-		(error : E) -> #Ok[A] | #Error[E] { #Error(error) },
-	)
+	attempt((exit : (E) -> Never) -> A { body() <- (#Fail(raise = exit)) })
 }
 
 // Runs 'body', and stops the program with what it raises. It is for a failure that nothing can answer any more, such as

@@ -533,7 +533,7 @@ let rename (workspace: Workspace) (path: string) (at: Place) (name: string) : Ed
                 | Symbol.Global(_, name) when inRegions -> name
                 | _ -> o.Text.TrimStart '_'
             let name = if Ast.isNominal written && not (Ast.isNominal name) then "#" + name else name
-            let own = if inRegions && not (Ast.isNominal written) then Names.fromDotNet name else name
+            let own = if inRegions && not (isType written) then Names.fromDotNet name else name
             if not (validName.IsMatch own) || isType written <> isType own || Ast.isNominal written <> Ast.isNominal own then
                 let kind =
                     if Ast.isNominal written then "'#' and an uppercase letter"

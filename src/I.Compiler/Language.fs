@@ -73,6 +73,10 @@ type ILanguage =
     abstract Compile: region: Region * imports: ImportedFunction list * references: string list -> Compiled
     /// The .NET shared frameworks that a region uses in addition to the base library [6.4].
     abstract Frameworks: region: Region -> string list
+    /// How the language writes the name of an i function.
+    abstract Spelling: name: string -> string
+    /// The generic unions of the language itself. A region sees a union of i as one of them if it has the same cases.
+    abstract Unions: Type list
 
 /// How names are spelled on each side of the boundary [6.4].
 module Names =
@@ -107,8 +111,9 @@ type Target =
 type ILanguageService =
     /// The functions that a region defines, as they are written there, with their places.
     abstract Definitions: region: Region -> (string * int * int) list
-    /// The names in a region that can be those of types, with their places. A name after a '.' is not one.
-    abstract Types: region: Region -> (string * int * int) list
+    /// The names in a region that stand for types of i, with their places. 'isType' tells whether i has a type with a name. A
+    /// name after a '.' is not one of i, and neither is one that the region opens.
+    abstract Types: region: Region * isType: (string -> bool) -> (string * int * int) list
     abstract Complete: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> Completion list
     abstract Hover: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> string option
     abstract Definition: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> Target option

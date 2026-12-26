@@ -70,7 +70,7 @@ Run the tests with `dotnet test`. They include those of the packages, which `i t
 - Values are boxed. i is meant to be fast enough, not the fastest.
 - A call of a function value, or of a function that can wait, costs more than a plain .NET call.
 - Dependencies between packages are directories on the same computer.
-- Unions do not cross to .NET.
+- A set with labels crosses to .NET only if its type has a name.
 
 ## License
 

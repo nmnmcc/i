@@ -200,8 +200,8 @@ public static ImmutableArray<T> Different<T>(ImmutableArray<T> items)
     return items.RemoveAll(item => !seen.Add(item));
 }
 
-public static async ValueTask<ImmutableArray<R>> Groups<A, K, R>(
-    ImmutableArray<A> items, Func<A, ValueTask<K>> key, Func<K, ImmutableArray<A>, ValueTask<R>> make)
+public static async ValueTask<ImmutableArray<(K, ImmutableArray<A>)>> Groups<A, K>(
+    ImmutableArray<A> items, Func<A, ValueTask<K>> key)
 {
     var groups = new Dictionary<object, List<A>>(new Structural());
     var keys = new List<K>();
@@ -215,26 +215,25 @@ public static async ValueTask<ImmutableArray<R>> Groups<A, K, R>(
         }
         group.Add(item);
     }
-    var made = new R[keys.Count];
-    for (var i = 0; i < made.Length; i++) made[i] = await make(keys[i], [.. groups[keys[i]]]);
-    return AsImmutableArray(made);
+    return [.. from found in keys select (found, groups[found].ToImmutableArray())];
 }
 
-public static async ValueTask<R> Divide<A, R>(
-    ImmutableArray<A> items, Func<A, ValueTask<bool>> keep, Func<ImmutableArray<A>, ImmutableArray<A>, ValueTask<R>> make)
+// The elements that satisfy 'keep', and the others. 'keep' is called once for each element.
+public static async ValueTask<(ImmutableArray<A>, ImmutableArray<A>)> Partition<A>(
+    ImmutableArray<A> items, Func<A, ValueTask<bool>> keep)
 {
     var yes = new List<A>();
     var no = new List<A>();
     foreach (var item in items) (await keep(item) ? yes : no).Add(item);
-    return await make([.. yes], [.. no]);
+    return ([.. yes], [.. no]);
 }
 
-public static async ValueTask<R> Search<T, R>(
-    ImmutableArray<T> items, Func<T, ValueTask<bool>> wanted, Func<long, ValueTask<R>> found, Func<ValueTask<R>> missing)
+// The index of the first element that satisfies 'wanted'.
+public static async ValueTask<Option<long>> FindIndex<A>(ImmutableArray<A> items, Func<A, ValueTask<bool>> wanted)
 {
     for (var i = 0; i < items.Length; i++)
-        if (await wanted(items[i])) return await found(i);
-    return await missing();
+        if (await wanted(items[i])) return new Some<long>(i);
+    return new None();
 }
 
 public static long Sum(ImmutableArray<long> items)
@@ -319,11 +318,6 @@ each_indexed = [A, N](items : Array[A], action : (Int, A) <- (..N) -> ()) -> () 
 	each(indexed(items), (pair : (Int, A)) { action(pair.0, pair.1) })
 }
 
-// The index of the first element that satisfies 'wanted'.
-find_index = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Option[Int] {
-	search(items, wanted, (index : Int) -> Option[Int] { #Some(index) }, () -> Option[Int] { #None() })
-}
-
 // The first element that satisfies 'wanted'.
 find = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Option[A] {
 	find_index(items, wanted) |> (#Some(index)) { #Some(at(items, index)) } & (#None()) { #None() }
@@ -384,12 +378,7 @@ distinct = [A](items : Array[A & Data]) -> Array[A] { different(items) }
 
 // The elements in groups of equal keys, in the order in which each key first appears.
 group_by = [A, K, N](items : Array[A], key : (A) <- (..N) -> { K & Data }) -> Array[(K, Array[A])] {
-	groups(items, key, (found : K, group : Array[A]) -> (K, Array[A]) { (found, group) })
-}
-
-// The elements that satisfy 'keep', and the others. 'keep' is called once for each element.
-partition = [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) -> (Array[A], Array[A]) {
-	divide(items, keep, (yes : Array[A], no : Array[A]) -> (Array[A], Array[A]) { (yes, no) })
+	groups(items, key)
 }
 
 // The pairs of elements at the same index. The longer array is cut off.

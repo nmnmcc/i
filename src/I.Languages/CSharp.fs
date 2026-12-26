@@ -17,6 +17,10 @@ open Microsoft.CodeAnalysis.Text
 open I.Compiler
 
 module private CSharpSource =
+    /// The namespace of the class of a region.
+    [<Literal>]
+    let scope = "Regions"
+
     let rec typeName (t: Type) : string =
         if t = typeof<Void> then "void"
         elif t.IsArray then typeName (nonNull (t.GetElementType())) + "[]"
@@ -48,6 +52,9 @@ module private CSharpSource =
         let back () = if directives then line "#line default"
         // With this name, the attribute is also clear to a region that uses the whole namespace.
         line "using NeedAttribute = global::I.Runtime.NeedAttribute;"
+        // What the region uses is nearer than the types of i, which have no namespace, so they hide no name of .NET.
+        line $"namespace {scope}"
+        line "{"
         at region.Line
         for l in header do user l
         back ()
@@ -88,6 +95,7 @@ module private CSharpSource =
         for l in Array.skip header.Length lines do user l
         back ()
         line "}"
+        line "}"
         source.ToString(), placed.ToArray()
 
 type CSharp() =
@@ -96,13 +104,17 @@ type CSharp() =
 
         member _.Frameworks region = Host.frameworks region
 
+        member _.Spelling name = Names.pascal name
+
+        member _.Unions = []
+
         member _.Compile(region, imports, references) =
             if imports |> List.exists (fun i -> Names.pascal i.Name = "I") then
                 failHere "6.4" "An i function named 'i' cannot be called from C#, because 'I' is the class of the i functions."
             let id = Host.identifier region imports references
             let className = "Region" + id
             let image = Host.image ("i.csharp." + id) (fun () -> CSharp.Emit(region, imports, references, id, className))
-            Host.compiled image className (not imports.IsEmpty)
+            Host.compiled image $"{CSharpSource.scope}.{className}" (not imports.IsEmpty)
 
     static member private Emit
         (region: Region, imports: ImportedFunction list, references: string list, id: string, className: string)
@@ -116,7 +128,9 @@ type CSharp() =
                 // A method that waits is one of the runtime, as those of i are, instead of a class that the compiler makes.
                 [ CSharpSyntaxTree.ParseText(text, CSharpParseOptions.Default.WithFeatures [ KeyValuePair("runtime-async", "on") ]) ],
                 metadata,
-                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel = OptimizationLevel.Release))
+                CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, optimizationLevel = OptimizationLevel.Release)
+                    // A 'switch' expression that leaves a value out would only fail when it gets that value.
+                    .WithSpecificDiagnosticOptions [ KeyValuePair("CS8509", ReportDiagnostic.Error) ])
         use stream = new MemoryStream()
         let result = compilation.Emit stream
         if not result.Success then
@@ -158,7 +172,7 @@ type CSharp() =
         member _.Definitions(region) =
             let text, placed = CSharpSource.generate false region [] "Region"
             let members =
-                (CSharpSyntaxTree.ParseText text).GetRoot().ChildNodes()
+                (CSharpSyntaxTree.ParseText text).GetRoot().DescendantNodes()
                 |> Seq.choose (function :? ClassDeclarationSyntax as c when c.Identifier.Text = "Region" -> Some c.Members | _ -> None)
                 |> Seq.concat
             [ for m in members do
@@ -170,17 +184,22 @@ type CSharp() =
                       | index -> yield m.Identifier.Text, region.Line + index, at.Character + 1
                   | _ -> () ]
 
-        member _.Types(region) =
+        member _.Types(region, isType) =
             let text, placed = CSharpSource.generate false region [] "Region"
-            let isMember (name: IdentifierNameSyntax) =
+            let nodes = List.ofSeq ((CSharpSyntaxTree.ParseText text).GetRoot().DescendantNodes())
+            let opened = [ for node in nodes do match node with :? UsingDirectiveSyntax as opened -> string opened.Name | _ -> () ]
+            /// Whether a name can be one of i. The parts of 'global::Name' are an alias and a name.
+            let isOwn (name: SimpleNameSyntax) =
+                let arity = match name with :? GenericNameSyntax as generic -> generic.Arity | _ -> 0
                 match name.Parent with
-                | :? MemberAccessExpressionSyntax as access -> obj.ReferenceEquals(access.Name, name)
-                | :? QualifiedNameSyntax as qualified -> obj.ReferenceEquals(qualified.Right, name)
-                | _ -> false
-            [ for node in (CSharpSyntaxTree.ParseText text).GetRoot().DescendantNodes() do
+                | :? MemberAccessExpressionSyntax as access when obj.ReferenceEquals(access.Name, name) -> false
+                | :? QualifiedNameSyntax as qualified when obj.ReferenceEquals(qualified.Right, name) -> false
+                | :? AliasQualifiedNameSyntax as qualified -> obj.ReferenceEquals(qualified.Name, name)
+                | _ -> not (Interop.isOpened opened [ arity ] name.Identifier.Text)
+            [ for node in nodes do
                   match node with
-                  | :? IdentifierNameSyntax as name when not (isMember name) ->
-                      let at = name.GetLocation().GetLineSpan().StartLinePosition
+                  | :? SimpleNameSyntax as name when isType name.Identifier.Text && isOwn name ->
+                      let at = name.Identifier.GetLocation().GetLineSpan().StartLinePosition
                       match Array.IndexOf(placed, at.Line) with
                       | -1 -> ()
                       | index -> yield name.Identifier.Text, region.Line + index, at.Character + 1

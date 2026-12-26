@@ -23,6 +23,9 @@
 	escape,
 )
 
+// What a pattern matched: the text, the index at which it starts, and what each group in parentheses matched.
+#Match = (text = String, index = Int, groups = Array[String])
+
 --- C# pure
 using System;
 using System.Collections.Concurrent;
@@ -57,44 +60,43 @@ private static Regex Compile(string pattern)
 // An escaped character, a class of characters, or an end, so that '$' is found where it is one.
 private static readonly Regex Tokens = new(@"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]|\$", RegexOptions.CultureInvariant | RegexOptions.Singleline);
 
-private static ValueTask<T> Made<T>(Match match, Func<string, long, string[], ValueTask<T>> make)
+private static global::Match Made(Match match)
 {
-    var groups = new string[match.Groups.Count - 1];
-    for (var index = 0; index < groups.Length; index++) groups[index] = match.Groups[index + 1].Value;
-    return make(match.Value, match.Index, groups);
+    var groups = ImmutableArray.CreateBuilder<string>(match.Groups.Count - 1);
+    for (var index = 1; index < match.Groups.Count; index++) groups.Add(match.Groups[index].Value);
+    return new(match.Value, match.Index, groups.MoveToImmutable());
 }
 
 // Whether the pattern matches somewhere in the text. Write '^' and '$' to match the whole text.
 public static bool IsMatch(string text, string pattern) => Of(pattern).IsMatch(text);
 
-public static ValueTask<R> First<R>(
-    string text, string pattern, Func<string, long, string[], ValueTask<R>> found, Func<ValueTask<R>> missing)
+// The first match of the pattern, if there is one.
+public static Option<global::Match> Find(string text, string pattern)
 {
     var match = Of(pattern).Match(text);
-    return match.Success ? Made(match, found) : missing();
+    return match.Success ? new Some<global::Match>(Made(match)) : new None();
 }
 
-public static async ValueTask<ImmutableArray<T>> Every<T>(
-    string text, string pattern, long limit, Func<string, long, string[], ValueTask<T>> make)
+public static global::Match[] Every(string text, string pattern, long limit)
 {
-    var made = new List<T>();
+    var made = new List<global::Match>();
     for (var match = Of(pattern).Match(text); match.Success && made.Count < limit; match = match.NextMatch())
-        made.Add(await Made(match, make));
-    return [.. made];
+        made.Add(Made(match));
+    return made.ToArray();
 }
 
 // The text with each match of the pattern replaced. In the replacement, '$1' is the first group.
 public static string Replace(string text, string pattern, string replacement) =>
     Of(pattern).Replace(text, replacement);
 
-public static async ValueTask<string> Rewrite(
-    string text, string pattern, Func<string, long, string[], ValueTask<string>> change)
+// The text with each match replaced by what 'change' makes of it.
+public static async ValueTask<string> ReplaceWith(string text, string pattern, Func<global::Match, ValueTask<string>> change)
 {
     var result = new StringBuilder();
     var kept = 0;
     foreach (Match match in Of(pattern).Matches(text))
     {
-        result.Append(text, kept, match.Index - kept).Append(await Made(match, change));
+        result.Append(text, kept, match.Index - kept).Append(await change(Made(match)));
         kept = match.Index + match.Length;
     }
     return result.Append(text, kept, text.Length - kept).ToString();
@@ -118,34 +120,14 @@ public static string[] Split(string text, string pattern)
 public static string Escape(string text) => Regex.Escape(text);
 
 --- i
-// What a pattern matched: the text, the index at which it starts, and what each group in parentheses matched.
-#Match = (text = String, index = Int, groups = Array[String])
-
-// The first match of the pattern, if there is one.
-find = (text : String, pattern : String) -> Option[#Match] {
-	first(
-		text,
-		pattern,
-		(found : String, index : Int, groups : Array[String]) -> Option[#Match] { #Some(#Match(text = found, index = index, groups = groups)) },
-		() -> Option[#Match] { #None() },
-	)
-}
-
 // The matches of the pattern that do not overlap, from left to right, and at most 'limit' of them.
 find_all = (text : String, pattern : String, limit : Int = 9223372036854775807) -> Array[#Match] {
-	every(text, pattern, limit, (found : String, index : Int, groups : Array[String]) -> #Match {
-		#Match(text = found, index = index, groups = groups)
-	})
-}
-
-// The text with each match replaced by what 'change' makes of it.
-replace_with = [N](text : String, pattern : String, change : (#Match) <- (..N) -> String) -> String {
-	rewrite(text, pattern, (found : String, index : Int, groups : Array[String]) -> String {
-		change(#Match(text = found, index = index, groups = groups))
-	})
+	every(text, pattern, limit)
 }
 
 // The region also defines:
+// find(text, pattern) - the first match of the pattern, if there is one.
+// replace_with(text, pattern, change) - the text with each match replaced by what 'change' makes of it.
 // is_match(text, pattern) - whether the pattern matches somewhere in the text.
 // replace(text, pattern, replacement) - the text with each match replaced; '$1' is the first group.
 // split(text, pattern) - the parts of the text between the matches.

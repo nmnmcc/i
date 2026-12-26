@@ -78,9 +78,18 @@
 	main,
 )
 
+// How a test has ended.
+End = #Passed | #Skipped | #Failed
+
+#Passed = ()
+#Skipped = (reason = String)
+// It tells the places in the source at which the test was.
+#Failed = (message = String, places = () -> Array[String])
+
 --- C# pure
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Linq;
 using System.Runtime.ExceptionServices;
@@ -96,15 +105,10 @@ private sealed class Ended(object tag, object value, bool skips)
 }
 
 // Runs a test as a task, because a panic cancels the task in which it happens, and tells how it has ended. 'body'
-// receives what raises a failure and what skips the test. A 'limit' of 0 milliseconds is none.
-public static async ValueTask<R> Attempt<E, X, Y, R>(
-    long limit,
-    Func<Func<E, X>, Func<string, Y>, ValueTask> body,
-    Func<ValueTask<R>> passed,
-    Func<string, ValueTask<R>> skipped,
-    Func<string, Func<string[]>, ValueTask<R>> failed,
-    Func<ValueTask<R>> late,
-    [Need] Foreign foreign)
+// receives what raises a failure and what skips the test. The result is 'None' if the test does not end within 'limit'
+// milliseconds, where 0 is no limit.
+public static async ValueTask<Option<End>> Attempt<E, X, Y>(
+    long limit, Func<Func<E, X>, Func<string, Y>, ValueTask> body, [Need] Foreign foreign)
 {
     var tag = new object();
     var fiber = new Fiber(async () => await body(
@@ -120,25 +124,25 @@ public static async ValueTask<R> Attempt<E, X, Y, R>(
             fiber.Cancel();
             // A function of .NET that does not return cannot be cancelled. The other tests do not wait for it.
             await Task.WhenAny(ending, Task.Delay(5000));
-            return await late();
+            return new None();
         }
         error = await Settled(ending);
     }
-    if (error == null) return await passed();
+    if (error == null) return new Some<End>(new Passed());
     // Finding the places takes longer than most tests, so it is left to the report.
-    string[] Places()
+    ImmutableArray<string> Places()
     {
         var places = Runtime.Places(error);
         // Who calls the test does not matter.
         var outermost = Array.FindLastIndex(places, place => place.Contains("_test.i(", StringComparison.Ordinal));
-        return outermost < 0 ? places : places[..(outermost + 1)];
+        return [.. outermost < 0 ? places : places[..(outermost + 1)]];
     }
     if (error is Ended ended && ReferenceEquals(ended.Tag, tag))
-        return ended.Skips
-            ? await skipped((string)ended.Value)
-            : await failed(ended.Value as string ?? Runtime.Show(ended.Value), Places);
+        return new Some<End>(ended.Skips
+            ? new Skipped((string)ended.Value)
+            : new Failed(ended.Value as string ?? Runtime.Show(ended.Value), Places));
     if (!Runtime.IsPanic(error)) ExceptionDispatchInfo.Throw(error);
-    return await failed(Runtime.Message(error), Places);
+    return new Some<End>(new Failed(Runtime.Message(error), Places));
 }
 
 // Runs 'body' apart from the tasks that the clock of the test waits for.
@@ -229,9 +233,8 @@ private static async ValueTask<double> Rounded<T>(Func<ValueTask<T>> body, long 
 public static bool Simpler(long[] a, long[] b) =>
     a.Length < b.Length || a.Length == b.Length && a.AsSpan().SequenceCompareTo(b) < 0;
 
-// What a panic of 'body' says. 'body' runs as a task for the same reason as a test does.
-public static async ValueTask<R> Panicking<R>(
-    Func<ValueTask> body, Func<string, ValueTask<R>> panicked, Func<ValueTask<R>> returned)
+// What a panic of 'body' says, if there is one. 'body' runs as a task for the same reason as a test does.
+public static async ValueTask<Option<string>> Panicking(Func<ValueTask> body)
 {
     var fiber = new Fiber(async () => await body());
     Exception error;
@@ -240,9 +243,9 @@ public static async ValueTask<R> Panicking<R>(
         fiber.Start();
         error = await Settled(fiber.Ended);
     }
-    if (error == null) return await returned();
+    if (error == null) return new None();
     if (!Runtime.IsPanic(error)) ExceptionDispatchInfo.Throw(error);
-    return await panicked(Runtime.Message(error));
+    return new Some<string>(Runtime.Message(error));
 }
 
 // The error with which a task has ended, or null. Who cancels it does not want to know, so that is passed on.
@@ -283,14 +286,11 @@ raises = [A, E, N](body : () <- (..N, #Fail[E]) -> A) <- (_ : #Fail[String]) -> 
 
 // 'body' panics. The result is the message. Only a test can go on after a panic.
 panics = [A, N](body : () <- (..N) -> A) <- (_ : #Test, _ : #Fail[String]) -> String {
-	panicking(
-		() {
-			_ = body()
-			()
-		},
-		(message : String) -> String { message },
-		() -> String { raise("Expected a panic.") },
-	)
+	message = panicking(() {
+		_ = body()
+		()
+	})
+	message |> (#Some(text)) { text } & (#None()) { raise("Expected a panic.") }
 }
 
 // The test or the step that runs, which 'panics', 'step', 'each', 'skip', and 'real' need.
@@ -321,15 +321,8 @@ World = (
 )
 
 #Running = ()
-#Passed = ()
-#Skipped = (reason = String)
-// It tells the places in the source at which the test was.
-#Failed = (message = String, places = () -> Array[String])
-
 // What a benchmark has found, for one call: nanoseconds and bytes.
 #Measured = (median = Float, least = Float, most = Float, bytes = Float)
-
-End = #Passed | #Skipped | #Failed
 
 // It has passed in an earlier run, and nothing that it depends on has changed since.
 #Cached = ()
@@ -604,17 +597,14 @@ observed = [E, N](
 			()
 		}
 		finish = begin(name)
-		outcome = attempt(
-			limit.milliseconds,
-			(exit : (E) -> Never, skip : (String) -> Never) {
-				test = #Test(name = name, begin = begin, failed = failed, skip = skip, world = world)
-				body() <- (test, #Fail(raise = exit))
-			},
-			() -> End { in_steps(steps()) },
-			(reason : String) -> End { #Skipped(reason = reason) },
-			(message : String, places : () -> Array[String]) -> End { #Failed(message = message, places = places) },
-			() -> End { too_long(limit) },
-		) <- (world.foreign)
+		end = attempt(limit.milliseconds, (exit : (E) -> Never, skip : (String) -> Never) {
+			test = #Test(name = name, begin = begin, failed = failed, skip = skip, world = world)
+			body() <- (test, #Fail(raise = exit))
+		}) <- (world.foreign)
+		outcome = end
+			|> (#Some(#Passed())) { in_steps(steps()) }
+			 & (#Some(found)) { found }
+			 & (#None()) { too_long(limit) }
 		finish(outcome)
 		outcome
 	})

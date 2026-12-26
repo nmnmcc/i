@@ -6,6 +6,7 @@ splits files and checks types; a language only turns a region into .NET methods,
 
 - it receives the text, the functions that the region can call with their .NET signatures, and the references;
 - it returns the public static methods that the region exports, and a method that receives the i functions;
+- it says how it spells a name of i, and which unions of its own stand for unions of i, such as `option` of F# for `Option`;
 - it says which .NET shared frameworks the region uses. For C# and F#, that is the argument of the region, such as
   `--- C# Microsoft.AspNetCore.App`. A region without it is compiled without the assemblies of that framework, and a
   program that uses it gets a `runtimeconfig.json`, or a framework reference, that asks for the framework.
@@ -23,8 +24,9 @@ cache is in the local application data directory, or where `I_CACHE` says; delet
 
 The i functions arrive as delegates, so the generated assembly does not reference the assembly of the program. A
 generic i function arrives as a delegate over `Object`, and the language writes a generic method around it that
-converts the result. A need is a parameter marked `I.Runtime.NeedAttribute`. The structs of nominal types are declared
-once for all regions by [`Records.fs`](../I.Compiler/Records.fs).
+converts the result. A need is a parameter marked `I.Runtime.NeedAttribute`. The structs of nominal types and of unions are
+declared once for all regions by [`Structs.fs`](../I.Compiler/Structs.fs). They are in the global namespace, and the names that
+a region opens hide them: `List<T>` is that of .NET after `using System.Collections.Generic`, and `global::List<T>` that of i.
 
 | File | Language |
 |---|---|
