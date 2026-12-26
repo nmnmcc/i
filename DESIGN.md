@@ -102,6 +102,11 @@ second description, and a `main` whose parameters are the options, which would n
 another service would otherwise send the cookies that it has received for one user with the requests of another. Decided
 against: the cookie container of .NET, which all requests of a program share.
 
+**Signed tokens are the package `jose`,** on the library that Microsoft maintains for them, because the standard library
+depends on no package of NuGet and the checks of tokens are easy to get wrong. The key decides the algorithm, so that a
+token cannot choose one, and the time is that of `#Clock`. Decided against: our own signatures and checks on the
+cryptography of .NET.
+
 **A password is hashed with PBKDF2** and HMAC-SHA-256, with as many iterations as OWASP asks for, in the format of the
 Password Hashing Competition, which names the method and the iterations. Decided against: Argon2id, which OWASP prefers
 but .NET does not have, so that every program that hashes would need a package of NuGet.

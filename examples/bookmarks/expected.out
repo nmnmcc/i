@@ -1,3 +1,4 @@
+sign in with a guess: #WrongPassword()
 add without a token: #Unauthorized()
 add: 1  The manual  https://example.com/manual  [docs]
 add: 2  The paper  https://example.com/paper  [docs, research]
@@ -8,8 +9,10 @@ find 7: #NotFound(id = 7)
 remove 1: done
 list: 2  The paper  https://example.com/paper  [docs, research]
 bad request: 400 {"issues":[{"message":"Expected a string that matches ^https?://.","path":"$.url"},{"message":"Expected at least 1 character.","path":"$.title"}],"status":400,"title":"Bad Request"}
-documented: /bookmarks /bookmarks/{id}
+documented: /bookmarks /bookmarks/{id} /session
 the server logged:
+  answered (method = "POST", path = "/session", status = 401)
+  answered (method = "POST", path = "/session", status = 200)
   answered (method = "POST", path = "/bookmarks", status = 401)
   answered (method = "POST", path = "/bookmarks", status = 201)
   answered (method = "POST", path = "/bookmarks", status = 201)

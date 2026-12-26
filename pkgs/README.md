@@ -9,6 +9,7 @@ them as it reads any other dependency.
 | [`std`](std) | the standard library |
 | [`postgresql`](postgresql) | the driver of PostgreSQL |
 | [`mysql`](mysql) | the driver of MySQL and MariaDB |
+| [`jose`](jose) | signed tokens (JWT) |
 
 Every project has `std`. It asks for another one in its `i.toml`, as in `postgresql = { toolchain = true }`.
 

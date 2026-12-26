@@ -4,6 +4,8 @@
 
 (
 	(#Visitor) = bookmarks/service,
+	(is_owner) = bookmarks/tokens,
+	(#Key) = jose/jose,
 )
 
 (
@@ -20,9 +22,12 @@ logged = [N](handler : http.Handler[(..N)]) -> http.Handler[(..N, #Log)] {
 	}
 }
 
-// Provides who sends a request: the owner is who knows the token.
-identified = [N](handler : http.Handler[(..N, #Visitor)], token : String) -> http.Handler[(..N)] {
+// Provides who sends a request: the owner is who has a token that the server has signed.
+identified = [N](handler : http.Handler[(..N, #Visitor)], key : #Key) -> http.Handler[(..N, #Clock)] {
 	(request : #Request) -> #Response {
-		handler(request) <- (#Visitor(is_owner = http.header(request, "Authorization") == #Some("Bearer " <> token)))
+		token = http.header(request, "Authorization")
+			|> (#Some(value) ? strings.starts_with(value, "Bearer ")) { strings.skip(value, 7) }
+			 & (_) { "" }
+		handler(request) <- (#Visitor(is_owner = is_owner(key, token)))
 	}
 }

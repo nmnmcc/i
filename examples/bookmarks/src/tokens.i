@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// The tokens with which the owner shows that they have signed in: they are signed with the key of the server, say what
+// the owner is, and are valid for an hour.
+
+(
+	jose = (#Key) = jose/jose,
+	(catch) = std/failures,
+	data = std/schema,
+)
+
+(
+	issued,
+	is_owner,
+)
+
+claims = @data.of((role = data.string))
+
+issued = (key : #Key) <- (_ : #Clock) -> String { jose.sign(key, claims, (role = "owner"), time.hours(1)) }
+
+is_owner = (key : #Key, token : String) <- (_ : #Clock) -> Bool {
+	catch(() { jose.verify(key, claims, token) })
+	|> (#Ok(found)) { found.role == "owner" }
+	 & (#Error(_)) { #False() }
+}

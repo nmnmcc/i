@@ -8,19 +8,27 @@
 	(endpoints) = bookmarks/contract,
 	(identified, logged) = bookmarks/middleware,
 	(handlers) = bookmarks/service,
+	jose/jose,
+	std/hashes,
 )
 
-token = "open sesame"
+password = "open sesame"
 
-// The service, with its OpenAPI document at '/openapi.json'.
-application = () { api.described("Bookmarks", "1.0", handlers(), endpoints) |> identified(token) |> logged }
+// The service, with its OpenAPI document at '/openapi.json'. It keeps the hash of the owner's password, and signs the
+// tokens with a key of its own, so they are valid until it stops.
+application = () {
+	key = jose.secret(random.bytes(32))
+	api.described("Bookmarks", "1.0", handlers(hashes.hash_password(password), key), endpoints)
+	|> identified(key)
+	|> logged
+}
 
 demonstrate = () {
 	_ = states.run(maps.empty(), () {
 		record = log.capture(() {
 			server.serve(application(), (address : String) {
 				http.online(() {
-					visit(address, token)
+					visit(address, password)
 					document = json.parse(http.body_text(http.get(address <> "/openapi.json")))
 					paths = json.get(document, "paths")
 						|> (#Some(found : #Map[String, json.Json])) { maps.keys(found) }

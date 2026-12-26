@@ -102,7 +102,7 @@ Packages come before the libraries, so that a new library need not be a part of 
 
 ### 3. Who is asking
 
-Sessions and signed tokens (JOSE). A procedure says what it needs to know of its caller, and every protocol above carries
+Sessions. A procedure says what it needs to know of its caller, and every protocol above carries
 that.
 
 ### 4. What a program is doing

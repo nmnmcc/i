@@ -4,7 +4,7 @@
 // the value that the server raised.
 
 (
-	(#Bookmark, add_bookmark, endpoints, find_bookmark, list_bookmarks, remove_bookmark) = bookmarks/contract,
+	(#Bookmark, add_bookmark, endpoints, find_bookmark, list_bookmarks, remove_bookmark, sign_in) = bookmarks/contract,
 )
 
 (
@@ -27,12 +27,14 @@ signed = (token : String) <- (client : #Http) -> #Http {
 	http.map_request(client, (message : #Request) { http.with_header(message, "Authorization", "Bearer " <> token) })
 }
 
-visit = (base : String, token : String) {
+visit = (base : String, password : String) {
 	manual = (url = "https://example.com/manual", title = "The manual", tags = arrays.of("docs"))
 	paper = (url = "https://example.com/paper", title = "The paper", tags = arrays.of("docs", "research"))
 
 	stranger = api.client(base, endpoints)
-	owner = api.client(base, endpoints) <- (signed(token))
+	shown("sign in with a guess", () { rpc.call(sign_in, (password = "guess")) <- (stranger) }, (_) { "signed in" })
+	session = rpc.call(sign_in, (password = password)) <- (stranger)
+	owner = api.client(base, endpoints) <- (signed(session.token))
 
 	shown("add without a token", () { rpc.call(add_bookmark, manual) <- (stranger) }, line)
 	shown("add", () { rpc.call(add_bookmark, manual) <- (owner) }, line)

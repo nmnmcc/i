@@ -11,9 +11,11 @@ this computer, calls every procedure, and prints what the server logged.
   the client receives the same value.
 - **State as a service.** [`service`](src/service.i) keeps the bookmarks in `#State`. Requests are answered at the same
   time, so it decides and writes in one step with `states.modify`.
-- **Middleware and credentials without features for them.** [`middleware`](src/middleware.i) has functions from a
-  handler to a handler. One of them reads the token of a request and provides the service `#Visitor`, which the handlers
-  that change something need. The [client](src/client.i) adds its token with an `#Http` of its own around another.
+- **Signing in.** The owner signs in with a password, of which the server keeps only the hash of `hashes.hash_password`,
+  and gets a token that [`jose`](../../pkgs/jose) signs and verifies.
+- **Middleware without features for it.** [`middleware`](src/middleware.i) has functions from a handler to a handler.
+  One of them reads the token of a request and provides the service `#Visitor`, which the handlers that change something
+  need. The [client](src/client.i) adds its token with an `#Http` of its own around another.
 
 ## Modules
 
@@ -23,12 +25,14 @@ this computer, calls every procedure, and prints what the server logged.
 | [`contract`](src/contract.i) | the data, the procedures with their errors, and the endpoints |
 | [`service`](src/service.i) | what answers each procedure |
 | [`middleware`](src/middleware.i) | logging of each request, and who sends it |
+| [`tokens`](src/tokens.i) | the tokens of those who have signed in |
 | [`client`](src/client.i) | the calls and their results |
 
 ```console
 $ i run examples/bookmarks
 $ i run examples/bookmarks -- serve          # port 8080, or 'serve 9000' for another
 $ curl -s http://127.0.0.1:8080/openapi.json
-$ curl -s http://127.0.0.1:8080/bookmarks -H 'Authorization: Bearer open sesame' \
+$ token=$(curl -s http://127.0.0.1:8080/session --json '{"password": "open sesame"}' | jq -r .token)
+$ curl -s http://127.0.0.1:8080/bookmarks -H "Authorization: Bearer $token" \
     --json '{"url": "https://example.com", "title": "Example"}'
 ```

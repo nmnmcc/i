@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Answers the procedures of the contract. The bookmarks are in the service '#State', so a test or a different program
-// chooses where they live, and who calls is in the service '#Visitor'.
+// chooses where they live, and who calls is in the service '#Visitor'. The owner signs in with a password, of which
+// the service keeps only the hash.
 
 (
-	(#AlreadySaved, #Bookmark, #NotFound, #Unauthorized, add_bookmark, find_bookmark, list_bookmarks, remove_bookmark) = bookmarks/contract,
+	(#AlreadySaved, #Bookmark, #NotFound, #Unauthorized, #WrongPassword, add_bookmark, find_bookmark, list_bookmarks, remove_bookmark, sign_in) = bookmarks/contract,
+	(issued) = bookmarks/tokens,
+	(#Key) = jose/jose,
+	std/hashes,
 )
 
 (
@@ -20,8 +24,12 @@ Saved = #Map[Int, #Bookmark]
 
 check_owner = () <- (visitor : #Visitor) { @if(visitor.is_owner, (), raise(#Unauthorized())) }
 
-handlers = () <- (saved : #State[Saved]) {
+handlers = (password_hash : String, key : #Key) <- (saved : #State[Saved]) {
 	arrays.of(
+		rpc.handle(sign_in, (given) {
+			@if(hashes.verify_password(given.password, password_hash), (), raise(#WrongPassword()))
+			(token = issued(key))
+		}),
 		rpc.handle(list_bookmarks, (given) {
 			all = maps.values(saved.get())
 			given.tag

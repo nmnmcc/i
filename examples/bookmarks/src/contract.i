@@ -8,6 +8,8 @@
 	#NotFound(..),
 	#AlreadySaved(..),
 	#Unauthorized(..),
+	#WrongPassword(..),
+	sign_in,
 	list_bookmarks,
 	find_bookmark,
 	add_bookmark,
@@ -22,6 +24,8 @@
 #AlreadySaved = (url = String)
 
 #Unauthorized = ()
+
+#WrongPassword = ()
 
 url = schema.string |> schema.pattern("^https?://")
 
@@ -43,6 +47,15 @@ refused = rpc.errors(@schema.of[#AlreadySaved | #Unauthorized](), arrays.of(("Al
 
 not_removed = rpc.errors(@schema.of[#NotFound | #Unauthorized](), arrays.of(("NotFound", 404), ("Unauthorized", 401)))
 
+// Signing in gives a token, which the requests that change something carry.
+sign_in = rpc.mutation(
+	"sign_in",
+	@schema.of((password = schema.string)),
+	@schema.of((token = schema.string)),
+	rpc.errors(@schema.of[#WrongPassword](), status = 401),
+	summary = "Signs in as the owner",
+)
+
 list_bookmarks = rpc.query(
 	"list_bookmarks",
 	@schema.of[(tag = Option[String])](),
@@ -57,6 +70,7 @@ add_bookmark = rpc.mutation("add_bookmark", draft, bookmark, refused, summary = 
 remove_bookmark = rpc.mutation("remove_bookmark", numbered, schema.nothing, not_removed, summary = "Removes a bookmark")
 
 endpoints = arrays.of(
+	api.post("/session", sign_in),
 	api.get("/bookmarks", list_bookmarks),
 	api.get("/bookmarks/{id}", find_bookmark),
 	api.post("/bookmarks", add_bookmark, status = 201),
