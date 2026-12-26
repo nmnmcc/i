@@ -1289,6 +1289,22 @@ type SetBuilder() =
         let shape = Shape.Get(0, "", positional.Count, String.Join("\n", labeled.Keys))
         SetValue(shape, Array.append (positional.ToArray()) (Seq.toArray labeled.Values))
 
+/// The parts of a hash. SplitMix64 mixes each, so that consecutive inputs give unrelated numbers.
+module private Hashing =
+    let seed = 0x9E3779B97F4A7C15UL
+
+    let add (hash: uint64) (x: uint64) =
+        let x = hash + x
+        let x = (x ^^^ (x >>> 30)) * 0xBF58476D1CE4E5B9UL
+        let x = (x ^^^ (x >>> 27)) * 0x94D049BB133111EBUL
+        x ^^^ (x >>> 31)
+
+    // FNV-1a, because .NET gives a string another hash code in every run.
+    let text (s: string) =
+        let mutable h = 0xCBF29CE484222325UL
+        for c in s do h <- (h ^^^ uint64 c) * 0x100000001B3UL
+        h
+
 /// Operations that compiled code calls directly.
 [<AbstractClass; Sealed>]
 type Operations private () =
@@ -1414,6 +1430,14 @@ type Operations private () =
 
     /// Whether a value has no function and no .NET object in it. Bytes are data.
     static member IsData(value: obj) : bool =
+        match value with
+        | :? int64
+        | :? double
+        | :? string
+        | :? Bytes -> true
+        | _ -> Operations.PartsAreData value
+
+    static member private PartsAreData(value: obj) : bool =
         let mutable answer = true
         let pending = Collections.Generic.Stack<obj>()
         pending.Push value
@@ -1430,18 +1454,15 @@ type Operations private () =
 
     /// A number that equal values share. It is the same in every run.
     static member Hash(value: obj) : int64 =
-        // SplitMix64, so that consecutive inputs give unrelated numbers.
-        let mix (x: uint64) =
-            let x = (x ^^^ (x >>> 30)) * 0xBF58476D1CE4E5B9UL
-            let x = (x ^^^ (x >>> 27)) * 0x94D049BB133111EBUL
-            x ^^^ (x >>> 31)
-        let mutable result = 0x9E3779B97F4A7C15UL
-        let add (x: uint64) = result <- mix (result + x)
-        // FNV-1a, because .NET gives a string another hash code in every run.
-        let text (s: string) =
-            let mutable h = 0xCBF29CE484222325UL
-            for c in s do h <- (h ^^^ uint64 c) * 0x100000001B3UL
-            add h
+        match value with
+        // Most keys of maps are numbers and strings, which have no parts to keep on a stack.
+        | :? int64 as n -> int64 (Hashing.add Hashing.seed (uint64 n))
+        | :? string as s -> int64 (Hashing.add Hashing.seed (Hashing.text s))
+        | _ -> Operations.HashParts value
+
+    static member private HashParts(value: obj) : int64 =
+        let mutable result = Hashing.seed
+        let add (x: uint64) = result <- Hashing.add result x
         let pending = Collections.Generic.Stack<obj>()
         pending.Push value
         while pending.Count > 0 do
@@ -1449,7 +1470,7 @@ type Operations private () =
             | :? int64 as n -> add (uint64 n)
             // Zero and negative zero are equal.
             | :? double as d -> add (if d = 0.0 then 0UL else uint64 (BitConverter.DoubleToInt64Bits d))
-            | :? string as s -> text s
+            | :? string as s -> add (Hashing.text s)
             | :? Bytes as b ->
                 let span = b.Memory.Span
                 let mutable h = 0xCBF29CE484222325UL
@@ -1459,7 +1480,7 @@ type Operations private () =
             | :? SetValue as d ->
                 add (uint64 d.Shape.ConstructorId)
                 add (uint64 d.Shape.Positions)
-                for label in d.Shape.Labels do text label
+                for label in d.Shape.Labels do add (Hashing.text label)
                 for field in d.Fields do pending.Push field
             | :? (obj[]) as items ->
                 add (uint64 items.Length)

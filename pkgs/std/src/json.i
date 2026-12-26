@@ -104,12 +104,24 @@ public static R Read<R>(
                 if (!double.IsFinite(real)) throw Refused("The number is outside the range of Float.", JsonMarshal.GetRawUtf8Value(element));
                 return number(real);
             case JsonValueKind.Array:
-                return array([.. element.EnumerateArray().Select(Value)]);
+            {
+                var items = new R[element.GetArrayLength()];
+                var at = 0;
+                foreach (var item in element.EnumerateArray()) items[at++] = Value(item);
+                return array(ImmutableCollectionsMarshal.AsImmutableArray(items));
+            }
             default:
-                var properties = element.EnumerateObject().ToArray();
-                return members(
-                    properties.Select(property => Word(() => property.Name, JsonMarshal.GetRawUtf8PropertyName(property))).ToArray(),
-                    [.. properties.Select(property => Value(property.Value))]);
+            {
+                var names = new string[element.GetPropertyCount()];
+                var values = new R[names.Length];
+                var at = 0;
+                foreach (var property in element.EnumerateObject())
+                {
+                    names[at] = Word(() => property.Name, JsonMarshal.GetRawUtf8PropertyName(property));
+                    values[at++] = Value(property.Value);
+                }
+                return members(names, ImmutableCollectionsMarshal.AsImmutableArray(values));
+            }
         }
     }
 }
