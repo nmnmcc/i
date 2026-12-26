@@ -141,6 +141,8 @@
 	segments,
 	query,
 	queries,
+	form_value,
+	form_values,
 	online,
 	fixed,
 )
@@ -1213,8 +1215,8 @@ with_cookie = (
 }
 
 // The response that makes the client forget a cookie, which it set with this path and domain.
-without_cookie = (response : #Response, name : String, path : String = "/", domain : String = "") -> #Response {
-	with_cookie(response, name, "", path = path, domain = domain, max_age = #Some(time.#Duration(milliseconds = 0)))
+without_cookie = (response : #Response, name : String, path : String = "/", domain : String = "", secure : Bool = #True()) -> #Response {
+	with_cookie(response, name, "", path = path, domain = domain, max_age = #Some(time.#Duration(milliseconds = 0)), secure = secure)
 }
 
 // A mistake that would make browsers ignore the cookie, or change what it says, stops the program.
@@ -1529,15 +1531,22 @@ query = (request : #Request, name : String) -> Option[String] { arrays.get(queri
 // Every value of a parameter of the query, in order.
 queries = (request : #Request, name : String) -> Array[String] {
 	(_, given) = cut(request.url, "?")
-	given
-	|> (#None()) { arrays.of() }
-	 & (#Some(pairs)) {
-		strings.split(pairs, "&")
-		|> arrays.filter((pair : String) -> Bool { decoded_form(key_of(pair)) == name })
-		|> arrays.map((pair : String) -> String {
-			decoded_form(strings.skip(pair, strings.length(key_of(pair)) + 1))
-		})
-	 }
+	given |> (#None()) { arrays.of() } & (#Some(pairs)) { values_of(pairs, name) }
+}
+
+// The first value of a field of a form that a request sends as 'application/x-www-form-urlencoded', as a browser sends
+// the one of a page.
+form_value = (request : #Request, name : String) -> Option[String] { arrays.get(form_values(request, name), 0) }
+
+// Every value of a field of such a form, in order. A request whose body is of another type has none.
+form_values = (request : #Request, name : String) -> Array[String] {
+	@if(media_type(request) == "application/x-www-form-urlencoded", values_of(body_text(request), name), arrays.of())
+}
+
+values_of = (pairs : String, name : String) -> Array[String] {
+	strings.split(pairs, "&")
+	|> arrays.filter((pair : String) -> Bool { decoded_form(key_of(pair)) == name })
+	|> arrays.map((pair : String) -> String { decoded_form(strings.skip(pair, strings.length(key_of(pair)) + 1)) })
 }
 
 key_of = (pair : String) -> String {

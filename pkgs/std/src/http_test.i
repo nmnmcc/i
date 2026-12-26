@@ -40,6 +40,7 @@
 	cookies_are_read_from_a_request,
 	a_response_sets_cookies,
 	other_sites_are_allowed_as_cors_says,
+	a_form_is_read_from_the_body,
 )
 
 get = (url : String) -> http.#Request { http.request("GET", url) }
@@ -319,6 +320,7 @@ a_response_sets_cookies = () {
 	)
 	testing.equal(arrays.at(set(both), 1), "seen=1; Domain=example.com; Max-Age=86400; SameSite=Strict")
 	testing.equal(set(http.without_cookie(http.empty(), "id")), arrays.of("id=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"))
+	testing.equal(set(http.without_cookie(http.empty(), "id", secure = #False())), arrays.of("id=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"))
 	testing.equal(testing.panics(() { http.with_cookie(http.empty(), "a b", "") }), "http: a cookie 'a b' has a name with a character that names cannot have.")
 	testing.equal(
 		testing.panics(() { http.with_cookie(http.empty(), "__Host-id", "1", path = "/a") }),
@@ -374,4 +376,12 @@ other_sites_are_allowed_as_cors_says = () {
 		testing.panics(() { http.cors((_) { http.text("") }, arrays.of("*"), credentials = #True()) }),
 		"http.cors: credentials cannot be allowed for every site.",
 	)
+}
+
+a_form_is_read_from_the_body = () {
+	sent = (kind : String) { http.request("POST", "http://a/", "name=Ada+L&tag=a&tag=%26b&empty=", arrays.of(("Content-Type", kind))) }
+	form = sent("application/x-www-form-urlencoded; charset=UTF-8")
+	testing.equal((http.form_value(form, "name"), http.form_value(form, "empty"), http.form_value(form, "none")), (#Some("Ada L"), #Some(""), #None()))
+	testing.equal(http.form_values(form, "tag"), arrays.of("a", "&b"))
+	testing.equal(http.form_value(sent("text/plain"), "name"), #None())
 }
