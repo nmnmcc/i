@@ -538,6 +538,23 @@ type private Argument =
 /// Expands the templates and the macro invocations of a module. 'imported' has the expanders of all modules on which the
 /// module depends, in the order in which these are evaluated, and 'constructors' the names of the nominal types whose
 /// constructors the module exports.
+/// Whether a definition names a constructor or a type in a pattern that could not be found. The checker does not check such
+/// a pattern, so nothing can be compiled from it.
+let private hasBrokenPattern (pattern: Pattern) (value: Expr) : bool =
+    let rec broken (Pattern(_, node)) =
+        match node with
+        | PCon(name, inner) -> name = Broken || broken inner
+        | PAnn(_, annotated) -> Ast.typeNames annotated |> Seq.contains Broken
+        | PDefault(inner, _) -> broken inner
+        | PSet(elements, others) -> List.exists (snd >> broken) elements || List.exists broken (Others.toList others)
+        | _ -> false
+    let rec within (Expr(_, node) as e) =
+        match node with
+        | Fn(_, branches) when branches |> List.exists (fun b -> broken b.Pat) -> true
+        | Block(statements, _) when statements |> List.exists (function Let(_, p, _) -> broken p | _ -> false) -> true
+        | _ -> Ast.children e |> List.exists within
+    broken pattern || within value
+
 type Expander(faults: Faults, host: Host, imported: Expander list, constructors: Set<string>, statements: Stmt list) =
     let statements = statements |> List.map (mapStmt lowerQuotes Set.empty)
     let definitions = Dictionary<string, Stmt>()
@@ -605,7 +622,9 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
         let pending = Stack<string>(names)
         let need (s: Stmt) =
             match s with
-            | Let(_, _, value) when needed.Add s -> for n in Ast.free value do pending.Push n
+            | Let(_, pattern, value) when needed.Add s ->
+                if hasBrokenPattern pattern value then giveUp pos
+                for n in Ast.free value do pending.Push n
             | _ -> ()
         while pending.Count > 0 do
             let name = pending.Pop()

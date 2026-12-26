@@ -65,7 +65,10 @@ let private programs : (string * string) list =
       "A region cannot use 'keep', because its type has Tree[A], which has no .NET type: one of its cases, #Node[A & Data], has no .NET type: the type of 'value', A & Data, has no .NET type."
       // The pattern is of a type that has no values, which the message says why.
       "#End = ()\n#Cell = (value = Int, next = #Cell)\nfirst = (list : #Cell | #End) { list |> (#Cell(value = v, next = _)) { v } & (#End()) { 0 } }\nmain = () { print(show(first(#End()))) }\n",
-      "This branch is unreachable. '#Cell' has no values: its 'next' is #Cell, which has none." ]
+      "This branch is unreachable. '#Cell' has no values: its 'next' is #Cell, which has none."
+      // A macro that needs a function with a constructor of an unknown module in a pattern does not run.
+      "made = () -> String {\n\tfound = #Some(1)\n\tfound |> (unknown.#Some(n)) { show(n) } & (_) { \"\" }\n}\n\nmain = () { print(@made()) }\n",
+      "'unknown' is not an imported module." ]
 
 let wrong = TheoryData<string, string>()
 for source, message in programs do
