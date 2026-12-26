@@ -253,6 +253,9 @@ private static HttpClient Client(string authority) => Clients.GetOrAdd(authority
         ResponseDrainTimeout = TimeSpan.FromMilliseconds(50),
         RequestHeaderEncodingSelector = (_, _) => Encoding.UTF8,
         ResponseHeaderEncodingSelector = (_, _) => Encoding.UTF8,
+        // Otherwise the client keeps the cookies of every response and sends them with other requests, also with those
+        // that the program makes for somebody else.
+        UseCookies = false,
     };
     if (pem.Length > 0)
     {

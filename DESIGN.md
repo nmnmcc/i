@@ -98,6 +98,10 @@ shell. An error of the procedure ends the program with status 1, and wrong argum
 do. Decided against: combinators that describe options apart from the data, as Effect and ZIO have, which would be a
 second description, and a `main` whose parameters are the options, which would need a macro.
 
+**The HTTP client keeps no cookies,** as the client of Go keeps none until it is given a jar. A server that calls
+another service would otherwise send the cookies that it has received for one user with the requests of another. Decided
+against: the cookie container of .NET, which all requests of a program share.
+
 **A password is hashed with PBKDF2** and HMAC-SHA-256, with as many iterations as OWASP asks for, in the format of the
 Password Hashing Competition, which names the method and the iterations. Decided against: Argon2id, which OWASP prefers
 but .NET does not have, so that every program that hashes would need a package of NuGet.

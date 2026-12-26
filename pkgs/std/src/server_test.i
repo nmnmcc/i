@@ -63,6 +63,7 @@
 	a_server_that_stops_does_not_wait_for_what_never_ends,
 	a_server_that_stops_cancels_what_takes_longer_than_its_grace,
 	procedures_are_called_over_a_network,
+	a_client_keeps_no_cookies,
 )
 
 --- csharp pure
@@ -805,5 +806,15 @@ a_server_that_stops_cancels_what_takes_longer_than_its_grace = () {
 procedures_are_called_over_a_network = () {
 	protocols.verify((handlers, body) {
 		testing.real(() { server.serve(api.router(handlers), (address) { http.online(() { body(api.client(address)) }) }) })
+	})
+}
+
+a_client_keeps_no_cookies = () {
+	handler = (message : #Request) -> #Response {
+		http.with_header(http.text(show(http.header(message, "Cookie"))), "Set-Cookie", "id=1")
+	}
+	served(handler, (address) <- (client : #Http) {
+		ask = () { http.body_text(client.send(http.request("GET", address))) }
+		testing.equal((ask(), ask()), ("#None()", "#None()"))
 	})
 }
