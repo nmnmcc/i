@@ -20,6 +20,7 @@
 	matching_takes_time_in_proportion_to_the_text,
 	a_text_is_matched_as_it_is,
 	a_pattern_that_is_not_valid_panics,
+	a_pattern_from_outside_is_checked,
 	an_escaped_text_matches_itself,
 )
 
@@ -84,4 +85,17 @@ an_escaped_text_matches_itself = () {
 		testing.check(regex.is_match(text, "^" <> regex.escape(text) <> "$"), "It is that text.")
 		testing.equal(strings.join(arrays.map(regex.find_all(text, "[^ ]+| +"), (found) { found.text }), ""), text)
 	})
+}
+
+// Go accepts only such patterns, for the same reason: matching another one can take forever.
+a_pattern_from_outside_is_checked = () {
+	testing.equal(regex.checked("^a+$"), "^a+$")
+	testing.equal(
+		testing.raises(() { regex.checked("a(") }),
+		regex.#InvalidPattern(message = "Invalid pattern 'a(' at offset 2. Not enough )'s."),
+	)
+	testing.equal(
+		testing.raises(() { regex.checked("(a)\\1") }),
+		regex.#InvalidPattern(message = "Matching the pattern '(a)\\1' needs backtracking, which can take forever."),
+	)
 }

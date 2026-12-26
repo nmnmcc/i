@@ -3,7 +3,8 @@
 
 // Regular expressions of .NET. A pattern that needs no backtracking is matched in time that is proportional to the
 // length of the text, so that a text from outside cannot make matching take forever. Backreferences and lookarounds
-// need backtracking, and have no such limit. A pattern that is not valid stops the program.
+// need backtracking, and have no such limit. A pattern that the program has written is valid or is a mistake, so one that
+// is not stops the program. One that comes from a user, a file, or the network goes through 'checked' first.
 //
 // '$' matches at the end of the text, as in Go, JavaScript, and JSON Schema. In .NET it also matches before a line break
 // at the end, so that '^[a-z]+$' accepts "name\n". With '(?m)', '^' and '$' match at the start and the end of each line.
@@ -15,6 +16,8 @@
 
 (
 	#Match(..),
+	#InvalidPattern(..),
+	checked,
 	is_match,
 	find,
 	find_all,
@@ -39,7 +42,15 @@ using I.Runtime;
 
 private static readonly ConcurrentDictionary<string, Regex> Patterns = new(StringComparer.Ordinal);
 
-private static Regex Of(string pattern) => Patterns.GetOrAdd(pattern, Compile);
+// A pattern can come from a user, so the cache does not grow without a bound.
+private static Regex Of(string pattern)
+{
+    if (Patterns.TryGetValue(pattern, out var known)) return known;
+    var made = Compile(pattern);
+    if (Patterns.Count >= 1000) Patterns.Clear();
+    Patterns.TryAdd(pattern, made);
+    return made;
+}
 
 private static Regex Compile(string pattern)
 {
@@ -67,6 +78,22 @@ private static global::Match Made(Match match)
     var groups = ImmutableArray.CreateBuilder<string>(match.Groups.Count - 1);
     for (var index = 1; index < match.Groups.Count; index++) groups.Add(match.Groups[index].Value);
     return new(match.Value, match.Index, groups.MoveToImmutable());
+}
+
+// What is wrong with a pattern that someone else gives, if something is. One that needs backtracking is refused, because
+// matching it can take forever.
+public static Option<string> Problem(string pattern)
+{
+    try
+    {
+        return (Of(pattern).Options & RegexOptions.NonBacktracking) != 0
+            ? new None()
+            : new Some<string>($"Matching the pattern '{pattern}' needs backtracking, which can take forever.");
+    }
+    catch (RegexParseException e)
+    {
+        return new Some<string>(e.Message);
+    }
 }
 
 // Whether the pattern matches somewhere in the text. Write '^' and '$' to match the whole text.
@@ -123,6 +150,20 @@ public static string[] Split(string text, string pattern)
 public static string Escape(string text) => Regex.Escape(text);
 
 --- i
+// What is wrong with a pattern.
+#InvalidPattern = (message = String)
+
+// The pattern, after a check that it is one that is matched in time that is proportional to the length of the text, for
+// a pattern that comes from outside the program, such as what a user searches for:
+//
+//     pattern = regex.checked(query)
+//     arrays.filter(titles, (title) { regex.is_match(title, pattern) })
+checked = (pattern : String) <- (fail : #Fail[#InvalidPattern]) -> String {
+	problem(pattern)
+	|> (#Some(message)) { fail.raise(#InvalidPattern(message = message)) }
+	 & (#None()) { pattern }
+}
+
 // The matches of the pattern that do not overlap, from left to right, and at most 'limit' of them.
 find_all = (text : String, pattern : String, limit : Int = 9223372036854775807) -> Array[#Match] {
 	every(text, pattern, limit)
