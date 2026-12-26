@@ -118,8 +118,9 @@ and Node =
     | Quote of Expr
     /// An insertion into a template [7.2].
     | Unquote of Expr
-    /// A macro invocation [7.1]. Its arguments are written as those of a call, but cannot be spread.
-    | Macro of string * Item list
+    /// A call that the compiler makes [7.1], with type arguments. Its arguments are written as those of a call, but cannot
+    /// be spread.
+    | Macro of string * TypeX list * Item list
 
 and Item =
     | Elem of Expr
@@ -187,6 +188,8 @@ and TypeNode =
     | TForeign of string
     /// '_' among the type arguments of a function: the parameter is left to be determined [4.10].
     | THole
+    /// An insertion into a type of a template [7.2].
+    | TInsert of Expr
 
 and Arrow =
     { Input: TypeX
@@ -265,6 +268,46 @@ module Ast =
         | Let(p, _, _)
         | Do(p, _) -> p
 
+    /// Returns the types that a type is written with, without regard to scope.
+    let typeParts (TypeX(_, t)) : TypeX list =
+        match t with
+        | TName(_, parts)
+        | TOr parts
+        | TNeeds(parts, _) -> parts
+        | TBoth(a, b)
+        | TWithout(a, b) -> [ a; b ]
+        | TSet(elements, others) -> List.map snd elements @ Others.toList others
+        | TParameters(elements, others) -> [ for _, _, _, part in elements -> part ] @ Others.toList others
+        | TFn arrows -> arrows |> List.collect (fun a -> a.Input :: a.Output :: a.Needs)
+        | TGeneric(_, part)
+        | TGroup part -> [ part ]
+        | TApply(part, arguments) -> part :: arguments
+        | TForeign _
+        | TLiteral _
+        | TInsert _
+        | THole -> []
+
+    /// Returns the names that stand after '..' in the needs of a type, but not in those of its parts.
+    let needVariables (TypeX(_, t)) : string list =
+        match t with
+        | TNeeds(_, variables) -> variables
+        | TFn arrows -> arrows |> List.collect _.NeedVars
+        | _ -> []
+
+    /// Returns the names of other types that a type mentions.
+    let rec typeNames (TypeX(_, node) as t) : Set<string> =
+        let inner = typeParts t |> List.map typeNames |> Set.unionMany
+        match node with
+        | TName(name, _) -> inner.Add name
+        | TGeneric(parameters, _) -> Set.difference inner (set parameters)
+        | _ -> inner
+
+    /// Returns the expressions that a template inserts into a type [7.2].
+    let rec typeInsertions (TypeX(_, node) as t) : Expr list =
+        match node with
+        | TInsert e -> [ e ]
+        | _ -> typeParts t |> List.collect typeInsertions
+
     /// The name of the parameter that a pattern or a service binds: '_port' is the parameter 'port', which the function
     /// does not use [3.10].
     let parameterName (name: string) = if name.Length > 1 && name[0] = '_' then name.Substring 1 else name
@@ -282,10 +325,11 @@ module Ast =
     /// Returns the names that a pattern defines.
     let patNames (pattern: Pattern) : string list = patNamed pattern |> List.map snd
 
-    /// Returns the expressions that a template inserts into a pattern [7.2].
+    /// Returns the expressions that a template inserts into a pattern and its types [7.2].
     let rec patInsertions (Pattern(_, p)) : Expr list =
         match p with
         | PInsert e -> [ e ]
+        | PAnn(_, t) -> typeInsertions t
         | PCon(_, q) -> patInsertions q
         | PDefault(q, _) -> patInsertions q
         | PSet(subs, others) -> List.map snd subs @ Others.toList others |> List.collect patInsertions
@@ -299,6 +343,17 @@ module Ast =
         | PSet(subs, _) -> subs |> List.collect (snd >> patDefaults)
         | _ -> []
 
+    /// Returns the expressions that a template inserts into the parameters and the types of a branch.
+    let private branchInsertions (b: Branch) : Expr list =
+        patInsertions b.Pat @ (List.map snd b.Services @ Option.toList b.Result |> List.collect typeInsertions)
+
+    /// Returns the expressions that a template inserts into the left side of a definition, or into a type.
+    let private statementInsertions (statement: Stmt) : Expr list =
+        match statement with
+        | Let(_, p, _) -> patInsertions p
+        | TypeDef(_, _, _, t) -> typeInsertions t
+        | Do _ -> []
+
     /// Returns the direct subexpressions, without regard to scope.
     let children (Expr(_, n)) : Expr list =
         match n with
@@ -310,41 +365,49 @@ module Ast =
         | Give(a, b) -> [ a; b ]
         | Fn(_, branches) ->
             branches
-            |> List.collect (fun b -> patInsertions b.Pat @ patDefaults b.Pat @ Option.toList b.Guard @ [ b.Body ])
+            |> List.collect (fun b -> branchInsertions b @ patDefaults b.Pat @ Option.toList b.Guard @ [ b.Body ])
         | Block(statements, last) ->
-            (statements
-             |> List.collect (function
-                 | Let(_, p, x) -> patDefaults p @ [ x ]
-                 | Do(_, x) -> [ x ]
-                 | TypeDef _ -> []))
-            @ [ last ]
+            [ for statement in statements do
+                  yield! statementInsertions statement
+                  match statement with
+                  | Let(_, p, x) ->
+                      yield! patDefaults p
+                      yield x
+                  | Do(_, x) -> yield x
+                  | TypeDef _ -> ()
+              yield last ]
         | Get(a, _)
-        | Instantiate(a, _)
         | Quote a
         | Unquote a -> [ a ]
-        | Macro(_, items) ->
-            [ for item in items ->
-                  match item with
-                  | Elem e
-                  | Field(_, e)
-                  | Spread e -> e ]
+        | Instantiate(a, arguments) -> a :: List.collect typeInsertions arguments
+        | Macro(_, arguments, items) ->
+            List.collect typeInsertions arguments @ [ for (Elem e | Field(_, e) | Spread e) in items -> e ]
         | Bind(_, args) -> args
 
     /// Returns the names that an expression uses but does not bind [3.10]. 'module_' tells which names denote
     /// modules, so that a qualified name such as 'm.x' is returned whole.
     let uses (module_: string -> bool) (expression: Expr) : Set<string> =
-        let rec go (bound: Set<string>) (acc: Set<string>) (Expr(_, n) as e) =
+        /// 'around' has the names that are bound around each of the templates that contain the expression. What a template
+        /// inserts is evaluated there.
+        let rec walk (around: Set<string> list) (bound: Set<string>) (acc: Set<string>) (Expr(_, n) as e) =
+            let inserted acc e =
+                match around with
+                | outside :: rest -> walk rest outside acc e
+                | [] -> walk [] bound acc e
+            let go = walk around
             match n with
+            | Quote template -> walk (bound :: around) bound acc template
+            | Unquote e -> inserted acc e
             | Var v -> if bound.Contains v then acc else acc.Add v
             | Get(Expr(_, Var m), KLab name) when (isNominal name || not (bound.Contains m)) && module_ m -> acc.Add $"{m}.{name}"
-            | Macro(f, items) ->
+            | Macro(f, arguments, items) ->
                 let acc = if bound.Contains f then acc else acc.Add f
+                let acc = arguments |> List.collect typeInsertions |> List.fold inserted acc
                 items |> List.fold (fun acc (Elem e | Field(_, e) | Spread e) -> go bound acc e) acc
             | Fn(_, branches) ->
                 branches
                 |> List.fold (fun acc b ->
-                    // An insertion is evaluated outside the branch.
-                    let acc = List.fold (go bound) acc (patInsertions b.Pat)
+                    let acc = List.fold inserted acc (branchInsertions b)
                     let inner = Set.union bound (Set.ofList (patNames b.Pat @ List.map fst b.Services))
                     let acc = List.fold (go inner) acc (patDefaults b.Pat)
                     let acc = match b.Guard with Some g -> go inner acc g | None -> acc
@@ -360,13 +423,15 @@ module Ast =
                 let acc =
                     statements
                     |> List.fold (fun acc s ->
+                        let acc = List.fold inserted acc (statementInsertions s)
                         match s with
                         | Let(_, p, x) -> go inner (List.fold (go inner) acc (patDefaults p)) x
                         | Do(_, x) -> go inner acc x
                         | TypeDef _ -> acc) acc
                 go inner acc last
+            | Instantiate(target, arguments) -> go bound (arguments |> List.collect typeInsertions |> List.fold inserted acc) target
             | _ -> List.fold (go bound) acc (children e)
-        go Set.empty Set.empty expression
+        walk [] Set.empty Set.empty expression
 
     /// Returns the names that an expression uses but does not bind, without regard to modules.
     let free (expression: Expr) : Set<string> = uses (fun _ -> false) expression

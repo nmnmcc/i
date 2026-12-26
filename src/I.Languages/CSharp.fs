@@ -168,6 +168,22 @@ type CSharp() =
                       | index -> yield m.Identifier.Text, region.Line + index, at.Character + 1
                   | _ -> () ]
 
+        member _.Types(region) =
+            let text, placed = CSharpSource.generate false region [] "Region"
+            let isMember (name: IdentifierNameSyntax) =
+                match name.Parent with
+                | :? MemberAccessExpressionSyntax as access -> obj.ReferenceEquals(access.Name, name)
+                | :? QualifiedNameSyntax as qualified -> obj.ReferenceEquals(qualified.Right, name)
+                | _ -> false
+            [ for node in (CSharpSyntaxTree.ParseText text).GetRoot().DescendantNodes() do
+                  match node with
+                  | :? IdentifierNameSyntax as name when not (isMember name) ->
+                      let at = name.GetLocation().GetLineSpan().StartLinePosition
+                      match Array.IndexOf(placed, at.Line) with
+                      | -1 -> ()
+                      | index -> yield name.Identifier.Text, region.Line + index, at.Character + 1
+                  | _ -> () ]
+
         member this.Complete(region, imports, references, line, column) =
             this.Edit(region, imports, references, line, column, fun document position ->
                 let service = nonNull (CompletionService.GetService document)

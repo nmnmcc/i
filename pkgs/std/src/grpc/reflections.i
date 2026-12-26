@@ -39,15 +39,6 @@ Extension = (containing_type = String, extension_number = Int)
 	list_services                 = Option[String],
 )
 
-question = @schema.of(#Question(
-	host                          = schema.string,
-	file_by_filename              = schema.optional(schema.string),
-	file_containing_symbol        = schema.optional(schema.string),
-	file_containing_extension     = schema.optional(@schema.of((containing_type = schema.string, extension_number = schema.int))),
-	all_extension_numbers_of_type = schema.optional(schema.string),
-	list_services                 = schema.optional(schema.string),
-))
-
 #Answer = (
 	valid_host               = String,
 	original_request         = #Question,
@@ -56,13 +47,9 @@ question = @schema.of(#Question(
 	error_response           = Option[(error_code = Int, error_message = String)],
 )
 
-answer = @schema.of(#Answer(
-	valid_host               = schema.string,
-	original_request         = question,
-	file_descriptor_response = schema.optional(@schema.of((file_descriptor_proto = schema.array(schema.bytes)))),
-	list_services_response   = schema.optional(@schema.of((service = schema.array(@schema.of((name = schema.string)))))),
-	error_response           = schema.optional(@schema.of((error_code = schema.int, error_message = schema.string))),
-))
+question = @schema.of[#Question]()
+
+answer = @schema.of[#Answer]()
 
 source = (package : String) -> String {
 	strings.join(arrays.of(

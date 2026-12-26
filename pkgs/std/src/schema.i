@@ -15,7 +15,7 @@
 	std/encoding,
 	(catch, raise) = std/failures,
 	(#Null, Json) = std/json,
-	(#Map) = std/maps,
+	maps = (#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	std/regex,
 	(#Error, #Ok, Result) = std/results,
@@ -1010,9 +1010,17 @@ positions = (items : Array[Json]) -> #Map[String, Json] {
 // - '(s, t)': a tuple, which JSON writes as an array;
 // - '#User(name = s, ...)': an object, as a value of the nominal type '#User';
 // - '#Circle(radius = s), #Square(side = t)': a union of nominal types, told apart by the member '$type'.
-of = (..written : #Syntax) -> #Syntax {
+//
+// '@schema.of[#User]()' writes the schemas as well, which follow from the definition of the type. A key can have another
+// one: '@schema.of[#User](name = schema.string |> schema.min_length(1))'.
+of = (..written : #Syntax, .. = given : #Syntax) -> #Syntax {
 	cases = arrays.of(..written)
-	@if(arrays.length(cases) == 1, one(arrays.at(cases, 0)), several(cases))
+	keys = maps.of(..given)
+	is_single = arrays.length(cases) == 1
+	cases
+	|> (_ ? is_single && arrays.at(cases, 0).0 == "Type") { type_syntax(arrays.at(cases, 0), arrays.of(), keys) }
+	 & (_ ? not(maps.is_empty(keys))) { panic(usage) }
+	 & (_) { @if(is_single, one(arrays.at(cases, 0)), several(cases)) }
 }
 
 one = (written : #Syntax) -> #Syntax {
@@ -1029,7 +1037,7 @@ one = (written : #Syntax) -> #Syntax {
 	 & (_) { panic(usage) }
 }
 
-usage = "'@schema.of' takes a set such as '(name = schema.string)', or constructors such as '#User(name = schema.string)'."
+usage = "'@schema.of' takes a type, as in '@schema.of[#User]()', a set such as '(name = schema.string)', or constructors such as '#User(name = schema.string)'."
 
 // Whether every item of a set has a label. A set without items has.
 is_labeled = (set : #Syntax) -> Bool {
@@ -1212,4 +1220,147 @@ case_syntax = (constructor : (name = String, set = #Syntax), fields : #Syntax) -
 		pattern = pattern,
 		body    = syntax.call(`tagged, arrays.of(tag, fields, make(names))),
 	)
+}
+
+// ---- The schemas of types ----
+
+// The schema of a type, whose keys have the schemas that are given, and otherwise those of their types. 'around' has the
+// types whose schemas are being written, each with the name of a function that returns the schema: data can contain data
+// of its own type.
+type_syntax = (type : #Syntax, around : Array[(#Syntax, #Syntax)], given : #Map[String, #Syntax]) -> #Syntax {
+	bare = syntax.bare(type)
+	arrays.find(around, (entry : (#Syntax, #Syntax)) -> Bool { entry.0 == bare })
+	|> (#Some((_, make))) { syntax.call(`lazy, arrays.of(make)) }
+	 & (#None()) {
+		make = syntax.fresh("schema_of" <> show(arrays.length(around)))
+		inside = arrays.append(around, arrays.of((bare, make)))
+		written = form_syntax(type, (part : #Syntax) -> #Syntax { type_syntax(part, inside, maps.of()) }, given)
+		@if(
+			syntax.mentions(written, make),
+			`{
+				~make = () -> #Schema[~type] { ~written }
+				{ ~make }()
+			},
+			written,
+		)
+	 }
+}
+
+// 'of' writes the schema of a part of the type.
+form_syntax = (type : #Syntax, of : (#Syntax) -> #Syntax, given : #Map[String, #Syntax]) -> #Syntax {
+	syntax.form_of(type)
+	|> (syntax.#Keys(positions, labels)) {
+		(items, members) = keyed(type, positions, labels, of, given)
+		one(@if(arrays.is_empty(items), syntax.labeled(members), syntax.set(items)))
+	}
+	 & (syntax.#Name(name, ..) ? strings.starts_with(name, "#") && name != map_name) { one(called(type, of, given)) }
+	 & (_ ? not(maps.is_empty(given))) {
+		panic("@schema.of: '" <> syntax.type_text(type) <> "' has no keys, so none can have a schema of its own.")
+	 }
+	 & (syntax.#Name(name, arguments)) {
+		name
+		|> ("String") { `string }
+		 & ("Int") { `int }
+		 & ("Float") { `float }
+		 & ("I.Runtime.Bytes") { `bytes }
+		 & ("Array") { syntax.call(`array, arrays.map(arguments, of)) }
+		 & (_ ? name == map_name && syntax.type_text(arrays.at(arguments, 0)) == "String") {
+			syntax.call(`dictionary, arrays.of(of(arrays.at(arguments, 1))))
+		 }
+		 & (_) { no_schema(type) }
+	 }
+	 & (syntax.#Literal(value)) { syntax.call(`one_of, arrays.of(value)) }
+	 & (syntax.#Either(members)) { either_syntax(type, members, of) }
+	 & (syntax.#Part(whole)) {
+		message = syntax.text("Expected a value of the type " <> syntax.type_text(type) <> ".")
+		inner = of(whole)
+		`{
+			narrow = (value : ~whole) -> Option[~type] { value |> (found : ~type) { #Some(found) } & (_) { #None() } }
+			part(~inner, narrow, (value : ~type) -> ~whole { value }, ~message)
+		}
+	 }
+	 & (syntax.#Other()) { no_schema(type) }
+}
+
+// The schema of a type that is a part of another one, whose values 'narrow' tells and 'widen' returns as they are.
+part = [A, B](schema : #Schema[A], narrow : (A) -> Option[B], widen : (B) -> A, message : String) -> #Schema[B] {
+	narrowed = (value : A) -> Result[B, String] { narrow(value) |> (#Some(found)) { #Ok(found) } & (#None()) { #Error(message) } }
+	transform_or(schema, narrowed, widen)
+}
+
+either_syntax = (type : #Syntax, members : Array[#Syntax], of : (#Syntax) -> #Syntax) -> #Syntax {
+	forms = arrays.map(members, syntax.form_of)
+	values = arrays.choose(forms, (form : syntax.Form) -> Option[#Syntax] {
+		form |> (syntax.#Literal(value)) { #Some(value) } & (_) { #None() }
+	})
+	names = names_of(members)
+	is_whole = [A](found : Array[A]) -> Bool { arrays.length(found) == arrays.length(members) }
+	forms
+	|> (_ ? arrays.map(members, syntax.bare) == json_members) { `anything }
+	 & (_ ? is_whole(values)) { syntax.call(`one_of, values) }
+	 & (_ ? names == bool_names) { `bool }
+	 & (_ ? names == option_names) {
+		arguments = arrays.flat_map(forms, (form : syntax.Form) -> Array[#Syntax] {
+			form |> (syntax.#Name(arguments, ..)) { arguments } & (_) { arrays.of() }
+		})
+		syntax.call(`optional, arrays.map(arguments, of))
+	 }
+	 & (_ ? is_whole(names)) {
+		several(arrays.map(members, (member : #Syntax) -> #Syntax { called(member, of, maps.of()) }))
+	 }
+	 & (_) { no_schema(type) }
+}
+
+// The names of the members of a union that have one, sorted.
+names_of = (members : Array[#Syntax]) -> Array[String] {
+	arrays.choose(members, (member : #Syntax) -> Option[String] {
+		syntax.form_of(member) |> (syntax.#Name(name, ..)) { #Some(name) } & (_) { #None() }
+	})
+	|> arrays.sort
+}
+
+// The members of a union, without the definitions, so that they can be compared.
+members_of_type = (type : #Syntax) -> Array[#Syntax] {
+	syntax.form_of(type)
+	|> (syntax.#Either(members)) { arrays.map(members, syntax.bare) }
+	 & (_) { arrays.of(syntax.bare(type)) }
+}
+
+json_members = @members_of_type[Json]()
+bool_names = names_of(@members_of_type[Bool]())
+option_names = names_of(@members_of_type[Option[Int]]())
+map_name = arrays.at(names_of(@members_of_type[#Map[String, Int]]()), 0)
+
+// The call of the constructor of a nominal type, with a schema for each key.
+called = (type : #Syntax, of : (#Syntax) -> #Syntax, given : #Map[String, #Syntax]) -> #Syntax {
+	(syntax.form_of(type), options.map(syntax.contents(type), syntax.form_of))
+	|> ((syntax.#Name(name, ..), #Some(syntax.#Keys(positions, labels)))) {
+		(items, members) = keyed(type, positions, labels, of, given)
+		syntax.apply(syntax.var(name), items, members)
+	}
+	 & (_) { no_schema(type) }
+}
+
+// The schemas of the keys of a set type, by position and by label.
+keyed = (
+	type      : #Syntax,
+	positions : Array[#Syntax],
+	labels    : Array[(String, #Syntax)],
+	of        : (#Syntax) -> #Syntax,
+	given     : #Map[String, #Syntax],
+) -> (Array[#Syntax], Array[(String, #Syntax)]) {
+	known = arrays.map(labels, (member : (String, #Syntax)) -> String { member.0 })
+	arrays.find(maps.keys(given), (key : String) -> Bool { not(arrays.contains(known, key)) })
+	|> (#Some(key)) { panic("@schema.of: '" <> syntax.type_text(type) <> "' has no key '" <> key <> "'.") }
+	 & (#None() ? arrays.is_empty(positions) || arrays.is_empty(labels)) {
+		schema_for = (member : (String, #Syntax)) -> (String, #Syntax) {
+			(member.0, maps.get(given, member.0) |> (#Some(own)) { own } & (#None()) { of(member.1) })
+		}
+		(arrays.map(positions, of), arrays.map(labels, schema_for))
+	 }
+	 & (#None()) { no_schema(type) }
+}
+
+no_schema = (type : #Syntax) -> Never {
+	panic("@schema.of: The type '" <> syntax.type_text(type) <> "' has no schema. Give one for the key that has this type, as in '@schema.of[#User](name = schema.string)'.")
 }

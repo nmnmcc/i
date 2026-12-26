@@ -111,6 +111,7 @@ let rec private typeX (scope: Scope) (TypeX(p, node)) : TypeX =
         | TForeign name -> TForeign name
         | TLiteral value -> TLiteral value
         | THole -> THole
+        | TInsert e -> TInsert(expression scope e)
         | TFn arrows ->
             TFn
                 [ for a in arrows ->
@@ -124,7 +125,7 @@ let rec private typeX (scope: Scope) (TypeX(p, node)) : TypeX =
     )
 
 /// 'binder' renames the names that a top-level pattern defines. Inner patterns keep their names.
-let rec private pattern (scope: Scope) (binder: string -> string) (Pattern(p, node)) : Pattern =
+and private pattern (scope: Scope) (binder: string -> string) (Pattern(p, node)) : Pattern =
     Pattern(
         p,
         match node with
@@ -189,7 +190,7 @@ and private expression (scope: Scope) (Expr(p, node) as e) : Expr =
     | Instantiate(a, arguments) -> at (Instantiate(go a, List.map (typeX scope) arguments))
     | Quote a -> at (Quote(go a))
     | Unquote a -> at (Unquote(go a))
-    | Macro(name, arguments) ->
+    | Macro(name, types, arguments) ->
         let target =
             match name.Split '.' with
             | [| alias; name |] -> member' scope p alias name (fun s -> s.Values)
@@ -199,7 +200,7 @@ and private expression (scope: Scope) (Expr(p, node) as e) : Expr =
             | Elem e -> Elem(go e)
             | Field(label, e) -> Field(label, go e)
             | Spread e -> Spread(go e)
-        at (Macro(target, List.map item arguments))
+        at (Macro(target, List.map (typeX scope) types, List.map item arguments))
     | Fn(parameters, branches) ->
         let scope = { scope with BoundTypes = Set.union scope.BoundTypes (set parameters) }
         at (Fn(parameters, List.map (branch scope) branches))

@@ -181,6 +181,7 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
             List.iter go arguments
         | TForeign name -> mention at name (Builtin name)
         | TLiteral _
+        | TInsert _
         | THole -> ()
         | TSet(elements, others) ->
             for key, t in elements do element (match key with KLab l -> Some l | KPos _ -> None) t
@@ -254,9 +255,10 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
             go f
             x.Items(scope, around, x.Target(scope, f), items)
         | Set items -> x.Items(scope, around, None, items)
-        | Macro(name, items) ->
+        | Macro(name, arguments, items) ->
             // The name follows the '@'.
             let target = qualified scope (near at 1) name
+            for t in arguments do x.Annotation(scope, around, t)
             x.Items(scope, around, Some target, items)
         | Fn(parameters, branches) ->
             let scope = typeParameters scope at parameters
@@ -266,7 +268,7 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
         | Block(statements, last) -> x.Block(scope, around, statements, last)
         | Instantiate(target, arguments) ->
             go target
-            for t in arguments do x.Type(scope, None, t)
+            for t in arguments do x.Annotation(scope, around, t)
         // The names of the caller of a macro are not those of the macro.
         | Quote template -> x.Expression(Map.empty, scope :: around, None, template)
         | Unquote inner -> x.Inserted(scope, around, inner)
@@ -282,6 +284,11 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
                 label false owner (near (Ast.exprStart e) -2) name
                 x.Expression(scope, around, None, e)
 
+    /// A type in an expression, with what a template inserts into it.
+    member private x.Annotation(scope: Scope, around: Scope list, t: TypeX) =
+        x.Type(scope, None, t)
+        for e in Ast.typeInsertions t do x.Inserted(scope, around, e)
+
     member private x.Inserted(scope: Scope, around: Scope list, e: Expr) =
         match around with
         | outside :: rest -> x.Expression(outside, rest, None, e)
@@ -293,11 +300,11 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
         let withServices =
             b.Services
             |> List.fold (fun inner (name, (TypeX(node, _) as t)) ->
-                x.Type(scope, None, t)
+                x.Annotation(scope, around, t)
                 let at = near node -2
                 bind inner at node true (Local at) name) scope
         let inner = x.Parameters(withServices, around, owner, named, b.Pat)
-        b.Result |> Option.iter (fun t -> x.Type(scope, None, t))
+        b.Result |> Option.iter (fun t -> x.Annotation(scope, around, t))
         b.Guard |> Option.iter (fun guard -> x.Expression(inner, around, None, guard))
         x.Expression(inner, around, None, b.Body)
 
@@ -331,7 +338,7 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
         match node with
         | PName name -> bound scope name
         | PAnn(name, t) ->
-            x.Type(scope, None, t)
+            x.Annotation(scope, around, t)
             match name with
             | Some name -> bound scope name
             | None -> scope
@@ -395,6 +402,7 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
             // The parameters stand after 'name = ['.
             let inner = typeParameters scope (near at 2) parameters
             x.Type(inner, Some(symbol at), body)
+            for e in Ast.typeInsertions body do x.Inserted(scope, around, e)
 
 /// The names that a statement defines at the top level, with their places.
 let defined (statement: Stmt) : (Pos * string) list =

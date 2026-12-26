@@ -15,6 +15,9 @@ type private Source = Project.Source
 // Negative file numbers mark the sources that are built in.
 let private preludeStatements () = Parser.parseFile -1 Check.preludeSource
 
+/// The same, for a reader that does not check them.
+let private basics = lazy preludeStatements ()
+
 /// The modules of the standard library, which lies beside the compiler.
 let private standard = lazy (Project.load false (Project.bundled "std")).Sources
 
@@ -154,7 +157,8 @@ let private foreignName = Text.RegularExpressions.Regex("^[a-z][a-z0-9_]*$")
 let private callsImports =
     Text.RegularExpressions.Regex(@"(?<![\w.:]|\busing\s+|\bstatic\s+|\bopen\s+)I\s*\.\s*@?([A-Za-z][A-Za-z0-9]*)?")
 
-/// The i functions that a region defines and calls, with their places. 'name' tells what a name means there.
+/// The i functions that a region defines and calls, and the nominal types whose classes it uses, with their places. 'name'
+/// tells what a name means there.
 let private foreignNames (path: string) (file: int) (name: string -> Index.Symbol) (region: Region) : Index.Occurrence list =
     let occurrence line column (text: string) symbol defines : Index.Occurrence =
         { Pos = { File = file; Line = line; Column = column }; Text = text; Symbol = symbol; Defines = defines; Takes = None }
@@ -162,6 +166,10 @@ let private foreignNames (path: string) (file: int) (name: string -> Index.Symbo
       | Some(:? ILanguageService as service) ->
           for written, line, column in service.Definitions region do
               yield occurrence line column written (Index.Global(path, Names.fromDotNet written)) true
+          for written, line, column in service.Types region do
+              match name ("#" + written) with
+              | Index.Global _ as symbol -> yield occurrence line column written symbol false
+              | _ -> ()
       | _ -> ()
       for line, text in Array.indexed (region.Text.Split '\n') do
           for call in callsImports.Matches text do
@@ -753,72 +761,82 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
           Tests = tests
           Root = root }
 
-    /// Compiles a call that '@' makes, with the definitions that it needs, apart from the program that uses it.
-    let compile (needed: Stmt list) (name: string) (place: Pos) (call: (Key -> Macro.Receives) -> Stmt list * Expr) : Macro.Compiled =
+    /// Checks the definitions that a call of '@' needs, apart from the program that makes it.
+    let defineEarly (statements: Stmt list) (place: Pos) : Macro.Definitions =
         let own = foundationOf outer
         let algebra = own.Algebra
         let faults = Faults()
         let checker = Checker(algebra, own.Facts, faults)
         let scope = Env own.Scope
-        let define (statements: Stmt list) =
-            checker.Define(statements, scope, (fun _ _ -> ()))
-            // An error in the definitions is reported where the module that has them is checked.
-            if faults.Count > 0 then giveUp place
+        checker.Define(statements, scope, (fun _ _ -> ()))
+        // An error in the definitions is reported where the module that has them is checked.
+        if faults.Count > 0 then giveUp place
         let isSyntax (t: Ty) =
             match algebra.Kinds t with
             | [ Con(Some d, _, _) ] -> own.WellKnown.ContainsKey d && Emit.numberOf own.WellKnown d = Emit.SyntaxNumber
             | _ -> false
-        define needed
-        let receives (key: Key) : Macro.Receives =
-            let arrows = match scope.TryName name |> Option.map algebra.Kinds with Some [ FunctionType(_, arrows) ] -> arrows | _ -> []
-            let types =
-                [ for arrow in arrows do
-                      let named = arrow.Parameters |> List.tryFind (fun p -> match key with KLab l -> p.Name = Some l | KPos _ -> false)
-                      let key = match named with Some parameter -> parameter.Key | None -> key
-                      for input in algebra.Kinds arrow.Input do
-                          let t = typeAt key input
-                          if t <> never then yield t ]
-            // The check of the call reports an argument that the function does not take.
-            if List.forall isSyntax types then Macro.Itself
-            else Macro.Its(fun atom -> types |> List.forall (fun t -> algebra.Fits(Atom atom, t)))
-        let definitions, value = call receives
-        let known = HashSet<Stmt>(needed, HashIdentity.Reference)
-        define [ for statement in definitions do if not (known.Contains statement) then yield statement ]
-        let t, _ = checker.Expr(value, scope, None)
-        for fault in faults.All do raise (CompileError(fault.Rule, fault.Message, fault.Pos))
-        // The value is the function that makes the call, whose needs would have no provider.
-        let output =
-            match algebra.Members t with
-            | [ FunctionType(_, [ signature ]) ] ->
-                if signature.Needs <> noNeed then
-                    fail "7.1" place
-                        $"'@' cannot call a function that requires services, but this one requires {algebra.ShowNeed signature.Needs}."
-                signature.Output
-            | _ -> invalidOp "The call is not a function."
-        let result =
+        let callee (name: string) : Macro.Callee =
+            let parameters, arrows =
+                match scope.TryName name |> Option.map algebra.Kinds with
+                | Some [ FunctionType(parameters, arrows) ] -> parameters, arrows
+                | _ -> [], []
+            let receives (key: Key) : Macro.Receives =
+                let types =
+                    [ for arrow in arrows do
+                          let named = arrow.Parameters |> List.tryFind (fun p -> match key with KLab l -> p.Name = Some l | KPos _ -> false)
+                          let key = match named with Some parameter -> parameter.Key | None -> key
+                          for input in algebra.Kinds arrow.Input do
+                              let t = typeAt key input
+                              if t <> never then yield t ]
+                // The check of the call reports an argument that the function does not take.
+                if List.forall isSyntax types then Macro.Itself
+                else Macro.Its(fun atom -> types |> List.forall (fun t -> algebra.Fits(Atom atom, t)))
+            { IsGeneric = not parameters.IsEmpty; Receives = receives }
+        let check (value: Expr) : TypeX option =
+            let place = Ast.exprPos value
+            let faults = Faults()
+            let t, _ = Checker(algebra, own.Facts, faults).Expr(value, scope, None)
+            for fault in faults.All do raise (CompileError(fault.Rule, fault.Message, fault.Pos))
+            // The value is a function that makes the call, whose needs would have no provider.
+            let output =
+                match algebra.Members t with
+                | [ FunctionType(_, [ signature ]) ] ->
+                    if signature.Needs <> noNeed then
+                        fail "7.1" place
+                            $"'@' cannot call a function that requires services, but this one requires {algebra.ShowNeed signature.Needs}."
+                    signature.Output
+                | _ -> invalidOp "The call is not a function."
             if isSyntax output then None
             else
                 match (if algebra.Fits(output, Data) then algebra.Written(output, place) else None) with
                 | Some t -> Some t
                 | None ->
                     fail "7.1" place
-                        $"The result of '@{name}' is {algebra.Show output}. It must be '#Syntax', or data, which can be written into the program."
-        let program = "Macro" + Guid.NewGuid().ToString "N"
-        let image, noted = emit program Release [] covered Set.empty own definitions value
-        let assembly = Reflection.Assembly.Load image
-        // The value has the place where the program makes the call, which has not run yet.
-        macros.Add((assembly, [| for at in noted -> if at = place then builtinPos else at |]))
+                        $"The result of this call is {algebra.Show output}. It must be '#Syntax', or data, which can be written into the program."
+        let run (value: Expr) : I.Runtime.Function =
+            let place = Ast.exprPos value
+            checker.Expr(value, scope, None) |> ignore
+            let image, noted = emit ("Macro" + Guid.NewGuid().ToString "N") Release [] covered Set.empty own statements value
+            let assembly = Reflection.Assembly.Load image
+            // The value has the place where the program makes the call, which has not run yet.
+            macros.Add((assembly, [| for at in noted -> if at = place then builtinPos else at |]))
+            let run = nonNull ((nonNull (assembly.GetType "$Program")).GetMethod "Run")
+            I.Runtime.Scheduler.Complete(fun () -> nonNull (run.Invoke(null, null)) :?> Threading.Tasks.Task<obj>)
+            :?> I.Runtime.Function
         let constructors =
             lazy
                 dict [ for pair in own.WellKnown -> pair.Value, pair.Key.Name
-                       for statement in definitions do
+                       for statement in statements do
                            match statement with
                            | TypeDef(_, name, _, _) when Ast.isNominal name ->
                                yield Emit.numberOf own.WellKnown own.Facts.TypeDefs[statement], name
                            | _ -> () ]
-        { Program = assembly
-          Result = result
+        { Callee = callee
+          Check = check
+          Function = run
           Constructor = fun id -> match constructors.Value.TryGetValue id with | true, name -> Some name | _ -> None }
+
+    let expanderHost : Macro.Host = { Define = defineEarly; Basics = basics.Value; IsBuiltin = isBuiltin }
 
     let analyze (parsed: Parsed) (m: Modules.ModuleSource) (regions: Region list) (imports: (Import * Unit option) list) : Unit =
         let faults = Faults()
@@ -834,8 +852,10 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                     if not (before.Contains other) then before.Add other
             | None -> ()
         let before = List.ofSeq before
+        /// The nominal types whose constructors other modules can use.
+        let shown = set [ for export in parsed.File.Exports do if export.Constructor then yield Modules.unique m.Module export.Name ]
         let expand (faults: Faults) (statements: Stmt list) =
-            Macro.Expander(faults, compile, [ for unit in before -> unit.Expander ], statements)
+            Macro.Expander(faults, expanderHost, [ for unit in before -> unit.Expander ], shown, statements)
         let define (statements: Stmt list) =
             let apart = Faults()
             let scope = Env shared
@@ -856,7 +876,6 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                 faults.Report("4.14", place, message)
         Checker(algebra, facts, faults).Define(statements, scope, refuse)
         // Other modules follow. They can use the keys of a nominal type if they can use its constructor [3.14].
-        let shown = set [ for export in parsed.File.Exports do if export.Constructor then yield Modules.unique m.Module export.Name ]
         for pair in facts.TypeDefs do
             match pair.Key with
             | TypeDef(at, name, _, _) when at.File = parsed.Number && pair.Value.IsNominal && not (shown.Contains name) ->

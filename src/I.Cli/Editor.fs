@@ -525,11 +525,15 @@ let rename (workspace: Workspace) (path: string) (at: Place) (name: string) : Ed
         match nameAt view.Unit at with
         | None -> [ for range in localToRegion view at -> { Range = range; Text = name } ]
         | Some o ->
-            let name = if Ast.isNominal o.Text && not (Ast.isNominal name) then "#" + name else name
-            let written = o.Text.TrimStart '_'
             let inRegions = (regionAt view at).IsSome
-            let own = if inRegions then Names.fromDotNet name else name
-            if not (validName.IsMatch own) || not inRegions && (isType written <> isType own || Ast.isNominal written <> Ast.isNominal own) then
+            /// The name as i writes it. A region writes 'HttpGet' for 'http_get', and 'Clock' for '#Clock'.
+            let written =
+                match o.Symbol with
+                | Symbol.Global(_, name) when inRegions -> name
+                | _ -> o.Text.TrimStart '_'
+            let name = if Ast.isNominal written && not (Ast.isNominal name) then "#" + name else name
+            let own = if inRegions && not (Ast.isNominal written) then Names.fromDotNet name else name
+            if not (validName.IsMatch own) || isType written <> isType own || Ast.isNominal written <> Ast.isNominal own then
                 let kind =
                     if Ast.isNominal written then "'#' and an uppercase letter"
                     elif isType written then "an uppercase letter"
@@ -547,7 +551,8 @@ let rename (workspace: Workspace) (path: string) (at: Place) (name: string) : Ed
             | symbol ->
                 [ for place in uses view symbol ->
                       let text =
-                          if place.Foreign && Char.IsAsciiLetterUpper place.Text[0] then Names.pascal own
+                          if place.Foreign && Ast.isNominal own then own.Substring 1
+                          elif place.Foreign && Char.IsAsciiLetterUpper place.Text[0] then Names.pascal own
                           elif place.Foreign then Names.camel own
                           elif place.Text.StartsWith '_' then "_" + own
                           else

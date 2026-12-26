@@ -120,11 +120,7 @@ http_status =
 #Whole = (code = Int, message = String, details = Array[#Any])
 
 // 'google.rpc.Status'.
-whole = protobuf.message(@schema.of(#Whole(
-	code    = schema.int,
-	message = schema.string,
-	details = schema.array(@schema.of(#Any(type_url = schema.string, value = schema.bytes))),
-)))
+whole = protobuf.message(@schema.of[#Whole]())
 
 prefix = "type.googleapis.com/"
 
@@ -183,9 +179,7 @@ percent_encoded = (text : String) -> String {
 #Violation = (field = String, description = String)
 
 // 'google.rpc.BadRequest'.
-bad_request = protobuf.message(@schema.of((
-	field_violations = schema.array(@schema.of(#Violation(field = schema.string, description = schema.string))),
-)))
+bad_request = protobuf.message(@schema.of[(field_violations = Array[#Violation])]())
 
 invalid = (issues : Array[schema.#Issue]) -> #Status {
 	violations = arrays.map(issues, (issue : schema.#Issue) -> #Violation { #Violation(field = issue.path, description = issue.message) })

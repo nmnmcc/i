@@ -12,9 +12,12 @@
 
 (
 	std/arrays,
+	(Bytes) = std/bytes,
 	(bound, show) = std/core,
 	std/failures,
-	(#None, #Some) = std/options,
+	(Json) = std/json,
+	(#Map) = std/maps,
+	(#None, #Some, Option) = std/options,
 	std/queues,
 	(#Remote) = std/rpc,
 	std/schema,
@@ -57,22 +60,26 @@ verify = [N](with : (Handlers, (#Remote) -> ()) <- (..N) -> ()) -> () {
 #Circle = (radius = Float)
 #Square = (side = Float)
 
-figure = @schema.of(#Circle(radius = schema.float), #Square(side = schema.float))
+Figure = #Circle | #Square
 
-kinds = @schema.of((
-	word    = schema.string,
-	number  = schema.int,
-	ratio   = schema.float,
-	flag    = schema.bool,
-	data    = schema.bytes,
-	size    = schema.one_of("small", "large"),
-	limit   = schema.optional(schema.int),
-	numbers = schema.array(schema.int),
-	pair    = @schema.of((schema.string, schema.int)),
-	counts  = schema.dictionary(schema.int),
-	figures = schema.array(figure),
-	inner   = schema.optional(@schema.of((words = schema.array(schema.string), other = schema.anything))),
-))
+Kinds = (
+	word    = String,
+	number  = Int,
+	ratio   = Float,
+	flag    = Bool,
+	data    = Bytes,
+	size    = "small" | "large",
+	limit   = Option[Int],
+	numbers = Array[Int],
+	pair    = (String, Int),
+	counts  = #Map[String, Int],
+	figures = Array[Figure],
+	inner   = Option[(words = Array[String], other = Json)],
+)
+
+figure = @schema.of[Figure]()
+
+kinds = @schema.of[Kinds]()
 
 every_kind_of_value_comes_through = (provide : Provide) -> () {
 	echo = rpc.query("echo", kinds, kinds)
@@ -109,10 +116,10 @@ an_input_is_any_value = (provide : Provide) -> () {
 #Closed = ()
 
 an_error_arrives_as_it_was_raised = (provide : Provide) -> () {
-	refused = @schema.of(#NoSuchBook(id = schema.int), #Lent(id = schema.int, to = schema.string), #Closed())
+	refused = @schema.of[#NoSuchBook | #Lent | #Closed]()
 	statuses = arrays.of(("NoSuchBook", 404), ("Lent", 409))
 	lend = rpc.mutation("lend", schema.int, schema.string, rpc.errors(refused, statuses))
-	enter = rpc.query("enter", schema.nothing, schema.string, rpc.errors(@schema.of(#Closed()), status = 503))
+	enter = rpc.query("enter", schema.nothing, schema.string, rpc.errors(@schema.of[#Closed](), status = 503))
 	handlers = arrays.of(
 		rpc.handle(
 			lend,
@@ -138,9 +145,9 @@ an_error_arrives_as_it_was_raised = (provide : Provide) -> () {
 a_server_says_what_it_does_not_accept = (provide : Provide) -> () {
 	named = @schema.of((name = schema.string |> schema.min_length(1), tags = schema.array(schema.string |> schema.max_length(2))))
 	add = rpc.mutation("add", named, schema.string)
-	added = rpc.mutation("add", @schema.of((name = schema.string, tags = schema.array(schema.string))), schema.string)
+	added = rpc.mutation("add", @schema.of[(name = String, tags = Array[String])](), schema.string)
 	items = rpc.subscription("items", named, schema.string)
-	followed = rpc.subscription("items", @schema.of((name = schema.string, tags = schema.array(schema.string))), schema.string)
+	followed = rpc.subscription("items", @schema.of[(name = String, tags = Array[String])](), schema.string)
 	handlers = arrays.of(rpc.handle(add, (given) { given.name }), rpc.publish(items, (given, send) { send(given.name) }))
 	issues = arrays.of(
 		schema.#Issue(path = "$.name", message = "Expected at least 1 character."),
@@ -205,7 +212,7 @@ calls_do_not_wait_for_each_other = (provide : Provide) -> () {
 }
 
 items_arrive_in_order = (provide : Provide) -> () {
-	count = rpc.subscription("count", schema.int, @schema.of((number = schema.int)))
+	count = rpc.subscription("count", schema.int, @schema.of[(number = Int)]())
 	handlers = arrays.of(rpc.publish(count, (until, send) {
 		arrays.each(arrays.range(0, until), (number) { send((number = number)) })
 	}))
@@ -243,7 +250,7 @@ an_item_arrives_at_once = (provide : Provide) -> () {
 }
 
 a_subscription_ends_with_an_error = (provide : Provide) -> () {
-	closing = rpc.subscription("closing", schema.int, schema.int, rpc.errors(@schema.of(#Closed(), #NoSuchBook(id = schema.int)), status = 410))
+	closing = rpc.subscription("closing", schema.int, schema.int, rpc.errors(@schema.of[#Closed | #NoSuchBook](), status = 410))
 	handlers = arrays.of(rpc.publish(closing, (until, send) {
 		arrays.each(arrays.range(0, until), send)
 		failures.raise(#NoSuchBook(id = until))

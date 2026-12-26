@@ -174,7 +174,7 @@ negation    = "-" negation / postfix
 postfix     = primary *( set / function-arguments / "." ( name / int ) )
 primary     = int / float / string / name / type-name / set / block / function
             / invocation / "`" primary / "~" postfix
-invocation  = "@" [ name "." ] name set
+invocation  = "@" [ name "." ] name [ function-arguments ] set
 set         = "(" list-of-item ")"
 item        = expression / name "=" expression / ".." expression
 function    = [ type-params ] branch *( "&" branch )
@@ -451,6 +451,7 @@ need          = type / ".." up-name
 union         = part *( "|" part )
 part          = single *( ( "&" / "-" ) single )
 single        = type-name [ type-arguments ] / dot-net-type / literal / set-type / "{" type "}" [ type-arguments ]
+              / "~" postfix                            ; in a template, Section 7.2
 dot-net-type  = upper *word 1*( "." 1*word )
 set-type      = "(" list-of-type-item ")"
 type-item     = type / name "=" type / ".." [ type / "=" type ]
@@ -1129,9 +1130,18 @@ primes = (below : Int) -> Array[Int] { arrays.filter(arrays.range(2, below), is_
 small = @primes(1000)
 ```
 
-Expansion precedes type checking; a macro cannot observe types. Arguments are given by position or by name, as in a call
-[4.16], so a macro can have parameters with default values. An argument MUST NOT be spread, because the number of
-arguments is fixed when the program is compiled.
+`@name[T, ...](e, ...)` gives the call types that are written. If the function has type parameters, they are its type
+arguments [4.10], and MUST NOT mention a type parameter or a type of a function around the invocation. Otherwise the
+function receives the syntax of each of them (Section 7.2) as an argument by position, before the others:
+
+```
+#Book = (title = String, born = Int)
+book = @schema.of[#Book]()          // 'of' of 'std/schema' has the parameter '..written : #Syntax'
+```
+
+Expansion precedes type checking, so a macro sees the types that are written for it, and no others. Arguments are given by
+position or by name, as in a call [4.16], so a macro can have parameters with default values. An argument MUST NOT be
+spread, because the number of arguments is fixed when the program is compiled.
 
 The function, and the definitions that it and the evaluated arguments use, are compiled first. They MUST NOT depend on
 the definition that contains the invocation. The function MUST NOT need a service. A call that terminates abnormally is
@@ -1148,13 +1158,19 @@ implementation, for example:
 | `x` | `#Syntax("Var", "x", arrays.of())` |
 | `f(a)` | `#Syntax("Call", "", arrays.of(f, set))`, where `set` holds the list of the arguments |
 
+The syntax of a type that an invocation gives is `#Syntax("Type", "", arrays.of(type, definitions))`. `definitions` is a list
+with the definition of each type that the type mentions, itself or through another definition. It lacks a type parameter, a
+type that a function defines, and a nominal type whose constructor the module of the invocation cannot use [3.14]:
+`form_of` and `contents` of `std/syntax` tell what a type consists of.
+
 In a program of modules, the text of a name that denotes a top-level definition also identifies the module of the
 definition, so that the name in an expansion denotes it. `spelling` and `name_of` of `std/syntax` yield a name as it
 is written.
 
 `` `e `` is a **template**: its value is the syntax of the primary expression `e`. Inside a template, `~x` inserts
-the syntax value `x`, where an expression or a pattern can appear. A value that is inserted as a pattern MUST be the
-syntax of a pattern, or of a name, which then binds that name. `~` outside a template is an error.
+the syntax value `x`, where an expression, a pattern, or a type can appear. A value that is inserted as a pattern MUST be
+the syntax of a pattern, or of a name, which then binds that name. A value that is inserted as a type MUST be the syntax of a
+type. `~` outside a template is an error.
 
 ```
 unless = (condition : #Syntax, body : #Syntax) {
@@ -1253,7 +1269,7 @@ negation      = "-" negation / postfix
 postfix       = primary *( set / function-arguments / "." ( name / int ) )
 primary       = int / float / string / name / type-name / set / block / function
               / invocation / "`" primary / "~" postfix
-invocation    = "@" [ name "." ] name set
+invocation    = "@" [ name "." ] name [ function-arguments ] set
 set           = "(" list-of-item ")"
 item          = expression / name "=" expression / ".." expression
 function      = [ type-params ] branch *( "&" branch )
@@ -1284,6 +1300,7 @@ need          = type / ".." up-name
 union         = part *( "|" part )
 part          = single *( ( "&" / "-" ) single )
 single        = type-name [ type-arguments ] / dot-net-type / literal / set-type / "{" type "}" [ type-arguments ]
+              / "~" postfix                            ; in a template, Section 7.2
 dot-net-type  = upper *word 1*( "." 1*word )
 set-type      = "(" list-of-type-item ")"
 type-item     = type / name "=" type / ".." [ type / "=" type ]

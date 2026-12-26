@@ -21,15 +21,15 @@
 
 #NoSuchNote = (id = Int)
 
-note = @schema.of(#Note(id = schema.int, title = schema.string |> schema.min_length(1), text = schema.string))
+note = @schema.of[#Note](title = schema.string |> schema.min_length(1))
 
 draft = @schema.of((title = schema.string |> schema.min_length(1), text = schema.default(schema.string, "")))
 
-missing = rpc.errors(@schema.of(#NoSuchNote(id = schema.int)), status = 404)
+missing = rpc.errors(@schema.of[#NoSuchNote](), status = 404)
 
 add_note = rpc.mutation("add_note", draft, note, summary = "Writes a note")
 
-find_note = rpc.query("find_note", @schema.of((id = schema.int)), note, missing, summary = "One note")
+find_note = rpc.query("find_note", @schema.of[(id = Int)](), note, missing, summary = "One note")
 
 search_notes = rpc.query(
 	"search_notes",

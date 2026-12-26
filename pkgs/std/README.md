@@ -85,11 +85,7 @@ follow from the description.
 ```
 #User = (name = String, born = Int, nickname = Option[String])
 
-user = @schema.of(#User(
-	name     = schema.string |> schema.min_length(1),
-	born     = schema.int |> schema.minimum(1800),
-	nickname = schema.optional(schema.string),
-))
+user = @schema.of[#User](name = schema.string |> schema.min_length(1), born = schema.int |> schema.minimum(1800))
 
 main = () {
 	ada = schema.parse(user, "{\"name\": \"Ada\", \"born\": 1815}") // a '#User'
@@ -100,6 +96,10 @@ main = () {
 A value that the schema does not accept raises `#Invalid` with every issue and its place, such as
 `$.born: Expected an integer, but found a string.`; `schema.validate` returns them as a `Result` instead.
 
+`@schema.of[T]()` writes the schema that follows from a type, and the keys that need more than their type says get a schema
+of their own, as `name` does here. It is a macro, which reads the definition of the type and writes calls of ordinary
+functions, such as `schema.record` and `schema.member`. `@schema.of(...)` takes the schema of each key instead:
+
 | `@schema.of(...)` | Value of the program | JSON |
 |---|---|---|
 | `(name = s, ...)` | `(name = T, ...)` | an object |
@@ -108,12 +108,11 @@ A value that the schema does not accept raises `#Invalid` with every issue and i
 | `#Meter(s)` | `#Meter` | what `s` writes |
 | `#Circle(radius = s), #Square(side = t)` | `#Circle \| #Square` | an object with `"$type": "Circle"` |
 
-`@schema.of` is a macro that writes calls of ordinary functions, such as `schema.field`, `schema.both`, and
-`schema.record`. If the members have other names in JSON, `schema.renamed` says which: `|> schema.renamed(schema.camel_case)`
+If the members have other names in JSON, `schema.renamed` says which: `|> schema.renamed(schema.camel_case)`
 reads and writes `created_at` as `createdAt`. A schema that the macro cannot write, such as one with another
-representation in JSON, is made with `schema.transform` or as a value of `#Schema`. `schema.keyword` adds a keyword to
-the JSON Schema that i has no function for. The shape of the data is a value too (`schema.#Object`,
-`schema.#Union`, and so on), so that a program or a library can derive other things from it.
+representation in JSON or one for `String | Int`, is made with `schema.transform` or as a value of `#Schema`.
+`schema.keyword` adds a keyword to the JSON Schema that i has no function for. The shape of the data is a value too
+(`schema.#Object`, `schema.#Union`, and so on), so that a program or a library can derive other things from it.
 
 `protobuf` is one of these: the same schema also describes a message of Protocol Buffers, which has numbers in place of
 names and so takes fewer bytes.
@@ -345,12 +344,12 @@ the schemas of what it takes, what it answers, and what can go wrong. A query ch
 subscription answers with items as they come.
 
 ```
-book = @schema.of(#Book(id = schema.int, title = schema.string))
-numbered = @schema.of((id = schema.int))
-missing = rpc.errors(@schema.of(#NoSuchBook(id = schema.int)), status = 404)
+book = @schema.of[#Book]()
+numbered = @schema.of[(id = Int)]()
+missing = rpc.errors(@schema.of[#NoSuchBook](), status = 404)
 
 find_book = rpc.query("find_book", numbered, book, missing)
-add_book = rpc.mutation("add_book", @schema.of((title = schema.string)), book)
+add_book = rpc.mutation("add_book", @schema.of[(title = String)](), book)
 new_books = rpc.subscription("new_books", schema.nothing, book)
 ```
 
@@ -479,7 +478,7 @@ A client asks for all that the answer of a procedure can have. A type that conta
 To call a server that has nothing to do with i, describe what you need, and write the document that asks for it:
 
 ```
-viewer = rpc.query("viewer", schema.nothing, @schema.of((viewer = @schema.of((login = schema.string)))))
+viewer = rpc.query("viewer", schema.nothing, @schema.of[(viewer = (login = String))]())
 documents = arrays.of(graphql.operation(viewer, "{ viewer { login } }"))
 
 found = rpc.call(viewer, ()) <- (graphql.client(url, documents))
@@ -590,7 +589,7 @@ A handler that needs `#Client` can use the program that calls it. `mcp.progress(
 `mcp.ask` asks a person:
 
 ```
-seat = mcp.form("seat", "Where would you like to sit?", @schema.of((row = schema.int, window = schema.bool)))
+seat = mcp.form("seat", "Where would you like to sit?", @schema.of[(row = Int, window = Bool)]())
 
 rpc.handle(book_flight, (flight) {
 	mcp.ask(seat)
@@ -791,7 +790,7 @@ the statements that all of them have to answer in the same way.
 | [`math`](src/math.i) | numbers and bits | `math.sqrt` |
 | [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |
 | [`coroutines`](src/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |
-| [`syntax`](src/syntax.i) | syntax for macros | `syntax.labeled`, `syntax.fresh` |
+| [`syntax`](src/syntax.i) | syntax for macros, and what a type consists of | `syntax.labeled`, `syntax.form_of` |
 | [`testing`](src/testing.i) | tests, and what they say about values | `testing.equal`, `testing.step` |
 
 [`prelude.i`](src/prelude.i) is the list of what every module imports without writing it. A module that defines or

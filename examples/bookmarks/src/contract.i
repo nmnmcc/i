@@ -23,30 +23,29 @@
 
 #Unauthorized = ()
 
-bookmark = @schema.of(#Bookmark(
-	id    = schema.int,
-	url   = schema.string |> schema.pattern("^https?://"),
-	title = schema.string |> schema.min_length(1),
-	tags  = schema.array(schema.string),
-))
+url = schema.string |> schema.pattern("^https?://")
+
+title = schema.string |> schema.min_length(1)
+
+bookmark = @schema.of[#Bookmark](url = url, title = title)
 
 draft = @schema.of((
-	url   = schema.string |> schema.pattern("^https?://"),
-	title = schema.string |> schema.min_length(1),
+	url   = url,
+	title = title,
 	tags  = schema.default(schema.array(schema.string), arrays.of()),
 ))
 
-numbered = @schema.of((id = schema.int))
+numbered = @schema.of[(id = Int)]()
 
-missing = rpc.errors(@schema.of(#NotFound(id = schema.int)), status = 404)
+missing = rpc.errors(@schema.of[#NotFound](), status = 404)
 
-refused = rpc.errors(@schema.of(#AlreadySaved(url = schema.string), #Unauthorized()), arrays.of(("AlreadySaved", 409), ("Unauthorized", 401)))
+refused = rpc.errors(@schema.of[#AlreadySaved | #Unauthorized](), arrays.of(("AlreadySaved", 409), ("Unauthorized", 401)))
 
-not_removed = rpc.errors(@schema.of(#NotFound(id = schema.int), #Unauthorized()), arrays.of(("NotFound", 404), ("Unauthorized", 401)))
+not_removed = rpc.errors(@schema.of[#NotFound | #Unauthorized](), arrays.of(("NotFound", 404), ("Unauthorized", 401)))
 
 list_bookmarks = rpc.query(
 	"list_bookmarks",
-	@schema.of((tag = schema.optional(schema.string))),
+	@schema.of[(tag = Option[String])](),
 	schema.array(bookmark),
 	summary = "All bookmarks, or those with a tag",
 )

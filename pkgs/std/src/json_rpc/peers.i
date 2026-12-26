@@ -127,9 +127,7 @@ unreadable = error(#Null(), -32700, "Parse error")
 
 // ---- Errors ----
 
-issue_schema = @data.of(data.#Issue(path = data.string, message = data.string))
-
-issues_schema = @data.of((issues = data.array(issue_schema)))
+issues_schema = @data.of[(issues = Array[data.#Issue])]()
 
 // What is wrong with an input, as the data of an error.
 issues_data = (issues : Array[data.#Issue]) -> Json { data.encode(issues_schema, (issues = issues)) }

@@ -392,11 +392,7 @@ answer = [N](route : #Route[(..N)], message : #Request, segments : Array[String]
 // What a server says of a request that a schema does not accept, as RFC 9457 writes problems.
 #Problem = (title = String, status = Int, issues = Array[data.#Issue])
 
-problem_schema = @data.of(#Problem(
-	title  = data.string,
-	status = data.int,
-	issues = data.array(@data.of(data.#Issue(path = data.string, message = data.string))),
-))
+problem_schema = @data.of[#Problem]()
 
 problem = (issues : Array[data.#Issue]) -> #Response {
 	content = data.stringify(problem_schema, #Problem(title = "Bad Request", status = 400, issues = issues))

@@ -325,6 +325,8 @@ let private typeSyntax, private typeRef = createParserForwardedToRef<TypeX, Stat
 let private resultType, private resultTypeRef = createParserForwardedToRef<TypeX, State> ()
 let private postfix, private postfixRef = createParserForwardedToRef<Expr, State> ()
 let private primary, private primaryRef = createParserForwardedToRef<Expr, State> ()
+/// What a template inserts, with the '~' before it [7.2].
+let private insertion, private insertionRef = createParserForwardedToRef<Expr, State> ()
 
 // ---- type syntax ----
 
@@ -456,7 +458,8 @@ let private primaryType: P<TypeX> =
             | Some arguments -> TypeX(p, TApply(group, arguments)))
     let single =
         position .>>. (literal <|> (sym "-" >>. negative)) |>> fun (p, l) -> TypeX(p, TLiteral l)
-    choice [ dotNetType; named; grouped; setType; single ] <?> "a type"
+    let inserted = position .>>. insertion |>> fun (p, e) -> TypeX(p, TInsert e)
+    choice [ dotNetType; named; grouped; setType; single; inserted ] <?> "a type"
 
 /// The members of a union, each with `&` and `-` from left to right. After the `->` of a function type, `&` starts the
 /// next branch.
@@ -541,7 +544,6 @@ let private setPattern (p: Pos) (guard: P<Expr option>) : P<Pattern * Expr optio
 let private noGuard: P<Expr option> = preturn None
 
 /// Set where the expressions are defined: what follows '~' [7.2].
-let private insertion, private insertionRef = createParserForwardedToRef<Expr, State> ()
 
 patternRef.Value <-
     let annotated (p: Pos) (name: string option) =
@@ -676,11 +678,12 @@ primaryRef.Value <-
                     | alias, Some name -> alias + "." + name
                     | name, None -> name)
                 <|> reject "7.1" at "Expected a macro name after '@'."
+        let types = opt functionArguments |>> Option.defaultValue []
         let arguments = setElements <|> reject "7.1" p "A macro invocation requires '('."
-        name .>>. arguments
-        >>= fun (name, arguments) ->
+        tuple3 name types arguments
+        >>= fun (name, types, arguments) ->
             if arguments |> List.exists _.IsSpread then reject "7.1" p "A macro argument cannot be spread."
-            else preturn (Expr(p, Macro(name, arguments)))
+            else preturn (Expr(p, Macro(name, types, arguments)))
     let template p =                                                                   // [7.2]
         sym "`" >>. quoted 1 >>. primary .>> quoted -1 |>> fun t -> Expr(p, Quote t)
     let unquote p = insertion |>> fun e -> Expr(p, Unquote e)

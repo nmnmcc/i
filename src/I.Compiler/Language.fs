@@ -104,6 +104,8 @@ type Target =
 type ILanguageService =
     /// The functions that a region defines, as they are written there, with their places.
     abstract Definitions: region: Region -> (string * int * int) list
+    /// The names in a region that can be those of types, with their places. A name after a '.' is not one.
+    abstract Types: region: Region -> (string * int * int) list
     abstract Complete: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> Completion list
     abstract Hover: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> string option
     abstract Definition: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> Target option

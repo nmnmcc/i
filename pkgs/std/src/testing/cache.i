@@ -72,20 +72,7 @@ Question = #Content | #Presence | #Listing | #Variable | #Arguments | #Input
 // that it has asked with digests of the answers.
 Kept = (code = String, steps = Array[(name = String, milliseconds = Int)], asked = Array[(Question, String)])
 
-question = @schema.of(
-	#Content(schema.string),
-	#Presence(schema.string),
-	#Listing(schema.string),
-	#Variable(schema.string),
-	#Arguments(),
-	#Input(),
-)
-
-file = schema.dictionary(@schema.of((
-	code  = schema.string,
-	steps = schema.array(@schema.of((name = schema.string, milliseconds = schema.int))),
-	asked = schema.array(@schema.of((question, schema.string))),
-)))
+file = @schema.of[#Map[String, Kept]]()
 
 // The digest of the answer to a question.
 answer = (question : Question) <- (files : #Files, process : #Process) -> String {

@@ -7,8 +7,11 @@
 
 (
 	std/arrays,
-	(show) = std/core,
+	(not, show) = std/core,
+	maps = (#Map) = std/maps,
+	(#None, #Some, Option) = std/options,
 	std/regex,
+	std/strings,
 )
 
 (
@@ -30,6 +33,18 @@
 	spelling,
 	text_of,
 	unbraced,
+	mentions,
+	Form,
+	#Name(..),
+	#Literal(..),
+	#Keys(..),
+	#Either(..),
+	#Part(..),
+	#Other(..),
+	form_of,
+	contents,
+	bare,
+	type_text,
 )
 
 // The name of a variable.
@@ -142,6 +157,163 @@ unbraced = (syntax : #Syntax) -> #Syntax {
 	} & (_) { syntax }
 }
 
+// Whether an expression uses a name, such as one that 'fresh' makes.
+mentions = (syntax : #Syntax, name : #Syntax) -> Bool {
+	syntax == name || arrays.exists(syntax.2, (part : #Syntax) -> Bool { mentions(part, name) })
+}
+
+// ---- Types ----
+
+// A macro that receives a type, as in '@f[#Book]()', receives '#Syntax("Type", "", arrays.of(type, definitions))': the
+// definitions are those of the types that it mentions. The parts of a type that these functions return have them as well.
+
+// What a type is, after the names of other types are replaced by what they stand for.
+Form = #Name | #Literal | #Keys | #Either | #Part | #Other
+
+// A type that is known by its name: a nominal type, one of the language or of .NET, or a type parameter.
+#Name = (name = String, arguments = Array[#Syntax])
+
+// The type of one value, which is this expression.
+#Literal = (#Syntax)
+
+// A set type without '..'.
+#Keys = (positions = Array[#Syntax], labels = Array[(String, #Syntax)])
+
+// A union. None of its members is a union.
+#Either = (Array[#Syntax])
+
+// An intersection or a difference, which is a part of the first type in it: of 'Int', if it is 'Int - 0'.
+#Part = (#Syntax)
+
+// Any other type, such as that of a function.
+#Other = ()
+
+form_of = (type : #Syntax) -> Form { form(type, 100) }
+
+// What the constructor of a nominal type takes, if the module that calls the macro can use the constructor.
+contents = (type : #Syntax) -> Option[#Syntax] {
+	form_of(type)
+	|> (#Name(name, arguments) ? is_nominal(name)) {
+		options.map(definition(type, name), (found : #Syntax) -> #Syntax {
+			part_of(type, applied(found, arrays.map(arguments, bare)))
+		})
+	}
+	 & (_) { #None() }
+}
+
+// The type alone, without the definitions, so that two types can be compared.
+bare = (type : #Syntax) -> #Syntax { type |> (#Syntax("Type", _, _)) { child(type, 0) } & (_) { type } }
+
+// A type as it is written, for a message.
+type_text = (type : #Syntax) -> String {
+	of = bare(type)
+	texts = (types : Array[#Syntax], between : String) -> String { arrays.map(types, type_text) |> strings.join(between) }
+	form_of(of)
+	|> (#Name(name, arguments)) {
+		given = arrays.is_empty(arguments) |> (#True()) { "" } & (#False()) { "[" <> texts(arguments, ", ") <> "]" }
+		spelling(name) <> given
+	}
+	 & (#Literal(#Syntax("String", text, _))) { show(text) }
+	 & (#Literal(value)) { value.1 }
+	 & (#Keys(positions, labels)) {
+		labeled = arrays.map(labels, (member : (String, #Syntax)) -> String { member.0 <> " = " <> type_text(member.1) })
+		"(" <> strings.join(arrays.append(arrays.map(positions, type_text), labeled), ", ") <> ")"
+	 }
+	 & (#Either(members)) { texts(members, " | ") }
+	 & (#Part(_)) { texts(of.2, { of.0 == "TBoth" |> (#True()) { " & " } & (#False()) { " - " } }) }
+	 & (#Other()) { "(...) -> ..." }
+}
+
+// 'names' is how many names can be replaced. The compiler reports two types that stand for each other only later.
+form = (type : #Syntax, names : Int) -> Form {
+	of = bare(type)
+	part = (of : #Syntax) -> #Syntax { part_of(type, of) }
+	of
+	|> (#Syntax("TName", _, _)) {
+		name = child(of, 0).1
+		arguments = child(of, 1).2
+		definition(type, name)
+		|> (#Some(found) ? names > 0 && not(is_nominal(name))) { form(part(applied(found, arguments)), names - 1) }
+		 & (_) { #Name(name = name, arguments = arrays.map(arguments, part)) }
+	}
+	 & (#Syntax("TForeign", name, _)) { #Name(name = name, arguments = arrays.of()) }
+	 & (#Syntax("TLiteral", _, _)) { #Literal(child(of, 0)) }
+	 & (#Syntax("TGroup", _, _)) { form(part(child(of, 0)), names) }
+	 & (#Syntax("TApply", _, _)) {
+		generic = ungrouped(child(of, 0))
+		generic
+		|> (#Syntax("TGeneric", _, _) ? names > 0) {
+			form(part(replaced(child(generic, 1), named(child(generic, 0).2, child(of, 1).2))), names - 1)
+		}
+		 & (_) { #Other() }
+	 }
+	 & (#Syntax("TSet", _, _) ? arrays.at(of.2, 1) == no_others) {
+		members = child(of, 0).2
+		#Keys(
+			positions = arrays.choose(members, (member : #Syntax) -> Option[#Syntax] {
+				child(member, 0) |> (#Syntax("KPos", _, _)) { #Some(part(child(member, 1))) } & (_) { #None() }
+			}),
+			labels = arrays.choose(members, (member : #Syntax) -> Option[(String, #Syntax)] {
+				child(member, 0) |> (#Syntax("KLab", label, _)) { #Some((label, part(child(member, 1)))) } & (_) { #None() }
+			}),
+		)
+	 }
+	 & (#Syntax("TOr", _, _)) {
+		#Either(arrays.flat_map(child(of, 0).2, (member : #Syntax) -> Array[#Syntax] {
+			form(part(member), names) |> (#Either(members)) { members } & (_) { arrays.of(part(member)) }
+		}))
+	 }
+	 & (#Syntax("TBoth", _, _)) { #Part(part(child(of, 0))) }
+	 & (#Syntax("TWithout", _, _)) { #Part(part(child(of, 0))) }
+	 & (_) { #Other() }
+}
+
+ungrouped = (type : #Syntax) -> #Syntax {
+	type |> (#Syntax("TGroup", _, _)) { ungrouped(child(type, 0)) } & (_) { type }
+}
+
+is_nominal = (name : String) -> Bool { strings.starts_with(name, "#") }
+
+// A type with the definitions of the type that it is a part of.
+part_of = (type : #Syntax, part : #Syntax) -> #Syntax {
+	type |> (#Syntax("Type", _, _)) { node("Type", part, child(type, 1)) } & (_) { part }
+}
+
+// The definition of a type that a type mentions: its name, its parameters, and what it stands for.
+definition = (type : #Syntax, name : String) -> Option[#Syntax] {
+	type
+	|> (#Syntax("Type", _, _)) { arrays.find(child(type, 1).2, (found : #Syntax) -> Bool { child(found, 0).1 == name }) }
+	 & (_) { #None() }
+}
+
+// What a definition says for these type arguments.
+applied = (definition : #Syntax, arguments : Array[#Syntax]) -> #Syntax {
+	replaced(child(definition, 2), named(child(definition, 1).2, arguments))
+}
+
+named = (parameters : Array[#Syntax], arguments : Array[#Syntax]) -> #Map[String, #Syntax] {
+	maps.of_array(arrays.zip(arrays.map(parameters, (parameter : #Syntax) -> String { parameter.1 }), arguments))
+}
+
+// A type with other types in place of these names.
+replaced = (type : #Syntax, names : #Map[String, #Syntax]) -> #Syntax {
+	with_names = (names : #Map[String, #Syntax]) -> #Syntax {
+		#Syntax(type.0, type.1, arrays.map(type.2, (part : #Syntax) -> #Syntax { replaced(part, names) }))
+	}
+	type
+	|> (#Syntax("TName", _, _)) {
+		maps.get(names, child(type, 0).1) |> (#Some(found)) { found } & (#None()) { with_names(names) }
+	}
+	 & (#Syntax("TGeneric", _, _)) {
+		with_names(arrays.fold(child(type, 0).2, names, (names : #Map[String, #Syntax], parameter : #Syntax) -> #Map[String, #Syntax] {
+			maps.remove(names, parameter.1)
+		}))
+	 }
+	 & (_) { with_names(names) }
+}
+
+// ---- Nodes ----
+
 // The items of a set.
 items = (syntax : #Syntax) -> Array[#Syntax] {
 	body = unbraced(syntax)
@@ -158,6 +330,7 @@ number = (value : Int) -> #Syntax { #Syntax("Int", show(value), arrays.of()) }
 
 set_pattern = (items : Array[(#Syntax, #Syntax)]) -> #Syntax {
 	pairs = arrays.map(items, (item : (#Syntax, #Syntax)) -> #Syntax { node("Tuple", item.0, item.1) })
-	no_others = node("Others", #Syntax("Bool", "False", arrays.of()), node("None"), node("None"))
 	node("PSet", node("List", ..pairs), no_others)
 }
+
+no_others = node("Others", #Syntax("Bool", "False", arrays.of()), node("None"), node("None"))

@@ -35,7 +35,7 @@ status_schema = @schema.of(
 	#Overdue(due = time.schema, days = schema.int),
 )
 
-document = schema.array(@schema.of(#Entry(member = schema.string, title = schema.string, status = status_schema)))
+document = schema.array(@schema.of[#Entry](status = status_schema))
 
 // The loans with the names of their members and books, as they stand today.
 entries = (library : #Library) -> Array[#Entry] {

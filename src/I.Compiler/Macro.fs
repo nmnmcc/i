@@ -15,6 +15,10 @@ open Microsoft.FSharp.Reflection
 [<Literal>]
 let private Fresh = "#?"
 
+/// The kind of the syntax of a type that an invocation gives: the type, and the definitions of those that it names [7.2].
+[<Literal>]
+let private Given = "Type"
+
 /// A syntax tree in the form that a macro sees, or an expression that a template inserts.
 type private Syntax =
     | Node of kind: string * text: string * kids: Syntax list
@@ -91,8 +95,9 @@ let rec private encode (value: obj) (t: Type) : Syntax =
         | Pattern(_, PInsert inserted) -> Insert inserted
         | Pattern(at, node) -> At(at, encode (box node) typeof<PatNode>)
     elif t = typeof<TypeX> then
-        let (TypeX(at, node)) = value :?> TypeX
-        At(at, encode (box node) typeof<TypeNode>)
+        match value :?> TypeX with
+        | TypeX(_, TInsert inserted) -> Insert inserted
+        | TypeX(at, node) -> At(at, encode (box node) typeof<TypeNode>)
     elif isList t then
         let element = t.GetGenericArguments()[0]
         Node("List", "", [ for item in (value :?> Collections.IEnumerable) -> encode item element ])
@@ -155,6 +160,7 @@ let rec private decode (pos: Pos) (t: Type) (syntax: Syntax) : obj =
     // A name inserted into a pattern is the pattern that binds it.
     elif t = typeof<Pattern> && kind = "Var" then box (Pattern(pos, PName text))
     elif t = typeof<Pattern> then box (Pattern(pos, decode pos typeof<PatNode> syntax :?> PatNode))
+    elif t = typeof<TypeX> && kind = Given && not kids.IsEmpty then decode pos t kids.Head
     elif t = typeof<TypeX> then box (TypeX(pos, decode pos typeof<TypeNode> syntax :?> TypeNode))
     elif isList t then
         expect "List"
@@ -228,10 +234,10 @@ let rec private map (f: Set<string> -> Expr -> Expr option) (scope: Set<string>)
             | Give(a, b) -> Give(go a, go b)
             | Instantiate(a, arguments) -> Instantiate(go a, arguments)
             | Get(a, k) -> Get(go a, k)
-            | Fn(names, branches) ->
-                Fn(names,
+            | Fn(parameters, branches) ->
+                Fn(parameters,
                    [ for b in branches ->
-                       let scope = Set.union scope (set (Ast.patNames b.Pat @ List.map fst b.Services))
+                       let scope = Set.union scope (set (parameters @ Ast.patNames b.Pat @ List.map fst b.Services))
                        { b with
                            Pat = mapPattern f scope b.Pat
                            Guard = Option.map (map f scope) b.Guard
@@ -247,8 +253,8 @@ let rec private map (f: Set<string> -> Expr -> Expr option) (scope: Set<string>)
                 Block(List.map (mapStmt f scope) statements, map f scope last)
             | Quote a -> Quote(go a)
             | Unquote a -> Unquote(go a)
-            | Macro(n, items) ->
-                Macro(n,
+            | Macro(n, types, items) ->
+                Macro(n, types,
                     items
                     |> List.map (function
                         | Elem x -> Elem(go x)
@@ -357,34 +363,62 @@ type Receives =
     /// The parameter takes the value. The function tells whether it takes every value of 'Int', 'Float', or 'String'.
     | Its of (string -> bool)
 
-/// A call that the compiler has compiled, as a program whose value is a function that makes it.
-type Compiled =
-    { Program: Assembly
-      /// The type of the result, or none if the result is syntax.
-      Result: TypeX option
+/// The function of an invocation.
+type Callee =
+    { /// The function has type parameters.
+      IsGeneric: bool
+      /// What the parameter for a key receives.
+      Receives: Key -> Receives }
+
+/// Definitions that the compiler has checked, so that it can call their functions while the program compiles.
+type Definitions =
+    { Callee: string -> Callee
+      /// Checks a function that makes a call. The result is the type of what it returns, or none if that is syntax.
+      Check: Expr -> TypeX option
+      /// The value of an expression that is a function.
+      Function: Expr -> I.Runtime.Function
       /// The name of a constructor by its number, if the top level of a module defines it.
       Constructor: int -> string option }
 
-/// Compiles a call of a function that is defined at the top level. The arguments are the definitions that the function needs,
-/// the name of the function, the place of the call, and what tells the other definitions and the call, given what the
-/// parameters receive.
-type Compile = Stmt list -> string -> Pos -> ((Key -> Receives) -> Stmt list * Expr) -> Compiled
+/// What the compiler gives the expanders of all modules.
+type Host =
+    { /// Checks definitions, for an invocation at a place.
+      Define: Stmt list -> Pos -> Definitions
+      /// The definitions of the types that every program has.
+      Basics: Stmt list
+      /// Whether every program has a name.
+      IsBuiltin: string -> bool }
+
+/// A function of a module that an invocation has called.
+type private Called =
+    { Definitions: Definitions
+      Callee: Callee
+      Function: Lazy<I.Runtime.Function>
+      /// The type of the result, as 'Check' tells it, for each way that the arguments are given: how many types there are, how
+      /// many arguments by position, which by name, and the type of each argument.
+      Results: Dictionary<struct (int * int * string * string), TypeX option> }
+
+/// An argument of an invocation.
+type private Argument =
+    | Value of Expr
+    /// The syntax of a type.
+    | Type of TypeX
 
 /// Expands the templates and the macro invocations of a module. 'imported' has the expanders of all modules on which the
-/// module depends, in the order in which these are evaluated.
-type Expander(faults: Faults, compile: Compile, imported: Expander list, statements: Stmt list) =
+/// module depends, in the order in which these are evaluated, and 'constructors' the names of the nominal types whose
+/// constructors the module exports.
+type Expander(faults: Faults, host: Host, imported: Expander list, constructors: Set<string>, statements: Stmt list) =
     let statements = statements |> List.map (mapStmt lowerQuotes Set.empty)
     let definitions = Dictionary<string, Stmt>()
+    let types = Dictionary<string, Stmt>()
     do
         for s in statements do
             match s with
             | Let(_, p, _) -> for n in Ast.patNames p do definitions[n] <- s
-            | _ -> ()
-    /// What the parameters of a function receive, for each way that its arguments are given: how many by position, and which
-    /// by name.
-    let receives = Dictionary<struct (string * int * string), Receives list>()
-    /// The calls that take their arguments when they run. The last text says which of them are literals of which type.
-    let calls = Dictionary<struct (string * int * string * string), I.Runtime.Function * Compiled>()
+            | TypeDef(_, name, _, _) -> types[name] <- s
+            | Do _ -> ()
+    /// The functions that invocations have called.
+    let called = Dictionary<string, Called>()
     let expanded = Dictionary<Stmt, Stmt>(HashIdentity.Reference)
     let expanding = HashSet<Stmt>(HashIdentity.Reference)
     let mutable serial = 0
@@ -394,6 +428,13 @@ type Expander(faults: Faults, compile: Compile, imported: Expander list, stateme
     member x.Statements : Stmt list = List.map x.Statement statements
 
     member private _.Defines(name: string) = definitions.ContainsKey name
+
+    /// The definition of a type of the module, and whether another module can use it: not that of a nominal type whose
+    /// constructor is not exported [3.14].
+    member private x.TypeFor(user: Expander, name: string) : (Stmt * bool) option =
+        match types.TryGetValue name with
+        | true, found -> Some(found, not (Ast.isNominal name) || obj.ReferenceEquals(x, user) || constructors.Contains name)
+        | _ -> None
 
     /// A statement of the module, expanded.
     member private x.Statement(s: Stmt) : Stmt =
@@ -411,13 +452,13 @@ type Expander(faults: Faults, compile: Compile, imported: Expander list, stateme
 
     member private x.Replace (scope: Set<string>) (Expr(p, node)) : Expr option =
         match node with
-        | Macro(Broken, _) -> Some(Expr(p, Var Broken))
-        | Macro(name, arguments) ->
+        | Macro(Broken, _, _) -> Some(Expr(p, Var Broken))
+        | Macro(name, types, arguments) ->
             let outer = depth
             let otherwise () =
                 depth <- outer
                 Expr(p, Var Broken)
-            Some(faults.Attempt(otherwise, fun () -> x.Invoke(scope, p, name, arguments)))
+            Some(faults.Attempt(otherwise, fun () -> x.Invoke(scope, p, name, types, arguments)))
         | _ -> None
 
     /// Returns the definitions that names need, in the order in which they are evaluated, with their macros expanded.
@@ -467,70 +508,123 @@ type Expander(faults: Faults, compile: Compile, imported: Expander list, stateme
                      + "Only a parameter of type '#Syntax' takes an argument as it is written.")
         expression
 
-    /// Compiles a call of a function of the module. 'caller' has the invocation, whose arguments by name are the last ones, with
-    /// their 'labels' in the order in which a set keeps them. Returns the type of each argument that the call takes when it
-    /// runs. One without a type is a part of the call.
-    member private x.Load
-        (caller: Expander, scope: Set<string>, pos: Pos, name: string, labels: string list, arguments: Expr list)
-        : string option list * I.Runtime.Function * Compiled =
+    /// The syntax of a type that an invocation gives, with the definitions of the types that it mentions, itself or through
+    /// another one [7.2]. A name that is not of the top level has no definition there.
+    member private x.Syntax(scope: Set<string>, t: TypeX) : Syntax =
+        let found = List<Stmt>()
+        let seen = HashSet<string>(scope)
+        let basic name = host.Basics |> List.tryFind (function TypeDef(_, other, _, _) -> other = name | _ -> false)
+        let rec visit (parameters: Set<string>) (TypeX(at, node) as t) =
+            match node with
+            | TName(name, _) when not (parameters.Contains name) && seen.Add name ->
+                match x :: imported |> List.tryPick (fun e -> e.TypeFor(x, name)), basic name with
+                | Some(TypeDef(_, _, own, body) as definition, true), _
+                | None, Some(TypeDef(_, _, own, body) as definition) ->
+                    found.Add definition
+                    visit (set own) body
+                | None, None when name = Broken -> giveUp at
+                | None, None when not (host.IsBuiltin name) -> fail "3.10" at $"The type '{name}' is not defined."
+                | _ -> ()
+            | _ -> ()
+            let parameters = match node with TGeneric(own, _) -> Set.union parameters (set own) | _ -> parameters
+            for part in Ast.typeParts t do visit parameters part
+        visit Set.empty t
+        let definitions = [ for definition in found -> encode (box definition) typeof<Stmt> ]
+        Node(Given, "", [ encode (box t) typeof<TypeX>; Node("List", "", definitions) ])
+
+    /// The function of the module with this name, for an invocation at a place.
+    member private x.Called(name: string, pos: Pos) : Called =
+        match called.TryGetValue name with
+        | true, found -> found
+        | _ ->
+            let definitions = host.Define (x.Needed([ name ], pos)) pos
+            let found =
+                { Definitions = definitions
+                  Callee = definitions.Callee name
+                  Function = lazy definitions.Function(Expr(pos, Var name))
+                  Results = Dictionary() }
+            called[name] <- found
+            found
+
+    /// Prepares a call of a function of the module. 'caller' has the invocation, whose arguments by name are the last ones,
+    /// with their 'labels' in the order in which a set keeps them. Returns a function with the arguments that it takes when it
+    /// runs, each with its type, and what tells the result.
+    member private x.Prepare
+        (caller: Expander, scope: Set<string>, pos: Pos, name: string, types: TypeX list, labels: string list, arguments: Expr list)
+        : I.Runtime.Function * I.Runtime.Shape * (string * Argument) list * Definitions * TypeX option =
+        let called = x.Called(name, pos)
+        let isGeneric = called.Callee.IsGeneric
+        // The types that the function has no parameters for are arguments, before the others.
+        let arguments = (if isGeneric then [] else List.map Type types) @ List.map Value arguments
         let positions = arguments.Length - labels.Length
         let keys = [ for i in 0 .. positions - 1 -> KPos i ] @ [ for label in labels -> KLab label ]
-        let labels = String.concat "\n" labels
-        let typesOf (receives: Receives list) =
-            [ for receives, Expr(_, node) in List.zip receives arguments ->
-                  match receives, node with
+        /// The type of each argument that can be given when the call runs. Its value is known without that of another name.
+        let found =
+            [ for key, argument in List.zip keys arguments ->
+                  match called.Callee.Receives key, argument with
                   | Itself, _ -> Some "#Syntax"
-                  | Its takes, Lit l ->
+                  | Its takes, Value(Expr(_, Lit l)) ->
                       let name = match l with LInt _ -> "Int" | LFloat _ -> "Float" | LStr _ -> "String"
                       if takes name then Some name else None
-                  | _ -> None ]
-        let variant (types: string option list) =
-            struct (name, positions, labels, types |> List.map (Option.defaultValue "") |> String.concat ",")
-        let known =
-            match receives.TryGetValue(struct (name, positions, labels)) with
-            | true, found ->
-                let types = typesOf found
-                match calls.TryGetValue(variant types) with
-                | true, (f, compiled) -> Some(types, f, compiled)
-                | _ -> None
-            | _ -> None
-        match known with
-        | Some known -> known
-        | None ->
-            let needed = x.Needed([ name ], pos)
-            let mutable types = []
-            // (p0 : #Syntax, p1 : Int) { name(p0, side + 1, label = p1) }, so that the type checker checks the function and
-            // its arguments.
-            let call (receivesAt: Key -> Receives) =
-                let found = List.map receivesAt keys
-                receives[struct (name, positions, labels)] <- found
-                types <- typesOf found
-                let parameters = [ for i, t in List.indexed types do match t with Some t -> yield $"p#{i}", TypeX(pos, TName(t, [])) | None -> () ]
-                let early = [ for t, argument in List.zip types arguments -> if t.IsSome then None else Some(caller.Early(name, scope, argument)) ]
-                let given =
-                    [ for i, (key, early) in List.indexed (List.zip keys early) ->
-                          let value = early |> Option.defaultWith (fun () -> Expr(pos, Var $"p#{i}"))
-                          match key with
-                          | KPos _ -> Elem value
-                          | KLab label -> Field(label, value) ]
-                let branch =
-                    { BPos = pos
-                      Pat = Pattern(pos, PSet([ for i, (n, t) in List.indexed parameters -> KPos i, Pattern(pos, PAnn(Some n, t)) ], Others.none))
-                      Guard = None
-                      Services = []
-                      Result = None
-                      Body = Expr(pos, Block([], Expr(pos, Call(Expr(pos, Var name), Expr(pos, Node.Set given))))) }
-                let used = early |> List.collect (Option.toList >> List.collect (Ast.free >> List.ofSeq))
-                (if used.IsEmpty then needed else caller.Needed(name :: used, pos)), Expr(pos, Fn([], [ branch ]))
-            let compiled = compile needed name pos call
-            let run = nonNull ((nonNull (compiled.Program.GetType "$Program")).GetMethod "Run")
-            let f =
-                I.Runtime.Scheduler.Complete(fun () -> nonNull (run.Invoke(null, null)) :?> Threading.Tasks.Task<obj>)
-                :?> I.Runtime.Function
-            if List.forall Option.isSome types then calls[variant types] <- (f, compiled)
-            types, f, compiled
+                  | Its _, Value _ -> None
+                  | Its _, Type(TypeX(at, _)) ->
+                      fail "7.1" at $"'{name}' has no type parameter, and no parameter of type '#Syntax' for this type." ]
+        let early = [ for t, argument in List.zip found arguments do match t, argument with None, Value e -> yield caller.Early(name, scope, e) | _ -> () ]
+        // (p0 : #Syntax, p1 : Int) { name(p0, side + 1, label = p1) }, so that the type checker checks the function and its
+        // arguments.
+        let wrapper () =
+            let mutable rest = early
+            let given =
+                [ for i, (key, t) in List.indexed (List.zip keys found) ->
+                      let value =
+                          match t with
+                          | Some _ -> Expr(pos, Var $"p#{i}")
+                          | None ->
+                              let value = rest.Head
+                              rest <- rest.Tail
+                              value
+                      match key with
+                      | KPos _ -> Elem value
+                      | KLab label -> Field(label, value) ]
+            let target =
+                let f = Expr(pos, Var name)
+                if types.IsEmpty || not isGeneric then f
+                else
+                    for TypeX(at, _) as t in types do
+                        for used in Ast.typeNames t do
+                            if scope.Contains used then
+                                fail "7.1" at $"The type arguments of '@{name}' are used while the program compiles, when nothing is known about '{used}'."
+                    Expr(pos, Instantiate(f, types))
+            let parameters = [ for i, t in List.indexed found do match t with Some t -> yield Pattern(pos, PAnn(Some $"p#{i}", TypeX(pos, TName(t, [])))) | None -> () ]
+            let branch =
+                { BPos = pos
+                  Pat = Pattern(pos, PSet(List.mapi (fun i p -> KPos i, p) parameters, Others.none))
+                  Guard = None
+                  Services = []
+                  Result = None
+                  Body = Expr(pos, Block([], Expr(pos, Call(target, Expr(pos, Node.Set given))))) }
+            Expr(pos, Fn([], [ branch ]))
+        if early.IsEmpty && (types.IsEmpty || not isGeneric) then
+            // The function itself takes the arguments.
+            let shape = struct (types.Length, positions, String.concat "\n" labels, String.concat "," (List.choose id found))
+            let result =
+                match called.Results.TryGetValue shape with
+                | true, result -> result
+                | _ ->
+                    let result = called.Definitions.Check(wrapper ())
+                    called.Results[shape] <- result
+                    result
+            let struct (_, _, labels, _) = shape
+            called.Function.Value, I.Runtime.Shape.Get(0, "", positions, labels), List.zip (List.choose id found) arguments, called.Definitions, result
+        else
+            let used = early |> List.collect (Ast.free >> List.ofSeq)
+            let definitions = if used.IsEmpty then called.Definitions else host.Define (caller.Needed(name :: used, pos)) pos
+            let wrapper = wrapper ()
+            let result = definitions.Check wrapper
+            let given = [ for t, argument in List.zip found arguments do match t with Some t -> yield t, argument | None -> () ]
+            definitions.Function wrapper, I.Runtime.Shape.Get(0, "", given.Length, ""), given, definitions, result
 
-    member private x.Invoke(scope: Set<string>, pos: Pos, name: string, items: Item list) : Expr =
+    member private x.Invoke(scope: Set<string>, pos: Pos, name: string, types: TypeX list, items: Item list) : Expr =
         let owner =
             match x :: imported |> List.tryFind (fun e -> e.Defines name) with
             | Some owner -> owner
@@ -550,24 +644,24 @@ type Expander(faults: Faults, compile: Compile, imported: Expander list, stateme
         let labels = List.map fst named
         if List.distinct labels <> labels then fail "7.1" pos $"An argument of '@{name}' is given twice."
         let arguments = positions @ List.map snd named
-        let types, f, compiled = owner.Load(x, scope, pos, name, labels, arguments)
+        let f, shape, given, definitions, resultType = owner.Prepare(x, scope, pos, name, types, labels, arguments)
         let places = Places(HashIdentity.Reference)
         let values =
-            [| for t, (Expr(_, node) as argument) in List.zip types arguments do
-                   match t, node with
-                   | None, _ -> ()
-                   | Some "Int", Lit(LInt n) -> yield box n
-                   | Some "Float", Lit(LFloat f) -> yield box f
-                   | Some "String", Lit(LStr text) -> yield box text
-                   | _ -> yield toValue places (encode (box argument) typeof<Expr>) |]
+            [| for t, argument in given ->
+                   match t, argument with
+                   | "Int", Value(Expr(_, Lit(LInt n))) -> box n
+                   | "Float", Value(Expr(_, Lit(LFloat f))) -> box f
+                   | "String", Value(Expr(_, Lit(LStr text))) -> box text
+                   | _, Value e -> toValue places (encode (box e) typeof<Expr>)
+                   | _, Type(TypeX(at, THole)) -> fail "7.1" at "'_' leaves a type argument of a function to be determined, so it is not a type."
+                   | _, Type t -> toValue places (x.Syntax(scope, t)) |]
         let result =
             try
-                let argument = I.Runtime.SetValue(I.Runtime.Shape.Get(0, "", values.Length, ""), values)
-                I.Runtime.Scheduler.Complete(fun () -> f.Invoke(argument, null))
+                I.Runtime.Scheduler.Complete(fun () -> f.Invoke(I.Runtime.SetValue(shape, values), null))
             with e -> fail "7.1" pos $"'{name}' failed while the program compiled: {e.Message}"
         serial <- serial + 1
         let expression =
-            match compiled.Result with
+            match resultType with
             | None ->
                 let expression =
                     try decode pos typeof<Expr> (ofValue places serial result) :?> Expr
@@ -576,7 +670,7 @@ type Expander(faults: Faults, compile: Compile, imported: Expander list, stateme
                 map x.Replace scope expression
             | Some t ->
                 let constructor id =
-                    match compiled.Constructor id with
+                    match definitions.Constructor id with
                     | Some name -> name
                     | None -> fail "7.1" pos $"The result of '@{name}' has a value of a type that only a function knows."
                 // The value has the type that the call would have [7.1].

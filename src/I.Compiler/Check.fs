@@ -121,51 +121,19 @@ let private groups (nodes: 'a list) (edges: 'a -> 'a seq) : 'a list list =
         if not (index.ContainsKey v) then go v
     List.ofSeq result
 
-let rec private mentions (TypeX(_, t)) (parameters: string list) : bool =
-    match t with
-    | TName(n, arguments) -> List.contains n parameters || arguments |> List.exists (fun a -> mentions a parameters)
-    | TOr xs -> xs |> List.exists (fun a -> mentions a parameters)
-    | TBoth(a, b)
-    | TWithout(a, b) -> mentions a parameters || mentions b parameters
-    | TGroup x -> mentions x parameters
-    | TSet(xs, others) -> List.map snd xs @ Others.toList others |> List.exists (fun a -> mentions a parameters)
-    | TNeeds(services, variables) ->
-        variables |> List.exists (fun n -> List.contains n parameters)
-        || services |> List.exists (fun a -> mentions a parameters)
-    | TParameters(xs, others) ->
-        [ for _, _, _, t in xs -> t ] @ Others.toList others |> List.exists (fun a -> mentions a parameters)
-    | TFn arrows ->
-        arrows
-        |> List.exists (fun a ->
-            a.NeedVars |> List.exists (fun n -> List.contains n parameters)
-            || a.Input :: a.Output :: a.Needs |> List.exists (fun y -> mentions y parameters))
-    | TGeneric(_, body) -> mentions body parameters
-    | TApply(target, arguments) -> target :: arguments |> List.exists (fun a -> mentions a parameters)
-    | TForeign _
-    | TLiteral _
-    | THole -> false
+/// Whether a type mentions one of the parameters.
+let rec private mentions (parameters: string list) (TypeX(_, node) as t) : bool =
+    let given name = List.contains name parameters
+    match node with
+    | TName(name, _) when given name -> true
+    | _ -> List.exists given (Ast.needVariables t) || List.exists (mentions parameters) (Ast.typeParts t)
 
 /// The names that stand after '..' in the needs of the function types of a type.
-let rec private needNames (TypeX(_, t)) : Set<string> =
-    let all = List.fold (fun found inner -> Set.union found (needNames inner)) Set.empty
-    match t with
-    | TName(_, arguments) -> all arguments
-    | TOr xs -> all xs
-    | TBoth(a, b)
-    | TWithout(a, b) -> all [ a; b ]
-    | TGroup inner -> needNames inner
-    | TSet(xs, others) -> all (List.map snd xs @ Others.toList others)
-    | TNeeds(services, variables) -> Set.union (set variables) (all services)
-    | TParameters(xs, others) -> all ([ for _, _, _, inner in xs -> inner ] @ Others.toList others)
-    | TFn arrows ->
-        arrows
-        |> List.fold (fun found a ->
-            Set.unionMany [ found; set a.NeedVars; all (a.Input :: a.Output :: a.Needs) ]) Set.empty
-    | TGeneric(names, body) -> Set.difference (needNames body) (set names)
-    | TApply(target, arguments) -> all (target :: arguments)
-    | TForeign _
-    | TLiteral _
-    | THole -> Set.empty
+let rec private needNames (TypeX(_, node) as t) : Set<string> =
+    let found = Set.unionMany (set (Ast.needVariables t) :: List.map needNames (Ast.typeParts t))
+    match node with
+    | TGeneric(names, _) -> Set.difference found (set names)
+    | _ -> found
 
 /// What is known about a set while it is built from its items [4.13].
 type private Row =
@@ -214,6 +182,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         match node with
         | TGroup t -> x.Type(t, env)
         | TLiteral value -> Constant value
+        | TInsert _ -> failwith "Templates are expanded before type checking."
         | THole -> fail "4.10" p "'_' leaves a type argument of a function to be determined, so it is not a type."
         | TForeign name ->
             if (Interop.findType name).IsNone then fail "6.3" p $"The .NET type '{name}' was not found."
@@ -2120,7 +2089,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                     | Some(Parameter v) -> outer[name].Add v |> ignore
                     | Some(Named d) -> outer[name].UnionWith(List.truncate d.Captured d.Params)
                     | _ -> ()
-            let rec scan (bound: string list) (TypeX(p, node)) =
+            let rec scan (bound: string list) (TypeX(p, node) as t) =
+                List.iter (parameter bound) (Ast.needVariables t)
                 match node with
                 | TName(n, arguments) ->
                     if not (List.contains n bound) then
@@ -2129,24 +2099,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                         | _ -> ()
                         if own.ContainsKey n then references[name].Add((n, arguments, p)) else parameter bound n
                     List.iter (scan bound) arguments
-                | TOr xs -> List.iter (scan bound) xs
-                | TBoth(a, b)
-                | TWithout(a, b) -> List.iter (scan bound) [ a; b ]
-                | TGroup t -> scan bound t
-                | TSet(xs, others) -> List.iter (scan bound) (List.map snd xs @ Others.toList others)
-                | TNeeds(services, variables) ->
-                    List.iter (scan bound) services
-                    List.iter (parameter bound) variables
-                | TParameters(xs, others) -> List.iter (scan bound) ([ for _, _, _, t in xs -> t ] @ Others.toList others)
-                | TFn arrows ->
-                    for a in arrows do
-                        List.iter (scan bound) (a.Input :: a.Output :: a.Needs)
-                        List.iter (parameter bound) a.NeedVars
                 | TGeneric(names, t) -> scan (names @ bound) t
-                | TApply(t, arguments) -> List.iter (scan bound) (t :: arguments)
-                | TForeign _
-                | TLiteral _
-                | THole -> ()
+                | _ -> List.iter (scan bound) (Ast.typeParts t)
             scan parameters body
         let order = groups [ for _, _, name, _, _ in parts -> name ] (fun n -> [ for target, _, _ in references[n] -> target ])
         for group in order do
@@ -2154,7 +2108,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 let parameters = [ for v in own[name].Params -> v.Name ]
                 for target, arguments, p in references[name] do
                     let changes (i: int, a) =
-                        mentions a parameters
+                        mentions parameters a
                         && match a with
                            | TypeX(_, TName(n, [])) -> not (List.contains n parameters)
                            // Needs are passed on as they are, in their place.

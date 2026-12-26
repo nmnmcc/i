@@ -3,10 +3,11 @@
 
 (
 	std/arrays,
+	(Bytes) = std/bytes,
 	std/encoding,
 	(catch) = std/failures,
-	std/json,
-	std/maps,
+	(Json) = std/json,
+	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	std/schema,
@@ -28,6 +29,10 @@
 	cases_are_told_apart,
 	generic_data_has_a_schema,
 	data_can_contain_data_of_its_own_kind,
+	a_schema_follows_from_a_type,
+	a_schema_of_a_type_reads_and_writes,
+	a_part_of_a_type_has_a_schema,
+	recursive_types_have_a_schema,
 	text_is_read,
 	a_schema_describes_its_shape,
 	named_data_is_defined_once,
@@ -226,6 +231,68 @@ data_can_contain_data_of_its_own_kind = () {
 		through(tree(), "{'value': 1, 'children': [{'value': true, 'children': []}]}"),
 		"$.children[0].value: Expected an integer, but found a boolean.",
 	)
+}
+
+Figure = #Circle | #Rectangle | #Nowhere
+
+a_schema_follows_from_a_type = () {
+	same = [A](written : schema.#Schema[A], follows : schema.#Schema[A]) {
+		testing.equal(schema.json_schema(follows), schema.json_schema(written))
+	}
+	same(shape, @schema.of[Figure]())
+	same(point, @schema.of[(x = Int, y = Int)]())
+	same(page(schema.int), @schema.of[#Page[Int]]())
+	same(outcome(schema.bool), @schema.of[#Loaded[Bool] | #Missing]())
+	same(schema.dictionary(schema.anything), @schema.of[#Map[String, Json]]())
+	same(@schema.of(#Meter(schema.float)), @schema.of[#Meter]())
+	same(schema.one_of("a", 1), @schema.of["a" | 1]())
+	same(user, @schema.of[#User](
+		name = schema.string |> schema.min_length(1) |> schema.describe("How to address them"),
+		born = schema.int |> schema.minimum(1800) |> schema.maximum(2100),
+		tags = schema.array(schema.string) |> schema.max_items(3),
+		role = schema.default(schema.one_of("admin", "member"), "member"),
+	))
+}
+
+// The keys of a set type can have every kind of type.
+Everything = (
+	text   = String,
+	size   = "small" | "large",
+	flag   = Bool,
+	ratio  = Float,
+	raw    = Bytes,
+	limit  = Option[Int],
+	pair   = (Int, String),
+	counts = #Map[String, Int],
+	other  = Json,
+	figure = Figure,
+	meters = Array[#Meter],
+	empty  = (),
+)
+
+a_schema_of_a_type_reads_and_writes = () {
+	testing.property(@schema.of[Everything](), (value) {
+		codec = @schema.of[Everything]()
+		testing.equal(schema.parse(codec, schema.stringify(codec, value)), value)
+	})
+}
+
+a_part_of_a_type_has_a_schema = () {
+	ratio = @schema.of[(part = Int, whole = Int - 0)]()
+	testing.equal(schema.parse(ratio, "{\"part\": 1, \"whole\": 2}"), (part = 1, whole = 2))
+	testing.equal(through(ratio, "{'part': 1, 'whole': 0}"), "$.whole: Expected a value of the type Int - 0.")
+}
+
+Rose = [A](value = A, children = Array[Rose[A]])
+#Even = (next = Option[#Odd])
+#Odd = (next = Option[#Even])
+
+recursive_types_have_a_schema = () {
+	text = "{'children':[{'children':[],'value':2}],'value':1}"
+	testing.equal(through(@schema.of[#Tree](), text), text)
+	testing.equal(through(@schema.of[Rose[Int]](), text), text)
+	testing.equal(schema.json_schema(@schema.of[#Tree]()), schema.json_schema(tree()))
+	testing.equal(schema.parse(@schema.of[#Even](), "{\"next\": {\"next\": {}}}"), #Even(next = #Some(#Odd(next = #Some(#Even(next = #None()))))))
 }
 
 text_is_read = () {

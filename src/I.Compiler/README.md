@@ -322,9 +322,9 @@ breakpoints in them. The JIT of .NET loses most of those places when it optimize
 turns its optimizer off for i code. `--release` turns it on. The runtime library is optimized either way.
 
 A debug build of tests also notes which statements run: before each, it sets one element of an array of booleans
-(`Notes`), and the constant that names their places is given to `Coverage` of the runtime. Macros are compiled in the same
-way and run in the compiler, so what they have reached is already set when the program starts. The tests of `std` take as
-long with the notes as without them, 2.4 s.
+(`Notes`), and the constant that names their places is given to `Coverage` of the runtime. What `@` calls is compiled in
+the same way and runs in the compiler, so what it has reached is already set when the program starts. The tests of `std`
+take as long with the notes as without them, 2.4 s.
 
 ## 5. Macros
 
@@ -347,12 +347,15 @@ Three steps make this work.
 3. **Expansion is compilation.** To run `@unless(...)`, the compiler gathers the definitions that `unless` uses,
    compiles them with the pipeline you have just read, loads the assembly, and calls the function.
 
-The checked type of the function says what each parameter receives. An argument whose value it receives becomes a part of
-the call that is compiled, with the definitions that the argument uses. Literals are passed when the call runs instead, so
-that all calls such as `@orm.table("book", ...)` share one assembly. A result that is not syntax is written into the
-program as an expression, with the type that the call would have at run time: `written` turns a value of `Data` into
-syntax, as `encode` does for a part of the tree. Compiling a small function takes 2 to 3 ms, and one that uses 110
-definitions of `std` 25 ms, on an M5 Pro.
+The checked type of the function says what each parameter receives. A function is compiled once for all calls that give it
+syntax and literals, because a function value takes its arguments in any form; the type checker checks each form once. An
+argument that is evaluated early becomes a part of the call, so such a call is compiled for itself, with the definitions that
+the argument uses. A result that is not syntax is written into the program as an expression, with the type that the call would
+have at run time: `written` turns a value of `Data` into syntax, as `encode` does for a part of the tree. Compiling a small
+function takes 2 to 3 ms, and one that uses 180 definitions of `std` 70 ms, on an M5 Pro.
+
+A type that an invocation gives, as in `@schema.of[#Book]()`, is syntax as well. `Syntax` adds the definitions of the types that
+it mentions, as far as the module could use them itself. Nothing is inferred for a macro: expansion comes before types.
 
 **Hygiene.** A name that a template binds gets a suffix containing `#`, which no source program can write, and a
 fresh number in every expansion. So a macro's `value` can never capture yours.

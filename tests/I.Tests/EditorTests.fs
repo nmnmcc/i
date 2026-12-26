@@ -182,6 +182,21 @@ let ``A new name replaces the old one everywhere`` () =
     Assert.Equal<string list>([ parts.Replace("long a, long b) => a * b", "long x, long b) => x * b") ], inside "a * b" "a" "x")
 
 [<Fact>]
+let ``A new name of a type replaces the name of its class in regions`` () =
+    // Neither a text nor a comment changes, and 'System.Clock' would be another type.
+    let source =
+        "#Clock = (now = () -> Int)\n\n--- C#\n// A Clock.\n"
+        + "public static long Now([Need] Clock clock) => clock.Now();\npublic static string Name() => \"Clock\";\n"
+        + "--- F#\nlet later (clock: Clock) = clock.Now.Invoke() + 1L // Clock\n--- i\n"
+        + "main = () <- (clock : #Clock) { print(show((now(), later(clock), name()))) }\n"
+    let expected =
+        source.Replace("#Clock", "#Watch").Replace("[Need] Clock", "[Need] Watch").Replace("(clock: Clock)", "(clock: Watch)")
+    let after (place: string) (marked: string) (name: string) =
+        List.exactlyOne (afterRename [ "a.i", source.Replace(place, marked) ] name)
+    equal expected (after "#Clock =" "#Clo¦ck =" "#Watch")
+    equal expected (after "[Need] Clock" "[Need] Clo¦ck" "Watch")
+
+[<Fact>]
 let ``A new name that changes the meaning of the program is refused`` () =
     let refused (text: string) (name: string) = List.exactlyOne (afterRename [ "a.i", text ] name)
     equal "'user' has no definition, because 'log' takes every label."

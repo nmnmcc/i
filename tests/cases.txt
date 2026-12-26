@@ -2041,6 +2041,35 @@ main = () { shapes.moved(shapes.start, 2) == origin |> (#True()) { () } & (#Fals
 #Point = (x = Int)
 start = #Point(x = 1)
 moved = (point : #Point, by : Int) { #Point(x = point.x + by) }
+== 7.1 ok The type arguments of a function are given while the program compiles
+empty = [A]() -> Array[A] { arrays.of() }
+a = @empty[Option[Int]]()
+one = [A, B](value : A, other : B) -> (A, B) { (value, other) }
+b = @one[Int, _](1, "a")
+//: a : Array[Option[Int]]
+//: b : (Int, "a")
+== 7.1 ok A macro receives the types that are written
+of_type = (type : #Syntax, value : #Syntax) -> #Syntax { `{ { value : ~type = ~value; value } } }
+a = @of_type[Option[Int]](#Some(1))
+f = [A](x : A) { @of_type[Array[A]](arrays.of(x)) }
+main = () { f(1) == arrays.of(1) |> (#True()) { () } & (#False()) { panic("type") } }
+//: a : #None | #Some[Int]
+//: f : [A](x : A) -> Array[A]
+== 7.1 err The type arguments of a function are not known yet
+empty = [A]() -> Array[A] { arrays.of() }
+f = [A](x : A) -> Array[A] { @empty[A]() }
+== 7.1 err=4.10 The function has fewer type parameters
+empty = [A]() -> Array[A] { arrays.of() }
+a = @empty[Int, String]()
+== 7.1 err=3.10 A type that an invocation gives is not defined
+type_of = (type : #Syntax) -> #Syntax { `{ 1 } }
+a = @type_of[Missing]()
+== 7.1 err A function without type parameters takes no types
+square = (n : Int) -> Int { n * n }
+a = @square[Int](3)
+== 7.1 err A macro cannot determine a type
+type_of = (type : #Syntax) -> #Syntax { `{ 1 } }
+a = @type_of[_]()
 == 7.1 err An argument uses a name that has no value yet
 square = (n : Int) -> Int { n * n }
 f = (side : Int) { @square(side + 1) }
@@ -2089,6 +2118,45 @@ main = () {
 == 7.2 ok A template inserts the pattern of a binding
 bind = (name : #Syntax) { `{ { ~name = 20; { ~name } * 2 } } }
 main = () { @bind(x) == 40 |> (#True()) { () } & (#False()) { panic("binding") } }
+== 7.2 ok A template inserts a type
+narrowed = (type : #Syntax, value : #Syntax) -> #Syntax {
+	`{ ~value |> (found : ~type) -> Option[~type] { #Some(found) } & (_) { #None() } }
+}
+a = @narrowed[Int - 0]({ 1 + 1 })
+//: a : #None | #Some[Int - 0]
+== 7.2 ok A type comes with the definitions that it mentions
+//module app/main
+(
+	app/shapes,
+)
+names = (type : #Syntax) -> Array[String] {
+	arrays.map(arrays.at(type.2, 1).2, (definition : #Syntax) -> String { syntax.spelling(arrays.at(definition.2, 0).1) })
+}
+Page = [A](items = Array[A], shape = shapes.Shape)
+#Local = (Int)
+// '#Hidden' keeps its keys in its module.
+found = @names[Page[#Local]]()
+f = [A](x : A) { #Inner = (Int); (@names[(A, #Inner)](), x, #Inner(1)) }
+main = () {
+	(arrays.sort(found), f(1).0) == (arrays.of("#Circle", "#Local", "Page", "Shape"), arrays.of())
+	|> (#True()) { () } & (#False()) { panic(show(found)) }
+}
+//module app/shapes
+(
+	#Circle(..),
+	#Hidden,
+	Shape,
+	hidden,
+)
+#Circle = (radius = Float)
+#Hidden = (Int)
+Shape = #Circle | #Hidden
+hidden = #Hidden(1)
+== 7.2 err=7.2 An insertion into a type outside a template
+f = (x : ~t) { x }
+== 7.2 err=7.1 An expression is not the syntax of a type
+wrong = (e : #Syntax) -> #Syntax { `{ (x : ~e) { x } } }
+a = @wrong(1)
 == 7.2 err=7.2 An insertion into a pattern outside a template
 main = () {
 	(~x) = 1

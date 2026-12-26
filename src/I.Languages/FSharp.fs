@@ -146,6 +146,24 @@ type FSharp() =
             | FSharpCheckFileAnswer.Aborted -> None
 
     interface ILanguageService with
+        member _.Types(region) =
+            let tokenizer = FSharpSourceTokenizer([], Some "region.fs", None)
+            let mutable state = FSharpTokenizerLexState.Initial
+            [ for index, line in Array.indexed (region.Text.Split '\n') do
+                  let tokens = tokenizer.CreateLineTokenizer line
+                  let mutable previous = ""
+                  let mutable isDone = false
+                  while not isDone do
+                      match tokens.ScanToken state with
+                      | Some token, next ->
+                          state <- next
+                          if token.TokenName = "IDENT" && previous <> "DOT" then
+                              yield line.Substring(token.LeftColumn, token.FullMatchedLength), region.Line + index, token.LeftColumn + 1
+                          previous <- token.TokenName
+                      | None, next ->
+                          state <- next
+                          isDone <- true ]
+
         member _.Definitions(region) =
             let text, before = FSharpSource.generate false region [] "Region"
             let file = "region.fs"
