@@ -30,6 +30,9 @@
 	a_handle_still_tells_after_its_scope,
 	status_runs_with_the_console,
 	fixed_commands_run_nothing,
+	programs_run_on_windows,
+	a_batch_file_is_not_a_program,
+	a_program_is_cancelled_on_windows,
 )
 
 // Runs 'body' with the computer, where it has the programs of Unix.
@@ -37,6 +40,14 @@ on_unix = (body : () <- (#Commands, #Files, #Clock, #Process, #Scope, #Fail[Comm
 	testing.real(() <- (commands : #Commands, files : #Files, clock : #Clock, process : #Process) {
 		process.variable("OS") == #Some("Windows_NT") |> (#True()) { testing.skip("It needs the programs of Unix.") } & (#False()) { () }
 		scopes.run(() { body() <- (commands, files, clock, process) })
+	})
+}
+
+// Runs 'body' with the computer, where it is Windows.
+on_windows = (body : () <- (#Commands, #Files, #Clock, #Scope, #Fail[CommandError | FileError | String]) -> ()) {
+	testing.real(() <- (commands : #Commands, files : #Files, clock : #Clock, process : #Process) {
+		process.variable("OS") == #Some("Windows_NT") |> (#True()) { () } & (#False()) { testing.skip("It needs Windows.") }
+		scopes.run(() { body() <- (commands, files, clock) })
 	})
 }
 
@@ -210,5 +221,33 @@ fixed_commands_run_nothing = () {
 		testing.equal(fixed.run(commands.command("git"), "i"), commands.#Finished(status = 0, output = "git\ni\n", errors = "e"))
 		running = fixed.start(commands.command("git"))
 		testing.equal((running.read_line(), running.read_line(), running.read_line()), (#Some("git"), #Some(""), #None()))
+	})
+}
+
+programs_run_on_windows = () {
+	on_windows(() <- (_ : #Commands) {
+		testing.equal(commands.output(commands.command("cmd", "/c", "echo", "hello")), "hello\r\n")
+		testing.equal(commands.run(commands.command("cmd", "/c", "exit", "3")).status, 3)
+		testing.equal(commands.status(commands.command("cmd", "/c", "exit", "0")), 0)
+	})
+}
+
+a_batch_file_is_not_a_program = () {
+	on_windows(() <- (files : #Files, _ : #Scope) {
+		batch = files.temporary_directory() <> "/x.bat"
+		files.write(batch, "@echo %1\r\n")
+		message = "A batch file is run by 'cmd /c', which reads its arguments as commands."
+		testing.equal(testing.raises(() { commands.run(commands.command(batch, "a & echo b")) }), #NotStarted(program = batch, message = message))
+	})
+}
+
+a_program_is_cancelled_on_windows = () {
+	on_windows(() <- (clock : #Clock, _ : #Scope) {
+		started = clock.ticks()
+		// It would go on for half a minute.
+		ran = tasks.start(() { commands.run(commands.command("ping", "-n", "30", "127.0.0.1")) })
+		clock.sleep(500)
+		ran.cancel()
+		testing.check(clock.ticks() - started < 20000, "It is ended.")
 	})
 }
