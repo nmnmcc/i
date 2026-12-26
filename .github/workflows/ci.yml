@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+# Jobs run in the shell of 'devenv.nix', in which i is developed. Nix does not run on Windows, so the job for Windows
+# takes the .NET SDK from an action of its own.
 name: CI
 on:
   push:
@@ -8,11 +10,13 @@ permissions:
   contents: read
 jobs:
   test:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/devenv
+      - run: devenv shell -- dotnet test
+  test-windows:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -20,7 +24,7 @@ jobs:
           dotnet-version: 11.0.x
           dotnet-quality: preview
       - run: dotnet test
-  # The drivers of the packages against real servers. The tests of the other job skip them.
+  # The drivers of the packages against real servers. The tests of the other jobs skip them.
   databases:
     runs-on: ubuntu-latest
     services:
@@ -56,14 +60,12 @@ jobs:
       I_MARIADB: mysql://tester:secret@127.0.0.1:3307/test
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 11.0.x
-          dotnet-quality: preview
-      - run: dotnet run --project src/I.Cli -c Release -- test pkgs/postgresql
-      - run: dotnet run --project src/I.Cli -c Release -- test pkgs/mysql
+      - uses: ./.github/actions/devenv
+      - run: devenv shell -- i test pkgs/postgresql
+      - run: devenv shell -- i test pkgs/mysql
       # The example does the same with each server as with a database in memory.
-      - run: |
+      - shell: devenv shell -- bash -e {0}
+        run: |
           for url in "$I_POSTGRESQL" "$I_MYSQL" "$I_MARIADB"; do
-            dotnet run --project src/I.Cli -c Release -- run examples/jobs -- "$url" | diff - examples/jobs/expected.out
+            i run examples/jobs -- "$url" | diff - examples/jobs/expected.out
           done
