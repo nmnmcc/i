@@ -1097,6 +1097,7 @@ Types correspond as follows, in addition to the table of Section 6.2:
 | the need of a nominal type `#T` | a last parameter of the struct `T`, marked `Need` |
 
 A struct is a value, so a region that sets a field of one, or writes `point with { X = 1 }` in C#, changes no other.
+Its `ToString` writes its fields in the source that `show` gives a value (Section 5.8).
 The struct of a type exists for a region when the type is defined above it or imported, and every field or case has a .NET
 type. If another module defines the type and does not export its constructor (Section 3.14), the struct exists only when
 the type has no keys. What a region brings into scope with `using` or `open`, and what F# has in scope, hides the types of i

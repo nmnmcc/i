@@ -34,7 +34,9 @@ type Definition =
     { /// The internal name of the type.
       Name: string
       Parameters: string list
-      Body: Body }
+      Body: Body
+      /// The labels of the fields of a nominal type as i writes them, none for a position.
+      Labels: string option list }
 
 type Struct =
     { /// Without arguments, if the type has parameters.
@@ -111,6 +113,44 @@ let private defineFields (t: TypeBuilder) (self: Type) (fields: (string * Type) 
             il.Emit(OpCodes.Ldfld, field)
             il.Emit(OpCodes.Stobj, types[i]))
         il.Emit OpCodes.Ret
+    defined
+
+/// Defines 'ToString', as records of C# have it, which writes the source that 'show' gives the value, also where a region
+/// passes the struct to a generic function of i.
+let private defineSource (t: TypeBuilder) (name: string) (labels: string option list) (fields: (FieldInfo * Type) list) =
+    // Positions first, and then the labels in their order, as 'show' writes a set.
+    let written =
+        List.zip labels fields
+        |> List.sortWith (fun (a, _) (b, _) ->
+            match a, b with
+            | Some a, Some b -> String.CompareOrdinal(a, b)
+            | None, Some _ -> -1
+            | Some _, None -> 1
+            | None, None -> 0)
+    let method' =
+        t.DefineMethod("ToString", MethodAttributes.Public ||| MethodAttributes.HideBySig ||| MethodAttributes.Virtual, typeof<string>, Type.EmptyTypes)
+    let il = method'.GetILGenerator()
+    /// Pushes a new array and stores what 'push' pushes at each index that has something.
+    let array (element: Type) (push: (unit -> unit) option list) =
+        il.Emit(OpCodes.Ldc_I4, push.Length)
+        il.Emit(OpCodes.Newarr, element)
+        push |> List.iteri (fun at ->
+            Option.iter (fun push ->
+                il.Emit OpCodes.Dup
+                il.Emit(OpCodes.Ldc_I4, at)
+                push ()
+                il.Emit OpCodes.Stelem_Ref))
+    il.Emit(OpCodes.Ldstr, name)
+    array typeof<string> [ for label, _ in written -> label |> Option.map (fun label () -> il.Emit(OpCodes.Ldstr, label)) ]
+    array
+        typeof<obj>
+        [ for _, (field, fieldType) in written ->
+              Some(fun () ->
+                  il.Emit OpCodes.Ldarg_0
+                  il.Emit(OpCodes.Ldfld, field)
+                  il.Emit(OpCodes.Box, fieldType)) ]
+    il.Emit(OpCodes.Call, nonNull (typeof<I.Runtime.Runtime>.GetMethod "ShowStruct"))
+    il.Emit OpCodes.Ret
 
 /// Defines the members of a union, as C# does for 'union T(A, B)'.
 let private defineCases (t: TypeBuilder) (self: Type) (cases: Type list) =
@@ -172,7 +212,8 @@ let declare (definitions: Definition list) (declared: IReadOnlyDictionary<string
                       match d.Body with
                       | Fields fields -> "fields " + String.Join(";", [ for name, t in fields -> $"{name}:{written t}" ])
                       | Cases cases -> "cases " + String.Join(";", List.map written cases)
-                  $"""{d.Name}[{String.Join(",", d.Parameters)}] {body}""" ])
+                  let labels = String.Join(",", [ for label in d.Labels -> defaultArg label "" ])
+                  $"""{d.Name}[{String.Join(",", d.Parameters)}] {body} {labels}""" ])
     let assemblyName = "i.types." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes signature), 0, 8)
     let builder = PersistedAssemblyBuilder(AssemblyName assemblyName, typeof<obj>.Assembly)
     let moduleBuilder = builder.DefineDynamicModule assemblyName
@@ -196,7 +237,10 @@ let declare (definitions: Definition list) (declared: IReadOnlyDictionary<string
         let self = if parameters.IsEmpty then t :> Type else t.MakeGenericType(Array.ofList parameters)
         let resolve = resolve parameters find
         match d.Body with
-        | Fields fields -> defineFields t self [ for name, field in fields -> name, resolve field ]
+        | Fields fields ->
+            let types = [ for name, field in fields -> name, resolve field ]
+            let defined = defineFields t self types
+            defineSource t (Modules.display d.Name) d.Labels (List.zip defined (List.map snd types))
         | Cases cases -> defineCases t self (List.map resolve cases)
     for t, _ in builders.Values do t.CreateType() |> ignore
     use stream = new MemoryStream()

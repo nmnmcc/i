@@ -89,7 +89,8 @@ is: `ImmutableArray<T>` or `T[]`. Decided against: a copy each time that a value
 not write to what it receives, which nothing checks.
 
 **A value has the form that .NET has for it.** A union with a name is a `union` of C#, a set without labels is a tuple,
-and a nominal type is a struct, so a region returns an `Option`, and a `switch` that forgets a case is an error. Decided
+and a nominal type is a struct, so a region returns an `Option`, and a `switch` that forgets a case is an error. A struct
+writes itself as i source does, as a record of C# writes its fields. Decided
 against: a pair of functions as parameters, one for each outcome. A function is a parameter only where it runs during the
 call, such as one that takes each part of a file.
 

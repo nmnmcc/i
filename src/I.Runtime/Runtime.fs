@@ -1694,6 +1694,14 @@ module private Show =
                         enclose (shape.Name + "(") ")" shape.Count label (fun i -> data.Fields[i])
                     | source -> result.Append(source.Invoke data) |> ignore
                 | :? Function -> result.Append "<function>" |> ignore
+                // What a region passes to a generic function has the form of .NET.
+                | :? bool as bit -> result.Append(if bit then "#True()" else "#False()") |> ignore
+                | :? Runtime.CompilerServices.ITuple as set -> enclose "(" ")" set.Length (fun _ -> "") (fun i -> nonNull set[i])
+                // Only a union that nothing has set holds nothing.
+                | :? Runtime.CompilerServices.IUnion as union ->
+                    match union.Value with
+                    | null -> result.Append "null" |> ignore
+                    | case -> pending.Push(Value case)
                 | other -> result.Append(other.ToString()) |> ignore
         result.ToString()
 
@@ -1727,6 +1735,16 @@ type Runtime private () =
         Lambda(Func<SetValue, Services, obj>(fun a _ -> Operations.Panic(a.Fields[0] :?> string)))
 
     static member Show(value: obj) : string = Show.value value
+
+    /// The source of the struct of a nominal type, from the name of its constructor and its fields.
+    static member ShowStruct(name: string, labels: (string | null)[], values: obj[]) : string =
+        let parts =
+            values
+            |> Array.mapi (fun i value ->
+                match labels[i] with
+                | null -> Show.value value
+                | label -> label + " = " + Show.value value)
+        name + "(" + String.Join(", ", parts) + ")"
 
     /// The arguments of the program, after its name. A host that runs a program in its own process sets them.
     static member val Arguments: string[] = Array.skip 1 (Environment.GetCommandLineArgs()) with get, set

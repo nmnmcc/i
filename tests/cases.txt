@@ -2319,6 +2319,16 @@ main = () {
 	r = (to_string(1), equals(1), get_hash_code(1), get_type(1))
 	r == ("no. 1", #True(), 2, "a number") |> (#True()) { () } & (#False()) { panic(show(r)) }
 }
+== 6.4 ok A struct that a region passes to a generic function of i shows its fields
+#Point = (x = Int, y = Int)
+describe = [A](value : A) -> String { show(value) }
+
+--- csharp pure
+public static string Test() => I.Describe(new Point(1, 2)) + " " + I.Describe((new Point(3, 4), true));
+--- i
+main = () {
+	test() == "#Point(x = 1, y = 2) (#Point(x = 3, y = 4), #True())" |> (#True()) { () } & (#False()) { panic(test()) }
+}
 == 6.4 err A region overloads an exported function
 --- csharp pure
 public static long Size(long n) => n;

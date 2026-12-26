@@ -170,9 +170,14 @@ type Signatures(algebra: Algebra, file: int, types: (string * Def) list, own: Ty
     /// The struct of a name with arguments, if it has one.
     and applied direction parameters (d: Def) (arguments: Ty list) : ClrType option =
         if not (definitions.ContainsKey d.Name) then
-            definitions[d.Name] <- Some { Name = d.Name; Parameters = []; Body = Cases [] }
+            definitions[d.Name] <- Some { Name = d.Name; Parameters = []; Body = Cases []; Labels = [] }
             definitions[d.Name] <-
-                bodyOf d |> Option.map (fun body -> { Name = d.Name; Parameters = [ for v in d.Params -> v.Name ]; Body = body })
+                bodyOf d
+                |> Option.map (fun body ->
+                    { Name = d.Name
+                      Parameters = [ for v in d.Params -> v.Name ]
+                      Body = body
+                      Labels = [ for key in d.Written -> match key with KLab label -> Some label | KPos _ -> None ] })
         // A function in the type can receive what the argument stands for, so that it goes in both directions.
         let direction =
             if algebra.Covariant(TypeConstructors.applied d, Set.ofList d.Params, HashSet()) then direction else Both
