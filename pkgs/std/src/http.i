@@ -1488,14 +1488,12 @@ meet = [A, N](serve : (#Socket) -> (), talk : (#Socket) <- (..N) -> A) -> A {
 		}
 		shut = (closing : Closing) {
 			_ = update(
-				  (#None()) -> Option[Closing] {
-					up.close()
-					down.close()
-					#Some(closing)
-				  }
+				  (#None()) -> Option[Closing] { #Some(closing) }
 				& (earlier : Option[Closing]) -> Option[Closing] { earlier },
 			)
-			()
+			// The state says who closed the connection before a queue ends, so that whoever receives the end finds it.
+			up.close()
+			down.close()
 		}
 		side = (by_server : Bool, sent : #Queue[Message], arriving : #Queue[Message]) -> #Socket {
 			#Socket(
