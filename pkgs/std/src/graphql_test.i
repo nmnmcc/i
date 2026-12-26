@@ -42,6 +42,7 @@
 	a_socket_follows_its_protocol,
 	a_socket_carries_several_requests,
 	an_id_belongs_to_the_last_request,
+	messages_of_a_cancelled_request_do_not_follow,
 	a_client_can_ask_others,
 	an_answer_can_be_none,
 )
@@ -621,6 +622,43 @@ an_id_belongs_to_the_last_request = () {
 				testing.equal(socket.closed(), #Some((4409, "Subscriber for a already exists")))
 			}, headers = arrays.of(("Sec-WebSocket-Protocol", "graphql-transport-ws")))
 		})
+	})
+}
+
+// A client can use the id of a request at once that it has cancelled. What it receives of the old one comes before anything
+// of the new one.
+messages_of_a_cancelled_request_do_not_follow = () {
+	numbers = rpc.subscription("numbers", schema.int, schema.int)
+	handler = rpc.publish(numbers, (sign, publish) {
+		go_on = (number : Int) -> () {
+			publish(sign * number)
+			go_on(number + 1)
+		}
+		go_on(1)
+	})
+	ask = (sign : Int) {
+		"{\"id\":\"a\",\"type\":\"subscribe\",\"payload\":{\"query\":\"subscription { numbers(value: " <> show(sign) <> ") }\"}}"
+	}
+	http.fixed(graphql.handler(arrays.of(handler)), () {
+		http.connect(address, (socket) {
+			is_of = (sign : Int) -> Bool {
+				text = socket.receive() |> (#Some(text : String)) { text } & (_) { panic("The connection has ended.") }
+				strings.contains(text, "\"numbers\":-") == { sign < 0 }
+			}
+			// Reads until the first message of a request.
+			reach = (sign : Int) -> () { @if(is_of(sign), (), reach(sign)) }
+			socket.send(begin)
+			testing.equal(socket.receive(), #Some(begun))
+			socket.send(ask(1))
+			arrays.each(arrays.range(0, 300), (round) {
+				sign = @if(round % 2 == 0, -1, 1)
+				reach(-sign)
+				socket.send("{\"id\":\"a\",\"type\":\"complete\"}")
+				socket.send(ask(sign))
+				reach(sign)
+				arrays.each(arrays.range(0, 20), (_) { testing.check(is_of(sign), "A message of the request before came late.") })
+			})
+		}, headers = arrays.of(("Sec-WebSocket-Protocol", "graphql-transport-ws")))
 	})
 }
 

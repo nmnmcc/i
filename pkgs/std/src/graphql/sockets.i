@@ -94,33 +94,41 @@ greet = (socket : #Socket) -> Bool {
 // What runs, by its id: how to cancel it, and which request it is, because a client can use an id again.
 Running = #Map[String, (request = Int, cancel = () -> ())]
 
+// What a request says, and whether it says nothing after it.
+Said = (id = String, request = Int, message = String, last = Bool)
+
 answer_all = [N](server : #Server[(..N)], socket : #Socket, read_request : (Json) -> Option[#Request], concurrency : Int) -> () {
 	states.cell(maps.empty(), (running : () -> Running, _ : (Running) -> (), change : ((Running) -> Running) -> Running) {
+		// A client that cancels a request can use its id at once, while the request has not noticed yet. One task sends what
+		// the requests say, so that nothing of the old one can come after a message of the new one.
+		outgoing = queues.bounded[Said](1)
+		deliver = (said : Said) {
+			is_wanted = (now : Running) -> Bool {
+				maps.get(now, said.id) |> (#Some(one)) { one.request == said.request } & (#None()) { #False() }
+			}
+			@if(is_wanted(running()), {
+				// The id is free before the client hears of the end, because it can then use it again.
+				@if(said.last, {
+					_ = change((now : Running) -> Running { @if(is_wanted(now), maps.remove(now, said.id), now) })
+					()
+				}, ())
+				socket.send(said.message)
+			}, ())
+		}
 		work = bound((given : (String, Int, #Request)) {
 			(id, number, request) = given
 			// It begins once it is known to run, because one change of the state waits for another.
 			_ = change((now : Running) -> Running { now })
-			// A client that cancels a request can use its id at once, while the request has not noticed yet. From then on
-			// the request says nothing more, and leaves the id to the other.
-			is_wanted = (now : Running) -> Bool {
-				maps.get(now, id) |> (#Some(one)) { one.request == number } & (#None()) { #False() }
-			}
-			say = (message : String) { @if(is_wanted(running()), socket.send(message), ()) }
-			// The id is free before the client hears of the end, because it can then use it again.
-			end = (message : String) {
-				@if(is_wanted(running()), {
-					_ = change((now : Running) -> Running { @if(is_wanted(now), maps.remove(now, id), now) })
-					socket.send(message)
-				}, ())
-			}
+			say = (message : String, last : Bool) { outgoing.offer((id = id, request = number, message = message, last = last)) }
 			catch(() { prepare(server, request) })
-			|> (#Error(refused : #Refused)) { end(written("error", id, json.stringify(refused.errors))) }
+			|> (#Error(refused : #Refused)) { say(written("error", id, json.stringify(refused.errors)), #True()) }
 			 & (#Ok(prepared)) {
-				prepared.run((answer : #Answer) { say(written("next", id, answer.text)) })
-				end(written("complete", id))
+				prepared.run((answer : #Answer) { say(written("next", id, answer.text), #False()) })
+				say(written("complete", id), #True())
 			 }
 		})
 		scopes.run(() {
+			_ = tasks.start(() { queues.each(outgoing, deliver) })
 			begin = bound((given : (String, Int, #Request)) -> () -> () { tasks.start(() { work(given) }).cancel })
 			next = (number : Int) -> () {
 				socket.receive()

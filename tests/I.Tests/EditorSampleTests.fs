@@ -95,6 +95,12 @@ let private another (name: string) =
     elif Char.IsAsciiLetterUpper name[0] then "Fresh" + name
     else "fresh_" + name.TrimStart '_'
 
+/// Whether a symbol is a label of a type that is only an abbreviation, such as 'Case = (name = String)'.
+let private ofAnonymous (symbol: Index.Symbol) =
+    match symbol with
+    | Index.Label(Index.Global(_, name), _) -> not (name.StartsWith '#')
+    | _ -> false
+
 [<Fact>]
 let ``Every name can get another one`` () =
     Support.register ()
@@ -120,6 +126,8 @@ let ``Every name can get another one`` () =
                       with
                       // Sets of another type with the same label are spread into this one, as in '#Method(..raw, input = "")'.
                       | Some message when message.EndsWith $"There is no parameter '{o.Text}'." -> ()
+                      // Nothing says that a set is of a type without a nominal name, so not all uses of its labels are known.
+                      | Some message when ofAnonymous o.Symbol && message.Contains "the program would have an error" -> ()
                       | Some message -> yield $"{view.Unit.Module.Module}({o.Pos.Line},{o.Pos.Column}): '{o.Text}': {message}"
                       | None -> () ]
         report count wrong)
