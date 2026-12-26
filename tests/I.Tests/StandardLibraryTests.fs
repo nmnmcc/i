@@ -193,21 +193,45 @@ main = () {
 			db.script("create table log (n integer)")
 			held = queues.unbounded[()]()
 			scopes.run(() {
+				// The pool opens its connections now, because one that opens while the writers come can be overtaken.
+				opened = queues.unbounded[()]()
+				release = queues.unbounded[()]()
+				readers = arrays.map(arrays.range(0, 8), (_) {
+					tasks.start(() {
+						sql.each(schema.int, (_) {
+							opened.offer(())
+							_ = release.take()
+							()
+						}, "select 1")
+					})
+				})
+				arrays.each(arrays.range(0, 8), (_) {
+					_ = opened.take()
+					()
+				})
+				release.close()
+				arrays.each(readers, (reader) {
+					_ = reader.join()
+					()
+				})
 				holder = tasks.start(() { hold(held) })
 				_ = held.take()
 				// The database is read while another one writes.
 				print(show(tasks.timeout(time.milliseconds(200), () { sql.first(schema.int, "select count(*) from log") })))
-				// Far enough apart that each has come before the next one starts, also on a busy computer.
-				writers = arrays.map(arrays.range(0, 20), (n : Int) {
-					writer = tasks.start(() { sql.execute("insert into log (n) values (?)", n).changed })
-					time.sleep(time.milliseconds(25))
-					writer
-				})
+				// Each writer starts the next one when it is about to come itself, and that one waits a while first. So they
+				// come in order also on a busy computer, where a task can start late.
+				write = (n : Int) -> () {
+					next = tasks.start(() {
+						@if(n < 19, {
+							time.sleep(time.milliseconds(100))
+							write(n + 1)
+						}, ())
+					})
+					_ = sql.execute("insert into log (n) values (?)", n)
+					next.join() |> (_) { () }
+				}
+				write(0)
 				holder.join()
-				arrays.each(writers, (writer) {
-					_ = writer.join()
-					()
-				})
 			})
 			print(show(sql.all(schema.int, "select n from log order by rowid")))
 		})
