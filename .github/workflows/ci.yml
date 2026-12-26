@@ -36,7 +36,9 @@ jobs:
         run: |
           dotnet pack src/I.Cli -c Release -p:IRelease=true -p:RuntimeIdentifiers=win-x64 -o "$RUNNER_TEMP/packages"
           dotnet tool install ilang --tool-path "$RUNNER_TEMP/tool" --add-source "$RUNNER_TEMP/packages"
-          "$RUNNER_TEMP/tool/i" run examples/tour | diff --strip-trailing-cr - examples/tour/expected.out
+          # On Windows the command of a tool can be 'i.cmd', which bash does not find by the name 'i'.
+          for i in "$RUNNER_TEMP"/tool/i.cmd "$RUNNER_TEMP"/tool/i.exe; do [ -e "$i" ] && break; done
+          "$i" run examples/tour | diff --strip-trailing-cr - examples/tour/expected.out
   # The drivers of the packages against real servers. The tests of the other jobs skip them.
   databases:
     runs-on: ubuntu-latest
