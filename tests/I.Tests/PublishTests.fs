@@ -98,7 +98,10 @@ let ``A project is built again when the compiler changes`` () =
         let first = File.GetLastWriteTimeUtc assembly
         build ()
         Assert.Equal(first, File.GetLastWriteTimeUtc assembly)
-        // As if an earlier compiler had built the program.
+        // As if an earlier compiler had built the program: its identity is in what the last build was made of, and in the
+        // project that MSBuild built.
+        let stamp = Path.Combine(directory, "obj", "build.stamp")
+        File.WriteAllLines(stamp, Array.append [| "earlier" |] (Array.tail (File.ReadAllLines stamp)))
         let file = Path.Combine(directory, "obj", "rebuilt.iproj")
         let earlier = Text.RegularExpressions.Regex.Replace(File.ReadAllText file, "<ICompilerIdentity>.*</ICompilerIdentity>", "<ICompilerIdentity>earlier</ICompilerIdentity>")
         File.WriteAllText(file, earlier)

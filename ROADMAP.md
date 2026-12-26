@@ -77,7 +77,6 @@ to work before anything is added.
 With 42,000 generated lines, `i check` takes 10 s and a build after a change of one line 20 s. The editor shows the
 errors of such a change after 0.4 s, because it analyzes only what has changed.
 
-- A build of an unchanged project takes 1.6 s more than running what was built, because MSBuild looks at it again.
 - The command line keeps what it knows of each module, as the editor does.
 
 ### 2. A toolchain that others can use

@@ -59,6 +59,19 @@ let reads (project: Project.Project) (configuration: Compiler.Configuration) : R
 /// Where the tests that have passed are kept, below the project directory. Each build has results of its own.
 let results (build: string) = Path.Combine(intermediate true, $"results-{build}.json")
 
+/// The builds of the compiler, the standard library, the runtime, and the languages of regions, and the version of .NET:
+/// another one of them must build a program again.
+let private toolchain =
+    lazy
+        ([ for a in
+               [ Assembly.GetExecutingAssembly()
+                 typeof<Compiler.Configuration>.Assembly
+                 typeof<I.Runtime.SetValue>.Assembly ] do
+               yield string a.ManifestModule.ModuleVersionId
+           yield! Languages.Identities
+           yield string Environment.Version ]
+         |> String.concat " ")
+
 let private generate (project: Project.Project) (output: string) : string =
     let compiler = Assembly.GetExecutingAssembly().Location
     let version = Environment.Version
@@ -84,18 +97,9 @@ let private generate (project: Project.Project) (output: string) : string =
     // shell could read as something else.
     let relative = files + "/$(Configuration)/$(TargetFramework)"
     let tests = if project.Tests then " --tests" else ""
-    // Another build of the compiler, with another standard library, or another version of .NET must build the program
-    // again. The identity of the assemblies is written here, so that the file changes, and the file is an input of the
+    // The identity of the toolchain is written here, so that the file changes, and the file is an input of the
     // compilation.
-    let identity =
-        [ for a in
-              [ Assembly.GetExecutingAssembly()
-                typeof<Compiler.Configuration>.Assembly
-                typeof<I.Runtime.SetValue>.Assembly ] do
-              yield string a.ManifestModule.ModuleVersionId
-          yield! Languages.Identities
-          yield string version ]
-        |> String.concat " "
+    let identity = toolchain.Value
     $"""<!-- Generated from {Project.FileName}. Changes are overwritten. -->
 <Project>
   <PropertyGroup>
@@ -195,21 +199,78 @@ let restore (project: Project.Project) : Result<string list, string> =
     | Some found when result.ExitStatus.ExitCode = 0 -> Ok found
     | _ -> Error(result.StandardOutput + result.StandardError)
 
+/// All that a build is made of: the toolchain, the configuration, the output, the sources of the project and of the
+/// packages that it depends on, and the packages and assemblies that these ask for.
+let private digest (project: Project.Project) (configuration: Compiler.Configuration) (output: string) : string =
+    use hash = IncrementalHash.CreateHash HashAlgorithmName.SHA256
+    let add (text: string) =
+        hash.AppendData(Text.Encoding.UTF8.GetBytes text)
+        hash.AppendData [| 0uy |]
+    add toolchain.Value
+    add (Assembly.GetExecutingAssembly().Location)
+    add (string configuration)
+    add output
+    add (File.ReadAllText(Path.Combine(project.Directory, Project.FileName)))
+    for source in project.Sources do
+        add source.Path
+        add source.Module
+        add (String.Join(' ', source.Packages))
+        add source.Text
+    for name, version in project.Packages do
+        add name
+        add version
+    for reference in project.References do
+        let file = FileInfo reference
+        add reference
+        add (if file.Exists then $"{file.Length} {file.LastWriteTimeUtc.Ticks}" else "")
+    Convert.ToHexStringLower(hash.GetHashAndReset())
+
+/// The files of a build with their sizes, one on each line.
+let private listed (output: string) =
+    [ for file in Directory.EnumerateFiles(output, "*", EnumerationOptions(RecurseSubdirectories = true)) ->
+          $"{FileInfo(file).Length} {file}" ]
+
+/// Whether the last build was made of what the digest is of, and its files are still there.
+let private isCurrent (stamp: string) (digest: string) =
+    File.Exists stamp
+    && match List.ofArray (File.ReadAllLines stamp) with
+       | made :: files when made = digest ->
+           files
+           |> List.forall (fun line ->
+               match line.Split(' ', 2) with
+               | [| length; name |] ->
+                   let file = FileInfo name
+                   file.Exists && string file.Length = length
+               | _ -> false)
+       | _ -> false
+
 /// Builds the project into a directory. Returns the path of the assembly, or the exit code of a failed build.
 let build (project: Project.Project) (configuration: Compiler.Configuration) (output: string) : Result<string, int> =
     alone project <| fun () ->
     let output = Path.GetFullPath(output, project.Directory)
     let diagnostics = diagnosticsFile project.Tests project.Directory
     if File.Exists diagnostics then File.Delete diagnostics
+    let assembly = Path.Combine(output, project.Name + ".dll")
+    // MSBuild takes a second or more to find that nothing has changed, so what the last build was made of is kept, and
+    // MSBuild is not asked about the same again.
+    let stamp = Path.Combine(project.Directory, intermediate project.Tests, "build.stamp")
+    let made = digest project configuration output
     // MSBuild knows the sources. The files that calls of '@' have read are a part of the program as well.
-    if not (List.forall Reads.isCurrent (reads project configuration)) then File.Delete(compiled project configuration)
-    let result = msbuild project output [ $"-p:Configuration={configuration}" ]
-    let succeeded = result.ExitStatus.ExitCode = 0
-    if not succeeded && File.Exists diagnostics then eprintf "%s" (File.ReadAllText diagnostics)
+    let haveChanged = not (List.forall Reads.isCurrent (reads project configuration))
+    if not haveChanged && isCurrent stamp made then Ok assembly
     else
-        printf "%s" result.StandardOutput
-        eprintf "%s" result.StandardError
-    if succeeded then Ok(Path.Combine(output, project.Name + ".dll")) else Error 1
+        if File.Exists stamp then File.Delete stamp
+        if haveChanged then File.Delete(compiled project configuration)
+        let result = msbuild project output [ $"-p:Configuration={configuration}" ]
+        let succeeded = result.ExitStatus.ExitCode = 0
+        if not succeeded && File.Exists diagnostics then eprintf "%s" (File.ReadAllText diagnostics)
+        else
+            printf "%s" result.StandardOutput
+            eprintf "%s" result.StandardError
+        if succeeded then
+            File.WriteAllLines(stamp, made :: listed output)
+            Ok assembly
+        else Error 1
 
 /// Replaces this process with another one. It returns only if that fails.
 [<DllImport("libc")>]

@@ -47,9 +47,12 @@ requires the .NET SDK, which `i` does not install. A single file is compiled wit
 `run` runs a single file in the process of `i`. For a project it replaces `i` with the program that was built, where
 the system can, so that a signal that is sent to `i`, such as by a service manager, reaches the program.
 
-MSBuild compiles a project again when a source has changed. A file that a call of `@` has read [SPEC 7.1] is a part of the
-program as well. So the compiler writes a digest of each beside the assembly in `obj`, and `i` compares them before it
-starts MSBuild: it is what the files hold that counts, and not when they were written.
+MSBuild takes a second or more to find that nothing has changed. So `i` writes what a build was made of, and the files
+that it made, to `obj/build.stamp`, and starts MSBuild only when one of them differs: the toolchain, the configuration,
+the output directory, the sources of the project and of its packages, the packages and assemblies that they ask for, or
+a file that was built. A file that a call of `@` has read [SPEC 7.1] is a part of the program as well: the compiler
+writes a digest of each beside the assembly in `obj`, and `i` compares them. It is what the files hold that counts, and
+not when they were written.
 
 Two builds of one project take turns, because each replaces files that the other is about to read. The second one says that
 it waits.

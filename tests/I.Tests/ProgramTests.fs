@@ -352,3 +352,34 @@ let ``MSBuild builds a project`` () =
         Assert.Contains("print(missing)", errors)
     finally
         temporary.Delete true
+
+/// MSBuild takes a second to find that nothing has changed, so a build of the same does not ask it.
+[<Fact>]
+let ``A project is built again only when something that it is made of changes`` () =
+    let directory = Directory.CreateTempSubdirectory "i-again-"
+    try
+        let write (name: string) (text: string) = File.WriteAllText(Path.Combine(directory.FullName, name), text)
+        directory.CreateSubdirectory "src" |> ignore
+        write "i.toml" "name = \"again\"\n"
+        write "greeting.txt" "one"
+        write "src/main.i" "load = () <- (files : #Files) -> String { files.read(\"greeting.txt\") }\n\ngreeting = @load()\n\nmain = () { print(greeting) }\n"
+        let run () = command [ "run"; directory.FullName ]
+        let stamp = Path.Combine(directory.FullName, "obj", "build.stamp")
+        Assert.Equal((0, "one\n", ""), run ())
+        let built = File.GetLastWriteTimeUtc stamp
+        Assert.Equal((0, "one\n", ""), run ())
+        Assert.Equal(built, File.GetLastWriteTimeUtc stamp)
+        // A file that the program has read while it was compiled.
+        write "greeting.txt" "two"
+        Assert.Equal((0, "two\n", ""), run ())
+        write "src/main.i" "main = () { print(\"three\") }\n"
+        Assert.Equal((0, "three\n", ""), run ())
+        File.Delete(Path.Combine(directory.FullName, "bin", "I.Runtime.dll"))
+        Assert.Equal((0, "three\n", ""), run ())
+        // A build of the other configuration writes the same files, so what ran last is built again.
+        Assert.Equal(0, command [ "build"; "--release"; directory.FullName ] |> fun (code, _, _) -> code)
+        let released = File.GetLastWriteTimeUtc stamp
+        Assert.Equal((0, "three\n", ""), run ())
+        Assert.NotEqual(released, File.GetLastWriteTimeUtc stamp)
+    finally
+        directory.Delete true
