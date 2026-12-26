@@ -18,16 +18,58 @@ module private FSharpSource =
     /// The namespaces and modules that a region opens.
     let opens = RegularExpressions.Regex(@"(?m)^\s*open\s+([\w.]+)")
 
+    let private applied (generic': Type) (arguments: string seq) : string =
+        let name = (nonNull generic'.FullName).Split('`')[0]
+        // F# writes 'Option' for the type that is 'FSharpOption' to others.
+        let isOwn = generic'.Assembly = typeof<list<int>>.Assembly
+        let name = if isOwn then name.Replace(".FSharp.Core.FSharp", ".FSharp.Core.") else name
+        $"""global.{name}<{String.Join(", ", arguments)}>"""
+
     let rec typeName (t: Type) : string =
         if t = typeof<Void> then "unit"
         elif t.IsArray then "(" + typeName (nonNull (t.GetElementType())) + ")[]"
-        elif t.IsGenericType then
-            let name = (nonNull t.FullName).Split('`')[0]
-            // F# writes 'Option' for the type that is 'FSharpOption' to others.
-            let name = if t.Assembly = typeof<list<int>>.Assembly then name.Replace(".FSharp.Core.FSharp", ".FSharp.Core.") else name
-            let arguments = String.Join(", ", t.GetGenericArguments() |> Array.map typeName)
-            $"global.{name}<{arguments}>"
+        elif t.IsGenericType then applied t (Seq.map typeName (t.GetGenericArguments()))
         else "global." + (nonNull t.FullName).Replace('+', '.')
+
+    let rec written (t: ForeignType) : string =
+        match t with
+        | Value t -> typeName t
+        | Generic name -> "'" + name
+        | Applied(generic', arguments) -> applied generic' (List.map written arguments)
+
+    let private listed (generics: string list) =
+        if generics.IsEmpty then "" else $"""<{String.Join(", ", [ for g in generics -> "'" + g ])}>"""
+
+    let conversions () =
+        Generics.Conversions
+            { Type = written
+              Box = fun value -> $"box ({value})"
+              Unbox = fun t value -> $"unbox<{written t}> (global.I.Runtime.Conversions.ToClr({value}, typeof<{written t}>))"
+              Elements =
+                fun count body ->
+                    let names = [ for i in 1 .. count -> $"e{i}" ]
+                    if count = 1 then body [ "x.Item1" ] else $"""(let struct ({String.Join(", ", names)}) = x in {body names})"""
+              // Without 'new', 'Some' and 'None' of i would be those of F#.
+              New = fun t arguments -> $"""(new {written t}({String.Join(", ", arguments)}))"""
+              Function =
+                fun t count body ->
+                    let names = [ for i in 0 .. count - 1 -> $"p{i}" ]
+                    let parameters = if names.IsEmpty then "()" else String.Join(" ", names)
+                    $"{written t}(fun {parameters} -> {body names})"
+              Cases =
+                fun target value cases ->
+                    let cases = [ for t, result in cases -> $"""| :? ({written t}) as c -> {result "c"} """ ]
+                    $"""(match {value} with {String.Concat cases}| _ -> Unchecked.defaultof<{written target}>)"""
+              Named =
+                fun value cases ->
+                    let case name (fields: string list) = if fields.IsEmpty then name else $"""{name}({String.Join(", ", fields)})"""
+                    let cases =
+                        [ for name, count, changed in cases ->
+                              let fields = [ for i in 1 .. count -> $"c{i}" ]
+                              $"| {case name fields} -> {case name (changed fields)} " ]
+                    $"(match {value} with {String.Concat cases})"
+              Call = fun name generics value -> $"{name}{listed generics} ({value})"
+              Define = fun name generics from upTo body -> $"{name}{listed generics} (x: {written from}) : {written upTo} = {body}" }
 
     /// Returns the source and the number of lines before the region. Editors ask for the source without a line
     /// directive.
@@ -45,34 +87,22 @@ module private FSharpSource =
                 $"""global.System.Func<{String.Join(", ", types @ [ typeName (ForeignTypes.erased i.Result) ])}>"""
             elif types.IsEmpty then "global.System.Action"
             else $"""global.System.Action<{String.Join(", ", types)}>"""
-        let written (t: ForeignType) =
-            match t with
-            | Value t -> typeName t
-            | Generic n -> "'" + n
-            | GenericArray n -> $"global.System.Collections.Immutable.ImmutableArray<'{n}>"
         // The i functions are members of 'I', so their names cannot hide the names of .NET.
         if not imports.IsEmpty then
+            let conversions = conversions ()
+            let functions = Collections.Generic.List<string>()
             line "module I ="
             for n, i in List.indexed imports do
-                let generics =
-                    if i.Generics.IsEmpty then ""
-                    else $"""<{String.Join(", ", [ for g in i.Generics -> "'" + g ])}>"""
                 let declared =
                     if i.Parameters.IsEmpty then "()"
                     else String.Join(" ", [ for m, t in List.indexed i.Parameters -> $"(a{m}: {written t})" ])
-                let passed =
-                    String.Join(", ", [ for m, t in List.indexed i.Parameters ->
-                                          match t with
-                                          | Value _ -> $"a{m}"
-                                          | _ -> $"box a{m}" ])
-                let call = $"iImport{n}.Invoke({passed})"
-                let result =
-                    match i.Result with
-                    | Value _ -> call
-                    | Generic n -> $"unbox<'{n}> (global.I.Runtime.Conversions.ToClr({call}, typeof<'{n}>))"
-                    | GenericArray n -> $"global.I.Runtime.Conversions.Shared<'{n}> ({call})"
+                let passed = String.Join(", ", [ for m, t in List.indexed i.Parameters -> conversions.Convert true t $"a{m}" ])
+                let result = conversions.Convert false i.Result $"iImport{n}.Invoke({passed})"
                 line $"    let mutable internal iImport{n} = Unchecked.defaultof<{delegateType i}>"
-                line $"    let ``{Names.camel i.Name}``{generics} {declared} = {result}"
+                functions.Add $"    let ``{Names.camel i.Name}``{listed i.Generics} {declared} = {result}"
+            conversions.Functions
+            |> List.iteri (fun n conversion -> line $"""    {(if n = 0 then "let rec" else "and")} internal {conversion}""")
+            for f in functions do line f
             let declared = String.Join(", ", [ for n, i in List.indexed imports -> $"a{n}: {delegateType i}" ])
             line $"let iBind ({declared}) ="
             for n in 0 .. imports.Length - 1 do line $"    I.iImport{n} <- a{n}"

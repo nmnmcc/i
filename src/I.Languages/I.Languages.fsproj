@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <ItemGroup>
     <Compile Include="Host.fs" />
+    <Compile Include="Generics.fs" />
     <Compile Include="CSharp.fs" />
     <Compile Include="FSharp.fs" />
   </ItemGroup>

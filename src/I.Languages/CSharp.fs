@@ -21,14 +21,40 @@ module private CSharpSource =
     [<Literal>]
     let scope = "Regions"
 
+    let private listed (generics: string seq) = if Seq.isEmpty generics then "" else $"""<{String.Join(", ", generics)}>"""
+
+    let private applied (generic': Type) (arguments: string seq) : string =
+        $"global::{(nonNull generic'.FullName).Split('`')[0]}{listed arguments}"
+
     let rec typeName (t: Type) : string =
         if t = typeof<Void> then "void"
         elif t.IsArray then typeName (nonNull (t.GetElementType())) + "[]"
-        elif t.IsGenericType then
-            let name = (nonNull t.FullName).Split('`')[0]
-            let arguments = String.Join(", ", t.GetGenericArguments() |> Array.map typeName)
-            $"global::{name}<{arguments}>"
+        elif t.IsGenericType then applied t (Seq.map typeName (t.GetGenericArguments()))
         else "global::" + (nonNull t.FullName).Replace('+', '.')
+
+    let rec written (t: ForeignType) : string =
+        match t with
+        | Value t -> typeName t
+        | Generic name -> name
+        | Applied(generic', arguments) -> applied generic' (List.map written arguments)
+
+    let conversions () =
+        let switch target value (cases: string list) = $"""{value} switch {{ {String.Join(", ", cases)}, _ => default({written target}) }}"""
+        Generics.Conversions
+            { Type = written
+              Box = fun value -> $"(object){value}"
+              Unbox = fun t value -> $"({written t})global::I.Runtime.Conversions.ToClr({value}, typeof({written t}))"
+              Elements = fun count body -> body [ for i in 1 .. count -> $"x.Item{i}" ]
+              New = fun t arguments -> $"""new {written t}({String.Join(", ", arguments)})"""
+              Function =
+                fun t count body ->
+                    let names = [ for i in 0 .. count - 1 -> $"p{i}" ]
+                    $"""new {written t}(({String.Join(", ", names)}) => {body names})"""
+              Cases = fun target value cases -> switch target value [ for t, result in cases -> $"""{written t} c => {result "c"}""" ]
+              Named = fun _ _ -> invalidOp "C# has no unions of its own."
+              Call = fun name generics value -> $"{name}{listed generics}({value})"
+              Define =
+                fun name generics from upTo body -> $"private static {written upTo} {name}{listed generics}({written from} x) => {body};" }
 
     /// Returns the source, and the number of the generated line, from 0, of each line of the region. Editors ask for
     /// the source without '#line' directives.
@@ -66,27 +92,18 @@ module private CSharpSource =
                 $"""global::System.Func<{String.Join(", ", types @ [ typeName (ForeignTypes.erased i.Result) ])}>"""
             elif types.IsEmpty then "global::System.Action"
             else $"""global::System.Action<{String.Join(", ", types)}>"""
-        let written (t: ForeignType) =
-            match t with
-            | Value t -> typeName t
-            | Generic n -> n
-            | GenericArray n -> $"global::System.Collections.Immutable.ImmutableArray<{n}>"
         // The i functions are members of 'I', so their names cannot hide the types of .NET.
         if not imports.IsEmpty then
+            let conversions = conversions ()
             line "    private static class I"
             line "    {"
             for n, i in List.indexed imports do
-                let generics = if i.Generics.IsEmpty then "" else $"""<{String.Join(", ", i.Generics)}>"""
                 let declared = String.Join(", ", [ for m, t in List.indexed i.Parameters -> $"{written t} a{m}" ])
-                let passed = String.Join(", ", [ for m in 0 .. i.Parameters.Length - 1 -> $"a{m}" ])
-                let call = $"iImport{n}({passed})"
-                let result =
-                    match i.Result with
-                    | Value _ -> call
-                    | Generic n -> $"({n})global::I.Runtime.Conversions.ToClr({call}, typeof({n}))"
-                    | GenericArray n -> $"global::I.Runtime.Conversions.Shared<{n}>({call})"
+                let passed = String.Join(", ", [ for m, t in List.indexed i.Parameters -> conversions.Convert true t $"a{m}" ])
+                let result = conversions.Convert false i.Result $"iImport{n}({passed})"
                 line $"        internal static {delegateType i} iImport{n};"
-                line $"        public static {written i.Result} @{Names.pascal i.Name}{generics}({declared}) => {result};"
+                line $"        public static {written i.Result} @{Names.pascal i.Name}{listed i.Generics}({declared}) => {result};"
+            for conversion in conversions.Functions do line $"        {conversion}"
             line "    }"
             let declared = String.Join(", ", [ for n, i in List.indexed imports -> $"{delegateType i} a{n}" ])
             let assignments = String.Join(" ", [ for n in 0 .. imports.Length - 1 -> $"I.iImport{n} = a{n};" ])

@@ -18,7 +18,7 @@
 twice = (n : Int) { n * 2 }
 
 // A region can also call generic functions, and functions that need services.
-first = [A](a : A, _b : A) { a }
+first = [A](items : Array[A], fits : (A) -> Bool) -> Option[A] { arrays.find(items, fits) }
 #Clock = (now = () -> Int)
 stamp = (message : String) <- (clock : #Clock) { show(clock.now()) <> " " <> message }
 
@@ -35,7 +35,7 @@ public static void Repeat(long times, System.Action<long> body)
 private static string Hidden() => "not exported";
 public static string Greet(string name) => $"Hello, {name}!";
 
-public static string Pick() => I.First("a", "b") + I.First(1L, 2L);
+public static Option<string> Pick() => I.First(["one", "three"], word => word.Length > 3);
 public static string Log([Need] Clock clock) => I.Stamp("started", clock);
 
 --- fsharp pure

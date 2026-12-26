@@ -36,8 +36,8 @@ type ForeignType =
     | Value of Type
     /// A type parameter.
     | Generic of name: string
-    /// An 'ImmutableArray' of a type parameter.
-    | GenericArray of name: string
+    /// A generic type, of which an argument has a type parameter.
+    | Applied of Type * ForeignType list
 
 /// A definition above a region that the region can call.
 type ImportedFunction =
@@ -51,11 +51,16 @@ type ImportedFunction =
 
 module ForeignTypes =
     /// The type in the delegate that reaches the i function. A type parameter is 'Object' there.
-    let erased (t: ForeignType) =
+    let rec erased (t: ForeignType) : Type =
         match t with
         | Value t -> t
-        | Generic _
-        | GenericArray _ -> typeof<obj>
+        | Generic _ -> typeof<obj>
+        | Applied(generic', arguments) -> generic'.MakeGenericType [| for a in arguments -> erased a |]
+
+    /// A generic type with arguments.
+    let applied (generic': Type) (arguments: ForeignType list) : ForeignType =
+        let whole = Applied(generic', arguments)
+        if arguments |> List.forall (fun (a: ForeignType) -> a.IsValue) then Value(erased whole) else whole
 
 type Compiled =
     { /// The public static methods, by the names that the language gives them.
@@ -155,6 +160,10 @@ type Languages private () =
             match required.TryGetValue assembly with
             | true, frameworks -> frameworks
             | _ -> [])
+
+    /// The generic unions of all languages.
+    static member internal Unions : Type list =
+        lock languages (fun () -> [ for language in languages.Values do yield! language.Unions ])
 
     static member Register(language: ILanguage) =
         lock languages (fun () -> languages[language.Name] <- language)

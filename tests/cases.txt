@@ -2075,10 +2075,106 @@ Choice = #Some[Int] | #Some[String]
 public static long Choose(Choice choice) => 0;
 --- i
 main = () { print(show(choose(#Some(1)))) }
-== 6.4 err=6.2 A region calls a generic function that takes a union of its type parameter
+== 6.4 ok A type parameter is a part of other types
+#Leaf = ()
+#Node = [A](left = Tree[A], value = A, right = Tree[A])
+Tree = [A] #Leaf | #Node[A]
 opened = [A](option : Option[A], other : A) -> A { option |> (#Some(value)) { value } & (#None()) { other } }
+second = [A](items : Array[A]) -> Option[A] { arrays.get(items, 1) }
+insert = [A](tree : Tree[A], value : A, less : (A, A) -> Bool) -> Tree[A] {
+	tree
+	|> (#Leaf()) { #Node(left = #Leaf(), value = value, right = #Leaf()) }
+	 & (#Node(left = l, value = v, right = r)) {
+		less(value, v)
+		|> (#True()) { #Node(left = insert(l, value, less), value = v, right = r) }
+		 & (#False()) { #Node(left = l, value = v, right = insert(r, value, less)) }
+	 }
+}
+in_order = [A](tree : Tree[A]) -> Array[A] {
+	tree
+	|> (#Leaf()) { arrays.of() }
+	 & (#Node(left = l, value = v, right = r)) { arrays.concat(arrays.of(in_order(l), arrays.of(v), in_order(r))) }
+}
+paired = [A, B](items : Array[A], change : (A) -> B) -> Array[(A, B)] { arrays.map(items, (x) { (x, change(x)) }) }
+grouped = [A](items : Array[Option[A]]) -> Array[Array[A]] {
+	arrays.map(items, (item) { item |> (#Some(x)) { arrays.of(x, x) } & (#None()) { arrays.of() } })
+}
+adder = [A](one : A) -> (A) -> (A, A) { (two : A) { (one, two) } }
 --- csharp pure
-public static long Three() => I.Opened<long>(new Some<long>(3), 4);
+using System.Collections.Immutable;
+using System.Linq;
+public static string InCsharp()
+{
+	var tree = new long[] { 3, 1, 2 }.Aggregate(new Tree<long>(new Leaf()), (t, n) => I.Insert(t, n, (a, b) => a < b));
+	return string.Join("; ",
+		I.Opened(new Some<long>(3), 4L) + I.Opened(new None(), 4L),
+		I.Second(["a", "b"]) is Some<string>(var b) ? b : "",
+		I.Second(["a"]) is None,
+		string.Join(",", I.InOrder(tree)),
+		string.Join(",", I.Paired([1L, 2L], n => $"<{n}>")),
+		string.Join("|", I.Grouped<long>([new Some<long>(1), new None(), new Some<long>(2)]).Select(g => string.Join(",", g))),
+		I.Adder("one")("two"));
+}
+--- fsharp pure
+open System
+open System.Collections.Immutable
+let inFsharp () =
+    let less = Func<int64, int64, bool>(fun a b -> a < b)
+    let tree = [ 3L; 1L; 2L ] |> List.fold (fun t n -> I.insert t n less) (Tree<int64>(Leaf()))
+    let struct (one, two) = (I.adder "one").Invoke "two"
+    String.Join("; ",
+        [ string (I.opened (Some 3L) 4L + I.opened None 4L)
+          Option.defaultValue "" (I.second (ImmutableArray.Create("a", "b")))
+          string (I.second (ImmutableArray.Create "a")).IsNone
+          String.Join(",", I.inOrder tree)
+          String.Join(",", [ for struct (n, text) in I.paired (ImmutableArray.Create(1L, 2L)) (Func<_, _>(fun n -> $"<{n}>")) -> $"{n}{text}" ])
+          one + two ])
+--- i
+main = () {
+	(in_csharp(), in_fsharp())
+	== ("7; b; True; 1,2,3; (1, <1>),(2, <2>); 1,1||2,2; (one, two)", "7; b; True; 1,2,3; 1<1>,2<2>; onetwo")
+	|> (#True()) { () } & (#False()) { panic(in_csharp() <> "\n" <> in_fsharp()) }
+}
+== 6.4 ok The unions of F# stand for those of i in a program that names no case
+first = [A](items : Array[A], fits : (A) -> Bool) { arrays.find(items, fits) }
+--- fsharp pure
+open System
+open System.Collections.Immutable
+let head (items: ImmutableArray<int64>) = Seq.tryHead items
+let large (items: ImmutableArray<int64>) = I.first items (Func<_, _>(fun n -> n > 1L)) |> Option.isSome
+--- i
+main = () {
+	(show(head(arrays.of(1, 2))), large(arrays.of(1, 2))) == ("#Some(1)", #True()) |> (#True()) { () } & (#False()) { panic("option") }
+}
+== 6.4 ok An F# function that returns an option uses the types that its cases stand for
+//module app/main
+(
+	(head) = app/heads,
+)
+main = () { head(arrays.of(1, 2)) |> (#Some(_)) { () } & (#None()) { panic("head") } }
+//module app/heads
+(
+	(#None, #Some) = std/options,
+)
+
+(
+	head,
+)
+--- fsharp pure
+let head (items: System.Collections.Immutable.ImmutableArray<int64>) = Seq.tryHead items
+== 6.4 ok A type of i has the name of a case of F#
+#Ok = [A](value = A)
+#Wait = ()
+Answer = [A] #Ok[A] | #Wait
+answer = [A](value : A) -> Answer[A] { #Ok(value = value) }
+--- fsharp pure
+let three () = match (I.answer 3L).Value with :? Ok<int64> as ok -> ok.Value | _ -> 0L
+--- i
+main = () { three() == 3 |> (#True()) { () } & (#False()) { panic("ok") } }
+== 6.4 err=6.2 A region calls a generic function that takes a set with labels
+content = [A](box : (content = A)) -> A { box.content }
+--- csharp pure
+public static long Three() => I.Content(3L);
 --- i
 main = () { print(show(three())) }
 == 6.4 err=6.2 A region calls a function whose union has no name

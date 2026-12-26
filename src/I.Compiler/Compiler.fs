@@ -288,6 +288,17 @@ let private mentioned (statement: Stmt) : string seq =
     let survey = Index.survey None outer (fun _ _ -> ()) "" statement
     Seq.append survey.Free survey.Aliases
 
+/// The nominal types for which the cases of the unions of F# in some types stand.
+let private casesIn (types: Type seq) : string list =
+    let seen = HashSet<Type>()
+    let rec visit (t: Type) =
+        [ if seen.Add t then
+              for case in Interop.namedCases t do
+                  yield "#" + case.Name
+                  for field in case.GetFields() do yield! visit field.PropertyType
+              for inner in Seq.append (Option.toList (Option.ofObj (t.GetElementType()))) (t.GetGenericArguments()) do yield! visit inner ]
+    Seq.collect visit types |> List.ofSeq
+
 /// Reads a text in a language of .NET for a call at the top level of a module, and returns the definitions of its functions
 /// [6.4], with the names of the module that the text uses. 'above' has the statements above the call, and 'visible' the names
 /// that it can use, as the module writes them and as the program does. 'define' checks some definitions of the module apart
@@ -395,6 +406,15 @@ let private compileForeign
     for method' in Option.toList compiled.Binder @ List.map snd compiled.Exports do
         let assembly = (nonNull method'.DeclaringType).Assembly
         Languages.Require(string (assembly.GetName().Name), frameworks)
+    note (
+        casesIn
+            [ for i, _ in imports do
+                  for t in i.Result :: i.Parameters -> ForeignTypes.erased t
+              for _, method' in compiled.Exports do
+                  yield method'.ReturnType
+                  for p in method'.GetParameters() -> p.ParameterType ]
+        |> List.filter (fun case -> List.exists (fst >> (=) case) visible)
+    )
     let define' pattern (value: Node) = Let(pos, Pattern(pos, pattern), Expr(pos, value))
     [ match compiled.Binder with
       | Some binder -> yield define' PWild (Bind(binder, [ for _, target in imports -> Expr(pos, Var target) ], Map.empty))
@@ -504,8 +524,12 @@ let private weave
 let private words =
     Text.RegularExpressions.Regex @"(?<![\w.])(?:I\s*\.\s*)?@?(?<word>[A-Za-z]\w*)(?:\.(?<member>[A-Za-z]\w*))?"
 
+/// The names that regions can mean, also without writing them: a function of F# can return an 'option'.
 let private namesIn (regions: Region list) =
-    [ for region in regions do
+    [ if not regions.IsEmpty then
+          for union in Languages.Unions do
+              for case in Interop.namedCases union -> "#" + case.Name
+      for region in regions do
           for found in words.Matches region.Text do
               let word = found.Groups["word"].Value
               if Char.IsAsciiLetterUpper word[0] then yield! [ word; "#" + word; Names.fromDotNet word ]

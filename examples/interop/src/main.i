@@ -24,7 +24,7 @@ main = () {
 	print(callbacks.shout(callbacks.greet("i")))
 	callbacks.repeat(2, (i) { print("callback " <> show(i)) })
 	print(callbacks.page)
-	print(callbacks.pick())
+	print(show(callbacks.pick()))
 	print(callbacks.log() <- (#Clock(now = () { 9 })))
 
 	print(show((shapes.area(#Square(side = 1.5)), shapes.scaled(#Circle(radius = 1.0), 2.0))))

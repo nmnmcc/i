@@ -1124,8 +1124,7 @@ let third n = if n % 3L = 0L then Some(n / 3L) else None
 // third : (n : Int) -> Option[Int]
 ```
 
-In a region, a function with type parameters is a generic method, if each type parameter appears in the parameters or
-the result only alone or as the element of an array. A function that needs services is a method with one `Need`
+In a region, a function with type parameters is a generic method. A function that needs services is a method with one `Need`
 parameter for each service, after the others. `..N` adds no parameter: a region calls such a function without
 services for `N`. A function whose type has no .NET signature cannot be called.
 

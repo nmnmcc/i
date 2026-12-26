@@ -1575,12 +1575,16 @@ type Conversions =
         copy
 
     /// An array of i for a type parameter to which the code of a region gives a type of its own.
-    static member Shared<'T>(value: obj) : ImmutableArray<'T> =
-        match value with
-        | :? ('T[]) as items -> ImmutableCollectionsMarshal.AsImmutableArray items
-        | _ ->
-            Array.ConvertAll((value :?> obj[]), fun item -> unbox<'T> (Conversions.ToClr(item, typeof<'T>)))
-            |> ImmutableCollectionsMarshal.AsImmutableArray
+    static member Shared<'T>(items: ImmutableArray<obj>) : ImmutableArray<'T> =
+        match boxed items with
+        | :? ImmutableArray<'T> as same -> same
+        | _ -> ImmutableArray.CreateRange(items, fun item -> unbox<'T> (Conversions.ToClr(item, typeof<'T>)))
+
+    /// The same array the other way.
+    static member Objects<'T>(items: ImmutableArray<'T>) : ImmutableArray<obj> =
+        match boxed items with
+        | :? ImmutableArray<obj> as same -> same
+        | _ -> ImmutableArray.CreateRange(items, fun item -> Conversions.FromClr(box item))
 
     /// A value of a type parameter, which is an i value already.
     static member Opaque(value: objnull) : obj =

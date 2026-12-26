@@ -22,11 +22,17 @@ A region is compiled once. [`Host.fs`](Host.fs) keeps the assembly under a name 
 decides it: the text, the place, the functions that it calls, the references, and the builds of the compiler. The
 cache is in the local application data directory, or where `I_CACHE` says; deleting it is always safe.
 
-The i functions arrive as delegates, so the generated assembly does not reference the assembly of the program. A
-generic i function arrives as a delegate over `Object`, and the language writes a generic method around it that
-converts the result. A need is a parameter marked `I.Runtime.NeedAttribute`. The structs of nominal types and of unions are
-declared once for all regions by [`Structs.fs`](../I.Compiler/Structs.fs). They are in the global namespace, and the names that
-a region opens hide them: `List<T>` is that of .NET after `using System.Collections.Generic`, and `global::List<T>` that of i.
+The i functions arrive as delegates, so the generated assembly does not reference the assembly of the program. A need is a
+parameter marked `I.Runtime.NeedAttribute`.
+
+A generic i function arrives as a delegate with `Object` in place of each type parameter, and the language writes a generic
+method around it that converts what goes in and out. [`Generics.fs`](Generics.fs) makes the conversions from the parts of the
+types: the elements of an array, the fields of a struct, the cases of a union, and the parameters of a delegate. Each language
+only tells how it writes them.
+
+The structs of nominal types and of unions are declared once for all regions by
+[`Structs.fs`](../I.Compiler/Structs.fs). They are in the global namespace, and the names that a region opens hide them:
+`List<T>` is that of .NET after `using System.Collections.Generic`, and `global::List<T>` that of i.
 
 | File | Language |
 |---|---|

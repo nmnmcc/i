@@ -224,9 +224,16 @@ type Signatures(algebra: Algebra, file: int, types: (string * Def) list, own: Ty
                 for s in Structs.declare [ for name in group -> definitions[name].Value ] declared do declared[s.Name] <- s
             Some declared[name]
 
-    let resolved (t: ClrType) : Type option =
-        let structs = mentioned t |> List.map declare
-        if List.forall Option.isSome structs then Some(resolve [] (fun name -> declared[name].Type) t) else None
+    /// A type with the type parameters of a function, if its structs exist.
+    let resolved (parameters: Var list) (t: ClrType) : ForeignType option =
+        let rec written (t: ClrType) =
+            match t with
+            | Known t -> Value t
+            | Parameter i -> Generic parameters[i].Name
+            | Defined(name, []) -> Value declared[name].Type
+            | Defined(name, arguments) -> ForeignTypes.applied declared[name].Type (List.map written arguments)
+            | Instance(generic', arguments) -> ForeignTypes.applied generic' (List.map written arguments)
+        if mentioned t |> List.map declare |> List.forall Option.isSome then Some(written t) else None
 
     /// Why a type that a region mentions has no .NET type, or why it cannot call a function, if that is so.
     member _.Reason(name: string) : string option =
@@ -259,20 +266,13 @@ type Signatures(algebra: Algebra, file: int, types: (string * Def) list, own: Ty
                     ->
                     FunctionType([], [ { s with Needs = noNeed } ])
                 | _ -> t
-            let foreignType typeOf direction (t: Ty) =
-                match close t with
-                | TVar v when List.contains v bound -> Some(Generic v.Name)
-                | ArrayOf(TVar v) when List.contains v bound -> Some(GenericArray v.Name)
-                | closed when (typeVars closed).IsEmpty -> typeOf direction [] closed |> Option.bind resolved |> Option.map Value
-                | _ -> None
+            let foreignType typeOf direction (t: Ty) = typeOf direction bound (close t) |> Option.bind (resolved bound)
             match algebra.Members a.Input with
             | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) ->
                 let received =
                     [ for t in parts @ List.map snd a.Needs.Services -> t, foreignType value ToI t ]
                 let returned = foreignType result FromI a.Output
                 match received @ [ a.Output, returned ] |> List.tryFind (snd >> Option.isNone) with
-                | Some(t, _) when not (typeVars t).IsEmpty ->
-                    refuse $"its type has {algebra.Show t}, and a type parameter can only be alone or the element of an array"
                 | Some(t, _) when (algebra.Members t).Length > 1 ->
                     refuse $"its type has the union {algebra.Show t}, which has no name that the region can see"
                 | Some(t, _) -> refuse $"its type has {algebra.Show t}, which has no .NET type"
