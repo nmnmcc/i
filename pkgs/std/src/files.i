@@ -162,7 +162,7 @@ public static Result<string[], FileError> ReadDirectory(string path)
     try
     {
         // Systems name the failure differently if the path is that of a file.
-        if (File.Exists(path)) throw new DirectoryNotFoundException($"'{path}' is not a directory.");
+        if (File.Exists(path)) return new Error<FileError>(new IoError(path, $"'{path}' is not a directory."));
         return new Ok<string[]>(Directory.EnumerateFileSystemEntries(path)
             .Select(entry => Path.GetFileName(entry)).OrderBy(name => name, StringComparer.Ordinal).ToArray());
     }
@@ -193,6 +193,8 @@ private static bool IsFailure(string path, Exception exception, out FileError er
     error = exception switch
     {
         FileNotFoundException or DirectoryNotFoundException => new NotFound(path),
+        // Reading or writing a directory as a file is denied, which does not say what is wrong.
+        UnauthorizedAccessException when Directory.Exists(path) => new IoError(path, $"'{path}' is a directory."),
         UnauthorizedAccessException => new Denied(path),
         _ => new IoError(path, exception.Message),
     };
@@ -273,14 +275,14 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 		contents = (path : String) <- (fail : #Fail[FileError]) -> Contents {
 			found(path)
 			|> (held : Contents) { held }
-			 & (#Directory()) { fail.raise(#Denied(path)) }
+			 & (#Directory()) { fail.raise(directory_at(path)) }
 			 & (#Nothing()) { fail.raise(#NotFound(path)) }
 		}
 		// Changes what a path holds, if a file can be there.
 		change = (path : String, next : (Entries, String) -> Entries) <- (fail : #Fail[FileError]) -> () {
 			key = paths.normalize(path)
 			(found(path), found(paths.directory(key)))
-			|> ((#Directory(), _)) { fail.raise(#Denied(path)) }
+			|> ((#Directory(), _)) { fail.raise(directory_at(path)) }
 			 & ((_, #Directory())) {
 				_ = update((entries : Entries) -> Entries { next(entries, key) })
 				()
@@ -314,7 +316,8 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			list = (path : String) <- (fail : #Fail[FileError]) -> Array[String] {
 				found(path)
 				|> (#Directory()) { names_in(get(), paths.normalize(path)) }
-				 & (_) { fail.raise(#NotFound(path)) }
+				 & (#Nothing()) { fail.raise(#NotFound(path)) }
+				 & (_ : Contents) { fail.raise(#IoError(path, "'" <> path <> "' is not a directory.")) }
 			},
 			create_directory = (path : String) <- (fail : #Fail[FileError]) -> () {
 				key = paths.normalize(path)
@@ -334,6 +337,9 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 
 // What is at each normalized path. The directories that are always there are not among them.
 Entries = #Map[String, Contents | #Directory]
+
+// The failure of what is done with a file at the path of a directory, with the words of the system for it.
+directory_at = (path : String) -> FileError { #IoError(path, "'" <> path <> "' is a directory.") }
 
 entry = (entries : Entries, path : String) -> Contents | #Directory | #Nothing {
 	always = arrays.forall(paths.segments(path), (part : String) { part == "." || part == ".." || strings.ends_with(part, ":") })

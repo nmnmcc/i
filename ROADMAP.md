@@ -77,8 +77,6 @@ and a program that leans on the types.
 
 Each entry is removed when a test holds it.
 
-- `files.read` of a directory says that access is denied, and `bytes.index_of` answers `-1` where absence is an
-  `Option`.
 - A macro that never ends stops the language server, because .NET cannot end a thread.
 - A region that calls a generic function of i with a struct of a nominal type, as in `I.First(new Point(1, 2), other)`,
   passes the struct itself. The function can return and compare it, but `show` writes only the name of the type.

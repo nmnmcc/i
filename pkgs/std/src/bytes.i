@@ -94,12 +94,12 @@ public static Bytes Concat(Bytes[] parts)
     return Bytes.Own(result);
 }
 
-// Where 'part' starts first, at or after 'from', or -1.
-public static long IndexOf(Bytes value, Bytes part, long from)
+// Where 'part' starts first, at or after 'from', if it does.
+public static Option<long> IndexOf(Bytes value, Bytes part, long from)
 {
     var start = (int)Math.Clamp(from, 0, value.Length);
     var found = value.Memory.Span[start..].IndexOf(part.Memory.Span);
-    return found < 0 ? -1 : start + found;
+    return found < 0 ? new None() : new Some<long>(start + found);
 }
 
 public static bool StartsWith(Bytes value, Bytes prefix) => value.Memory.Span.StartsWith(prefix.Memory.Span);

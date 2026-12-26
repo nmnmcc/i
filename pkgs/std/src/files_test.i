@@ -5,7 +5,7 @@
 	std/arrays,
 	std/bytes,
 	std/encoding,
-	(#Files, #NotFound) = std/files,
+	(#Files, #IoError, #NotFound) = std/files,
 	std/testing,
 )
 
@@ -13,6 +13,7 @@
 	a_file_keeps_what_is_written,
 	a_file_is_text_or_bytes,
 	a_file_that_is_not_there_is_a_failure,
+	a_directory_is_not_a_file,
 	a_directory_lists_what_is_in_it,
 	a_file_is_read_and_written_in_parts,
 	the_files_that_are_left_are_the_result,
@@ -42,6 +43,15 @@ a_file_that_is_not_there_is_a_failure = () <- (files : #Files) {
 	testing.equal(testing.raises(() { files.read_bytes("gone") }), #NotFound("gone"))
 	testing.equal(testing.raises(() { files.list("gone") }), #NotFound("gone"))
 	files.delete("gone")
+}
+
+a_directory_is_not_a_file = () <- (files : #Files) {
+	files.create_directory("notes")
+	files.write("a", "")
+	refused = #IoError("notes", "'notes' is a directory.")
+	testing.equal(testing.raises(() { files.read("notes") }), refused)
+	testing.equal(testing.raises(() { files.write("notes", "") }), refused)
+	testing.equal(testing.raises(() { files.list("a") }), #IoError("a", "'a' is not a directory."))
 }
 
 a_directory_lists_what_is_in_it = () <- (files : #Files) {

@@ -53,7 +53,7 @@ parts_are_taken = () {
 
 bytes_are_found = () {
 	lo = encoding.to_utf8("lo")
-	testing.equal((bytes.index_of(word, lo, 0), bytes.index_of(word, lo, 4), bytes.index_of(word, lo, 11)), (3, 10, -1))
+	testing.equal((bytes.index_of(word, lo, 0), bytes.index_of(word, lo, 4), bytes.index_of(word, lo, 11)), (#Some(3), #Some(10), #None()))
 	testing.equal(bytes.starts_with(word, encoding.to_utf8("hell")), #True())
 	testing.equal(bytes.starts_with(word, encoding.to_utf8("ello")), #False())
 }
