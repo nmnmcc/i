@@ -536,7 +536,8 @@ distinguished by constructor, and there is at most one of each.
   functions combine their branches. An empty combination is an error. Thus `#Fail[A]` and `#Fail[B]` combine into
   `#Fail[A | B]`.
 - **Not exceeding.** `N` does not exceed `M` when `M` has every service of `N`, the one in `M` fits the one in `N`,
-  and every `..X` of `N` is in `M`.
+  and every `..X` of `N` is in `M`. A `#Fail[Never]` in `N` need not be in `M`, because there is no value to raise, so
+  nobody has to answer it. A need that is written in a type stays: `(..K, #Fail[Never])` excludes every other failure.
 - A type parameter is used either as a type or in `..N`, not both. A type definition can have a parameter that is
   used in `..N`, in the function types that it holds. The argument for such a parameter is written like the needs of a
   function, such as `(#Timer)`, `()`, or `(..M, #Fail[String], ..K)`. A list with `..` in another place than a set

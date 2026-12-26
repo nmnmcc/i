@@ -1089,7 +1089,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
         let scope = if apart then Env shared else shared
         let facts = if lasting then Facts true else foundation.Facts
         let refuse (need: Need) (place: Pos) =
-            if need <> noNeed then
+            if not (algebra.NeedFits(need, noNeed)) then
                 let message =
                     $"A top-level value cannot use a service, but this needs {algebra.ShowNeed need}. Use the service in a function."
                 faults.Report("4.14", place, message)

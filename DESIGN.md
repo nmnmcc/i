@@ -50,6 +50,12 @@ that contain `internal`.
 
 ## Defects, failures, and tasks
 
+**A failure of the type `Never` is no failure,** as in Effect and ZIO, whose error type `never` or `Nothing` means that
+there is none. A function that handles one error and raises the rest keeps the need `#Fail[Never]` when nothing is left,
+and that need is met wherever it stands, so the function can be used where none may fail. Decided against: dropping it
+from the types of functions, which would also lose what `#Fail[Never]` says when it is written, that there is no other
+failure.
+
 **A panic stops the program**, after its cleanups, in whatever task it happens, and no i code can prevent it. A defect
 means that the program is not in a state that its author foresaw, and one that nobody notices is worse than one that
 ends the program. There are two boundaries, because one request must not end the others, nor one test: a server answers

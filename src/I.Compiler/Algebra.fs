@@ -243,7 +243,16 @@ type Algebra(holds: string -> Ty -> bool) =
     member x.NeedFits(n: Need, m: Need) =
         Set.isSubset n.Variables m.Variables
         && n.Services |> List.forall (fun (d, t) ->
-            m.Services |> List.exists (fun (e, u) -> e = d && x.Fits(u, t)))
+            m.Services |> List.exists (fun (e, u) -> e = d && x.Fits(u, t)) || x.NeverFails(d, t))
+
+    /// Whether a service is a '#Fail' whose type is 'Never'. A failure that cannot happen needs nobody to answer it, so
+    /// such a need is always met [4.6].
+    member x.NeverFails(d: Def, t: Ty) : bool =
+        d.Name = "#Fail"
+        && match t with
+           | App(_, [ failure ]) -> x.IsEmpty failure
+           | Con(_, _, [ FunctionType(_, [ raise' ]) ]) -> x.IsEmpty raise'.Input
+           | _ -> false
 
     /// Joins types, dropping empty members and members that fit another member [4.1].
     member x.UnionOf(types: Ty list) : Ty = x.Join([], types)

@@ -237,6 +237,9 @@ type Parameters(shape: Shape, names: string, optional: string, further: int) =
 /// The services that are in scope, innermost first [5.2].
 [<Sealed; AllowNullLiteral>]
 type Services(constructorId: int, value: obj, next: Services) =
+    /// The '#Fail' of a failure of type 'Never' [4.6], which can be taken by name where nothing provides one. Its 'raise'
+    /// is never called, because there is no value to raise. The compiler gives '#Fail' the number 6.
+    static let noFailure = lazy (boxed (SetValue(Shape.Get(6, "#Fail", 0, "raise"), [| Unchecked.defaultof<obj> |])))
     member private _.Id = constructorId
     member private _.Value = value
     member private _.Next = next
@@ -244,8 +247,9 @@ type Services(constructorId: int, value: obj, next: Services) =
     static member Find(services: Services, constructorId: int) : obj =
         let mutable s = services
         while not (isNull s) && s.Id <> constructorId do s <- s.Next
-        if isNull s then raise (ProgramStoppedException "A required service is missing.")
-        s.Value
+        if not (isNull s) then s.Value
+        elif constructorId = 6 then noFailure.Value
+        else raise (ProgramStoppedException "A required service is missing.")
 
     /// Adds a service.
     static member Add(services: Services, service: obj) : Services =

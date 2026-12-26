@@ -1066,6 +1066,19 @@ later = (n : Int) { now() + n }
 == 4.6 ok Two kinds of failure combine
 f = (n : Int) { n < 0 |> (#True()) { raise("neg") } & (#False()) { raise(n) } }
 //: f : (n : Int) <- (#Fail["neg" | Int]) -> Never
+== 4.6 ok A failure that cannot happen is no need
+known = [E](body : () <- (#Fail[E | Int]) -> ()) {
+	catch(body) |> (#Ok(_)) { () } & (#Error(failure)) { failure |> (_ : Int) { () } & (other) { raise(other) } }
+}
+run : () -> () = () { known(() { raise(1) }) }
+== 4.6 ok A failure that cannot happen needs no service to answer it
+first = [E](found : #Ok[Int] | #Error[E]) <- (fail : #Fail[E]) {
+	found |> (#Ok(value)) { value } & (#Error(error)) { fail.raise(error) }
+}
+one = first(#Ok(1))
+== 4.6 err=4.5 A written failure of type Never excludes the others
+strict = [N](body : () <- (..N, #Fail[Never]) -> ()) { body() }
+x = () { strict(() { raise("no") }) }
 == 4.6 ok A function with requirements can declare more, but not fewer
 f : () <- (#Timer) -> Int = () { 1 }
 == 4.6 err=4.12 A requirement is missing from the type
