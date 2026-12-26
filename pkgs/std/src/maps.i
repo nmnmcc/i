@@ -104,9 +104,15 @@ update = [K, V, N](map : #Map[K, V], key : K & Data, change : (Option[V]) <- (..
 
 // A map of the pairs. A later pair replaces an earlier one with the same key.
 of_array = [K, V](pairs : Array[(K & Data, V)]) -> #Map[K, V] {
-	arrays.fold(pairs, #Map(root = #Leaf()), (map : #Map[K, V], pair : (K & Data, V)) -> #Map[K, V] {
-		insert(map, pair.0, pair.1)
+	// Of equal keys the last is kept: the sort keeps their order.
+	sorted = arrays.sort_by(pairs, (pair : (K & Data, V)) -> Data { pair.0 })
+	count = arrays.length(sorted)
+	kept = arrays.filter(arrays.indexed(sorted), (entry : (Int, (K & Data, V))) -> Bool {
+		entry.0 == count - 1 || compare(entry.1.0, arrays.at(sorted, entry.0 + 1).0) != 0
 	})
+	unique = arrays.map(kept, (entry : (Int, (K & Data, V))) -> (K & Data, V) { entry.1 })
+	priorities = arrays.map(unique, (pair : (K & Data, V)) -> Int { hash(pair.0) })
+	#Map(root = built(unique, priorities, 0, arrays.length(unique)))
 }
 
 // The pairs in the order of the keys.
@@ -166,6 +172,30 @@ walk = [K, V](tree : Tree[K, V], visit : ((K & Data, V)) -> ()) -> () {
 }
 
 tree_size : [K, V](Tree[K, V]) -> Int = (#Leaf()) { 0 } & (#Branch(size = n, ..)) { n }
+
+// The tree of the pairs from 'from' to before 'to', which are sorted by key and have distinct keys.
+built = [K, V](pairs : Array[(K & Data, V)], priorities : Array[Int], from : Int, to : Int) -> Tree[K, V] {
+	from == to |> (#True()) { #Leaf() } & (#False()) {
+		top = highest(priorities, from + 1, to, from)
+		(key, value) = arrays.at(pairs, top)
+		#Branch(
+			key      = key,
+			value    = value,
+			priority = arrays.at(priorities, top),
+			size     = to - from,
+			left     = built(pairs, priorities, from, top),
+			right    = built(pairs, priorities, top + 1, to),
+		)
+	}
+}
+
+// The index of the highest priority from 'at' to before 'to', or 'best' if none is higher.
+highest = (priorities : Array[Int], at : Int, to : Int, best : Int) -> Int {
+	at == to |> (#True()) { best } & (#False()) {
+		higher = arrays.at(priorities, at) > arrays.at(priorities, best)
+		highest(priorities, at + 1, to, higher |> (#True()) { at } & (#False()) { best })
+	}
+}
 
 single = [K, V](key : K & Data, value : V) -> #Branch[K, V] {
 	#Branch(key = key, value = value, priority = hash(key), size = 1, left = #Leaf(), right = #Leaf())

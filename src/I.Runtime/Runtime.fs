@@ -98,7 +98,8 @@ type Shape private (constructorId: int, name: string, positions: int, labels: st
         shapes.GetOrAdd(
             struct (constructorId, positions, labels),
             fun _ ->
-                let labels = if labels = "" then [||] else labels.Split '\n'
+                // Interned, so that the label that a member access names is found by its reference.
+                let labels = if labels = "" then [||] else labels.Split '\n' |> Array.map String.Intern
                 Shape(constructorId, name, positions, labels))
 
 /// A set value. It is immutable.

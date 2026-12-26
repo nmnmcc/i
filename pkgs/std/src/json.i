@@ -71,16 +71,29 @@ public static R Read<R>(
         return new JsonException(message, null, before.Count((byte)'\n'), before.Length - (before.LastIndexOf((byte)'\n') + 1));
     }
 
-    // A string can write half of a surrogate pair, which no text has.
-    string Word(Func<string> read, ReadOnlySpan<byte> part)
+    // A string can write half of a surrogate pair, which no text has. These take no lambda, which every string would
+    // allocate.
+    string Text(JsonElement element)
     {
         try
         {
-            return read();
+            return element.GetString()!;
         }
         catch (InvalidOperationException)
         {
-            throw Refused("The string is not valid text.", part);
+            throw Refused("The string is not valid text.", JsonMarshal.GetRawUtf8Value(element));
+        }
+    }
+
+    string Name(JsonProperty property)
+    {
+        try
+        {
+            return property.Name;
+        }
+        catch (InvalidOperationException)
+        {
+            throw Refused("The string is not valid text.", JsonMarshal.GetRawUtf8PropertyName(property));
         }
     }
 
@@ -95,10 +108,11 @@ public static R Read<R>(
             case JsonValueKind.False:
                 return boolean(false);
             case JsonValueKind.String:
-                return word(Word(() => element.GetString()!, JsonMarshal.GetRawUtf8Value(element)));
+                return word(Text(element));
             case JsonValueKind.Number:
                 // A number without a fraction or an exponent is an integer, if it fits in 64 bits.
-                if (element.GetRawText().IndexOfAny(new[] { '.', 'e', 'E' }) < 0 && element.TryGetInt64(out var whole))
+                if (JsonMarshal.GetRawUtf8Value(element).IndexOfAny((byte)'.', (byte)'e', (byte)'E') < 0
+                    && element.TryGetInt64(out var whole))
                     return integer(whole);
                 var real = element.GetDouble();
                 if (!double.IsFinite(real)) throw Refused("The number is outside the range of Float.", JsonMarshal.GetRawUtf8Value(element));
@@ -117,7 +131,7 @@ public static R Read<R>(
                 var at = 0;
                 foreach (var property in element.EnumerateObject())
                 {
-                    names[at] = Word(() => property.Name, JsonMarshal.GetRawUtf8PropertyName(property));
+                    names[at] = Name(property);
                     values[at++] = Value(property.Value);
                 }
                 return members(names, ImmutableCollectionsMarshal.AsImmutableArray(values));

@@ -113,6 +113,9 @@ pairs = schema.array(@schema.of((schema.int |> schema.minimum(0) |> schema.maxim
 a_map_is_like_pairs = () {
 	testing.property(pairs, (pairs) {
 		map = maps.of_array(pairs)
+		// 'of_array' builds the tree at once, and the same one.
+		one_by_one = arrays.fold(pairs, maps.empty(), (found : maps.#Map[Int, Int], (key, value)) { maps.insert(found, key, value) })
+		testing.equal(map, one_by_one)
 		value = (key : Int) { arrays.find(arrays.reverse(pairs), ((other, _)) { other == key }) |> (#Some(pair)) { #Some(pair.1) } & (#None()) { #None() } }
 		keys = arrays.range(0, 21)
 		testing.equal(arrays.map(keys, (key) { maps.get(map, key) }), arrays.map(keys, value))
