@@ -664,7 +664,8 @@ sqlite.open("library.db", () {
 ```
 
 `sql.each` passes the rows on as they come, for a result that does not fit in memory. `sqlite.memory` is a database that
-lives as long as its function, which is all that a test needs.
+lives as long as its function, which is all that a test needs. SQLite lets one writer at a time change a database, so
+the writers of a program take turns in the order in which they come, while readers go on.
 
 `sql.migrate` runs the steps that have not run on the database yet, in one transaction, while other programs that start
 at the same time wait. Each step has a name, and the database keeps a digest of its SQL, so a step that was edited after

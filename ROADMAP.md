@@ -77,8 +77,6 @@ and a program that leans on the types.
 
 Each entry is removed when a test holds it.
 
-- SQLite with 8 connections, the default, fails writers with `#Busy`: 16 of 100,000 transactions of 1,000 tasks, and
-  none with one connection.
 - `orm.missing` writes a step that fails on a table with rows, and leaves out a unique constraint.
 - `tasks.timeout` and Ctrl+C do not stop the loops of `std/arrays`: with a limit of 100 ms, `fold` runs for 3.9 s and
   returns its result.

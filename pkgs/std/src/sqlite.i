@@ -7,8 +7,10 @@
 //     sqlite.open("library.db", () { sql.all(schema.string, "select title from book") })
 //     sqlite.memory(() { sql.rows("select 1") })
 //
-// See 'std/sql' for what a function can do with it. A writer waits for up to five seconds until another one has finished,
-// and then fails with '#Busy'. Foreign keys are checked. A transaction is always '#Serializable'.
+// See 'std/sql' for what a function can do with it. A database has one writer at a time: the writers of a program take
+// turns in the order in which they come, so that none waits while later ones go first, and readers do not wait. A writer
+// waits for up to five seconds for its turn, or for another program, and then fails with '#Busy'. Foreign keys are
+// checked. A transaction is always '#Serializable'.
 
 (
 	std/arrays,
@@ -27,11 +29,14 @@
 
 --- csharp pure
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using I.Runtime;
 
@@ -58,6 +63,10 @@ private static class Native
     public static extern int sqlite3_close_v2(IntPtr db);
     [DllImport("sqlite3")]
     public static extern void sqlite3_interrupt(IntPtr db);
+    [DllImport("sqlite3")]
+    public static extern int sqlite3_stmt_readonly(IntPtr statement);
+    [DllImport("sqlite3")]
+    public static extern int sqlite3_get_autocommit(IntPtr db);
     [DllImport("sqlite3")]
     public static extern IntPtr sqlite3_errmsg(IntPtr db);
     [DllImport("sqlite3")]
@@ -125,6 +134,16 @@ private sealed class Connection
     // How many statements a connection keeps compiled, those that were used last.
     private const int Kept = 100;
 
+    // The writers of each database file of this program, which take turns in the order in which they come. SQLite has
+    // them try again and again, and those that have just come then win over those that have waited longest.
+    private static readonly ConcurrentDictionary<string, Permits> Turns = new(StringComparer.Ordinal);
+
+    // Null for a database in memory, which has one connection.
+    private readonly Permits turn;
+
+    // Whether this connection has the turn, which it keeps while it can have a change to write.
+    private bool writing;
+
     private readonly IntPtr handle;
     private readonly Dictionary<string, LinkedListNode<(string Text, IntPtr Statement)>> known = new();
     private readonly LinkedList<(string Text, IntPtr Statement)> recent = new();
@@ -139,6 +158,7 @@ private sealed class Connection
             Native.sqlite3_close_v2(handle);
             throw new Refused(1, $"Cannot open '{file}': {reason}");
         }
+        turn = file == ":memory:" ? null : Turns.GetOrAdd(Path.GetFullPath(file), _ => new Permits(1));
     }
 
     public void Close()
@@ -147,6 +167,49 @@ private sealed class Connection
         known.Clear();
         recent.Clear();
         Native.sqlite3_close_v2(handle);
+        // Closing undoes a transaction that was open.
+        if (writing) turn.Give();
+        writing = false;
+    }
+
+    // Waits for the turn to write, before a statement that can write.
+    private async ValueTask Take()
+    {
+        if (turn == null || writing) return;
+        using var patience = CancellationTokenSource.CreateLinkedTokenSource(Fiber.Cancellation);
+        patience.CancelAfter(Patience);
+        try
+        {
+            await turn.Take(patience.Token);
+        }
+        catch (OperationCanceledException) when (!Fiber.Cancellation.IsCancellationRequested)
+        {
+            // Another transaction of this program keeps it, or is waited for by the one that asks.
+            throw new Refused(5, "database is locked");
+        }
+        writing = true;
+    }
+
+    // Gives the turn back once no transaction is open, and so nothing is left to write.
+    private void Give()
+    {
+        if (!writing || Native.sqlite3_get_autocommit(handle) == 0) return;
+        writing = false;
+        turn.Give();
+    }
+
+    // Whether a statement can change the database, which 'begin immediate' announces.
+    private async ValueTask<bool> Writes(string text)
+    {
+        var statement = await Retrying(() => Prepare(text));
+        try
+        {
+            return Native.sqlite3_stmt_readonly(statement) == 0;
+        }
+        finally
+        {
+            Keep(text, statement);
+        }
     }
 
     private string Message() => Marshal.PtrToStringUTF8(Native.sqlite3_errmsg(handle)) ?? "";
@@ -241,6 +304,24 @@ private sealed class Connection
             await Run<object>(text, [], null);
             return;
         }
+        // What a statement does can depend on those before it, so a script takes the turn to write as a whole.
+        await Take();
+        try
+        {
+            await Statements(text);
+        }
+        finally
+        {
+            Give();
+        }
+    }
+
+    // Sets up a connection that was just opened. It takes no turn, so that a reader can get a connection while another
+    // one writes.
+    public ValueTask SetUp() => Statements("pragma foreign_keys = on; pragma journal_mode = wal");
+
+    private async ValueTask Statements(string text)
+    {
         var buffer = Marshal.StringToCoTaskMemUTF8(text);
         try
         {
@@ -275,49 +356,68 @@ private sealed class Connection
     }
 
     // Runs one statement with its values.
-    public ValueTask<(string[], ImmutableArray<ImmutableArray<V>>, long, long)> Run<V>(
-        string text, ImmutableArray<object> values, object nothing) => Retrying(() =>
+    public async ValueTask<(string[], ImmutableArray<ImmutableArray<V>>, long, long)> Run<V>(
+        string text, ImmutableArray<object> values, object nothing)
     {
-        using var interrupt = Fiber.Cancellation.UnsafeRegister(_ => Native.sqlite3_interrupt(handle), null);
-        var statement = Prepare(text);
+        if (!writing && await Writes(text)) await Take();
         try
         {
-            Bind(statement, values);
-            var before = Native.sqlite3_total_changes(handle);
-            var found = new List<ImmutableArray<V>>();
-            var more = Step(statement);
-            var columns = Columns(statement);
-            for (; more; more = Step(statement)) found.Add(Row<V>(statement, columns.Length, nothing));
-            var changed = Native.sqlite3_total_changes(handle) == before ? 0 : Native.sqlite3_changes(handle);
-            return (columns, found.ToImmutableArray(), (long)changed, Native.sqlite3_last_insert_rowid(handle));
+            return await Retrying(() =>
+            {
+                using var interrupt = Fiber.Cancellation.UnsafeRegister(_ => Native.sqlite3_interrupt(handle), null);
+                var statement = Prepare(text);
+                try
+                {
+                    Bind(statement, values);
+                    var before = Native.sqlite3_total_changes(handle);
+                    var found = new List<ImmutableArray<V>>();
+                    var more = Step(statement);
+                    var columns = Columns(statement);
+                    for (; more; more = Step(statement)) found.Add(Row<V>(statement, columns.Length, nothing));
+                    var changed = Native.sqlite3_total_changes(handle) == before ? 0 : Native.sqlite3_changes(handle);
+                    return (columns, found.ToImmutableArray(), (long)changed, Native.sqlite3_last_insert_rowid(handle));
+                }
+                finally
+                {
+                    Keep(text, statement);
+                }
+            });
         }
         finally
         {
-            Keep(text, statement);
+            Give();
         }
-    });
+    }
 
     // Runs one statement with its values, and passes its rows on, some at a time.
     public async ValueTask Stream<V>(
         string text, ImmutableArray<object> values, object nothing, Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take)
     {
-        using var interrupt = Fiber.Cancellation.UnsafeRegister(_ => Native.sqlite3_interrupt(handle), null);
-        var statement = Prepare(text);
+        if (!writing && await Writes(text)) await Take();
         try
         {
-            Bind(statement, values);
-            var more = await Retrying(() => Step(statement));
-            var columns = Columns(statement);
-            while (more)
+            using var interrupt = Fiber.Cancellation.UnsafeRegister(_ => Native.sqlite3_interrupt(handle), null);
+            var statement = Prepare(text);
+            try
             {
-                var part = new List<ImmutableArray<V>>();
-                for (; more && part.Count < 256; more = Step(statement)) part.Add(Row<V>(statement, columns.Length, nothing));
-                await take(columns, [.. part]);
+                Bind(statement, values);
+                var more = await Retrying(() => Step(statement));
+                var columns = Columns(statement);
+                while (more)
+                {
+                    var part = new List<ImmutableArray<V>>();
+                    for (; more && part.Count < 256; more = Step(statement)) part.Add(Row<V>(statement, columns.Length, nothing));
+                    await take(columns, [.. part]);
+                }
+            }
+            finally
+            {
+                Keep(text, statement);
             }
         }
         finally
         {
-            Keep(text, statement);
+            Give();
         }
     }
 
@@ -412,7 +512,7 @@ private static ValueTask<Result<object, (long, string)>> Opened(string file) => 
     var connection = new Connection(file);
     try
     {
-        await connection.Script("pragma foreign_keys = on; pragma journal_mode = wal");
+        await connection.SetUp();
         return connection;
     }
     catch (Refused)

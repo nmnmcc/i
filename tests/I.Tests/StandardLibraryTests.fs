@@ -138,6 +138,61 @@ main = () {
     finally
         directory.Delete true
 
+/// Writers take turns, so that none of them starves while later ones go first, and readers do not wait for them.
+[<Fact>]
+let ``The writers of a database file write in the order in which they come`` () =
+    let directory = Directory.CreateTempSubdirectory "i-writers-"
+    try
+        let program =
+            """
+(
+	std/sql,
+)
+
+// Holds the turn to write for half a second, and says when it has it.
+hold = (held : queues.#Queue[()]) <- (db : #Sql) {
+	db.transaction(() {
+		held.offer(())
+		time.sleep(time.milliseconds(500))
+	})
+}
+
+main = () {
+	outcome = catch(() {
+		sqlite.open("PATH", () <- (db : #Sql) {
+			db.script("create table log (n integer)")
+			held = queues.unbounded[()]()
+			scopes.run(() {
+				holder = tasks.start(() { hold(held) })
+				_ = held.take()
+				// The database is read while another one writes.
+				print(show(tasks.timeout(time.milliseconds(200), () { sql.first(schema.int, "select count(*) from log") })))
+				writers = arrays.map(arrays.range(0, 20), (n : Int) {
+					writer = tasks.start(() { sql.execute("insert into log (n) values (?)", n).changed })
+					time.sleep(time.milliseconds(5))
+					writer
+				})
+				holder.join()
+				arrays.each(writers, (writer) {
+					_ = writer.join()
+					()
+				})
+			})
+			print(show(sql.all(schema.int, "select n from log order by rowid")))
+		})
+	})
+	print(show(outcome))
+}
+"""
+        let path = Path.Combine(directory.FullName, "test.db").Replace('\\', '/')
+        let source = Project.script "writers.i" (program.Replace("PATH", path))
+        let code, output, errors = Support.run (Support.compileValid [] [ source ])
+        Assert.Equal((0, ""), (code, errors))
+        let inOrder = String.Join(", ", [ 0 .. 19 ])
+        Assert.Equal($"#Some(#Some(0))\narrays.of({inOrder})\n#Ok(())\n", output)
+    finally
+        directory.Delete true
+
 /// Every module of it is checked as written, by the rules that any package follows, such as that of unused names.
 [<Fact>]
 let ``The standard library checks as a project of its own`` () =
