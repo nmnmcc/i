@@ -63,9 +63,11 @@ public static async ValueTask<string> ReadToEnd() => await Input.Take(false) ?? 
 private static class Input
 {
     private static readonly Permits turn = new(1);
+    // Each wait for input crosses to another thread and back, so each takes as much as there is, up to this.
+    private const int Chunk = 64 * 1024;
     private static readonly StreamReader stream =
-        new(global::System.Console.OpenStandardInput(), global::System.Console.InputEncoding, false);
-    private static char[] buffer = new char[4096];
+        new(global::System.Console.OpenStandardInput(), global::System.Console.InputEncoding, false, Chunk);
+    private static char[] buffer = new char[Chunk];
     private static int start, end;
     private static Task<int> reading;
 

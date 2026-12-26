@@ -605,6 +605,24 @@ main = () <- (console : #Console) {
             "#None()\n#None()\n#Some(\"first\")\n#Some(\"\")\n\"third\\nfourth\"\n#None()\n\"\"\n",
             running.StandardOutput.ReadToEnd()))
 
+[<Fact>]
+let ``A line longer than what is read at once is whole`` () =
+    let program =
+        """
+(
+	std/strings,
+)
+
+main = () <- (console : #Console) {
+	print(show(console.read_line() |> (#Some(line)) { strings.length(line) } & (#None()) { -1 }))
+	print(show(console.read_line()))
+}
+"""
+    talking program (fun running ->
+        running.StandardInput.Write(String('a', 200000) + "\nnext\n")
+        running.StandardInput.Close()
+        Assert.Equal("200000\n#Some(\"next\")\n", running.StandardOutput.ReadToEnd()))
+
 /// Who asks twice does not want to wait for a cleanup that takes long.
 [<Fact>]
 let ``A second signal ends a program at once`` () =
