@@ -114,6 +114,7 @@
 	cookie,
 	with_cookie,
 	without_cookie,
+	cors,
 	with_query,
 	is_success,
 	media_type,
@@ -1222,6 +1223,72 @@ check_cookie = (name : String, path : String, domain : String, secure : Bool, sa
 		(),
 	)
 	@if(strings.starts_with(name, "__Secure-") && not(secure), wrong("has the prefix '__Secure-', so it must be 'secure'."), ())
+}
+
+// The handler, which also lets pages of other sites call it (CORS). A browser asks a server before it sends a request
+// that a page could not have made with a form, and gives a page the answer only if the server allows its site.
+// 'origins' are those sites, such as "https://app.example.com", or "*" for every one. 'methods' and 'headers' are what
+// their requests may use, where no 'headers' means those that they ask for, and 'exposed' are the headers of answers
+// that the pages may read. 'credentials' lets them send the cookies of their user, which cannot be allowed for every
+// site, and 'max_age' is how long a browser remembers what was allowed.
+cors = [N](
+	handler     : Handler[(..N)],
+	origins     : Array[String],
+	methods     : Array[String] = arrays.of("GET", "HEAD", "PUT", "PATCH", "POST", "DELETE"),
+	headers     : Array[String] = arrays.of(),
+	exposed     : Array[String] = arrays.of(),
+	credentials : Bool = #False(),
+	max_age     : Option[time.#Duration] = #None(),
+) -> Handler[(..N)] {
+	every = arrays.contains(origins, "*")
+	@if(every && credentials, panic("http.cors: credentials cannot be allowed for every site."), ())
+	// What the answer says about the site of a request, and whether it depends on it.
+	given = (origin : Option[String]) -> Array[(String, String)] {
+		origin
+		|> (#Some(site) ? every || arrays.contains(origins, site)) {
+			arrays.concat(arrays.of(
+				arrays.of(("Access-Control-Allow-Origin", @if(every, "*", site))),
+				@if(credentials, arrays.of(("Access-Control-Allow-Credentials", "true")), arrays.of()),
+			))
+		}
+		 & (_) { arrays.of() }
+	}
+	varies = @if(every, arrays.of[(String, String)](), arrays.of(("Vary", "Origin")))
+	preflight = (request : #Request, origin : String) -> #Response {
+		allowed = given(#Some(origin))
+		asked = header(request, "Access-Control-Request-Headers") |> options.default_value("")
+		rules = arrays.is_empty(allowed) |> (#True()) { arrays.of[(String, String)]() } & (#False()) {
+			named = arrays.is_empty(headers) |> (#True()) { asked } & (#False()) { strings.join(headers, ", ") }
+			arrays.concat(arrays.of(
+				allowed,
+				arrays.of(("Access-Control-Allow-Methods", strings.join(methods, ", "))),
+				@if(named == "", arrays.of(), arrays.of(("Access-Control-Allow-Headers", named))),
+				max_age
+				|> (#Some(length)) { arrays.of(("Access-Control-Max-Age", show(length.milliseconds / 1000))) }
+				 & (#None()) { arrays.of() },
+				@if(arrays.is_empty(headers), arrays.of(("Vary", "Access-Control-Request-Headers")), arrays.of()),
+			))
+		}
+		#Response(status = 204, headers = arrays.concat(arrays.of(rules, varies)), body = "")
+	}
+	(request : #Request) -> #Response {
+		origin = header(request, "Origin")
+		(request.method, origin, header(request, "Access-Control-Request-Method"))
+		|> (("OPTIONS", #Some(site), #Some(_))) { preflight(request, site) }
+		 & (_) {
+			// A response that the handler raises answers as well, so it needs the same headers.
+			response = catch(() { handler(request) }) |> (#Ok(found)) { found } & (#Error(raised : #Response)) { raised }
+			allowed = given(origin)
+			shown = arrays.is_empty(allowed) || arrays.is_empty(exposed)
+				|> (#True()) { arrays.of[(String, String)]() }
+				 & (#False()) { arrays.of(("Access-Control-Expose-Headers", strings.join(exposed, ", "))) }
+			#Response(
+				status  = response.status,
+				headers = arrays.concat(arrays.of(response.headers, allowed, shown, varies)),
+				body    = response.body,
+			)
+		 }
+	}
 }
 
 // The items of a header that is a list, such as 'Accept', in order. Such a header can occur several times.

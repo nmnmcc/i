@@ -320,6 +320,15 @@ only over HTTPS, hidden from the scripts of pages, and not sent with requests of
 `http.without_cookie` makes a browser forget it. The client keeps no cookies, so what it receives for one request is
 never sent with another.
 
+Pages of other sites may call a handler only as far as it allows them (CORS), which `http.cors` does, also for the
+requests with which a browser asks first:
+
+```
+open_to = (handler : http.Handler[()]) -> http.Handler[()] {
+	http.cors(handler, arrays.of("https://app.example.com"), credentials = #True())
+}
+```
+
 ```
 signed_in = (request : #Request) -> #Response {
 	http.cookie(request, "visitor")

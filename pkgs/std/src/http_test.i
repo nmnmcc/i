@@ -12,6 +12,7 @@
 	std/http,
 	(#None, #Some, Option) = std/options,
 	std/schema,
+	std/strings,
 	std/testing,
 	std/time,
 )
@@ -38,6 +39,7 @@
 	an_event_cannot_have_another_field,
 	cookies_are_read_from_a_request,
 	a_response_sets_cookies,
+	other_sites_are_allowed_as_cors_says,
 )
 
 get = (url : String) -> http.#Request { http.request("GET", url) }
@@ -321,5 +323,55 @@ a_response_sets_cookies = () {
 	testing.equal(
 		testing.panics(() { http.with_cookie(http.empty(), "__Host-id", "1", path = "/a") }),
 		"http: a cookie '__Host-id' has the prefix '__Host-', so it must be 'secure', with the path '/' and no domain.",
+	)
+}
+
+other_sites_are_allowed_as_cors_says = () {
+	handler = http.cors(
+		(request) {
+			http.path(request) == "/missing" |> (#True()) { raise(http.empty(404)) } & (#False()) { http.text("hi") }
+		},
+		arrays.of("https://app.example.com"),
+		exposed = arrays.of("X-Total"),
+		max_age = #Some(time.minutes(10)),
+	)
+	// The headers of CORS in an answer to a request from a site.
+	answered = (method : String, path : String, origin : String, asks : Array[(String, String)]) {
+		request = arrays.fold(asks, http.with_header(http.request(method, "http://a" <> path), "Origin", origin), (
+			found : http.#Request,
+			(name : String, value : String),
+		) { http.with_header(found, name, value) })
+		response = handler(request)
+		(response.status, arrays.filter(response.headers, ((name, _)) { name == "Vary" || strings.starts_with(name, "Access-") }))
+	}
+	asking = arrays.of(("Access-Control-Request-Method", "PUT"), ("Access-Control-Request-Headers", "x-token"))
+	testing.equal(
+		answered("OPTIONS", "/", "https://app.example.com", asking),
+		(204, arrays.of(
+			("Access-Control-Allow-Origin", "https://app.example.com"),
+			("Access-Control-Allow-Methods", "GET, HEAD, PUT, PATCH, POST, DELETE"),
+			("Access-Control-Allow-Headers", "x-token"),
+			("Access-Control-Max-Age", "600"),
+			("Vary", "Access-Control-Request-Headers"),
+			("Vary", "Origin"),
+		)),
+	)
+	testing.equal(answered("OPTIONS", "/", "https://evil.example.com", asking), (204, arrays.of(("Vary", "Origin"))))
+	allowed = arrays.of(
+		("Access-Control-Allow-Origin", "https://app.example.com"),
+		("Access-Control-Expose-Headers", "X-Total"),
+		("Vary", "Origin"),
+	)
+	testing.equal(answered("GET", "/", "https://app.example.com", arrays.of()), (200, allowed))
+	testing.equal(answered("GET", "/missing", "https://app.example.com", arrays.of()), (404, allowed))
+	testing.equal(answered("GET", "/", "https://evil.example.com", arrays.of()), (200, arrays.of(("Vary", "Origin"))))
+	open = http.cors((_) { http.text("") }, arrays.of("*"))
+	testing.equal(
+		open(http.with_header(http.request("GET", "http://a/"), "Origin", "null")).headers,
+		arrays.concat(arrays.of(http.text("").headers, arrays.of(("Access-Control-Allow-Origin", "*")))),
+	)
+	testing.equal(
+		testing.panics(() { http.cors((_) { http.text("") }, arrays.of("*"), credentials = #True()) }),
+		"http.cors: credentials cannot be allowed for every site.",
 	)
 }
