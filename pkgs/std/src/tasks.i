@@ -21,7 +21,7 @@
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	(#Scope) = std/scopes,
-	std/time,
+	time = std/time/time,
 )
 
 (
