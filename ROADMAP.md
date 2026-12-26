@@ -91,41 +91,35 @@ errors of such a change after 0.4 s, because it analyzes only what has changed.
 
 Packages come before the libraries, so that a new library need not be a part of the toolchain.
 
-### 3. The paths that every program takes
-
-- Reading an object of JSON takes 4 to 5 times as long as an array of the same values, because it becomes a map. Every
-  request of a server and every row of a database does this.
-- Reading long lines from standard input takes 7 times as long as in CPython, and `arrays.sort` 3 times.
-
-### 4. Decimal numbers
+### 3. Decimal numbers
 
 `Float` is binary and holds 0.1 only nearly, so money cannot be computed with it. A `numeric` column of PostgreSQL, or a
 `decimal` column of MySQL, is read as a text, or as a `Float` that loses digits without saying so. `std` gets a decimal
 type with a schema, which the drivers read and write.
 
-### 5. The computer around a program
+### 4. The computer around a program
 
 `std/commands` runs other programs, with streams for their input and output, and ends them with the scope that started
 them. `#Files` gets what it lacks: reading line by line, copying, renaming, what is known of a file, temporary files,
 removing a directory with its contents, and news of changes.
 
-### 6. The command line, described once
+### 5. The command line, described once
 
 A schema describes the arguments of a program as it describes the body of a request. From it follow the parser, the help,
 the messages about what is wrong, and the completions of the shell.
 
-### 7. Who is asking
+### 6. Who is asking
 
 Hashes for passwords in `std/hashes`, cookies, sessions, signed tokens (JOSE), and the headers with which a server lets
 the pages of other sites call it. A procedure says what it needs to know of its caller, and every protocol above carries
 that.
 
-### 8. What a program is doing
+### 7. What a program is doing
 
 Spans and measurements beside the messages of `#Log`, which follow a call from one program to the next and leave in the
 format of OpenTelemetry.
 
-### 9. Work that outlives a program
+### 8. Work that outlives a program
 
 A cache with a limit of size and time, queues that a database keeps, times at which to do something (cron), and steps
 that go on where they stopped when the program starts again.
@@ -188,6 +182,10 @@ i has to be fast enough, not the fastest.
   because the clock is waited for by a task, which has to be cancelled.
 - A schema reads JSON, so a row of a database becomes JSON before it becomes a value of the program: the ORM takes 1.1 µs
   longer than `sql.rows` for each row of five columns, of which reading a time takes 0.2 µs.
+- A JSON object takes 3 times as long to read as an array of the same values, because it becomes a map, whose members
+  each cost a node.
+- Reading long lines from standard input takes 5 times as long as in CPython, and sorting strings twice as long: .NET
+  keeps two bytes for each character, where CPython keeps one for ASCII.
 - A program that starts very many small tasks spends most of its time in garbage collection: with 64 MB for the youngest
   generation (`DOTNET_GCgen0size=0x4000000`), 100,000 tasks in a tree take 135 ns each instead of 504.
 - A task that is started in a scope and joined takes 1 µs, about four times as long as one of `tasks.map`: its handle
