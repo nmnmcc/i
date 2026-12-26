@@ -7,6 +7,7 @@
 	(not) = std/core,
 	std/encoding,
 	std/hashes,
+	std/strings,
 	std/testing,
 )
 
@@ -14,6 +15,8 @@
 	digests_are_those_of_the_standard,
 	keyed_digests_are_those_of_the_standard,
 	only_equal_digests_are_the_same,
+	a_password_is_verified_against_its_hash,
+	password_hashes_are_those_of_pbkdf2,
 )
 
 // The examples of FIPS 180-4.
@@ -47,4 +50,31 @@ only_equal_digests_are_the_same = () {
 	testing.check(hashes.same(digest, hashes.sha256("abc")), "They are digests of the same text.")
 	testing.check(not(hashes.same(digest, hashes.sha256("abd"))), "They are digests of different texts.")
 	testing.check(not(hashes.same(digest, bytes.of_array(arrays.of(1, 2)))), "A part is not the whole.")
+}
+
+a_password_is_verified_against_its_hash = () {
+	first = hashes.hash_password("correct horse", iterations = 1000)
+	second = hashes.hash_password("correct horse", iterations = 1000)
+	testing.check(not(first == second), "Each hash has a salt of its own.")
+	testing.check(hashes.verify_password("correct horse", first), "The password is verified.")
+	testing.check(not(hashes.verify_password("correct horse ", first)), "Another password is not.")
+	testing.check(strings.starts_with(hashes.hash_password(""), "$pbkdf2-sha256$i=600000$"), "OWASP asks for 600,000.")
+}
+
+// The test vectors of PBKDF2 with HMAC-SHA-256, for the password "password" and the salt "salt".
+password_hashes_are_those_of_pbkdf2 = () {
+	testing.check(hashes.verify_password("password", "$pbkdf2-sha256$i=1$c2FsdA$Eg+2z/z4syxD5yJSVsT4N6hlSMkszDVICAWYfLcL4Xs"), "One iteration.")
+	testing.check(
+		hashes.verify_password("password", "$pbkdf2-sha256$i=4096$c2FsdA$xeR41ZKIyEGqUw22hFxMjZYok6ABzk4RpJY4c6qYE0o"),
+		"4096 iterations.",
+	)
+	testing.each(
+		arrays.of(
+			"",
+			"$pbkdf2-sha256$i=0$c2FsdA$Eg+2z/z4syxD5yJSVsT4N6hlSMkszDVICAWYfLcL4Xs",
+			"$pbkdf2-sha1$i=1$c2FsdA$Eg+2z/z4syxD5yJSVsT4N6hlSMkszDVICAWYfLcL4Xs",
+			"$pbkdf2-sha256$i=1$c2FsdA$",
+		),
+		(stored) { testing.check(not(hashes.verify_password("password", stored)), "Nothing else is verified.") },
+	)
 }

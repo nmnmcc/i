@@ -864,7 +864,7 @@ the statements that all of them have to answer in the same way.
 | [`regex`](src/regex.i) | regular expressions | `regex.find` |
 | [`time`](src/time.i) | instants, durations, the calendar, and time zones | `time.parse`, `time.schema` |
 | [`encoding`](src/encoding.i) | Base64, hexadecimal, percent-encoding, HTML, UTF-8, gzip | `encoding.to_base64` |
-| [`hashes`](src/hashes.i) | digests, with and without a key | `hashes.sha256` |
+| [`hashes`](src/hashes.i) | digests, with and without a key, and hashes of passwords | `hashes.sha256`, `hashes.hash_password` |
 | [`paths`](src/paths.i) | paths of files, as text | `paths.join` |
 | [`tasks`](src/tasks.i) | functions that run at the same time, with cancellation | `tasks.map` |
 | [`queues`](src/queues.i) | bounded queues between tasks, and a choice between several | `queues.bounded`, `queues.select` |

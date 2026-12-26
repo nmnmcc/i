@@ -102,8 +102,7 @@ Packages come before the libraries, so that a new library need not be a part of 
 
 ### 3. Who is asking
 
-Hashes for passwords in `std/hashes`, cookies, sessions, signed tokens (JOSE), and the headers with which a server lets
-the pages of other sites call it. A procedure says what it needs to know of its caller, and every protocol above carries
+Cookies, sessions, signed tokens (JOSE), and the headers with which a server lets the pages of other sites call it. A procedure says what it needs to know of its caller, and every protocol above carries
 that.
 
 ### 4. What a program is doing
