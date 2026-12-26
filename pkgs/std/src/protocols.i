@@ -9,6 +9,9 @@
 //             http.fixed(api.router(handlers), () { body(api.client("http://test")) })
 //         })
 //     }
+//
+// 'verify_callers' is the same for what a protocol carries about who calls. The calls of the '#Remote' send the token
+// that the argument is given, such as with 'http.authorized'.
 
 (
 	std/arrays,
@@ -19,7 +22,7 @@
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	std/queues,
-	(#Remote) = std/rpc,
+	(#Caller, #Remote) = std/rpc,
 	std/schema,
 	std/scopes,
 	std/tasks,
@@ -28,6 +31,7 @@
 
 (
 	verify,
+	verify_callers,
 )
 
 // Handlers that need nothing.
@@ -285,5 +289,49 @@ a_subscriber_can_leave = (provide : Provide) -> () {
 		})
 		testing.equal(stopped, #Enough(last = 3))
 		testing.equal(left.take(), #Some("cleaned up"))
+	})
+}
+
+// ---- Callers ----
+
+#Unknown = ()
+
+verify_callers = [N](with : (Array[rpc.#Handler[(#Caller)]], String, (#Remote) -> ()) <- (..N) -> ()) -> () {
+	provide = bound((given : (Array[rpc.#Handler[(#Caller)]], String, (#Remote) -> ())) { with(given.0, given.1, given.2) })
+	unknown = rpc.errors(@schema.of[#Unknown](), status = 401)
+	authenticate = () -> String {
+		rpc.token()
+		|> (#Some("sesame")) { "Ada" }
+		 & (_) { failures.raise(#Unknown()) }
+	}
+	whoami = rpc.query("whoami", schema.nothing, schema.string, unknown, authenticated = #True())
+	names = rpc.subscription("names", schema.int, schema.string, unknown, authenticated = #True())
+	hello = rpc.query("hello", schema.nothing, schema.string)
+	handlers = arrays.of(
+		rpc.handle_authenticated(whoami, authenticate, (_, name) { name }),
+		rpc.publish_authenticated(names, authenticate, (count, name, send) {
+			arrays.each(arrays.range(0, count), (_) { send(name) })
+		}),
+		rpc.handle(hello, (_) { "hello" }),
+	)
+	as = (token : String, body : (#Remote) -> ()) { provide((handlers, token, body)) }
+	heard = () <- (_ : #Remote) -> Array[String] {
+		seen = queues.unbounded[String]()
+		rpc.subscribe(names, 2, seen.offer)
+		seen.close()
+		queues.drain(seen)
+	}
+	testing.step("a caller is known by the token", () {
+		as("sesame", bound((remote : #Remote) {
+			testing.equal(rpc.call(whoami, ()) <- (remote), "Ada")
+			testing.equal(heard() <- (remote), arrays.of("Ada", "Ada"))
+		}))
+	})
+	testing.step("another caller is refused", () {
+		as("guess", bound((remote : #Remote) {
+			testing.equal(testing.raises(() { rpc.call(whoami, ()) }) <- (remote), #Unknown())
+			testing.equal(testing.raises(() { heard() }) <- (remote), #Unknown())
+			testing.equal(rpc.call(hello, ()) <- (remote), "hello")
+		}))
 	})
 }

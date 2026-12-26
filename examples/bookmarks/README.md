@@ -13,9 +13,11 @@ this computer, calls every procedure, and prints what the server logged.
   time, so it decides and writes in one step with `states.modify`.
 - **Signing in.** The owner signs in with a password, of which the server keeps only the hash of `hashes.hash_password`,
   and gets a token that [`jose`](../../pkgs/jose) signs and verifies.
-- **Middleware without features for it.** [`middleware`](src/middleware.i) has functions from a handler to a handler.
-  One of them reads the token of a request and provides the service `#Visitor`, which the handlers that change something
-  need. The [client](src/client.i) adds its token with an `#Http` of its own around another.
+- **A procedure that says it needs a caller.** `add_bookmark` and `remove_bookmark` are `authenticated`, so the server
+  has to answer them with a function that finds out who calls, `owner` in [`service`](src/service.i), whatever the
+  protocol. The [client](src/client.i) sends its token with `http.authorized`.
+- **Middleware without features for it.** [`middleware`](src/middleware.i) is a function from a handler to a handler
+  that logs each request.
 
 ## Modules
 
@@ -24,7 +26,7 @@ this computer, calls every procedure, and prints what the server logged.
 | [`main`](src/main.i) | starts the service and visits it, or serves until interrupted |
 | [`contract`](src/contract.i) | the data, the procedures with their errors, and the endpoints |
 | [`service`](src/service.i) | what answers each procedure |
-| [`middleware`](src/middleware.i) | logging of each request, and who sends it |
+| [`middleware`](src/middleware.i) | logging of each request |
 | [`tokens`](src/tokens.i) | the tokens of those who have signed in |
 | [`client`](src/client.i) | the calls and their results |
 

@@ -24,6 +24,7 @@
 
 (
 	http_carries_every_call,
+	http_and_web_sockets_carry_who_calls,
 	a_channel_carries_every_call,
 	a_web_socket_carries_every_call,
 	a_web_socket_over_a_network_carries_every_call,
@@ -55,6 +56,19 @@ http_carries_every_call = () {
 	protocols.verify((handlers, body) { http.fixed(json_rpc.handler(handlers), () { body(json_rpc.client(address)) }) })
 }
 
+http_and_web_sockets_carry_who_calls = () {
+	protocols.verify_callers((handlers, token, body) {
+		http.fixed(json_rpc.handler(handlers), () <- (client : http.#Http) {
+			body(json_rpc.client(address)) <- (http.authorized(client, token))
+		})
+	})
+	protocols.verify_callers((handlers, token, body) {
+		http.fixed(json_rpc.websocket(handlers), () <- (client : http.#Http) {
+			over_web_socket(address, body) <- (http.authorized(client, token))
+		})
+	})
+}
+
 a_channel_carries_every_call = () {
 	protocols.verify((handlers, body) {
 		joined(handlers, (channel) { json_rpc.connect(channel, () <- (remote : rpc.#Remote) { body(remote) }) })
@@ -69,14 +83,14 @@ over_web_socket = (address : String, body : (rpc.#Remote) -> ()) {
 
 a_web_socket_carries_every_call = () {
 	protocols.verify((handlers, body) {
-		http.fixed((_) { json_rpc.websocket(handlers) }, () { over_web_socket(address, body) })
+		http.fixed(json_rpc.websocket(handlers), () { over_web_socket(address, body) })
 	})
 }
 
 a_web_socket_over_a_network_carries_every_call = () {
 	protocols.verify((handlers, body) {
 		testing.real(() {
-			server.serve((_) { json_rpc.websocket(handlers) }, (address) { http.online(() { over_web_socket(address, body) }) })
+			server.serve(json_rpc.websocket(handlers), (address) { http.online(() { over_web_socket(address, body) }) })
 		})
 	})
 }

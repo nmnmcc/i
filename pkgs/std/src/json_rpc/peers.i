@@ -47,7 +47,7 @@
 	lines,
 	pair,
 	#Dialect(..),
-	#Caller(..),
+	#Peer(..),
 	converse,
 	posted,
 	streamed,
@@ -208,7 +208,7 @@ pair = () -> (#Channel, #Channel, () -> ()) {
 // What calls the methods of the other side. 'request' passes the notifications that belong to the call to its last
 // argument, and returns the answer, or '#None' if the channel was closed before it came. The parameters can have the id
 // of the call. If the task is cancelled, or the last argument raises a failure, the other side hears that the call is.
-#Caller = (request = (String, (Int) -> Option[Json], (#Call) -> ()) -> Option[Json])
+#Peer = (request = (String, (Int) -> Option[Json], (#Call) -> ()) -> Option[Json])
 
 // Exchanges messages over a channel. 'answer' answers a call, and can send notifications before it returns. At most
 // 'concurrency' calls run at the same time; while there are as many, no message is read.
@@ -220,10 +220,10 @@ converse = [A, N, M](
 	answer      : (#Call, (String, Json) -> ()) <- (..N) -> Option[Json],
 	channel     : #Channel,
 	concurrency : Int,
-	body        : (#Caller, () -> (), () -> ()) <- (..M) -> A,
+	body        : (#Peer, () -> (), () -> ()) <- (..M) -> A,
 ) -> A {
 	send = (message : Json) { channel.send(json.stringify(message)) }
-	asking(dialect, send, (caller : #Caller, settle : (Json, #Call | #Answer) -> (), lose : () -> ()) -> A {
+	asking(dialect, send, (peer : #Peer, settle : (Json, #Call | #Answer) -> (), lose : () -> ()) -> A {
 		answering(dialect, answer, concurrency, send, settle, (accept : (Json) -> (), finish : () -> ()) -> A {
 			read_all = () -> () {
 				channel.receive()
@@ -233,7 +233,7 @@ converse = [A, N, M](
 					read_all()
 				 }
 			}
-			body(caller, read_all, finish)
+			body(peer, read_all, finish)
 		})
 	})
 }
@@ -246,7 +246,7 @@ Asking = (next = Int, waiting = #Map[Int, #Queue[#Call | #Answer]], closed = Boo
 asking = [A, N](
 	dialect : #Dialect,
 	send    : (Json) -> (),
-	body    : (#Caller, (Json, #Call | #Answer) -> (), () -> ()) <- (..N) -> A,
+	body    : (#Peer, (Json, #Call | #Answer) -> (), () -> ()) <- (..N) -> A,
 ) -> A {
 	start : Asking = (next = 1, waiting = maps.empty(), closed = #False())
 	states.cell(start, (state : () -> Asking, _ : (Asking) -> (), change : ((Asking) -> Asking) -> Asking) -> A {
@@ -292,7 +292,7 @@ asking = [A, N](
 			after = change((now : Asking) -> Asking { (next = now.next, waiting = now.waiting, closed = #True()) })
 			arrays.each(maps.values(after.waiting), (arrived : #Queue[#Call | #Answer]) { arrived.close() })
 		}
-		body(#Caller(request = request), settle, lose)
+		body(#Peer(request = request), settle, lose)
 	})
 }
 

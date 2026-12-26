@@ -29,8 +29,10 @@
 // names. A request that the schema does not accept is answered with 400 and the issues, as RFC 9457 writes problems, and
 // a body that is not of the type 'application/json' with 415.
 //
-// What a procedure does not cover, such as credentials, is what services and functions are for. The function around a
-// router looks at the request and provides a service, and a client that adds a header is given an '#Http' of its own.
+// The handlers of procedures that are 'authenticated' find out who calls from the headers of the request, which they
+// receive as 'rpc.#Caller', and a client sends a token with every request with 'http.authorized'. The OpenAPI document
+// says which operations need it. What a procedure does not cover, such as cookies, is what services and functions are
+// for: the function around a router looks at the request and provides a service.
 
 (
 	std/arrays,
@@ -42,7 +44,7 @@
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
-	(#About, #Failed, #Handler, #Procedure, #Remote, RpcError) = std/rpc,
+	(#About, #Caller, #Failed, #Handler, #Procedure, #Remote, RpcError) = std/rpc,
 	data = std/schema,
 	(cell) = std/states,
 	std/strings,
@@ -252,12 +254,12 @@ elements = (shape : data.Shape) -> Option[(Int) -> data.Shape] {
 // 'HEAD' as well. The program stops if two endpoints answer the same request and neither is more specific, or if an
 // endpoint has no handler.
 router = [N](
-	handlers  : Array[#Handler[(..N)]],
+	handlers  : Array[#Handler[(..N, #Caller)]],
 	endpoints : Array[#Endpoint] = arrays.of(),
 ) -> http.Handler[(..N)] {
 	routes = routes_of(handlers, endpoints)
-	arrays.each_indexed(routes, (index : Int, one : #Route[(..N)]) {
-		arrays.each(arrays.skip(routes, index + 1), (other : #Route[(..N)]) {
+	arrays.each_indexed(routes, (index : Int, one : #Route[(..N, #Caller)]) {
+		arrays.each(arrays.skip(routes, index + 1), (other : #Route[(..N, #Caller)]) {
 			@if(
 				one.endpoint.method == other.endpoint.method && conflict(one.endpoint.path, other.endpoint.path),
 				panic("api: '" <> spelled(one.endpoint) <> "' and '" <> spelled(other.endpoint) <> "' answer the same request, and neither is more specific."),
@@ -265,12 +267,12 @@ router = [N](
 			)
 		})
 	})
-	tree = arrays.fold(routes, no_routes(), (node : #Node[(..N)], route : #Route[(..N)]) -> #Node[(..N)] {
+	tree = arrays.fold(routes, no_routes(), (node : #Node[(..N, #Caller)], route : #Route[(..N, #Caller)]) -> #Node[(..N, #Caller)] {
 		with_route(node, route, 0)
 	})
 	(message : #Request) -> #Response {
 		segments = http.segments(message)
-		dispatch(matching(tree, segments, 0), message, segments)
+		dispatch(matching(tree, segments, 0), message, segments) <- (#Caller(headers = message.headers))
 	}
 }
 
@@ -606,7 +608,7 @@ path_text = (written : #Map[String, Json], name : String) -> String {
 described = [N](
 	title     : String,
 	version   : String,
-	handlers  : Array[#Handler[(..N)]],
+	handlers  : Array[#Handler[(..N, #Caller)]],
 	endpoints : Array[#Endpoint] = arrays.of(),
 ) -> http.Handler[(..N)] {
 	document = openapi(title, version, handlers, endpoints)
@@ -640,11 +642,20 @@ openapi = [N](
 		},
 	)
 	streams = arrays.exists(listed, (endpoint : #Endpoint) -> Bool { endpoint.about.kind == "subscription" })
+	authenticated = arrays.exists(listed, (endpoint : #Endpoint) -> Bool { endpoint.about.authenticated })
+	components = arrays.concat(arrays.of(
+		arrays.of(("schemas", definitions)),
+		@if(
+			authenticated,
+			arrays.of(("securitySchemes", json.object(bearer = json.object(type = "http", scheme = "bearer")))),
+			arrays.of(),
+		),
+	))
 	json.object(
 		openapi    = @if(streams, "3.2.0", "3.1.0"),
 		info       = json.object(title = title, version = version),
 		paths      = paths,
-		components = json.object(schemas = definitions),
+		components = maps.of_array(components),
 	)
 }
 
@@ -720,6 +731,7 @@ operation = (endpoint : #Endpoint, schemas : Array[Json]) -> Json {
 		arrays.of(("operationId", about.name), ("responses", responses)),
 		@if(about.summary == "", arrays.of(), arrays.of(("summary", about.summary))),
 		@if(arrays.is_empty(listed), arrays.of(), arrays.of(("parameters", parameters))),
+		@if(about.authenticated, arrays.of(("security", arrays.of(json.object(bearer = arrays.of[String]())))), arrays.of()),
 		endpoint.body
 		|> (#None()) { arrays.of() }
 		 & (#Some(_)) {

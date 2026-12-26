@@ -26,6 +26,7 @@
 (
 	http_carries_every_call,
 	a_websocket_carries_every_call,
+	graphql_carries_who_calls,
 	values_are_read_as_they_are_written,
 	what_is_no_document_says_where,
 	the_types_follow_from_the_schemas,
@@ -58,6 +59,18 @@ http_carries_every_call = () {
 a_websocket_carries_every_call = () {
 	protocols.verify((handlers, body) {
 		http.fixed(graphql.handler(handlers), () { graphql.connect(address, () <- (remote : rpc.#Remote) { body(remote) }) })
+	})
+}
+
+// A browser cannot set the headers of a WebSocket, so it sends the token in the message with which it begins.
+graphql_carries_who_calls = () {
+	protocols.verify_callers((handlers, token, body) {
+		http.fixed(graphql.handler(handlers), () <- (client : http.#Http) { body(graphql.client(address)) <- (http.authorized(client, token)) })
+	})
+	protocols.verify_callers((handlers, token, body) {
+		http.fixed(graphql.handler(handlers), () {
+			graphql.connect(address, () <- (remote : rpc.#Remote) { body(remote) }, payload = json.object(("Authorization", "Bearer " <> token)))
+		})
 	})
 }
 

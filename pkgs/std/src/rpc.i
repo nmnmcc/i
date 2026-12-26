@@ -25,8 +25,13 @@
 //     rpc.call(find_book, (id = 7))                             // a '#Book', or '#NoSuchBook' is raised
 //     rpc.subscribe(new_books, (), (book) { print(book.title) })
 //
-// Who calls, and what else a request says, is not a part of a procedure. A handler that has to know it needs a service,
-// which the program provides around the handler of the protocol.
+// A procedure can say that it needs an authenticated caller. What answers it then has to authenticate the caller first,
+// from what the request says besides its input, which every protocol gives to the handlers as the service '#Caller':
+//
+//     add_book = rpc.mutation("add_book", title, book, refused, authenticated = #True())
+//
+//     member = () <- (_ : #Caller, _ : #Fail[#Unauthorized]) -> #Member { find(rpc.token()) }
+//     rpc.handle_authenticated(add_book, member, (given, caller) { save(given.title, caller) })
 
 (
 	std/arrays,
@@ -38,6 +43,7 @@
 	(#Error, #Ok, Result) = std/results,
 	data = std/schema,
 	(cell) = std/states,
+	std/strings,
 )
 
 (
@@ -53,8 +59,13 @@
 	#Handler(..),
 	#Failed(..),
 	handle,
+	handle_authenticated,
 	publish,
+	publish_authenticated,
 	by_name,
+	#Caller(..),
+	header,
+	token,
 	#Remote(..),
 	RpcError,
 	#Unreachable(..),
@@ -73,12 +84,13 @@ Kind = "query" | "mutation" | "subscription"
 // What every procedure has, whatever the types of its data: what a protocol and a document need. 'errors' has the shape
 // of the errors with each status.
 #About = (
-	name    = String,
-	kind    = Kind,
-	summary = String,
-	input   = data.Shape,
-	output  = data.Shape,
-	errors  = Array[(Int, data.Shape)],
+	name          = String,
+	kind          = Kind,
+	summary       = String,
+	input         = data.Shape,
+	output        = data.Shape,
+	errors        = Array[(Int, data.Shape)],
+	authenticated = Bool,
 )
 
 // What can go wrong: how errors are written, and the status of each by the name of its case. A case that is not listed
@@ -109,15 +121,16 @@ errors = [E](
 no_errors = [E]() -> #Errors[E] { #Errors[E](schema = #None(), statuses = arrays.of(), status = 422) }
 
 query = [I, O, E](
-	name    : String,
-	input   : data.#Schema[I],
-	output  : data.#Schema[O],
-	errors  : #Errors[E] = no_errors[E](),
-	summary : String = "",
+	name          : String,
+	input         : data.#Schema[I],
+	output        : data.#Schema[O],
+	errors        : #Errors[E] = no_errors[E](),
+	summary       : String = "",
+	authenticated : Bool = #False(),
 ) -> #Procedure[I, O, E, "query"] {
 	#Procedure(
 		kind   = "query",
-		about  = about("query", name, input, output, errors, summary),
+		about  = about("query", name, input, output, errors, summary, authenticated),
 		input  = input,
 		output = output,
 		errors = errors,
@@ -125,15 +138,16 @@ query = [I, O, E](
 }
 
 mutation = [I, O, E](
-	name    : String,
-	input   : data.#Schema[I],
-	output  : data.#Schema[O],
-	errors  : #Errors[E] = no_errors[E](),
-	summary : String = "",
+	name          : String,
+	input         : data.#Schema[I],
+	output        : data.#Schema[O],
+	errors        : #Errors[E] = no_errors[E](),
+	summary       : String = "",
+	authenticated : Bool = #False(),
 ) -> #Procedure[I, O, E, "mutation"] {
 	#Procedure(
 		kind   = "mutation",
-		about  = about("mutation", name, input, output, errors, summary),
+		about  = about("mutation", name, input, output, errors, summary, authenticated),
 		input  = input,
 		output = output,
 		errors = errors,
@@ -142,15 +156,16 @@ mutation = [I, O, E](
 
 // 'output' is the schema of one item.
 subscription = [I, O, E](
-	name    : String,
-	input   : data.#Schema[I],
-	output  : data.#Schema[O],
-	errors  : #Errors[E] = no_errors[E](),
-	summary : String = "",
+	name          : String,
+	input         : data.#Schema[I],
+	output        : data.#Schema[O],
+	errors        : #Errors[E] = no_errors[E](),
+	summary       : String = "",
+	authenticated : Bool = #False(),
 ) -> #Procedure[I, O, E, "subscription"] {
 	#Procedure(
 		kind   = "subscription",
-		about  = about("subscription", name, input, output, errors, summary),
+		about  = about("subscription", name, input, output, errors, summary, authenticated),
 		input  = input,
 		output = output,
 		errors = errors,
@@ -158,20 +173,22 @@ subscription = [I, O, E](
 }
 
 about = [I, O, E](
-	kind    : Kind,
-	name    : String,
-	input   : data.#Schema[I],
-	output  : data.#Schema[O],
-	errors  : #Errors[E],
-	summary : String,
+	kind          : Kind,
+	name          : String,
+	input         : data.#Schema[I],
+	output        : data.#Schema[O],
+	errors        : #Errors[E],
+	summary       : String,
+	authenticated : Bool,
 ) -> #About {
 	#About(
-		name    = name,
-		kind    = kind,
-		summary = summary,
-		input   = input.shape,
-		output  = output.shape,
-		errors  = by_status(errors),
+		name          = name,
+		kind          = kind,
+		summary       = summary,
+		input         = input.shape,
+		output        = output.shape,
+		errors        = by_status(errors),
+		authenticated = authenticated,
 	)
 }
 
@@ -226,11 +243,68 @@ case_name = (written : Json, shape : data.Shape) -> String {
 	accept = (Json) <- (#Fail[data.#Invalid]) -> { ((Json) -> ()) <- (..N, #Fail[#Failed]) -> () },
 )
 
-// Answers a query or a mutation with what 'serve' returns or raises.
+// Answers a query or a mutation with what 'serve' returns or raises. A procedure that is 'authenticated' is answered
+// with 'handle_authenticated'.
 handle = [I, O, E, N](
 	procedure : #Procedure[I, O, E, "query" | "mutation"],
 	serve     : (I) <- (..N, #Fail[E]) -> O,
 ) -> #Handler[(..N)] {
+	expect_authenticated(procedure.about, #False())
+	answering(procedure, serve)
+}
+
+// Answers a query or a mutation that is 'authenticated'. 'authenticate' finds out who calls, usually from the service
+// '#Caller', and raises an error of the procedure where it may not; 'serve' then receives its result with the input.
+handle_authenticated = [I, O, E, C, N](
+	procedure    : #Procedure[I, O, E, "query" | "mutation"],
+	authenticate : () <- (..N, #Fail[E]) -> C,
+	serve        : (I, C) <- (..N, #Fail[E]) -> O,
+) -> #Handler[(..N)] {
+	expect_authenticated(procedure.about, #True())
+	answering(procedure, (input : I) -> O {
+		caller = authenticate()
+		serve(input, caller)
+	})
+}
+
+// Answers a subscription with each item that 'serve' passes to its second argument, until it returns or raises. A
+// subscriber that leaves cancels it. A procedure that is 'authenticated' is answered with 'publish_authenticated'.
+publish = [I, O, E, N](
+	procedure : #Procedure[I, O, E, "subscription"],
+	serve     : (I, (O) -> ()) <- (..N, #Fail[E]) -> (),
+) -> #Handler[(..N)] {
+	expect_authenticated(procedure.about, #False())
+	publishing(procedure, serve)
+}
+
+// Answers a subscription that is 'authenticated', as 'publish' does, once 'authenticate' has found out who calls, as
+// in 'handle_authenticated'.
+publish_authenticated = [I, O, E, C, N](
+	procedure    : #Procedure[I, O, E, "subscription"],
+	authenticate : () <- (..N, #Fail[E]) -> C,
+	serve        : (I, C, (O) -> ()) <- (..N, #Fail[E]) -> (),
+) -> #Handler[(..N)] {
+	expect_authenticated(procedure.about, #True())
+	publishing(procedure, (input : I, send : (O) -> ()) {
+		caller = authenticate()
+		serve(input, caller, send)
+	})
+}
+
+// A handler that does not authenticate who calls an 'authenticated' procedure would answer everybody, and one that
+// authenticates who calls another one would refuse callers that the description does not ask anything of.
+expect_authenticated = (about : #About, given : Bool) -> () {
+	(about.authenticated, given)
+	|> ((#True(), #False())) {
+		panic("rpc: '" <> about.name <> "' is authenticated, so it is answered with 'handle_authenticated' or 'publish_authenticated'.")
+	}
+	 & ((#False(), #True())) {
+		panic("rpc: '" <> about.name <> "' is not authenticated, so say 'authenticated = #True()' in its description.")
+	 }
+	 & (_) { () }
+}
+
+answering = [I, O, E, K, N](procedure : #Procedure[I, O, E, K], serve : (I) <- (..N, #Fail[E]) -> O) -> #Handler[(..N)] {
 	#Handler(
 		about = procedure.about,
 		accept = (given : Json) {
@@ -243,12 +317,7 @@ handle = [I, O, E, N](
 	)
 }
 
-// Answers a subscription with each item that 'serve' passes to its second argument, until it returns or raises. A
-// subscriber that leaves cancels it.
-publish = [I, O, E, N](
-	procedure : #Procedure[I, O, E, "subscription"],
-	serve     : (I, (O) -> ()) <- (..N, #Fail[E]) -> (),
-) -> #Handler[(..N)] {
+publishing = [I, O, E, K, N](procedure : #Procedure[I, O, E, K], serve : (I, (O) -> ()) <- (..N, #Fail[E]) -> ()) -> #Handler[(..N)] {
 	#Handler(
 		about = procedure.about,
 		accept = (given : Json) {
@@ -285,6 +354,27 @@ by_name = [N](handlers : Array[#Handler[(..N)]]) -> #Map[String, #Handler[(..N)]
 			maps.insert(found, name, handler),
 		)
 	})
+}
+
+// ---- Who calls ----
+
+// What the request of a call says besides its input. The protocols over HTTP provide it from the headers of the request;
+// where there are none, as on standard input or the command line, the program provides it.
+#Caller = (headers = Array[(String, String)])
+
+// The value of a header of the call, such as one that a proxy adds. The name does not distinguish upper and lower case.
+header = (name : String) <- (caller : #Caller) -> Option[String] {
+	wanted = strings.to_lower(name)
+	arrays.find(caller.headers, (pair : (String, String)) -> Bool { strings.to_lower(pair.0) == wanted })
+	|> (#Some(pair)) { #Some(pair.1) }
+	 & (#None()) { #None() }
+}
+
+// The token with which the caller shows who they are, sent as 'Authorization: Bearer <token>'.
+token = () -> Option[String] {
+	header("Authorization")
+	|> (#Some(value) ? strings.to_lower(strings.take(value, 7)) == "bearer ") { #Some(strings.trim(strings.skip(value, 7))) }
+	 & (_) { #None() }
 }
 
 // ---- The side that calls ----

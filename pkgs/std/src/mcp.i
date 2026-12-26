@@ -34,7 +34,7 @@
 	std/hashes,
 	(#Request, #Response) = std/http,
 	(#Null, Json) = std/json,
-	(#Call, #Caller, #Channel) = std/json_rpc/peers,
+	(#Call, #Channel, #Peer) = std/json_rpc/peers,
 	(#Map) = std/maps,
 	(#Audio, #Blob, #File, #Image, #Link, #Message, #Text, Content, content, message) = std/mcp/contents,
 	std/mcp/mapping,
@@ -44,7 +44,7 @@
 	(#Random) = std/random,
 	std/regex,
 	(#Error, #Ok) = std/results,
-	(#About, #Failed, #Handler, #Procedure) = std/rpc,
+	(#About, #Caller, #Failed, #Handler, #Procedure) = std/rpc,
 	data = std/schema,
 	std/scopes,
 	std/states,
@@ -1121,11 +1121,11 @@ listen = [N](offer : Offer[(..N, #Client)], asking : Asking, changes : #Topic[Ch
 // it comes from this computer, or from one of 'origins', such as "https://example.com": otherwise any page that someone
 // opens could reach a server on their computer.
 handler = [N](
-	server  : #Server[(..N, #Client)],
+	server  : #Server[(..N, #Client, #Caller)],
 	origins : Array[String] = arrays.of(),
 ) <- (clock : #Clock, _ : #Random) -> http.Handler[(..N)] {
 	offer = prepared(server)
-	(request : #Request) -> #Response {
+	respond = (request : #Request) -> #Response {
 		@if(is_trusted(request, origins), (), raise(http.text("Forbidden", status = 403)))
 		value = peers.posted(request)
 		wrong = (id : Json) -> #Response { http.json_response(peers.error(id, -32600, "Invalid Request"), status = 400) }
@@ -1160,6 +1160,7 @@ handler = [N](
 			 }
 		 }
 	}
+	(request : #Request) -> #Response { respond(request) <- (#Caller(headers = request.headers)) }
 }
 
 is_trusted = (request : #Request, origins : Array[String]) -> Bool {
@@ -1248,7 +1249,7 @@ serve = [N](
 				 & (#Error(refused)) { #Some(refused_message(id, refused)) },
 			)
 		}
-		peers.converse(wire.dialect(lasts), answer, channel, concurrency, (_ : #Caller, read : () -> (), finish : () -> ()) {
+		peers.converse(wire.dialect(lasts), answer, channel, concurrency, (_ : #Peer, read : () -> (), finish : () -> ()) {
 			read()
 			finish()
 		})

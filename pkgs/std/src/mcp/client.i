@@ -17,7 +17,7 @@
 	(catch, raise) = std/failures,
 	(#Http) = std/http,
 	(#Null, Json) = std/json,
-	(#Call, #Caller, #Channel) = std/json_rpc/peers,
+	(#Call, #Channel, #Peer) = std/json_rpc/peers,
 	(#Map) = std/maps,
 	(Feature) = std/mcp,
 	(#File, #Message, #Text, Content) = std/mcp/contents,
@@ -136,12 +136,12 @@ over = [A, N](
 	}
 	talk = bound(body)
 	nothing_lasts = (_ : String, _ : Json) -> Bool { #False() }
-	peers.converse(wire.dialect(nothing_lasts), unknown, channel, 64, (caller : #Caller, read : () -> (), _ : () -> ()) -> A {
+	peers.converse(wire.dialect(nothing_lasts), unknown, channel, 64, (peer : #Peer, read : () -> (), _ : () -> ()) -> A {
 		scopes.run(() {
 			_ = tasks.start(read)
 			talk(#Connection(respondent = respondent, send = (sent : Sent) -> Json {
 				params = (id : Int) -> Option[Json] { #Some(introduced(name, version, respondent, sent, id)) }
-				caller.request(sent.method, params, options.default_value(sent.watch, ignored))
+				peer.request(sent.method, params, options.default_value(sent.watch, ignored))
 				|> (#Some(message)) { message }
 				 & (#None()) { raise(rpc.#Unreachable(message = "The connection was closed before the answer to '" <> sent.method <> "' came.")) }
 			}))

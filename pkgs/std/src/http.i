@@ -102,6 +102,7 @@
 	#Event(..),
 	event,
 	map_request,
+	authorized,
 	request,
 	get,
 	post,
@@ -953,6 +954,11 @@ map_request = [N](client : #Http, change : (#Request) <- (..N) -> #Request) -> #
 			client.connect(changed(message), talk)
 		},
 	)
+}
+
+// The client that sends 'token' with every request, as 'Authorization: Bearer <token>', which 'rpc.token' reads.
+authorized = (client : #Http, token : String) -> #Http {
+	map_request(client, (message : #Request) { with_header(message, "Authorization", "Bearer " <> token) })
 }
 
 request = (

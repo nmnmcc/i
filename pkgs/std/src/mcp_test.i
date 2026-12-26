@@ -29,6 +29,7 @@
 (
 	http_carries_every_call,
 	a_channel_carries_every_call,
+	a_tool_knows_who_calls_it,
 	a_server_says_what_it_offers,
 	a_result_has_contents,
 	a_resource_has_an_address,
@@ -52,7 +53,7 @@ address = "http://library/mcp"
 
 // Runs 'body' with a connection over HTTP to a server.
 over_http = [A, N, M](
-	server     : mcp.#Server[(..N, mcp.#Client)],
+	server     : mcp.#Server[(..N, mcp.#Client, rpc.#Caller)],
 	body       : (client.#Connection) <- (..M) -> A,
 	respondent : client.#Respondent = client.nobody,
 ) -> A {
@@ -145,6 +146,27 @@ library = mcp.server(
 	arrays.append(tools, places),
 	instructions = "Ask for one book at a time.",
 )
+
+#Unknown = ()
+
+whoami = rpc.query("whoami", schema.nothing, schema.string, rpc.errors(@schema.of[#Unknown](), status = 401), authenticated = #True())
+
+a_tool_knows_who_calls_it = () {
+	authenticate = () { rpc.token() |> (#Some("sesame")) { "Ada" } & (_) { raise(#Unknown()) } }
+	server = mcp.server("test", "1", arrays.of(rpc.handle_authenticated(whoami, authenticate, (_, name) { name })))
+	asked = (token : String) {
+		http.fixed(mcp.handler(server), () <- (network : http.#Http) {
+			said = () <- (_ : http.#Http) {
+				connection = client.connect(address, "test", "1.0.0")
+				result = client.call(connection, tool_of(connection, "whoami"), json.object())
+				(result.failed, result.contents)
+			}
+			said() <- (http.authorized(network, token))
+		})
+	}
+	testing.equal(asked("sesame"), (#False(), arrays.of(mcp.#Text(text = "Ada"))))
+	testing.equal(asked("guess").0, #True())
+}
 
 a_server_says_what_it_offers = () {
 	lists = arrays.of("server/discover", "tools/list", "resources/list", "resources/templates/list", "prompts/list")

@@ -65,9 +65,17 @@ list_bookmarks = rpc.query(
 
 find_bookmark = rpc.query("find_bookmark", numbered, bookmark, missing, summary = "One bookmark")
 
-add_bookmark = rpc.mutation("add_bookmark", draft, bookmark, refused, summary = "Saves a bookmark")
+// Only the owner may change something, so these two need to know who calls.
+add_bookmark = rpc.mutation("add_bookmark", draft, bookmark, refused, summary = "Saves a bookmark", authenticated = #True())
 
-remove_bookmark = rpc.mutation("remove_bookmark", numbered, schema.nothing, not_removed, summary = "Removes a bookmark")
+remove_bookmark = rpc.mutation(
+	"remove_bookmark",
+	numbered,
+	schema.nothing,
+	not_removed,
+	summary       = "Removes a bookmark",
+	authenticated = #True(),
+)
 
 endpoints = arrays.of(
 	api.post("/session", sign_in),

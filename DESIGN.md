@@ -102,6 +102,12 @@ second description, and a `main` whose parameters are the options, which would n
 another service would otherwise send the cookies that it has received for one user with the requests of another. Decided
 against: the cookie container of .NET, which all requests of a program share.
 
+**A procedure says that it needs an authenticated caller, and what answers it has to find out who calls.** The
+protocols over HTTP give the handlers the headers of the request as `#Caller`; on standard input and the command line,
+where there are none, the program provides it. A server cannot answer such a procedure with `handle`, so that a missing
+check cannot open it, and the OpenAPI document lists what needs a token. As with the middleware of Effect, the contract
+says it and the server implements it. Decided against: authentication that each protocol does differently.
+
 **Signed tokens are the package `jose`,** on the library that Microsoft maintains for them, because the standard library
 depends on no package of NuGet and the checks of tokens are easy to get wrong. The key decides the algorithm, so that a
 token cannot choose one, and the time is that of `#Clock`. Decided against: our own signatures and checks on the

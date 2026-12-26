@@ -6,7 +6,7 @@
 (
 	(visit) = bookmarks/client,
 	(endpoints) = bookmarks/contract,
-	(identified, logged) = bookmarks/middleware,
+	(logged) = bookmarks/middleware,
 	(handlers) = bookmarks/service,
 	jose/jose,
 	std/hashes,
@@ -18,9 +18,7 @@ password = "open sesame"
 // tokens with a key of its own, so they are valid until it stops.
 application = () {
 	key = jose.secret(random.bytes(32))
-	api.described("Bookmarks", "1.0", handlers(hashes.hash_password(password), key), endpoints)
-	|> identified(key)
-	|> logged
+	api.described("Bookmarks", "1.0", handlers(hashes.hash_password(password), key), endpoints) |> logged
 }
 
 demonstrate = () {

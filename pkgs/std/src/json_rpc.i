@@ -29,11 +29,11 @@
 	(catch, raise) = std/failures,
 	(#Http, #Request, #Response, #Socket) = std/http,
 	(#Null, Json) = std/json,
-	(#Call, #Caller, #Channel, over) = std/json_rpc/peers,
+	(#Call, #Channel, #Peer, over) = std/json_rpc/peers,
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
-	(#About, #Failed, #Handler, #Remote) = std/rpc,
+	(#About, #Caller, #Failed, #Handler, #Remote) = std/rpc,
 	data = std/schema,
 	std/scopes,
 	std/states,
@@ -153,7 +153,7 @@ answer = [N](known : #Map[String, #Handler[(..N)]]) -> { (#Call, (String, Json) 
 // calls that have arrived by then are still answered; subscriptions end, because nobody could end them any more.
 serve = [N](handlers : Array[#Handler[(..N)]], channel : #Channel, concurrency : Int = 1024) -> () {
 	known = named(handlers)
-	peers.converse(dialect(known), answer(known), channel, concurrency, (_ : #Caller, read : () -> (), finish : () -> ()) {
+	peers.converse(dialect(known), answer(known), channel, concurrency, (_ : #Peer, read : () -> (), finish : () -> ()) {
 		read()
 		finish()
 	})
@@ -166,21 +166,24 @@ stdio = [N](handlers : Array[#Handler[(..N, #Console)]], concurrency : Int = 102
 	serve(handlers, channel, concurrency) <- (#Console(..console, write = console.write_error))
 }
 
-// Answers a request for a WebSocket with one on which the other side can call these procedures. What still runs when
-// the connection closes is cancelled.
-websocket = [N](handlers : Array[#Handler[(..N)]], concurrency : Int = 1024) -> #Response {
+// The handler of HTTP that answers a request for a WebSocket with one on which the other side can call these
+// procedures, as the caller of the request. What still runs when the connection closes is cancelled.
+websocket = [N](handlers : Array[#Handler[(..N, #Caller)]], concurrency : Int = 1024) -> http.Handler[(..N)] {
 	known = named(handlers)
-	http.websocket((socket : #Socket) {
-		peers.converse(dialect(known), answer(known), over(socket), concurrency, (_ : #Caller, read : () -> (), _ : () -> ()) {
-			read()
+	reply = answer(known)
+	(request : #Request) -> #Response {
+		http.websocket((socket : #Socket) {
+			peers.converse(dialect(known), reply, over(socket), concurrency, (_ : #Peer, read : () -> (), _ : () -> ()) {
+				read()
+			}) <- (#Caller(headers = request.headers))
 		})
-	})
+	}
 }
 
 // The handler of HTTP that answers these procedures. Each request is a call or a batch, whose calls run at the same
 // time, at most 'concurrency' of them. The response is JSON, or, if there is a subscription among the calls, a stream of
 // server-sent events, each of which holds a message.
-handler = [N](handlers : Array[#Handler[(..N)]], concurrency : Int = 16) -> http.Handler[(..N)] {
+handler = [N](handlers : Array[#Handler[(..N, #Caller)]], concurrency : Int = 16) -> http.Handler[(..N)] {
 	known = named(handlers)
 	lasts = dialect(known).lasts
 	reply = answer(known)
@@ -191,7 +194,7 @@ handler = [N](handlers : Array[#Handler[(..N)]], concurrency : Int = 16) -> http
 			one = (message : #Call | peers.#Answer | peers.#Wrong) -> Option[Json] {
 				message
 				|> (call : #Call) {
-					found = reply(call, notify)
+					found = reply(call, notify) <- (#Caller(headers = request.headers))
 					@if(options.is_none(call.id), #None(), found)
 				}
 				 & (other : peers.#Answer | peers.#Wrong) { #Some(peers.error(other.id, -32600, "Invalid Request")) }
@@ -232,11 +235,11 @@ connect = [A, N, M](
 ) -> A {
 	known = named(handlers)
 	talk = bound((remote : #Remote) -> A { body() <- (remote) })
-	peers.converse(dialect(known), answer(known), channel, concurrency, (caller : #Caller, read : () -> (), _ : () -> ()) -> A {
+	peers.converse(dialect(known), answer(known), channel, concurrency, (peer : #Peer, read : () -> (), _ : () -> ()) -> A {
 		scopes.run(() {
 			_ = tasks.start(read)
 			talk(#Remote(ask = (about : #About, input : Json, take : (Json) -> ()) {
-				caller.request(about.name, (_ : Int) { parameters_of(about.input, input) }, item(take))
+				peer.request(about.name, (_ : Int) { parameters_of(about.input, input) }, item(take))
 				|> (#Some(message)) { finish(about, message, take) }
 				 & (#None()) { raise(rpc.#Unreachable(message = "The connection was closed before the end of '" <> about.name <> "'.")) }
 			}))

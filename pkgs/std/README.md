@@ -452,8 +452,30 @@ accept the input, and `rpc.#Unexpected` for every other answer, with a status wh
 protocols. `rpc.local(handlers())` is an `#Remote` within one program, which is what a test needs:
 `visit() <- (rpc.local(handlers()))`.
 
-Who calls is not a part of a procedure. A handler that has to know it needs a service of the program, which the function
-around the server provides from the request, as [`examples/bookmarks`](../../examples/bookmarks) does.
+A procedure can say that it needs an authenticated caller. What answers it then has to find out who calls first, from
+the token of the request or anything else that says so, and raises an error of the procedure otherwise. Its result
+arrives with the input:
+
+```
+refused = rpc.errors(@schema.of[#Unauthorized](), status = 401)
+publish_book = rpc.mutation("publish_book", numbered, book, refused, authenticated = #True())
+
+editor = () <- (_ : #Caller, _ : #Fail[#Unauthorized]) -> String {
+	rpc.token()
+	|> (#Some(token) ? token == secret) { "the editor" }
+	 & (_) { failures.raise(#Unauthorized()) }
+}
+
+rpc.handle_authenticated(publish_book, editor, (given, name) { publish(given.id, name) })
+```
+
+The protocols over HTTP give the handlers the headers of the request as the service `#Caller`, from which `rpc.token()`
+reads `Authorization: Bearer`; over a WebSocket of GraphQL, the members of the message with which a browser begins count
+as headers. On standard input, on the command line, and with `rpc.local`, the program provides `#Caller`. A client sends
+its token with `http.authorized`, and the OpenAPI document says which operations need one. What else a request says
+is for the function around the server to read, as [`examples/bookmarks`](../../examples/bookmarks) does for its log.
+
+A token that says who the caller is for a while, without the server keeping anything, is what [`jose`](../jose) makes.
 
 ### HTTP
 

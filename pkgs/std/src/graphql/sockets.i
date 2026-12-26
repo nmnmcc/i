@@ -19,7 +19,7 @@
 	(#None, #Some, Option) = std/options,
 	(#Queue) = std/queues,
 	(#Error, #Ok) = std/results,
-	(#About, #Remote, #Unreachable) = std/rpc,
+	(#About, #Caller, #Remote, #Unreachable) = std/rpc,
 	std/scopes,
 	std/states,
 	std/tasks,
@@ -58,28 +58,38 @@ written = (type : String, id : String = "", payload : String = "") -> String {
 patience = time.seconds(10)
 
 // Answers the requests that arrive until the client leaves, at most 'concurrency' at the same time. What still runs then
-// is cancelled.
-serve = [N](server : #Server[(..N)], socket : #Socket, read_request : (Json) -> Option[#Request], concurrency : Int) <- (_ : #Clock) -> () {
+// is cancelled. The caller is that of the request with 'headers', and of the payload with which the client begins,
+// whose members that are texts come first: a browser cannot set the headers of a WebSocket.
+serve = [N](
+	server       : #Server[(..N, #Caller)],
+	socket       : #Socket,
+	read_request : (Json) -> Option[#Request],
+	concurrency  : Int,
+	headers      : Array[(String, String)],
+) <- (_ : #Clock) -> () {
 	ready = tasks.timeout(patience, () { greet(socket) })
 	ready
 	|> (#None()) { socket.close(4408, "Connection initialisation timeout") }
-	 & (#Some(#False())) { () }
-	 & (#Some(#True())) { answer_all(server, socket, read_request, concurrency) }
+	 & (#Some(#None())) { () }
+	 & (#Some(#Some(said))) {
+		answer_all(server, socket, read_request, concurrency) <- (#Caller(headers = arrays.concat(arrays.of(said, headers))))
+	 }
 }
 
-// Waits for the message with which a client begins, and says whether it came.
-greet = (socket : #Socket) -> Bool {
-	refuse = (status : Int, reason : String) -> Bool {
+// Waits for the message with which a client begins, and gives the headers that its payload adds.
+greet = (socket : #Socket) -> Option[Array[(String, String)]] {
+	refuse = (status : Int, reason : String) -> Option[Array[(String, String)]] {
 		socket.close(status, reason)
-		#False()
+		#None()
 	}
 	socket.receive()
-	|> (#None()) { #False() }
+	|> (#None()) { #None() }
 	 & (#Some(message)) {
-		member(read(message), "type")
+		found = read(message)
+		member(found, "type")
 		|> ("connection_init") {
 			socket.send(written("connection_ack"))
-			#True()
+			#Some(said_in(options.bind(found, (found : Json) { json.get(found, "payload") })))
 		}
 		 & ("ping") {
 			socket.send(written("pong"))
@@ -89,6 +99,17 @@ greet = (socket : #Socket) -> Bool {
 		 & ("subscribe") { refuse(4401, "Unauthorized") }
 		 & (_) { refuse(4400, "Invalid message") }
 	 }
+}
+
+// The members of a payload that are texts.
+said_in = (payload : Option[Json]) -> Array[(String, String)] {
+	payload
+	|> (#Some(members : #Map[String, Json])) {
+		arrays.choose(maps.to_array(members), (entry : (String, Json)) -> Option[(String, String)] {
+			entry.1 |> (value : String) { #Some((entry.0, value)) } & (_) { #None() }
+		})
+	}
+	 & (_) { arrays.of() }
 }
 
 // What runs, by its id: how to cancel it, and which request it is, because a client can use an id again.

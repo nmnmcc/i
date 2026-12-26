@@ -1,30 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // Answers the procedures of the contract. The bookmarks are in the service '#State', so a test or a different program
-// chooses where they live, and who calls is in the service '#Visitor'. The owner signs in with a password, of which
-// the service keeps only the hash.
+// chooses where they live. The owner signs in with a password, of which the service keeps only the hash, and gets a
+// token; the procedures that change something ask for it.
 
 (
 	(#AlreadySaved, #Bookmark, #NotFound, #Unauthorized, #WrongPassword, add_bookmark, find_bookmark, list_bookmarks, remove_bookmark, sign_in) = bookmarks/contract,
-	(issued) = bookmarks/tokens,
+	(is_owner, issued) = bookmarks/tokens,
 	(#Key) = jose/jose,
 	std/hashes,
 )
 
 (
-	#Visitor(..),
 	Saved,
 	handlers,
 )
 
-// Who sends a request. Only the owner can change something.
-#Visitor = (is_owner = Bool)
-
 Saved = #Map[Int, #Bookmark]
 
-check_owner = () <- (visitor : #Visitor) { @if(visitor.is_owner, (), raise(#Unauthorized())) }
-
 handlers = (password_hash : String, key : #Key) <- (saved : #State[Saved]) {
+	// Refuses a caller who does not show the token of the owner.
+	owner = () {
+		rpc.token()
+		|> (#Some(token) ? is_owner(key, token)) { () }
+		 & (_) { raise(#Unauthorized()) }
+	}
 	arrays.of(
 		rpc.handle(sign_in, (given) {
 			@if(hashes.verify_password(given.password, password_hash), (), raise(#WrongPassword()))
@@ -41,8 +41,7 @@ handlers = (password_hash : String, key : #Key) <- (saved : #State[Saved]) {
 			|> (#Some(found)) { found }
 			 & (#None()) { raise(#NotFound(id = given.id)) }
 		}),
-		rpc.handle(add_bookmark, (draft) {
-			check_owner()
+		rpc.handle_authenticated(add_bookmark, owner, (draft, _) {
 			// Looking for the address and storing it are one step, so two requests cannot both save it.
 			states.modify((before : Saved) -> (Saved, Option[#Bookmark]) {
 				arrays.exists(maps.values(before), (each : #Bookmark) -> Bool { each.url == draft.url })
@@ -56,8 +55,7 @@ handlers = (password_hash : String, key : #Key) <- (saved : #State[Saved]) {
 			|> (#Some(added)) { added }
 			 & (#None()) { raise(#AlreadySaved(url = draft.url)) }
 		}),
-		rpc.handle(remove_bookmark, (given) {
-			check_owner()
+		rpc.handle_authenticated(remove_bookmark, owner, (given, _) {
 			found = states.modify((before : Saved) -> (Saved, Bool) {
 				(maps.remove(before, given.id), maps.contains_key(before, given.id))
 			})

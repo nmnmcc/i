@@ -19,11 +19,12 @@ application = () {
 	graph = graphql.handler(handlers(), links())
 	tools = mcp.handler(model_context())
 	remote_calls = grpc.handler(library(), grpc.reflection(library()))
+	sockets = json_rpc.websocket(handlers())
 	(request : #Request) {
 		http.path(request)
 		|> (_ ? grpc.is_call(request)) { remote_calls(request) }
 		 & ("/rpc") { calls(request) }
-		 & ("/socket") { json_rpc.websocket(handlers()) }
+		 & ("/socket") { sockets(request) }
 		 & ("/graphql") { graph(request) }
 		 & ("/mcp") { tools(request) }
 		 & (_) { rest(request) }

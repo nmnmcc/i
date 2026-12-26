@@ -22,19 +22,14 @@ shown = [A, E, N](what : String, attempt : () <- (..N, #Fail[E]) -> A, result : 
 	 & (#Error(error)) { print(what <> ": " <> show(error)) }
 }
 
-// An '#Http' that sends the token with every request.
-signed = (token : String) <- (client : #Http) -> #Http {
-	http.map_request(client, (message : #Request) { http.with_header(message, "Authorization", "Bearer " <> token) })
-}
-
-visit = (base : String, password : String) {
+visit = (base : String, password : String) <- (client : http.#Http) {
 	manual = (url = "https://example.com/manual", title = "The manual", tags = arrays.of("docs"))
 	paper = (url = "https://example.com/paper", title = "The paper", tags = arrays.of("docs", "research"))
 
 	stranger = api.client(base, endpoints)
 	shown("sign in with a guess", () { rpc.call(sign_in, (password = "guess")) <- (stranger) }, (_) { "signed in" })
 	session = rpc.call(sign_in, (password = password)) <- (stranger)
-	owner = api.client(base, endpoints) <- (signed(session.token))
+	owner = api.client(base, endpoints) <- (http.authorized(client, session.token))
 
 	shown("add without a token", () { rpc.call(add_bookmark, manual) <- (stranger) }, line)
 	shown("add", () { rpc.call(add_bookmark, manual) <- (owner) }, line)

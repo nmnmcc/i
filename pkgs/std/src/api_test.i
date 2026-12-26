@@ -7,7 +7,7 @@
 	(show) = std/core,
 	(raise) = std/failures,
 	std/http,
-	std/json,
+	(Json) = std/json,
 	std/maps,
 	(#None, #Some, Option) = std/options,
 	std/protocols,
@@ -20,6 +20,7 @@
 
 (
 	http_carries_every_call,
+	http_carries_who_calls,
 	a_client_calls_what_a_server_answers,
 	every_value_comes_through_the_address,
 	every_kind_of_value_comes_through,
@@ -36,6 +37,7 @@
 	a_subscription_is_a_stream_of_events,
 	a_stream_that_breaks_off_is_no_end,
 	a_document_describes_the_endpoints,
+	the_document_says_which_operations_need_a_caller,
 	a_server_answers_with_the_document,
 )
 
@@ -134,6 +136,12 @@ base = "http://library"
 
 http_carries_every_call = () {
 	protocols.verify((handlers, body) { http.fixed(api.router(handlers), () { body(api.client(base)) }) })
+}
+
+http_carries_who_calls = () {
+	protocols.verify_callers((handlers, token, body) {
+		http.fixed(api.router(handlers), () <- (client : http.#Http) { body(api.client(base)) <- (http.authorized(client, token)) })
+	})
 }
 
 a_client_calls_what_a_server_answers = () {
@@ -421,6 +429,27 @@ a_stream_that_breaks_off_is_no_end = () {
 a_document_describes_the_endpoints = () {
 	(document, _) = states.run(maps.empty(), () { api.openapi("Library", "1.0", handlers(), endpoints) })
 	testing.snapshot(json.stringify(document, indent = "\t") <> "\n", "openapi.json")
+}
+
+the_document_says_which_operations_need_a_caller = () {
+	public = rpc.query("public", schema.nothing, schema.string)
+	private = rpc.query("private", schema.nothing, schema.string, authenticated = #True())
+	handlers = arrays.of(
+		rpc.handle(public, (_) { "" }),
+		rpc.handle_authenticated(private, () { "Ada" }, (_, name) { name }),
+	)
+	document = api.openapi("Library", "1.0", handlers)
+	found = (names : Array[String]) -> Option[Json] {
+		arrays.fold(names, #Some(document), (value : Option[Json], name : String) -> Option[Json] {
+			options.bind(value, (value : Json) { json.get(value, name) })
+		})
+	}
+	testing.equal(found(arrays.of("paths", "/private", "post", "security")), #Some(arrays.of(json.object(bearer = arrays.of[String]()))))
+	testing.equal(found(arrays.of("paths", "/public", "post", "security")), #None())
+	testing.equal(
+		found(arrays.of("components", "securitySchemes", "bearer")),
+		#Some(json.object(type = "http", scheme = "bearer")),
+	)
 }
 
 a_server_answers_with_the_document = () {

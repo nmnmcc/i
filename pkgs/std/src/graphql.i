@@ -53,7 +53,7 @@
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
-	(#About, #Handler, #Procedure, #Remote) = std/rpc,
+	(#About, #Caller, #Handler, #Procedure, #Remote) = std/rpc,
 	data = std/schema,
 	std/states,
 	std/strings,
@@ -86,7 +86,15 @@ link = [P, I, O, N](
 	@if(owner == "", panic("graphql: the link '" <> name <> "' belongs to data without a name. Give it one with 'schema.named'."), ())
 	#Link(
 		owner = owner,
-		about = #About(name = name, kind = "query", summary = summary, input = input.shape, output = output.shape, errors = arrays.of()),
+		about = #About(
+			name          = name,
+			kind          = "query",
+			summary       = summary,
+			input         = input.shape,
+			output        = output.shape,
+			errors        = arrays.of(),
+			authenticated = #False(),
+		),
 		accept = (given : Json) {
 			read = data.decode(input, given)
 			(values : Array[Json]) {
@@ -124,8 +132,8 @@ answer_kind = "application/graphql-response+json"
 // link loads its member for at most 'batch' values at once, because lists within lists grow with every level. Over a
 // WebSocket, at most 'concurrency' requests of a client run at the same time.
 handler = [N](
-	handlers    : Array[#Handler[(..N)]],
-	links       : Array[#Link[(..N)]] = arrays.of(),
+	handlers    : Array[#Handler[(..N, #Caller)]],
+	links       : Array[#Link[(..N, #Caller)]] = arrays.of(),
 	levels      : Int = 15,
 	fields      : Int = 5000,
 	batch       : Int = 10000,
@@ -142,8 +150,8 @@ handler = [N](
 	(request : http.#Request) -> #Response {
 		@if(
 			arrays.contains(http.header_list(request, "Sec-WebSocket-Protocol"), sockets.protocol),
-			http.websocket((socket : http.#Socket) { sockets.serve(server, socket, read_request, concurrency) <- (clock) }, protocol = sockets.protocol),
-			answer(server, request),
+			http.websocket((socket : http.#Socket) { sockets.serve(server, socket, read_request, concurrency, request.headers) <- (clock) }, protocol = sockets.protocol),
+			answer(server, request) <- (#Caller(headers = request.headers)),
 		)
 	}
 }

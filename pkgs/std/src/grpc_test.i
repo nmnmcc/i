@@ -26,6 +26,7 @@
 
 (
 	memory_carries_every_call,
+	the_network_carries_who_calls,
 	the_network_carries_every_call,
 	a_compressed_network_carries_every_call,
 	a_document_describes_the_methods,
@@ -68,6 +69,16 @@ a_compressed_network_carries_every_call = () {
 		testing.real(() {
 			server.serve(grpc.handler(grpc.service(name, handlers)), (address) {
 				http.online(() { body(grpc.client(address, name, compresses = #True())) })
+			})
+		})
+	})
+}
+
+the_network_carries_who_calls = () {
+	protocols.verify_callers((handlers, token, body) {
+		testing.real(() {
+			server.serve(grpc.handler(grpc.service(name, handlers)), (address) {
+				http.online(() <- (client : http.#Http) { body(grpc.client(address, name)) <- (http.authorized(client, token)) })
 			})
 		})
 	})

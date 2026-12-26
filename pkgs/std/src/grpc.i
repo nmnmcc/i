@@ -47,7 +47,7 @@
 	(#Malformed) = std/protobuf,
 	definitions = (#Definitions) = std/protobuf/definitions,
 	(#Error, #Ok) = std/results,
-	(#About, #Failed, #Handler, #Remote) = std/rpc,
+	(#About, #Caller, #Failed, #Handler, #Remote) = std/rpc,
 	data = std/schema,
 	std/states,
 	std/strings,
@@ -158,11 +158,11 @@ call_of = (request : #Request, limit : Int) <- (_ : #Fail[#Response]) -> #Call {
 
 // The handler of HTTP that answers the calls of these services. 'limit' is the most bytes of a message that a caller can
 // send.
-handler = [N](..services : #Service[(..N)], limit = limit : Int = 4194304) -> http.Handler[(..N, #Clock)] {
-	known = arrays.fold(arrays.of(..services), maps.empty(), (all : #Map[String, #Method[(..N)]], service : #Service[(..N)]) {
+handler = [N](..services : #Service[(..N, #Caller)], limit = limit : Int = 4194304) -> http.Handler[(..N, #Clock)] {
+	known = arrays.fold(arrays.of(..services), maps.empty(), (all : #Map[String, #Method[(..N, #Caller)]], service : #Service[(..N, #Caller)]) {
 		maps.union(all, service.methods)
 	})
-	(request : #Request) -> #Response {
+	respond = (request : #Request) -> #Response {
 		call = call_of(request, limit)
 		catch(() {
 			@if(
@@ -191,6 +191,7 @@ handler = [N](..services : #Service[(..N)], limit = limit : Int = 4194304) -> ht
 			})
 		 }
 	}
+	(request : #Request) -> #Response { respond(request) <- (#Caller(headers = request.headers)) }
 }
 
 // Does the work of a call, and says how it ended.
