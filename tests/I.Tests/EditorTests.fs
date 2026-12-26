@@ -147,6 +147,24 @@ let private afterRename (files: (string * string) list) (name: string) : string 
     result
 
 [<Fact>]
+let ``The name of a page is defined and renamed on the divider of its region`` () =
+    let pages = "(\n\thello,\n)\n\n--- html hello\n<h1>Hello</h1>\n"
+    let project =
+        [ "i.toml", "name = \"shop\"\n"
+          "src/pages.i", pages
+          "src/main.i", "(\n\tshop/pages,\n)\n\nmain = () { print(pages.hel¦lo) }\n" ]
+    let mutable found = "", { Line = 0; Column = 0 }
+    inProject project (fun workspace path at ->
+        let place = (definition (workspace.View path).Value at).Value
+        found <- Path.GetFileName place.Path |> string, place.From)
+    Assert.Equal(("pages.i", { Line = 5; Column = 10 }), found)
+    Assert.Equal<string list>(
+        [ "(\n\tgreeting,\n)\n\n--- html greeting\n<h1>Hello</h1>\n"
+          "(\n\tshop/pages,\n)\n\nmain = () { print(pages.greeting) }\n" ],
+        afterRename project "greeting"
+    )
+
+[<Fact>]
 let ``A new name replaces the old one everywhere`` () =
     let files (main: string) (parts: string) =
         [ "i.toml", "name = \"shop\"\n"; "src/main.i", main; "src/parts.i", parts ]

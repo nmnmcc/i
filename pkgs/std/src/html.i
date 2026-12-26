@@ -15,4 +15,8 @@
 // A page as it is written, which is a String with the name on the divider: '--- html page'.
 html =
 	  ("", _ : String) -> #Syntax { syntax.error("A page has a name, as in '--- html page'.") }
-	& (name : String, text : String) -> #Syntax { syntax.definitions(arrays.of((syntax.var(name), syntax.text(text)))) }
+	& (name : String, text : String) <- (compiler : #Compiler) -> #Syntax {
+		// The name stands on the divider, which is line 0, where an editor looks for it.
+		page = compiler.at(syntax.var(name), 0, 1)
+		syntax.definitions(arrays.of((page, syntax.text(text))))
+	}
