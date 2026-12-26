@@ -88,8 +88,6 @@ input_of = (shape : data.Shape, params : Option[Json]) -> Json {
 	 }
 }
 
-is_nothing = (shape : data.Shape) -> Bool { data.members(shape) == #Some(arrays.of()) }
-
 // ---- The side that answers ----
 
 // The handlers by their names. JSON-RPC keeps those that begin with 'rpc.' for itself.
@@ -142,7 +140,7 @@ answer = [N](known : #Map[String, #Handler[(..N)]]) -> { (#Call, (String, Json) 
 							@if(streams, notify("rpc.item", json.object(id = id, item = item)), write(item))
 						}
 						catch(() { work(take) })
-						|> (#Ok(_)) { #Some(peers.result(id, @if(is_nothing(about.output), #Null(), read()))) }
+						|> (#Ok(_)) { #Some(peers.result(id, @if(data.is_nothing(about.output), #Null(), read()))) }
 						 & (#Error(#Failed(error, status, message))) { #Some(peers.error(id, status, message, #Some(error))) }
 					})
 				 }
@@ -259,7 +257,7 @@ item = (take : (Json) -> ()) -> { (#Call) -> () } {
 finish = (about : #About, message : Json, take : (Json) -> ()) -> () {
 	json.get(message, "error") |> (#Some(error)) { raise(peers.refusal(error)) } & (#None()) { () }
 	result = json.get(message, "result") |> options.default_value(#Null())
-	@if(about.kind == "subscription", (), take(@if(is_nothing(about.output), json.object(), result)))
+	@if(about.kind == "subscription", (), take(@if(data.is_nothing(about.output), json.object(), result)))
 }
 
 // ---- Documentation ----
@@ -349,7 +347,7 @@ method_of = (about : #About, schemas : Array[Json]) -> Json {
 			("name", about.name),
 			("paramStructure", parameters.structure),
 			("params", listed),
-			("result", json.object(name = "result", schema = @if(streams || is_nothing(about.output), nothing, output))),
+			("result", json.object(name = "result", schema = @if(streams || data.is_nothing(about.output), nothing, output))),
 		),
 		@if(about.summary == "", arrays.of(), arrays.of(("summary", about.summary))),
 		@if(arrays.is_empty(errors), arrays.of(), arrays.of(("errors", errors))),

@@ -254,6 +254,7 @@ let internal predefined =
           "Float", "Binary floating-point numbers of 64 bits."
           "String", "Text."
           "Array", "Values of one type in order, read by their index."
+          "Data", "The values without functions and .NET objects in them. They can be compared."
           "Any", "Every value. A pattern has to say what a value is before anything else can be done with it."
           "Never", "No value."
           "Bool", "`#True` or `#False`."

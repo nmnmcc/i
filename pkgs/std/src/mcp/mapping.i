@@ -60,7 +60,7 @@ is_object = (shape : data.Shape) -> Bool {
 arguments_schema = (about : #About) -> Json {
 	shape = @if(is_object(about.input), unnamed(about.input), data.#Object(arrays.of(("value", about.input))))
 	@if(
-		data.members(about.input) == #Some(arrays.of()),
+		data.is_nothing(about.input),
 		json.object(("type", "object"), ("additionalProperties", #False())),
 		plainer(schema_of(shape)),
 	)

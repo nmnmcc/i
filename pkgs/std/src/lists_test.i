@@ -27,7 +27,7 @@
 
 numbers = lists.of_array(arrays.of(5, 3, 8))
 
-listed = [A](list : List[A], expected : Array[A]) { testing.equal(lists.to_array(list), expected) }
+listed = (list : List[Any], expected : Array[Data]) { testing.equal(lists.to_array(list), expected) }
 
 lists_are_taken_apart = () {
 	testing.equal(numbers, #Cons(5, #Cons(3, #Cons(8, #Nil()))))

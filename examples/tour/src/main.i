@@ -17,6 +17,7 @@ main = () {
 
 	print(show(numbers.hours("friday")))
 	print(numbers.percent(3, 4) <> ", " <> numbers.percent(3, 0))
+	print(show(numbers.larger((1815, "Ada"), (1912, "Alan"))))
 
 	print(calls.link("/books", page = 2, size = 50))
 	print(calls.name_of((name = "Ada", born = 1815)))

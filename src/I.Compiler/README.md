@@ -134,6 +134,15 @@ A call to such a function is a matter of cases as well: how many positions there
 decides where each value goes. `casesOf` in [`Types.fs`](Types.fs) lists these cases, and everything that asks what a function
 accepts goes through it.
 
+### Data
+
+`Data` is the set of values without functions, and it could be written as a recursive type, if the constructors of all modules
+could be listed. `isLeft` does not need the list. The other types of a question say of which kind a value is, and for one kind
+`Data` is simple: `Array[Data]`, a constructor with `Data` at each key, or `(..Data, .. = Data)`. So `Data` is replaced as soon
+as the kind is known. That `List[Int]` fits it takes one step through the list, as [Recursive types](#recursive-types) says.
+
+A type parameter beside it stays, as in `A & Data`, which is how a function says that it compares what it receives.
+
 ### Intersections and differences
 
 `A & B` is `Where([ A; B ], [])`, and `A - B` is `Where([ A ], [ B ])`: the same two lists as those of the question, so

@@ -81,6 +81,8 @@ and [<CustomEquality; CustomComparison>] Var =
 and Ty =
     /// Every value [4.1].
     | Top
+    /// The values without functions and .NET objects in them: 'Data' [4.1].
+    | Data
     /// Int, Float, or String.
     | Atom of string
     /// The type that holds exactly the value of a literal [4.1].
@@ -142,6 +144,8 @@ module TypeConstructors =
         | LFloat _ -> "Float"
         | LStr _ -> "String"
     let never = Union []
+    /// The .NET type of the values that are bytes, the only one whose values are data.
+    let bytesName = nonNull typeof<I.Runtime.Bytes>.FullName
     let unitType = Con(None, [], [])
     let noNeed = { Services = []; Variables = Set.empty }
     let needOf (services: seq<Def * Ty>) (variables: Set<Var>) =
@@ -344,6 +348,7 @@ module TypeConstructors =
                 |> Set.unionMany
             Set.difference inner (Set.ofList bound)
         | Top
+        | Data
         | Atom _
         | Constant _
         | Foreign _ -> Set.empty

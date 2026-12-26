@@ -16,7 +16,6 @@
 	values_have_an_order,
 	values_of_several_kinds_have_an_order,
 	a_long_list_is_compared,
-	functions_have_no_order,
 	equal_values_have_equal_hashes,
 	numbers_are_converted,
 )
@@ -73,11 +72,6 @@ a_long_list_is_compared = () {
 	long = lists.range(0, 100000)
 	testing.equal(compare(long, long), 0)
 	testing.equal(compare(long, lists.range(0, 100001)), -1)
-}
-
-functions_have_no_order = () {
-	same = (x : Int) { x }
-	testing.equal(testing.panics(() { compare(same, same) }), "These values have no order.")
 }
 
 equal_values_have_equal_hashes = () {

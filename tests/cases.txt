@@ -653,13 +653,30 @@ f = (n : Int) { (n, panic("x")) }
 == 4.1 ok A smaller type is absorbed by a larger one
 f = (b : Bool, o : Option[Int]) { b |> (#True()) { o } & (#False()) { #Some(1) } }
 //: f : (b : Bool, o : Option[Int]) -> Option[Int]
+== 4.1 ok Values without functions are data
+of = (thing : Data) { show(thing) }
+a = of((1, "a", b = arrays.of(1.5))) <> of(#Some(#True())) <> of(maps.of(a = 1)) <> of(())
+least = [A](first : A & Data, second : A & Data) -> A { compare(first, second) <= 0 |> (#True()) { first } & (#False()) { second } }
+b = least("a", "b")
+c = least((1, 2), (1, 0))
+//: b : "a" | "b"
+//: c : (1, 0 | 2)
+== 4.1 err=4.5 A function in a set is not data
+of = (thing : Data) { show(thing) }
+a = of((1, (n : Int) { n }))
+== 4.1 err=4.5 A type parameter can stand for functions
+of = (thing : Data) { show(thing) }
+f = [A](thing : A) -> String { of(thing) }
+== 4.1 err=4.5 Not every value is data
+of = (thing : Data) { show(thing) }
+f = (thing : Any) -> String { of(thing) }
 == 4.1 err=4.12 A string is not an integer
 a : Int = "s"
 == 4.1 ok Every value is in 'Any'
 values : Array[Any] = arrays.of(1, "a", #True(), (n : Int) { n })
 pair : (Any, Any) = (1, "a")
-same = (a : Any, b : Any) { a == b }
-x = same(1, "a")
+is_a = (value : Any) { value == "a" }
+x = is_a(1)
 //: values : Array[Any]
 //: x : Bool
 == 4.3 err=4.5 A value of which nothing is known fits no other type
@@ -705,6 +722,14 @@ f : (Any) -> Int =
 	& (_) { 3 }
 g = (x : Any) { x |> (#Box(v)) { v } & ((_a, ..rest)) { rest } & (_) { "none" } }
 //: g : (x : Any) -> Any
+== 4.8 ok Whether a value is data shows when the program runs
+f = (thing : Any) -> String { thing |> (_ : Data) { "data" } & (_) { "a function in it" } }
+== 4.8 ok A pattern tells apart what data is
+f = (thing : Data) -> Data {
+	thing |> (n : Int) { n + 1 } & (#Some(x)) { x } & ((a = x, ..)) { (x, x) } & (items : Array[Data]) { arrays.length(items) } & (_) { "other" }
+}
+== 4.8 err=4.5 The elements of data can be anything that is data
+f = (thing : Data) { thing |> (#Some(x)) { x + 1 } & (_) { 0 } }
 == 4.8 err A function type cannot be tested at run time
 f : (Any) -> Int = (g : (Int) -> Int) { g(1) } & (_) { 0 }
 == 4.8 err A type argument that a function takes cannot be tested
@@ -1275,6 +1300,19 @@ y = x == "1"
 z = { 1 % 2 } == 0
 o : Option[Int] = #Some(1)
 w = o == #None()
+== 4.15 ok A function is never equal to data
+Step = #Wait[() -> Int] | #Done
+#Wait = [F](F)
+#Done = ()
+f = (step : Step) -> Bool { step == #Done() }
+g = (thing : Any) -> Bool { thing != "a" }
+== 4.15 err Two functions are not compared
+f = (n : Int) { n }
+a = f == f
+== 4.15 err Values of a type parameter can be functions
+same = [A](a : A, b : A) -> Bool { a == b }
+== 4.15 ok Data is compared
+same = [A](a : A & Data, b : A) -> Bool { a == b }
 == 4.15 ok The predefined names
 a = 7 % 2 == 1 || "a" <> "b" == "ab"
 b = -1.5 * 2.0

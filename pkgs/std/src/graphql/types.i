@@ -292,7 +292,7 @@ output = (making : #Making, shape : data.Shape, place : Place, note : String) ->
 	 & (data.#Sequence(element)) { #Required(#List(output(making, element, place, ""))) }
 	 & (data.#Lazy(later)) { output(making, later(), place, note) }
 	 & (data.#Named(name, owner, inner)) { output(making, inner, (name = type_name(name), owner = owner), note) }
-	 & (data.#Noted(inner, other)) { @if(is_small(shape), #Required(#Name("Int")), output(making, inner, place, text_or(other, note))) }
+	 & (data.#Noted(inner, other)) { @if(data.is_small(shape), #Required(#Name("Int")), output(making, inner, place, text_or(other, note))) }
 	 & (other) { plain(making, other, place, note) }
 }
 
@@ -318,7 +318,7 @@ positions = (items : Array[data.Shape]) -> Array[(String, data.Shape)] {
 }
 
 all_empty = (cases : Array[(String, data.Shape)]) -> Bool {
-	arrays.forall(cases, (case : (String, data.Shape)) -> Bool { data.members(case.1) == #Some(arrays.of()) })
+	arrays.forall(cases, (case : (String, data.Shape)) -> Bool { data.is_nothing(case.1) })
 }
 
 names_only = (making : #Making, cases : Array[(String, data.Shape)], place : Place, note : String) -> Type {
@@ -355,21 +355,6 @@ plain = (making : #Making, shape : data.Shape, place : Place, note : String) -> 
 	 & (_) { #Required(#Name("JSON")) }
 }
 
-// Whether data is an integer whose bounds say that it has 32 bits.
-is_small = (shape : data.Shape) -> Bool {
-	notes = notes_of(shape)
-	data.plain(shape) == data.#Integer()
-		&& arrays.exists(notes, (data.#Minimum(bound : Int)) -> Bool { bound >= -2147483648 } & (_) -> Bool { #False() })
-		&& arrays.exists(notes, (data.#Maximum(bound : Int)) -> Bool { bound <= 2147483647 } & (_) -> Bool { #False() })
-}
-
-notes_of = (shape : data.Shape) -> Array[data.Note] {
-	shape
-	|> (data.#Noted(inner, note)) { arrays.append(arrays.of(note), notes_of(inner)) }
-	 & (data.#Named(_, _, inner)) { notes_of(inner) }
-	 & (_) { arrays.of() }
-}
-
 // ---- Data that is given ----
 
 input = (making : #Making, shape : data.Shape, place : Place, note : String) -> Type {
@@ -396,7 +381,7 @@ input = (making : #Making, shape : data.Shape, place : Place, note : String) -> 
 		@if(all_empty(cases), names_only(making, cases, place, note), given("cases", () -> Array[#Argument] {
 			arrays.map(cases, ((case : String, shape : data.Shape)) -> #Argument {
 				type = @if(
-					data.members(shape) == #Some(arrays.of()),
+					data.is_nothing(shape),
 					#Name("Boolean"),
 					optional(input(making, shape, (name = type_name(case), owner = place.owner <> "." <> case), "")),
 				)
@@ -408,7 +393,7 @@ input = (making : #Making, shape : data.Shape, place : Place, note : String) -> 
 	 & (data.#Sequence(element)) { #Required(#List(input(making, element, place, ""))) }
 	 & (data.#Lazy(later)) { input(making, later(), place, note) }
 	 & (data.#Named(name, owner, inner)) { input(making, inner, (name = type_name(name), owner = owner), note) }
-	 & (data.#Noted(inner, other)) { @if(is_small(shape), #Required(#Name("Int")), input(making, inner, place, text_or(other, note))) }
+	 & (data.#Noted(inner, other)) { @if(data.is_small(shape), #Required(#Name("Int")), input(making, inner, place, text_or(other, note))) }
 	 & (other) { plain(making, other, place, note) }
 }
 
@@ -423,7 +408,7 @@ arguments_of = (making : #Making, shape : data.Shape, name : String) -> Array[#A
 argument = (making : #Making, member : (String, data.Shape), name : String) -> #Argument {
 	(own, shape) = member
 	type = input(making, shape, within(name, own), "")
-	default = arrays.find(notes_of(shape), (data.#Default(_)) -> Bool { #True() } & (_) -> Bool { #False() })
+	default = arrays.find(data.notes(shape), (data.#Default(_)) -> Bool { #True() } & (_) -> Bool { #False() })
 	#Argument(
 		name        = public_name(own),
 		member      = own,

@@ -22,9 +22,9 @@ using System.Threading.Tasks;
 
 public static string Show<T>(T value) => global::I.Runtime.Runtime.Show(value);
 
-public static long Compare<T>(T a, T b) => Order(a, b);
+public static long Ordered(object a, object b) => Order(a, b);
 
-public static long Hash<T>(T value) => Operations.Hash(value);
+public static long HashOf(object value) => Operations.Hash(value);
 
 public static double ToFloat(long value) => value;
 
@@ -67,10 +67,7 @@ private static int Order(object a, object b)
                 if (x.Length != y.Length) pending.Push(((long)x.Length, (long)y.Length));
                 for (var i = Math.Min(x.Length, y.Length) - 1; i >= 0; i--) pending.Push((x[i], y[i]));
                 break;
-            default:
-                result = Kind(a).CompareTo(Kind(b));
-                if (result == 0) throw new ProgramStoppedException("These values have no order.");
-                break;
+            default: result = Kind(a).CompareTo(Kind(b)); break;
         }
         if (result != 0) return Math.Sign(result);
         if (pending == null || !pending.TryPop(out var next)) return 0;
@@ -85,8 +82,7 @@ private static int Kind(object value) => value switch
     string => 1,
     Bytes => 2,
     SetValue => 3,
-    object[] => 4,
-    _ => 5,
+    _ => 4,
 };
 
 // '#False' orders before '#True', although '#True' is defined first.
@@ -105,12 +101,15 @@ if = (condition : #Syntax, yes : #Syntax, no : #Syntax) {
 
 not = (#True()) { #False() } & (#False()) { #True() }
 
+// -1, 0, or 1, as 'a' orders before, equal to, or after 'b'. Numbers order by value and strings by their UTF-16 code
+// units. A set orders by constructor, in the order of definition, and then element by element. Values of different kinds
+// order as numbers, strings, bytes, sets, and arrays.
+compare = (a : Data, b : Data) -> Int { ordered(a, b) }
+
+// A number that equal values share. It is the same in every run.
+hash = (value : Data) -> Int { hash_of(value) }
+
 // The region also defines:
 // show(value) - the value written as i source text, such as '#Some("a")'.
-// compare(a, b) - -1, 0, or 1, as 'a' orders before, equal to, or after 'b'. Numbers order by value and strings by
-//   their UTF-16 code units. A set orders by constructor, in the order of definition, and then element by element.
-//   Values of different kinds order as numbers, strings, bytes, sets, and arrays. Functions have no order, so
-//   comparing them stops the program.
-// hash(value) - a number that equal values share. It is the same in every run.
 // to_float(value) - the nearest Float.
 // to_int(value) - the integer part, rounded toward zero. A value outside the range of Int stops the program.

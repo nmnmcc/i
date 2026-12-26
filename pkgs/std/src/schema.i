@@ -75,6 +75,9 @@
 	json_schemas,
 	plain,
 	members,
+	is_nothing,
+	is_small,
+	notes,
 	omissible,
 	shape_name,
 	from_text,
@@ -359,14 +362,14 @@ refined = [A](schema : #Schema[A], accepts : (A) -> Bool, message : String) -> #
 }
 
 // At least the bound, by the order of 'compare'.
-minimum = [A](schema : #Schema[A], bound : A) -> #Schema[A] {
-	accepts = (value : A) -> Bool { compare(value, bound) >= 0 }
+minimum = [A](schema : #Schema[A & Data], bound : A & Data) -> #Schema[A & Data] {
+	accepts = (value : A & Data) -> Bool { compare(value, bound) >= 0 }
 	constrained(schema, #Minimum(schema.write(bound)), accepts, "Expected at least " <> show(bound) <> ".")
 }
 
 // At most the bound.
-maximum = [A](schema : #Schema[A], bound : A) -> #Schema[A] {
-	accepts = (value : A) -> Bool { compare(value, bound) <= 0 }
+maximum = [A](schema : #Schema[A & Data], bound : A & Data) -> #Schema[A & Data] {
+	accepts = (value : A & Data) -> Bool { compare(value, bound) <= 0 }
 	constrained(schema, #Maximum(schema.write(bound)), accepts, "Expected at most " <> show(bound) <> ".")
 }
 
@@ -818,6 +821,27 @@ shape_name = (shape : Shape) -> String {
 // The members of a record, and '#None' for a shape that is not one.
 members = (shape : Shape) -> Option[Array[(String, Shape)]] {
 	plain(shape) |> (#Object(found)) { #Some(found) } & (_) { #None() }
+}
+
+// The notes of a shape, of which the outermost come first.
+notes = (shape : Shape) -> Array[Note] {
+	shape
+	|> (#Noted(inner, note)) { arrays.append(arrays.of(note), notes(inner)) }
+	 & (#Named(_, _, inner)) { notes(inner) }
+	 & (_) { arrays.of() }
+}
+
+// Whether the shape is that of an integer whose bounds say that it has 32 bits.
+is_small = (shape : Shape) -> Bool {
+	found = notes(shape)
+	least = arrays.exists(found, (#Minimum(bound : Int)) -> Bool { bound >= -2147483648 } & (_) -> Bool { #False() })
+	most = arrays.exists(found, (#Maximum(bound : Int)) -> Bool { bound <= 2147483647 } & (_) -> Bool { #False() })
+	plain(shape) |> (#Integer()) { least && most } & (_) { #False() }
+}
+
+// Whether the shape is that of 'nothing', which has no data.
+is_nothing = (shape : Shape) -> Bool {
+	members(shape) |> (#Some(found)) { arrays.is_empty(found) } & (#None()) { #False() }
 }
 
 // The JSON that a text stands for where the data has this shape, such as a variable of the environment or a parameter

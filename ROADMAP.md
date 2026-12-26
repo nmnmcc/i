@@ -67,9 +67,8 @@ A type is a set of values, so what can be said about sets can be written as a ty
 rule about types is one question, whether a set has a value, and a branch leaves exactly what it does not take. A type can
 also leave open which other keys a set has, as in `(name = String, ..)`. What follows:
 
-- `Data`, the set of the values that can be written as source and read back as the same values. Comparing, hashing, and the
-  keys of a map ask for it, where a function stops the program today. A type says how its values are written, as a map does
-  with `maps.of_array(...)`.
+- Every value of `Data` can be written as source and read back as the same value. Infinity and some strings cannot today, and
+  a map shows its tree, not `maps.of_array(...)`.
 - `@f(x)` for every function: a call that happens earlier, while the program compiles. It can be given types that are
   written, so that a schema follows from the definition of a type.
 - Functions of a foreign region say whether they only compute. Today they can do more than their type says.

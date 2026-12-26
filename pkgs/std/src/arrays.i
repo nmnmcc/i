@@ -191,7 +191,7 @@ public static async ValueTask<T[]> SortWith<T>(T[] items, Func<T, T, ValueTask<l
 }
 
 // The elements without repetitions, in the order in which each first appears.
-public static T[] Distinct<T>(T[] items)
+public static T[] Different<T>(T[] items)
 {
     var seen = new HashSet<object>(new Structural());
     return items.Where(item => seen.Add(item)).ToArray();
@@ -324,8 +324,8 @@ find = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Option[A] {
 	find_index(items, wanted) |> (#Some(index)) { #Some(at(items, index)) } & (#None()) { #None() }
 }
 
-contains = [A](items : Array[A], value : A) -> Bool {
-	exists(items, (item : A) -> Bool { item == value })
+contains = (items : Array[Any], value : Data) -> Bool {
+	exists(items, (item : Any) -> Bool { item == value })
 }
 
 // Whether some element satisfies 'wanted'.
@@ -361,21 +361,24 @@ skip_while = [A, N](items : Array[A], drop : (A) <- (..N) -> Bool) -> Array[A] {
 }
 
 // The elements in the order of 'compare'. Equal elements keep their order.
-sort = [A](items : Array[A]) -> Array[A] { sort_with(items, (a : A, b : A) -> Int { compare(a, b) }) }
+sort = [A](items : Array[A & Data]) -> Array[A] { sort_with(items, compare) }
 
-sort_descending = [A](items : Array[A]) -> Array[A] {
-	sort_with(items, (a : A, b : A) -> Int { compare(b, a) })
+sort_descending = [A](items : Array[A & Data]) -> Array[A] {
+	sort_with(items, (a : Data, b : Data) -> Int { compare(b, a) })
 }
 
 // The elements in the order of their keys. 'key' is called once for each element.
-sort_by = [A, K, N](items : Array[A], key : (A) <- (..N) -> K) -> Array[A] {
+sort_by = [A, N](items : Array[A], key : (A) <- (..N) -> Data) -> Array[A] {
 	keyed = map(items, (item : A) { (key(item), item) })
-	sorted = sort_with(keyed, (a : (K, A), b : (K, A)) -> Int { compare(a.0, b.0) })
-	map(sorted, (pair : (K, A)) -> A { pair.1 })
+	sorted = sort_with(keyed, (a : (Data, A), b : (Data, A)) -> Int { compare(a.0, b.0) })
+	map(sorted, (pair : (Data, A)) -> A { pair.1 })
 }
 
+// The elements without those that are equal to an earlier one.
+distinct = [A](items : Array[A & Data]) -> Array[A] { different(items) }
+
 // The elements in groups of equal keys, in the order in which each key first appears.
-group_by = [A, K, N](items : Array[A], key : (A) <- (..N) -> K) -> Array[(K, Array[A])] {
+group_by = [A, K, N](items : Array[A], key : (A) <- (..N) -> { K & Data }) -> Array[(K, Array[A])] {
 	groups(items, key, (found : K, group : Array[A]) -> (K, Array[A]) { (found, group) })
 }
 
@@ -420,21 +423,21 @@ windows = [A](items : Array[A], size : Int) -> Array[Array[A]] {
 }
 
 // The least element by 'compare', if there is one.
-min = [A](items : Array[A]) -> Option[A] {
-	reduce(items, (a : A, b : A) -> A { compare(b, a) < 0 |> (#True()) { b } & (#False()) { a } })
+min = [A](items : Array[A & Data]) -> Option[A] {
+	reduce(items, (a : A & Data, b : A & Data) { compare(b, a) < 0 |> (#True()) { b } & (#False()) { a } })
 }
 
 // The greatest element by 'compare', if there is one.
-max = [A](items : Array[A]) -> Option[A] {
-	reduce(items, (a : A, b : A) -> A { compare(b, a) > 0 |> (#True()) { b } & (#False()) { a } })
+max = [A](items : Array[A & Data]) -> Option[A] {
+	reduce(items, (a : A & Data, b : A & Data) { compare(b, a) > 0 |> (#True()) { b } & (#False()) { a } })
 }
 
 // The first element with the least key.
-min_by = [A, K, N](items : Array[A], key : (A) <- (..N) -> K) -> Option[A] {
+min_by = [A, N](items : Array[A], key : (A) <- (..N) -> Data) -> Option[A] {
 	reduce(items, (a : A, b : A) { compare(key(b), key(a)) < 0 |> (#True()) { b } & (#False()) { a } })
 }
 
 // The first element with the greatest key.
-max_by = [A, K, N](items : Array[A], key : (A) <- (..N) -> K) -> Option[A] {
+max_by = [A, N](items : Array[A], key : (A) <- (..N) -> Data) -> Option[A] {
 	reduce(items, (a : A, b : A) { compare(key(b), key(a)) > 0 |> (#True()) { b } & (#False()) { a } })
 }

@@ -366,13 +366,18 @@ does not mention. A definition in a module therefore hides a name of the library
 | `A \| B` | the values that are in `A` or in `B` |
 | `A & B` | the values that are in `A` and in `B` |
 | `A - B` | the values that are in `A` and not in `B` |
+| `Data` | the values without functions and .NET objects: `Int`, `Float`, `String`, `Bytes` of `std/bytes`, and sets and arrays with an element of `Data` at each key |
 | `Any` | every value |
 | `Never` | none |
 | type parameter | unknown values |
 
 `Any` is the universal set and `Never` the empty set of this algebra: every type fits `Any`, and `Never` fits every
-type. A value of which only `Any` is known can be stored, passed, compared, and shown. Before anything else can be
-done with it, a pattern has to say what it is (Section 4.8). Inference never widens a type to `Any`; it is written.
+type. A value of which only `Any` is known can be stored, passed, and shown. Before anything else can be done with it, a
+pattern has to say what it is (Section 4.8). Inference never widens a type to `Any`; it is written.
+
+`Data` is what can be compared (Section 4.15), because nothing can say whether two functions are equal. A type of any program
+fits it if its values have no functions, such as `#Map[String, Int]`. A type parameter does not, as it can stand for functions:
+`A & Data` has the values of `A` that are data.
 
 A literal is a type as well as a value: the set that holds only it. `Int`, `Float`, and `String` hold the values of
 all literals of their kind, so `"GET"` fits `String`, and `"GET" | "POST"` is the set of two strings. `"a" | String`
@@ -390,6 +395,7 @@ both keys. An intersection or a difference that is written and has no values is 
 NonZero = Int - 0
 Weekend = Day & { "saturday" | "sunday" }
 present = [A](value : A - #None) -> A { value }
+least = [A](first : A & Data, second : A & Data) -> A { @if(compare(first, second) <= 0, first, second) }
 ```
 
 When types are combined, empty members and members that fit another member are removed, two plain set types with the
@@ -461,7 +467,10 @@ they have no common value: when `A & B` has none. So there is one question, whet
    tried.
 2. There is no value if two members of *P* are separable by Section 4.4, or if `Any` or a member of *P* is in *N*.
 3. Otherwise the members of *P* are of one kind. `Any`, type parameters, and .NET types beside them are left out: what else
-   their values are is not known, so if nothing remains, there is a value.
+   their values are is not known, so if nothing remains, there is a value. So it is if only `Data` remains, as no list of types
+   has the sets of every constructor. `Data` beside a member of another kind, or in *N*, stands for the values of that kind
+   whose parts are data: for all numbers and strings, for `Array[Data]`, for the sets of a constructor with `Data` at each key,
+   for `(..Data, .. = Data)`, and for no function.
    - `Int`, `Float`, `String`: there is a value. No number of literals exhausts them.
    - A literal type: there is a value, unless its base type is in *N*.
    - `Array[T]`: there is a value, unless *N* has an `Array[U]` such that no value is in all of the `T` and not in `U`.
@@ -486,6 +495,7 @@ Two members are **separable** when they certainly have no common value:
 - Literal types of different values are separable, and a literal type is separable from the other base types.
 - `Any` and a type parameter are not separable from any member. Two functions, two arrays, or two .NET types are not
   separable.
+- `Data` is separable from functions, and from a .NET type that is not that of `Bytes` and can hold no value of `Data`.
 - A .NET type is not separable from an i type whose values it can hold. Every value of i is a .NET object
   (Section 6.2), so `System.Object` holds every value, and `System.IComparable` holds numbers and strings.
 - Sets and constructors are separable if their constructors differ, if one writes a key that the other does not allow, or
@@ -584,14 +594,14 @@ When pattern `p` matches type `T`, its names receive these types:
   separable from it, unless `U` is testable, as above. `.. = x` and `.. = x : U`: the same for labels, with `(.. = U)`.
 
 A type is **testable** when a value alone shows whether it is in the type: `Int`, `Float`, `String`, a literal type,
-`Any`, a .NET type, `Array[U]` with a testable `U`, sets with testable types at their keys, and a union, an intersection,
+`Any`, `Data`, a .NET type, `Array[U]` with a testable `U`, sets with testable types at their keys, and a union, an intersection,
 or a difference of testable types. A type of a constructor `C` is testable if, at each key, the type holds everything that `C` can put there, or is testable.
-Functions and type parameters are not testable. The test of an array reads its elements.
+Functions and type parameters are not testable. The test of an array reads its elements, and that of `Data` the whole value.
 
 A pattern `C(...)` or `(...)` also matches a member `Any`, as the set that it describes. Its keys then have the type
 `Any`; the keys of `C(...)` have the types of the definition of `C` with `Any` for each type parameter. A key whose
 type has a parameter in a function type has the type `Any`, because nothing is known about what such a function
-accepts.
+accepts. The same holds for a member `Data`, where the types of the keys are those that are left with `& Data`.
 
 The keys of `C(...)` MUST take those of the definition of `C` by Section 4.16; with `..`, some can be omitted. `..x` and
 `.. = x` cannot be used in it. When `T` has a type
@@ -714,7 +724,7 @@ The top-level definitions of a file MUST NOT have needs.
 
 ### 4.15.  Predefined Names
 
-The predefined types are `Int`, `Float`, `String`, `Array`, `Any`, and `Never`.
+The predefined types are `Int`, `Float`, `String`, `Array`, `Data`, `Any`, and `Never`.
 
 ```
 #True = ()
@@ -726,12 +736,13 @@ Bool = #True | #False
 + - * / %    : (Int, Int) -> Int & (Float, Float) -> Float
 negation     : (Int) -> Int & (Float) -> Float
 < <= > >=    : (Int, Int) -> Bool & (Float, Float) -> Bool
-== !=        : [A](A, A) -> Bool
+== !=        : (Data, Any) -> Bool & (Any, Data) -> Bool
 <>           : (String, String) -> String
 panic        : (String) -> Never
 ```
 
-The two operands of `==` and `!=` MUST NOT be separable (Section 4.4). Values that can have no common value are never
+At least one operand of `==` and `!=` is data, so that no two functions are compared: a function is never equal to data. The
+two operands MUST NOT be separable (Section 4.4). Values that can have no common value are never
 equal, so such a comparison is a mistake, such as `(n % 2) == 0`, which compares a set that holds an integer with an
 integer. `( )` makes a set; `{ }` groups.
 
@@ -822,8 +833,7 @@ then that part does not reach the file system. This is how a program states what
   services added.
 - Recursion is the only form of repetition. A chain of calls in tail position, however long, MUST NOT exhaust the
   stack.
-- `==` compares sets and arrays by structure, and functions and .NET objects with `Object.Equals`. Float comparison
-  follows IEEE 754.
+- `==` compares sets and arrays by structure. Float comparison follows IEEE 754.
 - Values are immutable.
 
 ### 5.3.  Termination
@@ -974,9 +984,9 @@ Other integer types, `Single`, and generic types have no i equivalent. `Bytes` i
 (Section 6.3), an immutable sequence of bytes, so a signature that has it receives the value itself, without a
 copy.
 
-A literal type crosses to .NET as its base type, and `Int - 0` as `Int`. .NET cannot promise a literal type or a
-difference, so a function with one in a parameter is not exported to regions, and a nominal type with one in a field has no
-class.
+A literal type crosses to .NET as its base type, `Int - 0` as `Int`, and `Data` as `object`. .NET cannot promise a literal
+type, a difference, or `Data`, so a function with one in a parameter is not exported to regions, and a nominal type with one in
+a field has no class.
 
 ### 6.3.  .NET Types
 

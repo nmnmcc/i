@@ -255,13 +255,13 @@ private static async Task<Exception> Settled(Task ending)
 
 --- i
 // The two values are equal by '=='.
-equal = [A](actual : A, expected : A) <- (_ : #Fail[String]) -> () {
+equal = (actual : Any, expected : Data) <- (_ : #Fail[String]) -> () {
 	actual == expected |> (#True()) { () } & (#False()) {
 		raise("Expected " <> show(expected) <> ", but got " <> show(actual) <> ".")
 	}
 }
 
-not_equal = [A](actual : A, unwanted : A) <- (_ : #Fail[String]) -> () {
+not_equal = (actual : Any, unwanted : Data) <- (_ : #Fail[String]) -> () {
 	actual != unwanted |> (#True()) { () } & (#False()) { raise("Did not expect " <> show(actual) <> ".") }
 }
 

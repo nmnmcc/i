@@ -70,7 +70,7 @@ seen = (shape : data.Shape) -> data.Shape {
 }
 
 all_empty = (cases : Array[(String, data.Shape)]) -> Bool {
-	arrays.forall(cases, (case : (String, data.Shape)) -> Bool { data.members(case.1) == #Some(arrays.of()) })
+	arrays.forall(cases, (case : (String, data.Shape)) -> Bool { data.is_nothing(case.1) })
 }
 
 // Defines something with this name unless it is known, and returns the name. Data of two origins can share a name if it
@@ -218,7 +218,7 @@ value_of = (making : #Making, shape : data.Shape, place : Place, comment : Strin
 	}
 	 & (data.#Noted(data.#Text(), data.#Format("byte"))) { ("plain", "bytes") }
 	 & (data.#Noted(data.#Text(), data.#Format("date-time"))) { ("plain", timestamp(making)) }
-	 & (data.#Noted(inner, _)) { @if(is_small(shape), ("plain", "int32"), value_of(making, inner, place, comment)) }
+	 & (data.#Noted(inner, _)) { @if(data.is_small(shape), ("plain", "int32"), value_of(making, inner, place, comment)) }
 	 & (data.#Lazy(later)) { value_of(making, later(), place, comment) }
 	 & (data.#Nullable(inner)) {
 		(label, type) = value_of(making, inner, place, comment)
@@ -266,21 +266,6 @@ value_of = (making : #Making, shape : data.Shape, place : Place, comment : Strin
 }
 
 free = (name : String, taken : Array[String]) -> String { @if(arrays.contains(taken, name), free(name <> "_", taken), name) }
-
-// Whether data is an integer whose bounds say that it has 32 bits.
-is_small = (shape : data.Shape) -> Bool {
-	notes = notes_of(shape)
-	data.plain(shape) == data.#Integer()
-		&& arrays.exists(notes, (data.#Minimum(bound : Int)) -> Bool { bound >= -2147483648 } & (_) -> Bool { #False() })
-		&& arrays.exists(notes, (data.#Maximum(bound : Int)) -> Bool { bound <= 2147483647 } & (_) -> Bool { #False() })
-}
-
-notes_of = (shape : data.Shape) -> Array[data.Note] {
-	shape
-	|> (data.#Noted(inner, note)) { arrays.append(arrays.of(note), notes_of(inner)) }
-	 & (data.#Named(_, _, inner)) { notes_of(inner) }
-	 & (_) { arrays.of() }
-}
 
 // The message of Protocol Buffers for a moment.
 timestamp = (making : #Making) -> Type {

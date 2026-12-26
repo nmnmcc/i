@@ -200,7 +200,7 @@ requests_are_answered_at_the_same_time = () {
 	}
 	both_ways(handler, (address) {
 		(answers, _) = tasks.both(
-			() { tasks.map(arrays.range(0, 100), (_ : Int) { http.get(address).body }, limit = 100) },
+			() { tasks.map(arrays.range(0, 100), (_ : Int) { http.body_text(http.get(address)) }, limit = 100) },
 			() {
 				arrays.each(arrays.range(0, 100), (_ : Int) {
 					_ = arrived.take()

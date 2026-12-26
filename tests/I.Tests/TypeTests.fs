@@ -12,6 +12,8 @@ type private Value =
     /// '2' stands for every number of which no type says more than that it is an 'Int'.
     | Number of int
     | Word of string
+    /// A function, which is the only kind of value here that is not data.
+    | Action
     | Made of constructor: string * (Key * Value) list
 
 /// A constructor with a type parameter for each of its keys, such as '#Two = [A0, A1](A0, A1)'.
@@ -31,6 +33,15 @@ let private Longest = 3
 /// The labels of the sets that 'meaning' lists: 'a' and 'b', which the types write, and two that they do not.
 let private labels = [ "a"; "b"; "c"; "d" ]
 
+/// A type of functions. Of two such types the tests of Section 4.5 ask, so here is one.
+let private action = FunctionType([], [ { Input = unitType; Needs = noNeed; Output = unitType; Parameters = [] } ])
+
+let rec private isData (value: Value) =
+    match value with
+    | Action -> false
+    | Made(_, parts) -> parts |> List.forall (snd >> isData)
+    | _ -> true
+
 let rec private meaning (t: Ty) : Set<Value> =
     let sets (d: Def option) keys parts =
         List.zip keys parts
@@ -38,9 +49,13 @@ let rec private meaning (t: Ty) : Set<Value> =
             [ for others in found do for value in meaning part -> others @ [ key, value ] ]) [ [] ]
         |> List.map (fun items -> Made((match d with Some d -> d.Name | None -> ""), items))
     match t with
+    // The values of 'Data' have no end, so it is listed only beside a type that has one.
     | Where(inside, outside) ->
-        let inside, outside = List.map meaning inside, List.map meaning outside
-        Set.difference (Set.intersectMany inside) (Set.unionMany outside)
+        let withData, inside = inside |> List.partition _.IsData
+        let fromData, outside = outside |> List.partition _.IsData
+        let left = Set.difference (Set.intersectMany (List.map meaning inside)) (Set.unionMany (List.map meaning outside))
+        left |> Set.filter (fun v -> (withData.IsEmpty || isData v) && (fromData.IsEmpty || not (isData v)))
+    | FunctionType _ -> set [ Action ]
     | Atom "Int" -> set [ Number 0; Number 1; Number 2 ]
     | Atom _ -> set [ Word "x"; Word "any other" ]
     | Constant(LInt n) -> set [ Number(int n) ]
@@ -67,7 +82,7 @@ let rec private make (random: Random) (depth: int) : Ty =
     let further () = [ Constant(LInt 0L); Constant(LStr "x"); Union [ Constant(LInt 0L); Constant(LInt 1L) ] ][random.Next 3]
     /// The labels that a set can lack, some of which it never has.
     let optional () = [ for label in [ "a"; "b"; "c" ] do if random.Next 3 = 0 then yield label, (if random.Next 3 = 0 then never else further ()) ]
-    match (if depth = 0 then random.Next 7 else random.Next 18) with
+    match (if depth = 0 then random.Next 8 else random.Next 20) with
     | 0 -> tInt
     | 1 -> tString
     | 2 -> Constant(LInt 0L)
@@ -75,7 +90,10 @@ let rec private make (random: Random) (depth: int) : Ty =
     | 4 -> Constant(LStr "x")
     | 5 -> never
     | 6 -> Con(Some leaf, [], [])
-    | 7 | 8 -> let keys, parts = List.unzip (positions 2 @ labels ()) in Con(None, keys, parts)
+    | 7 -> action
+    | 18 -> Where([ part (); Data ], [])
+    | 19 -> Where([ part () ], [ Data ])
+    | 8 -> let keys, parts = List.unzip (positions 2 @ labels ()) in Con(None, keys, parts)
     | 9 -> let keys, parts = List.unzip (positions 1 @ labels ()) in openSet keys parts (make random 0) never []
     | 15 -> let keys, parts = List.unzip (positions 2 @ labels ()) in openSet keys parts never (further ()) (optional ())
     | 16 -> let keys, parts = List.unzip (positions 1 @ labels ()) in openSet keys parts (Constant(LInt 0L)) (Constant(LInt(int64 (random.Next 2)))) (optional ())
@@ -106,6 +124,11 @@ let ``The answers about types agree with their values`` () =
         same "Both" (Set.intersect inA inB) (algebra.Both(a, b))
         same "Without" (Set.difference inA inB) (algebra.Without(a, b))
         same "Members" inA (Union(algebra.Members a))
+        check "Fits Data" (Set.forall isData inA) (algebra.Fits(a, Data))
+        check "Meets Data" (Set.exists isData inA) (algebra.Meets(a, Data))
+        same "Both with Data" (Set.filter isData inA) (algebra.Both(a, Data))
+        same "Without Data" (Set.filter (isData >> not) inA) (algebra.Without(a, Data))
+        check "Fits Data or the other" (inA |> Set.forall (fun v -> isData v || inB.Contains v)) (algebra.Fits(a, Union [ Data; b ]))
         if algebra.Fits(a, b) then fitting <- fitting + 1
         if algebra.Meets(a, b) then meeting <- meeting + 1
     // The types are not all alike.

@@ -20,7 +20,8 @@ type private Cell =
     member cell.Outside : Ty list = List.rev cell.Others @ [ for l in cell.Literals -> Constant l ]
 
     member cell.Type : Ty =
-        let inside = if cell.Kind = Top && not cell.Beside.IsEmpty then cell.Beside else cell.Beside @ [ cell.Kind ]
+        let saysNothing = cell.Kind = Top && not cell.Beside.IsEmpty || cell.Kind = Data && List.contains (Foreign bytesName) cell.Beside
+        let inside = if saysNothing then cell.Beside else cell.Beside @ [ cell.Kind ]
         whereOf inside cell.Outside
 
 /// The operations on types. An instance caches results, so use one instance for one compilation.
@@ -60,6 +61,7 @@ type Algebra(holds: string -> Ty -> bool) =
             | App(d, arguments) -> App(d, arguments |> List.map (x.Subst m))
             | Row need -> Row(x.SubstNeed m need)
             | Top
+            | Data
             | Atom _
             | Constant _
             | Foreign _ -> t
@@ -163,6 +165,7 @@ type Algebra(holds: string -> Ty -> bool) =
            | App _
            | Union _ -> x.Unfold t |> List.forall (fun m -> x.Covariant(m, parameters, seen))
            | Top
+           | Data
            | Atom _
            | Constant _
            | Foreign _ -> true
@@ -186,6 +189,7 @@ type Algebra(holds: string -> Ty -> bool) =
            |> List.forall (fun m ->
                match m with
                | Top
+               | Data
                | Atom _
                | Constant _
                | Foreign _ -> true
@@ -252,7 +256,7 @@ type Algebra(holds: string -> Ty -> bool) =
 
     member private x.Join(normal: Ty list, types: Ty list) : Ty =
         let result = List<Ty>()
-        // A literal fits only itself, its base type, and 'Any', so literals are compared by hashing.
+        // A literal fits only itself, its base type, 'Data', and 'Any', so literals are compared by hashing.
         let constants = List<Lit>()
         let present = HashSet<Lit>()
         let todo = LinkedList<Ty>(types)
@@ -324,7 +328,8 @@ type Algebra(holds: string -> Ty -> bool) =
         let absorbed (l: Lit) =
             result.Exists(fun o ->
                 match o with
-                | Top -> true
+                | Top
+                | Data -> true
                 | Atom name -> name = baseOf l
                 | Where _ -> x.Emptiness.SurelyFits(Constant l, o)
                 | _ -> false)
@@ -359,6 +364,7 @@ type Algebra(holds: string -> Ty -> bool) =
         // What a value is not is as narrow as what one literal is.
         | Where(inside, _) -> inside |> List.map widen |> List.reduce (fun a b -> x.Both(a, b))
         | Top
+        | Data
         | Atom _
         | Foreign _
         | TVar _
@@ -416,6 +422,7 @@ type Algebra(holds: string -> Ty -> bool) =
                         arrows |> List.exists (fun a -> reaches a.Input || reaches a.Output || List.exists (snd >> reaches) a.Needs.Services)
                     | Row need -> List.exists (snd >> reaches) need.Services
                     | Top
+                    | Data
                     | Atom _
                     | Constant _
                     | Foreign _
@@ -426,6 +433,21 @@ type Algebra(holds: string -> Ty -> bool) =
         | Union types -> List.exists x.IsRecursive types
         | Where(inside, outside) -> List.exists x.IsRecursive (inside @ outside)
         | _ -> false
+
+    /// A type in this one whose values are not data, or not all of them, for a message [4.1].
+    member x.NotData(t: Ty) : Ty option =
+        let seen = HashSet<Ty>(Structure.comparer)
+        let rec find (t: Ty) =
+            if not (seen.Add t) || x.Fits(t, Data) then None
+            else
+                x.Members t
+                |> List.tryPick (fun m ->
+                    match m with
+                    | ArrayOf element -> find element
+                    | Con(_, _, parts) -> List.tryPick find parts
+                    | Open(_, parts, positions, labels, optional) -> List.tryPick find (parts @ positions :: labels :: List.map snd optional)
+                    | m -> if x.Fits(m, Data) then None else Some(kindOf m))
+        find t
 
     /// The members of an intersection or a difference: sets, arrays, and so on, whose parts are intersections and differences.
     /// What cannot be written without 'Where' remains one, such as 'Int - 0', 'Any - Int', and 'A & Int'.
@@ -469,12 +491,27 @@ type Algebra(holds: string -> Ty -> bool) =
                           yield! cell.Outside |> List.fold (fun cells t -> x.Remove(cells, t)) within
                       | None -> () ]
 
+    /// The sets or the arrays of 'Data' that are like those of a member.
+    member private _.DataLike(m: Ty) : Ty option =
+        match m with
+        | ArrayOf _ -> Some(ArrayOf Data)
+        | Con(Some d, keys, _) -> Some(Con(Some d, keys, [ for _ in keys -> Data ]))
+        | Con _
+        | Open _ -> Some(Open([], [], Data, Data, []))
+        | _ -> None
+
     /// The common values of two members that are neither type parameters nor .NET types, if there can be any.
     member private x.Common(a: Ty, b: Ty) : Ty option =
         let both (a: Ty) (b: Ty) = if a = never || b = never then never else x.At([ a; b ], [])
         match a, b with
         | Top, t
         | t, Top -> Some t
+        | Data, t
+        | t, Data ->
+            match x.DataLike t with
+            | _ when t.IsFunctionType -> None
+            | Some kind when not (x.Emptiness.SurelyFits(t, Data)) -> x.Common(t, kind)
+            | _ -> Some t
         | Constant l, (Constant _ | Atom _) -> if b = a || b = Atom(baseOf l) then Some a else None
         | Atom _, Constant _ -> x.Common(b, a)
         | Atom _, Atom _ -> if a = b then Some a else None
@@ -552,6 +589,13 @@ type Algebra(holds: string -> Ty -> bool) =
             x.RemoveRow(parts, row) |> List.map (fun parts -> { cell with Kind = make parts })
         match cell.Kind, m with
         | _, Top -> []
+        | kind, Data when (x.DataLike kind).IsSome ->
+            if x.Emptiness.SurelyFits(kind, Data) then []
+            else
+                let like = (x.DataLike kind).Value
+                // What nothing but the difference says is written with 'Data'.
+                [ for cell in x.RemoveMember(cell, like) ->
+                      { cell with Others = cell.Others |> List.map (fun t -> if t = like then Data else t) } ]
         | _, Where(inside, outside) ->
             // A value is not in 'A & B - C' if it is not in 'A'; or in 'A', but not in 'B'; or in both and in 'C'.
             [ let mutable within = [ cell ]
@@ -569,7 +613,7 @@ type Algebra(holds: string -> Ty -> bool) =
             match partsAt keys m with
             | Some qs -> sets ps qs (fun parts -> Con(None, keys, parts))
             | None -> [ cell ]
-        | Top, _ when cell.Beside.IsEmpty && Structure.isValue m && cell.Others |> List.forall (fun o -> Structure.isValue o && o <> m) ->
+        | (Top | Data), _ when cell.Beside.IsEmpty && Structure.isValue m && cell.Others |> List.forall (fun o -> Structure.isValue o && o <> m) ->
             [ { cell with Others = m :: cell.Others } ]
         // Of a label that 'm' takes with some values only, the sets with others stay.
         | Open(k, _, _, _, _), Open(own, others, f, g, optional) when optional |> List.exists (x.IsNarrower(cell.Kind, k)) ->
@@ -720,6 +764,7 @@ type Algebra(holds: string -> Ty -> bool) =
                 | App _ -> if seen.Add(struct (t, sign)) then for m in x.Members t do walk m sign
                 | TVar _
                 | Top
+                | Data
                 | Atom _
                 | Constant _
                 | Foreign _
@@ -748,6 +793,7 @@ type Algebra(holds: string -> Ty -> bool) =
             | KPos _ -> text
         match t with
         | Top -> "Any"
+        | Data -> "Data"
         | Atom name
         | Foreign name -> name
         // As i source writes it.

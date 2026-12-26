@@ -15,7 +15,7 @@ main = () {
 
 - **Types are sets of values.** A literal is a type, so `"GET" | "POST"` is one, unions need no declaration, and
   missing cases are reported by name. `A & B` and `A - B` are types as well: `ratio = (part : Int, whole : Int - 0)`
-  cannot be called with a zero.
+  cannot be called with a zero. `Data` has every value without functions, and only data can be compared.
 - **A call passes one set**, by position or by name, and a parameter can have a default:
   `connect = (host : String, port : Int = 80) { ... }` is called as `connect(port = 443, host = "example.com")`. A function
   can also take labels that it does not know, as `log.info("connected", user = 3)` does.

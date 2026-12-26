@@ -690,7 +690,7 @@ union_unit = (
 			name     = case,
 			number   = field.number,
 			unit     = unit_of(making, shape, field.type, message.name <> "." <> field.name),
-			is_empty = data.members(shape) == #Some(arrays.of()),
+			is_empty = data.is_nothing(shape),
 		)
 	})
 	find = finder(arrays.map(known, (case : Case) -> #Wanted { wanted_for(case.number, case.unit) }))

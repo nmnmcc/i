@@ -260,15 +260,16 @@ client = (
 ) <- (network : #Http) -> #Remote {
 	base = @if(strings.starts_with(url, "http://"), "h2c://" <> strings.skip(url, 7), url)
 	address = @if(strings.ends_with(base, "/"), strings.take(base, strings.length(base) - 1), base)
-	Known = #Map[String, (#About, #Wire)]
+	// The methods of a service have different names, so a name says which method it is.
+	Known = #Map[String, #Wire]
 	states.cell(maps.empty(), (read : () -> Known, _ : (Known) -> (), change : ((Known) -> Known) -> Known) -> #Remote {
 		wire_for = (about : #About) -> #Wire {
 			maps.get(read(), about.name)
-			|> (#Some((same, wire)) ? same == about) { wire }
-			 & (_) {
+			|> (#Some(wire)) { wire }
+			 & (#None()) {
 				found = @if(maps.is_empty(known.services), methods.derived_from(service, arrays.of(about)), known)
 				wire = methods.wire_of(found, service, about)
-				_ = change((all : Known) -> Known { maps.insert(all, about.name, (about, wire)) })
+				_ = change((all : Known) -> Known { maps.insert(all, about.name, wire) })
 				wire
 			 }
 		}

@@ -128,7 +128,7 @@ delete = [I, O, E](
 }
 
 usual_status = (about : #About) -> Int {
-	@if(is_nothing(about.output) && about.kind != "subscription", 204, 200)
+	@if(data.is_nothing(about.output) && about.kind != "subscription", 204, 200)
 }
 
 // The endpoint of a procedure that has no other.
@@ -137,7 +137,7 @@ default_endpoint = (about : #About) -> #Endpoint {
 		method = "POST",
 		path   = arrays.of(encoding.to_url(about.name)),
 		query  = arrays.of(),
-		body   = @if(is_nothing(about.input), #None(), #Some(#Body(member = "", shape = about.input))),
+		body   = @if(data.is_nothing(about.input), #None(), #Some(#Body(member = "", shape = about.input))),
 		status = usual_status(about),
 		about  = about,
 	)
@@ -218,8 +218,6 @@ members = (shape : data.Shape) -> Array[(String, data.Shape)] {
 }
 
 is_record = (shape : data.Shape) -> Bool { options.is_some(data.members(shape)) }
-
-is_nothing = (shape : data.Shape) -> Bool { data.members(shape) == #Some(arrays.of()) }
 
 is_sequence = (shape : data.Shape) -> Bool {
 	data.plain(shape) |> (data.#Sequence(_)) { #True() } & (_) { #False() }
@@ -380,7 +378,7 @@ answer = [N](route : #Route[(..N)], message : #Request, segments : Array[String]
 				catch(() { run(write) })
 				|> (#Ok(_)) {
 					@if(
-						is_nothing(endpoint.about.output),
+						data.is_nothing(endpoint.about.output),
 						http.empty(endpoint.status),
 						http.json_response(read(), status = endpoint.status),
 					)
@@ -512,7 +510,7 @@ take_answer = (endpoint : #Endpoint, response : #Response, take : (Json) -> ()) 
 	@if(
 		response.status != endpoint.status,
 		raise_refusal(response.status, response, text),
-		@if(is_nothing(endpoint.about.output), take(json.object()), {
+		@if(data.is_nothing(endpoint.about.output), take(json.object()), {
 			catch(() { json.parse(text) })
 			|> (#Ok(value)) { take(value) }
 			 & (#Error(_)) { raise(rpc.#Unexpected(status = response.status, message = text)) }
@@ -701,7 +699,7 @@ operation = (endpoint : #Endpoint, schemas : Array[Json]) -> Json {
 			content     = events_content(output, arrays.map(errors, (entry : ((Int, data.Shape), Json)) -> Json { entry.1 })),
 		),
 		@if(
-			is_nothing(about.output),
+			data.is_nothing(about.output),
 			json.object(description = "Success."),
 			json.object(description = "Success.", content = content("application/json", output)),
 		),
@@ -711,7 +709,7 @@ operation = (endpoint : #Endpoint, schemas : Array[Json]) -> Json {
 		(show(entry.0.0), json.object(description = "An error.", content = content("application/json", entry.1)))
 	})
 	checked = @if(
-		is_nothing(about.input),
+		data.is_nothing(about.input),
 		arrays.of(),
 		arrays.of((
 			"400",

@@ -114,25 +114,24 @@ let findType (name: string) : Type option =
 /// Whether an i value of the kind of a type can be an instance of a .NET type, which the run time would not tell
 /// apart. An i value is an 'Object', and can be what its own class is.
 let holds (name: string) (kind: Ty) : bool =
-    let representation =
+    let representations =
         match kind with
+        | Data -> [ typeof<int64>; typeof<double>; typeof<string>; typeof<obj[]>; typeof<I.Runtime.SetValue>; typeof<I.Runtime.Bytes> ]
         | Atom "Int"
-        | Constant(LInt _) -> Some typeof<int64>
+        | Constant(LInt _) -> [ typeof<int64> ]
         | Atom "Float"
-        | Constant(LFloat _) -> Some typeof<double>
+        | Constant(LFloat _) -> [ typeof<double> ]
         | Atom _
-        | Constant(LStr _) -> Some typeof<string>
-        | ArrayOf _ -> Some typeof<obj[]>
-        | FunctionType _ -> Some typeof<I.Runtime.Function>
+        | Constant(LStr _) -> [ typeof<string> ]
+        | ArrayOf _ -> [ typeof<obj[]> ]
+        | FunctionType _ -> [ typeof<I.Runtime.Function> ]
         | Con _
-        | Open _ -> Some typeof<I.Runtime.SetValue>
-        | _ -> None
-    match findType name, representation with
-    | Some clr, Some representation -> clr.IsAssignableFrom representation
-    | _ -> false
+        | Open _ -> [ typeof<I.Runtime.SetValue> ]
+        | _ -> []
+    match findType name with
+    | Some clr -> representations |> List.exists clr.IsAssignableFrom
+    | None -> false
 
-/// The .NET type that a 'byte[]' is in i.
-let private bytesName = nonNull typeof<I.Runtime.Bytes>.FullName
 
 /// The conversion of an i value of a shape to a .NET type.
 let rec marshal (shape: Shape) (clr: Type) : Marshal option =

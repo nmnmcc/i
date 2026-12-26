@@ -115,6 +115,8 @@ let ``Every name can get another one`` () =
                               if edits.IsEmpty then Some "No place changes." else None
                            with Refused message -> Some message)
                       with
+                      // Sets of another type with the same label are spread into this one, as in '#Method(..raw, input = "")'.
+                      | Some message when message.EndsWith $"There is no parameter '{o.Text}'." -> ()
                       | Some message -> yield $"{view.Unit.Module.Module}({o.Pos.Line},{o.Pos.Column}): '{o.Text}': {message}"
                       | None -> () ]
         report count wrong)

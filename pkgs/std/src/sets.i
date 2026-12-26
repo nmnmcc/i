@@ -37,27 +37,27 @@ is_empty = [A](set : #Set[A]) -> Bool { maps.is_empty(set.items) }
 
 size = [A](set : #Set[A]) -> Int { maps.size(set.items) }
 
-contains = [A](set : #Set[A], value : A) -> Bool { maps.contains_key(set.items, value) }
+contains = [A](set : #Set[A], value : A & Data) -> Bool { maps.contains_key(set.items, value) }
 
-add = [A](set : #Set[A], value : A) -> #Set[A] { #Set(items = maps.insert(set.items, value, ())) }
+add = [A](set : #Set[A], value : A & Data) -> #Set[A] { #Set(items = maps.insert(set.items, value, ())) }
 
-remove = [A](set : #Set[A], value : A) -> #Set[A] { #Set(items = maps.remove(set.items, value)) }
+remove = [A](set : #Set[A], value : A & Data) -> #Set[A] { #Set(items = maps.remove(set.items, value)) }
 
-of_array = [A](values : Array[A]) -> #Set[A] {
-	arrays.fold(values, empty(), (set : #Set[A], value : A) -> #Set[A] { add(set, value) })
+of_array = [A](values : Array[A & Data]) -> #Set[A] {
+	arrays.fold(values, empty(), (set : #Set[A], value : A & Data) -> #Set[A] { add(set, value) })
 }
 
 // The elements in order.
-to_array = [A](set : #Set[A]) -> Array[A] { maps.keys(set.items) }
+to_array = [A](set : #Set[A]) -> Array[A & Data] { maps.keys(set.items) }
 
 // Combines the elements in order.
-fold = [A, S, N](set : #Set[A], state : S, step : (S, A) <- (..N) -> S) -> S {
+fold = [A, S, N](set : #Set[A], state : S, step : (S, A & Data) <- (..N) -> S) -> S {
 	arrays.fold(to_array(set), state, step)
 }
 
 // The elements that satisfy 'keep'.
-filter = [A, N](set : #Set[A], keep : (A) <- (..N) -> Bool) -> #Set[A] {
-	#Set(items = maps.filter(set.items, (key : A, _ : ()) { keep(key) }))
+filter = [A, N](set : #Set[A], keep : (A & Data) <- (..N) -> Bool) -> #Set[A] {
+	#Set(items = maps.filter(set.items, (key : A & Data, _ : ()) { keep(key) }))
 }
 
 // The elements of either set.
@@ -65,15 +65,15 @@ union = [A](first : #Set[A], second : #Set[A]) -> #Set[A] { #Set(items = maps.un
 
 // The elements of both sets.
 intersect = [A](first : #Set[A], second : #Set[A]) -> #Set[A] {
-	filter(first, (value : A) -> Bool { contains(second, value) })
+	filter(first, (value : A & Data) -> Bool { contains(second, value) })
 }
 
 // The elements of the first set that are not in the second.
 difference = [A](first : #Set[A], second : #Set[A]) -> #Set[A] {
-	filter(first, (value : A) -> Bool { not(contains(second, value)) })
+	filter(first, (value : A & Data) -> Bool { not(contains(second, value)) })
 }
 
 // Whether every element of the first set is in the second.
 is_subset = [A](first : #Set[A], second : #Set[A]) -> Bool {
-	arrays.forall(to_array(first), (value : A) -> Bool { contains(second, value) })
+	arrays.forall(to_array(first), (value : A & Data) -> Bool { contains(second, value) })
 }

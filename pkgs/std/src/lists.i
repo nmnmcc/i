@@ -162,8 +162,8 @@ forall = [A, N](list : List[A], wanted : (A) <- (..N) -> Bool) -> Bool {
 	list |> (#Nil()) { #True() } & (#Cons(first, rest)) { wanted(first) && forall(rest, wanted) }
 }
 
-contains = [A](list : List[A], value : A) -> Bool {
-	exists(list, (item : A) -> Bool { item == value })
+contains = (list : List[Any], value : Data) -> Bool {
+	exists(list, (item : Any) -> Bool { item == value })
 }
 
 // The number of elements that satisfy 'wanted'.
@@ -172,10 +172,10 @@ count = [A, N](list : List[A], wanted : (A) <- (..N) -> Bool) -> Int {
 }
 
 // The elements in the order of 'compare'. Equal elements keep their order.
-sort = [A](list : List[A]) -> List[A] { of_array(arrays.sort(to_array(list))) }
+sort = [A](list : List[A & Data]) -> List[A] { of_array(arrays.sort(to_array(list))) }
 
 // The elements in the order of their keys.
-sort_by = [A, K, N](list : List[A], key : (A) <- (..N) -> K) -> List[A] { of_array(arrays.sort_by(to_array(list), key)) }
+sort_by = [A, N](list : List[A], key : (A) <- (..N) -> Data) -> List[A] { of_array(arrays.sort_by(to_array(list), key)) }
 
 // The elements in the order that 'order' gives, which returns -1, 0, or 1.
 sort_with = [A, N](list : List[A], order : (A, A) <- (..N) -> Int) -> List[A] {

@@ -7,6 +7,7 @@
 	Workday,
 	hours,
 	percent,
+	larger,
 )
 
 // A literal is the type of one value, '|' unites types, and '-' takes values away.
@@ -20,3 +21,7 @@ ratio = (part : Int, whole : Int - 0) { part * 100 / whole }
 
 // After the first branch, 'some' cannot be 0 any more, and the compiler knows it.
 percent = (part : Int, whole : Int) { whole |> (0) { "none" } & (some) { show(ratio(part, some)) <> "%" } }
+
+// 'Data' has every value without a function in it, which is what can be compared. 'A' stands for any type, and '&' keeps
+// those of its values that are data.
+larger = [A](first : A & Data, second : A & Data) -> A { @if(compare(first, second) >= 0, first, second) }

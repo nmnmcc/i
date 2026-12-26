@@ -1382,6 +1382,22 @@ type Operations private () =
             | _ -> equal <- Object.Equals(x, y)
         equal
 
+    /// Whether a value has no function and no .NET object in it. Bytes are data.
+    static member IsData(value: obj) : bool =
+        let mutable answer = true
+        let pending = Collections.Generic.Stack<obj>()
+        pending.Push value
+        while answer && pending.Count > 0 do
+            match pending.Pop() with
+            | :? int64
+            | :? double
+            | :? string
+            | :? Bytes -> ()
+            | :? SetValue as d -> for field in d.Fields do pending.Push field
+            | :? (obj[]) as items -> for item in items do pending.Push item
+            | _ -> answer <- false
+        answer
+
     /// A number that equal values share. It is the same in every run.
     static member Hash(value: obj) : int64 =
         // SplitMix64, so that consecutive inputs give unrelated numbers.

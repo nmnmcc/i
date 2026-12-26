@@ -670,14 +670,14 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
     member private x.Covers(p: Pat, t: Ty) : Ty =
         match p.Shape, t with
         | Literal l, _ -> if t = Constant l then t else never
-        | Fields _, Top -> never
+        | Fields _, (Top | Data) -> never
         | Fields(_, subs, _), Con(d, keys, parts) ->
             Con(d, keys, x.EachSub(subs, keys, parts, fun q part -> x.Covers(q, part)))
         | Fields(_, subs, _), Open(keys, parts, positions, labels, optional) ->
             Open(keys, x.EachSub(subs, keys, parts, fun q part -> x.Covers(q, part)), positions, labels, optional)
         | _ -> t
 
-    /// The set that a pattern can match when nothing is known about a value, such as one of type 'Any'.
+    /// The set that a pattern can match when nothing is known about the kind of a value, such as one of type 'Any'.
     member private _.Widest(p: Pat) : Ty =                                           // [4.8]
         match p.Shape with
         | Fields(Some d, _, _) ->
@@ -691,7 +691,10 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
 
     /// The members of a type that have a value, as a set pattern sees them.
     member private x.Shapes(p: Pat, t: Ty) : Ty list =
-        algebra.Kinds t |> List.filter (algebra.IsEmpty >> not) |> List.map (function Top -> x.Widest p | m -> m)
+        algebra.Kinds t |> List.filter (algebra.IsEmpty >> not) |> List.collect (function
+            | Top -> [ x.Widest p ]
+            | Data -> algebra.Kinds(algebra.Both(x.Widest p, Data))
+            | m -> [ m ])
 
     /// The set of the values in t that p matches, and of others that are not in t [4.7].
     member private x.Matched(p: Pat, t: Ty) : Ty =
@@ -1189,9 +1192,19 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let remaining = needOf (need.Services |> List.filter (fun (d, _) -> not (have.ContainsKey d))) need.Variables
         t, merge remaining givenNeed pos
 
+    /// Why the values of a type are not data, or not all of them [4.1].
+    member private _.NotData(t: Ty) : string =
+        match algebra.NotData t with
+        | Some(FunctionType _ as f) when f = t -> " A function is not data."
+        | Some(FunctionType _ as f) -> $" The function {show f} in it is not data."
+        | Some(TVar v) -> $" '{v.Name}' can stand for functions, which are not data. Write '{v.Name} & Data'."
+        | Some(Foreign name) -> $" An object of the .NET type '{name}' is not data."
+        | Some Top -> " 'Any' has functions, which are not data."
+        | _ -> ""
+
     /// Which argument has the wrong type, or otherwise what else is wrong with the arguments, if the function has one
     /// branch. 'parts' are the types of the arguments at 'keys'.
-    member private _.Mismatch(f: Ty, keys: Key list, parts: Ty list) : Result<Key * string, string> =
+    member private x.Mismatch(f: Ty, keys: Key list, parts: Ty list) : Result<Key * string, string> =
         // Whether a type says what it is without a type parameter, whose argument is not known here.
         let rec concrete (t: Ty) =
             match t with
@@ -1205,6 +1218,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | FunctionType(_, arrows) -> arrows |> List.forall (fun a -> concrete a.Input && concrete a.Output)
             | Row need -> need.Variables.IsEmpty && need.Services |> List.forall (snd >> concrete)
             | Top
+            | Data
             | Atom _
             | Constant _
             | Foreign _ -> true
@@ -1252,6 +1266,17 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                         |> List.tryFind (fun key ->
                             not (received.Contains key)
                             && not (parameter key |> Option.exists (fun p -> p.Optional)))
+                    // Whether a parameter, or what a function that is one returns, has to be data.
+                    let rec asks (t: Ty) =
+                        match t with
+                        | Data -> true
+                        | Con(None, _, xs)
+                        | App(_, xs)
+                        | Union xs
+                        | Where(xs, _) -> List.exists asks xs
+                        | ArrayOf element -> asks element
+                        | FunctionType(_, arrows) -> arrows |> List.exists (fun a -> asks a.Output)
+                        | _ -> false
                     // Says how an argument differs from the type of its parameter.
                     let different key expected part =
                         // A function whose service the parameter provides as another type, such as a handler that can
@@ -1272,8 +1297,16 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                                         $"{described key} needs {show needed}, but it is called with \
                                           {show provided}.{advice}"))
                             | _ -> None
-                        service
-                        |> Option.defaultWith (fun () -> $"{described key} must be {show expected}, but it is {show part}.")
+                        let written = typeAt key a.Input
+                        let given =
+                            match algebra.Kinds written, algebra.Kinds part with
+                            | [ FunctionType _ ], [ FunctionType([], arrows) ] -> algebra.UnionOf [ for a in arrows -> a.Output ]
+                            | _ -> part
+                        match service, (if asks written then algebra.NotData given else None) with
+                        | Some message, _ -> message
+                        // The type that follows for the parameter would say nothing, because it is empty.
+                        | _, Some _ -> $"{described key} must be {show written}, but it is {show part}.{x.NotData given}"
+                        | _ -> $"{described key} must be {show expected}, but it is {show part}."
                     // The first argument that does not fit what those before it have determined.
                     let wrong () =
                         let bounds = Bounds(algebra, variables, algebra.Study(variables, [ a ]))
@@ -1377,12 +1410,15 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 | _ -> fail "4.5" (Ast.exprPos f) $"{show m} is not a function."
             let input, argumentNeed = x.Arguments(argument, functions, env)
             let mutable need = merge need argumentNeed pos
-            // Values that can have no common value are never equal, so comparing them is a mistake [4.15].
+            // Values that can have no common value are never equal, so comparing them is a mistake. Whether two functions are
+            // equal, nothing can say [4.15].
             match f, algebra.Kinds input with
             | Expr(_, Var("==" | "!=" as operator)), [ Con(None, _, [ a; b ]) ] when final ->
                 if not (algebra.IsEmpty a || algebra.IsEmpty b || algebra.Meets(a, b)) then
                     let hint = x.Grouping a + x.Grouping b
                     fail "4.15" pos $"'{operator}' compares {show a} and {show b}, which have no common value.{hint}"
+                if not (algebra.Fits(a, Data) || algebra.Fits(b, Data)) then
+                    fail "4.15" pos $"'{operator}' compares {show a} and {show b}, of which neither is data.{x.NotData a}"
             | _ -> ()
             let given = algebra.Kinds input
             let keys, parts = match given with [ Con(None, keys, parts) ] -> keys, parts | _ -> [], []
@@ -1593,12 +1629,21 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         | [ Con(Some a, [], []); Con(Some b, [], []) ] when set [ a.Name; b.Name ] = set [ "#True"; "#False" ] -> Interop.SBool
         | _ -> unsupported ()
 
+    /// What .NET receives as a value of a type. It has no name for a literal type and for 'Data', so it gets a larger one.
+    member private _.Outward(t: Ty) : Ty =
+        let rec outward (t: Ty) =
+            match t with
+            | Data -> Top
+            | ArrayOf element -> ArrayOf(outward element)
+            | t -> t
+        outward (algebra.Widen(t, true))
+
     member private x.Signature(t: Ty, pos: Pos) : Interop.Shape list * Interop.Shape =
         match algebra.Members t with
         | [ FunctionType([], [ a ]) ] when a.Needs = noNeed ->
             match algebra.Members a.Input with
             | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) ->
-                [ for p in parts -> x.ShapeOf(p, None, pos) ], x.ShapeOf(algebra.Widen(a.Output, true), None, pos)
+                [ for p in parts -> x.ShapeOf(p, None, pos) ], x.ShapeOf(x.Outward a.Output, None, pos)
             | _ -> fail "6.2" pos "The parameters of a function that crosses to .NET must be positional."
         | _ -> fail "6.2" pos "A function that crosses to .NET cannot have type parameters or needs."
 
@@ -1793,7 +1838,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 | [ Con(None, keys, parts) ] when keys |> List.forall (function KPos _ -> true | _ -> false) ->
                     let parameters = List.map foreignType parts
                     let services = [ for d, _ in a.Needs.Services -> recordOf d |> Option.map Value ]
-                    let result = foreignType (algebra.Widen(a.Output, true))
+                    let result = foreignType (x.Outward a.Output)
                     if List.forall Option.isSome (parameters @ services) && result.IsSome
                        && not (parameters |> List.contains (Some(Value typeof<Void>))) then
                         Some
@@ -2178,8 +2223,7 @@ let private comparison = "(Int, Int) -> Bool & (Float, Float) -> Bool"
 let private operators =
     [ for o in [ "+"; "-"; "*"; "/"; "%" ] do yield o, numeric
       for o in [ "<"; "<="; ">"; ">=" ] do yield o, comparison
-      yield "==", "[A](A, A) -> Bool"
-      yield "!=", "[A](A, A) -> Bool"
+      for o in [ "=="; "!=" ] do yield o, "(Data, Any) -> Bool & (Any, Data) -> Bool"
       yield "<>", "(String, String) -> String"
       yield "%neg", "(Int) -> Int & (Float) -> Float"
       yield "panic", "(String) -> Never"
@@ -2189,7 +2233,7 @@ let private operators =
 /// Checks the prelude and returns the outermost scope.
 let prelude (checker: Checker) (statements: Stmt list) : Env =
     let root = Env null
-    for name, t in [ "Int", tInt; "Float", tFloat; "String", tString; "Any", Top; "Never", never ] do
+    for name, t in [ "Int", tInt; "Float", tFloat; "String", tString; "Data", Data; "Any", Top; "Never", never ] do
         root.Types[name] <- Builtin t
     root.Types["Array"] <- ArrayName
     let env, _, _ = checker.Block(statements, None, root, None)

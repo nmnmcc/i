@@ -104,6 +104,10 @@ type internal Emptiness(unfold: Ty -> Ty list, holds: string -> Ty -> bool, fits
     /// The type of all values.
     let top = add Top
 
+    /// The type of the values without functions and .NET objects.
+    let data = add Data
+    let bytes = add (Foreign bytesName)
+
     let atoms (n: int) : int[] =
         match membersOf[n] with
         | null ->
@@ -183,6 +187,12 @@ type internal Emptiness(unfold: Ty -> Ty list, holds: string -> Ty -> bool, fits
         match a, b with
         | (Top | TVar _), _
         | _, (Top | TVar _) -> false
+        | Data, FunctionType _
+        | FunctionType _, Data -> true
+        | Data, Foreign n
+        | Foreign n, Data -> not (holds n Data || n = bytesName)
+        | Data, _
+        | _, Data
         | FunctionType _, FunctionType _
         | ArrayOf _, ArrayOf _
         // .NET types can be related by inheritance.
@@ -293,12 +303,29 @@ type internal Emptiness(unfold: Ty -> Ty list, holds: string -> Ty -> bool, fits
     and isLeft (chosen: int list) (outside: int[]) : bool =
         if Numbers.contains top outside || chosen |> List.exists (fun n -> Numbers.contains n outside) then false
         else
-            // Of the values of a type parameter and of a .NET type nothing is known, and other types never hold all of 'Any'.
-            let concrete = chosen |> List.filter (fun n -> match types[n] with Top | TVar _ | Foreign _ -> false | _ -> true)
+            // Of the values of a type parameter and of a .NET type nothing is known, and other types never hold all of 'Any',
+            // or of 'Data', which has the sets of every constructor.
+            let concrete = chosen |> List.filter (fun n -> match types[n] with Top | Data | TVar _ | Foreign _ -> false | _ -> true)
             match concrete with
-            | [] -> true
+            | [] -> not (List.contains bytes chosen && Numbers.contains data outside)
             | first :: _ ->
+                // 'Data' has the values of this kind whose parts are data.
+                let ofKind =
+                    match types[first] with
+                    | ArrayOf _ -> Some(ArrayOf Data)
+                    | Con(Some d, keys, _) -> Some(Con(Some d, keys, [ for _ in keys -> Data ]))
+                    | Con _
+                    | Open _ -> Some(Open([], [], Data, Data, []))
+                    | _ -> None
+                let concrete, outside =
+                    match ofKind with
+                    | Some kind ->
+                        (if List.contains data chosen then concrete @ [ add kind ] else concrete),
+                        (if Numbers.contains data outside then Numbers.add (add kind) outside else outside)
+                    | None -> concrete, outside
                 match types[first] with
+                | Atom _
+                | Constant _ when Numbers.contains data outside -> false
                 | Atom _
                 | Constant _ ->
                     concrete
@@ -418,6 +445,7 @@ type internal Emptiness(unfold: Ty -> Ty list, holds: string -> Ty -> bool, fits
     member _.IsSurelyEmpty(t: Ty) : bool =
         match t with
         | Top
+        | Data
         | Atom _
         | Constant _
         | Foreign _

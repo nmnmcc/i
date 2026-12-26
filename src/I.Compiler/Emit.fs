@@ -490,9 +490,10 @@ type private Emitter
                 target
                 // A .NET type can hold values of other representations, so it is tried first.
                 |> List.sortBy (function Foreign _ -> 0 | _ -> 1)
-            // Nothing is known about a value of type 'Any', or of a type parameter that is narrowed to a testable type.
+            // Nothing is known about the kind of a value of type 'Any' or 'Data', or of a type parameter that is narrowed to a
+            // testable type.
             let unknown =
-                members |> List.contains Top
+                members |> List.exists (fun m -> m.IsTop || m.IsData)
                 || (algebra.IsTestable u && members |> List.exists (function TVar _ -> true | _ -> false))
             // Such a value is looked for in each representation of u.
             let source =
@@ -523,6 +524,16 @@ type private Emitter
                     answer true
                     il.MarkLabel otherwise
                 | _ -> ()
+            // Whether a value is data shows in all of its parts.
+            let isData () =
+                if target |> List.contains Data then
+                    let otherwise = il.DefineLabel()
+                    il.Emit OpCodes.Ldarg_0
+                    il.Emit(OpCodes.Call, op "IsData")
+                    il.Emit(OpCodes.Brfalse, otherwise)
+                    answer true
+                    il.MarkLabel otherwise
+            if unknown then isData ()
             // Where u is not testable, the checker requires that a value of a type parameter belongs to it.
             if unknown && target |> List.contains Top then answer true
             elif source |> List.exists (function TVar _ -> true | _ -> false) then answer true
@@ -565,7 +576,7 @@ type private Emitter
                         il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Shape")
                         il.Emit(OpCodes.Ldsfld, shape d keys)
                         il.Emit(OpCodes.Bne_Un, next)
-                    | Open _ | Top | TVar _ | App _ | Union _ | Where _ | Row _ -> failwith "Unexpected member."
+                    | Open _ | Top | Data | TVar _ | App _ | Union _ | Where _ | Row _ -> failwith "Unexpected member."
                     // A base type or a literal type is in u if u holds its base type or a .NET type that holds it, or
                     // if the value is one of the literals of u.
                     let scalar =
@@ -591,6 +602,7 @@ type private Emitter
                             | _ -> ()
                         answer false
                     elif areSets then
+                        if not unknown then isData ()
                         // The value is in u if it is in one of the plain set types.
                         for member' in target do
                             match member' with
@@ -637,6 +649,7 @@ type private Emitter
                             | _ -> ()
                         answer false
                     else
+                        if not unknown then isData ()
                         match group.Head with
                         | Con(d, keys, _) ->
                             let rows =
