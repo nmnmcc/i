@@ -459,8 +459,21 @@ let private usedNames (text: string) (regions: Region list) =
 
 let private unitValue = Expr(builtinPos, Set [])
 
-/// Checks a function that the library calls with '()', and returns the names of the services that it needs. The last
-/// parameter of the function 'library' states which these can be. 'shape' tells what it must be.
+/// The services that a function of the library provides. Its last parameter, a function, states them.
+let private providedBy (algebra: Algebra) (scope: Env) (library: string) : (Def * Ty) list =
+    match algebra.Kinds (scope.TryName library).Value with
+    | [ FunctionType(_, [ { Input = Con(_, _, parameters) } ]) ] ->
+        match List.last parameters with
+        | FunctionType(_, [ parameter ]) -> parameter.Needs.Services
+        | _ -> invalidOp $"The last parameter of '{library}' is not a function."
+    | _ -> invalidOp $"'{library}' is not a function."
+
+/// The names of services, for a message. The name of a nominal type starts with '#' already.
+let private listed (services: (Def * Ty) list) =
+    services |> List.map (fun (service, _) -> service.Name) |> String.concat ", "
+
+/// Checks a function that the library calls with '()', and returns the names of the services that it needs. The function
+/// 'library' provides them. 'shape' tells what it must be.
 let private callable
     (rule: string)
     (scope: Env)
@@ -471,13 +484,7 @@ let private callable
     (shape: string)
     (name: string, shown: string, pos: Pos option)
     : string list =
-    let provided =
-        match algebra.Kinds (scope.TryName library).Value with
-        | [ FunctionType(_, [ { Input = Con(_, _, parameters) } ]) ] ->
-            match List.last parameters with
-            | FunctionType(_, [ parameter ]) -> parameter.Needs.Services
-            | _ -> invalidOp $"The last parameter of '{library}' is not a function."
-        | _ -> invalidOp $"'{library}' is not a function."
+    let provided = providedBy algebra scope library
     let fail message = raise (CompileError(rule, message, pos))
     let t =
         match scope.TryName name with
@@ -492,10 +499,7 @@ let private callable
     match result with
     | Some(r, need) when need.Variables.IsEmpty && algebra.Fits(r, Union results) ->
         match need.Services |> List.tryFind (fun (service, _) -> not (List.exists (fst >> (=) service) provided)) with
-        | Some(_, service) ->
-            // The name of a nominal type starts with '#' already.
-            let offered = provided |> List.map (fun (service, _) -> service.Name) |> String.concat ", "
-            fail $"'{shown}' cannot need {algebra.Show service}. {host} provides only {offered}."
+        | Some(_, service) -> fail $"'{shown}' cannot need {algebra.Show service}. {host} provides only {listed provided}."
         | None -> [ for service, _ in need.Services -> service.Name ]
     | _ -> fail $"'{shown}' is of type {algebra.Show t}. {shape}"
 
@@ -604,6 +608,7 @@ type Unit =
       /// What the module is made of after the library has lost what the program does not reach.
       Module: Modules.ModuleSource
       Regions: Region list
+      /// The modules that this one imports, and the one that provides the services of calls of '@' [7.1].
       Imports: Unit option list
       /// The modules that this one depends on, in the order in which they are evaluated.
       Before: Unit list
@@ -615,6 +620,8 @@ type Unit =
       /// What the checker has learned about the module, in a session that lasts.
       Facts: Facts
       Faults: Fault list
+      /// What calls of '@' in the module have read.
+      Reads: Reads.Read list
       /// The tokens of the i code of the module.
       Layout: Lazy<Tokens.Layout>
       /// Finds the names of the module as it is written, and tells what is visible where one is mentioned.
@@ -638,10 +645,48 @@ type Program =
     member x.Errors : Fault list =
         List.sortBy (fun fault -> fault.Pos) (if x.Faults.IsEmpty then x.Unused else x.Faults)
 
+    /// What the program has read while it was compiled.
+    member x.Reads : Reads.Read list = List.collect (fun unit -> unit.Reads) x.Units |> List.distinct
+
+/// The definitions that a program runs, without the functions that only the calls of '@' have used [7.1]. To define a function
+/// does nothing, so that nobody can tell. Every other definition stays.
+let private used (statements: Stmt list) (last: Expr) : Stmt list =
+    let functions = Dictionary<string, Stmt * Expr>()
+    /// The statement that gives a region the functions that it calls, by the module of the region.
+    let binders = Dictionary<Reflection.Module, Stmt * Expr>(HashIdentity.Reference)
+    let kept = HashSet<Stmt>(HashIdentity.Reference)
+    let pending = Stack<Expr>()
+    let keep (statement: Stmt, value: Expr) = if kept.Add statement then pending.Push value
+    for statement in statements do
+        match statement with
+        // Any value of the module can be shown, also one that a region makes [5.8].
+        | Let(_, Pattern(_, PName name), value) when Modules.display name = Modules.sourceFunction -> keep (statement, value)
+        | Let(_, Pattern(_, PName name), (Expr(_, (Fn _ | External _)) as value)) -> functions[name] <- (statement, value)
+        | Let(_, _, (Expr(_, Bind(binder, _)) as value)) -> binders[binder.Module] <- (statement, value)
+        | Let(_, _, value)
+        | Do(_, value) -> keep (statement, value)
+        | TypeDef _ -> kept.Add statement |> ignore
+    pending.Push last
+    while pending.Count > 0 do
+        let value = pending.Pop()
+        match value with
+        | Expr(_, External(method', _)) ->
+            match binders.TryGetValue method'.Module with
+            | true, binder -> keep binder
+            | _ -> ()
+        | _ ->
+            for name in Ast.free value do
+                match functions.TryGetValue name with
+                | true, found -> keep found
+                | _ -> ()
+    List.filter kept.Contains statements
+
 /// The modules that make a program.
 type private Loaded =
     { Modules: (Modules.ModuleSource * Region list) list
       Parsed: Dictionary<string, Parsed>
+      /// The module with the host of the program, if anything needs one, and those that it depends on.
+      Hosts: Set<string>
       DefinesMain: bool
       /// The tests of the package, each with its module, its name, and where it is exported [5.7].
       Tests: (string * string * Pos) list
@@ -753,9 +798,21 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                           if Project.isTest import.Path then
                               let message = $"'{import.Path}' is a test module, which only 'i test' reads."
                               (faultsOf m.Module).Report("5.7", import.At, message) ]
+        /// The modules that a module depends on, and the module itself.
+        let rec needed (found: Set<string>) (path: string) =
+            match available.TryGetValue path with
+            | true, source when not (found.Contains path) ->
+                (parse source).File.Imports |> List.fold (fun found import -> needed found import.Path) (found.Add path)
+            | _ -> found
+        let hosts = lazy needed Set.empty hostModule
+        // A call of '@' can need services, which the library has to provide. Whether it does is known too late.
+        let calls =
+            Seq.append written library
+            |> Seq.exists (fun m -> parsed[m.Module].Source.Text.Contains '@' && not (hosts.Value.Contains m.Module))
         // Only a program with an entry point needs what runs it.
         let runs =
             [ if definesMain || not tests.IsEmpty then yield hostModule, "run"
+              if calls then yield hostModule, "expand"
               if not tests.IsEmpty then
                   yield testingModule, "main"
                   yield testingModule, "case"
@@ -773,12 +830,14 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                 |> List.map (fun m -> m.Source, if m.HasRegions then regionsOf m.Source else [])
         { Modules = [ for m in written -> m, regionsOf m ] @ library
           Parsed = parsed
+          Hosts = if runs.IsEmpty then Set.empty else hosts.Value
           DefinesMain = definesMain
           Tests = tests
           Root = root }
 
-    /// Checks the definitions that a call of '@' needs, apart from the program that makes it.
-    let defineEarly (statements: Stmt list) (place: Pos) : Macro.Definitions =
+    /// Checks the definitions that a call of '@' needs, apart from the program that makes it. 'provided' are the services
+    /// that the call can need.
+    let defineEarly (provided: (Def * Ty) list) (statements: Stmt list) (place: Pos) : Macro.Definitions =
         let own = foundationOf outer
         let algebra = own.Algebra
         let faults = Faults()
@@ -808,28 +867,28 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                 if List.forall isSyntax types then Macro.Itself
                 else Macro.Its(fun atom -> types |> List.forall (fun t -> algebra.Fits(Atom atom, t)))
             { IsGeneric = not parameters.IsEmpty; Receives = receives }
-        let check (value: Expr) : TypeX option =
+        let check (value: Expr) : TypeX option * bool =
             let place = Ast.exprPos value
             let faults = Faults()
             let t, _ = Checker(algebra, own.Facts, faults).Expr(value, scope, None)
             for fault in faults.All do raise (CompileError(fault.Rule, fault.Message, fault.Pos))
-            // The value is a function that makes the call, whose needs would have no provider.
-            let output =
+            // The value is a function that makes the call, and needs what the call does.
+            let output, need =
                 match algebra.Members t with
-                | [ FunctionType(_, [ signature ]) ] ->
-                    if signature.Needs <> noNeed then
-                        fail "7.1" place
-                            $"'@' cannot call a function that requires services, but this one requires {algebra.ShowNeed signature.Needs}."
-                    signature.Output
+                | [ FunctionType(_, [ signature ]) ] -> signature.Output, signature.Needs
                 | _ -> invalidOp "The call is not a function."
-            if isSyntax output then None
-            else
-                match (if algebra.Fits(output, Data) then algebra.Written(output, place) else None) with
-                | Some t -> Some t
-                | None ->
-                    fail "7.1" place
-                        $"The result of this call is {algebra.Show output}. It must be '#Syntax', or data, which can be written into the program."
-        let run (value: Expr) : I.Runtime.Function =
+            for service, _ as needed in need.Services do
+                if not (provided |> List.exists (fun (other, _) -> other.Name = service.Name)) then
+                    let offer =
+                        if provided.IsEmpty then $"It provides nothing in a module on which '{hostModule}' depends."
+                        else $"It provides only {listed provided}."
+                    fail "7.1" place $"'@' cannot call a function that needs {algebra.Show(snd needed)}. {offer}"
+            let written = if algebra.Fits(output, Data) then algebra.Written(output, place) else None
+            if written.IsNone && not (isSyntax output) then
+                fail "7.1" place
+                    $"The result of this call is {algebra.Show output}. It must be '#Syntax', or data, which can be written into the program."
+            (if isSyntax output then None else written), need <> noNeed
+        let run (value: Expr) : obj =
             let place = Ast.exprPos value
             checker.Expr(value, scope, None) |> ignore
             let image, noted = emit ("Macro" + Guid.NewGuid().ToString "N") Release [] covered Set.empty own statements value
@@ -838,7 +897,6 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
             macros.Add((assembly, [| for at in noted -> if at = place then builtinPos else at |]))
             let run = nonNull ((nonNull (assembly.GetType "$Program")).GetMethod "Run")
             I.Runtime.Scheduler.Complete(fun () -> nonNull (run.Invoke(null, null)) :?> Threading.Tasks.Task<obj>)
-            :?> I.Runtime.Function
         let constructors =
             lazy
                 dict [ for pair in own.WellKnown -> pair.Value, pair.Key.Name
@@ -849,19 +907,37 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                            | _ -> () ]
         { Callee = callee
           Check = check
-          Function = run
+          Value = run
           Constructor = fun id -> match constructors.Value.TryGetValue id with | true, name -> Some name | _ -> None }
 
-    let expanderHost : Macro.Host = { Define = defineEarly; Basics = basics.Value; IsBuiltin = isBuiltin }
-
-    let analyze (parsed: Parsed) (m: Modules.ModuleSource) (regions: Region list) (imports: (Import * Unit option) list) : Unit =
+    /// Analyzes a module. 'host' provides the services of its calls of '@', if the program has it.
+    let analyze (parsed: Parsed) (m: Modules.ModuleSource) (regions: Region list) (host: Unit option) (imports: (Import * Unit option) list) : Unit =
         let faults = Faults()
+        let provider = Modules.unique hostModule "expand"
+        let reads = List<Reads.Read>()
+        let expanderHost : Macro.Host =
+            { Define =
+                defineEarly (
+                    match host with
+                    | Some unit when (unit.Scope.TryName provider).IsSome -> providedBy algebra unit.Scope provider
+                    | _ -> [])
+              Basics = basics.Value
+              IsBuiltin = isBuiltin
+              Provider = provider
+              Directory = Project.directoryOf(parsed.Source).Replace(Path.DirectorySeparatorChar, '/')
+              Note =
+                fun path ->
+                    let path = Path.GetFullPath path
+                    // The tasks of a call can read at the same time. What was there before the first look counts, so that a
+                    // change in the meantime is noticed.
+                    lock reads (fun () ->
+                        if not (reads.Exists(fun read -> read.Path = path)) then reads.Add(Reads.look path)) }
         // The names of a program that is one file are not unique, so they have a scope of their own.
         let apart = m.Module = "" || tried = Some parsed.Number
         // A region must not see what the module defined before it changed.
         if not apart && not (defined.Add m.Module) then shared.Forget(isOf m.Module)
         let before = List<Unit>()
-        for _, import in imports do
+        for import in host :: List.map snd imports do
             match import with
             | Some unit ->
                 for other in unit.Before @ [ unit ] do
@@ -918,7 +994,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
         { Parsed = parsed
           Module = m
           Regions = regions
-          Imports = List.map snd imports
+          Imports = host :: List.map snd imports
           Before = before
           Linked = linked
           Expander = expander
@@ -926,6 +1002,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
           Scope = scope
           Facts = facts
           Faults = faults.All
+          Reads = List.ofSeq reads
           Layout = layout
           Survey = survey
           Names = lazy survey (fun _ _ -> ()) }
@@ -988,13 +1065,18 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
         let loaded = load faultsOf sources
         let regions = dict [ for m, regions in loaded.Modules -> m.Module, regions ]
         let current = Dictionary<string, Unit>()
-        let arranged = Modules.order (fun m -> faultsOf m.Module) (List.map fst loaded.Modules)
+        let arranged =
+            // Any other module can have calls that need the host. It depends on none of them.
+            let hosts, others =
+                Modules.order (fun m -> faultsOf m.Module) (List.map fst loaded.Modules)
+                |> List.partition (fun (m, _) -> loaded.Hosts.Contains m.Module)
+            hosts @ others
         let arranged =
             match only with
             | None -> arranged
             | Some path ->
                 // Each module follows those that it imports, so that walking backwards meets who needs a module first.
-                let needed = HashSet<string>([ path ])
+                let needed = HashSet<string>([ path; if not (loaded.Hosts.Contains path) then hostModule ])
                 let reached =
                     [ for m, imports in List.rev arranged do
                           if needed.Contains m.Module then
@@ -1005,16 +1087,21 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
             [ for m, imports in arranged do
                   let parsed = loaded.Parsed[m.Module]
                   let imports = [ for import, target in imports -> import, target |> Option.map (fun t -> current[t.Module]) ]
+                  let host =
+                      match current.TryGetValue hostModule with
+                      | true, unit when not (loaded.Hosts.Contains m.Module) -> Some unit
+                      | _ -> None
                   let unit =
                       match units.TryGetValue parsed.Number with
                       | true, unit when
                           obj.ReferenceEquals(unit.Parsed, parsed)
                           && unit.Module.File.Imports = m.File.Imports
-                          && unit.Imports = List.map snd imports
+                          && unit.Imports = host :: List.map snd imports
+                          && List.forall Reads.isCurrent unit.Reads
                           -> unit
                       | _ ->
                           if not (proceed ()) then raise (OperationCanceledException())
-                          analyze parsed m regions[m.Module] imports
+                          analyze parsed m regions[m.Module] host imports
                   units[parsed.Number] <- unit
                   current[m.Module] <- unit
                   yield unit ]
@@ -1055,7 +1142,9 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                             [ for path in [ path; testingModule; hostModule ] do
                                   yield! current[path].Before
                                   yield current[path] ]
-                            |> List.map (fun unit -> $"{unit.Module.Module} {unit.Parsed.Digest}")
+                            |> List.map (fun unit ->
+                                let reads = [ for read in unit.Reads do yield! [ read.Path; read.Held ] ]
+                                $"{unit.Module.Module} {digest (unit.Parsed.Digest :: reads)}")
                             |> List.distinct
                             |> List.sort
                         let code = digest (toolchain.Value @ used)
@@ -1081,6 +1170,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                           for place, hasRun in Array.zip noted (nonNull (notes.GetValue null) :?> bool[]) do
                               if hasRun then place ]
         let statements = [ for unit in program.Units do yield! unit.Statements ]
+        let statements = if configuration = Release then used statements last else statements
         emit name configuration (paths (withStandard sources)) covered reached foundation statements last |> fst
 
     /// The languages of the regions of a program, each with its region.
@@ -1092,12 +1182,17 @@ let check (outer: Source list) (sources: Source list) : Program =
     let program = Session(outer, [], false).Analyze sources
     if program.Errors.IsEmpty then program else raise (CompileErrors program.Errors)
 
-/// Compiles a program to an assembly image.
-let compile (configuration: Configuration) (name: string) (outer: Source list) (sources: Source list) : byte[] =
+/// Compiles a program to an assembly image. 'note' receives what it has read, also if it has errors: when any of that has
+/// changed, the program has to be compiled again.
+let compileNoting (note: Reads.Read list -> unit) (configuration: Configuration) (name: string) (outer: Source list) (sources: Source list) : byte[] =
     let session = Session(outer, covered configuration sources, false)
     let program = session.Analyze sources
+    note program.Reads
     if not program.Errors.IsEmpty then raise (CompileErrors program.Errors)
     session.Emit(name, configuration, sources, program)
+
+/// Compiles a program to an assembly image.
+let compile (configuration: Configuration) = compileNoting ignore configuration
 
 /// Returns each top-level name of a program with its type, in the order of the text. A name in a module has the module
 /// path. 'package' is that of the program.

@@ -14,6 +14,8 @@ subset, and prints the value of each form that has one.
 - **Failures as a service.** An error in a Scheme program is raised with `raise`, and `catch` ends only the form that
   failed.
 - **The standard library.** Lists, maps, options, and strings do the work that is not specific to Scheme.
+- **Files as a part of the program.** The programs are Scheme files. `@read("programs")` reads them while the interpreter
+  is compiled, and `i run` compiles it again when one of them has changed.
 - **A project with modules.** Each module exports only what the others use.
 
 ## Modules
@@ -21,7 +23,7 @@ subset, and prints the value of each form that has one.
 | Module | Contents |
 |---|---|
 | [`main`](src/main.i) | runs each program on a new machine and prints the results |
-| [`programs`](src/programs.i) | the Scheme programs |
+| [`programs`](src/programs.i) | the Scheme programs, from the files of the directory [`programs`](programs) |
 | [`values`](src/values.i) | Scheme values, errors, and conversion between Scheme lists and i lists |
 | [`reader`](src/reader.i) | source text to tokens, and tokens to values |
 | [`syntax`](src/syntax.i) | the shapes of special forms, `define`, and `let` |

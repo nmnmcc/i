@@ -3,14 +3,17 @@
 
 // The host of a program. Running a program calls 'run(main)' [5.1], so what 'main' can need is what the parameter of
 // 'run' lists: services, for which it provides 'live' of their modules, and '#Fail' for a failure that nothing handled.
-// It is ordinary i: any function can provide the same services, or others.
+// It is ordinary i: any function can provide the same services, or others. 'expand' does the same for a call of '@',
+// which runs while the program compiles [7.1].
 
 (
+	(Bytes) = std/bytes,
 	(#Clock) = std/clock,
 	(#Console, print_error) = std/console,
 	(catch) = std/failures,
-	(#Files) = std/files,
+	(#Denied, #Files, FileError) = std/files,
 	(#Log) = std/log,
+	std/paths,
 	(#Process) = std/process,
 	(#Random) = std/random,
 	(#Error, #Ok) = std/results,
@@ -19,6 +22,7 @@
 (
 	#Network,
 	run,
+	expand,
 )
 
 --- C#
@@ -78,4 +82,39 @@ run = [E](
 			1
 		 }
 	})
+}
+
+// Makes 'call' while a program compiles. It can read the files of the computer, and a relative path starts at
+// 'directory'. 'note' is told each path before it is read, because what is there is now a part of the program.
+expand = [A, E](
+	directory : String,
+	note      : (String) -> (),
+	call      : () <- (#Files, #Fail[E]) -> A,
+) <- (_ : #Foreign) -> A {
+	catch(() <- (fail : #Fail[E]) { call() <- (noted(files.live(), directory, note), fail) })
+	|> (#Ok(value)) { value }
+	 & (#Error(failure)) { panic(describe(failure)) }
+}
+
+// Files that can only be read.
+noted = (files : #Files, directory : String, note : (String) -> ()) -> #Files {
+	at = (path : String) -> String {
+		found = paths.join(directory, path)
+		note(found)
+		found
+	}
+	refused = (path : String) <- (fail : #Fail[FileError]) -> Never { fail.raise(#Denied(path)) }
+	#Files(
+		read             = (path : String) -> String { files.read(at(path)) },
+		read_bytes       = (path : String) -> Bytes { files.read_bytes(at(path)) },
+		read_chunks      = [N](path : String, consume : (Bytes) <- (..N) -> ()) { files.read_chunks(at(path), consume) },
+		exists           = (path : String) -> Bool { files.exists(at(path)) },
+		list             = (path : String) -> Array[String] { files.list(at(path)) },
+		write            = (path : String, _ : String) { refused(path) },
+		write_bytes      = (path : String, _ : Bytes) { refused(path) },
+		write_chunks     = [N](path : String, _ : ((Bytes) -> ()) <- (..N) -> ()) { refused(path) },
+		append           = (path : String, _ : String) { refused(path) },
+		delete           = refused,
+		create_directory = refused,
+	)
 }

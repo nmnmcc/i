@@ -398,6 +398,7 @@ doubled = () { testing.equal(@twice(2), 4) }
 [<Fact>]
 let ``The tests run again after each change`` () =
     let directory = Directory.CreateTempSubdirectory "i-test-watch-"
+    let other = Directory.CreateTempSubdirectory "i-test-watch-other-"
     let path (name: string) = Path.Combine(directory.FullName, name)
     Directory.CreateDirectory(path "src") |> ignore
     File.WriteAllText(path "i.toml", "name = \"tried\"\n")
@@ -424,9 +425,9 @@ let ``The tests run again after each change`` () =
             line <- reader.ReadLine()
     let reader = Threading.Thread(read, IsBackground = true)
     reader.Start()
-    /// Waits for these lines, in any order. Lines before the last change do not count: the system can report one change
-    /// of a file twice, and the second time ends the run. A line can start with the path of the directory, which has more
-    /// than one name on macOS.
+    /// Waits for lines that end like this, in any order. Lines before the last change do not count: the system can report one
+    /// change of a file twice, and the second time ends the run. A line can start with the path of the directory, which has
+    /// more than one name on macOS.
     let expect (expected: string list) =
         let mutable read = []
         let come (line: string) = read |> List.exists (fun (other: string) -> other.EndsWith line)
@@ -438,12 +439,13 @@ let ``The tests run again after each change`` () =
             Assert.True(more, $"These lines did not come:\n{wanted}\nThe last ones were:\n{found}")
             if line.StartsWith "Changed: " then read <- []
             read <- withoutTimes line :: read
-    let change (name: string) (text: string) (expected: string list) =
+    let write (name: string) (text: string) =
         // A file that gets its name when it is complete is one change, and not one for each step of writing it.
         File.WriteAllText(path "next", text)
-        File.Move(path "next", path $"src/{name}", true)
-        let changed = "Changed: " + Path.Combine("src", name)
-        expect [ changed ]
+        File.Move(path "next", path name, true)
+        expect [ "Changed: " + name ]
+    let change (name: string) (text: string) (expected: string list) =
+        write (Path.Combine("src", name)) text
         expect expected
     let waiting = "Waiting for a change."
     try
@@ -457,11 +459,20 @@ let ``The tests run again after each change`` () =
         change "a_test.i" (source "testing.real(() <- (clock : #Clock) {\n\t\tprint(\"asleep\")\n\t\tclock.sleep(600000)\n\t})") [ "asleep" ]
         change "a_test.i" (source "testing.equal(2, 2)") [ "1 passed"; waiting ]
         change "b_test.i" (source "testing.equal(3, 3)") [ "2 passed, 1 of them cached"; waiting ]
+        // A file that the program reads while it is compiled, which is not there at first, and one outside the package.
+        for name in [ "data.txt"; Path.Combine("..", other.Name, "data.txt") ] do
+            let reads = "text = (path : String) <- (files : #Files) -> String { files.read(path) }"
+            let read = $"{reads}\none = () {{ testing.equal(@text(\"{name.Replace('\\', '/')}\"), \"1\") }}\n"
+            change "b_test.i" ("(\n\tone,\n)\n\n" + read) [ "data.txt\")"; waiting ]
+            for text, expected in [ "1", "2 passed, 1 of them cached"; "2", "1 passed, all cached, 1 failed" ] do
+                write name text
+                expect [ expected; waiting ]
     finally
         child.Kill true
         child.WaitForExit()
         reader.Join()
         directory.Delete true
+        other.Delete true
 
 [<Fact>]
 let ``A package without tests says so`` () =
@@ -496,7 +507,20 @@ is_in_a_file = () {
 	testing.step("read", () { testing.equal(testing.real(() <- (files : #Files) { files.read("data/one.txt") }), show(one)) })
 }
 """
-            write "src/two_test.i" "(\n\t(two) = tried/two,\n)\n\n(\n\tis_two,\n)\n\nis_two = () { testing.equal(two, 2) }\n"
+            // The program has the second file from when it is compiled.
+            write "data/two.txt" "2"
+            write "src/two_test.i"
+                """(
+	(two) = tried/two,
+)
+
+(
+	is_two,
+)
+
+text = (path : String) <- (files : #Files) -> String { files.read(path) }
+is_two = () { testing.equal(show(two), @text("data/two.txt")) }
+"""
             write "src/other_test.i"
                 "(\n\tis_not_set,\n)\n\nis_not_set = () {\n\ttesting.equal(testing.real(() <- (process : #Process) { process.variable(\"TRIED\") }), #Some(\"1\"))\n}\n"
             let mutable variable = "1"
@@ -535,6 +559,10 @@ is_in_a_file = () {
             // A run of some of the tests keeps what is known of the others.
             Assert.Equal("1 passed", report [ "--filter"; "other" ])
             Assert.Equal("4 passed, all cached", report [])
+            write "data/two.txt" "3"
+            Assert.Equal("3 passed, all cached, 1 failed", last [])
+            write "data/two.txt" "2"
+            Assert.Equal("4 passed, 3 of them cached", last [])
             for option in [ [ "--fresh" ]; [ "--update" ]; [ "--seed"; "1" ] ] do Assert.Equal("4 passed", report option)
             Assert.Equal("4 passed", last [ "--coverage" ])
         finally directory.Delete true

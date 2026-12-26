@@ -2137,9 +2137,32 @@ main = () { @first(..(1, 2)) }
 == 7.1 err=4.5 A macro does not have the parameter
 first = (a : #Syntax) { a }
 main = () { @first(b = 1) }
-== 7.1 err A macro cannot require services
+== 7.1 ok A call can read files and fail
+has = (path : String) <- (files : #Files) -> Bool { files.exists(path) }
+there = @has("missing.txt")
+first = (text : String) <- (fail : #Fail[String]) -> String {
+	text == "" |> (#True()) { fail.raise("empty") } & (#False()) { strings.take(text, 1) }
+}
+letter = @first("word")
+handled = (path : String) <- (files : #Files) -> String {
+	catch(() { files.read(path) }) |> (#Ok(text)) { text } & (#Error(_ : files.FileError)) { "none" }
+}
+text = @handled("missing.txt")
+main = () { (there, letter, text) == (#False(), "w", "none") |> (#True()) { () } & (#False()) { panic("services") } }
+//: there : Bool
+//: letter : String
+== 7.1 err A call that the compiler makes has no clock
+now = () <- (clock : #Clock) -> Int { clock.now() }
+a = @now()
+== 7.1 err A failure of a call is an error
 m = () <- (f : #Fail[String]) { f.raise("no"); `1 }
 x = @m()
+== 7.1 err A call reads a file that does not exist
+text = (path : String) <- (files : #Files) -> String { files.read(path) }
+a = @text("missing.txt")
+== 7.1 err A call cannot write a file
+write = (path : String) <- (files : #Files) -> () { files.write(path, "a") }
+a = @write("written.txt")
 == 7.1 err The macro is not defined
 main = () { @missing() }
 == 7.2 ok Templates and insertions

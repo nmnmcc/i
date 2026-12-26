@@ -25,6 +25,13 @@ The language with types as sets, inferred needs, macros, and foreign C# and F# r
 `test`, `check`, `types`, `fmt`, and `lsp`; and `std` with effects, data, concurrency, HTTP on both sides, and SQL
 with typed queries.
 
+A type is a set of values, so what can be said about sets can be written as a type: `A | B`, `A & B`, and `A - B`, and which
+other keys a set has, as in `(name = String, ..)`. Every rule about types is one question, whether a set has a value, and a
+branch leaves exactly what it does not take. `Data` is the type of the values that can be compared, shown, and written into
+a program. `@` calls any function while the program compiles, also one that reads files, and what it has read is a part of
+the program. A schema follows from a type that is written once. A foreign function needs `#Foreign`, unless its region is
+marked `pure`.
+
 Waiting costs no thread, and computing does not stop others (Section 5.6 of the specification). The functions that can
 wait, which the compiler finds, are runtime-async methods of .NET 11, on a scheduler that preempts as that of Go does.
 Measured on an M5 Pro: a program with 100,000 tasks that wait on a queue runs in 0.14 s and 95 MB, of which an empty
@@ -57,48 +64,37 @@ the drivers publish as native code without warnings.
 
 ## Next
 
-The order is the order of dependence: each item is verified with the tools of the earlier ones. The first item is what the
-work on `std` has shown about the language. The others are what [Effect](https://github.com/Effect-TS/effect) has, `std`
-does not, and a program on a server needs.
+The order is the order of dependence: each item is verified with the tools of the earlier ones. All of them are what
+[Effect](https://github.com/Effect-TS/effect) has, `std` does not, and a program on a server needs.
 
-### 1. Types with every operation on sets
-
-A type is a set of values, so what can be said about sets can be written as a type. `A | B`, `A & B`, and `A - B` can, every
-rule about types is one question, whether a set has a value, and a branch leaves exactly what it does not take. A type can
-also leave open which other keys a set has, as in `(name = String, ..)`. What follows:
-
-- A function that `@` calls can read the files of the project, and what it has read is a part of the program.
-
-### 2. The computer around a program
+### 1. The computer around a program
 
 `std/commands` runs other programs, with streams for their input and output, and ends them with the scope that started
 them. `#Files` gets what it lacks: copying, renaming, what is known of a file, temporary files, removing a directory with
 its contents, and news of changes. `std/hashes` gets hashes for passwords.
 
-### 3. The command line, described once
+### 2. The command line, described once
 
 A schema describes the arguments of a program as it describes the body of a request. From it follow the parser, the help,
 the messages about what is wrong, and the completions of the shell.
 
-### 4. Who is asking
+### 3. Who is asking
 
 Cookies, sessions, signed tokens (JOSE), and the headers with which a server lets the pages of other sites call it. A
 procedure says what it needs to know of its caller, and every protocol above carries that.
 
-### 5. What a program is doing
+### 4. What a program is doing
 
 Spans and measurements beside the messages of `#Log`, which follow a call from one program to the next and leave in the
 format of OpenTelemetry.
 
-### 6. Work that outlives a program
+### 5. Work that outlives a program
 
 A cache with a limit of size and time, queues that a database keeps, times at which to do something (cron), and steps
 that go on where they stopped when the program starts again.
 
 ## Known limits
 
-- When a macro reads a file through a foreign region, nothing notices that the file has changed: `i test`, also with
-  `--fresh`, reports the result of the program that was compiled with the old one.
 - Two builds of one project at the same time can delete the files that the other one has generated, so one of them fails.
 - The editor cannot find or rename the uses of a label of a type without a nominal name, such as `(x = Int)`, because no
   definition owns it.

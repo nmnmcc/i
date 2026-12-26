@@ -17,6 +17,7 @@
     <Compile Include="Emit.fs" />
     <Compile Include="Macro.fs" />
     <Compile Include="Project.fs" />
+    <Compile Include="Reads.fs" />
     <Compile Include="Compiler.fs" />
   </ItemGroup>
   <ItemGroup>

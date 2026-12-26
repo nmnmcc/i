@@ -33,6 +33,14 @@ counts_the_lines = () {
 }
 ```
 
+A call of `@` runs while the program compiles, and `host` provides for it as well: files that it can only read. So a page
+or a query is a file of its own and still a part of the program, which is compiled again when the file has changed:
+
+```
+contents = (path : String) <- (files : #Files) { files.read(path) }
+page = @contents("page.html") // from the directory of the package
+```
+
 There is nothing new to learn here. A service is a set whose members are functions, and a need is what a function lacks
 (Section 4 of the [specification](../../SPEC.md)). The module of a service has its type, such as `#Files`; `live`, the
 service of the real world; what stands in for it in a test; and the functions that do more than to pass a call on, such
@@ -753,7 +761,7 @@ the statements that all of them have to answer in the same way.
 | [`samples`](src/samples.i) | values that a schema accepts, for examples and tests | `samples.of` |
 | [`process`](src/process.i) | arguments, environment variables, exit status | `#Process`, `process.fixed` |
 | [`log`](src/log.i) | messages about what a program does, with fields | `#Log`, `log.prefixed`, `log.annotated`, `log.to` |
-| [`host`](src/host.i) | what runs `main` | |
+| [`host`](src/host.i) | what runs `main`, and the calls of `@` that need services | |
 | [`arrays`](src/arrays.i) | arrays: make, transform, search, sort, group | `arrays.of`, `arrays.map` |
 | [`lists`](src/lists.i) | linked lists | `List`, `#Cons`, `#Nil`, `lists.fold` |
 | [`maps`](src/maps.i) | immutable ordered maps | `#Map`, `maps.insert` |

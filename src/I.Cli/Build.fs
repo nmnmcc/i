@@ -42,6 +42,19 @@ let references (project: Project.Project) : string list option =
 let diagnosticsFile (tests: bool) (directory: string) =
     Path.Combine(directory, intermediate tests, "diagnostics.txt")
 
+/// The assembly that the compiler writes for a project, which MSBuild copies to where it is wanted.
+let private compiled (project: Project.Project) (configuration: Compiler.Configuration) =
+    let version = Environment.Version
+    let directory = $"{intermediate project.Tests}/{configuration}/net{version.Major}.{version.Minor}"
+    Path.Combine(project.Directory, directory, project.Name + ".dll")
+
+/// Where the compiler that MSBuild runs keeps what a program has read while it was compiled, beside its assembly.
+let readsFile (assembly: string) = Path.ChangeExtension(assembly, ".reads.json")
+
+/// What the program had read when it was compiled last.
+let reads (project: Project.Project) (configuration: Compiler.Configuration) : Reads.Read list =
+    Reads.load (readsFile (compiled project configuration))
+
 /// Where the tests that have passed are kept, below the project directory. Each build has results of its own.
 let results (build: string) = Path.Combine(intermediate true, $"results-{build}.json")
 
@@ -169,6 +182,8 @@ let build (project: Project.Project) (configuration: Compiler.Configuration) (ou
     let output = Path.GetFullPath(output, project.Directory)
     let diagnostics = diagnosticsFile project.Tests project.Directory
     if File.Exists diagnostics then File.Delete diagnostics
+    // MSBuild knows the sources. The files that calls of '@' have read are a part of the program as well.
+    if not (List.forall Reads.isCurrent (reads project configuration)) then File.Delete(compiled project configuration)
     let result = msbuild project output [ $"-p:Configuration={configuration}" ]
     let succeeded = result.ExitStatus.ExitCode = 0
     if not succeeded && File.Exists diagnostics then eprintf "%s" (File.ReadAllText diagnostics)

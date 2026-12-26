@@ -961,7 +961,8 @@ in the order of the modules by their paths, and of the exports in each.
 - A test has **failed** when it raises a failure (Section 5.5) or panics (Section 5.3), or when a step of it has. The
   other tests MUST run in either case. The exit status is 1 if a test has failed, and otherwise 0.
 - A test that has passed in an earlier run MAY be reported without running again, if it does not need `#Foreign`, and
-  neither the modules on which it depends have changed nor what it has read with the services that `real` gives it.
+  neither the modules on which it depends have changed, nor what calls in them have read (Section 7.1), nor what it has
+  read with the services that `real` gives it.
 - Tests run at the same time, and MUST be reported in their order. Their services are not shared: `#Clock` is a
   virtual clock (Section 5.6) that starts with the year 2000, `#Random` gives the same numbers in every run unless
   other ones are asked for, `#Files` has no files, `#Process` has no arguments and no variables, and what a test writes
@@ -1171,8 +1172,25 @@ position or by name, as in a call [4.16], so a macro can have parameters with de
 spread, because the number of arguments is fixed when the program is compiled.
 
 The function, and the definitions that it and the evaluated arguments use, are compiled first. They MUST NOT depend on
-the definition that contains the invocation. The function MUST NOT need a service. A call that terminates abnormally is
-an error. An implementation MAY limit the depth of expansion.
+the definition that contains the invocation. A call that terminates abnormally is an error. An implementation MAY limit the
+depth of expansion.
+
+**Services.** The function `expand` of the module `std/host` makes a call that needs services, as `run` does for `main`
+(Section 5.1). Its parameter states what the call can need:
+
+| Service | Module | Provided as |
+|---|---|---|
+| `#Files` | `std/files` | the file system, which the call can only read: what would change it raises `#Denied` |
+| `#Fail[E]` | predefined | a failure that nothing handled is an error at the invocation |
+
+```
+text = (path : String) <- (files : #Files) -> String { files.read(path) }
+page = @text("page.html")           // what the file holds when the program is compiled
+```
+
+A relative path starts at the directory of the package with the invocation, or at that of the file if this is a whole
+program. What a call has read is a part of the program, as the source files are: an implementation that keeps a compiled
+program MUST compile it again when that has changed. The modules on which `std/host` depends MUST NOT contain such a call.
 
 ### 7.2.  Syntax and Templates
 
@@ -1217,7 +1235,7 @@ template uses but does not bind refers to whatever that name denotes where the m
 ## 8.  Security Considerations
 
 **Compiling a program runs code.** A macro is executed by the compiler, with the permissions of the compiler, and
-can loop or exhaust memory. A language of a region runs in the compiler, as does whatever its compiler loads, such as
+can loop or exhaust memory. A call that the compiler makes can read any file that the compiler can (Section 7.1). A language of a region runs in the compiler, as does whatever its compiler loads, such as
 type providers. Compiling untrusted source code is as dangerous as running it. The same applies to any tool that
 compiles, such as an editor service.
 

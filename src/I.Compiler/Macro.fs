@@ -10,6 +10,7 @@ open System
 open System.Collections.Generic
 open System.Globalization
 open System.Reflection
+open System.Threading.Tasks
 open Microsoft.FSharp.Reflection
 
 [<Literal>]
@@ -373,30 +374,45 @@ type Callee =
 /// Definitions that the compiler has checked, so that it can call their functions while the program compiles.
 type Definitions =
     { Callee: string -> Callee
-      /// Checks a function that makes a call. The result is the type of what it returns, or none if that is syntax.
-      Check: Expr -> TypeX option
-      /// The value of an expression that is a function.
-      Function: Expr -> I.Runtime.Function
+      /// Checks a function that makes a call. The result is the type of what it returns, or none if that is syntax, and
+      /// whether the call needs services.
+      Check: Expr -> TypeX option * bool
+      /// The value of an expression.
+      Value: Expr -> obj
       /// The name of a constructor by its number, if the top level of a module defines it.
       Constructor: int -> string option }
 
-/// What the compiler gives the expanders of all modules.
+/// What the compiler gives the expander of a module.
 type Host =
     { /// Checks definitions, for an invocation at a place.
       Define: Stmt list -> Pos -> Definitions
       /// The definitions of the types that every program has.
       Basics: Stmt list
       /// Whether every program has a name.
-      IsBuiltin: string -> bool }
+      IsBuiltin: string -> bool
+      /// The function of the library that makes a call which needs services.
+      Provider: string
+      /// Where the relative paths start that a call of the module reads.
+      Directory: string
+      /// Takes note of a path that a call is about to read.
+      Note: string -> unit }
+
+/// A function that an invocation calls while the program compiles, given its arguments.
+type private Target = I.Runtime.SetValue -> Task<obj>
+
+let private withoutServices (f: obj) : Target = fun arguments -> (f :?> I.Runtime.Function).Invoke(arguments, null)
+
+/// A set with values by position.
+let private positions (values: obj[]) = I.Runtime.SetValue(I.Runtime.Shape.Get(0, "", values.Length, ""), values)
 
 /// A function of a module that an invocation has called.
 type private Called =
     { Definitions: Definitions
       Callee: Callee
-      Function: Lazy<I.Runtime.Function>
-      /// The type of the result, as 'Check' tells it, for each way that the arguments are given: how many types there are, how
-      /// many arguments by position, which by name, and the type of each argument.
-      Results: Dictionary<struct (int * int * string * string), TypeX option> }
+      Function: Lazy<Target>
+      /// What 'Check' tells for each way that the arguments are given: how many types there are, how many arguments by
+      /// position, which by name, and the type of each argument.
+      Results: Dictionary<struct (int * int * string * string), TypeX option * bool> }
 
 /// An argument of an invocation.
 type private Argument =
@@ -419,6 +435,8 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
             | Do _ -> ()
     /// The functions that invocations have called.
     let called = Dictionary<string, Called>()
+    /// Those that need services, also of other modules.
+    let provided = Dictionary<string, Definitions * Target>()
     let expanded = Dictionary<Stmt, Stmt>(HashIdentity.Reference)
     let expanding = HashSet<Stmt>(HashIdentity.Reference)
     let mutable serial = 0
@@ -557,23 +575,53 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
             let found =
                 { Definitions = definitions
                   Callee = definitions.Callee name
-                  Function = lazy definitions.Function(Expr(pos, Var name))
+                  Function = lazy withoutServices (definitions.Value(Expr(pos, Var name)))
                   Results = Dictionary() }
             called[name] <- found
             found
+
+    /// A function of the top level that needs services, for the invocations in the module.
+    member private x.Provided(name: string, pos: Pos) : Definitions * Target =
+        match provided.TryGetValue name with
+        | true, found -> found
+        | _ ->
+            let found = x.Provide([ name ], Expr(pos, Var name), pos)
+            provided[name] <- found
+            found
+
+    /// Gives a function the services that it needs, which the library provides [7.1]. 'names' are those that the function
+    /// mentions. All of it is compiled together, because the number of a constructor is that of one compilation.
+    member private x.Provide(names: string list, value: Expr, pos: Pos) : Definitions * Target =
+        let definitions = host.Define (x.Needed(host.Provider :: names, pos)) pos
+        let both = definitions.Value(Expr(pos, Node.Set [ Elem value; Elem(Expr(pos, Var host.Provider)) ])) :?> I.Runtime.SetValue
+        let target, provider = both.Fields[0] :?> I.Runtime.Function, both.Fields[1] :?> I.Runtime.Function
+        let note =
+            { new I.Runtime.Function() with
+                member _.Invoke(arguments, _) =
+                    host.Note(string arguments.Fields[0])
+                    Task.FromResult(box (positions [||])) }
+        let permission =
+            let number = Emit.Numbers["#Foreign"]
+            I.Runtime.Services(number, I.Runtime.SetValue(I.Runtime.Shape.Get(number, "#Foreign", 0, ""), [||]), null)
+        definitions,
+        fun arguments ->
+            let body =
+                { new I.Runtime.Function() with
+                    member _.Invoke(_, services) = target.Invoke(arguments, services) }
+            provider.Invoke(positions [| host.Directory; note; body |], permission)
 
     /// Prepares a call of a function of the module. 'caller' has the invocation, whose arguments by name are the last ones,
     /// with their 'labels' in the order in which a set keeps them. Returns a function with the arguments that it takes when it
     /// runs, each with its type, and what tells the result.
     member private x.Prepare
         (caller: Expander, scope: Set<string>, pos: Pos, name: string, types: TypeX list, labels: string list, arguments: Expr list)
-        : I.Runtime.Function * I.Runtime.Shape * (string * Argument) list * Definitions * TypeX option =
+        : Target * I.Runtime.Shape * (string * Argument) list * Definitions * TypeX option =
         let called = x.Called(name, pos)
         let isGeneric = called.Callee.IsGeneric
         // The types that the function has no parameters for are arguments, before the others.
         let arguments = (if isGeneric then [] else List.map Type types) @ List.map Value arguments
-        let positions = arguments.Length - labels.Length
-        let keys = [ for i in 0 .. positions - 1 -> KPos i ] @ [ for label in labels -> KLab label ]
+        let count = arguments.Length - labels.Length
+        let keys = [ for i in 0 .. count - 1 -> KPos i ] @ [ for label in labels -> KLab label ]
         /// The type of each argument that can be given when the call runs. Its value is known without that of another name.
         let found =
             [ for key, argument in List.zip keys arguments ->
@@ -622,23 +670,29 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
             Expr(pos, Fn([], [ branch ]))
         if early.IsEmpty && (types.IsEmpty || not isGeneric) then
             // The function itself takes the arguments.
-            let shape = struct (types.Length, positions, String.concat "\n" labels, String.concat "," (List.choose id found))
-            let result =
+            let given = List.choose id found
+            let labels = String.concat "\n" labels
+            let shape = struct (types.Length, count, labels, String.concat "," given)
+            let result, needs =
                 match called.Results.TryGetValue shape with
                 | true, result -> result
                 | _ ->
                     let result = called.Definitions.Check(wrapper ())
                     called.Results[shape] <- result
                     result
-            let struct (_, _, labels, _) = shape
-            called.Function.Value, I.Runtime.Shape.Get(0, "", positions, labels), List.zip (List.choose id found) arguments, called.Definitions, result
+            let definitions, target =
+                if needs then caller.Provided(name, pos) else called.Definitions, called.Function.Value
+            target, I.Runtime.Shape.Get(0, "", count, labels), List.zip given arguments, definitions, result
         else
             let used = early |> List.collect (Ast.free >> List.ofSeq)
             let definitions = if used.IsEmpty then called.Definitions else host.Define (caller.Needed(name :: used, pos)) pos
             let wrapper = wrapper ()
-            let result = definitions.Check wrapper
+            let result, needs = definitions.Check wrapper
             let given = [ for t, argument in List.zip found arguments do match t with Some t -> yield t, argument | None -> () ]
-            definitions.Function wrapper, I.Runtime.Shape.Get(0, "", given.Length, ""), given, definitions, result
+            let definitions, target =
+                if needs then caller.Provide(name :: used, wrapper, pos)
+                else definitions, withoutServices (definitions.Value wrapper)
+            target, I.Runtime.Shape.Get(0, "", given.Length, ""), given, definitions, result
 
     member private x.Invoke(scope: Set<string>, pos: Pos, name: string, types: TypeX list, items: Item list) : Expr =
         let owner =
@@ -647,10 +701,7 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
             | None -> fail "7.1" pos $"The function '{name}' is not defined at the top level."
         depth <- depth + 1
         if depth > 200 then fail "7.1" pos $"The expansion of '@{name}' does not terminate."
-        let positions = [ for item in items do
-                              match item with
-                              | Elem e -> yield e
-                              | _ -> () ]
+        let unnamed = [ for item in items do match item with Elem e -> yield e | _ -> () ]
         let named =
             [ for item in items do
                   match item with
@@ -659,8 +710,8 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
             |> List.sortWith (fun (a, _) (b, _) -> String.CompareOrdinal(a, b))
         let labels = List.map fst named
         if List.distinct labels <> labels then fail "7.1" pos $"An argument of '@{name}' is given twice."
-        let arguments = positions @ List.map snd named
-        let f, shape, given, definitions, resultType = owner.Prepare(x, scope, pos, name, types, labels, arguments)
+        let arguments = unnamed @ List.map snd named
+        let target, shape, given, definitions, resultType = owner.Prepare(x, scope, pos, name, types, labels, arguments)
         let places = Places(HashIdentity.Reference)
         let values =
             [| for t, argument in given ->
@@ -673,7 +724,7 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
                    | _, Type t -> toValue places (x.Syntax(scope, t)) |]
         let result =
             try
-                I.Runtime.Scheduler.Complete(fun () -> f.Invoke(I.Runtime.SetValue(shape, values), null))
+                I.Runtime.Scheduler.Complete(fun () -> target (I.Runtime.SetValue(shape, values)))
             with e -> fail "7.1" pos $"'{name}' failed while the program compiled: {e.Message}"
         serial <- serial + 1
         let expression =

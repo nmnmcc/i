@@ -320,9 +320,10 @@ let private execute (invocation: Invocation) : int =
         Languages.Register(I.Languages.CSharp())
         Languages.Register(I.Languages.FSharp())
         List.iter Languages.RegisterFrom invocation.Languages
-        let compile name references =
+        let compileNoting note name references =
             List.iter Interop.addReference references
-            Compiler.compile invocation.Configuration name [] sources.Value
+            Compiler.compileNoting note invocation.Configuration name [] sources.Value
+        let compile = compileNoting ignore
         let inspect references =
             List.iter Interop.addReference references
             match invocation.Command with
@@ -376,7 +377,7 @@ let private execute (invocation: Invocation) : int =
             match invocation.Command with
             | Compiling(_, path, outputDirectory) ->
                 // MSBuild passes every reference, including those of the project.
-                let image = compile project.Name invocation.References
+                let image = compileNoting (Reads.save (Build.readsFile path)) project.Name invocation.References
                 File.WriteAllBytes(path, image)
                 outputDirectory
                 |> Option.iter (fun directory ->
@@ -409,8 +410,8 @@ let private execute (invocation: Invocation) : int =
                     { project with References = project.References @ List.map Path.GetFullPath invocation.References }
                 match kind with
                 | Watched ->
-                    let compile (project: Project.Project) =
-                        compile project.Name (Build.references project |> Option.defaultValue project.References)
+                    let compile note (project: Project.Project) =
+                        compileNoting note project.Name (Build.references project |> Option.defaultValue project.References)
                     Watch.tests invocation.Configuration arguments load compile (guarded sources ignore)
                 | _ ->
                     let built =

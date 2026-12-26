@@ -13,10 +13,16 @@ open Xunit
 
 type Editor() =
     let reported = new BlockingCollection<JToken>()
+    let patterns = ConcurrentQueue<string>()
 
     /// The server asks to be told about files that change.
     [<JsonRpcMethod("client/registerCapability", UseSingleObjectParameterDeserialization = true)>]
-    member _.Register(_: JToken) : objnull = null
+    member _.Register(p: JToken) : objnull =
+        for watcher in p.SelectTokens "registrations[*].registerOptions.watchers[*].globPattern" do patterns.Enqueue(string watcher)
+        null
+
+    /// The patterns of these files.
+    member _.Patterns = List.ofSeq patterns
 
     [<JsonRpcMethod("textDocument/publishDiagnostics", UseSingleObjectParameterDeserialization = true)>]
     member _.Publish(p: JToken) = reported.Add p
@@ -40,8 +46,8 @@ let shout (text: string) = text.ToUpperInvariant()
 main = () { print(show(quadruple(1))) }
 """
 
-[<Fact>]
-let ``The language server answers in i code and in regions`` () =
+/// Runs a test with the directory of the files that are open, and with a function for requests and one for notifications.
+let private serve (test: DirectoryInfo -> Editor -> (string -> obj -> JToken) -> (string -> obj -> unit) -> unit) =
     let directory = Directory.CreateTempSubdirectory "i-lsp-"
     let start =
         ProcessStartInfo(
@@ -61,6 +67,14 @@ let ``The language server answers in i code and in regions`` () =
             task.Result
         let notify (name: string) (parameters: obj) =
             (rpc.NotifyWithParameterObjectAsync(name, parameters)).Wait()
+        test directory editor request notify
+    finally
+        server.Kill()
+        directory.Delete(recursive = true)
+
+[<Fact>]
+let ``The language server answers in i code and in regions`` () =
+    serve (fun directory editor request notify ->
         let uri = Uri(Path.Combine(directory.FullName, "a.i")).AbsoluteUri
         let at (line: int) (character: int) =
             json {| textDocument = {| uri = uri |}; position = {| line = line; character = character |} |}
@@ -131,7 +145,28 @@ let ``The language server answers in i code and in regions`` () =
         notify "textDocument/didChange" (json {| textDocument = {| uri = uri |}; contentChanges = [| {| text = "main = () {\n      print( \"a\" )\n}\n" |} |] |})
         editor.Next() |> ignore
         let edits = request "textDocument/formatting" (json {| textDocument = {| uri = uri |} |})
-        Assert.Equal("\tprint(\"a\")\n", (nonNull (Seq.exactlyOne edits).["newText"]).Value<string>())
-    finally
-        server.Kill()
-        directory.Delete(recursive = true)
+        Assert.Equal("\tprint(\"a\")\n", (nonNull (Seq.exactlyOne edits).["newText"]).Value<string>()))
+
+/// The editor is asked for changes of the files that a program has read while it was compiled.
+[<Fact>]
+let ``The language server notices a file that a program has read`` () =
+    serve (fun directory editor request notify ->
+        let uri = Uri(Path.Combine(directory.FullName, "a.i")).AbsoluteUri
+        let source =
+            "(\n\t(#Files) = std/files,\n)\n\ntext = (path : String) <- (files : #Files) -> String { files.read(path) }\n"
+            + "note = @text(\"note.txt\")\nmain = () { print(note) }\n"
+        request "initialize" (json {| |}) |> ignore
+        notify "initialized" (json {| |})
+        notify "textDocument/didOpen" (json {| textDocument = {| uri = uri; text = source |} |})
+        let missing = List.exactlyOne (editor.Next())
+        Assert.StartsWith("'text' failed while the program compiled: #NotFound(", missing.Value<string>("message") |> nonNull)
+        Assert.Contains("**/note.txt", editor.Patterns)
+        let file = Path.Combine(directory.FullName, "note.txt")
+        let changed (kind: int) =
+            notify "workspace/didChangeWatchedFiles" (json {| changes = [| {| uri = Uri(file).AbsoluteUri; ``type`` = kind |} |] |})
+        File.WriteAllText(file, "a")
+        changed 1
+        Assert.Empty(editor.Next())
+        File.Delete file
+        changed 3
+        Assert.Single(editor.Next()) |> ignore)

@@ -1,13 +1,13 @@
-== recursion
+== 1-recursion.scm
 => 2432902008176640000
 => 3628800.0
 => 6765
 => 10000
-== higher-order procedures
+== 2-higher-order-procedures.scm
 => (1 4 9 16 25 36 49)
 => (2 4 6 8 10 12 14 16 18)
 => 5050
-== state and scope
+== 3-state-and-scope.scm
 => (1 2 3)
 => odd
 => (4 3 2 1 0)
@@ -17,9 +17,9 @@ a string, 1.5 and a list (a b 3)
 => (2 yes #t (1 . 2))
 => 14
 => (1 2 3)
-== an evaluator in Scheme
+== 4-an-evaluator-in-scheme.scm
 => 3628800
-== errors
+== 5-errors.scm
 error: unbound variable: undefined-procedure
 error: bad arguments to car: ()
 error: bad arguments to +: "two"
@@ -29,9 +29,9 @@ error: bad arguments to quotient: 0
 error: bad syntax in if: ()
 error: bad arguments to error: "custom failure" 42
 => still-running
-== unclosed list
+== 6-unclosed-list.scm
 error: cannot read: unexpected end of input
-== stray parenthesis
+== 7-stray-parenthesis.scm
 error: cannot read: unexpected ')'
-== unclosed string
+== 8-unclosed-string.scm
 error: cannot read: unterminated string

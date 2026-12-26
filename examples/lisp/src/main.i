@@ -12,12 +12,12 @@
 )
 
 main = () {
-	arrays.each(programs.all, ((title, lines)) { interpret(title, strings.join(lines, "\n")) })
+	arrays.each(programs.all, interpret)
 }
 
 // Runs one program on a new machine.
-interpret = (title : String, source : String) {
-	print("== " <> title)
+interpret = ((name : String, source : String)) {
+	print("== " <> name)
 	_ = states.run(machine.empty, () {
 		evaluator.install()
 		catch(() { reader.read(source) })

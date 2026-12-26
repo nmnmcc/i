@@ -112,12 +112,35 @@ type Server(rpc: JsonRpc) =
     /// The files with diagnostics, by the program that they were found in.
     let published = Dictionary<string, Set<string>>()
     let mutable changed = false
+    /// The files that the editor reports when they change outside it, as patterns.
+    let watched = HashSet<string>()
     /// What was offered last. The editor asks for more about the one that somebody looks at.
     let mutable offered : Suggestion[] = [||]
     /// Whether the editor can run the commands of this server's code lenses.
     let mutable runs = false
 
     let notify (name: string) (parameters: obj) = rpc.NotifyWithParameterObjectAsync(name, parameters) |> ignore
+
+    /// Asks the editor to report changes of files. One that cannot has the next change or save instead.
+    let watch (patterns: string seq) =
+        let added = [| for pattern in patterns do if watched.Add pattern then pattern |]
+        if added.Length > 0 then
+            let watchers = [| for pattern in added -> {| globPattern = pattern |} |]
+            let registration =
+                {| id = $"files-{watched.Count}"; ``method`` = "workspace/didChangeWatchedFiles"; registerOptions = {| watchers = watchers |} |}
+            task {
+                try
+                    let! _ = rpc.InvokeWithParameterObjectAsync<JToken>("client/registerCapability", {| registrations = [| registration |] |})
+                    ()
+                with e -> eprintfn "%s" e.Message
+            }
+            |> ignore
+
+    /// The patterns of a path that a program has read: the file, and what is in the directory. The editor knows the files by
+    /// their names, and what has another meaning in a pattern stands for any character.
+    let patternsOf (read: Reads.Read) =
+        let name = Regex.Replace(string (Path.GetFileName read.Path), @"[*?{}\[\]!,]", "?")
+        [ $"**/{name}"; $"**/{name}/*" ]
 
     let publish (path: string) (diagnostics: obj list) =
         notify "textDocument/publishDiagnostics" (json {| uri = uriOf path; diagnostics = Array.ofList diagnostics |})
@@ -154,6 +177,7 @@ type Server(rpc: JsonRpc) =
         let found =
             try
                 let program = session.Analyze(sources, proceed = fun () -> queue.Count = 0)
+                watch (List.collect patternsOf program.Reads)
                 // Tag 1 marks what is not needed, which an editor fades.
                 [ for fault in program.Faults -> diagnostic [] fault
                   for fault in program.Unused -> diagnostic [ 1 ] fault ]
@@ -271,16 +295,8 @@ type Server(rpc: JsonRpc) =
 
     [<JsonRpcMethod("initialized", UseSingleObjectParameterDeserialization = true)>]
     member _.Initialized(_: JToken) =
-        // Files can change outside the editor. An editor that cannot tell has the next change or save instead.
-        let watchers = [| for pattern in [ "**/*.i"; "**/i.toml" ] -> {| globPattern = pattern |} |]
-        let registration = {| id = "files"; ``method`` = "workspace/didChangeWatchedFiles"; registerOptions = {| watchers = watchers |} |}
-        task {
-            try
-                let! _ = rpc.InvokeWithParameterObjectAsync<JToken>("client/registerCapability", {| registrations = [| registration |] |})
-                ()
-            with e -> eprintfn "%s" e.Message
-        }
-        |> ignore
+        // On the thread that also adds the files that programs read.
+        queue.Add(fun () -> watch [ "**/*.i"; "**/i.toml" ])
 
     [<JsonRpcMethod("workspace/didChangeWatchedFiles", UseSingleObjectParameterDeserialization = true)>]
     member _.DidChangeWatchedFiles(_: JToken) = update ignore

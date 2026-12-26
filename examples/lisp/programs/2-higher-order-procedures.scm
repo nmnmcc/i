@@ -1,0 +1,10 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+(define (map f xs) (if (null? xs) '() (cons (f (car xs)) (map f (cdr xs)))))
+(define (filter keep? xs)
+  (cond ((null? xs) '())
+        ((keep? (car xs)) (cons (car xs) (filter keep? (cdr xs))))
+        (else (filter keep? (cdr xs)))))
+(define (range a b) (if (>= a b) '() (cons a (range (+ a 1) b))))
+(map (lambda (x) (* x x)) (range 1 8))
+(filter (lambda (n) (= (remainder n 2) 0)) (range 1 20))
+(apply + (range 1 101))

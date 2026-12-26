@@ -9,6 +9,7 @@
 | [`Unused.fs`](Unused.fs) | names that are bound, imported, or defined and never used |
 | [`Modules.fs`](Modules.fs) | the names of a module, and the order of modules |
 | [`Project.fs`](Project.fs) | reading `i.toml` |
+| [`Reads.fs`](Reads.fs) | what a program has read while it was compiled, and whether it is still the same |
 | [`Language.fs`](Language.fs) | foreign regions and the interface of their languages |
 | [`Format.fs`](Format.fs) | the [one layout](../I.Cli/README.md#layout) of source text |
 | [`Types.fs`](Types.fs) | what a type consists of |
@@ -357,6 +358,13 @@ function takes 2 to 3 ms, and one that uses 180 definitions of `std` 70 ms, on a
 A type that an invocation gives, as in `@schema.of[#Book]()`, is syntax as well. `Syntax` adds the definitions of the types that
 it mentions, as far as the module could use them itself. Nothing is inferred for a macro: expansion comes before types.
 
+**A call can read files.** `expand` of [`std/host`](../../pkgs/std/src/host.i) makes a call that needs services, as `run`
+does for `main`. It is ordinary i, and its signature is the only place that says what such a call can need. It tells the
+compiler each path before the call reads it. The compiler notes a digest of what is there, and the unit of the module
+keeps the digests: a session analyzes the module again when one of them differs, and a build compares them before it asks
+MSBuild. So `std/host` and what it imports are analyzed before every other module that has a call of `@`. A function that
+needs services takes 17 ms to compile on an M5 Pro, and a call of it less than 1 ms.
+
 **Hygiene.** A name that a template binds gets a suffix containing `#`, which no source program can write, and a
 fresh number in every expansion. So a macro's `value` can never capture yours.
 
@@ -382,7 +390,8 @@ parse -> link -> compile the regions -> expand -> check
 ```
 
 The result is a `Unit`: the statements of the module, their types, and its errors. It never changes. A `Session` keeps
-the units, and analyzes a module again only if its text is another, or a module that it imports has a new unit.
+the units, and analyzes a module again only if its text is another, a module that it imports has a new unit, or a file
+has changed that a call of `@` in it has read.
 
 An editor asks for more than errors. A unit also has `Facts`, the type of each name and of what stands before each `.`,
 which the checker notes as it goes, and `Names`, the index of its names. `Analyze` with `only` stops at the modules that
@@ -411,7 +420,9 @@ items that the module mentions, and then [`Modules.prune`](Modules.fs) leaves ou
 nothing reaches, with the regions that only those functions use. So a program pays for what it uses:
 `print("hello")` compiles nine small regions, the one that runs `main` and those behind `raise` and the services that
 `main` can need. Each region is compiled once and cached, so only the first program that a new toolchain compiles waits
-for them, 1.6 seconds in place of 0.4.
+for them, 1.6 seconds in place of 0.4. A release build also leaves out the functions that only calls of `@` have used, such
+as those behind `@schema.of`: the assembly of [`examples/library`](../../examples/library) is 20% smaller for it, and its
+native executable 7%.
 
 ### All errors, and only errors
 

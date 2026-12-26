@@ -47,6 +47,10 @@ requires the .NET SDK, which `i` does not install. A single file is compiled wit
 `run` runs a single file in the process of `i`. For a project it replaces `i` with the program that was built, where
 the system can, so that a signal that is sent to `i`, such as by a service manager, reaches the program.
 
+MSBuild compiles a project again when a source has changed. A file that a call of `@` has read [SPEC 7.1] is a part of the
+program as well. So the compiler writes a digest of each beside the assembly in `obj`, and `i` compares them before it
+starts MSBuild: it is what the files hold that counts, and not when they were written.
+
 MSBuild keeps only the first line of each error of a compiler that it runs. So the compiler also writes its errors to
 `obj/diagnostics.txt`, and when a build fails, `i` shows that file. A project and a single file report errors alike.
 
@@ -121,7 +125,8 @@ $ i test examples/library
 
 As with `go test`, a result holds as long as these are the same:
 
-- the code of the module of the test, and of every module on which it depends;
+- the code of the module of the test, and of every module on which it depends, with the files that calls of `@` in them
+  have read;
 - the compiler, the runtime, the version of .NET, the assemblies that the project references, and the kind of the build;
 - the number of `--seed`;
 - every file of the project that the test has read, looked for, or listed, and every environment variable that it has
@@ -133,14 +138,15 @@ because of what it does while it runs. The results are in `obj/test`, by the nam
 answer and not the answer itself.
 
 What a test learns in another way is not noticed: over the network, from the real clock, from a file outside of the
-project, or in a foreign region that reads a file itself. After a change there, use `--fresh`.
+project, or in a foreign region that is marked `pure` and is not. After a change there, use `--fresh`. A test that needs
+`#Foreign` runs every time.
 
 The 723 tests of `std` take 2.8 s on an M5 Pro when they run, and 0.07 s when nothing has changed.
 
 ### Watching
 
-`i test --watch` runs the tests, and again after each change of a source of the package or of those on which it depends,
-until Ctrl+C is pressed. A change during a run ends that run. The compiler stays in memory, so the result of a change to
+`i test --watch` runs the tests, and again after each change of a source of the package or of those on which it depends, or
+of a file that a call of `@` has read, until Ctrl+C is pressed. A change during a run ends that run. The compiler stays in memory, so the result of a change to
 `examples/library` is there after 1.0 s on an M5 Pro, instead of 3.1 s. It is most useful with `--filter`.
 
 Every run reports all of the tests, and runs those that [the change concerns](#results-that-are-kept).
