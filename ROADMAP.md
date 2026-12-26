@@ -69,55 +69,91 @@ the drivers publish as native code without warnings.
 
 ## Next
 
-The order is the order of dependence: each item is verified with the tools of the earlier ones. The first two are about
-the toolchain, for which Go is the measure. The others are what [Effect](https://github.com/Effect-TS/effect) or
-[Drizzle](https://github.com/drizzle-team/drizzle-orm) has, `std` does not, and a program on a server needs.
+The order is the order of dependence: each item is verified with the tools of the earlier ones. What is called done has
+to work before anything is added. Three programs showed where it does not yet: a ledger service, a tool that reads logs,
+and a program that leans on the types.
 
-### 1. Limits that need no change in .NET
+### 1. What is done and does not work yet
 
-Those that are listed [to remove next](#to-remove-next). A compile-time call runs as a task, and a task that computes is
-cancelled where a function that can call itself is next called (Section 5.6 of the specification), so a limit of time
-can probably stop a macro in i. A region in C# that never ends has no such place.
+Each entry is removed when a test holds it.
 
-### 2. A toolchain that others can use
+- A method of a C# region with a name that every object of .NET has, such as `ToString`, or with overloads, stops the
+  compiler with an exception.
+- A server that stops cancels the requests that it is answering, so a client does not learn whether its change was made.
+- SQLite with 8 connections, the default, fails writers with `#Busy`: 16 of 100,000 transactions of 1,000 tasks, and
+  none with one connection.
+- `orm.missing` writes a step that fails on a table with rows, and leaves out a unique constraint.
+- `tasks.timeout` and Ctrl+C do not stop the loops of `std/arrays`: with a limit of 100 ms, `fold` runs for 3.9 s and
+  returns its result.
+- A pattern of `std/regex` that is not valid stops the program, also when it comes from a user.
+- `arrays.fold(items, 0, math.max)` does not compile, because a function with several branches gives all of them to the
+  type parameter.
+- Some errors mislead: a wrong key in a constructor pattern, two types with one name
+  (`'length' must be #Duration, but it is #Duration`), a suggestion that leads to another error, a union that a region
+  cannot name, and a type without values that is reported as an unreachable branch.
+- `@schema.of` writes `time.#Instant` as an object, not as a text of ISO 8601.
+- A second error of a procedure changes how the first is written on the wire.
+- The failure of a task that nothing joins is lost without a word.
+- `files.read` of a directory says that access is denied, and `bytes.index_of` answers `-1` where absence is an
+  `Option`.
+- A macro that never ends stops the language server, because .NET cannot end a thread.
+- A region that calls a generic function of i with a struct of a nominal type, as in `I.First(new Point(1, 2), other)`,
+  passes the struct itself. The function can return and compare it, but `show` writes only the name of the type.
+
+### 2. The command line on large projects
+
+With 42,000 generated lines, `i check` takes 10 s and a build after a change of one line 20 s. The editor shows the
+errors of such a change after 0.4 s, because it analyzes only what has changed.
+
+- A build of an unchanged project takes 1.6 s more than running what was built, because MSBuild looks at it again.
+- The command line keeps what it knows of each module, as the editor does.
+
+### 3. A toolchain that others can use
 
 - **Installing it.** i runs from its sources. A release is a .NET tool whose compiler is compiled ahead of time
-  (ReadyToRun), with which `i run` takes 0.22 s instead of 0.43 s for a program of one line.
+  (ReadyToRun): `i run` of one line then takes 1.4 s instead of 2.5 s. A large project is not faster for it.
 - **Packages from elsewhere.** A project depends only on directories on the same computer and on the packages of the
   toolchain. Where others come from is open: NuGet restores the packages of .NET already
-  ([`DESIGN.md`](DESIGN.md#net)), and Go takes modules from version control.
+  ([`DESIGN.md`](DESIGN.md#net)), and Go takes modules from version control. With them, what a package compiles to has
+  to be kept.
 
 Packages come before the libraries, so that a new library need not be a part of the toolchain.
 
-### 3. Decimal numbers
+### 4. The paths that every program takes
+
+- Reading an object of JSON takes 4 to 5 times as long as an array of the same values, because it becomes a map. Every
+  request of a server and every row of a database does this.
+- Reading long lines from standard input takes 7 times as long as in CPython, and `arrays.sort` 3 times.
+
+### 5. Decimal numbers
 
 `Float` is binary and holds 0.1 only nearly, so money cannot be computed with it. A `numeric` column of PostgreSQL, or a
 `decimal` column of MySQL, is read as a text, or as a `Float` that loses digits without saying so. `std` gets a decimal
 type with a schema, which the drivers read and write.
 
-### 4. The computer around a program
+### 6. The computer around a program
 
 `std/commands` runs other programs, with streams for their input and output, and ends them with the scope that started
-them. `#Files` gets what it lacks: copying, renaming, what is known of a file, temporary files, removing a directory with
-its contents, and news of changes.
+them. `#Files` gets what it lacks: reading line by line, copying, renaming, what is known of a file, temporary files,
+removing a directory with its contents, and news of changes.
 
-### 5. The command line, described once
+### 7. The command line, described once
 
 A schema describes the arguments of a program as it describes the body of a request. From it follow the parser, the help,
 the messages about what is wrong, and the completions of the shell.
 
-### 6. Who is asking
+### 8. Who is asking
 
 Hashes for passwords in `std/hashes`, cookies, sessions, signed tokens (JOSE), and the headers with which a server lets
 the pages of other sites call it. A procedure says what it needs to know of its caller, and every protocol above carries
 that.
 
-### 7. What a program is doing
+### 9. What a program is doing
 
 Spans and measurements beside the messages of `#Log`, which follow a call from one program to the next and leave in the
 format of OpenTelemetry.
 
-### 8. Work that outlives a program
+### 10. Work that outlives a program
 
 A cache with a limit of size and time, queues that a database keeps, times at which to do something (cron), and steps
 that go on where they stopped when the program starts again.
@@ -128,12 +164,6 @@ that go on where they stopped when the program starts again.
 i one at a time (see [Done](#done)). It comes after the items above.
 
 ## Known limits
-
-### To remove next
-
-- A macro that never ends stops the language server, because .NET cannot end a thread.
-- A region that calls a generic function of i with a struct of a nominal type, as in `I.First(new Point(1, 2), other)`,
-  passes the struct itself. The function can return and compare it, but `show` writes only the name of the type.
 
 ### From .NET
 
