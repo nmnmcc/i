@@ -22,7 +22,7 @@
 	from_text,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Buffers.Binary;
 using I.Runtime;

@@ -483,7 +483,9 @@ let link
                     type' |> Option.iter (fun t -> scope <- { scope with Types = scope.Types.Add(name, t) })
     let resolve (scope: Scope) = [ for s in m.File.Statements -> statement scope (unique m.Module) s ]
     // The errors of names are reported once the regions have defined theirs.
-    let woven = weave (resolve { scope with Faults = Faults() }) (Map.toList scope.Values)
+    // A nominal type whose constructor another module keeps is only among the types.
+    let hidden = scope.Types |> Map.filter (fun name _ -> Ast.isNominal name && not (scope.Values.ContainsKey name))
+    let woven = weave (resolve { scope with Faults = Faults() }) (Map.toList scope.Values @ Map.toList hidden)
     scope <-
         { scope with
             Values = woven.Names |> Set.fold (fun table n -> table.Add(n, unique m.Module n)) scope.Values

@@ -31,7 +31,7 @@
 	capture,
 )
 
---- C#
+--- C# pure
 using System.Text;
 using I.Runtime;
 

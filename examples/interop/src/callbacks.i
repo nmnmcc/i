@@ -22,7 +22,7 @@ first = [A](a : A, _b : A) { a }
 #Clock = (now = () -> Int)
 stamp = (message : String) <- (clock : #Clock) { show(clock.now()) <> " " <> message }
 
---- C#
+--- C# pure
 using System.Linq;
 
 public static long Quadruple(long n) => I.Twice(I.Twice(n));
@@ -37,7 +37,7 @@ public static string Greet(string name) => $"Hello, {name}!";
 public static string Pick() => I.First("a", "b") + I.First(1L, 2L);
 public static string Log([Need] Clock clock) => I.Stamp("started", clock);
 
---- F#
+--- F# pure
 open System
 
 let shout (text: string) = text.ToUpperInvariant()

@@ -262,6 +262,7 @@ let internal predefined =
           "#False", "The value of a condition that does not hold."
           "#Fail", "The service that a function requires to raise an error of the type `E`."
           "#Syntax", "A piece of a program, which macros receive and return."
+          "#Foreign", "Permission to call a function of a foreign region that is not `pure`: its type does not say all that it does. Only `main` receives it."
           "panic", "Stops the program with a message. Use it for mistakes in the program, and `#Fail` for errors that a caller can handle." ]
 
 /// The definition of a type as it is written, without its end if it is long.

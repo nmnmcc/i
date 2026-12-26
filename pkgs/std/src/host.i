@@ -62,16 +62,19 @@ public static string Describe<E>(E failure) => failure as string ?? global::I.Ru
 #Network = ()
 
 // Runs 'main' with the services of the real world. The result is the exit status.
-run = [E](main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Network, #Fail[E]) -> () | Int) -> Int {
-	messages = log.live() <- (console.live, process.live)
+run = [E](
+	main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Network, #Foreign, #Fail[E]) -> () | Int,
+) <- (foreign : #Foreign) -> Int {
+	(output, arguments) = (console.live(), process.live())
+	messages = log.live() <- (output, arguments)
 	stoppable(() -> Int {
 		catch(() <- (fail : #Fail[E]) {
-			main() <- (console.live, files.live, clock.live, random.live, process.live, messages, #Network(), fail)
+			main() <- (output, files.live(), clock.live(), random.live(), arguments, messages, #Network(), foreign, fail)
 		})
 		|> (#Ok(status : Int)) { status }
 		 & (#Ok(_)) { 0 }
 		 & (#Error(failure)) {
-			print_error("error: " <> describe(failure)) <- (console.live)
+			print_error("error: " <> describe(failure)) <- (output)
 			1
 		 }
 	})

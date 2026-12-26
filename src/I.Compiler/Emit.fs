@@ -116,6 +116,9 @@ let private op name = Member.method' typeof<Operations> name
 [<Literal>]
 let SyntaxNumber = 3
 
+/// The numbers of the constructors that every program has.
+let Numbers = Map [ "#True", 1; "#False", 2; "#Syntax", SyntaxNumber; "#Foreign", 4 ]
+
 /// The number of a constructor in the shapes of its values. Those of 'wellKnown' are the same in every program.
 let numberOf (wellKnown: IReadOnlyDictionary<Def, int>) (d: Def) : int =
     match wellKnown.TryGetValue d with
@@ -2045,10 +2048,13 @@ let assembly
     (root: Expr)
     : byte[] * Pos[] =
     let predefined : (string * Predefinition * (ILGenerator -> unit)) list =
+        let constructor (name: string) (elements: int) =
+            "%" + name.Substring 1, Constructs(Numbers[name], name, elements), ignore<ILGenerator>
         [ "panic", Primitive Panics, fun il -> il.Emit(OpCodes.Call, Member.method' typeof<Runtime> "Panic")
-          "%True", Constructs(1, "#True", 0), ignore
-          "%False", Constructs(2, "#False", 0), ignore
-          "%Syntax", Constructs(3, "#Syntax", 3), ignore
+          constructor "#True" 0
+          constructor "#False" 0
+          constructor "#Syntax" 3
+          constructor "#Foreign" 0
           "%array", Primitive Positions,
           fun il -> il.Emit(OpCodes.Call, Member.getter typeof<Operations> "ArrayOfPositions") ]
     // The first pass finds which functions can wait. Only those are compiled so that they can, which costs speed.

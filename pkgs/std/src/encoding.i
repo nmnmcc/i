@@ -27,7 +27,7 @@
 	from_gzip,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Buffers;
 using System.Diagnostics;

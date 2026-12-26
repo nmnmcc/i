@@ -24,7 +24,7 @@
 	kind,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Globalization;
 using System.Linq;

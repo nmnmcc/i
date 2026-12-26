@@ -14,7 +14,7 @@
 	or_panic,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Threading.Tasks;
 using I.Runtime;

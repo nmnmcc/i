@@ -70,7 +70,7 @@ each = [A, N](option : Option[A], action : (A) <- (..N) -> ()) -> () {
 	option |> (#Some(value)) { action(value) } & (#None()) { () }
 }
 
---- C#
+--- C# pure
 // 'arrays.of', which this module cannot import: 'std/arrays' imports it.
 public static T[] Items<T>(params T[] items) => items;
 --- i

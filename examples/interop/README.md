@@ -4,10 +4,15 @@
 names of its module, and a region calls i functions as members of `I`. Names are respelled when they cross, so each
 language keeps its conventions.
 
+The compiler cannot see what a function in another language does, so a function of a region needs `#Foreign`, which only
+`main` receives. The word `pure`, as in `--- C# pure`, is the promise of the author that the type of each function says all
+that it does; such a function needs nothing.
+
 | Module | Contents |
 |---|---|
 | [`dotnet`](src/dotnet.i) | functions, types, and interfaces of .NET, wrapped in C# |
 | [`callbacks`](src/callbacks.i) | regions in C# and F# that call i functions, and an HTML page |
+| [`machine`](src/machine.i) | a service whose functions are not pure |
 | [`main`](src/main.i) | the entry point |
 
 ```console

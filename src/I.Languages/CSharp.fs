@@ -46,7 +46,8 @@ module private CSharpSource =
         let header = lines |> Array.takeWhile isHeader
         let at (number: int) = if directives then line $"#line {number} \"{region.Path}\""
         let back () = if directives then line "#line default"
-        line "using Need = global::I.Runtime.NeedAttribute;"
+        // With this name, the attribute is also clear to a region that uses the whole namespace.
+        line "using NeedAttribute = global::I.Runtime.NeedAttribute;"
         at region.Line
         for l in header do user l
         back ()

@@ -40,7 +40,7 @@
 	duration_schema,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Globalization;
 using System.Linq;

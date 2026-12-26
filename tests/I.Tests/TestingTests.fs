@@ -191,6 +191,41 @@ failed tried/parts_test/has_a_property
         Assert.Equal("It is two.", text "message" lines[2])
         Assert.Equal(2, lines[4].GetProperty("failed").GetInt32()))
 
+let private calls =
+    """(
+	asks,
+	computes,
+)
+
+--- C#
+public static long Processors() => System.Environment.ProcessorCount;
+--- C# pure
+public static long Twice(long n) => 2 * n;
+--- i
+asks = () { testing.check(processors() > 0, "There is no processor.") }
+
+computes = () { testing.equal(twice(2), 4) }
+"""
+
+[<Fact>]
+let ``A test that calls a foreign function runs again unless the region is pure`` () =
+    let directory = Directory.CreateTempSubdirectory "i-test-foreign-"
+    try
+        let path (name: string) = Path.Combine(directory.FullName, name)
+        Directory.CreateDirectory(path "src") |> ignore
+        File.WriteAllText(path "i.toml", "name = \"tried\"\n")
+        File.WriteAllText(path "src/calls_test.i", calls)
+        let report () =
+            let code, output, errors = command directory.FullName [ "--verbose" ]
+            Assert.Equal((0, ""), (code, errors))
+            List.ofArray ((withoutTimes output).TrimEnd().Split '\n')
+        Assert.Equal<string list>(
+            [ "passed tried/calls_test/asks"; "passed tried/calls_test/computes"; "2 passed" ], report ())
+        Assert.Equal<string list>(
+            [ "passed tried/calls_test/asks"; "passed tried/calls_test/computes (cached)"; "2 passed, 1 of them cached" ],
+            report ())
+    finally directory.Delete true
+
 [<Fact>]
 let ``A snapshot is written when it is asked for`` () =
     let directory = Directory.CreateTempSubdirectory "i-test-snapshot-"

@@ -20,7 +20,7 @@
 	open,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Collections.Generic;
 using System.Data;
@@ -272,7 +272,7 @@ private sealed class Connection(NpgsqlConnection link)
     }
 
     // Whether the server still answers. A connection that was used a moment ago is not asked.
-    public async ValueTask<bool> Works(double idle)
+    public async ValueTask<bool> Works(long idle)
     {
         if (link.State != ConnectionState.Open) return false;
         if (idle < 30_000) return true;
@@ -400,7 +400,7 @@ private static string Settings(string url, bool prepares)
 }
 
 public static async ValueTask<R> Connect<R>(
-    string url, bool prepares, Func<object, ValueTask<R>> done, Func<string, ValueTask<R>> failed)
+    string url, bool prepares, Func<object, ValueTask<R>> done, Func<string, ValueTask<R>> failed, [Need] Network network)
 {
     NpgsqlConnection link = null;
     Refused refused = null;
@@ -421,7 +421,7 @@ public static async ValueTask<R> Connect<R>(
 
 public static ValueTask Disconnect(object connection) => ((Connection)connection).Close();
 
-public static ValueTask<bool> Works(object connection, double idle) => ((Connection)connection).Works(idle);
+public static ValueTask<bool> Works(object connection, long idle) => ((Connection)connection).Works(idle);
 
 // 'Row' is an array of values in i, and an array of objects here. As a type parameter it reaches i without a copy.
 public static async ValueTask<R> RunOn<Row, R>(
@@ -489,12 +489,12 @@ open = [A, N](
 	body        : () <- (..N, #Sql) -> A,
 	connections : Int = 8,
 	prepared    : Bool = #True(),
-) <- (_ : #Network) -> A {
+) <- (network : #Network) -> A {
 	driver = sql.#Driver(
 		connect = () <- (fail : #Fail[SqlError]) -> sql.#Connection {
 			connect(url, prepared, connected, (message : String) -> sql.#Connection {
 				fail.raise(sql.#Unreachable(message = message))
-			})
+			}) <- (network)
 		},
 		dialect = dialect,
 	)
@@ -534,7 +534,7 @@ connected = (handle : Any) -> sql.#Connection {
 		script = (statements : String) <- (fail : #Fail[SqlError]) {
 			script_on(handle, statements, (state : String, message : String) { fail.raise(problem(state, message)) })
 		},
-		works = (idle : Float) { works(handle, idle) },
+		works = (idle : Int) { works(handle, idle) },
 		close = () { disconnect(handle) },
 	)
 }

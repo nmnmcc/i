@@ -108,11 +108,15 @@ a_clock_that_fails_fails_who_waits = () <- (clock : #Clock) {
 	}, size = 1) <- (stopped)
 }
 
-one_that_does_not_work_is_replaced = () {
+one_that_does_not_work_is_replaced = () <- (clock : #Clock) {
 	seen = numbered((open, close) {
 		pools.run(open, close, (pool) {
-			testing.equal(arrays.map(arrays.of(1, 2, 3), (_) { pool.use((item) { item }) }), arrays.of(1, 2, 2))
-		}, works = (item, idle) { item > 1 && idle >= 0.0 })
+			after = (idle : Int) {
+				clock.sleep(idle)
+				pool.use((item) { item })
+			}
+			testing.equal(arrays.map(arrays.of(0, 20, 19), after), arrays.of(1, 2, 2))
+		}, works = (_, idle) { idle < 20 })
 	})
 	testing.equal((seen.closed, seen.made), (arrays.of(1, 2), 2))
 }

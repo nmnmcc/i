@@ -11,3 +11,5 @@ callback 1
 
 a1
 9 started
+(#True(), #True())
+#False()

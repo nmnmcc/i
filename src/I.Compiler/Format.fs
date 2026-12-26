@@ -79,7 +79,7 @@ let private read (source: string) : Line[] =
                match divider with
                | Some language ->
                    foreign <- language <> "i"
-                   Some(raw.TrimEnd())
+                   Some(String.Join(" ", raw.Split([| ' '; '\t' |], StringSplitOptions.RemoveEmptyEntries)))
                | None -> if foreign then Some raw else None
            let all = if verbatim.IsSome then [] else Tokens.ofLine raw
            let comment = all |> List.tryLast |> Option.filter (fun t -> t.Kind = Comment)

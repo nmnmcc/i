@@ -76,6 +76,7 @@ main = () { welcome("ada@example.com") <- (logged()) } // info: mail text="Welco
 | `#Log` | messages on standard error | `log.capture`, `log.silent` |
 | `#Http` | requests over the network, from `http.online` | `http.fixed` |
 | `#Network` | permission to reach other computers, for `http.online` and `server` | |
+| `#Foreign` | permission to call any foreign function, which only `main` receives | |
 
 ## Data
 
@@ -748,7 +749,7 @@ the statements that all of them have to answer in the same way.
 | [`console`](src/console.i) | standard input, output, and error | `print`, `#Console` |
 | [`files`](src/files.i) | files of text and bytes, and directories | `#Files`, `files.memory` |
 | [`clock`](src/clock.i) | the time, and waiting | `#Clock`, `clock.elapsed` |
-| [`random`](src/random.i) | pseudo-random numbers | `#Random`, `random.int` |
+| [`random`](src/random.i) | random numbers, also for secrets | `#Random`, `random.int`, `random.bytes` |
 | [`samples`](src/samples.i) | values that a schema accepts, for examples and tests | `samples.of` |
 | [`process`](src/process.i) | arguments, environment variables, exit status | `#Process`, `process.fixed` |
 | [`log`](src/log.i) | messages about what a program does, with fields | `#Log`, `log.prefixed`, `log.annotated`, `log.to` |
@@ -899,8 +900,9 @@ it fails at once and says so.
 - **A module is the plural of its type**, so it does not take the name that a variable wants: `maps`, not `map`. A
   module of a service is named after what it reaches: `console`, `clock`, `log`.
 - **Reaching the world is a need.** [`host`](src/host.i) gives `main` the services of the real world, and `#Network`
-  is the permission that `http.online` and `server` need. A module of a service has the service type, a function for
-  each operation, and a value of the service that needs nothing from the host.
+  is the permission that `http.online` and `server` need. The module of a service has its type, functions that do more
+  than one operation, `live`, which makes the service of the real world from `#Foreign`, and one for tests, which needs
+  nothing.
 - **A failure has a type**, a union of nominal types, so that a caller can handle each case: `files.FileError` is
   `#NotFound | #Denied | #IoError`.
 - **Absence is an `Option`**, a failure that a program can handle is a `#Fail` service, and a mistake of the program
@@ -916,12 +918,16 @@ A module reaches .NET through a region at its top, before the i definitions that
 ```
 (length, is_empty)
 
---- C#
+--- C# pure
 public static long Length<T>(T[] items) => items.Length;
 
 --- i
 is_empty = [A](items : Array[A]) -> Bool { length(items) == 0 }
 ```
+
+The word `pure` promises that the type of each function says all that it does. Without it, the functions need `#Foreign`,
+the permission that `live` of a service takes. A function of a pure region that does reach something says so itself, with
+a parameter such as `[Need] Network network` or `[Need] Foreign foreign`.
 
 A region is compiled once and then cached (see [`I.Languages`](../src/I.Languages/README.md)). A region that does not
 call i functions, as here, costs nothing to type-check.

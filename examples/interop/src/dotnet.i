@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// .NET through a C# region.
+// .NET through a C# region. 'pure' promises that the types of the functions say all that these do, so they can be used
+// wherever a function of i can. The compiler believes it.
 
 (
 	sqrt,
@@ -16,7 +17,7 @@
 	dispose,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Text;
 using System.Text.RegularExpressions;

@@ -127,12 +127,16 @@ private static class Input
 )
 
 // The console of the process.
-live = #Console(
-	write       = write,
-	write_error = write_error,
-	read_line   = () -> Option[String] { line((text : String) -> Option[String] { #Some(text) }, () -> Option[String] { #None() }) },
-	read_all    = read_to_end,
-)
+live = () <- (foreign : #Foreign) -> #Console {
+	#Console(
+		write       = (text : String) { write(text) <- (foreign) },
+		write_error = (text : String) { write_error(text) <- (foreign) },
+		read_line = () -> Option[String] {
+			line((text : String) -> Option[String] { #Some(text) }, () -> Option[String] { #None() }) <- (foreign)
+		},
+		read_all = () -> String { read_to_end() <- (foreign) },
+	)
+}
 
 // Writes a line to standard output.
 print = (text : String) <- (console : #Console) -> () { console.write(text <> "\n") }

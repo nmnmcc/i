@@ -23,7 +23,7 @@
 	escape,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;

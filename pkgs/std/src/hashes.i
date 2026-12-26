@@ -19,7 +19,7 @@
 	same,
 )
 
---- C#
+--- C# pure
 using System.Security.Cryptography;
 using System.Text;
 using I.Runtime;

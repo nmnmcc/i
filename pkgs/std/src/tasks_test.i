@@ -34,7 +34,7 @@
 	a_task_sees_what_was_set_when_it_was_made,
 )
 
---- C#
+--- C# pure
 private static readonly System.Threading.AsyncLocal<bool> Mark = new();
 
 // Runs 'body' with a mark, which .NET gives to nobody else.

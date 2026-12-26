@@ -12,7 +12,6 @@
 
 (
 	std/arrays,
-	(#Files) = std/files,
 	(#Null) = std/json,
 	(#None, #Some) = std/options,
 	(#Answer, #Connection, #Dialect, #Sql, SqlError, Value) = std/sql,
@@ -24,7 +23,7 @@
 	memory,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Collections.Generic;
 using System.Reflection;
@@ -397,7 +396,16 @@ private sealed class Connection
     }
 }
 
-public static async ValueTask<R> Connect<R>(
+public static ValueTask<R> Connect<R>(
+    string file, Func<object, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed, [Need] Foreign foreign) =>
+    Opened(file, done, failed);
+
+// A database that is not in a file.
+public static ValueTask<R> ConnectMemory<R>(
+    Func<object, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed) =>
+    Opened(":memory:", done, failed);
+
+private static async ValueTask<R> Opened<R>(
     string file, Func<object, ValueTask<R>> done, Func<long, string, ValueTask<R>> failed)
 {
     Connection connection = null;
@@ -471,17 +479,20 @@ public static async ValueTask ScriptOn(object connection, string text, Func<long
 --- i
 // Opens the database in a file, which is created if it is not there, and calls 'body' with it. At most 'connections'
 // statements run at once; while a transaction writes, others can still read.
-open = [A, N](path : String, body : () <- (..N, #Sql) -> A, connections : Int = 8) <- (_ : #Files) -> A {
-	during(path, connections, body)
+open = [A, N](path : String, body : () <- (..N, #Sql) -> A, connections : Int = 8) <- (foreign : #Foreign) -> A {
+	during((done : Connected, failed : Refused) { connect(path, done, failed) <- (foreign) }, connections, body)
 }
 
 // Calls 'body' with a new database in memory, which is gone when 'body' returns.
-memory = [A, N](body : () <- (..N, #Sql) -> A) -> A { during(":memory:", 1, body) }
+memory = [A, N](body : () <- (..N, #Sql) -> A) -> A { during(connect_memory, 1, body) }
 
-during = [A, N](path : String, connections : Int, body : () <- (..N, #Sql) -> A) -> A {
+Connected = (Any) -> #Connection
+Refused = (Int, String) -> #Connection
+
+during = [A, N](link : (Connected, Refused) -> #Connection, connections : Int, body : () <- (..N, #Sql) -> A) -> A {
 	driver = sql.#Driver(
 		connect = () <- (fail : #Fail[SqlError]) -> #Connection {
-			connect(path, connected, (code : Int, message : String) -> #Connection { fail.raise(problem(code, message)) })
+			link(connected, (code : Int, message : String) -> #Connection { fail.raise(problem(code, message)) })
 		},
 		dialect = dialect,
 	)
@@ -521,7 +532,7 @@ connected = (handle : Any) -> #Connection {
 		script = (statements : String) <- (fail : #Fail[SqlError]) {
 			script_on(handle, statements, (code : Int, message : String) { fail.raise(problem(code, message)) })
 		},
-		works = (_ : Float) { #True() },
+		works = (_ : Int) { #True() },
 		close = () { disconnect(handle) },
 	)
 }

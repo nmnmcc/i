@@ -65,8 +65,8 @@ public static void RemoveDirectory(string path) => Directory.Delete(path, true);
 --- i
 // Runs 'body' with the real file system and the path of a file that is not there yet.
 on_disk = [E](
-	body : (String) <- (#Fail[E], #Files, #Clock, #Console, #Random, testing.#Test) -> (),
-) <- (_ : testing.#Test) -> () {
+	body : (String) <- (#Fail[E], #Files, #Clock, #Console, #Random, #Foreign, testing.#Test) -> (),
+) <- (_ : testing.#Test, _ : #Foreign) -> () {
 	testing.real(() {
 		directory = make_directory()
 		scopes.ensure(() { body(directory <> "/a.db") }, () { remove_directory(directory) })

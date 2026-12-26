@@ -42,16 +42,18 @@ public static void Terminate(long status) => Environment.Exit(checked((int)statu
 )
 
 // The process that runs the program.
-live = #Process(
-	arguments = command_line,
-	variable = (name : String) -> Option[String] {
-		environment_value(name, (value : String) -> Option[String] { #Some(value) }, () -> Option[String] { #None() })
-	},
-	exit = (status : Int) -> Never {
-		terminate(status)
-		panic("process.exit: the program did not end.")
-	},
-)
+live = () <- (foreign : #Foreign) -> #Process {
+	#Process(
+		arguments = () -> Array[String] { command_line() <- (foreign) },
+		variable = (name : String) -> Option[String] {
+			environment_value(name, (value : String) -> Option[String] { #Some(value) }, () -> Option[String] { #None() }) <- (foreign)
+		},
+		exit = (status : Int) -> Never {
+			terminate(status) <- (foreign)
+			panic("process.exit: the program did not end.")
+		},
+	)
+}
 
 // Runs 'body' with the given arguments and environment variables, as pairs of a name and a value. 'exit' stops the
 // program with a message.

@@ -113,7 +113,7 @@
 	#Keyword(..),
 )
 
---- C#
+--- C# pure
 // The number of characters, as JSON Schema counts them: a pair of surrogates is one.
 public static long Characters(string text)
 {

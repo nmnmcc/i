@@ -37,7 +37,7 @@
 	timeout,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Runtime.ExceptionServices;
 using System.Threading;

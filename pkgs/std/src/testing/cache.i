@@ -35,7 +35,7 @@
 	store,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Security.Cryptography;
 using System.Threading.Tasks;

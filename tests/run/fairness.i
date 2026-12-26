@@ -57,7 +57,7 @@ patiently = (left : Int) {
 }
 
 // Runs the tasks while another one sets the state that they wait for.
-released = (work : () <- (#State[Int]) -> Int) -> Int {
+released = [N](work : () <- (..N, #State[Int]) -> Int) -> Int {
 	(total, _) = states.run(0, () <- (flag : #State[Int]) -> Int {
 		(results, _) = tasks.both(
 			() { tasks.replicate(many, work) },

@@ -1406,6 +1406,16 @@ main = () <- (clock : #Clock, log : #Log) {
 == 5.1 err The entry point can need only the services of the host
 #Timer = (now = () -> Int)
 main = () <- (c : #Timer) { _ = c.now(); () }
+== 5.1 ok The host gives the permission to call any foreign function
+--- C#
+public static long Processors() => System.Environment.ProcessorCount;
+--- i
+main = () <- (foreign : #Foreign) {
+	count = () -> Int { processors() <- (foreign) }
+	count() > 0 |> (#True()) { () } & (#False()) { panic("processors") }
+}
+== 5.1 err Only the host makes the permission to call any foreign function
+main = () { print(show(#Foreign())) }
 == 5.1 stop=#NotFound("missing") A failure that nothing handles ends the program
 main = () <- (files : #Files) { print(files.read("missing")) }
 == 5.1 err=3.14 A function of a service is not one of its module
@@ -1687,6 +1697,14 @@ doubles = (n : Int) { testing.equal(n + n, n * 2) }
 	serves,
 )
 serves = () { server.listen((_ : #Request) { http.empty() }, 0) }
+== 5.7 ok A test can call a foreign function that is not pure
+//module app/numbers_test
+(
+	counts,
+)
+counts = () { testing.check(processors() > 0, "There is no processor.") }
+--- C#
+public static long Processors() => System.Environment.ProcessorCount;
 == 5.7 err A module of the program imports a test module
 //module app/main
 (
@@ -1776,9 +1794,36 @@ render = (b : Builder) { contents(push(b, 7)) }
 main = () { render(create()) == "7" |> (#True()) { () } & (#False()) { panic("builder") } }
 == 6.3 err The .NET type does not exist
 Missing = No.Such.Type
+== 6.4 ok The functions of a pure region need what they state
+--- C# pure
+public static double Sqrt(double x) => System.Math.Sqrt(x);
+public static bool HasFile(string path, [Need] Foreign foreign) => System.IO.File.Exists(path);
+--- C#
+public static long Processors() => System.Environment.ProcessorCount;
+--- i
+two = sqrt(4.0)
+//: sqrt : (x : Float) -> Float
+//: has_file : (path : String) <- (#Foreign) -> Bool
+//: processors : () <- (#Foreign) -> Int
+== 6.4 err=4.14 A top-level value cannot depend on a function that is not pure
+--- C#
+public static double Sqrt(double x) => System.Math.Sqrt(x);
+--- i
+two = sqrt(4.0)
+== 6.4 err=4.12 A function says that it calls one that is not pure
+--- C#
+public static double Sqrt(double x) => System.Math.Sqrt(x);
+--- i
+root : (Float) -> Float = (x : Float) { sqrt(x) }
+== 6.4 ok A macro calls a region that calls i functions
+twice = (n : Int) { n * 2 }
+--- C# pure
+public static long Quadruple(long n) => I.Twice(I.Twice(n));
+--- i
+main = () { @quadruple(3) == 12 |> (#True()) { () } & (#False()) { panic("region") } }
 == 6.4 ok A region uses the class of a nominal type without calling i functions
 #Range = (start = Int, finish = Int)
---- C#
+--- C# pure
 public static long Length() { var r = new Range(1, 9); return r.Finish - r.Start; }
 --- i
 x = length()
@@ -1847,7 +1892,7 @@ doubled = (n : #Syntax) {
 x = @doubled(1)
 == 6.4 err=3.11 A value is used above its region
 x = one()
---- C#
+--- C# pure
 public static long One() => 1;
 == 6.4 ok A region exports generic functions
 --- C#
@@ -2264,7 +2309,7 @@ public static string Method(Request request) => request.Method;
 main = () { print(method(#Request(method = "GET"))) }
 
 == 6.2 ok A byte array of .NET is Bytes
---- C#
+--- C# pure
 public static byte[] Reverse(byte[] data) { System.Array.Reverse(data); return data; }
 public static long Count(I.Runtime.Bytes data) => data.Length;
 --- i
@@ -2395,7 +2440,7 @@ x = f(c = "x", d = "y")
 f = (a : Int, b : Int = 1) { a + b }
 x = f(b = 2)
 == 6.4 ok The arguments of a function of a region can be given by the names of its parameters
---- C#
+--- C# pure
 public static string Label(string first_name, long count) => $"{first_name}:{count}";
 public static string Join(string separator, params string[] parts) => string.Join(separator, parts);
 --- i
@@ -2441,7 +2486,7 @@ main = () {
     expect(f(1.5) == "other")
 }
 == 6.2 ok 'object' of .NET is 'Any'
---- C#
+--- C# pure
 public static string Kind(object value) => value.GetType().Name;
 public static object Count(params object[] items) => items.Length;
 public static object Words() => new[] { "a", "b" };

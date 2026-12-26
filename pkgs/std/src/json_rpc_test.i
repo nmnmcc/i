@@ -261,8 +261,8 @@ a_call_is_cancelled_by_its_id = () {
 	ended = queues.unbounded[String]()
 	wait = rpc.query("wait", schema.string, schema.nothing)
 	handler = rpc.handle(wait, (name) {
-		begun.offer(name)
 		ensure(() {
+			begun.offer(name)
 			_ = queues.unbounded[Int]().take()
 			()
 		}, () { ended.offer(name) })

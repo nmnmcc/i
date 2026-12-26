@@ -31,7 +31,7 @@
 	format_of,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;

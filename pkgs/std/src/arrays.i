@@ -66,7 +66,7 @@
 	max_by,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Collections.Generic;
 using System.Linq;

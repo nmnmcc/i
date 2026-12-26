@@ -111,7 +111,7 @@ and Node =
     | Instantiate of Expr * TypeX list
     /// A .NET member or a runtime intrinsic [6.1].
     /// A public static method of a foreign region [6.4]. The linker creates it after macro expansion.
-    | External of System.Reflection.MethodInfo
+    | External of System.Reflection.MethodInfo * isPure: bool
     /// Gives a region the i functions that it calls [6.4]. The linker creates it.
     | Bind of System.Reflection.MethodInfo * Expr list
     /// A syntax template [7.2].

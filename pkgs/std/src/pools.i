@@ -27,11 +27,10 @@
 	run,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Threading.Tasks;
@@ -42,7 +41,7 @@ private readonly record struct Clock(Func<ValueTask<long>> Now, Func<long, Value
 
 private sealed class Pool(
     int size, long patience, Clock clock,
-    Func<ValueTask<object>> open, Func<object, ValueTask> close, Func<object, double, ValueTask<bool>> works)
+    Func<ValueTask<object>> open, Func<object, ValueTask> close, Func<object, long, ValueTask<bool>> works)
 {
     private readonly Permits free = new(size);
     // The tasks that wait for a permit, in the order in which they came: when that takes too long, and what ends it.
@@ -63,7 +62,7 @@ private sealed class Pool(
             if (ended) return await refused(true);
             while (idle.TryPop(out var found))
             {
-                if (await works(found.Item, Stopwatch.GetElapsedTime(found.Since).TotalMilliseconds))
+                if (await works(found.Item, await clock.Now() - found.Since))
                     return await Use((T)found.Item, work);
                 await close(found.Item);
             }
@@ -83,7 +82,7 @@ private sealed class Pool(
         }
         finally
         {
-            idle.Push((item, Stopwatch.GetTimestamp()));
+            idle.Push((item, await clock.Now()));
         }
     }
 
@@ -168,7 +167,7 @@ private sealed class Pool(
 
 public static object Make<T, O>(
     long size, long patience, Func<ValueTask<long>> now, Func<long, ValueTask> sleep,
-    Func<ValueTask<O>> open, Func<T, ValueTask> close, Func<T, double, ValueTask<bool>> works) =>
+    Func<ValueTask<O>> open, Func<T, ValueTask> close, Func<T, long, ValueTask<bool>> works) =>
     new Pool(
         (int)Math.Min(size, int.MaxValue),
         patience,
@@ -202,7 +201,7 @@ run = [A, E, B, N, M, K](
 	body     : (#Pool[A, E]) <- (..K) -> B,
 	size     : Int = 8,
 	patience : time.#Duration = time.seconds(5),
-	works    : (A, Float) -> Bool = (_ : A, _ : Float) -> Bool { #True() },
+	works    : (A, Int) -> Bool = (_ : A, _ : Int) -> Bool { #True() },
 ) <- (clock : #Clock) -> B {
 	@if(size > 0, (), panic("pools.run: 'size' must be greater than 0."))
 	pool = make(

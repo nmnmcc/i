@@ -37,7 +37,7 @@ public static void RemoveDirectory(string path) => Directory.Delete(path, true);
 
 --- i
 // Runs 'body' with the path of a new directory on the disk.
-on_disk = [A, E](body : (String) <- (#Fail[E], files.#Files) -> A) <- (_ : testing.#Test) -> A {
+on_disk = [A, E](body : (String) <- (#Fail[E], files.#Files) -> A) <- (_ : testing.#Test, _ : #Foreign) -> A {
 	testing.real(() {
 		directory = make_directory()
 		scopes.ensure(() { body(directory) }, () { remove_directory(directory) })

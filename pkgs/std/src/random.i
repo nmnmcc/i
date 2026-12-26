@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Pseudo-random numbers. A function that draws them needs '#Random'. 'main' receives 'live', a generator that starts from
-// a different place in every run; 'seeded' provides one that always gives the same numbers, for tests and for results
-// that must be reproducible. These numbers are not suitable for security.
+// Random numbers. A function that draws them needs '#Random'. 'main' receives 'live', whose numbers nobody can predict, so
+// they also make keys and passwords. 'seeded' provides others that are the same in every run, for tests and for results
+// that must be reproducible:
 //
 //     roll = () { random.int(1, 7) }              // needs '#Random'
 //     random.seeded(42, () { arrays.of(roll(), roll()) })  // the same two numbers in every run
 
 (
 	std/arrays,
+	data = std/bytes,
 	(to_float) = std/core,
 	(cell) = std/states,
 )
@@ -20,25 +21,53 @@
 	int,
 	float,
 	bool,
+	bytes,
 	shuffle,
 	pick,
 	seeded,
 )
 
---- C#
+--- C# pure
 using System;
-using I.Runtime;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Threading.Tasks;
+using I.Runtime;
+
+// What the system has given to this thread, which asks for many bytes at a time because each time costs the same.
+[ThreadStatic] private static byte[] given;
+[ThreadStatic] private static int left;
+
+private static ulong Bits()
+{
+    if (left == 0)
+    {
+        given ??= new byte[1024];
+        RandomNumberGenerator.Fill(given);
+        left = given.Length;
+    }
+    left -= sizeof(ulong);
+    var place = given.AsSpan(left, sizeof(ulong));
+    var bits = MemoryMarshal.Read<ulong>(place);
+    // Whoever reads the memory later does not find what has been drawn.
+    place.Clear();
+    return bits;
+}
 
 public static long Advance(long state) => unchecked(state + (long)0x9E3779B97F4A7C15UL);
 
-// The bound has 64 bits without a sign, and 0 stands for 2 to the power of 64.
-public static long Drawn(long bound)
+// The bound has 64 bits without a sign, and 0 stands for 2 to the power of 64. This is the method of Lemire, "Fast Random
+// Integer Generation in an Interval": the product of the bits and the bound has the number in its upper half, and the
+// lower half tells whether the bits are among the few that would make some numbers more likely than others.
+public static long Drawn(long bound, [Need] Foreign foreign)
 {
-    var source = Random.Shared;
-    if (bound > 0) return source.NextInt64(bound);
-    var bits = (source.NextInt64(1L << 32) << 32) | source.NextInt64(1L << 32);
-    return bound == 0 ? bits : (long)Math.BigMul((ulong)bits, (ulong)bound, out _);
+    var numbers = (ulong)bound;
+    if (numbers == 0) return (long)Bits();
+    var number = Math.BigMul(Bits(), numbers, out var rest);
+    if (rest < numbers)
+        for (var few = unchecked(0 - numbers) % numbers; rest < few;)
+            number = Math.BigMul(Bits(), numbers, out rest);
+    return (long)number;
 }
 
 // SplitMix64.
@@ -76,12 +105,12 @@ public static async ValueTask<T[]> Shuffled<T>(T[] items, Func<long, ValueTask<l
 }
 
 --- i
-// A source of pseudo-random choices. 'below' gives an integer from 0 up to, but not including, its argument, which has 64
+// A source of random choices. 'below' gives an integer from 0 up to, but not including, its argument, which has 64
 // bits without a sign; 0 stands for 2 to the power of 64. Everything else is made of such choices.
 #Random = (below = (Int) -> Int)
 
-// The generator of .NET, which every thread can use at the same time.
-live = #Random(below = drawn)
+// The generator of the system, which every thread can use at the same time.
+live = () <- (foreign : #Foreign) -> #Random { #Random(below = (bound : Int) -> Int { drawn(bound) <- (foreign) }) }
 
 // An integer from 'low' up to, but not including, 'high', which must be greater than 'low'.
 int = (low : Int, high : Int) <- (random : #Random) -> Int { moved(low, random.below(distance(low, high))) }
@@ -95,7 +124,10 @@ steps = 9007199254740992
 // '#True' or '#False', equally often.
 bool = () <- (random : #Random) -> Bool { random.below(2) == 1 }
 
-// The elements in a pseudo-random order.
+// 'count' bytes, such as for a key or a token. 32 of 'live' are enough for any purpose.
+bytes = (count : Int) <- (random : #Random) -> data.Bytes { data.of_array(arrays.init(count, (_ : Int) -> Int { random.below(256) })) }
+
+// The elements in a random order.
 shuffle = [A](items : Array[A]) <- (random : #Random) -> Array[A] { shuffled(items, random.below) }
 
 // One element of an array, which must not be empty.

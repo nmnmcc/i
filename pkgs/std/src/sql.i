@@ -81,7 +81,7 @@
 	kind_of,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -170,7 +170,7 @@ Isolation = #Usual | #Snapshot | #Serializable
 	stream = [N](String, Array[Value], (#Answer) <- (..N) -> ()) <- (..N, #Fail[SqlError]) -> (),
 	script = (String) <- (#Fail[SqlError]) -> (),
 	// Whether it can be used again after nobody has used it for so many milliseconds.
-	works = (Float) -> Bool,
+	works = (Int) -> Bool,
 	close = () -> (),
 )
 
@@ -246,7 +246,7 @@ open = [A, N](driver : #Driver, body : () <- (..N, #Sql) -> A, connections : Int
 			body() <- (service(driver.dialect, local(#Session(connections = all, depth = 0, is_alone = connections == 1))))
 		},
 		size  = connections,
-		works = (connection : #Connection, idle : Float) -> Bool { connection.works(idle) },
+		works = (connection : #Connection, idle : Int) -> Bool { connection.works(idle) },
 	)
 }
 

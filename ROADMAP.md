@@ -67,14 +67,13 @@ A type is a set of values, so what can be said about sets can be written as a ty
 rule about types is one question, whether a set has a value, and a branch leaves exactly what it does not take. A type can
 also leave open which other keys a set has, as in `(name = String, ..)`. What follows:
 
-- Functions of a foreign region say whether they only compute. Today they can do more than their type says.
+- A function that `@` calls can read the files of the project, and what it has read is a part of the program.
 
 ### 2. The computer around a program
 
 `std/commands` runs other programs, with streams for their input and output, and ends them with the scope that started
 them. `#Files` gets what it lacks: copying, renaming, what is known of a file, temporary files, removing a directory with
-its contents, and news of changes. `std/hashes` and `#Random` get what secrets need: random bytes that nobody can guess,
-and hashes for passwords.
+its contents, and news of changes. `std/hashes` gets hashes for passwords.
 
 ### 3. The command line, described once
 

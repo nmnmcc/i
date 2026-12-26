@@ -738,6 +738,7 @@ The predefined types are `Int`, `Float`, `String`, `Array`, `Data`, `Any`, and `
 Bool = #True | #False
 #Fail = [E](raise = (E) -> Never)
 #Syntax = (String, String, Array[#Syntax])                      see Section 7.2
+#Foreign = ()                                                   see Section 6.4
 
 + - * / %    : (Int, Int) -> Int & (Float, Float) -> Float
 negation     : (Int) -> Int & (Float) -> Float
@@ -751,6 +752,8 @@ At least one operand of `==` and `!=` is data, so that no two functions are comp
 two operands MUST NOT be separable (Section 4.4). Values that can have no common value are never
 equal, so such a comparison is a mistake, such as `(n % 2) == 0`, which compares a set that holds an integer with an
 integer. `( )` makes a set; `{ }` groups.
+
+A program MUST NOT use the constructor of `#Foreign` as a value: only the host has one (Section 5.1).
 
 Everything else is in the standard library
 (Section 3.14), which is written in i and in foreign regions.
@@ -810,7 +813,8 @@ with labels takes it by name, as in `record |> ((key, n)) { key }`.
 ### 5.1.  The Entry Point
 
 If a file defines `main` at the top level, running the program evaluates the definitions in order and then calls
-`run(main)` of the module `std/host`. `run` is an ordinary function, and its parameter states what `main` can be:
+`run(main) <- (#Foreign())` of the module `std/host`. `run` is an ordinary function, and its parameter states what `main`
+can be:
 
 - `main` MUST be a function without parameters, not even optional ones, that returns `()` or `Int`. An `Int` result is
   the exit status, and `()` is status 0. The arguments of the program are those of the service `#Process`.
@@ -821,9 +825,11 @@ If a file defines `main` at the top level, running the program evaluates the def
 | `#Console` | `std/console` | standard input, output, and error |
 | `#Files` | `std/files` | the file system |
 | `#Clock` | `std/clock` | the time of day, elapsed time, and waiting |
-| `#Random` | `std/random` | pseudo-random numbers |
+| `#Random` | `std/random` | random numbers |
 | `#Process` | `std/process` | arguments, environment variables, and the exit status |
 | `#Log` | `std/log` | diagnostic messages, on standard error |
+| `#Network` | `std/host` | other computers |
+| `#Foreign` | predefined | whatever a function of a foreign region does and its type does not say (Section 6.4) |
 | `#Fail[E]` | predefined | a failure that nothing handled: it is written to standard error, and the status is 1 |
 
 Ctrl+C, or the signal to terminate, cancels the task of `main` (Section 5.6), so its cleanups run. The exit status is
@@ -954,8 +960,8 @@ in the order of the modules by their paths, and of the exports in each.
 
 - A test has **failed** when it raises a failure (Section 5.5) or panics (Section 5.3), or when a step of it has. The
   other tests MUST run in either case. The exit status is 1 if a test has failed, and otherwise 0.
-- A test that has passed in an earlier run MAY be reported without running again, if neither the modules on which it
-  depends have changed nor what it has read with the services that `real` gives it.
+- A test that has passed in an earlier run MAY be reported without running again, if it does not need `#Foreign`, and
+  neither the modules on which it depends have changed nor what it has read with the services that `real` gives it.
 - Tests run at the same time, and MUST be reported in their order. Their services are not shared: `#Clock` is a
   virtual clock (Section 5.6) that starts with the year 2000, `#Random` gives the same numbers in every run unless
   other ones are asked for, `#Files` has no files, `#Process` has no arguments and no variables, and what a test writes
@@ -1029,8 +1035,9 @@ types.
 ### 6.4.  Foreign Regions
 
 A line that starts with `---`, then spaces and the name of a language, is a **divider**. The lines after it, up to
-the next divider or the end of the file, are a **region** of that language. The name `i` returns to i. The text after
-the name is the argument of the region. A language is provided by the implementation or by a plug-in.
+the next divider or the end of the file, are a **region** of that language. The name `i` returns to i. The word `pure` can
+follow the name, and the rest of the line is the argument of the region. A language is provided by the implementation or
+by a plug-in.
 
 The argument of a `C#` or `F#` region is the name of a .NET shared framework that the region uses in addition to
 .NET; a region sees no framework that it does not name. An implementation MUST support
@@ -1058,8 +1065,7 @@ names hide no name of .NET. C# cannot call a function named `i`.
 The type of an exported function follows from its .NET signature, and so do the names of its parameters, respelled
 as above, so a call can give its arguments by name (Section 4.16). A parameter that .NET declares optional is not
 optional in i, and the parameter of a `params` array has no name. A language MUST report an exported function that is
-overloaded or of an unsupported type. A region can call a function that a definition above it binds. Such a
-region cannot call a macro, and a macro cannot call a region.
+overloaded or of an unsupported type. A region can call a function that a definition above it binds.
 
 Types correspond as follows, in addition to the table of Section 6.2:
 
@@ -1069,8 +1075,9 @@ Types correspond as follows, in addition to the table of Section 6.2:
 | a nominal set type without type parameters, `#T = (label = X, ...)` | a class `T` with a public field for each label, and a constructor that takes them in the order of the definition |
 | the need of a nominal type `#T` | a last parameter of the class `T`, marked `Need` |
 
-The class of a nominal type exists for a region when the type is defined above it and every field has a .NET type.
-A union has no .NET type.
+The class of a nominal type exists for a region when the type is defined above it or imported, and every field has a .NET
+type. If another module defines the type and does not export its constructor (Section 3.14), the class exists only when
+the type has no keys. A union has no .NET type.
 
 In a region, a function with type parameters is a generic method, if each type parameter appears in the parameters or
 the result only alone or as the element of an array. A function that needs services is a method with one `Need`
@@ -1082,6 +1089,26 @@ A `params` array in the last place takes any number of positions, so `T[] Of<T>(
 
 An exported function has the needs that its `Need` parameters state. They MUST come last, and each MUST be the class
 of a nominal type, so the caller provides them as for any function.
+
+**Pure regions.** The type of an i function says what the function can do. Nobody checks this for another language, so a
+function that a region exports also needs `#Foreign`, which stands for whatever its type does not say. The word `pure`
+on the divider removes this need. It is a promise of the author, which an implementation cannot check: apart from giving
+a result, the functions of the region read and change only what they receive as arguments and what their needs stand for.
+
+```
+--- C# pure
+public static double Sqrt(double x) => System.Math.Sqrt(x);
+public static bool HasFile(string path, [Need] Foreign foreign) => System.IO.File.Exists(path);
+--- C#
+public static long Processors() => System.Environment.ProcessorCount;
+--- i
+// sqrt       : (x : Float) -> Float
+// has_file   : (path : String) <- (#Foreign) -> Bool
+// processors : () <- (#Foreign) -> Int
+```
+
+`main` receives `#Foreign` (Section 5.1), and passes it on like any other service. A value at the top level (Section 4.14)
+and a call that the compiler makes (Section 7.1) therefore cannot depend on a function that is not pure.
 
 An exported method can be generic. Its type parameters are the type parameters of the function, and they MUST NOT have
 constraints. A value of such a type crosses unchanged, and so does an array of them: the method receives the array of
@@ -1199,7 +1226,7 @@ the program.
 
 **Programs are not sandboxed.** A region gives a program access to everything that .NET exposes to the process.
 Needs (Section 4.6) describe what a function requires from its caller. They are a means of composition, not a
-security boundary, because a function of a region states its own needs.
+security boundary, because nothing checks what the author of a region promises with the word `pure`.
 
 **Resource exhaustion.** Neither type checking nor macro expansion bounds time or memory in general. A hostile
 source file can make compilation consume large amounts of either.

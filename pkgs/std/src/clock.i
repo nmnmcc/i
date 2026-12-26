@@ -15,7 +15,7 @@
 	virtual,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Collections.Generic;
 using System.Threading;
@@ -38,11 +38,11 @@ public static async ValueTask<R> Imagine<R>(
     return result;
 }
 
-public static long WallClock() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+public static long WallClock([Need] Foreign foreign) => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
-public static long Monotonic() => global::System.Environment.TickCount64;
+public static long Monotonic([Need] Foreign foreign) => global::System.Environment.TickCount64;
 
-public static async Task Pause(long milliseconds)
+public static async Task Pause(long milliseconds, [Need] Foreign foreign)
 {
     // 'Task.Delay' takes at most about 49 days at a time.
     const long Longest = 1_000_000_000;
@@ -129,7 +129,13 @@ private sealed class Time
 )
 
 // The clock of the computer.
-live = #Clock(now = wall_clock, ticks = monotonic, sleep = pause)
+live = () <- (foreign : #Foreign) -> #Clock {
+	#Clock(
+		now   = () -> Int { wall_clock() <- (foreign) },
+		ticks = () -> Int { monotonic() <- (foreign) },
+		sleep = (milliseconds : Int) { pause(milliseconds) <- (foreign) },
+	)
+}
 
 // Runs 'body' and measures the time that it takes.
 elapsed = [A, N](body : () <- (..N) -> A) <- (clock : #Clock) -> (value = A, milliseconds = Int) {

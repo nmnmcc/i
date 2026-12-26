@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Calls what the two other modules export.
+// Calls what the other modules export.
 
 (
 	(#Clock) = interop/callbacks,
 	interop/dotnet,
+	(#Machine, fits, here) = interop/machine,
 )
 
 main = () {
@@ -22,4 +23,8 @@ main = () {
 	print(callbacks.page)
 	print(callbacks.pick())
 	print(callbacks.log() <- (#Clock(now = () { 9 })))
+
+	machine = here()
+	print(show((machine.has_directory("."), fits(1) <- (machine))))
+	print(show(fits(100) <- (#Machine(processors = () { 8 }, has_directory = (_) { #False() }))))
 }

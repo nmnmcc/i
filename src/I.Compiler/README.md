@@ -368,6 +368,11 @@ each .NET type to a shape and each shape to a conversion, and `Emit` generates a
 so it is a value like any other function. In the other direction, the i functions that a region calls are converted
 to delegates, and nominal set types to the classes that [`Records.fs`](Records.fs) declares.
 
+A signature does not say whether a method reads a file. `Check` therefore adds the need `#Foreign` to the type of a
+function from a region that is not `pure`. The service is a value without content that only the entry point constructs, so
+the permission costs an argument, and everything else about it is the type system that is there anyway: what is checked
+for `#Files` is checked for `#Foreign`.
+
 ## The pipeline
 
 [`Compiler.fs`](Compiler.fs) joins the stages, one module at a time, each after those that it imports:
@@ -394,7 +399,7 @@ Every package depends on it, and `i check pkgs/std` checks it by the rules that 
 yours:
 
 ```
-{ predefined; { modules of the library; your modules; run(main) } }
+{ predefined; { modules of the library; your modules; run(main) <- (#Foreign()) } }
 ```
 
 The last expression calls `main` through [`std/host`](../../pkgs/std/src/host.i), an ordinary module whose signature says

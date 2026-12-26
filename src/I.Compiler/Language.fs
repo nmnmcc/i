@@ -13,7 +13,9 @@ open System.Text.RegularExpressions
 /// The lines between a divider and the next one.
 type Region =
     { Language: string
-      /// The text after the language on the divider line.
+      /// Whether the divider line promises that the types of the functions say everything that these do.
+      IsPure: bool
+      /// The rest of the divider line.
       Argument: string
       Text: string
       Path: string
@@ -192,38 +194,39 @@ type Languages private () =
             | _ -> None)
 
 module Regions =
-    let private dividerLine = Regex(@"^---[ \t]+(\S+)(?:[ \t]+(.*?))?[ \t]*\r?$")
+    let private dividerLine =
+        Regex(@"^---[ \t]+(?<language>\S+)(?:[ \t]+(?<pure>pure)(?=\s|$))?(?:[ \t]+(?<argument>.*?))?[ \t]*\r?$")
 
     /// The language that a divider line names, if the line is one.
     let internal divider (line: string) : string option =
         let m = dividerLine.Match line
-        if m.Success then Some m.Groups[1].Value else None
+        if m.Success then Some m.Groups["language"].Value else None
 
     /// Splits a file into its i text, in which the lines of foreign regions are blank, and its regions.
     let split (path: string) (text: string) : string * Region list =
         let lines = text.Split '\n'
         let regions = List<Region>()
         let body = List<string>()
-        let mutable current : (string * string * int) option = None
+        let mutable current : Region option = None
         let close () =
-            match current with
-            | Some(language, argument, first) ->
-                regions.Add
-                    { Language = language
-                      Argument = argument
-                      Text = String.Join("\n", body)
-                      Path = path
-                      Line = first }
-            | None -> ()
+            current |> Option.iter (fun region -> regions.Add { region with Text = String.Join("\n", body) })
             body.Clear()
         let remaining =
             [| for index in 0 .. lines.Length - 1 do
                    let m = dividerLine.Match lines[index]
                    if m.Success then
                        close ()
+                       let written (part: string) = m.Groups[part].Value
                        current <-
-                           if m.Groups[1].Value = "i" then None
-                           else Some(m.Groups[1].Value, m.Groups[2].Value, index + 2)
+                           if written "language" = "i" then None
+                           else
+                               Some
+                                   { Language = written "language"
+                                     IsPure = m.Groups["pure"].Success
+                                     Argument = written "argument"
+                                     Text = ""
+                                     Path = path
+                                     Line = index + 2 }
                        ""
                    elif current.IsSome then
                        body.Add(lines[index].TrimEnd '\r')

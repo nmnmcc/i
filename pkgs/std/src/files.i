@@ -256,21 +256,27 @@ Contents = String | Bytes
 )
 
 // The files of the computer.
-live = #Files(
-	read         = (path : String) -> String { as_text(whole(path)) },
-	read_bytes   = (path : String) -> Bytes { whole(path) },
-	read_chunks  = [N](path : String, consume : (Bytes) <- (..N) -> ()) { read_chunks(path, consume, done, refused(path)) },
-	write        = (path : String, text : String) { write_bytes(path, encoding.to_utf8(text), done, refused(path)) },
-	write_bytes  = (path : String, data : Bytes) { write_bytes(path, data, done, refused(path)) },
-	write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) { write_chunks(path, produce, done, refused(path)) },
-	append       = (path : String, text : String) { append(path, text, done, refused(path)) },
-	delete       = (path : String) { remove(path, done, refused(path)) },
-	exists       = (path : String) -> Bool { is_file(path) },
-	list = (path : String) -> Array[String] {
-		read_directory(path, (names : Array[String]) -> Array[String] { names }, refused(path))
-	},
-	create_directory = (path : String) { make_directory(path, done, refused(path)) },
-)
+live = () <- (foreign : #Foreign) -> #Files {
+	#Files(
+		read       = (path : String) -> String { as_text(whole(path)) <- (foreign) },
+		read_bytes = (path : String) -> Bytes { whole(path) <- (foreign) },
+		read_chunks = [N](path : String, consume : (Bytes) <- (..N) -> ()) {
+			read_chunks(path, consume, done, refused(path)) <- (foreign)
+		},
+		write       = (path : String, text : String) { write_bytes(path, encoding.to_utf8(text), done, refused(path)) <- (foreign) },
+		write_bytes = (path : String, data : Bytes) { write_bytes(path, data, done, refused(path)) <- (foreign) },
+		write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) {
+			write_chunks(path, produce, done, refused(path)) <- (foreign)
+		},
+		append = (path : String, text : String) { append(path, text, done, refused(path)) <- (foreign) },
+		delete = (path : String) { remove(path, done, refused(path)) <- (foreign) },
+		exists = (path : String) -> Bool { is_file(path) <- (foreign) },
+		list = (path : String) -> Array[String] {
+			read_directory(path, (names : Array[String]) -> Array[String] { names }, refused(path)) <- (foreign)
+		},
+		create_directory = (path : String) { make_directory(path, done, refused(path)) <- (foreign) },
+	)
+}
 
 whole = (path : String) -> Bytes { read_bytes(path, (data : Bytes) -> Bytes { data }, refused(path)) }
 

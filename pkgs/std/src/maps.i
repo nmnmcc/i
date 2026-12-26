@@ -38,7 +38,7 @@
 	max,
 )
 
---- C#
+--- C# pure
 using System;
 using I.Runtime;
 

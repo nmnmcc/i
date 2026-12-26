@@ -41,6 +41,7 @@
 	std/mcp/wire,
 	(#None, #Some, Option) = std/options,
 	std/queues,
+	(#Random) = std/random,
 	std/regex,
 	(#Error, #Ok) = std/results,
 	(#About, #Failed, #Handler, #Procedure) = std/rpc,
@@ -96,16 +97,6 @@
 	message,
 )
 
---- C#
-using System.Security.Cryptography;
-using I.Runtime;
-
-private static readonly byte[] Secret = RandomNumberGenerator.GetBytes(32);
-
-// A key that this program chose when it started.
-public static Bytes OwnSecret() => Bytes.Own((byte[])Secret.Clone());
-
---- i
 // ---- What a server offers ----
 
 // A procedure that the model can call. The hints say what a program can let it do without asking a person: whether a call
@@ -501,7 +492,7 @@ Offer = [N](
 )
 
 // Joins the features with their handlers. A description that cannot be right stops the program.
-prepared = [N](server : #Server[(..N)]) -> Offer[(..N)] {
+prepared = [N](server : #Server[(..N)]) <- (_ : #Random) -> Offer[(..N)] {
 	known = rpc.by_name(server.handlers)
 	wrong = (message : String) { panic("mcp: " <> message) }
 	handler_of = (about : #About) -> #Handler[(..N)] {
@@ -553,7 +544,7 @@ prepared = [N](server : #Server[(..N)]) -> Offer[(..N)] {
 		resources = arrays.filter(resources, (one : Offered[(..N), #Resource]) -> Bool { not(has_names(one)) }),
 		templates = arrays.filter(resources, has_names),
 		prompts   = prompts,
-		secret    = @if(server.secret == "", own_secret(), server.secret),
+		secret    = @if(server.secret == "", random.bytes(32), server.secret),
 	)
 }
 
@@ -1132,7 +1123,7 @@ listen = [N](offer : Offer[(..N, #Client)], asking : Asking, changes : #Topic[Ch
 handler = [N](
 	server  : #Server[(..N, #Client)],
 	origins : Array[String] = arrays.of(),
-) <- (clock : #Clock) -> http.Handler[(..N)] {
+) <- (clock : #Clock, _ : #Random) -> http.Handler[(..N)] {
 	offer = prepared(server)
 	(request : #Request) -> #Response {
 		@if(is_trusted(request, origins), (), raise(http.text("Forbidden", status = 403)))
@@ -1233,7 +1224,7 @@ serve = [N](
 	server      : #Server[(..N, #Client)],
 	channel     : #Channel,
 	concurrency : Int = 1024,
-) <- (clock : #Clock) -> () {
+) <- (clock : #Clock, _ : #Random) -> () {
 	offer = prepared(server)
 	lasts = (method : String, params : Json) -> Bool {
 		streams = by_name(offer.tools, wire.text(params, "name"))

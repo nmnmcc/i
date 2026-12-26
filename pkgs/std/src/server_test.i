@@ -13,6 +13,7 @@
 	std/coroutines,
 	std/encoding,
 	(catch, raise) = std/failures,
+	(#Network) = std/host,
 	(#Http, #Request, #Response, #Socket) = std/http,
 	std/log,
 	(#None, #Some, Option) = std/options,
@@ -60,7 +61,7 @@
 	procedures_are_called_over_a_network,
 )
 
---- C#
+--- C# pure
 using System;
 using System.IO;
 using System.Net.Sockets;
@@ -68,7 +69,7 @@ using System.Text;
 using System.Threading.Tasks;
 
 // Connects, says the beginning of something, and stays.
-public static object Linger(string address, string beginning)
+public static object Linger(string address, string beginning, [Need] Network network)
 {
     var target = new Uri(address);
     var client = new TcpClient(target.Host, target.Port);
@@ -77,7 +78,7 @@ public static object Linger(string address, string beginning)
 }
 
 // Sends a text as it is and returns the answer, which the server ends.
-public static async Task<string> Exchange(string address, string request)
+public static async Task<string> Exchange(string address, string request, [Need] Network network)
 {
     var target = new Uri(address);
     using var client = new TcpClient();
@@ -102,7 +103,7 @@ with_http_2 = (address : String) -> String { strings.replace(address, "http://",
 
 served = [E](
 	handler : http.Handler[(#Clock)],
-	body    : (String) <- (#Clock, #Http, #Fail[E], testing.#Test) -> (),
+	body    : (String) <- (#Clock, #Http, #Network, #Fail[E], testing.#Test) -> (),
 	limit   : Int = 30000000,
 ) -> () {
 	testing.real(() { server.serve(handler, (address : String) { http.online(() { body(address) }) }, limit = limit) })

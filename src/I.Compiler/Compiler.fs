@@ -206,8 +206,10 @@ let private foundationOf (outer: Stmt list list) : Foundation =
     let wellKnown =
         dict [ for statement in prelude do
                    match statement with
-                   | TypeDef(_, ("#True" | "#False" | "#Syntax" as n), _, _) ->
-                       yield facts.TypeDefs[statement], (match n with "#True" -> 1 | "#False" -> 2 | _ -> Emit.SyntaxNumber)
+                   | TypeDef(_, name, _, _) ->
+                       match Map.tryFind name Emit.Numbers with
+                       | Some number -> yield facts.TypeDefs[statement], number
+                       | None -> ()
                    | _ -> () ]
     { Algebra = algebra
       Facts = facts
@@ -292,7 +294,10 @@ let private weave
                 let unknown () : 'a = giveUp pos
                 let imports, classes =
                     // Typing the definitions above a region takes time, so only those count that the region mentions.
-                    let every = visible @ [ for n in names -> n, rename n ]
+                    let every =
+                        [ yield! visible
+                          for n in names -> n, rename n
+                          if not (List.exists (fst >> (=) "#Foreign") visible) then yield "#Foreign", "#Foreign" ]
                     let called = [ for name in calledBy region -> Names.pascal name ]
                     // Somebody who types a name wants to choose from all.
                     let unfinished = called |> List.exists (fun name -> not (List.exists (fst >> Names.pascal >> (=) name) every))
@@ -313,14 +318,17 @@ let private weave
                             |> Option.defaultWith unknown
                         let checker = Checker(algebra, Facts(), Faults())
                         let classes = Dictionary<string, Records.Record option>()
-                        /// The class of a nominal type whose fields all have .NET types.
+                        /// The class of a nominal type whose fields all have .NET types. The keys that another module
+                        /// does not show have no place in a region [3.14].
                         let rec recordOf (d: Def) : Type option =
                             match classes.TryGetValue d.Name with
                             | true, r -> r |> Option.map (fun r -> r.Type)
                             | _ ->
                                 classes[d.Name] <- None
                                 match d.Body with
-                                | Some(Con(Some _, keys, parts)) when d.Params.IsEmpty ->
+                                | Some(Con(Some _, keys, parts)) when
+                                    d.Params.IsEmpty && (keys.IsEmpty || d.Hidden < 0 || d.Hidden = file)
+                                    ->
                                     let field (key: Key) (part: Ty) =
                                         let name =
                                             match key with
@@ -416,7 +424,7 @@ let private weave
                       | Function(written, method') ->
                           let name = Names.fromDotNet written
                           add name
-                          yield Let(pos, Pattern(pos, PName(rename name)), Expr(pos, External method'))
+                          yield Let(pos, Pattern(pos, PName(rename name)), Expr(pos, External(method', region.IsPure)))
                       | Text(name, value) ->
                           add name
                           yield Let(pos, Pattern(pos, PName(rename name)), Expr(pos, Lit(LStr value))) ]
@@ -451,8 +459,8 @@ let private usedNames (text: string) (regions: Region list) =
 
 let private unitValue = Expr(builtinPos, Set [])
 
-/// Checks a function that the library calls with '()'. The last parameter of the function 'library' states which
-/// services it can need. 'shape' tells what it must be.
+/// Checks a function that the library calls with '()', and returns the names of the services that it needs. The last
+/// parameter of the function 'library' states which these can be. 'shape' tells what it must be.
 let private callable
     (rule: string)
     (scope: Env)
@@ -462,7 +470,7 @@ let private callable
     (results: Ty list)
     (shape: string)
     (name: string, shown: string, pos: Pos option)
-    =
+    : string list =
     let provided =
         match algebra.Kinds (scope.TryName library).Value with
         | [ FunctionType(_, [ { Input = Con(_, _, parameters) } ]) ] ->
@@ -488,7 +496,7 @@ let private callable
             // The name of a nominal type starts with '#' already.
             let offered = provided |> List.map (fun (service, _) -> service.Name) |> String.concat ", "
             fail $"'{shown}' cannot need {algebra.Show service}. {host} provides only {offered}."
-        | None -> ()
+        | None -> [ for service, _ in need.Services -> service.Name ]
     | _ -> fail $"'{shown}' is of type {algebra.Show t}. {shape}"
 
 let private call pos (f: string) (arguments: Expr list) =
@@ -499,7 +507,8 @@ let private call pos (f: string) (arguments: Expr list) =
 ///
 ///     run(() { testing.main(arrays.of(testing.case("shop/prices_test/discounts", code, discounts), ...)) })
 ///
-/// 'code' identifies the code of the module of a test, and of all that the module uses.
+/// 'code' identifies the code of the module of a test, and of all that the module uses. It is empty for a test that needs
+/// '#Foreign': nobody knows what such a test reads, so it always runs again.
 let private entry
     (definesMain: bool)
     (tests: (string * string * Pos) list)
@@ -511,6 +520,10 @@ let private entry
     : Expr =
     let algebra = checker.Algebra
     let run = lazy Modules.unique hostModule "run"
+    /// Only this call gives the permission to call a foreign function that is not pure.
+    let hosted pos (main: Expr) =
+        let permission = Expr(pos, Call(Expr(pos, Var "%Foreign"), unitValue))
+        Expr(pos, Give(call pos run.Value [ main ], Expr(pos, Set [ Elem permission ])))
     let main =
         if not definesMain then unitValue
         else
@@ -518,10 +531,11 @@ let private entry
             callable "5.1" scope algebra run.Value "The host" [ unitType; tInt ]
                 "It must be a function of type () -> () or () -> Int. The service '#Process' has the arguments of the program."
                 (main, "main", position)
+            |> ignore
             // The call has the position of 'main', so that a report of an error that 'main' raises in a tail call,
             // which leaves no frame of its own, points at 'main' rather than at the last definition that ran before it.
             let at = defaultArg position builtinPos
-            call at run.Value [ Expr(at, Var main) ]
+            hosted at (Expr(at, Var main))
     match tests with
     | [] -> main
     | tests ->
@@ -529,11 +543,13 @@ let private entry
         let cases =
             [ for path, shown, pos in tests do
                   let name = Modules.unique path shown
-                  callable "5.7" scope algebra case "A test module" [ unitType ]
-                      "A test module exports only tests, which are functions of type () -> ()."
-                      (name, shown, Some pos)
+                  let needs =
+                      callable "5.7" scope algebra case "A test module" [ unitType ]
+                          "A test module exports only tests, which are functions of type () -> ()."
+                          (name, shown, Some pos)
                   let text value = Expr(pos, Lit(LStr value))
-                  call pos case [ text $"{path}/{shown}"; text (code path); Expr(pos, Var name) ] ]
+                  let code = if List.contains "#Foreign" needs then "" else code path
+                  call pos case [ text $"{path}/{shown}"; text code; Expr(pos, Var name) ] ]
         let runner =
             call builtinPos (Modules.unique testingModule "main") [ call builtinPos (Modules.unique "std/arrays" "of") cases ]
         let body =
@@ -543,7 +559,7 @@ let private entry
               Services = []
               Result = None
               Body = runner }
-        call builtinPos run.Value [ Expr(builtinPos, Fn([], [ body ])) ]
+        hosted builtinPos (Expr(builtinPos, Fn([], [ body ])))
 
 /// Identifies texts by their content.
 let private digest (texts: string list) : string =

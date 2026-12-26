@@ -136,7 +136,7 @@
 	fixed,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Buffers;
 using System.Collections.Concurrent;
@@ -403,7 +403,8 @@ public static async ValueTask<R> Exchange<R>(
     Func<string, ValueTask<bool>> textual,
     Func<long, string[], string[], string, ValueTask<R>> answeredText,
     Func<long, string[], string[], Bytes, ValueTask<R>> answeredBytes,
-    Func<long, string, ValueTask<R>> failed)
+    Func<long, string, ValueTask<R>> failed,
+    [Need] Network network)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -444,7 +445,8 @@ public static async ValueTask<R> Open<R>(
     string[] values,
     HttpContent content,
     Func<long, string[], string[], Stream, Func<string[]>, Func<string[]>, ValueTask<R>> answered,
-    Func<long, string, ValueTask<R>> failed)
+    Func<long, string, ValueTask<R>> failed,
+    [Need] Network network)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -737,7 +739,8 @@ public static async ValueTask<R> Dial<R>(
     string[] names,
     string[] values,
     Func<WebSocket, ValueTask<R>> connected,
-    Func<long, string, ValueTask<R>> failed)
+    Func<long, string, ValueTask<R>> failed,
+    [Need] Network network)
 {
     var cancellation = global::I.Runtime.Fiber.Cancellation;
     using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -1434,7 +1437,7 @@ decoded_form = (part : String) -> String { decoded(strings.replace(part, "+", " 
 //
 // 'authority' holds certificates in PEM, such as that of a private certificate authority. If it is given, the client
 // trusts those in place of the authorities of the system.
-online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (_ : #Network) -> A {
+online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (network : #Network) -> A {
 	body() <- (#Http(
 		send = (given : #Request) <- (fail : #Fail[HttpError]) -> #Response {
 			message = sendable(given)
@@ -1456,7 +1459,7 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (_ :
 					answered(status, found, given, content)
 				},
 				(kind : Int, reason : String) -> #Response { fail.raise(problem(message.url, kind, reason)) },
-			)
+			) <- (network)
 		},
 		receive = [A, N](given : #Request, consume : (#Response) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
 			message = sendable(given)
@@ -1480,7 +1483,7 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (_ :
 					consume(#Response(status = status, headers = arrays.zip(found, given), body = content))
 				},
 				(kind : Int, reason : String) -> A { fail.raise(problem(message.url, kind, reason)) },
-			)
+			) <- (network)
 		},
 		connect = [A, N](given : #Request, talk : (#Socket) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
 			message = sendable(given)
@@ -1494,7 +1497,7 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (_ :
 					ensure(() { talk(socket) }, socket.close)
 				},
 				(kind : Int, reason : String) -> A { fail.raise(problem(message.url, kind, reason)) },
-			)
+			) <- (network)
 		},
 	))
 }

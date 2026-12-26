@@ -46,7 +46,7 @@
 	wrapping_multiply,
 )
 
---- C#
+--- C# pure
 using System;
 using I.Runtime;
 

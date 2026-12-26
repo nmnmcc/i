@@ -1026,6 +1026,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | Some t ->
                 facts.Note(pos, t)
                 t, noNeed
+            | None when n = "#Foreign" ->
+                fail "5.1" pos "Only the host makes a '#Foreign'. A function that needs one says so with '<- (foreign : #Foreign)'."
             | None -> fail "3.10" pos $"The name '{n}' is not defined."
         | Fn _ -> x.Function(e, env, hint, false), noNeed
         | Block(statements, last) ->
@@ -1079,7 +1081,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             x.Build(items, types), need
         | Give(body, services) -> x.Give(body, services, env, hint, pos)
         | Call(f, argument) -> x.Invoke(f, argument, env, hint, pos)
-        | External method' -> x.ForeignMethod(e, method', env, pos), noNeed
+        | External(method', isPure) -> x.ForeignMethod(e, method', isPure, env, pos), noNeed
         | Bind(method', functions) -> x.BindFunctions(e, method', functions, env, pos), noNeed
         | Quote _
         | Unquote _
@@ -1665,7 +1667,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 | Some(Named d) ->
                     match d.Body with
                     | Some(Con(_, keys, parts) as body) ->
-                        x.Reads(body, pos)
+                        if not keys.IsEmpty then x.Reads(body, pos)
                         // A class can have a field of another class, so record it before its fields.
                         facts.Records[clr] <- (d, [])
                         facts.Records[clr] <-
@@ -1687,7 +1689,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | _ -> ()
 
     /// The type of a method of a foreign region follows from its signature [6.4].
-    member private x.ForeignMethod(e: Expr, method': Reflection.MethodInfo, env: Env, pos: Pos) : Ty =
+    member private x.ForeignMethod(e: Expr, method': Reflection.MethodInfo, isPure: bool, env: Env, pos: Pos) : Ty =
         let generics =
             if method'.IsGenericMethodDefinition then List.ofArray (method'.GetGenericArguments()) else []
         for t in generics do
@@ -1752,7 +1754,12 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 let fixedParts = List.map parameterType (List.rev before)
                 algebra.OpenOf(keys fixedParts.Length, fixedParts, parameterType element, never, [])
             | _ -> plainSet (keys arguments.Length) (List.map parameterType arguments)
-        let need = needOf [ for d, _ in services -> d, App(d, []) ] variables
+        // Nobody has promised that the type says what the function does.
+        let unknown =
+            match env.TryType "%Foreign" with
+            | Some(Named d) when not isPure -> [ d ]
+            | _ -> []
+        let need = needOf [ for d in List.distinct (List.map fst services @ unknown) -> d, App(d, []) ] variables
         let bound = [ for t in generics -> typeParameters[t.Name] ] @ Option.toList passed
         let output = x.TypeOfShape(result, env, typeParameters)
         FunctionType(bound, [ { Input = input; Needs = need; Output = output; Parameters = names } ])
@@ -2232,7 +2239,8 @@ let preludeSource =
 #False = ()
 Bool = #True | #False
 #Fail = [E](raise = (E) -> Never)
-#Syntax = (String, String, Array[#Syntax])"""
+#Syntax = (String, String, Array[#Syntax])
+#Foreign = ()"""
 
 let private numeric = "(Int, Int) -> Int & (Float, Float) -> Float"
 let private comparison = "(Int, Int) -> Bool & (Float, Float) -> Bool"
@@ -2261,9 +2269,11 @@ let prelude (checker: Checker) (statements: Stmt list) : Env =
     env.Types["%Bool"] <- Builtin(App(named "Bool", []))
     env.Types[Broken] <- Unknown
     env.Names[Broken] <- never
-    for n in [ "True"; "False" ] do
+    for n in [ "True"; "False"; "Foreign" ] do
         env.Types["%" + n] <- env.Types["#" + n]
         env.Names["%" + n] <- env.Names["#" + n]
+    // Only the compiler makes one, for the host [5.1].
+    env.Names.Remove "#Foreign" |> ignore
     for name, t in operators do
         env.Names[name] <- checker.Type(Parser.parseType t, env)
     env

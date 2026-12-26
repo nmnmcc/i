@@ -353,7 +353,7 @@ let rec private written (pos: Pos) (constructor: int -> string) (value: obj) : E
         // One character for each byte, because an assembly can hold a long text as one constant.
         let text = String(Array.map char (bytes.Memory.ToArray()))
         let read = nonNull (typeof<I.Runtime.Conversions>.GetMethod "BytesOfText")
-        at (Call(at (External read), at (Node.Set [ Elem(at (Lit(LStr text))) ])))
+        at (Call(at (External(read, true)), at (Node.Set [ Elem(at (Lit(LStr text))) ])))
     | _ -> invalidArg "value" "The value is not data."
 
 /// What the function of an invocation makes of an argument [7.1].
@@ -467,6 +467,10 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
         let expanders = imported @ [ x ]
         let needed = HashSet<Stmt>(HashIdentity.Reference)
         let pending = Stack<string>(names)
+        let need (s: Stmt) =
+            match s with
+            | Let(_, _, value) when needed.Add s -> for n in Ast.free value do pending.Push n
+            | _ -> ()
         while pending.Count > 0 do
             let name = pending.Pop()
             if name = Broken then giveUp pos
@@ -474,9 +478,9 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
             if Ast.isNominal name then pending.Push(Modules.beside name Modules.sourceFunction)
             match expanders |> List.tryFind (fun e -> e.Defines name) with
             | Some owner ->
-                match owner.Expanded name with
-                | Let(_, _, e) as s when needed.Add s -> for n in Ast.free e do pending.Push n
-                | _ -> ()
+                let s = owner.Expanded name
+                need s
+                Option.iter need (owner.Binding s)
             | None -> ()
         [ for e in expanders do
               for s in e.Known do
@@ -487,6 +491,18 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
 
     /// The definition of a name of the module, expanded.
     member private x.Expanded(name: string) : Stmt = x.Statement definitions[name]
+
+    /// The statement that gives a region the i functions that it calls, if the definition is that of a function of such a
+    /// region [6.4].
+    member private x.Binding(definition: Stmt) : Stmt option =
+        match definition with
+        | Let(_, _, Expr(_, External(method', _))) ->
+            statements
+            |> List.tryFind (function
+                | Let(_, _, Expr(_, Bind(binder, _))) -> binder.Module = method'.Module
+                | _ -> false)
+            |> Option.map x.Statement
+        | _ -> None
 
     /// The statements that are expanded already, and the types.
     member private _.Known : Stmt seq =

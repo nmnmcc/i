@@ -37,7 +37,7 @@
 	drain,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Collections.Generic;
 using System.Runtime.ExceptionServices;

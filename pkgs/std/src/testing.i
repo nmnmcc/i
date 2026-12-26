@@ -78,7 +78,7 @@
 	main,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -103,7 +103,8 @@ public static async ValueTask<R> Attempt<E, X, Y, R>(
     Func<ValueTask<R>> passed,
     Func<string, ValueTask<R>> skipped,
     Func<string, Func<string[]>, ValueTask<R>> failed,
-    Func<ValueTask<R>> late)
+    Func<ValueTask<R>> late,
+    [Need] Foreign foreign)
 {
     var tag = new object();
     var fiber = new Fiber(async () => await body(
@@ -193,7 +194,7 @@ public static string Difference(string expected, string actual)
 
 // Calls 'body' again and again. The result is how long one call takes, in nanoseconds: the median, the least, and the
 // most of up to 10 rounds, and then how many bytes one call allocates.
-public static async ValueTask<double[]> Measure<T>(Func<ValueTask<T>> body)
+public static async ValueTask<double[]> Measure<T>(Func<ValueTask<T>> body, [Need] Foreign foreign)
 {
     // A round takes about 0.1 s, so that the clock is precise enough. The rounds before the first that counts let .NET
     // optimize the code.
@@ -310,6 +311,7 @@ World = (
 	process = #Process,
 	log     = #Log,
 	network = #Network,
+	foreign = #Foreign,
 	// Where the random numbers of every test start.
 	seed = Int,
 	// Whether the tests run to be measured.
@@ -556,7 +558,7 @@ benchmark = [A, E, N](name : String, body : () <- (..N, #Test, #Fail[E]) -> A) <
 	cell(arrays.of[Float](), (found : () -> Array[Float], keep, _) {
 		outcome = observed(full, test.world, quietly, time.milliseconds(0), () {
 			test.world.measures
-			|> (#True()) { keep(measure(body)) }
+			|> (#True()) { keep(measure(body) <- (test.world.foreign)) }
 			 & (#False()) {
 				_ = body()
 				()
@@ -612,7 +614,7 @@ observed = [E, N](
 			(reason : String) -> End { #Skipped(reason = reason) },
 			(message : String, places : () -> Array[String]) -> End { #Failed(message = message, places = places) },
 			() -> End { too_long(limit) },
-		)
+		) <- (world.foreign)
 		finish(outcome)
 		outcome
 	})
@@ -631,7 +633,8 @@ too_long = (limit : time.#Duration) -> End { failure("It did not end within " <>
 // A failure that no place in the source has caused.
 failure = (message : String) -> End { #Failed(message = message, places = () -> Array[String] { arrays.of() }) }
 
-// A test with its name, for 'main'. 'code' identifies what it runs.
+// A test with its name, for 'main'. 'code' identifies what it runs. It is empty if nobody can tell what the test reads, so
+// that its result says nothing about the next run.
 #Case = (name = String, code = String, run = (World, time.#Duration) -> Report)
 
 Report = (results = Array[Result], output = String)
@@ -640,7 +643,7 @@ Report = (results = Array[Result], output = String)
 case = [E](
 	name : String,
 	code : String,
-	body : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, scopes.#Scope, #Test, #Fail[E]) -> (),
+	body : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Foreign, scopes.#Scope, #Test, #Fail[E]) -> (),
 ) -> #Case {
 	#Case(name = name, code = code, run = (world : World, limit : time.#Duration) -> Report {
 		kept((console : #Console) -> Array[Result] {
@@ -689,14 +692,14 @@ kept = [A, N](body : (#Console) <- (..N) -> A) -> (results = A, output = String)
 // Runs a test in a world of its own.
 alone = [E](
 	console : #Console,
-	body    : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, scopes.#Scope, #Test, #Fail[E]) -> (),
+	body    : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Foreign, scopes.#Scope, #Test, #Fail[E]) -> (),
 ) <- (test : #Test, _ : #Fail[E]) -> () {
 	messages = log.to(console.write_error)
 	// The year 2000.
 	clock.virtual(946684800000, () {
 		random.seeded(test.world.seed, () {
 			process.fixed(arrays.of(), arrays.of(), () {
-				_ = files.memory(arrays.of(), () { scopes.run(() { body() <- (console, messages) }) })
+				_ = files.memory(arrays.of(), () { scopes.run(() { body() <- (console, messages, test.world.foreign) }) })
 				()
 			})
 		})
@@ -722,6 +725,7 @@ main = (cases : Array[#Case]) <- (
 	process : #Process,
 	log     : #Log,
 	network : #Network,
+	foreign : #Foreign,
 ) -> Int {
 	arguments = process.arguments()
 	measures = arrays.contains(arguments, "--bench")
@@ -734,6 +738,7 @@ main = (cases : Array[#Case]) <- (
 		process  = process,
 		log      = log,
 		network  = network,
+		foreign  = foreign,
 		seed     = number("--seed=", 0),
 		update   = arrays.contains(arguments, "--update"),
 		measures = measures,
@@ -810,7 +815,7 @@ once = (
 		steps = arrays.map(report.results, (result) { (name = result.name, milliseconds = result.milliseconds) })
 		(report, @if(has_passed, #Some((code = code, steps = steps, asked = asked)), #None()))
 	}
-	keeps
+	keeps && one.code != ""
 	|> (#False()) { (one.run(world, limit), #None()) }
 	 & (#True()) {
 		maps.get(known, one.name)

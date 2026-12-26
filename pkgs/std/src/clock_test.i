@@ -29,7 +29,7 @@
 	the_clock_of_the_computer_runs,
 )
 
---- C#
+--- C# pure
 using System;
 using System.Threading;
 using System.Threading.Tasks;

@@ -30,7 +30,7 @@
 	starts_with,
 )
 
---- C#
+--- C# pure
 using System;
 using I.Runtime;
 

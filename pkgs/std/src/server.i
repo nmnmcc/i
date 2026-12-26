@@ -44,7 +44,7 @@
 	listen,
 )
 
---- C# Microsoft.AspNetCore.App
+--- C# pure Microsoft.AspNetCore.App
 using System;
 using System.Buffers;
 using System.Collections.Generic;
@@ -87,7 +87,8 @@ public static async ValueTask<R> Serving<R>(
         Action<long, string[], string[], Func<Func<Bytes, ValueTask>, Action<string[], string[]>, ValueTask>>,
         Action<long, string[], string[], Func<WebSocket, ValueTask>>,
         ValueTask> answer,
-    Func<string, ValueTask<R>> body)
+    Func<string, ValueTask<R>> body,
+    [Need] Network network)
 {
     if (concurrency < 1) throw new ProgramStoppedException("server: 'concurrency' must be greater than 0.");
     if (connections < 1) throw new ProgramStoppedException("server: 'connections' must be greater than 0.");

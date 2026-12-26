@@ -10,6 +10,10 @@ splits files and checks types; a language only turns a region into .NET methods,
   `--- C# Microsoft.AspNetCore.App`. A region without it is compiled without the assemblies of that framework, and a
   program that uses it gets a `runtimeconfig.json`, or a framework reference, that asks for the framework.
 
+What a function does beyond its type, no language can tell. So the checker gives each function of a region the need
+`#Foreign`, unless the divider has the word `pure` in front of the argument, which is a promise of the author. A language
+does not notice the word.
+
 A region can export generic methods. The compiler instantiates them with `Object`, which is what every i value is, so
 a generic method receives i values and arrays as they are.
 
