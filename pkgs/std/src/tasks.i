@@ -158,7 +158,8 @@ public static (Func<ValueTask<T>>, Func<ValueTask>) Launch<T>(
             Fiber.Current.ThrowIfCancelled();
             result = await body();
             if (!Volatile.Read(ref awaited) && await failure(result) is { Length: > 0 } found)
-                Console.Error.WriteLine($"A task failed, and nothing was waiting for it: {found}");
+                // With the line ending of i, which is that of 'print_error' on every system.
+                Console.Error.Write($"A task failed, and nothing was waiting for it: {found}\n");
         }
         catch (Exception e)
         {

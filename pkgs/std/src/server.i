@@ -387,7 +387,7 @@ private static async Task Respond(
     }
     catch (Exception e)
     {
-        Console.Error.WriteLine($"server: {request.Method} {target} failed.");
+        Console.Error.Write($"server: {request.Method} {target} failed.\n");
         global::I.Runtime.Runtime.Report(e);
         // Once a part of the response is on its way, only closing the connection says that it is not complete.
         if (context.Response.HasStarted)
