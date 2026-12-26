@@ -92,6 +92,12 @@ the terminal are passed on to these groups. Such a program has no terminal to as
 the console. Decided against: ending only the program itself, as Go does, and finding the programs that it has started
 by their parents, which a program that has ended no longer has.
 
+**A command line is another protocol of procedures.** The input of a procedure is the arguments of a command, and the
+schema that HTTP, JSON-RPC, and the Model Context Protocol read makes the parser, the help, and the completions of the
+shell. An error of the procedure ends the program with status 1, and wrong arguments with status 2, as the commands of Go
+do. Decided against: combinators that describe options apart from the data, as Effect and ZIO have, which would be a
+second description, and a `main` whose parameters are the options, which would need a macro.
+
 **A decimal is a type of the library whose parts order as the numbers do:** its sign, the power of its first digit, and
 its digits, with those of a negative number complemented. So `==`, `compare`, sorting, and maps work on it without a
 special case, and the language has no new kind of value. Decided against: a built-in type, which needs literals and

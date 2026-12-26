@@ -72,6 +72,10 @@ have started, with the task or the scope that started them. `#Files` reads a fil
 what a path holds, removes a directory with its contents, makes temporary directories that last as long as a scope, and
 reports changes, and all of it also works in memory.
 
+`std/cli` makes the command line of a program from the procedures that it offers: the input of a procedure is the
+arguments of a command, and from its schema follow the parser, the help, the messages about wrong arguments, and the
+completions of bash, zsh, and fish.
+
 ## Next
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones. What is called done has
@@ -96,23 +100,18 @@ errors of such a change after 0.4 s, because it analyzes only what has changed.
 
 Packages come before the libraries, so that a new library need not be a part of the toolchain.
 
-### 3. The command line, described once
-
-A schema describes the arguments of a program as it describes the body of a request. From it follow the parser, the help,
-the messages about what is wrong, and the completions of the shell.
-
-### 4. Who is asking
+### 3. Who is asking
 
 Hashes for passwords in `std/hashes`, cookies, sessions, signed tokens (JOSE), and the headers with which a server lets
 the pages of other sites call it. A procedure says what it needs to know of its caller, and every protocol above carries
 that.
 
-### 5. What a program is doing
+### 4. What a program is doing
 
 Spans and measurements beside the messages of `#Log`, which follow a call from one program to the next and leave in the
 format of OpenTelemetry.
 
-### 6. Work that outlives a program
+### 5. Work that outlives a program
 
 A cache with a limit of size and time, queues that a database keeps, times at which to do something (cron), and steps
 that go on where they stopped when the program starts again.

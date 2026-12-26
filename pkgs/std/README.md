@@ -677,6 +677,50 @@ tool takes 31 µs in the server without the network, one of the same procedure 1
 [`examples/notes`](../../examples/notes) offers one service over HTTP, all three ways of JSON-RPC, both ways of GraphQL,
 gRPC, and the Model Context Protocol.
 
+### Command line
+
+`cli` makes the command line of a program from handlers: the input of a procedure is the arguments of a command, and its
+schema makes the parser, the help, the messages about what is wrong, and the completions of bash, zsh, and fish.
+
+```
+serve = rpc.mutation("serve", @schema.of((
+	root = cli.positional(schema.string) |> schema.describe("The directory to serve."),
+	port = schema.default(schema.int, 8080) |> schema.describe("The port to listen on."),
+	open = schema.bool |> cli.short("o") |> schema.describe("Open a browser."),
+)), schema.nothing, summary = "Serves a directory.")
+
+start = (given : (root = String, port = Int, open = Bool)) <- (console : #Console) -> () {
+	console.write("serving " <> given.root <> " on " <> show(given.port) <> "\n")
+}
+
+main = () -> Int { cli.run(rpc.handle(serve, start)) }
+```
+
+```console
+$ site --help
+Serves a directory.
+
+Usage: serve [options] <root>
+
+Arguments:
+  <root>  The directory to serve. (required)
+
+Options:
+      --port <int>  The port to listen on. (default: 8080)
+  -o, --open        Open a browser.
+  -h, --help        Shows this help.
+$ site public --port=80
+serving public on 80
+$ source <(site --completions bash)
+```
+
+`cli.commands(name, summary, handlers)` makes a program with a command for each procedure, and a name with `.` is a
+command in a group, as `remote.add` is `remote add`. The program prints what the procedure answers as JSON, and a string
+as it is; an error of the procedure ends it with status 1, and wrong arguments with status 2. A member `dry_run` is the
+option `--dry-run`; a `bool` is a flag, and `--no-dry-run` sets it to false; a sequence takes its option once for each
+element; a member of a record inside adds its name, as in `--database-url`; `cli.positional` gives a member by its
+place, and `cli.short` a name of one letter; and `--` ends the options.
+
 ### Another protocol
 
 A protocol is a function from handlers to a server, and one that makes an `#Remote`. `rpc.#Handler` and `rpc.#About`
@@ -835,6 +879,7 @@ the statements that all of them have to answer in the same way.
 | [`json_rpc`](src/json_rpc.i) | procedures as JSON-RPC: HTTP, WebSockets, standard input and output | `json_rpc.handler`, `json_rpc.stdio` |
 | [`graphql`](src/graphql.i) | procedures as GraphQL: types, links, HTTP, events, and WebSockets | `graphql.handler`, `graphql.link`, `graphql.client` |
 | [`grpc`](src/grpc.i) | procedures as gRPC: a service, its `.proto` file, reflection, and the client | `grpc.service`, `grpc.handler`, `grpc.client` |
+| [`cli`](src/cli.i) | procedures as the command line of a program, with help and completions | `cli.run`, `cli.commands` |
 | [`mcp`](src/mcp.i) | procedures as tools, resources, and prompts for language models | `mcp.server`, `mcp.stdio`, `mcp.ask` |
 | [`mcp/client`](src/mcp/client.i) | the other side of the Model Context Protocol | `client.connect`, `client.tools` |
 | [`protocols`](src/protocols.i) | what a protocol has to do, as steps of a test | `protocols.verify` |
