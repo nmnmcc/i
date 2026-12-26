@@ -15,6 +15,7 @@
 --- C# pure
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Threading;
 using System.Threading.Tasks;
 using I.Runtime;
@@ -29,7 +30,7 @@ public static ValueTask<R> Run<O, I, A, R>(
 
 // The values that a generator passes to its function, as an array. The generator does not pause, so this is as fast
 // as a loop.
-public static async ValueTask<O[]> Collect<O, A>(Func<Func<O, ValueTask>, ValueTask<A>> generator)
+public static async ValueTask<ImmutableArray<O>> Collect<O, A>(Func<Func<O, ValueTask>, ValueTask<A>> generator)
 {
     var values = new List<O>();
     await generator(value =>
@@ -37,7 +38,7 @@ public static async ValueTask<O[]> Collect<O, A>(Func<Func<O, ValueTask>, ValueT
         values.Add(value);
         return default;
     });
-    return values.ToArray();
+    return [.. values];
 }
 
 private abstract class Running

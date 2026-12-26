@@ -10,6 +10,8 @@
 	upper,
 	split,
 	join,
+	longest,
+	sorted,
 	builder,
 	append,
 	contents,
@@ -19,6 +21,8 @@
 
 --- C# pure
 using System;
+using System.Collections.Immutable;
+using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -28,6 +32,14 @@ public static double Pi() => Math.PI;
 public static string Upper(string s) => s.ToUpperInvariant();
 public static string[] Split(string s, string pattern) => Regex.Split(s, pattern);
 public static string Join(string separator, string[] items) => string.Join(separator, items);
+
+// An array of i does not change. .NET shares it as an 'ImmutableArray', and gets a copy of its own as a 'T[]'.
+public static string Longest(ImmutableArray<string> items) => items.MaxBy(item => item.Length) ?? "";
+public static string[] Sorted(string[] items)
+{
+    Array.Sort(items, StringComparer.Ordinal);
+    return items;
+}
 
 // A .NET type passes through i as it is.
 public static StringBuilder Builder() => new();

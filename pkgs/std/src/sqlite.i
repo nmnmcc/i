@@ -26,6 +26,7 @@
 --- C# pure
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -235,7 +236,7 @@ private sealed class Connection
         // A statement that is known is the only one of its script.
         if (known.ContainsKey(text))
         {
-            await Run(text, [], null);
+            await Run<object>(text, [], null);
             return;
         }
         var buffer = Marshal.StringToCoTaskMemUTF8(text);
@@ -272,7 +273,8 @@ private sealed class Connection
     }
 
     // Runs one statement with its values.
-    public ValueTask<(string[], object[][], long, long)> Run(string text, object[] values, object nothing) => Retrying(() =>
+    public ValueTask<(string[], ImmutableArray<ImmutableArray<V>>, long, long)> Run<V>(
+        string text, ImmutableArray<object> values, object nothing) => Retrying(() =>
     {
         using var interrupt = Fiber.Cancellation.UnsafeRegister(_ => Native.sqlite3_interrupt(handle), null);
         var statement = Prepare(text);
@@ -280,12 +282,12 @@ private sealed class Connection
         {
             Bind(statement, values);
             var before = Native.sqlite3_total_changes(handle);
-            var found = new List<object[]>();
+            var found = new List<ImmutableArray<V>>();
             var more = Step(statement);
             var columns = Columns(statement);
-            for (; more; more = Step(statement)) found.Add(Row(statement, columns.Length, nothing));
+            for (; more; more = Step(statement)) found.Add(Row<V>(statement, columns.Length, nothing));
             var changed = Native.sqlite3_total_changes(handle) == before ? 0 : Native.sqlite3_changes(handle);
-            return (columns, found.ToArray(), (long)changed, Native.sqlite3_last_insert_rowid(handle));
+            return (columns, found.ToImmutableArray(), (long)changed, Native.sqlite3_last_insert_rowid(handle));
         }
         finally
         {
@@ -294,7 +296,8 @@ private sealed class Connection
     });
 
     // Runs one statement with its values, and passes its rows on, some at a time.
-    public async ValueTask Stream(string text, object[] values, object nothing, Func<string[], object[][], ValueTask> take)
+    public async ValueTask Stream<V>(
+        string text, ImmutableArray<object> values, object nothing, Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take)
     {
         using var interrupt = Fiber.Cancellation.UnsafeRegister(_ => Native.sqlite3_interrupt(handle), null);
         var statement = Prepare(text);
@@ -305,9 +308,9 @@ private sealed class Connection
             var columns = Columns(statement);
             while (more)
             {
-                var part = new List<object[]>();
-                for (; more && part.Count < 256; more = Step(statement)) part.Add(Row(statement, columns.Length, nothing));
-                await take(columns, part.ToArray());
+                var part = new List<ImmutableArray<V>>();
+                for (; more && part.Count < 256; more = Step(statement)) part.Add(Row<V>(statement, columns.Length, nothing));
+                await take(columns, [.. part]);
             }
         }
         finally
@@ -333,14 +336,15 @@ private sealed class Connection
         return columns;
     }
 
-    private static object[] Row(IntPtr statement, int width, object nothing)
+    private static ImmutableArray<V> Row<V>(IntPtr statement, int width, object nothing)
     {
         var row = new object[width];
         for (var c = 0; c < row.Length; c++) row[c] = Column(statement, c, nothing);
-        return row;
+        // One cast for the row costs less than one for each cell.
+        return ImmutableCollectionsMarshal.AsImmutableArray((V[])(object)row);
     }
 
-    private void Bind(IntPtr statement, object[] values)
+    private void Bind(IntPtr statement, ImmutableArray<object> values)
     {
         var wanted = Native.sqlite3_bind_parameter_count(statement);
         if (wanted != values.Length)
@@ -425,38 +429,38 @@ private static async ValueTask<R> Opened<R>(
 
 public static void Disconnect(object connection) => ((Connection)connection).Close();
 
-// 'Row' is an array of values in i, and an array of objects here. As a type parameter it reaches i without a copy.
-public static async ValueTask<R> RunOn<Row, R>(
+// 'V' is a value of i in a cell, so a row reaches i without a copy.
+public static async ValueTask<R> RunOn<V, R>(
     object connection,
     string text,
-    object[] values,
+    ImmutableArray<object> values,
     object nothing,
-    Func<string[], Row[], long, long, ValueTask<R>> done,
+    Func<string[], ImmutableArray<ImmutableArray<V>>, long, long, ValueTask<R>> done,
     Func<long, string, ValueTask<R>> failed)
 {
-    (string[] Columns, object[][] Rows, long Changed, long Id) answer;
+    (string[] Columns, ImmutableArray<ImmutableArray<V>> Rows, long Changed, long Id) answer;
     try
     {
-        answer = await ((Connection)connection).Run(text, values, nothing);
+        answer = await ((Connection)connection).Run<V>(text, values, nothing);
     }
     catch (Refused e)
     {
         return await failed(e.Code, e.Message);
     }
-    return await done(answer.Columns, (Row[])(object)answer.Rows, answer.Changed, answer.Id);
+    return await done(answer.Columns, answer.Rows, answer.Changed, answer.Id);
 }
 
-public static async ValueTask StreamOn<Row>(
+public static async ValueTask StreamOn<V>(
     object connection,
     string text,
-    object[] values,
+    ImmutableArray<object> values,
     object nothing,
-    Func<string[], Row[], ValueTask> take,
+    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take,
     Func<long, string, ValueTask> failed)
 {
     try
     {
-        await ((Connection)connection).Stream(text, values, nothing, (columns, rows) => take(columns, (Row[])(object)rows));
+        await ((Connection)connection).Stream(text, values, nothing, take);
     }
     catch (Refused e)
     {

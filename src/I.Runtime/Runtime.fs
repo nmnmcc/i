@@ -7,10 +7,12 @@ namespace I.Runtime
 open System
 open System.Collections.Concurrent
 open System.Collections.Generic
+open System.Collections.Immutable
 open System.Diagnostics
 open System.IO
 open System.Globalization
 open System.Runtime.ExceptionServices
+open System.Runtime.InteropServices
 open System.Text
 open System.Threading
 open System.Threading.Tasks
@@ -1509,11 +1511,14 @@ type Operations private () =
 type NeedAttribute() =
     inherit Attribute()
 
-/// Converts arrays between i and .NET. Arrays are copied, because i values cannot change.
+/// Converts values between i and .NET. The compiler writes the conversions of the types that it knows; these are the parts
+/// that they share, and the conversions of what only the run time knows. An array of i is always an 'object[]' itself. .NET
+/// takes a 'string[]' for one too, but it does not hold every value.
 type Conversions =
     /// The bytes that a text has one character for each of. The compiler writes bytes as a constant in this way [7.1].
     static member BytesOfText(text: string) : byte[] = Array.init text.Length (fun i -> byte text[i])
 
+    /// A value for a type parameter of a function of i, to which the code of a region gives a type of its own.
     static member ToClr(value: obj, target: Type) : obj =
         if target = typeof<obj> then value
         else
@@ -1521,17 +1526,57 @@ type Conversions =
         | :? int64 as n when target <> typeof<int64> -> Convert.ChangeType(n, target, Globalization.CultureInfo.InvariantCulture)
         | :? double as d when target = typeof<single> -> boxed (single d)
         | :? SetValue as d when target = typeof<bool> -> boxed (d.Shape.ConstructorId = 1)
-        // .NET can change what it receives, so it receives a copy.
-        | :? Bytes as b when target = typeof<byte[]> -> boxed (b.Memory.ToArray())
-        // The arrays that are common need no reflection.
-        | :? (obj[]) as items when target = typeof<int64[]> -> boxed (Array.map (fun (item: obj) -> item :?> int64) items)
-        | :? (obj[]) as items when target = typeof<string[]> -> boxed (Array.map (fun (item: obj) -> item :?> string) items)
-        | :? (obj[]) as items when target.IsSZArray ->
-            let inner = nonNull (target.GetElementType())
+        | :? Bytes when target = typeof<byte[]> -> boxed (Conversions.CopyBytes value)
+        | :? (obj[]) as items when Conversions.IsArray target ->
+            let inner = if target.IsArray then nonNull (target.GetElementType()) else target.GetGenericArguments()[0]
             let result = Array.CreateInstance(inner, items.Length)
             for i in 0 .. items.Length - 1 do result.SetValue(Conversions.ToClr(items[i], inner), i)
-            boxed result
+            if target.IsArray then boxed result
+            else
+                // An 'ImmutableArray' is documented to be one reference to its array. 'AsImmutableArray' would need
+                // reflection for a type that only the run time knows, which a native executable cannot use.
+                let mutable reference = boxed result
+                let place = &Runtime.CompilerServices.Unsafe.As<obj, byte>(&reference)
+                nonNull (Runtime.CompilerServices.RuntimeHelpers.Box(&place, target.TypeHandle))
         | _ -> value
+
+    static member private IsArray(t: Type) =
+        t.IsArray || t.IsGenericType && t.GetGenericTypeDefinition() = typedefof<ImmutableArray<_>>
+
+    /// The bytes of a 'Bytes', which .NET can change.
+    static member CopyBytes(value: obj) : byte[] = (value :?> Bytes).Memory.ToArray()
+
+    /// The elements of an array of i as values of the type that .NET knows them by.
+    static member Unboxed<'T>(items: obj[]) : 'T[] =
+        let made = Array.zeroCreate<'T> items.Length
+        for i in 0 .. made.Length - 1 do made[i] <- unbox<'T> items[i]
+        made
+
+    /// Integers of .NET as values of i, which share an object for each small one.
+    static member Integers(items: int64[]) : obj[] =
+        let made = Array.zeroCreate<obj> items.Length
+        for i in 0 .. made.Length - 1 do made[i] <- Operations.Int items[i]
+        made
+
+    /// Other elements of an array of .NET as values of i, which are objects of the same types.
+    static member Boxed<'T>(items: 'T[]) : obj[] =
+        let made = Array.zeroCreate<obj> items.Length
+        for i in 0 .. made.Length - 1 do made[i] <- Conversions.Opaque(box items[i])
+        made
+
+    /// A copy of an array whose elements cross unchanged, for the side that did not have it.
+    static member Copy(items: obj[]) : obj[] =
+        let copy = Array.zeroCreate<obj> items.Length
+        Array.Copy(items, copy, items.Length)
+        copy
+
+    /// An array of i for a type parameter to which the code of a region gives a type of its own.
+    static member Shared<'T>(value: obj) : ImmutableArray<'T> =
+        match value with
+        | :? ('T[]) as items -> ImmutableCollectionsMarshal.AsImmutableArray items
+        | _ ->
+            Array.ConvertAll((value :?> obj[]), fun item -> unbox<'T> (Conversions.ToClr(item, typeof<'T>)))
+            |> ImmutableCollectionsMarshal.AsImmutableArray
 
     /// A value of a type parameter, which is an i value already.
     static member Opaque(value: objnull) : obj =
@@ -1539,13 +1584,14 @@ type Conversions =
         | null -> raise (ProgramStoppedException "A .NET member returned null.")
         | v -> v
 
+    /// The bytes of an array, which .NET can change after this.
+    static member BytesOf(items: byte[] | null) : obj = boxed (Bytes.Copy(ReadOnlyMemory(Conversions.Opaque items :?> byte[])))
+
+    /// A value whose type .NET does not say.
     static member FromClr(value: objnull) : obj =
         match value with
-        | null -> raise (ProgramStoppedException "A .NET member returned null.")
-        | :? (byte[]) as items -> boxed (Bytes.Copy(ReadOnlyMemory items))
-        // The arrays that are common need no reflection.
-        | :? (int64[]) as items -> boxed (Array.map (fun n -> Operations.Int n) items)
-        | :? (string[]) as items -> boxed (Array.map (fun (s: string) -> Conversions.Opaque s) items)
+        | null -> Conversions.Opaque value
+        | :? (byte[]) as items -> Conversions.BytesOf items
         | :? bool as b -> Operations.Bool b
         | :? int as n -> Operations.Int(int64 n)
         | :? int16 as n -> Operations.Int(int64 n)
@@ -1555,52 +1601,9 @@ type Conversions =
         | :? uint32 as n -> Operations.Int(int64 n)
         | :? uint64 as n -> Operations.Int(Checked.int64 n)
         | :? single as f -> boxed (double f)
-        | :? string as s -> boxed s
-        | :? int64 as n -> Operations.Int n
-        | :? double as d -> boxed d
-        | :? Array as items -> boxed [| for item in items -> Conversions.FromClr item |]
-        | :? Delegate as d -> boxed (DelegateFunction d)
+        | :? Collections.IList as items when Conversions.IsArray(items.GetType()) ->
+            boxed [| for item in items -> Conversions.FromClr item |]
         | other -> other
-
-/// A delegate that .NET code passes to i.
-and private DelegateFunction(target: Delegate) =
-    inherit Function()
-
-    let result (value: objnull) : Task<obj> =
-        match value with
-        | :? (obj[]) as items -> Task.FromResult(boxed items)
-        | other -> Task.FromResult(Conversions.FromClr other)
-
-    override _.Apply0 services =
-        match target with
-        | :? Func<obj> as f -> result (f.Invoke())
-        | _ -> base.Apply0 services
-
-    override _.Apply1(a, services) =
-        match target with
-        | :? Func<obj, obj> as f -> result (f.Invoke a)
-        | :? Action<obj> as f ->
-            f.Invoke a
-            Task.FromResult Operations.Unit
-        | _ -> base.Apply1(a, services)
-
-    override _.Apply2(a, b, services) =
-        match target with
-        | :? Func<obj, obj, obj> as f -> result (f.Invoke(a, b))
-        | _ -> base.Apply2(a, b, services)
-
-    override _.Invoke(arguments, _) =
-        let invoke = nonNull (target.GetType().GetMethod "Invoke")
-        let values =
-            invoke.GetParameters()
-            |> Array.mapi (fun i p -> Conversions.ToClr(arguments.Fields[i], p.ParameterType))
-        let result =
-            try target.DynamicInvoke(Array.map box values)
-            with :? Reflection.TargetInvocationException as e when not (isNull e.InnerException) ->
-                // A failure or a pause in the delegate must reach the code that handles it.
-                ExceptionDispatchInfo.Capture(nonNull e.InnerException).Throw()
-                null
-        Task.FromResult(if invoke.ReturnType = typeof<Void> then Operations.Unit else Conversions.FromClr result)
 
 module private Show =
     let private escape (s: string) =

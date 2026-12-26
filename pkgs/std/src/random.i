@@ -29,6 +29,8 @@
 
 --- C# pure
 using System;
+using System.Collections.Immutable;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
@@ -93,15 +95,15 @@ public static long Distance(long low, long high) =>
 
 public static long Moved(long low, long distance) => unchecked(low + distance);
 
-public static async ValueTask<T[]> Shuffled<T>(T[] items, Func<long, ValueTask<long>> below)
+public static async ValueTask<ImmutableArray<T>> Shuffled<T>(ImmutableArray<T> items, Func<long, ValueTask<long>> below)
 {
-    var result = (T[])items.Clone();
+    var result = items.ToArray();
     for (var i = result.Length - 1; i > 0; i--)
     {
         var j = (int)await below(i + 1);
         (result[i], result[j]) = (result[j], result[i]);
     }
-    return result;
+    return ImmutableCollectionsMarshal.AsImmutableArray(result);
 }
 
 --- i

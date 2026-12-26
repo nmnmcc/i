@@ -157,7 +157,7 @@ let private foreignName = Text.RegularExpressions.Regex("^[a-z][a-z0-9_]*$")
 let private callsImports =
     Text.RegularExpressions.Regex(@"(?<![\w.:]|\busing\s+|\bstatic\s+|\bopen\s+)I\s*\.\s*@?([A-Za-z][A-Za-z0-9]*)?")
 
-/// The i functions that a region defines and calls, and the nominal types whose classes it uses, with their places. 'name'
+/// The i functions that a region defines and calls, and the nominal types whose structs it uses, with their places. 'name'
 /// tells what a name means there.
 let private foreignNames (path: string) (file: int) (name: string -> Index.Symbol) (region: Region) : Index.Occurrence list =
     let occurrence line column (text: string) symbol defines : Index.Occurrence =
@@ -292,7 +292,7 @@ let private weave
                     | None -> fail "6.4" pos $"The language '{name}' is not known."
                 // Without the types of the functions that it calls, the errors of a region would only be consequences.
                 let unknown () : 'a = giveUp pos
-                let imports, classes =
+                let imports, structs =
                     // Typing the definitions above a region takes time, so only those count that the region mentions.
                     let every =
                         [ yield! visible
@@ -303,7 +303,7 @@ let private weave
                     let unfinished = called |> List.exists (fun name -> not (List.exists (fst >> Names.pascal >> (=) name) every))
                     let mentioned (name: string) =
                         if name.StartsWith '#' then
-                            // A qualified name, such as 'System.Console', is not the class of '#Console'.
+                            // A qualified name, such as 'System.Console', is not the struct of '#Console'.
                             Text.RegularExpressions.Regex.IsMatch(region.Text, $@"(?<![\w.]){name.Substring 1}\b")
                         else unfinished || List.contains (Names.pascal name) called
                     let candidates = every |> List.filter (fst >> mentioned)
@@ -317,14 +317,14 @@ let private weave
                             |> define
                             |> Option.defaultWith unknown
                         let checker = Checker(algebra, Facts(), Faults())
-                        let classes = Dictionary<string, Records.Record option>()
-                        /// The class of a nominal type whose fields all have .NET types. The keys that another module
+                        let structs = Dictionary<string, Records.Record option>()
+                        /// The struct of a nominal type whose fields all have .NET types. The keys that another module
                         /// does not show have no place in a region [3.14].
                         let rec recordOf (d: Def) : Type option =
-                            match classes.TryGetValue d.Name with
+                            match structs.TryGetValue d.Name with
                             | true, r -> r |> Option.map (fun r -> r.Type)
                             | _ ->
-                                classes[d.Name] <- None
+                                structs[d.Name] <- None
                                 match d.Body with
                                 | Some(Con(Some _, keys, parts)) when
                                     d.Params.IsEmpty && (keys.IsEmpty || d.Hidden < 0 || d.Hidden = file)
@@ -364,11 +364,11 @@ let private weave
                                         let ordered =
                                             d.Written |> List.map (fun key -> written |> List.find (fst >> (=) key) |> snd)
                                         let record = Records.declare d.Name ordered
-                                        classes[d.Name] <- Some record
+                                        structs[d.Name] <- Some record
                                         Some record.Type
                                     else None
                                 | _ -> None
-                        // Declare the classes of the nominal types that the region can name.
+                        // Declare the structs of the nominal types that the region can name.
                         for source, target in candidates do
                             if source.StartsWith '#' then
                                 match scope.TryType target with
@@ -385,12 +385,12 @@ let private weave
                                           | Some import -> yield import, target
                                           | None -> ()
                                       | None -> () ]
-                        imports, [ for r in classes.Values do match r with Some r -> r.Path | None -> () ]
+                        imports, [ for r in structs.Values do match r with Some r -> r.Path | None -> () ]
                 for spelled, same in imports |> List.groupBy (fun (i, _) -> Names.pascal i.Name) do
                     if same.Length > 1 then
                         let written = String.Join(" and ", [ for i, _ in same -> $"'{i.Name}'" ])
                         fail "6.4" pos $"{written} have the same .NET name, '{spelled}'."
-                let references = references @ classes
+                let references = references @ structs
                 Languages.Record(region, List.map fst imports)
                 let frameworks = language.Frameworks region
                 for framework in frameworks do

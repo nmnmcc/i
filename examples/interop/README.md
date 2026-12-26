@@ -8,6 +8,9 @@ The compiler cannot see what a function in another language does, so a function 
 `main` receives. The word `pure`, as in `--- C# pure`, is the promise of the author that the type of each function says all
 that it does; such a function needs nothing.
 
+A value of i does not change. .NET shares an array of i as an `ImmutableArray<T>`, and gets a copy that it can change as a
+`T[]`. A nominal type is a struct, so `point with { X = 1 }` in C# is another point.
+
 | Module | Contents |
 |---|---|
 | [`dotnet`](src/dotnet.i) | functions, types, and interfaces of .NET, wrapped in C# |

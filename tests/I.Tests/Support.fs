@@ -53,7 +53,7 @@ let register () = languages.Force()
 let compileValid (outer: Project.Source list) (sources: Project.Source list) : byte[] =
     register ()
     let image = Compiler.compile Compiler.Debug Verifier.AssemblyName outer sources
-    Assert.Empty(Verifier.verify image)
+    Verifier.check image
     image
 
 /// Runs the top-level definitions of a compiled program in this process.

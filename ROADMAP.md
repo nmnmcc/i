@@ -98,6 +98,8 @@ that go on where they stopped when the program starts again.
 - The editor cannot find or rename the uses of a label of a type without a nominal name, such as `(x = Int)`, because no
   definition owns it.
 - A macro that never ends stops the language server, because .NET cannot end a thread.
+- A region that calls a generic function of i with a struct of a nominal type, as in `I.First(new Point(1, 2), other)`,
+  passes the struct itself. The function can return and compare it, but `show` writes only the name of the type.
 - `i publish` fails on ARM64 for a program with a method that has more than 256 places where it waits, because of a
   defect of Native AOT in .NET 11. .NET 12 has the fix, and a backport to .NET 11 is
   [requested](https://github.com/dotnet/runtime/issues/139825).

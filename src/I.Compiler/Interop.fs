@@ -5,6 +5,7 @@ module I.Compiler.Interop
 
 open System
 open System.Collections.Generic
+open System.Collections.Immutable
 open System.IO
 open System.Reflection
 open System.Threading.Tasks
@@ -18,7 +19,9 @@ type Marshal =
     | MString
     | MBoolean
     | MUnit
-    | MArray of Marshal * element: Type
+    /// An array, whose elements cross as 'element'. An 'ImmutableArray' shares the elements with i, because neither side
+    /// can change them. A 'T[]' can change, so each side has its own.
+    | MArray of element: Marshal * item: Type * isShared: bool
     /// 'Bytes' to or from 'byte[]', which is copied.
     | MBytes
     | MObject of Type
@@ -28,10 +31,10 @@ type Marshal =
     /// A delegate that .NET code passes to i and that takes delegates. The compiler writes the code that calls it,
     /// because converting an i function to a delegate at run time would need reflection.
     | MCallable of delegate': Type * parameters: Marshal list * result: Marshal
-    /// A nominal type to or from its .NET class.
+    /// A nominal type to or from its .NET struct.
     | MRecord of Type
-    /// A value of a type parameter, or an array of them, which crosses unchanged.
-    | MOpaque of Type
+    /// A value of a type parameter, which crosses unchanged.
+    | MOpaque
     /// A .NET task, or value task, whose result crosses as 'result'. i waits for it, without a thread.
     | MTask of taskType: Type * result: Marshal
 
@@ -62,12 +65,22 @@ let awaited (clr: Type) : Type option =
         else None
     else None
 
+/// The type of the elements of a .NET type that stands for an array, and whether it shares them with i.
+let itemOf (clr: Type) : (Type * bool) option =
+    if clr.IsSZArray then Some(nonNull (clr.GetElementType()), false)
+    elif clr.IsGenericType && clr.GetGenericTypeDefinition() = typedefof<ImmutableArray<_>> then
+        Some(clr.GetGenericArguments()[0], true)
+    else None
+
+/// The .NET type of an array of i.
+let sharedArray (item: Type) = typedefof<ImmutableArray<_>>.MakeGenericType item
+
 /// A static method of a foreign region.
 type Method =
     { Method: MethodInfo
       Parameters: Marshal list
       Result: Marshal
-      /// The classes of the services that the method receives after its arguments [6.4].
+      /// The structs of the services that the method receives after its arguments [6.4].
       Services: Type list
       /// The last parameter is a 'params' array, which receives the further positions of the argument.
       Variadic: bool }
@@ -133,6 +146,10 @@ let holds (name: string) (kind: Ty) : bool =
     | None -> false
 
 
+/// The conversion of an array, if the .NET type is one, from that of its elements.
+let private marshalArray (convert: Type -> Marshal option) (clr: Type) : Marshal option =
+    itemOf clr |> Option.bind (fun (item, isShared) -> convert item |> Option.map (fun m -> MArray(m, item, isShared)))
+
 /// The conversion of an i value of a shape to a .NET type.
 let rec marshal (shape: Shape) (clr: Type) : Marshal option =
     match shape with
@@ -143,8 +160,7 @@ let rec marshal (shape: Shape) (clr: Type) : Marshal option =
     | SUnit when clr = typeof<Void> -> Some MUnit
     | SAny when clr = typeof<obj> -> Some(MObject clr)
     // A generic method is instantiated with 'Object', which is what an i value is.
-    | SParam _ when clr = typeof<obj> -> Some(MOpaque clr)
-    | SArray(SParam _) when clr = typeof<obj[]> -> Some(MOpaque clr)
+    | SParam _ when clr = typeof<obj> -> Some MOpaque
     | SFunction(arguments, result) when typeof<Delegate>.IsAssignableFrom clr && not clr.IsAbstract ->
         let invoke = nonNull (clr.GetMethod "Invoke")
         let parameters = invoke.GetParameters()
@@ -157,9 +173,7 @@ let rec marshal (shape: Shape) (clr: Type) : Marshal option =
             | Some r when List.forall Option.isSome inward -> Some(MFunction(clr, List.choose id inward, r, 0))
             | _ -> None
     | SForeign name when clr = typeof<byte[]> && name = bytesName -> Some MBytes
-    | SArray element when clr.IsSZArray ->
-        let item = nonNull (clr.GetElementType())
-        marshal element item |> Option.map (fun m -> MArray(m, item))
+    | SArray element -> marshalArray (marshal element) clr
     | SRecord name ->
         match Records.tryFind clr with
         | Some record when record.Name = name -> Some(MRecord clr)
@@ -188,6 +202,7 @@ and marshalFrom (shape: Shape) (clr: Type) : Marshal option =
                 Some(MCallable(clr, List.choose id outward, inward))
             | _ -> None
     | SFunction _ -> None
+    | SArray element -> marshalArray (marshalFrom element) clr
     | _ -> marshal shape clr
 
 /// The conversion of what a .NET member returns, which can be a task that i waits for.
@@ -210,7 +225,7 @@ let rec shapeOf (clr: Type) : Shape option =
     elif clr.IsGenericParameter then Some(SParam clr.Name)
     // A 'byte[]' of .NET is 'Bytes' in i.
     elif clr = typeof<byte[]> then Some(SForeign bytesName)
-    elif clr.IsSZArray then shapeOf (nonNull (clr.GetElementType())) |> Option.map SArray
+    elif (itemOf clr).IsSome then shapeOf (fst (itemOf clr).Value) |> Option.map SArray
     elif typeof<Delegate>.IsAssignableFrom clr then
         let invoke = nonNull (clr.GetMethod "Invoke")
         let parameters = [ for p in invoke.GetParameters() -> shapeOf p.ParameterType ]
@@ -230,12 +245,11 @@ let rec clrType (shape: Shape) : Type option =
     | SUnit -> Some typeof<Void>
     | SArray element ->
         match element with
-        | SUnit
-        | SFunction _ -> None
-        | _ -> clrType element |> Option.map (fun t -> t.MakeArrayType())
+        | SUnit -> None
+        | _ -> clrType element |> Option.map sharedArray
     | SForeign name -> findType name
     | SAny -> Some typeof<obj>
-    // The caller declares the class of a nominal type.
+    // The caller declares the struct of a nominal type.
     | SRecord _
     | SParam _ -> None
     | SFunction(arguments, result) ->

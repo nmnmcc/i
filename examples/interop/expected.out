@@ -1,6 +1,7 @@
 (1.4142135623730951, 9, 3.141592653589793)
 INTEROP
-a+b+c
+a+b+ccc
+("ccc", arrays.of("b", "ccc", "a"))
 Hello, .NET
 disposed
 (40, 6, 100)

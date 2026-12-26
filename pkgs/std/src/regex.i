@@ -27,6 +27,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -73,13 +74,13 @@ public static ValueTask<R> First<R>(
     return match.Success ? Made(match, found) : missing();
 }
 
-public static async ValueTask<T[]> Every<T>(
+public static async ValueTask<ImmutableArray<T>> Every<T>(
     string text, string pattern, long limit, Func<string, long, string[], ValueTask<T>> make)
 {
     var made = new List<T>();
     for (var match = Of(pattern).Match(text); match.Success && made.Count < limit; match = match.NextMatch())
         made.Add(await Made(match, make));
-    return made.ToArray();
+    return [.. made];
 }
 
 // The text with each match of the pattern replaced. In the replacement, '$1' is the first group.

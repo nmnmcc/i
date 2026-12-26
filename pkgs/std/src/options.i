@@ -71,8 +71,10 @@ each = [A, N](option : Option[A], action : (A) <- (..N) -> ()) -> () {
 }
 
 --- C# pure
+using System.Collections.Immutable;
+
 // 'arrays.of', which this module cannot import: 'std/arrays' imports it.
-public static T[] Items<T>(params T[] items) => items;
+public static ImmutableArray<T> Items<T>(params ImmutableArray<T> items) => items;
 --- i
 
 // An array with the value, or an empty array.

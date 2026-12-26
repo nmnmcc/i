@@ -39,7 +39,9 @@
 
 --- C# pure
 using System;
+using System.Collections.Immutable;
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using I.Runtime;
@@ -109,11 +111,11 @@ private static async ValueTask Supervise<T>(
         ExceptionDispatchInfo.Throw(error);
 }
 
-public static async ValueTask<T[]> Every<T>(long count, long limit, Func<long, ValueTask<T>> task)
+public static async ValueTask<ImmutableArray<T>> Every<T>(long count, long limit, Func<long, ValueTask<T>> task)
 {
     var results = new T[count];
     await Supervise(count, limit, Until.Failure, (index, _) => task(index), (index, result) => results[index] = result);
-    return results;
+    return ImmutableCollectionsMarshal.AsImmutableArray(results);
 }
 
 public static async ValueTask<R> Pair<A, B, R>(

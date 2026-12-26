@@ -374,7 +374,12 @@ i has no member access to .NET. A program writes C# or F# in a region (Section 6
 region are names of the program. The method signatures are the whole declaration: [`Interop.fs`](Interop.fs) maps
 each .NET type to a shape and each shape to a conversion, and `Emit` generates a `Function` class around the method,
 so it is a value like any other function. In the other direction, the i functions that a region calls are converted
-to delegates, and nominal set types to the classes that [`Records.fs`](Records.fs) declares.
+to delegates, and nominal set types to the structs that [`Records.fs`](Records.fs) declares.
+
+An array of i is an `object[]`. A region sees it as an `ImmutableArray<T>` without a copy if its elements are values of i
+for .NET as well, which is so for a type parameter. The elements of an `Array[Int]` are objects to i and numbers to .NET,
+so that array is converted, at 0.7 ns for each element on an M5 Pro, and 4 ns in the other direction, which makes the
+objects.
 
 A signature does not say whether a method reads a file. `Check` therefore adds the need `#Foreign` to the type of a
 function from a region that is not `pure`. The service is a value without content that only the entry point constructs, so

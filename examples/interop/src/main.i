@@ -11,7 +11,9 @@
 main = () {
 	print(show((dotnet.sqrt(2.0), dotnet.max(3, 9), dotnet.pi())))
 	print(dotnet.upper("interop"))
-	print(dotnet.join("+", dotnet.split("a,b,c", ",")))
+	letters = dotnet.split("b,ccc,a", ",")
+	print(dotnet.join("+", dotnet.sorted(letters)))
+	print(show((dotnet.longest(letters), letters)))
 	b = dotnet.builder()
 	_ = dotnet.append(dotnet.append(b, "Hello, "), ".NET")
 	print(dotnet.contents(b))

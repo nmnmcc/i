@@ -26,6 +26,7 @@
 
 --- C# pure
 using System;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Linq;
 using System.Runtime.CompilerServices;
@@ -41,8 +42,8 @@ public static R Read<R>(
     Func<long, R> integer,
     Func<double, R> number,
     Func<string, R> word,
-    Func<R[], R> array,
-    Func<string[], R[], R> members,
+    Func<ImmutableArray<R>, R> array,
+    Func<string[], ImmutableArray<R>, R> members,
     Func<string, long, long, R> failed)
 {
     var data = Encoding.UTF8.GetBytes(text);
@@ -102,12 +103,12 @@ public static R Read<R>(
                 if (!double.IsFinite(real)) throw Refused("The number is outside the range of Float.", JsonMarshal.GetRawUtf8Value(element));
                 return number(real);
             case JsonValueKind.Array:
-                return array(element.EnumerateArray().Select(Value).ToArray());
+                return array([.. element.EnumerateArray().Select(Value)]);
             default:
                 var properties = element.EnumerateObject().ToArray();
                 return members(
                     properties.Select(property => Word(() => property.Name, JsonMarshal.GetRawUtf8PropertyName(property))).ToArray(),
-                    properties.Select(property => Value(property.Value)).ToArray());
+                    [.. properties.Select(property => Value(property.Value))]);
         }
     }
 }

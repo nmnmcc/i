@@ -41,7 +41,7 @@ module private FSharpSource =
             match t with
             | Value t -> typeName t
             | Generic n -> "'" + n
-            | GenericArray n -> $"('{n})[]"
+            | GenericArray n -> $"global.System.Collections.Immutable.ImmutableArray<'{n}>"
         // The i functions are members of 'I', so their names cannot hide the names of .NET.
         if not imports.IsEmpty then
             line "module I ="
@@ -61,7 +61,8 @@ module private FSharpSource =
                 let result =
                     match i.Result with
                     | Value _ -> call
-                    | _ -> $"unbox<{written i.Result}> (global.I.Runtime.Conversions.ToClr({call}, typeof<{written i.Result}>))"
+                    | Generic n -> $"unbox<'{n}> (global.I.Runtime.Conversions.ToClr({call}, typeof<'{n}>))"
+                    | GenericArray n -> $"global.I.Runtime.Conversions.Shared<'{n}> ({call})"
                 line $"    let mutable internal iImport{n} = Unchecked.defaultof<{delegateType i}>"
                 line $"    let ``{Names.camel i.Name}``{generics} {declared} = {result}"
             let declared = String.Join(", ", [ for n, i in List.indexed imports -> $"a{n}: {delegateType i}" ])

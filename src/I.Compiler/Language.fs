@@ -33,6 +33,7 @@ type ForeignType =
     | Value of Type
     /// A type parameter.
     | Generic of name: string
+    /// An 'ImmutableArray' of a type parameter.
     | GenericArray of name: string
 
 /// A definition above a region that the region can call.

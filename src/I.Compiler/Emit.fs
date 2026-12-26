@@ -142,6 +142,13 @@ let private awaiter (taskType: Type) : MethodInfo =
     let found = typeof<AsyncHelpers>.GetMethods() |> Array.find waits
     if generic then found.MakeGenericMethod(taskType.GetGenericArguments()) else found
 
+/// What the arrays of i and .NET share [6.2].
+let private conversion name = Member.method' typeof<Conversions> name
+
+/// 'AsImmutableArray' or 'AsArray', which see the same elements as the other type, for elements of a type.
+let private asShared (name: string) (item: Type) =
+    (Member.method' typeof<Runtime.InteropServices.ImmutableCollectionsMarshal> name).MakeGenericMethod item
+
 /// Makes a method a runtime-async method, which can wait without a thread.
 let private asynchronous (method': MethodBuilder) =
     method'.SetImplementationFlags(MethodImplAttributes.IL ||| MethodImplAttributes.Async)
@@ -240,6 +247,8 @@ type private Emitter
     let definitions = Dictionary<MethodBuilder, struct (Expr * Ctx)>(HashIdentity.Reference)
     /// Makes the calls that a function left in tail position, until there is a value.
     let forceMethod = asynchronous (programType.DefineMethod("Force", publicStatic, task, [| typeof<obj> |]))
+    /// The methods that convert the elements of an array, from one type to another.
+    let arrays = Dictionary<struct (Interop.Marshal * Type * Type), MethodBuilder>()
     /// The offset of the last sequence point of each method.
     let marked = Dictionary<ILGenerator, int>(HashIdentity.Reference)
 
@@ -1646,6 +1655,57 @@ type private Emitter
 
     // ---- .NET [6.4] ----
 
+    /// Makes an array of the elements of the array on the stack, each converted, in a method that converts all such arrays.
+    member private x.Each
+        (il: ILGenerator, element: Interop.Marshal, source: Type, target: Type, services: (unit -> unit) option) =
+        let key = struct (element, source, target)
+        let method' =
+            match arrays.TryGetValue key with
+            | true, method' -> method'
+            | _ ->
+                let method' =
+                    programType.DefineMethod(
+                        $"Array{arrays.Count}", publicStatic, target.MakeArrayType(), [| source.MakeArrayType(); typeof<Services> |])
+                arrays[key] <- method'
+                let il = method'.GetILGenerator()
+                let made = il.DeclareLocal(target.MakeArrayType())
+                let index = il.DeclareLocal typeof<int>
+                let next = il.DefineLabel()
+                let test = il.DefineLabel()
+                let length () =
+                    il.Emit OpCodes.Ldarg_0
+                    il.Emit OpCodes.Ldlen
+                    il.Emit OpCodes.Conv_I4
+                length ()
+                il.Emit(OpCodes.Newarr, target)
+                il.Emit(OpCodes.Stloc, made)
+                il.Emit(OpCodes.Br, test)
+                il.MarkLabel next
+                il.Emit(OpCodes.Ldloc, made)
+                il.Emit(OpCodes.Ldloc, index)
+                il.Emit OpCodes.Ldarg_0
+                il.Emit(OpCodes.Ldloc, index)
+                // What C# writes for 'bool', because ILVerify takes its elements for bytes.
+                if source = typeof<bool> then il.Emit OpCodes.Ldelem_U1 else il.Emit(OpCodes.Ldelem, source)
+                if target = typeof<obj> then x.FromClr(il, element, source)
+                else x.ToClr(il, element, Some(fun () -> il.Emit OpCodes.Ldarg_1))
+                if target = typeof<bool> then il.Emit OpCodes.Stelem_I1 else il.Emit(OpCodes.Stelem, target)
+                il.Emit(OpCodes.Ldloc, index)
+                ldint il 1
+                il.Emit OpCodes.Add
+                il.Emit(OpCodes.Stloc, index)
+                il.MarkLabel test
+                il.Emit(OpCodes.Ldloc, index)
+                length ()
+                il.Emit(OpCodes.Blt, next)
+                il.Emit(OpCodes.Ldloc, made)
+                il.Emit OpCodes.Ret
+                method'
+        match services with
+        | Some push -> push ()
+        | None -> il.Emit OpCodes.Ldnull
+        il.Emit(OpCodes.Call, method')
+
     /// Converts the i value on the stack. 'services' pushes the services that a converted function runs with.
     member private x.ToClr(il: ILGenerator, marshal: Interop.Marshal, services: (unit -> unit) option) =
         match marshal with
@@ -1654,17 +1714,17 @@ type private Emitter
         | Interop.MString -> il.Emit(OpCodes.Castclass, typeof<string>)
         | Interop.MBoolean -> il.Emit(OpCodes.Call, op "IsTrue")
         | Interop.MUnit -> il.Emit OpCodes.Pop
-        | Interop.MBytes ->
-            il.Emit(OpCodes.Ldtoken, typeof<byte[]>)
-            il.Emit(OpCodes.Call, Member.method' typeof<Type> "GetTypeFromHandle")
-            il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "ToClr")
-            il.Emit(OpCodes.Castclass, typeof<byte[]>)
-        | Interop.MArray(_, element) ->
-            let target = element.MakeArrayType()
-            il.Emit(OpCodes.Ldtoken, target)
-            il.Emit(OpCodes.Call, Member.method' typeof<Type> "GetTypeFromHandle")
-            il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "ToClr")
-            il.Emit(OpCodes.Castclass, target)
+        | Interop.MBytes -> il.Emit(OpCodes.Call, conversion "CopyBytes")
+        | Interop.MArray(element, item, isShared) ->
+            il.Emit(OpCodes.Castclass, typeof<obj[]>)
+            match element with
+            | _ when item = typeof<obj> -> if not isShared then il.Emit(OpCodes.Call, conversion "Copy")
+            | Interop.MInt
+            | Interop.MFloat
+            | Interop.MString
+            | Interop.MObject _ -> il.Emit(OpCodes.Call, (conversion "Unboxed").MakeGenericMethod item)
+            | _ -> x.Each(il, element, typeof<obj>, item, services)
+            if isShared then il.Emit(OpCodes.Call, asShared "AsImmutableArray" item)
         | Interop.MRecord clr ->
             let _, fields = facts.Records[clr]
             il.Emit(OpCodes.Castclass, typeof<SetValue>)
@@ -1769,8 +1829,7 @@ type private Emitter
         | Interop.MObject t ->
             if t.IsValueType then il.Emit(OpCodes.Unbox_Any, t)
             elif t <> typeof<obj> then il.Emit(OpCodes.Castclass, t)
-        | Interop.MOpaque t ->
-            if t <> typeof<obj> then il.Emit(OpCodes.Castclass, t)
+        | Interop.MOpaque -> ()
 
     member private x.FromClr(il: ILGenerator, marshal: Interop.Marshal, clr: Type) =
         match marshal with
@@ -1825,10 +1884,29 @@ type private Emitter
         | Interop.MTask(taskType, yielded) ->
             il.Emit(OpCodes.Call, awaiter taskType)
             x.FromClr(il, yielded, (Interop.awaited taskType).Value)
-        | Interop.MOpaque _ -> il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "Opaque")
+        | Interop.MArray(element, item, isShared) ->
+            if isShared then il.Emit(OpCodes.Call, asShared "AsArray" item)
+            il.Emit(OpCodes.Call, conversion "Opaque")
+            match element with
+            | Interop.MOpaque when isShared -> ()
+            | _ ->
+                il.Emit(OpCodes.Castclass, item.MakeArrayType())
+                match element with
+                | Interop.MOpaque -> il.Emit(OpCodes.Call, conversion "Copy")
+                | Interop.MInt -> il.Emit(OpCodes.Call, conversion "Integers")
+                | Interop.MFloat
+                | Interop.MString -> il.Emit(OpCodes.Call, (conversion "Boxed").MakeGenericMethod item)
+                | Interop.MObject _ when item <> typeof<obj> ->
+                    il.Emit(OpCodes.Call, (conversion "Boxed").MakeGenericMethod item)
+                | _ -> x.Each(il, element, item, typeof<obj>, None)
+        | Interop.MInt -> il.Emit(OpCodes.Call, op "Int")
+        | Interop.MBoolean -> il.Emit(OpCodes.Call, op "Bool")
+        | Interop.MBytes -> il.Emit(OpCodes.Call, conversion "BytesOf")
+        // What the class of the value decides.
+        | Interop.MObject t when t = typeof<obj> -> il.Emit(OpCodes.Call, conversion "FromClr")
         | _ ->
             if clr.IsValueType then il.Emit(OpCodes.Box, clr)
-            il.Emit(OpCodes.Call, Member.method' typeof<Conversions> "FromClr")
+            else il.Emit(OpCodes.Call, conversion "Opaque")
 
     /// Emits 'Force', which makes the calls that functions left in tail position, one after another.
     member private _.EmitForce() =

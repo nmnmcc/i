@@ -35,9 +35,11 @@
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using I.Runtime;
 
 // ---- Writing ----
@@ -177,13 +179,13 @@ private struct Found
 // Looks in a message for the fields with these numbers and kinds. 'one' makes a result of what there is for each: the
 // last number, the last content, and the place of the last one, which is 0 if there is none. Where 'several' says so, it
 // also gets all numbers and all contents. Numbers can then be packed in a content.
-public static R[] Look<R>(
+public static ImmutableArray<R> Look<R>(
     Bytes message,
     long[] numbers,
     long[] kinds,
     bool[] several,
     Func<long, Bytes, long[], Bytes[], long, R> one,
-    Func<string, R[]> malformed)
+    Func<string, ImmutableArray<R>> malformed)
 {
     var fields = new Found[numbers.Length];
     try
@@ -233,7 +235,7 @@ public static R[] Look<R>(
         result[i] = one(
             field.Number, field.Content ?? Bytes.Empty, field.Numbers?.ToArray() ?? [], field.Contents?.ToArray() ?? [], field.Place);
     }
-    return result;
+    return ImmutableCollectionsMarshal.AsImmutableArray(result);
 }
 
 // ---- Moments ----

@@ -63,7 +63,7 @@ module private CSharpSource =
             match t with
             | Value t -> typeName t
             | Generic n -> n
-            | GenericArray n -> n + "[]"
+            | GenericArray n -> $"global::System.Collections.Immutable.ImmutableArray<{n}>"
         // The i functions are members of 'I', so their names cannot hide the types of .NET.
         if not imports.IsEmpty then
             line "    private static class I"
@@ -76,7 +76,8 @@ module private CSharpSource =
                 let result =
                     match i.Result with
                     | Value _ -> call
-                    | _ -> $"({written i.Result})global::I.Runtime.Conversions.ToClr({call}, typeof({written i.Result}))"
+                    | Generic n -> $"({n})global::I.Runtime.Conversions.ToClr({call}, typeof({n}))"
+                    | GenericArray n -> $"global::I.Runtime.Conversions.Shared<{n}>({call})"
                 line $"        internal static {delegateType i} iImport{n};"
                 line $"        public static {written i.Result} @{Names.pascal i.Name}{generics}({declared}) => {result};"
             line "    }"

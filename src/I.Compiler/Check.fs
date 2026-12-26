@@ -53,7 +53,7 @@ type Facts(noting: bool) =
     member val Externs = Dictionary<Expr, Interop.Method>(HashIdentity.Reference)
     /// The i functions that each 'Bind' passes to a region, converted to delegates.
     member val Binds = Dictionary<Expr, Interop.Marshal list>(HashIdentity.Reference)
-    /// The nominal type of each class that a region uses, with its fields.
+    /// The nominal type of each struct that a region uses, with its fields.
     member val Records = Dictionary<Type, Def * (Key * Reflection.FieldInfo * Interop.Marshal * Interop.Marshal) list>()
 
 type TypeEntry =
@@ -1655,11 +1655,11 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             let output = x.TypeOfShape(result, env, parameters)
             FunctionType([], [ { Input = input; Needs = noNeed; Output = output; Parameters = [] } ])
 
-    /// Records how to convert each class in a .NET type, which nominal types in scope stand for.
-    member private x.UseClasses(clr: Type, env: Env, pos: Pos) : unit =
-        if clr.IsArray then x.UseClasses(nonNull (clr.GetElementType()), env, pos)
+    /// Records how to convert each struct in a .NET type, which nominal types in scope stand for.
+    member private x.UseStructs(clr: Type, env: Env, pos: Pos) : unit =
+        if clr.IsArray then x.UseStructs(nonNull (clr.GetElementType()), env, pos)
         elif clr.IsGenericType then
-            for argument in clr.GetGenericArguments() do x.UseClasses(argument, env, pos)
+            for argument in clr.GetGenericArguments() do x.UseStructs(argument, env, pos)
         else
             match Records.tryFind clr with
             | Some record when not (facts.Records.ContainsKey clr) ->
@@ -1668,18 +1668,18 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                     match d.Body with
                     | Some(Con(_, keys, parts) as body) ->
                         if not keys.IsEmpty then x.Reads(body, pos)
-                        // A class can have a field of another class, so record it before its fields.
+                        // A struct can have a field of another, so record it before its fields.
                         facts.Records[clr] <- (d, [])
                         facts.Records[clr] <-
                             (d,
-                             // In the order of the set, which the fields of the class need not have.
+                             // In the order of the set, which the fields of the struct need not have.
                              [ for key, part in List.zip keys parts do
                                    let spelled =
                                        match key with
                                        | KLab l -> Names.pascal l
                                        | KPos n -> $"Item{n + 1}"
                                    let field = nonNull (clr.GetField spelled)
-                                   x.UseClasses(field.FieldType, env, pos)
+                                   x.UseStructs(field.FieldType, env, pos)
                                    let shape = x.ShapeOf(part, None, pos)
                                    match Interop.marshal shape field.FieldType, Interop.marshalFrom shape field.FieldType with
                                    | Some toClr, Some fromClr -> yield key, field, toClr, fromClr
@@ -1704,16 +1704,19 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let shape (t: Type) =
             match Interop.shapeOf t with
             | Some s ->
-                x.UseClasses(t, env, pos)
+                x.UseStructs(t, env, pos)
                 s
             | None -> fail "6.2" pos $"'{method'.Name}' uses the .NET type '{t.Name}', which has no i equivalent."
         let parameters = List.ofArray (method'.GetParameters())
+        let isParams (p: Reflection.ParameterInfo) =
+            p.IsDefined(typeof<ParamArrayAttribute>, false)
+            || p.IsDefined(typeof<Runtime.CompilerServices.ParamCollectionAttribute>, false)
         let isNeed (p: Reflection.ParameterInfo) = p.IsDefined(typeof<I.Runtime.NeedAttribute>, false)
         let needs, arguments = parameters |> List.partition isNeed
         if parameters <> arguments @ needs then fail "6.4" pos $"The needs of '{method'.Name}' must be its last parameters."
         let variadic =
             match List.tryLast arguments with
-            | Some last -> needs.IsEmpty && last.IsDefined(typeof<ParamArrayAttribute>, false)
+            | Some last -> needs.IsEmpty && isParams last
             | None -> false
         let arguments = [ for p in arguments -> shape p.ParameterType ]
         let result = shape method'.ReturnType
@@ -1777,7 +1780,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                       match algebra.Members t with
                       | [ FunctionType(_, [ a ]) ] -> a.Needs.Services.Length
                       | _ -> 0
-                  for clr in invoke.ReturnType :: types do x.UseClasses(clr, env, pos)
+                  for clr in invoke.ReturnType :: types do x.UseStructs(clr, env, pos)
                   let convert (find: Interop.Shape -> Type -> Interop.Marshal option) (clr: Type) =
                       match Interop.shapeOf clr |> Option.bind (fun s -> find s clr) with
                       | Some m -> m
@@ -1791,18 +1794,14 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                       ) ]
         unitType
 
-    /// The .NET signature with which a region can call a value of a type, if it can. 'recordOf' returns the class of
+    /// The .NET signature with which a region can call a value of a type, if it can. 'recordOf' returns the struct of
     /// a nominal type.
     member x.ForeignSignature(name: string, t: Ty, recordOf: Def -> Type option) : ImportedFunction option =
         let pos = { File = 0; Line = 1; Column = 1 }
-        let value (t: Ty) : Type option =
+        let rec value (t: Ty) : Type option =
             match algebra.Members t with
             | [ Con(Some d, _, _) ] when d.Name <> "#True" && d.Name <> "#False" -> recordOf d
-            | [ ArrayOf element ] ->
-                match algebra.Members element with
-                | [ Con(Some d, _, _) ] when d.Name <> "#True" && d.Name <> "#False" ->
-                    recordOf d |> Option.map (fun c -> c.MakeArrayType())
-                | _ -> Interop.clrType (x.ShapeOf(t, None, pos))
+            | [ ArrayOf element ] -> value element |> Option.filter ((<>) typeof<Void>) |> Option.map Interop.sharedArray
             | _ -> Interop.clrType (x.ShapeOf(t, None, pos))
         try
             match algebra.Members t with

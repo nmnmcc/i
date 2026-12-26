@@ -71,6 +71,11 @@ let verify (assembly: byte[]) : string list =
               | a -> a |> Array.map (fun x -> $"{x.Name}={x.Value}") |> String.concat ", "
           $"{where}: {error.Code} {error.Message} {arguments}" ]
 
+/// Checks that there are none.
+let check (assembly: byte[]) =
+    let errors = verify assembly
+    if not errors.IsEmpty then Assert.Fail(String.Join("\n", errors))
+
 /// The other tests depend on the verifier, so confirm that it detects invalid IL.
 [<Fact>]
 let ``The verifier rejects invalid IL`` () =

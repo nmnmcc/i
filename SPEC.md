@@ -1006,19 +1006,26 @@ Values that cross to .NET have these types:
 | `String` | `String` |
 | `Bool` | `Boolean` |
 | `()` as a result | `void` |
-| `Array[T]` | `T[]`, copied in both directions |
-| `Bytes` of `std/bytes` | `Byte[]`, copied in both directions |
+| `Array[T]` | `System.Collections.Immutable.ImmutableArray<T>`, or `T[]` |
+| `Bytes` of `std/bytes` | `I.Runtime.Bytes`, or `Byte[]` |
 | a .NET type (Section 6.3) | that type |
-| `Any` | `object`: a value of i crosses unchanged, and a value from .NET is converted as a value of its class is |
+| `Any` | `object`: a value of i crosses unchanged, a number, a text, a `Boolean`, bytes, and an array from .NET become those of i, and another object stays what it is |
 | a type parameter of an exported function (Section 6.4) | a type parameter of the method |
 
-Other integer types, `Single`, and generic types have no i equivalent. `Bytes` is the .NET type `I.Runtime.Bytes`
-(Section 6.3), an immutable sequence of bytes, so a signature that has it receives the value itself, without a
-copy.
+Other integer types, `Single`, and other generic types have no i equivalent.
+
+**Values do not change.** An array and a `Bytes` have two .NET types, and a signature chooses. An `ImmutableArray<T>` and an
+`I.Runtime.Bytes` cannot change either, so both sides share the value, and code that wants another one makes it, as i does. A
+`T[]` and a `Byte[]` can change, so each is a copy: the side that receives it can do with it what it likes, and the other side
+does not notice. Where i chooses the type, as for the functions that a region calls, it is the one that both share.
+
+An `ImmutableArray<T>` is the array of i itself, whatever its length, if `T` is a type parameter, or if `T` is `object` and
+the array goes to .NET. The elements of other arrays, such as those of `Array[Int]`, have a type of their own in .NET, so an
+array of either type is made when they cross.
 
 A literal type crosses to .NET as its base type, `Int - 0` as `Int`, and `Data` as `object`. .NET cannot promise a literal
 type, a difference, or `Data`, so a function with one in a parameter is not exported to regions, and a nominal type with one in
-a field has no class.
+a field has no .NET type.
 
 ### 6.3.  .NET Types
 
@@ -1056,7 +1063,7 @@ Names are respelled when they cross, so each side follows its own conventions:
 | i | C# | each word capitalized | `http_get` is `HttpGet` |
 | i | F# | each word but the first capitalized | `http_get` is `httpGet` |
 
-The public fields of the class of a nominal type are its labels, spelled as in C#. Type names are the same on both
+The public fields of the struct of a nominal type are its labels, spelled as in C#. Type names are the same on both
 sides. An exported name MUST be an i name after it is respelled. It is an error when two names that a region sees have
 the same spelling, such as `a1` and `a_1`. The argument of an `HTML` region is an i name and is not respelled.
 
@@ -1073,11 +1080,12 @@ Types correspond as follows, in addition to the table of Section 6.2:
 | i | .NET |
 |---|---|
 | a function without labels | a delegate, such as `Func` or `Action` |
-| a nominal set type without type parameters, `#T = (label = X, ...)` | a class `T` with a public field for each label, and a constructor that takes them in the order of the definition |
-| the need of a nominal type `#T` | a last parameter of the class `T`, marked `Need` |
+| a nominal set type without type parameters, `#T = (label = X, ...)` | a struct `T` with a public field for each label, and a constructor that takes them in the order of the definition |
+| the need of a nominal type `#T` | a last parameter of the struct `T`, marked `Need` |
 
-The class of a nominal type exists for a region when the type is defined above it or imported, and every field has a .NET
-type. If another module defines the type and does not export its constructor (Section 3.14), the class exists only when
+A struct is a value, so a region that sets a field of one, or writes `point with { X = 1 }` in C#, changes no other.
+The struct of a nominal type exists for a region when the type is defined above it or imported, and every field has a .NET
+type. If another module defines the type and does not export its constructor (Section 3.14), the struct exists only when
 the type has no keys. A union has no .NET type.
 
 In a region, a function with type parameters is a generic method, if each type parameter appears in the parameters or
@@ -1085,10 +1093,11 @@ the result only alone or as the element of an array. A function that needs servi
 parameter for each service, after the others. `..N` adds no parameter: a region calls such a function without
 services for `N`. A function whose type has no .NET signature cannot be called.
 
-A `params` array in the last place takes any number of positions, so `T[] Of<T>(params T[] items)` is a function
-`of : [T](..T) -> Array[T]`. A method with `Need` parameters cannot have one.
+A `params` array in the last place, of either type, takes any number of positions, so
+`ImmutableArray<T> Of<T>(params ImmutableArray<T> items)` is a function `of : [T](..T) -> Array[T]`. A method with `Need`
+parameters cannot have one.
 
-An exported function has the needs that its `Need` parameters state. They MUST come last, and each MUST be the class
+An exported function has the needs that its `Need` parameters state. They MUST come last, and each MUST be the struct
 of a nominal type, so the caller provides them as for any function.
 
 **Pure regions.** The type of an i function says what the function can do. Nobody checks this for another language, so a
@@ -1112,8 +1121,7 @@ public static long Processors() => System.Environment.ProcessorCount;
 and a call that the compiler makes (Section 7.1) therefore cannot depend on a function that is not pure.
 
 An exported method can be generic. Its type parameters are the type parameters of the function, and they MUST NOT have
-constraints. A value of such a type crosses unchanged, and so does an array of them: the method receives the array of
-i, which it MUST NOT change.
+constraints. A value of such a type crosses unchanged.
 
 A method or a delegate can return `Task`, `ValueTask`, or one of them with a result. In i its result is that of the
 task, `()` without one: a call waits for the task, and holds no thread while it does (Section 5.6). A task type has no
@@ -1124,7 +1132,7 @@ method calls what it receives with the services of its own call. In this example
 
 ```
 --- C#
-public static B[] Map<A, B>(A[] items, System.Func<A, B> change) => ...
+public static ImmutableArray<B> Map<A, B>(ImmutableArray<A> items, System.Func<A, B> change) => ...
 --- i
 // map : [A, B, N](Array[A], (A) <- (..N) -> B) <- (..N) -> Array[B]
 ```

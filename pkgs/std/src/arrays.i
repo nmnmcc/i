@@ -69,25 +69,27 @@
 --- C# pure
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Linq;
 using I.Runtime;
 using System.Threading.Tasks;
+using static System.Runtime.InteropServices.ImmutableCollectionsMarshal;
 
 // An array of the arguments, such as 'arrays.of(1, 2, 3)'. An array has no literal.
-public static T[] Of<T>(params T[] items) => items;
+public static ImmutableArray<T> Of<T>(params ImmutableArray<T> items) => items;
 
 // The number of elements.
-public static long Length<T>(T[] items) => items.Length;
+public static long Length<T>(ImmutableArray<T> items) => items.Length;
 
 // The element at an index, counting from 0. An index outside the array stops the program.
-public static T At<T>(T[] items, long index) => items[Index(items.Length, index)];
+public static T At<T>(ImmutableArray<T> items, long index) => items[Index(items.Length, index)];
 
 // An array of 'number' elements, each made from its index.
-public static async ValueTask<T[]> Init<T>(long number, Func<long, ValueTask<T>> make)
+public static async ValueTask<ImmutableArray<T>> Init<T>(long number, Func<long, ValueTask<T>> make)
 {
     var result = new T[Size(number)];
     for (var i = 0; i < result.Length; i++) result[i] = await make(i);
-    return result;
+    return AsImmutableArray(result);
 }
 
 // The integers from 'first' up to, but not including, 'last'.
@@ -99,64 +101,69 @@ public static long[] Range(long first, long last)
 }
 
 // The results of 'change' for each element, in order.
-public static async ValueTask<B[]> Map<A, B>(A[] items, Func<A, ValueTask<B>> change)
+public static async ValueTask<ImmutableArray<B>> Map<A, B>(ImmutableArray<A> items, Func<A, ValueTask<B>> change)
 {
     var result = new B[items.Length];
     for (var i = 0; i < items.Length; i++) result[i] = await change(items[i]);
-    return result;
+    return AsImmutableArray(result);
 }
 
 // The elements that satisfy 'keep', in order.
-public static async ValueTask<T[]> Filter<T>(T[] items, Func<T, ValueTask<bool>> keep)
+public static async ValueTask<ImmutableArray<T>> Filter<T>(ImmutableArray<T> items, Func<T, ValueTask<bool>> keep)
 {
     var result = new List<T>();
     foreach (var item in items)
         if (await keep(item)) result.Add(item);
-    return result.ToArray();
+    return [.. result];
 }
 
 // The arrays that 'expand' makes of each element, joined.
-public static async ValueTask<B[]> FlatMap<A, B>(A[] items, Func<A, ValueTask<B[]>> expand)
+public static async ValueTask<ImmutableArray<B>> FlatMap<A, B>(ImmutableArray<A> items, Func<A, ValueTask<ImmutableArray<B>>> expand)
 {
     var result = new List<B>();
-    foreach (var item in items) result.AddRange(await expand(item));
-    return result.ToArray();
+    foreach (var item in items) result.AddRange((await expand(item)).AsSpan());
+    return [.. result];
 }
 
 // Combines the elements from the first to the last, as in 'fold(prices, 0, (total, price) { total + price })'.
-public static async ValueTask<S> Fold<A, S>(A[] items, S state, Func<S, A, ValueTask<S>> step)
+public static async ValueTask<S> Fold<A, S>(ImmutableArray<A> items, S state, Func<S, A, ValueTask<S>> step)
 {
     foreach (var item in items) state = await step(state, item);
     return state;
 }
 
 // Every state of 'fold', from the initial one to the last.
-public static async ValueTask<S[]> Scan<A, S>(A[] items, S state, Func<S, A, ValueTask<S>> step)
+public static async ValueTask<ImmutableArray<S>> Scan<A, S>(ImmutableArray<A> items, S state, Func<S, A, ValueTask<S>> step)
 {
     var result = new S[items.Length + 1];
     result[0] = state;
     for (var i = 0; i < items.Length; i++) result[i + 1] = await step(result[i], items[i]);
-    return result;
+    return AsImmutableArray(result);
 }
 
 // Calls 'action' for each element, in order.
-public static async ValueTask Each<A>(A[] items, Func<A, ValueTask> action)
+public static async ValueTask Each<A>(ImmutableArray<A> items, Func<A, ValueTask> action)
 {
     foreach (var item in items) await action(item);
 }
 
-public static T[] Append<T>(T[] first, T[] second)
+public static ImmutableArray<T> Append<T>(ImmutableArray<T> first, ImmutableArray<T> second)
 {
     var result = new T[Size((long)first.Length + second.Length)];
     first.CopyTo(result, 0);
     second.CopyTo(result, first.Length);
-    return result;
+    return AsImmutableArray(result);
 }
 
-public static T[] Concat<T>(T[][] parts) => parts.SelectMany(part => part).ToArray();
+public static ImmutableArray<T> Concat<T>(ImmutableArray<ImmutableArray<T>> parts)
+{
+    var result = new List<T>();
+    foreach (var part in parts) result.AddRange(part.AsSpan());
+    return [.. result];
+}
 
 // Up to 'number' elements from the index 'start'. Parts outside the array are left out.
-public static T[] Slice<T>(T[] items, long start, long number)
+public static ImmutableArray<T> Slice<T>(ImmutableArray<T> items, long start, long number)
 {
     var from = (int)Math.Clamp(start, 0, items.Length);
     // What is before the first element counts.
@@ -165,39 +172,36 @@ public static T[] Slice<T>(T[] items, long start, long number)
 }
 
 // The elements after the first 'number'.
-public static T[] Skip<T>(T[] items, long number) => items[(int)Math.Clamp(number, 0, items.Length)..];
+public static ImmutableArray<T> Skip<T>(ImmutableArray<T> items, long number) => items[(int)Math.Clamp(number, 0, items.Length)..];
 
-public static T[] Reverse<T>(T[] items)
+public static ImmutableArray<T> Reverse<T>(ImmutableArray<T> items)
 {
-    var result = (T[])items.Clone();
+    var result = items.ToArray();
     Array.Reverse(result);
-    return result;
+    return AsImmutableArray(result);
 }
 
 // A copy with another value at one index. An index outside the array stops the program.
-public static T[] Set<T>(T[] items, long index, T value)
-{
-    var result = (T[])items.Clone();
-    result[Index(items.Length, index)] = value;
-    return result;
-}
+public static ImmutableArray<T> Set<T>(ImmutableArray<T> items, long index, T value) =>
+    items.SetItem(Index(items.Length, index), value);
 
 // The elements in the order that 'order' gives, which returns -1, 0, or 1. Equal elements keep their order.
-public static async ValueTask<T[]> SortWith<T>(T[] items, Func<T, T, ValueTask<long>> order)
+public static async ValueTask<ImmutableArray<T>> SortWith<T>(ImmutableArray<T> items, Func<T, T, ValueTask<long>> order)
 {
-    var sorted = (T[])items.Clone();
-    await Merge((T[])items.Clone(), sorted, 0, items.Length, order);
-    return sorted;
+    var sorted = items.ToArray();
+    await Merge(items.ToArray(), sorted, 0, items.Length, order);
+    return AsImmutableArray(sorted);
 }
 
 // The elements without repetitions, in the order in which each first appears.
-public static T[] Different<T>(T[] items)
+public static ImmutableArray<T> Different<T>(ImmutableArray<T> items)
 {
     var seen = new HashSet<object>(new Structural());
-    return items.Where(item => seen.Add(item)).ToArray();
+    return items.RemoveAll(item => !seen.Add(item));
 }
 
-public static async ValueTask<R[]> Groups<A, K, R>(A[] items, Func<A, ValueTask<K>> key, Func<K, A[], ValueTask<R>> make)
+public static async ValueTask<ImmutableArray<R>> Groups<A, K, R>(
+    ImmutableArray<A> items, Func<A, ValueTask<K>> key, Func<K, ImmutableArray<A>, ValueTask<R>> make)
 {
     var groups = new Dictionary<object, List<A>>(new Structural());
     var keys = new List<K>();
@@ -212,34 +216,35 @@ public static async ValueTask<R[]> Groups<A, K, R>(A[] items, Func<A, ValueTask<
         group.Add(item);
     }
     var made = new R[keys.Count];
-    for (var i = 0; i < made.Length; i++) made[i] = await make(keys[i], groups[keys[i]].ToArray());
-    return made;
+    for (var i = 0; i < made.Length; i++) made[i] = await make(keys[i], [.. groups[keys[i]]]);
+    return AsImmutableArray(made);
 }
 
-public static async ValueTask<R> Divide<A, R>(A[] items, Func<A, ValueTask<bool>> keep, Func<A[], A[], ValueTask<R>> make)
+public static async ValueTask<R> Divide<A, R>(
+    ImmutableArray<A> items, Func<A, ValueTask<bool>> keep, Func<ImmutableArray<A>, ImmutableArray<A>, ValueTask<R>> make)
 {
     var yes = new List<A>();
     var no = new List<A>();
     foreach (var item in items) (await keep(item) ? yes : no).Add(item);
-    return await make(yes.ToArray(), no.ToArray());
+    return await make([.. yes], [.. no]);
 }
 
 public static async ValueTask<R> Search<T, R>(
-    T[] items, Func<T, ValueTask<bool>> wanted, Func<long, ValueTask<R>> found, Func<ValueTask<R>> missing)
+    ImmutableArray<T> items, Func<T, ValueTask<bool>> wanted, Func<long, ValueTask<R>> found, Func<ValueTask<R>> missing)
 {
     for (var i = 0; i < items.Length; i++)
         if (await wanted(items[i])) return await found(i);
     return await missing();
 }
 
-public static long Sum(long[] items)
+public static long Sum(ImmutableArray<long> items)
 {
     var total = 0L;
     foreach (var item in items) total = checked(total + item);
     return total;
 }
 
-public static double SumFloat(double[] items)
+public static double SumFloat(ImmutableArray<double> items)
 {
     var total = 0.0;
     foreach (var item in items) total += item;

@@ -23,10 +23,11 @@ first = [A](a : A, _b : A) { a }
 stamp = (message : String) <- (clock : #Clock) { show(clock.now()) <> " " <> message }
 
 --- C# pure
+using System.Collections.Immutable;
 using System.Linq;
 
 public static long Quadruple(long n) => I.Twice(I.Twice(n));
-public static long Sum(long[] items) => items.Sum();
+public static long Sum(ImmutableArray<long> items) => items.Sum();
 public static void Repeat(long times, System.Action<long> body)
 {
     for (var i = 0L; i < times; i++) body(i);

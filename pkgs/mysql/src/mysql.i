@@ -22,10 +22,13 @@
 --- C# pure
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Data;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -115,9 +118,9 @@ private sealed record Statement(string Text, int[] Places)
         text.IndexOf(end, from, StringComparison.Ordinal) is var found && found < 0 ? text.Length : found + end.Length;
 
     // The statement for values that MySqlConnector writes into it, where MySQL would take "0.1" for a decimal.
-    public string With(object[] values)
+    public string With(ImmutableArray<object> values)
     {
-        if (!Array.Exists(values, value => value is double)) return Text;
+        if (!values.Any(value => value is double)) return Text;
         var result = new StringBuilder(Text);
         for (var i = values.Length - 1; i >= 0; i--)
             if (values[i] is double) result.Remove(Places[i], 1).Insert(Places[i], "(? + 0e0)");
@@ -159,7 +162,7 @@ private sealed class Connection(MySqlConnection link, bool prepares, bool undoes
 
     // A statement that comes for the second time is prepared, so that the server reads it only once. The server holds a
     // limited number of these for all of its clients.
-    private async ValueTask<MySqlCommand> Command(string text, object[] values, CancellationToken stop)
+    private async ValueTask<MySqlCommand> Command(string text, ImmutableArray<object> values, CancellationToken stop)
     {
         Expect();
         if (!known.TryGetValue(text, out var statement))
@@ -184,35 +187,37 @@ private sealed class Connection(MySqlConnection link, bool prepares, bool undoes
         _ => new MySqlParameter { Value = DBNull.Value },
     };
 
-    public async ValueTask<(string[], object[][], long, long)> Run(string text, object[] values, object nothing)
+    public async ValueTask<(string[], ImmutableArray<ImmutableArray<V>>, long, long)> Run<V>(
+        string text, ImmutableArray<object> values, object nothing)
     {
         var stop = Fiber.Cancellation;
         await using var command = await Command(text, values, stop);
         await using var reader = await command.ExecuteReaderAsync(stop);
         var (columns, types) = Columns(reader);
-        var found = new List<object[]>();
-        while (await reader.ReadAsync(stop)) found.Add(Row(reader, types, nothing));
+        var found = new List<ImmutableArray<V>>();
+        while (await reader.ReadAsync(stop)) found.Add(Row<V>(reader, types, nothing));
         while (await reader.NextResultAsync(stop)) { }
-        return (columns, found.ToArray(), Math.Max(0, reader.RecordsAffected), command.LastInsertedId);
+        return (columns, [.. found], Math.Max(0, reader.RecordsAffected), command.LastInsertedId);
     }
 
-    public async ValueTask Stream(string text, object[] values, object nothing, Func<string[], object[][], ValueTask> take)
+    public async ValueTask Stream<V>(
+        string text, ImmutableArray<object> values, object nothing, Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take)
     {
         var stop = Fiber.Cancellation;
         await using var command = await Command(text, values, stop);
         await using var reader = await command.ExecuteReaderAsync(stop);
         var (columns, types) = Columns(reader);
-        var part = new List<object[]>();
+        var part = new List<ImmutableArray<V>>();
         try
         {
             while (await reader.ReadAsync(stop))
             {
-                part.Add(Row(reader, types, nothing));
+                part.Add(Row<V>(reader, types, nothing));
                 if (part.Count < 256) continue;
-                await take(columns, part.ToArray());
+                await take(columns, [.. part]);
                 part.Clear();
             }
-            if (part.Count > 0) await take(columns, part.ToArray());
+            if (part.Count > 0) await take(columns, [.. part]);
             while (await reader.NextResultAsync(stop)) { }
         }
         finally
@@ -259,14 +264,15 @@ private sealed class Connection(MySqlConnection link, bool prepares, bool undoes
         return (columns, types);
     }
 
-    private static object[] Row(MySqlDataReader reader, string[] types, object nothing)
+    private static ImmutableArray<V> Row<V>(MySqlDataReader reader, string[] types, object nothing)
     {
         var row = new object[types.Length];
         for (var c = 0; c < row.Length; c++)
             row[c] = reader.IsDBNull(c) ? nothing
                 : types[c] == "DECIMAL" ? reader.GetMySqlDecimal(c).ToString()
                 : Value(reader.GetValue(c), types[c]);
-        return row;
+        // One cast for the row costs less than one for each cell.
+        return ImmutableCollectionsMarshal.AsImmutableArray((V[])(object)row);
     }
 
     private static object Value(object value, string type) => value switch
@@ -396,41 +402,41 @@ public static ValueTask Disconnect(object connection) => ((Connection)connection
 
 public static ValueTask<bool> Works(object connection, long idle) => ((Connection)connection).Works(idle);
 
-// 'Row' is an array of values in i, and an array of objects here. As a type parameter it reaches i without a copy.
-public static async ValueTask<R> RunOn<Row, R>(
+// 'V' is a value of i in a cell, so a row reaches i without a copy.
+public static async ValueTask<R> RunOn<V, R>(
     object connection,
     string text,
-    object[] values,
+    ImmutableArray<object> values,
     object nothing,
-    Func<string[], Row[], long, long, ValueTask<R>> done,
+    Func<string[], ImmutableArray<ImmutableArray<V>>, long, long, ValueTask<R>> done,
     Func<long, string, ValueTask<R>> failed)
 {
     var link = (Connection)connection;
-    (string[] Columns, object[][] Rows, long Changed, long Id) answer;
+    (string[] Columns, ImmutableArray<ImmutableArray<V>> Rows, long Changed, long Id) answer;
     try
     {
-        answer = await link.Run(text, values, nothing);
+        answer = await link.Run<V>(text, values, nothing);
     }
     catch (Exception e) when (Refused.Covers(e))
     {
         var refused = link.Problem(e);
         return await failed(refused.Number, refused.Message);
     }
-    return await done(answer.Columns, (Row[])(object)answer.Rows, answer.Changed, answer.Id);
+    return await done(answer.Columns, answer.Rows, answer.Changed, answer.Id);
 }
 
-public static async ValueTask StreamOn<Row>(
+public static async ValueTask StreamOn<V>(
     object connection,
     string text,
-    object[] values,
+    ImmutableArray<object> values,
     object nothing,
-    Func<string[], Row[], ValueTask> take,
+    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take,
     Func<long, string, ValueTask> failed)
 {
     var link = (Connection)connection;
     try
     {
-        await link.Stream(text, values, nothing, (columns, rows) => take(columns, (Row[])(object)rows));
+        await link.Stream(text, values, nothing, take);
     }
     catch (Exception e) when (Refused.Covers(e))
     {

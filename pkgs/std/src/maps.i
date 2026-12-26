@@ -39,18 +39,17 @@
 )
 
 --- C# pure
-using System;
+using System.Collections.Immutable;
+using System.Linq;
 using I.Runtime;
 
 // The labels of a set in ordinal order, and their values. A set of i keeps the values after those of its positions.
 public static string[] Labels(object set) => ((SetValue)set).Shape.Labels;
 
-public static T[] LabeledValues<T>(object set)
+public static ImmutableArray<T> LabeledValues<T>(object set)
 {
     var value = (SetValue)set;
-    var found = new T[value.Shape.Labels.Length];
-    for (var i = 0; i < found.Length; i++) found[i] = (T)value.Fields[value.Shape.Positions + i];
-    return found;
+    return [.. value.Fields.Skip(value.Shape.Positions).Cast<T>()];
 }
 --- i
 

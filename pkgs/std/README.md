@@ -927,11 +927,17 @@ A module reaches .NET through a region at its top, before the i definitions that
 (length, is_empty)
 
 --- C# pure
-public static long Length<T>(T[] items) => items.Length;
+using System.Collections.Immutable;
+
+public static long Length<T>(ImmutableArray<T> items) => items.Length;
 
 --- i
 is_empty = [A](items : Array[A]) -> Bool { length(items) == 0 }
 ```
+
+An `ImmutableArray<T>` is the array of i itself, so `length` takes as long for a million elements as for one. A region that
+wants an array to change takes a `T[]`, which is a copy of its own. A function that makes an array returns it without a copy
+with `ImmutableCollectionsMarshal.AsImmutableArray`, and must not change it afterwards.
 
 The word `pure` promises that the type of each function says all that it does. Without it, the functions need `#Foreign`,
 the permission that `live` of a service takes. A function of a pure region that does reach something says so itself, with

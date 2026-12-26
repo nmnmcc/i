@@ -23,10 +23,12 @@
 --- C# pure
 using System;
 using System.Collections.Generic;
+using System.Collections.Immutable;
 using System.Data;
 using System.Globalization;
 using System.IO;
 using System.Net.Sockets;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -172,7 +174,7 @@ private sealed class Connection(NpgsqlConnection link)
 
     public ValueTask Close() => link.DisposeAsync();
 
-    private NpgsqlCommand Command(string text, object[] values)
+    private NpgsqlCommand Command(string text, ImmutableArray<object> values)
     {
         if (link.State != ConnectionState.Open) throw new Refused("08003", "The connection was lost.");
         if (!known.TryGetValue(text, out var statement))
@@ -202,7 +204,8 @@ private sealed class Connection(NpgsqlConnection link)
 
     // Runs a statement. One that is prepared fails when a column that it reads has got another type since, or when the
     // server has forgotten it, and then succeeds as a new command, unless it has ended a transaction.
-    private async ValueTask<(NpgsqlCommand Command, NpgsqlDataReader Reader)> Start(string text, object[] values, CancellationToken stop)
+    private async ValueTask<(NpgsqlCommand Command, NpgsqlDataReader Reader)> Start(
+        string text, ImmutableArray<object> values, CancellationToken stop)
     {
         var command = Command(text, values);
         try
@@ -224,35 +227,37 @@ private sealed class Connection(NpgsqlConnection link)
         }
     }
 
-    public async ValueTask<(string[], object[][], long)> Run(string text, object[] values, object nothing)
+    public async ValueTask<(string[], ImmutableArray<ImmutableArray<V>>, long)> Run<V>(
+        string text, ImmutableArray<object> values, object nothing)
     {
         var stop = Fiber.Cancellation;
         await using var reader = (await Start(text, values, stop)).Reader;
         var (columns, types) = Columns(reader);
-        var found = new List<object[]>();
-        while (await reader.ReadAsync(stop)) found.Add(Row(reader, types, nothing));
+        var found = new List<ImmutableArray<V>>();
+        while (await reader.ReadAsync(stop)) found.Add(Row<V>(reader, types, nothing));
         // What a statement refuses at its end is known only then.
         while (await reader.NextResultAsync(stop)) { }
-        return (columns, found.ToArray(), Math.Max(0, reader.RecordsAffected));
+        return (columns, [.. found], Math.Max(0, reader.RecordsAffected));
     }
 
-    public async ValueTask Stream(string text, object[] values, object nothing, Func<string[], object[][], ValueTask> take)
+    public async ValueTask Stream<V>(
+        string text, ImmutableArray<object> values, object nothing, Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take)
     {
         var stop = Fiber.Cancellation;
         var (command, started) = await Start(text, values, stop);
         await using var reader = started;
         var (columns, types) = Columns(reader);
-        var part = new List<object[]>();
+        var part = new List<ImmutableArray<V>>();
         try
         {
             while (await reader.ReadAsync(stop))
             {
-                part.Add(Row(reader, types, nothing));
+                part.Add(Row<V>(reader, types, nothing));
                 if (part.Count < 256) continue;
-                await take(columns, part.ToArray());
+                await take(columns, [.. part]);
                 part.Clear();
             }
-            if (part.Count > 0) await take(columns, part.ToArray());
+            if (part.Count > 0) await take(columns, [.. part]);
             while (await reader.NextResultAsync(stop)) { }
         }
         finally
@@ -299,11 +304,12 @@ private sealed class Connection(NpgsqlConnection link)
         return (columns, types);
     }
 
-    private static object[] Row(NpgsqlDataReader reader, uint[] types, object nothing)
+    private static ImmutableArray<V> Row<V>(NpgsqlDataReader reader, uint[] types, object nothing)
     {
         var row = new object[types.Length];
         for (var c = 0; c < row.Length; c++) row[c] = reader.IsDBNull(c) ? nothing : Value(reader.GetString(c), types[c]);
-        return row;
+        // One cast for the row costs less than one for each cell.
+        return ImmutableCollectionsMarshal.AsImmutableArray((V[])(object)row);
     }
 
     // The numbers are those of the types in 'pg_type', which never change.
@@ -423,39 +429,39 @@ public static ValueTask Disconnect(object connection) => ((Connection)connection
 
 public static ValueTask<bool> Works(object connection, long idle) => ((Connection)connection).Works(idle);
 
-// 'Row' is an array of values in i, and an array of objects here. As a type parameter it reaches i without a copy.
-public static async ValueTask<R> RunOn<Row, R>(
+// 'V' is a value of i in a cell, so a row reaches i without a copy.
+public static async ValueTask<R> RunOn<V, R>(
     object connection,
     string text,
-    object[] values,
+    ImmutableArray<object> values,
     object nothing,
-    Func<string[], Row[], long, ValueTask<R>> done,
+    Func<string[], ImmutableArray<ImmutableArray<V>>, long, ValueTask<R>> done,
     Func<string, string, ValueTask<R>> failed)
 {
-    (string[] Columns, object[][] Rows, long Changed) answer;
+    (string[] Columns, ImmutableArray<ImmutableArray<V>> Rows, long Changed) answer;
     try
     {
-        answer = await ((Connection)connection).Run(text, values, nothing);
+        answer = await ((Connection)connection).Run<V>(text, values, nothing);
     }
     catch (Exception e) when (Refused.Covers(e))
     {
         var refused = Refused.Of(e);
         return await failed(refused.State, refused.Message);
     }
-    return await done(answer.Columns, (Row[])(object)answer.Rows, answer.Changed);
+    return await done(answer.Columns, answer.Rows, answer.Changed);
 }
 
-public static async ValueTask StreamOn<Row>(
+public static async ValueTask StreamOn<V>(
     object connection,
     string text,
-    object[] values,
+    ImmutableArray<object> values,
     object nothing,
-    Func<string[], Row[], ValueTask> take,
+    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take,
     Func<string, string, ValueTask> failed)
 {
     try
     {
-        await ((Connection)connection).Stream(text, values, nothing, (columns, rows) => take(columns, (Row[])(object)rows));
+        await ((Connection)connection).Stream(text, values, nothing, take);
     }
     catch (Exception e) when (Refused.Covers(e))
     {

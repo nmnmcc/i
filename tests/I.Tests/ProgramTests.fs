@@ -45,7 +45,7 @@ let ``A release build produces the expected output`` (program: string) =
     Support.register ()
     let sources, references = load program
     let image = Compiler.compile Compiler.Release Verifier.AssemblyName [] sources
-    Assert.Empty(Verifier.verify image)
+    Verifier.check image
     let code, output, errors = Support.runBeside references image
     let actual = output + errors + (if code = 0 then "" else $"exit {code}\n")
     Assert.Equal(File.ReadAllText(expected program), actual)
