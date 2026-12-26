@@ -244,11 +244,14 @@ type Services(constructorId: int, value: obj, next: Services) =
         if isNull s then raise (ProgramStoppedException "A required service is missing.")
         s.Value
 
+    /// Adds a service.
+    static member Add(services: Services, service: obj) : Services =
+        Services((service :?> SetValue).Shape.ConstructorId, service, services)
+
     /// Adds each element of a set as a service.
     static member Provide(services: Services, given: SetValue) : Services =
         let mutable result = services
-        for field in given.Fields do
-            result <- Services((field :?> SetValue).Shape.ConstructorId, field, result)
+        for field in given.Fields do result <- Services.Add(result, field)
         result
 
 module private Arguments =

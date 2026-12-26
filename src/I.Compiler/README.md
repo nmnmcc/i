@@ -265,7 +265,7 @@ every value is an `object` (see the [runtime](../I.Runtime/README.md)).
 | a tail call of a definition to itself | assignments to the parameters and a jump, so it is a loop |
 | another call in tail position | a direct call, or a call that is left to the caller; see below |
 | a call of a constructor | the set, allocated in place |
-| `e <- s` | a new services list, used while emitting `e` |
+| `e <- (a, b)` | a new services list with `a` and `b` in front, used while emitting `e`; no set is made |
 
 The second row matters most: it is how i spells `if` and `match`, so it must cost nothing extra.
 

@@ -936,9 +936,19 @@ type private Emitter
             finish ()
         | Give(body, services) ->
             load ctx ctx.Services
-            value services
-            castSet il
-            il.Emit(OpCodes.Call, Member.method' typeof<Services> "Provide")
+            match services with
+            // The services that are written one by one need no set.
+            | Expr(_, Set items) when items |> List.forall (function Elem _ -> true | _ -> false) ->
+                for item in items do
+                    match item with
+                    | Elem service ->
+                        value service
+                        il.Emit(OpCodes.Call, Member.method' typeof<Services> "Add")
+                    | _ -> failwith "Not an element."
+            | _ ->
+                value services
+                castSet il
+                il.Emit(OpCodes.Call, Member.method' typeof<Services> "Provide")
             let provided = store ctx typeof<Services>
             x.Emit({ ctx with Services = provided }, tail, body)
         | Block(statements, last) ->
@@ -1710,9 +1720,9 @@ type private Emitter
             else newSet inner (shape None [ for i in 0 .. arguments - 1 -> KPos i ]) arguments argument
             body.Emit OpCodes.Ldarg_0
             body.Emit(OpCodes.Ldfld, captured)
-            if needs > 0 then
-                newSet inner (shape None [ for i in 0 .. needs - 1 -> KPos i ]) needs (fun i -> argument (arguments + i))
-                body.Emit(OpCodes.Call, Member.method' typeof<Services> "Provide")
+            for i in arguments .. types.Length - 1 do
+                argument i
+                body.Emit(OpCodes.Call, Member.method' typeof<Services> "Add")
             let apply = Member.method' typeof<Function> (if direct then applies[arguments] else "Invoke")
             body.Emit(OpCodes.Callvirt, apply)
             match result, pinned with
