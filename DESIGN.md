@@ -69,6 +69,12 @@ only one, so that a procedure that gets a second error does not change how the f
 tag, and problem details of RFC 9457 a type, for the same reason. Decided against: writing a single error as its data,
 which a second one would change, and tagging every nominal value, which most data does not need.
 
+**A failure of a task that nothing waits for is written to standard error** when it happens, as Racket prints the error of
+any thread. A program that waits for a task only after it has failed sees the line although it handles the failure: a
+task that is to fail without a word catches its failures itself. Decided against: the debug log of Effect and ZIO, which
+hides the line until somebody looks for it; reporting when the scope ends, which a server reaches only when it stops; and
+reporting when the garbage collector finds the handle, which an idle program may never do.
+
 **Waiting and computing have no syntax.** The compiler finds the functions that can wait. One that waits holds no thread,
 one that computes does not stop others, and a task ends with the scope that started it. A cancelled computation stops at
 the next call of a function that can call itself, and the loops of `std` check as well. Decided against: two kinds of

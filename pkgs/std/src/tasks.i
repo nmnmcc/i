@@ -15,6 +15,7 @@
 (
 	std/arrays,
 	(#Clock) = std/clock,
+	(show) = std/core,
 	(catch, raise) = std/failures,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
@@ -140,11 +141,14 @@ public static async ValueTask<T> Fastest<T>(long count, bool result, Func<long, 
     return winner;
 }
 
-// Starts a task that 'adopt' gives to a scope. The functions wait for its result, and cancel it.
+// Starts a task that 'adopt' gives to a scope. The functions wait for its result, and cancel it. A failure that nothing
+// waits for when it happens is reported, or nobody would ever hear of it; 'failure' says it, and is empty otherwise.
 public static (Func<ValueTask<T>>, Func<ValueTask>) Launch<T>(
-    Func<ValueTask<T>> body, Func<ValueTask<T>> cancelled, Func<Action, Func<ValueTask>, Action<bool>> adopt)
+    Func<ValueTask<T>> body, Func<ValueTask<T>> cancelled, Func<T, ValueTask<string>> failure,
+    Func<Action, Func<ValueTask>, Action<bool>> adopt)
 {
     T result = default;
+    var awaited = false;
     Action<bool> ended = null;
     var home = Bubble.Current;
     var fiber = new Fiber(async () =>
@@ -153,6 +157,8 @@ public static (Func<ValueTask<T>>, Func<ValueTask>) Launch<T>(
         {
             Fiber.Current.ThrowIfCancelled();
             result = await body();
+            if (!Volatile.Read(ref awaited) && await failure(result) is { Length: > 0 } found)
+                Console.Error.WriteLine($"A task failed, and nothing was waiting for it: {found}");
         }
         catch (Exception e)
         {
@@ -178,6 +184,7 @@ public static (Func<ValueTask<T>>, Func<ValueTask>) Launch<T>(
     return (
         async () =>
         {
+            Volatile.Write(ref awaited, true);
             await End(Fiber.Cancellation);
             return fiber.Ended.IsCanceled ? await cancelled() : result;
         },
@@ -251,9 +258,17 @@ Exit = [A, E] #Ok[A] | #Error[E] | #Cancelled
 //         download()
 //     })
 //
-// A failure is kept for those who wait for the task.
+// A failure is kept for those who wait for the task. If none waits when it happens, it is also written to standard error;
+// a task that is to fail without a word catches its failures itself.
 start = [A, E, N](body : () <- (..N, #Fail[E]) -> A) <- (scope : #Scope) -> #Task[A, E] {
-	(await, cancel) = launch(() -> Exit[A, E] { catch(body) }, () -> Exit[A, E] { #Cancelled() }, scope.adopt)
+	(await, cancel) = launch(
+		() -> Exit[A, E] { catch(body) },
+		() -> Exit[A, E] { #Cancelled() },
+		(exit : Exit[A, E]) -> String {
+			exit |> (#Error(error)) { show(error) } & (_) { "" }
+		},
+		scope.adopt,
+	)
 	#Task(
 		await = await,
 		join = () <- (_ : #Fail[E]) -> A {

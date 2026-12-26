@@ -138,6 +138,35 @@ main = () {
     finally
         directory.Delete true
 
+/// A failure of a task goes to whoever waits for it, and is written to standard error if nobody does when it happens.
+[<Fact>]
+let ``A failure that nothing waits for is reported`` () =
+    let program =
+        """
+failing = (name : String) {
+	() {
+		time.sleep(time.milliseconds(10))
+		raise(name)
+	}
+}
+
+main = () {
+	scopes.run(() {
+		_ = tasks.start(failing("nobody waits"))
+		awaited = tasks.start(failing("somebody waits"))
+		print(show(awaited.await()))
+		cancelled = tasks.start(failing("cancelled first"))
+		cancelled.cancel()
+		time.sleep(time.milliseconds(100))
+	})
+}
+"""
+    let source = Project.script "unawaited.i" program
+    let code, output, errors = Support.run (Support.compileValid [] [ source ])
+    Assert.Equal(0, code)
+    Assert.Equal("#Error(\"somebody waits\")\n", output)
+    Assert.Equal("A task failed, and nothing was waiting for it: \"nobody waits\"\n", errors)
+
 /// Writers take turns, so that none of them starves while later ones go first, and readers do not wait for them.
 [<Fact>]
 let ``The writers of a database file write in the order in which they come`` () =

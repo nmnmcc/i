@@ -938,7 +938,8 @@ acquire : [A, N, M](() <- (..N) -> A, (A) <- (..M, #Fail[Never]) -> ()) <- (..N,
 - A task that computes MUST NOT keep other tasks from running.
 - A task MUST NOT run longer than the call that started it. `start(body)` instead starts a task that MUST NOT run longer
   than the scope of the caller (Section 5.5): the scope cancels it and waits for it, in the same order in which it calls
-  what was deferred. The result of `start` tells how the task has ended, and can cancel it.
+  what was deferred. The result of `start` tells how the task has ended, and can cancel it. A failure of the task for
+  which nothing waits when it happens MUST also be written to standard error.
 - A task can be cancelled, when another one has failed or its result is not wanted. It then ends as if by a failure that
   no i code can catch: where it waits, and otherwise where a function that can come to call itself, or a loop of the
   standard library, next calls a function.
