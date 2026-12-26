@@ -77,9 +77,6 @@ and a program that leans on the types.
 
 Each entry is removed when a test holds it.
 
-- Some errors mislead: a wrong key in a constructor pattern, two types with one name
-  (`'length' must be #Duration, but it is #Duration`), a suggestion that leads to another error, a union that a region
-  cannot name, and a type without values that is reported as an unreachable branch.
 - `@schema.of` writes `time.#Instant` as an object, not as a text of ISO 8601.
 - A second error of a procedure changes how the first is written on the wire.
 - The failure of a task that nothing joins is lost without a word.

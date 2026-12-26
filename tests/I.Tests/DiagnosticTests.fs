@@ -10,12 +10,19 @@ open I.Compiler
 /// Code with '^' before the place of its only error.
 let private calls : (string * string) list =
     [ "print(^1)", "'text' must be String, but it is 1."
+      // The service of the users of the module comes first, not that of its drivers.
+      "sql^.script(\"create table t (n integer)\")",
+      "The module 'sql' does not export 'script'. It is a function of '#Sql' and of '#Connection': a function that uses it names the service, as in '<- (sql : #Sql)'."
       "print(^{ (1) })", "'text' must be String, but it is (1). Note that '( )' makes a set; group with '{ }'."
       "print^()", "The argument is (), but the function is (text : String) <- (#Console) -> (). 'text' has no argument."
       "time.#Duration^(1)",
       "The argument is (1), but the function is (milliseconds = Int) -> #Duration. The parameter 'milliseconds' has a label, so write 'milliseconds = ...'."
       "time.seconds(1) |> (^time.#Duration(n)) { n }",
-      "The set of '#Duration' is #Duration, which does not match the shape of the pattern. The member 'milliseconds' has a label, so write 'milliseconds' or 'milliseconds = ...'."
+      "The member 'milliseconds' of '#Duration' has a label, so write 'milliseconds' or 'milliseconds = ...'."
+      "time.seconds(1) |> (time.#Duration(millis = ^n)) { n }",
+      "'#Duration' has no member 'millis'. It has 'milliseconds'."
+      "time.seconds(1) |> (^time.#Duration()) { 1 }",
+      "The pattern leaves out 'milliseconds' of '#Duration'. Write '..' for what it does not look at."
       // The property adds 'String' to what its function can raise, which has it already.
       "http.fixed(^(_) { testing.property(schema.int, (_) { raise(\"\" <> \"\") }); http.text(\"\") }, () { () })",
       "'handler' needs #Fail[String], but it is called with #Fail[#Response]. Handle the other failures in the function, such as with 'catch'."
@@ -46,3 +53,24 @@ let ``A call names the argument that is wrong`` (code: string, message: string) 
     Assert.Equal(message, Modules.display error.Message)
     let place = error.Pos.Value
     Assert.Equal((2, 6 + code.IndexOf '^'), (place.Line, place.Column))
+
+/// Programs with one error.
+let private programs : (string * string) list =
+    [ "#Duration = (seconds = Int)\n\nwait = (length : #Duration) { length.seconds }\n\nmain = () {\n\t_ = wait(time.seconds(1))\n\t()\n}\n",
+      "'length' must be #Duration, but it is time.#Duration."
+      // The union has a name, but one of its cases has no .NET type.
+      "#Leaf = ()\n#Node = [A](value = A & Data)\nTree = [A] #Leaf | #Node[A]\nkeep = [A](t : Tree[A]) -> Tree[A] { t }\n--- csharp pure\npublic static long One() { I.Keep<long>(new Leaf()); return 1; }\n--- i\nmain = () { print(show(one())) }\n",
+      "A region cannot use 'keep', because its type has Tree[A], which has no .NET type: one of its cases, #Node[A & Data], has no .NET type: the type of 'value', A & Data, has no .NET type."
+      // The pattern is of a type that has no values, which the message says why.
+      "#End = ()\n#Cell = (value = Int, next = #Cell)\nfirst = (list : #Cell | #End) { list |> (#Cell(value = v, next = _)) { v } & (#End()) { 0 } }\nmain = () { print(show(first(#End()))) }\n",
+      "This branch is unreachable. '#Cell' has no values: its 'next' is #Cell, which has none." ]
+
+let wrong = TheoryData<string, string>()
+for source, message in programs do
+    wrong.Add(source, message)
+
+[<Theory; MemberData(nameof wrong)>]
+let ``An error says what is wrong`` (source: string, message: string) =
+    Support.register ()
+    let errors = Compiler.onLargeStack (fun () -> (Compiler.Session([], [], false).Analyze [ Project.script "main.i" source ]).Errors)
+    Assert.Equal(message, Modules.display (Assert.Single errors).Message)

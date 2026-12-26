@@ -65,6 +65,19 @@ type Signatures(algebra: Algebra, file: int, types: (string * Def) list, own: Ty
         | Some d -> typesOf d.Body |> List.collect mentioned
         | None -> []
 
+    /// Why a type has no .NET type, where its definition has said so, which the reason of a type that uses it goes on with.
+    let becauseOf (t: Ty) : string =
+        let definition =
+            match t with
+            | App(d, _) -> Some d
+            | _ ->
+                match algebra.Members t with
+                | [ Con(Some d, _, _) ] -> Some d
+                | members -> unions |> List.tryFind (fun d -> (algebra.Named(d, Union members)).IsSome)
+        match definition with
+        | Some d when reasons.ContainsKey d.Name -> $": {reasons[d.Name]}"
+        | _ -> ""
+
     /// The .NET type of the values of a type. 'parameters' are those of the definition in which it stands.
     let rec value (direction: Direction) (parameters: Var list) (t: Ty) : ClrType option =
         let members = membersOf direction t
@@ -176,7 +189,7 @@ type Signatures(algebra: Algebra, file: int, types: (string * Def) list, own: Ty
         let all (parts: (string * Ty) list) =
             let types = [ for told, part in parts -> told, part, value Both d.Params part ]
             match types |> List.tryFind (fun (_, _, t) -> t.IsNone) with
-            | Some(told, part, _) -> refuse $"{told}{algebra.Show part}, has no .NET type"
+            | Some(told, part, _) -> refuse $"{told}{algebra.Show part}, has no .NET type{becauseOf part}"
             | None -> Some [ for _, _, t in types -> t.Value ]
         match d.Body with
         // The keys that another module does not show have no place in a region [3.14].
@@ -273,9 +286,9 @@ type Signatures(algebra: Algebra, file: int, types: (string * Def) list, own: Ty
                     [ for t in parts @ List.map snd a.Needs.Services -> t, foreignType value ToI t ]
                 let returned = foreignType result FromI a.Output
                 match received @ [ a.Output, returned ] |> List.tryFind (snd >> Option.isNone) with
-                | Some(t, _) when (algebra.Members t).Length > 1 ->
+                | Some(t, _) when (algebra.Members t).Length > 1 && becauseOf t = "" ->
                     refuse $"its type has the union {algebra.Show t}, which has no name that the region can see"
-                | Some(t, _) -> refuse $"its type has {algebra.Show t}, which has no .NET type"
+                | Some(t, _) -> refuse $"its type has {algebra.Show t}, which has no .NET type{becauseOf t}"
                 | None ->
                     Some
                         { Name = name

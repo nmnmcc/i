@@ -25,8 +25,33 @@ let beside (internal': string) (name: string) : string =
     | -1 -> name
     | i -> name + internal'.Substring i
 
-/// Removes the paths of modules from a name or a message.
-let display (text: string) = Regex.Replace(text, @"(?<=\w)~[a-z][\w/]*", "")
+/// Removes the paths of modules from a name or a message. Where it has types of the same name from two modules, such as
+/// '#Duration' of the program and that of 'std/time', each of a module is written as an import would name it, such as
+/// 'time.#Duration', so that they can be told apart.
+let display (text: string) =
+    if not (text.Contains '~') then text
+    else
+        let typeName = @"(?<![\w#])(#?[A-Z]\w*)(?:~([a-z][\w/]*))?"
+        let ambiguous =
+            Regex.Matches(text, typeName)
+            |> Seq.groupBy (fun m -> m.Groups[1].Value)
+            |> Seq.choose (fun (name, found) ->
+                let paths = found |> Seq.map (fun m -> m.Groups[2].Value) |> Seq.distinct |> Seq.toList
+                if paths.Length > 1 then Some(name, paths) else None)
+            |> Map.ofSeq
+        let last (path: string) = path.Substring(path.LastIndexOf '/' + 1)
+        let qualified =
+            Regex.Replace(
+                text,
+                typeName,
+                fun (m: Match) ->
+                    let name, path = m.Groups[1].Value, m.Groups[2].Value
+                    match ambiguous.TryFind name with
+                    | Some paths when path <> "" ->
+                        let short = paths |> List.filter (fun p -> p <> "" && last p = last path) |> List.length = 1
+                        $"{(if short then last path else path)}.{name}"
+                    | _ -> m.Value)
+        Regex.Replace(qualified, @"(?<=\w)~[a-z][\w/]*", "")
 
 /// The function that says how 'show' writes the values of nominal types of its module [5.8].
 let sourceFunction = "to_source"
@@ -47,7 +72,7 @@ type Surface =
       Values: Map<string, string>
       Types: Map<string, string>
       /// The functions that values of the nominal types have, each with the name of the type.
-      Functions: Map<string, string>
+      Functions: Map<string, string list>
       /// Whether the module can fail to show a name only because it has an error, which is reported there.
       Excuses: string -> bool }
 
@@ -83,8 +108,11 @@ let private member' (scope: Scope) pos (alias: string) (name: string) (table: Su
             if not (surface.Excuses name) then
                 let hint =
                     match surface.Functions.TryFind name with
-                    | Some service ->
-                        $" It is a function of '{service}': a function that uses it names this service, as in '<- ({alias} : {service})'."
+                    | Some services ->
+                        // The first is that of the module's users, such as '#Sql' rather than the '#Connection' of its
+                        // drivers, because it is declared first.
+                        let listed = services |> List.map (fun service -> $"'{service}'") |> String.concat " and of "
+                        $" It is a function of {listed}: a function that uses it names the service, as in '<- ({alias} : {services.Head})'."
                     | None -> ""
                 scope.Faults.Report("3.14", pos, $"The module '{alias}' does not export '{name}'.{hint}")
             Broken
@@ -545,14 +573,17 @@ let link
           Values = Map [ for pair in shown do match pair.Value with Some value, _ -> yield pair.Key, value | _ -> () ]
           Types = Map [ for pair in shown do match pair.Value with _, Some type' -> yield pair.Key, type' | _ -> () ]
           Functions =
-            Map [ for s in written do
-                      match s with
-                      | TypeDef(_, name, _, TypeX(_, TSet(items, _))) when Ast.isNominal name && exported.Contains name ->
-                          for item in items do
-                              match item with
-                              | KLab label, TypeX(_, (TFn _ | TGeneric _)) -> yield label, name
-                              | _ -> ()
-                      | _ -> () ]
+            [ for s in written do
+                  match s with
+                  | TypeDef(_, name, _, TypeX(_, TSet(items, _))) when Ast.isNominal name && exported.Contains name ->
+                      for item in items do
+                          match item with
+                          | KLab label, TypeX(_, (TFn _ | TGeneric _)) -> yield label, name
+                          | _ -> ()
+                  | _ -> () ]
+            |> List.groupBy fst
+            |> List.map (fun (label, found) -> label, List.map snd found)
+            |> Map.ofList
           Excuses = fun name -> excuses name || exported.Contains name && not (shown.ContainsKey name) }
       Values = final.Values
       Types = final.Types

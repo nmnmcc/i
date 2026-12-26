@@ -142,6 +142,36 @@ type private Row =
 /// The type of a branch body and what it requires.
 type private Outcome = Ty * Need
 
+/// Where and why the keys of a pattern do not take those of the set of a constructed type.
+let private misfit (constructor: string) (expected: Key list) (names: Parameter list) (subs: (Key * Pat) list) (others: Others<Pat>) =
+    let listed (items: string list) =
+        match List.rev items with
+        | [] -> "nothing"
+        | [ one ] -> one
+        | last :: before -> String.concat ", " (List.rev before) + " and " + last
+    let positions = expected |> List.filter (function KPos _ -> true | KLab _ -> false) |> List.length
+    let labels = [ for key in expected do match key with KLab label -> yield label | KPos _ -> () ]
+    let members =
+        [ if positions > 0 then yield (if positions = 1 then "a value without a label" else $"{positions} values without labels")
+          for label in labels -> $"'{label}'" ]
+    let written = subs |> List.filter (fst >> function KPos _ -> true | KLab _ -> false) |> List.length
+    // The labels that the pattern takes, also by a name at a position.
+    let taken =
+        [ for key, _ in subs do match key with KLab label -> yield label | KPos _ -> ()
+          for name in names do yield! Option.toList name.Name ]
+    let left = labels |> List.filter (fun label -> not (List.contains label taken))
+    match subs |> List.tryFind (function KLab label, _ -> not (List.contains label labels) | _ -> false) with
+    | Some(KLab label, q) -> Some q.Pos, $"'{constructor}' has no member '{label}'. It has {listed members}."
+    | _ when positions = 0 && written > 0 && not left.IsEmpty ->
+        // A pattern by position, where only members with labels are left.
+        let label = left.Head
+        None, $"The member '{label}' of '{constructor}' has a label, so write '{label}' or '{label} = ...'."
+    | _ when written > positions && others.Positions.IsNone -> None, $"The pattern has more values than '{constructor}', which has {listed members}."
+    | _ ->
+        let missing = [ for label in left -> $"'{label}'" ]
+        let what = if missing.IsEmpty then "values" else listed missing
+        None, $"The pattern leaves out {what} of '{constructor}'. Write '..' for what it does not look at."
+
 type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
     // While inference repeats, only the final pass reports unreachable branches [4.11].
     let mutable final = true
@@ -428,9 +458,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                     | PSet _ -> fail "4.8" p $"A value of '{name}' has fixed keys, so '..' cannot bind a name."
                     | _ -> failwith "A constructor pattern has no set pattern."
                 let keys = subs |> List.map fst |> List.sort
-                let expected, body =
+                let expected =
                     match definition.Body with
-                    | Some(Con(_, ks, _) as body) -> ks, body
+                    | Some(Con(_, ks, _)) -> ks
                     | _ -> failwith "A constructed type has no set."
                 // A name at a position of the pattern also takes the label of that name [3.8].
                 let names =
@@ -439,15 +469,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                           | KPos _, Some name -> yield { Key = key; Name = Some name; Optional = false }
                           | _ -> () ]
                 if (arrange names keys { Any = others.Any; Positions = None; Labels = None } expected).IsNone then
-                    // A pattern by position, where only members with labels are left.
-                    let taken = keys @ [ for name in names do yield! Option.toList (Option.map KLab name.Name) ]
-                    let left = expected |> List.tryPick (function KLab label when not (List.contains (KLab label) taken) -> Some label | _ -> None)
-                    let advice =
-                        match left with
-                        | Some label when keys |> List.exists (function KPos _ -> true | KLab _ -> false) ->
-                            $" The member '{label}' has a label, so write '{label}' or '{label} = ...'."
-                        | _ -> ""
-                    fail "4.8" p $"The set of '{name}' is {show body}, which does not match the shape of the pattern.{advice}"
+                    let at, message = misfit name expected names subs others
+                    fail "4.8" (defaultArg at p) message
                 if subs |> List.exists (fun (_, q) -> q.Default.IsSome) then
                     fail "4.16" p "A constructed value has every key, so its pattern has no defaults."
                 Fields(Some definition, subs, others)
@@ -463,6 +486,22 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let pattern = { Pos = p; Source = source; Shape = shape; Default = None; Parameters = parameters }
         facts.Patterns[source] <- pattern
         pattern
+
+    /// Says, after the message of an unreachable branch, that the constructed type of its pattern has no values.
+    member private x.Valueless(p: Pat) : string =
+        match p.Shape with
+        | Fields(Some d, _, _) when algebra.IsEmpty(TypeConstructors.applied d) ->
+            match d.Body with
+            | Some(Con(_, keys, parts)) ->
+                match List.zip keys parts |> List.tryFind (snd >> algebra.IsEmpty) with
+                | Some(key, part) ->
+                    let name = match key with KLab label -> $"'{label}'" | KPos i -> $"value {i + 1}"
+                    $" '{d.Name}' has no values: its {name} is {show part}, which has none."
+                | None -> $" '{d.Name}' has no values."
+            | _ -> ""
+        // The head of a branch is the set of its arguments.
+        | Fields(_, subs, _) -> subs |> List.map (snd >> x.Valueless) |> List.tryFind ((<>) "") |> Option.defaultValue ""
+        | _ -> ""
 
     /// The name that a set can use for the position of a pattern.
     member private _.NameOf(p: Pat) : string option =
@@ -864,7 +903,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 x.Bind(p, rest, bindings)
             elif reached.IsNone then
                 if final && not (algebra.IsEmpty input) then
-                    faults.Report("4.7", p.Pos, $"This branch is unreachable.{x.ArgumentGrouping input}")
+                    faults.Report("4.7", p.Pos, $"This branch is unreachable.{x.Valueless p}{x.ArgumentGrouping input}")
                 x.Bind(p, never, bindings)
             if isReached || reached.IsNone then
                 let t, m = x.Body(branch, bindings, env, hint)
@@ -910,7 +949,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             // An earlier branch takes a set by its own defaults.
             let earlier = [ for q, _, c in result -> algebra.InputFor(x.Signature(q, c), t) ]
             if final && algebra.Fits(t, Union earlier) then
-                faults.Report("4.7", p.Pos, "This branch is unreachable.")
+                faults.Report("4.7", p.Pos, $"This branch is unreachable.{x.Valueless p}")
             result.Add((p, t, certain))
         if result |> Seq.forall (fun (_, t, c) -> algebra.IsEmpty c && not (algebra.IsEmpty t)) then
             fail "4.7" branches.Head.BPos "No input is certain to be handled."
