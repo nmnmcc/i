@@ -76,7 +76,10 @@ let ``Every name is offered after its first letter`` () =
                   // The labels of a set that somebody writes are new names, unless a function or a type has them.
                   let isNew =
                       match o.Symbol with
-                      | Index.Unknown _ -> (token view.Unit o.Pos -1 |> Option.map (fun (_, t) -> t.Text)) <> Some "."
+                      // Nor does a template know the keys of what it inserts, as in '{ ~column }.schema' [7.2].
+                      | Index.Unknown _ ->
+                          (token view.Unit o.Pos -1 |> Option.map (fun (_, t) -> t.Text)) <> Some "."
+                          || view.Unit.Parsed.Source.Text.Contains '`'
                       | Index.Label _ -> (try renamed view (at o 0) |> ignore; false with Refused message -> message.Contains "takes every label")
                       | _ -> false
                   if not o.Defines && not isNew && not (o.Text.Contains '.') then

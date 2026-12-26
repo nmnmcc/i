@@ -3,7 +3,7 @@
 
 (
 	std/arrays,
-	(compare) = std/core,
+	(compare, show) = std/core,
 	std/maps,
 	(#None, #Some) = std/options,
 	std/random,
@@ -24,6 +24,7 @@
 	every_order_of_changes_makes_the_same_map,
 	a_large_map_has_every_key,
 	a_map_is_like_pairs,
+	a_map_is_shown_as_its_source,
 )
 
 ages = maps.of_array(arrays.of(("bo", 7), ("al", 9), ("cy", 5)))
@@ -122,4 +123,11 @@ a_map_is_like_pairs = () {
 		testing.equal((maps.get(without, key), maps.contains_key(without, key)), (#None(), #False()))
 		testing.equal(maps.insert(without, key, 7), maps.insert(map, key, 7))
 	})
+}
+
+a_map_is_shown_as_its_source = () {
+	source = "maps.of_array(arrays.of((\"al\", 9), (\"bo\", 7), (\"cy\", 5)))"
+	testing.equal(show(ages), source)
+	testing.equal(show(maps.of(nested = ages)), "maps.of_array(arrays.of((\"nested\", " <> source <> ")))")
+	testing.equal(show(sets.of_array(maps.keys(ages))), "sets.of_array(arrays.of(\"al\", \"bo\", \"cy\"))")
 }

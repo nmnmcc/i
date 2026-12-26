@@ -9,7 +9,7 @@
 
 (
 	std/arrays,
-	(compare, hash) = std/core,
+	(compare, hash, show) = std/core,
 	std/coroutines,
 	(#None, #Some, Option) = std/options,
 )
@@ -113,6 +113,9 @@ of_array = [K, V](pairs : Array[(K & Data, V)]) -> #Map[K, V] {
 to_array = [K, V](map : #Map[K, V]) -> Array[(K & Data, V)] {
 	coroutines.collect((emit : ((K & Data, V)) -> ()) { walk(map.root, emit) })
 }
+
+// What 'show' writes for a map, such as 'maps.of_array(arrays.of(("a", 1), ("b", 2)))'.
+to_source = [K, V](map : #Map[K, V]) -> String { "maps.of_array(" <> show(to_array(map)) <> ")" }
 
 // The keys in order.
 keys = [K, V](map : #Map[K, V]) -> Array[K & Data] {

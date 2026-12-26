@@ -961,6 +961,25 @@ in the order of the modules by their paths, and of the exports in each.
   to `#Console` and `#Log` is shown if it fails.
 - `real(body)` calls `body` with the services that `main` receives.
 
+### 5.8.  Values as Source
+
+`show` of `std/core` writes a value as **source**: an expression that has this value in a module that can use the names in
+it. It writes a number, a string, and a set as Section 3 does, a constructed value as a call of its constructor, an array
+as a call of `arrays.of`, and infinity and what is not a number by the names that they have in `std/math`. Functions and
+.NET objects have no source, so the text for them says only what they are.
+
+A module can say what the source of its nominal types is, with a function named `to_source` at its top level:
+
+```
+#Celsius = (degrees = Float)
+to_source = (heat : #Celsius) -> String { "temperatures.celsius(" <> show(heat.degrees) <> ")" }
+```
+
+The function MUST take one value of a nominal type that the module defines at its top level, or of several such types,
+MUST take every value of each, MUST return a `String`, and MUST NOT need a service. `show` then writes what it returns for
+these values, wherever they are in another value. Without it, the source of a type whose constructor the module does not
+export (Section 3.14) has a meaning only in the module itself.
+
 ## 6.  Interoperation with .NET
 
 ### 6.1.  Access to .NET

@@ -1597,6 +1597,25 @@ type private Emitter
             x.Define(ctx, shell)
             x.Instantiate(ctx, shell)
             save ctx targets[n]
+        // 'show' calls the function with the values of these types [5.8].
+        for statement in statements do
+            match facts.Sources.TryGetValue statement with
+            | true, definitions ->
+                load ctx targets[definedName statement]
+                let source = typeof<Func<obj, string>>
+                match Interop.marshal (Interop.SFunction([ Interop.SAny ], Interop.SString)) source with
+                | Some marshal -> x.ToClr(il, marshal, None)
+                | None -> invalidOp "'show' cannot call the function."
+                let show = il.DeclareLocal source
+                il.Emit(OpCodes.Stloc, show)
+                for d in definitions do
+                    match d.Body with
+                    | Some(Con(_, keys, _)) ->
+                        il.Emit(OpCodes.Ldsfld, shape (Some d) keys)
+                        il.Emit(OpCodes.Ldloc, show)
+                        il.Emit(OpCodes.Callvirt, Member.method' typeof<Shape> "set_Source")
+                    | _ -> failwith "A constructed type has no set."
+            | _ -> ()
         for statement in statements do
             match statement with
             | Do(pos, e) ->

@@ -1698,6 +1698,52 @@ main = () { helps() }
 	helps,
 )
 helps = () { () }
+== 5.8 ok A module says what the source of its types is
+//module app/main
+(
+	app/temperatures,
+)
+main = () {
+	warm = temperatures.celsius(20.5)
+	show((warm, arrays.of(warm))) == "(temperatures.celsius(20.5), arrays.of(temperatures.celsius(20.5)))"
+		|> (#True()) { () } & (#False()) { panic("source") }
+}
+//module app/temperatures
+(
+	celsius,
+)
+#Celsius = (degrees = Float)
+celsius = (degrees : Float) { #Celsius(degrees = degrees) }
+to_source = (heat : #Celsius) -> String { "temperatures.celsius(" <> show(heat.degrees) <> ")" }
+== 5.8 ok The source of several types
+#Box = [A](value = A)
+#Pair = (Int, Int)
+to_source = [A](box : #Box[A]) -> String { "box " <> show(box.value) } & (_ : #Pair) -> String { "pair" }
+main = () {
+	show((#Box(value = maps.of_array(arrays.of((1, "a")))), #Pair(1, 2))) == "(box maps.of_array(arrays.of((1, \"a\"))), pair)"
+		|> (#True()) { () } & (#False()) { panic("source") }
+}
+== 5.8 ok The name is free in an inner scope
+f = (n : Int) { to_source = (m : Int) { m + n }
+	to_source(1) }
+== 5.8 ok A macro shows the same source as the program
+source = (_ : #Syntax) -> #Syntax { syntax.text(show(maps.of(a = 1))) }
+main = () {
+	@source(0) == show(maps.of(a = 1)) |> (#True()) { () } & (#False()) { panic("source") }
+}
+== 5.8 err The type is not of this module
+to_source = (n : Int) -> String { "one" }
+== 5.8 err The type is of another module
+to_source = [K, V](map : #Map[K, V]) -> String { "map" }
+== 5.8 err The function does not take every value of the type
+#Bit = (Int)
+to_source = (#Bit(0)) -> String { "zero" }
+== 5.8 err The source is not a text
+#Bit = (Int)
+to_source = (bit : #Bit) -> Int { bit.0 }
+== 5.8 err The function needs a service
+#Bit = (Int)
+to_source = (bit : #Bit) <- (clock : #Clock) -> String { show(clock.now()) }
 == 6.1 ok .NET is reached through a region
 --- C#
 public static long Twice(long x) => x * 2;

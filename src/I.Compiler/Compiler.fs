@@ -950,7 +950,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                   // The prelude is a list of imports for other modules.
                   if faults.IsEmpty && path <> "std/prelude"
                      && Project.packageOf path = Project.packageOf sources.Head.Module then
-                      yield! unused unit (if path = loaded.Root then [ "main" ] else []) ]
+                      yield! unused unit (if path = loaded.Root then [ "main"; Modules.sourceFunction ] else [ Modules.sourceFunction ]) ]
         let faults =
             if not faults.IsEmpty || only.IsSome then faults
             else

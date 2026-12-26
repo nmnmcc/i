@@ -370,6 +370,8 @@ type Expander(faults: Faults, evaluate: Evaluate, imported: Expander list, state
         while pending.Count > 0 do
             let name = pending.Pop()
             if name = Broken then giveUp pos
+            // A value that the macro constructs can be shown [5.8].
+            if Ast.isNominal name then pending.Push(Modules.beside name Modules.sourceFunction)
             match expanders |> List.tryFind (fun e -> e.Defines name) with
             | Some owner ->
                 match owner.Expanded name with

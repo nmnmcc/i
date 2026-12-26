@@ -74,9 +74,18 @@ let rec private data (random: Random) (depth: int) : obj =
 [<Fact>]
 let ``Every value of 'Data' is shown as source that means the same`` () =
     let random = Random 1
-    let shown = [ for _ in 1 .. 400 -> I.Runtime.Runtime.Show(data random 3) ]
-    // One text, because .NET takes seconds to compile a method that waits as often as this.
-    let text = "main = () { print(strings.join(arrays.of(" + String.Join(", ", [ for s in shown -> $"show({s})" ]) + "), \"\\n\")) }\n"
+    let shown =
+        [ for i in 1 .. 400 do
+              let value = I.Runtime.Runtime.Show(data random 3)
+              match i % 4 with
+              | 0 -> yield $"maps.of_array(arrays.of(({i}, {value})))"
+              | 1 -> yield $"(sets.of_array(arrays.of({value})), {i})"
+              | _ -> yield value ]
+    // Short functions, because .NET takes seconds to compile a method that waits in hundreds of places.
+    let parts = [ for part in List.chunkBySize 10 shown -> String.Join(", ", [ for source in part -> $"show({source})" ]) ]
+    let functions = [ for i, part in List.indexed parts -> $"part_{i} = () {{ print(strings.join(arrays.of({part}), \"\\n\")) }}\n\n" ]
+    let calls = [ for i in 0 .. parts.Length - 1 -> $"\tpart_{i}()\n" ]
+    let text = String.Join("", functions) + "main = () {\n" + String.Join("", calls) + "}\n"
     let code, output, errors = Support.run (Support.compileValid [] [ Project.script "shown.i" text ])
     Assert.Equal("", errors)
     Assert.Equal(0, code)

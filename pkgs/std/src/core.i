@@ -110,6 +110,7 @@ compare = (a : Data, b : Data) -> Int { ordered(a, b) }
 hash = (value : Data) -> Int { hash_of(value) }
 
 // The region also defines:
-// show(value) - the value written as i source text, such as '#Some("a")'.
+// show(value) - the value written as i source text, such as '#Some("a")'. The module of a nominal type can say what is
+// written for its values, with a function 'to_source'.
 // to_float(value) - the nearest Float.
 // to_int(value) - the integer part, rounded toward zero. A value outside the range of Int stops the program.

@@ -86,6 +86,9 @@ type Shape private (constructorId: int, name: string, positions: int, labels: st
     member _.Labels = labels
     member _.Count = positions + labels.Length
 
+    /// What 'show' writes for a value, if the module of the constructor says it with 'to_source'.
+    member val Source: Func<obj, string> | null = null with get, set
+
     member _.IndexOfLabel(label: string) = Array.IndexOf(labels, label)
 
     /// The labels are separated by '\n' so that a shape can be named by constants in IL.
@@ -1650,8 +1653,11 @@ module private Show =
                 | :? (obj[]) as items -> enclose "arrays.of(" ")" items.Length (fun _ -> "") (fun i -> items[i])
                 | :? SetValue as data ->
                     let shape = data.Shape
-                    let label i = if i < shape.Positions then "" else shape.Labels[i - shape.Positions] + " = "
-                    enclose (shape.Name + "(") ")" shape.Count label (fun i -> data.Fields[i])
+                    match shape.Source with
+                    | null ->
+                        let label i = if i < shape.Positions then "" else shape.Labels[i - shape.Positions] + " = "
+                        enclose (shape.Name + "(") ")" shape.Count label (fun i -> data.Fields[i])
+                    | source -> result.Append(source.Invoke data) |> ignore
                 | :? Function -> result.Append "<function>" |> ignore
                 | other -> result.Append(other.ToString()) |> ignore
         result.ToString()

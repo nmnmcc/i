@@ -6,7 +6,7 @@
 
 (
 	std/arrays,
-	(not) = std/core,
+	(not, show) = std/core,
 	std/maps,
 )
 
@@ -49,6 +49,9 @@ of_array = [A](values : Array[A & Data]) -> #Set[A] {
 
 // The elements in order.
 to_array = [A](set : #Set[A]) -> Array[A & Data] { maps.keys(set.items) }
+
+// What 'show' writes for a set, such as 'sets.of_array(arrays.of(1, 2))'.
+to_source = [A](set : #Set[A]) -> String { "sets.of_array(" <> show(to_array(set)) <> ")" }
 
 // Combines the elements in order.
 fold = [A, S, N](set : #Set[A], state : S, step : (S, A & Data) <- (..N) -> S) -> S {

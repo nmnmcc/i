@@ -46,6 +46,8 @@ type Facts(noting: bool) =
     /// The types of the values that can reach a pattern with a type annotation.
     member val Domains = Dictionary<Pattern, HashSet<Ty>>(HashIdentity.Reference)
     member val TypeDefs = Dictionary<Stmt, Def>(HashIdentity.Reference)
+    /// The nominal types whose source a function says [5.8].
+    member val Sources = Dictionary<Stmt, Def list>(HashIdentity.Reference)
     /// The services that a branch receives.
     member val Services = Dictionary<Branch, (string * Def) list>(HashIdentity.Reference)
     member val Externs = Dictionary<Expr, Interop.Method>(HashIdentity.Reference)
@@ -1868,15 +1870,69 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
     member x.Block(statements: Stmt list, last: Expr option, up: Env, hint: Ty option) : Env * Ty option * Need =
         let env = Env up
         let need = ref noNeed
-        x.Define(statements, env, (fun added place -> need.Value <- merge need.Value added place))
+        x.Statements(statements, env, (fun added place -> need.Value <- merge need.Value added place))
         match last with
         | None -> env, None, need.Value
         | Some e ->
             let t, m = x.Expr(e, env, hint)
             env, Some t, merge need.Value m (Ast.exprPos e)
 
-    /// Checks statements, and adds what they define to a scope. 'require' takes what each of them needs.
+    /// Checks the statements of a module, and adds what they define to a scope. 'require' takes what each of them needs.
     member x.Define(statements: Stmt list, env: Env, require: Need -> Pos -> unit) : unit =
+        x.Statements(statements, env, require)
+        let own = HashSet<Def>()
+        for statement in statements do
+            match statement with
+            | TypeDef _ -> own.Add facts.TypeDefs[statement] |> ignore
+            | _ -> ()
+        for statement in statements do
+            match statement with
+            | Let(p, pattern, _) ->
+                for name in Ast.patNames pattern do
+                    if Modules.display name = Modules.sourceFunction then x.Source(statement, name, p, own, env)
+            | _ -> ()
+
+    /// Notes the nominal types whose source a function says [5.8].
+    member private x.Source(statement: Stmt, name: string, pos: Pos, own: HashSet<Def>, env: Env) : unit =
+        let refuse () =
+            faults.Report(
+                "5.8", pos,
+                "'to_source' must be a function that takes any value of a nominal type of this module and returns its source as a String, "
+                + "without a service, as in 'to_source = (point : #Point) -> String { ... }'.")
+        /// The type of the result for any value of a type, if the function takes them all without a service.
+        let result (d: Def) =
+            let value = App(d, [ for v in d.Params -> TVar { Var.Create v.Name with Kind = v.Kind } ])
+            let scope = Env env
+            scope.Names["%value"] <- value
+            let at (node: Node) = Expr({ File = -1; Line = 1; Column = 1 }, node)
+            try
+                let t, need = faults.Tentatively(fun () -> x.Expr(at (Call(at (Var name), at (Set [ Elem(at (Var "%value")) ]))), scope, None))
+                if need = noNeed then Some t else None
+            with CompileError _ -> None
+        let taken =
+            [ for t in algebra.Kinds env.Names[name] do
+                  match t, statement with
+                  | FunctionType(_, arrows), Let(_, _, Expr(_, Fn _)) ->
+                      for arrow in arrows do
+                          match arrow.Input with
+                          | Con(None, [ KPos 0 ], [ part ]) ->
+                              for kind in algebra.Kinds part do
+                                  match kind with
+                                  | Con(Some d, _, _) when own.Contains d -> yield Some d
+                                  | _ -> yield None
+                          | _ -> yield None
+                  | _ -> yield None ]
+        // A definition with an error has no type, and the error is reported.
+        if env.Names[name] <> never then
+            if taken.IsEmpty || List.contains None taken then refuse ()
+            else
+                let definitions = taken |> List.choose id |> List.distinct
+                if definitions |> List.forall (fun d -> match result d with Some t -> algebra.Fits(t, tString) | None -> false) then
+                    facts.Sources[statement] <- definitions
+                else refuse ()
+
+    /// Checks statements, and adds what they define to a scope. 'require' takes what each of them needs.
+    member private x.Statements(statements: Stmt list, env: Env, require: Need -> Pos -> unit) : unit =
         x.TypeDefinitions(statements |> List.filter (function TypeDef _ -> true | _ -> false), env)
         let lets = statements |> List.filter (function TypeDef _ -> false | _ -> true) |> Array.ofList
         let owner = Dictionary<string, int>()

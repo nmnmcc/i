@@ -33,7 +33,8 @@ type SetValue(shape: Shape, fields: obj[])
 ```
 
 The `Shape` says which constructor made the value and which keys it has; `fields` holds the values, positions
-first, then labels in ordinal order. Shapes are **interned**: `Shape.Get` returns the same object for the same
+first, then labels in ordinal order. If the module of the constructor defines `to_source`, the shape also has that
+function, which `show` calls. Shapes are **interned**: `Shape.Get` returns the same object for the same
 constructor and keys. So the test "is this a `#Circle`?" is one reference comparison, however many constructors the
 program has. Field access by label is a search of a small array of strings.
 

@@ -19,8 +19,17 @@ let symbol (internal': string) : Symbol =
     | -1 -> Global("", internal')
     | i -> Global(internal'.Substring(i + 1), internal'.Substring(0, i))
 
+/// The internal name of another definition of the module that has a name.
+let beside (internal': string) (name: string) : string =
+    match internal'.IndexOf '~' with
+    | -1 -> name
+    | i -> name + internal'.Substring i
+
 /// Removes the paths of modules from a name or a message.
 let display (text: string) = Regex.Replace(text, @"(?<=\w)~[a-z][\w/]*", "")
+
+/// The function that says how 'show' writes the values of nominal types of its module [5.8].
+let sourceFunction = "to_source"
 
 type ModuleSource =
     { /// The package name, then the path under 'src', without the extension.
@@ -288,7 +297,7 @@ let prune
         fun (name: string) ->
             match name.Split '.' with
             | [| alias; name |] -> aliases.TryFind alias |> Option.iter (fun path -> reach path name)
-            | _ when builtin name || Ast.isNominal name || aliases.ContainsKey name -> ()
+            | _ when builtin name || aliases.ContainsKey name -> ()
             | _ -> reach (defaultArg (imported.TryFind name) m.Module) name
     let mentions (m: ModuleSource) (value: Expr) =
         let aliases = set [ for import in m.File.Imports -> aliasOf import ]
@@ -321,7 +330,8 @@ let prune
             // Any other name that the module does not bind is one of its regions.
             | None, None when m.HasRegions && not (types[path].Contains name) ->
                 if regions.Add path then List.iter (mention m.Source) m.Calls
-            | None, None -> ()
+            // A value that the program constructs can be shown.
+            | None, None -> if Ast.isNominal name && bindings[path].ContainsKey sourceFunction then reach path sourceFunction
         | _ -> ()
     let rec kept (path: string) (name: string) =
         match types.TryGetValue path with
