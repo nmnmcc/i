@@ -1,0 +1,13 @@
+# Changelog
+
+## 1.1.0
+
+### Added
+
+- lend books
+- reserve a book that is lent
+
+### Fixed
+
+- count the days of a loan right
+

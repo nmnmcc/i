@@ -67,6 +67,11 @@ the reference implementation, or a library of somebody else.
 how a database writes what differs. SQLite, PostgreSQL, MySQL, and MariaDB pass the same tests against real servers, and
 the drivers publish as native code without warnings.
 
+`std/commands` runs other programs, with streams for their input and output, and ends them, with the programs that they
+have started, with the task or the scope that started them. `#Files` reads a file line by line, copies, renames, tells
+what a path holds, removes a directory with its contents, makes temporary directories that last as long as a scope, and
+reports changes, and all of it also works in memory.
+
 ## Next
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones. What is called done has
@@ -91,29 +96,23 @@ errors of such a change after 0.4 s, because it analyzes only what has changed.
 
 Packages come before the libraries, so that a new library need not be a part of the toolchain.
 
-### 3. The computer around a program
-
-`std/commands` runs other programs, with streams for their input and output, and ends them with the scope that started
-them. `#Files` gets what it lacks: reading line by line, copying, renaming, what is known of a file, temporary files,
-removing a directory with its contents, and news of changes.
-
-### 4. The command line, described once
+### 3. The command line, described once
 
 A schema describes the arguments of a program as it describes the body of a request. From it follow the parser, the help,
 the messages about what is wrong, and the completions of the shell.
 
-### 5. Who is asking
+### 4. Who is asking
 
 Hashes for passwords in `std/hashes`, cookies, sessions, signed tokens (JOSE), and the headers with which a server lets
 the pages of other sites call it. A procedure says what it needs to know of its caller, and every protocol above carries
 that.
 
-### 6. What a program is doing
+### 5. What a program is doing
 
 Spans and measurements beside the messages of `#Log`, which follow a call from one program to the next and leave in the
 format of OpenTelemetry.
 
-### 7. Work that outlives a program
+### 6. Work that outlives a program
 
 A cache with a limit of size and time, queues that a database keeps, times at which to do something (cron), and steps
 that go on where they stopped when the program starts again.
@@ -141,6 +140,8 @@ i one at a time (see [Done](#done)). It comes after the items above.
   of 256 MB holds.
 - A loop of a foreign region that checks for no cancellation, such as `while (true)` in C#, cannot be stopped, because
   .NET cannot end a thread. When the editor gives up such a macro, its thread goes on until the server ends.
+- On Windows, .NET cannot ask a program to end, and a program that `std/commands` cancels is ended at once, with the
+  programs that it has started and that still know it: one that has ended by then leaves its own behind.
 
 ### Behavior
 
@@ -189,5 +190,8 @@ i has to be fast enough, not the fastest.
   threads. Go avoids this because its scheduler waits for the network itself.
 - `i run` checks and compiles the whole program each time: `i check examples/library` takes 1.3 s. A program of one line
   takes 0.43 s, and 0.22 s with a compiler that is itself compiled ahead of time (ReadyToRun).
+- Every program compiles all the services that `main` can need. Those of `#Commands` and the operations of `#Files` that
+  came with it added 15% to the time that `i run` takes for one line, and the allocations of compiling it went from 70 to
+  129 MB. Keeping what the library compiles to between runs would remove most of it.
 - A native executable is larger than it need be: 4.4 MB for one line of output, and 16 MB for `examples/library`, which
   includes a web server, in part for the code of each place that can wait.

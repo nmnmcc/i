@@ -81,10 +81,41 @@ main = () { welcome("ada@example.com") <- (logged()) } // info: mail text="Welco
 | `#Clock` | the time, and waiting | `clock.virtual` |
 | `#Random` | numbers that differ in every run | `random.seeded` |
 | `#Process` | arguments, environment variables, exit status | `process.fixed` |
+| `#Commands` | other programs of the computer | `commands.fixed` |
 | `#Log` | messages on standard error | `log.capture`, `log.silent` |
 | `#Http` | requests over the network, from `http.online` | `http.fixed` |
 | `#Network` | permission to reach other computers, for `http.online` and `server` | |
 | `#Foreign` | permission to call any foreign function, which only `main` receives | |
+
+## Files and other programs
+
+`#Files` reads and writes files whole, in parts, or line by line, copies, renames, and removes them, tells what a path
+holds, and makes temporary directories that last as long as a scope. `files.watch` gives a queue of the changes of a
+file or a directory. `files.memory` does all of it in memory.
+
+```
+notes = () <- (files : #Files, _ : #Scope) {
+	files.write("notes.txt", "one\ntwo\n")
+	files.read_lines("notes.txt", print)
+	directory = files.temporary_directory() // removed with what it contains when the scope ends
+	queues.each(files.watch(directory), (change) { print(show(change)) }) // until cancelled
+}
+```
+
+`#Commands` runs other programs, with their arguments as they are, without a shell. Its functions are those of
+[`commands`](src/commands.i): `output` returns what a program writes, `run` also its status and what it wrote to standard
+error, and `start` lets a program talk to one while it runs. A program ends with the task that waits for it or the scope
+that started it, with the programs that it has started.
+
+```
+version = commands.output(commands.command("git", "--version"))
+scopes.run(() {
+	sorter = commands.start(commands.command("sort"))
+	sorter.write("b\na\n")
+	sorter.close()
+	print(show(sorter.read_line())) // #Some("a")
+})
+```
 
 ## Data
 
@@ -768,11 +799,12 @@ the statements that all of them have to answer in the same way.
 | [`failures`](src/failures.i) | `raise`, `catch`, and `or_panic` | all |
 | [`scopes`](src/scopes.i) | how long resources and tasks live | `ensure`, `#Scope`, `scopes.run`, `scopes.acquire` |
 | [`console`](src/console.i) | standard input, output, and error | `print`, `#Console` |
-| [`files`](src/files.i) | files of text and bytes, and directories | `#Files`, `files.memory` |
+| [`files`](src/files.i) | files of text and bytes, directories, and their changes | `#Files`, `files.memory` |
 | [`clock`](src/clock.i) | the time, and waiting | `#Clock`, `clock.elapsed` |
 | [`random`](src/random.i) | random numbers, also for secrets | `#Random`, `random.int`, `random.bytes` |
 | [`samples`](src/samples.i) | values that a schema accepts, for examples and tests | `samples.of` |
 | [`process`](src/process.i) | arguments, environment variables, exit status | `#Process`, `process.fixed` |
+| [`commands`](src/commands.i) | other programs of the computer | `commands.output`, `#Commands`, `commands.fixed` |
 | [`log`](src/log.i) | messages about what a program does, with fields | `#Log`, `log.prefixed`, `log.annotated`, `log.to` |
 | [`host`](src/host.i) | what runs `main`, and the calls of `@` that need services | |
 | [`arrays`](src/arrays.i) | arrays: make, transform, search, sort, group | `arrays.of`, `arrays.map` |

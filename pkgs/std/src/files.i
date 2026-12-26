@@ -14,16 +14,21 @@
 (
 	std/arrays,
 	binary = (Bytes) = std/bytes,
-	(if) = std/core,
+	(if, not, show) = std/core,
 	std/coroutines,
 	std/encoding,
+	(catch) = std/failures,
 	(csharp) = std/languages,
 	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	std/paths,
+	std/queues,
 	(#Error, #Ok, Result, or_raise) = std/results,
+	scopes = (#Scope) = std/scopes,
 	(cell) = std/states,
 	std/strings,
+	std/tasks,
+	time = std/time/time,
 )
 
 (
@@ -33,6 +38,11 @@
 	#NotFound(..),
 	#Denied(..),
 	#IoError(..),
+	#Stat(..),
+	Change,
+	#Created(..),
+	#Changed(..),
+	#Removed(..),
 	live,
 	memory,
 )
@@ -48,11 +58,21 @@
 
 FileError = #NotFound | #Denied | #IoError
 
+// What is at a path: a file of this many bytes, or a directory, and when it was changed last.
+#Stat = (directory = Bool, size = Int, modified = time.#Instant)
+
+// What has happened to a file or a directory. One change can be reported more than once.
+#Created = (String)
+#Changed = (String)
+#Removed = (String)
+Change = #Created | #Changed | #Removed
+
 --- csharp
 using System;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Threading.Channels;
 using System.Threading.Tasks;
 using I.Runtime;
 
@@ -96,6 +116,51 @@ public static async ValueTask<Result<ValueTuple, FileError>> ReadChunks(string p
             await consume(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
         }
     }
+}
+
+// The lines of a file, without their line breaks, '\n' or '\r\n', and without the mark that can start a file.
+public static async ValueTask<Result<ValueTuple, FileError>> ReadLines(string path, Func<string, ValueTask> consume)
+{
+    StreamReader reader = null;
+    var opened = await Attempt(path, () =>
+    {
+        reader = new StreamReader(File.OpenRead(path), new UTF8Encoding(false), false, 64 * 1024);
+        return Task.CompletedTask;
+    });
+    if (opened is Error<FileError>) return opened;
+    using (reader)
+    {
+        var buffer = new char[64 * 1024];
+        var line = new StringBuilder();
+        var first = true;
+        while (true)
+        {
+            var count = 0;
+            var read = await Attempt(path, async () => count = await reader.ReadAsync(buffer, Fiber.Cancellation));
+            if (read is Error<FileError>) return read;
+            var start = first && count > 0 && buffer[0] == '\uFEFF' ? 1 : 0;
+            first = false;
+            if (count == 0) break;
+            for (int at; (at = Array.IndexOf(buffer, '\n', start, count - start)) >= 0; start = at + 1)
+            {
+                line.Append(buffer, start, at - start);
+                // Outside 'Attempt', so that what 'consume' does is not taken for a failure of this file.
+                await consume(Line(line));
+                if (Scheduler.Preempting && Scheduler.Preempt()) await Turn.Next;
+            }
+            line.Append(buffer, start, count - start);
+        }
+        if (line.Length > 0) await consume(Line(line));
+        return new Ok<ValueTuple>(default);
+    }
+}
+
+private static string Line(StringBuilder parts)
+{
+    if (parts.Length > 0 && parts[^1] == '\r') parts.Length--;
+    var line = parts.ToString();
+    parts.Clear();
+    return line;
 }
 
 // The parts go to a file beside 'path', which takes its place when all of them have been written. 'refuse' ends the
@@ -172,7 +237,185 @@ public static Result<string[], FileError> ReadDirectory(string path)
     }
 }
 
-public static bool IsFile(string path) => File.Exists(path);
+public static bool IsFile(string path)
+{
+    try
+    {
+        return Followed(path) is FileInfo;
+    }
+    catch (Exception e) when (IsFailure(path, e, out _))
+    {
+        return false;
+    }
+}
+
+// What a path leads to, through symbolic links, as for Go's 'os.Stat', or null if nothing is there.
+private static FileSystemInfo Followed(string path)
+{
+    FileSystemInfo found = Directory.Exists(path) ? new DirectoryInfo(path) : new FileInfo(path);
+    if (found.LinkTarget != null) found = found.ResolveLinkTarget(true);
+    return found is { Exists: true } ? found : null;
+}
+
+// The copy goes to a file beside 'to', which takes its place when it is whole.
+public static async ValueTask<Result<ValueTuple, FileError>> CopyFile(string from, string to)
+{
+    if (Directory.Exists(from)) return new Error<FileError>(new IoError(from, $"'{from}' is a directory."));
+    if (!File.Exists(from)) return new Error<FileError>(new NotFound(from));
+    if (Directory.Exists(to)) return new Error<FileError>(new IoError(to, $"'{to}' is a directory."));
+    var temporary = to + "." + Path.GetRandomFileName() + ".part";
+    try
+    {
+        return await Attempt(to, async () =>
+        {
+            using (var source = File.OpenRead(from))
+            using (var target = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write))
+                await source.CopyToAsync(target, Fiber.Cancellation);
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(temporary, File.GetUnixFileMode(from));
+            File.Move(temporary, to, true);
+        });
+    }
+    finally
+    {
+        Discard(temporary);
+    }
+}
+
+public static ValueTask<Result<ValueTuple, FileError>> Move(string from, string to)
+{
+    if (Directory.Exists(from))
+    {
+        if (Directory.Exists(to) || File.Exists(to)) return Refused(to, $"'{to}' exists.");
+        return Attempt(from, () =>
+        {
+            Directory.Move(from, to);
+            return Task.CompletedTask;
+        });
+    }
+    if (!File.Exists(from))
+        return ValueTask.FromResult<Result<ValueTuple, FileError>>(new Error<FileError>(new NotFound(from)));
+    if (Directory.Exists(to)) return Refused(to, $"'{to}' is a directory.");
+    return Attempt(to, () =>
+    {
+        File.Move(from, to, true);
+        return Task.CompletedTask;
+    });
+}
+
+public static Result<(bool, long, long), FileError> Status(string path)
+{
+    try
+    {
+        var found = Followed(path);
+        if (found == null) return new Error<FileError>(new NotFound(path));
+        var size = found is FileInfo file ? file.Length : 0;
+        return new Ok<(bool, long, long)>((found is DirectoryInfo, size, Milliseconds(found.LastWriteTimeUtc)));
+    }
+    catch (Exception e) when (IsFailure(path, e, out var error))
+    {
+        return new Error<FileError>(error);
+    }
+}
+
+private static long Milliseconds(DateTime time) => new DateTimeOffset(time, TimeSpan.Zero).ToUnixTimeMilliseconds();
+
+public static ValueTask<Result<ValueTuple, FileError>> RemoveAll(string path)
+{
+    // What the program stands on, or all of a disk, is not removed.
+    var full = Path.GetFullPath(path);
+    var current = Path.GetFullPath(".") + Path.DirectorySeparatorChar;
+    var above = Path.TrimEndingDirectorySeparator(full) + Path.DirectorySeparatorChar;
+    // Windows and macOS do not tell names apart by case.
+    var cases = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+    if (path == "" || full == Path.GetPathRoot(full) || current.StartsWith(above, cases))
+        return Refused(path, $"'{path}' is not removed: it is a root, or the current directory, or one above it.");
+    return Attempt(path, () =>
+    {
+        if (Directory.Exists(path)) Directory.Delete(path, true);
+        else if (File.Exists(path)) File.Delete(path);
+        return Task.CompletedTask;
+    });
+}
+
+public static Result<string, FileError> TemporaryDirectoryOf(string prefix)
+{
+    try
+    {
+        return new Ok<string>(Directory.CreateTempSubdirectory(prefix).FullName.Replace('\\', '/'));
+    }
+    catch (Exception e) when (IsFailure(prefix, e, out var error))
+    {
+        return new Error<FileError>(error);
+    }
+}
+
+// What watches the file at 'path', or the directory and below it, from now on.
+public static Result<object, FileError> StartWatching(string path)
+{
+    var isFile = File.Exists(path);
+    if (!isFile && !Directory.Exists(path)) return new Error<FileError>(new NotFound(path));
+    try
+    {
+        return new Ok<object>(new Watching(path, isFile));
+    }
+    catch (Exception e) when (IsFailure(path, e, out var error))
+    {
+        return new Error<FileError>(error);
+    }
+}
+
+// The next change: 0 for what has been created, 1 for what has changed, and 2 for what has been removed, and its path.
+// '#None' once the watching has ended.
+public static async ValueTask<Option<(long, string)>> NextChange(object watching)
+{
+    var changes = ((Watching)watching).Changes.Reader;
+    while (await changes.WaitToReadAsync(Fiber.Cancellation))
+        if (changes.TryRead(out var change)) return new Some<(long, string)>(change);
+    return new None();
+}
+
+public static void StopWatching(object watching) => ((Watching)watching).Dispose();
+
+private sealed class Watching : IDisposable
+{
+    public readonly Channel<(long, string)> Changes = Channel.CreateUnbounded<(long, string)>();
+    private readonly FileSystemWatcher watcher;
+
+    public Watching(string path, bool isFile)
+    {
+        var full = Path.GetFullPath(path);
+        watcher = isFile
+            ? new FileSystemWatcher(Path.GetDirectoryName(full)!, Path.GetFileName(full))
+            : new FileSystemWatcher(full) { IncludeSubdirectories = true };
+        watcher.InternalBufferSize = 64 * 1024;
+        // The path as it was given, with what it has below it.
+        void Report(long kind, string changed)
+        {
+            var below = isFile ? "." : Path.GetRelativePath(full, changed).Replace('\\', '/');
+            Changes.Writer.TryWrite((kind, below == "." ? path : Path.TrimEndingDirectorySeparator(path) + "/" + below));
+        }
+        watcher.Created += (_, change) => Report(0, change.FullPath);
+        watcher.Changed += (_, change) => Report(1, change.FullPath);
+        watcher.Deleted += (_, change) => Report(2, change.FullPath);
+        watcher.Renamed += (_, change) =>
+        {
+            Report(2, change.OldFullPath);
+            Report(0, change.FullPath);
+        };
+        // Changes were lost, so all of it may have changed.
+        watcher.Error += (_, _) => Report(1, full);
+        watcher.EnableRaisingEvents = true;
+    }
+
+    public void Dispose()
+    {
+        watcher.Dispose();
+        Changes.Writer.TryComplete();
+    }
+}
+
+private static ValueTask<Result<ValueTuple, FileError>> Refused(string path, string message) =>
+    ValueTask.FromResult<Result<ValueTuple, FileError>>(new Error<FileError>(new IoError(path, message)));
 
 private static async ValueTask<Result<ValueTuple, FileError>> Attempt(string path, Func<Task> operation)
 {
@@ -223,6 +466,8 @@ Contents = String | Bytes
 	read_bytes = (String) <- (#Fail[FileError]) -> Bytes,
 	// Passes what a file holds to a function in parts, in order, so that a file of any size can be read.
 	read_chunks = [N](String, (Bytes) <- (..N) -> ()) <- (..N, #Fail[FileError]) -> (),
+	// Passes each line of a text file to a function, without its line break, as the lines are read.
+	read_lines = [N](String, (String) <- (..N) -> ()) <- (..N, #Fail[FileError]) -> (),
 	// Replaces what a file holds.
 	write       = (String, String) <- (#Fail[FileError]) -> (),
 	write_bytes = (String, Bytes) <- (#Fail[FileError]) -> (),
@@ -241,6 +486,23 @@ Contents = String | Bytes
 	list = (String) <- (#Fail[FileError]) -> Array[String],
 	// Creates a directory and those above it. It is not a failure if it exists.
 	create_directory = (String) <- (#Fail[FileError]) -> (),
+	// Copies a file to a path, whose file it replaces at once.
+	copy = (String, String) <- (#Fail[FileError]) -> (),
+	// Moves a file or a directory to another path. A file there is replaced, and a directory is not.
+	rename = (String, String) <- (#Fail[FileError]) -> (),
+	// What is at a path. A symbolic link stands for what it points to.
+	stat = (String) <- (#Fail[FileError]) -> #Stat,
+	// Removes a file, or a directory with all that it contains. It is not a failure if there is nothing there. A root,
+	// the current directory, and those above it are not removed.
+	delete_all = (String) <- (#Fail[FileError]) -> (),
+	// A new directory among the temporary files, whose name starts with 'prefix', which is removed with all that it
+	// contains when the scope ends.
+	temporary_directory = (prefix : String = _) <- (#Scope, #Fail[FileError]) -> String,
+	// The changes of the file at a path, or in the directory and below it, from now until the scope ends, when the queue
+	// is closed. A change can be reported more than once:
+	//
+	//     queues.each(files.watch("src"), (change) { build() })
+	watch = (String) <- (#Scope, #Fail[FileError]) -> queues.#Queue[Change],
 )
 
 // The files of the computer.
@@ -259,7 +521,43 @@ live = () <- (foreign : #Foreign) -> #Files {
 		exists           = (path : String) -> Bool { is_file(path) <- (foreign) },
 		list             = (path : String) -> Array[String] { or_raise(read_directory(path)) <- (foreign) },
 		create_directory = (path : String) { or_raise(make_directory(path)) <- (foreign) },
+		read_lines       = [N](path : String, consume : (String) <- (..N) -> ()) { or_raise(read_lines(path, consume)) <- (foreign) },
+		copy             = (from : String, to : String) { or_raise(copy_file(from, to)) <- (foreign) },
+		rename           = (from : String, to : String) { or_raise(move(from, to)) <- (foreign) },
+		stat = (path : String) -> #Stat {
+			(directory, size, modified) = or_raise(status(path)) <- (foreign)
+			#Stat(directory = directory, size = size, modified = time.#Instant(milliseconds = modified))
+		},
+		delete_all = (path : String) { or_raise(remove_all(path)) <- (foreign) },
+		temporary_directory = (prefix : String = "i-") <- (_ : #Scope) -> String {
+			scopes.acquire(() { or_raise(temporary_directory_of(prefix)) <- (foreign) }, (path : String) {
+				removed = () <- (_ : #Fail[FileError]) { or_raise(remove_all(path)) <- (foreign) }
+				catch(removed) |> (#Ok(_)) { () } & (#Error(_)) { () }
+			})
+		},
+		watch = (path : String) <- (_ : #Scope) -> queues.#Queue[Change] {
+			watching = scopes.acquire(() { or_raise(start_watching(path)) <- (foreign) }, (held : Any) { stop_watching(held) <- (foreign) })
+			changes = queues.unbounded[Change]()
+			scopes.defer(changes.close)
+			_ = tasks.start(() { pass_on(watching, changes) <- (foreign) })
+			changes
+		},
 	)
+}
+
+// Puts each change that the watching reports into the queue, until it ends.
+pass_on = (watching : Any, changes : queues.#Queue[Change]) <- (foreign : #Foreign) -> () {
+	found = next_change(watching) <- (foreign)
+	found
+	|> (#Some((kind, path))) {
+		changes.offer(change_of(kind, path))
+		pass_on(watching, changes)
+	}
+	 & (#None()) { () }
+}
+
+change_of = (kind : Int, path : String) -> Change {
+	kind |> (0) -> Change { #Created(path) } & (1) -> Change { #Changed(path) } & (_) -> Change { #Removed(path) }
 }
 
 // Runs 'body' with files that are kept in memory, starting with 'initial' as pairs of a path and what it holds, in
@@ -270,27 +568,46 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 		key = paths.normalize(path)
 		maps.insert(with_directory(entries, paths.directory(key)), key, contents)
 	})
-	cell(started, (get : () -> Entries, _ : (Entries) -> (), update : ((Entries) -> Entries) -> Entries) {
-		found = (path : String) -> Contents | #Directory | #Nothing { entry(get(), paths.normalize(path)) }
+	state = (entries = started, times = maps.empty(), count = 0, watchers = maps.empty())
+	cell(state, (get : () -> State, _ : (State) -> (), update : ((State) -> State) -> State) {
+		found = (path : String) -> Contents | #Directory | #Nothing { entry(get().entries, paths.normalize(path)) }
+		is_file = (path : String) -> Bool { found(path) |> (_ : Contents) { #True() } & (_) { #False() } }
+		is_nothing = (path : String) -> Bool { found(path) |> (#Nothing()) { #True() } & (_) { #False() } }
 		contents = (path : String) <- (fail : #Fail[FileError]) -> Contents {
 			found(path)
 			|> (held : Contents) { held }
 			 & (#Directory()) { fail.raise(directory_at(path)) }
 			 & (#Nothing()) { fail.raise(#NotFound(path)) }
 		}
+		edit = (next : (Entries) -> Entries) {
+			_ = update((state : State) -> State { (..state, entries = next(state.entries)) })
+			()
+		}
+		// Notes the order of a change, which stands for its time, and reports it to those that watch the path.
+		report = (path : String, change : (String) -> Change) {
+			key = paths.normalize(path)
+			state = update((state : State) -> State {
+				(..state, count = state.count + 1, times = maps.insert(state.times, key, state.count + 1))
+			})
+			arrays.each(maps.values(state.watchers), (watcher : Watcher) {
+				@if(is_within(key, watcher.key), watcher.changes.offer(change(shown(watcher, key))), ())
+			})
+		}
+		created = (path : String) -> Change { #Created(path) }
+		changed = (path : String) -> Change { #Changed(path) }
+		removed = (path : String) -> Change { #Removed(path) }
 		// Changes what a path holds, if a file can be there.
-		change = (path : String, next : (Entries, String) -> Entries) <- (fail : #Fail[FileError]) -> () {
+		change_file = (path : String, next : (Entries, String) -> Entries) <- (fail : #Fail[FileError]) -> () {
 			key = paths.normalize(path)
 			(found(path), found(paths.directory(key)))
 			|> ((#Directory(), _)) { fail.raise(directory_at(path)) }
-			 & ((_, #Directory())) {
-				_ = update((entries : Entries) -> Entries { next(entries, key) })
-				()
-			 }
+			 & ((_, #Directory())) { edit((entries : Entries) -> Entries { next(entries, key) }) }
 			 & (_) { fail.raise(#NotFound(path)) }
 		}
 		put = (path : String, held : Contents) {
-			change(path, (entries : Entries, key : String) -> Entries { maps.insert(entries, key, held) })
+			existed = is_file(path)
+			change_file(path, (entries : Entries, key : String) -> Entries { maps.insert(entries, key, held) })
+			report(path, existed |> (#True()) { changed } & (#False()) { created })
 		}
 		value = body() <- (#Files(
 			read        = (path : String) -> String { as_text(contents(path)) },
@@ -303,32 +620,144 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			},
 			write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) {
 				// Before anything is produced, as with a real file.
-				change(path, (entries : Entries, _ : String) -> Entries { entries })
+				change_file(path, (entries : Entries, _ : String) -> Entries { entries })
 				put(path, binary.concat(coroutines.collect(produce)))
 			},
-			append = (path : String, text : String) {
-				change(path, (entries : Entries, key : String) -> Entries {
-					maps.insert(entries, key, joined(entry(entries, key), text))
-				})
+			append = (path : String, text : String) { put(path, joined(found(path), text)) },
+			delete = (path : String) {
+				existed = is_file(path)
+				change_file(path, (entries : Entries, key : String) -> Entries { maps.remove(entries, key) })
+				@if(existed, report(path, removed), ())
 			},
-			delete = (path : String) { change(path, (entries : Entries, key : String) -> Entries { maps.remove(entries, key) }) },
-			exists = (path : String) -> Bool { found(path) |> (_ : Contents) { #True() } & (_) { #False() } },
+			exists = is_file,
 			list = (path : String) <- (fail : #Fail[FileError]) -> Array[String] {
 				found(path)
-				|> (#Directory()) { names_in(get(), paths.normalize(path)) }
+				|> (#Directory()) { names_in(get().entries, paths.normalize(path)) }
 				 & (#Nothing()) { fail.raise(#NotFound(path)) }
 				 & (_ : Contents) { fail.raise(#IoError(path, "'" <> path <> "' is not a directory.")) }
 			},
 			create_directory = (path : String) <- (fail : #Fail[FileError]) -> () {
 				key = paths.normalize(path)
-				@if(under_file(get(), key), fail.raise(#IoError(path, "A file is in the way.")), ())
-				_ = update((entries : Entries) -> Entries { with_directory(entries, key) })
-				()
+				@if(under_file(get().entries, key), fail.raise(#IoError(path, "A file is in the way.")), ())
+				existed = not(is_nothing(path))
+				edit((entries : Entries) -> Entries { with_directory(entries, key) })
+				@if(existed, (), report(path, created))
+			},
+			read_lines = [N](path : String, consume : (String) <- (..N) -> ()) {
+				arrays.each(lines_of(as_text(contents(path))), consume)
+			},
+			copy = (from : String, to : String) { put(to, contents(from)) },
+			rename = (from : String, to : String) <- (fail : #Fail[FileError]) -> () {
+				(old, new) = (paths.normalize(from), paths.normalize(to))
+				found(from)
+				|> (#Nothing()) { fail.raise(#NotFound(from)) }
+				 & (held : Contents) {
+					@if(old == new, (), {
+						put(to, held)
+						edit((entries : Entries) -> Entries { maps.remove(entries, old) })
+						report(from, removed)
+					})
+				 }
+				 & (#Directory()) {
+					@if(is_nothing(to), (), fail.raise(#IoError(to, "'" <> to <> "' exists.")))
+					@if(is_within(new, old), fail.raise(#IoError(from, "A directory cannot move into itself.")), ())
+					found(paths.directory(new)) |> (#Directory()) { () } & (_) { fail.raise(#NotFound(to)) }
+					edit((entries : Entries) -> Entries { moved(entries, old, new) })
+					report(from, removed)
+					report(to, created)
+				 }
+			},
+			stat = (path : String) <- (fail : #Fail[FileError]) -> #Stat {
+				modified = time.#Instant(milliseconds = maps.get_or(get().times, paths.normalize(path), 0))
+				found(path)
+				|> (held : Contents) { #Stat(directory = #False(), size = binary.length(as_bytes(held)), modified = modified) }
+				 & (#Directory()) { #Stat(directory = #True(), size = 0, modified = modified) }
+				 & (#Nothing()) { fail.raise(#NotFound(path)) }
+			},
+			delete_all = (path : String) <- (fail : #Fail[FileError]) -> () {
+				key = paths.normalize(path)
+				above = arrays.forall(paths.segments(key), (part : String) { part == "." || part == ".." })
+				@if(
+					above,
+					fail.raise(#IoError(path, "'" <> path <> "' is not removed: it is a root, or the current directory, or one above it.")),
+					(),
+				)
+				existed = not(is_nothing(path))
+				edit((entries : Entries) -> Entries { maps.filter(entries, (other : String, _) { not(is_within(other, key)) }) })
+				@if(existed, report(path, removed), ())
+			},
+			temporary_directory = (prefix : String = "i-") <- (_ : #Scope, fail : #Fail[FileError]) -> String {
+				@if(strings.contains(prefix, "/"), fail.raise(#IoError(prefix, "The prefix of a name cannot contain '/'.")), ())
+				count = update((state : State) -> State { (..state, count = state.count + 1) }).count
+				path = "/tmp/" <> prefix <> show(count)
+				edit((entries : Entries) -> Entries { with_directory(entries, path) })
+				scopes.defer(() {
+					edit((entries : Entries) -> Entries { maps.filter(entries, (other : String, _) { not(is_within(other, path)) }) })
+				})
+				path
+			},
+			watch = (path : String) <- (_ : #Scope, fail : #Fail[FileError]) -> queues.#Queue[Change] {
+				@if(is_nothing(path), fail.raise(#NotFound(path)), ())
+				changes = queues.unbounded[Change]()
+				id = update((state : State) -> State {
+					watcher = (path = path, key = paths.normalize(path), changes = changes)
+					(..state, count = state.count + 1, watchers = maps.insert(state.watchers, state.count + 1, watcher))
+				}).count
+				scopes.defer(() {
+					_ = update((state : State) -> State { (..state, watchers = maps.remove(state.watchers, id)) })
+					changes.close()
+				})
+				changes
 			},
 		))
-		(value = value, files = arrays.choose(maps.to_array(get()), ((path : String, held : Contents | #Directory)) -> Option[(String, Contents)] {
+		(value = value, files = arrays.choose(maps.to_array(get().entries), ((path : String, held : Contents | #Directory)) -> Option[(String, Contents)] {
 			held |> (contents : Contents) { #Some((path, contents)) } & (#Directory()) { #None() }
 		}))
+	})
+}
+
+// The files in memory, the order of the changes of each path, and those that watch.
+State = (entries = Entries, times = #Map[String, Int], count = Int, watchers = #Map[Int, Watcher])
+
+// One that watches a path, which it gave, and the changes that it has not received yet.
+Watcher = (path = String, key = String, changes = queues.#Queue[Change])
+
+// Whether a normalized path is the other one or below it.
+is_within = (path : String, directory : String) -> Bool {
+	path == directory
+		|| strings.starts_with(path, without_slash(directory) <> "/")
+		|| { directory == "." && not(strings.starts_with(path, "/")) }
+}
+
+// A path below what a watcher watches, as it gave the latter.
+shown = (watcher : Watcher, key : String) -> String {
+	key == watcher.key |> (#True()) { watcher.path } & (#False()) {
+		below = watcher.key == "." |> (#True()) { key } & (#False()) { strings.skip(key, strings.length(watcher.key) + 1) }
+		without_slash(watcher.path) <> "/" <> below
+	}
+}
+
+// A path without a '/' at its end.
+without_slash = (path : String) -> String {
+	strings.ends_with(path, "/") |> (#True()) { strings.slice(path, 0, strings.length(path) - 1) } & (#False()) { path }
+}
+
+// The entries with those at 'old' and below it at 'new'.
+moved = (entries : Entries, old : String, new : String) -> Entries {
+	arrays.fold(maps.to_array(entries), entries, (found : Entries, (path : String, held : Contents | #Directory)) -> Entries {
+		is_within(path, old)
+		|> (#True()) { maps.insert(maps.remove(found, path), new <> strings.skip(path, strings.length(old)), held) }
+		 & (#False()) { found }
+	})
+}
+
+// The lines of a text, without their line breaks, '\n' or '\r\n'.
+lines_of = (text : String) -> Array[String] {
+	parts = strings.split(text, "\n")
+	count = arrays.length(parts)
+	whole = arrays.at(parts, count - 1) == "" |> (#True()) { arrays.take(parts, count - 1) } & (#False()) { parts }
+	arrays.map(whole, (line : String) -> String {
+		strings.ends_with(line, "\r") |> (#True()) { strings.slice(line, 0, strings.length(line) - 1) } & (#False()) { line }
 	})
 }
 

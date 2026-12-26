@@ -30,6 +30,7 @@
 (
 	std/arrays,
 	(#Clock) = std/clock,
+	(#Commands) = std/commands,
 	(#Console, print) = std/console,
 	(if, show, to_int) = std/core,
 	(catch, raise) = std/failures,
@@ -305,14 +306,15 @@ panics = [A, N](body : () <- (..N) -> A) <- (_ : #Test, _ : #Fail[String]) -> St
 
 // The services of the real world.
 World = (
-	console = #Console,
-	files   = #Files,
-	clock   = #Clock,
-	random  = #Random,
-	process = #Process,
-	log     = #Log,
-	network = #Network,
-	foreign = #Foreign,
+	console  = #Console,
+	files    = #Files,
+	clock    = #Clock,
+	random   = #Random,
+	process  = #Process,
+	commands = #Commands,
+	log      = #Log,
+	network  = #Network,
+	foreign  = #Foreign,
 	// Where the random numbers of every test start.
 	seed = Int,
 	// Whether the tests run to be measured.
@@ -579,9 +581,13 @@ skip = (reason : String) <- (test : #Test) -> Never { test.skip(reason) }
 // named is still that of the test, so 'body' names those that it uses itself:
 //
 //     now = testing.real(() <- (clock : #Clock) { clock.now() })
-real = [A, N](body : () <- (..N, #Console, #Files, #Clock, #Random, #Process, #Log, #Network) -> A) <- (test : #Test) -> A {
+real = [A, N](
+	body : () <- (..N, #Console, #Files, #Clock, #Random, #Process, #Commands, #Log, #Network) -> A,
+) <- (test : #Test) -> A {
 	world = test.world
-	outside(() { body() <- (world.console, world.files, world.clock, world.random, world.process, world.log, world.network) })
+	outside(() {
+		body() <- (world.console, world.files, world.clock, world.random, world.process, world.commands, world.log, world.network)
+	})
 }
 
 // Runs a test or a step within a limit, if that is not 0, and tells 'begin' how it ends.
@@ -709,14 +715,15 @@ Totals = (passed = Int, cached = Int, failed = Int, skipped = Int)
 // file that keeps the tests that have passed. They do not run again until something changes on which they depend, or
 // '--fresh' is given.
 main = (cases : Array[#Case]) <- (
-	console : #Console,
-	files   : #Files,
-	clock   : #Clock,
-	random  : #Random,
-	process : #Process,
-	log     : #Log,
-	network : #Network,
-	foreign : #Foreign,
+	console  : #Console,
+	files    : #Files,
+	clock    : #Clock,
+	random   : #Random,
+	process  : #Process,
+	commands : #Commands,
+	log      : #Log,
+	network  : #Network,
+	foreign  : #Foreign,
 ) -> Int {
 	arguments = process.arguments()
 	measures = arrays.contains(arguments, "--bench")
@@ -727,6 +734,7 @@ main = (cases : Array[#Case]) <- (
 		clock    = clock,
 		random   = random,
 		process  = process,
+		commands = commands,
 		log      = log,
 		network  = network,
 		foreign  = foreign,
@@ -799,8 +807,8 @@ once = (
 			&& cache.is_current(kept)
 	}
 	run = () -> (Report, Option[cache.Kept]) {
-		(value = report, asked = asked) = cache.watched(world.console, files, process, (console, files, process) {
-			one.run((..world, console = console, files = files, process = process), limit)
+		(value = report, asked = asked) = cache.watched(world.console, files, process, world.commands, (console, files, process, commands) {
+			one.run((..world, console = console, files = files, process = process, commands = commands), limit)
 		})
 		has_passed = arrays.forall(report.results, (result) { result.outcome == #Passed() })
 		steps = arrays.map(report.results, (result) { (name = result.name, milliseconds = result.milliseconds) })

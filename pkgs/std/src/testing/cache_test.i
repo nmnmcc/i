@@ -3,6 +3,7 @@
 
 (
 	std/arrays,
+	commands = (#Commands) = std/commands,
 	(#Console) = std/console,
 	(#Files, FileError) = std/files,
 	std/maps,
@@ -19,14 +20,18 @@
 	what_a_test_adds_to_counts,
 	a_file_outside_of_the_project_does_not_count,
 	input_cannot_be_read_again,
+	a_test_that_runs_a_program_runs_again,
 	a_value_is_not_kept_as_text,
 	what_is_stored_is_loaded,
 	a_file_that_cannot_be_read_holds_nothing,
 )
 
 // What there is to keep of a test that runs 'body'.
-kept = [N](body : (#Files, #Process, #Console) <- (..N) -> ()) <- (console : #Console, files : #Files, process : #Process) -> cache.Kept {
-	found = cache.watched(console, files, process, (console, files, process) { body(files, process, console) })
+kept = [N](
+	body : (#Files, #Process, #Console, #Commands) <- (..N) -> (),
+) <- (console : #Console, files : #Files, process : #Process) -> cache.Kept {
+	none = commands.fixed((_, _) { commands.#Finished(status = 0, output = "", errors = "") })
+	found = cache.watched(console, files, process, none, (console, files, process, ran) { body(files, process, console, ran) })
 	(code = "code", steps = arrays.of((name = "a/b_test/c", milliseconds = 12)), asked = found.asked)
 }
 
@@ -36,7 +41,7 @@ an_answer_that_changes_is_noticed = () <- (files : #Files) {
 	// 'ask' asks one question, whose answer is another one when there is another text in the file at 'path'.
 	notices = (name : String, path : String, ask : (#Files) <- (#Fail[FileError]) -> ()) {
 		testing.step(name, () {
-			one = kept((files, _, _) { ask(files) })
+			one = kept((files, _, _, _) { ask(files) })
 			testing.equal((arrays.length(one.asked), cache.is_current(one)), (1, #True()))
 			files.write(path, "2")
 			testing.equal(cache.is_current(one), #False())
@@ -66,7 +71,7 @@ an_answer_that_changes_is_noticed = () <- (files : #Files) {
 
 a_variable_that_changes_is_noticed = () {
 	one = process.fixed(arrays.of("a"), arrays.of(("NAME", "1")), () {
-		kept((_, process, _) {
+		kept((_, process, _, _) {
 			_ = process.variable("NAME")
 			_ = process.variable("OTHER")
 			_ = process.arguments()
@@ -85,7 +90,7 @@ a_variable_that_changes_is_noticed = () {
 }
 
 what_a_test_wrote_itself_does_not_count = () {
-	one = kept((files, _, _) {
+	one = kept((files, _, _, _) {
 		files.create_directory("out")
 		files.write("out/text", "1")
 		files.write_bytes("out/bytes", files.read_bytes("out/text"))
@@ -98,29 +103,37 @@ what_a_test_wrote_itself_does_not_count = () {
 
 what_a_test_adds_to_counts = () <- (files : #Files) {
 	files.write("log", "1")
-	one = kept((files, _, _) { files.append("log", "2") })
+	one = kept((files, _, _, _) { files.append("log", "2") })
 	testing.equal(cache.is_current(one), #False())
 	files.write("log", "1")
 	testing.equal(cache.is_current(one), #True())
 }
 
 a_file_outside_of_the_project_does_not_count = () {
-	one = kept((files, _, _) {
+	one = kept((files, _, _, _) {
 		_ = files.exists("/tmp/other")
 		_ = files.exists("../other")
 		_ = files.exists("data/../../other")
 		()
 	})
 	testing.equal(one.asked, arrays.of())
-	testing.equal(arrays.length(kept((files, _, _) {
+	testing.equal(arrays.length(kept((files, _, _, _) {
 		_ = files.exists("..other")
 		()
 	}).asked), 1)
 }
 
+a_test_that_runs_a_program_runs_again = () {
+	one = kept((_, _, _, ran) {
+		_ = ran.run(commands.command("date"), "")
+		()
+	})
+	testing.equal(cache.is_current(one), #False())
+}
+
 input_cannot_be_read_again = () {
 	one = console.capture("a line\n", () {
-		kept((_, _, console) {
+		kept((_, _, console, _) {
 			_ = console.read_line()
 			()
 		})
@@ -131,7 +144,7 @@ input_cannot_be_read_again = () {
 // The variables of a process can be secrets, and the file is one that others may see.
 a_value_is_not_kept_as_text = () <- (files : #Files) {
 	process.fixed(arrays.of(), arrays.of(("TOKEN", "secret")), () {
-		cache.store("obj/kept.json", maps.of_array(arrays.of(("a", kept((_, process, _) {
+		cache.store("obj/kept.json", maps.of_array(arrays.of(("a", kept((_, process, _, _) {
 			_ = process.variable("TOKEN")
 			()
 		})))))
@@ -141,7 +154,7 @@ a_value_is_not_kept_as_text = () <- (files : #Files) {
 }
 
 what_is_stored_is_loaded = () {
-	one = kept((files, process, console) {
+	one = kept((files, process, console, _) {
 		_ = files.exists("a")
 		_ = files.list(".")
 		_ = process.variable("NAME")

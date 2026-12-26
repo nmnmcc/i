@@ -27,6 +27,7 @@ Then some programs of a few hundred lines:
 | [`virtual_machine`](virtual_machine) | a compiler and a stack machine: maps, lists, failures |
 | [`type_inference`](type_inference) | Hindley-Milner type inference: state and failures as services |
 | [`lisp`](lisp) | a Lisp interpreter |
+| [`changelog`](changelog) | other programs and files: release notes from the commits of Git |
 | [`catalog`](catalog) | data described once: JSON in and out, schemas, time |
 | [`dispatch`](dispatch) | concurrent workers, queues, retries, and settings |
 | [`bookmarks`](bookmarks) | a web service and its client from one description |

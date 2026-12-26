@@ -82,6 +82,16 @@ functions, as `async` makes them; leaving it to the program to interrupt a long 
 calls a function of i, because code that does so in a `finally`, as `std/pools` does to return a connection, would be
 left half done.
 
+**Running a program is a service, and ending it ends what it has started.** `#Commands` is given by `main`, so the type of
+a function shows whether it starts programs, and a test gives it values of its own. Arguments are passed as they are,
+without a shell, and a name is looked for in `PATH` only, as Go has done since 1.19, because a file of the current
+directory could stand in for a program. On systems other than Windows, a program whose input and output come to the
+program gets a group of its own, which is signalled when it is cancelled or its scope ends, as
+[Effect](https://github.com/Effect-TS/effect) does, so a shell script does not leave its `sleep` behind; the signals of
+the terminal are passed on to these groups. Such a program has no terminal to ask for a password, and `status` gives it
+the console. Decided against: ending only the program itself, as Go does, and finding the programs that it has started
+by their parents, which a program that has ended no longer has.
+
 **A decimal is a type of the library whose parts order as the numbers do:** its sign, the power of its first digit, and
 its digits, with those of a negative number complemented. So `==`, `compare`, sorting, and maps work on it without a
 special case, and the language has no new kind of value. Decided against: a built-in type, which needs literals and

@@ -834,6 +834,7 @@ can be:
 | `#Clock` | `std/clock` | the time of day, elapsed time, and waiting |
 | `#Random` | `std/random` | random numbers |
 | `#Process` | `std/process` | arguments, environment variables, and the exit status |
+| `#Commands` | `std/commands` | other programs of the computer |
 | `#Log` | `std/log` | diagnostic messages, on standard error |
 | `#Network` | `std/host` | other computers |
 | `#Foreign` | predefined | whatever a function of a foreign region does and its type does not say (Section 6.4) |

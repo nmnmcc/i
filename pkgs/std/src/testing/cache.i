@@ -10,6 +10,7 @@
 (
 	std/arrays,
 	(Bytes) = std/bytes,
+	(#Command, #Commands, #Finished, #Running) = std/commands,
 	(#Console) = std/console,
 	(if, show) = std/core,
 	std/encoding,
@@ -22,6 +23,7 @@
 	(#Process) = std/process,
 	(#Error, #Ok) = std/results,
 	std/schema,
+	std/scopes,
 	(#Set) = std/sets,
 	(cell) = std/states,
 	std/strings,
@@ -55,19 +57,20 @@ public static async ValueTask<string> Digest(Func<Func<Bytes, ValueTask>, ValueT
 }
 
 --- i
-// What a file of the project holds, whether there is one, and which names a directory has.
+// What a file of the project holds, whether there is one, which names a directory has, and what is known of a path.
 #Content = (String)
 #Presence = (String)
 #Listing = (String)
+#Status = (String)
 
 // The value of an environment variable.
 #Variable = (String)
 
-// The arguments of the program, and its input, which cannot be asked for again.
+// The arguments of the program, its input, and what other programs do, which cannot be asked for again.
 #Arguments = ()
 #Input = ()
 
-Question = #Content | #Presence | #Listing | #Variable | #Arguments | #Input
+Question = #Content | #Presence | #Listing | #Status | #Variable | #Arguments | #Input
 
 // What is known about a test that has passed: the code that has run, how long each of its steps took, and the questions
 // that it has asked with digests of the answers.
@@ -81,6 +84,12 @@ answer = (question : Question) <- (files : #Files, process : #Process) -> String
 	|> (#Content(path)) { of_failure(() { digest((emit) { files.read_chunks(path, emit) }) }) }
 	 & (#Presence(path)) { show(files.exists(path)) }
 	 & (#Listing(path)) { of_failure(() { of_texts(files.list(path)) }) }
+	 & (#Status(path)) {
+		of_failure(() {
+			found = files.stat(path)
+			of_texts(arrays.of(show((found.directory, found.size, found.modified))))
+		})
+	 }
 	 & (#Variable(name)) { process.variable(name) |> (#Some(value)) { of_texts(arrays.of(value)) } & (#None()) { "" } }
 	 & (#Arguments()) { of_texts(process.arguments()) }
 	 & (#Input()) { "" }
@@ -109,10 +118,11 @@ inside = (path : String) -> Option[String] {
 // Runs 'body' with services that note what it asks. What a file holds after the test has written it says nothing about
 // the real world.
 watched = [A, N](
-	console : #Console,
-	files   : #Files,
-	process : #Process,
-	body    : (#Console, #Files, #Process) <- (..N) -> A,
+	console  : #Console,
+	files    : #Files,
+	process  : #Process,
+	commands : #Commands,
+	body     : (#Console, #Files, #Process, #Commands) <- (..N) -> A,
 ) -> (value = A, asked = Array[(Question, String)]) {
 	start = (asked = maps.empty[Question, String](), own = sets.empty[Question]())
 	cell(start, (get : () -> Notes, _ : (Notes) -> (), update : ((Notes) -> Notes) -> Notes) {
@@ -133,7 +143,9 @@ watched = [A, N](
 		own = (path : String) {
 			inside(path)
 			|> (#Some(path)) {
-				_ = update((notes) { (..notes, own = sets.add(sets.add(notes.own, #Content(path)), #Presence(path))) })
+				_ = update((notes) {
+					(..notes, own = sets.add(sets.add(sets.add(notes.own, #Content(path)), #Presence(path)), #Status(path)))
+				})
 				()
 			}
 			 & (#None()) { () }
@@ -197,6 +209,35 @@ watched = [A, N](
 					files.create_directory(path)
 					own(path)
 				},
+				read_lines = [N](path : String, consume : (String) <- (..N) -> ()) {
+					ask_file(#Content, path)
+					files.read_lines(path, consume)
+				},
+				stat = (path : String) -> files.#Stat {
+					ask_file(#Status, path)
+					files.stat(path)
+				},
+				copy = (from : String, to : String) {
+					ask_file(#Content, from)
+					files.copy(from, to)
+					own(to)
+				},
+				rename = (from : String, to : String) {
+					ask_file(#Content, from)
+					files.rename(from, to)
+					own(from)
+					own(to)
+				},
+				delete_all = (path : String) {
+					files.delete_all(path)
+					own(path)
+				},
+				temporary_directory = files.temporary_directory,
+				// What happens to files cannot be asked for again.
+				watch = (path : String) <- (_ : scopes.#Scope) {
+					ask(#Input())
+					files.watch(path)
+				},
 			),
 			#Process(
 				arguments = () -> Array[String] {
@@ -208,6 +249,20 @@ watched = [A, N](
 					process.variable(name)
 				},
 				exit = process.exit,
+			),
+			#Commands(
+				run = (command : #Command, input : String) -> #Finished {
+					ask(#Input())
+					commands.run(command, input)
+				},
+				status = (command : #Command) -> Int {
+					ask(#Input())
+					commands.status(command)
+				},
+				start = (command : #Command) <- (_ : scopes.#Scope) -> #Running {
+					ask(#Input())
+					commands.start(command)
+				},
 			),
 		)
 		(value = value, asked = maps.to_array(get().asked))

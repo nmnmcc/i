@@ -9,6 +9,7 @@
 (
 	(Bytes) = std/bytes,
 	(#Clock) = std/clock,
+	(#Commands) = std/commands,
 	(#Console, print_error) = std/console,
 	(catch) = std/failures,
 	(#Denied, #Files, FileError) = std/files,
@@ -68,13 +69,14 @@ public static string Describe<E>(E failure) => failure as string ?? global::I.Ru
 
 // Runs 'main' with the services of the real world. The result is the exit status.
 run = [E](
-	main : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Network, #Foreign, #Fail[E]) -> () | Int,
+	main : () <- (#Console, #Files, #Clock, #Random, #Process, #Commands, #Log, #Network, #Foreign, #Fail[E]) -> () | Int,
 ) <- (foreign : #Foreign) -> Int {
 	(output, arguments) = (console.live(), process.live())
 	messages = log.live() <- (output, arguments)
 	stoppable(() -> Int {
 		catch(() <- (fail : #Fail[E]) {
-			main() <- (output, files.live(), clock.live(), random.live(), arguments, messages, #Network(), foreign, fail)
+			(started, network) = (commands.live(), #Network())
+			main() <- (output, files.live(), clock.live(), random.live(), arguments, started, messages, network, foreign, fail)
 		})
 		|> (#Ok(status : Int)) { status }
 		 & (#Ok(_)) { 0 }
@@ -106,16 +108,23 @@ noted = (files : #Files, directory : String, note : (String) -> ()) -> #Files {
 	}
 	refused = (path : String) <- (fail : #Fail[FileError]) -> Never { fail.raise(#Denied(path)) }
 	#Files(
-		read             = (path : String) -> String { files.read(at(path)) },
-		read_bytes       = (path : String) -> Bytes { files.read_bytes(at(path)) },
-		read_chunks      = [N](path : String, consume : (Bytes) <- (..N) -> ()) { files.read_chunks(at(path), consume) },
-		exists           = (path : String) -> Bool { files.exists(at(path)) },
-		list             = (path : String) -> Array[String] { files.list(at(path)) },
-		write            = (path : String, _ : String) { refused(path) },
-		write_bytes      = (path : String, _ : Bytes) { refused(path) },
-		write_chunks     = [N](path : String, _ : ((Bytes) -> ()) <- (..N) -> ()) { refused(path) },
-		append           = (path : String, _ : String) { refused(path) },
-		delete           = refused,
-		create_directory = refused,
+		read                = (path : String) -> String { files.read(at(path)) },
+		read_bytes          = (path : String) -> Bytes { files.read_bytes(at(path)) },
+		read_chunks         = [N](path : String, consume : (Bytes) <- (..N) -> ()) { files.read_chunks(at(path), consume) },
+		exists              = (path : String) -> Bool { files.exists(at(path)) },
+		list                = (path : String) -> Array[String] { files.list(at(path)) },
+		write               = (path : String, _ : String) { refused(path) },
+		write_bytes         = (path : String, _ : Bytes) { refused(path) },
+		write_chunks        = [N](path : String, _ : ((Bytes) -> ()) <- (..N) -> ()) { refused(path) },
+		append              = (path : String, _ : String) { refused(path) },
+		delete              = refused,
+		create_directory    = refused,
+		read_lines          = [N](path : String, consume : (String) <- (..N) -> ()) { files.read_lines(at(path), consume) },
+		stat                = (path : String) -> files.#Stat { files.stat(at(path)) },
+		copy                = (from : String, _ : String) { refused(from) },
+		rename              = (from : String, _ : String) { refused(from) },
+		delete_all          = refused,
+		temporary_directory = (prefix : String = "") { refused(prefix) },
+		watch               = refused,
 	)
 }
