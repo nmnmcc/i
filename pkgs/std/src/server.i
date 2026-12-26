@@ -10,9 +10,13 @@
 // Requests are answered at the same time, each as a task, and they share the services of the server.
 // 'concurrency' bounds how many, so that a burst of requests waits instead of exhausting the computer.
 // A handler that stops the program, such as with 'panic' or an overflow, fails only its own request: the server
-// answers 500, reports the error, and goes on. A handler that is waiting is cancelled when its client goes away or
-// the server stops. A function that talks over a WebSocket learns from the socket that its client has gone, and is
-// cancelled only when the server stops.
+// answers 500, reports the error, and goes on. A handler that is waiting is cancelled when its client goes away. A
+// function that talks over a WebSocket learns from the socket that its client has gone, and can finish its work.
+//
+// A server stops when its 'body' ends, or when the program is to end, as with Ctrl+C or a signal to terminate. It then
+// accepts nothing more, and answers what it has received, as Go's 'Shutdown' does: a handler that has not ended after
+// 'grace' is cancelled. A stream of events and a WebSocket never end by themselves, and are cancelled at once; a client
+// takes them up again. A second Ctrl+C ends the program at once.
 //
 // The body of a request arrives in parts, when the handler asks for it. 'http.body_text' and 'http.body_bytes' take all
 // of it, and a body longer than 'limit' bytes is answered with 413; 'http.each_chunk' takes it as it comes, however long
@@ -89,6 +93,7 @@ public static async ValueTask<R> Serving<R>(
     long concurrency,
     long connections,
     long quiet,
+    long grace,
     Func<string, string, ImmutableArray<(string, string)>, bool, Stream, Action<string>, Action, ValueTask<(long, ImmutableArray<(string, string)>, Payload, Option<Func<WebSocket, ValueTask>>)>> answer,
     Func<string, ValueTask<R>> body,
     [Need] Network network)
@@ -96,6 +101,7 @@ public static async ValueTask<R> Serving<R>(
     if (concurrency < 1) throw new ProgramStoppedException("server: 'concurrency' must be greater than 0.");
     if (connections < 1) throw new ProgramStoppedException("server: 'connections' must be greater than 0.");
     if (quiet < 1) throw new ProgramStoppedException("server: 'quiet' must be greater than 0.");
+    if (grace < 0) throw new ProgramStoppedException("server: 'grace' must not be negative.");
     // .NET loads an assembly when it is first needed, and remembers a failure for good. The one that writes the first
     // line of every response is loaded now, so that a server that once has no file to open it with can still recover.
     _ = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(200);
@@ -107,6 +113,8 @@ public static async ValueTask<R> Serving<R>(
     var builder = WebApplication.CreateEmptyBuilder(new WebApplicationOptions());
     // The server ends when 'body' does. The lifetime of ASP.NET would take the signals of the program and ignore them.
     builder.Services.AddSingleton<IHostLifetime>(new Unmanaged());
+    // How long a stop waits is up to 'grace', and not to the limit of ASP.NET.
+    builder.Services.Configure<HostOptions>(options => options.ShutdownTimeout = System.Threading.Timeout.InfiniteTimeSpan);
     var https = certificate.Length == 0 && key.Length == 0 ? null : Https(certificate, key);
     var prior = new PriorKnowledge(new KestrelServerLimits().KeepAliveTimeout);
     // A client that no longer answers is found out.
@@ -133,11 +141,13 @@ public static async ValueTask<R> Serving<R>(
     if (https != null) builder.WebHost.UseKestrelHttpsConfiguration();
     else builder.Services.AddSingleton<IConnectionListenerFactory>(prior);
     var application = builder.Build();
-    using var stopping = CancellationTokenSource.CreateLinkedTokenSource(Fiber.Cancellation);
+    // What never ends by itself is cancelled when the server is to stop, and what remains when 'grace' has passed.
+    using var ending = new CancellationTokenSource();
+    using var stopping = new CancellationTokenSource();
     var handler = new Handler(answer);
     application.UseWebSockets(new WebSocketOptions { KeepAliveInterval = interval, KeepAliveTimeout = patience });
     var places = new Permits((int)Math.Min(concurrency, int.MaxValue));
-    application.Run(context => Respond(context, handler, places, interval, stopping.Token));
+    application.Run(context => Respond(context, handler, places, interval, ending.Token, stopping.Token));
     try
     {
         await application.StartAsync();
@@ -152,8 +162,13 @@ public static async ValueTask<R> Serving<R>(
     }
     finally
     {
+        // Stops listening, closes idle connections, and waits for the requests that are being answered. Those that
+        // remain when 'grace' has passed are cancelled, and their connections closed.
+        ending.Cancel();
+        using var passed = new CancellationTokenSource(TimeSpan.FromMilliseconds(Math.Min(grace, int.MaxValue)));
+        using var cancels = passed.Token.Register(stopping.Cancel);
+        await application.StopAsync(passed.Token);
         stopping.Cancel();
-        await application.StopAsync();
         await application.DisposeAsync();
     }
 }
@@ -286,7 +301,8 @@ private sealed class Unmanaged : IHostLifetime
 public static ValueTask Forever() => new(Task.Delay(System.Threading.Timeout.Infinite, Fiber.Cancellation));
 
 private static async Task Respond(
-    HttpContext context, Handler handler, Permits places, TimeSpan quiet, CancellationToken stopping)
+    HttpContext context, Handler handler, Permits places, TimeSpan quiet, CancellationToken ending,
+    CancellationToken stopping)
 {
     var request = context.Request;
     var target = context.Features.GetRequiredFeature<IHttpRequestFeature>().RawTarget;
@@ -313,6 +329,10 @@ private static async Task Respond(
     }
     var holds = true;
     CancellationTokenRegistration gone = default;
+    Fiber fiber = null;
+    // Whether the answer is one that never ends by itself, a stream of events or a WebSocket.
+    var lasting = false;
+    CancellationTokenRegistration lasts = default;
     async Task Work()
     {
         var (status, sent, payload, talk) = await handler.Answer(
@@ -336,10 +356,14 @@ private static async Task Respond(
         // thread while it waits, so only the number of connections bounds how many there are.
         places.Give();
         holds = false;
+        lasting = response.Talk != null || sent.Any(header =>
+            header.Item1.Equals("Content-Type", StringComparison.OrdinalIgnoreCase)
+            && header.Item2.StartsWith("text/event-stream", StringComparison.OrdinalIgnoreCase));
+        if (lasting) lasts = ending.Register(fiber.Cancel);
         if (response.Parts != null) await Flow(context, response, quiet, wanted.Token);
-        else response = await Accept(context, response, gone, stopping);
+        else response = await Accept(context, response, gone, ending);
     }
-    var fiber = new Fiber(Work);
+    fiber = new Fiber(Work);
     using var ends = stopping.Register(fiber.Cancel);
     gone = context.RequestAborted.Register(fiber.Cancel);
     try
@@ -355,7 +379,7 @@ private static async Task Respond(
         response = Plain(context.Response, 413, "Content Too Large");
     }
     // Not 'wanted', which learns of the end of the request only after the task has been cancelled for it.
-    catch (Exception e) when (e is Lost || stopping.IsCancellationRequested
+    catch (Exception e) when (e is Lost || stopping.IsCancellationRequested || lasting && ending.IsCancellationRequested
         || response.Talk == null && context.RequestAborted.IsCancellationRequested)
     {
         context.Abort();
@@ -376,6 +400,7 @@ private static async Task Respond(
     finally
     {
         gone.Dispose();
+        lasts.Dispose();
         if (holds) places.Give();
     }
     if (response.Body.Length > 0 && response.Status is not (204 or 304))
@@ -389,7 +414,7 @@ private static async Task Respond(
 // left to send. A client that goes away is not a reason to cancel the function that talks, which learns of it from the
 // socket and can then finish its work.
 private static async Task<Answered> Accept(
-    HttpContext context, Answered response, CancellationTokenRegistration gone, CancellationToken stopping)
+    HttpContext context, Answered response, CancellationTokenRegistration gone, CancellationToken ending)
 {
     if (!context.WebSockets.IsWebSocketRequest) return Plain(context.Response, 426, "Upgrade Required");
     string protocol = null;
@@ -406,7 +431,7 @@ private static async Task<Answered> Accept(
     {
         // The client is told that the connection did not end as it should.
         using var patience = new CancellationTokenSource(TimeSpan.FromSeconds(1));
-        var reason = stopping.IsCancellationRequested
+        var reason = ending.IsCancellationRequested
             ? WebSocketCloseStatus.EndpointUnavailable
             : WebSocketCloseStatus.InternalServerError;
         try
@@ -541,6 +566,7 @@ private static void Prepare(HttpResponse target, Answered response)
 // connections that are open at the same time; the server closes further ones as they arrive, so that they cannot use up
 // what the system lets a program hold open. A proxy, or a client, closes a connection on which nothing arrives for a
 // while, so a stream of events gets a comment, and a WebSocket a ping, whenever nothing was sent for as long as 'quiet'.
+// 'grace' is how long the requests that are being answered have to end when the server stops.
 serve = [A, N, M](
 	handler     : Handler[(..N)],
 	body        : (String) <- (..M) -> A,
@@ -552,6 +578,7 @@ serve = [A, N, M](
 	concurrency : Int = 1024,
 	connections : Int = 8192,
 	quiet       : #Duration = time.seconds(15),
+	grace       : #Duration = time.seconds(20),
 ) <- (_ : #Network) -> A {
 	answer = (
 		method    : String,
@@ -581,10 +608,11 @@ serve = [A, N, M](
 			 & (whole : String | Bytes) { (whole, #None()) }
 		(response.status, response.headers, payload, talk)
 	}
-	serving(host, port, certificate, key, concurrency, connections, quiet.milliseconds, answer, body)
+	serving(host, port, certificate, key, concurrency, connections, quiet.milliseconds, grace.milliseconds, answer, body)
 }
 
-// Serves requests until its task is cancelled, as Ctrl+C or a signal to terminate does with the whole program.
+// Serves requests until its task is cancelled, as Ctrl+C or a signal to terminate does with the whole program. The
+// requests that are being answered then have 'grace' to end, as with 'serve'.
 listen = [N](
 	handler     : Handler[(..N)],
 	port        : Int,
@@ -595,6 +623,7 @@ listen = [N](
 	concurrency : Int = 1024,
 	connections : Int = 8192,
 	quiet       : #Duration = time.seconds(15),
+	grace       : #Duration = time.seconds(20),
 ) <- (_ : #Network, log : #Log) {
 	serve(
 		handler,
@@ -610,5 +639,6 @@ listen = [N](
 		concurrency,
 		connections,
 		quiet,
+		grace,
 	)
 }

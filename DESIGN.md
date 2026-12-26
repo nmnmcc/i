@@ -59,6 +59,11 @@ with status 500, and a test fails.
 raises `#Fail`, and its caller can answer. A line break in a header of HTTP is an example: `http.#InvalidRequest`. A panic
 is for the mistake of a programmer, such as an index outside an array.
 
+**A server that stops answers what it has received.** Cancelling its requests would leave a client that asked for a
+change not knowing whether it was made. Streams of events and WebSockets never end by themselves, so these are cancelled
+at once, and their clients take them up again. Decided against: cancelling every request, and waiting for those that do
+not end.
+
 **Waiting and computing have no syntax.** The compiler finds the functions that can wait. One that waits holds no thread,
 one that computes does not stop others, and a task ends with the scope that started it. Decided against: two kinds of
 functions, as `async` makes them, and leaving it to the program to interrupt a long computation.

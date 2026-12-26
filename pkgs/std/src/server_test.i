@@ -59,6 +59,9 @@
 	a_request_can_have_the_whole_address,
 	a_server_listens_until_it_is_cancelled,
 	a_server_does_not_wait_for_who_says_nothing,
+	a_server_that_stops_answers_what_it_has_received,
+	a_server_that_stops_does_not_wait_for_what_never_ends,
+	a_server_that_stops_cancels_what_takes_longer_than_its_grace,
 	procedures_are_called_over_a_network,
 )
 
@@ -717,6 +720,84 @@ a_server_does_not_wait_for_who_says_nothing = () {
 				})
 			})
 			ended |> (#Some(_)) { () } & (#None()) { testing.fail("The server does not end.") }
+		})
+	})
+}
+
+// The handler is slow, and the server stops while it computes its answer.
+a_server_that_stops_answers_what_it_has_received = () {
+	testing.each(arrays.of((address : String) -> String { address }, with_http_2), (version) {
+		testing.real(() {
+			began = queues.unbounded[()]()
+			slow = (_ : #Request) -> #Response {
+				began.offer(())
+				time.sleep(time.milliseconds(300))
+				http.text("answered")
+			}
+			scopes.run(() {
+				answer = server.serve(slow, (address) {
+					answer = tasks.start(() { http.online(() { http.get(version(address)).body }) })
+					_ = soon(began)
+					answer
+				})
+				testing.equal(answer.join(), "answered")
+			})
+		})
+	})
+}
+
+// A stream of events that waits for ever does not keep the server from stopping. Its client sees that it was cut.
+a_server_that_stops_does_not_wait_for_what_never_ends = () {
+	testing.real(() {
+		seen = queues.unbounded[String]()
+		events = (_ : #Request) -> #Response {
+			http.events((send) {
+				send("first")
+				time.sleep(time.hours(1))
+			})
+		}
+		scopes.run(() {
+			reading = server.serve(events, (address) {
+				reading = tasks.start(() {
+					catch(() {
+						http.online(() <- (client : #Http) {
+							client.receive(http.request("GET", address), (response) {
+								http.each_event(response, (event) { seen.offer(event.data) })
+							})
+						})
+					})
+				})
+				testing.equal(soon(seen), "first")
+				reading
+			}, grace = time.hours(1))
+			ended = tasks.timeout(time.seconds(20), reading.join)
+			testing.check(ended != #None(), "The stream did not end.")
+		})
+	})
+}
+
+a_server_that_stops_cancels_what_takes_longer_than_its_grace = () {
+	testing.real(() {
+		began = queues.unbounded[()]()
+		left = queues.unbounded[String]()
+		stuck = (_ : #Request) -> #Response {
+			scopes.ensure(
+				() {
+					began.offer(())
+					time.sleep(time.hours(1))
+					http.empty()
+				},
+				() { left.offer("cleaned up") },
+			)
+		}
+		scopes.run(() {
+			answer = server.serve(stuck, (address) {
+				answer = tasks.start(() { catch(() { http.online(() { http.get(address).status }) }) })
+				_ = soon(began)
+				answer
+			}, grace = time.milliseconds(100))
+			testing.equal(soon(left), "cleaned up")
+			testing.check(answer.join() |> (#Error(_)) { #True() } & (#Ok(_)) { #False() }, "The request was answered.")
 		})
 	})
 }

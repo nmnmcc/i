@@ -239,6 +239,10 @@ main = () {
 }
 ```
 
+A server stops when its function has returned, or when the program is to end. It then accepts nothing more and answers
+what it has received, as Go does: a handler has `grace`, 20 seconds unless `server.listen` says otherwise, to end. A
+stream of events and a WebSocket are cancelled at once, because they never end by themselves.
+
 The server is Kestrel of ASP.NET Core, which comes with the .NET SDK and is included in a native executable. A
 program that does not use `server` does not depend on it. A request that the handler cannot answer, because the
 program stops while it computes the answer, is answered with 500 and reported; the server goes on. With a certificate

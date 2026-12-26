@@ -77,7 +77,6 @@ and a program that leans on the types.
 
 Each entry is removed when a test holds it.
 
-- A server that stops cancels the requests that it is answering, so a client does not learn whether its change was made.
 - SQLite with 8 connections, the default, fails writers with `#Busy`: 16 of 100,000 transactions of 1,000 tasks, and
   none with one connection.
 - `orm.missing` writes a step that fails on a table with rows, and leaves out a unique constraint.
