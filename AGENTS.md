@@ -2,10 +2,30 @@
 
 ## Principles
 
-- **Simplicity first.** Prefer removing a concept to adding one. A feature that can be a library function is one.
-- **Measure.** State performance claims with the numbers that support them.
+- **Simplicity first.** Prefer removing a concept to adding one. A feature that can be a library function is one. Choose
+  the data structures first: with the right ones, special cases disappear.
+- **Measure.** State performance claims with the numbers that support them. Write the simple version, measure it, and only
+  then make it faster. i has to be fast enough, not the fastest.
 - **Be exact.** Report what works, what does not, and what was not tried.
 - **Read the source of truth.** The specification defines behavior; the code and the tests must agree with it.
+- **Know the reasons.** [`DESIGN.md`](DESIGN.md) says why i is as it is, and what was decided against. Check a proposal
+  against it.
+
+## Deciding what to do
+
+- Think a design through before you write code, and state its structure first.
+- Read how the reference projects solve a problem before you design a solution:
+  [Effect](https://github.com/Effect-TS/effect), [ZIO](https://github.com/zio/zio),
+  [Blood](https://github.com/anomalyco/blood), [Drizzle](https://github.com/drizzle-team/drizzle-orm),
+  [Go](https://github.com/golang/go), and [Racket](https://github.com/racket/racket). Read their source, not only their
+  documentation. Where it answers a question, follow it; ask only where they contradict each other or the design of i.
+  Compare speed by running the same program with both.
+- Finish a part before you start the next one. The [roadmap](ROADMAP.md#principles) says what finished means.
+- Remove the limits that you find in your work before the next large step. Only what cannot be removed becomes a known
+  limit in the roadmap, with the reason.
+- Decide whether the toolchain needs a feature by the projects of its users, which can be larger and slower than this
+  repository. If you give up a planned item, say so in your report, not only in a document.
+- Let real programs show what is missing. The examples include programs that were written to find out.
 
 ## Changing the language
 
@@ -16,6 +36,8 @@ A change to the language changes three things together:
 3. the implementation.
 
 The test suite fails if a rule has no examples. Diagnostic identifiers come from section numbers.
+
+If the change makes or reverses a decision, change `DESIGN.md` as well.
 
 ## Changing the implementation
 
@@ -36,7 +58,18 @@ The test suite fails if a rule has no examples. Diagnostic identifiers come from
   one file with a `.out` file. Set `I_ACCEPT=1` to update expected output, and review the difference.
 - The tests of a package are its modules whose names end with `_test`. Run them with `i test`; `dotnet test` includes
   them.
+- A function that only matches its parameter is written as its branches, as in
+  `not = (#True()) { #False() } & (#False()) { #True() }`, and not as a function with a pipeline inside.
+- Do not work around a defect of .NET. Add it to the known limits, with a link to its report, and let no test depend on
+  what it prevents.
+- A test that starts a server uses port 0 or a port that it has found to be free. After a program that opens thousands of
+  connections, wait half a minute before you test the network: the system keeps their ports for a while.
 - Each project has a `README.md` that explains it. Keep it true.
+
+## Committing
+
+- Read the results of the tests before you commit. Do not run tests and `git push` in one command.
+- i is developed in the open. Push a step to `main` when it is finished and its tests pass, and not before.
 
 ## Licensing
 

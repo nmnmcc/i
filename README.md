@@ -61,6 +61,7 @@ Run the tests with `dotnet test`. They include those of the packages, which `i t
 | [`examples/`](examples) | projects to learn from, starting with [`tour`](examples/tour) |
 | [`pkgs/`](pkgs) | the packages that come with the toolchain, such as the standard library [`std`](pkgs/std) |
 | [`SPEC.md`](SPEC.md) | the specification |
+| [`DESIGN.md`](DESIGN.md) | why i is as it is, and what was decided against |
 | [`ROADMAP.md`](ROADMAP.md) | what exists, and what comes next |
 | [`src/README.md`](src/README.md) | how the implementation works, written to be learned from |
 | [`editors/vscode`](editors/vscode) | the Visual Studio Code extension, a client of `i lsp` |

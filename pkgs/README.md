@@ -30,6 +30,21 @@ There is no function that only passes a call on to the service. It would be a se
 the work is done. The one that calls the service names it, as in `<- (files : #Files)`. The value is not called `files`,
 because a function that forgot to name the service would then use the real files, unnoticed by the compiler.
 
+## Failures
+
+Ask of every parameter whether its value can come from a user, a file, or the network. If it can, a function that refuses
+it raises `#Fail` with a nominal type that says what is wrong. `panic` is for mistakes in the program that calls, such as
+a size that is not positive, because it stops the whole program.
+
+## Regions
+
+- Take an array that the region only reads as `ImmutableArray<T>`, and return a new one with
+  `ImmutableCollectionsMarshal.AsImmutableArray`. i and .NET then share both, except where the elements have a type of
+  their own in .NET, as those of `Array[Int]` do [SPEC 6.2].
+- Return a union, such as `Option<T>` or one that the region declares. Do not take one function for each outcome.
+- Take a function that can wait as a parameter, and not in a field of a struct: a delegate in a field returns no task, so
+  it holds its thread.
+
 ## Other types
 
 A module exports the constructor of a type if the keys of its values are meant for others, as in `#Task(..)`, whose keys are

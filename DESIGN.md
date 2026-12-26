@@ -1,0 +1,95 @@
+# Design decisions
+
+The [specification](SPEC.md) says what i does, and [`src`](src/README.md) explains how. This document says why, and what
+was decided against, so that a question that has an answer is not opened again by accident. A decision can change: then
+change this document together with the rule.
+
+## The language
+
+**A name changes nothing.** `name = value` gives a name to what stands on the right, and what can be written without a
+name can be written with one and means the same. A difference needs a reason, and there are two: a function that refers
+to itself, and a nominal type. Ask this of every rule: does it hold with a name, and without one? Where the answer
+differs, that is a defect. Decided against: a notation that means one thing after `name =` and another elsewhere.
+
+**One compound value has syntax: the set.** Positions and labels mix in one `( )`. A call passes one set, so whatever a
+call can say, data can say, and the reverse. An array is another kind of value, which a function makes. Decided against:
+literals for arrays, `(1, 2, 3)` as an array, and `..x` in a pattern as an array: it binds a set. The word is *set*,
+although `std/sets` has a type with this name.
+
+**What is new stands on the left of `=`.** This holds for values, functions, aliases, and nominal types, whose names
+start with `#`. A pattern takes a value apart in the opposite direction, as in `(a, b) = pair`. Decided against: a
+keyword for each kind of definition.
+
+**`[ ]` holds types, and `( )` holds values.** Type parameters and type arguments are written in the same way for types
+and for functions. Decided against: `<T>`, which gives the comparison operators a second meaning.
+
+**A type is a set of values, with every operation on sets.** There is a universal set, `Any`, and an empty one, `Never`,
+and each rule about types is one question: is this set empty? `A & Data` says what other languages have upper bounds for.
+Decided against: bounds as a concept of their own, and types that compute, as those of TypeScript can. Type checking
+always ends, and computation while a program compiles belongs to `@`.
+
+**`@` says when, and not what.** It calls an ordinary function while the program compiles. A macro sees only the types
+that are written for it, so what a program means does not depend on what the compiler infers later. Decided against: a
+separate kind of definition for macros.
+
+**A language is a function.** A region is the call `@name("argument", "text")`, so i has no list of languages, no
+interface for plug-ins, and no difference between a foreign language and its own. The places that a language gives to its
+syntax are all that an editor needs to explain names, complete them, and rename them. What the compiler can do becomes a
+function of `#Compiler`, and moves into i one function at a time. Decided against: declarations that bind members of
+.NET, which were an exception that mostly the standard library used, and an option of the command line that loads
+languages.
+
+**What is not used is an error.** A parameter or a service that a function does not use tells its reader something that
+is not true. A name that starts with `_` says that this is intended.
+
+**No path and no module has special access.** A module beside a directory with the same name is what others import, and
+the directory holds its parts. A test sees what every other module sees. To test a function by itself, put it into a
+module that exports it, and let the public module export only what is meant for others, as Effect does with its
+directories named `internal`. Decided against: tests that see names that a module does not export, and a rule about paths
+that contain `internal`.
+
+## Defects, failures, and tasks
+
+**A panic stops the program**, after its cleanups, in whatever task it happens, and no i code can prevent it. A defect
+means that the program is not in a state that its author foresaw, and one that nobody notices is worse than one that
+ends the program. There are two boundaries, because one request must not end the others, nor one test: a server answers
+with status 500, and a test fails.
+
+**What data can cause is a failure.** If a value can come from a user, a file, or the network, a function that refuses it
+raises `#Fail`, and its caller can answer. A line break in a header of HTTP is an example: `http.#InvalidRequest`. A panic
+is for the mistake of a programmer, such as an index outside an array.
+
+**Waiting and computing have no syntax.** The compiler finds the functions that can wait. One that waits holds no thread,
+one that computes does not stop others, and a task ends with the scope that started it. Decided against: two kinds of
+functions, as `async` makes them, and leaving it to the program to interrupt a long computation.
+
+## .NET
+
+**Both sides share a value, and the one that wants to change it makes a copy.** The type in the signature says which it
+is: `ImmutableArray<T>` or `T[]`. Decided against: a copy each time that a value crosses, and a rule that a region must
+not write to what it receives, which nothing checks.
+
+**A value has the form that .NET has for it.** A union with a name is a `union` of C#, a set without labels is a tuple,
+and a nominal type is a struct, so a region returns an `Option`, and a `switch` that forgets a case is an error. Decided
+against: a pair of functions as parameters, one for each outcome. A function is a parameter only where it runs during the
+call, such as one that takes each part of a file.
+
+**MSBuild builds, and NuGet restores.** `i.toml` describes a project, and the file for MSBuild is generated from it. The
+.NET SDK is required, and i does not install it. Decided against: a build system of our own.
+
+**A defect of .NET is repaired in .NET.** The compiler has no code that avoids one, such as the division of a method that
+Native AOT cannot compile. The [known limits](ROADMAP.md#known-limits) say what the defect prevents, with a link to its
+report.
+
+## The toolchain
+
+**There is one layout.** Like `gofmt`, `i fmt` has no options, and the compiler accepts source with another layout: the
+editor and continuous integration do the rest. Where one layout can be chosen, the formatter chooses it, such as one
+import on each line. Decided against: an error of the compiler for layout, and settings.
+
+**Testing is a part of the toolchain.** `i test` runs a test again only when something on which it depends has changed.
+The tests of `std` take seconds and would not need this, but those of a project that uses databases and networks can take
+minutes.
+
+**Nothing is kept for compatibility yet.** i is experimental. What is wrong is changed, without an old form that still
+works and without a message that points from the old form to the new one.
