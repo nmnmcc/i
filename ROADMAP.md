@@ -77,7 +77,6 @@ and a program that leans on the types.
 
 Each entry is removed when a test holds it.
 
-- `@schema.of` writes `time.#Instant` as an object, not as a text of ISO 8601.
 - A second error of a procedure changes how the first is written on the wire.
 - The failure of a task that nothing joins is lost without a word.
 - `files.read` of a directory says that access is denied, and `bytes.index_of` answers `-1` where absence is an

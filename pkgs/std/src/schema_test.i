@@ -13,6 +13,7 @@
 	std/schema,
 	std/strings,
 	std/testing,
+	std/time,
 )
 
 (
@@ -45,6 +46,7 @@
 	text_becomes_a_tuple,
 	members_have_other_names_in_json,
 	a_schema_has_any_keyword,
+	time_is_written_as_in_iso_8601,
 )
 
 #User = (name = String, born = Int, tags = Array[String], nickname = Option[String], role = "admin" | "member")
@@ -467,4 +469,16 @@ a_schema_has_any_keyword = () {
 		schema.json_schema(schema.int |> schema.keyword("examples", arrays.of(1, 2))),
 		json.object(type = "integer", examples = arrays.of(1, 2)),
 	)
+}
+
+// The types of 'std/time' have the schemas of that module, and not the sets that hold them.
+#Loan = (lent = time.#Instant, for = time.#Duration, back = Option[time.#Instant])
+
+time_is_written_as_in_iso_8601 = () {
+	loan = #Loan(lent = time.#Instant(milliseconds = 1500), for = time.seconds(2), back = #None())
+	written = "{\"for\":2000,\"lent\":\"1970-01-01T00:00:01.500Z\"}"
+	derived = @schema.of[#Loan]()
+	testing.equal(schema.stringify(derived, loan), written)
+	testing.equal(schema.parse(derived, written), loan)
+	testing.equal(schema.json_schema(@schema.of[time.#Instant]()), schema.json_schema(time.schema))
 }

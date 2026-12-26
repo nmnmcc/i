@@ -107,7 +107,9 @@ A value that the schema does not accept raises `#Invalid` with every issue and i
 
 `@schema.of[T]()` writes the schema that follows from a type, and the keys that need more than their type says get a schema
 of their own, as `name` does here. It is a macro, which reads the definition of the type and writes calls of ordinary
-functions, such as `schema.record` and `schema.member`. `@schema.of(...)` takes the schema of each key instead:
+functions, such as `schema.record` and `schema.member`. An instant of `std/time` is a text of ISO 8601 and a duration a
+number of milliseconds, as their schemas `time.schema` and `time.duration_schema` write them. `@schema.of(...)` takes the
+schema of each key instead:
 
 | `@schema.of(...)` | Value of the program | JSON |
 |---|---|---|

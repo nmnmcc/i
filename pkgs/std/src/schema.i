@@ -22,6 +22,7 @@
 	(#Error, #Ok, Result) = std/results,
 	std/strings,
 	std/syntax,
+	std/time/time,
 )
 
 (
@@ -34,6 +35,8 @@
 	float,
 	bool,
 	bytes,
+	instant,
+	duration,
 	anything,
 	nothing,
 	array,
@@ -409,6 +412,25 @@ describe = [A](schema : #Schema[A], description : String) -> #Schema[A] { noted(
 
 // The name of a format of JSON Schema, such as "email" or "uuid", for the documentation. It checks nothing.
 format = [A](schema : #Schema[A], name : String) -> #Schema[A] { noted(schema, #Format(name)) }
+
+// An instant of 'std/time', as a text of ISO 8601.
+instant = string
+	|> format("date-time")
+	|> transform_or(
+		(text : String) {
+			time.parse(text)
+			|> (#Some(found)) { #Ok(found) }
+			 & (#None()) { #Error("Expected a date and time, such as 2026-12-24T18:30:00Z.") }
+		},
+		(moment : time.#Instant) -> String { time.format(moment) },
+	)
+
+// A duration of 'std/time', as a number of milliseconds.
+duration = int
+	|> transform(
+		(count : Int) -> time.#Duration { time.#Duration(milliseconds = count) },
+		(length : time.#Duration) -> Int { length.milliseconds },
+	)
 
 // Any other member of the JSON Schema of the data, such as "examples", "title", or one that a protocol defines. It checks
 // nothing.
@@ -1254,6 +1276,8 @@ form_syntax = (type : #Syntax, of : (#Syntax) -> #Syntax, given : #Map[String, #
 		(items, members) = keyed(type, positions, labels, of, given)
 		one(@if(arrays.is_empty(items), syntax.labeled(members), syntax.set(items)))
 	}
+	 & (syntax.#Name(name, ..) ? maps.is_empty(given) && name == instant_name) { `instant }
+	 & (syntax.#Name(name, ..) ? maps.is_empty(given) && name == duration_name) { `duration }
 	 & (syntax.#Name(name, ..) ? strings.starts_with(name, "#") && name != map_name) { one(called(type, of, given)) }
 	 & (_ ? not(maps.is_empty(given))) {
 		panic("@schema.of: '" <> syntax.type_text(type) <> "' has no keys, so none can have a schema of its own.")
@@ -1331,6 +1355,8 @@ json_members = @members_of_type[Json]()
 bool_names = names_of(@members_of_type[Bool]())
 option_names = names_of(@members_of_type[Option[Int]]())
 map_name = arrays.at(names_of(@members_of_type[#Map[String, Int]]()), 0)
+instant_name = arrays.at(names_of(@members_of_type[time.#Instant]()), 0)
+duration_name = arrays.at(names_of(@members_of_type[time.#Duration]()), 0)
 
 // The call of the constructor of a nominal type, with a schema for each key.
 called = (type : #Syntax, of : (#Syntax) -> #Syntax, given : #Map[String, #Syntax]) -> #Syntax {
