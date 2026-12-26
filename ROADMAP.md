@@ -81,8 +81,9 @@ errors of such a change after 0.4 s, because it analyzes only what has changed.
 
 ### 2. A toolchain that others can use
 
-- **Installing it.** i runs from its sources. A release is a .NET tool whose compiler is compiled ahead of time
-  (ReadyToRun): `i run` of one line then takes 1.4 s instead of 2.5 s. A large project is not faster for it.
+- **Releasing it.** `dotnet pack` makes a .NET tool of the toolchain, compiled ahead of time (ReadyToRun): `i run` of one
+  line then takes 1.0 s instead of 2.1 s. No release is published yet: that needs an account at NuGet.org, where the name
+  `ilang` is free.
 - **Packages from elsewhere.** A project depends only on directories on the same computer and on the packages of the
   toolchain. Where others come from is open: NuGet restores the packages of .NET already
   ([`DESIGN.md`](DESIGN.md#net)), and Go takes modules from version control. With them, what a package compiles to has

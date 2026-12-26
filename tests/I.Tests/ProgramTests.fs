@@ -383,3 +383,9 @@ let ``A project is built again only when something that it is made of changes`` 
         Assert.NotEqual(released, File.GetLastWriteTimeUtc stamp)
     finally
         directory.Delete true
+
+[<Fact>]
+let ``The command line says its version`` () =
+    let code, output, errors = command [ "--version" ]
+    Assert.Equal((0, ""), (code, errors))
+    Assert.Matches(@"^\d+\.\d+\.\d+", output)

@@ -15,6 +15,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/devenv
       - run: devenv shell -- dotnet test
+      - name: Pack, install, and run the .NET tool
+        run: |
+          devenv shell -- bash -euc '
+            dotnet pack src/I.Cli -c Release -p:IRelease=true -p:RuntimeIdentifiers=linux-x64 -o "$RUNNER_TEMP/packages"
+            dotnet tool install ilang --tool-path "$RUNNER_TEMP/tool" --add-source "$RUNNER_TEMP/packages"
+            "$RUNNER_TEMP/tool/i" run examples/tour | diff - examples/tour/expected.out
+          '
   test-windows:
     runs-on: windows-latest
     steps:
@@ -24,6 +31,12 @@ jobs:
           dotnet-version: 11.0.x
           dotnet-quality: preview
       - run: dotnet test
+      - name: Pack, install, and run the .NET tool
+        shell: bash
+        run: |
+          dotnet pack src/I.Cli -c Release -p:IRelease=true -p:RuntimeIdentifiers=win-x64 -o "$RUNNER_TEMP/packages"
+          dotnet tool install ilang --tool-path "$RUNNER_TEMP/tool" --add-source "$RUNNER_TEMP/packages"
+          "$RUNNER_TEMP/tool/i" run examples/tour | diff --strip-trailing-cr - examples/tour/expected.out
   # The drivers of the packages against real servers. The tests of the other jobs skip them.
   databases:
     runs-on: ubuntu-latest

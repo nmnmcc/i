@@ -52,6 +52,14 @@ With the .NET 11 SDK alone:
 $ dotnet run --project src/I.Cli -c Release -- run examples/tour
 ```
 
+To install `i` as a .NET tool, compiled ahead of time so that it starts faster:
+
+```console
+$ dotnet pack src/I.Cli -c Release -p:IRelease=true -o out/packages
+$ dotnet tool install --global ilang --add-source out/packages
+$ i run examples/tour
+```
+
 Run the tests with `dotnet test`. They include those of the packages, which `i test pkgs/std` runs alone.
 
 ## Documentation

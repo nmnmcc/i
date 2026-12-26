@@ -97,6 +97,7 @@ type private FmtArguments =
             | Check -> "List the files that are not formatted, and change nothing."
 
 type private Arguments =
+    | [<Unique>] Version
     | [<CliPrefix(CliPrefix.None)>] Run of ParseResults<SourceArguments>
     | [<CliPrefix(CliPrefix.None)>] Build of ParseResults<BuildArguments>
     | [<CliPrefix(CliPrefix.None)>] Publish of ParseResults<PublishArguments>
@@ -109,6 +110,7 @@ type private Arguments =
     interface IArgParserTemplate with
         member this.Usage =
             match this with
+            | Version -> "Display the version of the toolchain."
             | Run _ -> "Compile and run a program."
             | Build _ -> "Compile a program to an assembly."
             | Publish _ -> "Compile a program to a native executable, which needs no .NET to run."
@@ -149,6 +151,7 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
           Configuration = if a.Contains <@ SourceArguments.Release @> then Compiler.Release else Compiler.Debug
           Arguments = [||] }
     match arguments.GetSubCommand() with
+    | Version
     | Lsp
     | Fmt _ -> failwith "The command has no program to compile."
     | Run a -> sources Running a
@@ -436,6 +439,10 @@ let main argv =
             | Some at -> argv[.. at - 1], argv[at + 1 ..]
             | None -> argv, [||]
         let parsed = parser.ParseCommandLine(argv, raiseOnUsage = true)
+        if parsed.Contains <@ Version @> then
+            printfn "%s" LanguageServer.version
+            0
+        else
         match parsed.TryGetResult <@ Fmt @> with
         | Some arguments ->
             try

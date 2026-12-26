@@ -20,6 +20,13 @@ open I.Cli.Workspace
 open I.Cli.Editor
 open I.Cli.Completion
 
+/// The version of the toolchain, with the commit that it was built from.
+let version =
+    Reflection.Assembly.GetExecutingAssembly()
+    |> Reflection.CustomAttributeExtensions.GetCustomAttribute<Reflection.AssemblyInformationalVersionAttribute>
+    |> nonNull
+    |> fun attribute -> attribute.InformationalVersion
+
 /// How long the server waits for the next change before it checks the programs, in milliseconds.
 [<Literal>]
 let private Pause = 150
@@ -293,7 +300,7 @@ type Server(rpc: JsonRpc) =
                             {| filters =
                                 [| {| scheme = "file"; pattern = {| glob = "**/*.i"; matches = "file" |} |}
                                    {| scheme = "file"; pattern = {| glob = "**/src/**"; matches = "folder" |} |} |] |} |} |} |}
-               serverInfo = {| name = "i" |} |}
+               serverInfo = {| name = "i"; version = version |} |}
 
     [<JsonRpcMethod("initialized", UseSingleObjectParameterDeserialization = true)>]
     member _.Initialized(_: JToken) =

@@ -3,6 +3,28 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>i</AssemblyName>
   </PropertyGroup>
+  <!-- 'dotnet pack' makes a .NET tool of the command line, which 'dotnet tool install' installs as 'i'. -->
+  <PropertyGroup>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>i</ToolCommandName>
+    <PackageId>ilang</PackageId>
+    <Version>0.1.0</Version>
+    <Authors>The i authors</Authors>
+    <Description>The toolchain of the i programming language: compiler, build, tests, formatter, and language server.</Description>
+    <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
+    <PackageProjectUrl>https://github.com/nmnmcc/i</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/nmnmcc/i</RepositoryUrl>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+  </PropertyGroup>
+  <!-- A release compiles the tool ahead of time (ReadyToRun) for each of these, so that it starts faster. Restoring
+       needs the runtime of each, so only 'dotnet pack' with this property does it. -->
+  <PropertyGroup Condition="'$(IRelease)' == 'true'">
+    <RuntimeIdentifiers>linux-x64;linux-arm64;osx-arm64;win-x64;win-arm64</RuntimeIdentifiers>
+    <PublishReadyToRun>true</PublishReadyToRun>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Include="MSBuild.fs" />
     <Compile Include="Build.fs" />

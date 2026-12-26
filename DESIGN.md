@@ -107,6 +107,10 @@ report.
 that does not end cannot stop the language server. The compiler of the command line waits as long as it takes, because a
 slow machine is no reason to fail a build, and Ctrl+C ends it.
 
+**The toolchain is a .NET tool**, compiled ahead of time for each platform, which `dotnet tool install` installs. A
+program needs the .NET SDK anyway, so nothing else has to be distributed. Decided against: a self-contained executable,
+which would carry a second copy of .NET.
+
 **There is one layout.** Like `gofmt`, `i fmt` has no options, and the compiler accepts source with another layout: the
 editor and continuous integration do the rest. Where one layout can be chosen, the formatter chooses it, such as one
 import on each line. Decided against: an error of the compiler for layout, and settings.
