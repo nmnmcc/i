@@ -64,6 +64,7 @@
 	(#Network) = std/host,
 	(Json) = std/json,
 	(csharp) = std/languages,
+	std/math,
 	(#None, #Some, Option) = std/options,
 	(#Queue) = std/queues,
 	std/regex,
@@ -73,6 +74,7 @@
 	(cell) = std/states,
 	std/strings,
 	std/tasks,
+	time = std/time/time,
 )
 
 (
@@ -108,6 +110,10 @@
 	delete,
 	header,
 	with_header,
+	cookies,
+	cookie,
+	with_cookie,
+	without_cookie,
 	with_query,
 	is_success,
 	media_type,
@@ -1142,6 +1148,81 @@ is_textual = (content_type : String) -> Bool {
 header =
 	  (#Request(headers, ..), name : String) { find_header(headers, name) }
 	& (#Response(headers, ..), name : String) { find_header(headers, name) }
+
+// The cookies that a request sends, as pairs of a name and a value, in order.
+cookies = (#Request(headers, ..)) -> Array[(String, String)] {
+	given = arrays.filter(headers, (pair : (String, String)) -> Bool { strings.to_lower(pair.0) == "cookie" })
+		|> arrays.flat_map((pair : (String, String)) -> Array[String] { strings.split(pair.1, ";") })
+	arrays.choose(given, (item : String) -> Option[(String, String)] {
+		strings.index_of(item, "=")
+		|> (#Some(at)) {
+			(name, value) = (strings.trim(strings.take(item, at)), strings.trim(strings.skip(item, at + 1)))
+			@if(name == "", #None(), #Some((name, cookie_value(value))))
+		}
+		 & (#None()) { #None() }
+	})
+}
+
+// The value of the cookie with a name that a request sends.
+cookie = (request : #Request, name : String) -> Option[String] {
+	arrays.find(cookies(request), (pair : (String, String)) -> Bool { pair.0 == name })
+	|> (#Some(pair)) { #Some(pair.1) }
+	 & (#None()) { #None() }
+}
+
+// The value of a cookie as it was before it was encoded. One that another program has set as it is stays so.
+cookie_value = (value : String) -> String {
+	bare = strings.length(value) > 1 && strings.starts_with(value, "\"") && strings.ends_with(value, "\"")
+		|> (#True()) { strings.slice(value, 1, strings.length(value) - 2) }
+		 & (#False()) { value }
+	encoding.from_url(bare) |> (#Some(text)) { text } & (#None()) { bare }
+}
+
+// The response with a cookie that the client keeps and sends back. By default it lasts until the browser is closed, is
+// sent for every path of the host that set it, only over HTTPS, and only with requests of pages of that site, except when
+// a user follows a link to it, and no script of a page can read it. 'max_age' says how long the browser keeps it. A value
+// is percent-encoded, which 'cookie' undoes.
+with_cookie = (
+	response  : #Response,
+	name      : String,
+	value     : String,
+	path      : String = "/",
+	domain    : String = "",
+	max_age   : Option[time.#Duration] = #None(),
+	secure    : Bool = #True(),
+	http_only : Bool = #True(),
+	same_site : "Strict" | "Lax" | "None" = "Lax",
+) -> #Response {
+	check_cookie(name, path, domain, secure, same_site)
+	age = max_age |> (#Some(length)) { "; Max-Age=" <> show(math.max(length.milliseconds / 1000, 0)) } & (#None()) { "" }
+	line = name <> "=" <> encoding.to_url(value)
+		<> @if(path == "", "", "; Path=" <> path)
+		<> @if(domain == "", "", "; Domain=" <> domain)
+		<> age
+		<> @if(secure, "; Secure", "")
+		<> @if(http_only, "; HttpOnly", "")
+		<> "; SameSite=" <> same_site
+	#Response(status = response.status, headers = arrays.append(response.headers, arrays.of(("Set-Cookie", line))), body = response.body)
+}
+
+// The response that makes the client forget a cookie, which it set with this path and domain.
+without_cookie = (response : #Response, name : String, path : String = "/", domain : String = "") -> #Response {
+	with_cookie(response, name, "", path = path, domain = domain, max_age = #Some(time.#Duration(milliseconds = 0)))
+}
+
+// A mistake that would make browsers ignore the cookie, or change what it says, stops the program.
+check_cookie = (name : String, path : String, domain : String, secure : Bool, same_site : String) {
+	wrong = (why : String) { panic("http: a cookie '" <> name <> "' " <> why) }
+	@if(regex.is_match(name, "^[!#$%&'*+.^_`|~0-9A-Za-z-]+$"), (), wrong("has a name with a character that names cannot have."))
+	@if(regex.is_match(path <> domain, "^[ -:<-~]*$"), (), wrong("has a path or a domain with ';' or a control character."))
+	@if(same_site == "None" && not(secure), wrong("is sent with requests of other sites, so it must be 'secure'."), ())
+	@if(
+		strings.starts_with(name, "__Host-") && not(secure && path == "/" && domain == ""),
+		wrong("has the prefix '__Host-', so it must be 'secure', with the path '/' and no domain."),
+		(),
+	)
+	@if(strings.starts_with(name, "__Secure-") && not(secure), wrong("has the prefix '__Secure-', so it must be 'secure'."), ())
+}
 
 // The items of a header that is a list, such as 'Accept', in order. Such a header can occur several times.
 header_list = (message : #Request | #Response, name : String) -> Array[String] {

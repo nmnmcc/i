@@ -315,6 +315,19 @@ A body is a text, bytes, or parts, and `http.body_text` and `http.body_bytes` gi
 with bytes through `http.bytes(data, kind = "image/png")`, and `files.read_bytes` reads them. Where there are several
 types to answer with, `http.preferred(request, kinds)` is the one that the header `Accept` asks for.
 
+`http.cookie(request, name)` reads a cookie, and `http.with_cookie` sets one. A cookie is, unless you say otherwise, sent
+only over HTTPS, hidden from the scripts of pages, and not sent with requests of other sites (`SameSite=Lax`);
+`http.without_cookie` makes a browser forget it. The client keeps no cookies, so what it receives for one request is
+never sent with another.
+
+```
+signed_in = (request : #Request) -> #Response {
+	http.cookie(request, "visitor")
+	|> (#Some(name)) { http.text("Welcome back, " <> name) }
+	 & (#None()) { http.with_cookie(http.text("Welcome"), "visitor", "Ada", max_age = #Some(time.days(30))) }
+}
+```
+
 ### Bodies in parts
 
 A stream is a function that passes each part to its argument and returns after the last one, so there is nothing new to

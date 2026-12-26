@@ -13,6 +13,7 @@
 	(#None, #Some, Option) = std/options,
 	std/schema,
 	std/testing,
+	std/time,
 )
 
 (
@@ -35,6 +36,8 @@
 	events_are_read_as_browsers_do,
 	events_are_written,
 	an_event_cannot_have_another_field,
+	cookies_are_read_from_a_request,
+	a_response_sets_cookies,
 )
 
 get = (url : String) -> http.#Request { http.request("GET", url) }
@@ -288,4 +291,35 @@ an_event_cannot_have_another_field = () {
 		message = testing.panics(() { http.body_text(http.events((send) { send(http.event("x", name = name)) })) })
 		testing.equal(message, "http: the name and the id of an event cannot have a line break.")
 	})
+}
+
+cookies_are_read_from_a_request = () {
+	request = http.with_header(get("http://a/"), "Cookie", "id=1%202; theme=\"dark\"; empty=; flag; raw=%zz")
+	testing.equal(http.cookies(request), arrays.of(("id", "1 2"), ("theme", "dark"), ("empty", ""), ("raw", "%zz")))
+	testing.equal((http.cookie(request, "theme"), http.cookie(request, "flag")), (#Some("dark"), #None()))
+	testing.equal(http.cookies(get("http://a/")), arrays.of())
+}
+
+a_response_sets_cookies = () {
+	set = (response : http.#Response) { http.header_list(response, "Set-Cookie") }
+	response = http.with_cookie(http.empty(), "id", "a b;c")
+	testing.equal(set(response), arrays.of("id=a%20b%3Bc; Path=/; Secure; HttpOnly; SameSite=Lax"))
+	both = http.with_cookie(
+		response,
+		"seen",
+		"1",
+		path      = "",
+		domain    = "example.com",
+		max_age   = #Some(time.days(1)),
+		secure    = #False(),
+		http_only = #False(),
+		same_site = "Strict",
+	)
+	testing.equal(arrays.at(set(both), 1), "seen=1; Domain=example.com; Max-Age=86400; SameSite=Strict")
+	testing.equal(set(http.without_cookie(http.empty(), "id")), arrays.of("id=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Lax"))
+	testing.equal(testing.panics(() { http.with_cookie(http.empty(), "a b", "") }), "http: a cookie 'a b' has a name with a character that names cannot have.")
+	testing.equal(
+		testing.panics(() { http.with_cookie(http.empty(), "__Host-id", "1", path = "/a") }),
+		"http: a cookie '__Host-id' has the prefix '__Host-', so it must be 'secure', with the path '/' and no domain.",
+	)
 }
