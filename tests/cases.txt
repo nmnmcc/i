@@ -1655,6 +1655,13 @@ main = () {
 	})
 	()
 }
+== 5.6 ok A cancelled task stops in a loop over an array
+main = () {
+	found = tasks.timeout(time.milliseconds(10), () {
+		arrays.fold(arrays.range(0, 3000000), 0, (sum : Int, n : Int) -> Int { sum + strings.length(show(n)) })
+	})
+	found |> (#None()) { () } & (#Some(_)) { panic("The loop has run to its end.") }
+}
 == 5.6 err=4.12 A task needs the services that its starter can provide
 greet = () <- (name : #State[String]) -> String { "hello " <> name.get() }
 

@@ -77,8 +77,6 @@ and a program that leans on the types.
 
 Each entry is removed when a test holds it.
 
-- `tasks.timeout` and Ctrl+C do not stop the loops of `std/arrays`: with a limit of 100 ms, `fold` runs for 3.9 s and
-  returns its result.
 - A pattern of `std/regex` that is not valid stops the program, also when it comes from a user.
 - `arrays.fold(items, 0, math.max)` does not compile, because a function with several branches gives all of them to the
   type parameter.

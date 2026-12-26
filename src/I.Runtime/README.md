@@ -195,7 +195,9 @@ cancels them, and waits for them to end, with what any package can use.
 - **A task that waits.** A region passes `Fiber.Cancellation`, a .NET `CancellationToken`, to what it waits for. The
   source of the token is made when it is first asked for, so a task that never waits does not pay for it.
 - **A task that computes.** The fiber knows its thread, and asks it what the monitor asks to preempt: the check at the
-  start of a function then finds that the task is cancelled. No check was added for this.
+  start of a function then finds that the task is cancelled. No check was added for this. A loop of a region that calls
+  functions of i checks itself, as those of `std/arrays` do: `if (Scheduler.Preempting && Scheduler.Preempt()) await
+  Turn.Next;`.
 - **A task that must finish something.** While `Shielded` is true, the token is one that is never cancelled, and the
   check passes. [`std/scopes`](../../pkgs/std/src/scopes.i) sets it for the time of a cleanup.
 

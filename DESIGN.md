@@ -65,8 +65,11 @@ at once, and their clients take them up again. Decided against: cancelling every
 not end.
 
 **Waiting and computing have no syntax.** The compiler finds the functions that can wait. One that waits holds no thread,
-one that computes does not stop others, and a task ends with the scope that started it. Decided against: two kinds of
-functions, as `async` makes them, and leaving it to the program to interrupt a long computation.
+one that computes does not stop others, and a task ends with the scope that started it. A cancelled computation stops at
+the next call of a function that can call itself, and the loops of `std` check as well. Decided against: two kinds of
+functions, as `async` makes them; leaving it to the program to interrupt a long computation; and a check wherever .NET
+calls a function of i, because code that does so in a `finally`, as `std/pools` does to return a connection, would be
+left half done.
 
 ## .NET
 

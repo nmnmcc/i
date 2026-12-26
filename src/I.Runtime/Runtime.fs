@@ -1180,6 +1180,12 @@ and [<Sealed>] Scheduler private () =
 type Turn private () =
     static member val Next = Turn()
 
+    /// With these, C# code can await a turn, as a loop of a region does: 'if (Scheduler.Preempting &&
+    /// Scheduler.Preempt()) await Turn.Next;'.
+    member turn.GetAwaiter() = turn
+    member _.IsCompleted = false
+    member _.GetResult() = ()
+
     interface Runtime.CompilerServices.ICriticalNotifyCompletion with
         member _.OnCompleted rest = Scheduler.Defer(nonNull Fiber.Current, rest)
         member _.UnsafeOnCompleted rest = Scheduler.Defer(nonNull Fiber.Current, rest)

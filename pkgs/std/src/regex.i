@@ -35,6 +35,7 @@ using System.Collections.Immutable;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
+using I.Runtime;
 
 private static readonly ConcurrentDictionary<string, Regex> Patterns = new(StringComparer.Ordinal);
 
@@ -97,6 +98,7 @@ public static async ValueTask<string> ReplaceWith(string text, string pattern, F
     var kept = 0;
     foreach (Match match in Of(pattern).Matches(text))
     {
+        if (Scheduler.Preempting && Scheduler.Preempt()) await Turn.Next;
         result.Append(text, kept, match.Index - kept).Append(await change(Made(match)));
         kept = match.Index + match.Length;
     }

@@ -76,6 +76,10 @@ using I.Runtime;
 using System.Threading.Tasks;
 using static System.Runtime.InteropServices.ImmutableCollectionsMarshal;
 
+// Whether a loop that calls functions of i is to let other tasks run first, as each function of i that calls itself asks
+// when it starts. A cancelled task ends here.
+private static bool Due => Scheduler.Preempting && Scheduler.Preempt();
+
 // An array of the arguments, such as 'arrays.of(1, 2, 3)'. An array has no literal.
 public static ImmutableArray<T> Of<T>(params ImmutableArray<T> items) => items;
 
@@ -89,7 +93,11 @@ public static T At<T>(ImmutableArray<T> items, long index) => items[Index(items.
 public static async ValueTask<ImmutableArray<T>> Init<T>(long number, Func<long, ValueTask<T>> make)
 {
     var result = new T[Size(number)];
-    for (var i = 0; i < result.Length; i++) result[i] = await make(i);
+    for (var i = 0; i < result.Length; i++)
+    {
+        if (Due) await Turn.Next;
+        result[i] = await make(i);
+    }
     return AsImmutableArray(result);
 }
 
@@ -105,7 +113,11 @@ public static long[] Range(long first, long last)
 public static async ValueTask<ImmutableArray<B>> Map<A, B>(ImmutableArray<A> items, Func<A, ValueTask<B>> change)
 {
     var result = new B[items.Length];
-    for (var i = 0; i < items.Length; i++) result[i] = await change(items[i]);
+    for (var i = 0; i < items.Length; i++)
+    {
+        if (Due) await Turn.Next;
+        result[i] = await change(items[i]);
+    }
     return AsImmutableArray(result);
 }
 
@@ -114,7 +126,10 @@ public static async ValueTask<ImmutableArray<T>> Filter<T>(ImmutableArray<T> ite
 {
     var result = new List<T>();
     foreach (var item in items)
+    {
+        if (Due) await Turn.Next;
         if (await keep(item)) result.Add(item);
+    }
     return [.. result];
 }
 
@@ -122,14 +137,22 @@ public static async ValueTask<ImmutableArray<T>> Filter<T>(ImmutableArray<T> ite
 public static async ValueTask<ImmutableArray<B>> FlatMap<A, B>(ImmutableArray<A> items, Func<A, ValueTask<ImmutableArray<B>>> expand)
 {
     var result = new List<B>();
-    foreach (var item in items) result.AddRange((await expand(item)).AsSpan());
+    foreach (var item in items)
+    {
+        if (Due) await Turn.Next;
+        result.AddRange((await expand(item)).AsSpan());
+    }
     return [.. result];
 }
 
 // Combines the elements from the first to the last, as in 'fold(prices, 0, (total, price) { total + price })'.
 public static async ValueTask<S> Fold<A, S>(ImmutableArray<A> items, S state, Func<S, A, ValueTask<S>> step)
 {
-    foreach (var item in items) state = await step(state, item);
+    foreach (var item in items)
+    {
+        if (Due) await Turn.Next;
+        state = await step(state, item);
+    }
     return state;
 }
 
@@ -138,14 +161,22 @@ public static async ValueTask<ImmutableArray<S>> Scan<A, S>(ImmutableArray<A> it
 {
     var result = new S[items.Length + 1];
     result[0] = state;
-    for (var i = 0; i < items.Length; i++) result[i + 1] = await step(result[i], items[i]);
+    for (var i = 0; i < items.Length; i++)
+    {
+        if (Due) await Turn.Next;
+        result[i + 1] = await step(result[i], items[i]);
+    }
     return AsImmutableArray(result);
 }
 
 // Calls 'action' for each element, in order.
 public static async ValueTask Each<A>(ImmutableArray<A> items, Func<A, ValueTask> action)
 {
-    foreach (var item in items) await action(item);
+    foreach (var item in items)
+    {
+        if (Due) await Turn.Next;
+        await action(item);
+    }
 }
 
 public static ImmutableArray<T> Append<T>(ImmutableArray<T> first, ImmutableArray<T> second)
@@ -208,6 +239,7 @@ public static async ValueTask<ImmutableArray<(K, ImmutableArray<A>)>> Groups<A, 
     var keys = new List<K>();
     foreach (var item in items)
     {
+        if (Due) await Turn.Next;
         var found = await key(item);
         if (!groups.TryGetValue(found, out var group))
         {
@@ -225,7 +257,11 @@ public static async ValueTask<(ImmutableArray<A>, ImmutableArray<A>)> Partition<
 {
     var yes = new List<A>();
     var no = new List<A>();
-    foreach (var item in items) (await keep(item) ? yes : no).Add(item);
+    foreach (var item in items)
+    {
+        if (Due) await Turn.Next;
+        (await keep(item) ? yes : no).Add(item);
+    }
     return ([.. yes], [.. no]);
 }
 
@@ -233,7 +269,10 @@ public static async ValueTask<(ImmutableArray<A>, ImmutableArray<A>)> Partition<
 public static async ValueTask<Option<long>> FindIndex<A>(ImmutableArray<A> items, Func<A, ValueTask<bool>> wanted)
 {
     for (var i = 0; i < items.Length; i++)
+    {
+        if (Due) await Turn.Next;
         if (await wanted(items[i])) return new Some<long>(i);
+    }
     return new None();
 }
 
@@ -260,7 +299,10 @@ private static async ValueTask Merge<T>(T[] work, T[] sorted, int from, int to, 
     await Merge(sorted, work, middle, to, order);
     int left = from, right = middle;
     for (var i = from; i < to; i++)
+    {
+        if (Due) await Turn.Next;
         sorted[i] = right >= to || left < middle && await order(work[left], work[right]) <= 0 ? work[left++] : work[right++];
+    }
 }
 
 private static int Index(int length, long index) =>
