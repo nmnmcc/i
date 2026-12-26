@@ -6,7 +6,7 @@
 //
 //     assistant = client.connect("https://example.com/mcp", "my-program", "1.0.0")
 //     tools = client.tools(assistant)
-//     found = client.call(assistant, arrays.at(tools, 0), json.object(("id", 1)))
+//     found = client.call(assistant, arrays.at(tools, 0), json.object(id = 1))
 //
 // If you have the descriptions of the procedures, 'remote' calls them as 'rpc.call' does, with their types.
 
@@ -93,7 +93,7 @@ introduced = (
 ) -> #Map[String, Json] {
 	said = json.object(
 		(wire.meta("protocolVersion"), wire.revision),
-		(wire.meta("clientInfo"), json.object(("name", name), ("version", version))),
+		(wire.meta("clientInfo"), json.object(name = name, version = version)),
 		(wire.meta("clientCapabilities"), respondent.capabilities),
 	)
 	maps.insert(sent.params, "_meta", @if(options.is_some(sent.watch), maps.insert(said, "progressToken", id), said))
@@ -282,7 +282,7 @@ call = [N](
 			@if(note.method == "notifications/progress", tell(options.default_value(note.params, #Null())), ())
 		}
 	})
-	params = json.object(("name", tool.name), ("arguments", arguments))
+	params = json.object(name = tool.name, arguments = arguments)
 	send = (input : Json) -> Json { request(connection, "tools/call", params, repeated(input, arguments), heard) }
 	// The server refuses headers that do not fit its schema, which can be another one than that of the tool here.
 	found = catch(() { send(tool.input) })
@@ -328,7 +328,7 @@ resources_in = (found : Array[Json], address : String) -> Array[#Resource] {
 
 // What is at an address: files and blobs.
 read = (connection : #Connection, uri : String) -> Array[Content] {
-	found = request(connection, "resources/read", json.object(("uri", uri)))
+	found = request(connection, "resources/read", json.object(uri = uri))
 	json.get(found, "contents") |> (#Some(items : Array[Json])) { arrays.choose(items, contents.read) } & (_) { arrays.of() }
 }
 
@@ -357,7 +357,7 @@ prompts = (connection : #Connection) -> Array[#Prompt] {
 // The messages of a prompt for these arguments.
 prompt = (connection : #Connection, name : String, arguments : #Map[String, String] = maps.empty()) -> Array[#Message] {
 	given = maps.map_values(arguments, (text : String) -> Json { text })
-	found = request(connection, "prompts/get", json.object(("name", name), ("arguments", given)))
+	found = request(connection, "prompts/get", json.object(name = name, arguments = given))
 	messages = json.get(found, "messages") |> (#Some(items : Array[Json])) { items } & (_) { arrays.of() }
 	arrays.choose(messages, (one : Json) -> Option[#Message] {
 		role = @if(wire.text(one, "role") == #Some("assistant"), "assistant", "user")
@@ -376,13 +376,13 @@ complete = (
 	known      : #Map[String, String] = maps.empty(),
 ) -> Array[String] {
 	reference = feature
-		|> (prompt : #Prompt) { json.object(("type", "ref/prompt"), ("name", prompt.name)) }
-		 & (resource : #Resource) { json.object(("type", "ref/resource"), ("uri", resource.uri)) }
+		|> (prompt : #Prompt) { json.object(type = "ref/prompt", name = prompt.name) }
+		 & (resource : #Resource) { json.object(type = "ref/resource", uri = resource.uri) }
 	given = maps.map_values(known, (text : String) -> Json { text })
 	found = request(connection, "completion/complete", json.object(
-		("ref", reference),
-		("argument", json.object(("name", argument), ("value", start))),
-		("context", json.object(("arguments", given))),
+		ref      = reference,
+		argument = json.object(name = argument, value = start),
+		context  = json.object(arguments = given),
 	))
 	options.bind(json.get(found, "completion"), (completion : Json) -> Option[Json] { json.get(completion, "values") })
 	|> (#Some(values : Array[Json])) { arrays.map(values, data.to_text) }
@@ -394,7 +394,7 @@ complete = (
 listen = [N](connection : #Connection, uris : Array[String], changed : (String) <- (..N) -> ()) -> () {
 	tell = bound(changed)
 	wanted = json.object(("resourcesListChanged", #True()), ("resourceSubscriptions", uris))
-	_ = request(connection, "subscriptions/listen", json.object(("notifications", wanted)), watch = #Some((note : #Call) {
+	_ = request(connection, "subscriptions/listen", json.object(notifications = wanted), watch = #Some((note : #Call) {
 		note.method
 		|> ("notifications/resources/updated") { tell(said(options.default_value(note.params, #Null()), "uri")) }
 		 & ("notifications/resources/list_changed") { tell("") }

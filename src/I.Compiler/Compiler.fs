@@ -530,7 +530,7 @@ let private entry
             call builtinPos (Modules.unique testingModule "main") [ call builtinPos (Modules.unique "std/arrays" "of") cases ]
         let body =
             { BPos = builtinPos
-              Pat = Pattern(builtinPos, PSet([], false, None))
+              Pat = Pattern(builtinPos, PSet([], Others.none))
               Guard = None
               Services = []
               Result = None

@@ -125,7 +125,7 @@ let holds (name: string) (kind: Ty) : bool =
         | ArrayOf _ -> Some typeof<obj[]>
         | FunctionType _ -> Some typeof<I.Runtime.Function>
         | Con _
-        | Variadic _ -> Some typeof<I.Runtime.SetValue>
+        | Open _ -> Some typeof<I.Runtime.SetValue>
         | _ -> None
     match findType name, representation with
     | Some clr, Some representation -> clr.IsAssignableFrom representation

@@ -182,12 +182,12 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
         | TForeign name -> mention at name (Builtin name)
         | TLiteral _
         | THole -> ()
-        | TSet(elements, rest) ->
+        | TSet(elements, others) ->
             for key, t in elements do element (match key with KLab l -> Some l | KPos _ -> None) t
-            Option.iter go rest
-        | TParameters(elements, rest) ->
+            List.iter go (Others.toList others)
+        | TParameters(elements, others) ->
             for key, name, _, t in elements do element (match key with KLab l -> Some l | KPos _ -> name) t
-            Option.iter go rest
+            List.iter go (Others.toList others)
         | TNeeds(services, variables) ->
             List.iter go services
             x.Variables(scope, variables, layout |> Option.bind (fun l -> l.IndexOf at))
@@ -260,7 +260,9 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
             x.Items(scope, around, Some target, items)
         | Fn(parameters, branches) ->
             let scope = typeParameters scope at parameters
-            for branch in branches do x.Branch(scope, around, owner, branch)
+            // Beside '.. = x', a position has no name that a call can use [4.16].
+            let named = branches |> List.forall (fun b -> match b.Pat with Pattern(_, PSet(_, { Labels = Some _ })) -> false | _ -> true)
+            for branch in branches do x.Branch(scope, around, owner, named, branch)
         | Block(statements, last) -> x.Block(scope, around, statements, last)
         | Instantiate(target, arguments) ->
             go target
@@ -285,8 +287,8 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
         | outside :: rest -> x.Expression(outside, rest, None, e)
         | [] -> x.Expression(scope, [], None, e)
 
-    /// 'owner' is the function that the branch is a part of, if it has a name.
-    member private x.Branch(scope: Scope, around: Scope list, owner: Owner, b: Branch) =
+    /// 'owner' is the function that the branch is a part of, if it has a name. 'named' says whether its positions have names.
+    member private x.Branch(scope: Scope, around: Scope list, owner: Owner, named: bool, b: Branch) =
         // A default can use the services of the branch.
         let withServices =
             b.Services
@@ -294,15 +296,15 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
                 x.Type(scope, None, t)
                 let at = near node -2
                 bind inner at node true (Local at) name) scope
-        let inner = x.Parameters(withServices, around, owner, b.Pat)
+        let inner = x.Parameters(withServices, around, owner, named, b.Pat)
         b.Result |> Option.iter (fun t -> x.Type(scope, None, t))
         b.Guard |> Option.iter (fun guard -> x.Expression(inner, around, None, guard))
         x.Expression(inner, around, None, b.Body)
 
     /// The names of the parameters of a function are labels of its calls as well [4.16].
-    member private x.Parameters(scope: Scope, around: Scope list, owner: Owner, pattern: Pattern) : Scope =
+    member private x.Parameters(scope: Scope, around: Scope list, owner: Owner, named: bool, pattern: Pattern) : Scope =
         match owner, pattern with
-        | Some owner, Pattern(_, PSet(elements, _, rest)) ->
+        | Some owner, Pattern(_, PSet(elements, others)) ->
             let scope =
                 elements
                 |> List.fold (fun scope (key, q) ->
@@ -313,12 +315,10 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
                     | KPos _ ->
                         let symbol =
                             match Ast.patNamed q with
-                            | [ at, name ] when at = Ast.patStart q -> fun _ -> Label(owner, Ast.parameterName name)
+                            | [ at, name ] when named && at = Ast.patStart q -> fun _ -> Label(owner, Ast.parameterName name)
                             | _ -> Local
                         x.Pattern(scope, around, Some symbol, q)) scope
-            match rest with
-            | Some rest -> x.Pattern(scope, around, Some Local, rest)
-            | None -> scope
+            Others.toList others |> List.fold (fun scope q -> x.Pattern(scope, around, Some Local, q)) scope
         | _ -> x.Pattern(scope, around, Some Local, pattern)
 
     /// Walks a pattern. 'binder' gives the symbol of a name that it binds, by its place. A default is evaluated where the
@@ -335,23 +335,23 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
             match name with
             | Some name -> bound scope name
             | None -> scope
-        | PCon(name, Pattern(_, PSet(elements, _, rest))) ->
+        | PCon(name, Pattern(_, PSet(elements, others))) ->
             let owner = qualified scope at name
-            x.Elements(scope, around, binder, Some owner, elements, rest)
+            x.Elements(scope, around, binder, Some owner, elements, others)
         | PCon(name, inner) ->
             qualified scope at name |> ignore
             x.Pattern(scope, around, binder, inner)
         | PDefault(inner, value) ->
             x.Expression(scope, around, None, value)
             x.Pattern(scope, around, binder, inner)
-        | PSet(elements, _, rest) -> x.Elements(scope, around, binder, None, elements, rest)
+        | PSet(elements, others) -> x.Elements(scope, around, binder, None, elements, others)
         | PInsert e ->
             x.Inserted(scope, around, e)
             scope
         | PWild
         | PLit _ -> scope
 
-    member private x.Elements(scope, around, binder, owner: Owner, elements: (Key * Pattern) list, rest: Pattern option) : Scope =
+    member private x.Elements(scope, around, binder, owner: Owner, elements: (Key * Pattern) list, others: Others<Pattern>) : Scope =
         let scope =
             elements
             |> List.fold (fun scope (key, q) ->
@@ -362,9 +362,7 @@ type private Walker(layout: Layout option, outer: Outer, probe: Pos -> Scope -> 
                     outer.Label at |> Option.iter (fun name ->
                         taken[at] <- match owner with Some owner -> Label(owner, name) | None -> Unknown name)
                 x.Pattern(scope, around, binder, q)) scope
-        match rest with
-        | Some rest -> x.Pattern(scope, around, binder, rest)
-        | None -> scope
+        Others.toList others |> List.fold (fun scope q -> x.Pattern(scope, around, binder, q)) scope
 
     /// The names of a block are visible in the whole block [3.10].
     member private x.Block(scope: Scope, around: Scope list, statements: Stmt list, last: Expr) =

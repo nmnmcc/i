@@ -53,7 +53,9 @@ type Algebra(holds: string -> Ty -> bool) =
             | Union xs ->
                 Union(xs |> List.collect (fun y -> match x.Subst m y with Union zs -> zs | z -> [ z ]))
             | Con(d, keys, parts) -> Con(d, keys, parts |> List.map (x.Subst m))
-            | Variadic(keys, parts, element) -> variadicSet keys (List.map (x.Subst m) parts) (x.Subst m element)
+            | Open(keys, parts, positions, labels, optional) ->
+                let optional = optional |> List.map (fun (label, t) -> label, x.Subst m t)
+                openSet keys (List.map (x.Subst m) parts) (x.Subst m positions) (x.Subst m labels) optional
             | Where(inside, outside) -> Where(List.map (x.Subst m) inside, List.map (x.Subst m) outside)
             | App(d, arguments) -> App(d, arguments |> List.map (x.Subst m))
             | Row need -> Row(x.SubstNeed m need)
@@ -62,9 +64,20 @@ type Algebra(holds: string -> Ty -> bool) =
             | Constant _
             | Foreign _ -> t
 
-    /// The same as 'variadicSet', also for another type without values than 'Never'.
-    member x.VariadicOf(keys: Key list, parts: Ty list, element: Ty) : Ty =
-        if x.Emptiness.IsSurelyEmpty element then Con(None, keys, parts) else Variadic(keys, parts, element)
+    /// The same as 'openSet', also for other types without values than 'Never'.
+    member x.OpenOf(keys: Key list, parts: Ty list, positions: Ty, labels: Ty, optional: (string * Ty) list) : Ty =
+        let orNever t = if x.Emptiness.IsSurelyEmpty t then never else t
+        openSet keys parts (orNever positions) (orNever labels) (optional |> List.map (fun (label, t) -> label, orNever t))
+
+    /// The sets of a case with these types at their keys and at the labels that they can lack. 'sets' says what else they have.
+    member x.SetOf(case: Case, parts: Ty list, optional: Ty list, sets: Ty) : Ty =
+        match sets with
+        | Con(Some d, _, _) -> Con(Some d, case.Keys, parts)
+        | _ ->
+            let own = List.map2 (fun (label, _) t -> label, t) case.Optional optional @ [ for label in case.Absent -> label, never ]
+            let further isTaken key = if isTaken then furtherAt key sets else never
+            let others = if case.Labels then optionalOf sets else []
+            x.OpenOf(case.Keys, parts, further case.Positions (KPos 0), further case.Labels (KLab ""), own @ others)
 
     member x.SubstNeed (m: Map<Var, Argument>) (n: Need) : Need =
         if m.IsEmpty then n
@@ -85,37 +98,17 @@ type Algebra(holds: string -> Ty -> bool) =
 
     /// The set types, with the keys of 'given', of the sets like 'given' that a branch takes [4.16].
     member x.Accepted(a: Signature, given: Ty) : Ty list =
-        match given with
-        | (Con _ | Variadic _) when not a.Parameters.IsEmpty ->
+        match kindOf given with
+        | (Con _ | Open _) as given when not a.Parameters.IsEmpty ->
             [ for input in x.Members a.Input do
-                  let wanted, further =
-                      match input with
-                      | Con(None, keys, _) -> Some keys, None
-                      | Variadic(keys, _, element) -> Some keys, Some element
-                      | _ -> None, None
-                  match wanted with
-                  | None -> ()
-                  | Some wanted ->
-                      // The types of the input at the keys of a set with these keys.
-                      let place (keys: Key list) =
-                          arrange a.Parameters wanted further.IsSome false keys
-                          |> Option.map (List.map (fun (_, target) -> typeAt target.Value input))
-                      match given with
-                      | Con(d, keys, _) ->
-                          if d.IsNone then
-                              yield! place keys |> Option.map (fun parts -> Con(None, keys, parts)) |> Option.toList
-                      | Variadic(keys, parts, element) ->
-                          // Above the number of keys of the input, every number of positions is placed alike.
-                          let top = max (positionCount wanted + 1) (positionCount keys)
-                          for count in positionCount keys .. top - 1 do
-                              let own, _ = expand keys parts element count
-                              yield! place own |> Option.map (fun parts -> Con(None, own, parts)) |> Option.toList
-                          match further with
-                          | Some other ->
-                              let own, _ = expand keys parts element top
-                              yield! place own |> Option.map (fun parts -> Variadic(own, parts, other)) |> Option.toList
-                          | None -> ()
-                      | _ -> () ]
+                  match input, given with
+                  | (Con(None, wanted, _) | Open(wanted, _, _, _, _)), (Con(None, _, _) | Open _) ->
+                      let takes key = if furtherAt key input = never then None else Some()
+                      for case in casesOf a.Parameters wanted { Any = false; Positions = takes (KPos 0); Labels = takes (KLab "") } given do
+                          let optional = [ for _, target in case.Optional -> typeAt target input ]
+                          x.SetOf(case, [ for target in case.Targets -> typeAt target.Value input ], optional, input)
+                  | (Con _ | Open _), _ -> ()
+                  | _ -> input ]
         | _ -> [ a.Input ]
 
     /// The input of a branch as it takes sets with the keys of the members of 'given'.
@@ -145,7 +138,7 @@ type Algebra(holds: string -> Ty -> bool) =
     member x.Members(t: Ty) : Ty list =
         x.Unfold t
         |> List.collect (function
-            | Variadic(keys, parts, element) -> [ x.VariadicOf(keys, parts, element) ]
+            | Open(keys, parts, positions, labels, optional) -> [ x.OpenOf(keys, parts, positions, labels, optional) ]
             | Where(inside, outside) -> x.Parts(inside, outside)
             | m -> [ m ])
 
@@ -162,7 +155,8 @@ type Algebra(holds: string -> Ty -> bool) =
            | Row _ -> false
            | ArrayOf e -> x.Covariant(e, parameters, seen)
            | Con(_, _, parts) -> parts |> List.forall (fun p -> x.Covariant(p, parameters, seen))
-           | Variadic(_, parts, element) -> element :: parts |> List.forall (fun p -> x.Covariant(p, parameters, seen))
+           | Open(_, parts, positions, labels, optional) ->
+               positions :: labels :: List.map snd optional @ parts |> List.forall (fun p -> x.Covariant(p, parameters, seen))
            | Where(inside, outside) ->
                inside |> List.forall (fun t -> x.Covariant(t, parameters, seen))
                && outside |> List.forall (fun t -> Set.intersect (typeVars t) parameters |> Set.isEmpty)
@@ -197,7 +191,8 @@ type Algebra(holds: string -> Ty -> bool) =
                | Foreign _ -> true
                | ArrayOf e -> x.IsTestableIn(e, seen)
                | Con(None, _, parts) -> parts |> List.forall (fun p -> x.IsTestableIn(p, seen))
-               | Variadic(_, parts, element) -> element :: parts |> List.forall (fun p -> x.IsTestableIn(p, seen))
+               | Open(_, parts, positions, labels, optional) ->
+                   positions :: labels :: List.map snd optional @ parts |> List.forall (fun p -> x.IsTestableIn(p, seen))
                | Con(Some d, _, parts) ->
                    List.forall2 (fun widest part -> x.Fits(widest, part) || x.IsTestableIn(part, seen)) (snd (x.Widest d)) parts
                | Where(inside, outside) -> inside @ outside |> List.forall (fun t -> x.IsTestableIn(t, seen))
@@ -289,11 +284,13 @@ type Algebra(holds: string -> Ty -> bool) =
                     | _ -> None
                 let merged =
                     match t with
-                    | Con(None, keys, parts) ->
+                    | Con(None, keys, parts)
+                    | Open(keys, parts, _, _, _) ->
+                        let further m = struct (furtherAt (KPos 0) m, furtherAt (KLab "") m, optionalOf m)
                         result
                         |> Seq.tryPick (fun o ->
                             match o with
-                            | Con(None, other, otherParts) when other = keys ->
+                            | (Con(None, other, otherParts) | Open(other, otherParts, _, _, _)) when other = keys && further o = further t ->
                                 match
                                     List.zip otherParts parts
                                     |> List.indexed
@@ -301,7 +298,8 @@ type Algebra(holds: string -> Ty -> bool) =
                                 with
                                 | [ index, (p, q) ] ->
                                     let joined = parts |> List.mapi (fun i part -> if i = index then x.UnionOf [ p; q ] else part)
-                                    Some(o, Con(None, keys, joined))
+                                    let struct (positions, labels, optional) = further t
+                                    Some(o, openSet keys joined positions labels optional)
                                 | _ -> None
                             | _ -> None)
                     | _ -> None
@@ -354,7 +352,8 @@ type Algebra(holds: string -> Ty -> bool) =
                     | Constant l when not all && List.contains (baseOf l) several -> m
                     | m -> widen m ]
         | Con(d, keys, parts) -> Con(d, keys, List.map widen parts)
-        | Variadic(keys, parts, element) -> x.VariadicOf(keys, List.map widen parts, widen element)
+        | Open(keys, parts, positions, labels, optional) ->
+            x.OpenOf(keys, List.map widen parts, widen positions, widen labels, optional |> List.map (fun (label, t) -> label, widen t))
         | ArrayOf element -> ArrayOf(widen element)
         | App(d, arguments) -> App(d, List.map widen arguments)
         // What a value is not is as narrow as what one literal is.
@@ -410,7 +409,7 @@ type Algebra(holds: string -> Ty -> bool) =
                     | App(e, arguments) -> e = d || List.exists reaches arguments || seen.Add e && Option.exists reaches e.Body
                     | Con(_, _, parts)
                     | Union parts -> List.exists reaches parts
-                    | Variadic(_, parts, element) -> List.exists reaches (element :: parts)
+                    | Open(_, parts, positions, labels, optional) -> List.exists reaches (positions :: labels :: List.map snd optional @ parts)
                     | Where(inside, outside) -> List.exists reaches (inside @ outside)
                     | ArrayOf element -> reaches element
                     | FunctionType(_, arrows) ->
@@ -472,24 +471,25 @@ type Algebra(holds: string -> Ty -> bool) =
 
     /// The common values of two members that are neither type parameters nor .NET types, if there can be any.
     member private x.Common(a: Ty, b: Ty) : Ty option =
-        let set (d: Def option) keys ps qs =
-            let parts = List.map2 (fun p q -> x.At([ p; q ], [])) ps qs
-            if List.contains never parts then None else Some(Con(d, keys, parts))
+        let both (a: Ty) (b: Ty) = if a = never || b = never then never else x.At([ a; b ], [])
         match a, b with
         | Top, t
         | t, Top -> Some t
         | Constant l, (Constant _ | Atom _) -> if b = a || b = Atom(baseOf l) then Some a else None
         | Atom _, Constant _ -> x.Common(b, a)
         | Atom _, Atom _ -> if a = b then Some a else None
-        | Con(d, k, ps), Con(e, l, qs) when d = e && k = l -> set d k ps qs
-        | Variadic(k, ps, e), Variadic(l, qs, f) when labelsOf k = labelsOf l ->
-            let count = max (positionCount k) (positionCount l)
-            let keys, ps = expand k ps e count
-            let _, qs = expand l qs f count
-            let parts = List.map2 (fun p q -> x.At([ p; q ], [])) ps qs
-            if List.contains never parts then None else Some(x.VariadicOf(keys, parts, x.At([ e; f ], [])))
-        | (Variadic _ as v), Con(None, keys, ps)
-        | Con(None, keys, ps), (Variadic _ as v) -> partsAt keys v |> Option.bind (set None keys ps)
+        | Con(d, k, ps), Con(e, l, qs) when d = e && k = l ->
+            let parts = List.map2 both ps qs
+            if List.contains never parts then None else Some(Con(d, k, parts))
+        | (Con(None, k, _) | Open(k, _, _, _, _)), (Con(None, l, _) | Open(l, _, _, _, _)) ->
+            let keys = keysOf (max (positionCount k) (positionCount l)) (List.sort (List.distinct (labelsOf k @ labelsOf l)))
+            match partsAt keys a, partsAt keys b with
+            | Some ps, Some qs ->
+                let parts = List.map2 both ps qs
+                let further key = both (furtherAt key a) (furtherAt key b)
+                let optional = [ for label, _ in optionalOf a @ optionalOf b -> label, further (KLab label) ]
+                if List.contains never parts then None else Some(x.OpenOf(keys, parts, further (KPos 0), further (KLab ""), optional))
+            | _ -> None
         | ArrayOf p, ArrayOf q -> Some(ArrayOf(x.At([ p; q ], [])))
         | FunctionType(bound, f), FunctionType(other, g) -> Some(FunctionType(List.distinct (bound @ other), x.JoinArrows(f @ g)))
         | _ -> None
@@ -543,6 +543,10 @@ type Algebra(holds: string -> Ty -> bool) =
                   | rest -> yield List.updateAt i rest parts
                   parts <- List.updateAt i (x.At([ parts[i]; q ], [])) parts ]
 
+    /// Whether the sets of a member can have a label with a value that is not in this type.
+    member private x.IsNarrower(sets: Ty, keys: Key list) (label: string, t: Ty) : bool =
+        not (List.contains (KLab label) keys) && not (x.Emptiness.SurelyFits(furtherAt (KLab label) sets, t))
+
     member private x.RemoveMember(cell: Cell, m: Ty) : Cell list =
         let sets (parts: Ty list) (row: Ty list) (make: Ty list -> Ty) =
             x.RemoveRow(parts, row) |> List.map (fun parts -> { cell with Kind = make parts })
@@ -561,38 +565,44 @@ type Algebra(holds: string -> Ty -> bool) =
         | Atom name, Constant l -> [ if baseOf l = name then { cell with Literals = cell.Literals.Add l } else cell ]
         | Atom _, Atom _ -> if m = cell.Kind then [] else [ cell ]
         | Con(d, k, ps), Con(e, l, qs) -> if d = e && k = l then sets ps qs (fun parts -> Con(d, k, parts)) else [ cell ]
-        | Con(None, keys, ps), Variadic _ ->
+        | Con(None, keys, ps), Open _ ->
             match partsAt keys m with
             | Some qs -> sets ps qs (fun parts -> Con(None, keys, parts))
             | None -> [ cell ]
-        | Variadic(k, ps, e), (Con(None, l, _) | Variadic(l, _, _)) when labelsOf k = labelsOf l ->
-            let least = positionCount l
-            // The sets with fewer positions than those of 'm' stay.
-            let shorter =
-                [ for count in positionCount k .. least - 1 -> let keys, parts = expand k ps e count in { cell with Kind = Con(None, keys, parts) } ]
-            match m with
-            | Con(_, _, qs) when least < positionCount k -> ignore qs; [ cell ]
-            | Con(_, _, qs) ->
-                let _, parts = expand k ps e least
-                let keys, longer = expand k ps e (least + 1)
-                shorter
-                @ sets parts qs (fun parts -> Con(None, l, parts))
-                @ [ { cell with Kind = Variadic(keys, longer, e) } ]
-            | Variadic(_, qs, f) ->
-                let count = max least (positionCount k)
-                let keys, parts = expand k ps e count
-                let _, others = expand l qs f count
-                shorter
-                @ sets parts others (fun parts -> Variadic(keys, parts, e))
+        | Top, _ when cell.Beside.IsEmpty && Structure.isValue m && cell.Others |> List.forall (fun o -> Structure.isValue o && o <> m) ->
+            [ { cell with Others = m :: cell.Others } ]
+        // Of a label that 'm' takes with some values only, the sets with others stay.
+        | Open(k, _, _, _, _), Open(own, others, f, g, optional) when optional |> List.exists (x.IsNarrower(cell.Kind, k)) ->
+            let label, t = optional |> List.find (x.IsNarrower(cell.Kind, k))
+            let values = furtherAt (KLab label) cell.Kind
+            let every = openSet own others f g ((label, x.UnionOf [ values; t ]) :: optional)
+            let without = Open([ KLab label ], [ x.At([ values ], [ t ]) ], Top, Top, [])
+            x.RemoveMember(cell, Where([ every ], [ without ]))
+        // Which sets have a label that others lack, only the difference says.
+        | Open(k, _, e, l, optional), (Con(None, own, _) | Open(own, _, _, _, _)) when
+            List.isEmpty (List.except (labelsOf k) (labelsOf own))
+            && "" :: List.map fst (optional @ optionalOf m)
+               |> List.forall (fun label ->
+                   List.contains (KLab label) k || x.Emptiness.SurelyFits(furtherAt (KLab label) cell.Kind, furtherAt (KLab label) m))
+            ->
+            let least, first, f = positionCount own, positionCount k, furtherAt (KPos 0) m
+            let count = max least first
+            let keys count = keysOf count (labelsOf k)
+            match partsAt (keys count) cell.Kind, partsAt (keys count) m with
+            | Some parts, Some others ->
+                let withParts positions (count, parts) = x.OpenOf(keys count, parts, positions, l, optional)
+                let at positions count = { cell with Kind = withParts positions (count, (partsAt (keys count) cell.Kind).Value) }
+                // The sets with fewer positions than those of 'm' stay, and so do those with more.
+                [ for count in first .. least - 1 -> at never count ]
+                @ sets parts others (fun parts -> withParts (if f = never then never else e) (count, parts))
                 @ (if x.Emptiness.SurelyFits(e, f) then []
+                   elif f = never then [ at e (count + 1) ]
                    else
-                       match x.Common(Variadic(keys, parts, e), Variadic(keys, others, Top)) with
+                       match x.Common(withParts e (count, parts), Open(keys count, others, Top, Top, [])) with
                        // Some further position is not in 'f', which nothing but the difference says.
                        | Some kind -> [ { cell with Kind = kind; Others = m :: cell.Others } ]
                        | None -> [])
             | _ -> [ cell ]
-        | Top, _ when cell.Beside.IsEmpty && Structure.isValue m && cell.Others |> List.forall (fun o -> Structure.isValue o && o <> m) ->
-            [ { cell with Others = m :: cell.Others } ]
         | _ when x.Emptiness.AreSurelySeparate(cell.Type, m) -> [ cell ]
         | _ when x.Emptiness.SurelyFits(cell.Type, m) -> []
         | _, Constant l -> [ { cell with Literals = cell.Literals.Add l } ]
@@ -706,7 +716,7 @@ type Algebra(holds: string -> Ty -> bool) =
                 | Union xs
                 | Con(_, _, xs)
                 | Where(xs, _) -> for y in xs do walk y sign
-                | Variadic(_, xs, element) -> for y in element :: xs do walk y sign
+                | Open(_, xs, positions, labels, optional) -> for y in positions :: labels :: List.map snd optional @ xs do walk y sign
                 | App _ -> if seen.Add(struct (t, sign)) then for m in x.Members t do walk m sign
                 | TVar _
                 | Top
@@ -768,10 +778,13 @@ type Algebra(holds: string -> Ty -> bool) =
                 let shown = if shown.Length <= 12 then shown else List.take 8 shown @ [ "..."; List.last shown ]
                 String.concat " - " (String.concat " & " (List.map operand inside) :: shown)
             | members -> x.ShowIn(Union members, top)
-        | Variadic(keys, parts, rest) ->
-            let shown = List.map2 (fun k p -> element k (x.Show p)) keys parts
-            let positions, labels = List.splitAt (positionCount keys) shown
-            let body = positions @ [ $"..{x.ShowIn(rest, false)}" ] @ labels |> String.concat ", "
+        | Open(keys, parts, positions, labels, optional) when optional |> List.exists (fun (_, t) -> t = never) ->
+            // Only the difference says that a set lacks a label.
+            let lacking, optional = optional |> List.partition (fun (_, t) -> t = never)
+            let sets = Open(keys, parts, positions, labels, optional)
+            x.ShowIn(Where([ sets ], [ for label, _ in lacking -> Open([ KLab label ], [ Top ], Top, Top, []) ]), top)
+        | Open(keys, parts, _, _, _) ->
+            let body = x.WithOthers(t, List.map2 (fun k p -> k, element k (x.Show p)) keys parts) |> List.map snd |> String.concat ", "
             $"({body})"
         | Con(d, keys, parts) ->
             let body = List.map2 (fun k p -> element k (x.Show p)) keys parts |> String.concat ", "
@@ -806,6 +819,17 @@ type Algebra(holds: string -> Ty -> bool) =
                     $"[{names}]{text}"
             if top then text else "{ " + text + " }"
 
+    /// The items of a plain set type, each with its key, together with those that say which other keys there can be.
+    member private x.WithOthers(t: Ty, items: (Key * string) list) : (Key * string) list =
+        let positions, labels = items |> List.partition (fst >> _.IsKPos)
+        // As in the input of a function, '= _' says that a set can lack the label.
+        let labels = labels @ [ for label, t in optionalOf t -> KLab label, $"{label} = {x.Show t} = _" ]
+        match furtherAt (KPos 0) t, furtherAt (KLab "") t with
+        | Top, Top -> positions @ labels @ [ KPos positions.Length, ".." ]
+        | further, others ->
+            let item key start t = if t = never then [] else [ key, start + x.ShowIn(t, false) ]
+            positions @ item (KPos positions.Length) ".." further @ labels @ item (KLab "") ".. = " others
+
     /// The parameters of a branch as a function type writes them, each with its key. One that can be left out has `= _`.
     member x.ShowParameters(a: Signature) : (Key * string) list =
         let shown (keys: Key list) (parts: Ty list) =
@@ -821,16 +845,14 @@ type Algebra(holds: string -> Ty -> bool) =
                 | _ -> key, text) keys parts
         match a.Input with
         | Con(None, keys, parts) -> shown keys parts
-        | Variadic(keys, parts, rest) ->
-            let positions, labels = List.splitAt (positionCount keys) (shown keys parts)
-            positions @ [ KPos positions.Length, $"..{x.ShowIn(rest, false)}" ] @ labels
+        | Open(keys, parts, _, _, _) -> x.WithOthers(a.Input, shown keys parts)
         | input -> [ KPos 0, x.Show input ]
 
     /// The input of a branch, with the names of its parameters.
     member private x.ShowInput(a: Signature) : string =
         match a.Input with
         | Con(None, _, _)
-        | Variadic _ when not a.Parameters.IsEmpty ->
+        | Open _ when not a.Parameters.IsEmpty ->
             let body = x.ShowParameters a |> List.map snd |> String.concat ", "
             $"({body})"
         | Union members when not a.Parameters.IsEmpty ->
@@ -971,20 +993,23 @@ and Bounds(algebra: Algebra, parameters: Var list, states: Set<Var>) =
                                     | Constant p, Atom q -> baseOf p = q
                                     | Constant p, Constant q -> p = q
                                     | Con(d, k, _), Con(e, l, _) -> d = e && k = l
-                                    | Con(None, keys, _), Variadic _ -> (partsAt keys t).IsSome
-                                    | Variadic(k, _, _), Variadic(l, _, _) -> labelsOf k = labelsOf l
+                                    | Con(None, keys, _), Open _ -> (partsAt keys t).IsSome
+                                    // A label that only one of them asks for can be one of the others.
+                                    | (Open(k, _, _, _, _) as given), (Open(own, _, _, _, _) as taken) ->
+                                        let has (m: Ty) (keys: Key list) = keys |> List.forall (fun key -> key.IsKPos || typeAt key m <> never)
+                                        has taken k && has given own
                                     | _ -> false)
                             for t in similar do
                                 match kindOf m, kindOf t with
                                 | Con(_, _, ps), Con(_, _, qs) -> List.iter2 (fun p q -> x.FlowIn(p, q, seen)) ps qs
-                                | Con(_, keys, ps), Variadic _ ->
+                                | Con(_, keys, ps), Open _ ->
                                     List.iter2 (fun p q -> x.FlowIn(p, q, seen)) ps (partsAt keys t).Value
-                                | Variadic(k, ps, e), Variadic(l, qs, f) ->
-                                    let count = max (positionCount k) (positionCount l)
-                                    let _, ps = expand k ps e count
-                                    let _, qs = expand l qs f count
-                                    List.iter2 (fun p q -> x.FlowIn(p, q, seen)) ps qs
-                                    x.FlowIn(e, f, seen)
+                                | (Open(k, _, _, _, _) as given), (Open(l, _, _, _, _) as taken) ->
+                                    let optional = [ for label, _ in optionalOf given @ optionalOf taken -> KLab label ]
+                                    for key in List.distinct (k @ l @ optional) @ [ KPos System.Int32.MaxValue; KLab "" ] do
+                                        match typeAt key given, typeAt key taken with
+                                        | p, q when p <> never && q <> never -> x.FlowIn(p, q, seen)
+                                        | _ -> ()
                                 | ArrayOf p, ArrayOf q -> x.FlowIn(p, q, seen)
                                 | FunctionType _, FunctionType _ -> x.FlowFunction(m, t, seen)
                                 | _ -> ()

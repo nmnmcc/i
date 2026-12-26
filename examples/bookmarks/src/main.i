@@ -30,7 +30,7 @@ demonstrate = () {
 			})
 		})
 		print("the server logged:")
-		arrays.each(record.messages, (message : (String, String)) { print("  " <> message.1) })
+		arrays.each(record.messages, ((_, text, .. = about)) { print("  " <> text <> " " <> show(about)) })
 	})
 	()
 }

@@ -260,7 +260,7 @@ let private exportsOf (view: View) (unit: Compiler.Unit) : Suggestion list =
 /// The labels of the values that a type holds.
 let private labelsIn (view: View) (owner: Symbol option) (t: Ty) : Suggestion list =
     let algebra = view.Program.Algebra
-    let labels = [ for m in algebra.Kinds t do match m with Con(_, keys, _) | Variadic(keys, _, _) -> yield! labelsOf keys | _ -> () ]
+    let labels = [ for m in algebra.Kinds t do match m with Con(_, keys, _) | Open(keys, _, _, _, _) -> yield! labelsOf keys @ List.map fst (optionalOf m) | _ -> () ]
     [ for label in List.distinct labels do
           let symbol = match owner with Some owner -> Symbol.Label(owner, label) | None -> Unknown label
           yield suggestion view 0 "" label symbol (partOf view label t) ]
@@ -302,7 +302,8 @@ let private labelsOfCall (attempt: Attempt) : Suggestion list =
               for key, text in view.Program.Algebra.ShowParameters branch do
                   let named = branch.Parameters |> List.tryFind (fun p -> p.Key = key) |> Option.bind _.Name
                   match key, named with
-                  | KLab label, _ -> yield label, text
+                  // '.. = T' has no label of its own.
+                  | KLab label, _ when label <> "" -> yield label, text
                   | KPos position, Some name when position >= positions -> yield name, text
                   | _ -> () ]
         |> List.distinctBy fst
@@ -491,8 +492,9 @@ let signature (view: View) (at: Place) : (Shape list * int) option =
                       text.Append(")").Append(needs).Append(" -> ").Append(show view branch.Output) |> ignore
                       let is (key: Key, shown: string) =
                           match current, key with
-                          | Some label, KLab l -> l = label
-                          | Some label, _ -> branch.Parameters |> List.exists (fun p -> p.Key = key && p.Name = Some label)
+                          // What takes the other labels is the last parameter.
+                          | Some label, KLab l -> l = label || l = ""
+                          | Some label, _ -> shown = ".." || branch.Parameters |> List.exists (fun p -> p.Key = key && p.Name = Some label)
                           | None, KPos p -> p = position || p < position && shown.StartsWith ".."
                           | None, KLab _ -> false
                       yield { Text = string text; Parameters = places; Active = List.tryFindIndex is parameters } ]

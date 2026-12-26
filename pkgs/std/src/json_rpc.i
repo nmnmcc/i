@@ -139,7 +139,7 @@ answer = [N](known : #Map[String, #Handler[(..N)]]) -> { (#Call, (String, Json) 
 				 & (#Ok(work)) {
 					states.cell(#Null(), (read : () -> Json, write : (Json) -> (), _ : ((Json) -> Json) -> Json) -> Option[Json] {
 						take = (item : Json) {
-							@if(streams, notify("rpc.item", json.object(("id", id), ("item", item))), write(item))
+							@if(streams, notify("rpc.item", json.object(id = id, item = item)), write(item))
 						}
 						catch(() { work(take) })
 						|> (#Ok(_)) { #Some(peers.result(id, @if(is_nothing(about.output), #Null(), read()))) }
@@ -287,10 +287,10 @@ openrpc = [N](title : String, version : String, handlers : Array[#Handler[(..N)]
 		},
 	)
 	json.object(
-		("openrpc", "1.3.2"),
-		("info", json.object(("title", title), ("version", version))),
-		("methods", methods),
-		("components", json.object(("schemas", definitions))),
+		openrpc    = "1.3.2",
+		info       = json.object(title = title, version = version),
+		methods    = methods,
+		components = json.object(schemas = definitions),
 	)
 }
 
@@ -338,18 +338,18 @@ method_of = (about : #About, schemas : Array[Json]) -> Json {
 	whole = arrays.slice(schemas, count, arrays.length(parameters.whole))
 	of_errors = arrays.skip(schemas, count + arrays.length(parameters.whole))
 	listed = arrays.map(arrays.zip(parameters.listed, arrays.skip(schemas, 1)), (entry : ((String, data.Shape), Json)) -> Json {
-		json.object(("name", entry.0.0), ("required", not(data.omissible(entry.0.1))), ("schema", entry.1))
+		json.object(name = entry.0.0, required = not(data.omissible(entry.0.1)), schema = entry.1)
 	})
 	errors = arrays.map(arrays.zip(about.errors, of_errors), (entry : ((Int, data.Shape), Json)) -> Json {
-		json.object(("code", entry.0.0), ("message", "An error of '" <> about.name <> "'."), ("data", entry.1))
+		json.object(code = entry.0.0, message = "An error of '" <> about.name <> "'.", data = entry.1)
 	})
-	nothing = json.object(("type", "null"))
+	nothing = json.object(type = "null")
 	maps.of_array(arrays.concat(arrays.of(
 		arrays.of[(String, Json)](
 			("name", about.name),
 			("paramStructure", parameters.structure),
 			("params", listed),
-			("result", json.object(("name", "result"), ("schema", @if(streams || is_nothing(about.output), nothing, output)))),
+			("result", json.object(name = "result", schema = @if(streams || is_nothing(about.output), nothing, output))),
 		),
 		@if(about.summary == "", arrays.of(), arrays.of(("summary", about.summary))),
 		@if(arrays.is_empty(errors), arrays.of(), arrays.of(("errors", errors))),

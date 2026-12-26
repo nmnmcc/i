@@ -51,7 +51,7 @@ let ``A program pays only for the parts of the standard library that it uses`` (
     let image = Support.compileValid [] [ Project.script "hello.i" "main = () { print(\"Hello\") }" ]
     // One region runs 'main', one unwinds the stack when a failure is raised, and the others are those of the services
     // that 'main' can need. The regions of the collections and of what stands in for the services are not compiled.
-    Assert.Equal(9, (regions image).Length)
+    Assert.Equal(10, (regions image).Length)
 
 /// The report of the error goes to standard error, so the programs of 'tests/run', which print only their results,
 /// cannot cover this.

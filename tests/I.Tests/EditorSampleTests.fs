@@ -74,7 +74,11 @@ let ``Every name is offered after its first letter`` () =
         let wrong =
             [ for view, o in sample workspace every do
                   // The labels of a set that somebody writes are new names, unless a function or a type has them.
-                  let isNew = (match o.Symbol with Index.Unknown _ -> (token view.Unit o.Pos -1 |> Option.map (fun (_, t) -> t.Text)) <> Some "." | _ -> false)
+                  let isNew =
+                      match o.Symbol with
+                      | Index.Unknown _ -> (token view.Unit o.Pos -1 |> Option.map (fun (_, t) -> t.Text)) <> Some "."
+                      | Index.Label _ -> (try renamed view (at o 0) |> ignore; false with Refused message -> message.Contains "takes every label")
+                      | _ -> false
                   if not o.Defines && not isNew && not (o.Text.Contains '.') then
                       count <- count + 1
                       let _, found, _ = complete view (at o (if o.Text.StartsWith '#' then 2 else 1))

@@ -239,7 +239,7 @@ connect = [A, N](
 							}
 							 & ("error") {
 								end(#True())
-								take_answer(asked, about, json.object(("errors", payload)), 422, take)
+								take_answer(asked, about, json.object(errors = payload), 422, take)
 							 }
 							 & (_) { end(#True()) }
 						 }

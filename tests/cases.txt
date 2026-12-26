@@ -165,6 +165,72 @@ x = count(1, "a")
 == 4.8 err A constructor pattern cannot bind the further positions
 #P = (Int, Int)
 f = (#P(a, ..b : Int)) { a }
+== 3.8 ok A pattern takes the other labels as a set
+info = (message : String, .. = fields : Int) { (message, fields) }
+wrap = (message : String, .. = fields : Int) { info(message, ..fields, level = 1) }
+a = info("connected", user = 3, port = 80)
+b = info("connected")
+//: info : (String, .. = Int) -> (String, (.. = Int))
+//: wrap : (String, .. = Int) -> (String, (.. = Int))
+//: a : (String, (.. = Int))
+//: b : (String, (.. = Int))
+== 3.8 ok The other labels of a set whose keys are known keep their types
+book = (id = 1, title = "Emma", year = 1815)
+(id = _, .. = shown) = book
+year = shown.year
+//: shown : (title = "Emma", year = 1815)
+//: year : 1815
+== 3.8 ok A set type can allow any other keys
+name_of = (thing : (name = String, ..)) { thing.name }
+all = (name_of((name = "Ada", age = 36)), name_of((1, 2, name = "Ada")), name_of((name = "Ada")))
+//: name_of : (thing : (name = String, ..)) -> String
+//: all : (String, String, String)
+== 3.8 ok A pattern that ignores other keys gives a function that takes them
+name_of = (name = n : String, ..) { n }
+a = name_of(1, name = "Ada", age = 36)
+//: name_of : (name = String, ..) -> String
+//: a : String
+== 3.8 ok Positions, further positions, labels, and other labels
+f = (first : Int, ..more : Int, last = l : Int = 0, .. = others : String) { (first, more, l, others) }
+a = f(1, 2, 3, last = 4, note = "x")
+//: f : (Int, ..Int, last = Int = _, .. = String) -> (Int, (..Int), Int, (.. = String))
+//: a : (Int, (..Int), Int, (.. = String))
+== 3.8 err Items after the other labels
+f = (.. = a : Int, b = b : Int) { (a, b) }
+== 3.8 err Items after '..'
+T = (.., a = Int)
+== 3.8 err '..' beside further positions
+f = (..a : Int, ..) { a }
+== 3.8 err Other labels twice
+T = (.. = Int, .. = String)
+== 3.8 err=4.9 Other labels without a type
+f = (.. = labels) { labels }
+== 3.8 err=4.5 A misspelled label where a function takes any number of positions
+join = (..parts : String, separator = s : String = ", ") { (parts, s) }
+a = join("a", "b", seperator = "-")
+== 3.8 err=4.5 Another label of the wrong type
+f = (.. = labels : Int) { labels }
+a = f(b = 1, c = "x")
+== 3.8 err=4.5 Labels that are not known for a function that takes none
+f = (a : Int) { a }
+g = (.. = labels : Int) { f(..labels) }
+== 3.8 ok Patterns tell apart sets with other keys
+kind = (thing : Any) {
+	thing
+	|> (_ : (name = String, ..)) { 1 }
+	 & (_ : (.. = Int)) { 2 }
+	 & (_ : (Any, ..)) { 3 }
+	 & (_ : (..)) { 4 }
+	 & (_) { 5 }
+}
+//: kind : (thing : Any) -> 1 | 2 | 3 | 4 | 5
+== 3.8 err=4.7 A key that is not certain
+f = (thing : (name = String, ..)) { thing |> ((name = n, age = _, ..)) { n } }
+== 4.13 ok Labels that are not known can override those before them
+f = (.. = given : Int) { ((a = "x", ..given), (..given, a = "x")) }
+//: f : (.. = Int) -> ((a = "x" | Int, .. = Int), (a = "x", .. = Int))
+== 4.13 err A key that a set need not have
+f = (thing : (name = String, ..)) { thing.age }
 == 4.13 ok Spreading an array gives a set with further positions
 xs = (1, ..arrays.range(0, 2), k = "v")
 //: xs : (1, ..Int, k = "v")
@@ -687,6 +753,16 @@ f = (n : Int) { half(n) }
 T = Int & String
 == 4.1 err A set type holds the sets with exactly its keys
 T = (a = Int) & (b = Int)
+== 4.1 ok Sets with other keys have those of both types in common
+f = (thing : (a = Int, ..) & (b = String, ..)) { (thing.a, thing.b) }
+g = [R](row : R & (age = Int, ..)) -> R { row }
+a = g((name = "Ada", age = 36)).name
+//: f : (thing : (a = Int, b = String, ..)) -> (Int, String)
+//: g : [R](row : R & (age = Int, ..)) -> R
+//: a : "Ada"
+== 4.1 err=4.5 A set without a key that its type asks for
+name_of = (thing : (name = String, ..)) { thing.name }
+a = name_of((age = 36))
 == 4.1 err A difference without values
 Letter = "a" | "b"
 T = Letter - String
@@ -1949,6 +2025,34 @@ main = () {
     expect(difference(#Point(y = 1, x = 5)) == 4)
     expect({ (key = "k", n = 2) |> ((key, _n)) { key } } == "k")
 }
+== 4.16 ok The other labels can have the name of a position
+info = (message : String, .. = fields : Any) { (message, fields) }
+a = info("connected", message = 3)
+//: a : (String, (.. = Any))
+== 4.16 err=4.5 A position has no name beside the other labels
+info = (message : String, .. = fields : Any) { (message, fields) }
+a = info(message = "connected")
+== 4.16 ok Names beside keys that are ignored
+connect = (host : String, port : Int = 80, ..) { (host, port) }
+a = (connect("a"), connect(port = 81, host = "b", more = 1), connect("c", 82, 83))
+//: connect : (host : String, port : Int = _, ..) -> (String, Int)
+//: a : ((String, Int), (String, Int), (String, Int))
+== 4.16 ok Labels that are not known are passed on to parameters with defaults
+link = (path : String, id = i : String = "", class = c : String = "", .. = rest : String) { (path, i, c, rest) }
+button = (text : String, .. = attributes : String) { link(text, ..attributes) }
+a = button("Save", class = "main", title = "Saves the text")
+//: button : (String, .. = String) -> (String, String, String, (.. = String))
+//: a : (String, String, String, (.. = String))
+== 4.16 err=4.5 Labels that are not known do not fit the types of all parameters
+link = (path : String, size = s : Int = 0, .. = rest : String) { (path, s, rest) }
+button = (text : String, .. = attributes : String) { link(text, ..attributes) }
+== 4.16 ok A default takes the place of a label that a set lacks
+port_of = (options : (.. = Int)) { options |> ((port = p : Int = 80, .. = rest)) { (p, rest) } }
+a = port_of((port = 81, size = 3))
+//: port_of : (options : (.. = Int)) -> (Int, (.. = Int))
+== 4.16 err=4.5 Labels that are not known can have the name of a position
+connect = (host : String, ..) { host }
+a = (.. = options : Any) { connect("a", ..options) }
 == 4.16 ok A default is computed only when the value is left out, and its needs are the branch's needs
 now = (at : Int = clock.now()) <- (clock : #Timer) { at }
 given = () { now(3) }
@@ -1964,6 +2068,10 @@ once : (Int) -> Int = add
 apply = (f : (b : Int) -> Int) { f(b = 2) }
 twice = (b : Int) { b * 2 }
 x = (once(1), apply(twice))
+== 4.16 ok A default beside a key that has a label
+f : (a = Int, last = Int = _) -> Int = (a = a : Int, last = l : Int = 0) { a + l }
+a = f(a = 1)
+//: a : Int
 == 4.16 ok A generic function can have names and defaults
 second = [T](first : T, other : T = first) { other }
 x = second("a")

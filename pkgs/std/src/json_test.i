@@ -28,7 +28,7 @@
 
 json_is_read = () {
 	value = json.parse(" {\"b\": [1, true, null, \"x\\ny\\u00e9\"], \"a\": {}, \"b\": []} ")
-	testing.equal(value, json.object(("a", json.object()), ("b", arrays.of())))
+	testing.equal(value, json.object(a = json.object(), b = arrays.of()))
 	items = arrays.of(1, #False(), json.#Null(), "x\nyé")
 	testing.equal(json.parse("[1, false, null, \"x\\ny\\u00e9\"]"), items)
 }
@@ -40,14 +40,14 @@ numbers_are_integers_if_they_fit = () {
 }
 
 json_is_written = () {
-	value = json.object(("b", arrays.of(1, 2.0, 1.0e30, #True(), json.#Null())), ("a", "\"é\"\n"))
+	value = json.object(b = arrays.of(1, 2.0, 1.0e30, #True(), json.#Null()), a = "\"é\"\n")
 	testing.equal(json.stringify(value), "{\"a\":\"\\\"é\\\"\\n\",\"b\":[1,2.0,1E+30,true,null]}")
 	testing.equal(json.stringify("\"é😀☃\u{1}"), "\"\\\"é😀☃\\u0001\"")
 	testing.check(testing.panics(() { json.stringify(math.nan) }) != "", "It says something.")
 }
 
 json_is_written_on_lines = () {
-	value = json.object(("a", arrays.of(1, 2)), ("b", arrays.of()), ("c", json.object(("d", 1))))
+	value = json.object(a = arrays.of(1, 2), b = arrays.of(), c = json.object(d = 1))
 	expected = arrays.of(
 		"{",
 		"  \"a\": [",
@@ -80,8 +80,8 @@ what_is_written_is_read_again = () {
 }
 
 an_object_has_members = () {
-	value = json.object(("a", 1), ("b", "c"))
-	testing.equal(value, json.object(("b", "c"), ("a", 1)))
+	value = json.object(a = 1, b = "c")
+	testing.equal(value, json.object(b = "c", a = 1))
 	testing.equal((json.get(value, "a"), json.get(value, "z")), (#Some(1), #None()))
 	testing.equal(json.get("text", "a"), #None())
 }

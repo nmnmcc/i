@@ -25,7 +25,7 @@ and PatShape =
     | Literal of Lit
     | Annotated of string option * Ty
     /// A set or constructor pattern.
-    | Fields of Def option * (Key * Pat) list * more: bool * rest: Pat option
+    | Fields of Def option * (Key * Pat) list * Others<Pat>
 
 /// What the checker learns that the back end needs. An editor also wants the types of names, which 'noting' keeps.
 type Facts(noting: bool) =
@@ -126,15 +126,12 @@ let rec private mentions (TypeX(_, t)) (parameters: string list) : bool =
     | TBoth(a, b)
     | TWithout(a, b) -> mentions a parameters || mentions b parameters
     | TGroup x -> mentions x parameters
-    | TSet(xs, rest) ->
-        xs |> List.exists (fun (_, a) -> mentions a parameters)
-        || rest |> Option.exists (fun a -> mentions a parameters)
+    | TSet(xs, others) -> List.map snd xs @ Others.toList others |> List.exists (fun a -> mentions a parameters)
     | TNeeds(services, variables) ->
         variables |> List.exists (fun n -> List.contains n parameters)
         || services |> List.exists (fun a -> mentions a parameters)
-    | TParameters(xs, rest) ->
-        xs |> List.exists (fun (_, _, _, a) -> mentions a parameters)
-        || rest |> Option.exists (fun a -> mentions a parameters)
+    | TParameters(xs, others) ->
+        [ for _, _, _, t in xs -> t ] @ Others.toList others |> List.exists (fun a -> mentions a parameters)
     | TFn arrows ->
         arrows
         |> List.exists (fun a ->
@@ -155,9 +152,9 @@ let rec private needNames (TypeX(_, t)) : Set<string> =
     | TBoth(a, b)
     | TWithout(a, b) -> all [ a; b ]
     | TGroup inner -> needNames inner
-    | TSet(xs, rest) -> all (List.map snd xs @ Option.toList rest)
+    | TSet(xs, others) -> all (List.map snd xs @ Others.toList others)
     | TNeeds(services, variables) -> Set.union (set variables) (all services)
-    | TParameters(xs, rest) -> all ([ for _, _, _, inner in xs -> inner ] @ Option.toList rest)
+    | TParameters(xs, others) -> all ([ for _, _, _, inner in xs -> inner ] @ Others.toList others)
     | TFn arrows ->
         arrows
         |> List.fold (fun found a ->
@@ -167,6 +164,18 @@ let rec private needNames (TypeX(_, t)) : Set<string> =
     | TForeign _
     | TLiteral _
     | THole -> Set.empty
+
+/// What is known about a set while it is built from its items [4.13].
+type private Row =
+    { Values: Map<Key, Ty>
+      /// The next position, while the number of positions is known.
+      Next: int
+      Positions: Ty option
+      Labels: Ty
+      /// The labels that the set can lack, and that have types of their own.
+      Optional: Map<string, Ty>
+      /// A value among the items has no values.
+      IsEmpty: bool }
 
 /// The type of a branch body and what it requires.
 type private Outcome = Ty * Need
@@ -216,21 +225,20 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             // While definitions are read, the types that they name are not known yet.
             if isDefining then combined.Add((syntax, t)) else x.HasValues(syntax, t)
             t
-        | TSet(elements, rest) ->
+        | TSet(elements, others) ->
             let sorted = elements |> List.sortBy fst
             let keys = List.map fst sorted
             let parts = [ for _, t in sorted -> x.Type(t, env) ]
-            match rest with
-            | None -> plainSet keys parts
-            | Some element -> variadicSet keys parts (x.Type(element, env))
+            let further (t: TypeX option) = match t with Some t -> x.Type(t, env) | None -> if others.Any then Top else never
+            openSet keys parts (further others.Positions) (further others.Labels) []
         | TNeeds(_, variables) ->
             let message =
                 if variables.Length > 1 then "'..' can be used only once."
                 else "Only items with a label can follow '..'."
             fail "3.8" p message
         // The input of a function type: its names and defaults belong to the branch [4.16].
-        | TParameters(elements, rest) ->
-            x.Type(TypeX(p, TSet([ for key, _, _, t in elements -> key, t ], rest)), env)
+        | TParameters(elements, others) ->
+            x.Type(TypeX(p, TSet([ for key, _, _, t in elements -> key, t ], others)), env)
         | TName(name, arguments) ->
             match env.TryType name with
             | None -> fail "3.10" p $"The type '{name}' is not defined."
@@ -309,7 +317,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             let sets =
                 match t with
                 | Where([ a; b ], []) when [ a; b ] |> List.forall (fun t -> algebra.Kinds t |> List.exists (function Con(None, _, _) -> true | _ -> false)) ->
-                    " A set type holds the sets with exactly its keys."
+                    " A set type holds the sets with exactly its keys, unless it ends with '..'."
                 | _ -> ""
             let what = match node with TBoth _ -> "intersection" | _ -> "difference"
             fail "4.1" p $"This {what} has no values.{sets} The type without values is 'Never'."
@@ -341,7 +349,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
               else
                   let services, variables =
                       match node with
-                      | TSet(elements, rest) when elements |> List.forall (fun (k, _) -> k.IsKPos) ->
+                      | TSet(elements, { Any = false; Positions = rest; Labels = None }) when elements |> List.forall (fun (k, _) -> k.IsKPos) ->
                           let variables =
                               match rest with
                               | None -> []
@@ -358,8 +366,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
     member private _.Declared(input: TypeX) : Parameter list =
         match input with
         | TypeX(_, TParameters(elements, _)) ->
-            [ for key, name, optional, _ in List.sortBy (fun (key, _, _, _) -> key) elements ->
-                  { Key = key; Name = name; Optional = optional } ]
+            [ for key, name, optional, _ in List.sortBy (fun (key, _, _, _) -> key) elements do
+                  if name.IsSome || optional then { Key = key; Name = name; Optional = optional } ]
         | _ -> []
 
     /// A generic function type with arguments for its parameters. Parameters that the compiler added stay generic.
@@ -440,9 +448,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | PWild -> Wildcard
             | PLit l -> Literal l
             | PAnn(n, t) -> Annotated(n, x.Type(t, env))
-            | PSet(subs, more, rest) ->
+            | PSet(subs, others) ->
                 let subs = [ for k, q in subs -> k, x.Resolve(q, env) ]
-                Fields(None, subs, more, rest |> Option.map (fun r -> x.Resolve(r, env)))
+                Fields(None, subs, others |> Others.map (fun q -> x.Resolve(q, env)))
             | PCon(name, inner) ->
                 let definition =
                     match env.TryType name with
@@ -450,9 +458,10 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                     | Some Unknown -> giveUp p
                     | _ -> fail "3.10" p $"The constructor '{name}' is not defined."
                 let (Pattern(_, innerNode)) = inner
-                let subs, more =
+                let subs, others =
                     match innerNode with
-                    | PSet(subs, more, None) -> [ for k, q in subs -> k, x.Resolve(q, env) ], more
+                    | PSet(subs, ({ Positions = None; Labels = None } as others)) ->
+                        [ for k, q in subs -> k, x.Resolve(q, env) ], { Any = others.Any; Positions = None; Labels = None }
                     | PSet _ -> fail "4.8" p $"A value of '{name}' has fixed keys, so '..' cannot bind a name."
                     | _ -> failwith "A constructor pattern has no set pattern."
                 let keys = subs |> List.map fst |> List.sort
@@ -466,7 +475,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                           match key, x.NameOf q with
                           | KPos _, Some name -> yield { Key = key; Name = Some name; Optional = false }
                           | _ -> () ]
-                if (arrange names keys false more expected).IsNone then
+                if (arrange names keys { Any = others.Any; Positions = None; Labels = None } expected).IsNone then
                     // A pattern by position, where only members with labels are left.
                     let taken = keys @ [ for name in names do yield! Option.toList (Option.map KLab name.Name) ]
                     let left = expected |> List.tryPick (function KLab label when not (List.contains (KLab label) taken) -> Some label | _ -> None)
@@ -478,12 +487,13 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                     fail "4.8" p $"The set of '{name}' is {show body}, which does not match the shape of the pattern.{advice}"
                 if subs |> List.exists (fun (_, q) -> q.Default.IsSome) then
                     fail "4.16" p "A constructed value has every key, so its pattern has no defaults."
-                Fields(Some definition, subs, more, None)
+                Fields(Some definition, subs, others)
         let parameters =
             match shape with
-            | Fields(_, subs, _, _) ->
+            | Fields(_, subs, others) ->
                 [ for key, q in List.sortBy fst subs do
-                      let name = match key with KPos _ -> x.NameOf q | KLab _ -> None
+                      // '.. = x' takes every label that the pattern does not write, also those that are names in it.
+                      let name = match key with KPos _ when others.Labels.IsNone -> x.NameOf q | _ -> None
                       if name.IsSome || q.Default.IsSome then
                           yield { Key = key; Name = name; Optional = q.Default.IsSome } ]
             | _ -> []
@@ -513,11 +523,12 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         let names =
             named
             |> List.filter (fun (i, name) ->
-                named |> List.forall (fun (j, other) -> (i = j) = (name = other)))
+                named |> List.forall (fun (j, other) -> (i = j) = (name = other))
+                && patterns |> List.forall (fun p -> match p.Shape with Fields(_, _, { Labels = Some _ }) -> false | _ -> true))
             |> Map.ofList
         [ for branch, p in List.zip branches patterns ->
               match p.Shape with
-              | Fields(_, subs, _, _) ->
+              | Fields(_, subs, _) ->
                   let parameters =
                       [ for key, q in List.sortBy fst subs do
                             let name = match key with KPos i -> names.TryFind i | KLab _ -> None
@@ -534,10 +545,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         | Annotated(_, t), _ -> t
         | Literal l, _ -> Constant l
         | (Name _ | Wildcard), Some t -> t
-        | Fields(None, _, true, None), Some t when t <> Top -> t
         | Name n, None -> fail "4.9" p.Pos $"The type of '{n}' is unknown. Add a type annotation."
-        | (Wildcard | Fields(None, _, true, None)), None -> fail "4.9" p.Pos "The type of this pattern is unknown. Add a type annotation."
-        | Fields(d, subs, _, rest), _ ->
+        | Wildcard, None -> fail "4.9" p.Pos "The type of this pattern is unknown. Add a type annotation."
+        | Fields(d, subs, others), _ ->
             let keys, known, placed =
                 match d with
                 | Some d ->
@@ -548,7 +558,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                         let open' = set (List.skip d.Captured d.Params)
                         ks,
                         [ for t in parts -> if Set.intersect (typeVars t) open' |> Set.isEmpty then Some t else None ],
-                        (x.SubsFor(p, ks)).Value
+                        [ for case in x.CasesOf(p, Con(Some d, ks, parts)) do yield! x.SubsFor(p, case) ]
                     | _ -> failwith "A constructed type has no set."
                 | None ->
                     let ks = subs |> List.map fst |> List.sort
@@ -560,12 +570,12 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                         | Some(_, q) -> q
                         | None -> { p with Shape = Wildcard }
                     x.Intrinsic(sub, expected)) keys known
-            match rest with
-            | None -> Con(d, keys, parts)
-            | Some r ->
-                match r.Shape with
-                | Annotated(_, element) -> algebra.VariadicOf(keys, parts, element)
-                | _ -> fail "4.9" r.Pos "The type of the elements after '..' is unknown. Add a type annotation."
+            let further (q: Pat option) =
+                match q with
+                | None -> if others.Any then Top else never
+                | Some { Shape = Annotated(_, t) } -> t
+                | Some q -> fail "4.9" q.Pos "The type of the elements after '..' is unknown. Add a type annotation."
+            if d.IsSome then Con(d, keys, parts) else algebra.OpenOf(keys, parts, further others.Positions, further others.Labels, [])
 
     /// Applies 'f' to each part whose key has a subpattern.
     member private _.EachSub(subs: (Key * Pat) list, keys: Key list, parts: Ty list, f: Pat -> Ty -> Ty) : Ty list =
@@ -574,76 +584,64 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | Some(_, q) -> f q part
             | None -> part) keys parts
 
-    /// The key of a set pattern that receives each key of a set, or None if the pattern does not take the set [3.8].
-    member private _.Placement(p: Pat, keys: Key list) : (Key * Key option) list option =
+    /// How a set pattern takes the sets of a member of a type [3.8].
+    member private _.CasesOf(p: Pat, m: Ty) : Case list =
+        match p.Shape, m with
+        | Fields(d, subs, others), (Con _ | Open _) when (match m with Con(e, _, _) -> e = d | _ -> d.IsNone) ->
+            casesOf p.Parameters (subs |> List.map fst |> List.sort) (Others.map ignore others) m
+        | _ -> []
+
+    /// The subpatterns by the keys of the sets of a case. '..x' and '.. = x' apply their annotations to each value that they
+    /// take.
+    member private _.SubsFor(p: Pat, case: Case) : (Key * Pat) list =
         match p.Shape with
-        | Fields(_, subs, more, rest) ->
-            arrange p.Parameters (subs |> List.map fst |> List.sort) rest.IsSome more keys
-        | _ -> None
+        | Fields(_, subs, others) ->
+            [ for key, target in List.zip case.Keys case.Targets @ [ for label, target in case.Optional -> KLab label, Some target ] do
+                  match target with
+                  | None -> ()
+                  | Some target ->
+                      match subs |> List.tryFind (fun (j, _) -> j = target) with
+                      | Some(_, q) ->
+                          match key, target with
+                          | KLab label, KPos _ -> facts.NoteLabel(q.Pos, label)
+                          | _ -> ()
+                          yield key, q
+                      | None ->
+                          for q in Option.toList (match key with KPos _ -> others.Positions | KLab _ -> others.Labels) do
+                              yield key, { q with Shape = match q.Shape with Annotated(_, u) -> Annotated(None, u) | _ -> Wildcard } ]
+        | _ -> []
 
-    /// The subpatterns by the keys of a set that the pattern takes. '..name' applies its annotation to each further
-    /// position.
-    member private x.SubsFor(p: Pat, keys: Key list) : (Key * Pat) list option =
-        x.Placement(p, keys)
-        |> Option.map (fun placed ->
-            match p.Shape with
-            | Fields(_, subs, _, rest) ->
-                [ for key, target in placed do
-                      match target with
-                      | Some target ->
-                          match subs |> List.tryFind (fun (j, _) -> j = target), rest with
-                          | Some(_, q), _ ->
-                              match key, target with
-                              | KLab label, KPos _ -> facts.NoteLabel(q.Pos, label)
-                              | _ -> ()
-                              yield key, q
-                          | None, Some rest ->
-                              let shape =
-                                  match rest.Shape with
-                                  | Annotated(_, u) -> Annotated(None, u)
-                                  | _ -> Wildcard
-                              yield key, { rest with Shape = shape }
-                          | None, None -> ()
-                      | None -> () ]
-            | _ -> [])
-
-    /// A member of a type as the keys of a pattern see it: each element at the key that receives it.
-    member private x.View(p: Pat, m: Ty) : Ty =
-        let placed (keys: Key list) (parts: Ty list) =
-            x.Placement(p, keys)
-            |> Option.map (fun placed ->
-                List.zip placed parts
-                |> List.choose (fun ((_, target), part) -> target |> Option.map (fun t -> t, part))
-                |> List.sortBy fst
-                |> List.unzip)
+    /// The types of the values of a member at the keys of a case.
+    member private _.PartsOf(case: Case, m: Ty) : Ty list =
         match m with
-        | _ when p.Parameters.IsEmpty -> m
-        | Con(d, keys, parts) ->
-            match placed keys parts with
-            | Some(keys, parts) -> Con(d, keys, parts)
-            | None -> m
-        | Variadic(keys, parts, element) ->
-            match x.Shortest(p, keys) with
-            | Some count ->
-                let own, values = expand keys parts element count
-                match placed own values with
-                | Some(keys, parts) -> Variadic(keys, parts, element)
-                | None -> m
-            | None -> m
-        | _ -> m
+        | Con(_, keys, parts) when keys = case.Keys -> parts
+        | _ -> [ for key in case.Keys -> typeAt key m ]
 
-    /// The smallest number of positions at which a pattern can match a variadic set with these keys.
-    member private x.Shortest(p: Pat, keys: Key list) : int option =
-        match p.Shape with
-        | Fields(_, subs, _, _) ->
-            let first = positionCount keys
-            seq { first .. first + positionCount (List.map fst subs) + 1 }
-            |> Seq.tryFind (fun count -> (x.Placement(p, x.KeysWith(keys, count))).IsSome)
-        | _ -> None
+    /// The sets of a type that a set pattern takes by their keys, as the pattern sees them: each value at the key that
+    /// receives it, and beside them the values that only some of the sets have. 'isMatched' leaves out those whose values
+    /// do not match.
+    member private x.Views(p: Pat, t: Ty, isMatched: bool) : (Ty * (Key * Ty) list) list =
+        [ for m in x.Shapes(p, t) do
+              for case in x.CasesOf(p, m) do
+                  if not isMatched || algebra.Meets(x.SetsOf(m, case), x.MatchedCase(p, m, case)) then
+                      let keys, parts =
+                          List.zip case.Targets (x.PartsOf(case, m))
+                          |> List.choose (fun (target, part) -> target |> Option.map (fun key -> key, part))
+                          |> List.sortBy fst
+                          |> List.unzip
+                      let sets =
+                          match m with
+                          | Con(d, _, _) -> Con(d, keys, parts)
+                          | _ ->
+                              let further isTaken key = if isTaken then furtherAt key m else never
+                              let own = case.Absent @ List.map fst case.Optional
+                              let optional = if case.Labels then optionalOf m |> List.filter (fun (label, _) -> not (List.contains label own)) else []
+                              openSet keys parts (further case.Positions (KPos 0)) (further case.Labels (KLab "")) optional
+                      sets, [ for label, target in case.Optional -> target, furtherAt (KLab label) m ] ]
 
-    /// The keys of a variadic set that has 'count' positions.
-    member private _.KeysWith(keys: Key list, count: int) : Key list =
-        [ for i in 0 .. count - 1 -> KPos i ] @ List.skip (positionCount keys) keys
+    /// The sets of a member that belong to a case.
+    member private x.SetsOf(m: Ty, case: Case) : Ty =
+        algebra.SetOf(case, x.PartsOf(case, m), [ for label, _ in case.Optional -> furtherAt (KLab label) m ], m)
 
     /// The defaults of a pattern, each checked where the names before it are bound [4.16].
     member private x.Defaults(p: Pat, names: IDictionary<string, Ty>, env: Env) : Need =
@@ -663,9 +661,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 match names.TryGetValue n with
                 | true, t -> inner.Names[n] <- t
                 | _ -> ()
-            | Fields(_, subs, _, rest) ->
-                for _, q in subs do walk q
-                Option.iter walk rest
+            | Fields(_, subs, others) -> for q in List.map snd subs @ Others.toList others do walk q
             | _ -> ()
         walk p
         need
@@ -675,24 +671,22 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         match p.Shape, t with
         | Literal l, _ -> if t = Constant l then t else never
         | Fields _, Top -> never
-        | Fields(_, subs, _, _), Con(d, keys, parts) ->
+        | Fields(_, subs, _), Con(d, keys, parts) ->
             Con(d, keys, x.EachSub(subs, keys, parts, fun q part -> x.Covers(q, part)))
-        | Fields(_, subs, _, _), Variadic(keys, parts, element) ->
-            Variadic(keys, x.EachSub(subs, keys, parts, fun q part -> x.Covers(q, part)), element)
+        | Fields(_, subs, _), Open(keys, parts, positions, labels, optional) ->
+            Open(keys, x.EachSub(subs, keys, parts, fun q part -> x.Covers(q, part)), positions, labels, optional)
         | _ -> t
 
     /// The set that a pattern can match when nothing is known about a value, such as one of type 'Any'.
     member private _.Widest(p: Pat) : Ty =                                           // [4.8]
         match p.Shape with
-        | Fields(Some d, _, _, _) ->
+        | Fields(Some d, _, _) ->
             let keys, parts = algebra.Widest d
             Con(Some d, keys, parts)
-        | Fields(None, subs, _, rest) ->
+        | Fields(None, subs, others) ->
             let keys = subs |> List.map fst |> List.sort
-            let parts = [ for _ in keys -> Top ]
-            match rest with
-            | Some _ -> algebra.VariadicOf(keys, parts, Top)
-            | None -> Con(None, keys, parts)
+            let further (q: Pat option) = if others.Any || q.IsSome then Top else never
+            openSet keys [ for _ in keys -> Top ] (further others.Positions) (further others.Labels) []
         | _ -> Top
 
     /// The members of a type that have a value, as a set pattern sees them.
@@ -709,25 +703,23 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         | Fields _ ->
             algebra.UnionOf
                 [ for m in x.Shapes(p, t) do
-                      yield! x.MatchedMember(p, (match m with TVar _ | Foreign _ -> x.Widest p | m -> m)) ]
+                      let m = match m with TVar _ | Foreign _ -> x.Widest p | m -> m
+                      for case in x.CasesOf(p, m) do x.MatchedCase(p, m, case) ]
 
-    member private x.MatchedMember(p: Pat, m: Ty) : Ty list =
-        let matched keys parts = x.SubsFor(p, keys) |> Option.map (fun subs -> x.EachSub(subs, keys, parts, fun q part -> x.Matched(q, part)))
-        match p.Shape, m with
-        | Fields(d, _, _, _), Con(e, keys, parts) when d = e ->
-            matched keys parts |> Option.map (fun parts -> Con(d, keys, parts)) |> Option.toList
-        | Fields(None, subs, more, rest), Variadic(keys, parts, element) ->
-            // From this number of positions on, the pattern treats every number alike.
-            let top = max (positionCount keys) (positionCount (List.map fst subs)) + 1
-            [ for count in positionCount keys .. top - 1 do
-                  let own, values = expand keys parts element count
-                  yield! x.MatchedMember(p, Con(None, own, values)) ]
-            @ (if not more && rest.IsNone then []
-               else
-                   let keys, parts = expand keys parts element top
-                   let further = match rest with Some { Shape = Annotated(_, u) } -> u | _ -> element
-                   matched keys parts |> Option.map (fun parts -> algebra.VariadicOf(keys, parts, further)) |> Option.toList)
-        | _ -> []
+    /// The same for the sets of a member that the pattern takes in one way.
+    member private x.MatchedCase(p: Pat, m: Ty, case: Case) : Ty =
+        let matched keys types = x.EachSub(x.SubsFor(p, case), keys, types, fun q part -> x.Matched(q, part))
+        let optional = [ for label, _ in case.Optional -> KLab label ]
+        let sets =
+            match m, p.Shape with
+            | Con(Some _, _, _), _ -> m
+            | _, Fields(_, _, others) ->
+                let positions = match others.Positions with Some { Shape = Annotated(_, u) } -> u | _ -> furtherAt (KPos 0) m
+                match others.Labels with
+                | Some { Shape = Annotated(_, u) } -> openSet [] [] positions u []
+                | _ -> openSet [] [] positions (furtherAt (KLab "") m) (optionalOf m)
+            | _ -> m
+        algebra.SetOf(case, matched case.Keys (x.PartsOf(case, m)), matched optional [ for key in optional -> furtherAt key m ], sets)
 
     /// Whether some value in t matches p.
     member private x.CanMatch(p: Pat, t: Ty) : bool = algebra.Meets(t, x.Matched(p, t))
@@ -743,21 +735,36 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 for m in algebra.Members t do
                     if not (algebra.Fits(m, u)) && algebra.Meets(m, u) then
                         fail "4.8" p.Pos $"Whether {show m} is {show u} cannot be determined at run time."
-        | Fields(_, subs, _, rest) ->
-            let members = x.Shapes(p, t) |> List.filter (fun m -> x.CanMatch(p, m)) |> List.map (fun m -> x.View(p, m))
-            for key, q in subs do x.Distinguish(q, algebra.UnionOf [ for m in members -> typeAt key m ])
-            for r in Option.toList rest do
-                let taken = positionCount (List.map fst subs)
-                x.Distinguish(r, algebra.UnionOf(members |> List.collect (positionsFrom taken)))
+        | Fields(_, subs, others) ->
+            let views = x.Views(p, t, true)
+            for key, q in subs do x.Distinguish(q, x.Column(key, views))
+            for q, _, values in x.Collected(subs, others, views) do x.Distinguish(q, values)
 
-    /// The set that '..name' binds: the positions of a member from 'first' on, counted from 0 again.
-    member private _.Remainder(first: int, member': Ty) : Ty =
-        let parts = positionsFrom first member'
-        match member' with
-        | Variadic(_, _, element) ->
-            let parts = List.take (parts.Length - 1) parts
-            algebra.VariadicOf(List.init parts.Length KPos, parts, element)
-        | _ -> plainSet (List.init parts.Length KPos) parts
+    /// The values at a key of a pattern.
+    member private _.Column(key: Key, views: (Ty * (Key * Ty) list) list) : Ty =
+        algebra.UnionOf
+            [ for sets, optional in views do
+                  yield! Option.toList (partAt key sets)
+                  for own, t in optional do if own = key then yield t ]
+
+    /// What '..x' and '.. = x' bind, each with the set and with the values in it. Positions are counted from 0 again.
+    member private _.Collected(subs: (Key * Pat) list, others: Others<Pat>, views: (Ty * (Key * Ty) list) list) : (Pat * Ty * Ty) list =
+        let views = List.map fst views
+        let first = positionCount (List.map fst subs)
+        let labels = labelsOf (List.map fst subs)
+        [ for q in Option.toList others.Positions do
+              let further m = furtherAt (KPos 0) m
+              let own m = positionsFrom first m |> List.filter ((<>) never) |> fun all -> if further m = never then all else List.take (all.Length - 1) all
+              q,
+              algebra.UnionOf [ for m in views -> let parts = own m in algebra.OpenOf(List.init parts.Length KPos, parts, further m, never, []) ],
+              algebra.UnionOf [ for m in views do yield! own m; yield further m ]
+          for q in Option.toList others.Labels do
+              let found = [ for m in views -> labelsBeside labels m ]
+              q,
+              algebra.UnionOf
+                  [ for own, optional, further in found ->
+                        algebra.OpenOf([ for label, _ in own -> KLab label ], List.map snd own, never, further, optional) ],
+              algebra.UnionOf [ for own, optional, further in found do yield! List.map snd (own @ optional); yield further ] ]
 
     /// Gives each name in a pattern its type [4.8].
     member private x.Bind(p: Pat, t: Ty, names: IDictionary<string, Ty>) =
@@ -771,24 +778,20 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         | Annotated(n, u) ->
             x.Distinguish(p, t)
             n |> Option.iter (fun n -> bind p n u)
-        | Fields(_, subs, _, rest) ->
-            let members = x.Shapes(p, t)
-            if members |> List.exists (function TVar _ -> true | _ -> false) && not (Ast.patNames p.Source).IsEmpty then
+        | Fields(_, subs, others) ->
+            if x.Shapes(p, t) |> List.exists (function TVar _ -> true | _ -> false) && not (Ast.patNames p.Source).IsEmpty then
                 fail "4.8" p.Pos "A value of a type parameter is opaque, so no name can be bound from it."
-            let matching =
-                members |> List.filter (fun m -> x.CanMatch(p, m)) |> List.map (fun m -> x.View(p, m))
-            for k, q in subs do
-                x.Bind(q, algebra.UnionOf [ for m in matching -> typeAt k m ], names)
-            rest
-            |> Option.iter (fun r ->
-                let taken = positionCount (List.map fst subs)
-                match r.Shape with
-                | Name n -> bind r n (algebra.UnionOf [ for m in matching -> x.Remainder(taken, m) ])
+            let views = x.Views(p, t, true)
+            for key, q in subs do x.Bind(q, x.Column(key, views), names)
+            for q, set, values in x.Collected(subs, others, views) do
+                match q.Shape with
+                | Name n -> bind q n set
                 | Annotated(n, u) ->
-                    // 'u' is the type of each item.
-                    x.Bind(r, algebra.UnionOf(matching |> List.collect (positionsFrom taken)), Dictionary())
-                    n |> Option.iter (fun n -> bind r n (algebra.VariadicOf([], [], u)))
-                | _ -> ())
+                    // 'u' is the type of each value.
+                    x.Bind(q, values, Dictionary())
+                    let isPositions = match others.Positions with Some r -> obj.ReferenceEquals(r, q) | None -> false
+                    n |> Option.iter (fun n -> bind q n (if isPositions then algebra.OpenOf([], [], u, never, []) else algebra.OpenOf([], [], never, u, [])))
+                | _ -> ()
 
     /// Records the values that can reach a pattern, for run-time type tests.
     member private x.Reaches(p: Pat, t: Ty) =
@@ -797,20 +800,11 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             match facts.Domains.TryGetValue p.Source with
             | true, set -> set.Add t |> ignore
             | _ -> facts.Domains[p.Source] <- HashSet<Ty>([ t ])
-        | Fields(d, subs, _, rest) ->
-            let members =
-                x.Shapes(p, t)
-                |> List.filter (function
-                    | Con(e, _, _) -> e = d
-                    | Variadic _ -> d.IsNone
-                    | _ -> false)
-                |> List.map (fun m -> x.View(p, m))
-            for k, q in subs do
-                x.Reaches(q, algebra.UnionOf [ for m in members -> typeAt k m ])
-            rest
-            |> Option.iter (fun r ->
-                let taken = positionCount (List.map fst subs)
-                x.Reaches(r, algebra.UnionOf(members |> List.collect (fun m -> positionsFrom taken m))))
+        | Fields(_, subs, others) ->
+            // Also of the sets that another part of the pattern refuses, since the parts are tested one after the other.
+            let views = x.Views(p, t, false)
+            for key, q in subs do x.Reaches(q, x.Column(key, views))
+            for q, _, values in x.Collected(subs, others, views) do x.Reaches(q, values)
         | _ -> ()
 
     /// Writes one value that is missing as a pattern.
@@ -822,14 +816,18 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 | KLab l -> $"{l} = {inner}"
                 | KPos _ -> inner) keys parts
         let members = algebra.Kinds t |> List.filter (algebra.IsEmpty >> not)
-        match members |> List.tryFind (function Con _ | Variadic _ -> true | _ -> false) with
+        match members |> List.tryFind (function Con _ | Open _ -> true | _ -> false) with
         | Some(Con(d, keys, parts)) when depth > 0 ->
             let body = shown keys parts |> String.concat ", "
             let name = match d with Some d -> d.Name | None -> ""
             $"{name}({body})"
-        | Some(Variadic(keys, parts, _)) when depth > 0 ->
-            let positions, labels = List.splitAt (positionCount keys) (shown keys parts)
-            let body = positions @ [ ".." ] @ labels |> String.concat ", "
+        | Some(Open(keys, parts, positions, labels, _)) when depth > 0 ->
+            let own, labeled = List.splitAt (positionCount keys) (shown keys parts)
+            let body =
+                if positions <> never && labels <> never then own @ labeled @ [ ".." ]
+                elif labels = never then own @ [ ".._" ] @ labeled
+                else labeled @ [ ".. = _" ]
+            let body = String.concat ", " body
             $"({body})"
         | _ ->
             match members with
@@ -930,7 +928,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             if parameter.Optional then
                 for p in patterns do
                     match p.Shape with
-                    | Fields(_, subs, _, _) when
+                    | Fields(_, subs, _) when
                         subs |> List.exists (fun (key, q) -> key = parameter.Key && q.Default.IsNone)
                         ->
                         let message = "The type lets this argument be left out, but the branch has no default for it."
@@ -1081,15 +1079,14 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             let shape =
                 match hint with
                 | Some h ->
-                    match algebra.Kinds h |> List.filter (function Con(None, _, _) | Variadic _ -> true | _ -> false) with
+                    match algebra.Kinds h |> List.filter (function Con(None, _, _) | Open _ -> true | _ -> false) with
                     | [ one ] -> Some one
                     | _ -> None
                 | None -> None
             let expected (key: Key) =
                 match shape, key with
-                | Some(Variadic _ as m), KPos _ -> Some(typeAt key m)
-                | Some m, _ -> partAt key m
-                | None, _ -> None
+                | Some m, _ when typeAt key m <> never -> Some(typeAt key m)
+                | _ -> None
             let mutable need = noNeed
             let mutable position = 0
             let types =
@@ -1115,54 +1112,50 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
 
     /// Builds the type of a set from the types of its items [4.13].
     member private _.Build(items: Item list, types: Ty list) : Ty =
-        // An element takes the next position. After a spread array, it joins the elements whose number is not known.
-        let place (t: Ty) (elements: Map<Key, Ty>, next: int, rest: Ty option) =
-            match rest with
-            | Some r -> elements, next, Some(algebra.UnionOf [ r; t ])
-            | None -> elements.Add(KPos next, t), next + 1, None
-        // A row is the elements so far, the next position, the type of the further positions, and whether a spread
-        // value is empty.
-        let mutable rows: ((Map<Key, Ty> * int * Ty option) * bool) list = [ (Map.empty, 0, None), false ]
+        // A value takes the next position. After a number of positions that is not known, it is one of the further ones.
+        let place (t: Ty) (row: Row) =
+            match row.Positions with
+            | Some further -> { row with Positions = Some(algebra.UnionOf [ further; t ]) }
+            | None -> { row with Values = row.Values.Add(KPos row.Next, t); Next = row.Next + 1 }
+        let mutable rows = [ { Values = Map.empty; Next = 0; Positions = None; Labels = never; Optional = Map.empty; IsEmpty = false } ]
         for item, t in List.zip items types do
             rows <-
-                [ for ((elements, next, rest) as row), empty in rows do
+                [ for row in rows do
                       match item with
-                      | Elem _ -> yield place t row, empty
-                      | Field(l, _) -> yield (elements.Add(KLab l, t), next, rest), empty
+                      | Elem _ -> place t row
+                      | Field(l, _) -> { row with Values = row.Values.Add(KLab l, t) }
                       | Spread inner ->
                           for m in algebra.Kinds t do
-                              if algebra.IsEmpty m then yield row, true
-                              else
-                                  let keys, parts, further =
-                                      match m with
-                                      | Con(_, keys, parts) -> keys, parts, None
-                                      | Variadic(keys, parts, element) -> keys, parts, Some element
-                                      | ArrayOf element -> [], [], Some element
-                                      | _ ->
-                                          fail "4.13" (Ast.exprPos inner)
-                                              $"{show m} is not a set or an array, so it cannot be spread."
-                                  let mutable state = row
-                                  for k, v in List.zip keys parts do
-                                      match k with
-                                      | KPos _ -> state <- place v state
-                                      | label ->
-                                          let e, n, r = state
-                                          state <- e.Add(label, v), n, r
-                                  match further with
-                                  | Some element ->
-                                      let e, n, r = state
-                                      state <- e, n, Some(algebra.UnionOf(element :: Option.toList r))
-                                  | None -> ()
-                                  yield state, empty ]
+                              let own, positions =
+                                  match m with
+                                  | Con(_, keys, parts)
+                                  | Open(keys, parts, _, _, _) -> List.zip keys parts, furtherAt (KPos 0) m
+                                  | ArrayOf element -> [], element
+                                  | _ -> fail "4.13" (Ast.exprPos inner) $"{show m} is not a set or an array, so it cannot be spread."
+                              // A label that 'm' may have can take the place of one before it.
+                              let orElse (key: Key) (old: Ty) =
+                                  match key, furtherAt key m with
+                                  | KPos _, _
+                                  | _, Union [] -> old
+                                  | _, t -> algebra.UnionOf [ old; t ]
+                              let optional = List.ofSeq row.Optional.Keys @ List.map fst (optionalOf m) |> List.distinct
+                              let before label = row.Optional.TryFind label |> Option.defaultValue row.Labels
+                              let mutable row =
+                                  { row with
+                                      Values = row.Values |> Map.map orElse
+                                      Optional = Map [ for label in optional -> label, orElse (KLab label) (before label) ]
+                                      Labels = orElse (KLab "") row.Labels }
+                              for key, value in own do
+                                  row <- if key.IsKPos then place value row else { row with Values = row.Values.Add(key, value) }
+                              { row with
+                                  Positions = if positions = never then row.Positions else Some(algebra.UnionOf(positions :: Option.toList row.Positions))
+                                  IsEmpty = row.IsEmpty || algebra.IsEmpty m } ]
         let results =
-            [ for (elements, _, rest), empty in rows ->
-                if empty || elements |> Map.exists (fun _ v -> algebra.IsEmpty v) then never
+            [ for row in rows ->
+                if row.IsEmpty || row.Values |> Map.exists (fun _ v -> algebra.IsEmpty v) then never
                 else
-                    let keys = elements |> Map.toList |> List.map fst
-                    let parts = [ for k in keys -> elements[k] ]
-                    match rest with
-                    | Some r -> algebra.VariadicOf(keys, parts, r)
-                    | None -> plainSet keys parts ]
+                    let keys, parts = row.Values |> Map.toList |> List.unzip
+                    algebra.OpenOf(keys, parts, defaultArg row.Positions never, row.Labels, Map.toList row.Optional) ]
         match results with
         | [ one ] when one <> never -> one
         | _ -> algebra.UnionOf results
@@ -1206,7 +1199,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | Con(_, _, xs)
             | App(_, xs)
             | Union xs -> List.forall concrete xs
-            | Variadic(_, xs, element) -> List.forall concrete (element :: xs)
+            | Open(_, xs, positions, labels, optional) -> List.forall concrete (positions :: labels :: List.map snd optional @ xs)
             | Where(inside, outside) -> List.forall concrete (inside @ outside)
             | ArrayOf element -> concrete element
             | FunctionType(_, arrows) -> arrows |> List.forall (fun a -> concrete a.Input && concrete a.Output)
@@ -1219,8 +1212,9 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         | [ FunctionType(variables, [ a ]) ] ->
             match a.Input with
             | Con(None, wanted, _)
-            | Variadic(wanted, _, _) ->
-                let rest = match a.Input with Variadic _ -> true | _ -> false
+            | Open(wanted, _, _, _, _) ->
+                let takes key = if furtherAt key a.Input = never then None else Some()
+                let others = { Any = false; Positions = takes (KPos 0); Labels = takes (KLab "") }
                 let parameter key = a.Parameters |> List.tryFind (fun p -> p.Key = key)
                 let described key =
                     match key, parameter key with
@@ -1230,7 +1224,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 let unknown =
                     labelsOf keys
                     |> List.tryFind (fun label ->
-                        not (List.contains (KLab label) wanted)
+                        others.Labels.IsNone
+                        && not (List.contains (KLab label) wanted)
                         && not (a.Parameters |> List.exists (fun p -> p.Name = Some label)))
                 // Where the arguments go if every parameter could be left out.
                 let lenient =
@@ -1238,7 +1233,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                           match parameter key with
                           | Some p -> { p with Optional = true }
                           | None -> { Key = key; Name = None; Optional = true } ]
-                match unknown, arrange lenient wanted rest false keys with
+                match unknown, arrange lenient wanted others keys with
                 | Some label, _ -> Error $" There is no parameter '{label}'."
                 | None, None ->
                     // An argument by position, where only parameters with labels are left.
@@ -1307,6 +1302,35 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | _ -> Error ""
         | _ -> Error ""
 
+    /// What a function with one branch does not take of arguments whose keys are not all known.
+    member private _.Unknown(f: Ty, given: Ty) : string =
+        match algebra.Kinds f with
+        | [ FunctionType(_, [ a ]) ] ->
+            let lacks key = furtherAt key given <> never && furtherAt key a.Input = never
+            let names = [ for p in a.Parameters do if p.Key.IsKPos then yield! Option.toList p.Name ]
+            if lacks (KLab "") then " The argument can have labels that the function does not take."
+            elif lacks (KPos 0) then " The argument can have more positions than the function takes."
+            elif furtherAt (KLab "") given = never then ""
+            else
+                // The parameters with labels that the argument need not have, or need not have with values that fit.
+                let uncertain =
+                    [ for key in (match a.Input with Con(_, keys, _) | Open(keys, _, _, _, _) -> keys | _ -> []) do
+                          match key, partAt key given with
+                          | KLab label, None -> yield label, key, furtherAt key given
+                          | _ -> () ]
+                let isOptional key = a.Parameters |> List.exists (fun p -> p.Key = key && p.Optional)
+                let missing = uncertain |> List.tryPick (fun (label, key, _) -> if isOptional key then None else Some label)
+                let different =
+                    uncertain |> List.tryPick (fun (label, key, t) ->
+                        let wanted = typeAt key a.Input
+                        if algebra.Fits(t, wanted) then None else Some(label, t, wanted))
+                match missing, different, names |> List.tryFind (fun name -> (partAt (KLab name) given).IsNone) with
+                | Some label, _, _ -> $" The argument can lack the label '{label}'."
+                | _, Some(label, t, wanted), _ -> $" '{label}' must be {show wanted}, but the argument can have it as {show t}."
+                | _, _, Some name -> $" The argument can have the label '{name}' as well, which is the name of a parameter."
+                | _ -> ""
+        | _ -> ""
+
     /// The place of the argument at a key, or that of all arguments if a spread item hides it.
     member private _.PlaceOf(argument: Expr, key: Key) : Pos =
         match argument with
@@ -1360,16 +1384,18 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                     let hint = x.Grouping a + x.Grouping b
                     fail "4.15" pos $"'{operator}' compares {show a} and {show b}, which have no common value.{hint}"
             | _ -> ()
-            let keys, parts =
-                match algebra.Kinds input with
-                | [ Con(None, keys, parts) ] -> keys, parts
-                | _ -> [], []
+            let given = algebra.Kinds input
+            let keys, parts = match given with [ Con(None, keys, parts) ] -> keys, parts | _ -> [], []
             let outputs =
                 [ for g in functions ->
                     match algebra.Apply(g, input) with
                     | None ->
                         let hint = parts |> List.map x.Grouping |> List.tryFind ((<>) "") |> Option.defaultValue ""
-                        match x.Mismatch(g, keys, parts) with
+                        let mismatch =
+                            match given with
+                            | [ Open _ as spread ] -> Error(x.Unknown(g, spread))
+                            | _ -> x.Mismatch(g, keys, parts)
+                        match mismatch with
                         | Ok(key, message) -> fail "4.5" (x.PlaceOf(argument, key)) (message + hint)
                         | Error why -> fail "4.5" pos $"The argument is {show input}, but the function is {show g}.{why}{hint}"
                     | Some(output, m) ->
@@ -1455,12 +1481,11 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                               let present = keys |> Array.forall (function Some k -> List.contains k ks | None -> true)
                               let count = items.Length = ks.Length || anySpread
                               if present && count && compatible m then yield fun k -> partAt k m
-                          | Variadic(ks, _, _) ->
+                          | Open(ks, _, _, _, _) ->
                               let known = [ for k in keys do yield! Option.toList k ]
-                              let labels = List.sort (labelsOf known)
                               let present =
-                                  if anySpread then Set.isSubset (set labels) (set (labelsOf ks))
-                                  else labels = labelsOf ks && positionCount known >= positionCount ks
+                                  known |> List.forall (fun k -> List.contains k ks || furtherAt k m <> never)
+                                  && (anySpread || ks |> List.forall (fun k -> List.contains k known))
                               if present && compatible m then yield fun k -> Some(typeAt k m)
                           | _ -> () ]
             match candidates, keys[i] with
@@ -1699,7 +1724,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             match List.rev arguments with
             | Interop.SArray element :: before when variadic ->
                 let fixedParts = List.map parameterType (List.rev before)
-                algebra.VariadicOf(keys fixedParts.Length, fixedParts, parameterType element)
+                algebra.OpenOf(keys fixedParts.Length, fixedParts, parameterType element, never, [])
             | _ -> plainSet (keys arguments.Length) (List.map parameterType arguments)
         let need = needOf [ for d, _ in services -> d, App(d, []) ] variables
         let bound = [ for t in generics -> typeParameters[t.Name] ] @ Option.toList passed
@@ -1964,7 +1989,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             env.Types[name] <- Named definition
             facts.TypeDefs[statement] <- definition
             match node with
-            | TSet(_, Some _) when definition.IsNominal ->
+            | TSet(_, others) when definition.IsNominal && not (Others.isNone others) ->
                 faults.Report("4.2", p, $"'{name}' is a nominal type, so its keys are fixed.")
                 forget name
             | TSet _ -> ()
@@ -2000,15 +2025,11 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 | TBoth(a, b)
                 | TWithout(a, b) -> List.iter (scan bound) [ a; b ]
                 | TGroup t -> scan bound t
-                | TSet(xs, rest) ->
-                    xs |> List.iter (snd >> scan bound)
-                    rest |> Option.iter (scan bound)
+                | TSet(xs, others) -> List.iter (scan bound) (List.map snd xs @ Others.toList others)
                 | TNeeds(services, variables) ->
                     List.iter (scan bound) services
                     List.iter (parameter bound) variables
-                | TParameters(xs, rest) ->
-                    for _, _, _, t in xs do scan bound t
-                    rest |> Option.iter (scan bound)
+                | TParameters(xs, others) -> List.iter (scan bound) ([ for _, _, _, t in xs -> t ] @ Others.toList others)
                 | TFn arrows ->
                     for a in arrows do
                         List.iter (scan bound) (a.Input :: a.Output :: a.Needs)
@@ -2029,7 +2050,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                         && match a with
                            | TypeX(_, TName(n, [])) -> not (List.contains n parameters)
                            // Needs are passed on as they are, in their place.
-                           | TypeX(_, TSet([], Some(TypeX(_, TName(n, []))))) ->
+                           | TypeX(_, TSet([], { Any = false; Positions = Some(TypeX(_, TName(n, []))); Labels = None })) ->
                                List.tryFindIndex ((=) n) parameters <> Some i
                            | _ -> true
                     if List.contains target group && arguments |> List.indexed |> List.exists changes then
@@ -2065,7 +2086,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                       |> List.exists (fun (v, argument) ->
                           v.Kind = Some NeedKind
                           && match argument with
-                             | TypeX(_, TSet(_, Some(TypeX(_, TName(n, []))))) -> n = parameter
+                             | TypeX(_, TSet(_, { Positions = Some(TypeX(_, TName(n, []))) })) -> n = parameter
                              | TypeX(_, TNeeds(_, names)) -> List.contains parameter names
                              | _ -> false))
         let mutable settled = false

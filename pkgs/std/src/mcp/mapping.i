@@ -84,7 +84,7 @@ without_null = (schema : Json) -> Json {
 	(schema, json.get(schema, "anyOf"))
 	|> ((members : #Map[String, Json], #Some(choices : Array[Json]))) {
 		@if(
-			arrays.length(choices) == 2 && arrays.at(choices, 1) == json.object(("type", "null")),
+			arrays.length(choices) == 2 && arrays.at(choices, 1) == json.object(type = "null"),
 			arrays.at(choices, 0)
 			|> (own : #Map[String, Json]) -> Json { maps.union(own, maps.remove(members, "anyOf")) }
 			 & (_) -> Json { schema },
@@ -96,7 +96,7 @@ without_null = (schema : Json) -> Json {
 
 // The arguments that hold an input, and the input that arguments hold.
 arguments_of = (about : #About, input : Json) -> Json {
-	@if(is_object(about.input), input, json.object(("value", input)))
+	@if(is_object(about.input), input, json.object(value = input))
 }
 
 input_of = (about : #About, arguments : Json) -> Json {

@@ -100,24 +100,24 @@ together = (answers : Array[Json], batch : Bool) -> Option[Json] {
 
 call = (id : Json, method : String, params : Option[Json]) -> Json {
 	params
-	|> (#Some(given)) { json.object(("jsonrpc", "2.0"), ("id", id), ("method", method), ("params", given)) }
-	 & (#None()) { json.object(("jsonrpc", "2.0"), ("id", id), ("method", method)) }
+	|> (#Some(given)) { json.object(jsonrpc = "2.0", id = id, method = method, params = given) }
+	 & (#None()) { json.object(jsonrpc = "2.0", id = id, method = method) }
 }
 
 notification = (method : String, params : Json) -> Json {
-	json.object(("jsonrpc", "2.0"), ("method", method), ("params", params))
+	json.object(jsonrpc = "2.0", method = method, params = params)
 }
 
-result = (id : Json, value : Json) -> Json { json.object(("jsonrpc", "2.0"), ("id", id), ("result", value)) }
+result = (id : Json, value : Json) -> Json { json.object(jsonrpc = "2.0", id = id, result = value) }
 
 error = (id : Json, code : Int, message : String, detail : Option[Json] = #None()) -> Json {
-	json.object(("jsonrpc", "2.0"), ("id", id), ("error", error_object(code, message, detail)))
+	json.object(jsonrpc = "2.0", id = id, error = error_object(code, message, detail))
 }
 
 error_object = (code : Int, message : String, detail : Option[Json] = #None()) -> Json {
 	detail
-	|> (#Some(value)) { json.object(("code", code), ("message", message), ("data", value)) }
-	 & (#None()) { json.object(("code", code), ("message", message)) }
+	|> (#Some(value)) { json.object(code = code, message = message, data = value) }
+	 & (#None()) { json.object(code = code, message = message) }
 }
 
 wrong = (id : Json) -> Json { error(id, -32600, "Invalid Request") }

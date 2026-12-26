@@ -103,29 +103,41 @@ type SetValue(shape: Shape, fields: obj[]) =
     member _.Fields = fields
 
 /// Where a pattern finds its values in the sets of one shape: the index of each, or -1 for one that the set does not
-/// have. There are none if the pattern does not take these sets. 'Further' are the positions that it does not name.
+/// have. There are none if the pattern does not take these sets. 'Further' are the positions that it does not name, and
+/// 'Labels' the indexes of the labels that it does not, which are those of the shape 'Others'.
 [<Sealed; AllowNullLiteral>]
-type internal Arrangement(given: Shape, places: int[] | null, further: int[], next: Arrangement) =
+type internal Arrangement(given: Shape, places: int[] | null, further: int[], labels: int[], next: Arrangement) =
+    let others =
+        lazy Shape.Get(0, "", 0, String.Join("\n", labels |> Array.map (fun i -> given.Labels[i - given.Positions])))
     member _.Given = given
     member _.Places = places
     member _.Further = further
+    member _.Labels = labels
+    member _.Others = others.Value
     /// That of another shape.
     member _.Next = next
+    /// How many there are, up to this one.
+    member val Count: int = (match next with null -> 1 | next -> next.Count + 1)
 
 /// How a set pattern takes a set whose keys are not its own: by the names of its positions, and without the keys that
-/// have defaults [4.16].
+/// have defaults [4.16]. 'further' says what happens with other keys: the pattern binds the positions if it has the bit 1,
+/// binds the labels if it has the bit 2, and ignores what it does not take if it has the bit 4.
 [<Sealed>]
 type Parameters(shape: Shape, names: string, optional: string, further: int) =
     /// The name of each position, or an empty string.
     let names = names.Split '\n'
 
-    /// Those that have been used. A pattern sees few shapes, so this is a list. Two threads that add one at the same time
-    /// can lose one of them, which is found again.
+    /// Those that have been used. Most patterns see few shapes, for which a list is the fastest. Two threads that add one at
+    /// the same time can lose one of them, which is found again.
     let mutable known: Arrangement = null
+    /// Those that the list has no place for, such as when a pattern binds the labels of very different sets.
+    let more = lazy ConcurrentDictionary<obj, Arrangement>(HashIdentity.Reference)
 
     let arrange (given: Shape) =
         let count = shape.Positions
+        let binds bit = further &&& bit <> 0
         let places = Array.create shape.Count -1
+        let labels = Collections.Generic.List<int>()
         let mutable taken = given.ConstructorId = shape.ConstructorId
         for i in 0 .. given.Labels.Length - 1 do
             let label = given.Labels[i]
@@ -135,26 +147,32 @@ type Parameters(shape: Shape, names: string, optional: string, further: int) =
                 | -1 -> -1
                 | index -> count + index
             if at >= 0 then places[at] <- given.Positions + i
-            elif further <> 2 then taken <- false
+            elif binds 2 then labels.Add(given.Positions + i)
+            elif not (binds 4) then taken <- false
         let extra = Collections.Generic.List<int>()
         let mutable next = 0
         for i in 0 .. given.Positions - 1 do
             while next < count && places[next] >= 0 do next <- next + 1
             if next < count then places[next] <- i
-            elif further = 1 then extra.Add i
-            elif further = 0 then taken <- false
+            elif binds 1 then extra.Add i
+            elif not (binds 4) then taken <- false
         for i in 0 .. places.Length - 1 do
             if places[i] < 0 && optional[i] <> '1' then taken <- false
         let places: int[] | null = if taken then places else null
-        Arrangement(given, places, extra.ToArray(), known)
+        Arrangement(given, places, extra.ToArray(), labels.ToArray(), known)
 
     let find (given: Shape) =
         let mutable found = known
         while not (isNull found) && not (obj.ReferenceEquals(found.Given, given)) do found <- found.Next
-        if isNull found then
+        if not (isNull found) then found
+        elif isNull known || known.Count < 8 then
             found <- arrange given
             known <- found
-        found
+            found
+        else
+            match more.Value.TryGetValue(boxed given) with
+            | true, found -> found
+            | _ -> more.Value.GetOrAdd(boxed given, arrange given)
 
     /// The shape of the set that has exactly the keys of the pattern.
     member _.Shape = shape
@@ -172,9 +190,15 @@ type Parameters(shape: Shape, names: string, optional: string, further: int) =
         if further.Length = d.Fields.Length then value
         else boxed (SetValue(Shape.Get(0, "", further.Length, ""), Array.map (fun i -> d.Fields[i]) further))
 
+    /// The labels of a set that the pattern takes and does not name, as a set.
+    member _.Labels(value: obj) : obj =
+        let d = value :?> SetValue
+        let arrangement = find d.Shape
+        if arrangement.Labels.Length = d.Fields.Length then value
+        else boxed (SetValue(arrangement.Others, Array.map (fun i -> d.Fields[i]) arrangement.Labels))
+
     /// Returns the set with the keys of the pattern, with null at each key that is left out, or null if the pattern
-    /// does not take the value. 'further' is 1 if the pattern binds further positions, and 2 if it ignores what it
-    /// does not take.
+    /// does not take the value. A pattern that binds the labels takes a set in place, by its keys.
     member _.Arrange(value: obj) : obj | null =
         match value with
         | :? SetValue as d when obj.ReferenceEquals(d.Shape, shape) -> value
@@ -1412,13 +1436,14 @@ type Operations private () =
         let data = value :?> SetValue
         data.Fields[data.Shape.Positions + data.Shape.IndexOfLabel label]
 
-    /// Whether a value is a plain set with these labels and, if 'exact', this number of positions, or else at least it.
-    static member IsSet(value: obj, positions: int, labels: string, exact: bool) : bool =
+    /// Whether a value is a plain set with this number of positions and these labels, or with more where that is allowed.
+    static member IsSet(value: obj, positions: int, labels: string, morePositions: bool, moreLabels: bool) : bool =
         match value with
-        | :? SetValue as d ->
-            d.Shape.ConstructorId = 0
-            && (if exact then d.Shape.Positions = positions else d.Shape.Positions >= positions)
-            && String.Join("\n", d.Shape.Labels) = labels
+        | :? SetValue as d when d.Shape.ConstructorId = 0 ->
+            let own = if labels = "" then [||] else labels.Split '\n'
+            (d.Shape.Positions = positions || morePositions && d.Shape.Positions > positions)
+            && (d.Shape.Labels.Length = own.Length || moreLabels && d.Shape.Labels.Length > own.Length)
+            && own |> Array.forall (fun label -> d.Shape.IndexOfLabel label >= 0)
         | _ -> false
 
     /// The positions of a set from 'first' on, as an array.
@@ -1434,7 +1459,15 @@ type Operations private () =
             let items = Array.sub data.Fields first (data.Shape.Positions - first)
             boxed (SetValue(Shape.Get(0, "", items.Length, ""), items))
 
-    /// Whether every value of a set with positions passes a test.
+    /// The labels of a set other than these, as a set.
+    static member Labels(value: obj, own: string) : obj =
+        let data = value :?> SetValue
+        let own = own.Split '\n'
+        let others = [| for i in 0 .. data.Shape.Labels.Length - 1 do if Array.IndexOf(own, data.Shape.Labels[i]) < 0 then i |]
+        let shape = Shape.Get(0, "", 0, String.Join("\n", others |> Array.map (fun i -> data.Shape.Labels[i])))
+        boxed (SetValue(shape, others |> Array.map (fun i -> data.Fields[data.Shape.Positions + i])))
+
+    /// Whether every value of a set passes a test.
     static member All(value: obj, test: Func<obj, bool>) : bool = Array.forall test.Invoke (value :?> SetValue).Fields
 
     /// Whether every element of an array passes a test.

@@ -322,34 +322,56 @@ let private keys (elements: (string option * 'a) list) : (Key * 'a) list =
               yield KPos position, element
               position <- position + 1 ]
 
-/// Why the items around '..' are not valid, if they are not [3.8]: at most one, and no position after it.
-let private restError (items: Choice<string option * 'a, 'b> list) =
-    match items |> List.skipWhile (function Choice1Of2 _ -> true | Choice2Of2 _ -> false) with
-    | [] -> None
-    | _ :: after ->
-        if after |> List.exists (function Choice2Of2 _ -> true | _ -> false) then Some "'..' can be used only once."
-        elif after |> List.exists (function Choice1Of2(None, _) -> true | _ -> false) then
-            Some "Only items with a label can follow '..'."
-        else None
+/// An item of a set pattern or a set type.
+type private SetItem<'e, 'o> =
+    | Own of label: string option * 'e
+    /// '..'
+    | Any
+    /// '..x'
+    | Positions of 'o
+    /// '.. = x'
+    | Labels of 'o
+
+/// An item that starts with '..' [3.8].
+let private othersItem (positions: P<'o>) (labels: P<'o>) : P<SetItem<'e, 'o>> =
+    sym ".."
+    >>. choice
+            [ sym "=" >>. labels |>> Labels
+              followedBy (sym "," <|> sym ")") >>% Any
+              positions |>> Positions ]
+
+/// What the items of a set that start with '..' say, or why they are not valid.
+let private othersOf (items: SetItem<'e, 'o> list) : Result<Others<'o>, string> =
+    let rec check seen items =
+        match items with
+        | [] -> None
+        | (Any | Positions _) :: _ when seen -> Some "'..' can be used only once."
+        | Any :: _ :: _ -> Some "'..' must be the last item."
+        | Labels _ :: _ :: _ -> Some "'.. =' must be the last item."
+        | Own(None, _) :: _ when seen -> Some "Only items with a label can follow '..'."
+        | Positions _ :: rest -> check true rest
+        | _ :: rest -> check seen rest
+    match check false items with
+    | Some message -> Result.Error message
+    | None ->
+        Result.Ok
+            { Any = items |> List.exists (function Any -> true | _ -> false)
+              Positions = items |> List.tryPick (function Positions x -> Some x | _ -> None)
+              Labels = items |> List.tryPick (function Labels x -> Some x | _ -> None) }
 
 let private setType: P<TypeX> =
-    let element =
-        (sym ".." >>. typeSyntax |>> Choice2Of2) <|> (opt keyedName .>>. typeSyntax |>> Choice1Of2)
+    let element = othersItem typeSyntax typeSyntax <|> (opt keyedName .>>. typeSyntax |>> Own)
     position .>> sym "(" .>>. items ")" element
     >>= fun (p, found) ->
-        let elements = found |> List.choose (function Choice1Of2 e -> Some e | _ -> None)
-        let rest = found |> List.tryPick (function Choice2Of2 t -> Some t | _ -> None)
+        let elements = found |> List.choose (function Own(label, t) -> Some(label, t) | _ -> None)
         // A list of needs has no labels, and '..' stands before a name, in any place and any number of times.
-        let variables =
-            found |> List.choose (function Choice2Of2(TypeX(_, TName(name, []))) -> Some name | _ -> None)
-        let needs =
-            variables.Length = (found |> List.filter (function Choice2Of2 _ -> true | _ -> false)).Length
-            && elements |> List.forall (fun (label, _) -> label.IsNone)
-        match restError found with
-        | Some _ when needs -> preturn (TypeX(p, TNeeds(List.map snd elements, variables)))
-        | Some message -> reject "3.8" p message
-        | None when hasDuplicates (List.choose fst elements) -> reject "3.8" p "A label is used more than once."
-        | None -> preturn (TypeX(p, TSet(keys elements, rest)))
+        let variables = found |> List.choose (function Positions(TypeX(_, TName(name, []))) -> Some name | _ -> None)
+        let needs = variables.Length + (elements |> List.filter (fst >> Option.isNone)).Length = found.Length
+        match othersOf found with
+        | Result.Error _ when needs -> preturn (TypeX(p, TNeeds(List.map snd elements, variables)))
+        | Result.Error message -> reject "3.8" p message
+        | Result.Ok _ when hasDuplicates (List.choose fst elements) -> reject "3.8" p "A label is used more than once."
+        | Result.Ok others -> preturn (TypeX(p, TSet(keys elements, others)))
 
 /// The input of a function type, whose parameters can have names and can be left out [4.16].
 let private inputType: P<TypeX> =
@@ -359,26 +381,23 @@ let private inputType: P<TypeX> =
         choice
             [ pipe3 named typeSyntax omissible (fun name t optional -> (None, Some name, optional, t))
               pipe3 (opt keyedName) typeSyntax omissible (fun label t optional -> (label, None, optional, t)) ]
-    let element = (sym ".." >>. typeSyntax |>> Choice2Of2) <|> (parameter |>> Choice1Of2)
+    let element = othersItem typeSyntax typeSyntax <|> (parameter |>> fun (label, name, optional, t) -> Own(label, (name, optional, t)))
     position .>> sym "(" .>>. items ")" element
     >>= fun (p, found) ->
-        let elements = found |> List.choose (function Choice1Of2 e -> Some e | _ -> None)
-        let rest = found |> List.tryPick (function Choice2Of2 t -> Some t | _ -> None)
-        let shaped =
-            found |> List.map (function Choice1Of2(label, _, _, t) -> Choice1Of2(label, t) | Choice2Of2 t -> Choice2Of2 t)
-        let names = elements |> List.choose (fun (label, name, _, _) -> Option.orElse name label)
-        match restError shaped with
-        | Some message -> reject "3.8" p message
-        | None when hasDuplicates names -> reject "3.8" p "A name or a label is used more than once."
-        | None when elements |> List.exists (fun (label, name, optional, _) -> optional && label.IsNone && name.IsNone) ->
+        let elements = found |> List.choose (function Own(label, parameter) -> Some(label, parameter) | _ -> None)
+        let names = elements |> List.choose (fun (label, (name, _, _)) -> Option.orElse name label)
+        match othersOf found with
+        | Result.Error message -> reject "3.8" p message
+        | Result.Ok _ when hasDuplicates names -> reject "3.8" p "A name or a label is used more than once."
+        | Result.Ok _ when elements |> List.exists (fun (label, (name, optional, _)) -> optional && label.IsNone && name.IsNone) ->
             reject "4.16" p "Only a parameter with a name or a label can be left out."
-        | None ->
-            let keyed = keys [ for label, name, optional, t in elements -> label, (name, optional, t) ]
+        | Result.Ok others ->
+            let keyed = keys elements
             if keyed |> List.forall (fun (_, (name, optional, _)) -> name.IsNone && not optional) then
-                preturn (TypeX(p, TSet([ for key, (_, _, t) in keyed -> key, t ], rest)))
+                preturn (TypeX(p, TSet([ for key, (_, _, t) in keyed -> key, t ], others)))
             else
                 let parameters = [ for key, (name, optional, t) in keyed -> key, name, optional, t ]
-                preturn (TypeX(p, TParameters(parameters, rest)))
+                preturn (TypeX(p, TParameters(parameters, others)))
 
 let private qualifier = attempt (lowerName .>> sym ".")
 
@@ -478,7 +497,7 @@ let private setPattern (p: Pos) (guard: P<Expr option>) : P<Pattern * Expr optio
             match value with
             | Some(at, e) -> Pattern(at, PDefault(q, e))
             | None -> q)
-    let element = opt keyedName .>>. defaulted |>> Choice1Of2
+    let element = opt keyedName .>>. defaulted |>> Own
     let collected =
         position
         >>= fun at ->
@@ -488,32 +507,19 @@ let private setPattern (p: Pos) (guard: P<Expr option>) : P<Pattern * Expr optio
                 | Some t -> Pattern(at, PAnn(name, t))
                 | None -> Pattern(at, defaultArg (Option.map PName name) PWild)
             choice [ binderName |>> Some; wildcard >>% None ] .>>. annotation |>> fun (name, t) -> named name t
-    // None is '..' alone.
-    let rest = sym ".." >>. opt collected |>> Choice2Of2
     let rec elements found =
         choice
             [ followedBy (sym ")") >>% List.rev found
-              (rest <|> element)
+              (othersItem collected collected <|> element)
               >>= fun e -> (sym "," >>. elements (e :: found)) <|> preturn (List.rev (e :: found)) ]
     pipe3 (elements []) guard (sym ")") (fun found guard () -> found, guard)
     >>= fun (found, guard) ->
-        let subpatterns = found |> List.choose (function Choice1Of2 e -> Some e | _ -> None)
-        let collected = found |> List.choose (function Choice2Of2 r -> r | _ -> None)
-        let ignores = found |> List.exists (function Choice2Of2 None -> true | _ -> false)
-        // '..' alone ends the pattern. '..name' can be followed by labels.
-        let rec misplaced seen items =
-            match items with
-            | [] -> None
-            | Choice2Of2 None :: _ :: _ -> Some "'..' must be the last item."
-            | Choice2Of2 _ :: _ when seen -> Some "'..' can be used only once."
-            | Choice2Of2 _ :: rest -> misplaced true rest
-            | Choice1Of2(None, _) :: _ when seen -> Some "Only items with a label can follow '..'."
-            | _ :: rest -> misplaced seen rest
-        match misplaced false found with
-        | Some message -> reject "3.8" p message
-        | None when hasDuplicates (List.choose fst subpatterns) -> reject "3.8" p "A label is used more than once."
-        | None ->
-            let result = Pattern(p, PSet(keys subpatterns, ignores, List.tryHead collected))
+        let subpatterns = found |> List.choose (function Own(label, q) -> Some(label, q) | _ -> None)
+        match othersOf found with
+        | Result.Error message -> reject "3.8" p message
+        | Result.Ok _ when hasDuplicates (List.choose fst subpatterns) -> reject "3.8" p "A label is used more than once."
+        | Result.Ok others ->
+            let result = Pattern(p, PSet(keys subpatterns, others))
             // '_x' is the parameter 'x', unused.
             if hasDuplicates (Ast.patNames result |> List.map Ast.parameterName) then
                 reject "3.10" p "A name is bound more than once in a pattern."
@@ -720,7 +726,7 @@ let private binary (op: string) (p: Pos) (a: Expr) (b: Expr) : Expr =           
     | "||" ->
         // A leading '%' marks the built-in True and False, which user definitions cannot hide.
         let test name =
-            Pattern(p, PSet([ KPos 0, Pattern(p, PCon(name, Pattern(p, PSet([], false, None)))) ], false, None))
+            Pattern(p, PSet([ KPos 0, Pattern(p, PCon(name, Pattern(p, PSet([], Others.none)))) ], Others.none))
         let constant name = Expr(p, Call(Expr(p, Var name), Expr(p, Set [])))
         let branch pattern body =
             { BPos = p; Pat = pattern; Guard = None; Services = []; Result = None; Body = body }

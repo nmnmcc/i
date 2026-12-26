@@ -43,7 +43,8 @@ module internal Structure =
     let rec private code (t: Ty) =
         match t with
         | Con(d, _, parts) -> combined (hash d) parts
-        | Variadic(_, parts, element) -> combined (code element) parts
+        | Open(_, parts, positions, labels, optional) ->
+            combined (HashCode.Combine(code positions, code labels, combined optional.Length (List.map snd optional))) parts
         | App(d, arguments) -> combined (hash d) arguments
         | Union members -> combined 1 members
         | Where(inside, outside) -> combined (combined 3 inside) outside
@@ -73,6 +74,9 @@ module internal Structure =
         { new IEqualityComparer<Ty> with
             member _.Equals(a, b) = LanguagePrimitives.PhysicalEquality a b || a = b
             member _.GetHashCode t = code t }
+
+/// What the sets of a type have at some keys: the number of the type of each value, and whether a set can do without the key.
+type private Row = (struct (int * bool))[]
 
 /// Decides whether a value is in all of some types and in none of others. 'unfold' lists the members of the union that a type
 /// is, with names replaced by what they stand for, 'holds' says whether a .NET type can hold the values of a type, and 'fits'
@@ -135,12 +139,44 @@ type internal Emptiness(unfold: Ty -> Ty list, holds: string -> Ty -> bool, fits
             all
         | all -> all
 
-    /// The types at these keys, if the member has sets with exactly them.
-    let rowAt (d: Def option) (keys: Key list) (n: int) : int[] option =
+    let rows = Dictionary<int, Row>()
+    let rowOf (n: int) : Row =
+        match rows.TryGetValue n with
+        | true, row -> row
+        | _ ->
+            let row = parts n |> Array.map (fun part -> struct (part, false))
+            rows[n] <- row
+            row
+
+    /// What the sets of a member have at a number of positions and at each of these labels, unless none has that many
+    /// positions or one has to have another label.
+    let rowAt (count: int) (labels: string list) (n: int) : Row option =
         match types[n] with
-        | Con(e, own, _) when e = d && own = keys -> Some(parts n)
-        | Variadic _ as t when d.IsNone -> partsAt keys t |> Option.map (List.map numberOf >> Array.ofList)
+        | Con(None, keys, _) when keys = keysOf count labels -> Some(rowOf n)
+        | Con(None, keys, parts)
+        | Open(keys, parts, _, _, _) as t ->
+            let own = positionCount keys
+            if count < own
+               || count > own && furtherAt (KPos 0) t = never
+               || labelsOf keys |> List.exists (fun label -> not (List.contains label labels)) then None
+            else
+                let positions, _ = List.splitAt own parts
+                let further = numberOf (furtherAt (KPos 0) t)
+                Some
+                    [| for part in positions -> struct (numberOf part, false)
+                       for _ in own .. count - 1 -> struct (further, false)
+                       for label in labels ->
+                           match partAt (KLab label) t with
+                           | Some part -> struct (numberOf part, false)
+                           | None -> struct (numberOf (furtherAt (KLab label) t), true) |]
         | _ -> None
+
+    /// Whether every set of 'a' has a key that no set of 'b' has.
+    let lacks (a: Ty) (b: Ty) =
+        match a, b with
+        | (Con(_, keys, _) | Open(keys, _, _, _, _)), (Con(_, own, _) | Open(own, _, _, _, _)) ->
+            keys |> List.exists (fun key -> furtherAt key b = never && not (List.contains key own))
+        | _ -> false
 
     /// Whether two members certainly have no common value, as far as their kinds and keys show.
     let apart (a: Ty) (b: Ty) =
@@ -161,9 +197,8 @@ type internal Emptiness(unfold: Ty -> Ty list, holds: string -> Ty -> bool, fits
         | Constant l, Atom n
         | Atom n, Constant l -> baseOf l <> n
         | Con(d, k, _), Con(e, l, _) -> d <> e || k <> l
-        | Variadic(k, _, _), Variadic(l, _, _) -> labelsOf k <> labelsOf l
-        | (Variadic _ as v), Con(None, keys, _)
-        | Con(None, keys, _), (Variadic _ as v) -> (partsAt keys v).IsNone
+        | Open _, (Open _ | Con(None, _, _))
+        | Con(None, _, _), Open _ -> lacks a b || lacks b a
         | _ -> true
 
     let known = Dictionary<struct (int[] * int[]), bool>(Numbers.pairs)
@@ -289,62 +324,74 @@ type internal Emptiness(unfold: Ty -> Ty list, holds: string -> Ty -> bool, fits
                 | _ -> isLeftOfSets concrete outside
 
     and isLeftOfSets (chosen: int list) (outside: int[]) : bool =
-        /// Whether a set with exactly these keys is left.
-        let hasSet (d: Def option) (keys: Key list) (others: int[]) =
-            match chosen |> List.map (rowAt d keys) with
-            | rows when List.exists Option.isNone rows -> false
-            | rows ->
-                let rows = List.map Option.get rows
+        /// Whether a set that has what every row of 'inside' says is in no row of 'others'.
+        let hasSet (inside: Row option list) (others: Row[]) =
+            match inside with
+            | _ when List.exists Option.isNone inside -> false
+            | inside ->
+                let inside = List.map Option.get inside
                 let fields =
-                    Array.init keys.Length (fun i ->
-                        struct (rows |> List.map (fun row -> row[i]) |> Array.ofList |> Array.distinct |> Array.sort, [||]))
-                fields |> Array.forall (fun (struct (inside, outside)) -> hasValue inside outside)
-                && escapes fields (others |> Array.choose (rowAt d keys)) 0
+                    Array.init inside.Head.Length (fun i ->
+                        let at = [| for row in inside -> row[i] |]
+                        let types = at |> Array.map (fun (struct (t, _)) -> t) |> Array.distinct |> Array.sort
+                        struct (types, [||], at |> Array.forall (fun (struct (_, canLack)) -> canLack)))
+                fields |> Array.forall (fun (struct (inside, outside, canLack)) -> canLack || hasValue inside outside)
+                && escapes fields others 0
         match chosen |> List.tryPick (fun n -> match types[n] with Con(d, keys, _) -> Some(d, keys) | _ -> None) with
-        | Some(d, keys) -> hasSet d keys outside
+        | Some(Some d, keys) ->
+            let others = outside |> Array.filter (fun n -> match types[n] with Con(Some e, own, _) -> e = d && own = keys | _ -> false)
+            hasSet (chosen |> List.map (rowOf >> Some)) (Array.map rowOf others)
+        | Some(None, keys) ->
+            let rowAt = rowAt (positionCount keys) (labelsOf keys)
+            hasSet (List.map rowAt chosen) (Array.choose rowAt outside)
         | None ->
+            // A set can have one more position or label, with a value that a type does not allow. So of the others, only
+            // those count that allow every such value.
+            let allowing (key: Key) (others: int[]) =
+                let further = [| for n in chosen -> numberOf (furtherAt key types[n]) |] |> Array.distinct |> Array.sort
+                let isAllowed n = not (hasValue further (atoms (numberOf (furtherAt key types[n]))))
+                if hasValue further [||] then Some(Array.filter isAllowed others) else None
+            let others = outside |> Array.filter (fun n -> chosen |> List.forall (fun c -> not (apart types[c] types[n])))
+            let others = allowing (KLab "") others |> Option.defaultValue others
+            let keysOf n = match types[n] with Con(_, keys, _) | Open(keys, _, _, _, _) -> keys | _ -> []
+            let named n = labelsOf (keysOf n) @ List.map fst (optionalOf types[n])
+            let labels = Seq.append chosen others |> Seq.collect named |> List.ofSeq |> List.distinct |> List.sort
             // Every number of positions up to the largest that a type writes is a question of its own.
-            let written n = match types[n] with Con(_, keys, _) | Variadic(keys, _, _) -> positionCount keys | _ -> 0
-            let first = types[List.head chosen]
-            let others = outside |> Array.filter (fun n -> not (apart first types[n]))
-            let least = chosen |> List.map written |> List.max
-            let most = others |> Array.fold (fun count n -> max count (written n)) least
-            let element n = match types[n] with Variadic(_, _, element) -> Some(numberOf element) | _ -> None
-            let keysWith count =
-                match first with
-                | Variadic(keys, parts, element) -> fst (expand keys parts element count)
-                | _ -> []
-            // Of the sets with more positions, only a type with further positions has some, and it has none of those with a
-            // further value that it does not allow.
-            let further = chosen |> List.choose element |> Array.ofList |> Array.distinct |> Array.sort
-            let tails = others |> Array.filter (fun n -> match element n with Some e -> not (hasValue further (atoms e)) | None -> false)
-            seq { least .. most } |> Seq.exists (fun count -> hasSet None (keysWith count) others)
-            || hasValue further [||] && hasSet None (keysWith most) tails
+            let least = chosen |> List.map (keysOf >> positionCount) |> List.max
+            let most = others |> Array.fold (fun count n -> max count (positionCount (keysOf n))) least
+            let hasSetWith count others = hasSet (List.map (rowAt count labels) chosen) (Array.choose (rowAt count labels) others)
+            seq { least .. most } |> Seq.exists (fun count -> hasSetWith count others)
+            || (match allowing (KPos 0) others with
+                | Some others -> hasSetWith most others
+                | None -> false)
 
-    /// Whether a set with a value at each of these keys is in none of the rows from 'next' on. Each key has a value.
-    and escapes (fields: struct (int[] * int[])[]) (rows: int[][]) (next: int) : bool =
+    /// Whether a set with a value at each of these keys, or without it where that is possible, is in none of the rows from
+    /// 'next' on. Each key has a value or can be missing.
+    and escapes (fields: struct (int[] * int[] * bool)[]) (rows: Row[]) (next: int) : bool =
         if next = rows.Length then true
         else
             let row = rows[next]
             let within (inside: int[]) n = if n = top then inside elif inside = [| top |] then [| n |] else Numbers.add n inside
-            if Seq.exists2 (fun (struct (inside, outside)) n -> hasNone (within inside n) outside) fields row then
-                escapes fields rows (next + 1)
+            let isApart (struct (inside, outside, canLack)) (struct (n, others)) =
+                not (canLack && others) && hasNone (within inside n) outside
+            if Seq.exists2 isApart fields row then escapes fields rows (next + 1)
             else
                 // A set is not in the row if its value at some key is not. The cases have no set in common: at the first such
                 // key the value is outside, and at the keys before it inside. Cases that overlap would multiply with each row.
                 let fields = Array.copy fields
                 let rec from i =
                     i < fields.Length
-                    && (let struct (inside, outside) = fields[i]
-                        let without = Numbers.union outside (atoms row[i])
+                    && (let struct (inside, outside, canLack) = fields[i]
+                        let struct (n, others) = row[i]
+                        let without = Numbers.union outside (atoms n)
                         let isOutside =
-                            hasValue inside without
-                            && (fields[i] <- struct (inside, without)
+                            (canLack && not others || hasValue inside without)
+                            && (fields[i] <- struct (inside, without, canLack && not others)
                                 escapes fields rows (next + 1))
                         isOutside
-                        || (let inside = within inside row[i]
-                            fields[i] <- struct (inside, outside)
-                            hasValue inside outside && from (i + 1)))
+                        || (let inside = within inside n
+                            fields[i] <- struct (inside, outside, canLack && others)
+                            (canLack && others || hasValue inside outside) && from (i + 1)))
                 from 0
 
     /// Whether a value is in both types.
@@ -377,5 +424,6 @@ type internal Emptiness(unfold: Ty -> Ty list, holds: string -> Ty -> bool, fits
         | TVar _
         | ArrayOf _
         | FunctionType _
-        | Con(_, [], []) -> false
+        | Con(_, [], [])
+        | Open([], [], _, _, _) -> false
         | _ -> hasNone [| numberOf t |] [||]

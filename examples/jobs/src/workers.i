@@ -32,7 +32,7 @@ until_all_are_over = [E, N](do : (#Job) <- (..N, #Fail[E]) -> ()) <- (log : #Log
 		catch(() { do(job) })
 		|> (#Ok(_)) { queue.finish(job) }
 		 & (#Error(problem)) {
-			log.warn(job.task <> " failed: " <> show(problem))
+			log.warn("A job failed.", task = job.task, tries = job.tries, problem = problem)
 			@if(job.tries < most, queue.postpone(job, time.seconds(math.power(2, job.tries - 1))), queue.give_up(job))
 		 }
 		until_all_are_over(do)

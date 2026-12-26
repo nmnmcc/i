@@ -17,7 +17,8 @@ main = () {
   missing cases are reported by name. `A & B` and `A - B` are types as well: `ratio = (part : Int, whole : Int - 0)`
   cannot be called with a zero.
 - **A call passes one set**, by position or by name, and a parameter can have a default:
-  `connect = (host : String, port : Int = 80) { ... }` is called as `connect(port = 443, host = "example.com")`.
+  `connect = (host : String, port : Int = 80) { ... }` is called as `connect(port = 443, host = "example.com")`. A function
+  can also take labels that it does not know, as `log.info("connected", user = 3)` does.
 - **Functions state what they need.** Dependencies, failures, and effects such as reading a file or the time are
   inferred and checked, so a test provides its own console, files, or clock. See [`std`](pkgs/std#effects).
 - **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.

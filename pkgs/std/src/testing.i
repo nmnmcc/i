@@ -691,13 +691,12 @@ alone = [E](
 	console : #Console,
 	body    : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, scopes.#Scope, #Test, #Fail[E]) -> (),
 ) <- (test : #Test, _ : #Fail[E]) -> () {
-	message = (level : String) -> (String) -> () { (text : String) { console.write_error(level <> ": " <> text <> "\n") } }
-	log = #Log(debug = message("debug"), info = message("info"), warn = message("warning"), error = message("error"))
+	messages = log.to(console.write_error)
 	// The year 2000.
 	clock.virtual(946684800000, () {
 		random.seeded(test.world.seed, () {
 			process.fixed(arrays.of(), arrays.of(), () {
-				_ = files.memory(arrays.of(), () { scopes.run(() { body() <- (console, log) }) })
+				_ = files.memory(arrays.of(), () { scopes.run(() { body() <- (console, messages) }) })
 				()
 			})
 		})
@@ -929,11 +928,11 @@ as_json = (result : Result, output : String) -> String {
 summary = (totals : Totals, milliseconds : Int, as_json : Bool) -> String {
 	as_json |> (#True()) {
 		json.stringify(json.object(
-			("passed", totals.passed),
-			("cached", totals.cached),
-			("failed", totals.failed),
-			("skipped", totals.skipped),
-			("milliseconds", milliseconds),
+			passed       = totals.passed,
+			cached       = totals.cached,
+			failed       = totals.failed,
+			skipped      = totals.skipped,
+			milliseconds = milliseconds,
 		))
 	} & (#False()) {
 		skipped = @if(totals.skipped == 0, "", ", " <> show(totals.skipped) <> " skipped")

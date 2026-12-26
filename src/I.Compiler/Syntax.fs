@@ -134,6 +134,15 @@ and Branch =
       Result: TypeX option
       Body: Expr }
 
+/// What a set pattern or a set type says about the keys that its items leave [3.8].
+and Others<'a> =
+    { /// '..': there can be any others.
+      Any: bool
+      /// '..x': the further positions.
+      Positions: 'a option
+      /// '.. = x': the other labels.
+      Labels: 'a option }
+
 and Pattern = Pattern of Pos * PatNode
 
 and PatNode =
@@ -144,9 +153,8 @@ and PatNode =
     | PAnn of string option * TypeX
     | PLit of Lit
     | PCon of string * Pattern
-    /// The subpatterns, whether `..` ignores the other keys, and the name pattern of `..name`, which binds the other
-    /// positions as an array.
-    | PSet of (Key * Pattern) list * bool * Pattern option
+    /// The subpatterns, and what takes the other keys.
+    | PSet of (Key * Pattern) list * Others<Pattern>
     /// A pattern with the value that it takes when its key is not there [4.16].
     | PDefault of Pattern * Expr
 
@@ -156,14 +164,14 @@ and TypeNode =
     | TName of string * TypeX list
     /// The type of one value, written as that value [4.1].
     | TLiteral of Lit
-    /// The elements, and the type T of `..T`: any number of further positions.
-    | TSet of (Key * TypeX) list * TypeX option
+    /// The elements, and the types of the other keys.
+    | TSet of (Key * TypeX) list * Others<TypeX>
     /// A list of needs that is not a set type, such as '(..N, #Timer)': only an argument for a parameter for needs
     /// can be written this way [4.6].
     | TNeeds of services: TypeX list * variables: string list
     /// The input of a function type that names parameters or leaves them out [4.16]: the key, the name, whether the
-    /// key can be left out, and the type of each parameter, and the type T of `..T`.
-    | TParameters of (Key * string option * bool * TypeX) list * TypeX option
+    /// key can be left out, and the type of each parameter, and the types of the other keys.
+    | TParameters of (Key * string option * bool * TypeX) list * Others<TypeX>
     | TOr of TypeX list
     /// `A & B` and `A - B`: the values of both types, and those of the first that are not in the second.
     | TBoth of TypeX * TypeX
@@ -213,6 +221,19 @@ type SourceFile =
       Exports: Export list
       Statements: Stmt list }
 
+module Others =
+    /// There are no other keys.
+    let none<'a> : Others<'a> = { Any = false; Positions = None; Labels = None }
+
+    let isNone (others: Others<'a>) = not others.Any && others.Positions.IsNone && others.Labels.IsNone
+
+    let map (f: 'a -> 'b) (others: Others<'a>) : Others<'b> =
+        { Any = others.Any
+          Positions = Option.map f others.Positions
+          Labels = Option.map f others.Labels }
+
+    let toList (others: Others<'a>) : 'a list = Option.toList others.Positions @ Option.toList others.Labels
+
 module Ast =
     /// A name that starts with '#' denotes a nominal type and its constructor [4.2].
     let isNominal (name: string) = name.StartsWith '#'
@@ -255,8 +276,7 @@ module Ast =
         | PAnn(Some n, _) -> [ at, n ]
         | PCon(_, q)
         | PDefault(q, _) -> patNamed q
-        | PSet(subs, _, rest) ->
-            (subs |> List.collect (snd >> patNamed)) @ (rest |> Option.map patNamed |> Option.defaultValue [])
+        | PSet(subs, others) -> List.map snd subs @ Others.toList others |> List.collect patNamed
         | _ -> []
 
     /// Returns the names that a pattern defines.
@@ -268,8 +288,7 @@ module Ast =
         | PInsert e -> [ e ]
         | PCon(_, q) -> patInsertions q
         | PDefault(q, _) -> patInsertions q
-        | PSet(subs, _, rest) ->
-            (subs |> List.collect (snd >> patInsertions)) @ (rest |> Option.map patInsertions |> Option.defaultValue [])
+        | PSet(subs, others) -> List.map snd subs @ Others.toList others |> List.collect patInsertions
         | _ -> []
 
     /// Returns the default values of a pattern [4.16].
@@ -277,7 +296,7 @@ module Ast =
         match p with
         | PDefault(_, value) -> [ value ]
         | PCon(_, q) -> patDefaults q
-        | PSet(subs, _, _) -> subs |> List.collect (snd >> patDefaults)
+        | PSet(subs, _) -> subs |> List.collect (snd >> patDefaults)
         | _ -> []
 
     /// Returns the direct subexpressions, without regard to scope.

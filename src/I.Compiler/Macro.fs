@@ -56,7 +56,7 @@ let private layoutOf (t: Type) : Layout =
         elif FSharpType.IsRecord t then
             { Tag = fun _ -> 0
               Cases =
-                [| { Name = t.Name
+                [| { Name = (t.Name.Split '`')[0]
                      Fields = types (FSharpType.GetRecordFields t)
                      Read = FSharpValue.PreComputeRecordReader t
                      Make = FSharpValue.PreComputeRecordConstructor t } |] }
@@ -254,8 +254,7 @@ and private mapPattern f (Pattern(at, node) as p) =
     | PInsert x -> Pattern(at, PInsert(map f x))
     | PCon(name, q) -> Pattern(at, PCon(name, mapPattern f q))
     | PDefault(q, value) -> Pattern(at, PDefault(mapPattern f q, map f value))
-    | PSet(subs, more, rest) ->
-        Pattern(at, PSet([ for k, q in subs -> k, mapPattern f q ], more, Option.map (mapPattern f) rest))
+    | PSet(subs, others) -> Pattern(at, PSet([ for k, q in subs -> k, mapPattern f q ], Others.map (mapPattern f) others))
     | _ -> p
 
 /// Replaces each template with the expression that constructs its syntax.
@@ -410,7 +409,7 @@ type Expander(faults: Faults, evaluate: Evaluate, imported: Expander list, state
             let parameters = [ for i in 0 .. keys.Length - 1 -> $"p#{i}" ]
             let pattern =
                 let elements = [ for key, n in List.zip keys parameters -> key, Pattern(pos, PAnn(Some n, syntax)) ]
-                Pattern(pos, PSet(elements, false, None))
+                Pattern(pos, PSet(elements, Others.none))
             let arguments =
                 Expr(pos, Set [ for key, n in List.zip keys parameters ->
                                     match key with

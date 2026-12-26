@@ -16,6 +16,7 @@
 
 (
 	#Map,
+	of,
 	empty,
 	is_empty,
 	size,
@@ -37,10 +38,32 @@
 	max,
 )
 
+--- C#
+using System;
+using I.Runtime;
+
+// The labels of a set in ordinal order, and their values. A set of i keeps the values after those of its positions.
+public static string[] Labels(object set) => ((SetValue)set).Shape.Labels;
+
+public static T[] LabeledValues<T>(object set)
+{
+    var value = (SetValue)set;
+    var found = new T[value.Shape.Labels.Length];
+    for (var i = 0; i < found.Length; i++) found[i] = (T)value.Fields[value.Shape.Positions + i];
+    return found;
+}
+--- i
+
 #Leaf = ()
 #Branch = [K, V](key = K, value = V, priority = Int, size = Int, left = Tree[K, V], right = Tree[K, V])
 Tree = [K, V] #Leaf | #Branch[K, V]
 #Map = [K, V](root = Tree[K, V])
+
+// A map whose keys are the labels of the arguments, such as 'maps.of(ada = 36, alan = 41)'. The labels of a set become the
+// keys of a map with 'maps.of(..set)'.
+of = [V](.. = entries : V) -> #Map[String, V] {
+	of_array(arrays.zip(labels(entries), labeled_values[V](entries)))
+}
 
 // A map without keys, as in 'ages : #Map[String, Int] = maps.empty()'.
 empty = [K, V]() -> #Map[K, V] { #Map(root = #Leaf()) }

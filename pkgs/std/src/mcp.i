@@ -277,7 +277,7 @@ no_client = #Client(
 // Tells the program how far the work is, if it wants to know. 'done' has to grow from call to call. If the total is not
 // known, leave it out.
 progress = (done : Float, total : Float = 0.0, message : String = "") <- (client : #Client) -> () {
-	counted = json.object(("progress", done))
+	counted = json.object(progress = done)
 	bounded = @if(total > 0.0, maps.insert(counted, "total", total), counted)
 	client.report(@if(message == "", bounded, maps.insert(bounded, "message", message)))
 }
@@ -310,7 +310,7 @@ form = [A](key : String, message : String, schema : data.#Schema[A]) -> #Questio
 visit = (key : String, message : String, url : String) -> #Question[Answer[()]] {
 	answered(
 		key,
-		json.object(("mode", "url"), ("message", message), ("url", url)),
+		json.object(mode = "url", message = message, url = url),
 		"url",
 		(_ : Json) -> Option[()] { #Some(()) },
 	)
@@ -392,9 +392,9 @@ form_schema = (key : String, shape : data.Shape) -> Json {
 	})
 	required = arrays.filter(members, (member : (String, data.Shape)) -> Bool { not(data.omissible(member.1)) })
 	json.object(
-		("type", "object"),
-		("properties", maps.of_array(written)),
-		("required", arrays.map(required, (member : (String, data.Shape)) -> Json { member.0 })),
+		type       = "object",
+		properties = maps.of_array(written),
+		required   = arrays.map(required, (member : (String, data.Shape)) -> Json { member.0 }),
 	)
 }
 
@@ -412,13 +412,13 @@ field_schema = (place : String, shape : data.Shape) -> Json {
 	 & (data.#Choice(values)) {
 		@if(
 			arrays.forall(values, (_ : String) -> Bool { #True() } & (_) -> Bool { #False() }),
-			json.object(("type", "string"), ("enum", values)),
+			json.object(type = "string", enum = values),
 			wrong(),
 		)
 	 }
 	 & (data.#Sequence(element)) {
 		data.plain(element)
-		|> (data.#Choice(_)) { json.object(("type", "array"), ("items", field_schema(place, element))) }
+		|> (data.#Choice(_)) { json.object(type = "array", items = field_schema(place, element)) }
 		 & (_) { wrong() }
 	 }
 	 & (_ : data.#Text | data.#Integer | data.#Number | data.#Boolean) { mapping.schema_of(shape) }
@@ -432,7 +432,7 @@ notes_of = (note : data.Note) -> #Map[String, Json] {
 // ---- What the lists say ----
 
 named = (name : String, title : String, about : #About) -> #Map[String, Json] {
-	base = json.object(("name", name))
+	base = json.object(name = name)
 	titled = @if(title == "", base, maps.insert(base, "title", title))
 	@if(about.summary == "", titled, maps.insert(titled, "description", about.summary))
 }
@@ -469,7 +469,7 @@ prompt_entry = (prompt : #Prompt) -> #Map[String, Json] {
 	members = data.members(prompt.about.input) |> options.default_value(arrays.of())
 	entry = named(prompt.about.name, prompt.title, prompt.about)
 	arguments = arrays.map(members, ((name : String, shape : data.Shape)) -> Json {
-		base = json.object(("name", name), ("required", not(data.omissible(shape))))
+		base = json.object(name = name, required = not(data.omissible(shape)))
 		json.get(mapping.schema_of(shape), "description")
 		|> (#Some(description)) { maps.insert(base, "description", description) }
 		 & (#None()) { base }
@@ -593,7 +593,7 @@ refuse = (code : Int, message : String, detail : Option[Json] = #None(), status 
 // other protocols send.
 unknown = (what : String, name : Option[String]) {
 	message = "Unknown " <> what <> ": " <> options.default_value(name, "")
-	refuse(-32602, message, #Some(json.object(("error", peers.error_object(-32601, message)))))
+	refuse(-32602, message, #Some(json.object(error = peers.error_object(-32601, message))))
 }
 
 refused_message = (id : Json, #Refused(code, message, detail, ..)) -> Json { peers.error(id, code, message, detail) }
@@ -640,7 +640,7 @@ read_call = (call : #Call, old : Bool, now : Int) -> Asking {
 	@if(version == wire.revision, (), refuse(
 		-32022,
 		"Unsupported protocol version",
-		#Some(json.object(("supported", arrays.of(wire.revision)), ("requested", version))),
+		#Some(json.object(supported = arrays.of(wire.revision), requested = version)),
 		400,
 	))
 	(
@@ -659,7 +659,7 @@ complete = [N](offer : Offer[(..N)], members : Json) -> Json {
 	server = offer.server
 	usual = json.object(
 		("resultType", "complete"),
-		("_meta", json.object((wire.meta("serverInfo"), json.object(("name", server.name), ("version", server.version))))),
+		("_meta", json.object((wire.meta("serverInfo"), json.object(name = server.name, version = server.version)))),
 	)
 	members |> (found : #Map[String, Json]) { maps.union(usual, found) } & (other) { other }
 }
@@ -732,7 +732,7 @@ initialized = [N](offer : Offer[(..N)], params : Json) -> Json {
 	instructed(offer, json.object(
 		("protocolVersion", version),
 		("capabilities", capabilities(offer, #True())),
-		("serverInfo", json.object(("name", server.name), ("version", server.version))),
+		("serverInfo", json.object(name = server.name, version = server.version)),
 	))
 }
 
@@ -742,7 +742,7 @@ instructed = [N](offer : Offer[(..N)], members : #Map[String, Json]) -> Json {
 
 // ---- Tools ----
 
-text_block = (text : String) -> Json { json.object(("type", "text"), ("text", text)) }
+text_block = (text : String) -> Json { json.object(type = "text", text = text) }
 
 // What an output is to a reader, as the blocks of a result.
 blocks = (shape : data.Shape, output : Json) -> Array[Json] {
@@ -781,8 +781,8 @@ call_tool = [N](
 				take = (item : Json) {
 					items.offer(item)
 					@if(streams, told(asking, notify, json.object(
-						("progress", change((count : Int) -> Int { count + 1 })),
-						("message", @if(mapping.kind_of(about.output).0 == "text", data.to_text(item), json.stringify(item))),
+						progress = change((count : Int) -> Int { count + 1 }),
+						message  = @if(mapping.kind_of(about.output).0 == "text", data.to_text(item), json.stringify(item)),
 					)), ())
 				}
 				failed = (#Failed(error, status, message)) -> Json {
@@ -791,7 +791,7 @@ call_tool = [N](
 				perform(offer, asking, notify, work, take, failed, () -> Json {
 					items.close()
 					found = queues.drain(items)
-					shown = json.object(("content", arrays.flat_map(found, (item : Json) -> Array[Json] { blocks(about.output, item) })))
+					shown = json.object(content = arrays.flat_map(found, (item : Json) -> Array[Json] { blocks(about.output, item) }))
 					result = @if(streams, found, arrays.get(found, 0) |> options.default_value(#Null()))
 					// The older revisions have no data but objects.
 					fits = result |> (_ : #Map[String, Json]) { #True() } & (_) { not(asking.old) }
@@ -869,7 +869,7 @@ perform = [N](
 		complete(offer, json.object(
 			("resultType", "input_required"),
 			("inputRequests", maps.of_array(arrays.map(questions, (question : Asked) -> (String, Json) {
-				(question.key, json.object(("method", question.method), ("params", question.params)))
+				(question.key, json.object(method = question.method, params = question.params))
 			}))),
 			("requestState", sealed(offer, asking, used)),
 		))
@@ -906,9 +906,9 @@ answers_of = [N](offer : Offer[(..N)], asking : Asking) -> #Map[String, Json] {
 // Answers as a text that only this server can make, for this request and for as long as a person can take.
 sealed = [N](offer : Offer[(..N)], asking : Asking, used : #Map[String, Json]) -> String {
 	content = json.stringify(json.object(
-		("answers", used),
-		("expires", asking.now + patience.milliseconds),
-		("request", digest_of(asking)),
+		answers = used,
+		expires = asking.now + patience.milliseconds,
+		request = digest_of(asking),
 	))
 	encoded = encoding.to_base64_url(encoding.to_utf8(content))
 	encoded <> "." <> encoding.to_base64_url(hashes.hmac_sha256(encoded, offer.secret))
@@ -939,7 +939,7 @@ digest_of = (asking : Asking) -> String {
 	own = asking.params
 		|> (params : #Map[String, Json]) { arrays.fold(arrays.of("_meta", "inputResponses", "requestState"), params, maps.remove) }
 		 & (_) { maps.empty() }
-	encoding.to_hex(hashes.sha256(json.stringify(json.object(("method", asking.method), ("params", own)))))
+	encoding.to_hex(hashes.sha256(json.stringify(json.object(method = asking.method, params = own))))
 }
 
 // ---- Resources ----
@@ -969,7 +969,7 @@ read_resource = [N](offer : Offer[(..N, #Client)], asking : Asking) -> Work[(..N
 				)
 			}
 			perform(offer, asking, notify, work, write, failed, () -> Json {
-				kept(offer, json.object(("contents", resource_contents(resource, uri, read()))), resource.fresh_for)
+				kept(offer, json.object(contents = resource_contents(resource, uri, read())), resource.fresh_for)
 			})
 		})
 	}
@@ -1020,7 +1020,7 @@ get_prompt = [N](offer : Offer[(..N, #Client)], asking : Asking) -> Work[(..N)] 
 		states.cell(#Null(), (read : () -> Json, write : (Json) -> (), _ : ((Json) -> Json) -> Json) -> Json {
 			failed = (#Failed(error, status, message)) -> Json { refuse(status, message, #Some(error)) }
 			perform(offer, asking, notify, work, write, failed, () -> Json {
-				said = json.object(("messages", prompt_messages(about.output, read())))
+				said = json.object(messages = prompt_messages(about.output, read()))
 				complete(offer, @if(about.summary == "", said, maps.insert(said, "description", about.summary)))
 			})
 		})
@@ -1028,7 +1028,7 @@ get_prompt = [N](offer : Offer[(..N, #Client)], asking : Asking) -> Work[(..N)] 
 }
 
 prompt_messages = (shape : data.Shape, output : Json) -> Array[Json] {
-	written = (role : String, content : Json) -> Json { json.object(("role", role), ("content", content)) }
+	written = (role : String, content : Json) -> Json { json.object(role = role, content = content) }
 	(kind, many) = mapping.kind_of(shape)
 	@if(
 		kind == "text",
@@ -1075,11 +1075,11 @@ suggest = [N](offer : Offer[(..N, #Client)], asking : Asking) -> Work[(..N)] {
 			|> (#Some(completion)) { completion.suggest(start, known) <- (no_client) }
 			 & (#None()) { choices_of(shape, start) }
 		count = arrays.length(found)
-		complete(offer, json.object(("completion", json.object(
+		complete(offer, json.object(completion = json.object(
 			("values", arrays.take(found, most_suggestions)),
 			("total", count),
 			("hasMore", count > most_suggestions),
-		))))
+		)))
 	}
 }
 
@@ -1109,11 +1109,11 @@ listen = [N](offer : Offer[(..N, #Client)], asking : Asking, changes : #Topic[Ch
 	(notify : (String, Json) -> ()) -> Json {
 		scopes.run(() {
 			arrived = changes.subscribe()
-			notify("notifications/subscriptions/acknowledged", json.object(("_meta", marked), ("notifications", honored)))
+			notify("notifications/subscriptions/acknowledged", json.object(("_meta", marked), notifications = honored))
 			queues.each(arrived, (#ResourceUpdated(uri)) {
 				@if(
 					arrays.contains(uris, uri),
-					notify("notifications/resources/updated", json.object(("_meta", marked), ("uri", uri))),
+					notify("notifications/resources/updated", json.object(("_meta", marked), uri = uri)),
 					(),
 				)
 			} & (#ResourcesChanged()) {

@@ -91,10 +91,10 @@ let rec private typeX (scope: Scope) (TypeX(p, node)) : TypeX =
         p,
         match node with
         | TName(name, arguments) -> TName(typeName scope p name, List.map go arguments)
-        | TSet(elements, rest) -> TSet([ for k, t in elements -> k, go t ], Option.map go rest)
+        | TSet(elements, others) -> TSet([ for k, t in elements -> k, go t ], Others.map go others)
         | TNeeds(services, variables) -> TNeeds(List.map go services, variables)
-        | TParameters(elements, rest) ->
-            TParameters([ for k, name, optional, t in elements -> k, name, optional, go t ], Option.map go rest)
+        | TParameters(elements, others) ->
+            TParameters([ for k, name, optional, t in elements -> k, name, optional, go t ], Others.map go others)
         | TOr members -> TOr(List.map go members)
         | TBoth(a, b) -> TBoth(go a, go b)
         | TWithout(a, b) -> TWithout(go a, go b)
@@ -138,13 +138,13 @@ let rec private pattern (scope: Scope) (binder: string -> string) (Pattern(p, no
                         Broken
                     else find scope scope.Types scope.BoundTypes name
             PCon(target, pattern scope binder inner)
-        | PSet(elements, more, rest) ->
+        | PSet(elements, others) ->
             let _, resolved =
                 elements
                 |> List.fold (fun (scope: Scope, done') (k, q) ->
                     let resolved = k, pattern scope binder q
                     { scope with Bound = Set.union scope.Bound (set (Ast.patNames q)) }, resolved :: done') (scope, [])
-            PSet(List.rev resolved, more, Option.map (pattern scope binder) rest)
+            PSet(List.rev resolved, Others.map (pattern scope binder) others)
     )
 
 and private expression (scope: Scope) (Expr(p, node) as e) : Expr =

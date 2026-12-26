@@ -158,5 +158,6 @@ number = (value : Int) -> #Syntax { #Syntax("Int", show(value), arrays.of()) }
 
 set_pattern = (items : Array[(#Syntax, #Syntax)]) -> #Syntax {
 	pairs = arrays.map(items, (item : (#Syntax, #Syntax)) -> #Syntax { node("Tuple", item.0, item.1) })
-	node("PSet", node("List", ..pairs), #Syntax("Bool", "False", arrays.of()), node("None"))
+	no_others = node("Others", #Syntax("Bool", "False", arrays.of()), node("None"), node("None"))
+	node("PSet", node("List", ..pairs), no_others)
 }

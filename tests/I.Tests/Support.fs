@@ -33,9 +33,11 @@ let referencesOf (project: Project.Project) : string list =
 
 /// What the tests need before the first of them runs. Their builds do not share the server of MSBuild. Tests run at the
 /// same time and end processes, which can leave a server that no longer answers, and then each build takes 1 s longer
-/// and says so. NuGet packages are restored once, and not by several tests at the same time.
+/// and says so. NuGet packages are restored once, and not by several tests at the same time. So are the languages
+/// registered: if two threads are the first to use a file of F# with static values, one of them can find a value missing.
 type Preparations() =
     do
+        languages.Force()
         Environment.SetEnvironmentVariable("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
         for packages in [ "pkgs"; "examples" ] do
             for directory in Directory.GetDirectories(pathOf packages) do

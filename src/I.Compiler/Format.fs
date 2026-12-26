@@ -568,6 +568,7 @@ let private space (before: Token option) (previous: Token) (next: Token) (path: 
     let unary () = previous.Text = "-" && not (before |> Option.exists endsValue)
     match previous.Text, next.Text with
     | _ when next.Kind = Comment -> " "
+    | "..", "=" -> " "
     | ("(" | "[" | "." | "@" | "`" | "~" | ".."), _ -> ""
     | "{", "}" -> ""
     | _, (")" | "]" | "," | ";" | ".") -> ""

@@ -4,6 +4,7 @@
 // 'recursion.sum', unless the import lists the name.
 
 (
+	tour/calls,
 	tour/numbers,
 	tour/recursion,
 	(#Greeting, greet, half, stamp) = tour/services,
@@ -16,6 +17,9 @@ main = () {
 
 	print(show(numbers.hours("friday")))
 	print(numbers.percent(3, 4) <> ", " <> numbers.percent(3, 0))
+
+	print(calls.link("/books", page = 2, size = 50))
+	print(calls.name_of((name = "Ada", born = 1815)))
 
 	print(show(recursion.sum(10000000, 0)))
 	print(show(recursion.even(1000001)))

@@ -217,11 +217,22 @@ of `e`, or the elements of an array, and positions continue counting. A later la
 `..`. A position counts the items without a label before it, so `(a, k = b, c)` has the positions 0 and 1 and the
 label `k`.
 
-In a pattern, `..` takes what the other items leave, as the reverse of `..` in a set:
+In a pattern, an item that starts with `..` takes what the other items leave, as the reverse of `..` in a set:
 
-- `..` alone ignores the other keys, and MUST be the last item.
-- `..x` binds the other positions as a set, counted from 0 again. It can be used once, and only items with a label
-  can follow it. `..x : T` states the type of each value that it takes.
+- `..x` binds the other positions as a set, counted from 0 again. Only items with a label, and `.. = y`, can follow it.
+  `..x : T` states the type of each value that it takes.
+- `.. = x` binds the other labels as a set, and MUST be the last item. `.. = x : T` states the type of each value.
+- `..` alone ignores the other keys. It MUST be the last item, and cannot stand beside the other two.
+
+Each of them can be used once. A type says the same of a set: `..T`, `.. = T`, and `..` (Section 4.1). A spelling mistake in a
+label is an error unless a pattern says that it takes other labels:
+
+```
+info = (message : String, .. = fields : Any) { message <> " " <> show(fields) }
+name_of = (thing : (name = String, ..)) { thing.name }
+
+all = () { (info("connected", user = 3, path = "/books"), name_of((name = "Ada", age = 36))) }
+```
 
 A call passes its items as one set. A function therefore takes positions and labels together and as many
 positions as a caller gives, and it can pass them on:
@@ -347,6 +358,8 @@ does not mention. A definition in a module therefore hides a name of the library
 | a literal, such as `"GET"`, `0`, or `-2.5` | that value and no other |
 | `(T0, T1)`, `(k = T)` | sets with exactly these keys, each value in the corresponding type |
 | `(..T)`, `(T0, ..T, k = U)` | sets with the written keys and any number of further positions, each value of which is in `T` |
+| `(.. = T)`, `(T0, k = U, .. = T)` | sets with the written keys and any number of other labels, each value of which is in `T` |
+| `(..)`, `(T0, k = U, ..)` | sets with the written keys and any others |
 | `C(...)`, where `C` is a constructor | sets made by `C`, within the definition of `C` |
 | `Array[T]` | arrays whose elements are all in `T`, including the empty array |
 | function type | see Section 4.5 |
@@ -365,12 +378,13 @@ A literal is a type as well as a value: the set that holds only it. `Int`, `Floa
 all literals of their kind, so `"GET"` fits `String`, and `"GET" | "POST"` is the set of two strings. `"a" | String`
 is `String`.
 
-If the type at some key is empty, the whole set type is empty. `(..Never)` is `()`. Values of recursive types are finite; a recursive
+If the type at some key is empty, the whole set type is empty. `(..Never)` and `(.. = Never)` are `()`. Values of recursive types are finite; a recursive
 type that cannot produce a value is empty.
 
-`&` and `-` are read from left to right, before `|`: `A | B & C - D` is `A | { { B & C } - D }`. A set type has exactly the
-keys that it writes, so `(a = Int) & (b = Int)` holds no set. An intersection or a difference that is written and has no
-values is an error; the type without values is `Never`.
+`&` and `-` are read from left to right, before `|`: `A | B & C - D` is `A | { { B & C } - D }`. A set type without `..` has
+exactly the keys that it writes, so `(a = Int) & (b = Int)` holds no set, and `(a = Int, ..) & (b = Int, ..)` holds those with
+both keys. An intersection or a difference that is written and has no values is an error; the type without values is
+`Never`.
 
 ```
 NonZero = Int - 0
@@ -421,14 +435,14 @@ type          = [ type-params ] ( function-type *( "&" function-type ) / union )
 result-type   = [ type-params ] ( function-type / union )
 function-type = input-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
 input-type    = "(" list-of-input-item ")"
-input-item    = [ name ":" / name "=" ] type [ "=" "_" ] / ".." type
+input-item    = [ name ":" / name "=" ] type [ "=" "_" ] / ".." [ type / "=" type ]
 need          = type / ".." up-name
 union         = part *( "|" part )
 part          = single *( ( "&" / "-" ) single )
 single        = type-name [ type-arguments ] / dot-net-type / literal / set-type / "{" type "}" [ type-arguments ]
 dot-net-type  = upper *word 1*( "." 1*word )
 set-type      = "(" list-of-type-item ")"
-type-item     = type / name "=" type / ".." type
+type-item     = type / name "=" type / ".." [ type / "=" type ]
 ```
 
 A set type has at most one `..`, and only items with a label follow it. The set type of a nominal type has none.
@@ -456,9 +470,11 @@ they have no common value: when `A & B` has none. So there is one question, whet
    - Sets with the same keys: there is a value if at each key some value is in all of the types at that key, and the sets
      of *N* do not take all of these sets away. A set is outside of a set type when its value at some key is, so each set
      type of *N* with the same constructor and keys is tried at each key.
-   - Sets with further positions: let `n` be the largest number of written positions among the types. With each number of
-     positions up to `n`, they are sets with fixed keys. With more, a set can have a value outside of `U` at a further
-     position, so a type of *N* with `..U` counts only if all further values of *P* are in `U`.
+   - Sets with `..`: let `n` be the largest number of positions that one of the types writes. For each number of positions up
+     to `n`, the types are compared at these positions and at every label that one of them writes. If no type of *P* writes
+     a label, a set can also do without it, and it is then outside of a type that writes it. A set can have one more
+     position or label with any value that the types of *P* allow there, so a type of *N* counts only if it allows all of
+     them.
 
 When the same question arises again while it is being answered, the answer to it is no. Values are finite, so if there is
 a value, there is one that does not contain another value that answers the question.
@@ -472,9 +488,8 @@ Two members are **separable** when they certainly have no common value:
   separable.
 - A .NET type is not separable from an i type whose values it can hold. Every value of i is a .NET object
   (Section 6.2), so `System.Object` holds every value, and `System.IComparable` holds numbers and strings.
-- Sets and constructors are separable if their constructors differ or their keys differ. Those with the same keys are
-  separable if they are at some key. Sets with further positions are separable from sets that they cannot have as many
-  positions as, or whose labels differ.
+- Sets and constructors are separable if their constructors differ, if one writes a key that the other does not allow, or
+  if their types at a key that both write or allow are separable.
 - Other members of different kinds are separable.
 
 ### 4.5.  Functions
@@ -531,7 +546,8 @@ A pattern `p` **matches** a set of values:
 | `x : U`, `_ : U` | those of `U` |
 | `C(...)`, `(...)` | the sets with this constructor and these keys, each value of which its subpattern matches |
 
-In this table, `..x : U` stands for `x : U` at each position that it takes, and `..` allows any key that it takes.
+In this table, `..x : U` and `.. = x : U` stand for `x : U` at each position or label that they take, and `..` allows any key
+that it takes.
 **Removing** `p` from a type `T` leaves the difference of `T` and this set (Section 4.1).
 
 ```abnf
@@ -540,7 +556,7 @@ pattern       = ( name / ignored / "_" ) [ ":" type ] / literal
               / type-name "(" pattern-items ")" / "(" pattern-items ")"
 literal       = string / [ "-" ] int / [ "-" ] float
 pattern-items = list-of-pattern-item
-pattern-item  = subpattern [ "=" expression ] / ".." [ ( name / ignored / "_" ) [ ":" type ] ]
+pattern-item  = subpattern [ "=" expression ] / ".." [ [ "=" ] ( name / ignored / "_" ) [ ":" type ] ]
 subpattern    = [ name "=" ] pattern
 ```
 
@@ -565,7 +581,7 @@ When pattern `p` matches type `T`, its names receive these types:
 - `C(...)`, `(...)`: take the members of `T` that may match, place their keys by Section 4.16, and match each
   subpattern against the union of their types at its key.
 - `..x`: the set of the positions that it takes. `..x : U`: `(..U)`, and each of those values MUST fit `U` or be
-  separable from it, unless `U` is testable, as above.
+  separable from it, unless `U` is testable, as above. `.. = x` and `.. = x : U`: the same for labels, with `(.. = U)`.
 
 A type is **testable** when a value alone shows whether it is in the type: `Int`, `Float`, `String`, a literal type,
 `Any`, a .NET type, `Array[U]` with a testable `U`, sets with testable types at their keys, and a union, an intersection,
@@ -577,8 +593,8 @@ A pattern `C(...)` or `(...)` also matches a member `Any`, as the set that it de
 type has a parameter in a function type has the type `Any`, because nothing is known about what such a function
 accepts.
 
-The keys of `C(...)` MUST take those of the definition of `C` by Section 4.16; with `..`, some can be omitted. `..x` cannot be used in
-it. When `T` has a type
+The keys of `C(...)` MUST take those of the definition of `C` by Section 4.16; with `..`, some can be omitted. `..x` and
+`.. = x` cannot be used in it. When `T` has a type
 parameter member, `C(...)` and `(...)` MUST NOT bind names, because a value of a type parameter cannot be
 inspected.
 
@@ -591,8 +607,8 @@ The input type of a function is determined in this order:
    Section 4.7.
 2. **From inside.** Each branch looks only at its pattern: a written type; the literal type of a literal; sets and
    constructors built from their subpatterns, using the parts of the constructor definition that contain no type
-   parameter when a subpattern has no written type; `..` with a name needs a written type. Section 4.12 yields the
-   function type.
+   parameter when a subpattern has no written type; `..x` and `.. = x` need a written type, and `..` allows any values.
+   Section 4.12 yields the function type.
 3. Otherwise it is an error.
 
 A literal expression has its literal type, also when a name stands for it: after `method = "GET"`, `method` has
@@ -614,7 +630,7 @@ The arguments are "placed into" the input type, and each type parameter records 
 | `b` is `A & T` or `A - T`, and `A` is an undetermined parameter | `A` receives `a` |
 | `a` is an undetermined parameter | record that it cannot exceed `b` |
 | neither contains an undetermined parameter | nothing |
-| otherwise | for each member of `a`, find a member of `b` of the same kind (same constructor and keys, or both arrays or functions, where a set with fixed keys is also of the kind of a set with further positions), and repeat on the parts; function inputs go in reverse. If there is none, place the member into the undetermined parameter in `b`; more than one such parameter is an error |
+| otherwise | for each member of `a`, find a member of `b` of the same kind (same constructor and keys, or both arrays or functions, where sets are of one kind if each allows the keys that the other writes), and repeat on the parts; function inputs go in reverse. If there is none, place the member into the undetermined parameter in `b`; more than one such parameter is an error |
 
 Needs work the same way: corresponding services go in reverse, and the excess goes into `..N`. When `a` is a
 function with type parameters, it is first applied to the input of `b`.
@@ -680,7 +696,8 @@ The type of a set is assembled from its items by Section 3.8. Every non-empty me
 constructed value, or an array; with several members, each is assembled separately and the results are united. An
 array and a set with further positions add a number of positions that is not known. The positions after them are not
 known either, so their values are further positions too, and the type is `(..T)` with all of them in `T`, together
-with the positions before and the labels.
+with the positions before and the labels. If `e` can have labels that are not known, so can the result, and each of them can
+override a label before `..e`, whose type is united with theirs.
 
 ### 4.14.  Providing Services
 
@@ -749,7 +766,9 @@ A constructor pattern takes a constructed value in the same way, so `#Point(x, y
 **Names belong to the function.** The name of a position of a function is the name that its branches bind there, so
 which branch a call reaches does not depend on how the call gives its arguments: with
 `fact = (0) { 1 } & (n : Int) { n * fact(n - 1) }`, the call `fact(n = 0)` reaches the first branch. If two branches
-bind different names at a position, or one name is bound at two positions, such a position has no name.
+bind different names at a position, or one name is bound at two positions, such a position has no name. With `.. = x`, no
+position has one: `x` takes every label that the pattern does not write, so `info("a", message = 1)` gives `info` a text and
+a label, whatever `info` calls the text.
 
 **Defaults.** A default is written `name : T = e` or `label = name : T = e`. `e` MUST fit `T`, and can use the names
 that the pattern binds before it and the services of the branch. It is computed only if the set has no value for the item, after all of the pattern
@@ -1205,7 +1224,7 @@ pattern       = ( name / ignored / "_" ) [ ":" type ] / literal
               / type-name "(" pattern-items ")" / "(" pattern-items ")"
 literal       = string / [ "-" ] int / [ "-" ] float
 pattern-items = list-of-pattern-item
-pattern-item  = subpattern [ "=" expression ] / ".." [ ( name / ignored / "_" ) [ ":" type ] ]
+pattern-item  = subpattern [ "=" expression ] / ".." [ [ "=" ] ( name / ignored / "_" ) [ ":" type ] ]
 subpattern    = [ name "=" ] pattern
 
 ; types
@@ -1213,14 +1232,14 @@ type          = [ type-params ] ( function-type *( "&" function-type ) / union )
 result-type   = [ type-params ] ( function-type / union )
 function-type = input-type [ "<-" "(" list-of-need ")" ] "->" ( function-type / union )
 input-type    = "(" list-of-input-item ")"
-input-item    = [ name ":" / name "=" ] type [ "=" "_" ] / ".." type
+input-item    = [ name ":" / name "=" ] type [ "=" "_" ] / ".." [ type / "=" type ]
 need          = type / ".." up-name
 union         = part *( "|" part )
 part          = single *( ( "&" / "-" ) single )
 single        = type-name [ type-arguments ] / dot-net-type / literal / set-type / "{" type "}" [ type-arguments ]
 dot-net-type  = upper *word 1*( "." 1*word )
 set-type      = "(" list-of-type-item ")"
-type-item     = type / name "=" type / ".." type
+type-item     = type / name "=" type / ".." [ type / "=" type ]
 ```
 
 ## Authors' Addresses

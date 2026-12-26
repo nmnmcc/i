@@ -158,8 +158,11 @@ parse = (text : String) <- (fail : #Fail[#BadJson]) -> Json {
 // members of an object are written in the order of their names.
 stringify = (value : Json, indent : String = "") -> String { render(value, indent, "") }
 
-// An object with these members, such as 'json.object(("name", "Ada"), ("born", 1815))'.
-object = (..members : (String, Json)) -> #Map[String, Json] { maps.of_array(arrays.of(..members)) }
+// An object with these members, such as 'json.object(name = "Ada", born = 1815)'. A member whose name is not a label of i, or
+// is computed, is a pair, as in 'json.object(("Content-Type", "text/html"), size = 3)'.
+object = (..members : (String, Json), .. = named : Json) -> #Map[String, Json] {
+	maps.union(maps.of_array(arrays.of(..members)), maps.of(..named))
+}
 
 // The member of an object, if the value is an object that has it.
 get = (value : Json, name : String) -> Option[Json] {

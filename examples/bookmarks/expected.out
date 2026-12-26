@@ -10,14 +10,14 @@ list: 2  The paper  https://example.com/paper  [docs, research]
 bad request: 400 {"issues":[{"message":"Expected a string that matches ^https?://.","path":"$.url"},{"message":"Expected at least 1 character.","path":"$.title"}],"status":400,"title":"Bad Request"}
 documented: /bookmarks /bookmarks/{id}
 the server logged:
-  POST /bookmarks 401
-  POST /bookmarks 201
-  POST /bookmarks 201
-  POST /bookmarks 409
-  GET /bookmarks 200
-  GET /bookmarks/2 200
-  GET /bookmarks/7 404
-  DELETE /bookmarks/1 204
-  GET /bookmarks 200
-  POST /bookmarks 400
-  GET /openapi.json 200
+  answered (method = "POST", path = "/bookmarks", status = 401)
+  answered (method = "POST", path = "/bookmarks", status = 201)
+  answered (method = "POST", path = "/bookmarks", status = 201)
+  answered (method = "POST", path = "/bookmarks", status = 409)
+  answered (method = "GET", path = "/bookmarks", status = 200)
+  answered (method = "GET", path = "/bookmarks/2", status = 200)
+  answered (method = "GET", path = "/bookmarks/7", status = 404)
+  answered (method = "DELETE", path = "/bookmarks/1", status = 204)
+  answered (method = "GET", path = "/bookmarks", status = 200)
+  answered (method = "POST", path = "/bookmarks", status = 400)
+  answered (method = "GET", path = "/openapi.json", status = 200)

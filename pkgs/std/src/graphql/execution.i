@@ -108,7 +108,7 @@ prepare = [N](server : #Server[(..N)], request : #Request) -> #Prepared[(..N)] {
 			maps.of_array(arrays.concat(arrays.of(
 				arrays.of(("message", problem.message)),
 				@if(arrays.is_empty(problem.at), arrays.of(), arrays.of(("locations", locations(request.query, problem.at)))),
-				@if(problem.is_missing, arrays.of(("extensions", json.object(("status", 404)))), arrays.of()),
+				@if(problem.is_missing, arrays.of(("extensions", json.object(status = 404))), arrays.of()),
 			)))
 		})))
 	}
@@ -153,7 +153,7 @@ prepare = [N](server : #Server[(..N)], request : #Request) -> #Prepared[(..N)] {
 locations = (source : String, at : Array[Int]) -> Json {
 	arrays.map(at, (index : Int) -> Json {
 		(line, column) = place_in(source, index)
-		json.object(("line", line), ("column", column))
+		json.object(line = line, column = column)
 	})
 }
 
@@ -358,8 +358,8 @@ column_writer = [N](plan : #Plan[(..N)], owner : String, fields : Array[#Field],
 		#Writer(write = (rows : Array[Json]) -> Array[String] {
 			// Lists of lists grow with every level, so the size of the document does not limit them.
 			@if(arrays.length(rows) > plan.server.batch, raise(#Refused(status = 422, errors = arrays.of(json.object(
-				("message", "'" <> first.name <> "' is asked for more than " <> show(plan.server.batch) <> " times. Ask for shorter lists."),
-				("locations", locations(plan.source, arrays.of(first.at))),
+				message   = "'" <> first.name <> "' is asked for more than " <> show(plan.server.batch) <> " times. Ask for shorter lists.",
+				locations = locations(plan.source, arrays.of(first.at)),
 			)))), ())
 			loaded = load(rows)
 			@if(
@@ -408,11 +408,11 @@ accepted = [A, N](
 			data.#Issue(path = public_path(plan.server.types, wanted, is_record, issue.path), message = issue.message)
 		})
 		raise(#Refused(status = 422, errors = arrays.of(json.object(
-			("message", data.report(found)),
-			("locations", locations(plan.source, arrays.of(field.at))),
-			("extensions", json.object(("code", "Invalid"), ("issues", arrays.map(found, (issue : data.#Issue) -> Json {
-				json.object(("path", issue.path), ("message", issue.message))
-			})))),
+			message   = data.report(found),
+			locations = locations(plan.source, arrays.of(field.at)),
+			extensions = json.object(code = "Invalid", issues = arrays.map(found, (issue : data.#Issue) -> Json {
+				json.object(path = issue.path, message = issue.message)
+			})),
 		))))
 	 }
 }
@@ -508,19 +508,19 @@ subscribed = [N](plan : #Plan[(..N)], operation : #Operation) -> { ((#Answer) ->
 failure = [N](plan : #Plan[(..N)], about : #About, field : #Field, failed : #Failed) -> Json {
 	code = case_of(failed.error)
 	json.object(
-		("message", failed.message),
-		("locations", locations(plan.source, arrays.of(field.at))),
-		("path", arrays.of(field.key)),
-		("extensions", json.object(
-			("code", @if(
+		message   = failed.message,
+		locations = locations(plan.source, arrays.of(field.at)),
+		path      = arrays.of(field.key),
+		extensions = json.object(
+			code = @if(
 				code != "",
 				code,
 				arrays.find(about.errors, ((status : Int, _ : data.Shape)) -> Bool { status == failed.status })
 				|> (#Some((_, shape))) { data.shape_name(shape) }
 				 & (#None()) { "" },
-			)),
-			("status", failed.status),
-			("error", failed.error),
-		)),
+			),
+			status = failed.status,
+			error  = failed.error,
+		),
 	)
 }

@@ -373,7 +373,7 @@ answer = [N](route : #Route[(..N)], message : #Request, segments : Array[String]
 				catch(() { run((item : Json) { send(json.stringify(item)) }) })
 				|> (#Ok(_)) { send(http.event("null", name = "end")) }
 				 & (#Error(failed)) {
-					send(http.event(json.stringify(json.object(("status", failed.status), ("error", failed.error))), name = "failure"))
+					send(http.event(json.stringify(json.object(status = failed.status, error = failed.error)), name = "failure"))
 				 }
 			}, status = endpoint.status),
 			cell(#Null(), (read : () -> Json, write : (Json) -> (), _ : ((Json) -> Json) -> Json) -> #Response {
@@ -647,10 +647,10 @@ openapi = [N](
 	)
 	streams = arrays.exists(listed, (endpoint : #Endpoint) -> Bool { endpoint.about.kind == "subscription" })
 	json.object(
-		("openapi", @if(streams, "3.2.0", "3.1.0")),
-		("info", json.object(("title", title), ("version", version))),
-		("paths", paths),
-		("components", json.object(("schemas", definitions))),
+		openapi    = @if(streams, "3.2.0", "3.1.0"),
+		info       = json.object(title = title, version = version),
+		paths      = paths,
+		components = json.object(schemas = definitions),
 	)
 }
 
@@ -674,7 +674,7 @@ shapes_of = (endpoint : #Endpoint) -> Array[data.Shape] {
 	))
 }
 
-content = (kind : String, schema : Json) -> Json { json.object((kind, json.object(("schema", schema)))) }
+content = (kind : String, schema : Json) -> Json { json.object((kind, json.object(schema = schema))) }
 
 operation = (endpoint : #Endpoint, schemas : Array[Json]) -> Json {
 	about = endpoint.about
@@ -697,18 +697,18 @@ operation = (endpoint : #Endpoint, schemas : Array[Json]) -> Json {
 	answered = @if(
 		streams,
 		json.object(
-			("description", "The items, as they come."),
-			("content", events_content(output, arrays.map(errors, (entry : ((Int, data.Shape), Json)) -> Json { entry.1 }))),
+			description = "The items, as they come.",
+			content     = events_content(output, arrays.map(errors, (entry : ((Int, data.Shape), Json)) -> Json { entry.1 })),
 		),
 		@if(
 			is_nothing(about.output),
-			json.object(("description", "Success.")),
-			json.object(("description", "Success."), ("content", content("application/json", output))),
+			json.object(description = "Success."),
+			json.object(description = "Success.", content = content("application/json", output)),
 		),
 	)
 	// The errors of a subscription are events.
 	refused = arrays.map(@if(streams, arrays.of(), errors), (entry : ((Int, data.Shape), Json)) -> (String, Json) {
-		(show(entry.0.0), json.object(("description", "An error."), ("content", content("application/json", entry.1))))
+		(show(entry.0.0), json.object(description = "An error.", content = content("application/json", entry.1)))
 	})
 	checked = @if(
 		is_nothing(about.input),
@@ -716,8 +716,8 @@ operation = (endpoint : #Endpoint, schemas : Array[Json]) -> Json {
 		arrays.of((
 			"400",
 			json.object(
-				("description", "The request is not valid."),
-				("content", content("application/problem+json", arrays.at(schemas, 1))),
+				description = "The request is not valid.",
+				content     = content("application/problem+json", arrays.at(schemas, 1)),
 			),
 		)),
 	)
@@ -731,7 +731,7 @@ operation = (endpoint : #Endpoint, schemas : Array[Json]) -> Json {
 		 & (#Some(_)) {
 			arrays.of((
 				"requestBody",
-				json.object(("required", #True()), ("content", content("application/json", arrays.at(schemas, 2)))),
+				json.object(required = #True(), content = content("application/json", arrays.at(schemas, 2))),
 			))
 		 },
 	)))
@@ -742,21 +742,21 @@ events_content = (item : Json, errors : Array[Json]) -> Json {
 	event = (name : String, required : Array[Json], schema : Json) -> Json {
 		written = json.object(("type", "string"), ("contentMediaType", "application/json"), ("contentSchema", schema))
 		json.object(
-			("type", "object"),
-			("properties", json.object(("event", json.object(("const", name))), ("data", written))),
-			("required", required),
+			type       = "object",
+			properties = json.object(event = json.object(const = name), data = written),
+			required   = required,
 		)
 	}
 	failure = json.object(
-		("type", "object"),
-		("properties", json.object(("status", json.object(("type", "integer"))), ("error", json.object(("anyOf", errors))))),
-		("required", arrays.of("status", "error")),
+		type       = "object",
+		properties = json.object(status = json.object(type = "integer"), error = json.object(("anyOf", errors))),
+		required   = arrays.of("status", "error"),
 	)
 	events = arrays.append(
 		arrays.of(
 			// An event without a name is a message.
 			event("message", arrays.of("data"), item),
-			event("end", arrays.of("event", "data"), json.object(("type", "null"))),
+			event("end", arrays.of("event", "data"), json.object(type = "null")),
 		),
 		@if(arrays.is_empty(errors), arrays.of(), arrays.of(event("failure", arrays.of("event", "data"), failure))),
 	)

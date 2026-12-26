@@ -153,7 +153,7 @@ a_server_says_what_it_offers = () {
 		testing.snapshot(json.stringify(maps.of_array(said), "\t") <> "\n", "mcp.json")
 		discovered = client.discover(connection)
 		testing.equal((discovered.name, discovered.version), ("library", "1.0.0"))
-		testing.raises(() { client.request(connection, "tools/list", json.object(("cursor", "x"))) })
+		testing.raises(() { client.request(connection, "tools/list", json.object(cursor = "x")) })
 		|> (schema.#Invalid(issues)) { testing.equal(arrays.at(issues, 0).message, "There is no such cursor.") }
 		 & (other) { testing.fail(show(other)) }
 	})
@@ -166,10 +166,10 @@ tool_of = (connection : client.#Connection, name : String) {
 a_result_has_contents = () {
 	over_http(library, (connection) {
 		used = (name : String, arguments : Json) { client.call(connection, tool_of(connection, name), arguments) }
-		one = json.object(("id", 1))
-		testing.equal(used("say", json.object(("value", "hi"))).contents, arrays.of(mcp.#Text(text = "hi!")))
+		one = json.object(id = 1)
+		testing.equal(used("say", json.object(value = "hi")).contents, arrays.of(mcp.#Text(text = "hi!")))
 		emma = used("find_book", one)
-		testing.equal(emma.data, #Some(json.object(("id", 1), ("title", "Emma"))))
+		testing.equal(emma.data, #Some(json.object(id = 1, title = "Emma")))
 		testing.equal(emma.contents, arrays.of(mcp.#Text(text = "{\"id\":1,\"title\":\"Emma\"}")))
 		testing.equal(
 			used("pages", one).contents,
@@ -177,9 +177,9 @@ a_result_has_contents = () {
 		)
 		testing.equal(used("burn_book", one).contents, arrays.of())
 		// A tool that fails says why, so that a model can do better.
-		failed = used("find_book", json.object(("id", 7)))
+		failed = used("find_book", json.object(id = 7))
 		testing.equal((failed.failed, failed.contents), (#True(), arrays.of(mcp.#Text(text = "#NoSuchBook(id = 7)"))))
-		wrong = used("find_book", json.object(("id", "x")))
+		wrong = used("find_book", json.object(id = "x"))
 		testing.equal(
 			(wrong.failed, wrong.contents),
 			(#True(), arrays.of(mcp.#Text(text = "$.id: Expected an integer, but found a string."))),
@@ -285,10 +285,10 @@ greeting = rpc.handle(greet, (word) {
 	 & (mcp.#Cancelled()) { "Cancelled" }
 })
 
-forms = json.object(("elicitation", json.object()))
+forms = json.object(elicitation = json.object())
 
 accepted = (..members : (String, Json)) -> Json {
-	json.object(("action", "accept"), ("content", json.object(..members)))
+	json.object(action = "accept", content = json.object(..members))
 }
 
 // A respondent that gives these answers one after another, and what it was asked until then.
@@ -318,8 +318,8 @@ a_handler_can_ask = () {
 	name = accepted(("name", "Ada"), ("age", 36))
 	color = accepted(("color", "red"))
 	testing.equal(greeted(name, color), ("Hello, Ada (#Some(36), good, red)", arrays.of("Who are you?", "Which color?")))
-	testing.equal(greeted(json.object(("action", "decline"))), ("Declined", arrays.of("Who are you?")))
-	testing.equal(greeted(name, json.object(("action", "cancel"))).0, "Hello, Ada (#Some(36), good, ?)")
+	testing.equal(greeted(json.object(action = "decline")), ("Declined", arrays.of("Who are you?")))
+	testing.equal(greeted(name, json.object(action = "cancel")).0, "Hello, Ada (#Some(36), good, ?)")
 	// What does not fit is no answer, so the question comes again.
 	testing.equal(greeted(accepted(("name", "")), json.object(), name, color).1, arrays.of(
 		"Who are you?",
@@ -361,10 +361,10 @@ a_question_needs_a_capability = () {
 	})
 	server = mcp.server("test", "1", arrays.of(enter))
 	tried = (capabilities : maps.#Map[String, Json], word : String) {
-		(own, _) = respondent(capabilities, json.object(("action", "accept")))
+		(own, _) = respondent(capabilities, json.object(action = "accept"))
 		over_http(server, (connection) { rpc.call(greet, word) <- (client.remote(connection)) }, own)
 	}
-	pages = json.object(("elicitation", json.object(("url", json.object()))))
+	pages = json.object(elicitation = json.object(url = json.object()))
 	testing.equal(tried(pages, "in"), "in")
 	testing.equal(tried(forms, "in"), "cannot")
 	testing.equal(tried(json.object(), "in"), "cannot")
@@ -417,7 +417,7 @@ what_a_client_keeps_is_signed = () {
 	server = mcp.server("test", "1", arrays.of(greeting))
 	http.fixed(mcp.handler(server), () {
 		calling = (word : String, ..more : (String, Json)) {
-			arguments = json.object(("value", word))
+			arguments = json.object(value = word)
 			params = maps.of_array(arrays.append(
 				arrays.of(("_meta", metadata(forms)), ("name", "greet"), ("arguments", arguments)),
 				arrays.of(..more),
@@ -427,10 +427,10 @@ what_a_client_keeps_is_signed = () {
 		kept = (..more : (String, Json)) {
 			options.get(result_of(calling("Hello", ..more), "requestState"))
 		}
-		answers = json.object(("name", accepted(("name", "Ada"))))
+		answers = json.object(name = accepted(("name", "Ada")))
 		first = kept()
 		second = kept(("inputResponses", answers), ("requestState", first))
-		rest = ("inputResponses", json.object(("color", accepted(("color", "red"))), ("other", 1)))
+		rest = ("inputResponses", json.object(color = accepted(("color", "red")), other = 1))
 		testing.equal(code(calling("Hello", rest, ("requestState", second))), (200, 0))
 		// It is good for this request, for a while, and as it is.
 		testing.equal(code(calling("Bye", rest, ("requestState", second))), (400, -32602))
@@ -456,7 +456,7 @@ a_handler_tells_how_far_it_is = () {
 			told = arrays.choose(arrays.of("progress", "total", "message"), (name) { json.get(progress, name) })
 			arrived.offer(strings.join(arrays.map(told, schema.to_text), " "))
 		}
-		result = client.call(connection, tool_of(connection, "greet"), json.object(("value", "hi")), #Some(note))
+		result = client.call(connection, tool_of(connection, "greet"), json.object(value = "hi"), #Some(note))
 		testing.equal(result.contents, arrays.of(mcp.#Text(text = "hi")))
 		arrived.close()
 		queues.drain(arrived)
@@ -503,8 +503,8 @@ an_older_client_is_answered = () {
 		)
 		testing.equal(code(sent("ping", json.object(), old)), (200, 0))
 		testing.equal(code(sent("server/discover", json.object(), old)), (200, -32601))
-		found = sent("tools/call", json.object(("name", "find_book"), ("arguments", json.object(("id", 1)))), old)
-		testing.equal(result_of(found, "structuredContent"), #Some(json.object(("id", 1), ("title", "Emma"))))
+		found = sent("tools/call", json.object(name = "find_book", arguments = json.object(id = 1)), old)
+		testing.equal(result_of(found, "structuredContent"), #Some(json.object(id = 1, title = "Emma")))
 	})
 	// On a channel, the first message says it for all.
 	(near, far, close) = peers.pair()
@@ -547,7 +547,7 @@ a_request_says_what_it_follows = () {
 
 headers_repeat_the_request = () {
 	http.fixed(mcp.handler(library), () {
-		params = json.object(("_meta", metadata(json.object())), ("name", "say"), ("arguments", json.object(("value", "hi"))))
+		params = json.object(("_meta", metadata(json.object())), name = "say", arguments = json.object(value = "hi"))
 		tried = (..headers : (String, String)) {
 			code(sent("tools/call", params, arrays.append(arrays.of(("Content-Type", "application/json")), arrays.of(..headers))))
 		}
@@ -588,8 +588,8 @@ a_header_can_repeat_an_argument = () {
 		testing.equal(seen.take(), #Some(arrays.of(#Some("=?base64?IMOp?="), #None(), #None())))
 		params = json.object(
 			("_meta", metadata(json.object())),
-			("name", "run"),
-			("arguments", json.object(("region", "a"), ("place", json.object(("zone", 42))))),
+			name      = "run",
+			arguments = json.object(region = "a", place = json.object(zone = 42)),
 		)
 		tried = (..headers : (String, String)) {
 			code(sent("tools/call", params, headers_of("tools/call", ("Mcp-Name", "run"), ..headers)))
@@ -599,8 +599,8 @@ a_header_can_repeat_an_argument = () {
 		testing.equal(tried(("Mcp-Param-Region", "b"), ("Mcp-Param-Zone", "42")), (400, -32020))
 		testing.equal(tried(("Mcp-Param-Region", "a"), ("Mcp-Param-Zone", "42"), ("Mcp-Param-Dry", "true")), (400, -32020))
 		// A client that knows an older schema looks at the present one, and calls again.
-		older = client.#Tool(..tool_of(connection, "run"), input = json.object(("type", "object")))
-		arguments = json.object(("region", "a"), ("place", json.object()))
+		older = client.#Tool(..tool_of(connection, "run"), input = json.object(type = "object"))
+		arguments = json.object(region = "a", place = json.object())
 		testing.equal(client.call(connection, older, arguments).contents, arrays.of(mcp.#Text(text = "a")))
 		gone = client.#Tool(..older, name = "gone")
 		testing.raises(() { client.call(connection, gone) })
@@ -633,8 +633,8 @@ what_a_handler_prints_is_no_message = () {
 	errors = queues.unbounded[String]()
 	(asked, _) = (peers.call(1, "tools/call", #Some(json.object(
 		("_meta", metadata(json.object())),
-		("name", "greet"),
-		("arguments", json.object(("value", "hi"))),
+		name      = "greet",
+		arguments = json.object(value = "hi"),
 	))), ())
 	input = queues.unbounded[String]()
 	input.offer(json.stringify(asked))

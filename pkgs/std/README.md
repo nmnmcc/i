@@ -60,10 +60,10 @@ welcome = (member : String) <- (mail : #Mail) { mail.send(member, "Welcome!") }
 
 // Mail that is written to the log instead of being sent.
 logged = () <- (log : #Log) -> #Mail {
-	#Mail(send = (to : String, text : String) { log.info("To " <> to <> ": " <> text) })
+	#Mail(send = (to : String, text : String) { log.info("mail", to = to, text = text) })
 }
 
-main = () { welcome("ada@example.com") <- (logged()) } // info: To ada@example.com: Welcome!
+main = () { welcome("ada@example.com") <- (logged()) } // info: mail text="Welcome!" to="ada@example.com"
 ```
 
 | Service | Real world | Without it |
@@ -752,7 +752,7 @@ the statements that all of them have to answer in the same way.
 | [`random`](src/random.i) | pseudo-random numbers | `#Random`, `random.int` |
 | [`samples`](src/samples.i) | values that a schema accepts, for examples and tests | `samples.of` |
 | [`process`](src/process.i) | arguments, environment variables, exit status | `#Process`, `process.fixed` |
-| [`log`](src/log.i) | messages about what a program does | `#Log`, `log.prefixed` |
+| [`log`](src/log.i) | messages about what a program does, with fields | `#Log`, `log.prefixed`, `log.annotated`, `log.to` |
 | [`host`](src/host.i) | what runs `main` | |
 | [`arrays`](src/arrays.i) | arrays: make, transform, search, sort, group | `arrays.of`, `arrays.map` |
 | [`lists`](src/lists.i) | linked lists | `List`, `#Cons`, `#Nil`, `lists.fold` |

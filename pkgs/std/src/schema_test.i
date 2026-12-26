@@ -118,7 +118,7 @@ members_are_read_and_written = () {
 	testing.equal(ada, #User(name = "Ada", born = 1815, tags = arrays.of("math"), nickname = #None(), role = "member"))
 	testing.equal(
 		schema.encode(user, ada),
-		json.object(("name", "Ada"), ("born", 1815), ("tags", arrays.of("math")), ("role", "member")),
+		json.object(name = "Ada", born = 1815, tags = arrays.of("math"), role = "member"),
 	)
 }
 
@@ -234,10 +234,10 @@ text_is_read = () {
 	testing.equal(testing.raises(() { schema.parse(schema.string, "{") }) |> (json.#BadJson(line = line, ..)) { line } & (_) { 0 }, 1)
 }
 
-typed = (name : String) -> json.Json { json.object(("type", name)) }
+typed = (name : String) -> json.Json { json.object(type = name) }
 
 a_schema_describes_its_shape = () {
-	testing.equal(schema.json_schema(schema.array(schema.int)), json.object(("type", "array"), ("items", typed("integer"))))
+	testing.equal(schema.json_schema(schema.array(schema.int)), json.object(type = "array", items = typed("integer")))
 	testing.equal(
 		schema.json_schema(schema.dictionary(schema.int)),
 		json.object(("type", "object"), ("additionalProperties", typed("integer"))),
@@ -281,12 +281,12 @@ named_data_is_defined_once = () {
 		json.object(
 			("$ref", "#/$defs/Tree"),
 			("$defs", json.object(("Tree", json.object(
-				("type", "object"),
-				("properties", json.object(
-					("value", typed("integer")),
-					("children", json.object(("type", "array"), ("items", reference))),
-				)),
-				("required", arrays.of("value", "children")),
+				type = "object",
+				properties = json.object(
+					value    = typed("integer"),
+					children = json.object(type = "array", items = reference),
+				),
+				required = arrays.of("value", "children"),
 			)))),
 		),
 	)
@@ -301,13 +301,13 @@ cases_are_described = () {
 	cases = json.get(schema.json_schema(shape), "oneOf")
 		|> (#Some(items : Array[json.Json])) { items }
 		 & (_) { testing.fail("The shape has no cases.") }
-	testing.equal(arrays.at(cases, 2), json.object(("const", "Nowhere")))
+	testing.equal(arrays.at(cases, 2), json.object(const = "Nowhere"))
 	testing.equal(
 		arrays.at(cases, 0),
 		json.object(
-			("type", "object"),
-			("properties", json.object(("$type", json.object(("enum", arrays.of("Circle")))), ("radius", typed("number")))),
-			("required", arrays.of("$type", "radius")),
+			type       = "object",
+			properties = json.object(("$type", json.object(enum = arrays.of("Circle"))), ("radius", typed("number"))),
+			required   = arrays.of("$type", "radius"),
 		),
 	)
 }
@@ -322,7 +322,7 @@ text_becomes_json_by_the_shape = () {
 	testing.equal(of(schema.array(schema.int), " "), arrays.of())
 	testing.equal(of(schema.optional(schema.int), "3"), 3)
 	testing.equal(of(schema.one_of(1, 2), "2"), 2)
-	testing.equal(of(point, "{\"x\": 1}"), json.object(("x", 1)))
+	testing.equal(of(point, "{\"x\": 1}"), json.object(x = 1))
 }
 
 a_value_of_another_kind_is_named = () {
@@ -398,6 +398,6 @@ members_have_other_names_in_json = () {
 a_schema_has_any_keyword = () {
 	testing.equal(
 		schema.json_schema(schema.int |> schema.keyword("examples", arrays.of(1, 2))),
-		json.object(("type", "integer"), ("examples", arrays.of(1, 2))),
+		json.object(type = "integer", examples = arrays.of(1, 2)),
 	)
 }

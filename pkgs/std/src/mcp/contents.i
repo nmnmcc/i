@@ -72,7 +72,7 @@ message = data.named(
 // The content as the protocol writes it.
 write = (found : Content) -> Json {
 	found
-	|> (#Text(text)) { json.object(("type", "text"), ("text", text)) }
+	|> (#Text(text)) { json.object(type = "text", text = text) }
 	 & (#Image(data, media_type)) {
 		json.object(("type", "image"), ("data", encoding.to_base64(data)), ("mimeType", media_type))
 	 }
@@ -80,18 +80,18 @@ write = (found : Content) -> Json {
 		json.object(("type", "audio"), ("data", encoding.to_base64(data)), ("mimeType", media_type))
 	 }
 	 & (#Link(uri, name, description, media_type)) {
-		json.object(("type", "resource_link"), ("uri", uri), ("name", name))
+		json.object(type = "resource_link", uri = uri, name = name)
 		|> said("description", description)
 		|> said("mimeType", media_type)
 	 }
-	 & (resource : #File | #Blob) { json.object(("type", "resource"), ("resource", written_resource(resource))) }
+	 & (resource : #File | #Blob) { json.object(type = "resource", resource = written_resource(resource)) }
 }
 
 written_resource = (resource : #File | #Blob) -> Json {
 	resource
-	|> (#File(uri, text, media_type)) { json.object(("uri", uri), ("text", text)) |> said("mimeType", media_type) }
+	|> (#File(uri, text, media_type)) { json.object(uri = uri, text = text) |> said("mimeType", media_type) }
 	 & (#Blob(uri, data, media_type)) {
-		json.object(("uri", uri), ("blob", encoding.to_base64(data))) |> said("mimeType", media_type)
+		json.object(uri = uri, blob = encoding.to_base64(data)) |> said("mimeType", media_type)
 	 }
 }
 

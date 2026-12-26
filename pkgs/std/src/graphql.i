@@ -149,7 +149,7 @@ handler = [N](
 }
 
 refused = (message : String, status : Int) -> #Refused {
-	#Refused(status = status, errors = arrays.of(json.object(("message", message))))
+	#Refused(status = status, errors = arrays.of(json.object(message = message)))
 }
 
 answer = [N](server : #Server[(..N)], request : http.#Request) -> #Response {

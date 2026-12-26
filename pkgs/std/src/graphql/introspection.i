@@ -177,16 +177,16 @@ member_of = (types : #Types, definition : #Definition, member : String) -> Json 
 	 & (("fields", #Object(fields, ..))) -> Json {
 		arrays.map(fields, (field : #Field) -> Json {
 			with_reason(json.object(
-				("name", field.name),
-				("description", text_data(field.description)),
-				("args", arguments_data(types, field.arguments)),
-				("type", type_text(field.type)),
+				name        = field.name,
+				description = text_data(field.description),
+				args        = arguments_data(types, field.arguments),
+				type        = type_text(field.type),
 			))
 		})
 	 }
 	 & (("possibleTypes", #Union(cases))) -> Json { arrays.map(cases, ((_ : String, type : String)) -> Json { type }) }
 	 & (("enumValues", #Enum(values))) -> Json {
-		arrays.map(values, (value : String) -> Json { with_reason(json.object(("name", value), ("description", #Null()))) })
+		arrays.map(values, (value : String) -> Json { with_reason(json.object(name = value, description = #Null())) })
 	 }
 	 & (("inputFields", #Input(fields, ..))) -> Json { arguments_data(types, fields) }
 	 & (("isOneOf", #Input(kind, ..))) -> Json { kind == "cases" }

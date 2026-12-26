@@ -28,6 +28,9 @@ let private leaf, box, two = constructor "#Leaf" [], constructor "#Box" [ KLab "
 [<Literal>]
 let private Longest = 3
 
+/// The labels of the sets that 'meaning' lists: 'a' and 'b', which the types write, and two that they do not.
+let private labels = [ "a"; "b"; "c"; "d" ]
+
 let rec private meaning (t: Ty) : Set<Value> =
     let sets (d: Def option) keys parts =
         List.zip keys parts
@@ -43,8 +46,15 @@ let rec private meaning (t: Ty) : Set<Value> =
     | Constant(LInt n) -> set [ Number(int n) ]
     | Constant(LStr s) -> set [ Word s ]
     | Con(d, keys, parts) -> set (sets d keys parts)
-    | Variadic(keys, parts, element) ->
-        set [ for count in positionCount keys .. Longest do yield! sets None <|| expand keys parts element count ]
+    | Open(keys, _, further, _, _) ->
+        let others = labels |> List.except (labelsOf keys)
+        let chosen = others |> List.fold (fun all label -> all @ List.map (fun some -> label :: some) all) [ [] ]
+        set [ for count in positionCount keys .. (if further = never then positionCount keys else Longest) do
+                  for some in chosen do
+                      let keys = keysOf count (List.sort (labelsOf keys @ some))
+                      match partsAt keys t with
+                      | Some parts -> yield! sets None keys parts
+                      | None -> () ]
     | Union members -> members |> List.map meaning |> Set.unionMany
     | _ -> invalidArg (nameof t) $"{t}"
 
@@ -53,7 +63,11 @@ let rec private make (random: Random) (depth: int) : Ty =
     let part () = make random (depth - 1)
     let labels () = [ for label in [ "a"; "b" ] do if random.Next 3 = 0 then yield KLab label, part () ]
     let positions most = [ for i in 0 .. random.Next(most + 1) - 1 -> KPos i, part () ]
-    match (if depth = 0 then random.Next 7 else random.Next 15) with
+    /// The type of the other labels, of which 'meaning' lists every choice, so it has few values.
+    let further () = [ Constant(LInt 0L); Constant(LStr "x"); Union [ Constant(LInt 0L); Constant(LInt 1L) ] ][random.Next 3]
+    /// The labels that a set can lack, some of which it never has.
+    let optional () = [ for label in [ "a"; "b"; "c" ] do if random.Next 3 = 0 then yield label, (if random.Next 3 = 0 then never else further ()) ]
+    match (if depth = 0 then random.Next 7 else random.Next 18) with
     | 0 -> tInt
     | 1 -> tString
     | 2 -> Constant(LInt 0L)
@@ -62,7 +76,10 @@ let rec private make (random: Random) (depth: int) : Ty =
     | 5 -> never
     | 6 -> Con(Some leaf, [], [])
     | 7 | 8 -> let keys, parts = List.unzip (positions 2 @ labels ()) in Con(None, keys, parts)
-    | 9 -> let keys, parts = List.unzip (positions 1 @ labels ()) in Variadic(keys, parts, make random 0)
+    | 9 -> let keys, parts = List.unzip (positions 1 @ labels ()) in openSet keys parts (make random 0) never []
+    | 15 -> let keys, parts = List.unzip (positions 2 @ labels ()) in openSet keys parts never (further ()) (optional ())
+    | 16 -> let keys, parts = List.unzip (positions 1 @ labels ()) in openSet keys parts (Constant(LInt 0L)) (Constant(LInt(int64 (random.Next 2)))) (optional ())
+    | 17 -> let keys, parts = List.unzip (positions 2 @ labels ()) in openSet keys parts never never (optional ())
     | 10 -> Con(Some box, [ KLab "value" ], [ part () ])
     | 11 -> Con(Some two, [ KPos 0; KPos 1 ], [ part (); part () ])
     | 12 -> Union [ part (); part () ]
@@ -78,7 +95,7 @@ let ``The answers about types agree with their values`` () =
         let a, b = make random 2, make random 2
         let inA, inB = meaning a, meaning b
         let check (question: string) (expected: bool) (actual: bool) =
-            if expected <> actual then Assert.Fail $"{question} is {actual}, with {algebra.Show a} and {algebra.Show b}."
+            if expected <> actual then Assert.Fail $"{question} is {actual}, with {algebra.Show a} and {algebra.Show b}, written {a} and {b}."
         let same (operation: string) (expected: Set<Value>) (made: Ty) =
             if expected <> meaning made then
                 Assert.Fail $"{operation} of {algebra.Show a} and {algebra.Show b} is {algebra.Show made}."
@@ -181,3 +198,24 @@ let ``The time for rows grows with their number`` () =
     let rows = [ for row in 0 .. 255 -> Con(None, keys, [ for i in 0 .. 7 -> if (row >>> i) % 2 = 0 then zero else one ]) ]
     Assert.True(algebra.Fits(all, Union rows))
     Assert.False(algebra.Fits(all, Union rows.Tail))
+
+[<Fact>]
+let ``The time for labels that can be left out grows with their number`` () =
+    let algebra = Algebra(fun _ _ -> false)
+    let labels = [ for i in 10 .. 49 -> KLab $"l{i}" ]
+    /// A function with 40 labels, each with a default, and of the last label another type.
+    let taking (last: Ty) =
+        let parts = [ for label in labels -> if label = List.last labels then last else tString ]
+        let input = openSet labels parts never tString []
+        FunctionType([], [ { Input = input; Needs = noNeed; Output = tInt; Parameters = [ for key in labels -> { Key = key; Name = None; Optional = true } ] } ])
+    let unknown = openSet [] [] never tString []
+    Assert.True(algebra.Apply(taking tString, unknown).IsSome)
+    Assert.True(algebra.Apply(taking tInt, unknown).IsNone)
+    // With names, one position can be any of them, as those before it can be given by name.
+    let keys = [ for i in 0 .. 19 -> KPos i ]
+    let named =
+        [ { Input = openSet keys [ for _ in keys -> tString ] tString tString []
+            Needs = noNeed
+            Output = tInt
+            Parameters = [ for i, key in List.indexed keys -> { Key = key; Name = Some $"n{i}"; Optional = true } ] } ]
+    Assert.True(algebra.Apply(FunctionType([], named), openSet [ KPos 0 ] [ tString ] never tString []).IsSome)

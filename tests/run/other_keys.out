@@ -1,0 +1,13 @@
+Ada Hello, Bob
+connected (path = "/books", user = 3)
+connected (message = 3)
+nothing ()
+> deep (level = 3, user = 3)
+(age = 37, name = "Ada")
+a:80 b:81 c:82
+(1, (2, 3), 4, (a = "x", b = "y")) (1, (), 0, ())
+("Emma", (pages = 400, year = 1815), 1815)
+named numbers numbers positions first set numbers other other
+age 3, a(age = "3", b = 1)
+(1, 2), both
+arrays.of(("pages", 400), ("title", "Emma"), ("year", 1815))

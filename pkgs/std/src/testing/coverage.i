@@ -75,10 +75,10 @@ as_json = (files : Array[Covered]) -> String {
 	files
 	|> arrays.map((one) {
 		json.stringify(json.object(
-			("file", one.file),
-			("reached", arrays.length(one.reached)),
-			("missed", arrays.length(one.missed)),
-			("missed_lines", ranges(one)),
+			file         = one.file,
+			reached      = arrays.length(one.reached),
+			missed       = arrays.length(one.missed),
+			missed_lines = ranges(one),
 		)) <> "\n"
 	})
 	|> strings.join("")

@@ -459,13 +459,12 @@ type private Emitter
 
     // ---- run-time type tests [4.8] ----
 
-    /// The members of a type that have one run-time representation. Plain sets with the labels of a variadic type are
-    /// one kind, whatever their numbers of positions.
-    let kind (variadic: Set<string list>) (m: Ty) =
-        let rest keys = "rest " + String.Join(",", labelsOf keys)
+    /// The members of a type that have one run-time representation. If the keys of one of the plain sets are not all known,
+    /// plain sets are one kind.
+    let kind (isOpen: bool) (m: Ty) =
         match m with
-        | Variadic(keys, _, _) -> rest keys
-        | Con(None, keys, _) when variadic.Contains(labelsOf keys) -> rest keys
+        | Open _ -> "sets"
+        | Con(None, _, _) when isOpen -> "sets"
         | Atom a -> a
         | Constant value -> baseOf value
         | Foreign n -> "foreign " + n
@@ -503,7 +502,7 @@ type private Emitter
                           match m with
                           | ArrayOf _ -> yield ArrayOf Top
                           | Con(None, keys, _) -> yield Con(None, keys, [ for _ in keys -> Top ])
-                          | Variadic(keys, _, _) -> yield Variadic(keys, [ for _ in keys -> Top ], Top)
+                          | Open _ -> yield Open([], [], Top, Top, [])
                           | Con(Some d, keys, _) -> yield Con(Some d, keys, snd (algebra.Widest d))
                           | Atom _
                           | Foreign _ -> yield m
@@ -528,19 +527,15 @@ type private Emitter
             if unknown && target |> List.contains Top then answer true
             elif source |> List.exists (function TVar _ -> true | _ -> false) then answer true
             else
-                let variadic =
-                    set [ for m in source @ target do
-                              match m with
-                              | Variadic(keys, _, _) -> yield labelsOf keys
-                              | _ -> () ]
-                for group in source |> List.groupBy (kind variadic) |> List.map snd do
-                    let isRest = (kind variadic group.Head).StartsWith("rest ", StringComparison.Ordinal)
-                    let labels = match group.Head with Con(_, keys, _) | Variadic(keys, _, _) -> labelsOf keys | _ -> []
-                    // Emits a test that the value is a plain set with these labels and positions.
-                    let isSet (positions: int) (exact: bool) =
-                        ldint il positions
-                        il.Emit(OpCodes.Ldstr, String.Join("\n", labels))
-                        ldint il (if exact then 1 else 0)
+                let isOpen = source @ target |> List.exists _.IsOpen
+                for group in source |> List.groupBy (kind isOpen) |> List.map snd do
+                    let areSets = kind isOpen group.Head = "sets"
+                    // Emits a test that the value is a plain set with these keys, and others only where the type allows them.
+                    let isSet (keys: Key list) (morePositions: bool) (moreLabels: bool) =
+                        ldint il (positionCount keys)
+                        il.Emit(OpCodes.Ldstr, String.Join("\n", labelsOf keys))
+                        ldint il (if morePositions then 1 else 0)
+                        ldint il (if moreLabels then 1 else 0)
                         il.Emit(OpCodes.Call, op "IsSet")
                     let next = il.DefineLabel()
                     let all = group |> List.forall (fun g -> algebra.Fits(g, u))
@@ -550,8 +545,8 @@ type private Emitter
                         il.Emit(OpCodes.Isinst, clr)
                         il.Emit(OpCodes.Brfalse, next)
                     match group.Head with
-                    | _ when isRest ->
-                        isSet 0 false
+                    | _ when areSets ->
+                        isSet [] true true
                         il.Emit(OpCodes.Brfalse, next)
                     | Atom "Int"
                     | Constant(LInt _) -> isinst typeof<int64>
@@ -570,7 +565,7 @@ type private Emitter
                         il.Emit(OpCodes.Callvirt, Member.getter typeof<SetValue> "Shape")
                         il.Emit(OpCodes.Ldsfld, shape d keys)
                         il.Emit(OpCodes.Bne_Un, next)
-                    | Variadic _ | Top | TVar _ | App _ | Union _ | Where _ | Row _ -> failwith "Unexpected member."
+                    | Open _ | Top | TVar _ | App _ | Union _ | Where _ | Row _ -> failwith "Unexpected member."
                     // A base type or a literal type is in u if u holds its base type or a .NET type that holds it, or
                     // if the value is one of the literals of u.
                     let scalar =
@@ -595,22 +590,17 @@ type private Emitter
                                 il.MarkLabel otherwise
                             | _ -> ()
                         answer false
-                    elif isRest then
-                        // The value is in u if it is in one of the plain set types with these labels.
-                        let column (key: Key) = algebra.UnionOf [ for g in group -> typeAt key g ]
-                        let further (first: int) = algebra.UnionOf(group |> List.collect (positionsFrom first))
+                    elif areSets then
+                        // The value is in u if it is in one of the plain set types.
                         for member' in target do
-                            let candidate =
-                                match member' with
-                                | Con(None, keys, parts) when labelsOf keys = labels -> Some(keys, parts, None)
-                                | Variadic(keys, parts, element) when labelsOf keys = labels -> Some(keys, parts, Some element)
-                                | _ -> None
-                            match candidate with
-                            | None -> ()
-                            | Some(keys, parts, element) ->
+                            match member' with
+                            | Con(None, keys, parts)
+                            // What a program writes gives no label a type of its own that a set can lack.
+                            | Open(keys, parts, _, _, []) ->
                                 let otherwise = il.DefineLabel()
+                                let positions, labels = furtherAt (KPos 0) member', furtherAt (KLab "") member'
                                 il.Emit OpCodes.Ldarg_0
-                                isSet (positionCount keys) element.IsNone
+                                isSet keys (positions <> never) (labels <> never)
                                 il.Emit(OpCodes.Brfalse, otherwise)
                                 for k, part in List.zip keys parts do
                                     il.Emit OpCodes.Ldarg_0
@@ -621,21 +611,30 @@ type private Emitter
                                     | KLab l ->
                                         il.Emit(OpCodes.Ldstr, l)
                                         il.Emit(OpCodes.Call, op "Label")
-                                    il.Emit(OpCodes.Call, test (column k) part)
+                                    il.Emit(OpCodes.Call, test (algebra.UnionOf [ for g in group -> typeAt k g ]) part)
                                     il.Emit(OpCodes.Brfalse, otherwise)
-                                element
-                                |> Option.iter (fun element ->
-                                    let first = positionCount keys
-                                    il.Emit OpCodes.Ldarg_0
+                                let areAll (given: Ty) (wanted: Ty) (others: unit -> unit) =
+                                    if wanted <> never && not (algebra.Fits(given, wanted)) then
+                                        il.Emit OpCodes.Ldarg_0
+                                        others ()
+                                        il.Emit OpCodes.Ldnull
+                                        il.Emit(OpCodes.Ldftn, test given wanted)
+                                        il.Emit(OpCodes.Newobj, Member.ctor typeof<Func<obj, bool>> [| typeof<obj>; typeof<nativeint> |])
+                                        il.Emit(OpCodes.Call, op "All")
+                                        il.Emit(OpCodes.Brfalse, otherwise)
+                                let first = positionCount keys
+                                areAll (algebra.UnionOf(group |> List.collect (positionsFrom first))) positions (fun () ->
                                     ldint il first
-                                    il.Emit(OpCodes.Call, op "Rest")
-                                    il.Emit OpCodes.Ldnull
-                                    il.Emit(OpCodes.Ldftn, test (further first) element)
-                                    il.Emit(OpCodes.Newobj, Member.ctor typeof<Func<obj, bool>> [| typeof<obj>; typeof<nativeint> |])
-                                    il.Emit(OpCodes.Call, op "All")
-                                    il.Emit(OpCodes.Brfalse, otherwise))
+                                    il.Emit(OpCodes.Call, op "Rest"))
+                                let own = labelsOf keys
+                                let given = [ for g in group do let certain, optional, further = labelsBeside own g in yield! List.map snd (certain @ optional); yield further ]
+                                areAll (algebra.UnionOf given) labels (fun () ->
+                                    il.Emit(OpCodes.Ldstr, String.Join("\n", own))
+                                    il.Emit(OpCodes.Call, op "Labels"))
                                 answer true
                                 il.MarkLabel otherwise
+                            | Open _ -> failwith "Unexpected member."
+                            | _ -> ()
                         answer false
                     else
                         match group.Head with
@@ -717,16 +716,16 @@ type private Emitter
             match n with
             | Some n -> bind n
             | None -> ctx
-        | Fields(d, subs, more, rest) ->
+        | Fields(d, subs, others) ->
             let keys = List.map fst subs
-            // Whether the set can have other keys, which '..' ignores and '..name' binds.
-            let isOpen = more || rest.IsSome
+            // Whether the set can have other keys, which '..' ignores, and '..name' and '.. = name' bind.
+            let isOpen = not (Others.isNone others)
             // A set that does not have the keys of the pattern can still give them by name, or leave them to defaults.
             let taken =
                 if p.Parameters.IsEmpty && not isOpen then None
                 else
                     let optional = set [ for q in p.Parameters do if q.Optional then q.Key ]
-                    let further = if more then 2 elif rest.IsSome then 1 else 0
+                    let further = (if others.Positions.IsSome then 1 else 0) ||| (if others.Labels.IsSome then 2 else 0) ||| (if others.Any then 4 else 0)
                     Some(plan d keys p.Parameters optional further)
             let ask (value: Loc) (question: string) =
                 il.Emit(OpCodes.Ldsfld, Option.get taken)
@@ -782,18 +781,15 @@ type private Emitter
                     | None, Wildcard -> ctx
                     | None, _ -> matchPattern ctx q (element ctx k) fail defaults
                     | Some value, _ -> matchDefaulted ctx q (element ctx k) value fail defaults) ctx
-            match rest with
-            | None
-            | Some { Shape = Wildcard } -> ctx
-            | Some rest ->
-                ask value "Rest"
+            let collect (ctx: Ctx) (question: string, collected: Pat) =
+                ask value question
                 let elements = store ctx typeof<obj>
                 let bind (n: string) = { ctx with Locals = ctx.Locals.Add(n, { Loc = elements; Known = None }) }
-                match rest.Shape with
+                match collected.Shape with
                 | Name n -> bind n
                 | Annotated(n, u) ->
                     // Each element is tested, unless all values that reach the pattern have the type.
-                    let reaching = algebra.UnionOf(List.ofSeq facts.Domains[rest.Source])
+                    let reaching = algebra.UnionOf(List.ofSeq facts.Domains[collected.Source])
                     if not (algebra.Fits(reaching, u)) then
                         load ctx elements
                         il.Emit OpCodes.Ldnull
@@ -804,7 +800,11 @@ type private Emitter
                     match n with
                     | Some n -> bind n
                     | None -> ctx
-                | _ -> failwith "The pattern of the further elements is not a name."
+                | _ -> failwith "The pattern of the other keys is not a name."
+            [ for q in Option.toList others.Positions do "Rest", q
+              for q in Option.toList others.Labels do "Labels", q ]
+            |> List.filter (fun (_, q) -> not q.Shape.IsWildcard)
+            |> List.fold collect ctx
 
     /// Matches a name that has a default. The value is null if the set does not have the key.
     and matchDefaulted (ctx: Ctx) (p: Pat) (value: Loc) (fallback: Expr) (fail: Label) (defaults: List<Loc * Expr * Ctx>) =
@@ -825,7 +825,7 @@ type private Emitter
     let arityOf (branches: Branch list) : int option =
         let one (branch: Branch) =
             match facts.Patterns[branch.Pat].Shape with
-            | Fields(None, subs, false, None) when subs |> List.forall (fun (k, _) -> match k with KPos _ -> true | _ -> false) ->
+            | Fields(None, subs, others) when Others.isNone others && subs |> List.forall (fun (k, _) -> match k with KPos _ -> true | _ -> false) ->
                 Some subs.Length
             | _ -> None
         match branches |> List.map one |> List.distinct with
@@ -876,7 +876,7 @@ type private Emitter
                     | Field(label, _) -> KLab label, position
                     | _ -> KPos position, position + 1) 0
             let wanted = [ for i in 0 .. arity - 1 -> KPos i ]
-            arrange parameters wanted false false (List.sort keys)
+            arrange parameters wanted Others.none (List.sort keys)
             |> Option.map (fun placed ->
                 let targets = Map.ofList placed
                 [ for key in keys ->
@@ -1207,7 +1207,7 @@ type private Emitter
                           if q.Optional then q.Key ]
         x.EmitBranches(ctx, tail, branches, fun p fail defaults ->
             match p.Shape with
-            | Fields(_, subs, _, _) ->
+            | Fields(_, subs, _) ->
                 subs
                 |> List.indexed
                 |> List.fold (fun c (i, (key, q)) ->
@@ -1411,7 +1411,7 @@ type private Emitter
             | Expr(_, Fn(_, branches)) ->
                 // Name the parameters after the first branch, for debuggers.
                 match facts.Patterns[branches.Head.Pat].Shape with
-                | Fields(_, subs, _, _) ->
+                | Fields(_, subs, _) ->
                     for i, (_, q) in List.indexed subs do
                         match q.Shape with
                         | Name n

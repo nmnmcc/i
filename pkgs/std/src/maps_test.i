@@ -14,6 +14,7 @@
 
 (
 	keys_have_values,
+	labels_become_keys,
 	a_map_does_not_change,
 	a_value_is_updated,
 	pairs_are_in_the_order_of_the_keys,
@@ -34,6 +35,14 @@ keys_have_values = () {
 	testing.equal((maps.contains_key(ages, "bo"), maps.contains_key(ages, "zz")), (#True(), #False()))
 	none : maps.#Map[Int, Int] = maps.empty()
 	testing.equal((maps.is_empty(none), maps.is_empty(ages), maps.size(none)), (#True(), #False(), 0))
+}
+
+labels_become_keys = () {
+	testing.equal(maps.of(bo = 7, al = 9, cy = 5), ages)
+	testing.equal(maps.of(), maps.empty[String, Int]())
+	book = (3, title = "Emma", born = 1775)
+	(_, .. = rest) = book
+	testing.equal(maps.to_array(maps.of(..rest, title = "Persuasion")), arrays.of(("born", 1775), ("title", "Persuasion")))
 }
 
 a_map_does_not_change = () {

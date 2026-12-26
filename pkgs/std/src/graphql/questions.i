@@ -41,12 +41,12 @@ question = (about : #About, input : Json, operations : Array[#Operation], levels
 	root = root_of(about.kind)
 	field = options.get(field_in(types, root, public_name(about.name)))
 	is_record = options.is_some(data.members(about.input))
-	given = @if(is_record, input, json.object(("value", input))) |> (members : #Map[String, Json]) { members } & (_) { maps.empty() }
+	given = @if(is_record, input, json.object(value = input)) |> (members : #Map[String, Json]) { members } & (_) { maps.empty() }
 	variables = json_of(#Members(write_members(types, field.arguments, given)))
 	written = arrays.find(operations, (operation : #Operation) -> Bool { operation.name == about.name })
 	document = written |> (#Some(operation)) { operation.document } & (#None()) { document_for(types, about, field, levels) }
 	#Question(
-		message   = json.object(("query", document), ("variables", variables)),
+		message   = json.object(query = document, variables = variables),
 		types     = types,
 		field     = field,
 		is_whole  = options.is_some(written),

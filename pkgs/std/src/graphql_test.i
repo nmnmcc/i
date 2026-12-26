@@ -224,7 +224,7 @@ asked = (query : String, variables : Json = json.object(), headers : Array[(Stri
 	http.request(
 		"POST",
 		address,
-		body    = json.stringify(json.object(("query", query), ("variables", variables))),
+		body    = json.stringify(json.object(query = query, variables = variables)),
 		headers = arrays.append(headers, arrays.of(("Content-Type", "application/json"))),
 	)
 }
@@ -292,12 +292,12 @@ a_request_gets_what_it_asks_for = () {
 		("{ findBook(id: 1) { title id } }", json.object(), "{\"findBook\":{\"title\":\"Emma\",\"id\":1}}"),
 		("{ a: findBook(id: 1) { t: title } b: findBook(id: 2) { publishedAt } }", json.object(), "{\"a\":{\"t\":\"Emma\"},\"b\":{\"publishedAt\":null}}"),
 		("{ findBook(id: 1) { ...A ...A id ... on Book { title } } } fragment A on Book { id __typename }", json.object(), "{\"findBook\":{\"id\":1,\"__typename\":\"Book\",\"title\":\"Emma\"}}"),
-		("query ($id: Long!) { findBook(id: $id) { id } }", json.object(("id", 3)), "{\"findBook\":{\"id\":3}}"),
-		("query ($no: Boolean!) { findBook(id: 1) { id @skip(if: $no) title @include(if: $no) } }", json.object(("no", #False())), "{\"findBook\":{\"id\":1}}"),
+		("query ($id: Long!) { findBook(id: $id) { id } }", json.object(id = 3), "{\"findBook\":{\"id\":3}}"),
+		("query ($no: Boolean!) { findBook(id: 1) { id @skip(if: $no) title @include(if: $no) } }", json.object(no = #False()), "{\"findBook\":{\"id\":1}}"),
 		("{ listBooks(size: large, first: 1) { id } }", json.object(), "{\"listBooks\":[{\"id\":2}]}"),
 		("query ($first: Long) { listBooks(first: $first) { id } }", json.object(), "{\"listBooks\":[{\"id\":1},{\"id\":2},{\"id\":3}]}"),
 		("{ figures { __typename ... on Circle { radius } ... on Square { side } ... on Nothing { _ } } }", json.object(), "{\"figures\":[{\"__typename\":\"Circle\",\"radius\":1.5},{\"__typename\":\"Nothing\",\"_\":null},{\"__typename\":\"Square\",\"side\":2.0}]}"),
-		("query ($side: Float!) { area(value: {square: {side: $side}}) a: area(value: {nothing: true}) }", json.object(("side", 3)), "{\"area\":9.0,\"a\":0.0}"),
+		("query ($side: Float!) { area(value: {square: {side: $side}}) a: area(value: {nothing: true}) }", json.object(side = 3), "{\"area\":9.0,\"a\":0.0}"),
 		("{ paint(color: Green, at: {_0: 1, _1: \"x\"}, notes: {a_b: 1}, any: [1, {a: RED}]) { color at { _1 _0 } notes any } }", json.object(), "{\"paint\":{\"color\":\"Green\",\"at\":{\"_1\":\"x\",\"_0\":1},\"notes\":{\"a_b\":1},\"any\":[1,{\"a\":\"RED\"}]}}"),
 		("mutation { burnBook(value: 1) }", json.object(), "{\"burnBook\":{}}"),
 		("{ findBook(id: 1) { } }", json.object(), "{\"findBook\":{}}"),
@@ -324,7 +324,7 @@ what_does_not_fit_is_refused = () {
 		("{ findBook(id: $id) { id } }", json.object(), "There is no variable '$id'."),
 		("query ($id: Long) { findBook(id: $id) { id } }", json.object(), "'$id' is of the type 'Long', but 'Long!' is expected."),
 		("query ($id: Long!) { findBook(id: $id) { id } }", json.object(), "$id: This variable is required."),
-		("query ($id: Long!) { findBook(id: $id) { id } }", json.object(("id", "x")), "$id: Expected Long, but found \"x\"."),
+		("query ($id: Long!) { findBook(id: $id) { id } }", json.object(id = "x"), "$id: Expected Long, but found \"x\"."),
 		("{ findBook(id: 1) @what { id } }", json.object(), "There is no directive '@what'."),
 		("{ area(value: {circle: {radius: 1}, square: {side: 1}}) }", json.object(), "value: FigureInput needs exactly one member."),
 		("subscription { a: newBooks(count: 1) { id } b: newBooks(count: 1) { id } }", json.object(), "A subscription has exactly one field."),

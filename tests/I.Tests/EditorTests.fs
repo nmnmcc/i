@@ -106,6 +106,10 @@ let ``An explanation has the type, the definition, and the comment`` () =
     // What a module is for stands at its start.
     equal "i: shop/shapes\nShapes and their areas." (explained ("(\n\tshop/sha¦pes,\n)\n\nmain = () { print(show(shapes.quarter(1.0))) }\n"))
     equal "i: Int\nWhole numbers of 64 bits." (explained "main = () { print(show(((n : In¦t) { n })(1))) }\n")
+    // A label that the function does not write is explained by the function. It is not the name of a position.
+    let log = "// Keeps the fields.\nlog = (text : String, .. = fields : Int) { (text, fields) }\n\n"
+    equal "i: user : Int\nKeeps the fields." (explained (log + "main = () { print(show(log(\"a\", us¦er = 3))) }\n"))
+    equal "i: text : Int\nKeeps the fields." (explained (log + "main = () { print(show(log(\"a\", te¦xt = 3))) }\n"))
 
 [<Fact>]
 let ``A definition can be in another module, in a region, and in the library`` () =
@@ -125,6 +129,8 @@ let ``A definition can be in another module, in a region, and in the library`` (
     Assert.Equal(("shapes.i", { Line = 1; Column = 1 }), target (main "print(show(sha¦pes.quarter(1.0)))"))
     Assert.Equal(("main.i", { Line = 6; Column = 2 }), target (main "\n\tn = 1\n\tprint(show(n¦))\n"))
     Assert.Equal("arrays.i", fst (target (main "print(show(arrays.ma¦p(arrays.of(1), (n) { n })))")))
+    let log = "log = (text : String, .. = fields : Int) { (text, fields) }\n\n"
+    Assert.Equal(("main.i", { Line = 1; Column = 1 }), target (log + "main = () { print(show(log(\"a\", te¦xt = 3))) }\n"))
 
 /// The files after the name at the cursor has got another one, or the reason why it has not.
 let private afterRename (files: (string * string) list) (name: string) : string list =
@@ -178,6 +184,8 @@ let ``A new name replaces the old one everywhere`` () =
 [<Fact>]
 let ``A new name that changes the meaning of the program is refused`` () =
     let refused (text: string) (name: string) = List.exactlyOne (afterRename [ "a.i", text ] name)
+    equal "'user' has no definition, because 'log' takes every label."
+        (refused "log = (.. = fields : Int) { fields }\n\nmain = () { print(show(log(us¦er = 3))) }\n" "member")
     equal "With the name 'b', the program would have an error: 'b' is defined more than once in the same block." (refused "main = () {\n\ta¦ = 1\n\tb = 2\n\tprint(show(a + b))\n}\n" "b")
     // The inner name would hide the outer one, without an error.
     equal "Another name would mean something else, because 'b' is defined already."
@@ -255,6 +263,12 @@ let ``Completion knows the scope, the value before a dot, and the call`` () =
     for name in [ "#Point"; "Int"; "String"; "Option" ] do Assert.Contains(name, types)
     Assert.DoesNotContain("move", types)
     Assert.Contains("#Point", offered (point + "far = (point : #Point) { point |> (#P¦) { 1 } }\n"))
+    // Labels that a function takes with '.. =' have no names that are known.
+    let log = "log = (text : String, level = l : Int = 0, .. = fields : Any) { (text, l, fields) }\n\n"
+    let labels = offered (log + "main = () { log(\"a\", ¦) }\n")
+    Assert.Contains("level = ", labels)
+    Assert.DoesNotContain(" = ", labels)
+    Assert.Contains("name", offered "f = (thing : (name = String, ..)) { thing.¦ }\n")
     // Nothing in a comment or in a string.
     Assert.Empty(offered (point + "// The ¦\nmain = () { move(#Point(x = 1, y = 2), 1) }\n"))
     Assert.Empty(offered "main = () { print(\"a¦\") }\n")
@@ -317,6 +331,15 @@ let ``The parameters of a call are shown with the one at the cursor`` () =
     equal "move(point : Int, right : Int, up : Int = _) -> Int @ right : Int" (shown (move + "main = () { move(1, ¦) }\n"))
     equal "move(point : Int, right : Int, up : Int = _) -> Int @ right : Int" (shown (move + "main = () { 1 |> move(¦) }\n"))
     equal "move(point : Int, right : Int, up : Int = _) -> Int @ up : Int = _" (shown (move + "main = () { move(1, up = ¦) }\n"))
+    let log = "log = (text : String, level = l : Int = 0, .. = fields : Any) { (text, l, fields) }\n\n"
+    let taken = "log(String, level = Int = _, .. = Any) -> (String, Int, (.. = Any))"
+    equal $"{taken} @ String" (shown (log + "main = () { log(¦) }\n"))
+    equal $"{taken} @ level = Int = _" (shown (log + "main = () { log(\"a\", level = ¦) }\n"))
+    equal $"{taken} @ .. = Any" (shown (log + "main = () { log(\"a\", user = ¦) }\n"))
+    let port = "port = (host : String, number : Int = 80, ..) { (host, number) }\n\n"
+    let ignored = "port(host : String, number : Int = _, ..) -> (String, Int)"
+    equal $"{ignored} @ number : Int = _" (shown (port + "main = () { port(\"a\", number = ¦) }\n"))
+    equal $"{ignored} @ .." (shown (port + "main = () { port(\"a\", 1, user = ¦) }\n"))
     equal "#Some(A) -> #Some[A] @ A" (shown "main = () { print(show(#Some(¦))) }\n")
     equal "" (shown (move + "main = () { ¦ }\n"))
 

@@ -68,7 +68,8 @@ nothing about programs.
 type Ty =
     | Atom of string                       // Int, Float, String
     | Con of Def option * Key list * Ty list   // a set, made by a constructor or not
-    | Variadic of Key list * Ty list * Ty  // a set with any number of further positions
+    // a set with '..'
+    | Open of Key list * Ty list * positions: Ty * labels: Ty * optional: (string * Ty) list
     | ArrayOf of Ty
     | Union of Ty list                     // Union [] is Never
     | Where of Ty list * Ty list           // in each of these types, and in none of those
@@ -109,6 +110,29 @@ the first row. After the second row, `(#False, #True)` is left of it, which is t
 The cases have no value in common. That matters, because cases that overlap multiply with each row: for the 1,024 rows of
 ten `Bool`, a prototype with such cases had not ended after a minute. The compiler takes 0.2 seconds. A row that meets
 nothing of a case is passed over.
+
+### Sets with other keys
+
+`(name = String, ..)` holds sets with any other keys. `Open` keeps the keys that are written, the type of any further position,
+and the type of any other label, which is `Never` where there can be none. So `(Int, ..String)` is
+`Open([ 0 ], [ Int ], String, Never, [])`, and `(..)` is `Open([], [], Any, Any, [])`.
+
+The last part, `optional`, has labels that a set can lack, and that have types of their own if it has them. A program cannot
+write it in a type. It says which sets a function with defaults takes: with `size = s : Int = 0, .. = rest : String`, those in
+which `size` is missing or an `Int`, and every other label is a `String`. A label of the type `Never` is one that no set has.
+A prototype listed the sets with and without each such label instead. It had not checked a call that passes on unknown labels to
+a function with eight defaults after 19 seconds. The compiler checks that program in 0.31 seconds, as it does without any
+defaults, and in 0.32 seconds with forty.
+
+The rows above work on a list of keys, and the keys of these sets have no end. But two keys that no type writes are alike. So
+`isLeftOfSets` compares the types at the keys that at least one of them writes, once for each number of positions up to the
+largest that is written, and stands for all other keys with *one more* position and *one more* label. A key that only the
+types outside write may be missing from a set, so each entry of a row says whether it can be, and a set without a key is
+outside of every type that writes it.
+
+A call to such a function is a matter of cases as well: how many positions there are, and which of them are given by name,
+decides where each value goes. `casesOf` in [`Types.fs`](Types.fs) lists these cases, and everything that asks what a function
+accepts goes through it.
 
 ### Intersections and differences
 

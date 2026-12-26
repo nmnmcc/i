@@ -449,7 +449,7 @@ plain_unit = (making : #Making, shape : data.Shape, type : Type, place : String)
 }
 
 held = (unit : #Unit) -> #Unit {
-	hold = (value : Json) -> Json { json.object(("value", value)) }
+	hold = (value : Json) -> Json { json.object(value = value) }
 	#Unit(
 		kind   = unit.kind,
 		write  = (value : Json) -> Bytes { unit.write(json.get(value, "value") |> options.default_value(#Null())) },

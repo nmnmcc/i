@@ -15,7 +15,7 @@
 logged = [N](handler : http.Handler[(..N)]) -> http.Handler[(..N, #Log)] {
 	(request : #Request) <- (log : #Log) -> #Response {
 		response = catch(() { handler(request) }) |> (#Ok(found)) { found } & (#Error(found)) { found }
-		log.info(request.method <> " " <> http.path(request) <> " " <> show(response.status))
+		log.info("answered", method = request.method, path = http.path(request), status = response.status)
 		response
 	}
 }

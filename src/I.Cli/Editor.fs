@@ -65,24 +65,6 @@ let rec private homeOf (symbol: Symbol) : string option =
     | Builtin _
     | Unknown _ -> None
 
-/// The module and the place where a symbol gets its meaning.
-let internal definitionOf (view: View) (symbol: Symbol) : (Compiler.Unit * Occurrence) option =
-    match symbol with
-    | Builtin _
-    | Unknown _ -> None
-    | Symbol.Module path ->
-        unitAt view path
-        |> Option.map (fun unit ->
-            let start = { File = unit.Parsed.Number; Line = 1; Column = 1 }
-            unit, { Pos = start; Text = ""; Symbol = symbol; Defines = true; Takes = None })
-    | _ ->
-        let unit = match homeOf symbol with Some path -> unitAt view path | None -> Some view.Unit
-        unit
-        |> Option.bind (fun unit ->
-            match unit.Names.Value.Definitions.Value.TryGetValue symbol with
-            | true, o -> Some(unit, o)
-            | _ -> None)
-
 /// The type at a label of a set, or that of a parameter of a function.
 let internal partOf (view: View) (name: string) (t: Ty) : Ty option =
     let algebra = view.Program.Algebra
@@ -95,7 +77,10 @@ let internal partOf (view: View) (name: string) (t: Ty) : Ty option =
                           match arrow.Parameters |> List.tryFind (fun p -> p.Name = Some name) with
                           | Some parameter -> parameter.Key
                           | None -> KLab name
-                      for input in algebra.Kinds arrow.Input do yield! Option.toList (partAt key input)
+                      for input in algebra.Kinds arrow.Input do
+                          match partAt key input, furtherAt key input with
+                          | Some t, _ -> yield t
+                          | None, t -> if t <> never then yield t
               | m -> yield! Option.toList (partAt (KLab name) m) ]
     if found.IsEmpty then None else Some(algebra.UnionOf found)
 
@@ -127,6 +112,36 @@ let rec internal typeOf (view: View) (symbol: Symbol) : Ty option =
     | Symbol.Label(owner, name) -> typeOf view owner |> Option.bind (partOf view name)
     | Symbol.Module _
     | Unknown _ -> None
+
+/// Whether a function takes labels that it does not write [3.8].
+let private takesLabels (view: View) (owner: Symbol) : bool =
+    match typeOf view owner |> Option.map view.Program.Algebra.Kinds with
+    | Some [ FunctionType(_, arrows) ] ->
+        arrows |> List.exists (fun arrow -> view.Program.Algebra.Kinds arrow.Input |> List.exists (fun t -> furtherAt (KLab "") t <> never))
+    | _ -> false
+
+/// The module and the place where a symbol gets its meaning.
+let rec internal definitionOf (view: View) (symbol: Symbol) : (Compiler.Unit * Occurrence) option =
+    match symbol with
+    | Builtin _
+    | Unknown _ -> None
+    | Symbol.Module path ->
+        unitAt view path
+        |> Option.map (fun unit ->
+            let start = { File = unit.Parsed.Number; Line = 1; Column = 1 }
+            unit, { Pos = start; Text = ""; Symbol = symbol; Defines = true; Takes = None })
+    | _ ->
+        let unit = match homeOf symbol with Some path -> unitAt view path | None -> Some view.Unit
+        unit
+        |> Option.bind (fun unit ->
+            match unit.Names.Value.Definitions.Value.TryGetValue symbol with
+            | true, o -> Some(unit, o)
+            | _ -> None)
+        |> Option.orElseWith (fun () ->
+            match symbol with
+            // A label that a function takes with '.. =' has no other definition.
+            | Symbol.Label(owner, _) when takesLabels view owner -> definitionOf view owner
+            | _ -> None)
 
 /// The type of a name where it is written. After a '.', the checker has noted the value before it, or what the module
 /// before it exports.
@@ -451,6 +466,7 @@ let renamed (view: View) (at: Place) : Range * string =
         | Symbol.Module _ -> ()
         | symbol ->
             match definitionOf view symbol with
+            | Some(_, o) when o.Symbol <> symbol -> raise (Refused $"'{written}' has no definition, because '{o.Text}' takes every label.")
             | Some(unit, _) when Project.isBundled unit.Parsed.Source.Path ->
                 let package = Project.packageOf unit.Module.Module
                 raise (Refused $"'{written}' is defined in the package '{package}', which comes with the toolchain.")

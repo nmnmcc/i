@@ -64,8 +64,8 @@ does not, and a program on a server needs.
 ### 1. Types with every operation on sets
 
 A type is a set of values, so what can be said about sets can be written as a type. `A | B`, `A & B`, and `A - B` can, every
-rule about types is one question, whether a set has a value, and a branch leaves exactly what it does not take. What
-cannot be said yet is that a set has other keys, as in `(name = String, ..)`. Then follow:
+rule about types is one question, whether a set has a value, and a branch leaves exactly what it does not take. A type can
+also leave open which other keys a set has, as in `(name = String, ..)`. What follows:
 
 - `Data`, the set of the values that can be written as source and read back as the same values. Comparing, hashing, and the
   keys of a map ask for it, where a function stops the program today. A type says how its values are written, as a map does

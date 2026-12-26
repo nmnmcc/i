@@ -686,7 +686,7 @@ a_request_can_have_the_whole_address = () {
 a_server_listens_until_it_is_cancelled = () {
 	testing.real(() {
 		said = queues.unbounded[String]()
-		say = (message : String) { said.offer(message) }
+		say = (message : String, .. = _ : Any) { said.offer(message) }
 		listened = tasks.race_first(arrays.of(
 			() {
 				server.listen((_ : #Request) { http.text("here") }, 0) <- (log.#Log(debug = say, info = say, warn = say, error = say))
