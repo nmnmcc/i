@@ -46,8 +46,8 @@ let shout (text: string) = text.ToUpperInvariant()
 main = () { print(show(quadruple(1))) }
 """
 
-/// Runs a test with the directory of the files that are open, and with a function for requests and one for notifications.
-let private serve (test: DirectoryInfo -> Editor -> (string -> obj -> JToken) -> (string -> obj -> unit) -> unit) =
+/// Runs a test with the server, the directory of the files that are open, and functions for requests and notifications.
+let private serve (test: Process -> DirectoryInfo -> Editor -> (string -> obj -> JToken) -> (string -> obj -> unit) -> unit) =
     let directory = Directory.CreateTempSubdirectory "i-lsp-"
     let start =
         ProcessStartInfo(
@@ -67,14 +67,14 @@ let private serve (test: DirectoryInfo -> Editor -> (string -> obj -> JToken) ->
             task.Result
         let notify (name: string) (parameters: obj) =
             (rpc.NotifyWithParameterObjectAsync(name, parameters)).Wait()
-        test directory editor request notify
+        test server directory editor request notify
     finally
         server.Kill()
         directory.Delete(recursive = true)
 
 [<Fact>]
 let ``The language server answers in i code and in regions`` () =
-    serve (fun directory editor request notify ->
+    serve (fun _ directory editor request notify ->
         let uri = Uri(Path.Combine(directory.FullName, "a.i")).AbsoluteUri
         let at (line: int) (character: int) =
             json {| textDocument = {| uri = uri |}; position = {| line = line; character = character |} |}
@@ -150,7 +150,7 @@ let ``The language server answers in i code and in regions`` () =
 /// The editor is asked for changes of the files that a program has read while it was compiled.
 [<Fact>]
 let ``The language server notices a file that a program has read`` () =
-    serve (fun directory editor request notify ->
+    serve (fun _ directory editor request notify ->
         let uri = Uri(Path.Combine(directory.FullName, "a.i")).AbsoluteUri
         let source =
             "(\n\t(#Files) = std/files,\n)\n\ntext = (path : String) <- (files : #Files) -> String { files.read(path) }\n"
@@ -170,3 +170,14 @@ let ``The language server notices a file that a program has read`` () =
         File.Delete file
         changed 3
         Assert.Single(editor.Next()) |> ignore)
+
+[<Fact>]
+let ``The language server exits when the editor asks it to`` () =
+    serve (fun server _ _ request notify ->
+        request "initialize" (json {| |}) |> ignore
+        notify "initialized" (json {| |})
+        // Both without parameters, as editors send them.
+        request "shutdown" Unchecked.defaultof<obj> |> ignore
+        notify "exit" Unchecked.defaultof<obj>
+        Assert.True(server.WaitForExit(TimeSpan.FromSeconds 30.0), "The server goes on after 'exit'.")
+        Assert.Equal(0, server.ExitCode))

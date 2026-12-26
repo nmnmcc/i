@@ -118,6 +118,8 @@ type Server(rpc: JsonRpc) =
     let mutable offered : Suggestion[] = [||]
     /// Whether the editor can run the commands of this server's code lenses.
     let mutable runs = false
+    /// Whether the editor has asked the server to shut down, which the exit status reports.
+    let mutable closing = false
 
     let notify (name: string) (parameters: obj) = rpc.NotifyWithParameterObjectAsync(name, parameters) |> ignore
 
@@ -498,10 +500,13 @@ type Server(rpc: JsonRpc) =
                            {| range = range place; command = {| title = title; command = "i.run"; arguments = Array.ofList arguments |} |} |])
 
     [<JsonRpcMethod("shutdown")>]
-    member _.Shutdown() : objnull = null
+    member _.Shutdown() : objnull =
+        closing <- true
+        null
 
+    // With its type written, because 'exit' alone would make the method generic, which no notification can call.
     [<JsonRpcMethod("exit")>]
-    member _.Exit() = exit 0
+    member _.Exit() : unit = exit (if closing then 0 else 1)
 
 /// Serves one editor until it closes the connection.
 let serve () : int =
