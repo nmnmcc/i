@@ -116,17 +116,19 @@ symbol      = "=" / ":" / ";" / "," / "." / ".." / "->" / "<-" / "?" / "|" / "|>
 ```
 
 Value names and labels have no uppercase letters, such as `parse_json`. Type names are written in Pascal case, such as
-`ParseError`. An `ignored` token is written only where a pattern or a list of services binds a name. An uppercase letter MUST follow `#`, which is part of the name: `#A` and `A` are
-different names. The largest integer literal is 2^63 - 1. A float literal takes the nearest IEEE 754
-binary64 value; a value out of range is an error. A letter, digit, or `_` MUST NOT immediately follow a number.
-The digits after `.` are always an integer, so `t.0.1` is `(t.0).1`.
+`ParseError`. An `ignored` token is written only where a pattern or a list of services binds a name. An uppercase letter
+MUST follow `#`, which is part of the name: `#A` and `A` are different names. The largest integer literal is 2^63 - 1,
+or 2^63 right after a `-` that negates it. A float literal takes the nearest IEEE 754 binary64 value; a value out of
+range is an error. A letter, digit, or `_` MUST NOT immediately follow a number. The digits after `.` are always an
+integer, so `t.0.1` is `(t.0).1`.
 
 There are no keywords.
 
 ### 3.3.  Strings
 
-A string extends from `"` to the next `"` and MUST NOT cross a line. The only escape sequences are `\n`, `\t`,
-`\r`, `\"`, `\\`, and `\u{H}`, where `H` is 1 to 6 hexadecimal digits that denote a Unicode scalar value.
+A string extends from `"` to the next `"` and MUST NOT cross a line. The only escape sequences are `\n`, `\t`, `\r`,
+`\"`, `\\`, and `\u{H}`, where `H` is 1 to 6 hexadecimal digits that denote a Unicode code point. A string is a sequence
+of UTF-16 code units (Section 4.1), so the code points of surrogates can be written, each of which is one unit.
 
 ```abnf
 string      = DQUOTE *( plain / escape ) DQUOTE

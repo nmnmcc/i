@@ -1596,15 +1596,19 @@ and private DelegateFunction(target: Delegate) =
 module private Show =
     let private escape (s: string) =
         let result = StringBuilder "\""
-        for c in s do
-            match c with
+        /// Whether a code unit is half of a surrogate pair without the other half.
+        let isAlone i =
+            Char.IsSurrogate s[i]
+            && not (i + 1 < s.Length && Char.IsSurrogatePair(s[i], s[i + 1]) || i > 0 && Char.IsSurrogatePair(s[i - 1], s[i]))
+        for i in 0 .. s.Length - 1 do
+            match s[i] with
             | '"' -> result.Append "\\\"" |> ignore
             | '\\' -> result.Append "\\\\" |> ignore
             | '\n' -> result.Append "\\n" |> ignore
             | '\t' -> result.Append "\\t" |> ignore
             | '\r' -> result.Append "\\r" |> ignore
-            | _ when Char.IsControl c -> result.Append $"\\u{{{int c:x}}}" |> ignore
-            | _ -> result.Append c |> ignore
+            | c when Char.IsControl c || isAlone i -> result.Append $"\\u{{{int c:x}}}" |> ignore
+            | c -> result.Append c |> ignore
         result.Append('"').ToString()
 
     /// A part of the result: a value to write, or text to write as it is.
@@ -1631,11 +1635,14 @@ module private Show =
             | Value v ->
                 match v with
                 | :? int64 as n -> result.Append(n.ToString CultureInfo.InvariantCulture) |> ignore
+                | :? double as d when Double.IsNaN d -> result.Append "math.nan" |> ignore
+                | :? double as d when Double.IsInfinity d ->
+                    result.Append(if d > 0.0 then "math.infinity" else "-math.infinity") |> ignore
                 | :? double as d ->
                     // .NET writes 1.0e30 as '1E+30'.
                     let text = d.ToString("R", CultureInfo.InvariantCulture).Split 'E'
                     result.Append text[0] |> ignore
-                    if Double.IsFinite d && not (text[0].Contains '.') then result.Append ".0" |> ignore
+                    if not (text[0].Contains '.') then result.Append ".0" |> ignore
                     if text.Length > 1 then
                         result.Append('e').Append(Int32.Parse(text[1], CultureInfo.InvariantCulture)) |> ignore
                 | :? string as s -> result.Append(escape s) |> ignore

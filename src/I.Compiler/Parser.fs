@@ -177,7 +177,7 @@ let private noLetterFollows (p: Pos) : P<unit> =
 let private digits = many1Satisfy isDigit
 
 /// An integer or floating-point literal [3.2].
-let private number: P<Lit> =
+let private magnitude: P<Lit> =
     let exponent p =
         skipChar 'e' >>. optional (skipChar '-') >>. (digits <|> fun _ -> Errors.fail "3.2" p "The exponent has no digits.")
     let fraction p =
@@ -191,10 +191,25 @@ let private number: P<Lit> =
                 if Double.IsInfinity value then Errors.fail "3.2" p "The floating-point literal is out of range."
                 LFloat value
             else
-                match Int64.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture) with
-                | true, value -> LInt value
+                // 2^63 becomes the least integer, which is the same with '-' before it.
+                match UInt64.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture) with
+                | true, value when value <= 1UL + uint64 Int64.MaxValue -> LInt(int64 value)
                 | _ -> Errors.fail "3.2" p "The integer literal is out of the range of a 64-bit integer."
     token false true (position >>= literal <?> "a number")
+
+let private number: P<Lit> =
+    position .>>. magnitude
+    |>> fun (p, l) ->
+        if l = LInt Int64.MinValue then Errors.fail "3.2" p "The integer literal is out of the range of a 64-bit integer."
+        l
+
+/// A number after '-'.
+let private negative: P<Lit> =
+    magnitude
+    |>> function
+        | LInt n -> LInt -n
+        | LFloat f -> LFloat -f
+        | other -> other
 
 /// A string literal [3.3].
 let private stringLiteral: P<string> =
@@ -207,12 +222,15 @@ let private stringLiteral: P<string> =
                 | 't' -> "\t"
                 | 'r' -> "\r"
                 | c -> string c
-        let scalar =
+        let codePoint =
             skipString "u{" >>. manyMinMaxSatisfy 1 6 isHex .>> skipChar '}'
             >>= fun hex ->
                 let value = Int32.Parse(hex, NumberStyles.HexNumber)
-                if Rune.IsValid value then preturn ((Rune value).ToString()) else invalid
-        skipChar '\\' >>. (simple <|> attempt scalar <|> invalid)
+                // Half of a surrogate pair is an element of a string like any other.
+                if value <= 0xFFFF then preturn (string (char value))
+                elif Rune.IsValid value then preturn ((Rune value).ToString())
+                else invalid
+        skipChar '\\' >>. (simple <|> attempt codePoint <|> invalid)
     let body p =
         // FParsec reports every kind of line break as '\n'.
         manyStrings (many1Satisfy (fun c -> c <> '"' && c <> '\\' && c <> '\n') <|> escape p)
@@ -437,12 +455,7 @@ let private primaryType: P<TypeX> =
             | None -> group
             | Some arguments -> TypeX(p, TApply(group, arguments)))
     let single =
-        let negated =
-            function
-            | LInt n -> LInt -n
-            | LFloat f -> LFloat -f
-            | other -> other
-        position .>>. (literal <|> (sym "-" >>. number |>> negated)) |>> fun (p, l) -> TypeX(p, TLiteral l)
+        position .>>. (literal <|> (sym "-" >>. negative)) |>> fun (p, l) -> TypeX(p, TLiteral l)
     choice [ dotNetType; named; grouped; setType; single ] <?> "a type"
 
 /// The members of a union, each with `&` and `-` from left to right. After the `->` of a function type, `&` starts the
@@ -531,10 +544,6 @@ let private noGuard: P<Expr option> = preturn None
 let private insertion, private insertionRef = createParserForwardedToRef<Expr, State> ()
 
 patternRef.Value <-
-    let negative = function
-        | LInt n -> LInt -n
-        | LFloat f -> LFloat -f
-        | other -> other
     let annotated (p: Pos) (name: string option) =
         opt (sym ":" >>. typeSyntax)
         |>> fun annotation ->
@@ -554,7 +563,7 @@ patternRef.Value <-
         choice
             [ insertion |>> fun e -> Pattern(p, PInsert e)
               literal |>> fun l -> Pattern(p, PLit l)
-              attempt (sym "-" >>. number) |>> fun l -> Pattern(p, PLit(negative l))
+              attempt (sym "-" >>. negative) |>> fun l -> Pattern(p, PLit l)
               qualified p
               binderName >>= fun n -> annotated p (Some n)
               wildcard >>= fun _ -> annotated p None
@@ -710,13 +719,11 @@ let private unary, private unaryRef = createParserForwardedToRef<Expr, State> ()
 
 unaryRef.Value <-
     let negation =
-        quiet (position .>> sym "-") .>>. unary
-        |>> fun (p, e) ->
-            match e with
+        quiet (position .>> sym "-")
+        >>= fun p ->
             // A negative number is a literal, so that it has a literal type.
-            | Expr(_, Lit(LInt n)) -> Expr(p, Lit(LInt -n))
-            | Expr(_, Lit(LFloat f)) -> Expr(p, Lit(LFloat -f))
-            | _ -> Expr(p, Call(Expr(p, Var "%neg"), Expr(p, Set [ Elem e ])))
+            (negative |>> fun l -> Expr(p, Lit l))
+            <|> (unary |>> fun e -> Expr(p, Call(Expr(p, Var "%neg"), Expr(p, Set [ Elem e ]))))
     negation <|> postfix
 
 /// Rewrites a binary operator as a call. '&&' and '||' match on their left operand, so that they short-circuit.

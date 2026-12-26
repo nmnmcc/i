@@ -13,6 +13,13 @@ a = 9223372036854775807
 b = 1.5e-3
 c = 0 - 9223372036854775807 - 1
 //: b : 1.5e-3
+== 3.2 ok The least integer
+least = -9223372036854775808
+range : -9223372036854775808 | 0 = least
+f = (-9223372036854775808) { "least" } & (_ : Int) { "other" }
+//: least : -9223372036854775808
+== 3.2 err The integer without a sign is too large
+n = 0 - 9223372036854775808
 == 3.2 err The integer is too large
 a = 9223372036854775808
 == 3.2 err Letters follow a number
@@ -30,8 +37,11 @@ s = "a\n\u{1F600}\"\\"
 //: s : "a\n\u{1F600}\"\\"
 == 3.3 err The string is not terminated
 s = "abc
-== 3.3 err A surrogate is not a character
-s = "\u{D800}"
+== 3.3 ok Half of a surrogate pair is an element of a string
+s = "\u{D83D}" <> "\u{DE00}" == "\u{1F600}"
+//: s : Bool
+== 3.3 err There is no such code point
+s = "\u{110000}"
 == 3.4 ok A line that starts with an operator continues the previous line
 a = 1
 	+ 2

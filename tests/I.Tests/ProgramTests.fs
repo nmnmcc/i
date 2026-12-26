@@ -50,6 +50,39 @@ let ``A release build produces the expected output`` (program: string) =
     let actual = output + errors + (if code = 0 then "" else $"exit {code}\n")
     Assert.Equal(File.ReadAllText(expected program), actual)
 
+/// A value of 'Data', at most this deep.
+let rec private data (random: Random) (depth: int) : obj =
+    let boxed (value: 'T) = nonNull (box value)
+    let items most = [| for _ in 1 .. random.Next(most + 1) -> data random (depth - 1) |]
+    match random.Next(if depth = 0 then 8 else 12) with
+    | 0 -> boxed ([| Int64.MinValue; Int64.MaxValue; 0L; -1L |][random.Next 4])
+    | 1 -> boxed (random.NextInt64() >>> random.Next 64)
+    | 2 -> boxed ([| Double.PositiveInfinity; Double.NegativeInfinity; Double.NaN; -0.0; Double.Epsilon; Double.MaxValue; 1e15; 1e16 |][random.Next 8])
+    | 3 -> boxed (BitConverter.Int64BitsToDouble(random.NextInt64()))
+    | 4 -> boxed (float (random.Next 1000) / 8.0)
+    // Any code units, of which many are halves of surrogate pairs or cannot be seen.
+    | 5 -> boxed (String [| for _ in 1 .. random.Next 5 -> char (random.Next 0x10000) |])
+    | 6 -> boxed (String [| for _ in 1 .. random.Next 9 -> "a\"\\\n\r\t\000\u2028\uD83D\uDE00~`"[random.Next 12] |])
+    | 7 -> boxed (I.Runtime.Bytes.Own [| for _ in 1 .. random.Next 4 -> byte (random.Next 256) |])
+    | 8 -> boxed (items 3)
+    | _ ->
+        let labels = [ "a"; "b"; "to_text" ] |> List.filter (fun _ -> random.Next 3 = 0)
+        let positions = items 3
+        let shape = I.Runtime.Shape.Get(0, "", positions.Length, String.Join("\n", labels))
+        boxed (I.Runtime.SetValue(shape, Array.append positions [| for _ in labels -> data random (depth - 1) |]))
+
+[<Fact>]
+let ``Every value of 'Data' is shown as source that means the same`` () =
+    let random = Random 1
+    let shown = [ for _ in 1 .. 400 -> I.Runtime.Runtime.Show(data random 3) ]
+    // One text, because .NET takes seconds to compile a method that waits as often as this.
+    let text = "main = () { print(strings.join(arrays.of(" + String.Join(", ", [ for s in shown -> $"show({s})" ]) + "), \"\\n\")) }\n"
+    let code, output, errors = Support.run (Support.compileValid [] [ Project.script "shown.i" text ])
+    Assert.Equal("", errors)
+    Assert.Equal(0, code)
+    // A program writes UTF-8, which has all that 'show' leaves as it is.
+    Assert.Equal(String.Join("\n", shown) + "\n", output)
+
 /// A runtime error names the places in the source, also in a function that has been called often.
 [<Fact>]
 let ``A runtime error names its places`` () =

@@ -67,8 +67,8 @@ A type is a set of values, so what can be said about sets can be written as a ty
 rule about types is one question, whether a set has a value, and a branch leaves exactly what it does not take. A type can
 also leave open which other keys a set has, as in `(name = String, ..)`. What follows:
 
-- Every value of `Data` can be written as source and read back as the same value. Infinity and some strings cannot today, and
-  a map shows its tree, not `maps.of_array(...)`.
+- Every value of `Data` can be written as source and read back as the same value. A map cannot today: it shows its tree, not
+  `maps.of_array(...)`.
 - `@f(x)` for every function: a call that happens earlier, while the program compiles. It can be given types that are
   written, so that a schema follows from the definition of a type.
 - Functions of a foreign region say whether they only compute. Today they can do more than their type says.
@@ -102,8 +102,7 @@ that go on where they stopped when the program starts again.
 
 ## Known limits
 
-- `show` of a map or a set writes the nodes of its tree, and the names that it writes for infinity and for what is not a
-  number cannot be read back.
+- `show` of a map or a set writes the nodes of its tree, which cannot be read back.
 - When a macro reads a file through a foreign region, nothing notices that the file has changed: `i test`, also with
   `--fresh`, reports the result of the program that was compiled with the old one.
 - Two builds of one project at the same time can delete the files that the other one has generated, so one of them fails.
@@ -113,6 +112,8 @@ that go on where they stopped when the program starts again.
 - `i publish` fails on ARM64 for a program with a method that has more than 256 places where it waits, because of a
   defect of Native AOT in .NET 11. .NET 12 has the fix, and a backport to .NET 11 is
   [requested](https://github.com/dotnet/runtime/issues/139825).
+- A function that waits in many places takes long to start: .NET 11 compiles one with 200 calls of `print` in 1.2 s, and
+  one with 400 in 8.2 s. A method of C# that waits 400 times takes 1.2 s as well, and one that waits 800 times 7.8 s.
 - A module whose definitions become a method of more than 1 MB of ARM64 code can get wrong floating-point constants with
   `i publish`: in a method of 2.3 MB, Native AOT of .NET 11 loaded them from an address in the code. No module of this
   repository comes near that size.
@@ -146,8 +147,8 @@ that go on where they stopped when the program starts again.
 - Each part of a body or of a file passes between a thread of .NET and one of i, which costs a transfer on one computer
   dearly: 1 GiB over the loopback takes about 1 s each way, and twice the processor time of calls that hold their
   threads. Go avoids this because its scheduler waits for the network itself.
-- `i run` checks and compiles the whole program each time: `i check examples/library` takes 1.1 s. A program of one line
-  takes 0.36 s, and 0.19 s with a compiler that is itself compiled ahead of time (ReadyToRun).
+- `i run` checks and compiles the whole program each time: `i check examples/library` takes 1.3 s. A program of one line
+  takes 0.43 s, and 0.22 s with a compiler that is itself compiled ahead of time (ReadyToRun).
 - A recursion that never ends is reported after 6 s, because .NET unwinds and lists the millions of calls that the stack
   of 256 MB holds.
 - A native executable is larger than it need be: 4.4 MB for one line of output, and 16 MB for `examples/library`, which
