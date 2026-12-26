@@ -178,7 +178,7 @@ an_answer_has_the_codes_of_the_protocol = () {
 		rpc.handle(find, (id) { raise(#Gone(id = id)) }),
 		rpc.publish(count, (until, send) { arrays.each(arrays.range(0, until), send) }),
 	)
-	testing.equal(answered(handlers, "\"method\": \"find\", \"params\": [4]"), "{\"error\":{\"code\":410,\"data\":{\"id\":4},\"message\":\"#Gone(id = 4)\"}}")
+	testing.equal(answered(handlers, "\"method\": \"find\", \"params\": [4]"), "{\"error\":{\"code\":410,\"data\":{\"$type\":\"Gone\",\"id\":4},\"message\":\"#Gone(id = 4)\"}}")
 	item = (number : String) { "data: {\"jsonrpc\":\"2.0\",\"method\":\"rpc.item\",\"params\":{\"id\":1,\"item\":" <> number <> "}}\n\n" }
 	testing.equal(answered(handlers, "\"method\": \"count\", \"params\": [2]"), item("0") <> item("1") <> "data: {\"result\":null}\n\n")
 	reserved = rpc.handle(rpc.query("rpc.find", schema.nothing, schema.int), (_) { 1 })

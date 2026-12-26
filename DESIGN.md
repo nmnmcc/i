@@ -64,6 +64,11 @@ change not knowing whether it was made. Streams of events and WebSockets never e
 at once, and their clients take them up again. Decided against: cancelling every request, and waiting for those that do
 not end.
 
+**An error of a procedure is always a case.** It has the member `$type`, as a case of a union has, also when it is the
+only one, so that a procedure that gets a second error does not change how the first is written. Errors of Effect have a
+tag, and problem details of RFC 9457 a type, for the same reason. Decided against: writing a single error as its data,
+which a second one would change, and tagging every nominal value, which most data does not need.
+
 **Waiting and computing have no syntax.** The compiler finds the functions that can wait. One that waits holds no thread,
 one that computes does not stop others, and a task ends with the scope that started it. A cancelled computation stops at
 the next call of a function that can call itself, and the loops of `std` check as well. Decided against: two kinds of

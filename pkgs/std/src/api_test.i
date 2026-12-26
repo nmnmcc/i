@@ -387,7 +387,7 @@ a_subscription_is_a_stream_of_events = () {
 	library(() {
 		response = http.get(base <> "/books/3/next")
 		testing.equal((response.status, http.header(response, "Content-Type")), (200, #Some("text/event-stream")))
-		expected = "data: {\"id\":3,\"title\":\"Emma\"}\n\nevent: failure\ndata: {\"error\":{\"id\":4},\"status\":404}\n\n"
+		expected = "data: {\"id\":3,\"title\":\"Emma\"}\n\nevent: failure\ndata: {\"error\":{\"$type\":\"NoSuchBook\",\"id\":4},\"status\":404}\n\n"
 		testing.equal(http.body_text(response), expected)
 		// The input is read before the stream begins.
 		testing.equal(http.get(base <> "/books/x/next").status, 400)

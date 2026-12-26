@@ -2,9 +2,7 @@
 	"components": {
 		"schemas": {
 			"Outside": {
-				"properties": {},
-				"required": [],
-				"type": "object"
+				"const": "Outside"
 			},
 			"Point": {
 				"properties": {

@@ -2,9 +2,7 @@
 	"components": {
 		"schemas": {
 			"Anonymous": {
-				"properties": {},
-				"required": [],
-				"type": "object"
+				"const": "Anonymous"
 			},
 			"Book": {
 				"properties": {
@@ -39,11 +37,17 @@
 			},
 			"NoSuchBook": {
 				"properties": {
+					"$type": {
+						"enum": [
+							"NoSuchBook"
+						]
+					},
 					"id": {
 						"type": "integer"
 					}
 				},
 				"required": [
+					"$type",
 					"id"
 				],
 				"type": "object"
@@ -182,25 +186,21 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"oneOf": [
-										{
-											"properties": {
-												"$type": {
-													"enum": [
-														"NoSuchBook"
-													]
-												},
-												"id": {
-													"type": "integer"
-												}
-											},
-											"required": [
-												"$type",
-												"id"
-											],
-											"type": "object"
+									"properties": {
+										"$type": {
+											"enum": [
+												"NoSuchBook"
+											]
+										},
+										"id": {
+											"type": "integer"
 										}
-									]
+									},
+									"required": [
+										"$type",
+										"id"
+									],
+									"type": "object"
 								}
 							}
 						},
@@ -210,25 +210,21 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"oneOf": [
-										{
-											"properties": {
-												"$type": {
-													"enum": [
-														"TitleTaken"
-													]
-												},
-												"title": {
-													"type": "string"
-												}
-											},
-											"required": [
-												"$type",
-												"title"
-											],
-											"type": "object"
+									"properties": {
+										"$type": {
+											"enum": [
+												"TitleTaken"
+											]
+										},
+										"title": {
+											"type": "string"
 										}
-									]
+									},
+									"required": [
+										"$type",
+										"title"
+									],
+									"type": "object"
 								}
 							}
 						},

@@ -368,6 +368,9 @@ add_book = rpc.mutation("add_book", @schema.of[(title = String)](), book)
 new_books = rpc.subscription("new_books", schema.nothing, book)
 ```
 
+An error of a nominal type is written with the member `$type`, or as its name if it has no members, as one case of several,
+so that a procedure that gets another error does not change how its clients read this one.
+
 One side makes a list of handlers. An answer or an error that the description does not have is a compile error, and so
 is a subscription that is handled like a query:
 

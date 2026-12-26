@@ -95,13 +95,14 @@ Kind = "query" | "mutation" | "subscription"
 )
 
 // The errors that a schema describes, with the status of each case by its name. Unless you say otherwise, a status is
-// 422: the request was understood, and refused.
+// 422: the request was understood, and refused. An error of a nominal type is always written as a case, with the member
+// '$type', so that a procedure can get further errors without changing how this one is written.
 errors = [E](
 	described : data.#Schema[E],
 	statuses  : Array[(String, Int)] = arrays.of(),
 	status    : Int = 422,
 ) -> #Errors[E] {
-	#Errors(schema = #Some(described), statuses = statuses, status = status)
+	#Errors(schema = #Some(data.as_case(described)), statuses = statuses, status = status)
 }
 
 // No errors, which is what a procedure has unless it names some.
@@ -182,10 +183,15 @@ by_status = [E](errors : #Errors[E]) -> Array[(Int, data.Shape)] {
 		data.plain(described.shape)
 		|> (data.#Union(cases)) {
 			status = (entry : (String, data.Shape)) -> Int { status_of(errors, entry.0) }
-			arrays.distinct(arrays.sort(arrays.map(cases, status)))
-			|> arrays.map((code : Int) -> (Int, data.Shape) {
-				(code, data.#Union(arrays.filter(cases, (entry : (String, data.Shape)) -> Bool { status(entry) == code })))
-			})
+			codes = arrays.distinct(arrays.sort(arrays.map(cases, status)))
+			// Errors that share a status keep what else their schema says of them, such as their name.
+			@if(
+				arrays.length(codes) == 1,
+				arrays.of((arrays.at(codes, 0), described.shape)),
+				arrays.map(codes, (code : Int) -> (Int, data.Shape) {
+					(code, data.#Union(arrays.filter(cases, (entry : (String, data.Shape)) -> Bool { status(entry) == code })))
+				}),
+			)
 		}
 		 & (_) { arrays.of((status_of(errors, data.shape_name(described.shape)), described.shape)) }
 	 }

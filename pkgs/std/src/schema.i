@@ -69,6 +69,7 @@
 	variant,
 	tagged,
 	union,
+	as_case,
 	validate,
 	decode,
 	parse,
@@ -654,6 +655,49 @@ union = [A](..variants : #Variant[A], write = write : (A) -> Json) -> #Schema[A]
 	)
 }
 
+// The schema of a value of a nominal type as one of several cases: what it writes has the member '$type', as a union of
+// it and others writes it, or is its name if it has no members. So a case can be added later without changing how this
+// one is written, which 'std/rpc' does with the errors of a procedure. It also reads what has no '$type'. Another schema,
+// such as one of cases already, is returned as it is.
+as_case = [A](schema : #Schema[A]) -> #Schema[A] {
+	name = shape_name(schema.shape)
+	is_record = plain(schema.shape) |> (#Object(_)) { #True() } & (_) { #False() }
+	@if(
+		name == "" || not(is_record),
+		schema,
+		#Schema(
+			shape = case_shape(schema.shape),
+			read = (document : Json) -> Result[A, Array[#Issue]] {
+				document
+				|> (given : String) { @if(given == name, schema.read(object()), failed("Expected " <> name <> ", but found " <> given <> ".")) }
+				 & (found : #Map[String, Json]) {
+					maps.get(found, "$type")
+					|> (#Some(other) ? other != name) { failed("Expected a member '$type' that is " <> name <> ".") }
+					 & (_) { schema.read(found) }
+				 }
+				 & (_) { schema.read(document) }
+			},
+			write = (value : A) -> Json {
+				schema.write(value)
+				|> (written : #Map[String, Json]) { @if(maps.is_empty(written), name, maps.insert(written, "$type", name)) }
+				 & (other) { other }
+			},
+		),
+	)
+}
+
+// The shape of a record as that of a union of one case, under the name that it has.
+case_shape = (shape : Shape) -> Shape {
+	shape
+	|> (#Noted(inner, note)) -> Shape { #Noted(case_shape(inner), note) }
+	 & (#Named(name, identity, inner)) -> Shape {
+		plain(inner)
+		|> (#Object(found)) -> Shape { #Named(name, identity <> "$type", #Union(arrays.of((name, #Object(found))))) }
+		 & (_) -> Shape { shape }
+	 }
+	 & (_) -> Shape { shape }
+}
+
 // ---- Using a schema ----
 
 // The value that the JSON describes, or everything that is wrong with it.
@@ -729,6 +773,7 @@ document = (shape : Shape, found : Found) -> (#Map[String, Json], Found) {
 		(body, more)
 	 }
 	 & (#Choice(values)) { (object(("enum", values)), found) }
+	 & (#Union(cases) ? arrays.length(cases) == 1) { case_schema(arrays.at(cases, 0).0, arrays.at(cases, 0).1, found) }
 	 & (#Union(cases)) {
 		(written, more) = arrays.fold(
 			cases,
