@@ -23,7 +23,8 @@ main = () {
   inferred and checked, so a test provides its own console, files, or clock. See [`std`](pkgs/std#effects).
 - **One primitive suspends a function.** Generators, scripts, and asynchronous code are libraries.
 - **The standard library has no privileges.** [`std`](pkgs/std) is i and C#, written as you would write them.
-- **Macros are functions** from syntax to syntax.
+- **`@` calls a function earlier**, while the program compiles: `small = @primes(1000)` is a constant. A macro is such a
+  function that takes and returns syntax.
 - **C#, F#, and HTML can be written inline**, after a divider line. See [`examples/interop`](examples/interop).
 - **Files are modules.** A project is an `i.toml` file and a `src` directory.
 - **Native executables.** `i publish` compiles a program with [Native AOT](src/I.Cli/README.md#native-executables)

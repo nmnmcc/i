@@ -1983,6 +1983,80 @@ main = () {
 one = () -> #Syntax { `1 }
 increment = (x : Int = @one()) { x + 1 }
 main = () { increment() == 2 |> (#True()) { () } & (#False()) { panic("default") } }
+== 7.1 ok A function is called while the program compiles
+square = (n : Int) -> Int { n * n }
+side = 12
+a = @square(side + 1)
+b = @square(n = 12)
+find = (n : Int) -> Option[Int] { n > 0 |> (#True()) { #Some(n) } & (#False()) { #None() } }
+c = @find(0) |> (#Some(n)) { n } & (#None()) { 1 }
+identity = [A](value : A) -> A { value }
+d = @identity("a")
+main = () { (a, b, c) == (169, 144, 1) |> (#True()) { () } & (#False()) { panic("early") } }
+//: a : Int
+//: c : Int
+//: d : "a"
+== 7.1 ok Every value of 'Data' can be the result
+#Point = (x = Int, y = Int)
+identity = [A](value : A) -> A { value }
+values = @identity((
+	#Point(x = 1, y = -2),
+	arrays.of("a\u{D800}", "\n"),
+	-9223372036854775808,
+	-math.infinity,
+	maps.of(a = #Some(1.5)),
+	encoding.to_utf8("a"),
+	label = (#True(), ()),
+))
+main = () {
+	values == identity((
+		#Point(x = 1, y = -2),
+		arrays.of("a\u{D800}", "\n"),
+		-9223372036854775808,
+		-math.infinity,
+		maps.of(a = #Some(1.5)),
+		encoding.to_utf8("a"),
+		label = (#True(), ()),
+	)) && show(@identity(math.nan)) == "math.nan" |> (#True()) { () } & (#False()) { panic("data") }
+}
+== 7.1 ok A macro takes values and syntax
+repeated = (times : Int, e : #Syntax) -> #Syntax { syntax.set(arrays.map(arrays.range(0, times), (_ : Int) { e })) }
+limit = 1
+f = (x : Int) { @repeated(limit + 2, x) }
+main = () { f(7) == (7, 7, 7) |> (#True()) { () } & (#False()) { panic("mixed") } }
+//: f : (x : Int) -> (Int, Int, Int)
+== 7.1 ok A function of another module is called while the program compiles
+//module app/main
+(
+	app/shapes,
+)
+origin = @shapes.moved(shapes.start, 2)
+main = () { shapes.moved(shapes.start, 2) == origin |> (#True()) { () } & (#False()) { panic("module") } }
+//module app/shapes
+(
+	#Point,
+	moved,
+	start,
+)
+#Point = (x = Int)
+start = #Point(x = 1)
+moved = (point : #Point, by : Int) { #Point(x = point.x + by) }
+== 7.1 err An argument uses a name that has no value yet
+square = (n : Int) -> Int { n * n }
+f = (side : Int) { @square(side + 1) }
+== 7.1 err A name of a function hides the one of the top level
+square = (n : Int) -> Int { n * n }
+side = 1
+f = (side : Int) { @square(side) }
+== 7.1 err=4.5 An argument that is evaluated has the wrong type
+square = (n : Int) -> Int { n * n }
+a = @square("a")
+== 7.1 err The result is a function
+adder = (n : Int) { (m : Int) { n + m } }
+f = @adder(1)
+== 7.1 err The function panics while the program compiles
+half = (n : Int) -> Int { n % 2 |> (0) { n / 2 } & (_) { panic("odd") } }
+a = @half(3)
 == 7.1 err A macro argument cannot be spread
 first = (a : #Syntax) { a }
 main = () { @first(..(1, 2)) }

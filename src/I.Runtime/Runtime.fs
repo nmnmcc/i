@@ -1508,6 +1508,9 @@ type NeedAttribute() =
 
 /// Converts arrays between i and .NET. Arrays are copied, because i values cannot change.
 type Conversions =
+    /// The bytes that a text has one character for each of. The compiler writes bytes as a constant in this way [7.1].
+    static member BytesOfText(text: string) : byte[] = Array.init text.Length (fun i -> byte text[i])
+
     static member ToClr(value: obj, target: Type) : obj =
         if target = typeof<obj> then value
         else

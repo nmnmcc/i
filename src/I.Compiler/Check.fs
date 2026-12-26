@@ -1880,20 +1880,17 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
     /// Checks the statements of a module, and adds what they define to a scope. 'require' takes what each of them needs.
     member x.Define(statements: Stmt list, env: Env, require: Need -> Pos -> unit) : unit =
         x.Statements(statements, env, require)
-        let own = HashSet<Def>()
-        for statement in statements do
-            match statement with
-            | TypeDef _ -> own.Add facts.TypeDefs[statement] |> ignore
-            | _ -> ()
         for statement in statements do
             match statement with
             | Let(p, pattern, _) ->
                 for name in Ast.patNames pattern do
-                    if Modules.display name = Modules.sourceFunction then x.Source(statement, name, p, own, env)
+                    if Modules.display name = Modules.sourceFunction then x.Source(statement, name, p, env)
             | _ -> ()
 
     /// Notes the nominal types whose source a function says [5.8].
-    member private x.Source(statement: Stmt, name: string, pos: Pos, own: HashSet<Def>, env: Env) : unit =
+    member private x.Source(statement: Stmt, name: string, pos: Pos, env: Env) : unit =
+        /// The types of the module. Those that a function defines have no name here.
+        let own = HashSet<Def>(seq { for pair in facts.TypeDefs do if (Ast.stmtPos pair.Key).File = pos.File then yield pair.Value })
         let refuse () =
             faults.Report(
                 "5.8", pos,

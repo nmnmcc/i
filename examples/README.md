@@ -14,7 +14,7 @@ Read them in this order to learn the language:
 | [`tour`](tour) | data, functions, recursion, services, failures, and arrays |
 | [`packages`](packages) | a program of several packages |
 | [`coroutines`](coroutines) | a function that pauses and is resumed |
-| [`macros`](macros) | functions from syntax to syntax that run at compile time |
+| [`macros`](macros) | functions that run at compile time, on syntax and on values |
 | [`interop`](interop) | regions of C#, F#, and HTML |
 
 Then some programs of a few hundred lines:

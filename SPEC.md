@@ -1114,15 +1114,28 @@ so it SHOULD rethrow the exceptions that it does not handle.
 ### 7.1.  Invocation
 
 `@name(e, ...)` calls the function `name`, which MUST be defined at the top level, while the program compiles.
-`@m.name(e, ...)` calls the function that the module `m` exports with that name [3.14]. Each
-argument is passed as its syntax, not its value, and the result is syntax that replaces the invocation. The result
-is expanded again. Expansion precedes type checking; a macro cannot observe types. Arguments are given by position
-or by name, as in a call [4.16], so a macro can have parameters with default values. An argument MUST NOT be
-spread, because the number of arguments is fixed when the program is compiled.
+`@m.name(e, ...)` calls the function that the module `m` exports with that name [3.14]. The function is an ordinary one:
+`@` says only when it is called. What it takes and returns can be a value or syntax:
 
-The macro and the definitions that it uses are compiled first. A macro MUST NOT depend on a definition that invokes
-it. The type of the macro MUST accept `#Syntax` arguments and return `#Syntax`, without needs. A macro that
-terminates abnormally is an error. An implementation MAY limit the depth of expansion.
+- A parameter of type `#Syntax` receives the syntax of its argument. A function that has one is also called a **macro**.
+- Any other parameter receives the value of its argument, which is evaluated while the program compiles as well. The
+  argument MUST NOT use a name that a function or a block binds, because the name has no value yet.
+- A result of type `#Syntax` replaces the invocation. It is expanded again.
+- Any other result MUST be in `Data`. The invocation then has the value of the result, and the type that the call has
+  without `@`.
+
+```
+primes = (below : Int) -> Array[Int] { arrays.filter(arrays.range(2, below), is_prime) }
+small = @primes(1000)
+```
+
+Expansion precedes type checking; a macro cannot observe types. Arguments are given by position or by name, as in a call
+[4.16], so a macro can have parameters with default values. An argument MUST NOT be spread, because the number of
+arguments is fixed when the program is compiled.
+
+The function, and the definitions that it and the evaluated arguments use, are compiled first. They MUST NOT depend on
+the definition that contains the invocation. The function MUST NOT need a service. A call that terminates abnormally is
+an error. An implementation MAY limit the depth of expansion.
 
 ### 7.2.  Syntax and Templates
 

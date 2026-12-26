@@ -112,6 +112,16 @@ module private Member =
 
 let private op name = Member.method' typeof<Operations> name
 
+/// The number of the constructor '#Syntax' [7.2].
+[<Literal>]
+let SyntaxNumber = 3
+
+/// The number of a constructor in the shapes of its values. Those of 'wellKnown' are the same in every program.
+let numberOf (wellKnown: IReadOnlyDictionary<Def, int>) (d: Def) : int =
+    match wellKnown.TryGetValue d with
+    | true, number -> number
+    | _ -> d.Id + 100
+
 /// What the method of an i function returns. Its body returns the value itself.
 let private task = typeof<Task<obj>>
 
@@ -240,13 +250,7 @@ type private Emitter
         globals <- globals + 1
         globalsType.DefineField($"{Modules.display name}~{globals}", typeof<obj>, FieldAttributes.Public ||| FieldAttributes.Static)
 
-    let constructorId (d: Def option) =
-        match d with
-        | None -> 0
-        | Some d ->
-            match wellKnown.TryGetValue d with
-            | true, id -> id
-            | _ -> d.Id + 100
+    let constructorId (d: Def option) = d |> Option.map (numberOf wellKnown) |> Option.defaultValue 0
 
     let shape (d: Def option) (keys: Key list) : FieldBuilder =
         let positions = keys |> List.filter (function KPos _ -> true | _ -> false) |> List.length

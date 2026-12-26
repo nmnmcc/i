@@ -146,20 +146,19 @@
 
 // '@orm.table(name, columns)' is a table of these columns, each with its schema: the table as 'all', a column with the
 // same name as each, and 'aliased'. With 'key', it has one column more, of integers that the database numbers.
-table = (name : #Syntax, columns : #Syntax, key : #Syntax = `"") -> #Syntax {
+table = (name : #Syntax, columns : #Syntax, key : String = "") -> #Syntax {
 	members = named_fields(columns, "@orm.table", "(title = schema.string)")
-	numbered = key.1
 	@if(
-		key.0 == "String" && numbered != "all" && numbered != "aliased"
-			&& not(arrays.exists(members, (member : (String, #Syntax)) -> Bool { member.0 == numbered })),
+		key == "all" || key == "aliased"
+			|| arrays.exists(members, (member : (String, #Syntax)) -> Bool { member.0 == key }),
+		panic("@orm.table: 'key' is the name of a further column, so it cannot be '" <> key <> "'."),
 		(),
-		panic("@orm.table: 'key' is the name of a further column, as text."),
 	)
-	keyed = @if(numbered == "", members, arrays.append(arrays.of((numbered, `{ data.int })), members))
+	keyed = @if(key == "", members, arrays.append(arrays.of((key, `{ data.int })), members))
 	under(name, keyed, (known_as : #Syntax) -> #Syntax {
 		row = data.of(syntax.labeled(keyed))
 		new = data.of(syntax.labeled(members))
-		syntax.call(`define, arrays.of(known_as, name, syntax.text(numbered), row, new))
+		syntax.call(`define, arrays.of(known_as, name, syntax.text(key), row, new))
 	})
 }
 

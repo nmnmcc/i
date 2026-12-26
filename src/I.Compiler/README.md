@@ -328,7 +328,8 @@ long with the notes as without them, 2.4 s.
 
 ## 5. Macros
 
-A macro is an ordinary i function from syntax to syntax. There is no macro language.
+`@f(x)` calls an ordinary function while the program compiles. A parameter of type `#Syntax` receives the syntax of its
+argument, and a function that has one is a macro. There is no macro language.
 
 ```i
 unless = (condition : #Syntax, body : #Syntax) {
@@ -345,6 +346,13 @@ Three steps make this work.
    `~x` left as the expression `x`. After this step no later stage knows that templates existed.
 3. **Expansion is compilation.** To run `@unless(...)`, the compiler gathers the definitions that `unless` uses,
    compiles them with the pipeline you have just read, loads the assembly, and calls the function.
+
+The checked type of the function says what each parameter receives. An argument whose value it receives becomes a part of
+the call that is compiled, with the definitions that the argument uses. Literals are passed when the call runs instead, so
+that all calls such as `@orm.table("book", ...)` share one assembly. A result that is not syntax is written into the
+program as an expression, with the type that the call would have at run time: `written` turns a value of `Data` into
+syntax, as `encode` does for a part of the tree. Compiling a small function takes 2 to 3 ms, and one that uses 110
+definitions of `std` 25 ms, on an M5 Pro.
 
 **Hygiene.** A name that a template binds gets a suffix containing `#`, which no source program can write, and a
 fresh number in every expansion. So a macro's `value` can never capture yours.

@@ -786,6 +786,54 @@ type Algebra(holds: string -> Ty -> bool) =
 
     member x.Show(t: Ty) : string = x.ShowIn(t, true)
 
+    /// The type 'Name[arguments]' for the values of a constructor, if the arguments can be recovered.
+    member private x.Named(d: Def, t: Ty) : Ty option =
+        let bounds = Bounds(x, d.Params, Set.empty)
+        let own = applied d
+        bounds.Flow(t, bounds.InstantiateType (x.Members own).Head)
+        try
+            let named = x.Subst (bounds.All()) (bounds.InstantiateType own)
+            if x.Same(named, t) then Some named else None
+        with CompileError _ -> None
+
+    /// The syntax of a type of data, or none if no source can write it.
+    member x.Written(t: Ty, pos: Pos) : TypeX option =
+        let rec go (t: Ty) : TypeX =
+            let others (positions: Ty) (labels: Ty) =
+                { Any = false
+                  Positions = (if positions = never then None else Some(go positions))
+                  Labels = (if labels = never then None else Some(go labels)) }
+            let node =
+                match t with
+                | Top -> TName("Any", [])
+                | Data -> TName("Data", [])
+                | Atom name -> TName(name, [])
+                | Foreign name -> TForeign name
+                | Constant l -> TLiteral l
+                | ArrayOf element -> TName("Array", [ go element ])
+                | App(d, arguments) -> TName(d.Name, List.map go arguments)
+                | Union [] -> TName("Never", [])
+                | Union members -> TOr(List.map go members)
+                | Where(inside, outside) ->
+                    let both = List.map go inside |> List.reduce (fun a b -> TypeX(pos, TBoth(a, b)))
+                    let (TypeX(_, node)) = outside |> List.fold (fun a b -> TypeX(pos, TWithout(a, go b))) both
+                    node
+                | Con(None, keys, parts) -> TSet(List.zip keys (List.map go parts), Others.none)
+                | Open(keys, parts, positions, labels, []) -> TSet(List.zip keys (List.map go parts), others positions labels)
+                | Con(Some d, _, _) ->
+                    match x.Named(d, t) with
+                    | Some(App _ as named) ->
+                        let (TypeX(_, node)) = go named
+                        node
+                    | _ -> raise (System.NotSupportedException())
+                | Open _
+                | FunctionType _
+                | TVar _
+                | Row _ -> raise (System.NotSupportedException())
+            TypeX(pos, node)
+        try Some(go t)
+        with :? System.NotSupportedException -> None
+
     member private x.ShowIn(t: Ty, top: bool) : string =
         let element key (text: string) =
             match key with
@@ -837,18 +885,8 @@ type Algebra(holds: string -> Ty -> bool) =
             match d with
             | None -> $"({body})"
             | Some d ->
-                // Write the constructor type as `Name(arguments)` when the arguments can be recovered.
-                let bounds = Bounds(x, d.Params, Set.empty)
-                let own = applied d
-                let shape = (x.Members own).Head
-                bounds.Flow(t, bounds.InstantiateType shape)
-                let named =
-                    try
-                        let r = x.Subst (bounds.All()) (bounds.InstantiateType own)
-                        if x.Same(r, t) then Some(x.Show r) else None
-                    with CompileError _ -> None
-                match named with
-                | Some s -> s
+                match x.Named(d, t) with
+                | Some named -> x.Show named
                 | None -> d.Name + "{" + body + "}"
         | FunctionType(parameters, arrows) ->
             let arrow a =

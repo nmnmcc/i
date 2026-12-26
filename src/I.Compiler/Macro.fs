@@ -205,13 +205,14 @@ let rec private build (lower: Expr -> Expr) (pos: Pos) (s: Syntax) : Expr =
 
 // ---- a walk over the tree ----
 
-/// Rebuilds a tree. 'f' replaces an expression, or returns None to visit its parts.
-let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
-    match f e with
+/// Rebuilds a tree. 'f' replaces an expression, or returns None to visit its parts. 'scope' has the names that functions
+/// and blocks around the expression bind.
+let rec private map (f: Set<string> -> Expr -> Expr option) (scope: Set<string>) (e: Expr) : Expr =
+    match f scope e with
     | Some replacement -> replacement
     | None ->
         let (Expr(p, node)) = e
-        let go = map f
+        let go = map f scope
         let node =
             match node with
             | Lit _
@@ -230,8 +231,20 @@ let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
             | Fn(names, branches) ->
                 Fn(names,
                    [ for b in branches ->
-                       { b with Pat = mapPattern f b.Pat; Guard = Option.map go b.Guard; Body = go b.Body } ])
-            | Block(statements, last) -> Block(List.map (mapStmt f) statements, go last)
+                       let scope = Set.union scope (set (Ast.patNames b.Pat @ List.map fst b.Services))
+                       { b with
+                           Pat = mapPattern f scope b.Pat
+                           Guard = Option.map (map f scope) b.Guard
+                           Body = map f scope b.Body } ])
+            | Block(statements, last) ->
+                let bound =
+                    [ for statement in statements do
+                          match statement with
+                          | Let(_, pattern, _) -> yield! Ast.patNames pattern
+                          | TypeDef(_, name, _, _) -> yield name
+                          | Do _ -> () ]
+                let scope = Set.union scope (set bound)
+                Block(List.map (mapStmt f scope) statements, map f scope last)
             | Quote a -> Quote(go a)
             | Unquote a -> Unquote(go a)
             | Macro(n, items) ->
@@ -243,34 +256,33 @@ let rec private map (f: Expr -> Expr option) (e: Expr) : Expr =
                         | Spread x -> Spread(go x)))
         Expr(p, node)
 
-and private mapStmt f s =
+and private mapStmt f scope s =
     match s with
     | TypeDef _ -> s
-    | Let(p, pattern, e) -> Let(p, mapPattern f pattern, map f e)
-    | Do(p, e) -> Do(p, map f e)
+    | Let(p, pattern, e) -> Let(p, mapPattern f scope pattern, map f scope e)
+    | Do(p, e) -> Do(p, map f scope e)
 
-and private mapPattern f (Pattern(at, node) as p) =
+and private mapPattern f scope (Pattern(at, node) as p) =
+    let go = mapPattern f scope
     match node with
-    | PInsert x -> Pattern(at, PInsert(map f x))
-    | PCon(name, q) -> Pattern(at, PCon(name, mapPattern f q))
-    | PDefault(q, value) -> Pattern(at, PDefault(mapPattern f q, map f value))
-    | PSet(subs, others) -> Pattern(at, PSet([ for k, q in subs -> k, mapPattern f q ], Others.map (mapPattern f) others))
+    | PInsert x -> Pattern(at, PInsert(map f scope x))
+    | PCon(name, q) -> Pattern(at, PCon(name, go q))
+    | PDefault(q, value) -> Pattern(at, PDefault(go q, map f scope value))
+    | PSet(subs, others) -> Pattern(at, PSet([ for k, q in subs -> k, go q ], Others.map go others))
     | _ -> p
 
 /// Replaces each template with the expression that constructs its syntax.
-let rec private lowerQuotes (e: Expr) : Expr =
-    e
-    |> map (fun (Expr(p, node)) ->
-        match node with
-        | Quote template ->
-            let syntax = encode (box template) typeof<Expr>
-            let names = HashSet<string>(bound syntax)
-            Some(build lowerQuotes p (rename names syntax))
-        | _ -> None)
+let rec private lowerQuotes (_: Set<string>) (Expr(p, node)) : Expr option =
+    match node with
+    | Quote template ->
+        let syntax = encode (box template) typeof<Expr>
+        let names = HashSet<string>(bound syntax)
+        Some(build (map lowerQuotes Set.empty) p (rename names syntax))
+    | _ -> None
 
 // ---- expansion [7.1] ----
 
-let private syntaxShape = I.Runtime.Shape.Get(3, "#Syntax", 3, "")
+let private syntaxShape = I.Runtime.Shape.Get(Emit.SyntaxNumber, "#Syntax", 3, "")
 
 let rec private toValue (places: Places) (s: Syntax) : obj =
     match s with
@@ -311,21 +323,68 @@ let rec private validate (pos: Pos) (e: Expr) =
     | _ -> ()
     List.iter (validate pos) (Ast.children e)
 
-/// Compiles the definitions that a macro needs, followed by the given expression, whose value the program returns.
-type Evaluate = Stmt list -> Expr -> Assembly
+/// The expression that has a value of 'Data' [7.1]. 'constructor' tells the name of a constructor by its number.
+let rec private written (pos: Pos) (constructor: int -> string) (value: obj) : Expr =
+    let at (node: Node) = Expr(pos, node)
+    let go = written pos constructor
+    match value with
+    | :? int64 as n -> at (Lit(LInt n))
+    // No literal is this value, which does not equal itself.
+    | :? double as d when Double.IsNaN d ->
+        at (Call(at (Var "/"), at (Node.Set [ Elem(at (Lit(LFloat 0.0))); Elem(at (Lit(LFloat 0.0))) ])))
+    | :? double as d -> at (Lit(LFloat d))
+    | :? string as text -> at (Lit(LStr text))
+    | :? (obj[]) as items -> at (Call(at (Var "%array"), at (Node.Set [ for item in items -> Elem(go item) ])))
+    | :? I.Runtime.SetValue as data ->
+        let shape = data.Shape
+        let items =
+            [ for i in 0 .. shape.Count - 1 ->
+                  let part = go data.Fields[i]
+                  if i < shape.Positions then Elem part else Field(shape.Labels[i - shape.Positions], part) ]
+        if shape.ConstructorId = 0 then at (Node.Set items)
+        else at (Call(at (Var(constructor shape.ConstructorId)), at (Node.Set items)))
+    | :? I.Runtime.Bytes as bytes ->
+        // One character for each byte, because an assembly can hold a long text as one constant.
+        let text = String(Array.map char (bytes.Memory.ToArray()))
+        let read = nonNull (typeof<I.Runtime.Conversions>.GetMethod "BytesOfText")
+        at (Call(at (External read), at (Node.Set [ Elem(at (Lit(LStr text))) ])))
+    | _ -> invalidArg "value" "The value is not data."
+
+/// What the function of an invocation makes of an argument [7.1].
+type Receives =
+    /// The parameter has the type '#Syntax'.
+    | Itself
+    /// The parameter takes the value. The function tells whether it takes every value of 'Int', 'Float', or 'String'.
+    | Its of (string -> bool)
+
+/// A call that the compiler has compiled, as a program whose value is a function that makes it.
+type Compiled =
+    { Program: Assembly
+      /// The type of the result, or none if the result is syntax.
+      Result: TypeX option
+      /// The name of a constructor by its number, if the top level of a module defines it.
+      Constructor: int -> string option }
+
+/// Compiles a call of a function that is defined at the top level. The arguments are the definitions that the function needs,
+/// the name of the function, the place of the call, and what tells the other definitions and the call, given what the
+/// parameters receive.
+type Compile = Stmt list -> string -> Pos -> ((Key -> Receives) -> Stmt list * Expr) -> Compiled
 
 /// Expands the templates and the macro invocations of a module. 'imported' has the expanders of all modules on which the
 /// module depends, in the order in which these are evaluated.
-type Expander(faults: Faults, evaluate: Evaluate, imported: Expander list, statements: Stmt list) =
-    let statements = statements |> List.map (mapStmt (fun e -> Some(lowerQuotes e)))
+type Expander(faults: Faults, compile: Compile, imported: Expander list, statements: Stmt list) =
+    let statements = statements |> List.map (mapStmt lowerQuotes Set.empty)
     let definitions = Dictionary<string, Stmt>()
     do
         for s in statements do
             match s with
             | Let(_, p, _) -> for n in Ast.patNames p do definitions[n] <- s
             | _ -> ()
-    // A macro is compiled once for each way that its arguments are given: how many by position, and which by name.
-    let macros = Dictionary<struct (string * int * string), I.Runtime.Function>()
+    /// What the parameters of a function receive, for each way that its arguments are given: how many by position, and which
+    /// by name.
+    let receives = Dictionary<struct (string * int * string), Receives list>()
+    /// The calls that take their arguments when they run. The last text says which of them are literals of which type.
+    let calls = Dictionary<struct (string * int * string * string), I.Runtime.Function * Compiled>()
     let expanded = Dictionary<Stmt, Stmt>(HashIdentity.Reference)
     let expanding = HashSet<Stmt>(HashIdentity.Reference)
     let mutable serial = 0
@@ -344,13 +403,13 @@ type Expander(faults: Faults, evaluate: Evaluate, imported: Expander list, state
             if not (expanding.Add s) then
                 fail "7.1" (Ast.stmtPos s) "A macro cannot depend on a definition that uses that macro."
             try
-                let result = mapStmt x.Replace s
+                let result = mapStmt x.Replace Set.empty s
                 expanded[s] <- result
                 result
             finally
                 expanding.Remove s |> ignore
 
-    member private x.Replace(Expr(p, node)) : Expr option =
+    member private x.Replace (scope: Set<string>) (Expr(p, node)) : Expr option =
         match node with
         | Macro(Broken, _) -> Some(Expr(p, Var Broken))
         | Macro(name, arguments) ->
@@ -358,15 +417,15 @@ type Expander(faults: Faults, evaluate: Evaluate, imported: Expander list, state
             let otherwise () =
                 depth <- outer
                 Expr(p, Var Broken)
-            Some(faults.Attempt(otherwise, fun () -> x.Invoke(p, name, arguments)))
+            Some(faults.Attempt(otherwise, fun () -> x.Invoke(scope, p, name, arguments)))
         | _ -> None
 
-    /// Returns the definitions that a name needs, in the order in which they are evaluated, with their macros expanded.
+    /// Returns the definitions that names need, in the order in which they are evaluated, with their macros expanded.
     /// Types are always among them, because they cost little. What needs a definition with an error does not run.
-    member private x.Needed(name: string, pos: Pos) : Stmt list =
+    member private x.Needed(names: string list, pos: Pos) : Stmt list =
         let expanders = imported @ [ x ]
         let needed = HashSet<Stmt>(HashIdentity.Reference)
-        let pending = Stack<string>([ name ])
+        let pending = Stack<string>(names)
         while pending.Count > 0 do
             let name = pending.Pop()
             if name = Broken then giveUp pos
@@ -398,42 +457,84 @@ type Expander(faults: Faults, evaluate: Evaluate, imported: Expander list, state
                 | _ -> ()
         }
 
-    /// 'labels' are the names of the arguments that are given by name, in the order in which a set keeps them.
-    member private x.Load(name: string, positions: int, labels: string list, pos: Pos) : I.Runtime.Function =
-        let shape = struct (name, positions, String.concat "\n" labels)
-        match macros.TryGetValue shape with
-        | true, f -> f
-        | _ ->
-            // (p0 : Syntax, label = p1 : Syntax) -> Syntax { name(p0, label = p1) }, so that the type checker checks
-            // the macro and its arguments.
-            let syntax = TypeX(pos, TName("#Syntax", []))
-            let keys = [ for i in 0 .. positions - 1 -> KPos i ] @ [ for label in labels -> KLab label ]
-            let parameters = [ for i in 0 .. keys.Length - 1 -> $"p#{i}" ]
-            let pattern =
-                let elements = [ for key, n in List.zip keys parameters -> key, Pattern(pos, PAnn(Some n, syntax)) ]
-                Pattern(pos, PSet(elements, Others.none))
-            let arguments =
-                Expr(pos, Set [ for key, n in List.zip keys parameters ->
-                                    match key with
-                                    | KPos _ -> Elem(Expr(pos, Var n))
-                                    | KLab label -> Field(label, Expr(pos, Var n)) ])
-            let body = Expr(pos, Call(Expr(pos, Var name), arguments))
-            let branch =
-                { BPos = pos; Pat = pattern; Guard = None; Services = []; Result = Some syntax; Body = Expr(pos, Block([], body)) }
-            let assembly = evaluate (x.Needed(name, pos)) (Expr(pos, Fn([], [ branch ])))
-            let program = nonNull (assembly.GetType "$Program")
-            let run = nonNull (program.GetMethod "Run")
+    /// The argument of an invocation, to be evaluated while the program compiles.
+    member private x.Early(name: string, scope: Set<string>, argument: Expr) : Expr =
+        let expression = map x.Replace scope argument
+        for used in Ast.free expression do
+            if scope.Contains used then
+                fail "7.1" (Ast.exprPos argument)
+                    ($"The argument of '@{name}' is evaluated while the program compiles, when '{used}' has no value yet. "
+                     + "Only a parameter of type '#Syntax' takes an argument as it is written.")
+        expression
+
+    /// Compiles a call of a function of the module. 'caller' has the invocation, whose arguments by name are the last ones, with
+    /// their 'labels' in the order in which a set keeps them. Returns the type of each argument that the call takes when it
+    /// runs. One without a type is a part of the call.
+    member private x.Load
+        (caller: Expander, scope: Set<string>, pos: Pos, name: string, labels: string list, arguments: Expr list)
+        : string option list * I.Runtime.Function * Compiled =
+        let positions = arguments.Length - labels.Length
+        let keys = [ for i in 0 .. positions - 1 -> KPos i ] @ [ for label in labels -> KLab label ]
+        let labels = String.concat "\n" labels
+        let typesOf (receives: Receives list) =
+            [ for receives, Expr(_, node) in List.zip receives arguments ->
+                  match receives, node with
+                  | Itself, _ -> Some "#Syntax"
+                  | Its takes, Lit l ->
+                      let name = match l with LInt _ -> "Int" | LFloat _ -> "Float" | LStr _ -> "String"
+                      if takes name then Some name else None
+                  | _ -> None ]
+        let variant (types: string option list) =
+            struct (name, positions, labels, types |> List.map (Option.defaultValue "") |> String.concat ",")
+        let known =
+            match receives.TryGetValue(struct (name, positions, labels)) with
+            | true, found ->
+                let types = typesOf found
+                match calls.TryGetValue(variant types) with
+                | true, (f, compiled) -> Some(types, f, compiled)
+                | _ -> None
+            | _ -> None
+        match known with
+        | Some known -> known
+        | None ->
+            let needed = x.Needed([ name ], pos)
+            let mutable types = []
+            // (p0 : #Syntax, p1 : Int) { name(p0, side + 1, label = p1) }, so that the type checker checks the function and
+            // its arguments.
+            let call (receivesAt: Key -> Receives) =
+                let found = List.map receivesAt keys
+                receives[struct (name, positions, labels)] <- found
+                types <- typesOf found
+                let parameters = [ for i, t in List.indexed types do match t with Some t -> yield $"p#{i}", TypeX(pos, TName(t, [])) | None -> () ]
+                let early = [ for t, argument in List.zip types arguments -> if t.IsSome then None else Some(caller.Early(name, scope, argument)) ]
+                let given =
+                    [ for i, (key, early) in List.indexed (List.zip keys early) ->
+                          let value = early |> Option.defaultWith (fun () -> Expr(pos, Var $"p#{i}"))
+                          match key with
+                          | KPos _ -> Elem value
+                          | KLab label -> Field(label, value) ]
+                let branch =
+                    { BPos = pos
+                      Pat = Pattern(pos, PSet([ for i, (n, t) in List.indexed parameters -> KPos i, Pattern(pos, PAnn(Some n, t)) ], Others.none))
+                      Guard = None
+                      Services = []
+                      Result = None
+                      Body = Expr(pos, Block([], Expr(pos, Call(Expr(pos, Var name), Expr(pos, Node.Set given))))) }
+                let used = early |> List.collect (Option.toList >> List.collect (Ast.free >> List.ofSeq))
+                (if used.IsEmpty then needed else caller.Needed(name :: used, pos)), Expr(pos, Fn([], [ branch ]))
+            let compiled = compile needed name pos call
+            let run = nonNull ((nonNull (compiled.Program.GetType "$Program")).GetMethod "Run")
             let f =
                 I.Runtime.Scheduler.Complete(fun () -> nonNull (run.Invoke(null, null)) :?> Threading.Tasks.Task<obj>)
                 :?> I.Runtime.Function
-            macros[shape] <- f
-            f
+            if List.forall Option.isSome types then calls[variant types] <- (f, compiled)
+            types, f, compiled
 
-    member private x.Invoke(pos: Pos, name: string, items: Item list) : Expr =
+    member private x.Invoke(scope: Set<string>, pos: Pos, name: string, items: Item list) : Expr =
         let owner =
             match x :: imported |> List.tryFind (fun e -> e.Defines name) with
             | Some owner -> owner
-            | None -> fail "7.1" pos $"The macro '{name}' is not defined at the top level."
+            | None -> fail "7.1" pos $"The function '{name}' is not defined at the top level."
         depth <- depth + 1
         if depth > 200 then fail "7.1" pos $"The expansion of '@{name}' does not terminate."
         let positions = [ for item in items do
@@ -448,21 +549,38 @@ type Expander(faults: Faults, evaluate: Evaluate, imported: Expander list, state
             |> List.sortWith (fun (a, _) (b, _) -> String.CompareOrdinal(a, b))
         let labels = List.map fst named
         if List.distinct labels <> labels then fail "7.1" pos $"An argument of '@{name}' is given twice."
-        let f = owner.Load(name, positions.Length, labels, pos)
+        let arguments = positions @ List.map snd named
+        let types, f, compiled = owner.Load(x, scope, pos, name, labels, arguments)
         let places = Places(HashIdentity.Reference)
         let values =
-            [| for a in positions @ List.map snd named -> toValue places (encode (box a) typeof<Expr>) |]
-        let shape = I.Runtime.Shape.Get(0, "", positions.Length, String.concat "\n" labels)
+            [| for t, (Expr(_, node) as argument) in List.zip types arguments do
+                   match t, node with
+                   | None, _ -> ()
+                   | Some "Int", Lit(LInt n) -> yield box n
+                   | Some "Float", Lit(LFloat f) -> yield box f
+                   | Some "String", Lit(LStr text) -> yield box text
+                   | _ -> yield toValue places (encode (box argument) typeof<Expr>) |]
         let result =
             try
-                let argument = I.Runtime.SetValue(shape, values)
+                let argument = I.Runtime.SetValue(I.Runtime.Shape.Get(0, "", values.Length, ""), values)
                 I.Runtime.Scheduler.Complete(fun () -> f.Invoke(argument, null))
-            with e -> fail "7.1" pos $"The macro '{name}' failed: {e.Message}"
+            with e -> fail "7.1" pos $"'{name}' failed while the program compiled: {e.Message}"
         serial <- serial + 1
         let expression =
-            try decode pos typeof<Expr> (ofValue places serial result) :?> Expr
-            with Malformed -> fail "7.1" pos $"The macro '{name}' returned syntax that is not a valid expression."
-        validate pos expression
-        let final = map x.Replace expression
+            match compiled.Result with
+            | None ->
+                let expression =
+                    try decode pos typeof<Expr> (ofValue places serial result) :?> Expr
+                    with Malformed -> fail "7.1" pos $"'{name}' returned syntax that is not a valid expression."
+                validate pos expression
+                map x.Replace scope expression
+            | Some t ->
+                let constructor id =
+                    match compiled.Constructor id with
+                    | Some name -> name
+                    | None -> fail "7.1" pos $"The result of '@{name}' has a value of a type that only a function knows."
+                // The value has the type that the call would have [7.1].
+                let name = $"result#{serial}"
+                Expr(pos, Block([ Let(pos, Pattern(pos, PAnn(Some name, t)), written pos constructor result) ], Expr(pos, Var name)))
         depth <- depth - 1
-        final
+        expression

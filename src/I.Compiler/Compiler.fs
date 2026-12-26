@@ -199,7 +199,7 @@ let private foundationOf (outer: Stmt list list) : Foundation =
         dict [ for statement in prelude do
                    match statement with
                    | TypeDef(_, ("#True" | "#False" | "#Syntax" as n), _, _) ->
-                       yield facts.TypeDefs[statement], (match n with "#True" -> 1 | "#False" -> 2 | _ -> 3)
+                       yield facts.TypeDefs[statement], (match n with "#True" -> 1 | "#False" -> 2 | _ -> Emit.SyntaxNumber)
                    | _ -> () ]
     { Algebra = algebra
       Facts = facts
@@ -753,29 +753,72 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
           Tests = tests
           Root = root }
 
-    /// Compiles a macro with the definitions that it needs, apart from the program that uses it.
-    let evaluate (needed: Stmt list) (value: Expr) : Reflection.Assembly =
-        let place = Ast.exprPos value
+    /// Compiles a call that '@' makes, with the definitions that it needs, apart from the program that uses it.
+    let compile (needed: Stmt list) (name: string) (place: Pos) (call: (Key -> Macro.Receives) -> Stmt list * Expr) : Macro.Compiled =
         let own = foundationOf outer
+        let algebra = own.Algebra
         let faults = Faults()
-        let checker = Checker(own.Algebra, own.Facts, faults)
+        let checker = Checker(algebra, own.Facts, faults)
         let scope = Env own.Scope
-        checker.Define(needed, scope, (fun _ _ -> ()))
-        // An error in the definitions is reported where the module that has them is checked.
-        if faults.Count > 0 then giveUp place
+        let define (statements: Stmt list) =
+            checker.Define(statements, scope, (fun _ _ -> ()))
+            // An error in the definitions is reported where the module that has them is checked.
+            if faults.Count > 0 then giveUp place
+        let isSyntax (t: Ty) =
+            match algebra.Kinds t with
+            | [ Con(Some d, _, _) ] -> own.WellKnown.ContainsKey d && Emit.numberOf own.WellKnown d = Emit.SyntaxNumber
+            | _ -> false
+        define needed
+        let receives (key: Key) : Macro.Receives =
+            let arrows = match scope.TryName name |> Option.map algebra.Kinds with Some [ FunctionType(_, arrows) ] -> arrows | _ -> []
+            let types =
+                [ for arrow in arrows do
+                      let named = arrow.Parameters |> List.tryFind (fun p -> match key with KLab l -> p.Name = Some l | KPos _ -> false)
+                      let key = match named with Some parameter -> parameter.Key | None -> key
+                      for input in algebra.Kinds arrow.Input do
+                          let t = typeAt key input
+                          if t <> never then yield t ]
+            // The check of the call reports an argument that the function does not take.
+            if List.forall isSyntax types then Macro.Itself
+            else Macro.Its(fun atom -> types |> List.forall (fun t -> algebra.Fits(Atom atom, t)))
+        let definitions, value = call receives
+        let known = HashSet<Stmt>(needed, HashIdentity.Reference)
+        define [ for statement in definitions do if not (known.Contains statement) then yield statement ]
         let t, _ = checker.Expr(value, scope, None)
         for fault in faults.All do raise (CompileError(fault.Rule, fault.Message, fault.Pos))
-        // The value is the function that runs the macro, whose needs would have no provider.
-        match own.Algebra.Members t with
-        | [ FunctionType(_, [ signature ]) ] when signature.Needs <> noNeed ->
-            fail "7.1" place $"A macro cannot require services, but this one requires {own.Algebra.ShowNeed signature.Needs}."
-        | _ -> ()
-        let name = "Macro" + Guid.NewGuid().ToString "N"
-        let image, noted = emit name Release [] covered Set.empty own needed value
+        // The value is the function that makes the call, whose needs would have no provider.
+        let output =
+            match algebra.Members t with
+            | [ FunctionType(_, [ signature ]) ] ->
+                if signature.Needs <> noNeed then
+                    fail "7.1" place
+                        $"'@' cannot call a function that requires services, but this one requires {algebra.ShowNeed signature.Needs}."
+                signature.Output
+            | _ -> invalidOp "The call is not a function."
+        let result =
+            if isSyntax output then None
+            else
+                match (if algebra.Fits(output, Data) then algebra.Written(output, place) else None) with
+                | Some t -> Some t
+                | None ->
+                    fail "7.1" place
+                        $"The result of '@{name}' is {algebra.Show output}. It must be '#Syntax', or data, which can be written into the program."
+        let program = "Macro" + Guid.NewGuid().ToString "N"
+        let image, noted = emit program Release [] covered Set.empty own definitions value
         let assembly = Reflection.Assembly.Load image
-        // The value has the place where the program uses the macro, which has not run yet.
+        // The value has the place where the program makes the call, which has not run yet.
         macros.Add((assembly, [| for at in noted -> if at = place then builtinPos else at |]))
-        assembly
+        let constructors =
+            lazy
+                dict [ for pair in own.WellKnown -> pair.Value, pair.Key.Name
+                       for statement in definitions do
+                           match statement with
+                           | TypeDef(_, name, _, _) when Ast.isNominal name ->
+                               yield Emit.numberOf own.WellKnown own.Facts.TypeDefs[statement], name
+                           | _ -> () ]
+        { Program = assembly
+          Result = result
+          Constructor = fun id -> match constructors.Value.TryGetValue id with | true, name -> Some name | _ -> None }
 
     let analyze (parsed: Parsed) (m: Modules.ModuleSource) (regions: Region list) (imports: (Import * Unit option) list) : Unit =
         let faults = Faults()
@@ -792,7 +835,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
             | None -> ()
         let before = List.ofSeq before
         let expand (faults: Faults) (statements: Stmt list) =
-            Macro.Expander(faults, evaluate, [ for unit in before -> unit.Expander ], statements)
+            Macro.Expander(faults, compile, [ for unit in before -> unit.Expander ], statements)
         let define (statements: Stmt list) =
             let apart = Faults()
             let scope = Env shared
