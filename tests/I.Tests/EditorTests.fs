@@ -198,6 +198,11 @@ let ``A new name replaces the old one everywhere`` () =
     Assert.Equal<string list>(times, inside "long Times" "Times" "MultiplyBoth")
     // What a region has for itself.
     Assert.Equal<string list>([ parts.Replace("long a, long b) => a * b", "long x, long b) => x * b") ], inside "a * b" "a" "x")
+    // A type of a region can have the name of one of i, which is another one.
+    let own = parts + "private sealed class Pair { public static long One = 1; }\npublic static long Two() => Pair.One * 2;\n"
+    Assert.Equal<string list>(
+        [ main.Replace("#Pair", "#Couple"); own.Replace("#Pair", "#Couple") ],
+        afterRename (files (main.Replace("sum(#Pair", "sum(#Pair¦")) own) "Couple")
 
 [<Fact>]
 let ``A new name of a type replaces the name of its class in regions`` () =

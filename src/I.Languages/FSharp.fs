@@ -15,6 +15,9 @@ open FSharp.Compiler.Tokenization
 open I.Compiler
 
 module private FSharpSource =
+    /// The types that a region declares, which names can refer to instead of one of i.
+    let declarations = RegularExpressions.Regex(@"(?m)^\s*(?:type|and)\s+(?:(?:private|internal|public)\s+)?(\w+)")
+
     /// The namespaces and modules that a region opens.
     let opens = RegularExpressions.Regex(@"(?m)^\s*open\s+([\w.]+)")
 
@@ -194,7 +197,8 @@ type FSharp() =
     interface ILanguageService with
         member _.Types(region, isType) =
             let opened = [ for found in FSharpSource.opens.Matches region.Text -> found.Groups[1].Value ]
-            let isOwn name = isType name && not (Interop.isOpened opened [ 0 .. 4 ] name)
+            let declared = set [ for found in FSharpSource.declarations.Matches region.Text -> found.Groups[1].Value ]
+            let isOwn name = isType name && not (declared.Contains name) && not (Interop.isOpened opened [ 0 .. 4 ] name)
             let tokenizer = FSharpSourceTokenizer([], Some "region.fs", None)
             let mutable state = FSharpTokenizerLexState.Initial
             [ for index, line in Array.indexed (region.Text.Split '\n') do

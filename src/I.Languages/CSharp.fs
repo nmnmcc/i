@@ -227,9 +227,23 @@ type CSharp() =
             let text, placed = CSharpSource.generate false region [] "Region"
             let nodes = List.ofSeq ((CSharpSyntaxTree.ParseText text).GetRoot().DescendantNodes())
             let opened = [ for node in nodes do match node with :? UsingDirectiveSyntax as opened -> string opened.Name | _ -> () ]
+            /// The types that the region declares, and its type parameters, by their names and how many type parameters
+            /// each has. A name of one of them is not one of i.
+            let declared =
+                let parameters (list: TypeParameterListSyntax | null) =
+                    match list with null -> 0 | list -> list.Parameters.Count
+                set
+                    [ for node in nodes do
+                          match node with
+                          | :? TypeDeclarationSyntax as t -> yield t.Identifier.Text, parameters t.TypeParameterList
+                          | :? DelegateDeclarationSyntax as d -> yield d.Identifier.Text, parameters d.TypeParameterList
+                          | :? EnumDeclarationSyntax as e -> yield e.Identifier.Text, 0
+                          | :? TypeParameterSyntax as p -> yield p.Identifier.Text, 0
+                          | _ -> () ]
             /// Whether a name can be one of i. The parts of 'global::Name' are an alias and a name.
             let isOwn (name: SimpleNameSyntax) =
                 let arity = match name with :? GenericNameSyntax as generic -> generic.Arity | _ -> 0
+                not (declared.Contains(name.Identifier.Text, arity)) &&
                 match name.Parent with
                 | :? MemberAccessExpressionSyntax as access when obj.ReferenceEquals(access.Name, name) -> false
                 | :? QualifiedNameSyntax as qualified when obj.ReferenceEquals(qualified.Right, name) -> false
