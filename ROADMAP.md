@@ -69,43 +69,74 @@ the drivers publish as native code without warnings.
 
 ## Next
 
-The order is the order of dependence: each item is verified with the tools of the earlier ones. All of them are what
-[Effect](https://github.com/Effect-TS/effect) has, `std` does not, and a program on a server needs.
+The order is the order of dependence: each item is verified with the tools of the earlier ones. The first two are about
+the toolchain, for which Go is the measure. The others are what [Effect](https://github.com/Effect-TS/effect) or
+[Drizzle](https://github.com/drizzle-team/drizzle-orm) has, `std` does not, and a program on a server needs.
 
-### 1. The computer around a program
+### 1. Limits that need no change in .NET
+
+Those that are listed [to remove next](#to-remove-next). A compile-time call runs as a task, and a task that computes is
+cancelled where a function that can call itself is next called (Section 5.6 of the specification), so a limit of time
+can probably stop a macro in i. A region in C# that never ends has no such place.
+
+### 2. A toolchain that others can use
+
+- **Installing it.** i runs from its sources. A release is a .NET tool whose compiler is compiled ahead of time
+  (ReadyToRun), with which `i run` takes 0.22 s instead of 0.43 s for a program of one line.
+- **Packages from elsewhere.** A project depends only on directories on the same computer and on the packages of the
+  toolchain. Where others come from is open: NuGet restores the packages of .NET already
+  ([`DESIGN.md`](DESIGN.md#net)), and Go takes modules from version control.
+
+Packages come before the libraries, so that a new library need not be a part of the toolchain.
+
+### 3. Decimal numbers
+
+`Float` is binary and holds 0.1 only nearly, so money cannot be computed with it. A `numeric` column of PostgreSQL, or a
+`decimal` column of MySQL, is read as a text, or as a `Float` that loses digits without saying so. `std` gets a decimal
+type with a schema, which the drivers read and write.
+
+### 4. The computer around a program
 
 `std/commands` runs other programs, with streams for their input and output, and ends them with the scope that started
 them. `#Files` gets what it lacks: copying, renaming, what is known of a file, temporary files, removing a directory with
-its contents, and news of changes. `std/hashes` gets hashes for passwords.
+its contents, and news of changes.
 
-### 2. The command line, described once
+### 5. The command line, described once
 
 A schema describes the arguments of a program as it describes the body of a request. From it follow the parser, the help,
 the messages about what is wrong, and the completions of the shell.
 
-### 3. Who is asking
+### 6. Who is asking
 
-Cookies, sessions, signed tokens (JOSE), and the headers with which a server lets the pages of other sites call it. A
-procedure says what it needs to know of its caller, and every protocol above carries that.
+Hashes for passwords in `std/hashes`, cookies, sessions, signed tokens (JOSE), and the headers with which a server lets
+the pages of other sites call it. A procedure says what it needs to know of its caller, and every protocol above carries
+that.
 
-### 4. What a program is doing
+### 7. What a program is doing
 
 Spans and measurements beside the messages of `#Log`, which follow a call from one program to the next and leave in the
 format of OpenTelemetry.
 
-### 5. Work that outlives a program
+### 8. Work that outlives a program
 
 A cache with a limit of size and time, queues that a database keeps, times at which to do something (cron), and steps
 that go on where they stopped when the program starts again.
 
+## Later
+
+**A compiler that is written in i.** The one in F# is the step before it, and the functions of `#Compiler` can move into
+i one at a time (see [Done](#done)). It comes after the items above.
+
 ## Known limits
 
-- The editor cannot find or rename the uses of a label of a type without a nominal name, such as `(x = Int)`, because no
-  definition owns it.
+### To remove next
+
 - A macro that never ends stops the language server, because .NET cannot end a thread.
 - A region that calls a generic function of i with a struct of a nominal type, as in `I.First(new Point(1, 2), other)`,
   passes the struct itself. The function can return and compare it, but `show` writes only the name of the type.
-- A set with labels, such as `(x = Int)`, crosses to .NET only if its type has a name.
+
+### From .NET
+
 - `i publish` fails on ARM64 for a program with a method that has more than 256 places where it waits, because of a
   defect of Native AOT in .NET 11. .NET 12 has the fix, and a backport to .NET 11 is
   [requested](https://github.com/dotnet/runtime/issues/139825).
@@ -114,9 +145,30 @@ that go on where they stopped when the program starts again.
 - A module whose definitions become a method of more than 1 MB of ARM64 code can get wrong floating-point constants with
   `i publish`: in a method of 2.3 MB, Native AOT of .NET 11 loaded them from an address in the code. No module of this
   repository comes near that size.
+- While nobody reads standard output, nothing can be written to standard error either, because .NET writes to one of them
+  at a time on Linux and macOS. A task that is in the middle of writing is cancelled when that has ended, as in Go.
+- A recursion that never ends is reported after 6 s, because .NET unwinds and lists the millions of calls that the stack
+  of 256 MB holds.
+
+### Behavior
+
+- The editor cannot find or rename the uses of a label of a type without a nominal name, such as `(x = Int)`, because no
+  definition owns it.
+- A set with labels, such as `(x = Int)`, crosses to .NET only if its type has a name.
 - At most 1,000 more tasks than there are processors take turns at computing in functions that cannot wait; beyond
   that, other tasks wait until one of them returns. Each such task holds a thread, and many of them slow down garbage
   collection (see [the scheduler](src/I.Runtime/README.md#the-scheduler)).
+- `protobuf.document` writes one file for each package, so two packages that use each other's types cannot be written: the
+  definitions of Protocol Buffers do not allow files that import each other. Definitions that follow from schemas have
+  one package.
+- A gRPC method that takes a stream of messages cannot be called or offered, because a procedure has one input.
+- Only `clock.virtual` notices that all tasks wait for each other. Without it, such a program does not end and does not
+  say why. Go reports such a deadlock.
+
+### Speed and size
+
+i has to be fast enough, not the fastest.
+
 - A call of a function that can wait costs about twice as much as that of one that cannot: a naive `fib(32)` takes
   0.27 s instead of 0.16 s when it calls a function value at its leaves. A function that takes a function can wait even
   when the function that it is given cannot, so higher-order code pays this: the ray tracer of the examples takes 11%
@@ -129,24 +181,14 @@ that go on where they stopped when the program starts again.
   because the clock is waited for by a task, which has to be cancelled.
 - A schema reads JSON, so a row of a database becomes JSON before it becomes a value of the program: the ORM takes 1.1 µs
   longer than `sql.rows` for each row of five columns, of which reading a time takes 0.2 µs.
-- `protobuf.document` writes one file for each package, so two packages that use each other's types cannot be written: the
-  definitions of Protocol Buffers do not allow files that import each other. Definitions that follow from schemas have
-  one package.
-- A gRPC method that takes a stream of messages cannot be called or offered, because a procedure has one input.
-- Only `clock.virtual` notices that all tasks wait for each other. Without it, such a program does not end and does not
-  say why. Go reports such a deadlock.
 - A program that starts very many small tasks spends most of its time in garbage collection: with 64 MB for the youngest
   generation (`DOTNET_GCgen0size=0x4000000`), 100,000 tasks in a tree take 135 ns each instead of 504.
 - A task that is started in a scope and joined takes 1 µs, about four times as long as one of `tasks.map`: its handle
   consists of functions, which each cost memory.
-- While nobody reads standard output, nothing can be written to standard error either, because .NET writes to one of them
-  at a time on Linux and macOS. A task that is in the middle of writing is cancelled when that has ended, as in Go.
 - Each part of a body or of a file passes between a thread of .NET and one of i, which costs a transfer on one computer
   dearly: 1 GiB over the loopback takes about 1 s each way, and twice the processor time of calls that hold their
   threads. Go avoids this because its scheduler waits for the network itself.
 - `i run` checks and compiles the whole program each time: `i check examples/library` takes 1.3 s. A program of one line
   takes 0.43 s, and 0.22 s with a compiler that is itself compiled ahead of time (ReadyToRun).
-- A recursion that never ends is reported after 6 s, because .NET unwinds and lists the millions of calls that the stack
-  of 256 MB holds.
 - A native executable is larger than it need be: 4.4 MB for one line of output, and 16 MB for `examples/library`, which
   includes a web server, in part for the code of each place that can wait.
