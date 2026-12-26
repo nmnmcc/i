@@ -91,7 +91,9 @@ let ``A project is built again when the compiler changes`` () =
             let code, printed, errors = i [ "build"; directory ]
             Assert.True((code = 0), printed + errors)
         build ()
-        let assembly = Assert.Single(Directory.GetFiles(directory, "rebuilt.dll", SearchOption.AllDirectories) |> Array.filter (fun p -> p.Contains "bin"))
+        // Only the output directory: 'obj' has an assembly of this name as well, and the path of the temporary
+        // directory can contain any letters.
+        let assembly = Assert.Single(Directory.GetFiles(Path.Combine(directory, "bin"), "rebuilt.dll"))
         // Nothing has changed, so nothing is compiled.
         let first = File.GetLastWriteTimeUtc assembly
         build ()
