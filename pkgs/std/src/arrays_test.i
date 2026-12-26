@@ -3,7 +3,7 @@
 
 (
 	std/arrays,
-	(compare) = std/core,
+	(compare, show) = std/core,
 	std/coroutines,
 	(raise) = std/failures,
 	std/math,
@@ -145,6 +145,8 @@ an_array_does_not_change = () {
 
 elements_are_sorted = () {
 	testing.equal(arrays.sort(arrays.of("b", "a", "B")), arrays.of("B", "a", "b"))
+	testing.equal(arrays.sort(arrays.of(2.5, 1, 2, 1.0)), arrays.of(1, 1.0, 2, 2.5))
+	testing.equal(arrays.sort_descending(arrays.of(math.min_int, 0, math.max_int)), arrays.of(math.max_int, 0, math.min_int))
 	testing.equal(arrays.sort_descending(arrays.of(2, 3, 1)), arrays.of(3, 2, 1))
 	// Equal elements keep their order.
 	words = arrays.of("cc", "b", "aa", "a")
@@ -229,8 +231,11 @@ arrays_follow_their_laws = () {
 // Of elements that are equal in the order, the one that was first stays first.
 sorting_keeps_the_order_of_equals = () {
 	testing.property(schema.array(schema.int |> schema.minimum(0) |> schema.maximum(3)), (keys) {
+		// Numbers and other keys are sorted in different ways.
 		sorted = arrays.sort_by(arrays.indexed(keys), ((_, key)) { key })
 		testing.equal(sorted, arrays.sort_by(sorted, ((index, key)) { (key, index) }))
+		texts = arrays.sort_by(arrays.indexed(keys), ((_, key)) { show(key) })
+		testing.equal(texts, sorted)
 	})
 }
 

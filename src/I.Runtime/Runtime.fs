@@ -1452,6 +1452,64 @@ type Operations private () =
             | _ -> answer <- false
         answer
 
+    /// The order of two values that are data, which 'compare' of std/core gives: -1, 0, or 1. Equal values are 0.
+    static member Order(a: obj, b: obj) : int =
+        match a, b with
+        | (:? int64 as x), (:? int64 as y) -> Math.Sign(x.CompareTo y)
+        | (:? double as x), (:? double as y) -> Math.Sign(x.CompareTo y)
+        | (:? string as x), (:? string as y) -> Math.Sign(String.CompareOrdinal(x, y))
+        | _ -> Operations.OrderParts(a, b)
+
+    static member private OrderParts(a: obj, b: obj) : int =
+        // The order of values of different kinds.
+        let kind (value: obj) =
+            match value with
+            | :? int64
+            | :? double -> 0
+            | :? string -> 1
+            | :? Bytes -> 2
+            | :? SetValue -> 3
+            | _ -> 4
+        // '#False' orders before '#True', although '#True' is defined first.
+        let rank (value: SetValue) =
+            match value.Shape.ConstructorId with
+            | 1 -> 2
+            | 2 -> 1
+            | id -> id
+        // An explicit stack, so that long lists do not exhaust the call stack.
+        let pending = Collections.Generic.Stack<struct (obj * obj)>()
+        pending.Push(struct (a, b))
+        let mutable result = 0
+        while result = 0 && pending.Count > 0 do
+            let struct (x, y) = pending.Pop()
+            match x, y with
+            | (:? int64 as p), (:? int64 as q) -> result <- p.CompareTo q
+            | (:? double as p), (:? double as q) -> result <- p.CompareTo q
+            // An Int is not equal to a Float, so it is before one of the same value.
+            | (:? int64 as p), (:? double as q) ->
+                let above = (double p).CompareTo q
+                result <- if above <> 0 then above else -1
+            | (:? double as p), (:? int64 as q) ->
+                let beyond = p.CompareTo(double q)
+                result <- if beyond <> 0 then beyond else 1
+            | (:? string as p), (:? string as q) -> result <- String.CompareOrdinal(p, q)
+            // Byte by byte, and then by length, as arrays order.
+            | (:? Bytes as p), (:? Bytes as q) -> result <- p.Memory.Span.SequenceCompareTo(q.Memory.Span)
+            | (:? SetValue as p), (:? SetValue as q) ->
+                if p.Shape <> q.Shape then
+                    result <- (rank p).CompareTo(rank q)
+                    if result = 0 then result <- p.Shape.Positions.CompareTo q.Shape.Positions
+                    if result = 0 then
+                        result <- String.CompareOrdinal(String.Join(",", p.Shape.Labels), String.Join(",", q.Shape.Labels))
+                if result = 0 then
+                    for i in p.Fields.Length - 1 .. -1 .. 0 do pending.Push(struct (p.Fields[i], q.Fields[i]))
+            | (:? (obj[]) as p), (:? (obj[]) as q) ->
+                // Element by element, and then by length.
+                if p.Length <> q.Length then pending.Push(struct (boxed (int64 p.Length), boxed (int64 q.Length)))
+                for i in min p.Length q.Length - 1 .. -1 .. 0 do pending.Push(struct (p[i], q[i]))
+            | _ -> result <- (kind x).CompareTo(kind y)
+        Math.Sign result
+
     /// A number that equal values share. It is the same in every run.
     static member Hash(value: obj) : int64 =
         match value with

@@ -217,6 +217,69 @@ public static ImmutableArray<T> Reverse<T>(ImmutableArray<T> items)
 public static ImmutableArray<T> Set<T>(ImmutableArray<T> items, long index, T value) =>
     items.SetItem(Index(items.Length, index), value);
 
+// The elements in the order of 'compare' of std/core, which sorting needs no call of an i function for.
+public static ImmutableArray<T> Sorted<T>(ImmutableArray<T> items) => Arranged(items, items, false);
+
+public static ImmutableArray<T> SortedDescending<T>(ImmutableArray<T> items) => Arranged(items, items, true);
+
+// The items in the order of their keys, which are in the same order as the items.
+public static ImmutableArray<T> SortedByKeys<K, T>(ImmutableArray<K> keys, ImmutableArray<T> items) => Arranged(keys, items, false);
+
+// The place of each item decides between equal keys, so that equal ones keep their order. Keys that are all numbers, as
+// most are, are sorted without 'Order', which is several times as fast.
+private static ImmutableArray<T> Arranged<K, T>(ImmutableArray<K> keys, ImmutableArray<T> items, bool descending)
+{
+    var result = new T[items.Length];
+    if (Numbers(keys) is { } numbers)
+    {
+        var placed = new (long Key, int Place)[items.Length];
+        // '~' reverses the order of all numbers, also of the least, which has no negation.
+        for (var i = 0; i < placed.Length; i++) placed[i] = (descending ? ~numbers[i] : numbers[i], i);
+        Array.Sort(placed);
+        for (var i = 0; i < placed.Length; i++) result[i] = items[placed[i].Place];
+    }
+    else
+    {
+        var keyed = new (object Key, T Item)[items.Length];
+        for (var i = 0; i < keyed.Length; i++) keyed[i] = (keys[i], items[i]);
+        var sign = descending ? -1 : 1;
+        MergeSort(keyed.ToArray(), keyed, 0, keyed.Length, sign);
+        for (var i = 0; i < keyed.Length; i++) result[i] = keyed[i].Item;
+    }
+    return AsImmutableArray(result);
+}
+
+// A stable merge sort, which reads memory in order: comparing values waits mostly for memory. 'to' and 'from' hold the
+// same elements between 'start' and 'end', and the result goes to 'to'.
+private static void MergeSort<T>((object Key, T Item)[] from, (object Key, T Item)[] to, int start, int end, int sign)
+{
+    if (end - start < 2) return;
+    var middle = (start + end) / 2;
+    MergeSort(to, from, start, middle, sign);
+    MergeSort(to, from, middle, end, sign);
+    // What is in order already needs no merge.
+    if (sign * Operations.Order(from[middle - 1].Key, from[middle].Key) <= 0)
+    {
+        Array.Copy(from, start, to, start, end - start);
+        return;
+    }
+    for (int at = start, left = start, right = middle; at < end; at++)
+        to[at] = right >= end || left < middle && sign * Operations.Order(from[left].Key, from[right].Key) <= 0
+            ? from[left++]
+            : from[right++];
+}
+
+private static long[] Numbers<K>(ImmutableArray<K> keys)
+{
+    var numbers = new long[keys.Length];
+    for (var i = 0; i < numbers.Length; i++)
+    {
+        if ((object)keys[i] is not long number) return null;
+        numbers[i] = number;
+    }
+    return numbers;
+}
+
 // The elements in the order that 'order' gives, which returns -1, 0, or 1. Equal elements keep their order.
 public static async ValueTask<ImmutableArray<T>> SortWith<T>(ImmutableArray<T> items, Func<T, T, ValueTask<long>> order)
 {
@@ -403,17 +466,13 @@ skip_while = [A, N](items : Array[A], drop : (A) <- (..N) -> Bool) -> Array[A] {
 }
 
 // The elements in the order of 'compare'. Equal elements keep their order.
-sort = [A](items : Array[A & Data]) -> Array[A] { sort_with(items, compare) }
+sort = [A](items : Array[A & Data]) -> Array[A] { sorted(items) }
 
-sort_descending = [A](items : Array[A & Data]) -> Array[A] {
-	sort_with(items, (a : Data, b : Data) -> Int { compare(b, a) })
-}
+sort_descending = [A](items : Array[A & Data]) -> Array[A] { sorted_descending(items) }
 
 // The elements in the order of their keys. 'key' is called once for each element.
 sort_by = [A, N](items : Array[A], key : (A) <- (..N) -> Data) -> Array[A] {
-	keyed = map(items, (item : A) { (key(item), item) })
-	sorted = sort_with(keyed, (a : (Data, A), b : (Data, A)) -> Int { compare(a.0, b.0) })
-	map(sorted, (pair : (Data, A)) -> A { pair.1 })
+	sorted_by_keys(map(items, key), items)
 }
 
 // The elements without those that are equal to an earlier one.
