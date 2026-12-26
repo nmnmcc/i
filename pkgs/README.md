@@ -20,7 +20,8 @@ language name `std` [SPEC 3.14, 5.1]: every package depends on it and imports wh
 
 A module that has a service exports these:
 
-1. its type, such as `#Files`, with a comment on every function that it has;
+1. its type with the constructor, as in `#Files(..)`, so that other modules can call its functions, each of which has a
+   comment;
 2. `live`, the service of the real world, where the work is done;
 3. what a test uses in its place, such as `files.memory`;
 4. functions that do more than one call of the service, such as `random.shuffle`.
@@ -28,6 +29,12 @@ A module that has a service exports these:
 There is no function that only passes a call on to the service. It would be a second way to do the same, and hide where
 the work is done. The one that calls the service names it, as in `<- (files : #Files)`. The value is not called `files`,
 because a function that forgot to name the service would then use the real files, unnoticed by the compiler.
+
+## Other types
+
+A module exports the constructor of a type if the keys of its values are meant for others, as in `#Task(..)`, whose keys are
+`join` and `cancel`. If only the module may know what is in a value, it exports the type alone, as `std/maps` does with
+`#Map`.
 
 ## Checking
 

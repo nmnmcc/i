@@ -341,9 +341,12 @@ also use every name that it defines at the top level and does not export. A defi
 an export, from `main` in the module of the entry point, from a foreign region, or from a definition that binds no name,
 such as `_ = expression`.
 
-A top-level name that is not exported can only be used in its module. `#T` exports the nominal type, so that other
-modules cannot construct it or match it with a pattern. `#T(..)` also exports the constructor. Exporting a name twice is
-an error, and so is importing a name that the module does not export.
+A top-level name that is not exported can only be used in its module. `#T` exports the nominal type, and `#T(..)` also
+its constructor. A module that does not export the constructor of a nominal type keeps the keys of its values to itself:
+other modules can name the type and pass its values on, but cannot construct them, match them with the constructor, read
+a key (`value.k`), or spread them (`..value`). The module can therefore change what is in such a value, and every value
+of the type was made by it. Exporting a name twice is an error, and so is importing a name that the module does not
+export.
 
 The **standard library** is the package `std`, which every package depends on; a package cannot have that name. A
 module of a program also imports what the module `std/prelude` imports, as if it wrote these imports, with two

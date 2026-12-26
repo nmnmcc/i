@@ -21,7 +21,7 @@
 )
 
 (
-	#Pool,
+	#Pool(..),
 	#Full(..),
 	#Ended(..),
 	run,

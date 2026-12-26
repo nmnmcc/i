@@ -812,6 +812,13 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
                     $"A top-level value cannot use a service, but this needs {algebra.ShowNeed need}. Use the service in a function."
                 faults.Report("4.14", place, message)
         Checker(algebra, facts, faults).Define(statements, scope, refuse)
+        // Other modules follow. They can use the keys of a nominal type if they can use its constructor [3.14].
+        let shown = set [ for export in parsed.File.Exports do if export.Constructor then yield Modules.unique m.Module export.Name ]
+        for pair in facts.TypeDefs do
+            match pair.Key with
+            | TypeDef(at, name, _, _) when at.File = parsed.Number && pair.Value.IsNominal && not (shown.Contains name) ->
+                pair.Value.Hidden <- parsed.Number
+            | _ -> ()
         /// The nominal type of the value before a '.', if it has one.
         let receiver (at: Pos) =
             match facts.Types.TryGetValue at with

@@ -610,6 +610,64 @@ x = 1
 x = geometry.secret
 //module app/geometry
 secret = 1
+== 3.14 ok A module keeps the keys of a type to itself
+//module app/main
+(
+	app/counters,
+)
+main = () {
+	counter : counters.#Counter = counters.next(counters.zero)
+	counters.count(counter) == 1 |> (#True()) { () } & (#False()) { panic("counters") }
+}
+//module app/counters
+(
+	#Counter,
+	count,
+	next,
+	zero,
+)
+#Counter = (count = Int)
+zero = #Counter(count = 0)
+next = (counter : #Counter) { #Counter(..counter, count = counter.count + 1) }
+count = (counter : #Counter) { counter.count }
+== 3.14 err A key of a type whose constructor is not exported
+//module app/main
+(
+	app/counters,
+)
+main = () { print(show(counters.zero.count)) }
+//module app/counters
+(
+	#Counter,
+	zero,
+)
+#Counter = (count = Int)
+zero = #Counter(count = 0)
+== 3.14 err A value of a type whose constructor is not exported is spread
+//module app/main
+(
+	app/counters,
+)
+main = () { print(show((..counters.zero, name = "a"))) }
+//module app/counters
+(
+	#Counter,
+	zero,
+)
+#Counter = (count = Int)
+zero = #Counter(count = 0)
+== 3.14 err A key of a type that is not exported
+//module app/main
+(
+	app/counters,
+)
+main = () { print(show(counters.zero.count)) }
+//module app/counters
+(
+	zero,
+)
+#Counter = (count = Int)
+zero = #Counter(count = 0)
 == 3.14 err The constructor is not exported
 //module app/main
 (

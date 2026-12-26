@@ -22,10 +22,12 @@ type Def =
       mutable IsNominal: bool
       mutable Body: Ty option
       /// The keys of a nominal type in the order of the definition. 'Body' has them sorted.
-      mutable Written: Key list }
+      mutable Written: Key list
+      /// The file of the module that keeps the keys of the type to itself, or -1 [3.14].
+      mutable Hidden: int }
 
     static member Create(name, parameters) =
-        { Id = Id.next (); Name = name; Params = parameters; Captured = 0; IsNominal = false; Body = None; Written = [] }
+        { Id = Id.next (); Name = name; Params = parameters; Captured = 0; IsNominal = false; Body = None; Written = []; Hidden = -1 }
 
     override x.Equals y =
         match y with

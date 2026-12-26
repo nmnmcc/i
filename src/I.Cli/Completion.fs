@@ -260,7 +260,14 @@ let private exportsOf (view: View) (unit: Compiler.Unit) : Suggestion list =
 /// The labels of the values that a type holds.
 let private labelsIn (view: View) (owner: Symbol option) (t: Ty) : Suggestion list =
     let algebra = view.Program.Algebra
-    let labels = [ for m in algebra.Kinds t do match m with Con(_, keys, _) | Open(keys, _, _, _, _) -> yield! labelsOf keys @ List.map fst (optionalOf m) | _ -> () ]
+    let labels =
+        [ for m in algebra.Kinds t do
+              match m with
+              // A type that keeps its keys to its module [3.14].
+              | Con(Some d, _, _) when d.Hidden >= 0 && d.Hidden <> view.Unit.Parsed.Number -> ()
+              | Con(_, keys, _)
+              | Open(keys, _, _, _, _) -> yield! labelsOf keys @ List.map fst (optionalOf m)
+              | _ -> () ]
     [ for label in List.distinct labels do
           let symbol = match owner with Some owner -> Symbol.Label(owner, label) | None -> Unknown label
           yield suggestion view 0 "" label symbol (partOf view label t) ]

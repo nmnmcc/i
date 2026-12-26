@@ -23,7 +23,7 @@
 )
 
 (
-	#Task,
+	#Task(..),
 	#Cancelled(..),
 	Exit,
 	start,

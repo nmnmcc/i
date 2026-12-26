@@ -17,7 +17,7 @@
 )
 
 (
-	#Scope,
+	#Scope(..),
 	run,
 	defer,
 	acquire,

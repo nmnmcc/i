@@ -1071,6 +1071,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             facts.Note(pos, t)
             let parts =
                 [ for m in algebra.Kinds t do
+                      x.Reads(m, pos)
                       if not (algebra.IsEmpty m) then
                           match partAt key m with
                           | Some t -> yield t
@@ -1113,8 +1114,15 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
         | Unquote _
         | Macro _ -> failwith "Macros are expanded before type checking."
 
+    /// Reports a use of the keys of a nominal type that keeps them to its module [3.14].
+    member private _.Reads(t: Ty, pos: Pos) : unit =
+        match t with
+        | Con(Some d, _, _) when d.Hidden >= 0 && d.Hidden <> pos.File ->
+            fail "3.14" pos $"Only the module that defines '{d.Name}' can use its keys, because it does not export the constructor '{d.Name}(..)'."
+        | _ -> ()
+
     /// Builds the type of a set from the types of its items [4.13].
-    member private _.Build(items: Item list, types: Ty list) : Ty =
+    member private x.Build(items: Item list, types: Ty list) : Ty =
         // A value takes the next position. After a number of positions that is not known, it is one of the further ones.
         let place (t: Ty) (row: Row) =
             match row.Positions with
@@ -1129,6 +1137,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                       | Field(l, _) -> { row with Values = row.Values.Add(KLab l, t) }
                       | Spread inner ->
                           for m in algebra.Kinds t do
+                              x.Reads(m, Ast.exprPos inner)
                               let own, positions =
                                   match m with
                                   | Con(_, keys, parts)
@@ -1684,7 +1693,8 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                 match env.TryType record.Name with
                 | Some(Named d) ->
                     match d.Body with
-                    | Some(Con(_, keys, parts)) ->
+                    | Some(Con(_, keys, parts) as body) ->
+                        x.Reads(body, pos)
                         // A class can have a field of another class, so record it before its fields.
                         facts.Records[clr] <- (d, [])
                         facts.Records[clr] <-
