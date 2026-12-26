@@ -943,6 +943,21 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
 
     /// Checks the definitions that a call of '@' needs, apart from the program that makes it. 'provided' are the services
     /// that the call can need.
+    /// What 'Analyze' says of how long what runs while the program compiles is waited for.
+    let mutable wanted : unit -> bool = fun () -> true
+    let mutable patience = Threading.Timeout.InfiniteTimeSpan
+
+    /// Runs what a call does while the program compiles, such as a macro. It is cancelled when the analysis is not wanted
+    /// any more, and when it takes longer than the patience of the caller.
+    let evaluate (call: unit -> Threading.Tasks.Task<obj>) : obj =
+        let wait (ended: Threading.Tasks.Task) =
+            let clock = Diagnostics.Stopwatch.StartNew()
+            while Threading.Tasks.Task.WaitAny([| ended |], 50) < 0 do
+                if not (wanted ()) then raise (Macro.Outdated())
+                if patience <> Threading.Timeout.InfiniteTimeSpan && clock.Elapsed > patience then
+                    raise (TimeoutException $"It did not end within {int patience.TotalSeconds} seconds.")
+        I.Runtime.Scheduler.Complete(Func<_> call, Action<_> wait)
+
     let defineEarly (provided: (Def * Ty) list) (statements: Stmt list) (place: Pos) : Macro.Definitions =
         let own = foundationOf outer
         let algebra = own.Algebra
@@ -1004,7 +1019,10 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
             // The value has the place where the program makes the call, which has not run yet.
             macros.Add((assembly, [| for at in noted -> if at = place then builtinPos else at |]))
             let run = nonNull ((nonNull (assembly.GetType "$Program")).GetMethod "Run")
-            I.Runtime.Scheduler.Complete(fun () -> nonNull (run.Invoke(null, null)) :?> Threading.Tasks.Task<obj>)
+            try
+                evaluate (fun () -> nonNull (run.Invoke(null, null)) :?> Threading.Tasks.Task<obj>)
+            with :? TimeoutException as e ->
+                fail "7.1" place $"What runs while the program compiles did not end. {e.Message}"
         let constructors =
             lazy
                 dict [ for pair in own.WellKnown -> pair.Value, pair.Key.Name
@@ -1032,6 +1050,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
               Basics = basics.Value
               IsBuiltin = isBuiltin
               Provider = provider
+              Evaluate = evaluate
               Directory = Project.directoryOf(parsed.Source).Replace(Path.DirectorySeparatorChar, '/')
               Note =
                 fun path ->
@@ -1158,10 +1177,13 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
             for step in restore do step ()
 
     /// Analyzes a program, whose sources are those of its package and then those of its dependencies. With 'only', the
-    /// modules that this one does not need are left out. 'proceed' is asked before each module, and ends the analysis if
-    /// it is false. The next one goes on from there.
-    member _.Analyze(sources: Source list, ?only: string, ?proceed: unit -> bool) : Program =
+    /// modules that this one does not need are left out. 'proceed' is asked before each module and while a macro runs, and
+    /// ends the analysis if it is false. The next one goes on from there. 'waiting' is how long one run of a macro is waited
+    /// for, which is as long as it takes without it.
+    member _.Analyze(sources: Source list, ?only: string, ?proceed: unit -> bool, ?waiting: TimeSpan) : Program =
         let proceed = defaultArg proceed (fun () -> true)
+        wanted <- proceed
+        patience <- defaultArg waiting Threading.Timeout.InfiniteTimeSpan
         let found = Dictionary<string, Faults>()
         let faultsOf (path: string) =
             match found.TryGetValue path with

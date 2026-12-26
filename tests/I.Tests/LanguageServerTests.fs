@@ -181,3 +181,17 @@ let ``The language server exits when the editor asks it to`` () =
         notify "exit" Unchecked.defaultof<obj>
         Assert.True(server.WaitForExit(TimeSpan.FromSeconds 30.0), "The server goes on after 'exit'.")
         Assert.Equal(0, server.ExitCode))
+
+[<Fact>]
+let ``A change stops a macro that does not end`` () =
+    serve (fun _ directory editor request notify ->
+        let uri = Uri(Path.Combine(directory.FullName, "a.i")).AbsoluteUri
+        let hung = "forever = (written : #Syntax) -> #Syntax { forever(written) }\nx = @forever(1)\nmain = () { print(show(x)) }\n"
+        request "initialize" (json {| |}) |> ignore
+        notify "initialized" (json {| |})
+        notify "textDocument/didOpen" (json {| textDocument = {| uri = uri; text = hung |} |})
+        // Long enough for the macro to run. Its end would be reported as an error, so what comes next is of the change.
+        Threading.Thread.Sleep 3000
+        let fixed' = "main = () { () }\n"
+        notify "textDocument/didChange" (json {| textDocument = {| uri = uri |}; contentChanges = [| {| text = fixed' |} |] |})
+        Assert.Empty(editor.Next()))

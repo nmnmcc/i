@@ -290,7 +290,7 @@ let private members (attempt: Attempt) (dot: Pos) : Suggestion list =
         [ for other in importable view do
               let path = other.Source.Module
               if aliasOfPath path = alias then
-                  let program = view.Session.Analyze(Compiler.withStandard view.Sources, only = path)
+                  let program = view.Session.Analyze(Compiler.withStandard view.Sources, only = path, waiting = patience)
                   let theirs = { view with Program = { view.Program with Units = program.Units } }
                   for found in exportsOf theirs (List.last program.Units) do yield { found with Edits = import view path None } ]
     | _ ->

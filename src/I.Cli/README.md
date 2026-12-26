@@ -307,7 +307,9 @@ completion in 30 to 130 ms, and hover and go to definition in 3 to 5 ms. In [`pk
 | `build` | yes | yes | yes | yes | |
 | `run` | yes | yes | yes | yes | yes |
 
-"Expand" runs macros, so even `check` executes code from the program. Do not check source that you would not run.
+"Expand" runs macros, so even `check` executes code from the program. Do not check source that you would not run. A
+macro that does not end holds up `check`, `build`, and `run` until you stop them; `lsp` gives one up after ten seconds,
+and at once when the text changes.
 
 `types` is the best way to learn the language: write a function without annotations, and ask what it is.
 

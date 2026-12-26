@@ -102,6 +102,10 @@ report.
 
 ## The toolchain
 
+**The editor waits ten seconds for a macro**, and cancels it at once when the text that it reads changes, so that a macro
+that does not end cannot stop the language server. The compiler of the command line waits as long as it takes, because a
+slow machine is no reason to fail a build, and Ctrl+C ends it.
+
 **There is one layout.** Like `gofmt`, `i fmt` has no options, and the compiler accepts source with another layout: the
 editor and continuous integration do the rest. Where one layout can be chosen, the formatter chooses it, such as one
 import on each line. Decided against: an error of the compiler for layout, and settings.

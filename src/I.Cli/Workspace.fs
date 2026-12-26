@@ -11,6 +11,9 @@ open I.Compiler
 open I.Compiler.Project
 
 /// Lines and columns start at 1, as those of the compiler do.
+/// How long the editor waits for one run of a macro, so that one that does not end does not stop it.
+let patience = TimeSpan.FromSeconds 10.0
+
 type Place = { Line: int; Column: int }
 
 type Range = { Path: string; From: Place; To: Place }
@@ -97,7 +100,9 @@ type Workspace() =
     let view (path: string) (whole: bool) (root: string, sources: Source list) : View option =
         let session = sessionFor sources
         let own = sources |> List.find (fun s -> s.Path = path)
-        let program = if whole then session.Analyze sources else session.Analyze(sources, only = own.Module)
+        let program =
+            if whole then session.Analyze(sources, waiting = patience)
+            else session.Analyze(sources, only = own.Module, waiting = patience)
         program.Units
         |> List.tryFind (fun unit -> unit.Module.Module = own.Module)
         |> Option.map (fun unit -> { Root = root; Session = session; Sources = sources; Program = program; Unit = unit })

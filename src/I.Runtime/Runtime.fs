@@ -1145,7 +1145,15 @@ and [<Sealed>] Scheduler private () =
 
     /// Calls a function from .NET code that is not part of a program, such as the compiler when it expands a macro:
     /// on the scheduler, with the calls that the function leaves to its caller.
-    static member Complete(call: Func<Task<obj>>) : obj =
+    static member Complete(call: Func<Task<obj>>) : obj = Scheduler.Complete(call, Action<Task>(Scheduler.WaitFor))
+
+    /// Waits for a task on this thread without raising what it failed with, which the caller takes from it afterwards.
+    static member internal WaitFor(ended: Task) = Task.WaitAny [| ended |] |> ignore
+
+    /// As 'Complete', but 'wait' decides how long: it waits for the task that it gets, and what it raises cancels the
+    /// task and goes on. A cancelled task stops where it waits or calls a function that can call itself; what goes on in
+    /// .NET stays behind on its thread.
+    static member Complete(call: Func<Task<obj>>, wait: Action<Task>) : obj =
         let whole () : Task<obj> =
             task {
                 let! first = call.Invoke()
@@ -1155,14 +1163,18 @@ and [<Sealed>] Scheduler private () =
                     value <- next
                 return value
             }
-        Scheduler.Result whole
+        Scheduler.Result(whole, wait)
 
     /// Runs a function as a task, and waits for its result on a thread that is not one of the scheduler.
-    static member internal Result(body: unit -> Task<obj>) : obj =
+    static member internal Result(body: unit -> Task<obj>, wait: Action<Task>) : obj =
         let mutable result = Unchecked.defaultof<Task<obj>>
         let fiber = Fiber.Start(fun () ->
             result <- body ()
             result)
+        try
+            wait.Invoke fiber.Ended
+        finally
+            if not fiber.Ended.IsCompleted then fiber.Cancel()
         fiber.Ended.GetAwaiter().GetResult()
         result.Result
 
@@ -1796,7 +1808,7 @@ type Runtime private () =
         // spin before they sleep. A program that waits for one answer after another takes a third of the processor time.
         if isNull (AppContext.GetData Runtime.Spinning) then AppContext.SetData(Runtime.Spinning, "0")
         try
-            match Scheduler.Result(fun () -> body.Invoke()) with
+            match Scheduler.Result((fun () -> body.Invoke()), Action<Task>(Scheduler.WaitFor)) with
             | :? int64 as n -> int n
             | _ -> 0
         with e ->

@@ -431,6 +431,10 @@ type Definitions =
       /// The name of a constructor by its number, if the top level of a module defines it.
       Constructor: int -> string option }
 
+/// The analysis that runs a call is not wanted any more, which ends it without an error.
+type Outdated() =
+    inherit OperationCanceledException("The analysis is not wanted any more.")
+
 /// What the compiler gives the expander of a module.
 type Host =
     { /// Checks definitions, for an invocation at a place.
@@ -444,7 +448,9 @@ type Host =
       /// Where the relative paths start that a call of the module reads.
       Directory: string
       /// Takes note of a path that a call is about to read.
-      Note: string -> unit }
+      Note: string -> unit
+      /// Runs what a call does while the program compiles, as long as the caller of the compiler waits.
+      Evaluate: (unit -> Task<obj>) -> obj }
 
 /// A function that an invocation calls while the program compiles, given its arguments and the service '#Compiler'.
 type private Target = I.Runtime.SetValue -> I.Runtime.SetValue -> Task<obj>
@@ -847,8 +853,10 @@ type Expander(faults: Faults, host: Host, imported: Expander list, constructors:
                    | _, Type t -> toValue places (x.Syntax(scope, t)) |]
         let result =
             try
-                I.Runtime.Scheduler.Complete(fun () -> target (I.Runtime.SetValue(shape, values)) (compilerFor places pos region compile))
-            with e -> fail "7.1" pos $"'{name}' failed while the program compiled: {e.Message}"
+                host.Evaluate(fun () -> target (I.Runtime.SetValue(shape, values)) (compilerFor places pos region compile))
+            with
+            | :? Outdated -> reraise ()
+            | e -> fail "7.1" pos $"'{name}' failed while the program compiled: {e.Message}"
         serial <- serial + 1
         let report at rule message = faults.Report(defaultArg rule (if region.IsSome then "7.4" else "7.1"), at, message)
         let made = read definitions resultType (ofValue places serial >> withoutErrors report pos) result

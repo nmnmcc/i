@@ -178,7 +178,7 @@ type Server(rpc: JsonRpc) =
                    message = Modules.display fault.Message |}
         let found =
             try
-                let program = session.Analyze(sources, proceed = fun () -> queue.Count = 0)
+                let program = session.Analyze(sources, proceed = (fun () -> queue.Count = 0), waiting = patience)
                 watch (List.collect patternsOf program.Reads)
                 // Tag 1 marks what is not needed, which an editor fades.
                 [ for fault in program.Faults -> diagnostic [] fault

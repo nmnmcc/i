@@ -77,7 +77,6 @@ and a program that leans on the types.
 
 Each entry is removed when a test holds it.
 
-- A macro that never ends stops the language server, because .NET cannot end a thread.
 - A region that calls a generic function of i with a struct of a nominal type, as in `I.First(new Point(1, 2), other)`,
   passes the struct itself. The function can return and compare it, but `show` writes only the name of the type.
 
@@ -160,6 +159,8 @@ i one at a time (see [Done](#done)). It comes after the items above.
   at a time on Linux and macOS. A task that is in the middle of writing is cancelled when that has ended, as in Go.
 - A recursion that never ends is reported after 6 s, because .NET unwinds and lists the millions of calls that the stack
   of 256 MB holds.
+- A loop of a foreign region that checks for no cancellation, such as `while (true)` in C#, cannot be stopped, because
+  .NET cannot end a thread. When the editor gives up such a macro, its thread goes on until the server ends.
 
 ### Behavior
 
