@@ -111,7 +111,7 @@ let tests
             let directories () = [ for directory in own -> directory, true ] @ [ for directory in others () -> directory, false ]
             look (directories ())
             let built =
-                try build project
+                try Build.alone project (fun () -> build project)
                 finally look (directories ())
             match built with
             | Ok program ->

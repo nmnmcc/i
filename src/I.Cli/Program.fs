@@ -288,6 +288,7 @@ let private published (sources: Project.Source list) (result: Result<string, int
 /// Builds a project and publishes the result. Both directories are relative to that of the project.
 let private publish (project: Project.Project) (intermediate: string) (output: string) : Result<string, int> =
     let path name = Path.GetFullPath(name, project.Directory)
+    Build.alone project <| fun () ->
     Build.build project Compiler.Release (intermediate + "/managed")
     |> Result.bind (fun assembly ->
         let assemblies = string (Path.GetDirectoryName assembly)

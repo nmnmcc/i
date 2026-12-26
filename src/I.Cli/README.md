@@ -51,6 +51,9 @@ MSBuild compiles a project again when a source has changed. A file that a call o
 program as well. So the compiler writes a digest of each beside the assembly in `obj`, and `i` compares them before it
 starts MSBuild: it is what the files hold that counts, and not when they were written.
 
+Two builds of one project take turns, because each replaces files that the other is about to read. The second one says that
+it waits.
+
 MSBuild keeps only the first line of each error of a compiler that it runs. So the compiler also writes its errors to
 `obj/diagnostics.txt`, and when a build fails, `i` shows that file. A project and a single file report errors alike.
 

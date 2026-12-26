@@ -11,6 +11,7 @@ open System.Runtime.InteropServices
 open System.Reflection
 open System.Security
 open System.Security.Cryptography
+open System.Threading
 open I.Compiler
 
 /// Where a build keeps its files, below the directory of the project. A build with the tests is another program.
@@ -151,6 +152,22 @@ let private generate (project: Project.Project) (output: string) : string =
 </Project>
 """
 
+/// Runs 'work' when no other process of the user builds the project. MSBuild and the compiler replace files that another
+/// build is about to read. If a process ends without giving way, the system does it.
+let alone (project: Project.Project) (work: unit -> 'a) : 'a =
+    let digest = Text.Encoding.UTF8.GetBytes project.Directory |> SHA256.HashData |> Convert.ToHexStringLower
+    // A session is a terminal, and the other build can run in another one.
+    use turn = new Mutex("i-build-" + digest.Substring(0, 32), NamedWaitHandleOptions(CurrentSessionOnly = false))
+    let isFree =
+        try turn.WaitOne 0
+        with :? AbandonedMutexException -> true
+    if not isFree then
+        eprintfn "Waiting for another build of the project."
+        try turn.WaitOne() |> ignore
+        with :? AbandonedMutexException -> ()
+    try work ()
+    finally turn.ReleaseMutex()
+
 /// Runs a 'dotnet' command, and fails with an explanation if there is none.
 let private dotnet (start: ProcessStartInfo -> 'a) (arguments: string list) : 'a =
     try start (ProcessStartInfo("dotnet", arguments))
@@ -172,6 +189,7 @@ let private msbuild (project: Project.Project) (output: string) (options: string
 
 /// Restores the NuGet packages of a project, and returns the assemblies that it references, or what MSBuild says.
 let restore (project: Project.Project) : Result<string list, string> =
+    alone project <| fun () ->
     let result = msbuild project (Path.GetFullPath("bin", project.Directory)) [ "-t:WriteReferences" ]
     match references project with
     | Some found when result.ExitStatus.ExitCode = 0 -> Ok found
@@ -179,6 +197,7 @@ let restore (project: Project.Project) : Result<string list, string> =
 
 /// Builds the project into a directory. Returns the path of the assembly, or the exit code of a failed build.
 let build (project: Project.Project) (configuration: Compiler.Configuration) (output: string) : Result<string, int> =
+    alone project <| fun () ->
     let output = Path.GetFullPath(output, project.Directory)
     let diagnostics = diagnosticsFile project.Tests project.Directory
     if File.Exists diagnostics then File.Delete diagnostics

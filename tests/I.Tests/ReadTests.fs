@@ -6,6 +6,8 @@ module I.Tests.ReadTests
 open System
 open System.IO
 open Xunit
+open I.Cli
+open I.Compiler
 
 /// Runs the command line in a process of its own.
 let private command (arguments: string list) : int * string * string =
@@ -38,6 +40,29 @@ pages = @reader.names("pages")
 
 main = () { print(reader.title <> ": " <> greeting <> " " <> show(pages)) }
 """
+
+/// Each build replaces files that another one reads.
+[<Fact>]
+let ``A build waits for another build of the project`` () =
+    let directory = Directory.CreateTempSubdirectory "i-turns-"
+    try
+        Directory.CreateDirectory(Path.Combine(directory.FullName, "src")) |> ignore
+        File.WriteAllText(Path.Combine(directory.FullName, "i.toml"), "name = \"turns\"\n")
+        File.WriteAllText(Path.Combine(directory.FullName, "src", "main.i"), "main = () { print(\"built\") }\n")
+        let start =
+            Diagnostics.ProcessStartInfo(
+                "dotnet", [ Path.Combine(AppContext.BaseDirectory, "i.dll"); "run"; directory.FullName ],
+                RedirectStandardOutput = true, RedirectStandardError = true)
+        use child =
+            Build.alone (Project.load false directory.FullName) (fun () ->
+                let child = nonNull (Diagnostics.Process.Start start)
+                Assert.Equal("Waiting for another build of the project.", child.StandardError.ReadLine())
+                Assert.False(Directory.Exists(Path.Combine(directory.FullName, "obj")))
+                child)
+        Assert.Equal("built\n", child.StandardOutput.ReadToEnd())
+        child.WaitForExit()
+        Assert.Equal(0, child.ExitCode)
+    finally directory.Delete true
 
 [<Fact>]
 let ``A program is built again when a file has changed that it has read`` () =

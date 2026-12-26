@@ -95,7 +95,6 @@ that go on where they stopped when the program starts again.
 
 ## Known limits
 
-- Two builds of one project at the same time can delete the files that the other one has generated, so one of them fails.
 - The editor cannot find or rename the uses of a label of a type without a nominal name, such as `(x = Int)`, because no
   definition owns it.
 - A macro that never ends stops the language server, because .NET cannot end a thread.
