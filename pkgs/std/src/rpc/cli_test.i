@@ -22,6 +22,7 @@
 	an_error_of_the_procedure_ends_with_status_1,
 	an_error_with_a_message_is_printed_as_the_message,
 	help_explains_the_arguments,
+	a_sequence_that_needs_elements_is_required,
 	commands_are_the_procedures_by_their_names,
 	completions_follow_from_the_description,
 )
@@ -153,4 +154,11 @@ completions_follow_from_the_description = () {
 	testing.check(strings.starts_with(on_greet("--completions=zsh").1, "autoload -U +X bashcompinit && bashcompinit\n"), "zsh reads the script of bash.")
 	testing.check(strings.contains(on_greet("--completions", "fish").1, "complete -c greet -s n -l times -r -d 'How often.'\n"), "fish has an entry for each option.")
 	testing.equal(on_greet("--completions", "tcsh").0, 2)
+}
+
+a_sequence_that_needs_elements_is_required = () {
+	names = data.array(data.string) |> data.min_items(1) |> cli.positional
+	gather = rpc.mutation("gather", @data.of((names = names)), data.nothing)
+	usage = ran(arrays.of(), () { cli.run(rpc.handle(gather, (_) { () })) }).2
+	testing.equal(arrays.at(strings.lines(usage), 1), "Usage: gather [options] <names>...")
 }

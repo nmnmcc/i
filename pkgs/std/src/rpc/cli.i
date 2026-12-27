@@ -164,6 +164,8 @@ is_prefix = (start : Array[String], of : Array[String]) -> Bool {
 	description = String,
 	default     = Option[Json],
 	required    = Bool,
+	// Whether it is a sequence that needs at least one element.
+	needed = Bool,
 )
 
 // The parameters of an input. One that is not a record is the only argument.
@@ -201,6 +203,7 @@ parameter = (path : Array[String], shape : data.Shape, optional : Bool) -> #Para
 		description = found.description,
 		default     = found.default,
 		required    = not(optional || found.optional || options.is_some(found.default)),
+		needed      = found.needed,
 	)
 }
 
@@ -212,6 +215,7 @@ parameter = (path : Array[String], shape : data.Shape, optional : Bool) -> #Para
 	letter      = Option[String],
 	positional  = Bool,
 	optional    = Bool,
+	needed      = Bool,
 )
 
 unwrap = (shape : data.Shape) -> #Unwrapped {
@@ -223,12 +227,21 @@ unwrap = (shape : data.Shape) -> #Unwrapped {
 		 & (data.#Default(value)) { #Unwrapped(..found, default = #Some(value)) }
 		 & (data.#Keyword("x-short", letter : String)) { #Unwrapped(..found, letter = #Some(letter)) }
 		 & (data.#Keyword("x-positional", _)) { #Unwrapped(..found, positional = #True()) }
+		 & (data.#MinItems(count)) { #Unwrapped(..found, needed = found.needed || count > 0) }
 		 & (_) { found }
 	}
 	 & (data.#Nullable(inner)) { #Unwrapped(..unwrap(inner), optional = #True()) }
 	 & (data.#Named(_, _, inner)) { unwrap(inner) }
 	 & (_) {
-		#Unwrapped(shape = shape, description = "", default = #None(), letter = #None(), positional = #False(), optional = #False())
+		#Unwrapped(
+			shape       = shape,
+			description = "",
+			default     = #None(),
+			letter      = #None(),
+			positional  = #False(),
+			optional    = #False(),
+			needed      = #False(),
+		)
 	 }
 }
 
@@ -459,7 +472,8 @@ shown = (one : #Parameter) -> String { @if(one.positional, "<" <> one.name <> ">
 usage_of = (program : String, parameters : Array[#Parameter]) -> String {
 	places = arrays.choose(parameters, (one : #Parameter) -> Option[String] {
 		word = "<" <> one.name <> ">" <> @if(one.takes == "many", "...", "")
-		@if(one.positional, #Some(@if(one.required && one.takes != "many", word, "[" <> word <> "]")), #None())
+		given = one.required && { one.takes != "many" || one.needed }
+		@if(one.positional, #Some(@if(given, word, "[" <> word <> "]")), #None())
 	})
 	"Usage: " <> strings.join(arrays.concat(arrays.of(arrays.of(program, "[options]"), places)), " ")
 }
