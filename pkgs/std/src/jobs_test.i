@@ -14,7 +14,7 @@
 	(catch, raise) = std/failures,
 	std/jobs,
 	(#None, #Some) = std/options,
-	sql = (#Sql) = std/sql,
+	sql = (#Sql, SqlError) = std/sql,
 	std/sql/sqlite,
 	(#Clock) = std/system/clock,
 	std/system/cron,
@@ -38,6 +38,8 @@
 	a_failure_that_trying_again_cannot_help_is_kept_at_once,
 	every_time_of_a_schedule_adds_one_job_however_many_programs_add_it,
 	times_that_pass_while_no_program_runs_are_made_up_for_once,
+	schedules_of_a_queue_with_other_names_are_apart,
+	after_a_long_pause_the_latest_time_is_made_up_for,
 	a_step_that_has_run_is_not_run_again,
 	a_kept_result_is_the_same_on_every_attempt,
 	a_job_waits_without_a_worker_and_without_using_an_attempt,
@@ -46,6 +48,10 @@
 	a_handler_can_try_a_step_again,
 	a_wait_inside_a_transaction_ends,
 	a_step_in_a_transaction_happens_with_it,
+	a_step_of_a_job_that_another_worker_has_taken_changes_nothing,
+	a_handler_that_ends_as_a_cancelled_task_does_fails_the_attempt,
+	a_worker_that_is_stopped_while_it_takes_a_job_gives_it_back,
+	a_stop_ends_a_claim_that_waits,
 	a_result_that_cannot_be_read_fails_the_job,
 )
 
@@ -104,7 +110,8 @@ a_key_adds_a_job_once = () {
 		first = jobs.add(mails, "a", key = "welcome 1")
 		again = jobs.add(mails, "b", key = "welcome 1")
 		testing.equal((first, again, jobs.waiting(mails)), (#True(), #False(), 1))
-		testing.equal(jobs.drain(mails, (_ : String) { () }), 1)
+		// A job that is being done keeps its key.
+		testing.equal(jobs.drain(mails, (_ : String) { testing.equal(jobs.add(mails, "d", key = "welcome 1"), #False()) }), 1)
 		testing.equal(jobs.add(mails, "c", key = "welcome 1"), #True())
 	})
 }
@@ -254,8 +261,8 @@ every_time_of_a_schedule_adds_one_job_however_many_programs_add_it = () <- (cloc
 	prepared(() {
 		quarter = cron.of("*/15 * * * *")
 		scopes.run(() {
-			_ = tasks.start(() { jobs.every(mails, quarter, stamp) })
-			_ = tasks.start(() { jobs.every(mails, quarter, stamp) })
+			_ = tasks.start(() { jobs.every(mails, "quarterly", quarter, stamp) })
+			_ = tasks.start(() { jobs.every(mails, "quarterly", quarter, stamp) })
 			clock.sleep(2700001)
 		})
 		testing.equal(done(), arrays.of("2000-01-01T00:15:00Z", "2000-01-01T00:30:00Z", "2000-01-01T00:45:00Z"))
@@ -266,16 +273,45 @@ times_that_pass_while_no_program_runs_are_made_up_for_once = () <- (clock : #Clo
 	prepared(() {
 		quarter = cron.of("*/15 * * * *")
 		scopes.run(() {
-			_ = tasks.start(() { jobs.every(mails, quarter, stamp) })
+			_ = tasks.start(() { jobs.every(mails, "quarterly", quarter, stamp) })
 			clock.sleep(960000)
 		})
 		testing.equal(done(), arrays.of("2000-01-01T00:15:00Z"))
 		clock.sleep(3600000)
 		scopes.run(() {
-			_ = tasks.start(() { jobs.every(mails, quarter, stamp) })
+			_ = tasks.start(() { jobs.every(mails, "quarterly", quarter, stamp) })
 			clock.sleep(1000)
 		})
 		testing.equal(done(), arrays.of("2000-01-01T01:15:00Z"))
+	})
+}
+
+schedules_of_a_queue_with_other_names_are_apart = () <- (clock : #Clock) {
+	prepared(() {
+		quarter = cron.of("*/15 * * * *")
+		scopes.run(() {
+			_ = tasks.start(() { jobs.every(mails, "sales", quarter, (_ : #Instant) { "sales" }) })
+			_ = tasks.start(() { jobs.every(mails, "stock", quarter, (_ : #Instant) { "stock" }) })
+			clock.sleep(900001)
+		})
+		testing.equal(arrays.sort(done()), arrays.of("sales", "stock"))
+	})
+}
+
+after_a_long_pause_the_latest_time_is_made_up_for = () <- (clock : #Clock) {
+	prepared(() {
+		yearly = cron.of("@yearly")
+		follow = () { jobs.every(mails, "yearly", yearly, stamp) }
+		for_a_second = () {
+			scopes.run(() {
+				_ = tasks.start(follow)
+				clock.sleep(1000)
+			})
+		}
+		for_a_second()
+		clock.sleep(1100 * 24 * 3600 * 1000)
+		for_a_second()
+		testing.equal(done(), arrays.of("2003-01-01T00:00:00Z"))
 	})
 }
 
@@ -460,5 +496,106 @@ a_wait_inside_a_transaction_ends = () <- (clock : #Clock) {
 		ran.close()
 		testing.equal(queues.drain(ran), arrays.of("done"))
 		testing.equal(jobs.waiting(mails), 0)
+	})
+}
+
+// The lease of the first attempt is lost in the middle of its step, so the transaction keeps nothing: as if another worker
+// had taken the job, the test gives it the number of the next attempt.
+a_step_of_a_job_that_another_worker_has_taken_changes_nothing = () <- (clock : #Clock) {
+	prepared(() {
+		_ = sql.execute("create table charged (attempt integer)")
+		_ = jobs.add(mails, "Ada")
+		charge = (_ : String) <- (steps : jobs.#Steps, attempt : jobs.#Attempt, db : #Sql) {
+			db.transaction(() {
+				steps.run("charge", () {
+					_ = sql.execute("insert into charged values (?)", attempt.number)
+					@if(attempt.number == 1, {
+						_ = sql.execute("update i_claims set number = 2")
+						()
+					}, ())
+				})
+			})
+		}
+		charged = () -> Array[Int] { sql.all(schema.int, "select attempt from charged") }
+		testing.equal(jobs.drain(mails, charge), 1)
+		testing.equal(charged(), arrays.of[Int]())
+		clock.sleep(60000)
+		testing.equal(jobs.drain(mails, charge), 1)
+		testing.equal((charged(), jobs.waiting(mails)), (arrays.of(2), 0))
+	})
+}
+
+a_handler_that_ends_as_a_cancelled_task_does_fails_the_attempt = () <- (clock : #Clock) {
+	prepared(() {
+		_ = jobs.add(mails, "Ada")
+		ran = queues.unbounded[Int]()
+		deliver = (_ : String) <- (attempt : jobs.#Attempt) {
+			ran.offer(attempt.number)
+			// A task that is not needed after all, which the handler then waits for by mistake.
+			@if(attempt.number == 1, {
+				scopes.run(() {
+					lookup = tasks.start(() { clock.sleep(1000) })
+					lookup.cancel()
+					lookup.join()
+				})
+			}, ())
+		}
+		scopes.run(() {
+			_ = tasks.start(() { jobs.work(mails, deliver) })
+			clock.sleep(5000)
+		})
+		ran.close()
+		testing.equal((queues.drain(ran), jobs.waiting(mails)), (arrays.of(1, 2), 0))
+	})
+}
+
+a_worker_that_is_stopped_while_it_takes_a_job_gives_it_back = () <- (clock : #Clock) {
+	prepared(() <- (db : #Sql) {
+		_ = jobs.add(mails, "Ada")
+		committed = queues.unbounded[()]()
+		// A database that takes a moment after each transaction, so that the worker is stopped just after its claim.
+		slow = #Sql(
+			..db,
+			transaction = [A, N](body : () <- (..N) -> A, isolation : sql.Isolation = sql.#Usual()) <- (_ : #Fail[SqlError]) -> A {
+				result = db.transaction(body, isolation)
+				committed.offer(())
+				clock.sleep(10)
+				result
+			},
+		)
+		scopes.run(() {
+			worker = tasks.start(() { jobs.work(mails, (_ : String) { () }) <- (slow) })
+			_ = committed.take()
+			worker.cancel()
+		})
+		attempts = sql.first(schema.int, "select attempts from i_jobs")
+		testing.equal((attempts, jobs.drain(mails, (_ : String) { () })), (#Some(0), 1))
+	})
+}
+
+a_stop_ends_a_claim_that_waits = () <- (_ : #Clock) {
+	prepared(() <- (db : #Sql) {
+		_ = jobs.add(mails, "Ada")
+		waiting = queues.unbounded[()]()
+		never = queues.unbounded[()]()
+		// A database whose claim waits, as one does for that of an attempt whose transaction still runs.
+		stuck = #Sql(
+			..db,
+			run = (statement : String, values : Array[sql.Value]) <- (_ : #Fail[SqlError]) -> sql.#Answer {
+				@if(strings.contains(statement, "i_claims"), {
+					waiting.offer(())
+					_ = never.take()
+					()
+				}, ())
+				db.run(statement, values)
+			},
+		)
+		scopes.run(() {
+			worker = tasks.start(() { jobs.work(mails, (_ : String) { () }) <- (stuck) })
+			_ = waiting.take()
+			worker.cancel()
+		})
+		attempts = sql.first(schema.int, "select attempts from i_jobs")
+		testing.equal((attempts, jobs.drain(mails, (_ : String) { () })), (#Some(0), 1))
 	})
 }

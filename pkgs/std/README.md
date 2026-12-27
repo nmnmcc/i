@@ -966,8 +966,8 @@ main = () {
 ```
 
 `add` is a part of the transaction in which it is called, so the mail is sent only if the member is saved: no other
-broker can promise that. With a `key`, a job is added once while one with that key waits, and with a `delay`, it is not
-due before then. Workers of any number of programs share a queue. `jobs.work` does the jobs until it is cancelled;
+broker can promise that. With a `key`, no job is added while one with that key waits, is being done, or has failed, and
+with a `delay`, a job is not due before then. Workers of any number of programs share a queue. `jobs.work` does the jobs until it is cancelled;
 `jobs.drain` does those that are due and returns, which is what a test wants.
 
 A job is done at least once. A worker holds it for a lease, which it renews while it works; if the worker disappears, the
@@ -986,14 +986,14 @@ worth another attempt, as in `schedules.retry`. When the workers are cancelled, 
 once, and the attempt does not count.
 
 `jobs.every` adds a job at the times of a [cron](#modules) schedule, such as every night at 6, once however many programs
-run it. The function that it takes makes the data of the job from the time at which it is due; times that pass while no
-program runs are made up for once, with the latest of them:
+run it. Its name tells the schedules of a queue apart, and the function that it takes makes the data of the job from the
+time at which it is due; times that pass while no program runs are made up for once, with the latest of them:
 
 ```
 reports = jobs.queue("reports", @schema.of[(day = String)]())
 
 nightly = () {
-	jobs.every(reports, cron.of("0 6 * * *"), (due) { (day = time.format(due, "yyyy-MM-dd")) }, zone = "Europe/Berlin")
+	jobs.every(reports, "daily", cron.of("0 6 * * *"), (due) { (day = time.format(due, "yyyy-MM-dd")) }, zone = "Europe/Berlin")
 }
 ```
 

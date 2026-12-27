@@ -9,13 +9,14 @@
 //     }
 //
 // The tables that it makes have names that start with "driver_". It removes the ones that are there first, and with them
-// the tables 'i_migrations', 'i_jobs', 'i_schedules', and 'i_steps'.
+// the tables 'i_migrations', 'i_jobs', 'i_claims', 'i_schedules', and 'i_steps'.
 
 (
 	std/collections/arrays,
 	std/collections/maps,
 	std/concurrency/queues,
 	std/concurrency/schedules,
+	std/concurrency/scopes,
 	std/concurrency/states,
 	std/concurrency/tasks,
 	(if, show) = std/core,
@@ -837,6 +838,7 @@ verify = () {
 	testing.step("rows are locked", rows_are_locked)
 	testing.step("sessions are kept", sessions_are_kept)
 	testing.step("jobs are done once", jobs_are_done_once)
+	testing.step("a claim that waits can be stopped", a_claim_that_waits_can_be_stopped)
 	testing.step("a number is given once", a_number_is_given_once)
 }
 
@@ -859,6 +861,7 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 	db.script("drop table if exists i_jobs")
 	db.script("drop table if exists i_schedules")
 	db.script("drop table if exists i_steps")
+	db.script("drop table if exists i_claims")
 	jobs.prepare()
 	jobs.prepare()
 	numbers = jobs.queue("driver", schema.int)
@@ -889,8 +892,8 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 		each_second = cron.of("* * * * * *")
 		_ = tasks.timeout(time.milliseconds(2300), () {
 			tasks.both(
-				() { jobs.every(stamps, each_second, (due) { time.format(due) }) },
-				() { jobs.every(stamps, each_second, (due) { time.format(due) }) },
+				() { jobs.every(stamps, "each second", each_second, (due) { time.format(due) }) },
+				() { jobs.every(stamps, "each second", each_second, (due) { time.format(due) }) },
 			)
 		})
 		stamped = queues.unbounded[String]()
@@ -916,7 +919,58 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 		walked.close()
 		testing.equal(queues.drain(walked), arrays.of("before", "after 7"))
 		testing.equal(sql.first(schema.int, "select count(*) from i_steps"), #Some(0))
+
+		// A transaction keeps nothing of a step once another worker has taken the job, as the test says it has.
+		db.script("drop table if exists driver_charged")
+		db.script("create table driver_charged (attempt integer)")
+		_ = jobs.add(walks, 2)
+		charge = (_ : Int) <- (steps : jobs.#Steps) {
+			db.transaction(() {
+				steps.run("charge", () {
+					_ = sql.execute("insert into driver_charged values (1)")
+					_ = sql.execute("update i_claims set number = 2")
+					()
+				})
+			})
+		}
+		testing.equal(jobs.drain(walks, charge), 1)
+		testing.equal(sql.first(schema.int, "select count(*) from driver_charged"), #Some(0))
 	})
+}
+
+// A worker that is stopped while its claim waits for the claim of an attempt that still holds the job gives the claim
+// up, which the driver has to be able to do to a statement that waits for a lock. A database whose transactions take
+// turns has no row to wait for.
+a_claim_that_waits_can_be_stopped = () <- (db : sql.#Sql) {
+	@if(db.dialect.locks_rows, {
+		jobs.prepare()
+		held = jobs.queue("driver_held", schema.int)
+		_ = jobs.add(held, 1)
+		found = sql.first(schema.int, "select id from i_jobs where queue = 'driver_held'")
+		id = found |> (#Some(number)) { number } & (#None()) { panic("The job is not there.") }
+		locked = queues.unbounded[()]()
+		release = queues.unbounded[()]()
+		scopes.run(() {
+			holder = tasks.start(() {
+				db.transaction(() {
+					_ = sql.execute("insert into i_claims (job, number) values (?, 0)", id)
+					locked.offer(())
+					_ = release.take()
+					()
+				})
+			})
+			_ = locked.take()
+			// What the worker writes about the claim that it gives up is expected.
+			worker = tasks.start(() {
+				log.silent(() { jobs.work(held, (_ : Int) { () }) })
+			})
+			time.sleep(time.milliseconds(500))
+			testing.equal(tasks.timeout(time.seconds(10), () { worker.cancel() }), #Some(()))
+			release.offer(())
+			holder.join()
+		})
+		testing.equal(sql.first(schema.int, "select attempts from i_jobs where queue = 'driver_held'"), #Some(0))
+	}, ())
 }
 
 // A program may keep the number of a removed row, such as of a job, so the database must not give it to another.

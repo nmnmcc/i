@@ -117,22 +117,27 @@ others.
 
 **A queue of jobs is a table, and a part of the standard library.** A job is added in the transaction of the change that
 asks for it, which a broker beside the database cannot do. A worker holds a job for a lease that it renews, and a worker
-that disappears leaves the job for another, so a job is done at least once; a handler that must not act twice asks for the
-number of its job. As in the persisted queue of Effect, the attempt of a job whose worker is cancelled does not count, but
-the attempt of one whose program stops does, so a job that stops every program that takes it fails in the end. Decided
-against: removing a job when it is taken, which loses it when the worker stops, and a broker that runs beside the program.
+that disappears leaves the job for another, so a job is done at least once; a handler that must not act twice asks for
+the number of its job. As in the persisted queue of Effect, the attempt of a job whose worker is cancelled does not
+count, but the attempt of one whose program stops does, so a job that stops every program that takes it fails in the
+end. A stop can end a claim that waits, such as for a lock, but not its commit, so that no job is left taken by nobody;
+River, for the same reason, does not cancel its fetch at all. A handler that ends as a cancelled task does although its
+worker was not told to stop has failed its attempt. Decided against: removing a job when it is taken, which loses it
+when the worker stops, and a broker that runs beside the program.
 
 **Work of several steps is a job whose handler asks for them.** What a step returns is kept in the database, so a job
 that is tried again skips what it has done, as `step.run` of Inngest and DBOS does, and a wait puts the job back without
-using an attempt. Decided against: a second kind of function for workflows, as Effect and Temporal have, with its own way
+using an attempt. A step records its result only while the job is still that of its attempt, which a lock on the claim of
+the job keeps until the transaction ends, so a step that changes only the database, inside a transaction, happens exactly
+once. The claim is a row of its own, which the renewals of the lease do not change. Decided against: a second kind of function for workflows, as Effect and Temporal have, with its own way
 to call an activity and to wait; here the code between the steps runs again, and only the steps are remembered.
 
 **Schedules are the expressions of the cron of Unix, with its two rules that surprise.** When both the day of the month
 and the day of the week are restricted, either is enough, and where a change of the clock repeats a time, a schedule of
 every so many minutes runs in both, while one of a certain time runs once. A skipped time runs as much later as the clocks
 moved, as in Effect, whose schedules otherwise skip the repeated hour of a frequent schedule. `jobs.every` keeps in the
-database up to which time it has added jobs, and only the program that moves that time adds the job, so no leader has to
-be chosen. Decided against: a scheduler that runs in one of the programs, which needs an election.
+database up to which time it has added jobs under each name, which it asks for as `ClusterCron` of Effect does, and only
+the program that moves that time adds the job, so no leader has to be chosen. Decided against: a scheduler that runs in one of the programs, which needs an election.
 
 **Spans and measurements are a service of their own, recorded with the diagnostics of .NET,** whose sources and meters
 are what tools such as `dotnet-counters` and the SDK of OpenTelemetry read, and whose HTTP client and server already

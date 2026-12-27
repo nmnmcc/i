@@ -11,6 +11,10 @@
 // cancels it waits until it has ended and has cleaned up.
 //
 // A panic of any task stops the program, after every task has cleaned up. Nothing has to wait for the task to hear of it.
+//
+// A call of .NET in a region that ends with an 'OperationCanceledException' that no cancellation of i caused, such as at a
+// time limit of its own, ends the task as cancellation does, and nothing reports it if nothing waits for the task. A
+// region that makes such calls turns the exception into a failure.
 
 (
 	std/collections/arrays,

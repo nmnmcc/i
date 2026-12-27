@@ -19,7 +19,7 @@ prepare = () { jobs.prepare() }
 // Adds a job every Monday at 9, and does the jobs, until it is cancelled.
 run = (poll : time.#Duration = time.minutes(1)) {
 	_ = tasks.both(
-		() { jobs.every(mondays, cron.of("0 9 * * mon"), (due) { (day = time.format(due, "yyyy-MM-dd")) }) },
+		() { jobs.every(mondays, "mondays", cron.of("0 9 * * mon"), (due) { (day = time.format(due, "yyyy-MM-dd")) }) },
 		() { jobs.work(mondays, remind, poll = poll) },
 	)
 	()

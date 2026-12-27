@@ -25,7 +25,7 @@
 //
 // 'every' adds a job at the times of a schedule, such as every night, once however many programs do it:
 //
-//     jobs.every(reports, cron.of("0 6 * * *"), (due) { time.format(due, "yyyy-MM-dd") }, zone = "Europe/Berlin")
+//     jobs.every(reports, "daily", cron.of("0 6 * * *"), (due) { time.format(due, "yyyy-MM-dd") }, zone = "Europe/Berlin")
 //
 // A job can take steps, so that what has run to its end is not run again when the job is, and it can wait for days:
 //
@@ -36,7 +36,8 @@
 //     }
 //
 // The names of the steps tell them apart, so each step of a job has its own, and the code between them runs again each time.
-// A step that only changes the database happens exactly once if it runs in a transaction, which also keeps its result.
+// A step that only changes the database happens exactly once if it runs in a transaction, which also keeps its result: a
+// worker whose lease is lost meanwhile, so that another has taken the job, keeps none of it.
 
 (
 	std/collections/arrays,
@@ -98,10 +99,17 @@
 	sleep = (name : String, duration : time.#Duration) -> (),
 )
 
-// What ends an attempt that no handler can catch: a wait, or a step whose result cannot be read.
+// What ends an attempt that no handler can catch: a wait, a step whose result cannot be read, a job that another worker
+// has taken, a handler that ends as a cancelled task does, and a database that fails.
+Ending = #Sleeping | #Unreadable | #Taken | #Interrupted | SqlError
+
 #Sleeping = (name = String, until = #Instant)
 
 #Unreadable = (why = String)
+
+#Taken = ()
+
+#Interrupted = ()
 
 jobs = @orm.table(
 	"i_jobs",
@@ -127,14 +135,13 @@ kept_steps = @orm.table(
 // Up to which time each schedule of 'every' has added its jobs, in milliseconds.
 timetable = @orm.table(
 	"i_schedules",
-	(
-		queue = schema.string |> schema.max_length(100),
-		times = schema.string |> schema.max_length(200),
-		zone  = schema.string |> schema.max_length(100),
-		last  = schema.int,
-	),
+	(queue = schema.string |> schema.max_length(100), name = schema.string |> schema.max_length(100), last = schema.int),
 	key = "id",
 )
+
+// The number of the attempt that each job that was taken is on. Only a claim changes it, so that a transaction can lock
+// it to keep the job, without meeting the renewals of the lease.
+claims = @orm.table("i_claims", (job = schema.int, number = schema.int), key = "id")
 
 // A queue named 'name', whose jobs have the data that 'schema' describes.
 queue = [A](name : String, shape : schema.#Schema[A]) -> #Queue[A] {
@@ -149,7 +156,8 @@ usual = schedules.exponential(time.seconds(1)) |> schedules.capped(time.minutes(
 // Creates the tables of the jobs and of the schedules, unless they are there.
 prepare = () {
 	orm.create(kept_steps.all, orm.unique(kept_steps.job) |> orm.together(kept_steps.name))
-	orm.create(timetable.all, orm.unique(timetable.queue) |> orm.together(timetable.times) |> orm.together(timetable.zone))
+	orm.create(timetable.all, orm.unique(timetable.queue) |> orm.together(timetable.name))
+	orm.create(claims.all, orm.unique(claims.job))
 	orm.create(
 		jobs.all,
 		orm.index(jobs.queue) |> orm.together(jobs.failed) |> orm.together(jobs.due),
@@ -157,8 +165,8 @@ prepare = () {
 	)
 }
 
-// Adds a job, which is due after 'delay'. With a 'key', it is added unless a job of the queue with this key waits or has
-// failed, and the result says whether it was.
+// Adds a job, which is due after 'delay'. With a 'key', it is added unless a job of the queue with this key waits, is
+// being done, or has failed, and the result says whether it was.
 add = [A](
 	queue : #Queue[A],
 	value : A,
@@ -234,22 +242,25 @@ drain_from = [A, E, N, M](
 }
 
 // Adds a job to the queue at every time of the schedule in the zone, once however many programs do this, until it is
-// cancelled. 'value' makes the data of the job from the time at which it is due. Times that pass while no program runs are
-// made up for once, with the latest of them.
+// cancelled. 'name' tells the schedules of a queue apart: one goes on from the last time at which a job was added under
+// its name, also when its times or its zone have changed. 'value' makes the data of the job from the time at which it is
+// due. Times that pass while no program runs are made up for once, with the latest of them.
 every = [A](
 	queue    : #Queue[A],
+	name     : String,
 	schedule : cron.#Cron,
 	value    : (#Instant) -> A,
 	zone     : String = "UTC",
 ) <- (_ : #Sql, clock : #Clock, log : #Log) -> Never {
-	pause = catch(() { tick(queue, schedule, value, zone) })
+	@if(name != "" && strings.length(name) <= 100, (), panic("jobs.every: the name has from 1 to 100 characters."))
+	pause = catch(() { tick(queue, name, schedule, value, zone) })
 		|> (#Ok(due)) { math.max(0, due.milliseconds - clock.now()) }
 		 & (#Error(failure)) {
-			log.warn("a job cannot be scheduled", queue = queue.name, error = show(failure))
+			log.warn("a job cannot be scheduled", queue = queue.name, name = name, error = show(failure))
 			1000
 		 }
 	time.sleep(time.milliseconds(pause))
-	every(queue, schedule, value, zone)
+	every(queue, name, schedule, value, zone)
 }
 
 // The number of jobs that wait or are being done.
@@ -286,10 +297,20 @@ Job = (id = Int, data = String, attempts = Int)
 
 --- csharp pure
 
+using System;
+using System.Threading.Tasks;
 using I.Runtime;
 
 // Whether the task was told to stop, which tells an end that was asked for from a panic.
 public static bool Stopped() => Fiber.Current.IsCancelled;
+
+// Calls 'body'. If it ends as a cancelled task does although its task was not told to stop, because it joined a task that
+// was cancelled, or .NET ended a call of its own this way, such as at a time limit, calls 'instead'.
+public static async ValueTask<R> IfInterrupted<R>(Func<ValueTask<R>> body, Func<ValueTask<R>> instead)
+{
+    try { return await body(); }
+    catch (OperationCanceledException) when (!Fiber.Current.IsCancelled) { return await instead(); }
+}
 
 --- i
 read = [A](shape : schema.#Schema[A], text : String) {
@@ -300,7 +321,7 @@ read = [A](shape : schema.#Schema[A], text : String) {
 }
 
 // Takes a job that is due, if there is one, and does it, and says whether there was one. A task cannot be cancelled
-// between the two, so a job that is taken is done or given back.
+// between the two, so a job that the database has given to it is done or given back.
 take_one = [A, E, N, M](
 	queue   : #Queue[A],
 	process : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
@@ -309,7 +330,7 @@ take_one = [A, E, N, M](
 	lease   : time.#Duration,
 ) <- (_ : #Sql, _ : #Clock, _ : #Log) -> #Ok[Bool] | #Error[SqlError] {
 	scopes.uncancellable(() {
-		catch(() { scopes.cancellable(() { claim(queue, lease) }) })
+		catch(() { claim(queue, lease) })
 		|> (#Ok(#Some(job))) {
 			handle(queue, job, process, retry, again, lease)
 			#Ok(#True())
@@ -320,19 +341,23 @@ take_one = [A, E, N, M](
 }
 
 // Takes the job that has been due for longest, for as long as 'lease' says. Workers that ask at the same time skip the
-// jobs of each other.
+// jobs of each other. A stop ends a claim that waits, such as for the transaction of an attempt that has lost its lease,
+// and undoes it, but not one that is being committed, or a job could stay taken by nobody.
 claim = [A](queue : #Queue[A], lease : time.#Duration) <- (db : #Sql) -> Option[Job] {
 	db.transaction(() {
-		orm.from(jobs.all)
-		|> orm.where(orm.all_of(orm.eq(jobs.queue, queue.name), orm.eq(jobs.failed, #False()), orm.le(jobs.due, time.now())))
-		|> orm.order_by(orm.asc(jobs.due))
-		|> orm.order_by(orm.asc(jobs.id))
-		|> orm.locked(others = "skip")
-		|> orm.first
-		|> options.map((row) {
-			attempts = row.attempts + 1
-			change(row.id, row.attempts, orm.set(jobs.attempts, attempts), orm.set(jobs.due, time.add(time.now(), lease)))
-			(id = row.id, data = row.data, attempts = attempts)
+		scopes.cancellable(() {
+			orm.from(jobs.all)
+			|> orm.where(orm.all_of(orm.eq(jobs.queue, queue.name), orm.eq(jobs.failed, #False()), orm.le(jobs.due, time.now())))
+			|> orm.order_by(orm.asc(jobs.due))
+			|> orm.order_by(orm.asc(jobs.id))
+			|> orm.locked(others = "skip")
+			|> orm.first
+			|> options.map((row) {
+				attempts = row.attempts + 1
+				change(row.id, row.attempts, orm.set(jobs.attempts, attempts), orm.set(jobs.due, time.add(time.now(), lease)))
+				orm.upsert(claims.all, (job = row.id, number = attempts), by = orm.unique(claims.job))
+				(id = row.id, data = row.data, attempts = attempts)
+			})
 		})
 	})
 }
@@ -362,15 +387,20 @@ handle = [A, E, N, M](
 					record(job, () { give_up(job.id, job.attempts, issues) })
 				 }
 				 & ((#False(), #Ok(value))) {
-					outcome = catch(() <- (stop : #Fail[#Sleeping | #Unreadable | SqlError]) {
+					outcome = catch(() <- (stop : #Fail[Ending]) {
 						catch(() {
 							scopes.cancellable(() {
-								tasks.race_first(arrays.of(
+								if_interrupted(
 									() {
-										with_steps(job, stop, () { process(value) <- (#Attempt(job = job.id, number = job.attempts)) })
+										tasks.race_first(arrays.of(
+											() {
+												with_steps(job, stop, () { process(value) <- (#Attempt(job = job.id, number = job.attempts)) })
+											},
+											() { renew(job, lease) },
+										))
 									},
-									() { renew(job, lease) },
-								))
+									() { stop.raise(#Interrupted()) },
+								)
 							})
 						})
 					})
@@ -382,12 +412,18 @@ handle = [A, E, N, M](
 						// The wait is no attempt that failed.
 						record(job, () {
 							db.transaction(() {
-								_ = remember(job.id, name, show(until.milliseconds))
-								change(job.id, job.attempts, orm.set(jobs.attempts, job.attempts - 1), orm.set(jobs.due, until))
+								@if(remember(job, name, show(until.milliseconds)), {
+									change(job.id, job.attempts, orm.set(jobs.attempts, job.attempts - 1), orm.set(jobs.due, until))
+								}, ())
 							})
 						})
 					 }
 					 & (#Error(#Unreadable(why))) { fail_attempt(queue.name, job, retry, why, #True()) }
+					 & (#Error(#Taken())) { log.warn("another worker has taken a job", queue = queue.name, id = job.id) }
+					 & (#Error(#Interrupted())) {
+						why = "The handler ended as a cancelled task does, such as by joining one that was cancelled."
+						fail_attempt(queue.name, job, retry, why, #True())
+					 }
 					 & (#Error(failure)) { fail_attempt(queue.name, job, retry, show(failure), #True()) }
 				 }
 				settle(#True())
@@ -428,7 +464,7 @@ fail_attempt = [M](
 }
 
 // Runs a job with its steps. A step is known by its name, and its result is kept until the job is done.
-with_steps = [A, N](job : Job, stop : #Fail[#Sleeping | #Unreadable | SqlError], body : () <- (..N, #Steps) -> A) <- (
+with_steps = [A, N](job : Job, stop : #Fail[Ending], body : () <- (..N, #Steps) -> A) <- (
 	db    : #Sql,
 	clock : #Clock,
 ) -> A {
@@ -441,14 +477,18 @@ with_steps = [A, N](job : Job, stop : #Fail[#Sleeping | #Unreadable | SqlError],
 			_ = mark((used : #Set[String]) -> #Set[String] { sets.add(used, name) })
 			()
 		}
+		// Keeps the result of a step. If another worker has taken the job, the attempt ends here, and with it the transaction
+		// that the step ran in, if there is one.
+		save = (name : String, result : String) {
+			@if(guarded(stop, db, () { remember(job, name, result) }), (), stop.raise(#Taken()))
+		}
 		run = [E, M](name : String, step : () <- (..M, #Fail[E]) -> ()) -> () {
 			fresh(name)
 			guarded(stop, db, () { recorded(job.id, name) })
 			|> (#Some(_)) { () }
 			 & (#None()) {
 				step()
-				_ = guarded(stop, db, () { remember(job.id, name, "null") })
-				()
+				save(name, "null")
 			 }
 			finished(name)
 		}
@@ -458,7 +498,8 @@ with_steps = [A, N](job : Job, stop : #Fail[#Sleeping | #Unreadable | SqlError],
 				|> (#Some(found)) { found }
 				 & (#None()) {
 					made = json.stringify(schema.encode(shape, step()))
-					guarded(stop, db, () { remember(job.id, name, made) })
+					save(name, made)
+					made
 				 }
 			read(shape, text)
 			|> (#Ok(value)) {
@@ -480,7 +521,7 @@ with_steps = [A, N](job : Job, stop : #Fail[#Sleeping | #Unreadable | SqlError],
 }
 
 // What reads or writes the steps of a job. A database that fails ends the attempt, which the handler cannot catch.
-guarded = [A](stop : #Fail[#Sleeping | #Unreadable | SqlError], db : #Sql, action : () <- (#Sql, #Fail[SqlError]) -> A) -> A {
+guarded = [A](stop : #Fail[Ending], db : #Sql, action : () <- (#Sql, #Fail[SqlError]) -> A) -> A {
 	catch(() { action() <- (db) })
 	|> (#Ok(value)) { value }
 	 & (#Error(failure)) { stop.raise(failure) }
@@ -493,15 +534,25 @@ recorded = (job : Int, name : String) -> Option[String] {
 	|> options.map((row) { row.result })
 }
 
-// Keeps the result of a step, and returns the one that is kept: a worker that took the job over can have been first.
-remember = (job : Int, name : String, result : String) <- (db : #Sql) -> String {
-	catch(() { db.transaction(() { orm.insert(kept_steps.all, (job = job, name = name, result = result)) }) })
-	|> (#Ok(_)) { result }
-	 & (#Error(failure)) {
-		failure
-		|> (#Violation(constraint = "unique", ..)) { recorded(job, name) |> options.default_value(result) }
-		 & (other) { raise(other) }
-	 }
+// Keeps the result of a step, and says whether the job is still that of this attempt. The lock keeps other workers from
+// taking it until the transaction that the step runs in ends.
+remember = (job : Job, name : String, result : String) <- (db : #Sql) -> Bool {
+	db.transaction(() {
+		held = orm.from(claims.all)
+			|> orm.where(orm.all_of(orm.eq(claims.job, job.id), orm.eq(claims.number, job.attempts)))
+			|> orm.locked()
+			|> orm.first
+			|> options.is_some
+		@if(held, {
+			// A step that is kept already, such as a wait that is not over, stays as it is.
+			catch(() { db.transaction(() { orm.insert(kept_steps.all, (job = job.id, name = name, result = result)) }) })
+			|> (#Ok(_)) { () }
+			 & (#Error(failure)) {
+				failure |> (#Violation(constraint = "unique", ..)) { () } & (other) { raise(other) }
+			 }
+		}, ())
+		held
+	})
 }
 
 // Changes what is known of a job. A database that cannot be reached leaves it to the next worker when the lease is over.
@@ -524,6 +575,7 @@ finish = (job : Job) <- (db : #Sql) {
 		removed = orm.from(jobs.all) |> orm.where(mine(job.id, job.attempts)) |> orm.delete
 		@if(removed > 0, {
 			_ = orm.from(kept_steps.all) |> orm.where(orm.eq(kept_steps.job, job.id)) |> orm.delete
+			_ = orm.from(claims.all) |> orm.where(orm.eq(claims.job, job.id)) |> orm.delete
 			()
 		}, ())
 	})
@@ -543,9 +595,10 @@ mine = (id : Int, attempts : Int) { orm.all_of(orm.eq(jobs.id, id), orm.eq(jobs.
 
 // Adds the job of the latest time of the schedule that has come since the one before, unless another program has, and
 // returns the next time.
-tick = [A](queue : #Queue[A], schedule : cron.#Cron, value : (#Instant) -> A, zone : String) <- (db : #Sql) -> #Instant {
-	times = show(schedule)
-	row = orm.all_of(orm.eq(timetable.queue, queue.name), orm.eq(timetable.times, times), orm.eq(timetable.zone, zone))
+tick = [A](queue : #Queue[A], name : String, schedule : cron.#Cron, value : (#Instant) -> A, zone : String) <- (
+	db : #Sql,
+) -> #Instant {
+	row = orm.all_of(orm.eq(timetable.queue, queue.name), orm.eq(timetable.name, name))
 	db.transaction(() {
 		now = time.now()
 		orm.from(timetable.all)
@@ -553,7 +606,7 @@ tick = [A](queue : #Queue[A], schedule : cron.#Cron, value : (#Instant) -> A, zo
 		|> orm.first
 		|> (#None()) {
 			// A schedule that is new has its first job at its next time.
-			start_following(queue.name, times, zone, now.milliseconds)
+			start_following(queue.name, name, now.milliseconds)
 			cron.next(schedule, now, zone)
 		}
 		 & (#Some(found)) {
@@ -561,7 +614,7 @@ tick = [A](queue : #Queue[A], schedule : cron.#Cron, value : (#Instant) -> A, zo
 			due.milliseconds > now.milliseconds
 			|> (#True()) { due }
 			 & (#False()) {
-				latest = latest_time(schedule, due, now, zone)
+				latest = latest_time(schedule, due, now, zone, 60000)
 				// Only one program changes the row from what it was.
 				changed = orm.from(timetable.all)
 					|> orm.where(orm.all_of(row, orm.eq(timetable.last, found.last)))
@@ -576,8 +629,8 @@ tick = [A](queue : #Queue[A], schedule : cron.#Cron, value : (#Instant) -> A, zo
 	})
 }
 
-start_following = (queue : String, times : String, zone : String, last : Int) <- (db : #Sql) {
-	catch(() { db.transaction(() { orm.insert(timetable.all, (queue = queue, times = times, zone = zone, last = last)) }) })
+start_following = (queue : String, name : String, last : Int) <- (db : #Sql) {
+	catch(() { db.transaction(() { orm.insert(timetable.all, (queue = queue, name = name, last = last)) }) })
 	|> (#Ok(_)) { () }
 	 & (#Error(failure)) {
 		// Another program was first.
@@ -585,9 +638,24 @@ start_following = (queue : String, times : String, zone : String, last : Int) <-
 	 }
 }
 
-latest_time = (schedule : cron.#Cron, found : #Instant, now : #Instant, zone : String) -> #Instant {
+// The latest time of the schedule that has come by 'now', of which 'found' is one. It looks 'back' milliseconds before
+// 'now', and further if there was none, so that a long pause costs as little as a short one.
+latest_time = (schedule : cron.#Cron, found : #Instant, now : #Instant, zone : String, back : Int) -> #Instant {
+	from = now.milliseconds - back
+	from <= found.milliseconds
+	|> (#True()) { walk_to(schedule, found, now, zone) }
+	 & (#False()) {
+		following = cron.next(schedule, #Instant(milliseconds = from), zone)
+		following.milliseconds <= now.milliseconds
+		|> (#True()) { walk_to(schedule, following, now, zone) }
+		 & (#False()) { latest_time(schedule, found, now, zone, back * 60) }
+	 }
+}
+
+// The latest time of the schedule that has come by 'now', from 'found', which has.
+walk_to = (schedule : cron.#Cron, found : #Instant, now : #Instant, zone : String) -> #Instant {
 	following = cron.next(schedule, found, zone)
 	following.milliseconds <= now.milliseconds
-	|> (#True()) { latest_time(schedule, following, now, zone) }
+	|> (#True()) { walk_to(schedule, following, now, zone) }
 	 & (#False()) { found }
 }
