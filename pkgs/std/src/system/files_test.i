@@ -10,6 +10,7 @@
 	std/data/bytes,
 	std/data/encoding,
 	std/data/strings,
+	(csharp) = std/languages,
 	(#None, #Some) = std/options,
 	(#Clock) = std/system/clock,
 	(#Files, #IoError, #NotFound, FileError) = std/system/files,
@@ -19,6 +20,7 @@
 
 (
 	a_file_keeps_what_is_written,
+	a_read_only_file_is_removed,
 	a_file_is_text_or_bytes,
 	a_file_that_is_not_there_is_a_failure,
 	a_directory_is_not_a_file,
@@ -210,4 +212,26 @@ until = (changes : queues.#Queue[files.Change], last : files.Change, seen : Arra
 		change == last |> (#True()) { found } & (#False()) { until(changes, last, found) }
 	}
 	 & (#None()) { seen }
+}
+
+--- csharp
+public static void Protect(string path) => System.IO.File.SetAttributes(path, System.IO.FileAttributes.ReadOnly);
+
+--- i
+// Windows removes no read-only file unless its protection is taken away first, which both operations do, as in Go.
+a_read_only_file_is_removed = () <- (_ : #Foreign) {
+	testing.real(() <- (files : #Files, _ : #Clock) {
+		scopes.run(() {
+			directory = files.temporary_directory()
+			files.write(directory <> "/one", "x")
+			protect(directory <> "/one")
+			files.delete(directory <> "/one")
+			testing.equal(files.exists(directory <> "/one"), #False())
+			files.create_directory(directory <> "/tree/deep")
+			files.write(directory <> "/tree/deep/two", "x")
+			protect(directory <> "/tree/deep/two")
+			files.delete_all(directory <> "/tree")
+			testing.equal(files.list(directory), arrays.of())
+		})
+	})
 }

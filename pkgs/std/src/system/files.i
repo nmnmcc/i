@@ -210,9 +210,36 @@ public static ValueTask<Result<ValueTuple, FileError>> Append(string path, strin
 
 public static ValueTask<Result<ValueTuple, FileError>> Remove(string path) => Attempt(path, () =>
 {
-    File.Delete(path);
+    DeleteFile(path);
     return Task.CompletedTask;
 });
+
+// Windows removes no file that is read-only, such as the objects of git. As in Go, removing one takes its protection
+// away first. A link is removed, and what it leads to stays as it is.
+private static void DeleteFile(string path)
+{
+    try { File.Delete(path); }
+    catch (UnauthorizedAccessException) when (IsReadOnly(path))
+    {
+        File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly);
+        File.Delete(path);
+    }
+}
+
+private static void DeleteTree(string path)
+{
+    try { Directory.Delete(path, true); }
+    catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+    {
+        var inside = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        foreach (var file in Directory.EnumerateFiles(path, "*", inside))
+            if (IsReadOnly(file)) File.SetAttributes(file, File.GetAttributes(file) & ~FileAttributes.ReadOnly);
+        Directory.Delete(path, true);
+    }
+}
+
+private static bool IsReadOnly(string path) =>
+    OperatingSystem.IsWindows() && File.Exists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReadOnly);
 
 public static ValueTask<Result<ValueTuple, FileError>> MakeDirectory(string path) => Attempt(path, () =>
 {
@@ -331,8 +358,8 @@ public static ValueTask<Result<ValueTuple, FileError>> RemoveAll(string path)
         return Refused(path, $"'{path}' is not removed: it is a root, or the current directory, or one above it.");
     return Attempt(path, () =>
     {
-        if (Directory.Exists(path)) Directory.Delete(path, true);
-        else if (File.Exists(path)) File.Delete(path);
+        if (Directory.Exists(path)) DeleteTree(path);
+        else if (File.Exists(path)) DeleteFile(path);
         return Task.CompletedTask;
     });
 }
