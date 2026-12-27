@@ -29,16 +29,19 @@ colors = { path = "../colors" }
 - A version is a range as npm writes it: `^1.2.0`, `~1.2`, `1.2.x`, `>=1.0.0 <1.5.0`, `1.x || 2.x`, or an exact
   version. [`tests/ranges.txt`](../../tests/ranges.txt) has what each takes.
 - The build takes one version of each package: the version that the lock has, while every range takes it, and else the
-  newest that every range takes. A newer version that conflicts makes the search try an older one.
-- A package can depend by path only on packages in its own directory, which are a part of it.
+  newest that every range takes. A newer version that conflicts makes the search try an older one. It goes back only to
+  the choices that took part in the conflict, so a conflict does not try every combination of the other packages.
+- The lock keeps its commit even where the tag has moved or is gone.
+- A package can depend by path only on packages in its own directory, which are a part of it, and name assemblies only
+  there.
 
 ## The lock and the cache
 
 `i.lock` records each package with its repository, commit, and the SHA-256 of its files; commit it with the project.
 The files of a package are those that git stores, without symbolic links and submodules, and a package whose files some
 systems cannot hold, such as `con.i` on Windows, is refused. A download that does not have the hash of the lock is
-refused. The cache is `.i/packages` in the home directory, or the directory of the variable `I_PACKAGES`, and every
-project shares it.
+refused. The cache is `.i/packages` in the home directory, or the directory of the variable `I_PACKAGES`, an absolute
+path, and every project shares it.
 
 ## Modules
 

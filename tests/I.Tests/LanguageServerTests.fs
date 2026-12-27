@@ -168,6 +168,7 @@ let ``The language server notices a file that a program has read`` () =
         let missing = List.exactlyOne (editor.Next())
         Assert.StartsWith("'text' failed while the program compiled: #NotFound(", missing.Value<string>("message") |> nonNull)
         Assert.Contains("**/note.txt", editor.Patterns)
+        Assert.Contains("**/i.lock", editor.Patterns)
         let file = Path.Combine(directory.FullName, "note.txt")
         let changed (kind: int) =
             notify "workspace/didChangeWatchedFiles" (json {| changes = [| {| uri = Uri(file).AbsoluteUri; ``type`` = kind |} |] |})
@@ -208,7 +209,8 @@ let ``A change stops a macro that does not end`` () =
 let ``A name of a package of a git repository cannot change`` () =
     let cache = Directory.CreateTempSubdirectory "i-cache-"
     try
-        serveWith [ "I_PACKAGES", cache.FullName ] (fun _ directory editor request notify ->
+        // A '/' at the end names the same cache.
+        serveWith [ "I_PACKAGES", cache.FullName + string Path.DirectorySeparatorChar ] (fun _ directory editor request notify ->
             let write (root: string) (name: string) (text: string) =
                 let path = Path.Combine(root, name)
                 Directory.CreateDirectory(string (Path.GetDirectoryName path)) |> ignore

@@ -8,6 +8,8 @@
 	pm/resolution,
 	pm/versions,
 	std/collections/arrays,
+	std/concurrency/states,
+	(show) = std/core,
 	std/data/strings,
 	(catch) = std/failures,
 	options = (#None, #Some) = std/options,
@@ -24,14 +26,25 @@
 	a_commit_is_taken_as_it_is,
 	an_override_takes_the_place_of_what_packages_ask,
 	a_pre_release_is_taken_only_when_asked_for,
+	a_locked_commit_stays_where_its_tag_has_moved,
+	a_conflict_goes_back_to_the_decision_that_made_it,
+	a_release_that_a_build_cannot_use_is_passed_over,
+	an_override_by_a_directory_brings_what_it_asks,
 )
 
 // A release of a package, at an address that is its name unless it says otherwise, with what it asks of others: names,
-// which are their addresses, and ranges.
-#Release = (name = String, version = String, needs = Array[(String, String)], url = String)
+// which are their addresses, and ranges. A commit that no tag names is not a release that the repository lists.
+#Release = (name = String, version = String, needs = Array[(String, String)], url = String, commit = String, tagged = Bool)
 
-released = (name : String, version : String, needs : Array[(String, String)] = arrays.of(), url : String = name) -> #Release {
-	#Release(name = name, version = version, needs = needs, url = url)
+released = (
+	name    : String,
+	version : String,
+	needs   : Array[(String, String)] = arrays.of(),
+	url     : String = name,
+	commit  : String = url <> "@" <> version,
+	tagged  : Bool = #True(),
+) -> #Release {
+	#Release(name = name, version = version, needs = needs, url = url, commit = commit, tagged = tagged)
 }
 
 // The requirement of a package at an address of its name, at a range.
@@ -39,21 +52,20 @@ git = (name : String, range : String) -> manifests.#Git {
 	manifests.#Git(url = name, directory = "", range = #Some(range), commit = #None())
 }
 
-commit_of = (release : #Release) -> String { release.url <> "@" <> release.version }
-
-// Repositories that have these releases, and nothing else.
-having = [A, N](releases : Array[#Release], body : () <- (..N, #Repositories) -> A) -> A {
+// Repositories that have these releases, and nothing else. 'fetched' is told each commit that a package is asked at.
+having = [A, N](releases : Array[#Release], body : () <- (..N, #Repositories) -> A, fetched : (String) -> () = (_) { () }) -> A {
 	source = #Repositories(
 		releases = (url : String, _directory : String) -> Array[(versions.#Version, String)] {
-			of = arrays.filter(releases, (release : #Release) -> Bool { release.url == url })
+			of = arrays.filter(releases, (release : #Release) -> Bool { release.url == url && release.tagged })
 			arrays.flat_map(of, (release : #Release) -> Array[(versions.#Version, String)] {
 				versions.version(release.version)
-				|> (#Some(found)) { arrays.of((found, commit_of(release))) }
+				|> (#Some(found)) { arrays.of((found, release.commit)) }
 				 & (#None()) { arrays.of() }
 			})
 		},
 		package = (_url : String, _directory : String, commit : String) -> #Package {
-			found = arrays.find(releases, (release : #Release) -> Bool { commit_of(release) == commit })
+			fetched(commit)
+			found = arrays.find(releases, (release : #Release) -> Bool { release.commit == commit })
 				|> (#Some(release)) { release }
 				 & (#None()) { panic("resolution_test: no release is at " <> commit <> ".") }
 			requirements = arrays.map(found.needs, (need : (String, String)) -> (String, manifests.#Git) {
@@ -71,14 +83,18 @@ chosen = (
 	asked     : Array[(String, manifests.#Git)],
 	locked    : Array[locks.#Locked] = arrays.of(),
 	overrides : Array[(String, manifests.Source)] = arrays.of(),
+	replaced  : Array[(String, Array[resolution.#Requirement])] = arrays.of(),
 ) -> String {
 	requirements = arrays.map(asked, (entry : (String, manifests.#Git)) -> resolution.#Requirement {
-		resolution.#Requirement(name = entry.0, git = entry.1, by = "app")
+		resolution.#Requirement(name = entry.0, git = entry.1, by = "app", from = "")
 	})
-	catch(() { having(releases, () { resolution.resolve(requirements, locked, overrides) }) })
+	catch(() { having(releases, () { resolution.resolve(requirements, locked, overrides, replaced) }) })
 	|> (#Ok(packages)) {
 		strings.join(arrays.map(packages, (package : resolution.#Chosen) -> String {
-			package.name <> " " <> { package.version |> (#Some(found)) { found.text } & (#None()) { package.commit } }
+			version = package.version |> (#Some(found)) { found.text } & (#None()) { package.commit }
+			// The commit, where it is not that of the release.
+			at = @if(package.commit == package.url <> "@" <> version, "", " at " <> package.commit)
+			package.name <> " " <> version <> at
 		}), ", ")
 	}
 	 & (#Error(#Refused(message = message))) { message }
@@ -155,4 +171,57 @@ an_override_takes_the_place_of_what_packages_ask = () {
 a_pre_release_is_taken_only_when_asked_for = () {
 	testing.equal(chosen(library, arrays.of(ask("edge", "*"))), "edge 0.9.0")
 	testing.equal(chosen(library, arrays.of(ask("edge", "^1.0.0-rc.1"))), "edge 1.0.0-rc.1")
+}
+
+a_locked_commit_stays_where_its_tag_has_moved = () {
+	moved = arrays.append(library, arrays.of(released("a", "1.0.0", commit = "a@old", tagged = #False())))
+	locked = arrays.of(locks.#Locked(name = "a", url = "a", directory = "", version = "1.0.0", commit = "a@old", hash = ""))
+	testing.equal(chosen(moved, arrays.of(ask("a", "^1.0.0")), locked), "a 1.0.0 at a@old")
+	// A range that the locked version is not in moves to a release.
+	testing.equal(chosen(moved, arrays.of(ask("a", "^1.4.0")), locked), "a 1.4.0")
+}
+
+// A conflict about 'zed' that 'a' causes is settled by another 'a', not by every other version of the packages between.
+a_conflict_goes_back_to_the_decision_that_made_it = () {
+	others = arrays.flat_map(arrays.range(1, 6), (n : Int) -> Array[#Release] {
+		name = "d" <> show(n)
+		arrays.map(arrays.range(0, 4), (minor : Int) -> #Release { released(name, "1." <> show(minor) <> ".0") })
+	})
+	releases = arrays.append(others, arrays.of(
+		released("a", "1.0.0", arrays.of(("zed", "^1.0.0"))),
+		released("a", "2.0.0", arrays.of(("zed", "^2.0.0"))),
+		released("zed", "1.0.0"),
+		released("zed", "2.0.0"),
+	))
+	asked = arrays.append(
+		arrays.of(ask("a", "*")),
+		arrays.append(
+			arrays.map(arrays.range(1, 6), (n : Int) -> (String, manifests.#Git) { ask("d" <> show(n), "*") }),
+			arrays.of(ask("zed", "^1.0.0")),
+		),
+	)
+	requirements = arrays.map(asked, (entry : (String, manifests.#Git)) -> resolution.#Requirement {
+		resolution.#Requirement(name = entry.0, git = entry.1, by = "app", from = "")
+	})
+	states.cell(0, (read : () -> Int, _ : (Int) -> (), update : ((Int) -> Int) -> Int) {
+		count = (_ : String) -> () {
+			_ = update((n : Int) -> Int { n + 1 })
+			()
+		}
+		packages = having(releases, () { resolution.resolve(requirements, arrays.of(), arrays.of()) }, count)
+		testing.equal(arrays.length(packages), 7)
+		testing.check(read() < 20, "The search went back through every version: " <> show(read()) <> " packages.")
+	})
+}
+
+a_release_that_a_build_cannot_use_is_passed_over = () {
+	renamed = arrays.append(library, arrays.of(released("other", "1.9.0", url = "a")))
+	testing.equal(chosen(renamed, arrays.of(ask("a", "^1.0.0"))), "a 1.4.0")
+}
+
+an_override_by_a_directory_brings_what_it_asks = () {
+	overrides = arrays.of(("b", manifests.#Local(path = "../b")))
+	asked = resolution.#Requirement(name = "a", git = git("a", "^1.0.0"), by = "b", from = "")
+	replaced = arrays.of(("b", arrays.of(asked)))
+	testing.equal(chosen(library, arrays.of(ask("tool", "^1.0.0")), arrays.of(), overrides, replaced), "a 1.4.0, tool 1.5.0")
 }

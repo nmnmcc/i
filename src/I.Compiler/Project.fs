@@ -259,7 +259,12 @@ let loadFrom (cache: string) (tests: bool) (directory: string) : Project =
     and follow (path: string) (key: string) (asked: Dependency) (who: string) (directory: string) (within: string option) =
         match asked with
         | NuGet(written, range) -> nuget.Add((who, key, (written, range)))
-        | Assembly file -> assemblies.Add(Path.Combine(directory, file))
+        | Assembly file ->
+            let target = Path.GetFullPath(Path.Combine(directory, file))
+            match within with
+            | Some cached when not (target.StartsWith(cached + string Path.DirectorySeparatorChar, StringComparison.Ordinal)) ->
+                error path $"The assembly '{key}' is outside its package, and a repository gives only that."
+            | _ -> assemblies.Add target
         | Toolchain ->
             if not (Directory.Exists(bundled key)) then error path $"The toolchain has no package '{key}'."
             visit (bundled key) (Some key) None

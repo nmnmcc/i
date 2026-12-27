@@ -29,7 +29,7 @@ let private observe (changes: BlockingCollection<string>) (isRead: string -> boo
     let watcher = new FileSystemWatcher(directory, IncludeSubdirectories = isPackage)
     let changed (path: string) =
         let inside = Path.GetRelativePath(directory, path).Replace('\\', '/')
-        let isSource = inside = Project.FileName || inside.StartsWith "src/" && inside.EndsWith ".i"
+        let isSource = inside = Project.FileName || inside = Lock.FileName || inside.StartsWith "src/" && inside.EndsWith ".i"
         if isPackage && isSource || isRead path then changes.Add path
     watcher.Changed.Add(fun e -> changed e.FullPath)
     watcher.Created.Add(fun e -> changed e.FullPath)

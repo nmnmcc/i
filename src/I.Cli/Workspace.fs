@@ -59,7 +59,8 @@ type Workspace() =
     let missing = HashSet<(string * string) list>()
 
     let load (directory: string) : Source list =
-        let project = Packages.load true directory
+        // The editor does not wait for a fetch that hangs, as a build does.
+        let project = Packages.loadWithin (TimeSpan.FromSeconds 60.0) true directory
         let restored () =
             if missing.Contains project.NuGet then project.References
             else

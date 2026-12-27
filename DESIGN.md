@@ -224,19 +224,22 @@ needs no solver and no lock file to repeat a build, but most programmers expect 
 npm, and i needs a lock file for hashes anyway.
 
 **Versions change only when asked.** `i add` and `i update` change what a program builds. `i lock` keeps what the lock
-records as long as it is in the ranges. A build never changes `i.toml` or `i.lock`: it downloads what the lock records,
-and says to run `i lock` when the manifest asks for something else.
+records as long as it is in the ranges, and its commit even where the tag has moved, as the checksums of Go do. A build
+never changes `i.toml` or `i.lock`: it downloads what the lock records, and says to run `i lock` when the manifest asks
+for something else.
 
 **The lock file names each commit and the hash of its files.** A tag can be moved, so the commit and the hash say what
 is built, and a download whose hash differs is refused. Only the lock of the program counts. There is no checksum
 database, such as that of Go, so the first download is trusted.
 
 **The cache is shared by all programs and addressed by content.** A package is downloaded into a temporary directory,
-checked, and renamed into place, so processes need no locks, and its files are read-only.
+checked, and renamed into place, so processes need no locks, and its files are read-only. The variable that names the
+cache takes an absolute path, as `GOMODCACHE` does, because programs that start each other run in different
+directories.
 
 **A package is the files of its directory**, as git stores them, without symbolic links and submodules. It can depend
-by path only on packages in its directory, which are a part of it. Paths that differ only in case, or that Windows
-cannot hold, are refused, so that a package unpacks everywhere, as the modules of Go do.
+by path only on packages in its directory, which are a part of it, and name assemblies only there. Paths that differ only
+in case, or that Windows cannot hold, are refused, so that a package unpacks everywhere, as the modules of Go do.
 
 **Building runs the code of dependencies, so a dependency is trusted like the program.** Calls of `@` and foreign
 regions that are marked `pure` run while a program compiles, and a NuGet package can add targets that MSBuild runs, as

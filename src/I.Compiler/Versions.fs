@@ -162,6 +162,29 @@ let parse (text: string) : Range option =
                       (Some every) ]
     if List.forall Option.isSome parsed then Some(List.map Option.get parsed) else None
 
+/// The order of semantic versioning. The parts of a pre-release compare as numbers, or as text with its case, as npm and
+/// the package manager compare them; NuGet ignores the case.
+let private order (left: NuGetVersion) (right: NuGetVersion) : int =
+    let core = compare (left.Major, left.Minor, left.Patch, left.Revision) (right.Major, right.Minor, right.Patch, right.Revision)
+    let part (a: string) (b: string) =
+        let isNumber (text: string) = text.Length > 0 && Seq.forall Char.IsAsciiDigit text
+        match isNumber a, isNumber b with
+        // Without leading zeros, which a version does not have, the longer number is the greater one.
+        | true, true -> if a.Length <> b.Length then compare a.Length b.Length else String.CompareOrdinal(a, b)
+        | true, false -> -1
+        | false, true -> 1
+        | false, false -> String.CompareOrdinal(a, b)
+    if core <> 0 then sign core
+    else
+        match List.ofSeq left.ReleaseLabels, List.ofSeq right.ReleaseLabels with
+        | [], [] -> 0
+        | [], _ -> 1
+        | _, [] -> -1
+        | a, b ->
+            match Seq.map2 part a b |> Seq.tryFind ((<>) 0) with
+            | Some difference -> sign difference
+            | None -> sign (compare a.Length b.Length)
+
 /// Whether a range takes a version. A pre-release is one of those only if the range names a pre-release of it.
 let matches (range: Range) (v: NuGetVersion) =
     range
@@ -169,14 +192,14 @@ let matches (range: Range) (v: NuGetVersion) =
         let low =
             match interval.Lower with
             | Some(bound, inclusive) ->
-                let order = VersionComparer.Default.Compare(v, bound)
-                order > 0 || inclusive && order = 0
+                let difference = order v bound
+                difference > 0 || inclusive && difference = 0
             | None -> true
         let high =
             match interval.Upper with
             | Some(bound, inclusive) ->
-                let order = VersionComparer.Default.Compare(v, bound)
-                order < 0 || inclusive && order = 0
+                let difference = order v bound
+                difference < 0 || inclusive && difference = 0
             | None -> true
         low && high && (not v.IsPrerelease || List.contains (v.Major, v.Minor, v.Patch) interval.Prereleases))
 

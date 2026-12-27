@@ -3,16 +3,16 @@
 // Why the package manager refuses to do what it was asked, in a sentence for the person who asked.
 
 (
-	(show) = std/core,
 	(catch, raise) = std/failures,
 	(#Error, #Ok) = std/results,
-	(FileError) = std/system/files,
+	(#Denied, #IoError, #NotFound, FileError) = std/system/files,
 )
 
 (
 	#Refused(..),
 	refuse,
 	of_files,
+	explained,
 )
 
 #Refused = (message = String)
@@ -23,5 +23,13 @@ refuse = (message : String) <- (_ : #Fail[#Refused]) -> Never { raise(#Refused(m
 of_files = [A, N](body : () <- (..N, #Fail[FileError]) -> A) <- (_ : #Fail[#Refused]) -> A {
 	catch(body)
 	|> (#Ok(value)) { value }
-	 & (#Error(error)) { refuse(show(error)) }
+	 & (#Error(error)) { refuse(explained(error)) }
+}
+
+// A failure to use a file, in a sentence.
+explained = (error : FileError) -> String {
+	error
+	|> (#NotFound(path)) { "There is no " <> path <> "." }
+	 & (#Denied(path)) { "Access to " <> path <> " is denied." }
+	 & (#IoError(path, reason)) { path <> ": " <> reason }
 }

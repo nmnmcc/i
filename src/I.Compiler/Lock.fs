@@ -39,11 +39,13 @@ type Locked =
       Hash: string }
 
 /// The directory of the cache, which all programs share: that of the environment variable 'I_PACKAGES', or
-/// '.i/packages' in the home directory.
+/// '.i/packages' in the home directory. As in Go, the variable names an absolute path, because the programs that 'i'
+/// starts run in other directories.
 let cache () =
     match Environment.GetEnvironmentVariable "I_PACKAGES" with
     | null | "" -> Path.Combine(Environment.GetFolderPath Environment.SpecialFolder.UserProfile, ".i", "packages")
-    | path -> Path.GetFullPath path
+    | path when Path.IsPathFullyQualified path -> Path.TrimEndingDirectorySeparator(Path.GetFullPath path)
+    | path -> raise (CompileError("3.13", $"I_PACKAGES must be an absolute path, and '{path}' is not one.", None))
 
 /// Where the cache keeps a package of the lock.
 let directoryOf (cache: string) (locked: Locked) =
