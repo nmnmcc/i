@@ -13,6 +13,9 @@ and reports what became of each order.
   `clock.virtual` makes the delays take no time, so the output is the same in every run.
 - **Settings with a schema.** [`model`](src/model.i) describes the settings, and `config.load` reads them from
   environment variables, with defaults.
+- **Spans and measurements.** Each order has a span, and each attempt one that is a part of it. The program reads them
+  with `telemetry.capture` and says how many attempts failed; a program that runs for others sends them to a collector
+  with [`otel`](../../pkgs/otel).
 
 ## Modules
 

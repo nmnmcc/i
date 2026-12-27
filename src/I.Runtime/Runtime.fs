@@ -31,6 +31,30 @@ type ProgramStoppedException(message: string) =
 type FailureException(message: string) =
     inherit Exception(message)
 
+    /// What was raised, where the failure is one that 'raise' has made.
+    abstract Raised: objnull
+    default _.Raised = null
+
+/// A value that a function can replace for the task that runs it, and for the tasks that it starts, until it returns,
+/// such as the transaction of a database or the span of a trace that they are in.
+[<Sealed>]
+type Ambient(usual: obj) =
+    let replaced = AsyncLocal<obj | null>()
+
+    member _.Value: obj =
+        match replaced.Value with
+        | null -> usual
+        | value -> value
+
+    /// Runs 'body' with 'value' in place of the value. An asynchronous method keeps what it changes to itself.
+    member _.During<'T>(value: obj, body: Func<ValueTask<'T>>) : ValueTask<'T> =
+        ValueTask<'T>(
+            task {
+                replaced.Value <- value
+                return! body.Invoke()
+            }
+        )
+
 /// An immutable sequence of bytes: what 'std/bytes' names 'Bytes', and what a 'byte[]' of .NET is in i. It takes one
 /// byte of memory for each byte, and a slice shares the memory of what it is a part of.
 [<Sealed>]

@@ -81,6 +81,9 @@ sites call it where it allows them, signs and verifies tokens with `jose`, and r
 or a database. A procedure says in its description that it needs an authenticated caller, and every protocol carries the
 caller to what answers it, which cannot be written without finding out who calls.
 
+A program says what it is doing with the messages of `#Log` and the spans and measurements of `#Telemetry`, which follow a
+request from one program to the next. The package `otel` sends them to a collector of OpenTelemetry.
+
 ## Next
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones. What is called done has
@@ -105,12 +108,7 @@ errors of such a change after 0.4 s, because it analyzes only what has changed.
 
 Packages come before the libraries, so that a new library need not be a part of the toolchain.
 
-### 3. What a program is doing
-
-Spans and measurements beside the messages of `#Log`, which follow a call from one program to the next and leave in the
-format of OpenTelemetry.
-
-### 4. Work that outlives a program
+### 3. Work that outlives a program
 
 A cache with a limit of size and time, queues that a database keeps, times at which to do something (cron), and steps
 that go on where they stopped when the program starts again.

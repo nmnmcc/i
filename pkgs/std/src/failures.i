@@ -30,6 +30,8 @@ private sealed class Escaped : FailureException
         Tag = tag;
         Value = value;
     }
+
+    public override object Raised => Value;
 }
 
 // Runs 'body' with a function that does not return: calling it ends 'body', and its argument is the error.

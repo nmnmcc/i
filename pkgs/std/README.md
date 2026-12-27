@@ -83,9 +83,35 @@ main = () { welcome("ada@example.com") <- (logged()) } // info: mail text="Welco
 | `#Process` | arguments, environment variables, exit status | `process.fixed` |
 | `#Commands` | other programs of the computer | `commands.fixed` |
 | `#Log` | messages on standard error | `log.capture`, `log.silent` |
+| `#Telemetry` | spans and measurements, for whatever listens | `telemetry.capture`, `telemetry.silent` |
 | `#Http` | requests over the network, from `http.online` | `http.fixed` |
 | `#Network` | permission to reach other computers, for `http.online` and `server` | |
 | `#Foreign` | permission to call any foreign function, which only `main` receives | |
+
+## Messages, spans, and measurements
+
+`#Log` takes messages for people, with fields: `log.info("returned", book = 3)`. `#Telemetry` takes what machines read:
+spans, which say how long a part of the work took and what it was a part of, and measurements. A span runs a function;
+the labels after it are attributes, and a failure or a panic in it marks it as failed:
+
+```
+lend = (book : Int) <- (telemetry : #Telemetry) {
+	telemetry.span("lend", () { give(book) }, book = book)
+	telemetry.count("books.lent", 1)
+}
+```
+
+`telemetry.record` adds a value to a histogram, such as a duration, `telemetry.gauge` sets a value that goes up and
+down, and `telemetry.annotate` adds attributes to the span that runs. The spans of `std/http` and `std/server` come
+from .NET itself, which also sends the header `traceparent` of W3C, so that the spans of a request are parts of one trace
+in both programs. Nothing is recorded unless something listens, such as `dotnet-counters` or the package
+[`otel`](../otel), which sends everything to a collector of OpenTelemetry. In a test, `telemetry.capture` keeps what a
+function records:
+
+```
+recorded = telemetry.capture(() { lend(3) })
+testing.equal(recorded.measurements, arrays.of(("books.lent", 1)))
+```
 
 ## Files and other programs
 
@@ -917,6 +943,7 @@ the statements that all of them have to answer in the same way.
 | [`process`](src/process.i) | arguments, environment variables, exit status | `#Process`, `process.fixed` |
 | [`commands`](src/commands.i) | other programs of the computer | `commands.output`, `#Commands`, `commands.fixed` |
 | [`log`](src/log.i) | messages about what a program does, with fields | `#Log`, `log.prefixed`, `log.annotated`, `log.to` |
+| [`telemetry`](src/telemetry.i) | spans and measurements | `#Telemetry`, `telemetry.capture` |
 | [`host`](src/host.i) | what runs `main`, and the calls of `@` that need services | |
 | [`arrays`](src/arrays.i) | arrays: make, transform, search, sort, group | `arrays.of`, `arrays.map` |
 | [`lists`](src/lists.i) | linked lists | `List`, `#Cons`, `#Nil`, `lists.fold` |

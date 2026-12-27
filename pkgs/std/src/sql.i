@@ -87,23 +87,14 @@
 using System;
 using System.Threading;
 using System.Threading.Tasks;
-
-// A value that a function can replace for its task, and for the tasks that it starts, until it returns.
-sealed class Ambient(object usual)
-{
-    public readonly AsyncLocal<object> Replaced = new();
-    public object Value => Replaced.Value ?? usual;
-}
+using I.Runtime;
 
 public static object Local(object value) => new Ambient(value);
 
 public static object ValueOf(object local) => ((Ambient)local).Value;
 
-public static async ValueTask<R> During<R>(object local, object value, Func<ValueTask<R>> body)
-{
-    ((Ambient)local).Replaced.Value = value;
-    return await body();
-}
+public static ValueTask<R> During<R>(object local, object value, Func<ValueTask<R>> body) =>
+    ((Ambient)local).During(value, body);
 
 --- i
 // A value of a column, or of a parameter. What a database has beyond these is a text, a time is one of ISO 8601, a

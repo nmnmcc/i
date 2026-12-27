@@ -38,16 +38,25 @@ dispatch = (
 	queues.drain(outcomes) |> arrays.sort_by((outcome : Outcome) -> Int { id_of(outcome) })
 }
 
-// Tries while the gateway is unavailable, for as long as the schedule says.
-send = (order : #Order, backoff : schedules.Schedule[()], attempts : (Int) -> Int) <- (gateway : #Gateway) -> Outcome {
-	catch(() {
-		schedules.retry(() { gateway.send(order) }, backoff, again = (error : #Unavailable | #Rejected) {
-			error |> (#Unavailable(..)) { #True() } & (#Rejected(..)) { #False() }
+// Tries while the gateway is unavailable, for as long as the schedule says. The order has a span, and each attempt one
+// that is a part of it, which fails with the attempt.
+send = (order : #Order, backoff : schedules.Schedule[()], attempts : (Int) -> Int) <- (
+	gateway   : #Gateway,
+	telemetry : #Telemetry,
+) -> Outcome {
+	telemetry.span("send", () {
+		attempt = () { telemetry.span("attempt", () { gateway.send(order) }) }
+		outcome = catch(() {
+			schedules.retry(attempt, backoff, again = (error : #Unavailable | #Rejected) {
+				error |> (#Unavailable(..)) { #True() } & (#Rejected(..)) { #False() }
+			})
 		})
-	})
-	|> (#Ok(_)) { #Sent(order = order, attempts = attempts(order.id)) }
-	 & (#Error(#Rejected(reason))) { #Refused(order = order, reason = reason) }
-	 & (#Error(#Unavailable(..))) { #GivenUp(order = order, attempts = attempts(order.id)) }
+		|> (#Ok(_)) { #Sent(order = order, attempts = attempts(order.id)) }
+		 & (#Error(#Rejected(reason))) { #Refused(order = order, reason = reason) }
+		 & (#Error(#Unavailable(..))) { #GivenUp(order = order, attempts = attempts(order.id)) }
+		telemetry.count("orders", 1, sent = outcome |> (#Sent(..)) { #True() } & (_) { #False() })
+		outcome
+	}, order = order.id)
 }
 
 id_of = (outcome : Outcome) -> Int {

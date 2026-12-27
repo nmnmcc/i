@@ -51,6 +51,7 @@
 	std/strings,
 	std/syntax,
 	std/tasks,
+	(#Telemetry) = std/telemetry,
 	std/testing,
 	std/time,
 	std/topics,

@@ -39,12 +39,16 @@ after = (attempts : Int) -> String {
 report = () <- (clock : #Clock) {
 	found = config.load(settings, prefix = "DISPATCH_")
 	backoff = schedules.exponential(time.milliseconds(found.delay)) |> schedules.limited(found.retries)
-	outcomes = simulated(outages, (attempts : (Int) -> Int) {
-		dispatch(orders, found.workers, found.waiting, backoff, attempts)
+	// A program that runs for others sends this to a collector, with the package 'otel'; here the program reads it itself.
+	recorded = telemetry.capture(() {
+		simulated(outages, (attempts : (Int) -> Int) { dispatch(orders, found.workers, found.waiting, backoff, attempts) })
 	})
+	outcomes = recorded.value
 	arrays.each(outcomes, (outcome : Outcome) { print(line(outcome)) })
 	sent = arrays.filter(outcomes, (outcome : Outcome) { outcome |> (#Sent(..)) { #True() } & (_) { #False() } })
 	print(show(arrays.length(sent)) <> " of " <> show(arrays.length(outcomes)) <> " orders sent")
+	failed = arrays.filter(recorded.spans, (span : telemetry.#Span) -> Bool { span.name == "attempt" && span.failed })
+	print(show(arrays.length(failed)) <> " of " <> show(arrays.length(recorded.spans) - arrays.length(outcomes)) <> " attempts failed")
 	// The time passes only while every worker waits, to try again, and takes no real time.
 	print("waited " <> time.describe(time.milliseconds(clock.ticks())) <> " in all")
 }

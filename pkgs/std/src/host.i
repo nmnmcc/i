@@ -19,6 +19,7 @@
 	(#Process) = std/process,
 	(#Random) = std/random,
 	(#Error, #Ok) = std/results,
+	telemetry = (#Telemetry) = std/telemetry,
 )
 
 (
@@ -69,14 +70,14 @@ public static string Describe<E>(E failure) => failure as string ?? global::I.Ru
 
 // Runs 'main' with the services of the real world. The result is the exit status.
 run = [E](
-	main : () <- (#Console, #Files, #Clock, #Random, #Process, #Commands, #Log, #Network, #Foreign, #Fail[E]) -> () | Int,
+	main : () <- (#Console, #Files, #Clock, #Random, #Process, #Commands, #Log, #Telemetry, #Network, #Foreign, #Fail[E]) -> () | Int,
 ) <- (foreign : #Foreign) -> Int {
 	(output, arguments) = (console.live(), process.live())
 	messages = log.live() <- (output, arguments)
 	stoppable(() -> Int {
 		catch(() <- (fail : #Fail[E]) {
-			(started, network) = (commands.live(), #Network())
-			main() <- (output, files.live(), clock.live(), random.live(), arguments, started, messages, network, foreign, fail)
+			(started, recorded, network) = (commands.live(), telemetry.live(), #Network())
+			main() <- (output, files.live(), clock.live(), random.live(), arguments, started, messages, recorded, network, foreign, fail)
 		})
 		|> (#Ok(status : Int)) { status }
 		 & (#Ok(_)) { 0 }

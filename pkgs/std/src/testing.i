@@ -55,6 +55,7 @@
 	(cell) = std/states,
 	std/strings,
 	std/tasks,
+	telemetry = (#Telemetry) = std/telemetry,
 	std/testing/cache,
 	std/testing/coverage,
 	std/time,
@@ -306,15 +307,16 @@ panics = [A, N](body : () <- (..N) -> A) <- (_ : #Test, _ : #Fail[String]) -> St
 
 // The services of the real world.
 World = (
-	console  = #Console,
-	files    = #Files,
-	clock    = #Clock,
-	random   = #Random,
-	process  = #Process,
-	commands = #Commands,
-	log      = #Log,
-	network  = #Network,
-	foreign  = #Foreign,
+	console   = #Console,
+	files     = #Files,
+	clock     = #Clock,
+	random    = #Random,
+	process   = #Process,
+	commands  = #Commands,
+	log       = #Log,
+	telemetry = #Telemetry,
+	network   = #Network,
+	foreign   = #Foreign,
 	// Where the random numbers of every test start.
 	seed = Int,
 	// Whether the tests run to be measured.
@@ -582,11 +584,11 @@ skip = (reason : String) <- (test : #Test) -> Never { test.skip(reason) }
 //
 //     now = testing.real(() <- (clock : #Clock) { clock.now() })
 real = [A, N](
-	body : () <- (..N, #Console, #Files, #Clock, #Random, #Process, #Commands, #Log, #Network) -> A,
+	body : () <- (..N, #Console, #Files, #Clock, #Random, #Process, #Commands, #Log, #Telemetry, #Network) -> A,
 ) <- (test : #Test) -> A {
 	world = test.world
 	outside(() {
-		body() <- (world.console, world.files, world.clock, world.random, world.process, world.commands, world.log, world.network)
+		body() <- (world.console, world.files, world.clock, world.random, world.process, world.commands, world.log, world.telemetry, world.network)
 	})
 }
 
@@ -640,7 +642,7 @@ Report = (results = Array[Result], output = String)
 case = [E](
 	name : String,
 	code : String,
-	body : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Foreign, scopes.#Scope, #Test, #Fail[E]) -> (),
+	body : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Telemetry, #Foreign, scopes.#Scope, #Test, #Fail[E]) -> (),
 ) -> #Case {
 	#Case(name = name, code = code, run = (world : World, limit : time.#Duration) -> Report {
 		kept((console : #Console) -> Array[Result] {
@@ -689,14 +691,16 @@ kept = [A, N](body : (#Console) <- (..N) -> A) -> (results = A, output = String)
 // Runs a test in a world of its own.
 alone = [E](
 	console : #Console,
-	body    : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Foreign, scopes.#Scope, #Test, #Fail[E]) -> (),
+	body    : () <- (#Console, #Files, #Clock, #Random, #Process, #Log, #Telemetry, #Foreign, scopes.#Scope, #Test, #Fail[E]) -> (),
 ) <- (test : #Test, _ : #Fail[E]) -> () {
 	messages = log.to(console.write_error)
 	// The year 2000.
 	clock.virtual(946684800000, () {
 		random.seeded(test.world.seed, () {
 			process.fixed(arrays.of(), arrays.of(), () {
-				_ = files.memory(arrays.of(), () { scopes.run(() { body() <- (console, messages, test.world.foreign) }) })
+				_ = files.memory(arrays.of(), () {
+					telemetry.silent(() { scopes.run(() { body() <- (console, messages, test.world.foreign) }) })
+				})
 				()
 			})
 		})
@@ -715,32 +719,34 @@ Totals = (passed = Int, cached = Int, failed = Int, skipped = Int)
 // file that keeps the tests that have passed. They do not run again until something changes on which they depend, or
 // '--fresh' is given.
 main = (cases : Array[#Case]) <- (
-	console  : #Console,
-	files    : #Files,
-	clock    : #Clock,
-	random   : #Random,
-	process  : #Process,
-	commands : #Commands,
-	log      : #Log,
-	network  : #Network,
-	foreign  : #Foreign,
+	console   : #Console,
+	files     : #Files,
+	clock     : #Clock,
+	random    : #Random,
+	process   : #Process,
+	commands  : #Commands,
+	log       : #Log,
+	telemetry : #Telemetry,
+	network   : #Network,
+	foreign   : #Foreign,
 ) -> Int {
 	arguments = process.arguments()
 	measures = arrays.contains(arguments, "--bench")
 	number = (name : String, usual : Int) { option(arguments, name) |> options.bind(strings.parse_int) |> options.default_value(usual) }
 	world = (
-		console  = console,
-		files    = files,
-		clock    = clock,
-		random   = random,
-		process  = process,
-		commands = commands,
-		log      = log,
-		network  = network,
-		foreign  = foreign,
-		seed     = number("--seed=", 0),
-		update   = arrays.contains(arguments, "--update"),
-		measures = measures,
+		console   = console,
+		files     = files,
+		clock     = clock,
+		random    = random,
+		process   = process,
+		commands  = commands,
+		log       = log,
+		telemetry = telemetry,
+		network   = network,
+		foreign   = foreign,
+		seed      = number("--seed=", 0),
+		update    = arrays.contains(arguments, "--update"),
+		measures  = measures,
 	)
 	filter = option(arguments, "--filter=") |> options.default_value("")
 	report = arrays.contains(arguments, "--json")

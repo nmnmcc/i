@@ -837,6 +837,7 @@ can be:
 | `#Process` | `std/process` | arguments, environment variables, and the exit status |
 | `#Commands` | `std/commands` | other programs of the computer |
 | `#Log` | `std/log` | diagnostic messages, on standard error |
+| `#Telemetry` | `std/telemetry` | spans and measurements, for whatever listens |
 | `#Network` | `std/host` | other computers |
 | `#Foreign` | predefined | whatever a function of a foreign region does and its type does not say (Section 6.4) |
 | `#Fail[E]` | predefined | a failure that nothing handled: it is written to standard error, and the status is 1 |
