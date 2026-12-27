@@ -889,6 +889,9 @@ old = orm.from(books.all)
 	|> orm.all // Array[(id = Int, title = String, author = Int, year = Int)]
 ```
 
+A table with a `key` has the database number its rows. The number of a removed row is never given to another, so a
+program can keep it, such as to recognize a repeat.
+
 `orm.eq(books.year, "1815")` does not compile. A query is a value, built by functions, so a part of it can be kept in a
 variable or made by a function, and it is used where a value or a table is:
 

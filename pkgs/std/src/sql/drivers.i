@@ -62,6 +62,8 @@ books = @orm.table(
 
 authors = @orm.table("driver_author", (name = name), key = "id")
 
+numbered = @orm.table("driver_number", (name = name), key = "id")
+
 wrote = @orm.table("driver_wrote", (author = schema.int, book = schema.int))
 
 people = @orm.table("driver_person", (name = name, boss = schema.optional(schema.int)), key = "id")
@@ -835,6 +837,7 @@ verify = () {
 	testing.step("rows are locked", rows_are_locked)
 	testing.step("sessions are kept", sessions_are_kept)
 	testing.step("jobs are done once", jobs_are_done_once)
+	testing.step("a number is given once", a_number_is_given_once)
 }
 
 sessions_are_kept = () <- (db : sql.#Sql) {
@@ -896,4 +899,13 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 		testing.check(count >= 1, "no time of the schedule added a job")
 		testing.equal(arrays.distinct(times), times)
 	})
+}
+
+// A program may keep the number of a removed row, such as of a job, so the database must not give it to another.
+a_number_is_given_once = () <- (db : sql.#Sql) {
+	db.script("drop table if exists driver_number")
+	orm.create(numbered.all)
+	first = orm.insert(numbered.all, (name = "a"))
+	_ = orm.from(numbered.all) |> orm.delete
+	testing.check(orm.insert(numbered.all, (name = "b")) > first, "the number of a removed row was given again")
 }

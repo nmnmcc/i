@@ -691,6 +691,7 @@ constraint_of = (code : Int) -> sql.Constraint {
 }
 
 // Defined last, because it uses the functions above.
+// Keys are "autoincrement", without which SQLite gives the number of the last removed row again, unlike other databases.
 dialect = #Dialect(
 	name = "sqlite",
 	// A writer takes its place at once, so that two cannot wait for each other.
@@ -702,7 +703,7 @@ dialect = #Dialect(
 	returning        = #True(),
 	no_values        = "default values",
 	kind             = kind_of,
-	key              = "integer primary key",
+	key              = "integer primary key autoincrement",
 	declares_indexes = #False(),
 	options          = "",
 	fits = (wanted : String, actual : String) -> Bool {

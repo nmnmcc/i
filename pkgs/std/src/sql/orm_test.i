@@ -109,7 +109,7 @@ a_definition_is_sql = () {
 			orm.definition(books.all, orm.unique(books.title), orm.index(books.year)),
 			strings.join(
 				arrays.of(
-					"create table if not exists \"book\" (\"id\" integer primary key, \"title\" text not null,",
+					"create table if not exists \"book\" (\"id\" integer primary key autoincrement, \"title\" text not null,",
 					"\"year\" integer not null, \"read\" integer not null, \"note\" text, \"tags\" text not null, \"cover\" blob,",
 					"\"price\" real not null default (1.5), \"state\" text not null, unique (\"title\"));",
 					"create index if not exists \"book_year\" on \"book\" (\"year\")",
