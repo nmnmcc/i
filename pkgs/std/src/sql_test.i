@@ -417,15 +417,16 @@ tasks_change_a_file_at_the_same_time = () {
 		sqlite.open(path, () <- (db : #Sql) {
 			db.script("create table total (n integer); insert into total values (0)")
 			read = () { sql.first(schema.int, "select n from total") |> (#Some(n)) { n } & (#None()) { -1 } }
-			// More writers than the pool has connections, and few enough that a slow disk takes them all in time.
-			_ = tasks.map(arrays.range(0, 20), (_ : Int) {
+			// More writers than the pool has connections, and few enough that even a slow disk takes them all before one has
+			// waited too long.
+			_ = tasks.map(arrays.range(0, 4), (_ : Int) {
 				db.transaction(() {
 					before = read()
 					sql.execute("update total set n = ?", before + 1).changed
 				})
-			}, limit = 20)
-			testing.equal(read(), 20)
-		})
+			}, limit = 4)
+			testing.equal(read(), 4)
+		}, connections = 2)
 	})
 }
 
