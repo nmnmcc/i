@@ -31,6 +31,15 @@ let referencesOf (project: Project.Project) : string list =
         | Ok found -> found
         | Error message -> failwith message
 
+/// The directories of the projects under 'parent' of the repository. A project that was removed or renamed can leave
+/// what a build made of it, which is no project.
+let projects (parent: string) : string array =
+    let left = set [ "bin"; "obj" ]
+    Directory.GetDirectories(pathOf parent)
+    |> Array.filter (fun directory ->
+        Directory.EnumerateFileSystemEntries directory |> Seq.exists (fun e -> not (left.Contains(Path.GetFileName e))))
+    |> Array.sort
+
 /// What the tests need before the first of them runs. Their builds do not share the server of MSBuild. Tests run at the
 /// same time and end processes, which can leave a server that no longer answers, and then each build takes 1 s longer
 /// and says so. NuGet packages are restored once, and not by several tests at the same time. So are the languages
@@ -40,11 +49,8 @@ type Preparations() =
         languages.Force()
         Environment.SetEnvironmentVariable("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
         for packages in [ "pkgs"; "examples" ] do
-            for directory in Directory.GetDirectories(pathOf packages) do
-                // A project that was removed or renamed can leave what a build made of it.
-                let left = set [ "bin"; "obj" ]
-                if Directory.EnumerateFileSystemEntries directory |> Seq.exists (fun e -> not (left.Contains(Path.GetFileName e))) then
-                    referencesOf (Project.load true directory) |> ignore
+            for directory in projects packages do
+                referencesOf (Project.load true directory) |> ignore
 
 [<assembly: AssemblyFixture(typeof<Preparations>)>]
 do ()

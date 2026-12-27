@@ -13,7 +13,7 @@ let programs =
     TheoryData<string>(
         [| for path in Directory.GetFiles(Support.pathOf "tests/run", "*.i") |> Array.sort do
                yield $"tests/run/{Path.GetFileName path}"
-           for path in Directory.GetDirectories(Support.pathOf "examples") |> Array.sort do
+           for path in Support.projects "examples" do
                yield $"examples/{Path.GetFileName path}" |])
 
 /// The sources of a program, and the assemblies that it needs beside it.
@@ -289,7 +289,7 @@ let ``Every example is a project`` () =
     let examples = Support.pathOf "examples"
     let visible = Directory.GetFiles examples |> Array.map (Path.GetFileName >> string) |> Array.filter (fun f -> f[0] <> '.')
     Assert.Equal<string>([ "README.md" ], visible)
-    for project in Directory.GetDirectories examples do
+    for project in Support.projects "examples" do
         for file in [ "i.toml"; "README.md"; "expected.out" ] do
             Assert.True(File.Exists(Path.Combine(project, file)), $"{project} has no {file}.")
 
