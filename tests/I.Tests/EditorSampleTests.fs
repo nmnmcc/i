@@ -24,6 +24,13 @@ let private files () : string list =
           for file in Directory.GetFiles(Support.pathOf directory, "*.i", SearchOption.AllDirectories) |> Array.sort do
               if not (file.Contains "/obj/" || file.Contains "/bin/") then yield Path.GetFullPath file ]
 
+/// A workspace whose analyses wait long enough for a busy machine. These tests are about names, not about how long the
+/// editor waits.
+let private sampled () =
+    let workspace = Workspace()
+    workspace.Patience <- TimeSpan.FromMinutes 2.0
+    workspace
+
 /// Every so many of the names in the repository, each with its file.
 let private sample (workspace: Workspace) (every: int) : (View * Index.Occurrence) seq =
     seq {
@@ -48,7 +55,7 @@ let private report (count: int) (wrong: string list) =
 let ``Every name has an explanation and a definition`` () =
     Support.register ()
     Compiler.onLargeStack (fun () ->
-        let workspace = Workspace()
+        let workspace = sampled ()
         let mutable count = 0
         let wrong =
             [ for view, o in sample workspace every do
@@ -69,7 +76,7 @@ let ``Every name has an explanation and a definition`` () =
 let ``Every name is offered after its first letter`` () =
     Support.register ()
     Compiler.onLargeStack (fun () ->
-        let workspace = Workspace()
+        let workspace = sampled ()
         let mutable count = 0
         let wrong =
             [ for view, o in sample workspace every do
@@ -112,7 +119,7 @@ let private ofAnonymous (symbol: Index.Symbol) =
 let ``Every name can get another one`` () =
     Support.register ()
     Compiler.onLargeStack (fun () ->
-        let workspace = Workspace()
+        let workspace = sampled ()
         let mutable count = 0
         let wrong =
             [ for view, o in sample workspace (23 * every) do

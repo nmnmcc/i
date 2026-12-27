@@ -58,6 +58,9 @@ type Workspace() =
     /// The packages that could not be restored, such as without a network. The editor is not kept waiting for them again.
     let missing = HashSet<(string * string) list>()
 
+    /// How long an analysis waits for what runs while the program compiles.
+    let mutable waiting = patience
+
     let load (directory: string) : Source list =
         // The editor does not wait for a fetch that hangs, as a build does.
         let project = Packages.loadWithin (TimeSpan.FromSeconds 60.0) true directory
@@ -102,11 +105,16 @@ type Workspace() =
         let session = sessionFor sources
         let own = sources |> List.find (fun s -> s.Path = path)
         let program =
-            if whole then session.Analyze(sources, waiting = patience)
-            else session.Analyze(sources, only = own.Module, waiting = patience)
+            if whole then session.Analyze(sources, waiting = waiting)
+            else session.Analyze(sources, only = own.Module, waiting = waiting)
         program.Units
         |> List.tryFind (fun unit -> unit.Module.Module = own.Module)
         |> Option.map (fun unit -> { Root = root; Session = session; Sources = sources; Program = program; Unit = unit })
+
+    /// How long an analysis waits for one run of a macro. Tests, which share a machine with other tests, wait longer.
+    member _.Patience
+        with get () = waiting
+        and set value = waiting <- value
 
     /// The directories that the editor has open.
     member val Folders : string list = [] with get, set
