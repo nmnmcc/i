@@ -8,6 +8,7 @@ open System
 open System.IO
 open System.Text
 open System.Text.RegularExpressions
+open NuGet.Versioning
 open Tomlyn
 open Tomlyn.Model
 
@@ -68,7 +69,7 @@ type Project =
       Tests: bool
       /// Assemblies that are listed under 'references'.
       References: string list
-      /// NuGet packages and their versions, from this package and its dependencies.
+      /// NuGet packages and their versions, from this package and its dependencies, each once.
       Packages: (string * string) list }
 
 [<Literal>]
@@ -99,13 +100,32 @@ let private isTrue (key: string) (table: TomlTable) =
     | true, (:? bool as given) -> given
     | _ -> false
 
+/// One version of each NuGet package that the packages of a program ask for, as (package of i, NuGet package, version),
+/// in the order in which they are first asked for. NuGet names a package without regard to case. Where the requests name
+/// a lowest version, the highest of these is used, as NuGet does for the packages that NuGet packages depend on. Other
+/// requests, such as for a range, must be the same, because a program can use only one version.
+let private unified (path: string) (wanted: (string * string * string) list) : (string * string) list =
+    [ for _, requests in wanted |> List.groupBy (fun (_, id: string, _) -> id.ToLowerInvariant()) do
+          let _, id, first = requests.Head
+          let lowest =
+              requests
+              |> List.map (fun (_, _, version) ->
+                  let mutable parsed: NuGetVersion | null = null
+                  if NuGetVersion.TryParse(version, &parsed) then Some(nonNull parsed, version) else None)
+          if List.forall Option.isSome lowest then
+              yield id, lowest |> List.map Option.get |> List.maxBy fst |> snd
+          elif requests |> List.forall (fun (_, _, version) -> version = first) then yield id, first
+          else
+              let asked = [ for package, _, version in requests -> $"'{package}' asks for '{version}'" ] |> String.concat ", "
+              error path $"The packages ask for versions of the NuGet package '{id}' that cannot be one: {asked}." ]
+
 /// Loads a project, with its tests or without them, and, transitively, the projects that it depends on. Every package
 /// depends on 'std' [3.14].
 let load (tests: bool) (directory: string) : Project =
     let loaded = Collections.Generic.Dictionary<string, string>()
     let sources = Collections.Generic.List<Source>()
     let references = Collections.Generic.List<string>()
-    let packages = Collections.Generic.List<string * string>()
+    let packages = Collections.Generic.List<string * string * string>()
     let rec visit (directory: string) (expected: string option) =
         let directory = Path.GetFullPath directory
         let path, toml = read directory
@@ -158,7 +178,7 @@ let load (tests: bool) (directory: string) : Project =
                 | _ -> error path "'references' must have an 'assemblies' array."
             | _ -> ()
             for package, version in table path "packages" toml do
-                packages.Add((package, text path $"The version of '{package}'" version))
+                packages.Add((name, package, text path $"The version of '{package}'" version))
             for key, location in dependencies do visit location (Some key)
             if name <> "std" then visit (bundled "std") (Some "std")
     visit directory None
@@ -168,4 +188,4 @@ let load (tests: bool) (directory: string) : Project =
       Sources = List.ofSeq sources
       Tests = tests
       References = List.ofSeq references
-      Packages = packages |> Seq.distinct |> List.ofSeq }
+      Packages = unified (Path.Combine(root, FileName)) (List.ofSeq packages) }

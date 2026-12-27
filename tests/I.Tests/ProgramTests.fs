@@ -324,6 +324,34 @@ let ``A project uses a package of the toolchain`` () =
         Assert.Contains("The dependency 'mysql' must have the form { path = \"...\" } or { toolchain = true }.", errors)
     finally directory.Delete true
 
+/// A program can use only one version of a NuGet package. MSBuild would take the lowest of those that it is given
+/// twice, so the project names each package once.
+[<Fact>]
+let ``A program takes the highest version of a NuGet package that its packages ask for`` () =
+    let directory = Directory.CreateTempSubdirectory "i-nuget-"
+    try
+        let write (name: string) (text: string) =
+            let path = Path.Combine(directory.FullName, name)
+            Directory.CreateDirectory(string (Path.GetDirectoryName path)) |> ignore
+            File.WriteAllText(path, text)
+        let package (name: string) (manifest: string) =
+            write $"{name}/i.toml" $"name = \"{name}\"\n{manifest}"
+            write $"{name}/src/{name}.i" "one = 1\n"
+        let dependencies = "\n[dependencies]\nold = { path = \"../old\" }\nnew = { path = \"../new\" }\n"
+        package "app" (dependencies + "\n[packages]\n\"Some.Library\" = \"10.0.0-rc.2\"\nOther = \"[2.0]\"\n")
+        package "old" "\n[packages]\n\"some.library\" = \"9.0.0\"\nOther = \"[2.0]\"\n"
+        package "new" "\n[packages]\n\"Some.Library\" = \"10.0.0\"\n"
+        let packages () = (Project.load false (Path.Combine(directory.FullName, "app"))).Packages
+        Assert.Equal<string * string>([ "Some.Library", "10.0.0"; "Other", "[2.0]" ], packages ())
+        package "new" "\n[packages]\nOther = \"3.0\"\n"
+        let message =
+            try
+                packages () |> ignore
+                ""
+            with CompileError(_, message, _) -> message
+        Assert.Contains("cannot be one: 'app' asks for '[2.0]', 'old' asks for '[2.0]', 'new' asks for '3.0'.", message)
+    finally directory.Delete true
+
 /// Copies an example project to a temporary directory and runs it, which builds it with MSBuild. A build that fails
 /// shows the errors of the compiler and runs nothing, not even what an earlier build left. The name of the directory
 /// has characters that mean something to MSBuild or to a shell.

@@ -192,6 +192,10 @@ call, such as one that takes each part of a file.
 **MSBuild builds, and NuGet restores.** `i.toml` describes a project, and the file for MSBuild is generated from it. The
 .NET SDK is required, and i does not install it. Decided against: a build system of our own.
 
+**A program has one version of each NuGet package.** Where its packages ask for different lowest versions, the highest
+of them is used, as NuGet does for the packages that NuGet packages depend on. Decided against: a reference for each
+request, which MSBuild accepts with a warning and then takes the lowest of.
+
 **A defect of .NET is repaired in .NET.** The compiler has no code that avoids one, such as the division of a method that
 Native AOT cannot compile. The [known limits](ROADMAP.md#known-limits) say what the defect prevents, with a link to its
 report.

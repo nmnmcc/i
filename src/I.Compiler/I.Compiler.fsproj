@@ -27,6 +27,7 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="FParsec" />
+    <PackageReference Include="NuGet.Versioning" />
     <PackageReference Include="Tomlyn" />
   </ItemGroup>
   <ItemGroup>
