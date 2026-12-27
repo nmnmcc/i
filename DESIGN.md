@@ -104,6 +104,11 @@ shell. An error of the procedure ends the program with status 1, and wrong argum
 do. Decided against: combinators that describe options apart from the data, as Effect and ZIO have, which would be a
 second description, and a `main` whose parameters are the options, which would need a macro.
 
+**A cache keeps no failures.** The callers that wait for a computation all receive its failure, and the next call tries
+again, because a failure is often transient; a function that is to keep its failures returns them as values. Effect keeps
+them unless its cache is told otherwise. The computation belongs to the cache, so a caller that is cancelled does not
+stop it for the others.
+
 **Spans and measurements are a service of their own, recorded with the diagnostics of .NET,** whose sources and meters
 are what tools such as `dotnet-counters` and the SDK of OpenTelemetry read, and whose HTTP client and server already
 carry a trace from one program to the next. So `std` needs no package of NuGet, and the package `otel` sends them with

@@ -20,7 +20,12 @@
 // Sending cannot be tried again after the order was rejected.
 #Rejected = (reason = String)
 
-#Gateway = (send = (#Order) <- (#Fail[#Unavailable | #Rejected]) -> ())
+#Gateway = (
+	// Where a customer lives, which the gateway looks up in its directory.
+	address = (String) -> String,
+	// Sends an order to an address.
+	send = (#Order, String) <- (#Fail[#Unavailable | #Rejected]) -> (),
+)
 
 // Runs 'body' with a gateway that is unavailable for the first 'outages(id)' attempts at an order, and rejects an
 // order without a total. 'body' receives a function that tells how often an order was sent.
@@ -33,7 +38,8 @@ simulated = [A, N](outages : (Int) -> Int, body : ((Int) -> Int) <- (..N, #Gatew
 		_      : (#Map[Int, Int]) -> (),
 		update : ((#Map[Int, Int]) -> #Map[Int, Int]) -> #Map[Int, Int],
 	) -> A {
-		send = (order : #Order) <- (fail : #Fail[#Unavailable | #Rejected]) -> () {
+		address = (customer : String) -> String { "the house of " <> customer }
+		send = (order : #Order, _ : String) <- (fail : #Fail[#Unavailable | #Rejected]) -> () {
 			after = update((before : #Map[Int, Int]) -> #Map[Int, Int] {
 				maps.insert(before, order.id, maps.get_or(before, order.id, 0) + 1)
 			})
@@ -45,6 +51,6 @@ simulated = [A, N](outages : (Int) -> Int, body : ((Int) -> Int) <- (..N, #Gatew
 				 & (#False()) { () }
 			 }
 		}
-		body((id : Int) -> Int { maps.get_or(counts(), id, 0) }) <- (#Gateway(send = send))
+		body((id : Int) -> Int { maps.get_or(counts(), id, 0) }) <- (#Gateway(address = address, send = send))
 	})
 }

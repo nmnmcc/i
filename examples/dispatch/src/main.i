@@ -49,6 +49,8 @@ report = () <- (clock : #Clock) {
 	print(show(arrays.length(sent)) <> " of " <> show(arrays.length(outcomes)) <> " orders sent")
 	failed = arrays.filter(recorded.spans, (span : telemetry.#Span) -> Bool { span.name == "attempt" && span.failed })
 	print(show(arrays.length(failed)) <> " of " <> show(arrays.length(recorded.spans) - arrays.length(outcomes)) <> " attempts failed")
+	looked_up = arrays.filter(recorded.measurements, ((name, ..)) { name == "addresses.looked_up" })
+	print(show(arrays.length(looked_up)) <> " addresses looked up")
 	// The time passes only while every worker waits, to try again, and takes no real time.
 	print("waited " <> time.describe(time.milliseconds(clock.ticks())) <> " in all")
 }

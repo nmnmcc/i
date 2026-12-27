@@ -7,6 +7,7 @@
 	std/api,
 	std/arrays,
 	(Bytes) = std/bytes,
+	std/caches,
 	(#Clock) = std/clock,
 	std/config,
 	(#Console, print) = std/console,

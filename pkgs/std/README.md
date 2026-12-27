@@ -239,7 +239,16 @@ the cleanups have run.
 | tell something to everyone who wants to know | `topics.unbounded`, `topics.each` |
 | share a number or a collection between tasks | `states.run`, and `update` |
 | try again, or do something again | `schedules.retry`, `schedules.repeat` |
+| compute a value once and keep it for a while | `caches.run` |
 | read settings from the environment | `config.load`, with a schema |
+
+A cache computes the value of a key once and keeps it, up to `capacity` of them, dropping the one used longest ago, and
+each for `lifetime`, if that is given. Calls for a key whose value is being computed wait for it, and a failure reaches
+them and is not kept:
+
+```
+caches.run((id : Int) { load_book(id) }, (books) { books.get(7) }, lifetime = #Some(time.minutes(5)))
+```
 
 The options of `queues.select` are ordinary functions, and the first that offers or takes a value goes on, while the
 others are cancelled and have offered and taken nothing:
@@ -964,6 +973,7 @@ the statements that all of them have to answer in the same way.
 | [`queues`](src/queues.i) | bounded queues between tasks, and a choice between several | `queues.bounded`, `queues.select` |
 | [`topics`](src/topics.i) | values that reach everyone who is subscribed | `topics.unbounded`, `topics.each` |
 | [`pools`](src/pools.i) | things that are costly to make, such as connections, shared by tasks | `pools.run` |
+| [`caches`](src/caches.i) | values that are computed once and kept for a time and up to a number | `caches.run` |
 | [`schedules`](src/schedules.i) | when to try or to do something again | `schedules.retry` |
 | [`config`](src/config.i) | settings from environment variables, described by schemas | `config.load` |
 | [`http`](src/http.i) | requests, responses, and the client | `http.get`, `#Request`, `#Http` |

@@ -22,30 +22,40 @@ dispatch = (
 ) -> Array[Outcome] {
 	queue = queues.bounded[#Order](waiting)
 	outcomes = queues.unbounded[Outcome]()
-	work = () {
-		queues.each(queue, (order : #Order) { outcomes.offer(send(order, backoff, attempts)) })
+	// Every order of a customer goes to the same address, which is looked up once, also when several workers want it.
+	look_up = (customer : String) <- (gateway : #Gateway, telemetry : #Telemetry) -> String {
+		telemetry.count("addresses.looked_up", 1)
+		gateway.address(customer)
 	}
-	_ = tasks.all(arrays.of(
-		() {
-			arrays.each(orders, queue.offer)
-			queue.close()
-		},
-		() {
-			_ = tasks.replicate(workers, work)
-			outcomes.close()
-		},
-	))
+	caches.run(look_up, (addresses) {
+		work = () {
+			queues.each(queue, (order : #Order) {
+				outcomes.offer(send(order, addresses.get(order.customer), backoff, attempts))
+			})
+		}
+		_ = tasks.all(arrays.of(
+			() {
+				arrays.each(orders, queue.offer)
+				queue.close()
+			},
+			() {
+				_ = tasks.replicate(workers, work)
+				outcomes.close()
+			},
+		))
+		()
+	})
 	queues.drain(outcomes) |> arrays.sort_by((outcome : Outcome) -> Int { id_of(outcome) })
 }
 
 // Tries while the gateway is unavailable, for as long as the schedule says. The order has a span, and each attempt one
 // that is a part of it, which fails with the attempt.
-send = (order : #Order, backoff : schedules.Schedule[()], attempts : (Int) -> Int) <- (
+send = (order : #Order, address : String, backoff : schedules.Schedule[()], attempts : (Int) -> Int) <- (
 	gateway   : #Gateway,
 	telemetry : #Telemetry,
 ) -> Outcome {
 	telemetry.span("send", () {
-		attempt = () { telemetry.span("attempt", () { gateway.send(order) }) }
+		attempt = () { telemetry.span("attempt", () { gateway.send(order, address) }) }
 		outcome = catch(() {
 			schedules.retry(attempt, backoff, again = (error : #Unavailable | #Rejected) {
 				error |> (#Unavailable(..)) { #True() } & (#Rejected(..)) { #False() }
