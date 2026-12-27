@@ -41,7 +41,10 @@ type Preparations() =
         Environment.SetEnvironmentVariable("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
         for packages in [ "pkgs"; "examples" ] do
             for directory in Directory.GetDirectories(pathOf packages) do
-                referencesOf (Project.load true directory) |> ignore
+                // A project that was removed or renamed can leave what a build made of it.
+                let left = set [ "bin"; "obj" ]
+                if Directory.EnumerateFileSystemEntries directory |> Seq.exists (fun e -> not (left.Contains(Path.GetFileName e))) then
+                    referencesOf (Project.load true directory) |> ignore
 
 [<assembly: AssemblyFixture(typeof<Preparations>)>]
 do ()
