@@ -92,29 +92,33 @@ schedule, and lets a job take steps that are not repeated and wait for days; `ca
 The order is the order of dependence: each item is verified with the tools of the earlier ones. What is called done has
 to work before anything is added.
 
-### 1. The command line on large projects
+### 1. The package manager
 
-With 42,000 generated lines, `i check` takes 10 s and a build after a change of one line 20 s. The editor shows the
-errors of such a change after 0.4 s, because it analyzes only what has changed.
+The first large program that is written in i, in `tools/pm`, and a part of the command line.
+[`DESIGN.md`](DESIGN.md#packages-from-elsewhere) says how it works and why.
 
-- The command line keeps what it knows of each module, as the editor does.
+- All dependencies are in `[dependencies]`, with versions as npm writes them. NuGet packages are first-class: one version
+  of each in a build (done), `i add` from the sources of `nuget.config`, and the lock file of NuGet.
+- A program depends on packages of git repositories: `i add`, `i remove`, `i update`, `i lock`, `i list`, and `i why`,
+  with `i.lock` and a shared cache.
+- A build and the editor download what the lock records.
 
-### 2. A toolchain that others can use
+Packages come before more libraries, so that a new library need not be a part of the toolchain.
 
-- **Releasing it.** `dotnet pack` makes a .NET tool of the toolchain, compiled ahead of time (ReadyToRun): `i run` of one
-  line then takes 1.0 s instead of 2.1 s. No release is published yet: that needs an account at NuGet.org, where the name
-  `ilang` is free.
-- **Packages from elsewhere.** A project depends only on directories on the same computer and on the packages of the
-  toolchain. Where others come from is open: NuGet restores the packages of .NET already
-  ([`DESIGN.md`](DESIGN.md#net)), and Go takes modules from version control. With them, what a package compiles to has
-  to be kept.
+### 2. A release
 
-Packages come before the libraries, so that a new library need not be a part of the toolchain.
+`dotnet pack` makes a .NET tool of the toolchain, compiled ahead of time (ReadyToRun): `i run` of one line then takes
+1.0 s instead of 2.1 s. No release is published yet: that needs an account at NuGet.org, where the name `ilang` is free.
 
 ## Later
 
 **A compiler that is written in i.** The one in F# is the step before it, and the functions of `#Compiler` can move into
-i one at a time (see [Done](#done)). It comes after the items above.
+i one at a time (see [Done](#done)).
+
+**The command line on large projects.** With 42,000 generated lines, `i check` takes 10 s and a build after a change of
+one line 20 s; the editor shows the errors of such a change after 0.4 s, because it analyzes only what has changed. This
+is fast enough for now. The command line could keep what it knows of each module, as the editor does, and what each
+package compiles to, which matters more with packages from elsewhere.
 
 ## Known limits
 

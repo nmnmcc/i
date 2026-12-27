@@ -192,13 +192,67 @@ call, such as one that takes each part of a file.
 **MSBuild builds, and NuGet restores.** `i.toml` describes a project, and the file for MSBuild is generated from it. The
 .NET SDK is required, and i does not install it. Decided against: a build system of our own.
 
-**A program has one version of each NuGet package.** Where its packages ask for different lowest versions, the highest
-of them is used, as NuGet does for the packages that NuGet packages depend on. Decided against: a reference for each
-request, which MSBuild accepts with a warning and then takes the lowest of.
-
 **A defect of .NET is repaired in .NET.** The compiler has no code that avoids one, such as the division of a method that
 Native AOT cannot compile. The [known limits](ROADMAP.md#known-limits) say what the defect prevents, with a link to its
 report.
+
+## Packages from elsewhere
+
+The package manager, which is being built (see the [roadmap](ROADMAP.md#next)), takes its ideas from those of npm, Go,
+and Nix.
+
+**All dependencies are in one table**, `[dependencies]`, and each says where it comes from: a version is a NuGet
+package, which needs nothing more, as the registry of npm does not; `git`, `path`, `toolchain`, and `assembly` name
+the other sources. Decided against: a table for each source, which would make the place of a dependency, and not what
+it says, its meaning.
+
+**A package of i comes from a git repository, which its address names.** There is no registry: Go and Nix take code
+from where it is developed, and a registry such as that of npm needs hosting, accounts, and rules for names. NuGet
+remains the home of the libraries of .NET. Decided against: a registry of our own, and sources of i in NuGet packages,
+which are snapshots with versions of their own.
+
+**The name in a manifest is how a package is imported, and the address is where it comes from.** A build has one
+package of each name, because module paths start with it, so two addresses for one name are an error, which the program
+settles in `[overrides]`.
+
+**Versions are those of npm.** A manifest asks for a range, such as `^1.2.0`, and resolving takes the newest version
+that is in every range that the build asks for. A version is a tag such as `v1.2.3`, or `directory/v1.2.3` for a
+package in a directory of a repository, and a commit without a release is asked for by its hash. Where ranges have no
+version in common, npm would install two; i has one package of each name, so this is an error, which `[overrides]`
+settles. Decided against: the minimal version selection of Go, which takes the oldest version that is new enough. It
+needs no solver and no lock file to repeat a build, but most programmers expect the newest version and the notation of
+npm, and i needs a lock file for hashes anyway.
+
+**Versions change only when asked.** `i add` and `i update` change what a program builds. `i lock` keeps what the lock
+records as long as it is in the ranges. A build never changes `i.toml` or `i.lock`: it downloads what the lock records,
+and says to run `i lock` when the manifest asks for something else.
+
+**The lock file names each commit and the hash of its files.** A tag can be moved, so the commit and the hash say what
+is built, and a download whose hash differs is refused. Only the lock of the program counts. There is no checksum
+database, such as that of Go, so the first download is trusted.
+
+**The cache is shared by all programs and addressed by content.** A package is downloaded into a temporary directory,
+checked, and renamed into place, so processes need no locks, and its files are read-only.
+
+**A package is the files of its directory**, as git stores them, without symbolic links and submodules. It can depend
+by path only on packages in its directory, which are a part of it. Paths that differ only in case, or that Windows
+cannot hold, are refused, so that a package unpacks everywhere, as the modules of Go do.
+
+**Building runs the code of dependencies, so a dependency is trusted like the program.** Calls of `@` and foreign
+regions that are marked `pure` run while a program compiles, and a NuGet package can add targets that MSBuild runs, as
+build scripts do in Cargo. What runs is what `i.lock` records, no package runs a script when it is installed, and a
+call of `@` in a package from elsewhere reads only the files of that package. Decided against: approving each
+dependency that runs code while it compiles, as npm does for install scripts, which a NuGet package could get around.
+
+**NuGet restores NuGet packages.** `i add` takes them from the sources of `nuget.config`, and their lock file is that of
+NuGet, `packages.lock.json`. A program has one version of each, so the range that MSBuild receives is the one that all
+ranges have in common, from which NuGet takes the lowest version, as it does for what packages depend on. Decided
+against: a reference for each request, which MSBuild accepts with a warning and then takes the lowest of.
+
+**The package manager is written in i.** It is the first large program in i, so that what the language and its library
+lack is found there first. The compiler only reads: the manifests, `i.lock`, and the cache, never the network. The
+command line runs the package manager to change the lock or to fill the cache. Decided against: writing it in F# inside
+the command line, which would need no build step of its own, but would show nothing about i.
 
 ## The toolchain
 
