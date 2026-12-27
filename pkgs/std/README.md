@@ -244,7 +244,8 @@ the cleanups have run.
 
 A cache computes the value of a key once and keeps it, up to `capacity` of them, dropping the one used longest ago, and
 each for `lifetime`, if that is given. Calls for a key whose value is being computed wait for it, and a failure reaches
-them and is not kept:
+them and is not kept. The computation has what `caches.run` has, not what a caller has, so it is not part of a
+transaction that a caller is in:
 
 ```
 caches.run((id : Int) { load_book(id) }, (books) { books.get(7) }, lifetime = #Some(time.minutes(5)))

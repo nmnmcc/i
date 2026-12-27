@@ -10,6 +10,7 @@
 	std/concurrency/tasks,
 	(if, show) = std/core,
 	std/failures,
+	(csharp) = std/languages,
 	(#Some) = std/options,
 	(#Clock) = std/system/clock,
 	time = std/system/time,
@@ -25,7 +26,25 @@
 	a_value_can_be_set_and_forgotten,
 	a_cancelled_caller_does_not_stop_the_computation,
 	what_still_computes_is_cancelled_with_the_cache,
+	a_computation_has_what_the_cache_has_not_what_its_caller_has,
+	a_computation_that_was_cancelled_is_forgotten,
+	an_entry_that_computes_is_not_dropped,
+	a_lifetime_is_measured_by_ticks,
 )
+
+--- csharp pure
+private static readonly System.Threading.AsyncLocal<bool> Mark = new();
+
+// Runs 'body' with a mark, which .NET gives to the tasks that 'body' starts.
+public static async System.Threading.Tasks.ValueTask Marked(System.Func<System.Threading.Tasks.ValueTask> body)
+{
+    Mark.Value = true;
+    await body();
+}
+
+public static bool IsMarked() => Mark.Value;
+
+--- i
 
 // Runs 'body' with a lookup that writes down what it computes, and returns it.
 noted = [A, N](body : ((Int) -> String, () -> Array[Int]) <- (..N, #State[Array[Int]]) -> A) -> A {
@@ -159,4 +178,69 @@ what_still_computes_is_cancelled_with_the_cache = () <- (clock : #Clock) {
 	})
 	left.close()
 	testing.equal(queues.drain(left), arrays.of("cancelled"))
+}
+
+a_computation_has_what_the_cache_has_not_what_its_caller_has = () {
+	caches.run((_ : Int) { is_marked() }, (cache) {
+		marked(() { testing.equal((is_marked(), cache.get(1)), (#True(), #False())) })
+	})
+}
+
+a_computation_that_was_cancelled_is_forgotten = () <- (clock : #Clock) {
+	scopes.run(() {
+		prefetch = tasks.start(() -> String {
+			clock.sleep(1000)
+			"fetched"
+		})
+		(_, _) = states.run(0, () <- (calls : #State[Int]) {
+			lookup = (_ : Int) -> String {
+				number = calls.update((before : Int) { before + 1 })
+				@if(number == 1, prefetch.join(), "computed")
+			}
+			caches.run(lookup, (cache) {
+				caller = tasks.start(() { cache.get(1) })
+				clock.sleep(100)
+				prefetch.cancel()
+				testing.equal(caller.await(), tasks.#Cancelled())
+				testing.equal(cache.size(), 0)
+				testing.equal(cache.get(1), "computed")
+			})
+		})
+		()
+	})
+}
+
+an_entry_that_computes_is_not_dropped = () <- (clock : #Clock) {
+	noted((lookup, computed) {
+		slow = (key : Int) {
+			clock.sleep(1000)
+			lookup(key)
+		}
+		caches.run(slow, (cache) {
+			scopes.run(() {
+				first = tasks.start(() { cache.get(1) })
+				clock.sleep(100)
+				second = tasks.start(() { cache.get(2) })
+				clock.sleep(100)
+				testing.equal((cache.get(1), first.join(), second.join()), ("value 1", "value 1", "value 2"))
+			})
+			// Both are computed now, and only the one that was used last is kept.
+			testing.equal(cache.size(), 1)
+		}, capacity = 1)
+		testing.equal(arrays.sort(computed()), arrays.of(1, 2))
+	})
+}
+
+a_lifetime_is_measured_by_ticks = () <- (clock : #Clock) {
+	// The time of day of this clock stands still, as if it were set back again and again.
+	set_back = #Clock(now = () -> Int { 0 }, ticks = clock.ticks, sleep = clock.sleep)
+	noted((lookup, computed) {
+		caches.run(lookup, (cache) {
+			_ = cache.get(1)
+			clock.sleep(1000)
+			_ = cache.get(1)
+			()
+		}, lifetime = #Some(time.seconds(1))) <- (set_back)
+		testing.equal(computed(), arrays.of(1, 1))
+	})
 }

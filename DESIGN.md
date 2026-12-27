@@ -112,7 +112,8 @@ second description, and a `main` whose parameters are the options, which would n
 **A cache keeps no failures.** The callers that wait for a computation all receive its failure, and the next call tries
 again, because a failure is often transient; a function that is to keep its failures returns them as values. Effect keeps
 them unless its cache is told otherwise. The computation belongs to the cache, so a caller that is cancelled does not
-stop it for the others.
+stop it for the others, and it has what `run` has: a value that a caller's transaction has not committed is not kept for
+others.
 
 **A queue of jobs is a table, and a part of the standard library.** A job is added in the transaction of the change that
 asks for it, which a broker beside the database cannot do. A worker holds a job for a lease that it renews, and a worker
