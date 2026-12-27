@@ -107,7 +107,7 @@ let private managed (arguments: string array) : int =
 let private changing (arguments: string array) : int =
     let directory = projectOf arguments
     let files =
-        [ for name in [ Project.FileName; Lock.FileName; "packages.lock.json" ] ->
+        [ for name in [ Project.FileName; Lock.FileName; Build.NuGetLockName ] ->
               let file = Path.Combine(directory, name)
               file, (if File.Exists file then Some(File.ReadAllBytes file) else None) ]
     match managed arguments with

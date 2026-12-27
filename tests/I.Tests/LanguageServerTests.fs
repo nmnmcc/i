@@ -169,6 +169,7 @@ let ``The language server notices a file that a program has read`` () =
         Assert.StartsWith("'text' failed while the program compiled: #NotFound(", missing.Value<string>("message") |> nonNull)
         Assert.Contains("**/note.txt", editor.Patterns)
         Assert.Contains("**/i.lock", editor.Patterns)
+        Assert.Contains("**/packages.lock.json", editor.Patterns)
         let file = Path.Combine(directory.FullName, "note.txt")
         let changed (kind: int) =
             notify "workspace/didChangeWatchedFiles" (json {| changes = [| {| uri = Uri(file).AbsoluteUri; ``type`` = kind |} |] |})

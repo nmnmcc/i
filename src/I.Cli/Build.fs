@@ -18,8 +18,12 @@ open I.Compiler
 /// Where a build keeps its files, below the directory of the project. A build with the tests is another program.
 let private intermediate (tests: bool) = if tests then "obj/test" else "obj"
 
-/// The lock file of NuGet, which 'i lock' writes, and which a build keeps to.
-let nugetLock (project: Project.Project) = Path.Combine(project.Directory, "packages.lock.json")
+/// The name of the lock file of NuGet, which 'i lock' writes, and which a build keeps to.
+[<Literal>]
+let NuGetLockName = "packages.lock.json"
+
+/// The lock file of NuGet of a project.
+let nugetLock (project: Project.Project) = Path.Combine(project.Directory, NuGetLockName)
 
 /// What the lock file of NuGet holds, or "" if the project has none or asks for no NuGet package.
 let private lockText (project: Project.Project) =
@@ -28,7 +32,7 @@ let private lockText (project: Project.Project) =
 
 /// What to do where NuGet says that the lock file does not match the project.
 let private hint (output: string) =
-    if output.Contains "NU1004" then "note: Run 'i lock' to record in packages.lock.json what i.toml asks for.\n" else ""
+    if output.Contains "NU1004" then $"note: Run 'i lock' to record in {NuGetLockName} what i.toml asks for.\n" else ""
 
 /// The file, relative to the project directory, with the assemblies that MSBuild finds for a project. Its name depends
 /// on what the project asks for, so that it is never that of an earlier 'i.toml'.

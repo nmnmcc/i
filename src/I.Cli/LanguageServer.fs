@@ -305,7 +305,7 @@ type Server(rpc: JsonRpc) =
     [<JsonRpcMethod("initialized", UseSingleObjectParameterDeserialization = true)>]
     member _.Initialized(_: JToken) =
         // On the thread that also adds the files that programs read.
-        queue.Add(fun () -> watch [ "**/*.i"; "**/i.toml"; "**/i.lock" ])
+        queue.Add(fun () -> watch [ "**/*.i"; "**/i.toml"; "**/i.lock"; $"**/{Build.NuGetLockName}" ])
 
     [<JsonRpcMethod("workspace/didChangeWatchedFiles", UseSingleObjectParameterDeserialization = true)>]
     member _.DidChangeWatchedFiles(_: JToken) = update ignore
