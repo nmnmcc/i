@@ -40,5 +40,6 @@
   # 'i publish' links with clang, or with gcc where there is no clang. Without one of its own, the shell would use that of
   # the system, and a native program would be linked against other libraries than those that the shell has. macOS uses
   # the Command Line Tools of Xcode.
-  packages = [ pkgs.git pkgs.nixfmt ] ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.clang ];
+  # 'tools/package.sh' writes the archives for Windows with zip.
+  packages = [ pkgs.git pkgs.nixfmt pkgs.zip ] ++ lib.optionals pkgs.stdenv.isLinux [ pkgs.clang ];
 }

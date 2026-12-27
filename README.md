@@ -42,25 +42,38 @@ This is a redesign of the original i, implemented in F# as the step before self-
 
 ## Getting started
 
-With [devenv](https://devenv.sh):
+Install `i` on Linux or macOS:
+
+```console
+$ curl -fsSL https://github.com/nmnmcc/i/releases/latest/download/install.sh | bash
+```
+
+Or on Windows, in PowerShell:
+
+```console
+> irm https://github.com/nmnmcc/i/releases/latest/download/install.ps1 | iex
+```
+
+No release is published yet; until one is, run `i` from its source, as below.
+
+The installer puts `i` into your home directory, without root. It uses a .NET 11 SDK of your computer, or installs one
+into `~/.i` with the installer of Microsoft. `i upgrade` installs the latest version, and `i upgrade 0.1.0` a given one.
+On Linux, .NET needs ICU (`libicu`, or `icu-libs` on Alpine). `i publish` needs the
+[tools to link a native executable](src/I.Cli/README.md#native-executables), and packages of git repositories need git.
+To remove `i`, delete `~/.i` and `~/.local/bin/i`; on Windows, delete `%USERPROFILE%\.i` and take its directory out of
+your `PATH`.
+
+From a clone of the repository, with [devenv](https://devenv.sh):
 
 ```console
 $ devenv shell
 $ i run examples/tour
 ```
 
-With the .NET 11 SDK alone:
+Or with the .NET 11 SDK alone:
 
 ```console
 $ dotnet run --project src/I.Cli -c Release -- run examples/tour
-```
-
-To install `i` as a .NET tool, compiled ahead of time so that it starts faster:
-
-```console
-$ dotnet pack src/I.Cli -c Release -p:IRelease=true -o out/packages
-$ dotnet tool install --global ilang --add-source out/packages
-$ i run examples/tour
 ```
 
 Run the tests with `dotnet test`. They include those of the packages, which `i test pkgs/std` runs alone.

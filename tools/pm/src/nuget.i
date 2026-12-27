@@ -14,6 +14,7 @@
 	options = (#None, #Some) = std/options,
 	(#Error, #Ok) = std/results,
 	commands = (#Command, #Commands, #NotStarted) = std/system/commands,
+	process  = (#Process) = std/system/process,
 )
 
 (
@@ -30,10 +31,12 @@
 	versions = (id : String) <- (#Fail[#Refused]) -> #Found,
 )
 
-// The sources that 'dotnet' finds from 'directory'.
-live = [A, N](directory : String, body : () <- (..N, #Sources) -> A) <- (runner : #Commands) -> A {
+// The sources that 'dotnet' finds from 'directory'. 'DOTNET_HOST_PATH' names the 'dotnet' that runs the program, which
+// need not be on the path.
+live = [A, N](directory : String, body : () <- (..N, #Sources) -> A) <- (runner : #Commands, around : #Process) -> A {
+	dotnet = around.variable("DOTNET_HOST_PATH") |> options.default_value("dotnet")
 	body() <- (#Sources(
-		versions = (id : String) <- (_ : #Fail[#Refused]) -> #Found { search(directory, id) <- (runner) },
+		versions = (id : String) <- (_ : #Fail[#Refused]) -> #Found { search(dotnet, directory, id) <- (runner) },
 	))
 }
 
@@ -53,7 +56,7 @@ source = data.renamed(
 // The output of 'dotnet package search --format json'.
 answer = data.renamed(@data.of((search_result = data.array(source))), data.camel_case)
 
-search = (directory : String, id : String) <- (runner : #Commands, _ : #Fail[#Refused]) -> #Found {
+search = (dotnet : String, directory : String, id : String) <- (runner : #Commands, _ : #Fail[#Refused]) -> #Found {
 	// A name that starts with '-' would be read as an option.
 	@if(
 		regex.is_match(id, "^[A-Za-z0-9_][A-Za-z0-9._-]*$"),
@@ -61,7 +64,7 @@ search = (directory : String, id : String) <- (runner : #Commands, _ : #Fail[#Re
 		refusals.refuse("'" <> id <> "' is not a name of a NuGet package."),
 	)
 	command = #Command(
-		program   = "dotnet",
+		program   = dotnet,
 		arguments = arrays.of("package", "search", id, "--exact-match", "--prerelease", "--format", "json"),
 		directory = directory,
 		variables = arrays.of(("DOTNET_NOLOGO", "1")),

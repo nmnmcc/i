@@ -22,9 +22,10 @@ remove   take dependencies out of i.toml, and lock
 update   take the newest versions that i.toml allows
 list     list the packages that the build takes
 why      show what brings a package into the build
+upgrade  install the latest version of i, or a given one
 ```
 
-The last seven, the commands of packages, are those of the [package manager](../../tools/pm/README.md), a program of i
+The last eight, the commands of packages and `upgrade`, are those of the [package manager](../../tools/pm/README.md), a program of i
 that lies in `pm` beside the command line. [`Packages.fs`](Packages.fs) runs it, also when a build or the editor finds
 that the cache lacks a package of the lock.
 
@@ -50,7 +51,8 @@ Library = { assembly = "lib/Library.dll" }      # a .NET assembly
 In a project, `build` and `run` use MSBuild, so that NuGet restores the packages. `check`, `types`, and `lsp` ask it for
 them only when a project has packages that were not restored yet. [`Build.fs`](Build.fs) generates
 `obj/<name>.iproj` from `i.toml`; its `CoreCompile` target calls the compiler. Do not edit the generated file. This
-requires the .NET SDK, which `i` does not install. A single file is compiled without MSBuild. Where the project has a
+requires the .NET SDK. Everything that `i` starts runs on the .NET that runs `i`, which need not be on the path
+([`DotNet.fs`](DotNet.fs)). A single file is compiled without MSBuild. Where the project has a
 `packages.lock.json`, NuGet restores what it records, and a build fails where `i.toml` asks for something else; `i lock`
 writes it anew.
 
@@ -258,6 +260,28 @@ from the source.
 
 The language server formats on request, and the Visual Studio Code extension formats on save. The compiler accepts
 any layout.
+
+## Releases
+
+`tools/package.sh <directory>` builds a release: for each platform, an archive of the command line compiled ahead of time
+(ReadyToRun), the package manager, and the bundled packages; the installers; and the checksums and the version. CI builds
+every platform on each push, and installs each on a machine of its platform with
+[`tools/check-install.sh`](../../tools/check-install.sh) or [`check-install.ps1`](../../tools/check-install.ps1). Pushing
+a tag `v<version>`, with the `<Version>` of [`I.Cli.fsproj`](I.Cli.fsproj), publishes the release on GitHub.
+
+[`install.sh`](../../install.sh) and [`install.ps1`](../../install.ps1) put a release in `~/.i`:
+
+```
+versions/<version>   each installed version; 'current' is a link to the one that runs
+dotnet               the .NET SDK: a link to one of the computer, or one that the installer put there
+packages             the cache of packages of git repositories
+```
+
+The command finds .NET at `../../dotnet` first, which the build writes into it (`AppHostRelativeDotNet`), then where
+`DOTNET_ROOT` and the system say. The installer switches `current` only after the new version has built and run a
+program, and keeps the version before, because a language server can still run from it. `i upgrade` runs the installer of
+the latest release, so that files are put in place in one way. The releases are not signed: the installer checks each
+archive against the checksums of its release.
 
 ## Native executables
 

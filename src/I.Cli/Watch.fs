@@ -44,7 +44,7 @@ let private observe (changes: BlockingCollection<string>) (isRead: string -> boo
 
 /// Runs a program in a directory until it ends, or until a source changes.
 let private run (changes: BlockingCollection<string>) (directory: string) (program: string) (arguments: string list) =
-    use child = nonNull (Process.Start(ProcessStartInfo("dotnet", program :: arguments, WorkingDirectory = directory)))
+    use child = nonNull (Process.Start(ProcessStartInfo(DotNet.host, program :: arguments, WorkingDirectory = directory)))
     while not (child.WaitForExit 20) && changes.Count = 0 do ()
     if not child.HasExited then
         child.Kill true

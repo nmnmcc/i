@@ -6,6 +6,7 @@
 	pm/commands/editing,
 	pm/commands/listing,
 	pm/commands/locking,
+	pm/commands/upgrading,
 	(#Refused) = pm/refusals,
 	std/collections/arrays,
 	data    = std/data/schema,
@@ -46,6 +47,12 @@ updating = @data.of((
 	project = project,
 ))
 
+upgrading_given = @data.of((
+	version = data.default(data.string, "")
+		|> cli.positional
+		|> data.describe("The version to install, or the latest one if none is named."),
+))
+
 listing_given = @data.of((project = project))
 
 asking = @data.of((
@@ -73,6 +80,8 @@ list = rpc.query("list", listing_given, data.nothing, refused, summary = "Lists 
 
 why = rpc.query("why", asking, data.nothing, refused, summary = "Shows what brings a package into the build.")
 
+upgrade = rpc.mutation("upgrade", upgrading_given, data.nothing, refused, summary = "Installs the latest version of i, or a given one.")
+
 main = () -> Int {
 	cli.commands("i", "Manages the packages of a project.", arrays.of(
 		rpc.handle(lock, (input) { locking.lock(input.directory) }),
@@ -82,5 +91,6 @@ main = () -> Int {
 		rpc.handle(update, (input) { editing.run_update(input.project, input.packages) }),
 		rpc.handle(list, (input) { listing.run_list(input.project) }),
 		rpc.handle(why, (input) { listing.run_why(input.project, input.package) }),
+		rpc.handle(upgrade, (input) { upgrading.run_upgrade(input.version) }),
 	))
 }

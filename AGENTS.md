@@ -71,10 +71,16 @@ If the change makes or reverses a decision, change `DESIGN.md` as well.
 - Read the results of the tests before you commit. Do not run tests and `git push` in one command.
 - i is developed in the open. Push a step to `main` when it is finished and its tests pass, and not before.
 
+## Releasing
+
+Raise the `<Version>` in `src/I.Cli/I.Cli.fsproj`, push it to `main`, and once CI has passed, push the tag `v<version>` of
+that commit. The release workflow builds and installs every platform again before it publishes.
+
 ## Licensing
 
-The project is licensed under GPL-3.0-or-later. Every source file starts with an SPDX license identifier. Code that ends up in the output of the compiler also carries the i Runtime Exception; when you move code
-into such a place, add the exception to the header of the file.
+The project is licensed under GPL-3.0-or-later. Every source file starts with an SPDX license identifier. Code that ends
+up in the output of the compiler also carries the i Runtime Exception; when you move code into such a place, add the
+exception to the header of the file. `THIRD-PARTY-NOTICES.md` lists the libraries that a release contains.
 
 ## Wording
 

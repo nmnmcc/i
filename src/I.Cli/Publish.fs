@@ -121,13 +121,12 @@ let publish
     let output = Path.GetFullPath output
     let log = Path.Combine(intermediate, "publish.log")
     let start =
-        ProcessStartInfo(
-            "dotnet",
+        DotNet.start
             [ "msbuild"; file; "-restore"; "-t:Publish"; "-nologo"; "-verbosity:quiet"; "-tl:off"
               $"-flp:logfile={MSBuild.escape log};verbosity=normal"
-              "-p:Configuration=Release"; $"-p:PublishDir={MSBuild.escape output}{Path.DirectorySeparatorChar}" ],
-            RedirectStandardOutput = true,
-            RedirectStandardError = true)
+              "-p:Configuration=Release"; $"-p:PublishDir={MSBuild.escape output}{Path.DirectorySeparatorChar}" ]
+    start.RedirectStandardOutput <- true
+    start.RedirectStandardError <- true
     let result = Process.RunAndCaptureText start
     let messages = result.StandardOutput + result.StandardError
     for line in messages.Split '\n' do

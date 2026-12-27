@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# A tag 'v<version>', with the version of src/I.Cli, publishes a release once every platform has installed it. The
+# installers and 'i upgrade' take the latest release that is not a pre-release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  package:
+    uses: ./.github/workflows/package.yml
+  publish:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat dist/VERSION)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "The tag $GITHUB_REF_NAME does not name the version $version of src/I.Cli." >&2
+            exit 1
+          fi
+          kind=()
+          if [[ $version == *-* ]]; then kind=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --title "i $version" \
+            --generate-notes "${kind[@]}"

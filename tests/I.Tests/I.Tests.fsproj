@@ -20,6 +20,7 @@
     <Compile Include="StandardLibraryTests.fs" />
     <Compile Include="PublishTests.fs" />
     <Compile Include="LanguageServerTests.fs" />
+    <Compile Include="ReleaseTests.fs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.ILVerification" />

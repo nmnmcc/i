@@ -3,30 +3,20 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>i</AssemblyName>
   </PropertyGroup>
-  <!-- 'dotnet pack' makes a .NET tool of the command line, which 'dotnet tool install' installs as 'i'. -->
   <PropertyGroup>
-    <PackAsTool>true</PackAsTool>
-    <ToolCommandName>i</ToolCommandName>
-    <PackageId>ilang</PackageId>
     <Version>0.1.0</Version>
-    <Authors>The i authors</Authors>
-    <Description>The toolchain of the i programming language: compiler, build, tests, formatter, and language server.</Description>
-    <PackageLicenseExpression>GPL-3.0-or-later</PackageLicenseExpression>
-    <PackageProjectUrl>https://github.com/nmnmcc/i</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/nmnmcc/i</RepositoryUrl>
-    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
-  <!-- A release compiles the tool ahead of time (ReadyToRun) for each of these, so that it starts faster. Restoring
-       needs the runtime of each, so only 'dotnet pack' with this property does it. -->
+  <!-- A release, which 'tools/package.sh' builds, is compiled ahead of time (ReadyToRun), so that it starts faster. The
+       installer puts each version into '<home>/versions/<version>' and the .NET SDK into '<home>/dotnet', where the
+       command 'i' looks for .NET first. -->
   <PropertyGroup Condition="'$(IRelease)' == 'true'">
-    <RuntimeIdentifiers>linux-x64;linux-arm64;osx-arm64;win-x64;win-arm64</RuntimeIdentifiers>
     <PublishReadyToRun>true</PublishReadyToRun>
+    <AppHostDotNetSearch>AppRelative;EnvironmentVariable;Global</AppHostDotNetSearch>
+    <AppHostRelativeDotNet>../../dotnet</AppHostRelativeDotNet>
   </PropertyGroup>
-  <ItemGroup>
-    <None Include="../../README.md" Pack="true" PackagePath="/" Visible="false" />
-  </ItemGroup>
   <ItemGroup>
     <Compile Include="MSBuild.fs" />
+    <Compile Include="DotNet.fs" />
     <Compile Include="Build.fs" />
     <Compile Include="Watch.fs" />
     <Compile Include="Publish.fs" />
@@ -55,25 +45,30 @@
     <ProjectReference Include="../I.Languages/I.Languages.fsproj" />
   </ItemGroup>
   <!-- The package manager is a program of i, which the compiler that was just built compiles. It goes to 'pm' beside the
-       command line, which runs it for the commands of packages. -->
+       command line, which runs it for the commands of packages. A build for another platform cannot run here, so it names
+       one that can in 'PackageManagerCompiler'. -->
   <PropertyGroup>
     <PackageManagerOutput>$(MSBuildProjectDirectory)/obj/pm/$(Configuration)/</PackageManagerOutput>
     <PackageManagerHost>$(DOTNET_HOST_PATH)</PackageManagerHost>
     <PackageManagerHost Condition="'$(PackageManagerHost)' == ''">dotnet</PackageManagerHost>
   </PropertyGroup>
   <Target Name="BuildPackageManager" AfterTargets="Build">
+    <PropertyGroup>
+      <PackageManagerCompiler Condition="'$(PackageManagerCompiler)' == ''">$(TargetPath)</PackageManagerCompiler>
+    </PropertyGroup>
     <!-- The nested build does not use the build server of the one around it, which is busy with that one. -->
-    <Exec Command="&quot;$(PackageManagerHost)&quot; &quot;$(TargetPath)&quot; build &quot;$(MSBuildProjectDirectory)/../../tools/pm&quot; --release -o &quot;$(PackageManagerOutput)&quot;"
+    <Exec Command="&quot;$(PackageManagerHost)&quot; &quot;$(PackageManagerCompiler)&quot; build &quot;$(MSBuildProjectDirectory)/../../tools/pm&quot; --release -o &quot;$(PackageManagerOutput)&quot;"
           EnvironmentVariables="DOTNET_CLI_USE_MSBUILD_SERVER=0;MSBUILDDISABLENODEREUSE=1" />
     <ItemGroup>
-      <_PackageManagerFile Include="$(PackageManagerOutput)**/*" />
+      <!-- The command line runs 'pm.dll', so the executable for this computer stays behind. -->
+      <_PackageManagerFile Include="$(PackageManagerOutput)**/*" Exclude="$(PackageManagerOutput)pm;$(PackageManagerOutput)pm.exe" />
     </ItemGroup>
     <Copy SourceFiles="@(_PackageManagerFile)" DestinationFiles="@(_PackageManagerFile->'$(OutDir)pm/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
   </Target>
-  <!-- 'dotnet publish' and 'dotnet pack' take it too. -->
+  <!-- 'dotnet publish' takes it too. -->
   <Target Name="PublishPackageManager" AfterTargets="ComputeResolvedFilesToPublishList">
     <ItemGroup>
-      <_PublishedPackageManagerFile Include="$(PackageManagerOutput)**/*" />
+      <_PublishedPackageManagerFile Include="$(PackageManagerOutput)**/*" Exclude="$(PackageManagerOutput)pm;$(PackageManagerOutput)pm.exe" />
       <ResolvedFileToPublish Include="@(_PublishedPackageManagerFile)" RelativePath="pm/%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>
   </Target>

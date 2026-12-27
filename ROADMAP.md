@@ -100,8 +100,9 @@ to work before anything is added.
 
 ### 1. A release
 
-`dotnet pack` makes a .NET tool of the toolchain, compiled ahead of time (ReadyToRun): `i run` of one line then takes
-1.0 s instead of 2.1 s. No release is published yet: that needs an account at NuGet.org, where the name `ilang` is free.
+An installer and `i upgrade` put a release in the home directory. CI builds every release, for Linux (glibc and musl),
+macOS, and Windows on x64 and ARM64, and installs each on a machine of its platform. A release is published when a tag
+`v<version>` is pushed; none is published yet.
 
 ## Later
 
@@ -136,6 +137,8 @@ package compiles to, which matters more with packages from elsewhere.
 
 ### Behavior
 
+- `i upgrade` keeps the .NET SDK that the installer put into `~/.i/dotnet`, so a newer patch of .NET arrives only when
+  `~/.i/dotnet` is deleted and the installer runs again.
 - The editor cannot find or rename the uses of a label of a type without a nominal name, such as `(x = Int)`, because no
   definition owns it.
 - The editor cannot rename a parameter alone where a type elsewhere names it as well, such as that of an operation of a

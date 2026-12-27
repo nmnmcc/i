@@ -169,7 +169,7 @@ let private generate (project: Project.Project) (output: string) : string =
     <PropertyGroup>
       <IOptions Condition="'$(Configuration)' == 'Release'">--release</IOptions>
     </PropertyGroup>
-    <Exec Command="dotnet &quot;{MSBuild.literal compiler}&quot; build $(IOptions){tests} --assembly &quot;{relative}/{project.Name}.dll&quot; -o &quot;{relative}/generated&quot; --references {references}"
+    <Exec Command="&quot;{MSBuild.literal DotNet.host}&quot; &quot;{MSBuild.literal compiler}&quot; build $(IOptions){tests} --assembly &quot;{relative}/{project.Name}.dll&quot; -o &quot;{relative}/generated&quot; --references {references}"
           WorkingDirectory="{MSBuild.literal project.Directory}" />
   </Target>
   <!-- The compiler writes the assemblies that it generates beside the program. MSBuild copies them to the output
@@ -200,7 +200,7 @@ let alone (project: Project.Project) (work: unit -> 'a) : 'a =
 
 /// Runs a 'dotnet' command, and fails with an explanation if there is none.
 let private dotnet (start: ProcessStartInfo -> 'a) (arguments: string list) : 'a =
-    try start (ProcessStartInfo("dotnet", arguments))
+    try start (DotNet.start arguments)
     with :? ComponentModel.Win32Exception ->
         raise (IOException "The .NET SDK was not found. Install it and make sure that 'dotnet' is on the path.")
 
@@ -347,7 +347,7 @@ extern int private execvp(string file, string[] arguments)
 let run (directory: string) (program: string) (arguments: string[]) : int =
     // An assembly needs the host of .NET. A native executable is a program itself.
     let file, arguments =
-        if program.EndsWith(".dll", StringComparison.Ordinal) then "dotnet", [| program; yield! arguments |]
+        if program.EndsWith(".dll", StringComparison.Ordinal) then DotNet.host, [| program; yield! arguments |]
         else program, arguments
     if not (OperatingSystem.IsWindows()) then
         Console.Out.Flush()

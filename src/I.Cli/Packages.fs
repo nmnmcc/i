@@ -11,15 +11,24 @@ open System.IO
 open I.Compiler
 
 /// The commands that the package manager runs.
-let commands = [ "lock"; "fetch"; "add"; "remove"; "update"; "list"; "why" ]
+let commands = [ "lock"; "fetch"; "add"; "remove"; "update"; "list"; "why"; "upgrade" ]
 
 let private manager = Path.Combine(AppContext.BaseDirectory, "pm", "pm.dll")
+
+/// The start of the package manager with arguments. It asks 'dotnet' for the versions of NuGet packages, and finds it
+/// under the name that the .NET SDK uses for the one that runs a program.
+let private starting (arguments: string list) =
+    let start = DotNet.start (manager :: arguments)
+    start.Environment["DOTNET_HOST_PATH"] <- DotNet.host
+    start
 
 /// Fetches what the lock of a project records, and says whether that worked within 'patience'. The package manager
 /// reports on standard error what it does, and its output goes there as well, because standard output can carry the
 /// language server's protocol.
 let private fetch (patience: TimeSpan) (directory: string) : bool =
-    use child = nonNull (Process.Start(ProcessStartInfo("dotnet", [ manager; "fetch"; directory ], RedirectStandardOutput = true)))
+    let start = starting [ "fetch"; directory ]
+    start.RedirectStandardOutput <- true
+    use child = nonNull (Process.Start start)
     use errors = Console.OpenStandardError()
     let copied = child.StandardOutput.BaseStream.CopyToAsync errors
     let ended = child.WaitForExit patience
@@ -96,7 +105,7 @@ let private withNuGet (directory: string) (restore: Project.Project -> Result<un
 
 /// Runs a command of the package manager as a process of its own, and waits for it.
 let private managed (arguments: string array) : int =
-    use child = nonNull (Process.Start(ProcessStartInfo("dotnet", [ manager; yield! arguments ])))
+    use child = nonNull (Process.Start(starting (List.ofArray arguments)))
     // Ctrl+C reaches the package manager as well, so this process only waits for it.
     use _ = Console.CancelKeyPress.Subscribe(fun press -> press.Cancel <- true)
     child.WaitForExit()

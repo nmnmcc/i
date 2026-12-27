@@ -15,6 +15,7 @@ $ i list                                    # every package that the build takes
 $ i why Newtonsoft.Json                     # which dependencies bring a package in
 $ i lock                                    # choose versions, record them in i.lock, and fetch them
 $ i fetch                                   # fetch what i.lock records, such as before a build without a network
+$ i upgrade                                 # the latest version of i, if the installer installed this one
 ```
 
 `add`, `remove`, and `update` work on the project in the current directory, or that of `--project`, and lock it. Where
@@ -81,6 +82,7 @@ path, and every project shares it.
 | [`commands/locking`](src/commands/locking.i) | `lock` and `fetch`, and what a program asks of repositories |
 | [`commands/editing`](src/commands/editing.i) | `add`, `remove`, and `update` |
 | [`commands/listing`](src/commands/listing.i) | `list` and `why` |
+| [`commands/upgrading`](src/commands/upgrading.i) | `upgrade`, which runs the installer of the latest release |
 | [`specs`](src/specs.i) | what `i add` takes |
 | [`edits`](src/edits.i) | changes of `i.toml` that keep its comments and layout |
 | [`nuget`](src/nuget.i) | versions of NuGet packages, from `dotnet package search`; a service |

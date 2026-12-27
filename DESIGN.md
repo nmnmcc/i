@@ -271,9 +271,14 @@ the command line, which would need no build step of its own, but would show noth
 that does not end cannot stop the language server. The compiler of the command line waits as long as it takes, because a
 slow machine is no reason to fail a build, and Ctrl+C ends it.
 
-**The toolchain is a .NET tool**, compiled ahead of time for each platform, which `dotnet tool install` installs. A
-program needs the .NET SDK anyway, so nothing else has to be distributed. Decided against: a self-contained executable,
-which would carry a second copy of .NET.
+**One command installs the toolchain into the home directory**, as that of Claude Code does. A release on GitHub has an
+archive for each platform, compiled ahead of time (ReadyToRun); `install.sh` and `install.ps1` check it against its
+checksum and put it in `~/.i/versions`, and `i upgrade` runs the installer of the latest release, so that files are put
+in place in one way. A program needs the .NET SDK, so the installer links one of the computer or installs one of its own
+into `~/.i/dotnet`, where the command looks first. Decided against: a .NET tool from NuGet, which needs the SDK before
+anything can be installed, an account at NuGet.org to publish, and `dotnet tool` to upgrade; packages of systems, such as
+of Homebrew or apt, each of which would be one more to keep; and a self-contained executable, which would carry a second
+copy of .NET.
 
 **There is one layout.** Like `gofmt`, `i fmt` has no options, and the compiler accepts source with another layout: the
 editor and continuous integration do the rest. Where one layout can be chosen, the formatter chooses it, such as one
