@@ -2,11 +2,11 @@
 // Tasks share a thread for each processor. A task that computes for long, however it does, does not keep others from
 // running: each part here ends only because a task that starts last gets its turn among them.
 (
-	std/arrays,
-	(print) = std/console,
-	std/states,
-	std/tasks,
-	std/time,
+	std/collections/arrays,
+	std/concurrency/states,
+	std/concurrency/tasks,
+	(print) = std/system/console,
+	std/system/time,
 )
 
 --- csharp

@@ -4,11 +4,11 @@
 
 (
 	(#Repository) = changelog/git,
-	std/arrays,
-	commands = (#Commands) = std/commands,
-	(#Files) = std/files,
+	std/collections/arrays,
 	(#None, #Some, Option) = std/options,
-	std/paths,
+	commands = (#Commands) = std/system/commands,
+	(#Files) = std/system/files,
+	std/system/paths,
 )
 
 (

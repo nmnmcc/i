@@ -2,10 +2,10 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 (
-	std/arrays,
+	std/collections/arrays,
+	std/collections/lists,
 	(compare, hash, if, not, show, to_float, to_int) = std/core,
-	std/lists,
-	std/math,
+	std/data/math,
 	(#None, #Some, Option) = std/options,
 	std/testing,
 )

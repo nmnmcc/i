@@ -9,7 +9,7 @@
 	(visit) = notes/client,
 	(endpoints, features, service_name) = notes/contract,
 	(handlers, in_memory, links) = notes/service,
-	mcp_client = std/mcp/client,
+	mcp_client = std/rpc/mcp/client,
 )
 
 // Each protocol is a function from the handlers to a server, and the path of a request says which one it is for.

@@ -12,16 +12,16 @@
 // an expiration time, and one that names an audience is refused unless 'verify' is told that it is that audience.
 
 (
-	(Bytes) = std/bytes,
-	(#Clock) = std/clock,
-	std/encoding,
+	(#Map) = std/collections/maps,
+	(Bytes) = std/data/bytes,
+	std/data/encoding,
+	json = (Json) = std/data/json,
+	data = std/data/schema,
 	(catch) = std/failures,
-	json = (Json) = std/json,
 	(csharp) = std/languages,
-	(#Map) = std/maps,
 	(#Error, #Ok, Result) = std/results,
-	data = std/schema,
-	time = std/time/time,
+	(#Clock) = std/system/clock,
+	time = std/system/time/time,
 )
 
 (

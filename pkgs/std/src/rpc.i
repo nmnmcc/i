@@ -34,16 +34,16 @@
 //     rpc.handle_authenticated(add_book, member, (given, caller) { save(given.title, caller) })
 
 (
-	std/arrays,
+	std/collections/arrays,
+	(#Map) = std/collections/maps,
+	(cell) = std/concurrency/states,
 	(bound, if, show) = std/core,
+	(Json) = std/data/json,
+	data = std/data/schema,
+	std/data/strings,
 	(catch, raise) = std/failures,
-	(Json) = std/json,
-	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok, Result) = std/results,
-	data = std/schema,
-	(cell) = std/states,
-	std/strings,
 )
 
 (

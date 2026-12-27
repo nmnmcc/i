@@ -216,7 +216,7 @@ Where lines stand:
 
 ```i
 (
-	std/arrays,
+	std/collections/arrays,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -300,7 +300,7 @@ The first three know nothing of the protocol. Three decisions keep them simple:
 Measured on an M5 Pro with [`examples/library`](../../examples/library): the first answer after 1.3 s, or 3.9 s if the
 regions of the program are not compiled yet, the errors of a change after 0.2 s, of which 0.15 s is the pause,
 completion in 30 to 130 ms, and hover and go to definition in 3 to 5 ms. In [`pkgs/std`](../../pkgs/std), a change of
-`std/arrays`, on which most modules depend, shows its errors after 1.3 s.
+`std/collections/arrays`, on which most modules depend, shows its errors after 1.3 s.
 
 ## Commands are prefixes of one pipeline
 

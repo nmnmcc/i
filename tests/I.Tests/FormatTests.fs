@@ -184,8 +184,8 @@ let layouts =
         ") { host }" ]
       "imports and exports",
       [ "// A."
-        "(strings = std/strings, (not, compare) = std/core, // order"
-        "std/arrays,"
+        "(strings = std/data/strings, (not, compare) = std/core, // order"
+        "std/collections/arrays,"
         ""
         "  // Local."
         "  geometry/shapes)"
@@ -193,9 +193,9 @@ let layouts =
         "main = () { print(show(4 / 2)) }" ],
       [ "// A."
         "("
-        "\tstd/arrays,"
+        "\tstd/collections/arrays,"
         "\t(compare, not) = std/core, // order"
-        "\tstrings = std/strings,"
+        "\tstrings = std/data/strings,"
         ""
         "\t// Local."
         "\tgeometry/shapes,"

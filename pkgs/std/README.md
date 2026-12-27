@@ -102,7 +102,7 @@ lend = (book : Int) <- (telemetry : #Telemetry) {
 ```
 
 `telemetry.record` adds a value to a histogram, such as a duration, `telemetry.gauge` sets a value that goes up and
-down, and `telemetry.annotate` adds attributes to the span that runs. The spans of `std/http` and `std/server` come
+down, and `telemetry.annotate` adds attributes to the span that runs. The spans of `std/http` and `std/http/server` come
 from .NET itself, which also sends the header `traceparent` of W3C, so that the spans of a request are parts of one trace
 in both programs. Nothing is recorded unless something listens, such as `dotnet-counters` or the package
 [`otel`](../otel), which sends everything to a collector of OpenTelemetry. In a test, `telemetry.capture` keeps what a
@@ -129,7 +129,7 @@ notes = () <- (files : #Files, _ : #Scope) {
 ```
 
 `#Commands` runs other programs, with their arguments as they are, without a shell. Its functions are those of
-[`commands`](src/commands.i): `output` returns what a program writes, `run` also its status and what it wrote to standard
+[`commands`](src/system/commands.i): `output` returns what a program writes, `run` also its status and what it wrote to standard
 error, and `start` lets a program talk to one while it runs. A program ends with the task that waits for it or the scope
 that started it, with the programs that it has started.
 
@@ -162,12 +162,12 @@ main = () {
 A value that the schema does not accept raises `#Invalid` with every issue and its place, such as
 `$.born: Expected an integer, but found a string.`; `schema.validate` returns them as a `Result` instead.
 
-`@schema.of[T]()` writes the schema that follows from a type, and the keys that need more than their type says get a schema
-of their own, as `name` does here. It is a macro, which reads the definition of the type and writes calls of ordinary
-functions, such as `schema.record` and `schema.member`. An instant of `std/time` is a text of ISO 8601 and a duration a
-number of milliseconds, as their schemas `time.schema` and `time.duration_schema` write them, and a decimal of
-`std/decimal` is a text, which keeps every digit, as `decimal.schema` writes it. `@schema.of(...)` takes the schema of
-each key instead:
+`@schema.of[T]()` writes the schema that follows from a type, and the keys that need more than their type says get a
+schema of their own, as `name` does here. It is a macro, which reads the definition of the type and writes calls of
+ordinary functions, such as `schema.record` and `schema.member`. An instant of `std/system/time` is a text of ISO 8601
+and a duration a number of milliseconds, as their schemas `time.schema` and `time.duration_schema` write them, and a
+decimal of `std/data/decimal` is a text, which keeps every digit, as `decimal.schema` writes it. `@schema.of(...)` takes
+the schema of each key instead:
 
 | `@schema.of(...)` | Value of the program | JSON |
 |---|---|---|
@@ -375,7 +375,7 @@ main = () {
 
 A session ends 24 hours after it has begun, unless `lifetime` says otherwise, and `session.end` ends it at once. The
 store keeps only a digest of each name. `sessions.memory` keeps sessions for one server while it runs; `database.store`
-of `std/sessions/database` keeps them in SQLite, PostgreSQL, MySQL, or MariaDB, for several servers and across restarts.
+of `std/http/sessions/database` keeps them in SQLite, PostgreSQL, MySQL, or MariaDB, for several servers and across restarts.
 The [guestbook](../../examples/guestbook) shows it.
 
 Pages of other sites may call a handler only as far as it allows them (CORS), which `http.cors` does, also for the
@@ -759,7 +759,7 @@ their clients the same `secret`.
 server on the same computer. It does not know who calls: as with any handler of HTTP, the function around it decides
 that.
 
-The other side is `std/mcp/client`. It lists and calls whatever a server has, and with the descriptions it is an
+The other side is `std/rpc/mcp/client`. It lists and calls whatever a server has, and with the descriptions it is an
 `#Remote`:
 
 ```
@@ -983,68 +983,132 @@ once, and the attempt does not count.
 
 ## Modules
 
+The modules lie in directories by what they are, and a module that has parts, such as `sql`, has them in the
+directory of its name. The names that the prelude gives need no import, wherever a module lies.
+
+### The language and the program
+
+The values of every program, and what runs and tests it.
+
 | Module | Contents | Use without an import |
 |---|---|---|
 | [`core`](src/core.i) | `@if`, `not`, `show`, `compare`, `hash`, `to_float`, `to_int` | every name |
 | [`options`](src/options.i) | values that may be absent | `Option`, `#Some`, `#None`, `options.map` |
 | [`results`](src/results.i) | outcomes that succeed or fail | `Result`, `#Ok`, `#Error`, `results.collect` |
 | [`failures`](src/failures.i) | `raise`, `catch`, and `or_panic` | all |
-| [`scopes`](src/scopes.i) | how long resources and tasks live | `ensure`, `#Scope`, `scopes.run`, `scopes.acquire` |
-| [`console`](src/console.i) | standard input, output, and error | `print`, `#Console` |
-| [`files`](src/files.i) | files of text and bytes, directories, and their changes | `#Files`, `files.memory` |
-| [`clock`](src/clock.i) | the time, and waiting | `#Clock`, `clock.elapsed` |
-| [`random`](src/random.i) | random numbers, also for secrets | `#Random`, `random.int`, `random.bytes` |
-| [`samples`](src/samples.i) | values that a schema accepts, for examples and tests | `samples.of` |
-| [`process`](src/process.i) | arguments, environment variables, exit status | `#Process`, `process.fixed` |
-| [`commands`](src/commands.i) | other programs of the computer | `commands.output`, `#Commands`, `commands.fixed` |
-| [`log`](src/log.i) | messages about what a program does, with fields | `#Log`, `log.prefixed`, `log.annotated`, `log.to` |
-| [`telemetry`](src/telemetry.i) | spans and measurements | `#Telemetry`, `telemetry.capture` |
-| [`host`](src/host.i) | what runs `main`, and the calls of `@` that need services | |
-| [`arrays`](src/arrays.i) | arrays: make, transform, search, sort, group | `arrays.of`, `arrays.map` |
-| [`lists`](src/lists.i) | linked lists | `List`, `#Cons`, `#Nil`, `lists.fold` |
-| [`maps`](src/maps.i) | immutable ordered maps | `#Map`, `maps.insert` |
-| [`sets`](src/sets.i) | immutable ordered sets | `#Set`, `sets.union` |
-| [`strings`](src/strings.i) | text and number parsing | `strings.split` |
-| [`decimal`](src/decimal.i) | exact decimal numbers, for money | `decimal.of`, `decimal.add` |
-| [`bytes`](src/bytes.i) | immutable sequences of bytes | `Bytes`, `bytes.slice` |
-| [`json`](src/json.i) | JSON as ordinary values of i | `Json`, `json.parse` |
-| [`schema`](src/schema.i) | data described once: decoding, validation, encoding, JSON Schema | `#Schema`, `@schema.of` |
-| [`protobuf`](src/protobuf.i) | data as messages of Protocol Buffers, and `.proto` files | `protobuf.message`, `protobuf.encode` |
-| [`regex`](src/regex.i) | regular expressions | `regex.find` |
-| [`time`](src/time.i) | instants, durations, the calendar, and time zones | `time.parse`, `time.schema` |
-| [`encoding`](src/encoding.i) | Base64, hexadecimal, percent-encoding, HTML, UTF-8, gzip | `encoding.to_base64` |
-| [`hashes`](src/hashes.i) | digests, with and without a key, and hashes of passwords | `hashes.sha256`, `hashes.hash_password` |
-| [`paths`](src/paths.i) | paths of files, as text | `paths.join` |
-| [`tasks`](src/tasks.i) | functions that run at the same time, with cancellation | `tasks.map` |
-| [`queues`](src/queues.i) | bounded queues between tasks, and a choice between several | `queues.bounded`, `queues.select` |
-| [`topics`](src/topics.i) | values that reach everyone who is subscribed | `topics.unbounded`, `topics.each` |
-| [`pools`](src/pools.i) | things that are costly to make, such as connections, shared by tasks | `pools.run` |
-| [`caches`](src/caches.i) | values that are computed once and kept for a time and up to a number | `caches.run` |
-| [`schedules`](src/schedules.i) | when to try or to do something again | `schedules.retry` |
-| [`config`](src/config.i) | settings from environment variables, described by schemas | `config.load` |
-| [`http`](src/http.i) | requests, responses, and the client | `http.get`, `#Request`, `#Http` |
-| [`server`](src/server.i) | an HTTP server | `server.listen` |
-| [`sessions`](src/sessions.i) | what a server remembers of a browser, kept in memory or a database | `sessions.handler`, `sessions.memory` |
-| [`rpc`](src/rpc.i) | procedures described once, for every protocol | `rpc.query`, `rpc.handle`, `rpc.call` |
-| [`api`](src/api.i) | procedures over HTTP: server, client, OpenAPI | `api.get`, `api.router`, `api.client` |
-| [`json_rpc`](src/json_rpc.i) | procedures as JSON-RPC: HTTP, WebSockets, standard input and output | `json_rpc.handler`, `json_rpc.stdio` |
-| [`graphql`](src/graphql.i) | procedures as GraphQL: types, links, HTTP, events, and WebSockets | `graphql.handler`, `graphql.link`, `graphql.client` |
-| [`grpc`](src/grpc.i) | procedures as gRPC: a service, its `.proto` file, reflection, and the client | `grpc.service`, `grpc.handler`, `grpc.client` |
-| [`cli`](src/cli.i) | procedures as the command line of a program, with help and completions | `cli.run`, `cli.commands` |
-| [`mcp`](src/mcp.i) | procedures as tools, resources, and prompts for language models | `mcp.server`, `mcp.stdio`, `mcp.ask` |
-| [`mcp/client`](src/mcp/client.i) | the other side of the Model Context Protocol | `client.connect`, `client.tools` |
-| [`protocols`](src/protocols.i) | what a protocol has to do, as steps of a test | `protocols.verify` |
-| [`sql`](src/sql.i) | databases: statements, rows, transactions, migrations, and what a driver provides | `sql.all`, `#Sql`, `SqlError` |
-| [`sqlite`](src/sqlite.i) | the driver of SQLite | `sqlite.open`, `sqlite.memory` |
-| [`drivers`](src/drivers.i) | what the driver of a database has to do, as steps of a test | `drivers.verify` |
-| [`orm`](src/orm.i) | tables with typed columns, and queries over them | `@orm.table`, `orm.from` |
-| [`math`](src/math.i) | numbers and bits | `math.sqrt` |
-| [`states`](src/states.i) | mutable state as a service | `#State`, `states.run` |
-| [`coroutines`](src/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |
 | [`syntax`](src/syntax.i) | syntax for macros and languages, and what a type consists of | `syntax.labeled`, `syntax.form_of` |
 | [`languages`](src/languages.i) | the languages of regions that the compiler of the toolchain reads | `--- csharp`, `--- fsharp` |
-| [`html`](src/html.i) | HTML in a region, as a `String` | `--- html page` |
+| [`host`](src/host.i) | what runs `main`, and the calls of `@` that need services | |
 | [`testing`](src/testing.i) | tests, and what they say about values | `testing.equal`, `testing.step` |
+
+### `collections/`
+
+Containers of values.
+
+| Module | Contents | Use without an import |
+|---|---|---|
+| [`arrays`](src/collections/arrays.i) | arrays: make, transform, search, sort, group | `arrays.of`, `arrays.map` |
+| [`lists`](src/collections/lists.i) | linked lists | `List`, `#Cons`, `#Nil`, `lists.fold` |
+| [`maps`](src/collections/maps.i) | immutable ordered maps | `#Map`, `maps.insert` |
+| [`sets`](src/collections/sets.i) | immutable ordered sets | `#Set`, `sets.union` |
+
+### `data/`
+
+Values and their formats.
+
+| Module | Contents | Use without an import |
+|---|---|---|
+| [`strings`](src/data/strings.i) | text and number parsing | `strings.split` |
+| [`bytes`](src/data/bytes.i) | immutable sequences of bytes | `Bytes`, `bytes.slice` |
+| [`decimal`](src/data/decimal.i) | exact decimal numbers, for money | `decimal.of`, `decimal.add` |
+| [`math`](src/data/math.i) | numbers and bits | `math.sqrt` |
+| [`json`](src/data/json.i) | JSON as ordinary values of i | `Json`, `json.parse` |
+| [`schema`](src/data/schema.i) | data described once: decoding, validation, encoding, JSON Schema | `#Schema`, `@schema.of` |
+| [`protobuf`](src/data/protobuf.i) | data as messages of Protocol Buffers, and `.proto` files | `protobuf.message`, `protobuf.encode` |
+| [`samples`](src/data/samples.i) | values that a schema accepts, for examples and tests | `samples.of` |
+| [`regex`](src/data/regex.i) | regular expressions | `regex.find` |
+| [`encoding`](src/data/encoding.i) | Base64, hexadecimal, percent-encoding, HTML, UTF-8, gzip | `encoding.to_base64` |
+| [`hashes`](src/data/hashes.i) | digests, with and without a key, and hashes of passwords | `hashes.sha256`, `hashes.hash_password` |
+| [`html`](src/data/html.i) | HTML in a region, as a `String` | `--- html page` |
+
+### `system/`
+
+The services of the world around the program.
+
+| Module | Contents | Use without an import |
+|---|---|---|
+| [`console`](src/system/console.i) | standard input, output, and error | `print`, `#Console` |
+| [`files`](src/system/files.i) | files of text and bytes, directories, and their changes | `#Files`, `files.memory` |
+| [`paths`](src/system/paths.i) | paths of files, as text | `paths.join` |
+| [`process`](src/system/process.i) | arguments, environment variables, exit status | `#Process`, `process.fixed` |
+| [`commands`](src/system/commands.i) | other programs of the computer | `commands.output`, `#Commands`, `commands.fixed` |
+| [`clock`](src/system/clock.i) | the time, and waiting | `#Clock`, `clock.elapsed` |
+| [`time`](src/system/time.i) | instants, durations, the calendar, and time zones | `time.parse`, `time.schema` |
+| [`random`](src/system/random.i) | random numbers, also for secrets | `#Random`, `random.int`, `random.bytes` |
+| [`log`](src/system/log.i) | messages about what a program does, with fields | `#Log`, `log.prefixed`, `log.annotated`, `log.to` |
+| [`telemetry`](src/system/telemetry.i) | spans and measurements | `#Telemetry`, `telemetry.capture` |
+| [`config`](src/system/config.i) | settings from environment variables, described by schemas | `config.load` |
+
+### `concurrency/`
+
+Tasks, and what they share.
+
+| Module | Contents | Use without an import |
+|---|---|---|
+| [`scopes`](src/concurrency/scopes.i) | how long resources and tasks live | `ensure`, `#Scope`, `scopes.run`, `scopes.acquire` |
+| [`tasks`](src/concurrency/tasks.i) | functions that run at the same time, with cancellation | `tasks.map` |
+| [`queues`](src/concurrency/queues.i) | bounded queues between tasks, and a choice between several | `queues.bounded`, `queues.select` |
+| [`topics`](src/concurrency/topics.i) | values that reach everyone who is subscribed | `topics.unbounded`, `topics.each` |
+| [`pools`](src/concurrency/pools.i) | things that are costly to make, such as connections, shared by tasks | `pools.run` |
+| [`caches`](src/concurrency/caches.i) | values that are computed once and kept for a time and up to a number | `caches.run` |
+| [`states`](src/concurrency/states.i) | mutable state as a service | `#State`, `states.run` |
+| [`schedules`](src/concurrency/schedules.i) | when to try or to do something again | `schedules.retry` |
+| [`coroutines`](src/concurrency/coroutines.i) | pausing functions, generators | `start`, `Step`, `#Done`, `#Wait` |
+
+### HTTP
+
+`std/http` has requests and responses; its parts are in `http/`.
+
+| Module | Contents | Use without an import |
+|---|---|---|
+| [`http`](src/http.i) | requests, responses, and the client | `http.get`, `#Request`, `#Http` |
+| [`server`](src/http/server.i) | an HTTP server | `server.listen` |
+| [`sessions`](src/http/sessions.i) | what a server remembers of a browser, kept in memory or a database | `sessions.handler`, `sessions.memory` |
+
+### Procedures
+
+`std/rpc` describes a procedure; the protocols that call it are in `rpc/`.
+
+| Module | Contents | Use without an import |
+|---|---|---|
+| [`rpc`](src/rpc.i) | procedures described once, for every protocol | `rpc.query`, `rpc.handle`, `rpc.call` |
+| [`api`](src/rpc/api.i) | procedures over HTTP: server, client, OpenAPI | `api.get`, `api.router`, `api.client` |
+| [`json_rpc`](src/rpc/json_rpc.i) | procedures as JSON-RPC: HTTP, WebSockets, standard input and output | `json_rpc.handler`, `json_rpc.stdio` |
+| [`graphql`](src/rpc/graphql.i) | procedures as GraphQL: types, links, HTTP, events, and WebSockets | `graphql.handler`, `graphql.link`, `graphql.client` |
+| [`grpc`](src/rpc/grpc.i) | procedures as gRPC: a service, its `.proto` file, reflection, and the client | `grpc.service`, `grpc.handler`, `grpc.client` |
+| [`cli`](src/rpc/cli.i) | procedures as the command line of a program, with help and completions | `cli.run`, `cli.commands` |
+| [`mcp`](src/rpc/mcp.i) | procedures as tools, resources, and prompts for language models | `mcp.server`, `mcp.stdio`, `mcp.ask` |
+| [`mcp/client`](src/rpc/mcp/client.i) | the other side of the Model Context Protocol | `client.connect`, `client.tools` |
+| [`protocols`](src/rpc/protocols.i) | what a protocol has to do, as steps of a test | `protocols.verify` |
+
+### Databases
+
+`std/sql` runs statements; what builds on it is in `sql/`.
+
+| Module | Contents | Use without an import |
+|---|---|---|
+| [`sql`](src/sql.i) | databases: statements, rows, transactions, migrations, and what a driver provides | `sql.all`, `#Sql`, `SqlError` |
+| [`orm`](src/sql/orm.i) | tables with typed columns, and queries over them | `@orm.table`, `orm.from` |
+| [`sqlite`](src/sql/sqlite.i) | the driver of SQLite | `sqlite.open`, `sqlite.memory` |
+| [`drivers`](src/sql/drivers.i) | what the driver of a database has to do, as steps of a test | `drivers.verify` |
+
+### Work that outlives a program
+
+What a database keeps until it is done.
+
+| Module | Contents | Use without an import |
+|---|---|---|
+| [`jobs`](src/jobs.i) | work that a database keeps until it is done | `jobs.queue`, `jobs.add`, `jobs.work` |
 
 [`prelude.i`](src/prelude.i) is the list of what every module imports without writing it. A module that defines or
 imports a name hides the one of the library (Section 3.14 of the [specification](../../SPEC.md)).
@@ -1085,7 +1149,7 @@ test needs, calls the rest of the test, and releases it.
 | `real(body)` | runs a part with the services of the real world |
 
 A table has the cases that somebody thought of. `property` tries those that nobody did: it makes values that a
-[schema](src/schema.i) accepts, among them the greatest integer, an empty text, and an emoji, and looks for one that
+[schema](src/data/schema.i) accepts, among them the greatest integer, an empty text, and an emoji, and looks for one that
 fails. This property says that text is the same after it is split and joined:
 
 ```
@@ -1107,7 +1171,7 @@ failed shop/words_test/nothing_is_lost (0.031s)
         With " "
 ```
 
-The schema can be one that the program has already, and no generator has to be written: [`samples`](src/samples.i)
+The schema can be one that the program has already, and no generator has to be written: [`samples`](src/data/samples.i)
 follows its shape, its bounds, and its patterns. Every value comes from a sequence of random choices, and a failure is
 made simpler by leaving choices out and making them less, as in [Hypothesis](https://hypothesis.works), so what comes
 out is a value that the schema accepts as well. The values are the same in every run; `i test --seed 7` tries others.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// The driver of MySQL and MariaDB, for 'std/sql' and 'std/orm':
+// The driver of MySQL and MariaDB, for 'std/sql' and 'std/sql/orm':
 //
 //     mysql.open("mysql://ada:secret@localhost/library", () { sql.all(schema.string, "select title from book") })
 //
@@ -12,7 +12,7 @@
 // came before. A transaction that ended in this way fails, so that nobody relies on it.
 
 (
-	std/decimal,
+	std/data/decimal,
 	std/sql,
 )
 
@@ -324,7 +324,7 @@ private static string Settings(string url)
     {
         Server = parts.Host is "" ? "localhost" : Uri.UnescapeDataString(parts.Host.Trim('[', ']')),
         Port = parts.IsDefaultPort || parts.Port < 0 ? 3306 : (uint)parts.Port,
-        // 'std/pools' keeps the connections, and a task that has waited for long enough is cancelled.
+        // 'std/concurrency/pools' keeps the connections, and a task that has waited for long enough is cancelled.
         Pooling = false,
         DefaultCommandTimeout = 0,
         // A value is what the server says that it is.

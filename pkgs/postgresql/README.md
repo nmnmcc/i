@@ -1,6 +1,6 @@
 # PostgreSQL
 
-The driver of PostgreSQL for [`std/sql` and `std/orm`](../std#database), on [Npgsql](https://www.npgsql.org). It comes
+The driver of PostgreSQL for [`std/sql` and `std/sql/orm`](../std#database), on [Npgsql](https://www.npgsql.org). It comes
 with the toolchain, and a project asks for it in `i.toml`:
 
 ```toml

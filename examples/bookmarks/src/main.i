@@ -9,7 +9,7 @@
 	(logged) = bookmarks/middleware,
 	(handlers) = bookmarks/service,
 	jose/jose,
-	std/hashes,
+	std/data/hashes,
 )
 
 password = "open sesame"

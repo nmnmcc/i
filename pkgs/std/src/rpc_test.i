@@ -2,11 +2,11 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 (
-	std/arrays,
+	std/collections/arrays,
+	std/data/schema,
 	(#None, #Some) = std/options,
-	std/protocols,
 	std/rpc,
-	std/schema,
+	std/rpc/protocols,
 	std/testing,
 )
 

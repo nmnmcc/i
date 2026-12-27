@@ -7,14 +7,14 @@
 	changelog/demo,
 	git = (#Repository) = changelog/git,
 	changelog/notes,
-	std/cli,
-	(#Commands, #ExitError, #NotStarted) = std/commands,
-	(#Files, FileError) = std/files,
+	std/concurrency/scopes,
+	data = std/data/schema,
 	(#None, #Some, Option) = std/options,
-	std/paths,
 	std/rpc,
-	data = std/schema,
-	std/scopes,
+	std/rpc/cli,
+	(#Commands, #ExitError, #NotStarted) = std/system/commands,
+	(#Files, FileError) = std/system/files,
+	std/system/paths,
 )
 
 #Options = (repository = Option[String], dry_run = Bool)

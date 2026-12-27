@@ -56,7 +56,7 @@ let ``A call names the argument that is wrong`` (code: string, message: string) 
 
 /// Programs with one error.
 let private programs : (string * string) list =
-    [ "(\n\tstd/decimal,\n)\n\nmain = () {\n\t_ = decimal.#Decimal(1, 1, \"1\")\n\t()\n}\n",
+    [ "(\n\tstd/data/decimal,\n)\n\nmain = () {\n\t_ = decimal.#Decimal(1, 1, \"1\")\n\t()\n}\n",
       "The module 'decimal' exports the type '#Decimal' and not its constructor."
       "#Duration = (seconds = Int)\n\nwait = (length : #Duration) { length.seconds }\n\nmain = () {\n\t_ = wait(time.seconds(1))\n\t()\n}\n",
       "'length' must be #Duration, but it is time.#Duration."

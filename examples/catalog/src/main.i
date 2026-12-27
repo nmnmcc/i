@@ -7,7 +7,7 @@
 	catalog/input,
 	catalog/model,
 	catalog/report,
-	std/time,
+	std/system/time,
 )
 
 main = () {

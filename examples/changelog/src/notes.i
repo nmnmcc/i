@@ -4,9 +4,9 @@
 // Nothing here runs a program or reads a file.
 
 (
-	std/arrays,
+	std/collections/arrays,
+	std/data/strings,
 	options = (#None, #Some, Option) = std/options,
-	std/strings,
 )
 
 (

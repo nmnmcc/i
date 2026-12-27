@@ -27,8 +27,8 @@ when the function returns:
 
 | Signal | What is sent |
 |---|---|
-| traces | the spans of `std/telemetry`, and those of the requests that the program answers and makes |
-| metrics | the measurements of `std/telemetry`, and those of the requests, the server, and the runtime of .NET |
+| traces | the spans of `std/system/telemetry`, and those of the requests that the program answers and makes |
+| metrics | the measurements of `std/system/telemetry`, and those of the requests, the server, and the runtime of .NET |
 | logs | the messages of `#Log`, with their fields, which also go to standard error as before; those of the level `debug` only if `I_LOG` is `debug` |
 
 The collector is at the address in `endpoint`, or else where the variables of OpenTelemetry say, such as

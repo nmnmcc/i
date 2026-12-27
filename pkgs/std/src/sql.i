@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Databases that are queried with SQL. A driver opens one for the time of a function: 'std/sqlite', which needs no
+// Databases that are queried with SQL. A driver opens one for the time of a function: 'std/sql/sqlite', which needs no
 // server, or the packages 'postgresql' and 'mysql'. What follows is the same for all of them:
 //
 //     sqlite.open("library.db", () {
@@ -24,26 +24,26 @@
 // Names are quoted with '"' and texts with "'" in every database, as the standard says.
 
 (
-	std/arrays,
-	(Bytes) = std/bytes,
-	(#Clock) = std/clock,
+	std/collections/arrays,
+	(#Map) = std/collections/maps,
+	std/concurrency/pools,
+	std/concurrency/scopes,
+	std/concurrency/states,
 	(if, show) = std/core,
-	decimals = (#Decimal) = std/decimal,
-	std/encoding,
+	(Bytes) = std/data/bytes,
+	decimals = (#Decimal) = std/data/decimal,
+	std/data/encoding,
+	std/data/hashes,
+	(#Null, Json) = std/data/json,
+	std/data/regex,
+	data = std/data/schema,
+	std/data/strings,
 	(catch, raise) = std/failures,
-	std/hashes,
-	(#Null, Json) = std/json,
 	(csharp) = std/languages,
-	(#Map) = std/maps,
 	(#None, #Some, Option) = std/options,
-	std/pools,
-	std/regex,
 	(#Error, #Ok) = std/results,
-	data = std/schema,
-	std/scopes,
-	std/states,
-	std/strings,
-	(#Instant) = std/time,
+	(#Clock) = std/system/clock,
+	(#Instant) = std/system/time,
 )
 
 (

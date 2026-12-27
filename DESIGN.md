@@ -14,7 +14,7 @@ differs, that is a defect. Decided against: a notation that means one thing afte
 **One compound value has syntax: the set.** Positions and labels mix in one `( )`. A call passes one set, so whatever a
 call can say, data can say, and the reverse. An array is another kind of value, which a function makes. Decided against:
 literals for arrays, `(1, 2, 3)` as an array, and `..x` in a pattern as an array: it binds a set. The word is *set*,
-although `std/sets` has a type with this name.
+although `std/collections/sets` has a type with this name.
 
 **What is new stands on the left of `=`.** This holds for values, functions, aliases, and nominal types, whose names
 start with `#`. A pattern takes a value apart in the opposite direction, as in `(a, b) = pair`. Decided against: a
@@ -47,6 +47,11 @@ the directory holds its parts. A test sees what every other module sees. To test
 module that exports it, and let the public module export only what is meant for others, as Effect does with its
 directories named `internal`. Decided against: tests that see names that a module does not export, and a rule about paths
 that contain `internal`.
+
+**The standard library lies in directories by what its modules are,** such as `collections` and `system`, and a module
+with parts, such as `sql` or `rpc`, has them in the directory of its name. At the top are the modules of the language
+itself. Go groups its library in the same way. Decided against: all modules in one directory, which a reader has to
+search.
 
 ## Defects, failures, and tasks
 
@@ -81,12 +86,12 @@ task that is to fail without a word catches its failures itself. Decided against
 hides the line until somebody looks for it; reporting when the scope ends, which a server reaches only when it stops; and
 reporting when the garbage collector finds the handle, which an idle program may never do.
 
-**Waiting and computing have no syntax.** The compiler finds the functions that can wait. One that waits holds no thread,
-one that computes does not stop others, and a task ends with the scope that started it. A cancelled computation stops at
-the next call of a function that can call itself, and the loops of `std` check as well. Decided against: two kinds of
-functions, as `async` makes them; leaving it to the program to interrupt a long computation; and a check wherever .NET
-calls a function of i, because code that does so in a `finally`, as `std/pools` does to return a connection, would be
-left half done.
+**Waiting and computing have no syntax.** The compiler finds the functions that can wait. One that waits holds no
+thread, one that computes does not stop others, and a task ends with the scope that started it. A cancelled computation
+stops at the next call of a function that can call itself, and the loops of `std` check as well. Decided against: two
+kinds of functions, as `async` makes them; leaving it to the program to interrupt a long computation; and a check
+wherever .NET calls a function of i, because code that does so in a `finally`, as `std/concurrency/pools` does to return
+a connection, would be left half done.
 
 **Running a program is a service, and ending it ends what it has started.** `#Commands` is given by `main`, so the type of
 a function shows whether it starts programs, and a test gives it values of its own. Arguments are passed as they are,

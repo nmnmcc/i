@@ -2,11 +2,11 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 (
-	std/arrays,
-	(Bytes) = std/bytes,
-	(#Map) = std/maps,
+	std/collections/arrays,
+	(#Map) = std/collections/maps,
+	(Bytes) = std/data/bytes,
+	std/data/strings,
 	(#None, #Some, Option) = std/options,
-	std/strings,
 	std/syntax,
 	std/testing,
 )
@@ -71,7 +71,7 @@ contents = (type : #Syntax) -> String { syntax.contents(type) |> (#Some(found)) 
 a_constructor_takes_a_set = () {
 	testing.equal(@contents[#Circle](), "(radius = Float)")
 	testing.equal(@contents[#Pair[Int, Shape]](), "(Int, Shape)")
-	// 'std/maps' does not export the constructor.
+	// 'std/collections/maps' does not export the constructor.
 	testing.equal(@contents[#Map[String, Int]](), "")
 	testing.equal(@contents[Page[Int]](), "")
 }

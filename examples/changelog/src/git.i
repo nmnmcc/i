@@ -3,12 +3,12 @@
 // What the program asks of Git, which runs as a program of its own.
 
 (
-	std/arrays,
-	commands = (#Commands, #ExitError) = std/commands,
+	std/collections/arrays,
+	std/data/strings,
 	(catch) = std/failures,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
-	std/strings,
+	commands = (#Commands, #ExitError) = std/system/commands,
 )
 
 (

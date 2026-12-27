@@ -6,8 +6,8 @@
 (
 	(#Visitor, site) = guestbook/site,
 	(visit) = guestbook/visit,
-	std/sessions,
-	std/sessions/database,
+	std/http/sessions,
+	std/http/sessions/database,
 )
 
 main = () <- (process : #Process) {

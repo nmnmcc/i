@@ -4,8 +4,8 @@
 // while this module is compiled, so the interpreter needs none of them when it runs.
 
 (
-	(#Files) = std/files,
-	std/paths,
+	(#Files) = std/system/files,
+	std/system/paths,
 )
 
 (

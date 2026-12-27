@@ -112,7 +112,7 @@ let ``Every name can get another one`` () =
                   let canChange =
                       match o.Symbol with
                       // The compiler refers to it by its name.
-                      | Index.Global("std/arrays", "of") -> false
+                      | Index.Global("std/collections/arrays", "of") -> false
                       | _ ->
                           try renamed view (at o 0) <> (Unchecked.defaultof<_>, "")
                           with Refused _ -> false
@@ -124,9 +124,11 @@ let ``Every name can get another one`` () =
                               if edits.IsEmpty then Some "No place changes." else None
                            with Refused message -> Some message)
                       with
-                      // Sets of another type with the same label are spread into this one, as in '#Method(..raw, input = "")'.
+                      // Sets of another type with the same label are spread into this one, as in '#Method(..raw, input
+                      // = "")'.
                       | Some message when message.EndsWith $"There is no parameter '{o.Text}'." -> ()
-                      // Nothing says that a set is of a type without a nominal name, so not all uses of its labels are known.
+                      // Nothing says that a set is of a type without a nominal name, so not all uses of its labels are
+                      // known.
                       | Some message when ofAnonymous o.Symbol && message.Contains "the program would have an error" -> ()
                       | Some message -> yield $"{view.Unit.Module.Module}({o.Pos.Line},{o.Pos.Column}): '{o.Text}': {message}"
                       | None -> () ]

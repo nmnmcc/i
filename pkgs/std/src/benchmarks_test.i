@@ -4,15 +4,15 @@
 // What the library costs: 'i test pkgs/std --bench --filter benchmarks_test' measures it.
 
 (
-	std/arrays,
+	std/collections/arrays,
+	std/collections/maps,
+	std/concurrency/queues,
+	std/concurrency/tasks,
 	(show) = std/core,
-	std/json,
-	std/maps,
-	std/queues,
-	std/random,
-	std/schema,
-	std/strings,
-	std/tasks,
+	std/data/json,
+	std/data/schema,
+	std/data/strings,
+	std/system/random,
 	std/testing,
 )
 

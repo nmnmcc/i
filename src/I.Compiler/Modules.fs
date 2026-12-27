@@ -26,7 +26,7 @@ let beside (internal': string) (name: string) : string =
     | i -> name + internal'.Substring i
 
 /// Removes the paths of modules from a name or a message. Where it has types of the same name from two modules, such as
-/// '#Duration' of the program and that of 'std/time', each of a module is written as an import would name it, such as
+/// '#Duration' of the program and that of 'std/system/time', each of a module is written as an import would name it, such as
 /// 'time.#Duration', so that they can be told apart.
 let display (text: string) =
     if not (text.Contains '~') then text

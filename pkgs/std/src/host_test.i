@@ -4,20 +4,20 @@
 // The services of the real world do what the ones that a test provides do.
 
 (
-	std/arrays,
-	std/bytes,
+	std/collections/arrays,
+	std/concurrency/queues,
+	std/concurrency/scopes,
 	(show) = std/core,
-	std/encoding,
+	std/data/bytes,
+	std/data/encoding,
+	std/data/strings,
 	(catch, raise) = std/failures,
-	(#Files) = std/files,
 	(csharp) = std/languages,
 	(#Some) = std/options,
-	(#Process) = std/process,
-	std/queues,
-	std/random,
 	(#Error) = std/results,
-	std/scopes,
-	std/strings,
+	(#Files) = std/system/files,
+	(#Process) = std/system/process,
+	std/system/random,
 	std/testing,
 )
 

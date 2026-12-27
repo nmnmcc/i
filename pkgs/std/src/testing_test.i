@@ -2,20 +2,20 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 (
-	std/arrays,
-	(#Clock) = std/clock,
-	std/console,
+	std/collections/arrays,
+	std/concurrency/scopes,
+	std/concurrency/states,
 	(show) = std/core,
+	std/data/schema,
 	(raise) = std/failures,
-	(#Files) = std/files,
-	(#Log) = std/log,
-	(#Process) = std/process,
-	std/random,
-	std/schema,
-	std/scopes,
-	std/states,
+	(#Clock) = std/system/clock,
+	std/system/console,
+	(#Files) = std/system/files,
+	(#Log) = std/system/log,
+	(#Process) = std/system/process,
+	std/system/random,
+	std/system/time,
 	std/testing,
-	std/time,
 )
 
 (

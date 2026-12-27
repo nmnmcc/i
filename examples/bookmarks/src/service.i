@@ -8,7 +8,7 @@
 	(#AlreadySaved, #Bookmark, #NotFound, #Unauthorized, #WrongPassword, add_bookmark, find_bookmark, list_bookmarks, remove_bookmark, sign_in) = bookmarks/contract,
 	(is_owner, issued) = bookmarks/tokens,
 	(#Key) = jose/jose,
-	std/hashes,
+	std/data/hashes,
 )
 
 (

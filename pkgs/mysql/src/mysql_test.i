@@ -6,9 +6,9 @@
 
 (
 	mysql/mysql,
-	std/drivers,
-	(#Null) = std/json,
+	(#Null) = std/data/json,
 	(#Busy, #Mismatch, #Rejected, #Sql, #Unreachable, #Violation, SqlError) = std/sql,
+	std/sql/drivers,
 )
 
 (

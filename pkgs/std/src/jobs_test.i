@@ -2,22 +2,22 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 (
-	std/arrays,
-	(#Clock) = std/clock,
+	std/collections/arrays,
+	std/concurrency/queues,
+	std/concurrency/schedules,
+	std/concurrency/scopes,
+	(#State) = std/concurrency/states,
+	std/concurrency/tasks,
 	(if) = std/core,
+	std/data/schema,
 	(catch, raise) = std/failures,
 	std/jobs,
 	(#None, #Some) = std/options,
-	std/queues,
-	std/schedules,
-	std/schema,
-	std/scopes,
 	(#Sql) = std/sql,
-	std/sqlite,
-	(#State) = std/states,
-	std/tasks,
+	std/sql/sqlite,
+	(#Clock) = std/system/clock,
+	time = std/system/time,
 	std/testing,
-	time = std/time,
 )
 
 (

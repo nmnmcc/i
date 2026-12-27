@@ -55,7 +55,7 @@ type Ambient(usual: obj) =
             }
         )
 
-/// An immutable sequence of bytes: what 'std/bytes' names 'Bytes', and what a 'byte[]' of .NET is in i. It takes one
+/// An immutable sequence of bytes: what 'std/data/bytes' names 'Bytes', and what a 'byte[]' of .NET is in i. It takes one
 /// byte of memory for each byte, and a slice shares the memory of what it is a part of.
 [<Sealed>]
 type Bytes private (memory: ReadOnlyMemory<byte>) =

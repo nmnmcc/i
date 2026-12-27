@@ -5,15 +5,15 @@
 
 (
 	jose = (#BadKey, #Key) = jose/jose,
-	std/arrays,
-	(#Clock) = std/clock,
-	std/encoding,
-	std/hashes,
+	std/collections/arrays,
+	std/data/encoding,
+	std/data/hashes,
+	data = std/data/schema,
+	std/data/strings,
 	(csharp) = std/languages,
-	data = std/schema,
-	std/strings,
+	(#Clock) = std/system/clock,
+	time = std/system/time/time,
 	std/testing,
-	time = std/time/time,
 )
 
 (

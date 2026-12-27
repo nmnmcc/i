@@ -57,22 +57,22 @@ The editor knows every name: `i lsp` explains it, finds its definition and its u
 wherever it is written, including imports, labels, types, patterns, `std`, the calls in foreign regions, and the i code in regions
 of other languages. A test asks these questions about names from all i code of this repository.
 
-A procedure is data: its name, input, output, errors, and whether it streams. `std/rpc` describes it, and a protocol is a
-function from a list of handlers to a server, and one that makes a client: `std/api` over HTTP with an OpenAPI document,
-`std/json_rpc` with an OpenRPC document, `std/graphql`, `std/grpc` with Protocol Buffers, and `std/mcp` for language
-models. All of them pass the steps of `protocols.verify`, and the last four were checked against the conformance suite,
-the reference implementation, or a library of somebody else.
+A procedure is data: its name, input, output, errors, and whether it streams. `std/rpc` describes it, and a protocol is
+a function from a list of handlers to a server, and one that makes a client: `std/rpc/api` over HTTP with an OpenAPI
+document, `std/rpc/json_rpc` with an OpenRPC document, `std/rpc/graphql`, `std/rpc/grpc` with Protocol Buffers, and
+`std/rpc/mcp` for language models. All of them pass the steps of `protocols.verify`, and the last four were checked
+against the conformance suite, the reference implementation, or a library of somebody else.
 
-`std/sql` and `std/orm` know no database: a driver runs statements on one connection, and a dialect is a value that says
+`std/sql` and `std/sql/orm` know no database: a driver runs statements on one connection, and a dialect is a value that says
 how a database writes what differs. SQLite, PostgreSQL, MySQL, and MariaDB pass the same tests against real servers, and
 the drivers publish as native code without warnings.
 
-`std/commands` runs other programs, with streams for their input and output, and ends them, with the programs that they
-have started, with the task or the scope that started them. `#Files` reads a file line by line, copies, renames, tells
-what a path holds, removes a directory with its contents, makes temporary directories that last as long as a scope, and
-reports changes, and all of it also works in memory.
+`std/system/commands` runs other programs, with streams for their input and output, and ends them, with the programs
+that they have started, with the task or the scope that started them. `#Files` reads a file line by line, copies,
+renames, tells what a path holds, removes a directory with its contents, makes temporary directories that last as long
+as a scope, and reports changes, and all of it also works in memory.
 
-`std/cli` makes the command line of a program from the procedures that it offers: the input of a procedure is the
+`std/rpc/cli` makes the command line of a program from the procedures that it offers: the input of a procedure is the
 arguments of a command, and from its schema follow the parser, the help, the messages about wrong arguments, and the
 completions of bash, zsh, and fish.
 
@@ -135,7 +135,7 @@ i one at a time (see [Done](#done)). It comes after the items above.
   of 256 MB holds.
 - A loop of a foreign region that checks for no cancellation, such as `while (true)` in C#, cannot be stopped, because
   .NET cannot end a thread. When the editor gives up such a macro, its thread goes on until the server ends.
-- On Windows, .NET cannot ask a program to end, and a program that `std/commands` cancels is ended at once, with the
+- On Windows, .NET cannot ask a program to end, and a program that `std/system/commands` cancels is ended at once, with the
   programs that it has started and that still know it: one that has ended by then leaves its own behind.
 
 ### Behavior

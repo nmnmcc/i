@@ -179,13 +179,14 @@ change instead of 350.
 A `Bubble` knows when none of its tasks can go on before another one does. It is the bubble of
 [`testing/synctest`](https://pkg.go.dev/testing/synctest) of Go, and `clock.virtual` is made of it: when all wait, the
 time of the next task that sleeps has come. A task counts as one that can go on unless the code that waits says
-otherwise with `Bubble.Idle`, as queues, `Permits`, and `std/tasks` do. So a wait that nobody has thought of, such as for
-the network, keeps the time from passing, but never makes it pass too early. A task that is in no bubble pays one
-comparison for each piece of it that runs. Code that reaches the real world, as `testing.real` does, leaves the bubble
-for that time with `Bubble.Leave`.
+otherwise with `Bubble.Idle`, as queues, `Permits`, and `std/concurrency/tasks` do. So a wait that nobody has thought
+of, such as for the network, keeps the time from passing, but never makes it pass too early. A task that is in no bubble
+pays one comparison for each piece of it that runs. Code that reaches the real world, as `testing.real` does, leaves the
+bubble for that time with `Bubble.Leave`.
 
-How tasks belong together is not the business of the runtime: [`std/tasks`](../../pkgs/std/src/tasks.i) starts fibers,
-cancels them, and waits for them to end, with what any package can use.
+How tasks belong together is not the business of the runtime:
+[`std/concurrency/tasks`](../../pkgs/std/src/concurrency/tasks.i) starts fibers, cancels them, and waits for them to
+end, with what any package can use.
 
 ### Cancellation
 
@@ -196,16 +197,16 @@ cancels them, and waits for them to end, with what any package can use.
   source of the token is made when it is first asked for, so a task that never waits does not pay for it.
 - **A task that computes.** The fiber knows its thread, and asks it what the monitor asks to preempt: the check at the
   start of a function then finds that the task is cancelled. No check was added for this. A loop of a region that calls
-  functions of i checks itself, as those of `std/arrays` do: `if (Scheduler.Preempting && Scheduler.Preempt()) await
-  Turn.Next;`.
+  functions of i checks itself, as those of `std/collections/arrays` do: `if (Scheduler.Preempting &&
+  Scheduler.Preempt()) await Turn.Next;`.
 - **A task that must finish something.** While `Shielded` is true, the token is one that is never cancelled, and the
-  check passes. [`std/scopes`](../../pkgs/std/src/scopes.i) sets it for the time of a cleanup.
+  check passes. [`std/concurrency/scopes`](../../pkgs/std/src/concurrency/scopes.i) sets it for the time of a cleanup.
 
 ### Coroutines
 
 `start(body)` must let `body` stop in the middle, at any depth of calls, and continue later. A fiber can already do
 that, so a coroutine is a fiber that waits for its next `resume`, in
-[`std/coroutines`](../../pkgs/std/src/coroutines.i): the two sides hand control to each other through
+[`std/concurrency/coroutines`](../../pkgs/std/src/concurrency/coroutines.i): the two sides hand control to each other through
 `TaskCompletionSource`, and neither holds a thread.
 
 - **One shot.** `resume` claims a flag with `Interlocked.Exchange`, so a second call stops the program.

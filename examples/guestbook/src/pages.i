@@ -3,7 +3,7 @@
 // The page of the guestbook. What visitors write is escaped, so that it is text on the page and never a part of it.
 
 (
-	std/encoding,
+	std/data/encoding,
 )
 
 (

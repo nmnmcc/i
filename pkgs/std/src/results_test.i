@@ -2,11 +2,11 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 (
-	std/arrays,
+	std/collections/arrays,
+	std/data/strings,
 	(catch, raise) = std/failures,
 	(#None, #Some) = std/options,
 	(#Error, #Ok, Result) = std/results,
-	std/strings,
 	std/testing,
 )
 

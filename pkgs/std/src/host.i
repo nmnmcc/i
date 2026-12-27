@@ -7,19 +7,19 @@
 // which runs while the program compiles [7.1].
 
 (
-	(Bytes) = std/bytes,
-	(#Clock) = std/clock,
-	(#Commands) = std/commands,
-	(#Console, print_error) = std/console,
+	(Bytes) = std/data/bytes,
 	(catch) = std/failures,
-	(#Denied, #Files, FileError) = std/files,
 	(csharp) = std/languages,
-	(#Log) = std/log,
-	std/paths,
-	(#Process) = std/process,
-	(#Random) = std/random,
 	(#Error, #Ok) = std/results,
-	telemetry = (#Telemetry) = std/telemetry,
+	(#Clock) = std/system/clock,
+	(#Commands) = std/system/commands,
+	(#Console, print_error) = std/system/console,
+	(#Denied, #Files, FileError) = std/system/files,
+	(#Log) = std/system/log,
+	std/system/paths,
+	(#Process) = std/system/process,
+	(#Random) = std/system/random,
+	telemetry = (#Telemetry) = std/system/telemetry,
 )
 
 (

@@ -5,7 +5,7 @@
 // one back into a failure.
 
 (
-	std/arrays,
+	std/collections/arrays,
 	(show) = std/core,
 	(#None, #Some, Option) = std/options,
 )

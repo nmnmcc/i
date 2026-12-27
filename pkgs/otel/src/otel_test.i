@@ -5,16 +5,16 @@
 
 (
 	otel/otel,
-	std/arrays,
-	bytes = (Bytes) = std/bytes,
-	std/encoding,
-	(#Log) = std/log,
+	std/collections/arrays,
+	std/concurrency/queues,
+	bytes = (Bytes) = std/data/bytes,
+	std/data/encoding,
+	std/data/protobuf,
+	std/data/schema,
+	std/http/server,
 	(#None) = std/options,
-	std/protobuf,
-	std/queues,
-	std/schema,
-	std/server,
-	telemetry = (#Telemetry) = std/telemetry,
+	(#Log) = std/system/log,
+	telemetry = (#Telemetry) = std/system/telemetry,
 	std/testing,
 )
 

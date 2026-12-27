@@ -5,8 +5,8 @@
 
 (
 	jose = (#Key) = jose/jose,
+	data = std/data/schema,
 	(catch) = std/failures,
-	data = std/schema,
 )
 
 (

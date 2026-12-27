@@ -346,13 +346,13 @@ let ``A new name that changes the meaning of the program is refused`` () =
         (refused "main = () {\n\ta¦ = 1\n\tprint(show(a))\n}\n" "Total")
     equal "'map' is defined in the package 'std', which comes with the toolchain."
         (refused "main = () { print(show(arrays.map¦(arrays.of(1), (n) { n }))) }\n" "each")
-    equal "Every module has 'arrays'. Import 'std/arrays' to give it another name."
+    equal "Every module has 'arrays'. Import 'std/collections/arrays' to give it another name."
         (refused "main = () { print(show(arr¦ays.of(1))) }\n" "lists")
 
 [<Fact>]
 let ``The name of a module changes in one file`` () =
-    let before = "(\n\tstd/arrays,\n)\n\nmain = () { print(show(arr¦ays.first(arrays.of(1)))) }\n"
-    let after = "(\n\txs = std/arrays,\n)\n\nmain = () { print(show(xs.first(xs.of(1)))) }\n"
+    let before = "(\n\tstd/collections/arrays,\n)\n\nmain = () { print(show(arr¦ays.first(arrays.of(1)))) }\n"
+    let after = "(\n\txs = std/collections/arrays,\n)\n\nmain = () { print(show(xs.first(xs.of(1)))) }\n"
     equal after (List.exactlyOne (afterRename [ "a.i", before ] "xs"))
 
 [<Fact>]
@@ -403,7 +403,7 @@ let ``Completion knows the scope, the value before a dot, and the call`` () =
     // The text after the cursor does not have to parse.
     Assert.Equal<string list>([ "x"; "y" ], offered (point + "main = () {\n\tp = #Point(x = 1, y = 2)\n\tprint(show(p.¦\n}\n\nlast = 1\n"))
     Assert.Equal<string list>([ "x"; "y" ], offered (point + "main = () {\n\tp = #Point(x = 1, y = 2)\n\tq = p.¦\n\tprint(show(q))\n}\n"))
-    // A label can have the name of a module that is not imported, such as 'std/drivers'.
+    // A label can have the name of a module that is not imported, such as 'std/sql/drivers'.
     Assert.Equal<string list>([ "x"; "y" ], offered (point + "main = () {\n\tp = (drivers = #Point(x = 1, y = 2))\n\tprint(show(p.drivers.¦))\n}\n"))
     // The labels that the call does not have yet come first.
     Assert.Equal<string list>([ "right = "; "up = " ], List.truncate 2 (offered (point + "main = () { move(#Point(x = 1, y = 2), ¦) }\n")))
@@ -415,7 +415,7 @@ let ``Completion knows the scope, the value before a dot, and the call`` () =
     for name in [ "#Point"; "Int"; "String"; "Option" ] do Assert.Contains(name, types)
     Assert.DoesNotContain("move", types)
     Assert.Contains("#Point", offered (point + "far = (point : #Point) { point |> (#P¦) { 1 } }\n"))
-    // The keys of a map belong to 'std/maps'.
+    // The keys of a map belong to 'std/collections/maps'.
     Assert.Empty(offered "main = () { print(show(maps.of_array(arrays.of((1, 2))).¦)) }\n")
     // Labels that a function takes with '.. =' have no names that are known.
     let log = "log = (text : String, level = l : Int = 0, .. = fields : Any) { (text, l, fields) }\n\n"
@@ -448,8 +448,8 @@ let ``Completion imports what it offers`` () =
     equal "(\n\tshop/prices,\n)\n\n// Starts here.\nmain = () { prices }\n" (after "// Starts here.\nmain = () { pri¦ }\n" "prices")
     // What it exports, with its import among the others in their order.
     equal
-        "(\n\tshop/prices,\n\tstd/tasks,\n)\n\nmain = () { tasks.map(arrays.of(1), (n) { prices.vat }) }\n"
-        (after "(\n\tstd/tasks,\n)\n\nmain = () { tasks.map(arrays.of(1), (n) { prices.¦ }) }\n" "vat")
+        "(\n\tshop/prices,\n\tstd/concurrency/tasks,\n)\n\nmain = () { tasks.map(arrays.of(1), (n) { prices.vat }) }\n"
+        (after "(\n\tstd/concurrency/tasks,\n)\n\nmain = () { tasks.map(arrays.of(1), (n) { prices.¦ }) }\n" "vat")
     equal "(\n\t(vat) = shop/prices,\n)\n\nmain = () { print(show(vat)) }\n" (after "main = () { print(show(va¦)) }\n" "vat")
     // Another name of a module that is imported.
     equal
@@ -462,11 +462,11 @@ let ``Completion imports what it offers`` () =
 [<Fact>]
 let ``The imports and the exports are completed`` () =
     let modules = offered "(\n\tstd/ar¦\n)\n\nmain = () { print(\"\") }\n"
-    Assert.Contains("std/arrays", modules)
+    Assert.Contains("std/collections/arrays", modules)
     Assert.DoesNotContain("main", modules)
-    let names = offered "(\n\t(fir¦) = std/arrays,\n)\n\nmain = () { print(\"\") }\n"
+    let names = offered "(\n\t(fir¦) = std/collections/arrays,\n)\n\nmain = () { print(\"\") }\n"
     Assert.Contains("first", names)
-    Assert.DoesNotContain("std/arrays", names)
+    Assert.DoesNotContain("std/collections/arrays", names)
     Assert.Equal<string list>([ "b" ], offered "(\n\ta,\n\t¦\n)\n\na = 1\n\nb = 2\n")
 
 [<Fact>]

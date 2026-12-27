@@ -4,12 +4,12 @@
 // What 'i test --coverage' reports: the statements of the package that no test has reached.
 
 (
-	std/arrays,
+	std/collections/arrays,
+	std/collections/sets,
 	(if, not, show) = std/core,
-	std/json,
+	std/data/json,
+	std/data/strings,
 	(csharp) = std/languages,
-	std/sets,
-	std/strings,
 )
 
 (

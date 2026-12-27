@@ -5,9 +5,9 @@
 (
 	git = (#Repository) = changelog/git,
 	changelog/notes,
-	std/arrays,
-	commands = (#Commands) = std/commands,
+	std/collections/arrays,
 	(#None, #Some) = std/options,
+	commands = (#Commands) = std/system/commands,
 	std/testing,
 )
 

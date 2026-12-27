@@ -4,17 +4,17 @@
 // Messages, and the client that a function answers. 'server_test' has what needs a server.
 
 (
-	std/arrays,
-	std/bytes,
-	std/coroutines,
-	std/encoding,
+	std/collections/arrays,
+	std/concurrency/coroutines,
+	std/data/bytes,
+	std/data/encoding,
+	std/data/schema,
+	std/data/strings,
 	(raise) = std/failures,
 	std/http,
 	(#None, #Some, Option) = std/options,
-	std/schema,
-	std/strings,
+	std/system/time,
 	std/testing,
-	std/time,
 )
 
 (

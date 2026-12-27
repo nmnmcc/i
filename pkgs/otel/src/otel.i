@@ -8,17 +8,17 @@
 //         otel.run("library", () { server.listen(handler, 8080) })
 //     }
 //
-// It sends the spans and measurements of 'std/telemetry', those of the requests that the program answers and makes, the
-// measurements of the runtime of .NET, and the messages of '#Log', which also go where they went before. The variables
-// of the environment that OpenTelemetry defines, such as 'OTEL_EXPORTER_OTLP_ENDPOINT', apply.
+// It sends the spans and measurements of 'std/system/telemetry', those of the requests that the program answers and
+// makes, the measurements of the runtime of .NET, and the messages of '#Log', which also go where they went before. The
+// variables of the environment that OpenTelemetry defines, such as 'OTEL_EXPORTER_OTLP_ENDPOINT', apply.
 
 (
+	(ensure) = std/concurrency/scopes,
 	(csharp) = std/languages,
-	(#Log) = std/log,
 	(#Some) = std/options,
-	(#Process) = std/process,
-	(ensure) = std/scopes,
-	telemetry = (#Telemetry) = std/telemetry,
+	(#Log) = std/system/log,
+	(#Process) = std/system/process,
+	telemetry = (#Telemetry) = std/system/telemetry,
 )
 
 (

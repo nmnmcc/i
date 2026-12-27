@@ -2,7 +2,7 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 (
-	std/arrays,
+	std/collections/arrays,
 	(raise) = std/failures,
 	(#None, #Some, Option) = std/options,
 	std/testing,

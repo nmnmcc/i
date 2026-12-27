@@ -2,13 +2,13 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 (
-	std/arrays,
-	commands = (#Commands) = std/commands,
-	(#Console) = std/console,
-	(#Files, FileError) = std/files,
-	std/maps,
-	(#Process) = std/process,
-	std/strings,
+	std/collections/arrays,
+	std/collections/maps,
+	std/data/strings,
+	commands = (#Commands) = std/system/commands,
+	(#Console) = std/system/console,
+	(#Files, FileError) = std/system/files,
+	(#Process) = std/system/process,
 	std/testing,
 	std/testing/cache,
 )

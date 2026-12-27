@@ -77,7 +77,7 @@ each = [A, N](option : Option[A], action : (A) <- (..N) -> ()) -> () {
 --- csharp pure
 using System.Collections.Immutable;
 
-// 'arrays.of', which this module cannot import: 'std/arrays' imports it.
+// 'arrays.of', which this module cannot import: 'std/collections/arrays' imports it.
 public static ImmutableArray<T> Items<T>(params ImmutableArray<T> items) => items;
 --- i
 

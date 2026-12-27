@@ -655,7 +655,7 @@ let private entry
                   let code = if List.contains "#Foreign" needs then "" else code path
                   call pos case [ text $"{path}/{shown}"; text code; Expr(pos, Var name) ] ]
         let runner =
-            call builtinPos (Modules.unique testingModule "main") [ call builtinPos (Modules.unique "std/arrays" "of") cases ]
+            call builtinPos (Modules.unique testingModule "main") [ call builtinPos (Modules.unique "std/collections/arrays" "of") cases ]
         let body =
             { BPos = builtinPos
               Pat = Pattern(builtinPos, PSet([], Others.none))
@@ -927,7 +927,7 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
               if not tests.IsEmpty then
                   yield testingModule, "main"
                   yield testingModule, "case"
-                  yield "std/arrays", "of" ]
+                  yield "std/collections/arrays", "of" ]
         for path, _ in runs do need path
         let library =
             if lasting then List.ofSeq library

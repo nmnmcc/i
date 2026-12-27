@@ -49,9 +49,10 @@ a size that is not positive, because it stops the whole program.
 
 ## Other types
 
-A module exports the constructor of a type if the keys of its values are meant for others, as in `#Task(..)`, whose keys are
-`join` and `cancel`. If only the module may know what is in a value, it exports the type alone, as `std/maps` does with
-`#Map`, and defines `to_source`, so that `show` writes something that others can read [SPEC 5.8].
+A module exports the constructor of a type if the keys of its values are meant for others, as in `#Task(..)`, whose keys
+are `join` and `cancel`. If only the module may know what is in a value, it exports the type alone, as
+`std/collections/maps` does with `#Map`, and defines `to_source`, so that `show` writes something that others can read
+[SPEC 5.8].
 
 ## Checking
 

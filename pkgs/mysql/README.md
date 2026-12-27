@@ -1,6 +1,6 @@
 # MySQL and MariaDB
 
-The driver of MySQL and MariaDB for [`std/sql` and `std/orm`](../std#database), on
+The driver of MySQL and MariaDB for [`std/sql` and `std/sql/orm`](../std#database), on
 [MySqlConnector](https://mysqlconnector.net). It comes with the toolchain, and a project asks for it in `i.toml`:
 
 ```toml

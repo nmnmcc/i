@@ -10,7 +10,7 @@ moves by itself, or a server of PostgreSQL, MySQL, or MariaDB and the real clock
   sent again, and one whose address does not exist is kept as failed.
 - **Work that happens only if the change does.** [`club`](src/club.i) adds the job in the transaction that saves the
   member, so a name that is taken sends no mail.
-- **One program, four databases.** [`club`](src/club.i) is written once, with `std/orm`. Only [`main`](src/main.i) names
+- **One program, four databases.** [`club`](src/club.i) is written once, with `std/sql/orm`. Only [`main`](src/main.i) names
   a database: it chooses the driver by the URL.
 - **Packages of the toolchain.** [`i.toml`](i.toml) asks for `postgresql` and `mysql` with `{ toolchain = true }`.
 - **Services as test doubles.** The mail server is the service `#Mailer`: [`main`](src/main.i) simulates one, and

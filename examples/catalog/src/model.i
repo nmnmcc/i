@@ -3,7 +3,7 @@
 // The data of a lending library, described once. The same schema reads the input, checks it, and documents it.
 
 (
-	std/time,
+	std/system/time,
 )
 
 (

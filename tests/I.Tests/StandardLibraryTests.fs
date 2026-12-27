@@ -218,8 +218,8 @@ main = () {
 				_ = held.take()
 				// The database is read while another one writes.
 				print(show(tasks.timeout(time.milliseconds(200), () { sql.first(schema.int, "select count(*) from log") })))
-				// Each writer starts the next one when it is about to come itself, and that one waits a while first. So they
-				// come in order also on a busy computer, where a task can start late.
+				// Each writer starts the next one when it is about to come itself, and that one waits a while first. So
+				// they come in order also on a busy computer, where a task can start late.
 				write = (n : Int) -> () {
 					next = tasks.start(() {
 						@if(n < 19, {
@@ -260,8 +260,8 @@ let ``A server bounds what it does at the same time`` () =
         """
 (
 	(HttpError) = std/http,
-	(#Queue) = std/queues,
-	(#State) = std/states,
+	(#Queue) = std/concurrency/queues,
+	(#State) = std/concurrency/states,
 )
 
 // The state holds how many requests are being answered, and the most that were at once.
@@ -406,7 +406,7 @@ let ``Tasks that wait on a queue are served in the order in which they began`` (
     let program =
         """
 (
-	std/queues,
+	std/concurrency/queues,
 )
 
 main = () {
@@ -434,7 +434,7 @@ let ``A hundred thousand tasks wait at the same time`` () =
     let program =
         """
 (
-	std/queues,
+	std/concurrency/queues,
 )
 
 main = () {
@@ -455,7 +455,7 @@ let ``A server stops while a WebSocket is open`` () =
     let program =
         """
 (
-	std/queues,
+	std/concurrency/queues,
 )
 
 handle = (_request : #Request) -> #Response {
@@ -582,7 +582,7 @@ let ``Tasks that write hold no threads while nobody reads`` () =
     let program =
         """
 (
-	std/strings,
+	std/data/strings,
 )
 
 main = () {
@@ -609,7 +609,7 @@ let ``A task that waits for input can be cancelled, and no input is lost`` () =
     let program =
         """
 (
-	(print_error) = std/console,
+	(print_error) = std/system/console,
 )
 
 main = () <- (console : #Console) {
@@ -636,7 +636,7 @@ let ``A line longer than what is read at once is whole`` () =
     let program =
         """
 (
-	std/strings,
+	std/data/strings,
 )
 
 main = () <- (console : #Console) {

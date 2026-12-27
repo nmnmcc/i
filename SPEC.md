@@ -247,7 +247,7 @@ both = () { (join("a", "b"), join("a", "b", separator = "-")) }
 A set pattern also takes a value by the name of a position, and can have defaults (Section 4.16).
 
 An **array** is not a set. It holds values in order, which are read by an index that the program computes, and it has
-no syntax of its own: `arrays.of(1, 2, 3)` of the module `std/arrays` makes one.
+no syntax of its own: `arrays.of(1, 2, 3)` of the module `std/collections/arrays` makes one.
 
 ### 3.9.  Shorthand
 
@@ -371,7 +371,7 @@ does not mention. A definition in a module therefore hides a name of the library
 | `A \| B` | the values that are in `A` or in `B` |
 | `A & B` | the values that are in `A` and in `B` |
 | `A - B` | the values that are in `A` and not in `B` |
-| `Data` | the values without functions and .NET objects: `Int`, `Float`, `String`, `Bytes` of `std/bytes`, and sets and arrays with an element of `Data` at each key |
+| `Data` | the values without functions and .NET objects: `Int`, `Float`, `String`, `Bytes` of `std/data/bytes`, and sets and arrays with an element of `Data` at each key |
 | `Any` | every value |
 | `Never` | none |
 | type parameter | unknown values |
@@ -830,14 +830,14 @@ can be:
 
 | Service | Module | Provides access to |
 |---|---|---|
-| `#Console` | `std/console` | standard input, output, and error |
-| `#Files` | `std/files` | the file system |
-| `#Clock` | `std/clock` | the time of day, elapsed time, and waiting |
-| `#Random` | `std/random` | random numbers |
-| `#Process` | `std/process` | arguments, environment variables, and the exit status |
-| `#Commands` | `std/commands` | other programs of the computer |
-| `#Log` | `std/log` | diagnostic messages, on standard error |
-| `#Telemetry` | `std/telemetry` | spans and measurements, for whatever listens |
+| `#Console` | `std/system/console` | standard input, output, and error |
+| `#Files` | `std/system/files` | the file system |
+| `#Clock` | `std/system/clock` | the time of day, elapsed time, and waiting |
+| `#Random` | `std/system/random` | random numbers |
+| `#Process` | `std/system/process` | arguments, environment variables, and the exit status |
+| `#Commands` | `std/system/commands` | other programs of the computer |
+| `#Log` | `std/system/log` | diagnostic messages, on standard error |
+| `#Telemetry` | `std/system/telemetry` | spans and measurements, for whatever listens |
 | `#Network` | `std/host` | other computers |
 | `#Foreign` | predefined | whatever a function of a foreign region does and its type does not say (Section 6.4) |
 | `#Fail[E]` | predefined | a failure that nothing handled: it is written to standard error, and the status is 1 |
@@ -875,12 +875,12 @@ other tasks are cancelled, and the cleanups of both MUST run (Section 5.5). A fa
 MUST NOT replace the panic, and a further panic MUST be reported as well.
 
 There are two exceptions, which let the rest of a program go on. A request whose handler panics is answered by
-`std/server` with status 500. A test that panics has failed, unless the panic is in the argument of `panics` of
+`std/http/server` with status 500. A test that panics has failed, unless the panic is in the argument of `panics` of
 `std/testing`, which returns its message (Section 5.7).
 
 ### 5.4.  Coroutines
 
-There is one primitive for transferring control: a one-shot coroutine. The module `std/coroutines` defines it as
+There is one primitive for transferring control: a one-shot coroutine. The module `std/concurrency/coroutines` defines it as
 follows.
 
 ```
@@ -914,7 +914,7 @@ catch : [A, E, N](() <- (..N, #Fail[E]) -> A) <- (..N) -> #Ok[A] | #Error[E]
 `start` with a `pause` that is never resumed. A `#Fail` service of a `catch` that has returned terminates the program
 when it is called.
 
-`std/scopes` defines what happens when a function is left:
+`std/concurrency/scopes` defines what happens when a function is left:
 
 ```
 ensure  : [A, N, M](() <- (..N) -> A, () <- (..M) -> ()) <- (..N, ..M) -> A
@@ -933,7 +933,7 @@ acquire : [A, N, M](() <- (..N) -> A, (A) <- (..M, #Fail[Never]) -> ()) <- (..N,
 
 ### 5.6.  Tasks
 
-`std/tasks` calls functions at the same time, each as a task.
+`std/concurrency/tasks` calls functions at the same time, each as a task.
 
 - A task runs with the services of the call that starts it.
 - A task that waits, for time, input, output, a queue, or another task, MUST NOT hold a thread, so only memory bounds
@@ -946,17 +946,17 @@ acquire : [A, N, M](() <- (..N) -> A, (A) <- (..M, #Fail[Never]) -> ()) <- (..N,
 - A task can be cancelled, when another one has failed or its result is not wanted. It then ends as if by a failure that
   no i code can catch: where it waits, and otherwise where a function that can come to call itself, or a loop of the
   standard library, next calls a function.
-- Cancellation MUST NOT end a cleanup (Section 5.5), nor the function given to `uncancellable` of `std/scopes`. It takes
-  effect when that has returned.
+- Cancellation MUST NOT end a cleanup (Section 5.5), nor the function given to `uncancellable` of
+  `std/concurrency/scopes`. It takes effect when that has returned.
 - A panic of a task ends its scope, or the call that started it, at once, and continues there.
-- `select(options)` of `std/queues` runs each option as a task, and chooses the first that offers a value to a queue,
-  takes one from it, or ends. It MUST cancel the others, which MUST NOT have offered or taken a value. This holds for
-  what an option does itself: not for the tasks that it starts, nor for what cannot be cancelled. If several options can
-  go on, each of them MUST have the same chance.
-- `virtual(start, body)` of `std/clock` calls `body` with a clock whose time passes only when no task that `body` starts
-  can go on. It MUST then be the time at which the next one that sleeps wakes, and one task MUST wake at a time. If none
-  sleeps, the program MUST stop with a panic after the cleanups. A task that waits for anything but the clock and the
-  other tasks of `body` can go on at any time.
+- `select(options)` of `std/concurrency/queues` runs each option as a task, and chooses the first that offers a value to
+  a queue, takes one from it, or ends. It MUST cancel the others, which MUST NOT have offered or taken a value. This
+  holds for what an option does itself: not for the tasks that it starts, nor for what cannot be cancelled. If several
+  options can go on, each of them MUST have the same chance.
+- `virtual(start, body)` of `std/system/clock` calls `body` with a clock whose time passes only when no task that `body`
+  starts can go on. It MUST then be the time at which the next one that sleeps wakes, and one task MUST wake at a time.
+  If none sleeps, the program MUST stop with a panic after the cleanups. A task that waits for anything but the clock
+  and the other tasks of `body` can go on at any time.
 - A function that .NET calls through a delegate that returns no task holds its thread until it returns.
 
 ### 5.7.  Tests
@@ -985,7 +985,7 @@ in the order of the modules by their paths, and of the exports in each.
 
 `show` of `std/core` writes a value as **source**: an expression that has this value in a module that can use the names in
 it. It writes a number, a string, and a set as Section 3 does, a constructed value as a call of its constructor, an array
-as a call of `arrays.of`, and infinity and what is not a number by the names that they have in `std/math`. Functions and
+as a call of `arrays.of`, and infinity and what is not a number by the names that they have in `std/data/math`. Functions and
 .NET objects have no source, so the text for them says only what they are.
 
 A module can say what the source of its nominal types is, with a function named `to_source` at its top level:
@@ -1020,7 +1020,7 @@ Values that cross to .NET have these types:
 | `()` as a result | `void` |
 | a set of at most seven positions, such as `(X, Y)` | the tuple `(X, Y)`, which is a `ValueTuple<X, Y>`, or a `System.Tuple<X, Y>`, which `x, y` makes in F# |
 | `Array[T]` | `System.Collections.Immutable.ImmutableArray<T>`, or `T[]` |
-| `Bytes` of `std/bytes` | `I.Runtime.Bytes`, or `Byte[]` |
+| `Bytes` of `std/data/bytes` | `I.Runtime.Bytes`, or `Byte[]` |
 | a .NET type (Section 6.3) | that type |
 | `Any` | `object`: a value of i crosses unchanged, a number, a text, a `Boolean`, bytes, and an array from .NET become those of i, and another object stays what it is |
 | a type parameter of an exported function (Section 6.4) | a type parameter of the method |
@@ -1211,7 +1211,7 @@ function receives the syntax of each of them (Section 7.2) as an argument by pos
 
 ```
 #Book = (title = String, born = Int)
-book = @schema.of[#Book]()          // 'of' of 'std/schema' has the parameter '..written : #Syntax'
+book = @schema.of[#Book]()          // 'of' of 'std/data/schema' has the parameter '..written : #Syntax'
 ```
 
 Expansion precedes type checking, so a macro sees the types that are written for it, and no others. Arguments are given by
@@ -1227,7 +1227,7 @@ module. A call that terminates abnormally is an error. An implementation MAY lim
 
 | Service | Module | Provided as |
 |---|---|---|
-| `#Files` | `std/files` | the file system, which the call can only read: what would change it raises `#Denied` |
+| `#Files` | `std/system/files` | the file system, which the call can only read: what would change it raises `#Denied` |
 | `#Fail[E]` | predefined | a failure that nothing handled is an error at the invocation |
 
 ```

@@ -6,12 +6,12 @@
 // stops with a message, which the compiler reports at the call.
 
 (
-	std/arrays,
+	std/collections/arrays,
+	maps = (#Map) = std/collections/maps,
 	(not, show) = std/core,
-	maps = (#Map) = std/maps,
+	std/data/regex,
+	std/data/strings,
 	(#None, #Some, Option) = std/options,
-	std/regex,
-	std/strings,
 )
 
 (

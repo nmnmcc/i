@@ -5,7 +5,7 @@
 
 (
 	(#Message, page) = guestbook/pages,
-	(#Session) = std/sessions,
+	(#Session) = std/http/sessions,
 )
 
 (

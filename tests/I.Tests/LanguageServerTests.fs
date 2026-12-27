@@ -153,7 +153,7 @@ let ``The language server notices a file that a program has read`` () =
     serve (fun _ directory editor request notify ->
         let uri = Uri(Path.Combine(directory.FullName, "a.i")).AbsoluteUri
         let source =
-            "(\n\t(#Files) = std/files,\n)\n\ntext = (path : String) <- (files : #Files) -> String { files.read(path) }\n"
+            "(\n\t(#Files) = std/system/files,\n)\n\ntext = (path : String) <- (files : #Files) -> String { files.read(path) }\n"
             + "note = @text(\"note.txt\")\nmain = () { print(note) }\n"
         request "initialize" (json {| |}) |> ignore
         notify "initialized" (json {| |})
