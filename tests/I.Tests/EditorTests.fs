@@ -361,6 +361,17 @@ let ``A new name that changes the meaning of the program is refused`` () =
         (refused "main = () { print(show(arrays.map¦(arrays.of(1), (n) { n }))) }\n" "each")
     equal "Every module has 'arrays'. Import 'std/collections/arrays' to give it another name."
         (refused "main = () { print(show(arr¦ays.of(1))) }\n" "lists")
+    // The names of the parameters are a part of the type of a function, so one cannot change alone. The branch that the
+    // wrong type leaves unreachable is not the cause.
+    let loader =
+        "(\n\t(catch) = std/failures,\n)\n\n#Loader = (load = (key : String) -> Int)\n\n"
+        + "main = () {\n\toutcome = catch(() { with_loader(() <- (_ : #Loader, fail : #Fail[String]) -> Int { fail.raise(\"no\") }) })\n"
+        + "\toutcome |> (#Ok(found)) { print(show(found)) } & (#Error(failure)) { print(failure) }\n}\n\n"
+        + "with_loader = [A, N](body : () <- (..N, #Loader) -> A) -> A {\n\tload = (ke¦y : String) -> Int { 1 }\n"
+        + "\tbody() <- (#Loader(load = load))\n}\n"
+    equal
+        "With the name 'fresh_key', the program would have an error: 'load' must be (key : String) -> Int, but it is (fresh_key : String) -> Int."
+        (refused loader "fresh_key")
 
 [<Fact>]
 let ``The name of a module changes in one file`` () =

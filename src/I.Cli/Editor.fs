@@ -585,8 +585,9 @@ let rename (workspace: Workspace) (path: string) (at: Place) (name: string) : Ed
     let after = workspace.With(texts, fun () -> [ for view in programs () -> view.Program.Errors, meanings view ])
     for (errors, meant), (errors', meant') in List.zip before after do
         if errors'.Length > errors then
-            // What is wrong with a name [3.10] is the cause of other errors.
-            let cause = errors' |> List.sortBy (fun fault -> fault.Rule <> "3.10") |> List.head
+            // What is wrong with a name [3.10] is the cause of other errors, and a branch [4.7] that nothing reaches follows
+            // from a type that does not fit.
+            let cause = errors' |> List.sortBy (fun fault -> fault.Rule <> "3.10", fault.Rule = "4.7") |> List.head
             raise (Refused $"With the name '{name}', the program would have an error: {Modules.display cause.Message}")
         if meant <> meant' then
             raise (Refused $"Another name would mean something else, because '{name}' is defined already.")

@@ -141,6 +141,9 @@ i one at a time (see [Done](#done)). It comes after the items above.
 
 - The editor cannot find or rename the uses of a label of a type without a nominal name, such as `(x = Int)`, because no
   definition owns it.
+- The editor cannot rename a parameter alone where a type elsewhere names it as well, such as that of an operation of a
+  service: the names of the parameters are a part of the type of a function, so it refuses, with the type that would not
+  fit.
 - A set with labels, such as `(x = Int)`, crosses to .NET only if its type has a name.
 - A value that a region passes to a generic function of i keeps its .NET form: `show` writes the fields of a struct, not
   what `to_source` of its module says, and `==` does not find it equal to a value that i made. Converting it there would

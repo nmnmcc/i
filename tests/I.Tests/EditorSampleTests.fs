@@ -95,6 +95,13 @@ let private another (name: string) =
     elif Char.IsAsciiLetterUpper name[0] then "Fresh" + name
     else "fresh_" + name.TrimStart '_'
 
+/// Whether a message says that a function no longer has the type that it has to have, because it names a parameter
+/// otherwise.
+let private namesAParameterOtherwise (name: string) (message: string) =
+    let names (parameter: string) =
+        Text.RegularExpressions.Regex.IsMatch(message, $@"[(,] ?{Text.RegularExpressions.Regex.Escape parameter} :")
+    message.Contains "must be" && message.Contains "but it is" && names name && names (another name)
+
 /// Whether a symbol is a label of a type that is only an abbreviation, such as 'Case = (name = String)'.
 let private ofAnonymous (symbol: Index.Symbol) =
     match symbol with
@@ -130,6 +137,9 @@ let ``Every name can get another one`` () =
                       // Nothing says that a set is of a type without a nominal name, so not all uses of its labels are
                       // known.
                       | Some message when ofAnonymous o.Symbol && message.Contains "the program would have an error" -> ()
+                      // The name of a parameter is a part of the type of its function, so one that a type elsewhere names
+                      // cannot change alone.
+                      | Some message when namesAParameterOtherwise o.Text message -> ()
                       | Some message -> yield $"{view.Unit.Module.Module}({o.Pos.Line},{o.Pos.Column}): '{o.Text}': {message}"
                       | None -> () ]
         report count wrong)
