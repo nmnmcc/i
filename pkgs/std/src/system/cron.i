@@ -116,7 +116,8 @@ private static long Field(string field, string name, int least, int most, string
             if (names == DayNames && high == 0 && low > 0) high = 7;
             if (high < low) throw new Wrong("the range of the " + name + " '" + range + "' ends before it starts");
         }
-        for (var value = low; value <= high; value += step) bits |= 1L << value;
+        // A step can be longer than the field, whose numbers are small.
+        for (long value = low; value <= high; value += step) bits |= 1L << (int)value;
     }
     return bits;
 }

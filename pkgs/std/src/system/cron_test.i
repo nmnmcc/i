@@ -52,6 +52,8 @@ the_fields_say_which_times = () {
 	testing.equal(following("5/20 0 1,15 * *", "2026-01-01T00:25:00Z", 2), arrays.of("2026-01-01T00:45:00Z", "2026-01-15T00:05:00Z"))
 	testing.equal(following("0 12 * JAN-feb sun", "2026-02-20T00:00:00Z", 2), arrays.of("2026-02-22T12:00:00Z", "2027-01-03T12:00:00Z"))
 	testing.equal(following("0 0 * * 7", "2026-01-01T00:00:00Z", 1), following("0 0 * * 0", "2026-01-01T00:00:00Z", 1))
+	// A step longer than the field leaves only its start.
+	testing.equal(following("5/2147483647 * * * *", "2026-01-01T00:00:00Z", 2), arrays.of("2026-01-01T00:05:00Z", "2026-01-01T01:05:00Z"))
 	testing.equal(following("0 0 * * mon-sun", "2026-01-03T00:00:00Z", 2), arrays.of("2026-01-04T00:00:00Z", "2026-01-05T00:00:00Z"))
 	testing.equal(following("*/20 * * * * *", "2026-01-01T00:00:00.500Z", 3), arrays.of("2026-01-01T00:00:20Z", "2026-01-01T00:00:40Z", "2026-01-01T00:01:00Z"))
 }
