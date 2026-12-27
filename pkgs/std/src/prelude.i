@@ -49,6 +49,7 @@
 	(#Clock) = std/system/clock,
 	std/system/config,
 	(#Console, print) = std/system/console,
+	std/system/cron,
 	(#Files) = std/system/files,
 	(#Log) = std/system/log,
 	std/system/paths,

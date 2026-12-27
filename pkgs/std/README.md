@@ -981,6 +981,18 @@ is kept as failed, where `jobs.failed` lists it and `jobs.retry_failed` puts it 
 worth another attempt, as in `schedules.retry`. When the workers are cancelled, a job that is being done is due again at
 once, and the attempt does not count.
 
+`jobs.every` adds a job at the times of a [cron](#modules) schedule, such as every night at 6, once however many programs
+run it. The function that it takes makes the data of the job from the time at which it is due; times that pass while no
+program runs are made up for once, with the latest of them:
+
+```
+reports = jobs.queue("reports", @schema.of[(day = String)]())
+
+nightly = () {
+	jobs.every(reports, cron.of("0 6 * * *"), (due) { (day = time.format(due, "yyyy-MM-dd")) }, zone = "Europe/Berlin")
+}
+```
+
 ## Modules
 
 The modules lie in directories by what they are, and a module that has parts, such as `sql`, has them in the
@@ -1044,6 +1056,7 @@ The services of the world around the program.
 | [`commands`](src/system/commands.i) | other programs of the computer | `commands.output`, `#Commands`, `commands.fixed` |
 | [`clock`](src/system/clock.i) | the time, and waiting | `#Clock`, `clock.elapsed` |
 | [`time`](src/system/time.i) | instants, durations, the calendar, and time zones | `time.parse`, `time.schema` |
+| [`cron`](src/system/cron.i) | times that repeat, as the expressions of cron, also run in the program | `cron.of`, `cron.run` |
 | [`random`](src/system/random.i) | random numbers, also for secrets | `#Random`, `random.int`, `random.bytes` |
 | [`log`](src/system/log.i) | messages about what a program does, with fields | `#Log`, `log.prefixed`, `log.annotated`, `log.to` |
 | [`telemetry`](src/system/telemetry.i) | spans and measurements | `#Telemetry`, `telemetry.capture` |

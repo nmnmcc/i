@@ -121,6 +121,13 @@ number of its job. As in the persisted queue of Effect, the attempt of a job who
 the attempt of one whose program stops does, so a job that stops every program that takes it fails in the end. Decided
 against: removing a job when it is taken, which loses it when the worker stops, and a broker that runs beside the program.
 
+**Schedules are the expressions of the cron of Unix, with its two rules that surprise.** When both the day of the month
+and the day of the week are restricted, either is enough, and where a change of the clock repeats a time, a schedule of
+every so many minutes runs in both, while one of a certain time runs once. A skipped time runs as much later as the clocks
+moved, as in Effect, whose schedules otherwise skip the repeated hour of a frequent schedule. `jobs.every` keeps in the
+database up to which time it has added jobs, and only the program that moves that time adds the job, so no leader has to
+be chosen. Decided against: a scheduler that runs in one of the programs, which needs an election.
+
 **Spans and measurements are a service of their own, recorded with the diagnostics of .NET,** whose sources and meters
 are what tools such as `dotnet-counters` and the SDK of OpenTelemetry read, and whose HTTP client and server already
 carry a trace from one program to the next. So `std` needs no package of NuGet, and the package `otel` sends them with

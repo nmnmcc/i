@@ -9,6 +9,7 @@ lend 9 to 1: #NoSuchBook(book = 9)
 lend 1 to 9: #NoSuchMember(member = 9)
 give 2 back: done
 books: Emma (with Ada), Ulysses (on the shelf)
+2026-03-16: Ada is reminded to bring back Emma
 overdue: Emma with Ada
 give 1 back: done
 give 1 back again: #NotLent(book = 1)

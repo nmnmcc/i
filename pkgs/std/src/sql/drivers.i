@@ -9,7 +9,7 @@
 //     }
 //
 // The tables that it makes have names that start with "driver_". It removes the ones that are there first, and with them
-// the tables 'i_migrations' and 'i_jobs'.
+// the tables 'i_migrations', 'i_jobs', and 'i_schedules'.
 
 (
 	std/collections/arrays,
@@ -33,6 +33,7 @@
 	std/sql,
 	std/sql/orm,
 	(#Clock) = std/system/clock,
+	std/system/cron,
 	std/system/log,
 	std/system/time,
 	std/testing,
@@ -853,6 +854,7 @@ sessions_are_kept = () <- (db : sql.#Sql) {
 
 jobs_are_done_once = () <- (db : sql.#Sql) {
 	db.script("drop table if exists i_jobs")
+	db.script("drop table if exists i_schedules")
 	jobs.prepare()
 	jobs.prepare()
 	numbers = jobs.queue("driver", schema.int)
@@ -877,5 +879,21 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 		testing.equal(jobs.drain(numbers, (_ : Int) { raise("no") }, retry = schedules.recurs(1)), 2)
 		found = arrays.map(jobs.failed(numbers), (job) { (job.value, job.error) })
 		testing.equal(found, arrays.of((#Some(99), "\"no\"")))
+
+		// Two programs that follow a schedule add one job for each of its times.
+		stamps = jobs.queue("driver_times", schema.string)
+		each_second = cron.of("* * * * * *")
+		_ = tasks.timeout(time.milliseconds(2300), () {
+			tasks.both(
+				() { jobs.every(stamps, each_second, (due) { time.format(due) }) },
+				() { jobs.every(stamps, each_second, (due) { time.format(due) }) },
+			)
+		})
+		stamped = queues.unbounded[String]()
+		count = jobs.drain(stamps, (due : String) { stamped.offer(due) })
+		stamped.close()
+		times = queues.drain(stamped)
+		testing.check(count >= 1, "no time of the schedule added a job")
+		testing.equal(arrays.distinct(times), times)
 	})
 }

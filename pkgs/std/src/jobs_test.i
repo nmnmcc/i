@@ -16,7 +16,8 @@
 	(#Sql) = std/sql,
 	std/sql/sqlite,
 	(#Clock) = std/system/clock,
-	time = std/system/time,
+	std/system/cron,
+	time = (#Instant) = std/system/time,
 	std/testing,
 )
 
@@ -34,6 +35,8 @@
 	a_job_that_stops_its_workers_fails,
 	a_handler_can_ask_about_its_attempt,
 	a_failure_that_trying_again_cannot_help_is_kept_at_once,
+	every_time_of_a_schedule_adds_one_job_however_many_programs_add_it,
+	times_that_pass_while_no_program_runs_are_made_up_for_once,
 )
 
 mails = jobs.queue("mail", schema.string)
@@ -223,5 +226,45 @@ a_failure_that_trying_again_cannot_help_is_kept_at_once = () {
 		testing.equal(jobs.drain(mails, failing, again = (why : String) { why == "later" }), 2)
 		testing.equal(jobs.waiting(mails), 1)
 		testing.equal(arrays.map(jobs.failed(mails), (job) { job.value }), arrays.of(#Some("nobody")))
+	})
+}
+
+// The data of a job of a schedule: the time at which it is due.
+stamp = (due : #Instant) -> String { time.format(due) }
+
+// Runs the jobs that are due, and returns their data.
+done = () -> Array[String] {
+	seen = queues.unbounded[String]()
+	_ = jobs.drain(mails, (mail : String) { seen.offer(mail) })
+	seen.close()
+	queues.drain(seen)
+}
+
+every_time_of_a_schedule_adds_one_job_however_many_programs_add_it = () <- (clock : #Clock) {
+	prepared(() {
+		quarter = cron.of("*/15 * * * *")
+		scopes.run(() {
+			_ = tasks.start(() { jobs.every(mails, quarter, stamp) })
+			_ = tasks.start(() { jobs.every(mails, quarter, stamp) })
+			clock.sleep(2700001)
+		})
+		testing.equal(done(), arrays.of("2000-01-01T00:15:00Z", "2000-01-01T00:30:00Z", "2000-01-01T00:45:00Z"))
+	})
+}
+
+times_that_pass_while_no_program_runs_are_made_up_for_once = () <- (clock : #Clock) {
+	prepared(() {
+		quarter = cron.of("*/15 * * * *")
+		scopes.run(() {
+			_ = tasks.start(() { jobs.every(mails, quarter, stamp) })
+			clock.sleep(960000)
+		})
+		testing.equal(done(), arrays.of("2000-01-01T00:15:00Z"))
+		clock.sleep(3600000)
+		scopes.run(() {
+			_ = tasks.start(() { jobs.every(mails, quarter, stamp) })
+			clock.sleep(1000)
+		})
+		testing.equal(done(), arrays.of("2000-01-01T01:15:00Z"))
 	})
 }

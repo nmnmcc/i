@@ -6,6 +6,7 @@
 (
 	(add_book, endpoints, enroll, lend_book, list_books, list_overdue, return_book) = library/contract,
 	(#Book) = library/lending,
+	reminders = library/reminders,
 	(handlers) = library/service,
 	(prepare) = library/tables,
 )
@@ -69,7 +70,12 @@ demonstrate = () {
 	clock.virtual(1772323200000, () {
 		sqlite.memory(() {
 			prepare()
-			server.serve(application(), (address : String) { http.online(() { visit() <- (api.client(address, endpoints)) }) })
+			reminders.prepare()
+			scopes.run(() {
+				// The clock moves over whole days, so the worker looks for jobs once an hour.
+				_ = tasks.start(() { reminders.run(poll = time.hours(1)) })
+				server.serve(application(), (address : String) { http.online(() { visit() <- (api.client(address, endpoints)) }) })
+			})
 		})
 	})
 }
@@ -77,7 +83,9 @@ demonstrate = () {
 serve = (port : Int) {
 	sqlite.open("library.db", () {
 		prepare()
-		server.listen(application(), port)
+		reminders.prepare()
+		_ = tasks.both(() { reminders.run() }, () { server.listen(application(), port) })
+		()
 	})
 }
 

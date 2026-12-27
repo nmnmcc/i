@@ -22,6 +22,10 @@
 // job can be done more than once, but it is not lost: a handler whose effects are not to happen twice can tell them
 // apart by the number of the job, which '#Attempt' has. A job that fails is done again later, as 'retry' says, unless
 // 'again' finds that trying would not help. After its last attempt it is kept as failed.
+//
+// 'every' adds a job at the times of a schedule, such as every night, once however many programs do it:
+//
+//     jobs.every(reports, cron.of("0 6 * * *"), (due) { time.format(due, "yyyy-MM-dd") }, zone = "Europe/Berlin")
 
 (
 	std/collections/arrays,
@@ -41,8 +45,9 @@
 	(#Sql, #Violation, SqlError) = std/sql,
 	std/sql/orm,
 	(#Clock) = std/system/clock,
+	std/system/cron,
 	(#Log) = std/system/log,
-	time = std/system/time,
+	time = (#Instant) = std/system/time,
 )
 
 (
@@ -53,6 +58,7 @@
 	add,
 	work,
 	drain,
+	every,
 	waiting,
 	failed,
 	retry_failed,
@@ -83,6 +89,18 @@ jobs = @orm.table(
 	key = "id",
 )
 
+// Up to which time each schedule of 'every' has added its jobs, in milliseconds.
+timetable = @orm.table(
+	"i_schedules",
+	(
+		queue = schema.string |> schema.max_length(100),
+		times = schema.string |> schema.max_length(200),
+		zone  = schema.string |> schema.max_length(100),
+		last  = schema.int,
+	),
+	key = "id",
+)
+
 // A queue named 'name', whose jobs have the data that 'schema' describes.
 queue = [A](name : String, shape : schema.#Schema[A]) -> #Queue[A] {
 	@if(name != "" && strings.length(name) <= 100, (), panic("jobs.queue: the name has from 1 to 100 characters."))
@@ -93,8 +111,9 @@ queue = [A](name : String, shape : schema.#Schema[A]) -> #Queue[A] {
 // further one, and at most 5 minutes.
 usual = schedules.exponential(time.seconds(1)) |> schedules.capped(time.minutes(5)) |> schedules.limited(9)
 
-// Creates the table of the jobs, unless it is there.
+// Creates the tables of the jobs and of the schedules, unless they are there.
 prepare = () {
+	orm.create(timetable.all, orm.unique(timetable.queue) |> orm.together(timetable.times) |> orm.together(timetable.zone))
 	orm.create(
 		jobs.all,
 		orm.index(jobs.queue) |> orm.together(jobs.failed) |> orm.together(jobs.due),
@@ -176,6 +195,25 @@ drain_from = [A, E, N, M](
 	|> (#Ok(#True())) { drain_from(queue, process, retry, again, done + 1) }
 	 & (#Ok(#False())) { done }
 	 & (#Error(failure)) { raise(failure) }
+}
+
+// Adds a job to the queue at every time of the schedule in the zone, once however many programs do this, until it is
+// cancelled. 'value' makes the data of the job from the time at which it is due. Times that pass while no program runs are
+// made up for once, with the latest of them.
+every = [A](
+	queue    : #Queue[A],
+	schedule : cron.#Cron,
+	value    : (#Instant) -> A,
+	zone     : String = "UTC",
+) <- (_ : #Sql, clock : #Clock, log : #Log) -> Never {
+	pause = catch(() { tick(queue, schedule, value, zone) })
+		|> (#Ok(due)) { math.max(0, due.milliseconds - clock.now()) }
+		 & (#Error(failure)) {
+			log.warn("a job cannot be scheduled", queue = queue.name, error = show(failure))
+			1000
+		 }
+	time.sleep(time.milliseconds(pause))
+	every(queue, schedule, value, zone)
 }
 
 // The number of jobs that wait or are being done.
@@ -357,3 +395,54 @@ change = (id : Int, attempts : Int, ..changes : orm.#Change) {
 }
 
 mine = (id : Int, attempts : Int) { orm.all_of(orm.eq(jobs.id, id), orm.eq(jobs.attempts, attempts)) }
+
+// Adds the job of the latest time of the schedule that has come since the one before, unless another program has, and
+// returns the next time.
+tick = [A](queue : #Queue[A], schedule : cron.#Cron, value : (#Instant) -> A, zone : String) <- (db : #Sql) -> #Instant {
+	times = show(schedule)
+	row = orm.all_of(orm.eq(timetable.queue, queue.name), orm.eq(timetable.times, times), orm.eq(timetable.zone, zone))
+	db.transaction(() {
+		now = time.now()
+		orm.from(timetable.all)
+		|> orm.where(row)
+		|> orm.first
+		|> (#None()) {
+			// A schedule that is new has its first job at its next time.
+			remember(queue.name, times, zone, now.milliseconds)
+			cron.next(schedule, now, zone)
+		}
+		 & (#Some(found)) {
+			due = cron.next(schedule, #Instant(milliseconds = found.last), zone)
+			due.milliseconds > now.milliseconds
+			|> (#True()) { due }
+			 & (#False()) {
+				latest = latest_time(schedule, due, now, zone)
+				// Only one program changes the row from what it was.
+				changed = orm.from(timetable.all)
+					|> orm.where(orm.all_of(row, orm.eq(timetable.last, found.last)))
+					|> orm.update(orm.set(timetable.last, latest.milliseconds))
+				@if(changed == 1, {
+					_ = add(queue, value(latest))
+					()
+				}, ())
+				cron.next(schedule, latest, zone)
+			 }
+		 }
+	})
+}
+
+remember = (queue : String, times : String, zone : String, last : Int) <- (db : #Sql) {
+	catch(() { db.transaction(() { orm.insert(timetable.all, (queue = queue, times = times, zone = zone, last = last)) }) })
+	|> (#Ok(_)) { () }
+	 & (#Error(failure)) {
+		// Another program was first.
+		failure |> (#Violation(constraint = "unique", ..)) { () } & (other) { raise(other) }
+	 }
+}
+
+latest_time = (schedule : cron.#Cron, found : #Instant, now : #Instant, zone : String) -> #Instant {
+	following = cron.next(schedule, found, zone)
+	following.milliseconds <= now.milliseconds
+	|> (#True()) { latest_time(schedule, following, now, zone) }
+	 & (#False()) { found }
+}

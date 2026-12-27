@@ -20,6 +20,8 @@ calls every procedure.
   nobody wrote: `testing.property` makes them from a schema, and compares the library with a map of who has which book.
   [`service_test`](src/service_test.i) calls the procedures as a client does, but without a server: `rpc.local` passes
   each call to the handlers themselves.
+- **Work on a schedule.** [`reminders`](src/reminders.i) adds a job every Monday morning with `jobs.every`, and the job
+  reminds whoever has a book that should be back.
 - **Time as a service.** The overdue books are found twenty days later without waiting, with `clock.virtual`.
 
 ## Modules
@@ -33,6 +35,8 @@ calls every procedure.
 | [`service_test`](src/service_test.i) | the tests of `contract` and `service` |
 | [`contract`](src/contract.i) | the procedures, the status of each failure, and the endpoints |
 | [`service`](src/service.i) | what answers each procedure |
+| [`reminders`](src/reminders.i) | the weekly reminders of late books |
+| [`reminders_test`](src/reminders_test.i) | the test of `reminders` |
 
 ```console
 $ i test examples/library

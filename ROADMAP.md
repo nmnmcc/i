@@ -110,7 +110,7 @@ Packages come before the libraries, so that a new library need not be a part of 
 
 ### 3. Work that outlives a program
 
-Times at which to do something (cron), and steps that go on where they stopped when the program starts again.
+Steps that go on where they stopped when the program starts again.
 
 ## Later
 
