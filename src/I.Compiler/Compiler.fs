@@ -1045,6 +1045,9 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
         let faults = Faults()
         let provider = Modules.unique hostModule "expand"
         let reads = List<Reads.Read>()
+        // A call in a package of a repository reads only the files of that package, so that what a build reads is what
+        // the lock records.
+        let confined = if Project.isCached parsed.Source.Path then Some(Project.directoryOf parsed.Source) else None
         let expanderHost : Macro.Host =
             { Define =
                 defineEarly (
@@ -1059,6 +1062,10 @@ type Session(outer: Source list, covered: string option list, lasting: bool) =
               Note =
                 fun path ->
                     let path = Path.GetFullPath path
+                    match confined with
+                    | Some package when path <> package && not (path.StartsWith(package + string Path.DirectorySeparatorChar, StringComparison.Ordinal)) ->
+                        raise (UnauthorizedAccessException $"A package of a repository reads only its own files, and '{path}' is not one.")
+                    | _ -> ()
                     // The tasks of a call can read at the same time. What was there before the first look counts, so that a
                     // change in the meantime is noticed.
                     lock reads (fun () ->

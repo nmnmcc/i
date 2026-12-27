@@ -248,7 +248,9 @@ in case, or that Windows cannot hold, are refused, so that a package unpacks eve
 
 **Building runs the code of dependencies, so a dependency is trusted like the program.** Calls of `@` and foreign
 regions that are marked `pure` run while a program compiles, and a NuGet package can add targets that MSBuild runs, as
-build scripts do in Cargo. What runs is what `i.lock` records, and no package runs a script when it is installed.
+build scripts do in Cargo. What runs is what `i.lock` records, and no package runs a script when it is installed. A call
+of `@` in a package of a repository reads only the files of that package, so that what a build reads is what the lock
+records; this is not a sandbox, as a foreign region can do anything that .NET can.
 Decided against: approving each dependency that runs code while it compiles, as npm does for install scripts, which a
 NuGet package could get around.
 

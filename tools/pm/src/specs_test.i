@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 (
-	specs = (#Directory, #NuGet, #Repository, #Toolchain) = pm/specs,
+	specs = (#Directory, #Named, #NuGet, #Repository, #Toolchain) = pm/specs,
 	(#None, #Some) = std/options,
 	std/testing,
 )
@@ -21,17 +21,18 @@ parsed = (text : String) -> String {
 			<> { commit |> (#Some(found)) { " commit " <> found } & (#None()) { "" } }
 	 }
 	 & (#NuGet(id = id, range = range)) { "nuget " <> id <> { range |> (#Some(found)) { " range " <> found } & (#None()) { "" } } }
+	 & (#Named(name = name, range = range)) { "named " <> name <> { range |> (#Some(found)) { " range " <> found } & (#None()) { "" } } }
 	 & (#Toolchain(name = name)) { "toolchain " <> name }
 }
 
 each_kind_of_package_is_told_apart = () {
 	testing.equal(parsed("../lib"), "directory ../lib")
 	testing.equal(parsed("."), "directory .")
-	testing.equal(parsed("Newtonsoft.Json"), "nuget Newtonsoft.Json")
-	testing.equal(parsed("Newtonsoft.Json@^13.0.0"), "nuget Newtonsoft.Json range ^13.0.0")
+	testing.equal(parsed("Newtonsoft.Json"), "named Newtonsoft.Json")
+	testing.equal(parsed("Newtonsoft.Json@^13.0.0"), "named Newtonsoft.Json range ^13.0.0")
 	testing.equal(parsed("nuget:postgresql"), "nuget postgresql")
 	testing.equal(parsed("postgresql"), "toolchain postgresql")
-	testing.equal(parsed("postgresql@1.0.0"), "nuget postgresql range 1.0.0")
+	testing.equal(parsed("postgresql@1.0.0"), "named postgresql range 1.0.0")
 	testing.equal(parsed("github.com/owner/colors"), "repository https://github.com/owner/colors")
 	testing.equal(parsed("github.com/owner/colors@~1.2"), "repository https://github.com/owner/colors range ~1.2")
 	testing.equal(parsed("git@github.com:owner/colors.git"), "repository git@github.com:owner/colors.git")

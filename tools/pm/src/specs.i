@@ -16,6 +16,7 @@
 	#Directory(..),
 	#Repository(..),
 	#NuGet(..),
+	#Named(..),
 	#Toolchain(..),
 	spec,
 )
@@ -26,13 +27,16 @@
 // 'https://host/path', 'git@host:path', or 'host.example/path', which is over HTTPS; with '@<range>' or '@<commit>'.
 #Repository = (url = String, range = Option[String], commit = Option[String])
 
-// 'Newtonsoft.Json', or 'nuget:Name'; with '@<range>'.
+// 'nuget:Name', with '@<range>': a NuGet package.
 #NuGet = (id = String, range = Option[String])
+
+// 'Newtonsoft.Json', with '@<range>': the dependency of that name, or else a NuGet package.
+#Named = (name = String, range = Option[String])
 
 // The name of a package that comes with the toolchain.
 #Toolchain = (name = String)
 
-Spec = #Directory | #Repository | #NuGet | #Toolchain
+Spec = #Directory | #Repository | #NuGet | #Named | #Toolchain
 
 // What a text asks for. 'toolchain' says whether the toolchain has a package of a name.
 spec = (text : String, toolchain : (String) -> Bool) -> Spec {
@@ -47,7 +51,7 @@ spec = (text : String, toolchain : (String) -> Bool) -> Spec {
 			|> (#True()) { repository(written, version) }
 			 & (#False()) {
 				shipped = toolchain(written) && version |> (#None()) { #True() } & (_) { #False() }
-				@if(shipped, #Toolchain(name = written), #NuGet(id = written, range = version))
+				@if(shipped, #Toolchain(name = written), #Named(name = written, range = version))
 			 }
 		 }
 	})

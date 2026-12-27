@@ -11,6 +11,8 @@ $ i add ../shapes                           # a package in a directory
 $ i add postgresql                          # a package of the toolchain
 $ i remove colors                           # take a dependency out of i.toml
 $ i update                                  # the newest versions that i.toml allows
+$ i list                                    # every package that the build takes, and from where
+$ i why Newtonsoft.Json                     # which dependencies bring a package in
 $ i lock                                    # choose versions, record them in i.lock, and fetch them
 $ i fetch                                   # fetch what i.lock records, such as before a build without a network
 ```
@@ -26,6 +28,7 @@ it never asks for a password.
 | Given | Written to `[dependencies]` |
 |---|---|
 | `Newtonsoft.Json`, or `nuget:Name` | `"Newtonsoft.Json" = "^13.0.3"`, its newest release |
+| `name@range` of a dependency of a repository | the range, for the same repository |
 | `Name@~1` | the range, from the newest version that it takes: `">=1.5.0 <2.0.0"` |
 | `host/path`, `https://...`, or `git@host:path` | `{ git = "...", version = "^1.2.0" }`, its newest release |
 | `url@range` | `{ git = "...", version = "range" }` |
@@ -57,7 +60,7 @@ colors = { path = "../colors" }
   the choices that took part in the conflict, so a conflict does not try every combination of the other packages.
 - The lock keeps its commit even where the tag has moved or is gone.
 - A package can depend by path only on packages in its own directory, which are a part of it, and name assemblies only
-  there.
+  there. A call of `@` in it reads only its files.
 
 ## The lock and the cache
 
@@ -74,6 +77,7 @@ path, and every project shares it.
 | [`main`](src/main.i) | the commands: procedures of `std/rpc`, from which `std/rpc/cli` makes the command line |
 | [`commands/locking`](src/commands/locking.i) | `lock` and `fetch`, and what a program asks of repositories |
 | [`commands/editing`](src/commands/editing.i) | `add`, `remove`, and `update` |
+| [`commands/listing`](src/commands/listing.i) | `list` and `why` |
 | [`specs`](src/specs.i) | what `i add` takes |
 | [`edits`](src/edits.i) | changes of `i.toml` that keep its comments and layout |
 | [`nuget`](src/nuget.i) | versions of NuGet packages, from `dotnet package search`; a service |

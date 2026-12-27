@@ -1236,8 +1236,10 @@ page = @text("page.html")           // what the file holds when the program is c
 ```
 
 A relative path starts at the directory of the package with the invocation, or at that of the file if this is a whole
-program. What a call has read is a part of the program, as the source files are: an implementation that keeps a compiled
-program MUST compile it again when that has changed. The modules on which `std/host` depends MUST NOT contain such a call.
+program. A call in a package that the program takes from a repository MUST NOT read or look at a path outside that
+package: that is an error at the invocation. What a call has read is a part of the program, as the source files are: an
+implementation that keeps a compiled program MUST compile it again when that has changed. The modules on which
+`std/host` depends MUST NOT contain such a call.
 
 **The compiler.** A call that the compiler makes can also need the predefined service `#Compiler`, which no program has while
 it runs:

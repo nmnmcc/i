@@ -100,12 +100,10 @@ The first large program that is written in i, in `tools/pm`, and a part of the c
 Done: all dependencies are in `[dependencies]`, with versions as npm writes them, and a program has one version of each
 NuGet package. A program depends on packages of git repositories, which `i lock` and `i fetch` put in `i.lock` and a
 shared cache, and which a build and the editor fetch when the cache lacks them. `i add`, `i remove`, and `i update`
-change `i.toml`, with NuGet packages from the sources of `nuget.config`.
+change `i.toml`, with NuGet packages from the sources of `nuget.config`, and `i list` and `i why` show what a build
+takes. A call of `@` in a package of a repository reads only the files of that package.
 
-- `i list` and `i why`, for NuGet packages too.
 - The lock file of NuGet, `packages.lock.json`, which a build does not change.
-- A call of `@` in a package from elsewhere reads only the files of that package, so that what a build reads is what
-  the lock records.
 
 Packages come before more libraries, so that a new library need not be a part of the toolchain.
 

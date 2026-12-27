@@ -4,6 +4,7 @@
 
 (
 	pm/commands/editing,
+	pm/commands/listing,
 	pm/commands/locking,
 	(#Refused) = pm/refusals,
 	std/collections/arrays,
@@ -45,6 +46,13 @@ updating = @data.of((
 	project = project,
 ))
 
+listing_given = @data.of((project = project))
+
+asking = @data.of((
+	package = data.string |> cli.positional |> data.describe("The name of a package."),
+	project = project,
+))
+
 lock = rpc.mutation(
 	"lock",
 	given,
@@ -61,6 +69,10 @@ remove = rpc.mutation("remove", removing, data.nothing, refused, summary = "Take
 
 update = rpc.mutation("update", updating, data.nothing, refused, summary = "Takes the newest versions that i.toml allows.")
 
+list = rpc.query("list", listing_given, data.nothing, refused, summary = "Lists the packages that the build takes.")
+
+why = rpc.query("why", asking, data.nothing, refused, summary = "Shows what brings a package into the build.")
+
 main = () -> Int {
 	cli.commands("i", "Manages the packages of a project.", arrays.of(
 		rpc.handle(lock, (input) { locking.lock(input.directory) }),
@@ -68,5 +80,7 @@ main = () -> Int {
 		rpc.handle(add, (input) { editing.run_add(input.project, input.packages, options.default_value(input.directory, "")) }),
 		rpc.handle(remove, (input) { editing.run_remove(input.project, input.packages) }),
 		rpc.handle(update, (input) { editing.run_update(input.project, input.packages) }),
+		rpc.handle(list, (input) { listing.run_list(input.project) }),
+		rpc.handle(why, (input) { listing.run_why(input.project, input.package) }),
 	))
 }

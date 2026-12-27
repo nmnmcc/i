@@ -11,7 +11,7 @@
 	nuget = (#Found, #Sources) = pm/nuget,
 	(#Refused) = pm/refusals,
 	repositories = (#Package, #Repositories, #Unusable) = pm/repositories,
-	specs        = (#Directory, #NuGet, #Repository, #Toolchain, Spec) = pm/specs,
+	specs        = (#Directory, #Named, #NuGet, #Repository, #Toolchain, Spec) = pm/specs,
 	pm/versions,
 	std/collections/arrays,
 	(if, not) = std/core,
@@ -233,6 +233,7 @@ entry_of = (directory : String, manifest : manifests.#Manifest, spec : Spec, sub
 	|> (#Directory(path = path)) { of_directory(directory, path) <- (disk) }
 	 & (#Toolchain(name = name)) { of_toolchain(name) }
 	 & (#NuGet(id = id, range = range)) { of_nuget(manifest, id, range) }
+	 & (#Named(name = name, range = range)) { of_named(manifest, name, range) }
 	 & (#Repository(url = url, range = range, commit = commit)) { of_repository(url, subdirectory, range, commit) }
 }
 
@@ -247,6 +248,22 @@ of_directory = (directory : String, path : String) <- (disk : #Files, _ : #Fail[
 of_toolchain = (name : String) <- (_ : #Fail[#Refused]) -> #Entry {
 	@if(name == "std", refusals.refuse("'std' is a part of every program."), ())
 	#Entry(key = name, value = "{ toolchain = true }", said = "Added " <> name <> " of the toolchain")
+}
+
+// A name that the manifest has from a repository keeps its source; any other is that of a NuGet package.
+of_named = (manifest : manifests.#Manifest, name : String, range : Option[String]) <- (
+	_source  : #Repositories,
+	_sources : #Sources,
+	_        : #Fail[#Refused],
+) -> #Entry {
+	held = arrays.find(manifest.dependencies, (entry : (String, manifests.Source)) -> Bool { entry.0 == name })
+	held
+	|> (#Some((_, manifests.#Git(url = url, directory = directory, ..)))) { of_repository(url, directory, range, #None()) }
+	 & (#Some((_, manifests.#NuGet(..)))) { of_nuget(manifest, name, range) }
+	 & (#Some(_)) {
+		refusals.refuse("'" <> name <> "' is a dependency already, from elsewhere. Remove it, or write 'nuget:" <> name <> "' for a NuGet package.")
+	 }
+	 & (#None()) { of_nuget(manifest, name, range) }
 }
 
 of_nuget = (manifest : manifests.#Manifest, id : String, range : Option[String]) <- (

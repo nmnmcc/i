@@ -390,6 +390,16 @@ let ``A program adds, updates, and removes dependencies`` () =
         Assert.True((code = 0), errors)
         Assert.Equal("crimson, lib\n", output)
 
+        // 'list' and 'why' answer from the manifests, the lock, and what NuGet restored.
+        let code, output, errors = i [ "list"; "--project"; "app" ]
+        Assert.True((code = 0), errors)
+        let listed =
+            $"colors 1.1.0     git {colors}\nlib              directory ../lib\nLocal.Lib 1.3.0  NuGet\n"
+        Assert.Equal(listed, output.ReplaceLineEndings("\n"))
+        let code, output, errors = i [ "why"; "local.lib"; "--project=app" ]
+        Assert.True((code = 0), errors)
+        Assert.Equal("app -> Local.Lib 1.3.0\n", output.ReplaceLineEndings("\n"))
+
         let code, _, errors = i [ "remove"; "colors"; "--project"; "app" ]
         Assert.True((code = 0), errors)
         Assert.DoesNotContain("colors", manifest ())
@@ -397,4 +407,34 @@ let ``A program adds, updates, and removes dependencies`` () =
         let code, _, errors = i [ "add"; "colors"; "--project"; "app" ]
         Assert.Equal(1, code)
         Assert.Contains("No source of nuget.config has a package 'colors'.", errors))
+
+[<Fact>]
+let ``A call in a package of a repository reads only the files of that package`` () =
+    repositories [ "colors" ] (fun made ->
+        let write = made.Write
+        let library (path: string) (tag: string) =
+            write
+                "colors/src/colors.i"
+                ("(\n\t(#Files) = std/system/files,\n)\n\n(\n\tred,\n)\n\n"
+                 + "text = (path : String) <- (files : #Files) -> String { files.read(path) }\n\n"
+                 + $"red = () {{ @text(\"{path}\") }}\n")
+            made.Release "colors" tag
+        write "colors/red.txt" "red"
+        library "red.txt" "v1.0.0"
+        write "secret.txt" "secret"
+        write "app/i.toml" ("name = \"app\"\n\n[dependencies]\n" + made.Taken "colors" "^1.0.0")
+        write "app/src/main.i" "(\n\tcolors/colors,\n)\n\nmain = () { print(colors.red()) }\n"
+        let i (arguments: string list) = made.I [ "I_PACKAGES", Path.Combine(made.Root, "cache") ] arguments
+        let code, _, errors = i [ "lock"; "app" ]
+        Assert.True((code = 0), errors)
+        let code, output, errors = i [ "run"; "app" ]
+        Assert.True((code = 0), errors)
+        Assert.Equal("red\n", output)
+        // A newer release reads a file of the computer.
+        library (Path.Combine(made.Root, "secret.txt").Replace('\\', '/')) "v1.1.0"
+        let code, _, errors = i [ "update"; "--project"; "app" ]
+        Assert.True((code = 0), errors)
+        let code, _, errors = i [ "run"; "app" ]
+        Assert.NotEqual(0, code)
+        Assert.Contains("A package of a repository reads only its own files", errors))
 

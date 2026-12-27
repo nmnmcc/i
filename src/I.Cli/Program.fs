@@ -119,6 +119,8 @@ type private Arguments =
     | [<CliPrefix(CliPrefix.None)>] Add of ParseResults<PackageArguments>
     | [<CliPrefix(CliPrefix.None)>] Remove of ParseResults<PackageArguments>
     | [<CliPrefix(CliPrefix.None)>] Update of ParseResults<PackageArguments>
+    | [<CliPrefix(CliPrefix.None)>] List of ParseResults<PackageArguments>
+    | [<CliPrefix(CliPrefix.None)>] Why of ParseResults<PackageArguments>
 
     interface IArgParserTemplate with
         member this.Usage =
@@ -137,6 +139,8 @@ type private Arguments =
             | Add _ -> "Add dependencies to i.toml, and lock."
             | Remove _ -> "Take dependencies out of i.toml, and lock."
             | Update _ -> "Take the newest versions that i.toml allows."
+            | List _ -> "List the packages that the build takes."
+            | Why _ -> "Show what brings a package into the build."
 
 type private TestRun =
     | Once
@@ -176,7 +180,9 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
     | Fetch _
     | Add _
     | Remove _
-    | Update _ -> failwith "The command has no program to compile."
+    | Update _
+    | List _
+    | Why _ -> failwith "The command has no program to compile."
     | Run a -> sources Running a
     | Check a -> sources Checking a
     | Types a -> sources ShowingTypes a

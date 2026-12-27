@@ -20,9 +20,11 @@ fetch    fetch the packages that i.lock records
 add      add dependencies to i.toml, and lock
 remove   take dependencies out of i.toml, and lock
 update   take the newest versions that i.toml allows
+list     list the packages that the build takes
+why      show what brings a package into the build
 ```
 
-The last five, the commands of packages, are those of the [package manager](../../tools/pm/README.md), a program of i
+The last seven, the commands of packages, are those of the [package manager](../../tools/pm/README.md), a program of i
 that lies in `pm` beside the command line. [`Packages.fs`](Packages.fs) runs it, also when a build or the editor finds
 that the cache lacks a package of the lock.
 

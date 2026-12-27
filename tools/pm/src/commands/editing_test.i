@@ -109,13 +109,15 @@ shipped = (name : String) -> Bool { name == "postgresql" }
 each_kind_of_dependency_is_added = () {
 	(said, manifest, lock) = in_project("name = \"app\"\n", () {
 		editing.add("app", arrays.of("Lib.Json", "lib.json@~1", colors, untagged, "postgresql", "./lib"), "", shipped)
+		// The name of a dependency of a repository keeps its source.
+		editing.add("app", arrays.of("colors@~1.0"), "", shipped)
 	})
 	testing.equal(manifest, strings.join(arrays.of(
 		"name = \"app\"",
 		"",
 		"[dependencies]",
 		"\"Lib.Json\" = \">=1.5.0 <2.0.0\"",
-		"colors = { git = \"https://example.com/colors\", version = \"^1.2.0\" }",
+		"colors = { git = \"https://example.com/colors\", version = \"~1.0\" }",
 		"untagged = { git = \"https://example.com/untagged\", commit = \"" <> strings.repeat("5", 40) <> "\" }",
 		"postgresql = { toolchain = true }",
 		"lib = { path = \"../lib\" }",

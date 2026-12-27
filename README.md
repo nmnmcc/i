@@ -83,8 +83,7 @@ Run the tests with `dotnet test`. They include those of the packages, which `i t
 
 - Values are boxed. i is meant to be fast enough, not the fastest.
 - A call of a function value, or of a function that can wait, costs more than a plain .NET call.
-- There is no registry of packages of i, and `i list` and `i why`, which show what a build takes and why, are not there
-  yet.
+- There is no registry of packages of i.
 - A set with labels crosses to .NET only if its type has a name.
 
 ## License
