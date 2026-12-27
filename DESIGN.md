@@ -109,6 +109,13 @@ again, because a failure is often transient; a function that is to keep its fail
 them unless its cache is told otherwise. The computation belongs to the cache, so a caller that is cancelled does not
 stop it for the others.
 
+**A queue of jobs is a table, and a part of the standard library.** A job is added in the transaction of the change that
+asks for it, which a broker beside the database cannot do. A worker holds a job for a lease that it renews, and a worker
+that disappears leaves the job for another, so a job is done at least once; a handler that must not act twice asks for the
+number of its job. As in the persisted queue of Effect, the attempt of a job whose worker is cancelled does not count, but
+the attempt of one whose program stops does, so a job that stops every program that takes it fails in the end. Decided
+against: removing a job when it is taken, which loses it when the worker stops, and a broker that runs beside the program.
+
 **Spans and measurements are a service of their own, recorded with the diagnostics of .NET,** whose sources and meters
 are what tools such as `dotnet-counters` and the SDK of OpenTelemetry read, and whose HTTP client and server already
 carry a trace from one program to the next. So `std` needs no package of NuGet, and the package `otel` sends them with

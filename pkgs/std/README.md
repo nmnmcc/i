@@ -928,12 +928,58 @@ constraints that you give it, to become the next step. The step does not fail on
 as a column that is never NULL and has no default, is a comment that says what to do. It never guesses that a column has a
 new name.
 
-[`examples/library`](../../examples/library) is a service with a database, and [`examples/jobs`](../../examples/jobs) is a
+[`examples/library`](../../examples/library) is a service with a database, and [`examples/club`](../../examples/club) is a
 program for four databases.
 
 A driver is a `sql.#Driver`: how to connect, and a value that says how the database writes what differs from the others.
 Sessions, transactions, migrations, and queries are written once, above it. `drivers.verify` checks one in a test, with
 the statements that all of them have to answer in the same way.
+
+## Jobs
+
+`std/jobs` keeps work in a database until it is done, so that it happens even if the program stops. A queue has a name
+and the schema of the data of its jobs:
+
+```
+mails = jobs.queue("mail", @schema.of[(to = String, text = String)]())
+
+sign_up = (name : String) <- (db : #Sql) {
+	db.transaction(() {
+		_ = orm.insert(members.all, (name = name))
+		_ = jobs.add(mails, (to = name, text = "Welcome!"))
+		()
+	})
+}
+
+main = () {
+	sqlite.open("club.db", () {
+		jobs.prepare()
+		// The mails are sent beside the server.
+		_ = tasks.both(() { jobs.work(mails, deliver, workers = 4) }, () { server.listen(handler, 8080) })
+		()
+	})
+}
+```
+
+`add` is a part of the transaction in which it is called, so the mail is sent only if the member is saved: no other
+broker can promise that. With a `key`, a job is added once while one with that key waits, and with a `delay`, it is not
+due before then. Workers of any number of programs share a queue. `jobs.work` does the jobs until it is cancelled;
+`jobs.drain` does those that are due and returns, which is what a test wants.
+
+A job is done at least once. A worker holds it for a lease, which it renews while it works; if the worker disappears, the
+job is due again when the lease is over. A handler whose effects are not to happen twice tells the attempts apart by
+`#Attempt`, whose number of the job is the same each time:
+
+```
+deliver = (mail : (to = String, text = String)) <- (mailer : #Mailer, attempt : jobs.#Attempt) {
+	mailer.send(mail.to, mail.text, id = "mail-" <> show(attempt.job))
+}
+```
+
+A job that fails is tried again later, by a `retry` schedule that waits longer each time, and after the tenth attempt it
+is kept as failed, where `jobs.failed` lists it and `jobs.retry_failed` puts it back. `again` says which failures are
+worth another attempt, as in `schedules.retry`. When the workers are cancelled, a job that is being done is due again at
+once, and the attempt does not count.
 
 ## Modules
 

@@ -34,7 +34,7 @@ Then some programs of a few hundred lines:
 | [`guestbook`](guestbook) | a web application for browsers: pages, forms, sessions, and a database |
 | [`notes`](notes) | the same service over HTTP, JSON-RPC, GraphQL, gRPC, and the Model Context Protocol, with news for those who follow it |
 | [`library`](library) | a database: tables with typed columns, migrations, transactions, and an HTTP interface over them |
-| [`jobs`](jobs) | workers that share a table, in SQLite, PostgreSQL, MySQL, or MariaDB |
+| [`club`](club) | jobs that a database keeps and workers share, in SQLite, PostgreSQL, MySQL, or MariaDB |
 
 The tests compile and run every project, and compare what it prints with `expected.out`. To write a new expected
 output, run the tests with the environment variable `I_ACCEPT` set to `1`, and review the difference.

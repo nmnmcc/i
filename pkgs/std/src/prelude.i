@@ -22,6 +22,7 @@
 	(#Network) = std/host,
 	(html) = std/html,
 	(#Http, #Request, #Response) = std/http,
+	std/jobs,
 	(Json) = std/json,
 	std/json_rpc,
 	(csharp, fsharp) = std/languages,

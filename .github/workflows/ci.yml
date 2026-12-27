@@ -82,5 +82,5 @@ jobs:
       - shell: devenv shell -- bash -e {0}
         run: |
           for url in "$I_POSTGRESQL" "$I_MYSQL" "$I_MARIADB"; do
-            i run examples/jobs -- "$url" | diff - examples/jobs/expected.out
+            i run examples/club -- "$url" | diff - examples/club/expected.out
           done

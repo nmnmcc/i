@@ -1,0 +1,7 @@
+Ada signed up
+Grace signed up
+Edsger signed up
+the name Ada is taken
+to grace@example.org: Welcome, Grace!
+to ada@example.org: Welcome, Ada!
+not delivered: #NoSuchAddress(address = "edsger@nowhere")

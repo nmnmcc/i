@@ -9,7 +9,7 @@
 //     }
 //
 // The tables that it makes have names that start with "driver_". It removes the ones that are there first, and with them
-// the table 'i_migrations'.
+// the tables 'i_migrations' and 'i_jobs'.
 
 (
 	std/arrays,
@@ -19,10 +19,13 @@
 	std/decimal,
 	std/encoding,
 	(catch, raise) = std/failures,
+	std/jobs,
 	std/json,
+	std/log,
 	std/maps,
 	(#None, #Some, Option) = std/options,
 	std/orm,
+	std/queues,
 	(#Error, #Ok) = std/results,
 	std/schedules,
 	std/schema,
@@ -830,6 +833,7 @@ verify = () {
 	testing.step("a table gets what it lacks", a_table_gets_what_it_lacks)
 	testing.step("rows are locked", rows_are_locked)
 	testing.step("sessions are kept", sessions_are_kept)
+	testing.step("jobs are done once", jobs_are_done_once)
 }
 
 sessions_are_kept = () <- (db : sql.#Sql) {
@@ -845,4 +849,33 @@ sessions_are_kept = () <- (db : sql.#Sql) {
 	testing.equal(store.load("a"), #None())
 	store.save("b", "3", time.subtract(time.now(), time.seconds(1)))
 	testing.equal(store.load("b"), #None())
+}
+
+jobs_are_done_once = () <- (db : sql.#Sql) {
+	db.script("drop table if exists i_jobs")
+	jobs.prepare()
+	jobs.prepare()
+	numbers = jobs.queue("driver", schema.int)
+	db.transaction(() {
+		testing.equal(jobs.add(numbers, 0, key = "first"), #True())
+		// The transaction goes on after the key was found to be taken.
+		testing.equal(jobs.add(numbers, -1, key = "first"), #False())
+		arrays.each(arrays.range(1, 40), (number : Int) {
+			_ = jobs.add(numbers, number)
+			()
+		})
+	})
+	// The job that fails is expected, so it is not written about.
+	log.silent(() {
+		seen = queues.unbounded[Int]()
+		// Four at once take jobs, and none takes a job that another one has.
+		done = tasks.replicate(4, () { jobs.drain(numbers, (number : Int) { seen.offer(number) }) })
+		seen.close()
+		testing.equal((arrays.sum(done), jobs.waiting(numbers)), (40, 0))
+		testing.equal(arrays.sort(queues.drain(seen)), arrays.range(0, 40))
+		_ = jobs.add(numbers, 99)
+		testing.equal(jobs.drain(numbers, (_ : Int) { raise("no") }, retry = schedules.recurs(1)), 2)
+		found = arrays.map(jobs.failed(numbers), (job) { (job.value, job.error) })
+		testing.equal(found, arrays.of((#Some(99), "\"no\"")))
+	})
 }
