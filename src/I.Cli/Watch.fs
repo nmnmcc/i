@@ -19,7 +19,7 @@ type private Provided =
 let private packages (project: Project.Project) =
     [ yield project.Directory
       for source in project.Sources do
-          if not (Project.isBundled source.Path) then yield Project.directoryOf source ]
+          if not (Project.isBundled source.Path || Project.isCached source.Path) then yield Project.directoryOf source ]
     |> List.map Path.TrimEndingDirectorySeparator
     |> List.distinct
 

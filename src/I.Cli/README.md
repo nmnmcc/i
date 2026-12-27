@@ -15,7 +15,13 @@ check    type check only
 types    print the type of each top-level definition
 fmt      write source files in their one layout
 lsp      serve an editor
+lock     choose versions for what i.toml asks, record them in i.lock, and fetch them
+fetch    fetch the packages that i.lock records
 ```
+
+The last two, the commands of packages, are those of the [package manager](../../tools/pm/README.md), a program of i
+that lies in `pm` beside the command line. [`Packages.fs`](Packages.fs) runs it, also when a build or the editor finds
+that the cache lacks a package of the lock.
 
 `build` and `run` accept `--release`, as the configurations of .NET do. Without it, a runtime error lists the places
 in the source that it passed. With it, the JIT optimizes the program, which is up to twice as fast and names fewer
@@ -32,6 +38,7 @@ name = "game"
 shapes = { path = "shapes" }                    # another project
 postgresql = { toolchain = true }               # a package that comes with the toolchain
 "Newtonsoft.Json" = "^13.0.3"                   # a NuGet package
+colors = { git = "https://example.com/colors", version = "^1.0.0" }   # a package of a git repository
 Library = { assembly = "lib/Library.dll" }      # a .NET assembly
 ```
 

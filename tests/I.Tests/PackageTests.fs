@@ -145,3 +145,119 @@ let ``Ranges take the versions that npm takes`` () =
                       | _ -> yield line
                   | _ -> yield line ]
     Assert.Empty failures
+
+/// Runs a program to its end, and returns its status and what it wrote.
+let private run (program: string) (arguments: string list) (variables: (string * string) list) =
+    let start = Diagnostics.ProcessStartInfo(program, arguments, RedirectStandardOutput = true, RedirectStandardError = true)
+    for name, value in variables do start.Environment[name] <- value
+    let result = Diagnostics.Process.RunAndCaptureText(start, TimeSpan.FromMinutes 2.0)
+    Assert.False(result.ExitStatus.Canceled, $"'{program}' did not end within two minutes.")
+    result.ExitStatus.ExitCode, result.StandardOutput, result.StandardError
+
+/// The package manager is a program of the toolchain, so this is its test as much as that of loading: a program takes
+/// packages from git repositories that are made here.
+[<Fact>]
+let ``A program takes packages from git repositories`` () =
+    files (fun write root ->
+        let cache = Path.Combine(root, "cache")
+        let git (repository: string) (arguments: string list) =
+            // No setting of the user's git changes what the repositories of the test hold.
+            let settings =
+                [ "user.name=test"; "user.email=test@example.com"; "commit.gpgsign=false"; "tag.gpgsign=false"
+                  "core.hooksPath=/dev/null"; "core.autocrlf=false" ]
+            let code, _, errors =
+                run "git" ([ "-C"; Path.Combine(root, repository) ] @ List.collect (fun s -> [ "-c"; s ]) settings @ arguments) []
+            Assert.True((code = 0), errors)
+        let release (repository: string) (tag: string) =
+            git repository [ "add"; "-A" ]
+            git repository [ "commit"; "-q"; "-m"; tag ]
+            git repository [ "tag"; tag ]
+        let address (repository: string) = Uri(Path.Combine(root, repository)).AbsoluteUri
+        let iWith (variables: (string * string) list) (command: string) =
+            run "dotnet" [ Path.Combine(AppContext.BaseDirectory, "i.dll"); command; Path.Combine(root, "app") ] (("I_PACKAGES", cache) :: variables)
+        let i = iWith []
+        let shade (version: string) =
+            write "shades/src/shades.i" $"(\n\tshade,\n)\n\nshade = () {{ \"light {version}\" }}\n"
+            release "shades" $"v{version}.0"
+        for repository in [ "shades"; "colors" ] do
+            write $"{repository}/i.toml" $"name = \"{repository}\"\n"
+            git repository [ "init"; "-q" ]
+        shade "1.0"
+        shade "1.1"
+        // A dependency of a manifest on a repository of the test.
+        let taken (name: string) (range: string) =
+            let at = address name
+            $"{name} = {{ git = \"{at}\", version = \"{range}\" }}\n"
+        write "colors/i.toml" ("name = \"colors\"\n\n[dependencies]\n" + taken "shades" "^1.0.0")
+        write "colors/src/colors.i" "(\n\tshades/shades,\n)\n\n(\n\tred,\n)\n\nred = () { \"red, \" <> shades.shade() }\n"
+        release "colors" "v1.0.0"
+        let app (dependencies: string) =
+            write "app/i.toml" ("name = \"app\"\n\n[dependencies]\n" + taken "colors" "^1.0.0" + dependencies)
+        app ""
+        write "app/src/main.i" "(\n\tcolors/colors,\n)\n\nmain = () { print(colors.red()) }\n"
+
+        // A git hook has variables that name its repository. Fetching must leave that repository as it is.
+        write "mine/mine.txt" "mine\n"
+        git "mine" [ "init"; "-q" ]
+        release "mine" "v1.0.0"
+        let state () =
+            let _, head, _ = run "git" [ "-C"; Path.Combine(root, "mine"); "log"; "--oneline"; "--decorate" ] []
+            let _, status, _ = run "git" [ "-C"; Path.Combine(root, "mine"); "status"; "--porcelain" ] []
+            head, status
+        let before = state ()
+        let hook = [ "GIT_DIR", Path.Combine(root, "mine", ".git"); "GIT_INDEX_FILE", Path.Combine(root, "mine", ".git", "index") ]
+        let code, _, errors = iWith hook "lock"
+        Assert.True((code = 0), errors)
+        Assert.Equal(before, state ())
+        File.Delete(Path.Combine(root, "app", "i.lock"))
+        for file in Directory.EnumerateFiles(cache, "*", SearchOption.AllDirectories) do
+            File.SetAttributes(file, FileAttributes.Normal)
+        Directory.Delete(cache, true)
+
+        // The newest release in every range is locked, and a release that comes later does not change the program.
+        let code, _, errors = i "run"
+        Assert.NotEqual(0, code)
+        Assert.Contains("Run 'i lock'.", errors)
+        let code, _, errors = i "lock"
+        Assert.True((code = 0), errors)
+        Assert.Contains("Locked shades 1.1.0", errors)
+        shade "1.2"
+        Assert.Equal((0, "", ""), i "lock")
+        Assert.Equal((0, "red, light 1.1\n", ""), i "run")
+
+        // A range that the locked release is not in asks for a new lock.
+        app (taken "shades" "^1.2.0")
+        let code, _, errors = i "run"
+        Assert.NotEqual(0, code)
+        Assert.Contains("asks for shades ^1.2.0, and i.lock has 1.1.0. Run 'i lock'.", errors)
+        let code, _, errors = i "lock"
+        Assert.True((code = 0), errors)
+        Assert.Contains("Changed shades from 1.1.0 to 1.2.0", errors)
+
+        // What the cache lacks is fetched, and checked against the lock.
+        let empty () =
+            for file in Directory.EnumerateFiles(cache, "*", SearchOption.AllDirectories) do
+                File.SetAttributes(file, FileAttributes.Normal)
+            Directory.Delete(cache, true)
+        empty ()
+        let code, output, errors = i "run"
+        Assert.True((code = 0), errors)
+        Assert.Equal("red, light 1.2\n", output)
+        Assert.Contains("Fetching " + address "shades", errors)
+        let lock = Path.Combine(root, "app", "i.lock")
+        let recorded = File.ReadAllText lock
+        let at = recorded.IndexOf "sha256:" + "sha256:".Length
+        File.WriteAllText(lock, recorded.Substring(0, at) + (if recorded[at] = '0' then "1" else "0") + recorded.Substring(at + 1))
+        empty ()
+        let code, _, errors = i "fetch"
+        Assert.Equal(1, code)
+        Assert.Contains("has other files than i.lock records", errors)
+        File.WriteAllText(lock, recorded)
+
+        // A conflict says who asks for what.
+        app (taken "shades" "^2.0.0")
+        let code, _, errors = i "lock"
+        Assert.Equal(1, code)
+        Assert.Contains("is what all ask for", errors)
+        Assert.Contains("'colors 1.0.0' asks for ^1.0.0", errors)
+        empty ())

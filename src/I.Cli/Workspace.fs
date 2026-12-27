@@ -59,7 +59,7 @@ type Workspace() =
     let missing = HashSet<(string * string) list>()
 
     let load (directory: string) : Source list =
-        let project = Project.load true directory
+        let project = Packages.load true directory
         let restored () =
             if missing.Contains project.NuGet then project.References
             else

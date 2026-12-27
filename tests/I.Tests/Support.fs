@@ -48,7 +48,7 @@ type Preparations() =
     do
         languages.Force()
         Environment.SetEnvironmentVariable("DOTNET_CLI_USE_MSBUILD_SERVER", "0")
-        for packages in [ "pkgs"; "examples" ] do
+        for packages in [ "pkgs"; "tools"; "examples" ] do
             for directory in projects packages do
                 referencesOf (Project.load true directory) |> ignore
 

@@ -123,15 +123,21 @@ let read (directory: string) : Locked list =
                 match text key with
                 | Some value -> value
                 | None -> fail path $"A package has no '{key}'."
-            let name = required "name"
-            let hash = required "hash"
-            if not (Regex.IsMatch(hash, "^sha256:[0-9a-f]{64}$")) then fail path $"The hash of '{name}' is not one."
-            { Name = name
-              Url = required "git"
-              Directory = defaultArg (text "directory") ""
-              Version = text "version" |> Option.bind Versions.tryVersion
-              Commit = required "commit"
-              Hash = hash }
+            let entry =
+                { Name = required "name"
+                  Url = required "git"
+                  Directory = defaultArg (text "directory") ""
+                  Version = text "version" |> Option.bind Versions.tryVersion
+                  Commit = required "commit"
+                  Hash = required "hash" }
+            // The lock is a file of the project, which can come from anywhere, and what it says becomes paths.
+            if not (Regex.IsMatch(entry.Name, "^[a-z][A-Za-z0-9_]*$")
+                    && isAddress entry.Url
+                    && (entry.Directory = "" || within "" entry.Directory = Some entry.Directory)
+                    && isCommit entry.Commit
+                    && Regex.IsMatch(entry.Hash, "^sha256:[0-9a-f]{64}$")) then
+                fail path $"The package '{entry.Name}' is not recorded as i records one."
+            entry
         match document.TryGetValue "package" with
         | true, (:? TomlTableArray as packages) -> [ for package in packages -> entry package ]
         | false, _ -> []

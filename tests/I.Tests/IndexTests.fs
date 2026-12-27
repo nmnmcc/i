@@ -11,7 +11,7 @@ open I.Compiler
 
 /// The programs of the repository, each with its sources.
 let private programs () : (string * Project.Source list) list =
-    [ for parent in [ "pkgs"; "examples" ] do
+    [ for parent in [ "pkgs"; "tools"; "examples" ] do
           for directory in Directory.GetDirectories(Support.pathOf parent) |> Array.sort do
               if File.Exists(Path.Combine(directory, Project.FileName)) then
                   let project = Project.load true directory

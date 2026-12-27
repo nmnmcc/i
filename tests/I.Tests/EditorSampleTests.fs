@@ -20,7 +20,7 @@ let private every =
 
 /// The i files of the repository.
 let private files () : string list =
-    [ for directory in [ "pkgs"; "examples"; "tests/run" ] do
+    [ for directory in [ "pkgs"; "tools"; "examples"; "tests/run" ] do
           for file in Directory.GetFiles(Support.pathOf directory, "*.i", SearchOption.AllDirectories) |> Array.sort do
               if not (file.Contains "/obj/" || file.Contains "/bin/") then yield Path.GetFullPath file ]
 

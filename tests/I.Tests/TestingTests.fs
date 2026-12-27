@@ -11,7 +11,7 @@ open I.Compiler
 
 let packages =
     TheoryData<string>(
-        [| for parent in [ "pkgs"; "examples" ] do
+        [| for parent in [ "pkgs"; "tools"; "examples" ] do
                for directory in Support.projects parent do
                    let source = Path.Combine(directory, "src")
                    if Directory.Exists source && Directory.EnumerateFiles(source, "*_test.i", SearchOption.AllDirectories) |> Seq.isEmpty |> not then

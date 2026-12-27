@@ -47,12 +47,17 @@ main = () { print(show(quadruple(1))) }
 """
 
 /// Runs a test with the server, the directory of the files that are open, and functions for requests and notifications.
-let private serve (test: Process -> DirectoryInfo -> Editor -> (string -> obj -> JToken) -> (string -> obj -> unit) -> unit) =
+/// The server has these environment variables besides those of the test.
+let private serveWith
+    (variables: (string * string) list)
+    (test: Process -> DirectoryInfo -> Editor -> (string -> obj -> JToken) -> (string -> obj -> unit) -> unit)
+    =
     let directory = Directory.CreateTempSubdirectory "i-lsp-"
     let start =
         ProcessStartInfo(
             "dotnet", [ Path.Combine(AppContext.BaseDirectory, "i.dll"); "lsp" ],
             RedirectStandardInput = true, RedirectStandardOutput = true)
+    for name, value in variables do start.Environment[name] <- value
     use server = nonNull (Process.Start start)
     try
         let editor = Editor()
@@ -71,6 +76,8 @@ let private serve (test: Process -> DirectoryInfo -> Editor -> (string -> obj ->
     finally
         server.Kill()
         directory.Delete(recursive = true)
+
+let private serve test = serveWith [] test
 
 [<Fact>]
 let ``The language server answers in i code and in regions`` () =
@@ -195,3 +202,37 @@ let ``A change stops a macro that does not end`` () =
         let fixed' = "main = () { () }\n"
         notify "textDocument/didChange" (json {| textDocument = {| uri = uri |}; contentChanges = [| {| text = fixed' |} |] |})
         Assert.Empty(editor.Next()))
+
+/// What the cache holds is shared by programs, and checked by its hash, so no editor changes it.
+[<Fact>]
+let ``A name of a package of a git repository cannot change`` () =
+    let cache = Directory.CreateTempSubdirectory "i-cache-"
+    try
+        serveWith [ "I_PACKAGES", cache.FullName ] (fun _ directory editor request notify ->
+            let write (root: string) (name: string) (text: string) =
+                let path = Path.Combine(root, name)
+                Directory.CreateDirectory(string (Path.GetDirectoryName path)) |> ignore
+                File.WriteAllText(path, text)
+            let digits = String.replicate 64 "1"
+            let package = $"colors-{digits}"
+            write cache.FullName $"{package}/i.toml" "name = \"colors\"\n"
+            write cache.FullName $"{package}/src/colors.i" "(\n\tred,\n)\n\nred = () { \"red\" }\n"
+            write directory.FullName "i.toml" "name = \"app\"\n\n[dependencies]\ncolors = { git = \"https://example.com/colors\", version = \"^1.0.0\" }\n"
+            let commit = String.replicate 40 "a"
+            write directory.FullName "i.lock"
+                $"version = 1\n\n[[package]]\nname = \"colors\"\ngit = \"https://example.com/colors\"\nversion = \"1.0.0\"\ncommit = \"{commit}\"\nhash = \"sha256:{digits}\"\n"
+            let main = "(\n\tcolors/colors,\n)\n\nmain = () { print(colors.red()) }\n"
+            write directory.FullName "src/main.i" main
+            let uri = Uri(Path.Combine(directory.FullName, "src", "main.i")).AbsoluteUri
+            request "initialize" (json {| |}) |> ignore
+            notify "initialized" (json {| |})
+            notify "textDocument/didOpen" (json {| textDocument = {| uri = uri; text = main |} |})
+            Assert.Empty(editor.Next())
+            let rename =
+                json
+                    {| textDocument = {| uri = uri |}
+                       position = {| line = 4; character = main.Split('\n').[4].IndexOf("red", StringComparison.Ordinal) |}
+                       newName = "blue" |}
+            let refused = Assert.Throws<AggregateException>(fun () -> request "textDocument/rename" rename |> ignore)
+            Assert.True(refused.Message.Contains "comes from a git repository", refused.Message))
+    finally cache.Delete(recursive = true)

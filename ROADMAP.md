@@ -97,11 +97,15 @@ to work before anything is added.
 The first large program that is written in i, in `tools/pm`, and a part of the command line.
 [`DESIGN.md`](DESIGN.md#packages-from-elsewhere) says how it works and why.
 
-- All dependencies are in `[dependencies]`, with versions as npm writes them. NuGet packages are first-class: one version
-  of each in a build (done), `i add` from the sources of `nuget.config`, and the lock file of NuGet.
-- A program depends on packages of git repositories: `i add`, `i remove`, `i update`, `i lock`, `i list`, and `i why`,
-  with `i.lock` and a shared cache.
-- A build and the editor download what the lock records.
+Done: all dependencies are in `[dependencies]`, with versions as npm writes them, and a program has one version of each
+NuGet package. A program depends on packages of git repositories, which `i lock` and `i fetch` put in `i.lock` and a
+shared cache, and which a build and the editor fetch when the cache lacks them.
+
+- `i add`, `i remove`, `i update`, `i list`, and `i why`, for NuGet packages too: `i add` takes these from the sources of
+  `nuget.config`.
+- The lock file of NuGet, `packages.lock.json`, which a build does not change.
+- A call of `@` in a package from elsewhere reads only the files of that package, so that what a build reads is what
+  the lock records.
 
 Packages come before more libraries, so that a new library need not be a part of the toolchain.
 

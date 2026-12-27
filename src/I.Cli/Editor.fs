@@ -484,6 +484,9 @@ let renamed (view: View) (at: Place) : Range * string =
             | Some(unit, _) when Project.isBundled unit.Parsed.Source.Path ->
                 let package = Project.packageOf unit.Module.Module
                 raise (Refused $"'{written}' is defined in the package '{package}', which comes with the toolchain.")
+            | Some(unit, _) when Project.isCached unit.Parsed.Source.Path ->
+                let package = Project.packageOf unit.Module.Module
+                raise (Refused $"'{written}' is defined in the package '{package}', which comes from a git repository.")
             | _ -> ()
         match rangeOf view o.Pos o.Text.Length with
         | Some range -> range, written

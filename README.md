@@ -28,6 +28,8 @@ main = () {
 - **C#, F#, HTML, and your own languages can be written inline**, after a divider line. A language is a function, and those that
   come with i are no exception. See [`examples/interop`](examples/interop) and [`examples/languages`](examples/languages).
 - **Files are modules.** A project is an `i.toml` file and a `src` directory.
+- **Packages** of NuGet, of git repositories, of directories, and of the toolchain stand in one table of `i.toml`, with
+  versions as npm writes them. A lock file records what is built. The [package manager](tools/pm) is written in i.
 - **Native executables.** `i publish` compiles a program with [Native AOT](src/I.Cli/README.md#native-executables)
   to one file of a few megabytes that runs without .NET.
 - **One spelling for names.** Values are `snake_case` and types are `PascalCase`. Names are respelled at the boundary
@@ -68,6 +70,7 @@ Run the tests with `dotnet test`. They include those of the packages, which `i t
 |---|---|
 | [`examples/`](examples) | projects to learn from, starting with [`tour`](examples/tour) |
 | [`pkgs/`](pkgs) | the packages that come with the toolchain, such as the standard library [`std`](pkgs/std) |
+| [`tools/pm`](tools/pm) | the package manager, the first large program that is written in i |
 | [`SPEC.md`](SPEC.md) | the specification |
 | [`DESIGN.md`](DESIGN.md) | why i is as it is, and what was decided against |
 | [`ROADMAP.md`](ROADMAP.md) | what exists, and what comes next |
@@ -79,7 +82,7 @@ Run the tests with `dotnet test`. They include those of the packages, which `i t
 
 - Values are boxed. i is meant to be fast enough, not the fastest.
 - A call of a function value, or of a function that can wait, costs more than a plain .NET call.
-- Dependencies between packages are directories on the same computer.
+- There is no registry of packages of i, and `i add`, which writes dependencies into `i.toml`, is not there yet.
 - A set with labels crosses to .NET only if its type has a name.
 
 ## License

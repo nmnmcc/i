@@ -53,6 +53,11 @@ let bundled (name: string) =
 let isBundled (path: string) =
     Path.GetFullPath(path).StartsWith(Path.GetFullPath(bundled "std" |> Path.GetDirectoryName |> string) + string Path.DirectorySeparatorChar, StringComparison.Ordinal)
 
+/// Whether a file is of a package of a git repository, which lies in the cache that all programs share. Nothing changes
+/// it there.
+let isCached (path: string) =
+    Path.GetFullPath(path).StartsWith(Lock.cache () + string Path.DirectorySeparatorChar, StringComparison.Ordinal)
+
 /// The directory of the package of a source, or that of the file if it is a whole program.
 let directoryOf (source: Source) : string =
     let above (path: string) = match Path.GetDirectoryName path with | null | "" -> path | directory -> directory

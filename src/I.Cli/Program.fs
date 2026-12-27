@@ -96,6 +96,14 @@ type private FmtArguments =
             | Paths _ -> "Files and directories to format; '-' formats standard input. The default is '.'."
             | Check -> "List the files that are not formatted, and change nothing."
 
+/// The commands of packages are those of the package manager, which reads their arguments itself. These only describe
+/// them.
+type private PackageArguments =
+    | [<MainCommand>] Given of argument: string list
+
+    interface IArgParserTemplate with
+        member this.Usage = "Arguments of the package manager."
+
 type private Arguments =
     | [<Unique>] Version
     | [<CliPrefix(CliPrefix.None)>] Run of ParseResults<SourceArguments>
@@ -106,6 +114,8 @@ type private Arguments =
     | [<CliPrefix(CliPrefix.None)>] Types of ParseResults<SourceArguments>
     | [<CliPrefix(CliPrefix.None)>] Fmt of ParseResults<FmtArguments>
     | [<CliPrefix(CliPrefix.None)>] Lsp
+    | [<CliPrefix(CliPrefix.None)>] Lock of ParseResults<PackageArguments>
+    | [<CliPrefix(CliPrefix.None)>] Fetch of ParseResults<PackageArguments>
 
     interface IArgParserTemplate with
         member this.Usage =
@@ -119,6 +129,8 @@ type private Arguments =
             | Types _ -> "Display the type of each top-level definition."
             | Fmt _ -> "Write source files in their one layout."
             | Lsp -> "Serve an editor with the Language Server Protocol."
+            | Lock _ -> "Choose versions for what i.toml asks, record them in i.lock, and fetch them."
+            | Fetch _ -> "Fetch the packages that i.lock records."
 
 type private TestRun =
     | Once
@@ -153,7 +165,9 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
     match arguments.GetSubCommand() with
     | Version
     | Lsp
-    | Fmt _ -> failwith "The command has no program to compile."
+    | Fmt _
+    | Lock _
+    | Fetch _ -> failwith "The command has no program to compile."
     | Run a -> sources Running a
     | Check a -> sources Checking a
     | Types a -> sources ShowingTypes a
@@ -289,9 +303,6 @@ let private publish (project: Project.Project) (intermediate: string) (output: s
 let private guarded (sources: Project.Source list ref) (keep: string -> unit) (body: unit -> int) : int =
     try body ()
     with
-    | Lock.NotFetched name ->
-        eprintfn "The package '%s' of i.lock is not in the cache. Run 'i fetch'." name
-        1
     | Compiler.Rejected faults ->
         let diagnostics = Compiler.render sources.Value faults
         eprintfn "%s" diagnostics
@@ -365,7 +376,7 @@ let private execute (invocation: Invocation) : int =
                 | Checking -> true
                 | Compiling(tests, _, _) -> tests
                 | _ -> false
-            let project = Project.load tests directory
+            let project = Packages.load tests directory
             sources.Value <- project.Sources
             match invocation.Command with
             | Compiling(_, path, outputDirectory) ->
@@ -398,7 +409,7 @@ let private execute (invocation: Invocation) : int =
                           let build = if kind = Native then "native" else (string invocation.Configuration).ToLowerInvariant()
                           yield $"--results={Build.results build}" ]
                 let load () =
-                    let project = Project.load true directory
+                    let project = Packages.load true directory
                     sources.Value <- project.Sources
                     { project with References = project.References @ List.map Path.GetFullPath invocation.References }
                 match kind with
@@ -436,6 +447,8 @@ let main argv =
     try
         // Without arguments, display the help.
         let argv = if argv.Length = 0 then [| "--help" |] else argv
+        if List.contains argv[0] Packages.commands then Packages.run argv
+        else
         // What follows '--' belongs to the program that runs.
         let argv, given =
             match Array.tryFindIndex ((=) "--") argv with

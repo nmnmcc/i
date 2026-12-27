@@ -263,7 +263,7 @@ let ``Line endings and a byte order mark are normalized`` () =
 /// The source files of the repository, which are all formatted.
 let files =
     TheoryData<string>(
-        [| for directory in [ "pkgs"; "examples"; "tests/run" ] do
+        [| for directory in [ "pkgs"; "tools"; "examples"; "tests/run" ] do
                let found = Directory.GetFiles(Support.pathOf directory, "*.i", SearchOption.AllDirectories)
                for path in Array.sort found do
                    yield Path.GetRelativePath(Support.pathOf ".", path) |])

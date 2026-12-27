@@ -30,6 +30,7 @@
     <Compile Include="Build.fs" />
     <Compile Include="Watch.fs" />
     <Compile Include="Publish.fs" />
+    <Compile Include="Packages.fs" />
     <Compile Include="Workspace.fs" />
     <Compile Include="Editor.fs" />
     <Compile Include="Completion.fs" />
@@ -53,4 +54,27 @@
     <ProjectReference Include="../I.Compiler/I.Compiler.fsproj" />
     <ProjectReference Include="../I.Languages/I.Languages.fsproj" />
   </ItemGroup>
+  <!-- The package manager is a program of i, which the compiler that was just built compiles. It goes to 'pm' beside the
+       command line, which runs it for the commands of packages. -->
+  <PropertyGroup>
+    <PackageManagerOutput>$(MSBuildProjectDirectory)/obj/pm/$(Configuration)/</PackageManagerOutput>
+    <PackageManagerHost>$(DOTNET_HOST_PATH)</PackageManagerHost>
+    <PackageManagerHost Condition="'$(PackageManagerHost)' == ''">dotnet</PackageManagerHost>
+  </PropertyGroup>
+  <Target Name="BuildPackageManager" AfterTargets="Build">
+    <!-- The nested build does not use the build server of the one around it, which is busy with that one. -->
+    <Exec Command="&quot;$(PackageManagerHost)&quot; &quot;$(TargetPath)&quot; build &quot;$(MSBuildProjectDirectory)/../../tools/pm&quot; --release -o &quot;$(PackageManagerOutput)&quot;"
+          EnvironmentVariables="DOTNET_CLI_USE_MSBUILD_SERVER=0;MSBUILDDISABLENODEREUSE=1" />
+    <ItemGroup>
+      <_PackageManagerFile Include="$(PackageManagerOutput)**/*" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_PackageManagerFile)" DestinationFiles="@(_PackageManagerFile->'$(OutDir)pm/%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
+  </Target>
+  <!-- 'dotnet publish' and 'dotnet pack' take it too. -->
+  <Target Name="PublishPackageManager" AfterTargets="ComputeResolvedFilesToPublishList">
+    <ItemGroup>
+      <_PublishedPackageManagerFile Include="$(PackageManagerOutput)**/*" />
+      <ResolvedFileToPublish Include="@(_PublishedPackageManagerFile)" RelativePath="pm/%(RecursiveDir)%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

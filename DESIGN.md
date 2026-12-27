@@ -198,8 +198,8 @@ report.
 
 ## Packages from elsewhere
 
-The package manager, which is being built (see the [roadmap](ROADMAP.md#next)), takes its ideas from those of npm, Go,
-and Nix.
+The [package manager](tools/pm) takes its ideas from those of npm, Go, and Nix. The [roadmap](ROADMAP.md#next) says
+what of it is not there yet.
 
 **All dependencies are in one table**, `[dependencies]`, and each says where it comes from: a version is a NuGet
 package, which needs nothing more, as the registry of npm does not; `git`, `path`, `toolchain`, and `assembly` name
@@ -240,9 +240,9 @@ cannot hold, are refused, so that a package unpacks everywhere, as the modules o
 
 **Building runs the code of dependencies, so a dependency is trusted like the program.** Calls of `@` and foreign
 regions that are marked `pure` run while a program compiles, and a NuGet package can add targets that MSBuild runs, as
-build scripts do in Cargo. What runs is what `i.lock` records, no package runs a script when it is installed, and a
-call of `@` in a package from elsewhere reads only the files of that package. Decided against: approving each
-dependency that runs code while it compiles, as npm does for install scripts, which a NuGet package could get around.
+build scripts do in Cargo. What runs is what `i.lock` records, and no package runs a script when it is installed.
+Decided against: approving each dependency that runs code while it compiles, as npm does for install scripts, which a
+NuGet package could get around.
 
 **NuGet restores NuGet packages.** `i add` takes them from the sources of `nuget.config`, and their lock file is that of
 NuGet, `packages.lock.json`. A program has one version of each, so the range that MSBuild receives is the one that all
