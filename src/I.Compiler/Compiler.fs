@@ -193,6 +193,10 @@ let private namesOfRegion
               else [ "#" + written; written ] |> List.map name |> List.filter _.IsGlobal
           for written, line, column in service.Types(region, typesOf >> List.isEmpty >> not) do
               for symbol in typesOf written do yield occurrence line column written symbol false
+          let references = Interop.referencePaths () @ Languages.TypesOf region
+          for written, kind, line, column in service.Fields(region, Languages.ImportsOf region, references) do
+              for symbol in typesOf kind do
+                  yield occurrence line column written (Index.Label(symbol, Names.fromDotNet written)) false
           for line, text in Array.indexed lines do
               for call in callsImports.Matches text do
                   let written = call.Groups[1]
@@ -384,7 +388,7 @@ let private compileForeign
         if same.Length > 1 then
             let written = String.Join(" and ", [ for i, _ in same -> $"'{i.Name}'" ])
             fail "6.4" pos $"{written} have the same .NET name, '{spelled}'."
-    Languages.Record(region, List.map fst imports)
+    Languages.Record(region, List.map fst imports, structs)
     let frameworks = language.Frameworks region
     for framework in frameworks do
         if framework <> Languages.AspNet then

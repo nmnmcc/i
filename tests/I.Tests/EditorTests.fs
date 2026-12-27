@@ -220,6 +220,19 @@ let ``A new name of a type replaces the name of its class in regions`` () =
     equal expected (after "[Need] Clock" "[Need] Clo¦ck" "Watch")
 
 [<Fact>]
+let ``A new name of a label replaces the name of its field in regions`` () =
+    let source =
+        "#Pair = (left_part = Int, right = Int)\n\n--- csharp pure\npublic static long Left(Pair pair) => pair.LeftPart;\n"
+        + "public static bool Positive(Pair pair) => pair is { LeftPart: > 0 } && (pair with { LeftPart = 0 }).Right > 0;\n"
+        + "--- fsharp pure\nlet both (pair: Pair) = pair.LeftPart + pair.Right\n"
+        + "--- i\nmain = () {\n\tpair = #Pair(left_part = 1, right = 2)\n\tprint(show((left(pair), positive(pair), both(pair))))\n}\n"
+    let renamed (marked: string) (name: string) =
+        List.exactlyOne (afterRename [ "a.i", source.Replace(marked.Replace("¦", ""), marked) ] name)
+    let expected = source.Replace("left_part", "first_part").Replace("LeftPart", "FirstPart")
+    equal expected (renamed "left¦_part = Int" "first_part")
+    equal expected (renamed "=> pair.Left¦Part" "FirstPart")
+
+[<Fact>]
 let ``A region leads to the unions of i and to their cases`` () =
     let source =
         "#Circle = (radius = Float)\n#Square = (side = Float)\n\n// A shape.\nShape = #Circle | #Square\n\n--- csharp pure\n"

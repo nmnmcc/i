@@ -119,6 +119,9 @@ type ILanguageService =
     /// The names in a region that stand for types of i, with their places. 'isType' tells whether i has a type with a name. A
     /// name after a '.' is not one of i, and neither is one that the region opens.
     abstract Types: region: Region * isType: (string -> bool) -> (string * int * int) list
+    /// The fields of types of i that a region reads or sets: each as it is written there, with the name of its type in .NET
+    /// and its place.
+    abstract Fields: region: Region * imports: ImportedFunction list * references: string list -> (string * string * int * int) list
     abstract Complete: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> Completion list
     abstract Hover: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> string option
     abstract Definition: region: Region * imports: ImportedFunction list * references: string list * line: int * column: int -> Target option
@@ -132,6 +135,7 @@ type Languages private () =
     static let images = Dictionary<string, byte[]>()
     static let loaded = Dictionary<string, Assembly>()
     static let imported = Dictionary<struct (string * int), ImportedFunction list>()
+    static let typed = Dictionary<struct (string * int), string list>()
     static let required = Dictionary<string, string list>()
     static let compilers = Dictionary<struct (string * string), ILanguage>()
 
@@ -168,8 +172,10 @@ type Languages private () =
     static member Register(language: ILanguage) =
         lock languages (fun () -> languages[language.Name] <- language)
 
-    static member internal Record(region: Region, imports: ImportedFunction list) =
-        lock imported (fun () -> imported[struct (region.Path, region.Line)] <- imports)
+    static member internal Record(region: Region, imports: ImportedFunction list, types: string list) =
+        lock imported (fun () ->
+            imported[struct (region.Path, region.Line)] <- imports
+            typed[struct (region.Path, region.Line)] <- types)
 
     /// Takes note that a language of a file passes its text to a compiler, for the editor.
     static member internal Learn(region: Region, language: ILanguage) =
@@ -183,6 +189,13 @@ type Languages private () =
             | _ -> None)
 
     /// The imports of a region when its program was last compiled.
+    /// The assemblies of the types of i that a region uses, as of the last time that it was compiled.
+    static member TypesOf(region: Region) : string list =
+        lock imported (fun () ->
+            match typed.TryGetValue(struct (region.Path, region.Line)) with
+            | true, types -> types
+            | _ -> [])
+
     static member ImportsOf(region: Region) : ImportedFunction list =
         lock imported (fun () ->
             match imported.TryGetValue(struct (region.Path, region.Line)) with

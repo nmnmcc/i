@@ -258,6 +258,26 @@ type CSharp() =
                       | index -> yield name.Identifier.Text, region.Line + index, at.Character + 1
                   | _ -> () ]
 
+        member _.Fields(region, imports, references) =
+            Host.fields region imports references (fun () ->
+                let text, placed = CSharpSource.generate false region imports "Region"
+                let tree = CSharpSyntaxTree.ParseText(text, CSharpParseOptions.Default.WithFeatures [ KeyValuePair("runtime-async", "on") ])
+                let metadata =
+                    [ for path in Host.references references (Host.frameworks region) -> MetadataReference.CreateFromFile path :> MetadataReference ]
+                let options = CSharpCompilationOptions OutputKind.DynamicallyLinkedLibrary
+                let model = CSharpCompilation.Create("fields", [ tree ], metadata, options).GetSemanticModel(tree, false)
+                [ for node in tree.GetRoot().DescendantNodes() do
+                      match node with
+                      | :? SimpleNameSyntax as name ->
+                          match model.GetSymbolInfo(name).Symbol with
+                          | :? IFieldSymbol as field when field.ContainingAssembly.Name.StartsWith("i.types.", StringComparison.Ordinal) ->
+                              let at = name.Identifier.GetLocation().GetLineSpan().StartLinePosition
+                              match Array.IndexOf(placed, at.Line) with
+                              | -1 -> ()
+                              | index -> yield name.Identifier.Text, field.ContainingType.Name, region.Line + index, at.Character + 1
+                          | _ -> ()
+                      | _ -> () ])
+
         member this.Complete(region, imports, references, line, column) =
             this.Edit(region, imports, references, line, column, fun document position ->
                 let service = nonNull (CompletionService.GetService document)

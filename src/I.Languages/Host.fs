@@ -4,8 +4,11 @@
 module internal I.Languages.Host
 
 open System
+open System.Collections.Concurrent
 open System.IO
 open System.Reflection
+open System.Reflection.Metadata
+open System.Reflection.PortableExecutable
 open System.Security.Cryptography
 open System.Text
 open I.Compiler
@@ -53,6 +56,41 @@ let identifier (region: Region) (imports: ImportedFunction list) (program: strin
         @ referenced
     let bytes = SHA256.HashData(Encoding.UTF8.GetBytes(String.Join("\000", parts)))
     Convert.ToHexString(bytes, 0, 12)
+
+/// The fields of each assembly of types of i, by its path.
+let private fieldsByAssembly = ConcurrentDictionary<string, string list>()
+
+/// The names of the fields of the types of i that are among the references.
+let private typeFields (references: string list) : Set<string> =
+    set
+        [ for path in references do
+              if (string (Path.GetFileName path)).StartsWith("i.types.", StringComparison.Ordinal) then
+                  yield!
+                      fieldsByAssembly.GetOrAdd(
+                          path,
+                          fun (path: string) ->
+                              use stream = File.OpenRead path
+                              use reader = new PEReader(stream)
+                              let metadata = reader.GetMetadataReader()
+                              [ for handle in metadata.FieldDefinitions -> metadata.GetString((metadata.GetFieldDefinition handle).Name) ]
+                      ) ]
+
+let private identifiers = Text.RegularExpressions.Regex(@"[\p{L}_][\p{L}\p{Nd}_]*")
+
+/// What was found in regions, by what decides it, so that an editor does not look twice.
+let private found = ConcurrentDictionary<string, (string * string * int * int) list>()
+
+/// The fields of types of i that a region mentions, which 'find' tells from what the compiler of its language knows. It is
+/// only asked if the region has the name of such a field.
+let fields
+    (region: Region)
+    (imports: ImportedFunction list)
+    (references: string list)
+    (find: unit -> (string * string * int * int) list)
+    : (string * string * int * int) list =
+    let names = typeFields references
+    if names.IsEmpty || not (identifiers.Matches region.Text |> Seq.exists (fun m -> names.Contains m.Value)) then []
+    else found.GetOrAdd(identifier region imports references, fun _ -> find ())
 
 /// Compiled regions are kept, so that a region is compiled once. 'I_CACHE' names the directory.
 let private cache =

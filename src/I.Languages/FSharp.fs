@@ -9,6 +9,7 @@ open System.Text
 open FSharp.Compiler.CodeAnalysis
 open FSharp.Compiler.Diagnostics
 open FSharp.Compiler.EditorServices
+open FSharp.Compiler.Symbols
 open FSharp.Compiler.Syntax
 open FSharp.Compiler.Text
 open FSharp.Compiler.Tokenization
@@ -242,6 +243,23 @@ type FSharp() =
                                           yield name.idText, region.Line + at.StartLine - before - 1, at.StartColumn + 1
                           | _ -> ()
               | _ -> () ]
+
+        member this.Fields(region, imports, references) =
+            Host.fields region imports references (fun () ->
+                let _, before = FSharpSource.generate false region imports "Region"
+                this.Edit(region, imports, references, region.Line, fun _ checked' _ _ ->
+                    [ for found in checked'.GetAllUsesOfAllSymbolsInFile() do
+                          match found.Symbol with
+                          | :? FSharpField as field when field.Assembly.SimpleName.StartsWith("i.types.", StringComparison.Ordinal) ->
+                              let at = found.Range
+                              match field.DeclaringEntity with
+                              | Some entity when at.StartLine > before ->
+                                  // The range of a qualified name ends with the name.
+                                  let column = at.EndColumn - field.DisplayNameCore.Length + 1
+                                  yield field.DisplayNameCore, entity.DisplayNameCore, region.Line + at.EndLine - before - 1, column
+                              | _ -> ()
+                          | _ -> () ])
+                |> Option.defaultValue [])
 
         member this.Complete(region, imports, references, line, column) =
             this.Edit(region, imports, references, line, fun parsed checked' line text ->

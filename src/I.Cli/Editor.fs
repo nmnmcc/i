@@ -323,7 +323,7 @@ let internal isDotNet (view: View) (at: Place) : bool =
 
 let internal served (view: View) (at: Place) (ask: ILanguageService -> Region -> ImportedFunction list -> string list -> 'a) : 'a option =
     match regionAt view at with
-    | Some(region, Some service) -> Some(ask service region (Languages.ImportsOf region) (Interop.referencePaths ()))
+    | Some(region, Some service) -> Some(ask service region (Languages.ImportsOf region) (Interop.referencePaths () @ Languages.TypesOf region))
     | _ -> None
 
 // ---- hover, definition, references ----
@@ -542,7 +542,8 @@ let rename (workspace: Workspace) (path: string) (at: Place) (name: string) : Ed
             /// The name as i writes it. A region writes 'HttpGet' for 'http_get', and 'Clock' for '#Clock'.
             let written =
                 match o.Symbol with
-                | Symbol.Global(_, name) when inRegions -> name
+                | Symbol.Global(_, name)
+                | Symbol.Label(_, name) when inRegions -> name
                 | _ -> o.Text.TrimStart '_'
             let name = if Ast.isNominal written && not (Ast.isNominal name) then "#" + name else name
             let own = if isDotNet view at && not (isType written) then Names.fromDotNet name else name
