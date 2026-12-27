@@ -24,7 +24,12 @@
 (
 	lock,
 	fetch,
+	relock,
 	project,
+	directory_of,
+	manifest_in,
+	read_lock,
+	cache,
 )
 
 // What a program asks of git repositories: what its manifest and the manifests of the packages that it reaches by path
@@ -50,12 +55,22 @@ lock = (given : String) <- (
 	_       : #Fail[#Refused],
 ) -> () {
 	directory = directory_of(given)
-	asked = project(directory) <- (disk)
-	file = paths.join(directory, "i.lock")
-	previous = read_lock(file) <- (disk)
-	chosen = repositories.live(cache() <- (host), previous, () {
-		resolution.resolve(asked.requirements, previous, asked.overrides, asked.replaced)
+	previous = read_lock(paths.join(directory, "i.lock")) <- (disk)
+	repositories.live(cache() <- (host), previous, () {
+		relock(directory, previous, previous) <- (disk, screen)
 	}) <- (runner, disk, numbers, screen, foreign)
+}
+
+// Chooses the versions for what the program in 'directory' asks, keeping those of 'previous' where it can, records them,
+// and says what changed from 'before'.
+relock = (directory : String, previous : Array[locks.#Locked], before : Array[locks.#Locked]) <- (
+	_      : #Repositories,
+	disk   : #Files,
+	screen : #Console,
+	_      : #Fail[#Refused],
+) -> () {
+	asked = project(directory) <- (disk)
+	chosen = resolution.resolve(asked.requirements, previous, asked.overrides, asked.replaced)
 	entries = arrays.map(chosen, (package : resolution.#Chosen) -> locks.#Locked {
 		locks.#Locked(
 			name      = package.name,
@@ -66,8 +81,8 @@ lock = (given : String) <- (
 			hash      = package.hash,
 		)
 	})
-	report(previous, entries) <- (screen)
-	refusals.of_files(() { record(file, entries) <- (disk) })
+	report(before, entries) <- (screen)
+	refusals.of_files(() { record(paths.join(directory, "i.lock"), entries) <- (disk) })
 }
 
 // Writes the lock, unless it says the same already, and removes it where there is nothing to record.
@@ -127,7 +142,7 @@ report = (before : Array[locks.#Locked], after : Array[locks.#Locked]) <- (scree
 	})
 	arrays.each(before, (entry : locks.#Locked) {
 		kept = arrays.exists(after, (other : locks.#Locked) -> Bool { other.name == entry.name })
-		@if(kept, (), screen.write_error("Removed " <> entry.name <> "\n"))
+		@if(kept, (), screen.write_error("Removed " <> entry.name <> " from i.lock\n"))
 	})
 }
 

@@ -5,13 +5,37 @@ commands of packages, and the build of the toolchain compiles it with the compil
 [`DESIGN.md`](../../DESIGN.md#packages-from-elsewhere) says why it works as it does.
 
 ```console
-$ i lock     # choose versions for what i.toml asks, record them in i.lock, and fetch them
-$ i fetch    # fetch what i.lock records, such as before a build without a network
+$ i add Newtonsoft.Json                     # a NuGet package, from the sources of nuget.config
+$ i add github.com/someone/i-colors@~1.2    # a package of a git repository
+$ i add ../shapes                           # a package in a directory
+$ i add postgresql                          # a package of the toolchain
+$ i remove colors                           # take a dependency out of i.toml
+$ i update                                  # the newest versions that i.toml allows
+$ i lock                                    # choose versions, record them in i.lock, and fetch them
+$ i fetch                                   # fetch what i.lock records, such as before a build without a network
 ```
 
-A build, `i check`, `i test`, and the editor fetch what the lock records and the cache lacks. They never change
-`i.toml` or `i.lock`: where the manifest asks for something that the lock does not have, they say to run `i lock`. It
-needs `git` on the path, with your settings for SSH keys and credentials; it never asks for a password.
+`add`, `remove`, and `update` work on the project in the current directory, or that of `--project`, and lock it. Where
+it cannot be locked, `i.toml` stays as it was, and the message says why. A build, `i check`, `i test`, and the editor
+fetch what the lock records and the cache lacks. They never change `i.toml` or `i.lock`: where the manifest asks for
+something that the lock does not have, they say to run `i lock`. git needs your settings for SSH keys and credentials;
+it never asks for a password.
+
+## What `i add` writes
+
+| Given | Written to `[dependencies]` |
+|---|---|
+| `Newtonsoft.Json`, or `nuget:Name` | `"Newtonsoft.Json" = "^13.0.3"`, its newest release |
+| `Name@~1` | the range, from the newest version that it takes: `">=1.5.0 <2.0.0"` |
+| `host/path`, `https://...`, or `git@host:path` | `{ git = "...", version = "^1.2.0" }`, its newest release |
+| `url@range` | `{ git = "...", version = "range" }` |
+| `url@commit`, or a repository without a release | `{ git = "...", commit = "..." }` |
+| `./path` or `../path` | `{ path = "..." }` |
+| `jose`, `mysql`, `otel`, or `postgresql` | `{ toolchain = true }` |
+
+The name of a dependency of a repository or a directory is that of its `i.toml`; `--directory` names a package in a
+directory of a repository. NuGet takes the oldest version that a range takes, so `i add` and `i update` start the
+ranges of NuGet packages at the newest version. The packages of repositories get their newest versions in the lock.
 
 ## Dependencies from git repositories
 
@@ -49,6 +73,10 @@ path, and every project shares it.
 |---|---|
 | [`main`](src/main.i) | the commands: procedures of `std/rpc`, from which `std/rpc/cli` makes the command line |
 | [`commands/locking`](src/commands/locking.i) | `lock` and `fetch`, and what a program asks of repositories |
+| [`commands/editing`](src/commands/editing.i) | `add`, `remove`, and `update` |
+| [`specs`](src/specs.i) | what `i add` takes |
+| [`edits`](src/edits.i) | changes of `i.toml` that keep its comments and layout |
+| [`nuget`](src/nuget.i) | versions of NuGet packages, from `dotnet package search`; a service |
 | [`resolution`](src/resolution.i) | which version of each package a build takes |
 | [`repositories`](src/repositories.i) | releases and files of git repositories, and the cache; a service |
 | [`manifests`](src/manifests.i) | the parts of `i.toml` that the package manager needs |

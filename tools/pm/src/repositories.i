@@ -52,6 +52,8 @@
 	releases = (url : String, directory : String) <- (#Fail[#Refused]) -> Array[(versions.#Version, String)],
 	// The package in a directory of a repository at a commit, which the cache then keeps.
 	package = (url : String, directory : String, commit : String) <- (#Fail[#Refused]) -> #Package | #Unusable,
+	// The latest commit of the default branch of a repository.
+	head = (url : String) <- (#Fail[#Refused]) -> String,
 )
 
 --- csharp
@@ -100,6 +102,9 @@ live = [A, N](cache : String, locked : Array[locks.#Locked], body : () <- (..N, 
 				releases = (url : String, directory : String) <- (_ : #Fail[#Refused]) -> Array[(versions.#Version, String)] {
 					releases_of(tags(url), directory)
 				},
+				head = (url : String) <- (_ : #Fail[#Refused]) -> String {
+					head_of(url, git(arrays.of("ls-remote", "--", url, "HEAD"), no_repository()) <- (runner))
+				},
 				package = (url : String, directory : String, commit : String) <- (_ : #Fail[#Refused]) -> #Package | #Unusable {
 					key = url <> "\n" <> directory <> "\n" <> commit
 					maps.get(read(), key)
@@ -134,6 +139,14 @@ tags_of = (output : String) -> #Map[String, String] {
 	})
 }
 
+// The commit of 'HEAD', from the output of 'git ls-remote'.
+head_of = (url : String, output : String) <- (_ : #Fail[#Refused]) -> String {
+	line = options.default_value(arrays.first(strings.lines(output)), "")
+	strings.index_of(line, "\t")
+	|> (#Some(end)) { strings.take(line, end) }
+	 & (#None()) { refusals.refuse(url <> " has no commit on its default branch.") }
+}
+
 // The releases that the tags of a repository name: 'v1.2.3' for the package at its root, and 'directory/v1.2.3' for one
 // in a directory.
 releases_of = (tags : #Map[String, String], directory : String) -> Array[(versions.#Version, String)] {
@@ -142,7 +155,8 @@ releases_of = (tags : #Map[String, String], directory : String) -> Array[(versio
 		strings.starts_with(tag.0, prefix)
 		|> (#True()) {
 			versions.version(strings.skip(tag.0, strings.length(prefix)))
-			|> (#Some(found)) { arrays.of((found, tag.1)) }
+			// A release has a semantic version, which has no fourth number.
+			|> (#Some(found)) { @if(options.is_none(found.revision), arrays.of((found, tag.1)), arrays.of()) }
 			 & (#None()) { arrays.of() }
 		}
 		 & (#False()) { arrays.of() }

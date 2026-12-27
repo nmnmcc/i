@@ -13,6 +13,7 @@
 (
 	ranges_take_what_npm_takes,
 	versions_are_in_the_order_of_semantic_versioning,
+	a_range_is_raised_to_the_newest_version_and_keeps_its_end,
 )
 
 contents = (path : String) <- (disk : #Files) -> String { disk.read(path) }
@@ -66,4 +67,23 @@ versions_are_in_the_order_of_semantic_versioning = () {
 	testing.equal(arrays.distinct(orders), arrays.of(-1))
 	testing.equal(versions.version("1.2.0+build.5") |> options.map((found : versions.#Version) { found.text }), #Some("1.2.0"))
 	testing.equal(versions.version("v1.2.0"), #None())
+}
+
+a_range_is_raised_to_the_newest_version_and_keeps_its_end = () {
+	raised = (written : String, newest : String) -> String {
+		versions.version(newest)
+		|> (#Some(found)) { versions.raised(written, found) }
+		 & (#None()) { "not a version" }
+	}
+	testing.equal(raised("^1.2.0", "1.5.0"), "^1.5.0")
+	testing.equal(raised("~1.2", "1.2.7"), "~1.2.7")
+	testing.equal(raised("^0.2.1", "0.2.5"), "^0.2.5")
+	testing.equal(raised("~1", "1.5.0"), ">=1.5.0 <2.0.0")
+	testing.equal(raised("1.x", "1.5.0"), ">=1.5.0 <2.0.0")
+	testing.equal(raised(">=1.2.0", "3.0.0"), ">=3.0.0")
+	testing.equal(raised("^1.0.0 <1.5.0", "1.4.0"), ">=1.4.0 <1.5.0")
+	testing.equal(raised("<=2.0.0", "2.0.0"), ">=2.0.0 <=2.0.0")
+	testing.equal(raised("^1.0.0 || ^2.0.0", "2.1.0"), "^1.0.0 || ^2.0.0")
+	testing.equal(raised("1.2.3", "1.2.3"), "1.2.3")
+	testing.equal(raised("^13.0.3", "13.0.3"), "^13.0.3")
 }

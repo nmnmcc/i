@@ -228,6 +228,11 @@ records as long as it is in the ranges, and its commit even where the tag has mo
 never changes `i.toml` or `i.lock`: it downloads what the lock records, and says to run `i lock` when the manifest asks
 for something else.
 
+**`i add` writes what npm would, and a change that cannot be locked changes nothing.** A package without a version gets
+`^` and its newest release, and a repository without releases its latest commit. NuGet takes the oldest version that a
+range takes, so for NuGet `i add` and `i update` start a range at the newest version in it, without moving its end.
+`i update` leaves the ranges of git repositories alone, because the lock records their versions.
+
 **The lock file names each commit and the hash of its files.** A tag can be moved, so the commit and the hash say what
 is built, and a download whose hash differs is refused. Only the lock of the program counts. There is no checksum
 database, such as that of Go, so the first download is trusted.

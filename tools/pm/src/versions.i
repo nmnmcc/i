@@ -18,11 +18,12 @@
 	range,
 	matches,
 	order,
+	raised,
 )
 
-// A version such as 1.2.0 or 1.2.0-rc.1. 'pre' has the parts of a pre-release, and 'text' is the version without the
-// metadata of a build, which does not count.
-#Version = (major = Int, minor = Int, patch = Int, pre = Array[String], text = String)
+// A version such as 1.2.0 or 1.2.0-rc.1, or one of NuGet with a fourth number, such as 1.0.118.5. 'pre' has the parts
+// of a pre-release, and 'text' is the version without the metadata of a build, which does not count.
+#Version = (major = Int, minor = Int, patch = Int, revision = Option[Int], pre = Array[String], text = String)
 
 #Bound = (version = #Version, inclusive = Bool)
 
@@ -34,19 +35,22 @@
 
 // The version that a text writes.
 version = (text : String) -> Option[#Version] {
-	regex.find(text, "^(\\d+)\\.(\\d+)\\.(\\d+)(-([0-9A-Za-z.-]+))?(\\+[0-9A-Za-z.-]+)?$")
+	regex.find(text, "^(\\d+)\\.(\\d+)\\.(\\d+)(\\.(\\d+))?(-([0-9A-Za-z.-]+))?(\\+[0-9A-Za-z.-]+)?$")
 	|> (#None()) { #None() }
 	 & (#Some(found)) {
 		(strings.parse_int(group(found, 0)), strings.parse_int(group(found, 1)), strings.parse_int(group(found, 2)))
 		|> ((#Some(major), #Some(minor), #Some(patch))) {
-			pre = group(found, 4)
-			written = group(found, 0) <> "." <> group(found, 1) <> "." <> group(found, 2)
+			revision = group(found, 4)
+			pre = group(found, 6)
+			numbers = group(found, 0) <> "." <> group(found, 1) <> "." <> group(found, 2)
+			written = @if(revision == "", numbers, numbers <> "." <> revision)
 			#Some(#Version(
-				major = major,
-				minor = minor,
-				patch = patch,
-				pre   = @if(pre == "", arrays.of(), strings.split(pre, ".")),
-				text  = @if(pre == "", written, written <> "-" <> pre),
+				major    = major,
+				minor    = minor,
+				patch    = patch,
+				revision = number(revision),
+				pre      = @if(pre == "", arrays.of(), strings.split(pre, ".")),
+				text     = @if(pre == "", written, written <> "-" <> pre),
 			))
 		}
 		 & (_) { #None() }
@@ -62,6 +66,7 @@ order = (left : #Version, right : #Version) -> Int {
 		compare(left.major, right.major),
 		compare(left.minor, right.minor),
 		compare(left.patch, right.patch),
+		compare(options.default_value(left.revision, 0), options.default_value(right.revision, 0)),
 		compare_pre(left.pre, right.pre),
 	))
 }
@@ -128,7 +133,7 @@ interval_of = (set : String) -> Option[#Interval] {
 comparator = (token : String) -> Option[#Interval] {
 	part = "(\\*|x|X|\\d+)"
 	pattern = "^(\\^|~|>=|<=|>|<|=)?v?" <> part <> "(\\." <> part <> "(\\." <> part
-		<> "(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?)?)?$"
+		<> "(\\.\\d+)?(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?)?)?$"
 	regex.find(token, pattern)
 	|> (#None()) { #None() }
 	 & (#Some(found)) {
@@ -136,7 +141,7 @@ comparator = (token : String) -> Option[#Interval] {
 		major = part_of(group(found, 1))
 		minor = @if(options.is_none(major), #None(), part_of(group(found, 3)))
 		patch = @if(options.is_none(minor), #None(), part_of(group(found, 5)))
-		suffix = group(found, 6) <> group(found, 7)
+		suffix = group(found, 7) <> group(found, 8)
 		// Only a whole version has a pre-release or a build.
 		options.is_none(patch) && suffix != ""
 		|> (#True()) { #None() }
@@ -156,11 +161,12 @@ part_of = (text : String) -> Option[Int] { number(text) }
 
 made = (major : Int, minor : Int, patch : Int) -> #Version {
 	#Version(
-		major = major,
-		minor = minor,
-		patch = patch,
-		pre   = arrays.of(),
-		text  = show(major) <> "." <> show(minor) <> "." <> show(patch),
+		major    = major,
+		minor    = minor,
+		patch    = patch,
+		revision = #None(),
+		pre      = arrays.of(),
+		text     = show(major) <> "." <> show(minor) <> "." <> show(patch),
 	)
 }
 
@@ -283,4 +289,47 @@ matches = (given : #Range, found : #Version) -> Bool {
 		})
 		after && before && named
 	})
+}
+
+// The range that starts at 'newest', which 'written' takes, and takes nothing newer than 'written' does. NuGet takes the
+// oldest version of a range, so this is how a manifest asks it for 'newest'. A range that already starts there, and one
+// with '||', stays as it is.
+raised = (written : String, newest : #Version) -> String {
+	given = options.map(range(written), (found : #Range) { found.intervals })
+	given
+	|> (#Some(intervals)) {
+		@if(arrays.length(intervals) == 1, starting_at(written, arrays.at(intervals, 0), newest), written)
+	}
+	 & (#None()) { written }
+}
+
+starting_at = (written : String, interval : #Interval, newest : #Version) -> String {
+	there = interval.lower
+		|> (#Some(bound)) { bound.inclusive && order(bound.version, newest) == 0 }
+		 & (#None()) { #False() }
+	@if(there, written, {
+		// '^1.2.0' becomes '^1.5.0', where that ends where the range ends.
+		trimmed = strings.trim(written)
+		operator = @if(strings.starts_with(trimmed, "^"), "^", @if(strings.starts_with(trimmed, "~"), "~", ""))
+		short = operator <> newest.text
+		kept = operator != "" && same_end(range(short), interval.upper)
+		@if(
+			kept,
+			short,
+			interval.upper
+			|> (#None()) { ">=" <> newest.text }
+			 & (#Some(bound)) { ">=" <> newest.text <> @if(bound.inclusive, " <=", " <") <> bound.version.text },
+		)
+	})
+}
+
+same_end = (other : Option[#Range], end : Option[#Bound]) -> Bool {
+	options.map(other, (found : #Range) { arrays.at(found.intervals, 0).upper })
+	|> (#Some(upper)) {
+		(upper, end)
+		|> ((#None(), #None())) { #True() }
+		 & ((#Some(a), #Some(b))) { a.inclusive == b.inclusive && order(a.version, b.version) == 0 }
+		 & (_) { #False() }
+	}
+	 & (#None()) { #False() }
 }

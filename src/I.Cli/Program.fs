@@ -116,6 +116,9 @@ type private Arguments =
     | [<CliPrefix(CliPrefix.None)>] Lsp
     | [<CliPrefix(CliPrefix.None)>] Lock of ParseResults<PackageArguments>
     | [<CliPrefix(CliPrefix.None)>] Fetch of ParseResults<PackageArguments>
+    | [<CliPrefix(CliPrefix.None)>] Add of ParseResults<PackageArguments>
+    | [<CliPrefix(CliPrefix.None)>] Remove of ParseResults<PackageArguments>
+    | [<CliPrefix(CliPrefix.None)>] Update of ParseResults<PackageArguments>
 
     interface IArgParserTemplate with
         member this.Usage =
@@ -131,6 +134,9 @@ type private Arguments =
             | Lsp -> "Serve an editor with the Language Server Protocol."
             | Lock _ -> "Choose versions for what i.toml asks, record them in i.lock, and fetch them."
             | Fetch _ -> "Fetch the packages that i.lock records."
+            | Add _ -> "Add dependencies to i.toml, and lock."
+            | Remove _ -> "Take dependencies out of i.toml, and lock."
+            | Update _ -> "Take the newest versions that i.toml allows."
 
 type private TestRun =
     | Once
@@ -167,7 +173,10 @@ let private invocation (arguments: ParseResults<Arguments>) : Invocation =
     | Lsp
     | Fmt _
     | Lock _
-    | Fetch _ -> failwith "The command has no program to compile."
+    | Fetch _
+    | Add _
+    | Remove _
+    | Update _ -> failwith "The command has no program to compile."
     | Run a -> sources Running a
     | Check a -> sources Checking a
     | Types a -> sources ShowingTypes a

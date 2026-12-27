@@ -63,6 +63,7 @@ having = [A, N](releases : Array[#Release], body : () <- (..N, #Repositories) ->
 				 & (#None()) { arrays.of() }
 			})
 		},
+		head = (url : String) -> String { panic("resolution_test: the resolver does not ask for the head of " <> url <> ".") },
 		package = (_url : String, _directory : String, commit : String) -> #Package {
 			fetched(commit)
 			found = arrays.find(releases, (release : #Release) -> Bool { release.commit == commit })

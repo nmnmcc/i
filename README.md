@@ -29,7 +29,8 @@ main = () {
   come with i are no exception. See [`examples/interop`](examples/interop) and [`examples/languages`](examples/languages).
 - **Files are modules.** A project is an `i.toml` file and a `src` directory.
 - **Packages** of NuGet, of git repositories, of directories, and of the toolchain stand in one table of `i.toml`, with
-  versions as npm writes them. A lock file records what is built. The [package manager](tools/pm) is written in i.
+  versions as npm writes them. `i add` writes them, and a lock file records what is built. The
+  [package manager](tools/pm) is written in i.
 - **Native executables.** `i publish` compiles a program with [Native AOT](src/I.Cli/README.md#native-executables)
   to one file of a few megabytes that runs without .NET.
 - **One spelling for names.** Values are `snake_case` and types are `PascalCase`. Names are respelled at the boundary
@@ -82,7 +83,8 @@ Run the tests with `dotnet test`. They include those of the packages, which `i t
 
 - Values are boxed. i is meant to be fast enough, not the fastest.
 - A call of a function value, or of a function that can wait, costs more than a plain .NET call.
-- There is no registry of packages of i, and `i add`, which writes dependencies into `i.toml`, is not there yet.
+- There is no registry of packages of i, and `i list` and `i why`, which show what a build takes and why, are not there
+  yet.
 - A set with labels crosses to .NET only if its type has a name.
 
 ## License

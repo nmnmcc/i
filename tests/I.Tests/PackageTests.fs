@@ -5,6 +5,7 @@ module I.Tests.PackageTests
 
 open System
 open System.IO
+open System.IO.Compression
 open Xunit
 open I.Compiler
 
@@ -335,3 +336,65 @@ let ``Locking and fetching do what they say, or fail`` () =
         let code, _, errors = i [ "fetch"; "nowhere" ]
         Assert.Equal(1, code)
         Assert.Contains("There is no nowhere/i.toml.", errors))
+
+[<Fact>]
+let ``A program adds, updates, and removes dependencies`` () =
+    repositories [ "colors" ] (fun made ->
+        let write = made.Write
+        let color (name: string) (tag: string) =
+            write "colors/src/colors.i" $"(\n\tcolor,\n)\n\ncolor = () {{ \"{name}\" }}\n"
+            made.Release "colors" tag
+        color "red" "v1.0.0"
+        write "lib/i.toml" "name = \"lib\"\n"
+        write "lib/src/lib.i" "(\n\tname,\n)\n\nname = () { \"lib\" }\n"
+        // A source of NuGet in a directory, so that the test needs no network.
+        let feed = Path.Combine(made.Root, "feed")
+        Directory.CreateDirectory feed |> ignore
+        let publish (version: string) =
+            use archive = ZipFile.Open(Path.Combine(feed, $"Local.Lib.{version}.nupkg"), ZipArchiveMode.Create)
+            use writer = new StreamWriter(archive.CreateEntry("Local.Lib.nuspec").Open())
+            writer.Write(
+                "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+                + "<package xmlns=\"http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd\"><metadata>"
+                + $"<id>Local.Lib</id><version>{version}</version><authors>test</authors><description>Of a test.</description>"
+                + "</metadata></package>\n")
+        publish "1.2.3"
+        publish "2.0.0-beta.1"
+        write "app/nuget.config" (
+            "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+            + $"<configuration><packageSources><clear /><add key=\"local\" value=\"{feed}\" /></packageSources></configuration>\n")
+        write "app/i.toml" "name = \"app\" # the program\n"
+        write "app/src/main.i" "(\n\tcolors/colors,\n\tlib/lib,\n)\n\nmain = () { print(colors.color() <> \", \" <> lib.name()) }\n"
+        let i (arguments: string list) =
+            made.I [ "I_PACKAGES", Path.Combine(made.Root, "cache"); "NUGET_PACKAGES", Path.Combine(made.Root, "nuget") ] arguments
+        let manifest () = File.ReadAllText(Path.Combine(made.Root, "app", "i.toml")).ReplaceLineEndings("\n")
+        let colors = Uri(Path.Combine(made.Root, "colors")).AbsoluteUri
+        let code, _, errors = i [ "add"; "local.lib"; colors; "./lib"; "--project"; "app" ]
+        Assert.True((code = 0), errors)
+        let expected =
+            "name = \"app\" # the program\n\n[dependencies]\n\"Local.Lib\" = \"^1.2.3\"\n"
+            + $"colors = {{ git = \"{colors}\", version = \"^1.0.0\" }}\nlib = {{ path = \"../lib\" }}\n"
+        Assert.Equal(expected, manifest ())
+        let code, output, errors = i [ "run"; "app" ]
+        Assert.True((code = 0), errors)
+        Assert.Equal("red, lib\n", output)
+
+        // 'update' takes the newer release of the repository, and raises the range of the NuGet package.
+        color "crimson" "v1.1.0"
+        publish "1.3.0"
+        let code, _, errors = i [ "update"; "--project"; "app" ]
+        Assert.True((code = 0), errors)
+        Assert.Contains("Changed colors from 1.0.0 to 1.1.0", errors)
+        Assert.Contains("Changed Local.Lib from ^1.2.3 to ^1.3.0", errors)
+        let code, output, errors = i [ "run"; "app" ]
+        Assert.True((code = 0), errors)
+        Assert.Equal("crimson, lib\n", output)
+
+        let code, _, errors = i [ "remove"; "colors"; "--project"; "app" ]
+        Assert.True((code = 0), errors)
+        Assert.DoesNotContain("colors", manifest ())
+        Assert.False(File.Exists(Path.Combine(made.Root, "app", "i.lock")))
+        let code, _, errors = i [ "add"; "colors"; "--project"; "app" ]
+        Assert.Equal(1, code)
+        Assert.Contains("No source of nuget.config has a package 'colors'.", errors))
+

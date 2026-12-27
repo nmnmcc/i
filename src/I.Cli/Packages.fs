@@ -11,7 +11,7 @@ open System.IO
 open I.Compiler
 
 /// The commands that the package manager runs.
-let commands = [ "lock"; "fetch" ]
+let commands = [ "lock"; "fetch"; "add"; "remove"; "update" ]
 
 let private manager = Path.Combine(AppContext.BaseDirectory, "pm", "pm.dll")
 

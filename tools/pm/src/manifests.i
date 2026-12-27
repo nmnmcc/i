@@ -49,7 +49,7 @@ Source = #Git | #Local | #Toolchain | #NuGet | #Assembly
 
 #Manifest = (name = String, dependencies = Array[(String, Source)], overrides = Array[(String, Source)])
 
---- csharp
+--- csharp pure
 using System;
 using System.Buffers;
 using System.Globalization;
