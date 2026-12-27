@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Reminders: every Monday morning, whoever has a book that should be back is told. Each Monday is a job in the database,
-// so a server that did not run then sends the reminders when it starts, and several servers send them once.
+// Reminders: every Monday morning, whoever has a book that should be back is told. Each Monday is a job in the
+// database, so a server that did not run then sends the reminders when it starts, and several servers send them once.
 
 (
 	lending = library/lending,

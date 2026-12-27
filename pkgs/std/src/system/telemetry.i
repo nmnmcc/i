@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Telemetry: what a program does, for machines to read, beside the messages of 'std/system/log': spans, which say how long a
-// part of the work took and what it was a part of, and measurements. '#Telemetry' is the service that takes them. A
-// function that records names it:
+// Telemetry: what a program does, for machines to read, beside the messages of 'std/system/log': spans, which say how
+// long a part of the work took and what it was a part of, and measurements. '#Telemetry' is the service that takes
+// them. A function that records names it:
 //
 //     lend = (book : Int) <- (telemetry : #Telemetry) {
 //         telemetry.span("lend", () { give(book) }, book = book)
@@ -107,8 +107,8 @@ public static void SetOf(string name, double value, object attributes) =>
 // What takes the spans and measurements of a program. The labels after the arguments are attributes, which say what a
 // span or a measurement is about, so that it can be searched and summed.
 #Telemetry = (
-	// Runs a function in a span, which is a part of the span in which it is called. A failure or a panic marks the span as
-	// failed.
+	// Runs a function in a span, which is a part of the span in which it is called. A failure or a panic marks the span
+	// as failed.
 	span = [A, N](String, () <- (..N) -> A, .. = Data) <- (..N) -> A,
 	// Adds attributes to the span that runs.
 	annotate = (.. = Data) -> (),
@@ -151,8 +151,8 @@ silent = [A, N](body : () <- (..N, #Telemetry) -> A) -> A {
 	))
 }
 
-// What 'capture' knows: the number of the next span, the spans that run and those that have ended, and what was measured.
-// A span is known by its number, and the span of which it is a part by the number of that one, or 0.
+// What 'capture' knows: the number of the next span, the spans that run and those that have ended, and what was
+// measured. A span is known by its number, and the span of which it is a part by the number of that one, or 0.
 #Kept = (
 	next     = Int,
 	running  = #Map[Int, (name = String, parent = Int, attributes = (.. = Data))],
@@ -161,8 +161,8 @@ silent = [A, N](body : () <- (..N, #Telemetry) -> A) -> A {
 	measured = List[Measurement],
 )
 
-// Runs 'body' with telemetry that keeps everything: the spans in the order in which they end, and the measurements in the
-// order in which they are made.
+// Runs 'body' with telemetry that keeps everything: the spans in the order in which they end, and the measurements in
+// the order in which they are made.
 capture = [A, N](body : () <- (..N, #Telemetry) -> A) -> (value = A, spans = Array[#Span], measurements = Array[Measurement]) {
 	// The number of the span that runs in a task and in the tasks that it starts.
 	current = local(0)

@@ -499,8 +499,8 @@ a_wait_inside_a_transaction_ends = () <- (clock : #Clock) {
 	})
 }
 
-// The lease of the first attempt is lost in the middle of its step, so the transaction keeps nothing: as if another worker
-// had taken the job, the test gives it the number of the next attempt.
+// The lease of the first attempt is lost in the middle of its step, so the transaction keeps nothing: as if another
+// worker had taken the job, the test gives it the number of the next attempt.
 a_step_of_a_job_that_another_worker_has_taken_changes_nothing = () <- (clock : #Clock) {
 	prepared(() {
 		_ = sql.execute("create table charged (attempt integer)")

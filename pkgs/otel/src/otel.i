@@ -102,8 +102,8 @@ public static void Send(object sending, long level, string message, object field
 }
 
 --- i
-// Runs 'body' with telemetry and a log whose records go to the collector at 'endpoint', as those of 'service'. Without an
-// endpoint, the variables of the environment say where, and otherwise it is 'http://localhost:4318'. What is still
+// Runs 'body' with telemetry and a log whose records go to the collector at 'endpoint', as those of 'service'. Without
+// an endpoint, the variables of the environment say where, and otherwise it is 'http://localhost:4318'. What is still
 // waiting is sent when 'body' returns. A message of the level 'debug' is sent only if 'I_LOG' is 'debug'.
 run = [A, N](service : String, body : () <- (..N, #Log, #Telemetry) -> A, endpoint : String = "") <- (
 	log     : #Log,

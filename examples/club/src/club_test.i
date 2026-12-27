@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The tests of 'club' and 'mail'. Each has a database of its own in memory, a clock that moves by itself, and a mail server
-// that writes down what it sends.
+// The tests of 'club' and 'mail'. Each has a database of its own in memory, a clock that moves by itself, and a mail
+// server that writes down what it sends.
 
 (
 	(#Taken, prepare, sign_up) = club/club,
@@ -15,8 +15,8 @@
 	a_mail_to_no_address_is_not_sent_again,
 )
 
-// Runs 'body' with a new club, and a mail server that cannot take the first 'refusals' mails and knows no address without
-// a '@'. 'body' receives a function that tells which addresses have been sent to.
+// Runs 'body' with a new club, and a mail server that cannot take the first 'refusals' mails and knows no address
+// without a '@'. 'body' receives a function that tells which addresses have been sent to.
 opened = [A, N](refusals : Int, body : (() -> Array[String]) <- (..N, #Sql, #Mailer) -> A) -> A {
 	sent = queues.unbounded[String]()
 	sqlite.memory(() {

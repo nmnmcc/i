@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Signs up some members and sends their welcomes, with a database in memory and a clock that moves by itself. With the URL
-// of a database, such as 'postgresql://user@localhost/club', it uses that one and the real clock. Several of these programs
-// can then run at the same time, and share the mails.
+// Signs up some members and sends their welcomes, with a database in memory and a clock that moves by itself. With the
+// URL of a database, such as 'postgresql://user@localhost/club', it uses that one and the real clock. Several of these
+// programs can then run at the same time, and share the mails.
 
 (
 	(#Taken, prepare, sign_up) = club/club,

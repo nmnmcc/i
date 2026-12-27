@@ -11,9 +11,10 @@
 //     )
 //
 // Calls for a key whose value is being computed wait for it instead of computing it again. A computation belongs to the
-// cache, so a caller that is cancelled does not stop it, and it has the services and surroundings of 'run', not those of
-// who asks: it is not part of a transaction that a caller is in. A failure reaches the callers that wait for it and is not
-// kept, so the next call tries again; a function that is to keep its failures returns them as values, such as a 'Result'.
+// cache, so a caller that is cancelled does not stop it, and it has the services and surroundings of 'run', not those
+// of who asks: it is not part of a transaction that a caller is in. A failure reaches the callers that wait for it and
+// is not kept, so the next call tries again; a function that is to keep its failures returns them as values, such as a
+// 'Result'.
 //
 // A cache is a value, not a service, so that a program can have several.
 
@@ -66,8 +67,8 @@ public static ValueTask<R> Within<R>(object surroundings, Func<ValueTask<R>> bod
 
 --- i
 // What a key has: the task that computes its value, or has computed it, and the value that 'set' gave, if it did; the
-// number of its use, which says which key was used longest ago; whether it has a value or a failure by now, so that it can
-// be dropped to make room; and when it expires, once computed.
+// number of its use, which says which key was used longest ago; whether it has a value or a failure by now, so that it
+// can be dropped to make room; and when it expires, once computed.
 #Entry = [V, E](
 	number  = Int,
 	task    = Option[tasks.#Task[#Ok[V] | #Error[E], Never]],
@@ -179,8 +180,9 @@ run = [K, V, E, A, N, M](
 						task.await()
 						|> (#Ok(#Ok(value))) { value }
 						 & (#Ok(#Error(failure))) { raise(failure) }
-						 // Those who wait for a computation that ends as a cancelled task does, such as because it joined one, end
-						 // the same way. The end of 'run' cancels what still computes, which only a mistake of the caller waits for.
+						 // Those who wait for a computation that ends as a cancelled task does, such as because it
+						 // joined one, end the same way. The end of 'run' cancels what still computes, which only a
+						 // mistake of the caller waits for.
 						 & (#Cancelled()) {
 							@if(kept().open, (), panic("caches: the cache is used after 'run' has returned."))
 							task.join() |> (#Ok(value)) { value } & (#Error(failure)) { raise(failure) }

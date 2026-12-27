@@ -11,13 +11,13 @@
 // '10-40/10'; '5/15' is from 5 to the end in steps of 15. '@yearly', '@monthly', '@weekly', '@daily', and '@hourly'
 // stand for the obvious expressions.
 //
-// When both the day of the month and the day of the week are restricted, a day that matches either is taken, as the cron
-// of Unix does: '0 0 13 * fri' is every Friday and every 13th. When one of the two fields starts with '*', a day has to
-// match both.
+// When both the day of the month and the day of the week are restricted, a day that matches either is taken, as the
+// cron of Unix does: '0 0 13 * fri' is every Friday and every 13th. When one of the two fields starts with '*', a day
+// has to match both.
 //
 // The times are those of a time zone. A time that the clocks skip when they move forward comes as much later as they
-// moved. A time that they repeat when they move back comes once, at its first occurrence; but a schedule whose minute or
-// hour field starts with '*', such as every 15 minutes, follows elapsed time and runs in both.
+// moved. A time that they repeat when they move back comes once, at its first occurrence; but a schedule whose minute
+// or hour field starts with '*', such as every 15 minutes, follows elapsed time and runs in both.
 
 (
 	(show) = std/core,
@@ -226,8 +226,8 @@ next = (schedule : #Cron, after : #Instant, zone : String = "UTC") -> #Instant {
 	#Instant(milliseconds = following(schedule, after.milliseconds, zone))
 }
 
-// Calls 'task' at every time of the schedule, with the time at which it was due, until it is cancelled. A time that passes
-// while 'task' runs is left out, so one call ends before the next starts.
+// Calls 'task' at every time of the schedule, with the time at which it was due, until it is cancelled. A time that
+// passes while 'task' runs is left out, so one call ends before the next starts.
 run = [A, N](schedule : #Cron, task : (#Instant) <- (..N) -> A, zone : String = "UTC") <- (clock : #Clock) -> Never {
 	due = next(schedule, #Instant(milliseconds = clock.now()), zone)
 	wait_until(due.milliseconds)

@@ -11,8 +11,8 @@
 	worth_another_try,
 )
 
-// A mail server, which sends a text to an address. A mail with the same 'request' as one that it has sent is that one, so
-// it is sent once.
+// A mail server, which sends a text to an address. A mail with the same 'request' as one that it has sent is that one,
+// so it is sent once.
 #Mailer = (send = (String, String, String) <- (#Fail[#Unavailable | #NoSuchAddress]) -> ())
 
 #Unavailable = ()

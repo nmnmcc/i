@@ -35,9 +35,9 @@
 //         steps.run("tips", () { send_tips(member) })
 //     }
 //
-// The names of the steps tell them apart, so each step of a job has its own, and the code between them runs again each time.
-// A step that only changes the database happens exactly once if it runs in a transaction, which also keeps its result: a
-// worker whose lease is lost meanwhile, so that another has taken the job, keeps none of it.
+// The names of the steps tell them apart, so each step of a job has its own, and the code between them runs again each
+// time. A step that only changes the database happens exactly once if it runs in a transaction, which also keeps its
+// result: a worker whose lease is lost meanwhile, so that another has taken the job, keeps none of it.
 
 (
 	std/collections/arrays,
@@ -93,9 +93,11 @@
 #Steps = (
 	// Runs 'step' unless it has run to its end in this job before.
 	run = [E, N](name : String, step : () <- (..N, #Fail[E]) -> ()) <- (..N, #Fail[E]) -> (),
-	// As 'run', for a step with a result, which is kept as the schema writes it, and returned when the step has run before.
+	// As 'run', for a step with a result, which is kept as the schema writes it, and returned when the step has run
+	// before.
 	keep = [A, E, N](name : String, shape : schema.#Schema[A], step : () <- (..N, #Fail[E]) -> A) <- (..N, #Fail[E]) -> A,
-	// Waits this long before the job goes on. The job is put back, so no worker waits for it, also across restarts.
+	// Waits this long before the job goes on. The job is put back, so no worker waits for it, also across restarts. The
+	// wait ends the attempt, so of waits that run at the same time, only the first is kept, and the others start anew.
 	sleep = (name : String, duration : time.#Duration) -> (),
 )
 
@@ -190,9 +192,9 @@ add = [A](
 	 }
 }
 
-// Does the jobs of the queue with 'process', at most 'workers' at once, until the task is cancelled. A job that is being
-// done then is due again at once, and this attempt does not count. A database that cannot be reached is tried again after
-// 'poll', which is also how long an idle worker waits before it looks again.
+// Does the jobs of the queue with 'process', at most 'workers' at once, until the task is cancelled. A job that is
+// being done then is due again at once, and this attempt does not count. A database that cannot be reached is tried
+// again after 'poll', which is also how long an idle worker waits before it looks again.
 work = [A, E, N, M](
 	queue   : #Queue[A],
 	process : (A) <- (..N, #Attempt, #Steps, #Fail[E]) -> (),
@@ -243,8 +245,8 @@ drain_from = [A, E, N, M](
 
 // Adds a job to the queue at every time of the schedule in the zone, once however many programs do this, until it is
 // cancelled. 'name' tells the schedules of a queue apart: one goes on from the last time at which a job was added under
-// its name, also when its times or its zone have changed. 'value' makes the data of the job from the time at which it is
-// due. Times that pass while no program runs are made up for once, with the latest of them.
+// its name, also when its times or its zone have changed. 'value' makes the data of the job from the time at which it
+// is due. Times that pass while no program runs are made up for once, with the latest of them.
 every = [A](
 	queue    : #Queue[A],
 	name     : String,
@@ -304,8 +306,8 @@ using I.Runtime;
 // Whether the task was told to stop, which tells an end that was asked for from a panic.
 public static bool Stopped() => Fiber.Current.IsCancelled;
 
-// Calls 'body'. If it ends as a cancelled task does although its task was not told to stop, because it joined a task that
-// was cancelled, or .NET ended a call of its own this way, such as at a time limit, calls 'instead'.
+// Calls 'body'. If it ends as a cancelled task does although its task was not told to stop, because it joined a task
+// that was cancelled, or .NET ended a call of its own this way, such as at a time limit, calls 'instead'.
 public static async ValueTask<R> IfInterrupted<R>(Func<ValueTask<R>> body, Func<ValueTask<R>> instead)
 {
     try { return await body(); }
@@ -341,8 +343,8 @@ take_one = [A, E, N, M](
 }
 
 // Takes the job that has been due for longest, for as long as 'lease' says. Workers that ask at the same time skip the
-// jobs of each other. A stop ends a claim that waits, such as for the transaction of an attempt that has lost its lease,
-// and undoes it, but not one that is being committed, or a job could stay taken by nobody.
+// jobs of each other. A stop ends a claim that waits, such as for the transaction of an attempt that has lost its
+// lease, and undoes it, but not one that is being committed, or a job could stay taken by nobody.
 claim = [A](queue : #Queue[A], lease : time.#Duration) <- (db : #Sql) -> Option[Job] {
 	db.transaction(() {
 		scopes.cancellable(() {
@@ -362,9 +364,9 @@ claim = [A](queue : #Queue[A], lease : time.#Duration) <- (db : #Sql) -> Option[
 	})
 }
 
-// Does a job while its lease is renewed, and records how it has ended. A worker that stops without recording it, because
-// the program panics or ends, leaves the job to the next one when the lease is over, with the attempt counted, so that a
-// job that always stops the program fails in the end.
+// Does a job while its lease is renewed, and records how it has ended. A worker that stops without recording it,
+// because the program panics or ends, leaves the job to the next one when the lease is over, with the attempt counted,
+// so that a job that always stops the program fails in the end.
 handle = [A, E, N, M](
 	queue   : #Queue[A],
 	job     : Job,
@@ -408,8 +410,8 @@ handle = [A, E, N, M](
 					|> (#Ok(#Ok(_))) { record(job, () { finish(job) }) }
 					 & (#Ok(#Error(failure))) { fail_attempt(queue.name, job, retry, show(failure), again(failure)) }
 					 & (#Error(#Sleeping(name, until))) {
-						// The time to wake is kept here, outside the transactions of the handler, which the wait has undone.
-						// The wait is no attempt that failed.
+						// The time to wake is kept here, outside the transactions of the handler, which the wait has
+						// undone. The wait is no attempt that failed.
 						record(job, () {
 							db.transaction(() {
 								@if(remember(job, name, show(until.milliseconds)), {
@@ -477,8 +479,8 @@ with_steps = [A, N](job : Job, stop : #Fail[Ending], body : () <- (..N, #Steps) 
 			_ = mark((used : #Set[String]) -> #Set[String] { sets.add(used, name) })
 			()
 		}
-		// Keeps the result of a step. If another worker has taken the job, the attempt ends here, and with it the transaction
-		// that the step ran in, if there is one.
+		// Keeps the result of a step. If another worker has taken the job, the attempt ends here, and with it the
+		// transaction that the step ran in, if there is one.
 		save = (name : String, result : String) {
 			@if(guarded(stop, db, () { remember(job, name, result) }), (), stop.raise(#Taken()))
 		}
@@ -555,7 +557,8 @@ remember = (job : Job, name : String, result : String) <- (db : #Sql) -> Bool {
 	})
 }
 
-// Changes what is known of a job. A database that cannot be reached leaves it to the next worker when the lease is over.
+// Changes what is known of a job. A database that cannot be reached leaves it to the next worker when the lease is
+// over.
 record = [N](job : Job, save : () <- (..N, #Fail[SqlError]) -> ()) <- (log : #Log) -> () {
 	catch(save)
 	|> (#Ok(_)) { () }

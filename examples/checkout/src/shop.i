@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// What the shop can do in the world: its warehouse, the payment service that it uses, and its mail. 'simulated' stands in
-// for all three, and says what happens.
+// What the shop can do in the world: its warehouse, the payment service that it uses, and its mail. 'simulated' stands
+// in for all three, and says what happens.
 
 (
 	#Shop(..),
