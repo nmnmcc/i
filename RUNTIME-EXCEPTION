@@ -1,4 +1,4 @@
-i RUNTIME EXCEPTION, version 1.0
+i RUNTIME EXCEPTION, version 1.1
 
 This is an additional permission under section 7 of the GNU General Public License, version 3 ("GPLv3"). It applies
 to the Runtime Material of i, which is licensed under GPLv3 or any later version.
@@ -11,7 +11,7 @@ choose. i itself remains free software.
 "Runtime Material" means:
 
   (a) the runtime library (the files in src/I.Runtime);
-  (b) the standard library (src/I.Compiler/Library.i);
+  (b) the standard library and the other packages of the toolchain (the files in pkgs);
   (c) the predefined declarations that the compiler embeds (in src/I.Compiler/Check.fs); and
   (d) any code that the compiler generates or copies into its output.
 
