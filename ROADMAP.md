@@ -76,6 +76,12 @@ as a scope, and reports changes, and all of it also works in memory.
 arguments of a command, and from its schema follow the parser, the help, the messages about wrong arguments, and the
 completions of bash, zsh, and fish.
 
+The package manager, the first large program that is written in i, is in `tools/pm`. All dependencies are in
+`[dependencies]`, with versions as npm writes them, and come from NuGet, git repositories, directories, or the
+toolchain; a program has one version of each. `i add`, `i remove`, and `i update` change `i.toml`, `i lock` and `i fetch`
+keep `i.lock`, `packages.lock.json`, and a shared cache, to which builds and the editor keep, and `i list` and `i why`
+show what a build takes. A call of `@` in a package of a repository reads only the files of that package.
+
 A server knows who is asking. Passwords are kept as salted hashes, and it reads and sets cookies, lets the pages of other
 sites call it where it allows them, signs and verifies tokens with `jose`, and remembers browsers in sessions, in memory
 or a database. A procedure says in its description that it needs an authenticated caller, and every protocol carries the
@@ -92,22 +98,7 @@ schedule, and lets a job take steps that are not repeated and wait for days; `ca
 The order is the order of dependence: each item is verified with the tools of the earlier ones. What is called done has
 to work before anything is added.
 
-### 1. The package manager
-
-The first large program that is written in i, in `tools/pm`, and a part of the command line.
-[`DESIGN.md`](DESIGN.md#packages-from-elsewhere) says how it works and why.
-
-Done: all dependencies are in `[dependencies]`, with versions as npm writes them, and a program has one version of each
-NuGet package. A program depends on packages of git repositories, which `i lock` and `i fetch` put in `i.lock` and a
-shared cache, and which a build and the editor fetch when the cache lacks them. `i add`, `i remove`, and `i update`
-change `i.toml`, with NuGet packages from the sources of `nuget.config`, and `i list` and `i why` show what a build
-takes. A call of `@` in a package of a repository reads only the files of that package.
-
-- The lock file of NuGet, `packages.lock.json`, which a build does not change.
-
-Packages come before more libraries, so that a new library need not be a part of the toolchain.
-
-### 2. A release
+### 1. A release
 
 `dotnet pack` makes a .NET tool of the toolchain, compiled ahead of time (ReadyToRun): `i run` of one line then takes
 1.0 s instead of 2.1 s. No release is published yet: that needs an account at NuGet.org, where the name `ilang` is free.

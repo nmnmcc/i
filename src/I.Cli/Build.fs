@@ -11,11 +11,24 @@ open System.Runtime.InteropServices
 open System.Reflection
 open System.Security
 open System.Security.Cryptography
+open System.Text.Json
 open System.Threading
 open I.Compiler
 
 /// Where a build keeps its files, below the directory of the project. A build with the tests is another program.
 let private intermediate (tests: bool) = if tests then "obj/test" else "obj"
+
+/// The lock file of NuGet, which 'i lock' writes, and which a build keeps to.
+let nugetLock (project: Project.Project) = Path.Combine(project.Directory, "packages.lock.json")
+
+/// What the lock file of NuGet holds, or "" if the project has none or asks for no NuGet package.
+let private lockText (project: Project.Project) =
+    let file = nugetLock project
+    if not project.NuGet.IsEmpty && File.Exists file then File.ReadAllText file else ""
+
+/// What to do where NuGet says that the lock file does not match the project.
+let private hint (output: string) =
+    if output.Contains "NU1004" then "note: Run 'i lock' to record in packages.lock.json what i.toml asks for.\n" else ""
 
 /// The file, relative to the project directory, with the assemblies that MSBuild finds for a project. Its name depends
 /// on what the project asks for, so that it is never that of an earlier 'i.toml'.
@@ -23,7 +36,8 @@ let private referencesFile (project: Project.Project) =
     let wanted =
         [ for name, version in project.NuGet do yield! [ name; version ]
           yield! project.References
-          yield string Environment.Version ]
+          yield string Environment.Version
+          yield lockText project ]
     let digest = String.Join('\n', wanted) |> Text.Encoding.UTF8.GetBytes |> SHA256.HashData |> Convert.ToHexStringLower
     $"obj/references-{digest.Substring(0, 16)}.txt"
 
@@ -100,6 +114,14 @@ let private generate (project: Project.Project) (output: string) : string =
     // The identity of the toolchain is written here, so that the file changes, and the file is an input of the
     // compilation.
     let identity = toolchain.Value
+    // With a lock file, NuGet restores what it records, and fails where the project asks for something else.
+    let locked =
+        if lockText project = "" then ""
+        else
+            $"""
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <NuGetLockFilePath>{MSBuild.literal (nugetLock project)}</NuGetLockFilePath>
+    <RestoreLockedMode>true</RestoreLockedMode>"""
     $"""<!-- Generated from {Project.FileName}. Changes are overwritten. -->
 <Project>
   <PropertyGroup>
@@ -107,7 +129,7 @@ let private generate (project: Project.Project) (output: string) : string =
     <MSBuildProjectExtensionsPath>{directory}</MSBuildProjectExtensionsPath>
     <ImportDirectoryBuildProps>false</ImportDirectoryBuildProps>
     <ImportDirectoryBuildTargets>false</ImportDirectoryBuildTargets>
-    <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>
+    <ImportDirectoryPackagesProps>false</ImportDirectoryPackagesProps>{locked}
   </PropertyGroup>
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
   <PropertyGroup>
@@ -197,7 +219,44 @@ let restore (project: Project.Project) : Result<string list, string> =
     let result = msbuild project (Path.GetFullPath("bin", project.Directory)) [ "-t:WriteReferences" ]
     match references project with
     | Some found when result.ExitStatus.ExitCode = 0 -> Ok found
-    | _ -> Error(result.StandardOutput + result.StandardError)
+    | _ ->
+        let output = result.StandardOutput + result.StandardError
+        Error(output + hint output)
+
+/// Records in the lock file of NuGet what the project asks for, keeping what it records where that still fits, or with
+/// 'evaluate' resolving anew. A project without NuGet packages has no lock file.
+let lockPackages (project: Project.Project) (evaluate: bool) : Result<unit, string> =
+    let file = nugetLock project
+    if project.NuGet.IsEmpty then
+        File.Delete file
+        Ok()
+    else
+        alone project <| fun () ->
+        let options =
+            [ "-t:WriteReferences"; "-p:RestorePackagesWithLockFile=true"; $"-p:NuGetLockFilePath={MSBuild.escape file}"
+              "-p:RestoreLockedMode=false" ]
+            @ (if evaluate then [ "-p:RestoreForceEvaluate=true" ] else [])
+        let result = msbuild project (Path.GetFullPath("bin", project.Directory)) options
+        if result.ExitStatus.ExitCode = 0 then Ok() else Error(result.StandardOutput + result.StandardError)
+
+/// The NuGet packages of a project, at the versions that the lock file records for them.
+let locked (project: Project.Project) : (string * string) list =
+    let text = lockText project
+    if text = "" then project.NuGet
+    else
+        use document = JsonDocument.Parse text
+        let resolved =
+            dict
+                [ for framework in document.RootElement.GetProperty("dependencies").EnumerateObject() do
+                      if not (framework.Name.Contains '/') then
+                          for package in framework.Value.EnumerateObject() do
+                              match package.Value.TryGetProperty "resolved" with
+                              | true, version -> yield package.Name.ToLowerInvariant(), nonNull (version.GetString())
+                              | _ -> () ]
+        [ for name, range in project.NuGet ->
+              match resolved.TryGetValue(name.ToLowerInvariant()) with
+              | true, version -> name, $"[{version}]"
+              | _ -> name, range ]
 
 /// All that a build is made of: the toolchain, the configuration, the output, the sources of the project and of the
 /// packages that it depends on, and the packages and assemblies that these ask for.
@@ -211,6 +270,7 @@ let private digest (project: Project.Project) (configuration: Compiler.Configura
     add (string configuration)
     add output
     add (File.ReadAllText(Path.Combine(project.Directory, Project.FileName)))
+    add (lockText project)
     for source in project.Sources do
         add source.Path
         add source.Module
@@ -267,6 +327,7 @@ let build (project: Project.Project) (configuration: Compiler.Configuration) (ou
         else
             printf "%s" result.StandardOutput
             eprintf "%s" result.StandardError
+            eprintf "%s" (hint (result.StandardOutput + result.StandardError))
         if succeeded then
             File.WriteAllLines(stamp, made :: listed output)
             Ok assembly

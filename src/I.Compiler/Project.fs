@@ -176,9 +176,8 @@ let private unified (path: string) (wanted: (string * string * (string * Version
               error path $"No version of the NuGet package '{id}' is in every range: {asked}. Choose one in [overrides]."
           yield id, Versions.toNuGet shared ]
 
-/// Loads a project, with its tests or without them, and, transitively, the projects that it depends on. Every package
-/// depends on 'std' [3.14]. A package from a git repository lies in the cache, where 'i.lock' says which.
-let loadFrom (cache: string) (tests: bool) (directory: string) : Project =
+/// Loads a project and what it depends on. Without 'complete', the project itself need not have sources yet.
+let private loading (complete: bool) (cache: string) (tests: bool) (directory: string) : Project =
     let loaded = Collections.Generic.Dictionary<string, string>()
     let sources = Collections.Generic.List<Source>()
     let assemblies = Collections.Generic.List<string>()
@@ -231,9 +230,10 @@ let loadFrom (cache: string) (tests: bool) (directory: string) : Project =
                     | Local _ | Toolchain | Repository _ -> Some key
                     | NuGet _ | Assembly _ -> None)
             let src = Path.Combine(directory, "src")
-            if not (Directory.Exists src) then error path "The project has no 'src' directory."
-            let files = Directory.GetFiles(src, "*.i", SearchOption.AllDirectories)
-            if files.Length = 0 then error path "The 'src' directory has no '.i' files."
+            let needed = complete || expected.IsSome
+            if needed && not (Directory.Exists src) then error path "The project has no 'src' directory."
+            let files = if Directory.Exists src then Directory.GetFiles(src, "*.i", SearchOption.AllDirectories) else [||]
+            if needed && files.Length = 0 then error path "The 'src' directory has no '.i' files."
             for found in files |> Array.sortWith (fun a b -> String.CompareOrdinal(a, b)) do
                 let relative = Path.GetRelativePath(src, found).Replace('\\', '/')
                 let modulePath = $"{name}/{relative.Substring(0, relative.Length - 2)}"
@@ -297,5 +297,12 @@ let loadFrom (cache: string) (tests: bool) (directory: string) : Project =
       References = List.ofSeq assemblies
       NuGet = unified (Path.Combine(root, FileName)) (List.ofSeq nuget) }
 
+/// Loads a project, with its tests or without them, and, transitively, the projects that it depends on. Every package
+/// depends on 'std' [3.14]. A package from a git repository lies in the cache, where 'i.lock' says which.
+let loadFrom (cache: string) (tests: bool) (directory: string) : Project = loading true cache tests directory
+
 /// Loads a project with the cache that all programs share.
 let load (tests: bool) (directory: string) : Project = loadFrom (Lock.cache ()) tests directory
+
+/// What a project depends on, which its NuGet packages can be restored for before it has sources of its own.
+let dependencies (directory: string) : Project = loading false (Lock.cache ()) false directory

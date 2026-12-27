@@ -33,32 +33,42 @@ let private fetch (patience: TimeSpan) (directory: string) : bool =
 /// so that the editor is not kept waiting, such as without a network.
 let private failed = HashSet<string * string>()
 
-/// Loads a project, after fetching what its lock records and the cache lacks, for which it waits at most 'patience'.
-let loadWithin (patience: TimeSpan) (tests: bool) (directory: string) : Project.Project =
+/// Loads a project with 'load', after fetching what its lock records and the cache lacks, for which it waits at most
+/// 'patience'.
+let private fetching (patience: TimeSpan) (directory: string) (load: unit -> Project.Project) : Project.Project =
     let missing name =
         Lock.fail (Path.Combine(directory, Lock.FileName)) $"The package '{name}' is not in the cache, and 'i fetch' did not bring it."
-    try Project.load tests directory
+    try load ()
     with Lock.NotFetched name ->
         let attempt = Path.GetFullPath directory, File.ReadAllText(Path.Combine(directory, Lock.FileName))
         if failed.Contains attempt || not (fetch patience directory) then
             failed.Add attempt |> ignore
             missing name
         else
-            try Project.load tests directory
+            try load ()
             with Lock.NotFetched still -> missing still
+
+/// Loads a project, after fetching what its lock records and the cache lacks, for which it waits at most 'patience'.
+let loadWithin (patience: TimeSpan) (tests: bool) (directory: string) : Project.Project =
+    fetching patience directory (fun () -> Project.load tests directory)
 
 /// Loads a project, after fetching what its lock records and the cache lacks. Ctrl+C ends a fetch that takes too long.
 let load (tests: bool) (directory: string) : Project.Project = loadWithin Threading.Timeout.InfiniteTimeSpan tests directory
 
-/// The project that the arguments of a command name with '--project', or the current directory.
+/// The directory of the project that the arguments of a command name: that of '--project', or for 'lock' and 'fetch'
+/// the one that is given without a name.
 let private projectOf (arguments: string array) : string =
     let named =
-        arguments
-        |> Array.indexed
-        |> Array.tryPick (fun (at, argument) ->
-            if argument = "--project" && at + 1 < arguments.Length then Some arguments[at + 1]
-            elif argument.StartsWith("--project=", StringComparison.Ordinal) then Some(argument.Substring 10)
-            else None)
+        match arguments[0] with
+        | "lock"
+        | "fetch" -> arguments |> Array.skip 1 |> Array.tryFind (fun argument -> not (argument.StartsWith '-'))
+        | _ ->
+            arguments
+            |> Array.indexed
+            |> Array.tryPick (fun (at, argument) ->
+                if argument = "--project" && at + 1 < arguments.Length then Some arguments[at + 1]
+                elif argument.StartsWith("--project=", StringComparison.Ordinal) then Some(argument.Substring 10)
+                else None)
         |> Option.defaultValue "."
     if Path.GetFileName named = Project.FileName then
         match string (Path.GetDirectoryName named) with
@@ -66,23 +76,71 @@ let private projectOf (arguments: string array) : string =
         | directory -> directory
     else named
 
-/// Restores the NuGet packages of the project that the arguments name, whose own dependencies only NuGet knows. Where
-/// the project cannot be loaded, the package manager says why.
-let private restore (arguments: string array) =
+/// Restores the NuGet packages of a project with 'restore', and says what stops it. The package manager has said already
+/// what is wrong with the project.
+let private withNuGet (directory: string) (restore: Project.Project -> Result<unit, string>) : bool =
     try
-        let project = load false (projectOf arguments)
-        if not project.NuGet.IsEmpty then
-            match Build.restore project with
-            | Ok _ -> ()
-            | Error output -> eprintf "%s" output
+        let project = fetching Threading.Timeout.InfiniteTimeSpan directory (fun () -> Project.dependencies directory)
+        match restore project with
+        | Ok() -> true
+        | Error output ->
+            eprintf "%s" output
+            false
     with
-    | CompileError _
-    | :? IOException -> ()
+    | CompileError(_, message, _) ->
+        eprintfn "error: %s" message
+        false
+    | :? IOException as e ->
+        eprintfn "error: %s" e.Message
+        false
 
-/// Runs a command of the package manager in place of this process.
+/// Runs a command of the package manager as a process of its own, and waits for it.
+let private managed (arguments: string array) : int =
+    use child = nonNull (Process.Start(ProcessStartInfo("dotnet", [ manager; yield! arguments ])))
+    // Ctrl+C reaches the package manager as well, so this process only waits for it.
+    use _ = Console.CancelKeyPress.Subscribe(fun press -> press.Cancel <- true)
+    child.WaitForExit()
+    child.ExitCode
+
+/// Runs 'lock', 'add', 'remove', or 'update', and then records in the lock file of NuGet what the project asks of it.
+/// Where NuGet cannot restore that, 'add', 'remove', and 'update' leave the files of the project as they were.
+let private changing (arguments: string array) : int =
+    let directory = projectOf arguments
+    let files =
+        [ for name in [ Project.FileName; Lock.FileName; "packages.lock.json" ] ->
+              let file = Path.Combine(directory, name)
+              file, (if File.Exists file then Some(File.ReadAllBytes file) else None) ]
+    match managed arguments with
+    | 0 when not (withNuGet directory (fun project -> Build.lockPackages project (arguments[0] = "update"))) ->
+        if arguments[0] <> "lock" then
+            for file, held in files do
+                match held with
+                | Some bytes -> File.WriteAllBytes(file, bytes)
+                | None -> File.Delete file
+            eprintfn "error: NuGet cannot restore the packages, so i.toml stays as it was."
+        1
+    | code -> code
+
+/// Runs a command of the package manager, with what NuGet has to do for it.
 let run (arguments: string array) : int =
+    let asksForHelp = arguments |> Array.exists (fun argument -> argument = "--help" || argument = "-h")
     match arguments[0] with
-    | "list"
-    | "why" when not (arguments |> Array.exists (fun a -> a = "--help" || a = "-h")) -> restore arguments
-    | _ -> ()
-    Build.run Environment.CurrentDirectory manager arguments
+    | "lock"
+    | "add"
+    | "remove"
+    | "update" when not asksForHelp -> changing arguments
+    | "fetch" when not asksForHelp ->
+        match managed arguments with
+        | 0 ->
+            // The NuGet packages as well, so that a build can do without the network.
+            let fetched (project: Project.Project) =
+                if project.NuGet.IsEmpty then Ok() else Build.restore project |> Result.map ignore
+            if withNuGet (projectOf arguments) fetched then 0 else 1
+        | code -> code
+    | command ->
+        // The package manager reads what NuGet restored, of which only NuGet knows what the packages take themselves.
+        if (command = "list" || command = "why") && not asksForHelp then
+            withNuGet (projectOf arguments) (fun project ->
+                if project.NuGet.IsEmpty then Ok() else Build.restore project |> Result.map ignore)
+            |> ignore
+        Build.run Environment.CurrentDirectory manager arguments

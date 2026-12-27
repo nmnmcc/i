@@ -350,21 +350,22 @@ let ``A program adds, updates, and removes dependencies`` () =
         // A source of NuGet in a directory, so that the test needs no network.
         let feed = Path.Combine(made.Root, "feed")
         Directory.CreateDirectory feed |> ignore
-        let publish (version: string) =
-            use archive = ZipFile.Open(Path.Combine(feed, $"Local.Lib.{version}.nupkg"), ZipArchiveMode.Create)
-            use writer = new StreamWriter(archive.CreateEntry("Local.Lib.nuspec").Open())
+        /// A package of the source with no files, which needs these.
+        let package (name: string) (version: string) (needs: string) =
+            use archive = ZipFile.Open(Path.Combine(feed, $"{name}.{version}.nupkg"), ZipArchiveMode.Create)
+            use writer = new StreamWriter(archive.CreateEntry($"{name}.nuspec").Open())
             writer.Write(
                 "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
                 + "<package xmlns=\"http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd\"><metadata>"
-                + $"<id>Local.Lib</id><version>{version}</version><authors>test</authors><description>Of a test.</description>"
-                + "</metadata></package>\n")
+                + $"<id>{name}</id><version>{version}</version><authors>test</authors><description>Of a test.</description>"
+                + $"<dependencies>{needs}</dependencies></metadata></package>\n")
+        let publish (version: string) = package "Local.Lib" version ""
         publish "1.2.3"
         publish "2.0.0-beta.1"
         write "app/nuget.config" (
             "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
             + $"<configuration><packageSources><clear /><add key=\"local\" value=\"{feed}\" /></packageSources></configuration>\n")
         write "app/i.toml" "name = \"app\" # the program\n"
-        write "app/src/main.i" "(\n\tcolors/colors,\n\tlib/lib,\n)\n\nmain = () { print(colors.color() <> \", \" <> lib.name()) }\n"
         let i (arguments: string list) =
             made.I [ "I_PACKAGES", Path.Combine(made.Root, "cache"); "NUGET_PACKAGES", Path.Combine(made.Root, "nuget") ] arguments
         let manifest () = File.ReadAllText(Path.Combine(made.Root, "app", "i.toml")).ReplaceLineEndings("\n")
@@ -375,6 +376,10 @@ let ``A program adds, updates, and removes dependencies`` () =
             "name = \"app\" # the program\n\n[dependencies]\n\"Local.Lib\" = \"^1.2.3\"\n"
             + $"colors = {{ git = \"{colors}\", version = \"^1.0.0\" }}\nlib = {{ path = \"../lib\" }}\n"
         Assert.Equal(expected, manifest ())
+        let lockedNuGet () = File.ReadAllText(Path.Combine(made.Root, "app", "packages.lock.json"))
+        Assert.Contains("\"resolved\": \"1.2.3\"", lockedNuGet ())
+        // The dependencies can come before the sources of the program.
+        write "app/src/main.i" "(\n\tcolors/colors,\n\tlib/lib,\n)\n\nmain = () { print(colors.color() <> \", \" <> lib.name()) }\n"
         let code, output, errors = i [ "run"; "app" ]
         Assert.True((code = 0), errors)
         Assert.Equal("red, lib\n", output)
@@ -389,6 +394,7 @@ let ``A program adds, updates, and removes dependencies`` () =
         let code, output, errors = i [ "run"; "app" ]
         Assert.True((code = 0), errors)
         Assert.Equal("crimson, lib\n", output)
+        Assert.Contains("\"resolved\": \"1.3.0\"", lockedNuGet ())
 
         // 'list' and 'why' answer from the manifests, the lock, and what NuGet restored.
         let code, output, errors = i [ "list"; "--project"; "app" ]
@@ -400,13 +406,35 @@ let ``A program adds, updates, and removes dependencies`` () =
         Assert.True((code = 0), errors)
         Assert.Equal("app -> Local.Lib 1.3.0\n", output.ReplaceLineEndings("\n"))
 
+        // A build keeps to the lock of NuGet, and 'lock' records what the manifest asks for anew.
+        publish "1.4.0"
+        let path = Path.Combine(made.Root, "app", "i.toml")
+        File.WriteAllText(path, (manifest ()).Replace("\"^1.3.0\"", "\"^1.4.0\""))
+        let code, _, errors = i [ "run"; "app" ]
+        Assert.NotEqual(0, code)
+        Assert.Contains("Run 'i lock'", errors)
+        let code, _, errors = i [ "lock"; "app" ]
+        Assert.True((code = 0), errors)
+        Assert.Contains("\"resolved\": \"1.4.0\"", lockedNuGet ())
+
+        // What NuGet cannot restore leaves the files of the project as they were.
+        package "Local.Broken" "1.0.0" "<dependency id=\"Local.Missing\" version=\"1.0.0\" />"
+        let before = manifest (), lockedNuGet ()
+        let code, _, errors = i [ "add"; "Local.Broken"; "--project"; "app" ]
+        Assert.Equal(1, code)
+        Assert.Contains("so i.toml stays as it was", errors)
+        Assert.Equal(before, (manifest (), lockedNuGet ()))
+
         let code, _, errors = i [ "remove"; "colors"; "--project"; "app" ]
         Assert.True((code = 0), errors)
         Assert.DoesNotContain("colors", manifest ())
         Assert.False(File.Exists(Path.Combine(made.Root, "app", "i.lock")))
         let code, _, errors = i [ "add"; "colors"; "--project"; "app" ]
         Assert.Equal(1, code)
-        Assert.Contains("No source of nuget.config has a package 'colors'.", errors))
+        Assert.Contains("No source of nuget.config has a package 'colors'.", errors)
+        let code, _, errors = i [ "remove"; "local.lib"; "--project"; "app" ]
+        Assert.True((code = 0), errors)
+        Assert.False(File.Exists(Path.Combine(made.Root, "app", "packages.lock.json"))))
 
 [<Fact>]
 let ``A call in a package of a repository reads only the files of that package`` () =

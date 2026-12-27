@@ -198,8 +198,7 @@ report.
 
 ## Packages from elsewhere
 
-The [package manager](tools/pm) takes its ideas from those of npm, Go, and Nix. The [roadmap](ROADMAP.md#next) says
-what of it is not there yet.
+The [package manager](tools/pm) takes its ideas from those of npm, Go, and Nix.
 
 **All dependencies are in one table**, `[dependencies]`, and each says where it comes from: a version is a NuGet
 package, which needs nothing more, as the registry of npm does not; `git`, `path`, `toolchain`, and `assembly` name
@@ -255,9 +254,11 @@ Decided against: approving each dependency that runs code while it compiles, as 
 NuGet package could get around.
 
 **NuGet restores NuGet packages.** `i add` takes them from the sources of `nuget.config`, and their lock file is that of
-NuGet, `packages.lock.json`. A program has one version of each, so the range that MSBuild receives is the one that all
-ranges have in common, from which NuGet takes the lowest version, as it does for what packages depend on. Decided
-against: a reference for each request, which MSBuild accepts with a warning and then takes the lowest of.
+NuGet, `packages.lock.json`, which holds the hash of each package. `i lock`, `i add`, `i remove`, and `i update` write
+it; a build restores what it records, and says to run `i lock` where `i.toml` asks for something else. A program has one
+version of each package, so the range that MSBuild receives is the one that all ranges have in common, from which NuGet
+takes the lowest version, as it does for what packages depend on. Decided against: a reference for each request, which
+MSBuild accepts with a warning and then takes the lowest of.
 
 **The package manager is written in i.** It is the first large program in i, so that what the language and its library
 lack is found there first. The compiler only reads: the manifests, `i.lock`, and the cache, never the network. The

@@ -65,6 +65,9 @@ colors = { path = "../colors" }
 ## The lock and the cache
 
 `i.lock` records each package with its repository, commit, and the SHA-256 of its files; commit it with the project.
+The NuGet packages of a project are recorded by NuGet in `packages.lock.json`, with the hashes of theirs, which `i lock`,
+`i add`, `i remove`, and `i update` write; a build restores what it records, and `i fetch` fetches them too. Commit it as
+well.
 The files of a package are those that git stores, without symbolic links and submodules, and a package whose files some
 systems cannot hold, such as `con.i` on Windows, is refused. A download that does not have the hash of the lock is
 refused. The cache is `.i/packages` in the home directory, or the directory of the variable `I_PACKAGES`, an absolute

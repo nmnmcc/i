@@ -50,7 +50,9 @@ Library = { assembly = "lib/Library.dll" }      # a .NET assembly
 In a project, `build` and `run` use MSBuild, so that NuGet restores the packages. `check`, `types`, and `lsp` ask it for
 them only when a project has packages that were not restored yet. [`Build.fs`](Build.fs) generates
 `obj/<name>.iproj` from `i.toml`; its `CoreCompile` target calls the compiler. Do not edit the generated file. This
-requires the .NET SDK, which `i` does not install. A single file is compiled without MSBuild.
+requires the .NET SDK, which `i` does not install. A single file is compiled without MSBuild. Where the project has a
+`packages.lock.json`, NuGet restores what it records, and a build fails where `i.toml` asks for something else; `i lock`
+writes it anew.
 
 `run` runs a single file in the process of `i`. For a project it replaces `i` with the program that was built, where
 the system can, so that a signal that is sent to `i`, such as by a service manager, reaches the program.
