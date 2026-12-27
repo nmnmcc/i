@@ -353,6 +353,25 @@ let ``MSBuild builds a project`` () =
     finally
         temporary.Delete true
 
+/// MSBuild reads the variables of the environment as properties, and some computers set 'Platform'.
+[<Fact>]
+let ``A variable of the environment does not move what a build writes`` () =
+    let directory = Directory.CreateTempSubdirectory "i-environment-"
+    try
+        directory.CreateSubdirectory "src" |> ignore
+        File.WriteAllText(Path.Combine(directory.FullName, "i.toml"), "name = \"moved\"\n")
+        File.WriteAllText(Path.Combine(directory.FullName, "src", "main.i"), "main = () { print(\"ok\") }\n")
+        let start =
+            Diagnostics.ProcessStartInfo(
+                "dotnet", [ Path.Combine(AppContext.BaseDirectory, "i.dll"); "run"; directory.FullName ],
+                RedirectStandardOutput = true, RedirectStandardError = true)
+        start.Environment["Platform"] <- "x64"
+        start.Environment["UseArtifactsOutput"] <- "true"
+        let result = Diagnostics.Process.RunAndCaptureText start
+        Assert.Equal((0, "ok\n"), (result.ExitStatus.ExitCode, result.StandardOutput))
+    finally
+        directory.Delete true
+
 /// MSBuild takes a second to find that nothing has changed, so a build of the same does not ask it.
 [<Fact>]
 let ``A project is built again only when something that it is made of changes`` () =

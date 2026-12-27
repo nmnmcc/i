@@ -129,6 +129,11 @@ let private generate (project: Project.Project) (output: string) : string =
     $"""<!-- Generated from {Project.FileName}. Changes are overwritten. -->
 <Project>
   <PropertyGroup>
+    <!-- MSBuild reads the variables of the environment as properties, and some computers set 'Platform'. The compiler
+         writes where 'compiled' in this file says, so none of these moves the intermediate directory. -->
+    <Platform>AnyCPU</Platform>
+    <IntermediateOutputPath></IntermediateOutputPath>
+    <UseArtifactsOutput>false</UseArtifactsOutput>
     <BaseIntermediateOutputPath>{directory}</BaseIntermediateOutputPath>
     <MSBuildProjectExtensionsPath>{directory}</MSBuildProjectExtensionsPath>
     <ImportDirectoryBuildProps>false</ImportDirectoryBuildProps>
