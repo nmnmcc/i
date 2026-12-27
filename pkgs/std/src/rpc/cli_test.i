@@ -20,6 +20,7 @@
 	records_inside_add_their_names,
 	wrong_arguments_say_what_is_wrong,
 	an_error_of_the_procedure_ends_with_status_1,
+	an_error_with_a_message_is_printed_as_the_message,
 	help_explains_the_arguments,
 	commands_are_the_procedures_by_their_names,
 	completions_follow_from_the_description,
@@ -89,6 +90,15 @@ wrong_arguments_say_what_is_wrong = () {
 
 an_error_of_the_procedure_ends_with_status_1 = () {
 	testing.equal(on_greet("nobody"), (1, "", "error: #Missing(name = \"nobody\")\n"))
+}
+
+#Closed = (message = String)
+
+closing = rpc.mutation("open", @data.of(()), data.nothing, rpc.errors(@data.of[#Closed](), status = 423))
+
+an_error_with_a_message_is_printed_as_the_message = () {
+	shut = rpc.handle(closing, (_) { raise(#Closed(message = "The library is closed on Sundays.")) })
+	testing.equal(ran(arrays.of(), () { cli.run(shut) }), (1, "", "error: The library is closed on Sundays.\n"))
 }
 
 help_explains_the_arguments = () {

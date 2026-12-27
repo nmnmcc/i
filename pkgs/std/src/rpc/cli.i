@@ -22,6 +22,7 @@
 //
 // The program prints what the procedure returns, or each item of a subscription, as JSON, and a string as it is. The
 // status is 0, 1 if the procedure raises one of its errors, and 2 if the arguments are wrong, as for the commands of Go.
+// An error that has a member 'message', a string for a person to read, is printed as that message alone.
 // '--help' explains a command, and '--completions bash', 'zsh', or 'fish' writes what the shell needs to complete it.
 
 (
@@ -265,8 +266,9 @@ answer = [N](output : data.Shape, work : ((Json) -> ()) <- (..N, #Fail[#Failed])
 		})
 	})
 	|> (#Ok(_)) { 0 }
-	 & (#Error(#Failed(message = message, ..))) {
-		console.write_error("error: " <> message <> "\n")
+	 & (#Error(#Failed(message = message, error = error, ..))) {
+		told = json.get(error, "message") |> (#Some(text : String)) { text } & (_) { message }
+		console.write_error("error: " <> told <> "\n")
 		1
 	 }
 }
