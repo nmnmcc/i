@@ -63,9 +63,9 @@ document, `std/rpc/json_rpc` with an OpenRPC document, `std/rpc/graphql`, `std/r
 `std/rpc/mcp` for language models. All of them pass the steps of `protocols.verify`, and the last four were checked
 against the conformance suite, the reference implementation, or a library of somebody else.
 
-`std/sql` and `std/sql/orm` know no database: a driver runs statements on one connection, and a dialect is a value that says
-how a database writes what differs. SQLite, PostgreSQL, MySQL, and MariaDB pass the same tests against real servers, and
-the drivers publish as native code without warnings.
+`std/sql` and `std/sql/orm` know no database: a driver runs statements on one connection, and a dialect is a value that
+says how a database writes what differs. SQLite, PostgreSQL, MySQL, and MariaDB pass the same tests against real
+servers, and the drivers publish as native code without warnings.
 
 `std/system/commands` runs other programs, with streams for their input and output, and ends them, with the programs
 that they have started, with the task or the scope that started them. `#Files` reads a file line by line, copies,
@@ -81,8 +81,8 @@ sites call it where it allows them, signs and verifies tokens with `jose`, and r
 or a database. A procedure says in its description that it needs an authenticated caller, and every protocol carries the
 caller to what answers it, which cannot be written without finding out who calls.
 
-A program says what it is doing with the messages of `#Log` and the spans and measurements of `#Telemetry`, which follow a
-request from one program to the next. The package `otel` sends them to a collector of OpenTelemetry.
+A program says what it is doing with the messages of `#Log` and the spans and measurements of `#Telemetry`, which follow
+a request from one program to the next. The package `otel` sends them to a collector of OpenTelemetry.
 
 Work outlives a program. `std/jobs` keeps jobs in the database until they are done, adds them at the times of a cron
 schedule, and lets a job take steps that are not repeated and wait for days; `caches` keeps what a program computes.
@@ -134,8 +134,8 @@ i one at a time (see [Done](#done)). It comes after the items above.
   of 256 MB holds.
 - A loop of a foreign region that checks for no cancellation, such as `while (true)` in C#, cannot be stopped, because
   .NET cannot end a thread. When the editor gives up such a macro, its thread goes on until the server ends.
-- On Windows, .NET cannot ask a program to end, and a program that `std/system/commands` cancels is ended at once, with the
-  programs that it has started and that still know it: one that has ended by then leaves its own behind.
+- On Windows, .NET cannot ask a program to end, and a program that `std/system/commands` cancels is ended at once, with
+  the programs that it has started and that still know it: one that has ended by then leaves its own behind.
 
 ### Behavior
 

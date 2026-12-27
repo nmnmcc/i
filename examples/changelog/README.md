@@ -6,8 +6,8 @@ small repository that it makes in a temporary directory.
 
 ## What it demonstrates
 
-- **A command line described once.** The options of [`main`](src/main.i) are a schema, and the program is a procedure
-  of `std/rpc`: from them `std/rpc/cli` makes the parser, the help, the messages about wrong arguments, and the completions
+- **A command line described once.** The options of [`main`](src/main.i) are a schema, and the program is a procedure of
+  `std/rpc`: from them `std/rpc/cli` makes the parser, the help, the messages about wrong arguments, and the completions
   of the shell.
 - **Other programs as a service.** [`git`](src/git.i) asks Git through `#Commands`, so its type shows that it runs a
   program, and a test answers in place of Git with `commands.fixed`. A status that means something, such as that of

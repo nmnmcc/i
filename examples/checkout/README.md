@@ -1,8 +1,8 @@
 # Checkout
 
 An order is fulfilled in steps: the goods are reserved, the payment is taken, a receipt is sent, and a week later the
-customer is asked how the goods are. Each order is a job of `std/jobs`. The program uses a database in memory and a clock
-that it moves, so the week passes at once.
+customer is asked how the goods are. Each order is a job of `std/jobs`. The program uses a database in memory and a
+clock that it moves, so the week passes at once.
 
 ## What it demonstrates
 

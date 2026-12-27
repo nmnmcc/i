@@ -880,8 +880,8 @@ There are two exceptions, which let the rest of a program go on. A request whose
 
 ### 5.4.  Coroutines
 
-There is one primitive for transferring control: a one-shot coroutine. The module `std/concurrency/coroutines` defines it as
-follows.
+There is one primitive for transferring control: a one-shot coroutine. The module `std/concurrency/coroutines` defines
+it as follows.
 
 ```
 #Done = [A](A)
@@ -983,10 +983,10 @@ in the order of the modules by their paths, and of the exports in each.
 
 ### 5.8.  Values as Source
 
-`show` of `std/core` writes a value as **source**: an expression that has this value in a module that can use the names in
-it. It writes a number, a string, and a set as Section 3 does, a constructed value as a call of its constructor, an array
-as a call of `arrays.of`, and infinity and what is not a number by the names that they have in `std/data/math`. Functions and
-.NET objects have no source, so the text for them says only what they are.
+`show` of `std/core` writes a value as **source**: an expression that has this value in a module that can use the names
+in it. It writes a number, a string, and a set as Section 3 does, a constructed value as a call of its constructor, an
+array as a call of `arrays.of`, and infinity and what is not a number by the names that they have in `std/data/math`.
+Functions and .NET objects have no source, so the text for them says only what they are.
 
 A module can say what the source of its nominal types is, with a function named `to_source` at its top level:
 

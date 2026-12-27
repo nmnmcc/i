@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Takes two orders and fulfils them, with a database in memory and a clock that the program moves, so that a week passes at
-// once. The simulated payment service cannot be reached the first time, and declines the second order.
+// Takes two orders and fulfils them, with a database in memory and a clock that the program moves, so that a week
+// passes at once. The simulated payment service cannot be reached the first time, and declines the second order.
 
 (
 	(fulfil, orders) = checkout/orders,

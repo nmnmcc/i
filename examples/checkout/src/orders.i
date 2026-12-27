@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// What happens to an order, from the reservation of the goods to the question how they are a week later. Each order is a
-// job whose steps are kept, so a payment service that cannot be reached does not reserve the goods twice, and a program that
-// stops goes on where it was.
+// What happens to an order, from the reservation of the goods to the question how they are a week later. Each order is
+// a job whose steps are kept, so a payment service that cannot be reached does not reserve the goods twice, and a
+// program that stops goes on where it was.
 
 (
 	(#Declined, #Shop, #Unavailable) = checkout/shop,
