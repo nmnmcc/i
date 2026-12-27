@@ -34,7 +34,7 @@ let private command = commandWith []
 let ``The tests of a package pass`` (package: string) =
     let project = Project.load true (Support.pathOf package)
     let code, output, errors =
-        if project.Packages.IsEmpty then
+        if project.NuGet.IsEmpty then
             Support.runIn project.Directory [] (Support.compileValid [] project.Sources)
         else
             command project.Directory [ "--fresh" ]

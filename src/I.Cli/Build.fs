@@ -21,7 +21,7 @@ let private intermediate (tests: bool) = if tests then "obj/test" else "obj"
 /// on what the project asks for, so that it is never that of an earlier 'i.toml'.
 let private referencesFile (project: Project.Project) =
     let wanted =
-        [ for name, version in project.Packages do yield! [ name; version ]
+        [ for name, version in project.NuGet do yield! [ name; version ]
           yield! project.References
           yield string Environment.Version ]
     let digest = String.Join('\n', wanted) |> Text.Encoding.UTF8.GetBytes |> SHA256.HashData |> Convert.ToHexStringLower
@@ -32,7 +32,7 @@ let private referencesFile (project: Project.Project) =
 let references (project: Project.Project) : string list option =
     let own = [ typeof<I.Runtime.SetValue>.Assembly; typeof<list<int>>.Assembly ] |> List.map (fun a -> Path.GetFileName a.Location)
     let file = Path.Combine(project.Directory, referencesFile project)
-    if project.Packages.IsEmpty then Some project.References
+    if project.NuGet.IsEmpty then Some project.References
     elif not (File.Exists file) then None
     else
         let found = File.ReadAllLines file |> List.ofArray |> List.filter (fun path -> not (List.contains (Path.GetFileName path) own))
@@ -126,7 +126,7 @@ let private generate (project: Project.Project) (output: string) : string =
   </PropertyGroup>
   <ItemGroup>
 {lines reference assemblies}
-{lines package project.Packages}
+{lines package project.NuGet}
 {lines framework frameworks}
 {lines input inputs}
   </ItemGroup>
@@ -216,7 +216,7 @@ let private digest (project: Project.Project) (configuration: Compiler.Configura
         add source.Module
         add (String.Join(' ', source.Packages))
         add source.Text
-    for name, version in project.Packages do
+    for name, version in project.NuGet do
         add name
         add version
     for reference in project.References do

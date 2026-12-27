@@ -67,7 +67,7 @@ let tests
     let note (reads: Reads.Read list) = read <- set [ for read in reads -> read.Path ]
     /// Whether a path, or the directory that has it, has been read.
     let isRead (path: string) = read.Contains path || read.Contains(string (Path.GetDirectoryName path))
-    let identity (project: Project.Project) = project.Name, project.References, project.Packages
+    let identity (project: Project.Project) = project.Name, project.References, project.NuGet
     /// Builds the program, without MSBuild if that has nothing to provide.
     let build (project: Project.Project) =
         let withMSBuild () =

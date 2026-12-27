@@ -283,12 +283,15 @@ let private publish (project: Project.Project) (intermediate: string) (output: s
     |> Result.bind (fun assembly ->
         let assemblies = string (Path.GetDirectoryName assembly)
         let frameworks = Compiler.frameworks project.Sources
-        Publish.publish project.Name assemblies project.Packages frameworks (path (intermediate + "/native")) (path output))
+        Publish.publish project.Name assemblies project.NuGet frameworks (path (intermediate + "/native")) (path output))
 
 /// Shows the errors that stop 'body'. 0: success. 1: the program has errors. 2: the command line or a file is wrong.
 let private guarded (sources: Project.Source list ref) (keep: string -> unit) (body: unit -> int) : int =
     try body ()
     with
+    | Lock.NotFetched name ->
+        eprintfn "The package '%s' of i.lock is not in the cache. Run 'i fetch'." name
+        1
     | Compiler.Rejected faults ->
         let diagnostics = Compiler.render sources.Value faults
         eprintfn "%s" diagnostics

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 /// A project is a directory with an 'i.toml' file. Its sources are the '.i' files under 'src'. The packages that come
-/// with the toolchain, such as 'std', are projects like any other.
+/// with the toolchain, such as 'std', and those from git repositories, which lie in the cache, are projects like any
+/// other.
 module I.Compiler.Project
 
 open System
 open System.IO
 open System.Text
 open System.Text.RegularExpressions
-open NuGet.Versioning
 open Tomlyn
 open Tomlyn.Model
 
@@ -67,16 +67,15 @@ type Project =
       Sources: Source list
       /// The sources include the tests of this package [5.7].
       Tests: bool
-      /// Assemblies that are listed under 'references'.
+      /// The assemblies that are dependencies of this package and of its dependencies.
       References: string list
-      /// NuGet packages and their versions, from this package and its dependencies, each once.
-      Packages: (string * string) list }
+      /// The NuGet packages of this package and of its dependencies, each once, with the ranges as NuGet writes them.
+      NuGet: (string * string) list }
 
 [<Literal>]
 let FileName = "i.toml"
 
-let private error path (message: string) : 'a =
-    raise (CompileError("3.13", $"{path}: {message}", None))
+let private error (path: string) (message: string) : 'a = Lock.fail path message
 
 let private read (directory: string) =
     let path = Path.Combine(directory, FileName)
@@ -100,33 +99,103 @@ let private isTrue (key: string) (table: TomlTable) =
     | true, (:? bool as given) -> given
     | _ -> false
 
-/// One version of each NuGet package that the packages of a program ask for, as (package of i, NuGet package, version),
-/// in the order in which they are first asked for. NuGet names a package without regard to case. Where the requests name
-/// a lowest version, the highest of these is used, as NuGet does for the packages that NuGet packages depend on. Other
-/// requests, such as for a range, must be the same, because a program can use only one version.
-let private unified (path: string) (wanted: (string * string * string) list) : (string * string) list =
+/// What a manifest says about a dependency of a package.
+type private Dependency =
+    /// The path of a directory, relative to that of the package.
+    | Local of string
+    | Toolchain
+    | Repository of Lock.Origin
+    /// A NuGet package, in a range of versions as written and as read.
+    | NuGet of written: string * range: Versions.Range
+    /// The path of a .NET assembly, relative to that of the package.
+    | Assembly of string
+
+let private keysOfDependencies = set [ "path"; "toolchain"; "git"; "directory"; "version"; "commit"; "assembly" ]
+
+/// A dependency of a table such as '[dependencies]' or '[overrides]'.
+let private dependency (path: string) (name: string) (value: obj) : Dependency =
+    let invalid () =
+        error path
+            $"""The dependency '{name}' must be a version of a NuGet package, such as "^1.0.0", or have the form {{ path = "..." }}, {{ toolchain = true }}, {{ git = "...", version = "..." }}, {{ git = "...", commit = "..." }}, or {{ assembly = "..." }}."""
+    let range (written: string) =
+        match Versions.parse written with
+        | Some range -> written, range
+        | None -> error path $"'{written}' is not a range of versions, such as '^1.2.0'."
+    match value with
+    | :? string as written ->
+        if not (Regex.IsMatch(name, "^[A-Za-z0-9_][A-Za-z0-9_.-]*$")) then
+            error path $"'{name}' is not the name of a NuGet package."
+        let written, parsed = range written
+        if parsed.Length <> 1 then error path $"NuGet cannot take '{written}': a range for a NuGet package has no '||'."
+        NuGet(written, parsed)
+    | :? TomlTable as t ->
+        // TOML reads 'Newtonsoft.Json = "..."' as a table 'Newtonsoft', which has 'Json'.
+        if t.Count > 0 && not (t.Keys |> Seq.exists keysOfDependencies.Contains) then
+            error path $"""'{name}' is not a dependency. A name with '.' stands in quotes, as in "Newtonsoft.Json" = "^13.0.0"."""
+        let keys = set t.Keys
+        let value (key: string) = text path $"'{key}' of '{name}'" t[key]
+        if keys = set [ "path" ] then Local(value "path")
+        elif keys = set [ "toolchain" ] && isTrue "toolchain" t then Toolchain
+        elif keys = set [ "assembly" ] then Assembly(value "assembly")
+        elif keys.Contains "git" && Set.isSubset keys (set [ "git"; "directory"; "version"; "commit" ])
+             && keys.Contains "version" <> keys.Contains "commit" then
+            let url = value "git"
+            if not (Lock.isAddress url) then
+                error path $"'{url}' is not the address of a git repository, such as 'https://host/path'."
+            let directory =
+                if not (keys.Contains "directory") then ""
+                else
+                    match Lock.within "" (value "directory") with
+                    | Some found when found <> "" -> found
+                    | _ -> error path $"The 'directory' of '{name}' is not a directory of the repository."
+            let version = if keys.Contains "version" then Some(range (value "version")) else None
+            let commit =
+                if not (keys.Contains "commit") then None
+                else
+                    let written = value "commit"
+                    if not (Lock.isCommit written) then error path $"A commit is its full hash, which '{written}' is not."
+                    Some written
+            Repository { Url = url; Directory = directory; Version = version; Commit = commit }
+        else invalid ()
+    | _ -> invalid ()
+
+/// One range of each NuGet package that the packages of a program ask for, as (package of i, NuGet package, range), in
+/// the order in which they are first asked for. NuGet names a package without regard to case. A program has one version
+/// of each package, so the range takes what all of them take. NuGet then takes its lowest version.
+let private unified (path: string) (wanted: (string * string * (string * Versions.Range)) list) : (string * string) list =
     [ for _, requests in wanted |> List.groupBy (fun (_, id: string, _) -> id.ToLowerInvariant()) do
-          let _, id, first = requests.Head
-          let lowest =
-              requests
-              |> List.map (fun (_, _, version) ->
-                  let mutable parsed: NuGetVersion | null = null
-                  if NuGetVersion.TryParse(version, &parsed) then Some(nonNull parsed, version) else None)
-          if List.forall Option.isSome lowest then
-              yield id, lowest |> List.map Option.get |> List.maxBy fst |> snd
-          elif requests |> List.forall (fun (_, _, version) -> version = first) then yield id, first
-          else
-              let asked = [ for package, _, version in requests -> $"'{package}' asks for '{version}'" ] |> String.concat ", "
-              error path $"The packages ask for versions of the NuGet package '{id}' that cannot be one: {asked}." ]
+          let _, id, _ = requests.Head
+          let shared = requests |> List.map (fun (_, _, (_, range)) -> range.Head) |> List.reduce Versions.intersect
+          if Versions.isEmpty shared then
+              let asked = [ for package, _, (written, _) in requests -> $"'{package}' asks for '{written}'" ] |> String.concat ", "
+              error path $"No version of the NuGet package '{id}' is in every range: {asked}. Choose one in [overrides]."
+          yield id, Versions.toNuGet shared ]
 
 /// Loads a project, with its tests or without them, and, transitively, the projects that it depends on. Every package
-/// depends on 'std' [3.14].
-let load (tests: bool) (directory: string) : Project =
+/// depends on 'std' [3.14]. A package from a git repository lies in the cache, where 'i.lock' says which.
+let loadFrom (cache: string) (tests: bool) (directory: string) : Project =
     let loaded = Collections.Generic.Dictionary<string, string>()
     let sources = Collections.Generic.List<Source>()
-    let references = Collections.Generic.List<string>()
-    let packages = Collections.Generic.List<string * string * string>()
-    let rec visit (directory: string) (expected: string option) =
+    let assemblies = Collections.Generic.List<string>()
+    let nuget = Collections.Generic.List<string * string * (string * Versions.Range)>()
+    let root = Path.GetFullPath directory
+    let lockPath = Path.Combine(root, Lock.FileName)
+    let locked = lazy (Lock.read root |> List.map (fun entry -> entry.Name, entry) |> dict)
+    // What the program takes instead of what its packages ask for.
+    let overrides =
+        lazy
+            (let path, toml = read root
+             [ for key, value in table path "overrides" toml -> key, dependency path key value ])
+    let overridden (key: string) (asked: Dependency) =
+        overrides.Force()
+        |> List.tryPick (fun (name, replaced) ->
+            let same =
+                match asked, replaced with
+                | NuGet _, NuGet _ -> String.Equals(name, key, StringComparison.OrdinalIgnoreCase)
+                | _ -> name = key
+            if same then Some replaced else None)
+    /// 'within' is the directory in the cache of the package of a repository that this one is a part of.
+    let rec visit (directory: string) (expected: string option) (within: string option) =
         let directory = Path.GetFullPath directory
         let path, toml = read directory
         let name =
@@ -145,47 +214,78 @@ let load (tests: bool) (directory: string) : Project =
         | true, _ -> ()
         | _ ->
             loaded[name] <- directory
-            let dependencies =
-                [ for key, value in table path "dependencies" toml do
-                      match value with
-                      | :? TomlTable as t when t.Count = 1 && t.ContainsKey "path" ->
-                          yield key, Path.Combine(directory, text path "'path'" t["path"])
-                      | :? TomlTable as t when t.Count = 1 && isTrue "toolchain" t ->
-                          if not (Directory.Exists(bundled key)) then
-                              error path $"The toolchain has no package '{key}'."
-                          yield key, bundled key
-                      | _ ->
-                          error path $"The dependency '{key}' must have the form {{ path = \"...\" }} or {{ toolchain = true }}." ]
-            let root = Path.Combine(directory, "src")
-            if not (Directory.Exists root) then error path "The project has no 'src' directory."
-            let files = Directory.GetFiles(root, "*.i", SearchOption.AllDirectories)
+            for old in [ "packages"; "references" ] do
+                if toml.ContainsKey old then
+                    error path $"""'[{old}]' is not read. List it under [dependencies], as in "Newtonsoft.Json" = "^13.0.0" or Library = {{ assembly = "lib/Library.dll" }}."""
+            let dependencies = [ for key, value in table path "dependencies" toml -> key, dependency path key value ]
+            // The packages of i that a module of this one can import.
+            let imported =
+                dependencies
+                |> List.choose (fun (key, asked) ->
+                    match asked with
+                    | Local _ | Toolchain | Repository _ -> Some key
+                    | NuGet _ | Assembly _ -> None)
+            let src = Path.Combine(directory, "src")
+            if not (Directory.Exists src) then error path "The project has no 'src' directory."
+            let files = Directory.GetFiles(src, "*.i", SearchOption.AllDirectories)
             if files.Length = 0 then error path "The 'src' directory has no '.i' files."
             for found in files |> Array.sortWith (fun a b -> String.CompareOrdinal(a, b)) do
-                let relative = Path.GetRelativePath(root, found).Replace('\\', '/')
+                let relative = Path.GetRelativePath(src, found).Replace('\\', '/')
                 let modulePath = $"{name}/{relative.Substring(0, relative.Length - 2)}"
                 // The tests of a dependency are its own business.
                 if not (isTest modulePath) || tests && expected.IsNone then
                     sources.Add
                         { file found with
                             Module = modulePath
-                            Packages = name :: List.map fst dependencies }
-            match toml.TryGetValue "references" with
-            | true, (:? TomlTable as t) ->
-                match t.TryGetValue "assemblies" with
-                | true, (:? TomlArray as a) ->
-                    for item in a do
-                        references.Add(Path.Combine(directory, text path "An assembly" (nonNull item)))
-                | _ -> error path "'references' must have an 'assemblies' array."
-            | _ -> ()
-            for package, version in table path "packages" toml do
-                packages.Add((name, package, text path $"The version of '{package}'" version))
-            for key, location in dependencies do visit location (Some key)
-            if name <> "std" then visit (bundled "std") (Some "std")
-    visit directory None
-    let root = Path.GetFullPath directory
+                            Packages = name :: imported }
+            // What a package asks of NuGet and of assemblies itself comes before what its dependencies ask.
+            let own, others =
+                dependencies
+                |> List.partition (fun (_, asked) ->
+                    match asked with
+                    | NuGet _ | Assembly _ -> true
+                    | _ -> false)
+            for key, asked in own @ others do
+                match overridden key asked with
+                | Some replaced -> follow (Path.Combine(root, FileName)) key replaced name root None
+                | None -> follow path key asked name directory within
+            if name <> "std" then visit (bundled "std") (Some "std") None
+    /// Follows a dependency of the package 'who' in 'directory', which the manifest 'path' names.
+    and follow (path: string) (key: string) (asked: Dependency) (who: string) (directory: string) (within: string option) =
+        match asked with
+        | NuGet(written, range) -> nuget.Add((who, key, (written, range)))
+        | Assembly file -> assemblies.Add(Path.Combine(directory, file))
+        | Toolchain ->
+            if not (Directory.Exists(bundled key)) then error path $"The toolchain has no package '{key}'."
+            visit (bundled key) (Some key) None
+        | Local relative ->
+            let target = Path.GetFullPath(Path.Combine(directory, relative))
+            match within with
+            | Some cached when not (target.StartsWith(cached + string Path.DirectorySeparatorChar, StringComparison.Ordinal)) ->
+                error path $"The dependency '{key}' leads out of its package, and a repository gives only that."
+            | _ -> visit target (Some key) within
+        | Repository asked -> repository key asked who
+    /// Visits a package of a git repository that 'who' asks for, at what the lock records.
+    and repository (key: string) (asked: Lock.Origin) (who: string) =
+        let relock (message: string) = error lockPath $"{message} Run 'i lock'."
+        match locked.Force().TryGetValue key with
+        | false, _ -> relock $"'{who}' takes '{key}' from {asked.Url}, which {Lock.FileName} does not record."
+        | true, entry ->
+            if not (Lock.sameRepository asked.Url entry.Url && asked.Directory = entry.Directory) then
+                let from url (directory: string) = if directory = "" then url else $"{url} ({directory})"
+                relock $"'{who}' takes '{key}' from {from asked.Url asked.Directory}, and {Lock.FileName} from {from entry.Url entry.Directory}."
+            if not (Lock.satisfies asked entry) then
+                relock $"'{who}' asks for {key} {Lock.wanted asked}, and {Lock.FileName} has {Lock.found entry}."
+            let cached = Path.GetFullPath(Lock.directoryOf cache entry)
+            if not (Directory.Exists cached) then raise (Lock.NotFetched key)
+            visit cached (Some key) (Some cached)
+    visit root None None
     { Name = (loaded |> Seq.find (fun p -> p.Value = root)).Key
       Directory = root
       Sources = List.ofSeq sources
       Tests = tests
-      References = List.ofSeq references
-      Packages = unified (Path.Combine(root, FileName)) (List.ofSeq packages) }
+      References = List.ofSeq assemblies
+      NuGet = unified (Path.Combine(root, FileName)) (List.ofSeq nuget) }
+
+/// Loads a project with the cache that all programs share.
+let load (tests: bool) (directory: string) : Project = loadFrom (Lock.cache ()) tests directory

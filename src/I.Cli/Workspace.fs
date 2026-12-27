@@ -61,13 +61,13 @@ type Workspace() =
     let load (directory: string) : Source list =
         let project = Project.load true directory
         let restored () =
-            if missing.Contains project.Packages then project.References
+            if missing.Contains project.NuGet then project.References
             else
                 match Build.restore project with
                 | Ok references -> references
                 | Error output ->
                     eprintf "%s" output
-                    missing.Add project.Packages |> ignore
+                    missing.Add project.NuGet |> ignore
                     project.References
         Build.references project |> Option.defaultWith restored |> List.iter Interop.addReference
         List.map current project.Sources

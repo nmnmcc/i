@@ -29,14 +29,10 @@ A file is a whole program. A directory, or an `i.toml` file, names a project: th
 name = "game"
 
 [dependencies]
-shapes = { path = "shapes" }        # another project
-postgresql = { toolchain = true }   # a package that comes with the toolchain
-
-[references]
-assemblies = ["lib/Library.dll"]    # .NET assemblies
-
-[packages]
-"Newtonsoft.Json" = "13.0.3"        # NuGet packages
+shapes = { path = "shapes" }                    # another project
+postgresql = { toolchain = true }               # a package that comes with the toolchain
+"Newtonsoft.Json" = "^13.0.3"                   # a NuGet package
+Library = { assembly = "lib/Library.dll" }      # a .NET assembly
 ```
 
 In a project, `build` and `run` use MSBuild, so that NuGet restores the packages. `check`, `types`, and `lsp` ask it for
