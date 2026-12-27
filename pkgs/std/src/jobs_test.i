@@ -8,12 +8,13 @@
 	std/concurrency/scopes,
 	(#State) = std/concurrency/states,
 	std/concurrency/tasks,
-	(if) = std/core,
+	(if, show) = std/core,
 	std/data/schema,
+	std/data/strings,
 	(catch, raise) = std/failures,
 	std/jobs,
 	(#None, #Some) = std/options,
-	(#Sql) = std/sql,
+	sql = (#Sql) = std/sql,
 	std/sql/sqlite,
 	(#Clock) = std/system/clock,
 	std/system/cron,
@@ -37,6 +38,15 @@
 	a_failure_that_trying_again_cannot_help_is_kept_at_once,
 	every_time_of_a_schedule_adds_one_job_however_many_programs_add_it,
 	times_that_pass_while_no_program_runs_are_made_up_for_once,
+	a_step_that_has_run_is_not_run_again,
+	a_kept_result_is_the_same_on_every_attempt,
+	a_job_waits_without_a_worker_and_without_using_an_attempt,
+	a_job_that_is_put_back_goes_on_where_it_failed,
+	a_step_name_is_used_once_in_a_job,
+	a_handler_can_try_a_step_again,
+	a_wait_inside_a_transaction_ends,
+	a_step_in_a_transaction_happens_with_it,
+	a_result_that_cannot_be_read_fails_the_job,
 )
 
 mails = jobs.queue("mail", schema.string)
@@ -266,5 +276,189 @@ times_that_pass_while_no_program_runs_are_made_up_for_once = () <- (clock : #Clo
 			clock.sleep(1000)
 		})
 		testing.equal(done(), arrays.of("2000-01-01T01:15:00Z"))
+	})
+}
+
+steps_left = () -> Int {
+	sql.first(schema.int, "select count(*) from i_steps") |> (#Some(count)) { count } & (_) { 0 }
+}
+
+a_step_that_has_run_is_not_run_again = () <- (clock : #Clock) {
+	prepared(() {
+		_ = jobs.add(mails, "Ada")
+		ran = queues.unbounded[String]()
+		note = (_ : String) <- (steps : jobs.#Steps, attempt : jobs.#Attempt) {
+			steps.run("first", () { ran.offer("first") })
+			steps.run("second", () {
+				ran.offer("second")
+				@if(attempt.number == 1, raise("busy"), ())
+			})
+		}
+		again = schedules.spaced(time.seconds(1))
+		testing.equal(jobs.drain(mails, note, retry = again), 1)
+		clock.sleep(1000)
+		testing.equal(jobs.drain(mails, note, retry = again), 1)
+		ran.close()
+		testing.equal(queues.drain(ran), arrays.of("first", "second", "second"))
+		testing.equal((jobs.waiting(mails), steps_left()), (0, 0))
+	})
+}
+
+a_kept_result_is_the_same_on_every_attempt = () <- (clock : #Clock) {
+	prepared(() {
+		_ = jobs.add(mails, "Ada")
+		seen = queues.unbounded[Int]()
+		note = (_ : String) <- (steps : jobs.#Steps, attempt : jobs.#Attempt) {
+			seen.offer(steps.keep("number", schema.int, () { attempt.number * 100 }))
+			@if(attempt.number == 1, raise("busy"), ())
+		}
+		again = schedules.spaced(time.seconds(1))
+		_ = jobs.drain(mails, note, retry = again)
+		clock.sleep(1000)
+		_ = jobs.drain(mails, note, retry = again)
+		seen.close()
+		testing.equal(queues.drain(seen), arrays.of(100, 100))
+	})
+}
+
+a_job_waits_without_a_worker_and_without_using_an_attempt = () <- (clock : #Clock) {
+	prepared(() {
+		_ = jobs.add(mails, "Ada")
+		ran = queues.unbounded[(String, Int)]()
+		onboard = (_ : String) <- (steps : jobs.#Steps, attempt : jobs.#Attempt) {
+			steps.run("welcome", () { ran.offer(("welcome", attempt.number)) })
+			steps.sleep("a week", time.days(7))
+			steps.run("tips", () { ran.offer(("tips", attempt.number)) })
+		}
+		once = schedules.recurs(0)
+		testing.equal((jobs.drain(mails, onboard, retry = once), jobs.waiting(mails)), (1, 1))
+		testing.equal(jobs.drain(mails, onboard, retry = once), 0)
+		clock.sleep(time.days(7).milliseconds - 1)
+		testing.equal(jobs.drain(mails, onboard, retry = once), 0)
+		clock.sleep(1)
+		testing.equal(jobs.drain(mails, onboard, retry = once), 1)
+		ran.close()
+		testing.equal(queues.drain(ran), arrays.of(("welcome", 1), ("tips", 1)))
+		testing.equal((jobs.waiting(mails), arrays.length(jobs.failed(mails)), steps_left()), (0, 0, 0))
+	})
+}
+
+a_job_that_is_put_back_goes_on_where_it_failed = () {
+	prepared(() {
+		_ = jobs.add(mails, "Ada")
+		ran = queues.unbounded[String]()
+		broken_at_first : Bool = #True()
+		states.cell(broken_at_first, (broken : () -> Bool, mend : (Bool) -> (), _ : ((Bool) -> Bool) -> Bool) {
+			note = (_ : String) <- (steps : jobs.#Steps) {
+				steps.run("first", () { ran.offer("first") })
+				steps.run("second", () {
+					ran.offer("second")
+					@if(broken(), raise("broken"), ())
+				})
+			}
+			testing.equal(jobs.drain(mails, note, retry = schedules.recurs(0)), 1)
+			testing.equal(arrays.length(jobs.failed(mails)), 1)
+			mend(#False())
+			testing.equal(jobs.retry_failed(mails, 1), #True())
+			testing.equal(jobs.drain(mails, note), 1)
+		})
+		ran.close()
+		testing.equal(queues.drain(ran), arrays.of("first", "second", "second"))
+		testing.equal(steps_left(), 0)
+	})
+}
+
+a_step_name_is_used_once_in_a_job = () {
+	prepared(() {
+		_ = jobs.add(mails, "Ada")
+		twice = (_ : String) <- (steps : jobs.#Steps) {
+			steps.run("same", () { () })
+			steps.run("same", () { () })
+		}
+		testing.equal(testing.panics(() { jobs.drain(mails, twice) }), "jobs: two steps of a job have the name 'same'.")
+	})
+}
+
+a_step_in_a_transaction_happens_with_it = () <- (clock : #Clock) {
+	prepared(() <- (db : #Sql) {
+		db.script("create table charged (amount integer)")
+		_ = jobs.add(mails, "Ada")
+		charge = (_ : String) <- (steps : jobs.#Steps, attempt : jobs.#Attempt) {
+			db.transaction(() {
+				steps.run("charge", () {
+					_ = sql.execute("insert into charged values (1)")
+					()
+				})
+				@if(attempt.number == 1, raise("the program stops here"), ())
+			})
+		}
+		again = schedules.spaced(time.seconds(1))
+		_ = jobs.drain(mails, charge, retry = again)
+		clock.sleep(1000)
+		_ = jobs.drain(mails, charge, retry = again)
+		testing.equal(sql.first(schema.int, "select count(*) from charged"), #Some(1))
+		testing.equal((jobs.waiting(mails), arrays.length(jobs.failed(mails))), (0, 0))
+	})
+}
+
+a_result_that_cannot_be_read_fails_the_job = () <- (clock : #Clock) {
+	prepared(() {
+		_ = jobs.add(mails, "Ada")
+		changed = (_ : String) <- (steps : jobs.#Steps, attempt : jobs.#Attempt) {
+			attempt.number == 1
+			|> (#True()) {
+				_ = steps.keep("answer", schema.string, () { "forty-two" })
+				raise("busy")
+			}
+			 & (#False()) {
+				_ = steps.keep("answer", schema.int, () { 42 })
+				()
+			 }
+		}
+		again = schedules.spaced(time.seconds(1)) |> schedules.limited(1)
+		_ = jobs.drain(mails, changed, retry = again)
+		clock.sleep(1000)
+		_ = jobs.drain(mails, changed, retry = again)
+		errors = arrays.map(jobs.failed(mails), (job) { job.error })
+		testing.check(
+			arrays.length(errors) == 1 && strings.starts_with(arrays.at(errors, 0), "The result of the step 'answer' cannot be read"),
+			show(errors),
+		)
+	})
+}
+
+a_handler_can_try_a_step_again = () {
+	prepared(() {
+		_ = jobs.add(mails, "Ada")
+		states.cell(0, (tries : () -> Int, _ : (Int) -> (), count : ((Int) -> Int) -> Int) {
+			flaky = (_ : String) <- (steps : jobs.#Steps) {
+				schedules.retry(() {
+					steps.run("flaky", () {
+						@if(count((before) { before + 1 }) < 3, raise("busy"), ())
+					})
+				}, schedules.recurs(3))
+			}
+			testing.equal(jobs.drain(mails, flaky, retry = schedules.recurs(0)), 1)
+			testing.equal((tries(), jobs.waiting(mails), arrays.length(jobs.failed(mails))), (3, 0, 0))
+		})
+	})
+}
+
+a_wait_inside_a_transaction_ends = () <- (clock : #Clock) {
+	prepared(() <- (db : #Sql) {
+		_ = jobs.add(mails, "Ada")
+		ran = queues.unbounded[String]()
+		patient = (_ : String) <- (steps : jobs.#Steps) {
+			db.transaction(() {
+				steps.sleep("a day", time.days(1))
+			})
+			ran.offer("done")
+		}
+		_ = jobs.drain(mails, patient)
+		clock.sleep(time.days(1).milliseconds)
+		_ = jobs.drain(mails, patient)
+		ran.close()
+		testing.equal(queues.drain(ran), arrays.of("done"))
+		testing.equal(jobs.waiting(mails), 0)
 	})
 }

@@ -996,6 +996,22 @@ nightly = () {
 }
 ```
 
+A job that takes several steps asks for `#Steps`. `steps.run` runs a function unless it has run to its end in this job
+before, `steps.keep` also keeps its result, and `steps.sleep` waits, for days if need be: the job is put back, so no
+worker waits, and it goes on after a restart. A job that is tried again therefore goes on where it stopped:
+
+```
+onboard = (member : (name = String)) <- (steps : jobs.#Steps) {
+	steps.run("welcome", () { send_welcome(member) })
+	steps.sleep("a week", time.days(7))
+	steps.run("tips", () { send_tips(member) })
+}
+```
+
+The names tell the steps apart, so each step of a job has its own, and the code between the steps runs on every attempt. A
+program can stop after a step and before its result is kept, so a step happens at least once; one that only changes the
+database happens exactly once if it runs in a transaction, as in `db.transaction(() { steps.run("charge", pay) })`.
+
 ## Modules
 
 The modules lie in directories by what they are, and a module that has parts, such as `sql`, has them in the

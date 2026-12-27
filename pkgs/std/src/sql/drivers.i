@@ -9,7 +9,7 @@
 //     }
 //
 // The tables that it makes have names that start with "driver_". It removes the ones that are there first, and with them
-// the tables 'i_migrations', 'i_jobs', and 'i_schedules'.
+// the tables 'i_migrations', 'i_jobs', 'i_schedules', and 'i_steps'.
 
 (
 	std/collections/arrays,
@@ -858,6 +858,7 @@ sessions_are_kept = () <- (db : sql.#Sql) {
 jobs_are_done_once = () <- (db : sql.#Sql) {
 	db.script("drop table if exists i_jobs")
 	db.script("drop table if exists i_schedules")
+	db.script("drop table if exists i_steps")
 	jobs.prepare()
 	jobs.prepare()
 	numbers = jobs.queue("driver", schema.int)
@@ -898,6 +899,23 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 		times = queues.drain(stamped)
 		testing.check(count >= 1, "no time of the schedule added a job")
 		testing.equal(arrays.distinct(times), times)
+
+		// A step that has run is not run again after a wait, and its result is kept until the job is done.
+		walks = jobs.queue("driver_steps", schema.int)
+		_ = jobs.add(walks, 1)
+		walked = queues.unbounded[String]()
+		walk = (_ : Int) <- (steps : jobs.#Steps) {
+			steps.run("before", () { walked.offer("before") })
+			steps.sleep("a moment", time.milliseconds(100))
+			kept = steps.keep("kept", schema.int, () { 7 })
+			steps.run("after", () { walked.offer("after " <> show(kept)) })
+		}
+		testing.equal(jobs.drain(walks, walk), 1)
+		time.sleep(time.milliseconds(150))
+		testing.equal(jobs.drain(walks, walk), 1)
+		walked.close()
+		testing.equal(queues.drain(walked), arrays.of("before", "after 7"))
+		testing.equal(sql.first(schema.int, "select count(*) from i_steps"), #Some(0))
 	})
 }
 

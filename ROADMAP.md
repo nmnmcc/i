@@ -84,6 +84,9 @@ caller to what answers it, which cannot be written without finding out who calls
 A program says what it is doing with the messages of `#Log` and the spans and measurements of `#Telemetry`, which follow a
 request from one program to the next. The package `otel` sends them to a collector of OpenTelemetry.
 
+Work outlives a program. `std/jobs` keeps jobs in the database until they are done, adds them at the times of a cron
+schedule, and lets a job take steps that are not repeated and wait for days; `caches` keeps what a program computes.
+
 ## Next
 
 The order is the order of dependence: each item is verified with the tools of the earlier ones. What is called done has
@@ -107,10 +110,6 @@ errors of such a change after 0.4 s, because it analyzes only what has changed.
   to be kept.
 
 Packages come before the libraries, so that a new library need not be a part of the toolchain.
-
-### 3. Work that outlives a program
-
-Steps that go on where they stopped when the program starts again.
 
 ## Later
 

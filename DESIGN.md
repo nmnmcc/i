@@ -121,6 +121,11 @@ number of its job. As in the persisted queue of Effect, the attempt of a job who
 the attempt of one whose program stops does, so a job that stops every program that takes it fails in the end. Decided
 against: removing a job when it is taken, which loses it when the worker stops, and a broker that runs beside the program.
 
+**Work of several steps is a job whose handler asks for them.** What a step returns is kept in the database, so a job
+that is tried again skips what it has done, as `step.run` of Inngest and DBOS does, and a wait puts the job back without
+using an attempt. Decided against: a second kind of function for workflows, as Effect and Temporal have, with its own way
+to call an activity and to wait; here the code between the steps runs again, and only the steps are remembered.
+
 **Schedules are the expressions of the cron of Unix, with its two rules that surprise.** When both the day of the month
 and the day of the week are restricted, either is enough, and where a change of the clock repeats a time, a schedule of
 every so many minutes runs in both, while one of a certain time runs once. A skipped time runs as much later as the clocks
