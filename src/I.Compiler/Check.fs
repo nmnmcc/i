@@ -66,6 +66,9 @@ type Facts(noting: bool) =
     member val Sources = Dictionary<Stmt, Def list>(HashIdentity.Reference)
     /// The services that a branch receives.
     member val Services = Dictionary<Branch, (string * Def) list>(HashIdentity.Reference)
+    /// The keys of each value that is spread into a set, if they are known: every member of its type has them, and the
+    /// same ones on every visit. Then the set is made without looking at the value when the program runs.
+    member val Spreads = Dictionary<Expr, Key list option>(HashIdentity.Reference)
     member val Externs = Dictionary<Expr, Interop.Method>(HashIdentity.Reference)
     /// The i functions that each 'Bind' passes to a region, converted to delegates.
     member val Binds = Dictionary<Expr, Interop.Marshal list>(HashIdentity.Reference)
@@ -1125,6 +1128,26 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             fail "3.14" pos $"Only the module that defines '{d.Name}' can use its keys, because it does not export the constructor '{d.Name}(..)'."
         | _ -> ()
 
+    /// Records the keys of a value that is spread, for 'Facts.Spreads'.
+    member private _.NoteSpread(inner: Expr, t: Ty) =
+        let keysOf (m: Ty) =
+            match m with
+            | Con(_, keys, _) -> Some keys
+            | Open(keys, _, positions, labels, []) when positions = never && labels = never -> Some keys
+            | _ -> None
+        match algebra.Kinds t |> List.map keysOf |> List.distinct with
+        // Nothing is known of a value that cannot be.
+        | [] -> ()
+        | found ->
+            let keys =
+                match found with
+                | [ one ] -> Option.map List.sort one
+                | _ -> None
+            facts.Spreads[inner] <-
+                match facts.Spreads.TryGetValue inner with
+                | true, before when before <> keys -> None
+                | _ -> keys
+
     /// Builds the type of a set from the types of its items [4.13].
     member private x.Build(items: Item list, types: Ty list) : Ty =
         // A value takes the next position. After a number of positions that is not known, it is one of the further ones.
@@ -1140,6 +1163,7 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
                       | Elem _ -> place t row
                       | Field(l, _) -> { row with Values = row.Values.Add(KLab l, t) }
                       | Spread inner ->
+                          x.NoteSpread(inner, t)
                           for m in algebra.Kinds t do
                               x.Reads(m, Ast.exprPos inner)
                               let own, positions =

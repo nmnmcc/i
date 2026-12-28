@@ -253,6 +253,29 @@ f = (.. = given : Int) { ((a = "x", ..given), (..given, a = "x")) }
 //: f : (.. = Int) -> ((a = "x" | Int, .. = Int), (a = "x", .. = Int))
 == 4.13 err A key that a set need not have
 f = (thing : (name = String, ..)) { thing.age }
+== 4.13 ok A label that is written last gives its value, also with values that are spread
+#Point = (x = Int, y = Int, name = String)
+main = () {
+	start = #Point(x = 1, y = 2, name = "a")
+	moved = #Point(..start, y = 3)
+	restored = #Point(y = 4, ..start)
+	named = #Point(name = "b", ..(x = 5, y = 6))
+	(moved, restored, named) == (#Point(x = 1, y = 3, name = "a"), start, #Point(x = 5, y = 6, name = "b"))
+	|> (#True()) { () } & (#False()) { panic("labels") }
+}
+== 4.13 ok Spread positions follow one another, and a generic type keeps its keys
+#Box = [A](value = A, count = Int)
+#Square = (side = Int)
+#Cube = (side = Int)
+bump = [A](box : #Box[A]) -> #Box[A] { #Box(..box, count = box.count + 1) }
+squared = (shape : #Square | #Cube) -> #Square { #Square(..shape) }
+main = () {
+	joined = (..(1, 2), "c", ..(3, label = 4), ..(5, other = 6))
+	bumped = bump(#Box(value = "v", count = 1))
+	(joined, bumped.value, bumped.count, squared(#Cube(side = 7)).side)
+	== ((1, 2, "c", 3, 5, label = 4, other = 6), "v", 2, 7)
+	|> (#True()) { () } & (#False()) { panic("positions") }
+}
 == 4.13 ok Spreading an array gives a set with further positions
 xs = (1, ..arrays.range(0, 2), k = "v")
 //: xs : (1, ..Int, k = "v")

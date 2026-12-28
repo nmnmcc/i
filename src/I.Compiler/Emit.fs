@@ -1114,7 +1114,7 @@ type private Emitter
             newObjectArray ctx (arguments.Length - fixedCount) (fun i -> value arguments[fixedCount + i])
             load ctx ctx.Services
             if canWait source then call OpCodes.Call method' else run method'
-        | Some { Known = Some(Construct(shapeField, arity)) }, _ when (items |> List.forall (function Spread _ -> false | _ -> true)) && items.Length = arity ->
+        | Some { Known = Some(Construct(shapeField, arity)) }, _ when x.HasKeys(items, arity) ->
             x.EmitSet(ctx, Some shapeField, items)
             finish ()
         | Some { Known = Some Panics }, Some [| message |] ->
@@ -1145,12 +1145,70 @@ type private Emitter
                 if tail then leave "OfSet"
                 else call OpCodes.Callvirt (Member.method' typeof<Function> "Invoke")
 
+    /// Whether a set has as many keys as a constructor takes, as far as is known before the program runs.
+    member private x.HasKeys(items: Item list, arity: int) : bool =
+        if items |> List.exists (function Spread _ -> true | _ -> false) then
+            x.Layout items |> Option.exists (fun layout -> layout.Length = arity)
+        else items.Length = arity
+
+    /// Where each key of a set with spread values comes from, in the order of the fields: the item, and the index in its
+    /// fields if it is spread. None if the keys of a spread value are not known.
+    member private _.Layout(items: Item list) : (Key * int * int option) list option =
+        let positions = Collections.Generic.List<int * int option>()
+        let labels = Collections.Generic.SortedDictionary<string, int * int option>(StringComparer.Ordinal)
+        let mutable known = true
+        items
+        |> List.iteri (fun i item ->
+            match item with
+            | Elem _ -> positions.Add((i, None))
+            | Field(label, _) -> labels[label] <- (i, None)
+            | Spread inner ->
+                match facts.Spreads.TryGetValue inner with
+                | true, Some keys ->
+                    keys
+                    |> List.iteri (fun at key ->
+                        match key with
+                        | KPos _ -> positions.Add((i, Some at))
+                        | KLab label -> labels[label] <- (i, Some at))
+                | _ -> known <- false)
+        if not known then None
+        else
+            Some
+                [ for position, (item, at) in Seq.indexed positions do
+                      yield KPos position, item, at
+                  for pair in labels do
+                      let item, at = pair.Value
+                      yield KLab pair.Key, item, at ]
+
     /// Creates a set. A constructor gives its own shape.
     member private x.EmitSet(ctx: Ctx, constructor: FieldBuilder option, items: Item list) =
         let il = ctx.IL
         let value inner = x.Emit(ctx, false, inner)
         let shapeOr (keys: unit -> Key list) = match constructor with Some s -> s | None -> shape None (keys ())
         if items.IsEmpty && constructor.IsNone then il.Emit(OpCodes.Call, Member.getter typeof<Operations> "Unit")
+        elif items |> List.exists (function Spread _ -> true | _ -> false) && (x.Layout items).IsSome then
+            let layout = Array.ofList (x.Layout items).Value
+            // Evaluate in source order. Of a spread value, keep the fields.
+            let values =
+                [| for item in items ->
+                       match item with
+                       | Elem a
+                       | Field(_, a) ->
+                           value a
+                           store ctx typeof<obj>
+                       | Spread a ->
+                           value a
+                           castSet il
+                           il.Emit(OpCodes.Callvirt, fields)
+                           store ctx typeof<obj[]> |]
+            let shape = shapeOr (fun () -> [ for key, _, _ in layout -> key ])
+            newSet ctx shape layout.Length (fun i ->
+                let _, item, field = layout[i]
+                load ctx values[item]
+                field
+                |> Option.iter (fun at ->
+                    ldint il at
+                    il.Emit OpCodes.Ldelem_Ref))
         elif items |> List.exists (function Spread _ -> true | _ -> false) then
             il.Emit(OpCodes.Newobj, Member.ctor typeof<SetBuilder> [||])
             let builder = store ctx typeof<SetBuilder>
