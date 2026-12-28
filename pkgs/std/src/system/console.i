@@ -4,14 +4,14 @@
 // The console: standard input, output, and error. '#Console' is the service that has them. 'print' needs it, and a
 // function that reads names it:
 //
-//     name = () <- (console : #Console) -> String { console.read_line() |> (#Some(line)) { line } & (#None()) { "" } }
+//     name = () <- (console : #Console) -> String { options.default_value(console.read_line(), "") }
 //
 // 'main' receives 'live', the console of the process. A test provides another one, such as 'capture'.
 
 (
 	std/collections/arrays,
-	(#Cons, #Nil, List, to_array) = std/collections/lists,
-	(cell) = std/concurrency/states,
+	(#Cons, #Nil, List) = std/collections/lists,
+	std/concurrency/states,
 	std/data/strings,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
@@ -115,6 +115,7 @@ private static class Input
 }
 
 --- i
+// A #Console is standard input, output, and error.
 #Console = (
 	// Writes to standard output, without a line break.
 	write = (String) -> (),
@@ -126,72 +127,72 @@ private static class Input
 	read_all = () -> String,
 )
 
-// The console of the process.
+// live returns the console of the process.
 live = () <- (foreign : #Foreign) -> #Console {
 	#Console(
-		write       = (text : String) { write(text) <- (foreign) },
-		write_error = (text : String) { write_error(text) <- (foreign) },
-		read_line   = () -> Option[String] { line() <- (foreign) },
-		read_all    = () -> String { read_to_end() <- (foreign) },
+		write       = (text) { write(text) <- (foreign) },
+		write_error = (text) { write_error(text) <- (foreign) },
+		read_line   = () { line() <- (foreign) },
+		read_all    = () { read_to_end() <- (foreign) },
 	)
 }
 
-// Writes a line to standard output.
+// print writes 'text' and a line break to standard output.
 print = (text : String) <- (console : #Console) -> () { console.write(text <> "\n") }
 
-// Writes a line to standard error.
+// print_error writes 'text' and a line break to standard error.
 print_error = (text : String) <- (console : #Console) -> () { console.write_error(text <> "\n") }
 
 // The line that was read last, and the input that is left.
 Input = (line = Option[String], rest = String)
 
-// Runs 'body' with a console that reads 'input' and keeps what is written.
+// capture runs 'body' with a console that reads 'input' and keeps what is written to standard output and to standard
+// error, and returns it with the result of 'body'.
 capture = [A, N](input : String, body : () <- (..N, #Console) -> A) -> (value = A, output = String, errors = String) {
-	start = (line = #None(), rest = input)
-	cell(start, (_ : () -> Input, _ : (Input) -> (), read : ((Input) -> Input) -> Input) {
-		cell(#Nil(), (out : () -> List[String], _ : (List[String]) -> (), add_out : ((List[String]) -> List[String]) -> List[String]) {
-			cell(#Nil(), (err : () -> List[String], _ : (List[String]) -> (), add_err : ((List[String]) -> List[String]) -> List[String]) {
+	start : Input = (line = #None(), rest = input)
+	nothing : List[String] = #Nil()
+	states.cell(start, (_, _, update) {
+		states.cell(nothing, (output, _, add_output) {
+			states.cell(nothing, (errors, _, add_error) {
 				value = body() <- (#Console(
-					write = (text : String) {
-						_ = add_out((parts : List[String]) -> List[String] { #Cons(text, parts) })
+					write = (text) {
+						_ = add_output((parts) { #Cons(text, parts) })
 						()
 					},
-					write_error = (text : String) {
-						_ = add_err((parts : List[String]) -> List[String] { #Cons(text, parts) })
+					write_error = (text) {
+						_ = add_error((parts) { #Cons(text, parts) })
 						()
 					},
-					read_line = () -> Option[String] { read((left : Input) -> Input { next_line(left.rest) }).line },
-					read_all = () -> String {
-						read((left : Input) -> Input { (line = #Some(left.rest), rest = "") }).line
-						|> (#Some(text)) { text }
-						 & (#None()) { "" }
-					},
+					read_line = () { update((before) { next_line(before.rest) }).line },
+					// The update makes what is left the line, so there is one.
+					read_all = () { options.or_panic(update((before) { (line = #Some(before.rest), rest = "") }).line) },
 				))
-				(value = value, output = joined(out()), errors = joined(err()))
+				(value = value, output = joined(output()), errors = joined(errors()))
 			})
 		})
 	})
 }
 
-// Runs 'body' with a console that has no input and discards what is written.
+// silent runs 'body' with a console that has no input and discards what is written.
 silent = [A, N](body : () <- (..N, #Console) -> A) -> A {
 	body() <- (#Console(
-		write       = (_ : String) { () },
-		write_error = (_ : String) { () },
-		read_line   = () -> Option[String] { #None() },
-		read_all    = () -> String { "" },
+		write       = (_) { () },
+		write_error = (_) { () },
+		read_line   = () { #None() },
+		read_all    = () { "" },
 	))
 }
 
 // The parts were added at the front.
-joined = (parts : List[String]) -> String { strings.join(arrays.reverse(to_array(parts)), "") }
+joined = (parts : List[String]) -> String { strings.join(arrays.reverse(lists.to_array(parts)), "") }
 
-next_line = (text : String) -> Input {
-	strings.length(text) == 0 |> (#True()) { (line = #None(), rest = "") } & (#False()) {
+// The next line of the text, and what is left after it.
+next_line : (String) -> Input =
+	  ("") { (line = #None(), rest = "") }
+	& (text) {
 		strings.index_of(text, "\n")
 		|> (#None()) { (line = #Some(text), rest = "") }
 		 & (#Some(end)) {
 			(line = #Some(strings.slice(text, 0, end)), rest = strings.slice(text, end + 1, strings.length(text)))
 		 }
 	}
-}

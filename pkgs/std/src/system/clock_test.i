@@ -61,7 +61,7 @@ heard = (body : () <- (clock.#Clock, console.#Console) -> ()) -> Array[String] {
 // Those that sleep until the same moment wake one after the other.
 tasks_wake_in_the_order_of_their_times = () {
 	lines = heard(() <- (clock : #Clock) {
-		_ = tasks.map(arrays.of(3000, 1000, 2000, 1000), (delay : Int) {
+		_ = tasks.map(arrays.of(3000, 1000, 2000, 1000), (delay) {
 			clock.sleep(delay)
 			say("slept for " <> show(delay))
 		})
@@ -82,13 +82,13 @@ a_task_that_waits_for_another_lets_time_pass = () {
 		queue = queues.bounded[Int](1)
 		_ = tasks.both(
 			() {
-				arrays.each(arrays.range(0, 3), (n : Int) {
+				arrays.each(arrays.range(0, 3), (n) {
 					clock.sleep(60000)
 					queue.offer(n)
 				})
 				queue.close()
 			},
-			() { queues.each(queue, (n : Int) { say("took " <> show(n)) }) },
+			() { queues.each(queue, (n) { say("took " <> show(n)) }) },
 		)
 		()
 	})
@@ -96,10 +96,10 @@ a_task_that_waits_for_another_lets_time_pass = () {
 }
 
 a_task_that_waits_for_its_turn_lets_time_pass = () <- (clock : #Clock) {
-	(_, total) = states.run(0, () <- (count : states.#State[Int], timer : clock.#Clock) {
-		tasks.map(arrays.range(0, 3), (_ : Int) {
-			count.update((n : Int) -> Int {
-				timer.sleep(1000)
+	(_, total) = states.run(0, () <- (count : states.#State[Int], clock : #Clock) {
+		tasks.map(arrays.range(0, 3), (_) {
+			count.update((n) {
+				clock.sleep(1000)
 				n + 1
 			})
 		})
@@ -125,16 +125,16 @@ a_task_in_the_background_beats = () {
 }
 
 time_passes_in_coroutines_and_in_functions_of_net = () {
-	lines = heard(() <- (timer : clock.#Clock, _ : console.#Console) {
+	lines = heard(() <- (clock : #Clock, _ : console.#Console) {
 		numbers = (pause : (Int) -> ()) <- (clock : #Clock) -> () {
 			clock.sleep(10)
 			pause(1)
 			clock.sleep(10)
 			pause(2)
 		}
-		coroutines.drive(coroutines.start(numbers), (n : Int) { say("paused with " <> show(n)) })
-		sum = twice((n : Int) -> Int {
-			timer.sleep(n * 100)
+		coroutines.drive(coroutines.start(numbers), (n) { say("paused with " <> show(n)) })
+		sum = twice((n) {
+			clock.sleep(n * 100)
 			n
 		})
 		say("twice: " <> show(sum))
@@ -195,7 +195,7 @@ tasks_that_wait_for_each_other_are_noticed = () {
 // A task that waits for the state does not wait for another task.
 code_outside_of_the_tasks_can_hold_a_state = () {
 	_ = states.run(0, () <- (count : states.#State[Int]) {
-		elsewhere((started : () -> ()) {
+		elsewhere((started) {
 			_ = count.update((n) {
 				started()
 				work()
@@ -211,7 +211,7 @@ code_outside_of_the_tasks_can_hold_a_state = () {
 // The time goes on when it has woken such code, which it does not wait for.
 code_outside_of_the_tasks_can_sleep = () <- (clock : #Clock) {
 	start = clock.now()
-	elsewhere((started : () -> ()) {
+	elsewhere((started) {
 		started()
 		clock.sleep(5)
 	})
@@ -223,7 +223,8 @@ code_outside_of_the_tasks_can_sleep = () <- (clock : #Clock) {
 the_clock_of_the_computer_runs = () {
 	testing.real(() <- (clock : #Clock) {
 		took = elapsed(() { clock.sleep(20) })
-		testing.check(took.milliseconds >= 19, "It has slept.")
-		testing.check(clock.now() > 1700000000000, "This is later than 2023.")
+		testing.check(took.milliseconds >= 19, "A sleep of 20 ms took " <> show(took.milliseconds) <> " ms.")
+		now = clock.now()
+		testing.check(now > 1700000000000, "The clock shows " <> show(now) <> " ms, a time before 2023.")
 	})
 }

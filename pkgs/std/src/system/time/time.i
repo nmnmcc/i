@@ -4,6 +4,8 @@
 // The part of 'std/system/time' that 'std/data/schemas' needs as well: its types, and how they are written and read. It
 // cannot be in 'std/system/time', whose schemas need 'std/data/schemas'. It has the name of that module, which is what
 // messages call its types.
+//
+// Not for other packages: import 'std/system/time'.
 
 (
 	(csharp) = std/languages,
@@ -21,14 +23,14 @@
 	is_zone,
 )
 
-// A moment: the milliseconds since 1970-01-01T00:00:00Z.
+// An #Instant is a moment: the milliseconds since 1970-01-01T00:00:00Z.
 #Instant = (milliseconds = Int)
 
-// A length of time in milliseconds. It can be negative.
+// A #Duration is a length of time in milliseconds. It can be negative.
 #Duration = (milliseconds = Int)
 
-// An instant as the date and time that a clock in a time zone shows. 'weekday' is 1 on Monday and 7 on Sunday, and
-// 'offset' is what the zone is ahead of UTC, in minutes.
+// A #Calendar is an instant as the date and time that a clock in a time zone shows. 'weekday' is 1 on Monday and 7 on
+// Sunday, and 'offset' is what the zone is ahead of UTC, in minutes.
 #Calendar = (
 	year        = Int,
 	month       = Int,
@@ -50,26 +52,31 @@ using System.Threading.Tasks;
 private const long Least = -62135596800000;
 private const long Most = 253402300799999;
 
-private static DateTimeOffset Moment(long milliseconds)
+// 'function' is the function of i that a panic names.
+private static DateTimeOffset Moment(long milliseconds, string function)
 {
     if (milliseconds < Least || milliseconds > Most)
-        throw new InvalidOperationException("time: the instant is outside the years 1 to 9999.");
+        throw new InvalidOperationException(function + ": the instant is outside the years 1 to 9999.");
     return DateTimeOffset.FromUnixTimeMilliseconds(milliseconds);
 }
 
 private static bool TryZone(string name, out TimeZoneInfo zone) => TimeZoneInfo.TryFindSystemTimeZoneById(name, out zone!);
 
-private static DateTimeOffset Local(long milliseconds, string name)
+private static TimeZoneInfo Zone(string name, string function) =>
+    TryZone(name, out var zone) ? zone : throw new InvalidOperationException($"{function}: there is no time zone '{name}'.");
+
+private static DateTimeOffset Local(long milliseconds, string name, string function)
 {
-    if (name == "UTC") return Moment(milliseconds);
-    if (!TryZone(name, out var zone)) throw new InvalidOperationException("time: there is no time zone " + name + ".");
-    return TimeZoneInfo.ConvertTime(Moment(milliseconds), zone);
+    if (name == "UTC") return Moment(milliseconds, function);
+    var zone = Zone(name, function);
+    return TimeZoneInfo.ConvertTime(Moment(milliseconds, function), zone);
 }
 
 public static bool Known(string zone) => zone == "UTC" || TryZone(zone, out _);
 
-// A date and time of ISO 8601, such as "2026-12-24T18:30:00Z" or "2026-12-24T18:30:00.25+09:00". A time without an
-// offset is in UTC, and a date without a time is the start of that day.
+// parse returns the instant that a date and time of ISO 8601 writes, such as "2026-12-24T18:30:00Z" or
+// "2026-12-24T18:30:00.25+09:00", or '#None' if the text is none. A time without an offset is in UTC, and a date
+// without a time is the start of that day.
 public static Option<Instant> Parse(string text)
 {
     // '.FFFFFFF' and 'K' also stand for nothing.
@@ -83,7 +90,7 @@ public static Option<Instant> Parse(string text)
 
 public static string Write(long milliseconds, string pattern, string zone)
 {
-    var moment = Local(milliseconds, zone);
+    var moment = Local(milliseconds, zone, "time.format");
     if (pattern.Length > 0) return moment.ToString(pattern, CultureInfo.InvariantCulture);
     var offset = moment.Offset == TimeSpan.Zero ? "'Z'" : "zzz";
     var fraction = moment.Millisecond == 0 ? "" : ".fff";
@@ -92,7 +99,7 @@ public static string Write(long milliseconds, string pattern, string zone)
 
 public static global::Calendar Shown(Instant instant, string zone)
 {
-    var moment = Local(instant.Milliseconds, zone);
+    var moment = Local(instant.Milliseconds, zone, "time.calendar");
     // Monday is 1 and Sunday is 7, as in ISO 8601.
     var weekday = ((int)moment.DayOfWeek + 6) % 7 + 1;
     return new(moment.Year, moment.Month, moment.Day, moment.Hour, moment.Minute, moment.Second, moment.Millisecond,
@@ -110,7 +117,7 @@ public static Option<Instant> Compose(
     var offset = TimeSpan.Zero;
     if (zone != "UTC")
     {
-        if (!TryZone(zone, out var info)) throw new InvalidOperationException("time: there is no time zone " + zone + ".");
+        var info = Zone(zone, "time.instant");
         // A time that a change of the clock skips does not exist. One that it repeats is first at the greater offset.
         if (info.IsInvalidTime(local)) return new None();
         offset = info.IsAmbiguousTime(local) ? info.GetAmbiguousTimeOffsets(local).Max() : info.GetUtcOffset(local);
@@ -119,19 +126,21 @@ public static Option<Instant> Compose(
 }
 
 --- i
-// An instant as text. Without a 'pattern' it is ISO 8601, such as "2026-12-24T18:30:00Z"; a pattern is a custom
-// format of .NET, such as "yyyy/MM/dd". The zone is "UTC" or a name of the time zone database, such as "Asia/Tokyo".
+// format returns an instant as text. Without a 'pattern' it is ISO 8601, such as "2026-12-24T18:30:00Z"; a pattern is a
+// custom format of .NET, such as "yyyy/MM/dd". The zone is "UTC" or a name of the time zone database, such as
+// "Asia/Tokyo". A zone that does not exist, or an instant outside the years 1 to 9999, stops the program.
 format = (moment : #Instant, pattern : String = "", zone : String = "UTC") -> String {
 	write(moment.milliseconds, pattern, zone)
 }
 
-// What a calendar and a clock in the zone show at an instant. A zone that does not exist stops the program.
+// calendar returns what a calendar and a clock in the zone show at an instant. A zone that does not exist, or an
+// instant outside the years 1 to 9999, stops the program.
 calendar = (moment : #Instant, zone : String = "UTC") -> #Calendar {
 	shown(moment, zone)
 }
 
-// The instant at which a clock in the zone shows this date and time, if there is one. If the clock is set back and shows
-// the time twice, it is the first.
+// instant returns the instant at which a clock in the zone shows this date and time, if there is one. If the clock is
+// set back and shows the time twice, it is the first. A zone that does not exist stops the program.
 instant = (
 	year        : Int,
 	month       : Int,
@@ -145,5 +154,5 @@ instant = (
 	compose(year, month, day, hour, minute, second, millisecond, zone)
 }
 
-// Whether there is a time zone with this name.
+// is_zone reports whether there is a time zone with this name.
 is_zone = (name : String) -> Bool { known(name) }

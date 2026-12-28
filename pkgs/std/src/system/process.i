@@ -2,13 +2,15 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 // The process of the program: its arguments, its environment, and how it ends. '#Process' is the service that has them,
-// and 'main' receives 'live'.
+// and 'main' receives 'live'. A test provides 'fixed'.
+//
+//     port = () <- (process : #Process) -> String { options.default_value(process.variable("PORT"), "8080") }
 
 (
 	std/collections/arrays,
 	(show) = std/core,
 	(csharp) = std/languages,
-	(#None, #Some, Option) = std/options,
+	(Option) = std/options,
 )
 
 (
@@ -29,6 +31,7 @@ public static Option<string> EnvironmentValue(string name) =>
 public static void Terminate(long status) => Environment.Exit(checked((int)status));
 
 --- i
+// A #Process is the process of a program: what it was started with, and how it ends.
 #Process = (
 	// The arguments of the program after its name. 'i run' passes those that follow '--'.
 	arguments = () -> Array[String],
@@ -39,30 +42,26 @@ public static void Terminate(long status) => Environment.Exit(checked((int)statu
 	exit = (Int) -> Never,
 )
 
-// The process that runs the program.
+// live returns the process that runs the program.
 live = () <- (foreign : #Foreign) -> #Process {
 	#Process(
-		arguments = () -> Array[String] { command_line() <- (foreign) },
-		variable  = (name : String) -> Option[String] { environment_value(name) <- (foreign) },
-		exit = (status : Int) -> Never {
+		arguments = () { command_line() <- (foreign) },
+		variable  = (name) { environment_value(name) <- (foreign) },
+		exit = (status) {
 			terminate(status) <- (foreign)
 			panic("process.exit: the program did not end.")
 		},
 	)
 }
 
-// Runs 'body' with the given arguments and environment variables, as pairs of a name and a value. 'exit' stops the
-// program with a message.
+// fixed runs 'body' with a process that has these arguments and environment variables, which are pairs of a name and a
+// value, of which the first of each name counts. Its 'exit' panics with the status.
 fixed = [A, N](arguments : Array[String], variables : Array[(String, String)], body : () <- (..N, #Process) -> A) -> A {
 	body() <- (#Process(
-		arguments = () -> Array[String] { arguments },
-		variable  = (name : String) -> Option[String] { lookup(variables, name, 0) },
-		exit      = (status : Int) -> Never { panic("process.fixed: the program asked to exit with status " <> show(status) <> ".") },
+		arguments = () { arguments },
+		variable = (name) {
+			arrays.find(variables, ((other, _)) { other == name }) |> options.map(((_, value)) { value })
+		},
+		exit = (status) { panic("process.fixed: the program asked to exit with status " <> show(status) <> ".") },
 	))
-}
-
-lookup = (variables : Array[(String, String)], name : String, index : Int) -> Option[String] {
-	arrays.get(variables, index) |> (#None()) { #None() } & (#Some(pair)) {
-		pair.0 == name |> (#True()) { #Some(pair.1) } & (#False()) { lookup(variables, name, index + 1) }
-	}
 }

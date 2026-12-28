@@ -21,6 +21,8 @@ arguments_and_variables_are_given = () {
 }
 
 an_exit_is_no_result = () {
-	stopped = testing.panics(() { process.fixed(arrays.of(), arrays.of(), () <- (process : #Process) { process.exit(3) }) })
-	testing.equal(stopped, "process.fixed: the program asked to exit with status 3.")
+	testing.equal(
+		testing.panics(() { process.fixed(arrays.of(), arrays.of(), () <- (process : #Process) { process.exit(3) }) }),
+		"process.fixed: the program asked to exit with status 3.",
+	)
 }

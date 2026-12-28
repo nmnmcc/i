@@ -2,6 +2,8 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 // What 'i test --coverage' reports: the statements of the package that no test has reached.
+//
+// Not for other packages: only 'std/testing' uses it.
 
 (
 	std/collections/arrays,
@@ -26,13 +28,13 @@ public static string[] SourceFiles() => global::I.Runtime.Coverage.Files();
 public static long[] LinesOf(string file, bool hasRun) => global::I.Runtime.Coverage.Lines(file, hasRun);
 
 --- i
-// A file of the package, with the line of each statement that has run and of each that has not.
+// Covered is a file of the package, with the line of each statement that has run and of each that has not.
 Covered = (file = String, reached = Array[Int], missed = Array[Int])
 
-// What has run so far. There are no files in a release build, which does not note it.
+// covered returns what has run so far. There are no files in a release build, which does not note it.
 covered = () -> Array[Covered] {
 	arrays.map(arrays.sort(source_files()), (file) {
-		(file = file, reached = lines_of(file, #True()), missed = lines_of(file, #False()))
+		(file = file, reached = lines_of(file, has_run = #True()), missed = lines_of(file, has_run = #False()))
 	})
 }
 
@@ -55,23 +57,23 @@ ranges = (one : Covered) -> String {
 	|> strings.join(", ")
 }
 
-// The files with a statement that has not run, and how many statements have.
+// to_text writes the files with a statement that has not run, and how many statements have run.
 to_text = (files : Array[Covered]) -> String {
 	reached = arrays.sum(arrays.map(files, (one) { arrays.length(one.reached) }))
 	missed = arrays.sum(arrays.map(files, (one) { arrays.length(one.missed) }))
 	places = files
 		|> arrays.filter((one) { arrays.length(one.missed) > 0 })
 		|> arrays.map((one) { "    " <> one.file <> ": " <> ranges(one) <> "\n" })
-	all = reached + missed
+	total = reached + missed
 	// Rounded down, so that 100% means every statement.
-	tenths = @if(all == 0, 1000, reached * 1000 / all)
+	tenths = @if(total == 0, 1000, reached * 1000 / total)
 	percent = show(tenths / 10) <> "." <> show(tenths % 10) <> "%"
 	@if(missed == 0, "", "Statements that no test has reached:\n")
 		<> strings.join(places, "")
-		<> percent <> " of the statements were reached, " <> show(reached) <> " of " <> show(all) <> "\n"
+		<> percent <> " of the statements were reached, " <> show(reached) <> " of " <> show(total) <> "\n"
 }
 
-// A line of JSON for each file.
+// to_json writes a line of JSON for each file.
 to_json = (files : Array[Covered]) -> String {
 	files
 	|> arrays.map((one) {
@@ -85,17 +87,18 @@ to_json = (files : Array[Covered]) -> String {
 	|> strings.join("")
 }
 
-// The format of LCOV, which editors and services read. A line has run if each of its statements has.
+// to_lcov writes the files in the format of LCOV, which editors and services read. A line has run if each of its
+// statements has.
 to_lcov = (files : Array[Covered]) -> String {
 	files
 	|> arrays.map((one) {
 		missed = sets.from_array(one.missed)
 		lines = arrays.sort(arrays.distinct(arrays.concat(arrays.of(one.reached, one.missed))))
-		runs = (line : Int) -> Int { @if(sets.contains(missed, line), 0, 1) }
+		run_count = (line : Int) -> Int { @if(sets.contains(missed, line), 0, 1) }
 		"SF:" <> one.file <> "\n"
-			<> strings.join(arrays.map(lines, (line) { "DA:" <> show(line) <> "," <> show(runs(line)) <> "\n" }), "")
+			<> strings.join(arrays.map(lines, (line) { "DA:" <> show(line) <> "," <> show(run_count(line)) <> "\n" }), "")
 			<> "LF:" <> show(arrays.length(lines)) <> "\n"
-			<> "LH:" <> show(arrays.sum(arrays.map(lines, runs))) <> "\n"
+			<> "LH:" <> show(arrays.sum(arrays.map(lines, run_count))) <> "\n"
 			<> "end_of_record\n"
 	})
 	|> strings.join("")

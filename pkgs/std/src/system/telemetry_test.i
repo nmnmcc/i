@@ -6,8 +6,8 @@
 	std/concurrency/scopes,
 	std/concurrency/tasks,
 	std/failures,
-	(#None) = std/options,
-	telemetry = (#Span, #Telemetry) = std/system/telemetry,
+	(#None, #Some, Option) = std/options,
+	(#Telemetry) = std/system/telemetry,
 	std/testing,
 )
 
@@ -19,8 +19,8 @@
 	what_is_recorded_live_goes_through,
 )
 
-span = (name : String, parent : String, failed : Bool, attributes : (.. = Data)) -> #Span {
-	#Span(name = name, parent = parent, failed = failed, attributes = attributes)
+span = (name : String, parent : Option[String], attributes : (.. = Data), failed : Bool = #False()) -> telemetry.#Span {
+	telemetry.#Span(name = name, parent = parent, failed = failed, attributes = attributes)
 }
 
 spans_are_parts_of_each_other = () {
@@ -36,9 +36,9 @@ spans_are_parts_of_each_other = () {
 	testing.equal(
 		recorded.spans,
 		arrays.of(
-			span("find", "lend", #False(), (title = "Emma")),
-			span("give", "lend", #False(), (copies = 1)),
-			span("lend", "", #False(), (book = 3, found = #True())),
+			span("find", #Some("lend"), (title = "Emma")),
+			span("give", #Some("lend"), (copies = 1)),
+			span("lend", #None(), (book = 3, found = #True())),
 		),
 	)
 }
@@ -56,8 +56,8 @@ a_task_belongs_to_the_span_that_started_it = () {
 		// Outside every span again.
 		telemetry.span("after", () { () })
 	})
-	parents = arrays.sort(arrays.map(recorded.spans, (found : #Span) -> String { found.name <> " in " <> found.parent }))
-	testing.equal(parents, arrays.of("after in ", "all in ", "first in all", "second in all"))
+	parents = arrays.sort(arrays.map(recorded.spans, (one) { (one.name, one.parent) }))
+	testing.equal(parents, arrays.of(("after", #None()), ("all", #None()), ("first", #Some("all")), ("second", #Some("all"))))
 }
 
 a_failure_marks_the_span_as_failed = () {
@@ -69,7 +69,10 @@ a_failure_marks_the_span_as_failed = () {
 		})
 	})
 	testing.equal(recorded.value, "no")
-	testing.equal(recorded.spans, arrays.of(span("inner", "outer", #True(), ()), span("outer", "", #True(), ())))
+	testing.equal(
+		recorded.spans,
+		arrays.of(span("inner", #Some("outer"), (), failed = #True()), span("outer", #None(), (), failed = #True())),
+	)
 }
 
 measurements_are_kept_in_order = () {

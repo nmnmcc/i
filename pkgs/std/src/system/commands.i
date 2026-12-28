@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Other programs of the computer, which '#Commands' runs. A program receives its arguments as they are, without a shell.
+// Other programs of the computer, which '#Commands' runs. A program receives its arguments as they are, without a
+// shell.
 //
 //     version = commands.output(commands.command("git", "--version"))
 //
@@ -12,20 +13,20 @@
 //
 // When a task that waits for a program is cancelled, or the scope of 'start' ends, the program is asked to end, and
 // ended after five seconds if it has not. On systems other than Windows, a program that 'run' or 'start' runs has a
-// group of its own, which is ended with it, so the programs that it has started end too. It has no terminal there to ask
-// for a password; 'status' gives it the console. 'main' receives 'live'. A test provides 'fixed', which runs none.
+// group of its own, which is ended with it, so the programs that it has started end too. It has no terminal there to
+// ask for a password; 'status' gives it the console. 'main' receives 'live'. A test provides 'fixed', which runs none.
 
 (
 	std/collections/arrays,
 	std/concurrency/queues,
-	scopes = (#Scope) = std/concurrency/scopes,
-	(bound) = std/core,
+	(#Scope) = std/concurrency/scopes,
+	(if) = std/core,
 	(Bytes) = std/data/bytes,
 	std/data/encoding,
 	std/data/strings,
-	(catch) = std/failures,
+	(catch, raise) = std/failures,
 	(csharp) = std/languages,
-	(#None, #Some, Option) = std/options,
+	(Option) = std/options,
 	(#Error, #Ok, Result) = std/results,
 )
 
@@ -47,19 +48,22 @@
 	fixed,
 )
 
+// A #Command is a program to run, with its arguments, its directory, and variables of its environment.
 #Command = (
 	program   = String,
 	arguments = Array[String],
 	// The directory in which it runs. "" is the one of this program.
 	directory = String,
-	// Variables of the environment that it has besides those of this program, or instead of them.
+	// Variables of the environment that it has besides those of this program, or instead of them, as pairs of a name
+	// and a value.
 	variables = Array[(String, String)],
 )
 
-// A program that has ended: its status, and what it wrote to standard output and to standard error, as UTF-8.
+// A #Finished is a program that has ended: its status, and what it wrote to standard output and to standard error, as
+// UTF-8.
 #Finished = (status = Int, output = String, errors = String)
 
-// A program that runs.
+// A #Running is a program that runs, which this one talks to.
 #Running = (
 	// Writes to its standard input. It fails once the program reads no more.
 	write = (String | Bytes) <- (#Fail[#Closed]) -> (),
@@ -77,48 +81,58 @@
 	kill = () -> (),
 )
 
-// The program could not be started: there is none of the name, or it may not be run.
+// #NotStarted says that a program could not be started: there is none of the name, or it may not be run.
 #NotStarted = (program = String, message = String)
 
-// A program has ended with a status other than 0.
+// #Exited says that a program has ended with a status other than 0.
 #Exited = (command = #Command, status = Int, errors = String)
 
-// A program reads no more input.
+// #Closed says that a program reads no more input.
 #Closed = ()
 
+// CommandError is what running a program can raise.
 CommandError = #NotStarted | #Exited | #Closed
 
+// A #Commands runs other programs of the computer.
 #Commands = (
-	run    = (#Command, String) <- (#Fail[#NotStarted]) -> #Finished,
+	// Runs a program to its end with the text as its standard input.
+	run = (#Command, String) <- (#Fail[#NotStarted]) -> #Finished,
+	// Runs a program with the console of this program, and returns its status.
 	status = (#Command) <- (#Fail[#NotStarted]) -> Int,
-	start  = (#Command) <- (#Scope, #Fail[#NotStarted]) -> #Running,
+	// Starts a program that this one talks to, which is ended when the scope ends.
+	start = (#Command) <- (#Scope, #Fail[#NotStarted]) -> #Running,
 )
 
-// A program with its arguments, such as 'commands.command("git", "log", "--oneline")'. Change what differs with
-// 'commands.#Command(..found, directory = "repository")'.
+// command returns the command of a program with its arguments. Change what differs by spreading it:
+//
+//     log = commands.command("git", "log", "--oneline")
+//     commands.output(commands.#Command(..log, directory = "repository"))
 command = (program : String, ..arguments : String) -> #Command {
 	#Command(program = program, arguments = arrays.of(..arguments), directory = "", variables = arrays.of())
 }
 
-// Runs a program to its end with 'input' as its standard input.
-run = (command : #Command, input : String = "") <- (commands : #Commands, _ : #Fail[#NotStarted]) -> #Finished {
-	commands.run(command, input)
+// run runs a program to its end with 'input' as its standard input, and returns its status and what it wrote.
+run = (command : #Command, input : String = "") <- (runner : #Commands, _ : #Fail[#NotStarted]) -> #Finished {
+	runner.run(command, input)
 }
 
-// What a program writes to standard output. It fails when the program ends with a status other than 0.
-output = (command : #Command, input : String = "") <- (commands : #Commands, fail : #Fail[#NotStarted | #Exited]) -> String {
-	finished = commands.run(command, input)
-	finished.status == 0 |> (#True()) { finished.output } & (#False()) {
-		fail.raise(#Exited(command = command, status = finished.status, errors = finished.errors))
-	}
+// output returns what a program writes to standard output. It raises '#Exited' when the program ends with a status
+// other than 0.
+output = (command : #Command, input : String = "") <- (runner : #Commands, _ : #Fail[#NotStarted | #Exited]) -> String {
+	finished = runner.run(command, input)
+	@if(
+		finished.status == 0,
+		finished.output,
+		raise(#Exited(command = command, status = finished.status, errors = finished.errors)),
+	)
 }
 
-// Runs a program with the console of this program, such as an editor, and returns its status.
-status = (command : #Command) <- (commands : #Commands, _ : #Fail[#NotStarted]) -> Int { commands.status(command) }
+// status runs a program with the console of this program, such as an editor, and returns its status.
+status = (command : #Command) <- (runner : #Commands, _ : #Fail[#NotStarted]) -> Int { runner.status(command) }
 
-// Starts a program that this one talks to. It is ended when the scope ends, if it has not ended.
-start = (command : #Command) <- (commands : #Commands, _ : #Scope, _ : #Fail[#NotStarted]) -> #Running {
-	commands.start(command)
+// start starts a program that this one talks to. It is ended when the scope ends, if it has not ended.
+start = (command : #Command) <- (runner : #Commands, _ : #Scope, _ : #Fail[#NotStarted]) -> #Running {
+	runner.start(command)
 }
 
 --- csharp
@@ -282,11 +296,11 @@ private static async Task Feed(Process process, string input, CancellationToken 
     }
 }
 
-public static async ValueTask<Result<(long, string, string), string>> RunToEnd(
+public static async ValueTask<Result<global::Finished, global::NotStarted>> RunToEnd(
     string program, ImmutableArray<string> arguments, string directory, ImmutableArray<(string, string)> variables, string input)
 {
     using var process = Begin(program, arguments, directory, variables, true, out var failure);
-    if (process == null) return new Error<string>(failure);
+    if (process == null) return new Error<global::NotStarted>(new global::NotStarted(program, failure));
     var stop = Fiber.Cancellation;
     try
     {
@@ -297,7 +311,8 @@ public static async ValueTask<Result<(long, string, string), string>> RunToEnd(
         var complained = process.StandardError.BaseStream.CopyToAsync(errors, stop);
         await process.WaitForExitAsync(stop);
         await Task.WhenAll(fed, read, complained).WaitAsync(stop);
-        return new Ok<(long, string, string)>((process.ExitCode, Text.GetString(output.ToArray()), Text.GetString(errors.ToArray())));
+        return new Ok<global::Finished>(
+            new global::Finished(process.ExitCode, Text.GetString(output.ToArray()), Text.GetString(errors.ToArray())));
     }
     catch (OperationCanceledException)
     {
@@ -310,11 +325,11 @@ public static async ValueTask<Result<(long, string, string), string>> RunToEnd(
     }
 }
 
-public static async ValueTask<Result<long, string>> RunWithConsole(
+public static async ValueTask<Result<long, global::NotStarted>> RunWithConsole(
     string program, ImmutableArray<string> arguments, string directory, ImmutableArray<(string, string)> variables)
 {
     using var process = Begin(program, arguments, directory, variables, false, out var failure);
-    if (process == null) return new Error<string>(failure);
+    if (process == null) return new Error<global::NotStarted>(new global::NotStarted(program, failure));
     try
     {
         await process.WaitForExitAsync(Fiber.Cancellation);
@@ -327,11 +342,12 @@ public static async ValueTask<Result<long, string>> RunWithConsole(
     }
 }
 
-public static Result<object, string> StartRunning(
+public static Result<object, global::NotStarted> StartRunning(
     string program, ImmutableArray<string> arguments, string directory, ImmutableArray<(string, string)> variables)
 {
     var process = Begin(program, arguments, directory, variables, true, out var failure);
-    return process == null ? new Error<string>(failure) : new Ok<object>(new Talking(process));
+    if (process == null) return new Error<global::NotStarted>(new global::NotStarted(program, failure));
+    return new Ok<object>(new Talking(process));
 }
 
 public static ValueTask<bool> WriteInput(object handle, Bytes data) => ((Talking)handle).Write(data);
@@ -346,7 +362,7 @@ public static ValueTask<string> ErrorOutput(object handle) => ((Talking)handle).
 
 public static ValueTask<long> WaitFor(object handle) => ((Talking)handle).Wait();
 
-public static ValueTask KillIt(object handle) => ((Talking)handle).Kill();
+public static ValueTask KillProgram(object handle) => ((Talking)handle).Kill();
 
 public static ValueTask End(object handle) => ((Talking)handle).End();
 
@@ -553,78 +569,73 @@ private sealed class Talking
 
 --- i
 
-// The programs of the computer.
+// live returns the programs of the computer.
 live = () <- (foreign : #Foreign) -> #Commands {
 	#Commands(
-		run = (command : #Command, input : String) -> #Finished {
-			(status, output, errors) = begun(command, run_to_end(command.program, command.arguments, command.directory, command.variables, input)) <- (foreign)
-			#Finished(status = status, output = output, errors = errors)
+		run = (command, input) {
+			ran = run_to_end(command.program, command.arguments, command.directory, command.variables, input) <- (foreign)
+			results.or_raise(ran)
 		},
-		status = (command : #Command) -> Int {
-			begun(command, run_with_console(command.program, command.arguments, command.directory, command.variables)) <- (foreign)
+		status = (command) {
+			ran = run_with_console(command.program, command.arguments, command.directory, command.variables) <- (foreign)
+			results.or_raise(ran)
 		},
-		start = (command : #Command) <- (_ : #Scope) -> #Running {
+		start = (command) <- (_ : #Scope) {
 			handle = scopes.acquire(
-				() { begun(command, start_running(command.program, command.arguments, command.directory, command.variables)) <- (foreign) },
-				(held : Any) { end(held) <- (foreign) },
+				() {
+					started = start_running(command.program, command.arguments, command.directory, command.variables) <- (foreign)
+					results.or_raise(started)
+				},
+				(held) { end(held) <- (foreign) },
 			)
-			talking(handle) <- (foreign)
+			running(handle) <- (foreign)
 		},
 	)
 }
 
-begun = [A](command : #Command, result : Result[A, String]) <- (fail : #Fail[#NotStarted]) -> A {
-	result
-	|> (#Ok(found)) { found }
-	 & (#Error(message)) { fail.raise(#NotStarted(program = command.program, message = message)) }
-}
-
-talking = (handle : Any) <- (foreign : #Foreign) -> #Running {
+// The program that 'handle' stands for.
+running = (handle : Any) <- (foreign : #Foreign) -> #Running {
 	#Running(
-		write = (data : String | Bytes) <- (fail : #Fail[#Closed]) -> () {
+		write = (data : String | Bytes) {
 			sent = data |> (text : String) { encoding.to_utf8(text) } & (encoded : Bytes) { encoded }
-			written = write_input(handle, sent) <- (foreign)
-			written |> (#True()) { () } & (#False()) { fail.raise(#Closed()) }
+			accepted = write_input(handle, sent) <- (foreign)
+			@if(accepted, (), raise(#Closed()))
 		},
 		close     = () { close_input(handle) <- (foreign) },
-		read      = () -> Option[Bytes] { read_output(handle) <- (foreign) },
-		read_line = () -> Option[String] { read_output_line(handle) <- (foreign) },
-		errors    = () -> String { error_output(handle) <- (foreign) },
-		wait      = () -> Int { wait_for(handle) <- (foreign) },
-		kill      = () { kill_it(handle) <- (foreign) },
+		read      = () { read_output(handle) <- (foreign) },
+		read_line = () { read_output_line(handle) <- (foreign) },
+		errors    = () { error_output(handle) <- (foreign) },
+		wait      = () { wait_for(handle) <- (foreign) },
+		kill      = () { kill_program(handle) <- (foreign) },
 	)
 }
 
-// Runs 'body' with commands that run no program: each gives what 'respond' returns for it and its input, such as in a
-// test. 'start' calls 'respond' with no input, and ignores what is written to it.
+// fixed runs 'body' with commands that run no program: each gives what 'respond' returns for it and its input, such as
+// in a test. 'start' calls 'respond' with no input, and ignores what is written to the program.
 fixed = [A, N, M](
 	respond : (#Command, String) <- (..N, #Fail[#NotStarted]) -> #Finished,
 	body    : () <- (..M, #Commands) -> A,
 ) -> A {
 	// The commands come from 'body', and the services of 'respond' from here.
-	answer = bound(((command : #Command, input : String)) -> Result[#Finished, #NotStarted] {
+	answer = core.bound(((command : #Command, input : String)) -> Result[#Finished, #NotStarted] {
 		catch(() { respond(command, input) })
 	})
-	finished = (command : #Command, input : String) <- (fail : #Fail[#NotStarted]) -> #Finished {
-		answer((command, input)) |> (#Ok(found)) { found } & (#Error(failure)) { fail.raise(failure) }
-	}
+	finished = (command : #Command, input : String) { results.or_raise(answer((command, input))) }
 	body() <- (#Commands(
 		run    = finished,
-		status = (command : #Command) -> Int { finished(command, "").status },
-		start = (command : #Command) <- (_ : #Scope) -> #Running {
+		status = (command) { finished(command, "").status },
+		start = (command) <- (_ : #Scope) {
 			ended = finished(command, "")
 			lines = queues.unbounded[String]()
-			arrays.each(strings.lines(ended.output), (line : String) { lines.offer(line) })
+			arrays.each(strings.lines(ended.output), lines.offer)
 			lines.close()
 			#Running(
-				write = (_ : String | Bytes) -> () { () },
-				close = () { () },
-				read = () -> Option[Bytes] {
-					lines.take() |> (#Some(line)) { #Some(encoding.to_utf8(line <> "\n")) } & (#None()) { #None() }
-				},
+				write     = (_) { () },
+				close     = () { () },
+				read      = () { lines.take() |> options.map((line) { encoding.to_utf8(line <> "\n") }) },
 				read_line = lines.take,
-				errors    = () -> String { ended.errors },
-				wait      = () -> Int { ended.status },
+				errors    = () { ended.errors },
+				wait      = () { ended.status },
 				kill      = () { () },
 			)
 		},

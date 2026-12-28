@@ -4,10 +4,11 @@
 (
 	std/collections/arrays,
 	std/collections/maps,
+	(not, show) = std/core,
 	std/data/strings,
-	commands = (#Commands) = std/system/commands,
+	std/system/commands,
 	(#Console) = std/system/console,
-	(#Files, FileError) = std/system/files,
+	(#Files) = std/system/files,
 	(#Process) = std/system/process,
 	std/testing,
 	std/testing/cache,
@@ -19,8 +20,8 @@
 	what_a_test_wrote_itself_does_not_count,
 	what_a_test_adds_to_counts,
 	a_file_outside_of_the_project_does_not_count,
-	input_cannot_be_read_again,
 	a_test_that_runs_a_program_runs_again,
+	input_cannot_be_read_again,
 	a_value_is_not_kept_as_text,
 	what_is_stored_is_loaded,
 	a_file_that_cannot_be_read_holds_nothing,
@@ -28,28 +29,33 @@
 
 // What there is to keep of a test that runs 'body'.
 kept = [N](
-	body : (#Files, #Process, #Console, #Commands) <- (..N) -> (),
+	body : (#Files, #Process, #Console, commands.#Commands) <- (..N) -> (),
 ) <- (console : #Console, files : #Files, process : #Process) -> cache.Kept {
-	none = commands.fixed((_, _) { commands.#Finished(status = 0, output = "", errors = "") }, () <- (made : #Commands) -> #Commands {
-		made
+	// Every program succeeds and writes nothing.
+	succeeding = commands.fixed(
+		(_, _) { commands.#Finished(status = 0, output = "", errors = "") },
+		() <- (runner : commands.#Commands) { runner },
+	)
+	noted = cache.watched(console, files, process, succeeding, (console, files, process, runner) {
+		body(files, process, console, runner)
 	})
-	found = cache.watched(console, files, process, none, (console, files, process, ran) { body(files, process, console, ran) })
-	(code = "code", steps = arrays.of((name = "a/b_test/c", milliseconds = 12)), asked = found.asked)
+	(code = "code", steps = arrays.of((name = "a/b_test/c", milliseconds = 12)), asked = noted.asked)
 }
 
 an_answer_that_changes_is_noticed = () <- (files : #Files) {
 	files.create_directory("data")
 	files.write("data/one", "1")
 	// 'ask' asks one question, whose answer is another one when there is another text in the file at 'path'.
-	notices = (name : String, path : String, ask : (#Files) <- (#Fail[FileError]) -> ()) {
+	notices = (name : String, path : String, ask : (#Files) <- (#Fail[files.FileError]) -> ()) {
 		testing.step(name, () {
 			one = kept((files, _, _, _) { ask(files) })
-			testing.equal((arrays.length(one.asked), cache.is_current(one)), (1, #True()))
+			testing.equal(arrays.length(one.asked), 1)
+			testing.check(cache.is_current(one), "Nothing has changed, but the test would run again.")
 			files.write(path, "2")
-			testing.equal(cache.is_current(one), #False())
+			testing.check(not(cache.is_current(one)), "'" <> path <> "' has changed, but the test would not run again.")
 			files.delete("data/two")
 			files.write("data/one", "1")
-			testing.equal(cache.is_current(one), #True())
+			testing.check(cache.is_current(one), "'" <> path <> "' is as before, but the test would run again.")
 		})
 	}
 	notices("a text", "data/one", (files) {
@@ -84,11 +90,11 @@ a_variable_that_changes_is_noticed = () {
 		process.fixed(arguments, variables, () { cache.is_current(one) })
 	}
 	testing.equal(arrays.length(one.asked), 3)
-	testing.equal(is_current(arrays.of("a"), arrays.of(("NAME", "1"), ("UNKNOWN", "2"))), #True())
-	testing.equal(is_current(arrays.of("a"), arrays.of(("NAME", "2"))), #False())
-	testing.equal(is_current(arrays.of("a"), arrays.of()), #False())
-	testing.equal(is_current(arrays.of("a"), arrays.of(("NAME", "1"), ("OTHER", ""))), #False())
-	testing.equal(is_current(arrays.of("b"), arrays.of(("NAME", "1"))), #False())
+	testing.check(is_current(arrays.of("a"), arrays.of(("NAME", "1"), ("UNKNOWN", "2"))), "A variable that was not asked for counts.")
+	testing.check(not(is_current(arrays.of("a"), arrays.of(("NAME", "2")))), "A variable that has changed does not count.")
+	testing.check(not(is_current(arrays.of("a"), arrays.of())), "A variable that is gone does not count.")
+	testing.check(not(is_current(arrays.of("a"), arrays.of(("NAME", "1"), ("OTHER", "")))), "A variable that is new does not count.")
+	testing.check(not(is_current(arrays.of("b"), arrays.of(("NAME", "1")))), "An argument that has changed does not count.")
 }
 
 what_a_test_wrote_itself_does_not_count = () {
@@ -98,7 +104,8 @@ what_a_test_wrote_itself_does_not_count = () {
 		files.write_bytes("out/bytes", files.read_bytes("out/text"))
 		files.write_chunks("out/parts", (emit) { emit(files.read_bytes("out/bytes")) })
 		files.delete("out/text")
-		testing.equal((files.exists("out/text"), files.read("./out/parts")), (#False(), "1"))
+		testing.check(not(files.exists("out/text")), "'out/text' is still there.")
+		testing.equal(files.read("./out/parts"), "1")
 	})
 	testing.equal(one.asked, arrays.of())
 }
@@ -106,9 +113,9 @@ what_a_test_wrote_itself_does_not_count = () {
 what_a_test_adds_to_counts = () <- (files : #Files) {
 	files.write("log", "1")
 	one = kept((files, _, _, _) { files.append("log", "2") })
-	testing.equal(cache.is_current(one), #False())
+	testing.check(not(cache.is_current(one)), "What the file held before does not count.")
 	files.write("log", "1")
-	testing.equal(cache.is_current(one), #True())
+	testing.check(cache.is_current(one), "The file is as before, but the test would run again.")
 }
 
 a_file_outside_of_the_project_does_not_count = () {
@@ -126,11 +133,11 @@ a_file_outside_of_the_project_does_not_count = () {
 }
 
 a_test_that_runs_a_program_runs_again = () {
-	one = kept((_, _, _, ran) {
-		_ = ran.run(commands.command("date"), "")
+	one = kept((_, _, _, runner) {
+		_ = runner.run(commands.command("date"), "")
 		()
 	})
-	testing.equal(cache.is_current(one), #False())
+	testing.check(not(cache.is_current(one)), "A test that has run a program counts as current.")
 }
 
 input_cannot_be_read_again = () {
@@ -140,7 +147,7 @@ input_cannot_be_read_again = () {
 			()
 		})
 	}).value
-	testing.equal(cache.is_current(one), #False())
+	testing.check(not(cache.is_current(one)), "A test that has read input counts as current.")
 }
 
 // The variables of a process can be secrets, and the file is one that others may see.
@@ -152,7 +159,8 @@ a_value_is_not_kept_as_text = () <- (files : #Files) {
 		})))))
 	})
 	text = files.read("obj/kept.json")
-	testing.equal((strings.contains(text, "TOKEN"), strings.contains(text, "secret")), (#True(), #False()))
+	testing.contains(text, "TOKEN")
+	testing.check(not(strings.contains(text, "secret")), "The value is in " <> show(text) <> ".")
 }
 
 what_is_stored_is_loaded = () {
@@ -164,9 +172,9 @@ what_is_stored_is_loaded = () {
 		_ = console.read_all()
 		()
 	})
-	all = maps.from_array(arrays.of(("a/b_test/c", one), ("a/b_test/d", (..one, asked = arrays.of()))))
-	cache.store("obj/test/kept.json", all)
-	testing.equal(cache.load("obj/test/kept.json"), all)
+	stored = maps.from_array(arrays.of(("a/b_test/c", one), ("a/b_test/d", (..one, asked = arrays.of()))))
+	cache.store("obj/test/kept.json", stored)
+	testing.equal(cache.load("obj/test/kept.json"), stored)
 }
 
 a_file_that_cannot_be_read_holds_nothing = () <- (files : #Files) {

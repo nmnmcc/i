@@ -35,22 +35,28 @@ messages_have_fields = () {
 		// The text of a message has no name, so a field can have any.
 		log.error("refused", message = "no")
 	})
-	testing.equal(kept.messages, arrays.of(("info", "connected", path = "/books", user = 3), ("error", "refused", message = "no")))
+	testing.equal(
+		kept.messages,
+		arrays.of(("info", "connected", path = "/books", user = 3), ("error", "refused", message = "no")),
+	)
 }
 
 a_message_is_a_line = () {
 	written = (verbose : Bool) {
 		(_, lines) = states.run("", () <- (lines : states.#State[String]) {
 			add = (line : String) {
-				_ = lines.update((before : String) { before <> line })
+				_ = lines.update((before) { before <> line })
 				()
 			}
-			speak() <- (log.to(add, verbose))
+			speak() <- (log.to(add, verbose = verbose))
 		})
 		lines
 	}
-	testing.equal(written(#True()), "debug: asked id=1\ninfo: connected path=\"/a b\" user=3\nwarning: slow\nerror: lost\n")
-	testing.equal(written(#False()), "info: connected path=\"/a b\" user=3\nwarning: slow\nerror: lost\n")
+	testing.equal(
+		written(verbose = #True()),
+		"debug: asked id=1\ninfo: connected path=\"/a b\" user=3\nwarning: slow\nerror: lost\n",
+	)
+	testing.equal(written(verbose = #False()), "info: connected path=\"/a b\" user=3\nwarning: slow\nerror: lost\n")
 }
 
 speak = () <- (log : #Log) {

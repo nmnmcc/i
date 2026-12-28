@@ -20,12 +20,12 @@
 // or hour field starts with '*', such as every 15 minutes, follows elapsed time and runs in both.
 
 (
-	(show) = std/core,
+	(if, show) = std/core,
 	(catch) = std/failures,
 	(csharp) = std/languages,
 	(#Error, #Ok, Result) = std/results,
 	(#Clock) = std/system/clock,
-	(#Instant) = std/system/time,
+	std/system/time,
 )
 
 (
@@ -38,7 +38,7 @@
 	to_source,
 )
 
-// A schedule of times. Each field is the set of the numbers that it allows, as bits.
+// A #Cron is a schedule of times. Each of its fields of numbers is the set of those that it allows, as bits.
 #Cron = (
 	text     = String,
 	seconds  = Int,
@@ -47,11 +47,13 @@
 	days     = Int,
 	months   = Int,
 	weekdays = Int,
-	either   = Bool,
-	wildcard = Bool,
+	// Whether a day that matches the day of the month or the day of the week is taken, not only one that matches both.
+	matches_either = Bool,
+	// Whether the schedule runs in both of the times that a change of the clocks repeats.
+	follows_elapsed_time = Bool,
 )
 
-// What 'parse' raises for an expression that describes no schedule.
+// #InvalidSchedule says why an expression describes no schedule.
 #InvalidSchedule = (message = String)
 
 --- csharp pure
@@ -65,7 +67,7 @@ private static readonly string[] DayNames = ["sun", "mon", "tue", "wed", "thu", 
 
 private sealed class Wrong(string message) : Exception(message);
 
-public static Result<global::Cron, string> Read(string text)
+public static Result<global::Cron, global::InvalidSchedule> Read(string text)
 {
     try
     {
@@ -89,14 +91,16 @@ public static Result<global::Cron, string> Read(string text)
         var weekdays = Field(fields[first + 4], "day of the week", 0, 7, DayNames);
         // 7 is Sunday, as 0 is.
         weekdays = (weekdays | weekdays >> 7) & 0x7F;
-        var either = !fields[first + 2].StartsWith('*') && !fields[first + 4].StartsWith('*');
-        var wildcard = fields[first].StartsWith('*') || fields[first + 1].StartsWith('*');
-        if (!either && !SomeDay(days, months)) throw new Wrong("no month has a day that it allows");
-        return new Ok<global::Cron>(new global::Cron(text, seconds, minutes, hours, days, months, weekdays, either, wildcard));
+        var matchesEither = !fields[first + 2].StartsWith('*') && !fields[first + 4].StartsWith('*');
+        var followsElapsedTime = fields[first].StartsWith('*') || fields[first + 1].StartsWith('*');
+        if (!matchesEither && !SomeDay(days, months)) throw new Wrong("no month has a day that it allows");
+        return new Ok<global::Cron>(
+            new global::Cron(text, seconds, minutes, hours, days, months, weekdays, matchesEither, followsElapsedTime));
     }
     catch (Wrong wrong)
     {
-        return new Error<string>("'" + text + "' is not an expression of cron: " + wrong.Message + ".");
+        var message = "'" + text + "' is not an expression of cron: " + wrong.Message + ".";
+        return new Error<global::InvalidSchedule>(new global::InvalidSchedule(message));
     }
 }
 
@@ -161,14 +165,14 @@ private static DateTime Match(global::Cron schedule, DateTime start)
         else if ((schedule.Seconds >> time.Second & 1) == 0) time = time.AddSeconds(1);
         else return time;
     }
-    throw new InvalidOperationException("cron: no time matches '" + schedule.Text + "'.");
+    throw new InvalidOperationException("cron.next: no time matches '" + schedule.Text + "'.");
 }
 
 private static bool DayAllowed(global::Cron schedule, DateTime time)
 {
     var day = (schedule.Days >> time.Day & 1) != 0;
     var weekday = (schedule.Weekdays >> (int)time.DayOfWeek & 1) != 0;
-    return schedule.Either ? day || weekday : day && weekday;
+    return schedule.MatchesEither ? day || weekday : day && weekday;
 }
 
 private static long Milliseconds(DateTime utc) => new DateTimeOffset(utc.Ticks, TimeSpan.Zero).ToUnixTimeMilliseconds();
@@ -186,7 +190,7 @@ public static long Following(global::Cron schedule, long after, string name)
     if (name == "UTC")
         return Milliseconds(Match(schedule, DateTimeOffset.FromUnixTimeMilliseconds(after).UtcDateTime.AddSeconds(1)));
     if (!TimeZoneInfo.TryFindSystemTimeZoneById(name, out var zone))
-        throw new InvalidOperationException("time: there is no time zone " + name + ".");
+        throw new InvalidOperationException($"cron.next: there is no time zone '{name}'.");
     // Where the clocks change, a later time of the calendar can come earlier, so the search starts a few hours back and
     // takes the earliest instant after 'after'.
     var from = Shown(after, zone);
@@ -211,46 +215,44 @@ private static IEnumerable<long> Instants(global::Cron schedule, DateTime time, 
     {
         var offsets = zone.GetAmbiguousTimeOffsets(time);
         yield return Milliseconds(time - offsets.Max());
-        if (schedule.Wildcard) yield return Milliseconds(time - offsets.Min());
+        if (schedule.FollowsElapsedTime) yield return Milliseconds(time - offsets.Min());
     }
     else yield return Milliseconds(time - zone.GetUtcOffset(time));
 }
 
 --- i
-// The schedule that the expression describes. An expression that describes none raises '#InvalidSchedule'.
-parse = (text : String) <- (fail : #Fail[#InvalidSchedule]) -> #Cron {
-	read(text) |> (#Ok(schedule)) { schedule } & (#Error(message)) { fail.raise(#InvalidSchedule(message = message)) }
-}
+// parse returns the schedule that 'text' describes. A text that describes none raises '#InvalidSchedule'.
+parse = (text : String) <- (_ : #Fail[#InvalidSchedule]) -> #Cron { results.or_raise(read(text)) }
 
-// The schedule of an expression that the program writes. One that is none stops the program.
+// of returns the schedule of an expression that the program writes. A text that is none stops the program.
 of = (text : String) -> #Cron {
-	catch(() { parse(text) }) |> (#Ok(schedule)) { schedule } & (#Error(failure)) { panic("cron.of: " <> failure.message) }
+	catch(() { parse(text) })
+	|> (#Ok(schedule)) { schedule }
+	 & (#Error(#InvalidSchedule(message))) { panic("cron.of: " <> message) }
 }
 
-// The first time of the schedule after the instant, in the zone: "UTC" or a name of the time zone database, such as
-// "Asia/Tokyo". A zone that does not exist stops the program.
-next = (schedule : #Cron, after : #Instant, zone : String = "UTC") -> #Instant {
-	#Instant(milliseconds = following(schedule, after.milliseconds, zone))
+// next returns the first time of the schedule after the instant 'after', in the zone: "UTC" or a name of the time zone
+// database, such as "Asia/Tokyo". A zone that does not exist stops the program.
+next = (schedule : #Cron, after : time.#Instant, zone : String = "UTC") -> time.#Instant {
+	time.#Instant(milliseconds = following(schedule, after.milliseconds, zone))
 }
 
-// Calls 'task' at every time of the schedule, with the time at which it was due, until it is cancelled. A time that
+// run calls 'task' at every time of the schedule, with the time at which it was due, until it is cancelled. A time that
 // passes while 'task' runs is left out, so one call ends before the next starts.
-run = [A, N](schedule : #Cron, task : (#Instant) <- (..N) -> A, zone : String = "UTC") <- (clock : #Clock) -> Never {
-	due = next(schedule, #Instant(milliseconds = clock.now()), zone)
+run = [A, N](schedule : #Cron, task : (time.#Instant) <- (..N) -> A, zone : String = "UTC") <- (clock : #Clock) -> Never {
+	due = next(schedule, time.#Instant(milliseconds = clock.now()), zone)
 	wait_until(due.milliseconds)
 	_ = task(due)
 	run(schedule, task, zone)
 }
 
-// What 'show' writes for a schedule.
+// to_source returns what 'show' writes for a schedule.
 to_source = (schedule : #Cron) -> String { "cron.of(" <> show(schedule.text) <> ")" }
 
 wait_until = (due : Int) <- (clock : #Clock) -> () {
 	left = due - clock.now()
-	left > 0
-	|> (#True()) {
+	@if(left > 0, {
 		clock.sleep(left)
 		wait_until(due)
-	}
-	 & (#False()) { () }
+	}, ())
 }

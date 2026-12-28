@@ -5,9 +5,11 @@
 	std/collections/arrays,
 	std/concurrency/scopes,
 	std/concurrency/states,
-	(show) = std/core,
+	std/concurrency/tasks,
+	(if, show) = std/core,
 	std/data/schemas,
 	(raise) = std/failures,
+	(#Network) = std/host,
 	(#Clock) = std/system/clock,
 	std/system/console,
 	(#Files) = std/system/files,
@@ -31,6 +33,7 @@
 	a_property_holds_for_every_value,
 	a_property_leaves_out_what_the_test_skips,
 	a_property_that_fails_once_is_reported,
+	a_step_that_still_runs_without_a_limit_did_not_end,
 )
 
 an_assertion_says_what_it_expected = () {
@@ -67,7 +70,7 @@ a_panic_that_is_expected_has_a_message = () {
 
 steps_share_what_the_test_made = () <- (files : #Files) {
 	files.write("shared.txt", "0")
-	testing.each(arrays.of(1, 2, 3), (n : Int) {
+	testing.each(arrays.of(1, 2, 3), (n) {
 		files.append("shared.txt", show(n))
 	})
 	testing.step("the steps have run in their order", () { testing.equal(files.read("shared.txt"), "0123") })
@@ -92,43 +95,54 @@ what_is_deferred_runs_when_the_test_ends = () {
 
 the_real_world_is_in_reach = () <- (clock : #Clock) {
 	now = testing.real(() <- (clock : #Clock) { clock.now() })
-	testing.check(now > clock.now(), "The computer has the wrong time.")
+	testing.check(now > clock.now(), "The computer shows " <> show(now) <> " ms, a time before the year 2000.")
 }
 
-// What a test writes that fails for a value.
-simplest = [A, E](described : schemas.#Schema[A], body : (A) <- (testing.#Test, random.#Random, #Fail[E]) -> ()) <- (_ : testing.#Test, _ : random.#Random) -> String {
-	console.capture("", () { random.seeded(0, () { testing.raises(() { testing.property(described, body) }) }) }).output
+// What a property that fails writes, with the random numbers of seed 0.
+property_output = [A, E](
+	schema : schemas.#Schema[A],
+	body   : (A) <- (testing.#Test, random.#Random, #Fail[E]) -> (),
+) <- (_ : testing.#Test, _ : random.#Random) -> String {
+	console.capture("", () { random.seeded(0, () { testing.raises(() { testing.property(schema, body) }) }) }).output
 }
 
 numbers = schemas.array(schemas.int)
 
 a_property_finds_the_simplest_failure = () {
-	testing.equal(simplest(schemas.int, (n) { testing.check(n < 1000, "") }), "With 1000\n")
-	testing.equal(simplest(schemas.int, (n) { testing.check(n >= 0, "") }), "With -1\n")
-	testing.equal(simplest(numbers, (xs) { testing.equal(arrays.sort(xs), xs) }), "With arrays.of(1, 0)\n")
-	testing.equal(simplest(numbers, (xs) { testing.check(arrays.length(xs) < 3, "") }), "With arrays.of(0, 0, 0)\n")
-	testing.equal(simplest(schemas.string, (text) { testing.not_equal(text, text <> "") }), "With \"\"\n")
+	testing.equal(property_output(schemas.int, (n) { testing.check(n < 1000, show(n) <> " is too great.") }), "With 1000\n")
+	testing.equal(property_output(schemas.int, (n) { testing.check(n >= 0, show(n) <> " is negative.") }), "With -1\n")
+	testing.equal(property_output(numbers, (xs) { testing.equal(arrays.sort(xs), xs) }), "With arrays.of(1, 0)\n")
+	testing.equal(
+		property_output(numbers, (xs) { testing.check(arrays.length(xs) < 3, show(xs) <> " is too long.") }),
+		"With arrays.of(0, 0, 0)\n",
+	)
+	testing.equal(property_output(schemas.string, (text) { testing.not_equal(text, text <> "") }), "With \"\"\n")
 	record = @schemas.of((name = schemas.string, sizes = numbers))
-	testing.equal(simplest(record, (one) { testing.check(arrays.sum(one.sizes) < 7, "") }), "With (name = \"\", sizes = arrays.of(7))\n")
+	testing.equal(
+		property_output(record, (one) { testing.check(arrays.sum(one.sizes) < 7, "The sizes of " <> show(one) <> " add up.") }),
+		"With (name = \"\", sizes = arrays.of(7))\n",
+	)
 	// The choices of the body are made simpler as well.
 	kept = console.capture("", () {
 		testing.raises(() {
 			testing.property(numbers, (xs) {
 				index = random.int(0, 100)
 				console.print("index " <> show(index))
-				testing.check(index < 50 || arrays.is_empty(xs), "")
+				testing.check(index < 50 || arrays.is_empty(xs), "The index " <> show(index) <> " is 50 or more.")
 			})
 		})
 	})
 	testing.equal(kept.output, "With arrays.of(0)\nindex 50\n")
-	kept_panic = console.capture("", () { testing.panics(() { testing.property(schemas.int, (n) { testing.equal(arrays.at(arrays.of(0), n), 0) }) }) })
+	kept_panic = console.capture("", () {
+		testing.panics(() { testing.property(schemas.int, (n) { testing.equal(arrays.at(arrays.of(0), n), 0) }) })
+	})
 	testing.equal((kept_panic.value, kept_panic.output), ("Index 1 is out of range.", "With 1\n"))
 }
 
 a_property_holds_for_every_value = () {
-	count = [A](described : schemas.#Schema[A], runs : Int) -> Int {
+	count = [A](schema : schemas.#Schema[A], runs : Int) -> Int {
 		states.run(0, () <- (count : states.#State[Int]) {
-			testing.property(described, (_) {
+			testing.property(schema, (_) {
 				_ = count.update((n) { n + 1 })
 				()
 			}, runs = runs)
@@ -139,7 +153,7 @@ a_property_holds_for_every_value = () {
 
 a_property_leaves_out_what_the_test_skips = () {
 	testing.property(schemas.int, (n) {
-		n % 2 == 0 |> (#True()) { () } & (#False()) { testing.skip("It is odd.") }
+		@if(n % 2 == 0, (), testing.skip("It is odd."))
 		testing.not_equal(n % 2, 1)
 	})
 }
@@ -149,9 +163,24 @@ a_property_that_fails_once_is_reported = () {
 	(message, _) = states.run(0, () <- (count : states.#State[Int]) {
 		testing.raises(() {
 			testing.property(schemas.bool, (_) {
-				count.update((n) { n + 1 }) == 5 |> (#True()) { testing.fail("now") } & (#False()) { () }
+				@if(count.update((n) { n + 1 }) == 5, testing.fail("now"), ())
 			})
 		})
 	})
 	testing.equal(message, "It failed for this value, but not when it was repeated: now")
+}
+
+// The runner of 'i test' runs here inside a test, with a case that ends while one of its steps still sleeps.
+a_step_that_still_runs_without_a_limit_did_not_end = () <- (_ : #Foreign) {
+	case = testing.case("a_test/leaves_a_step", "", () <- (clock : #Clock) {
+		scopes.run(() {
+			_ = tasks.start(() { testing.step("sleeps", () { clock.sleep(1000) }) })
+			clock.sleep(1)
+		})
+	})
+	report = testing.real(() <- (_ : #Network) {
+		console.capture("", () { process.fixed(arrays.of("--timeout=0"), arrays.of(), () { testing.main(arrays.of(case)) }) })
+	})
+	testing.equal(report.value, 1)
+	testing.contains(report.output, "    It did not end.\n")
 }

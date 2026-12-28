@@ -5,22 +5,22 @@
 	std/collections/arrays,
 	std/concurrency/coroutines,
 	std/concurrency/queues,
-	scopes = (#Scope) = std/concurrency/scopes,
+	(#Scope) = std/concurrency/scopes,
 	std/concurrency/tasks,
+	(if, not, show) = std/core,
 	std/data/bytes,
 	std/data/encoding,
 	std/data/strings,
 	(csharp) = std/languages,
 	(#None, #Some) = std/options,
 	(#Clock) = std/system/clock,
-	(#Files, #IoFailed, #NotFound, FileError) = std/system/files,
+	(#Files, #IoFailed, #NotFound) = std/system/files,
 	std/system/time,
 	std/testing,
 )
 
 (
 	a_file_keeps_what_is_written,
-	a_read_only_file_is_removed,
 	a_file_is_text_or_bytes,
 	a_file_that_is_not_there_is_a_failure,
 	a_directory_is_not_a_file,
@@ -29,10 +29,11 @@
 	the_files_that_are_left_are_the_result,
 	lines_are_read_without_their_breaks,
 	files_are_copied_and_moved,
-	what_is_known_of_a_path,
+	what_is_at_a_path_is_described,
 	a_directory_is_removed_with_what_it_contains,
 	a_temporary_directory_lasts_as_long_as_its_scope,
 	changes_are_reported_until_the_scope_ends,
+	a_read_only_file_is_removed,
 )
 
 a_file_keeps_what_is_written = () <- (files : #Files) {
@@ -77,7 +78,8 @@ a_directory_lists_what_is_in_it = () <- (files : #Files) {
 	files.write("srcs", "")
 	testing.equal(files.list("src"), arrays.of("a", "b.i"))
 	testing.equal(files.list("."), arrays.of("src", "srcs"))
-	testing.equal((files.exists("src/b.i"), files.exists("src")), (#True(), #False()))
+	testing.check(files.exists("src/b.i"), "'src/b.i' is not a file.")
+	testing.check(not(files.exists("src")), "The directory 'src' counts as a file.")
 	files.delete("src/b.i")
 	files.delete("src/a/deep.i")
 	testing.equal((files.list("src"), files.list("src/a")), (arrays.of("a"), arrays.of()))
@@ -89,9 +91,10 @@ a_file_is_read_and_written_in_parts = () <- (files : #Files) {
 		write(encoding.to_utf8("cd"))
 	})
 	testing.equal(files.read("a"), "abcd")
-	files.read_chunks("a", (part) { testing.equal(encoding.from_utf8_lossy(part), "abcd") })
+	parts = coroutines.collect((emit : (bytes.Bytes) -> ()) { files.read_chunks("a", emit) })
+	testing.equal(bytes.concat(parts), encoding.to_utf8("abcd"))
 	files.write_chunks("empty", (_) { () })
-	files.read_chunks("empty", (_) { testing.fail("There is no part.") })
+	files.read_chunks("empty", (_) { testing.fail("A part of an empty file was passed.") })
 }
 
 the_files_that_are_left_are_the_result = () {
@@ -104,7 +107,7 @@ the_files_that_are_left_are_the_result = () {
 }
 
 // Runs 'body' with a new directory in memory, and then with one of the computer.
-on_both = (body : (String) <- (#Clock, #Files, #Scope, #Fail[FileError | String]) -> ()) <- (files : #Files, _ : #Clock) {
+on_both = (body : (String) <- (#Clock, #Files, #Scope, #Fail[files.FileError | String]) -> ()) <- (files : #Files, _ : #Clock) {
 	files.create_directory("work")
 	scopes.run(() { body("work") })
 	testing.real(() <- (files : #Files, _ : #Clock) {
@@ -123,45 +126,55 @@ lines_are_read_without_their_breaks = () {
 		testing.equal(lines(), arrays.of(long))
 		files.write(path, "")
 		testing.equal(lines(), arrays.of())
-		testing.equal(testing.raises(() { files.read_lines(directory <> "/gone", (_) { () }) }), #NotFound(path = directory <> "/gone"))
+		testing.equal(
+			testing.raises(() { files.read_lines(directory <> "/gone", (_) { () }) }),
+			#NotFound(path = directory <> "/gone"),
+		)
 	})
 }
 
 files_are_copied_and_moved = () {
 	on_both((directory) <- (files : #Files) {
-		at = (name : String) { directory <> "/" <> name }
-		is_a_directory = (path : String) { #IoFailed(path = path, message = "'" <> path <> "' is a directory.") }
-		files.write(at("a"), "one")
-		files.write(at("b"), "two")
-		files.copy(at("a"), at("b"))
-		testing.equal((files.read(at("a")), files.read(at("b"))), ("one", "one"))
-		files.rename(at("b"), at("c"))
-		testing.equal((files.exists(at("b")), files.read(at("c"))), (#False(), "one"))
-		files.create_directory(at("d/inner"))
-		files.write(at("d/inner/e"), "deep")
-		files.rename(at("d"), at("f"))
-		testing.equal(files.read(at("f/inner/e")), "deep")
-		testing.equal(testing.raises(() { files.copy(at("f"), at("g")) }), is_a_directory(at("f")))
-		testing.equal(testing.raises(() { files.rename(at("a"), at("f")) }), is_a_directory(at("f")))
-		files.create_directory(at("h"))
-		testing.equal(testing.raises(() { files.rename(at("f"), at("h")) }), #IoFailed(path = at("h"), message = "'" <> at("h") <> "' exists."))
-		testing.equal(testing.raises(() { files.copy(at("gone"), at("g")) }), #NotFound(path = at("gone")))
-		testing.equal(testing.raises(() { files.rename(at("gone"), at("g")) }), #NotFound(path = at("gone")))
+		child = (name : String) { directory <> "/" <> name }
+		directory_failure = (path : String) { #IoFailed(path = path, message = "'" <> path <> "' is a directory.") }
+		files.write(child("a"), "one")
+		files.write(child("b"), "two")
+		files.copy(child("a"), child("b"))
+		testing.equal((files.read(child("a")), files.read(child("b"))), ("one", "one"))
+		files.rename(child("b"), child("c"))
+		testing.check(not(files.exists(child("b"))), "The file that was renamed is still there.")
+		testing.equal(files.read(child("c")), "one")
+		files.create_directory(child("d/inner"))
+		files.write(child("d/inner/e"), "deep")
+		files.rename(child("d"), child("f"))
+		testing.equal(files.read(child("f/inner/e")), "deep")
+		testing.equal(testing.raises(() { files.copy(child("f"), child("g")) }), directory_failure(child("f")))
+		testing.equal(testing.raises(() { files.rename(child("a"), child("f")) }), directory_failure(child("f")))
+		files.create_directory(child("h"))
+		testing.equal(
+			testing.raises(() { files.rename(child("f"), child("h")) }),
+			#IoFailed(path = child("h"), message = "'" <> child("h") <> "' exists."),
+		)
+		testing.equal(testing.raises(() { files.copy(child("gone"), child("g")) }), #NotFound(path = child("gone")))
+		testing.equal(testing.raises(() { files.rename(child("gone"), child("g")) }), #NotFound(path = child("gone")))
 		testing.equal(files.list(directory), arrays.of("a", "c", "f", "h"))
 	})
 }
 
-what_is_known_of_a_path = () {
+what_is_at_a_path_is_described = () {
 	on_both((directory) <- (files : #Files) {
 		file = directory <> "/a"
 		files.write(file, "abc")
 		first = files.stat(file)
 		testing.equal((first.is_directory, first.size), (#False(), 3))
-		testing.equal(files.stat(directory).is_directory, #True())
+		testing.check(files.stat(directory).is_directory, "'" <> directory <> "' is not a directory.")
 		files.append(file, "é")
 		second = files.stat(file)
 		testing.equal(second.size, 5)
-		testing.check(second.modified.milliseconds >= first.modified.milliseconds, "A later change is not earlier.")
+		testing.check(
+			second.modified.milliseconds >= first.modified.milliseconds,
+			"The later change, " <> show(second.modified) <> ", is before " <> show(first.modified) <> ".",
+		)
 		testing.equal(testing.raises(() { files.stat(directory <> "/gone") }), #NotFound(path = directory <> "/gone"))
 	})
 }
@@ -173,8 +186,8 @@ a_directory_is_removed_with_what_it_contains = () {
 		files.delete_all(directory <> "/a")
 		testing.equal(files.list(directory), arrays.of())
 		files.delete_all(directory <> "/gone")
-		refused = testing.raises(() { files.delete_all(".") })
-		testing.equal(refused, #IoFailed(path = ".", message = "'.' is not removed: it is a root, or the current directory, or one above it."))
+		message = "'.' is not removed: it is a root, or the current directory, or one above it."
+		testing.equal(testing.raises(() { files.delete_all(".") }), #IoFailed(path = ".", message = message))
 	})
 }
 
@@ -197,8 +210,11 @@ changes_are_reported_until_the_scope_ends = () <- (files : #Files) {
 		file = directory <> "/a"
 		files.write(file, "x")
 		files.delete(file)
-		seen = tasks.timeout(time.seconds(30), () { until(changes, files.#Removed(file), arrays.of()) })
-		testing.equal(seen |> (#Some(found)) { arrays.contains(found, files.#Created(file)) } & (#None()) { #False() }, #True())
+		tasks.timeout(time.seconds(30), () { until(changes, files.#Removed(file), arrays.of()) })
+		|> (#Some(reported)) {
+			testing.check(arrays.contains(reported, files.#Created(file)), "The creation is not among " <> show(reported) <> ".")
+		}
+		 & (#None()) { testing.fail("No removal was reported within 30 seconds.") }
 	})
 	closed = scopes.run(() { files.watch("work") })
 	testing.equal(closed.take(), #None())
@@ -208,8 +224,8 @@ changes_are_reported_until_the_scope_ends = () <- (files : #Files) {
 until = (changes : queues.#Queue[files.Change], last : files.Change, seen : Array[files.Change]) -> Array[files.Change] {
 	changes.take()
 	|> (#Some(change)) {
-		found = arrays.append(seen, arrays.of(change))
-		change == last |> (#True()) { found } & (#False()) { until(changes, last, found) }
+		reported = arrays.append(seen, arrays.of(change))
+		@if(change == last, reported, until(changes, last, reported))
 	}
 	 & (#None()) { seen }
 }

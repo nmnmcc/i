@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// Random numbers. A function that draws them needs '#Random'. 'main' receives 'live', whose numbers nobody can predict, so
-// they also make keys and passwords. 'seeded' provides others that are the same in every run, for tests and for results
-// that must be reproducible:
+// Random numbers. A function that draws them needs '#Random'. 'main' receives 'live', whose numbers nobody can predict,
+// so they also make keys and passwords. 'seeded' provides others that are the same in every run, for tests and for
+// results that must be reproducible:
 //
-//     roll = () { random.int(1, 7) }              // needs '#Random'
-//     random.seeded(42, () { arrays.of(roll(), roll()) })  // the same two numbers in every run
+//     roll = () { random.int(1, 7) }                      // needs '#Random'
+//     random.seeded(42, () { arrays.of(roll(), roll()) }) // the same two numbers in every run
 
 (
 	std/collections/arrays,
-	(cell) = std/concurrency/states,
-	(to_float) = std/core,
-	data = std/data/bytes,
+	std/concurrency/states,
+	(if, to_float) = std/core,
+	binary = (Bytes) = std/data/bytes,
 	(csharp) = std/languages,
 )
 
@@ -59,9 +59,10 @@ private static ulong Bits()
 
 public static long Advance(long state) => unchecked(state + (long)0x9E3779B97F4A7C15UL);
 
-// The bound has 64 bits without a sign, and 0 stands for 2 to the power of 64. This is the method of Lemire, "Fast Random
-// Integer Generation in an Interval": the product of the bits and the bound has the number in its upper half, and the
-// lower half tells whether the bits are among the few that would make some numbers more likely than others.
+// The bound has 64 bits without a sign, and 0 stands for 2 to the power of 64. This is the method of Lemire,
+// "Fast Random Integer Generation in an Interval": the product of the bits and the bound has the number in its upper
+// half, and the lower half tells whether the bits are among the few that would make some numbers more likely than
+// others.
 public static long Drawn(long bound, [Need] Foreign foreign)
 {
     var numbers = (ulong)bound;
@@ -108,43 +109,46 @@ public static async ValueTask<ImmutableArray<A>> Shuffled<A>(ImmutableArray<A> i
 }
 
 --- i
-// A source of random choices. 'below' gives an integer from 0 up to, but not including, its argument, which has 64
-// bits without a sign; 0 stands for 2 to the power of 64. Everything else is made of such choices.
-#Random = (below = (Int) -> Int)
+// A #Random is a source of random choices, of which everything else here is made.
+#Random = (
+	// An integer from 0 up to, but not including, the argument, which has 64 bits without a sign. 0 stands for 2 to the
+	// power of 64.
+	below = (Int) -> Int,
+)
 
-// The generator of the system, which every thread can use at the same time.
-live = () <- (foreign : #Foreign) -> #Random { #Random(below = (bound : Int) -> Int { drawn(bound) <- (foreign) }) }
+// live returns the generator of the system, whose numbers nobody can predict. Every thread can use it at the same time.
+live = () <- (foreign : #Foreign) -> #Random { #Random(below = (bound) { drawn(bound) <- (foreign) }) }
 
-// An integer from 'low' up to, but not including, 'high', which must be greater than 'low'.
-int = (low : Int, high : Int) <- (random : #Random) -> Int { moved(low, random.below(distance(low, high))) }
+// int returns an integer from 'low' up to, but not including, 'high'. A 'high' that is not greater than 'low' stops the
+// program.
+int = (low : Int, high : Int) <- (numbers : #Random) -> Int { moved(low, numbers.below(distance(low, high))) }
 
-// A number from 0.0 up to, but not including, 1.0.
-float = () <- (random : #Random) -> Float { to_float(random.below(steps)) / to_float(steps) }
+// float returns a number from 0.0 up to, but not including, 1.0.
+float = () <- (numbers : #Random) -> Float { to_float(numbers.below(float_count)) / to_float(float_count) }
 
 // How many numbers 'float' can give: 2 to the power of 53, below which every integer is a 'Float'.
-steps = 9007199254740992
+float_count = 9007199254740992
 
-// '#True' or '#False', equally often.
-bool = () <- (random : #Random) -> Bool { random.below(2) == 1 }
+// bool returns '#True' or '#False', equally often.
+bool = () <- (numbers : #Random) -> Bool { numbers.below(2) == 1 }
 
-// 'count' bytes, such as for a key or a token. 32 of 'live' are enough for any purpose.
-bytes = (count : Int) <- (random : #Random) -> data.Bytes { data.from_array(arrays.init(count, (_ : Int) -> Int { random.below(256) })) }
-
-// The elements in a random order.
-shuffle = [A](items : Array[A]) <- (random : #Random) -> Array[A] { shuffled(items, random.below) }
-
-// One element of an array, which must not be empty.
-pick = [A](items : Array[A]) <- (random : #Random) -> A {
-	arrays.is_empty(items)
-	|> (#True()) { panic("random.pick: the array is empty.") }
-	 & (#False()) { arrays.at(items, random.below(arrays.length(items))) }
+// bytes returns 'count' random bytes, such as for a key or a token. 32 bytes of 'live' are enough for any purpose. A
+// negative 'count' stops the program.
+bytes = (count : Int) <- (numbers : #Random) -> Bytes {
+	binary.from_array(arrays.init(count, (_) { numbers.below(256) }))
 }
 
-// Runs 'body' with the generator that starts from 'seed'.
+// shuffle returns the elements of 'items' in a random order.
+shuffle = [A](items : Array[A]) <- (numbers : #Random) -> Array[A] { shuffled(items, numbers.below) }
+
+// pick returns one element of 'items', each as often as the others. An empty array stops the program.
+pick = [A](items : Array[A]) <- (numbers : #Random) -> A {
+	@if(arrays.is_empty(items), panic("random.pick: the array is empty."), arrays.at(items, numbers.below(arrays.length(items))))
+}
+
+// seeded runs 'body' with a generator that starts from 'seed', so its choices are the same in every run.
 seeded = [A, N](seed : Int, body : () <- (..N, #Random) -> A) -> A {
-	cell(seed, (_ : () -> Int, _ : (Int) -> (), update : ((Int) -> Int) -> Int) {
-		body() <- (#Random(below = (bound : Int) -> Int {
-			scaled(mix(update((state : Int) -> Int { advance(state) })), bound)
-		}))
+	states.cell(seed, (_, _, update) {
+		body() <- (#Random(below = (bound) { scaled(mix(update(advance)), bound) }))
 	})
 }

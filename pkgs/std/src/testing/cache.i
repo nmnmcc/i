@@ -6,25 +6,28 @@
 // do, and write down each question with a digest of its answer. Asking the same questions again tells whether something
 // has changed. As for 'go test', the files that count are those of the project, and what reaches a test in another way,
 // such as over the network, is not noticed.
+//
+// Not for other packages: only 'std/testing' uses it.
 
 (
 	std/collections/arrays,
 	(#Map) = std/collections/maps,
 	(#Set) = std/collections/sets,
 	std/concurrency/scopes,
-	(cell) = std/concurrency/states,
+	std/concurrency/states,
 	(if, show) = std/core,
 	(Bytes) = std/data/bytes,
 	std/data/encoding,
+	std/data/json,
 	std/data/schemas,
 	std/data/strings,
 	(catch) = std/failures,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
-	(#Command, #Commands, #Finished, #Running) = std/system/commands,
+	std/system/commands,
 	(#Console) = std/system/console,
-	(#Files, FileError) = std/system/files,
+	(#Files) = std/system/files,
 	std/system/paths,
 	(#Process) = std/system/process,
 )
@@ -70,37 +73,39 @@ public static async ValueTask<string> Digest(Func<Func<Bytes, ValueTask>, ValueT
 #Arguments = ()
 #Input = ()
 
+// Question is what a test has asked of the real world, which can answer differently later.
 Question = #Content | #Presence | #Listing | #Status | #Variable | #Arguments | #Input
 
-// What is known about a test that has passed: the code that has run, how long each of its steps took, and the questions
-// that it has asked with digests of the answers.
+// Kept is what is known about a test that has passed: the code that has run, how long each of its steps took, and the
+// questions that it has asked with digests of the answers.
 Kept = (code = String, steps = Array[(name = String, milliseconds = Int)], asked = Array[(Question, String)])
 
-file = @schemas.of[#Map[String, Kept]]()
+file_schema = @schemas.of[#Map[String, Kept]]()
 
 // The digest of the answer to a question.
 answer = (question : Question) <- (files : #Files, process : #Process) -> String {
 	question
-	|> (#Content(path)) { of_failure(() { digest((emit) { files.read_chunks(path, emit) }) }) }
+	|> (#Content(path)) { or_failure_kind(() { digest((emit) { files.read_chunks(path, emit) }) }) }
 	 & (#Presence(path)) { show(files.exists(path)) }
-	 & (#Listing(path)) { of_failure(() { of_texts(files.list(path)) }) }
+	 & (#Listing(path)) { or_failure_kind(() { digest_texts(files.list(path)) }) }
 	 & (#Status(path)) {
-		of_failure(() {
+		or_failure_kind(() {
 			found = files.stat(path)
-			of_texts(arrays.of(show((found.is_directory, found.size, found.modified))))
+			digest_texts(arrays.of(show((found.is_directory, found.size, found.modified))))
 		})
 	 }
-	 & (#Variable(name)) { process.variable(name) |> (#Some(value)) { of_texts(arrays.of(value)) } & (#None()) { "" } }
-	 & (#Arguments()) { of_texts(process.arguments()) }
+	 & (#Variable(name)) { process.variable(name) |> (#Some(value)) { digest_texts(arrays.of(value)) } & (#None()) { "" } }
+	 & (#Arguments()) { digest_texts(process.arguments()) }
 	 & (#Input()) { "" }
 }
 
-of_texts = (texts : Array[String]) -> String {
+digest_texts = (texts : Array[String]) -> String {
 	digest((emit : (Bytes) -> ()) { arrays.each(texts, (text) { emit(encoding.to_utf8(show(text))) }) })
 }
 
-// What the system says about a failure can differ from one time to the next, so only its kind counts.
-of_failure = [N](body : () <- (..N, #Fail[FileError]) -> String) -> String {
+// What 'body' returns, or the kind of what it raises. What the system says about a failure can differ from one time to
+// the next, so only the kind counts.
+or_failure_kind = [N](body : () <- (..N, #Fail[files.FileError]) -> String) -> String {
 	catch(body)
 	|> (#Ok(found)) { found }
 	 & (#Error(files.#NotFound(..))) { "not found" }
@@ -110,45 +115,48 @@ of_failure = [N](body : () <- (..N, #Fail[FileError]) -> String) -> String {
 
 // The path of a file of the project, from its directory, in which the tests run. Another file, such as a temporary one,
 // has none.
-inside = (path : String) -> Option[String] {
-	found = paths.relative(".", path)
-	@if(paths.is_absolute(found) || found == ".." || strings.starts_with(found, "../"), #None(), #Some(found))
+project_path = (path : String) -> Option[String] {
+	relative = paths.relative(".", path)
+	@if(paths.is_absolute(relative) || relative == ".." || strings.starts_with(relative, "../"), #None(), #Some(relative))
 }
 
-// Runs 'body' with services that note what it asks. What a file holds after the test has written it says nothing about
-// the real world.
+// watched runs 'body' with services that note what it asks, and returns what it asked, with digests of the answers.
+// What a file holds after 'body' has written it says nothing about the real world, so it is not noted.
 watched = [A, N](
 	console  : #Console,
 	files    : #Files,
 	process  : #Process,
-	commands : #Commands,
-	body     : (#Console, #Files, #Process, #Commands) <- (..N) -> A,
+	commands : commands.#Commands,
+	body     : (#Console, #Files, #Process, commands.#Commands) <- (..N) -> A,
 ) -> (value = A, asked = Array[(Question, String)]) {
-	start = (asked = maps.empty[Question, String](), own = sets.empty[Question]())
-	cell(start, (get : () -> Notes, _ : (Notes) -> (), update : ((Notes) -> Notes) -> Notes) {
+	start : Journal = (asked = maps.empty(), own = sets.empty())
+	states.cell(start, (get, _, update) {
 		ask = (question : Question) {
 			before = get()
 			@if(maps.contains_key(before.asked, question) || sets.contains(before.own, question), (), {
-				found = answer(question) <- (files, process)
-				_ = update((notes) {
-					@if(maps.contains_key(notes.asked, question), notes, (..notes, asked = maps.insert(notes.asked, question, found)))
+				answered = answer(question) <- (files, process)
+				_ = update((journal) {
+					@if(
+						maps.contains_key(journal.asked, question),
+						journal,
+						(..journal, asked = maps.insert(journal.asked, question, answered)),
+					)
 				})
 				()
 			})
 		}
-		ask_file = (kind : (String) -> Question, path : String) {
-			inside(path) |> (#Some(path)) { ask(kind(path)) } & (#None()) { () }
+		ask_file = (question : (String) -> Question, path : String) {
+			options.each(project_path(path), (path) { ask(question(path)) })
 		}
-		// The test has made the file what it is, or removed it.
-		own = (path : String) {
-			inside(path)
-			|> (#Some(path)) {
-				_ = update((notes) {
-					(..notes, own = sets.add(sets.add(sets.add(notes.own, #Content(path)), #Presence(path)), #Status(path)))
+		// Notes that the test has made the file what it is, or has removed it.
+		claim = (path : String) {
+			options.each(project_path(path), (path) {
+				_ = update((journal) {
+					files_claimed = sets.add(sets.add(journal.own, #Content(path)), #Presence(path))
+					(..journal, own = sets.add(files_claimed, #Status(path)))
 				})
 				()
-			}
-			 & (#None()) { () }
+			})
 		}
 		value = body(
 			#Console(
@@ -186,28 +194,28 @@ watched = [A, N](
 				},
 				write = (path : String, text : String) {
 					files.write(path, text)
-					own(path)
+					claim(path)
 				},
 				write_bytes = (path : String, data : Bytes) {
 					files.write_bytes(path, data)
-					own(path)
+					claim(path)
 				},
 				write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) {
 					files.write_chunks(path, produce)
-					own(path)
+					claim(path)
 				},
 				append = (path : String, text : String) {
 					ask_file(#Content, path)
 					files.append(path, text)
-					own(path)
+					claim(path)
 				},
 				delete = (path : String) {
 					files.delete(path)
-					own(path)
+					claim(path)
 				},
 				create_directory = (path : String) {
 					files.create_directory(path)
-					own(path)
+					claim(path)
 				},
 				read_lines = [N](path : String, action : (String) <- (..N) -> ()) {
 					ask_file(#Content, path)
@@ -220,17 +228,17 @@ watched = [A, N](
 				copy = (from : String, to : String) {
 					ask_file(#Content, from)
 					files.copy(from, to)
-					own(to)
+					claim(to)
 				},
 				rename = (from : String, to : String) {
 					ask_file(#Content, from)
 					files.rename(from, to)
-					own(from)
-					own(to)
+					claim(from)
+					claim(to)
 				},
 				delete_all = (path : String) {
 					files.delete_all(path)
-					own(path)
+					claim(path)
 				},
 				temporary_directory = files.temporary_directory,
 				// What happens to files cannot be asked for again.
@@ -250,16 +258,16 @@ watched = [A, N](
 				},
 				exit = process.exit,
 			),
-			#Commands(
-				run = (command : #Command, input : String) -> #Finished {
+			commands.#Commands(
+				run = (command : commands.#Command, input : String) -> commands.#Finished {
 					ask(#Input())
 					commands.run(command, input)
 				},
-				status = (command : #Command) -> Int {
+				status = (command : commands.#Command) -> Int {
 					ask(#Input())
 					commands.status(command)
 				},
-				start = (command : #Command) <- (_ : scopes.#Scope) -> #Running {
+				start = (command : commands.#Command) <- (_ : scopes.#Scope) -> commands.#Running {
 					ask(#Input())
 					commands.start(command)
 				},
@@ -269,19 +277,25 @@ watched = [A, N](
 	})
 }
 
-Notes = (asked = #Map[Question, String], own = #Set[Question])
+// What a test has asked, with digests of the answers, and the questions about the files that it has written.
+Journal = (asked = #Map[Question, String], own = #Set[Question])
 
-// Whether every question that the test has asked still has the same answer.
+// is_current reports whether every question that the test has asked still has the same answer. A test that has read
+// input or run a program is never current.
 is_current = (kept : Kept) -> Bool {
-	arrays.all(kept.asked, ((question, found)) { question != #Input() && answer(question) == found })
+	arrays.all(kept.asked, ((question, answered)) { question != #Input() && answer(question) == answered })
 }
 
-// What an earlier run has kept, by the names of the tests. A file that cannot be read holds nothing.
+// load returns what an earlier run has kept in the file at 'path', by the names of the tests. A file that cannot be
+// read, or that holds something else, holds nothing.
 load = (path : String) <- (files : #Files) -> #Map[String, Kept] {
-	catch(() { schemas.parse(file, files.read(path)) }) |> (#Ok(found)) { found } & (#Error(_)) { maps.empty() }
+	catch(() { schemas.parse(file_schema, files.read(path)) })
+	|> (#Ok(kept)) { kept }
+	 & (#Error(_ : files.FileError | json.#InvalidJson | schemas.#Invalid)) { maps.empty() }
 }
 
-store = (path : String, kept : #Map[String, Kept]) <- (files : #Files) {
+// store writes 'kept' to the file at 'path', whose directory it creates.
+store = (path : String, kept : #Map[String, Kept]) <- (files : #Files) -> () {
 	files.create_directory(paths.directory(path))
-	files.write(path, schemas.stringify(file, kept))
+	files.write(path, schemas.stringify(file_schema, kept))
 }

@@ -55,9 +55,9 @@ public static async Task Pause(long milliseconds, [Need] Foreign foreign)
     if (milliseconds > 0) await Task.Delay(TimeSpan.FromMilliseconds(milliseconds), Fiber.Cancellation);
 }
 
-// The time of a bubble. When none of its tasks can go on, it is the time at which the next of those that sleep wakes. One
-// task wakes at a time, also of several that sleep until the same moment, so that they always go on in the same order:
-// that in which they began to sleep.
+// The time of a bubble. When none of its tasks can go on, it is the time at which the next of those that sleep wakes.
+// One task wakes at a time, also of several that sleep until the same moment, so that they always go on in the same
+// order: that in which they began to sleep.
 private sealed class Time
 {
     private readonly Bubble bubble;
@@ -123,6 +123,7 @@ private sealed class Time
 }
 
 --- i
+// A #Clock is the clock of the program: it tells the time, and waits.
 #Clock = (
 	// The time of day, in milliseconds since 1970-01-01 UTC. It can jump when the clock of the computer is set.
 	now = () -> Int,
@@ -132,30 +133,28 @@ private sealed class Time
 	sleep = (Int) -> (),
 )
 
-// The clock of the computer.
+// live returns the clock of the computer.
 live = () <- (foreign : #Foreign) -> #Clock {
 	#Clock(
-		now   = () -> Int { wall_clock() <- (foreign) },
-		ticks = () -> Int { monotonic() <- (foreign) },
-		sleep = (milliseconds : Int) { pause(milliseconds) <- (foreign) },
+		now   = () { wall_clock() <- (foreign) },
+		ticks = () { monotonic() <- (foreign) },
+		sleep = (milliseconds) { pause(milliseconds) <- (foreign) },
 	)
 }
 
-// Runs 'body' and measures the time that it takes.
+// elapsed runs 'body' and returns its result and how long it took, in milliseconds.
 elapsed = [A, N](body : () <- (..N) -> A) <- (clock : #Clock) -> (value = A, milliseconds = Int) {
 	start = clock.ticks()
 	value = body()
 	(value = value, milliseconds = clock.ticks() - start)
 }
 
-// Runs 'body' with a clock that starts at 'start', whose time passes only while every task that 'body' starts waits: for
-// the clock, or for another of these tasks. It is then the time at which the next one that sleeps wakes, at once. So an
-// hour takes no time, and tasks that sleep at the same time wake in the order of their times.
+// virtual runs 'body' with a clock that starts at 'start', whose time passes only while every task that 'body' starts
+// waits: for the clock, or for another of these tasks. It is then the time at which the next one that sleeps wakes, at
+// once. So an hour takes no time, and tasks that sleep at the same time wake in the order of their times.
 //
-// If none sleeps, the tasks wait for each other forever, and the program stops. The time does not pass while a task waits
-// for something else, such as the network, or for a queue or a state that was made outside of 'body'.
+// If none sleeps, the tasks wait for each other forever, and the program stops. The time does not pass while a task
+// waits for something else, such as the network, or for a queue or a state that was made outside of 'body'.
 virtual = [A, N](start : Int, body : () <- (..N, #Clock) -> A) -> A {
-	imagine(start, (now : () -> Int, sleep : (Int) -> ()) -> A {
-		body() <- (#Clock(now = now, ticks = now, sleep = sleep))
-	})
+	imagine(start, (now, sleep) { body() <- (#Clock(now = now, ticks = now, sleep = sleep)) })
 }

@@ -3,7 +3,7 @@
 
 (
 	std/collections/arrays,
-	(compare) = std/core,
+	(compare, not) = std/core,
 	std/data/json,
 	std/data/schemas,
 	(#None, #Some) = std/options,
@@ -15,7 +15,10 @@
 	an_instant_is_read,
 	a_text_that_is_no_instant_is_refused,
 	an_instant_is_written,
+	a_zone_that_does_not_exist_stops_the_program,
+	an_instant_outside_the_years_1_to_9999_stops_the_program,
 	a_calendar_shows_the_time_of_a_zone,
+	a_zone_is_known_by_its_name,
 	a_date_has_an_instant,
 	a_changed_clock_skips_and_repeats_times,
 	durations_are_computed,
@@ -25,7 +28,7 @@
 	every_instant_has_a_text_and_a_calendar,
 )
 
-at = (text : String) -> time.#Instant { options.or_panic(time.parse(text)) }
+instant = (text : String) -> time.#Instant { options.or_panic(time.parse(text)) }
 
 an_instant_is_read = () {
 	testing.equal(time.parse("1970-01-02"), #Some(time.since_epoch(time.days(1))))
@@ -36,27 +39,41 @@ an_instant_is_read = () {
 
 a_text_that_is_no_instant_is_refused = () {
 	texts = arrays.of("", "tomorrow", "2026-02-30", "2026-13-01", "2026-1-1", "2026-01-01T25:00", "2026-01-01 10:00", "10:00")
-	testing.each(texts, (text : String) { testing.equal(time.parse(text), #None()) })
+	testing.each(texts, (text) { testing.equal(time.parse(text), #None()) })
 }
 
 an_instant_is_written = () {
-	moment = at("2026-12-24T18:30:00.25+09:00")
+	moment = instant("2026-12-24T18:30:00.25+09:00")
 	testing.equal(time.format(moment), "2026-12-24T09:30:00.250Z")
 	testing.equal(time.format(moment, zone = "Asia/Tokyo"), "2026-12-24T18:30:00.250+09:00")
 	testing.equal(time.format(moment, pattern = "yyyy/MM/dd dddd", zone = "Asia/Tokyo"), "2026/12/24 Thursday")
-	testing.equal(testing.panics(() { time.format(moment, zone = "Mars") }), "time: there is no time zone Mars.")
+}
+
+a_zone_that_does_not_exist_stops_the_program = () {
+	epoch = time.since_epoch(time.days(0))
+	testing.equal(testing.panics(() { time.format(epoch, zone = "Mars") }), "time.format: there is no time zone 'Mars'.")
+	testing.equal(testing.panics(() { time.calendar(epoch, zone = "Mars") }), "time.calendar: there is no time zone 'Mars'.")
+	testing.equal(testing.panics(() { time.instant(2026, 1, 1, zone = "Mars") }), "time.instant: there is no time zone 'Mars'.")
+}
+
+an_instant_outside_the_years_1_to_9999_stops_the_program = () {
 	far = time.since_epoch(time.days(4000000))
-	testing.equal(testing.panics(() { time.format(far) }), "time: the instant is outside the years 1 to 9999.")
+	testing.equal(testing.panics(() { time.format(far) }), "time.format: the instant is outside the years 1 to 9999.")
+	testing.equal(testing.panics(() { time.calendar(far) }), "time.calendar: the instant is outside the years 1 to 9999.")
 }
 
 a_calendar_shows_the_time_of_a_zone = () {
-	shown = time.calendar(at("2026-12-24T09:30:00.250Z"), zone = "America/New_York")
+	shown = time.calendar(instant("2026-12-24T09:30:00.250Z"), zone = "America/New_York")
 	testing.equal((shown.year, shown.month, shown.day), (2026, 12, 24))
 	testing.equal((shown.hour, shown.minute, shown.second, shown.millisecond), (4, 30, 0, 250))
 	// Thursday, and five hours behind.
 	testing.equal((shown.weekday, shown.offset), (4, -300))
-	testing.equal(time.calendar(at("2026-12-27")).weekday, 7)
-	testing.equal((time.is_zone("Asia/Tokyo"), time.is_zone("Mars/Olympus_Mons")), (#True(), #False()))
+	testing.equal(time.calendar(instant("2026-12-27")).weekday, 7)
+}
+
+a_zone_is_known_by_its_name = () {
+	testing.check(time.is_zone("Asia/Tokyo"), "'Asia/Tokyo' is not known.")
+	testing.check(not(time.is_zone("Mars/Olympus_Mons")), "'Mars/Olympus_Mons' is known.")
 }
 
 a_date_has_an_instant = () {
@@ -73,14 +90,16 @@ a_changed_clock_skips_and_repeats_times = () {
 }
 
 durations_are_computed = () {
-	start = at("2026-12-31")
-	testing.equal(time.add(start, time.days(1)), at("2027-01-01"))
-	testing.equal(time.subtract(start, time.hours(1)), at("2026-12-30T23:00"))
-	testing.equal(time.between(at("2026-12-30"), start), time.hours(24))
-	testing.equal(time.between(start, at("2026-12-30")), time.hours(-24))
+	start = instant("2026-12-31")
+	testing.equal(time.add(start, time.days(1)), instant("2027-01-01"))
+	testing.equal(time.subtract(start, time.hours(1)), instant("2026-12-30T23:00"))
+	testing.equal(time.between(instant("2026-12-30"), start), time.hours(24))
+	testing.equal(time.between(start, instant("2026-12-30")), time.hours(-24))
 	testing.equal(time.add(time.hours(1), time.minutes(30)), time.scale(time.minutes(45), 2))
 	testing.equal(time.subtract(time.hours(1), time.seconds(3600)), time.milliseconds(0))
-	testing.equal((compare(start, at("2027-01-01")), compare(time.hours(1), time.minutes(60))), (-1, 0))
+	testing.equal(time.add(base = start, duration = time.days(1)), instant("2027-01-01"))
+	testing.equal(time.subtract(base = time.hours(1), duration = time.hours(1)), time.milliseconds(0))
+	testing.equal((compare(start, instant("2027-01-01")), compare(time.hours(1), time.minutes(60))), (-1, 0))
 }
 
 a_duration_is_described = () {
@@ -97,8 +116,8 @@ a_duration_is_described = () {
 }
 
 instants_are_json = () {
-	testing.equal(schemas.stringify(time.schema, at("2026-12-24")), "\"2026-12-24T00:00:00Z\"")
-	testing.equal(schemas.parse(time.schema, "\"2026-12-24\""), at("2026-12-24"))
+	testing.equal(schemas.stringify(time.schema, instant("2026-12-24")), "\"2026-12-24T00:00:00Z\"")
+	testing.equal(schemas.parse(time.schema, "\"2026-12-24\""), instant("2026-12-24"))
 	schemas.#Invalid(issues) = testing.raises(() { schemas.decode(time.schema, "24/12/2026") })
 	testing.equal(schemas.report(issues), "$: Expected a date and time, such as 2026-12-24T18:30:00Z.")
 	testing.equal(schemas.encode(time.duration_schema, time.seconds(2)), json.parse("2000"))

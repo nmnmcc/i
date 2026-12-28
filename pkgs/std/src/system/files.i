@@ -5,7 +5,10 @@
 // operation that cannot be done raises a 'FileError':
 //
 //     settings = (path : String) <- (files : #Files) -> String {
-//         catch(() { files.read(path) }) |> (#Ok(text)) { text } & (#Error(_)) { "" }
+//         catch(() { files.read(path) })
+//         |> (#Ok(text)) { text }
+//          & (#Error(files.#NotFound(..))) { "" }
+//          & (#Error(other)) { raise(other) }
 //     }
 //
 // 'main' receives 'live', the files of the computer. A test provides 'memory', or files of its own. Paths are separated
@@ -16,19 +19,19 @@
 	(#Map) = std/collections/maps,
 	std/concurrency/coroutines,
 	std/concurrency/queues,
-	scopes = (#Scope) = std/concurrency/scopes,
-	(cell) = std/concurrency/states,
+	(#Scope) = std/concurrency/scopes,
+	std/concurrency/states,
 	std/concurrency/tasks,
 	(if, not, show) = std/core,
-	binary = (Bytes) = std/data/bytes,
+	(Bytes) = std/data/bytes,
 	std/data/encoding,
 	std/data/strings,
-	(catch) = std/failures,
+	(raise) = std/failures,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
-	(#Error, #Ok, Result, or_raise) = std/results,
+	(#Error, #Ok, Result) = std/results,
 	std/system/paths,
-	time = std/system/time/time,
+	std/system/time/time,
 )
 
 (
@@ -47,25 +50,33 @@
 	memory,
 )
 
-// There is no file or directory at the path.
+// #NotFound says that no file or directory is at the path.
 #NotFound = (path = String)
 
-// The program may not access the path.
+// #Denied says that the program may not access the path.
 #Denied = (path = String)
 
-// Another failure: what went wrong at the path.
+// #IoFailed says that an operation on the path failed for another reason, which 'message' tells.
 #IoFailed = (path = String, message = String)
 
+// FileError is what an operation on files can raise.
 FileError = #NotFound | #Denied | #IoFailed
 
-// What is at a path: a file of this many bytes, or a directory, and when it was changed last.
+// A #Stat is what is at a path: a file of this many bytes, or a directory, and when it was changed last.
 #Stat = (is_directory = Bool, size = Int, modified = time.#Instant)
 
-// What has happened to a file or a directory. One change can be reported more than once.
-#Created = (String)
-#Changed = (String)
-#Removed = (String)
+// Change is what has happened at a path, which each case holds. One change can be reported more than once.
 Change = #Created | #Changed | #Removed
+
+// #Created says that something has appeared at the path: it was made, or moved there.
+#Created = (String)
+
+// #Changed says that what is at the path has changed. It is reported for the watched path itself when changes were
+// lost, so that a program looks at all of it again.
+#Changed = (String)
+
+// #Removed says that what was at the path is gone: it was deleted, or moved away.
+#Removed = (String)
 
 --- csharp
 using System;
@@ -391,13 +402,12 @@ public static Result<object, FileError> StartWatching(string path)
     }
 }
 
-// The next change: 0 for what has been created, 1 for what has changed, and 2 for what has been removed, and its path.
-// '#None' once the watching has ended.
-public static async ValueTask<Option<(long, string)>> NextChange(object watching)
+// The next change, or '#None' once the watching has ended.
+public static async ValueTask<Option<Change>> NextChange(object watching)
 {
     var changes = ((Watching)watching).Changes.Reader;
     while (await changes.WaitToReadAsync(Fiber.Cancellation))
-        if (changes.TryRead(out var change)) return new Some<(long, string)>(change);
+        if (changes.TryRead(out var change)) return new Some<Change>(change);
     return new None();
 }
 
@@ -405,7 +415,7 @@ public static void StopWatching(object watching) => ((Watching)watching).Dispose
 
 private sealed class Watching : IDisposable
 {
-    public readonly Channel<(long, string)> Changes = Channel.CreateUnbounded<(long, string)>();
+    public readonly Channel<Change> Changes = Channel.CreateUnbounded<Change>();
     private readonly FileSystemWatcher watcher;
 
     public Watching(string path, bool isFile)
@@ -416,21 +426,21 @@ private sealed class Watching : IDisposable
             : new FileSystemWatcher(full) { IncludeSubdirectories = true };
         watcher.InternalBufferSize = 64 * 1024;
         // The path as it was given, with what it has below it.
-        void Report(long kind, string changed)
+        void Report(Func<string, Change> change, string changed)
         {
             var below = isFile ? "." : Path.GetRelativePath(full, changed).Replace('\\', '/');
-            Changes.Writer.TryWrite((kind, below == "." ? path : Path.TrimEndingDirectorySeparator(path) + "/" + below));
+            Changes.Writer.TryWrite(change(below == "." ? path : Path.TrimEndingDirectorySeparator(path) + "/" + below));
         }
-        watcher.Created += (_, change) => Report(0, change.FullPath);
-        watcher.Changed += (_, change) => Report(1, change.FullPath);
-        watcher.Deleted += (_, change) => Report(2, change.FullPath);
-        watcher.Renamed += (_, change) =>
+        watcher.Created += (_, e) => Report(at => new Created(at), e.FullPath);
+        watcher.Changed += (_, e) => Report(at => new Changed(at), e.FullPath);
+        watcher.Deleted += (_, e) => Report(at => new Removed(at), e.FullPath);
+        watcher.Renamed += (_, e) =>
         {
-            Report(2, change.OldFullPath);
-            Report(0, change.FullPath);
+            Report(at => new Removed(at), e.OldFullPath);
+            Report(at => new Created(at), e.FullPath);
         };
         // Changes were lost, so all of it may have changed.
-        watcher.Error += (_, _) => Report(1, full);
+        watcher.Error += (_, _) => Report(at => new Changed(at), full);
         watcher.EnableRaisingEvents = true;
     }
 
@@ -484,19 +494,23 @@ private static void Discard(string path)
 }
 
 --- i
-// What a file holds: a text, or bytes.
+// Contents is what a file holds: a text, or bytes.
 Contents = String | Bytes
 
+// A #Files reads and writes files and directories.
 #Files = (
-	// The text of a file, which is UTF-8. The mark with which some programs start such a file is not a part of the text.
-	read       = (String) <- (#Fail[FileError]) -> String,
+	// The text of a file, which is UTF-8. The mark with which some programs start such a file is not a part of the
+	// text.
+	read = (String) <- (#Fail[FileError]) -> String,
+	// The bytes of a file.
 	read_bytes = (String) <- (#Fail[FileError]) -> Bytes,
 	// Passes what a file holds to a function in parts, in order, so that a file of any size can be read.
 	read_chunks = [N](String, (Bytes) <- (..N) -> ()) <- (..N, #Fail[FileError]) -> (),
 	// Passes each line of a text file to a function, without its line break, as the lines are read.
 	read_lines = [N](String, (String) <- (..N) -> ()) <- (..N, #Fail[FileError]) -> (),
 	// Replaces what a file holds.
-	write       = (String, String) <- (#Fail[FileError]) -> (),
+	write = (String, String) <- (#Fail[FileError]) -> (),
+	// Replaces what a file holds with bytes.
 	write_bytes = (String, Bytes) <- (#Fail[FileError]) -> (),
 	// Replaces what a file holds with the parts that a function passes to its argument. The file is replaced when the
 	// function returns, and stays as it was if it does not:
@@ -525,45 +539,46 @@ Contents = String | Bytes
 	// A new directory among the temporary files, whose name starts with 'prefix', which is removed with all that it
 	// contains when the scope ends.
 	temporary_directory = (prefix : String = _) <- (#Scope, #Fail[FileError]) -> String,
-	// The changes of the file at a path, or in the directory and below it, from now until the scope ends, when the queue
-	// is closed. A change can be reported more than once:
+	// The changes of the file at a path, or in the directory and below it, from now until the scope ends, when the
+	// queue is closed. A change can be reported more than once:
 	//
-	//     queues.each(files.watch("src"), (change) { build() })
+	//     queues.each(files.watch("src"), (_) { build() })
 	watch = (String) <- (#Scope, #Fail[FileError]) -> queues.#Queue[Change],
 )
 
-// The files of the computer.
+// live returns the files of the computer.
 live = () <- (foreign : #Foreign) -> #Files {
 	#Files(
-		read        = (path : String) -> String { as_text(or_raise(read_bytes(path))) <- (foreign) },
-		read_bytes  = (path : String) -> Bytes { or_raise(read_bytes(path)) <- (foreign) },
-		read_chunks = [N](path : String, action : (Bytes) <- (..N) -> ()) { or_raise(read_chunks(path, action)) <- (foreign) },
-		write       = (path : String, text : String) { or_raise(write_bytes(path, encoding.to_utf8(text))) <- (foreign) },
-		write_bytes = (path : String, data : Bytes) { or_raise(write_bytes(path, data)) <- (foreign) },
-		write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) <- (fail : #Fail[FileError]) {
-			or_raise(write_chunks(path, produce, (error : FileError) -> () { fail.raise(error) })) <- (foreign)
+		read        = (path) { to_text(results.or_raise(read_bytes(path))) <- (foreign) },
+		read_bytes  = (path) { results.or_raise(read_bytes(path)) <- (foreign) },
+		read_chunks = [N](path : String, action : (Bytes) <- (..N) -> ()) { results.or_raise(read_chunks(path, action)) <- (foreign) },
+		write       = (path, text) { results.or_raise(write_bytes(path, encoding.to_utf8(text))) <- (foreign) },
+		write_bytes = (path, data) { results.or_raise(write_bytes(path, data)) <- (foreign) },
+		write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) {
+			results.or_raise(write_chunks(path, produce, (error) { raise(error) })) <- (foreign)
 		},
-		append           = (path : String, text : String) { or_raise(append(path, text)) <- (foreign) },
-		delete           = (path : String) { or_raise(remove(path)) <- (foreign) },
-		exists           = (path : String) -> Bool { is_file(path) <- (foreign) },
-		list             = (path : String) -> Array[String] { or_raise(read_directory(path)) <- (foreign) },
-		create_directory = (path : String) { or_raise(make_directory(path)) <- (foreign) },
-		read_lines       = [N](path : String, action : (String) <- (..N) -> ()) { or_raise(read_lines(path, action)) <- (foreign) },
-		copy             = (from : String, to : String) { or_raise(copy_file(from, to)) <- (foreign) },
-		rename           = (from : String, to : String) { or_raise(move(from, to)) <- (foreign) },
-		stat = (path : String) -> #Stat {
-			(is_directory, size, modified) = or_raise(status(path)) <- (foreign)
+		append           = (path, text) { results.or_raise(append(path, text)) <- (foreign) },
+		delete           = (path) { results.or_raise(remove(path)) <- (foreign) },
+		exists           = (path) { is_file(path) <- (foreign) },
+		list             = (path) { results.or_raise(read_directory(path)) <- (foreign) },
+		create_directory = (path) { results.or_raise(make_directory(path)) <- (foreign) },
+		read_lines       = [N](path : String, action : (String) <- (..N) -> ()) { results.or_raise(read_lines(path, action)) <- (foreign) },
+		copy             = (from, to) { results.or_raise(copy_file(from, to)) <- (foreign) },
+		rename           = (from, to) { results.or_raise(move(from, to)) <- (foreign) },
+		stat = (path) {
+			(is_directory, size, modified) = results.or_raise(status(path)) <- (foreign)
 			#Stat(is_directory = is_directory, size = size, modified = time.#Instant(milliseconds = modified))
 		},
-		delete_all = (path : String) { or_raise(remove_all(path)) <- (foreign) },
-		temporary_directory = (prefix : String = "i-") <- (_ : #Scope) -> String {
-			scopes.acquire(() { or_raise(temporary_directory_of(prefix)) <- (foreign) }, (path : String) {
-				removed = () <- (_ : #Fail[FileError]) { or_raise(remove_all(path)) <- (foreign) }
-				catch(removed) |> (#Ok(_)) { () } & (#Error(_)) { () }
+		delete_all = (path) { results.or_raise(remove_all(path)) <- (foreign) },
+		temporary_directory = (prefix : String = "i-") <- (_ : #Scope) {
+			scopes.acquire(() { results.or_raise(temporary_directory_of(prefix)) <- (foreign) }, (path) {
+				// A directory that cannot be removed stays among the temporary files.
+				_ = remove_all(path) <- (foreign)
+				()
 			})
 		},
-		watch = (path : String) <- (_ : #Scope) -> queues.#Queue[Change] {
-			watching = scopes.acquire(() { or_raise(start_watching(path)) <- (foreign) }, (held : Any) { stop_watching(held) <- (foreign) })
+		watch = (path) <- (_ : #Scope) {
+			watching = scopes.acquire(() { results.or_raise(start_watching(path)) <- (foreign) }, (held) { stop_watching(held) <- (foreign) })
 			changes = queues.unbounded[Change]()
 			scopes.defer(changes.close)
 			_ = tasks.start(() { pass_on(watching, changes) <- (foreign) })
@@ -574,180 +589,188 @@ live = () <- (foreign : #Foreign) -> #Files {
 
 // Puts each change that the watching reports into the queue, until it ends.
 pass_on = (watching : Any, changes : queues.#Queue[Change]) <- (foreign : #Foreign) -> () {
-	found = next_change(watching) <- (foreign)
-	found
-	|> (#Some((kind, path))) {
-		changes.offer(change_of(kind, path))
+	next = next_change(watching) <- (foreign)
+	next
+	|> (#Some(change)) {
+		changes.offer(change)
 		pass_on(watching, changes)
 	}
 	 & (#None()) { () }
 }
 
-change_of = (kind : Int, path : String) -> Change {
-	kind |> (0) -> Change { #Created(path) } & (1) -> Change { #Changed(path) } & (_) -> Change { #Removed(path) }
-}
-
-// Runs 'body' with files that are kept in memory, starting with 'initial' as pairs of a path and what it holds, in
-// directories that exist. The result has the files that are left, in the order of their paths, which are normalized. Every
-// operation does what it does with real files.
+// memory runs 'body' with files that are kept in memory, which start as 'initial', pairs of a path and what the file
+// holds, in directories that exist. It returns the result of 'body' with the files that are left, in the order of their
+// paths, which are normalized. Every operation does what it does with the files of the computer.
 memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) -> A) -> (value = A, files = Array[(String, Contents)]) {
-	started = arrays.fold(initial, maps.empty(), (entries : Entries, (path : String, contents : Contents)) -> Entries {
+	tree = arrays.fold(initial, maps.empty(), (tree : Tree, (path : String, contents : Contents)) -> Tree {
 		key = paths.normalize(path)
-		maps.insert(with_directory(entries, paths.directory(key)), key, contents)
+		maps.insert(with_directory(tree, paths.directory(key)), key, contents)
 	})
-	state = (entries = started, times = maps.empty(), count = 0, watchers = maps.empty())
-	cell(state, (get : () -> State, _ : (State) -> (), update : ((State) -> State) -> State) {
-		found = (path : String) -> Contents | #Directory | #Nothing { entry(get().entries, paths.normalize(path)) }
-		is_file = (path : String) -> Bool { found(path) |> (_ : Contents) { #True() } & (_) { #False() } }
-		is_nothing = (path : String) -> Bool { found(path) |> (#Nothing()) { #True() } & (_) { #False() } }
-		contents = (path : String) <- (fail : #Fail[FileError]) -> Contents {
-			found(path)
-			|> (held : Contents) { held }
-			 & (#Directory()) { fail.raise(directory_at(path)) }
-			 & (#Nothing()) { fail.raise(#NotFound(path = path)) }
+	start : State = (tree = tree, times = maps.empty(), count = 0, watchers = maps.empty())
+	states.cell(start, (get, _, update) {
+		lookup = (path : String) -> Contents | #Directory | #Nothing { entry(get().tree, paths.normalize(path)) }
+		is_file = (path : String) -> Bool { lookup(path) |> (_ : Contents) { #True() } & (_) { #False() } }
+		is_nothing = (path : String) -> Bool { lookup(path) == #Nothing() }
+		read_contents = (path : String) <- (_ : #Fail[FileError]) -> Contents {
+			lookup(path)
+			|> (contents : Contents) { contents }
+			 & (#Directory()) { raise(directory_failure(path)) }
+			 & (#Nothing()) { raise(#NotFound(path = path)) }
 		}
-		edit = (next : (Entries) -> Entries) {
-			_ = update((state : State) -> State { (..state, entries = next(state.entries)) })
+		edit = (change : (Tree) -> Tree) {
+			_ = update((state) { (..state, tree = change(state.tree)) })
 			()
 		}
 		// Notes the order of a change, which stands for its time, and reports it to those that watch the path.
-		report = (path : String, change : (String) -> Change) {
+		report = (path : String, to_change : (String) -> Change) {
 			key = paths.normalize(path)
-			state = update((state : State) -> State {
+			state = update((state) {
 				(..state, count = state.count + 1, times = maps.insert(state.times, key, state.count + 1))
 			})
-			arrays.each(maps.values(state.watchers), (watcher : Watcher) {
-				@if(is_within(key, watcher.key), watcher.changes.offer(change(shown(watcher, key))), ())
+			arrays.each(maps.values(state.watchers), (watcher) {
+				@if(is_within(key, watcher.key), watcher.changes.offer(to_change(reported_path(watcher, key))), ())
 			})
 		}
-		created = (path : String) -> Change { #Created(path) }
-		changed = (path : String) -> Change { #Changed(path) }
-		removed = (path : String) -> Change { #Removed(path) }
 		// Changes what a path holds, if a file can be there.
-		change_file = (path : String, next : (Entries, String) -> Entries) <- (fail : #Fail[FileError]) -> () {
+		change_file = (path : String, change : (Tree, String) -> Tree) <- (_ : #Fail[FileError]) -> () {
 			key = paths.normalize(path)
-			(found(path), found(paths.directory(key)))
-			|> ((#Directory(), _)) { fail.raise(directory_at(path)) }
-			 & ((_, #Directory())) { edit((entries : Entries) -> Entries { next(entries, key) }) }
-			 & (_) { fail.raise(#NotFound(path = path)) }
+			(lookup(path), lookup(paths.directory(key)))
+			|> ((#Directory(), _)) { raise(directory_failure(path)) }
+			 & ((_, #Directory())) { edit((tree) { change(tree, key) }) }
+			 & ((_ : Contents | #Nothing, _ : Contents | #Nothing)) { raise(#NotFound(path = path)) }
 		}
-		put = (path : String, held : Contents) {
+		put = (path : String, contents : Contents) {
 			existed = is_file(path)
-			change_file(path, (entries : Entries, key : String) -> Entries { maps.insert(entries, key, held) })
-			report(path, existed |> (#True()) { changed } & (#False()) { created })
+			change_file(path, (tree, key) { maps.insert(tree, key, contents) })
+			report(path, @if(existed, #Changed, #Created))
 		}
 		value = body() <- (#Files(
-			read        = (path : String) -> String { as_text(contents(path)) },
-			read_bytes  = (path : String) -> Bytes { as_bytes(contents(path)) },
+			read        = (path) { to_text(read_contents(path)) },
+			read_bytes  = (path) { to_bytes(read_contents(path)) },
 			write       = put,
 			write_bytes = put,
 			read_chunks = [N](path : String, action : (Bytes) <- (..N) -> ()) {
-				data = as_bytes(contents(path))
-				@if(binary.is_empty(data), (), action(data))
+				data = to_bytes(read_contents(path))
+				@if(bytes.is_empty(data), (), action(data))
 			},
 			write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) {
 				// Before anything is produced, as with a real file.
-				change_file(path, (entries : Entries, _ : String) -> Entries { entries })
-				put(path, binary.concat(coroutines.collect(produce)))
+				change_file(path, (tree, _) { tree })
+				put(path, bytes.concat(coroutines.collect(produce)))
 			},
-			append = (path : String, text : String) { put(path, joined(found(path), text)) },
-			delete = (path : String) {
+			append = (path, text) { put(path, appended(lookup(path), text)) },
+			delete = (path) {
 				existed = is_file(path)
-				change_file(path, (entries : Entries, key : String) -> Entries { maps.remove(entries, key) })
-				@if(existed, report(path, removed), ())
+				change_file(path, (tree, key) { maps.remove(tree, key) })
+				@if(existed, report(path, #Removed), ())
 			},
 			exists = is_file,
-			list = (path : String) <- (fail : #Fail[FileError]) -> Array[String] {
-				found(path)
-				|> (#Directory()) { names_in(get().entries, paths.normalize(path)) }
-				 & (#Nothing()) { fail.raise(#NotFound(path = path)) }
-				 & (_ : Contents) { fail.raise(#IoFailed(path = path, message = "'" <> path <> "' is not a directory.")) }
+			list = (path) {
+				lookup(path)
+				|> (#Directory()) { names(get().tree, paths.normalize(path)) }
+				 & (#Nothing()) { raise(#NotFound(path = path)) }
+				 & (_ : Contents) { raise(#IoFailed(path = path, message = "'" <> path <> "' is not a directory.")) }
 			},
-			create_directory = (path : String) <- (fail : #Fail[FileError]) -> () {
+			create_directory = (path) {
 				key = paths.normalize(path)
-				@if(under_file(get().entries, key), fail.raise(#IoFailed(path = path, message = "A file is in the way.")), ())
+				@if(is_under_file(get().tree, key), raise(#IoFailed(path = path, message = "A file is in the way.")), ())
 				existed = not(is_nothing(path))
-				edit((entries : Entries) -> Entries { with_directory(entries, key) })
-				@if(existed, (), report(path, created))
+				edit((tree) { with_directory(tree, key) })
+				@if(existed, (), report(path, #Created))
 			},
 			read_lines = [N](path : String, action : (String) <- (..N) -> ()) {
-				arrays.each(lines_of(as_text(contents(path))), action)
+				arrays.each(split_lines(to_text(read_contents(path))), action)
 			},
-			copy = (from : String, to : String) { put(to, contents(from)) },
-			rename = (from : String, to : String) <- (fail : #Fail[FileError]) -> () {
+			copy = (from, to) { put(to, read_contents(from)) },
+			rename = (from, to) {
 				(old, new) = (paths.normalize(from), paths.normalize(to))
-				found(from)
-				|> (#Nothing()) { fail.raise(#NotFound(path = from)) }
-				 & (held : Contents) {
+				lookup(from)
+				|> (#Nothing()) { raise(#NotFound(path = from)) }
+				 & (contents : Contents) {
 					@if(old == new, (), {
-						put(to, held)
-						edit((entries : Entries) -> Entries { maps.remove(entries, old) })
-						report(from, removed)
+						put(to, contents)
+						edit((tree) { maps.remove(tree, old) })
+						report(from, #Removed)
 					})
 				 }
 				 & (#Directory()) {
-					@if(is_nothing(to), (), fail.raise(#IoFailed(path = to, message = "'" <> to <> "' exists.")))
-					@if(is_within(new, old), fail.raise(#IoFailed(path = from, message = "A directory cannot move into itself.")), ())
-					found(paths.directory(new)) |> (#Directory()) { () } & (_) { fail.raise(#NotFound(path = to)) }
-					edit((entries : Entries) -> Entries { moved(entries, old, new) })
-					report(from, removed)
-					report(to, created)
+					@if(is_nothing(to), (), raise(#IoFailed(path = to, message = "'" <> to <> "' exists.")))
+					@if(is_within(new, old), raise(#IoFailed(path = from, message = "A directory cannot move into itself.")), ())
+					@if(lookup(paths.directory(new)) == #Directory(), (), raise(#NotFound(path = to)))
+					edit((tree) { moved(tree, old, new) })
+					report(from, #Removed)
+					report(to, #Created)
 				 }
 			},
-			stat = (path : String) <- (fail : #Fail[FileError]) -> #Stat {
+			stat = (path) {
 				modified = time.#Instant(milliseconds = maps.get_or(get().times, paths.normalize(path), 0))
-				found(path)
-				|> (held : Contents) { #Stat(is_directory = #False(), size = binary.length(as_bytes(held)), modified = modified) }
+				lookup(path)
+				|> (contents : Contents) {
+					#Stat(is_directory = #False(), size = bytes.length(to_bytes(contents)), modified = modified)
+				}
 				 & (#Directory()) { #Stat(is_directory = #True(), size = 0, modified = modified) }
-				 & (#Nothing()) { fail.raise(#NotFound(path = path)) }
+				 & (#Nothing()) { raise(#NotFound(path = path)) }
 			},
-			delete_all = (path : String) <- (fail : #Fail[FileError]) -> () {
+			delete_all = (path) {
 				key = paths.normalize(path)
-				above = arrays.all(paths.segments(key), (part : String) { part == "." || part == ".." })
+				is_protected = arrays.all(paths.segments(key), (part) { part == "." || part == ".." })
 				@if(
-					above,
-					fail.raise(#IoFailed(path = path, message = "'" <> path <> "' is not removed: it is a root, or the current directory, or one above it.")),
+					is_protected,
+					raise(#IoFailed(
+						path    = path,
+						message = "'" <> path <> "' is not removed: it is a root, or the current directory, or one above it.",
+					)),
 					(),
 				)
 				existed = not(is_nothing(path))
-				edit((entries : Entries) -> Entries { maps.filter(entries, (other : String, _) { not(is_within(other, key)) }) })
-				@if(existed, report(path, removed), ())
+				edit((tree) { maps.filter(tree, (other, _) { not(is_within(other, key)) }) })
+				@if(existed, report(path, #Removed), ())
 			},
-			temporary_directory = (prefix : String = "i-") <- (_ : #Scope, fail : #Fail[FileError]) -> String {
-				@if(strings.contains(prefix, "/"), fail.raise(#IoFailed(path = prefix, message = "The prefix of a name cannot contain '/'.")), ())
-				count = update((state : State) -> State { (..state, count = state.count + 1) }).count
+			temporary_directory = (prefix : String = "i-") <- (_ : #Scope) {
+				@if(
+					strings.contains(prefix, "/"),
+					raise(#IoFailed(path = prefix, message = "The prefix of a name cannot contain '/'.")),
+					(),
+				)
+				count = update((state) { (..state, count = state.count + 1) }).count
 				path = "/tmp/" <> prefix <> show(count)
-				edit((entries : Entries) -> Entries { with_directory(entries, path) })
+				edit((tree) { with_directory(tree, path) })
 				scopes.defer(() {
-					edit((entries : Entries) -> Entries { maps.filter(entries, (other : String, _) { not(is_within(other, path)) }) })
+					edit((tree) { maps.filter(tree, (other, _) { not(is_within(other, path)) }) })
 				})
 				path
 			},
-			watch = (path : String) <- (_ : #Scope, fail : #Fail[FileError]) -> queues.#Queue[Change] {
-				@if(is_nothing(path), fail.raise(#NotFound(path = path)), ())
+			watch = (path) <- (_ : #Scope) {
+				@if(is_nothing(path), raise(#NotFound(path = path)), ())
 				changes = queues.unbounded[Change]()
-				id = update((state : State) -> State {
+				id = update((state) {
 					watcher = (path = path, key = paths.normalize(path), changes = changes)
 					(..state, count = state.count + 1, watchers = maps.insert(state.watchers, state.count + 1, watcher))
 				}).count
 				scopes.defer(() {
-					_ = update((state : State) -> State { (..state, watchers = maps.remove(state.watchers, id)) })
+					_ = update((state) { (..state, watchers = maps.remove(state.watchers, id)) })
 					changes.close()
 				})
 				changes
 			},
 		))
-		(value = value, files = arrays.choose(maps.to_array(get().entries), ((path : String, held : Contents | #Directory)) -> Option[(String, Contents)] {
-			held |> (contents : Contents) { #Some((path, contents)) } & (#Directory()) { #None() }
+		(value = value, files = arrays.choose(maps.to_array(get().tree), ((path, node)) {
+			node |> (contents : Contents) { #Some((path, contents)) } & (#Directory()) { #None() }
 		}))
 	})
 }
 
 // The files in memory, the order of the changes of each path, and those that watch.
-State = (entries = Entries, times = #Map[String, Int], count = Int, watchers = #Map[Int, Watcher])
+State = (tree = Tree, times = #Map[String, Int], count = Int, watchers = #Map[Int, Watcher])
+
+// What is at each normalized path. The directories that are always there are not among them.
+Tree = #Map[String, Contents | #Directory]
 
 // One that watches a path, which it gave, and the changes that it has not received yet.
 Watcher = (path = String, key = String, changes = queues.#Queue[Change])
+
+#Directory = ()
+#Nothing = ()
 
 // Whether a normalized path is the other one or below it.
 is_within = (path : String, directory : String) -> Bool {
@@ -756,90 +779,80 @@ is_within = (path : String, directory : String) -> Bool {
 		|| { directory == "." && not(strings.starts_with(path, "/")) }
 }
 
-// A path below what a watcher watches, as it gave the latter.
-shown = (watcher : Watcher, key : String) -> String {
-	key == watcher.key |> (#True()) { watcher.path } & (#False()) {
-		below = watcher.key == "." |> (#True()) { key } & (#False()) { strings.skip(key, strings.length(watcher.key) + 1) }
+// The path below what a watcher watches, as it gave the latter.
+reported_path = (watcher : Watcher, key : String) -> String {
+	@if(key == watcher.key, watcher.path, {
+		below = @if(watcher.key == ".", key, strings.skip(key, strings.length(watcher.key) + 1))
 		without_slash(watcher.path) <> "/" <> below
-	}
+	})
 }
 
 // A path without a '/' at its end.
 without_slash = (path : String) -> String {
-	strings.ends_with(path, "/") |> (#True()) { strings.slice(path, 0, strings.length(path) - 1) } & (#False()) { path }
+	@if(strings.ends_with(path, "/"), strings.slice(path, 0, strings.length(path) - 1), path)
 }
 
-// The entries with those at 'old' and below it at 'new'.
-moved = (entries : Entries, old : String, new : String) -> Entries {
-	arrays.fold(maps.to_array(entries), entries, (found : Entries, (path : String, held : Contents | #Directory)) -> Entries {
-		is_within(path, old)
-		|> (#True()) { maps.insert(maps.remove(found, path), new <> strings.skip(path, strings.length(old)), held) }
-		 & (#False()) { found }
+// The tree with what is at 'from' and below it moved to 'to'.
+moved = (tree : Tree, from : String, to : String) -> Tree {
+	arrays.fold(maps.to_array(tree), tree, (after : Tree, (path, node)) -> Tree {
+		@if(
+			is_within(path, from),
+			maps.insert(maps.remove(after, path), to <> strings.skip(path, strings.length(from)), node),
+			after,
+		)
 	})
 }
 
 // The lines of a text, without their line breaks, '\n' or '\r\n'.
-lines_of = (text : String) -> Array[String] {
+split_lines = (text : String) -> Array[String] {
 	parts = strings.split(text, "\n")
 	count = arrays.length(parts)
-	whole = arrays.at(parts, count - 1) == "" |> (#True()) { arrays.take(parts, count - 1) } & (#False()) { parts }
-	arrays.map(whole, (line : String) -> String {
-		strings.ends_with(line, "\r") |> (#True()) { strings.slice(line, 0, strings.length(line) - 1) } & (#False()) { line }
-	})
+	lines = @if(arrays.at(parts, count - 1) == "", arrays.take(parts, count - 1), parts)
+	arrays.map(lines, (line) { @if(strings.ends_with(line, "\r"), strings.slice(line, 0, strings.length(line) - 1), line) })
 }
 
-#Directory = ()
-#Nothing = ()
-
-// What is at each normalized path. The directories that are always there are not among them.
-Entries = #Map[String, Contents | #Directory]
-
 // The failure of what is done with a file at the path of a directory, with the words of the system for it.
-directory_at = (path : String) -> FileError { #IoFailed(path = path, message = "'" <> path <> "' is a directory.") }
+directory_failure = (path : String) -> FileError { #IoFailed(path = path, message = "'" <> path <> "' is a directory.") }
 
-entry = (entries : Entries, path : String) -> Contents | #Directory | #Nothing {
-	always = arrays.all(paths.segments(path), (part : String) { part == "." || part == ".." || strings.ends_with(part, ":") })
-	always |> (#True()) { #Directory() } & (#False()) {
-		maps.get(entries, path) |> (#Some(found)) { found } & (#None()) { #Nothing() }
-	}
+entry = (tree : Tree, path : String) -> Contents | #Directory | #Nothing {
+	is_always_there = arrays.all(paths.segments(path), (part) { part == "." || part == ".." || strings.ends_with(part, ":") })
+	@if(is_always_there, #Directory(), maps.get_or(tree, path, #Nothing()))
 }
 
 // Whether the path or one above it is that of a file.
-under_file = (entries : Entries, path : String) -> Bool {
-	entry(entries, path)
+is_under_file = (tree : Tree, path : String) -> Bool {
+	entry(tree, path)
 	|> (_ : Contents) { #True() }
 	 & (#Directory()) { #False() }
-	 & (#Nothing()) { under_file(entries, paths.directory(path)) }
+	 & (#Nothing()) { is_under_file(tree, paths.directory(path)) }
 }
 
-// The entries with a directory at the path, and with those above it.
-with_directory = (entries : Entries, path : String) -> Entries {
-	entry(entries, path)
-	|> (#Nothing()) { maps.insert(with_directory(entries, paths.directory(path)), path, #Directory()) }
-	 & (_) { entries }
+// The tree with a directory at the path, and with those above it.
+with_directory = (tree : Tree, path : String) -> Tree {
+	@if(entry(tree, path) == #Nothing(), maps.insert(with_directory(tree, paths.directory(path)), path, #Directory()), tree)
 }
 
 // The text that a file holds, without the mark at its start.
-as_text =
-	  (text : String) -> String { strings.starts_with(text, "\u{feff}") |> (#True()) { strings.skip(text, 1) } & (#False()) { text } }
-	& (data : Bytes) -> String { as_text(encoding.from_utf8_lossy(data)) }
+to_text =
+	  (text : String) -> String { @if(strings.starts_with(text, "\u{feff}"), strings.skip(text, 1), text) }
+	& (data : Bytes) -> String { to_text(encoding.from_utf8_lossy(data)) }
 
-as_bytes =
+to_bytes =
 	  (text : String) -> Bytes { encoding.to_utf8(text) }
 	& (data : Bytes) -> Bytes { data }
 
 // What a file holds after a text is added to what it held, if anything.
-joined = (before : Contents | #Directory | #Nothing, text : String) -> Contents {
+appended = (before : Contents | #Directory | #Nothing, text : String) -> Contents {
 	before
 	|> (old : String) { old <> text }
-	 & (old : Bytes) { binary.concat(arrays.of(old, encoding.to_utf8(text))) }
-	 & (_) { text }
+	 & (old : Bytes) { bytes.concat(arrays.of(old, encoding.to_utf8(text))) }
+	 & (_ : #Directory | #Nothing) { text }
 }
 
 // The names of what is directly in a directory, in order.
-names_in = (entries : Entries, directory : String) -> Array[String] {
+names = (tree : Tree, directory : String) -> Array[String] {
 	parent = @if(directory == ".", "", directory)
-	maps.keys(entries)
-	|> arrays.filter((path : String) { paths.directory(path) == parent })
+	maps.keys(tree)
+	|> arrays.filter((path) { paths.directory(path) == parent })
 	|> arrays.map(paths.name)
 }

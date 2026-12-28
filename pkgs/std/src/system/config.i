@@ -35,62 +35,66 @@
 	from,
 )
 
-// The settings from the environment of the program. 'prefix' stands before every name.
+// load returns the settings from the environment variables of the program, as 'schema' describes them. 'prefix' stands
+// before every name. Everything that is missing or wrong is raised at once, as 'schemas.#Invalid'.
 load = [A](schema : schemas.#Schema[A], prefix : String = "") <- (process : #Process) -> A {
 	from(schema, process.variable, prefix)
 }
 
-// The settings from any source of variables, such as a map in a test.
-from = [A](schema : schemas.#Schema[A], variable : (String) -> Option[String], prefix : String = "") -> A {
+// from returns the settings, as 'load' does, from the variables that 'variable' gives, such as from a map in a test.
+from = [A, N](schema : schemas.#Schema[A], variable : (String) <- (..N) -> Option[String], prefix : String = "") -> A {
 	found = schemas.plain(schema.shape)
-		|> (schemas.#Object(members)) { schemas.validate(schema, record_of(members, prefix, variable)) }
+		|> (schemas.#Object(members)) { schemas.validate(schema, read_record(members, prefix, variable)) }
 		 & (_) {
 			// A variable without a name of its own, which can be absent as a member can.
-			given = read(schema.shape, prefix, #True(), variable)
+			members = read(schema.shape, prefix, variable)
 				|> (#Some(value)) { maps.insert(maps.empty(), "", value) }
 				 & (#None()) { maps.empty() }
-			schemas.member(given, (_ : String) { "$." }, "", schema)
+			schemas.member(members, (_) { "$." }, "", schema)
 		 }
 	found
 	|> (#Ok(value)) { value }
-	 & (#Error(issues)) {
-		raise(schemas.#Invalid(issues = arrays.map(issues, (issue : schemas.#Issue) -> schemas.#Issue { named(issue, prefix) })))
-	 }
+	 & (#Error(issues)) { raise(schemas.#Invalid(issues = arrays.map(issues, (issue) { named(issue, prefix) }))) }
 }
 
-record_of = (
+// A shape whose data one variable holds.
+OneVariable =
+	schemas.#Anything | schemas.#Boolean | schemas.#Integer | schemas.#Number | schemas.#Text | schemas.#Sequence |
+	schemas.#Dictionary | schemas.#Tuple | schemas.#Choice | schemas.#Union
+
+// The JSON of the variables of the members, by their names.
+read_record = [N](
 	members  : Array[(String, schemas.Shape)],
 	prefix   : String,
-	variable : (String) -> Option[String],
+	variable : (String) <- (..N) -> Option[String],
 ) -> #Map[String, Json] {
-	arrays.fold(
-		members,
-		maps.empty(),
-		(found : #Map[String, Json], member : (String, schemas.Shape)) -> #Map[String, Json] {
-			read(member.1, prefix <> strings.to_upper(member.0), #True(), variable)
-			|> (#Some(value)) { maps.insert(found, member.0, value) }
-			 & (#None()) { found }
-		},
-	)
+	arrays.fold(members, maps.empty[String, Json](), (record, (name, shape)) {
+		read(shape, prefix <> strings.to_upper(name), variable)
+		|> (#Some(value)) { maps.insert(record, name, value) }
+		 & (#None()) { record }
+	})
 }
 
 // The JSON of the variables with this name, or '#None' if there are none. A record that is required is there even if
 // none of its variables is, so that each missing one is reported.
-read = (shape : schemas.Shape, name : String, required : Bool, variable : (String) -> Option[String]) -> Option[Json] {
+read = [N](
+	shape       : schemas.Shape,
+	name        : String,
+	variable    : (String) <- (..N) -> Option[String],
+	is_required : Bool = #True(),
+) -> Option[Json] {
 	shape
-	|> (schemas.#Named(_, _, inner)) { read(inner, name, required, variable) }
-	 & (schemas.#Noted(inner, schemas.#Default(_))) { read(inner, name, #False(), variable) }
-	 & (schemas.#Noted(inner, _)) { read(inner, name, required, variable) }
-	 & (schemas.#Nullable(inner)) { read(inner, name, #False(), variable) }
+	|> (schemas.#Named(_, _, inner)) { read(inner, name, variable, is_required = is_required) }
+	 & (schemas.#Noted(inner, schemas.#Default(_))) { read(inner, name, variable, is_required = #False()) }
+	 & (schemas.#Noted(inner, _)) { read(inner, name, variable, is_required = is_required) }
+	 & (schemas.#Nullable(inner)) { read(inner, name, variable, is_required = #False()) }
 	 & (schemas.#Object(members)) {
-		found = record_of(members, name <> "_", variable)
-		@if(maps.is_empty(found) && not(required), #None(), #Some(found))
+		record = read_record(members, name <> "_", variable)
+		@if(maps.is_empty(record) && not(is_required), #None(), #Some(record))
 	 }
 	 // Data that contains itself does not come from variables.
 	 & (schemas.#Lazy(_)) { #None() }
-	 & (_) {
-		variable(name) |> (#Some(text)) { #Some(schemas.from_text(shape, text)) } & (#None()) { #None() }
-	 }
+	 & (_ : OneVariable) { options.map(variable(name), (text) { schemas.from_text(shape, text) }) }
 }
 
 // The issue with the name of the variable in place of the path in the data.

@@ -26,7 +26,7 @@ what_is_written_is_kept = () {
 }
 
 input_is_read_by_line = () {
-	read = console.capture("first\n\nlast", () <- (console : #Console) { arrays.init(4, (_ : Int) { console.read_line() }) })
+	read = console.capture("first\n\nlast", () <- (console : #Console) { arrays.init(4, (_) { console.read_line() }) })
 	testing.equal(read.value, arrays.of(#Some("first"), #Some(""), #Some("last"), #None()))
 }
 

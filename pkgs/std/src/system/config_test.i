@@ -6,6 +6,7 @@
 	(if) = std/core,
 	std/data/schemas,
 	std/data/strings,
+	(raise) = std/failures,
 	(#None, #Some) = std/options,
 	std/system/config,
 	std/system/process,
@@ -17,6 +18,7 @@
 	everything_that_is_wrong_is_reported,
 	the_variables_of_the_process_are_read,
 	one_setting_is_read_too,
+	a_variable_function_can_raise_a_failure,
 )
 
 settings = @schemas.of((
@@ -47,7 +49,7 @@ expected = (
 
 settings_are_read_from_variables = () {
 	variable = (name : String) {
-		arrays.find(given, (pair) { pair.0 == name }) |> options.map((pair : (String, String)) { pair.1 })
+		arrays.find(given, ((other, _)) { other == name }) |> options.map(((_, value)) { value })
 	}
 	testing.equal(config.from(settings, variable, prefix = "APP_"), expected)
 }
@@ -85,4 +87,8 @@ one_setting_is_read_too = () {
 		testing.raises(() { config.from(schemas.int, variable, prefix = "HOST") }),
 		schemas.#Invalid(issues = arrays.of(schemas.#Issue(path = "HOST", message = "This variable is required."))),
 	)
+}
+
+a_variable_function_can_raise_a_failure = () {
+	testing.equal(testing.raises(() { config.from(schemas.int, (name) { raise(name) }, prefix = "PORT") }), "PORT")
 }
