@@ -726,8 +726,9 @@ provided.
 
 - A service that `e` needs MUST be fitted by the provided one, and is then removed from the needs. Providing a
   service that `e` does not need is not an error.
-- If the needs of `e` contain `..N`, and a provided `C` is neither in the needs nor certain to be absent from `N`
-  (Section 4.6), it is an error.
+- If the needs of `e` contain `..N`, a provided `C` that is not certain to be absent from `N` (Section 4.6) MUST be in
+  the needs, and its definition MUST NOT have type parameters: `N` can hold the same service with other type arguments,
+  such as `#Fail[B]` beside `#Fail[A]`, which the provided one would not answer.
 - The type of the result is the type of `e`; its needs are the remaining ones combined with those of `s`.
 
 The top-level definitions of a file MUST NOT have needs.

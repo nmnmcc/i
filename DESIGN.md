@@ -39,6 +39,12 @@ function of `#Compiler`, and moves into i one function at a time. Decided agains
 .NET, which were an exception that mostly the standard library used, and an option of the command line that loads
 languages.
 
+**A provided service answers only what its type says.** `..N` can hold another `#Fail` than the listed one, so a
+function cannot provide `#Fail`, or another service with type arguments, around a call that needs both. It states that
+the function it receives has none, or keeps that function's services with `bound`, so its failures go to the caller.
+Decided against: passing on what the provided service cannot take, which needs a test at run time of types that have
+none, such as a type parameter.
+
 **What is not used is an error.** A parameter or a service that a function does not use tells its reader something that
 is not true. A name that starts with `_` says that this is intended.
 

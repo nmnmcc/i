@@ -1195,13 +1195,17 @@ type Checker(algebra: Algebra, facts: Facts, faults: Faults) =
             | _ -> fail "4.14" at $"{show part} is not a service."
         let required = dict need.Services
         for pair in have do
-            match required.TryGetValue pair.Key with
-            | true, expected ->
-                if not (algebra.Fits(pair.Value, expected)) then
-                    fail "4.14" at $"{show expected} is required, but {show pair.Value} is provided."
-            | _ ->
-                if need.Variables |> Set.exists (fun v -> not (v.Lacks.Contains pair.Key)) then
+            let listed, expected = required.TryGetValue pair.Key
+            if listed && not (algebra.Fits(pair.Value, expected)) then
+                fail "4.14" at $"{show expected} is required, but {show pair.Value} is provided."
+            if need.Variables |> Set.exists (fun v -> not (v.Lacks.Contains pair.Key)) then
+                if not listed then
                     fail "4.14" at $"'..N' may already contain '{pair.Key.Name}'. State that in the type."
+                // Services of one constructor can differ in their type arguments, such as '#Fail[A]' and '#Fail[B]'.
+                elif not pair.Key.Params.IsEmpty then
+                    fail "4.14" at $"'..N' may contain another '{pair.Key.Name}', which {show pair.Value} does not answer. \
+                                     State the service in the type of the function that has '..N', such as \
+                                     '(..N, {pair.Key.Name}[E])', or keep the function's services with 'bound'."
         let remaining = needOf (need.Services |> List.filter (fun (d, _) -> not (have.ContainsKey d))) need.Variables
         t, merge remaining givenNeed pos
 

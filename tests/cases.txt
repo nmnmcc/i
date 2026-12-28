@@ -1408,6 +1408,26 @@ now = () <- (c : #Timer) { c.now() }
 a = now()
 == 4.14 err The set of requirements may already contain Clock
 f = [N](g : () <- (..N) -> Int) { g() <- (#Timer(now = () { 1 })) }
+== 4.14 ok A listed service without type arguments is also that of '..N'
+now = () <- (c : #Timer) { c.now() }
+f = [N](g : () <- (..N) -> Int) { { now() + g() } <- (#Timer(now = () { 1 })) }
+== 4.14 err '..N' may contain another '#Fail' than the listed one
+f = [N](g : () <- (..N) -> Int) {
+	{ _ = g(); raise("x") } <- (#Fail(raise = (_ : String) -> Never { panic("x") }))
+}
+== 4.14 ok A failure is answered where '..N' cannot contain another '#Fail'
+f = [N](g : () <- (..N, #Fail[String]) -> Int) {
+	g() <- (#Fail(raise = (text : String) -> Never { panic(text) }))
+}
+== 4.14 ok A function that is kept with 'bound' raises to the caller
+(
+	(bound) = std/core,
+)
+call = [N](g : (Int) <- (..N) -> Int) <- (_ : #Fail[String]) -> Int { g(1) }
+f = [N](g : (Int) <- (..N) -> Int) {
+	kept = bound(g)
+	call(kept) <- (#Fail(raise = (text : String) -> Never { panic(text) }))
+}
 == 4.15 err Values that can have no common value are never equal
 even = (n : Int) { (n % 2) == 0 }
 == 4.15 err A number is not compared with a string

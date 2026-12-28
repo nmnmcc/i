@@ -30,7 +30,7 @@
 	std/concurrency/pools,
 	std/concurrency/scopes,
 	std/concurrency/states,
-	(if, show) = std/core,
+	(bound, if, show) = std/core,
 	(Bytes) = std/data/bytes,
 	(#Decimal) = std/data/decimals,
 	std/data/encoding,
@@ -295,13 +295,14 @@ lend = [A, N](
 	connections : pools.#Pool[#Connection, SqlError],
 	body        : (#Connection) <- (..N) -> A,
 ) <- (fail : #Fail[SqlError]) -> A {
-	// The failures of 'body' come through here as well, so what is not '#Full' is passed on whatever it is. A function
-	// with a branch for 'SqlError' would not match them.
-	connections.use(body) <- (#Fail(
+	// 'bound' gives 'body' the services of this call, so its failures go to the caller and not to the '#Fail' below,
+	// which only answers those of the pool.
+	kept = bound(body)
+	connections.use(kept) <- (#Fail(
 		raise = (failure : SqlError | pools.#Full) -> Never {
 			failure
 			|> (_ : pools.#Full) { fail.raise(#Busy(message = "Every connection is in use.")) }
-			 & (other) { fail.raise(other) }
+			 & (other : SqlError) { fail.raise(other) }
 		},
 	))
 }
