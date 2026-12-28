@@ -157,6 +157,13 @@ package compiles to, which matters more with packages from elsewhere.
 - A gRPC method that takes a stream of messages cannot be called or offered, because a procedure has one input.
 - Only `clock.virtual` notices that all tasks wait for each other. Without it, such a program does not end and does not
   say why. Go reports such a deadlock.
+- A call of `fail.raise` in tail position leaves its line out of the trace that a test report shows, because a call in
+  tail position does not use up the stack (SPEC 5.2). `raise` does not call in tail position.
+- A generic function that is passed where the type of the parameter still has an undetermined type parameter is not
+  instantiated, such as a function that is generic over needs in `coroutines.start`. Write the type arguments of the
+  call.
+- The regions of the database drivers are marked `pure` although a connection reads the certificate files that its URL
+  names, and Npgsql also reads `PG*` variables and the password file.
 
 ### Speed and size
 
