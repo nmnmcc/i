@@ -1,63 +1,65 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// What the data of a procedure is where the procedure is a tool, a resource, or a prompt. Both sides of the Model Context
-// Protocol follow it.
+// What the data of a procedure is where the procedure is a tool, a resource, or a prompt. Both sides of the Model
+// Context Protocol follow it.
+//
+// Not for other packages: import 'std/rpc/mcp'.
 
 (
 	std/collections/arrays,
 	(#Map) = std/collections/maps,
 	(if, not) = std/core,
 	std/data/encoding,
-	(#Null, Json) = std/data/json,
+	(Json) = std/data/json,
 	std/data/regex,
 	std/data/schemas,
 	std/data/strings,
 	(#Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
-	(#About) = std/rpc,
-	(Content, content) = std/rpc/mcp/contents,
+	std/rpc,
+	std/rpc/mcp/contents,
 )
 
 (
+	Kind,
 	schema_of,
 	unnamed,
 	is_object,
 	arguments_schema,
 	arguments_of,
 	input_of,
-	Kind,
 	kind_of,
 	is_data,
 	contents_in,
 	names_in,
-	is_address,
 	members_in,
 	address_of,
+	is_address,
 )
 
-// The JSON Schema of a shape by itself.
+// schema_of returns the JSON Schema of a shape by itself.
 schema_of = (shape : schemas.Shape) -> Json {
-	(written, definitions) = schemas.json_schemas(arrays.of(shape), "#/$defs/")
-	arrays.at(written, 0)
-	|> (found : #Map[String, Json]) { @if(maps.is_empty(definitions), found, maps.insert(found, "$defs", definitions)) }
+	(json_schemas, definitions) = schemas.json_schemas(arrays.of(shape), "#/$defs/")
+	arrays.at(json_schemas, 0)
+	|> (object : #Map[String, Json]) { @if(maps.is_empty(definitions), object, maps.insert(object, "$defs", definitions)) }
 	 & (other) { other }
 }
 
-// The shape without the name of all of it, because the schema of a tool cannot begin with a reference.
-unnamed = (shape : schemas.Shape) -> schemas.Shape {
-	shape
-	|> (schemas.#Named(_, _, inner)) { unnamed(inner) }
-	 & (schemas.#Noted(inner, note)) { schemas.#Noted(unnamed(inner), note) }
-	 & (_) { shape }
-}
+// unnamed returns the shape without the name of all of it, because the schema of a tool cannot begin with a reference.
+unnamed : (schemas.Shape) -> schemas.Shape =
+	  (schemas.#Named(_, _, inner)) { unnamed(inner) }
+	& (schemas.#Noted(inner, note)) { schemas.#Noted(unnamed(inner), note) }
+	& (shape) { shape }
 
-// Whether an input is an object. The arguments of a tool are always one, so any other input is its member 'value'.
+// is_object reports whether an input is an object. The arguments of a tool are always one, so any other input is its
+// member 'value'.
 is_object = (shape : schemas.Shape) -> Bool {
 	schemas.plain(shape) |> (_ : schemas.#Object | schemas.#Dictionary) { #True() } & (_) { #False() }
 }
 
-arguments_schema = (about : #About) -> Json {
+// arguments_schema returns the JSON Schema of the arguments of a tool.
+arguments_schema = (about : rpc.#About) -> Json {
 	shape = @if(is_object(about.input), unnamed(about.input), schemas.#Object(arrays.of(("value", about.input))))
 	@if(
 		schemas.is_nothing(about.input),
@@ -66,8 +68,8 @@ arguments_schema = (about : #About) -> Json {
 	)
 }
 
-// The schema of an object whose members that can be absent are not said to be null as well, which is shorter, and which
-// other programs understand better. A member that is null is accepted all the same.
+// plainer returns the schema of an object without saying that its members that can be absent can be null as well, which
+// is shorter, and which other programs understand better. A member that is null is accepted all the same.
 plainer = (schema : Json) -> Json {
 	required = json.get(schema, "required") |> (#Some(names : Array[Json])) { names } & (_) { arrays.of() }
 	(schema, json.get(schema, "properties"))
@@ -86,7 +88,7 @@ without_null = (schema : Json) -> Json {
 		@if(
 			arrays.length(choices) == 2 && arrays.at(choices, 1) == json.object(type = "null"),
 			arrays.at(choices, 0)
-			|> (own : #Map[String, Json]) -> Json { maps.union(own, maps.remove(members, "anyOf")) }
+			|> (choice : #Map[String, Json]) -> Json { maps.union(choice, maps.remove(members, "anyOf")) }
 			 & (_) -> Json { schema },
 			schema,
 		)
@@ -94,19 +96,20 @@ without_null = (schema : Json) -> Json {
 	 & (_) { schema }
 }
 
-// The arguments that hold an input, and the input that arguments hold.
-arguments_of = (about : #About, input : Json) -> Json {
+// arguments_of returns the arguments that hold an input.
+arguments_of = (about : rpc.#About, input : Json) -> Json {
 	@if(is_object(about.input), input, json.object(value = input))
 }
 
-input_of = (about : #About, arguments : Json) -> Json {
-	@if(is_object(about.input), arguments, json.get(arguments, "value") |> options.default_value(#Null()))
+// input_of returns the input that arguments hold.
+input_of = (about : rpc.#About, arguments : Json) -> Json {
+	@if(is_object(about.input), arguments, json.get(arguments, "value") |> options.default_value(json.#Null()))
 }
 
-// What an output is to a reader: nothing, a text, contents, messages, or data.
+// Kind is what an output is to a reader: nothing, a text, contents, messages, or data.
 Kind = "nothing" | "text" | "bytes" | "contents" | "messages" | "data"
 
-// The kind of an output, and whether it is an array of them.
+// kind_of returns the kind of an output, and whether it is an array of them.
 kind_of = (shape : schemas.Shape) -> (Kind, Bool) {
 	shape
 	|> (schemas.#Named("Content", "std/rpc/mcp.Content", _)) { ("contents", #False()) }
@@ -123,56 +126,62 @@ kind_of = (shape : schemas.Shape) -> (Kind, Bool) {
 	 & (_) { ("data", #False()) }
 }
 
-// Whether a tool answers with data, which has a schema.
-is_data = (about : #About) -> Bool {
-	kind_of(about.output).0 |> (_ : "data" | "bytes" | "messages") { #True() } & (_) { #False() }
+// is_data reports whether a tool answers with data, which has a schema.
+is_data = (about : rpc.#About) -> Bool {
+	kind_of(about.output).0 |> (_ : "data" | "bytes" | "messages") { #True() } & (_ : "nothing" | "text" | "contents") { #False() }
 }
 
-// What an output of this kind has, which may be an array.
-contents_in = (output : Json, many : Bool) -> Array[Content] {
-	@if(many, schemas.validate(schemas.array(content), output), results.map(schemas.validate(content, output), arrays.of[Content]))
-	|> (#Ok(found)) { found }
-	 & (#Error(issues)) { panic("mcp: " <> schemas.report(issues)) }
+// contents_in returns the blocks of an output of the kind 'contents', which is an array of them where 'many' says so.
+contents_in = (output : Json, many : Bool) -> Array[contents.Content] {
+	@if(
+		many,
+		schemas.validate(schemas.array(contents.content), output),
+		results.map(schemas.validate(contents.content, output), arrays.of[contents.Content]),
+	)
+	|> (#Ok(blocks)) { blocks }
+	 & (#Error(issues)) { panic("mapping.contents_in: " <> schemas.report(issues)) }
 }
 
 // ---- Addresses ----
 
+// names_in returns the names in braces of an address.
 names_in = (uri : String) -> Array[String] {
-	arrays.map(regex.find_all(uri, name_pattern), (found : regex.#Match) -> String { arrays.at(found.groups, 1) })
+	arrays.map(regex.find_all(uri, name_pattern), (match : regex.#Match) -> String { arrays.at(match.groups, 1) })
 }
 
 name_pattern = "\\{(\\+?)([A-Za-z0-9_]+)\\}"
 
-// The pattern that an address with names stands for.
+// address_pattern returns the pattern that an address with names stands for.
 address_pattern = (uri : String) -> String {
 	literals = arrays.map(regex.split(uri, "\\{\\+?[A-Za-z0-9_]+\\}"), regex.escape)
-	values = arrays.map(regex.find_all(uri, name_pattern), (found : regex.#Match) -> String {
-		@if(arrays.at(found.groups, 0) == "", "([^/?#]+)", "(.+)")
+	values = arrays.map(regex.find_all(uri, name_pattern), (match : regex.#Match) -> String {
+		@if(arrays.at(match.groups, 0) == "", "([^/?#]+)", "(.+)")
 	})
 	"^" <> strings.join(arrays.map_indexed(literals, (index : Int, literal : String) -> String {
 		literal <> options.default_value(arrays.get(values, index), "")
 	}), "") <> "$"
 }
 
-// The members of the input that an address has, as texts.
-members_in = (uri : String, found : String) -> Option[#Map[String, String]] {
-	options.map(regex.find(found, address_pattern(uri)), (found : regex.#Match) -> #Map[String, String] {
-		values = arrays.map(found.groups, (value : String) -> String { encoding.from_url(value) |> options.default_value(value) })
-		maps.from_array(arrays.zip(names_in(uri), values))
+// members_in returns the members of the input that 'address' has, as texts, if it fits 'template', an address with
+// names.
+members_in = (template : String, address : String) -> Option[#Map[String, String]] {
+	options.map(regex.find(address, address_pattern(template)), (match : regex.#Match) -> #Map[String, String] {
+		values = arrays.map(match.groups, (value : String) -> String { encoding.from_url(value) |> options.default_value(value) })
+		maps.from_array(arrays.zip(names_in(template), values))
 	})
 }
 
-// The address for an input.
-address_of = (uri : String, input : Json) -> String {
-	regex.replace_with(uri, name_pattern, (found : regex.#Match) -> String {
-		text = json.get(input, arrays.at(found.groups, 1)) |> options.default_value(#Null()) |> schemas.to_text
+// address_of returns the address for an input, which 'template', an address with names, describes.
+address_of = (template : String, input : Json) -> String {
+	regex.replace_with(template, name_pattern, (match : regex.#Match) -> String {
+		text = json.get(input, arrays.at(match.groups, 1)) |> options.default_value(json.#Null()) |> schemas.to_text
 		@if(
-			arrays.at(found.groups, 0) == "",
+			arrays.at(match.groups, 0) == "",
 			encoding.to_url(text),
 			strings.join(arrays.map(strings.split(text, "/"), encoding.to_url), "/"),
 		)
 	})
 }
 
-// Whether every brace of an address is around a name.
+// is_address reports whether every brace of an address is around a name.
 is_address = (uri : String) -> Bool { not(strings.contains(regex.replace(uri, name_pattern, ""), "{")) }

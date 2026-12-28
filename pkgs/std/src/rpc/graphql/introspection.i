@@ -2,24 +2,25 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 // The types of a server for others: as data that a document can ask for, and as a text in the language of GraphQL.
+//
+// Not for other packages: import 'std/rpc/graphql'.
 
 (
 	std/collections/arrays,
-	std/collections/maps,
+	(#Map) = std/collections/maps,
 	(if, not) = std/core,
-	(#Null, Json) = std/data/json,
+	(Json) = std/data/json,
 	std/data/strings,
 	(catch) = std/failures,
 	(#None, #Some, Option) = std/options,
-	(#Ok) = std/results,
-	(#Name, Type, parse_type, type_text, value_text) = std/rpc/graphql/documents,
-	(#Argument, #Definition, #Enum, #Field, #Input, #Object, #Scalar, #Types, #Union, root_of) =
-		std/rpc/graphql/types,
-	(write) = std/rpc/graphql/values,
+	std/results,
+	std/rpc/graphql/documents,
+	(#Enum, #Input, #Object, #Scalar, #Union) = std/rpc/graphql/types,
+	std/rpc/graphql/values,
 )
 
 (
-	with_introspection,
+	extended,
 	schema_data,
 	type_data,
 	type_member,
@@ -83,59 +84,59 @@ members = arrays.of(
 	)),
 )
 
-constants = arrays.of(
+enum_values = arrays.of(
 	("__TypeKind", "SCALAR OBJECT INTERFACE UNION ENUM INPUT_OBJECT LIST NON_NULL"),
 	("__DirectiveLocation", "QUERY MUTATION SUBSCRIPTION FIELD FRAGMENT_DEFINITION FRAGMENT_SPREAD INLINE_FRAGMENT VARIABLE_DEFINITION SCHEMA SCALAR OBJECT FIELD_DEFINITION ARGUMENT_DEFINITION INTERFACE UNION ENUM ENUM_VALUE INPUT_OBJECT INPUT_FIELD_DEFINITION DIRECTIVE_DEFINITION"),
 )
 
-// Nothing is deprecated, so this argument changes nothing.
-include_deprecated = arrays.of(#Argument(
+// include_deprecated is the argument 'includeDeprecated'. Nothing is deprecated, so it changes nothing.
+include_deprecated = arrays.of(types.#Argument(
 	name        = "includeDeprecated",
 	member      = "",
 	description = "",
-	type        = #Name("Boolean"),
+	type        = documents.#Name("Boolean"),
 	default     = #Some(#False()),
 	is_open     = #False(),
 ))
 
-can_deprecate = arrays.of("args", "directives", "enumValues", "fields", "inputFields")
+fields_with_deprecated = arrays.of("args", "directives", "enumValues", "fields", "inputFields")
 
-with_introspection = (types : #Types) -> #Types {
-	objects = arrays.map(members, ((name : String, fields : Array[(String, String)])) -> #Definition {
-		#Definition(name = name, description = "", form = #Object(kind = "members", fields = arrays.map(fields, (
-			(field : String, type : String),
-		) -> #Field {
-			#Field(
+// extended returns the types with those by which a document asks about them.
+extended = (schema : types.#Types) -> types.#Types {
+	objects = arrays.map(members, ((name : String, fields : Array[(String, String)])) -> types.#Definition {
+		form = #Object(kind = "members", fields = arrays.map(fields, ((field : String, type : String)) -> types.#Field {
+			types.#Field(
 				name        = field,
 				member      = field,
 				description = "",
-				arguments   = @if(arrays.contains(can_deprecate, field), include_deprecated, arrays.of()),
+				arguments   = @if(arrays.contains(fields_with_deprecated, field), include_deprecated, arrays.of()),
 				type        = parsed(type),
 			)
-		})))
+		}))
+		types.#Definition(name = name, description = "", form = form)
 	})
-	enums = arrays.map(constants, ((name : String, values : String)) -> #Definition {
-		#Definition(name = name, description = "", form = #Enum(values = strings.split(values, " ")))
+	enums = arrays.map(enum_values, ((name : String, texts : String)) -> types.#Definition {
+		types.#Definition(name = name, description = "", form = #Enum(values = strings.split(texts, " ")))
 	})
-	#Types(named = arrays.fold(
-		arrays.append(objects, enums),
-		types.named,
-		(all : maps.#Map[String, #Definition], one : #Definition) -> maps.#Map[String, #Definition] { maps.insert(all, one.name, one) },
-	))
+	added = arrays.append(objects, enums)
+	types.#Types(named = arrays.fold(added, schema.named, (named, definition) { maps.insert(named, definition.name, definition) }))
 }
 
-parsed = (text : String) -> Type {
-	catch(() { parse_type(text) }) |> (#Ok(type)) { type } & (_) { panic("graphql: '" <> text <> "' is not a type.") }
-}
+// parsed returns the type that a text of this module names.
+parsed = (text : String) -> documents.Type { results.or_panic(catch(() { documents.parse_type(text) })) }
 
 // ---- Types as data ----
 
-// What '__schema' is. A type is only its name here, or a text such as "[Book!]!", and 'type_member' knows the rest.
-schema_data = (types : #Types) -> Json {
-	root = (kind : documents.Kind) -> Json { @if(maps.contains_key(types.named, root_of(kind)), root_of(kind), #Null()) }
+// schema_data returns what '__schema' is. A type is only its name here, or a text such as "[Book!]!", and 'type_member'
+// knows the rest.
+schema_data = (schema : types.#Types) -> Json {
+	root = (kind : documents.Kind) -> Json {
+		name = types.root_of(kind)
+		@if(maps.contains_key(schema.named, name), name, json.#Null())
+	}
 	json.object(
-		("description", #Null()),
-		("types", arrays.map(maps.keys(types.named), (name : String) -> Json { name })),
+		("description", json.#Null()),
+		("types", arrays.map(maps.keys(schema.named), (name : String) -> Json { name })),
 		("queryType", root("query")),
 		("mutationType", root("mutation")),
 		("subscriptionType", root("subscription")),
@@ -143,13 +144,13 @@ schema_data = (types : #Types) -> Json {
 	)
 }
 
-// What '__type' is for a name.
-type_data = (types : #Types, name : String) -> Json { @if(maps.contains_key(types.named, name), name, #Null()) }
+// type_data returns what '__type' is for a name.
+type_data = (schema : types.#Types, name : String) -> Json { @if(maps.contains_key(schema.named, name), name, json.#Null()) }
 
-// A member of the type that a text names.
-type_member = (types : #Types, type : String, member : String) -> Json {
+// type_member returns a member of the type that a text names.
+type_member = (schema : types.#Types, type : String, member : String) -> Json {
 	around = (kind : String, inner : String) -> Json {
-		member |> ("kind") -> Json { kind } & ("ofType") -> Json { inner } & (_) -> Json { #Null() }
+		member |> ("kind") -> Json { kind } & ("ofType") -> Json { inner } & (_) -> Json { json.#Null() }
 	}
 	last = strings.length(type) - 1
 	@if(
@@ -158,12 +159,12 @@ type_member = (types : #Types, type : String, member : String) -> Json {
 		@if(
 			strings.starts_with(type, "["),
 			around("LIST", strings.slice(type, 1, last - 1)),
-			maps.get(types.named, type) |> (#Some(definition)) { member_of(types, definition, member) } & (#None()) { #Null() },
+			maps.get(schema.named, type) |> (#Some(definition)) { member_of(schema, definition, member) } & (#None()) { json.#Null() },
 		),
 	)
 }
 
-member_of = (types : #Types, definition : #Definition, member : String) -> Json {
+member_of = (schema : types.#Types, definition : types.#Definition, member : String) -> Json {
 	(member, definition.form)
 	|> (("name", _)) -> Json { definition.name }
 	 & (("description", _)) -> Json { text_data(definition.description) }
@@ -175,37 +176,39 @@ member_of = (types : #Types, definition : #Definition, member : String) -> Json 
 	 & (("specifiedByURL", #Scalar(url = #Some(url)))) -> Json { url }
 	 & (("interfaces", _ : #Object)) -> Json { arrays.of() }
 	 & (("fields", #Object(fields, ..))) -> Json {
-		arrays.map(fields, (field : #Field) -> Json {
+		arrays.map(fields, (field : types.#Field) -> Json {
 			with_reason(json.object(
 				name        = field.name,
 				description = text_data(field.description),
-				args        = arguments_data(types, field.arguments),
-				type        = type_text(field.type),
+				args        = arguments_data(schema, field.arguments),
+				type        = documents.type_text(field.type),
 			))
 		})
 	 }
 	 & (("possibleTypes", #Union(cases))) -> Json { arrays.map(cases, ((_ : String, type : String)) -> Json { type }) }
-	 & (("enumValues", #Enum(values))) -> Json {
-		arrays.map(values, (value : String) -> Json { with_reason(json.object(name = value, description = #Null())) })
+	 & (("enumValues", #Enum(values = names))) -> Json {
+		arrays.map(names, (name : String) -> Json { with_reason(json.object(name = name, description = json.#Null())) })
 	 }
-	 & (("inputFields", #Input(fields, ..))) -> Json { arguments_data(types, fields) }
+	 & (("inputFields", #Input(fields, ..))) -> Json { arguments_data(schema, fields) }
 	 & (("isOneOf", #Input(kind, ..))) -> Json { kind == "cases" }
-	 & (_) -> Json { #Null() }
+	 & (_) -> Json { json.#Null() }
 }
 
-text_data = (text : String) -> Json { @if(text == "", #Null(), text) }
+text_data = (text : String) -> Json { @if(text == "", json.#Null(), text) }
 
-with_reason = (data : maps.#Map[String, Json]) -> Json {
-	maps.insert(maps.insert(data, "isDeprecated", #False()), "deprecationReason", #Null())
+with_reason = (data : #Map[String, Json]) -> Json {
+	maps.insert(maps.insert(data, "isDeprecated", #False()), "deprecationReason", json.#Null())
 }
 
-arguments_data = (types : #Types, arguments : Array[#Argument]) -> Json {
-	arrays.map(arguments, (argument : #Argument) -> Json {
+arguments_data = (schema : types.#Types, arguments : Array[types.#Argument]) -> Json {
+	arrays.map(arguments, (argument : types.#Argument) -> Json {
 		with_reason(json.object(
 			("name", argument.name),
 			("description", text_data(argument.description)),
-			("type", type_text(argument.type)),
-			("defaultValue", argument.default |> (#Some(value)) -> Json { value_text(write(types, argument.type, value)) } & (#None()) -> Json { #Null() }),
+			("type", documents.type_text(argument.type)),
+			("defaultValue", argument.default |> (#Some(value)) -> Json {
+				documents.value_text(values.write(schema, argument.type, value))
+			} & (#None()) -> Json { json.#Null() }),
 		))
 	})
 }
@@ -218,17 +221,17 @@ directives_data = arrays.map(
 		("skip", "Leaves out what follows if the condition is true.", "FIELD FRAGMENT_SPREAD INLINE_FRAGMENT", "if", "Boolean!", #None()),
 		("specifiedBy", "Says where the values of a scalar are specified.", "SCALAR", "url", "String!", #None()),
 	),
-	((name : String, description : String, places : String, argument : String, type : String, default : Option[String])) -> Json {
+	((name : String, description : String, locations : String, argument : String, type : String, default : Option[String])) -> Json {
 		with_reason(json.object(
 			("name", name),
 			("description", description),
 			("isRepeatable", #False()),
-			("locations", arrays.map(strings.split(places, " "), (place : String) -> Json { place })),
+			("locations", arrays.map(strings.split(locations, " "), (location : String) -> Json { location })),
 			("args", @if(argument == "", arrays.of(), arrays.of(with_reason(json.object(
 				("name", argument),
-				("description", #Null()),
+				("description", json.#Null()),
 				("type", type),
-				("defaultValue", default |> (#Some(text)) -> Json { text } & (#None()) -> Json { #Null() }),
+				("defaultValue", default |> (#Some(text)) -> Json { text } & (#None()) -> Json { json.#Null() }),
 			))))),
 		))
 	},
@@ -236,64 +239,69 @@ directives_data = arrays.map(
 
 // ---- Types as a text ----
 
-// The types in the language in which GraphQL describes them, which other tools read. The names are in their order, after
-// the types that a document begins with.
-document = (types : #Types) -> String {
-	roots = arrays.map(arrays.of("query", "mutation", "subscription"), root_of)
-	first = arrays.choose(roots, (name : String) -> Option[#Definition] { maps.get(types.named, name) })
-	others = arrays.filter(maps.values(types.named), (definition : #Definition) -> Bool { not(arrays.contains(roots, definition.name)) })
+// document returns the types in the language in which GraphQL describes them, which other tools read. The names are in
+// their order, after the types that a document begins with.
+document = (schema : types.#Types) -> String {
+	roots = arrays.map(arrays.of("query", "mutation", "subscription"), types.root_of)
+	first = arrays.choose(roots, (name : String) -> Option[types.#Definition] { maps.get(schema.named, name) })
+	others = arrays.filter(maps.values(schema.named), (definition) { not(arrays.contains(roots, definition.name)) })
 	arrays.append(first, others)
-	|> arrays.choose((definition : #Definition) -> Option[String] {
-		text = definition_text(types, definition)
-		@if(text == "", #None(), #Some(described(definition.description, "") <> text <> "\n"))
+	|> arrays.choose((definition : types.#Definition) -> Option[String] {
+		text = definition_text(schema, definition)
+		@if(text == "", #None(), #Some(described(definition.description, margin = "") <> text <> "\n"))
 	})
 	|> strings.join("\n")
 }
 
-definition_text = (types : #Types, definition : #Definition) -> String {
+definition_text = (schema : types.#Types, definition : types.#Definition) -> String {
 	name = definition.name
 	block = (head : String, lines : Array[String]) -> String { head <> " {\n" <> strings.join(lines, "") <> "}" }
-	arguments = (fields : Array[#Argument]) -> Array[String] {
-		arrays.map(fields, (field : #Argument) -> String { described(field.description, "\t") <> "\t" <> argument_text(types, field) <> "\n" })
+	arguments = (fields : Array[types.#Argument]) -> Array[String] {
+		arrays.map(fields, (field : types.#Argument) -> String {
+			described(field.description, margin = "\t") <> "\t" <> argument_text(schema, field) <> "\n"
+		})
 	}
 	definition.form
 	|> (#Scalar(url = #None())) { "" }
 	 & (#Scalar(url = #Some(url))) { "scalar " <> name <> " @specifiedBy(url: " <> json.stringify(url) <> ")" }
-	 & (#Enum(values)) { block("enum " <> name, arrays.map(values, (value : String) -> String { "\t" <> value <> "\n" })) }
+	 & (#Enum(values = names)) { block("enum " <> name, arrays.map(names, (value : String) -> String { "\t" <> value <> "\n" })) }
 	 & (#Union(cases)) {
 		"union " <> name <> " = " <> strings.join(arrays.map(cases, ((_ : String, type : String)) -> String { type }), " | ")
 	 }
 	 & (#Input(kind, fields)) { block("input " <> name <> @if(kind == "cases", " @oneOf", ""), arguments(fields)) }
 	 & (#Object(fields, ..)) {
-		block("type " <> name, arrays.map(fields, (field : #Field) -> String {
-			given = @if(
-				arrays.exists(field.arguments, (argument : #Argument) -> Bool { argument.description != "" }),
-				"(\n" <> strings.join(arrays.map(field.arguments, (argument : #Argument) -> String {
-					described(argument.description, "\t\t") <> "\t\t" <> argument_text(types, argument) <> "\n"
+		block("type " <> name, arrays.map(fields, (field : types.#Field) -> String {
+			argument_list = @if(
+				arrays.exists(field.arguments, (argument : types.#Argument) -> Bool { argument.description != "" }),
+				"(\n" <> strings.join(arrays.map(field.arguments, (argument : types.#Argument) -> String {
+					described(argument.description, margin = "\t\t") <> "\t\t" <> argument_text(schema, argument) <> "\n"
 				}), "") <> "\t)",
-				@if(arrays.is_empty(field.arguments), "", "(" <> strings.join(arrays.map(field.arguments, (argument : #Argument) -> String {
-					argument_text(types, argument)
+				@if(arrays.is_empty(field.arguments), "", "(" <> strings.join(arrays.map(field.arguments, (argument : types.#Argument) -> String {
+					argument_text(schema, argument)
 				}), ", ") <> ")"),
 			)
-			described(field.description, "\t") <> "\t" <> field.name <> given <> ": " <> type_text(field.type) <> "\n"
+			written = documents.type_text(field.type)
+			described(field.description, margin = "\t") <> "\t" <> field.name <> argument_list <> ": " <> written <> "\n"
 		}))
 	 }
 }
 
-argument_text = (types : #Types, argument : #Argument) -> String {
-	argument.name <> ": " <> type_text(argument.type) <> {
-		argument.default |> (#Some(value)) { " = " <> value_text(write(types, argument.type, value)) } & (#None()) { "" }
+argument_text = (schema : types.#Types, argument : types.#Argument) -> String {
+	argument.name <> ": " <> documents.type_text(argument.type) <> {
+		argument.default
+		|> (#Some(value)) { " = " <> documents.value_text(values.write(schema, argument.type, value)) }
+		 & (#None()) { "" }
 	}
 }
 
+// described returns a description as the language writes it before what it describes, or nothing for an empty one.
 described = (text : String, margin : String) -> String {
 	mark = "\"\"\""
 	lines = strings.split(strings.replace(text, mark, "\\" <> mark), "\n")
+	indented = (line : String) -> String { @if(line == "", "", margin <> line) <> "\n" }
 	@if(text == "", "", @if(
 		arrays.length(lines) == 1 && not(strings.ends_with(text, "\"") || strings.ends_with(text, "\\")),
 		margin <> mark <> text <> mark <> "\n",
-		strings.join(arrays.map(arrays.concat(arrays.of(arrays.of(mark), lines, arrays.of(mark))), (line : String) -> String {
-			@if(line == "", "", margin <> line) <> "\n"
-		}), ""),
+		strings.join(arrays.map(arrays.concat(arrays.of(arrays.of(mark), lines, arrays.of(mark))), indented), ""),
 	))
 }

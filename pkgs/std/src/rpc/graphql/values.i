@@ -3,10 +3,13 @@
 
 // The data of i as values of GraphQL, and back. The names of members differ, one of several cases is an object with the
 // name of the case, and a tuple is an object with its positions.
+//
+// Not for other packages: import 'std/rpc/graphql'.
 
 (
 	std/collections/arrays,
 	(#Map) = std/collections/maps,
+	(#Set) = std/collections/sets,
 	(if, not, show, to_int) = std/core,
 	(#Null, Json) = std/data/json,
 	std/data/math,
@@ -14,107 +17,104 @@
 	std/data/strings,
 	(raise) = std/failures,
 	(#None, #Some, Option) = std/options,
-	(#Constant, #Items, #List, #Literal, #Members, #Name, #Required, #Use, Type, Value, type_text, value_text) =
-		std/rpc/graphql/documents,
-	(#Argument, #Enum, #Input, #Object, #Scalar, #Types, #Union, form_of, is_required, name_of) = std/rpc/graphql/types,
+	(#Constant, #Items, #List, #Literal, #Members, #Name, #Required, #Use) = std/rpc/graphql/documents,
+	(#Enum, #Input) = std/rpc/graphql/types,
 )
 
 (
 	#Misfit(..),
-	misfit,
 	#Reader(..),
+	#Shallow(..),
+	misfit,
 	read,
 	read_members,
 	write,
 	write_members,
-	value_of,
-	json_of,
+	from_json,
+	to_json,
 	public_path,
 	own_path,
-	#Shallow(..),
-	answered,
+	from_answer,
 )
 
-// What is wrong with a value that is given.
+// #Misfit says what is wrong with a value that is given.
 #Misfit = (message = String)
 
+// misfit raises '#Misfit' for what is wrong at a place.
 misfit = (place : String, message : String) { raise(#Misfit(message = place <> ": " <> message)) }
 
 // ---- Data that is given ----
 
-// How values are read. 'use' answers for a variable at a place where a type is expected, with null if its value is not
-// known yet. In variables, which are JSON, 'is_json' says that a constant is written as a text.
-#Reader = [N](types = #Types, use = (String, Type, String) <- (..N) -> Option[Json], is_json = Bool)
+// A #Reader is how values are read. 'use' answers for a variable at a place where a type is expected, with null if its
+// value is not known yet. In variables, which are JSON, 'is_json' says that a constant is written as a text.
+#Reader = [N](schema = types.#Types, use = (String, documents.Type, String) <- (..N) -> Option[Json], is_json = Bool)
 
-// The data that a value of a type stands for, or '#None' if it is a variable that has no value. 'place' says where the
-// value is.
-read = [N](reader : #Reader[(..N)], type : Type, value : Value, place : String) -> Option[Json] {
-	expected = () { misfit(place, "Expected " <> type_text(type) <> ", but found " <> value_text(value) <> ".") }
+// read returns the data that a value of a type stands for, or '#None' if it is a variable that has no value. 'place'
+// says where the value is. It raises '#Misfit' for a value that does not fit.
+read = [N](reader : #Reader[(..N)], type : documents.Type, value : documents.Value, place : String) -> Option[Json] {
+	expected = () { misfit(place, "Expected " <> documents.type_text(type) <> ", but found " <> documents.value_text(value) <> ".") }
 	(type, value)
 	|> ((_, #Use(name))) { reader.use(name, type, place) }
 	 & ((#Required(_), #Literal(#Null()))) { expected() }
 	 & ((#Required(needed), _)) { read(reader, needed, value, place) }
 	 & ((_, #Literal(#Null()))) { #Some(#Null()) }
 	 & ((#List(element), #Items(items))) {
-		#Some(arrays.map_indexed(items, (index : Int, item : Value) -> Json {
-			own = place <> "[" <> show(index) <> "]"
-			(read(reader, element, item, own), element)
-			|> ((#Some(found), _)) { found }
-			 & ((#None(), _ : #Required)) { misfit(own, "This value is required.") }
+		#Some(arrays.map_indexed(items, (index : Int, item : documents.Value) -> Json {
+			item_place = place <> "[" <> show(index) <> "]"
+			(read(reader, element, item, item_place), element)
+			|> ((#Some(data), _)) { data }
+			 & ((#None(), _ : #Required)) { misfit(item_place, "This value is required.") }
 			 & ((#None(), _)) { #Null() }
 		}))
 	 }
 	 & ((#List(element), _)) {
-		options.map(read(reader, element, value, place), (found : Json) -> Json { arrays.of(found) })
+		options.map(read(reader, element, value, place), (data : Json) -> Json { arrays.of(data) })
 	 }
-	 & ((#Name("JSON"), _)) { #Some(free(reader, value, place)) }
+	 & ((#Name("JSON"), _)) { #Some(any_data(reader, value, place)) }
 	 & ((#Name(name), _)) {
-		(form_of(reader.types, name), value)
-		|> ((#Some(_ : #Scalar), #Literal(literal))) {
-			scalar(name, literal, reader.is_json) |> (#Some(found)) { #Some(found) } & (#None()) { expected() }
+		(types.form_of(reader.schema, name), value)
+		|> ((#Some(_ : types.#Scalar), #Literal(literal))) {
+			#Some(options.default_with(scalar(name, literal, reader.is_json), expected))
 		}
-		 & ((#Some(#Enum(values)), #Constant(chosen))) { @if(arrays.contains(values, chosen), #Some(chosen), expected()) }
-		 & ((#Some(#Enum(values)), #Literal(chosen : String))) {
-			@if(reader.is_json && arrays.contains(values, chosen), #Some(chosen), expected())
+		 & ((#Some(#Enum(values = names)), #Constant(chosen))) { @if(arrays.contains(names, chosen), #Some(chosen), expected()) }
+		 & ((#Some(#Enum(values = names)), #Literal(chosen : String))) {
+			@if(reader.is_json && arrays.contains(names, chosen), #Some(chosen), expected())
 		 }
 		 & ((#Some(#Input(kind = "cases", fields)), #Members(members))) { #Some(read_case(reader, name, fields, members, place)) }
 		 & ((#Some(#Input(kind = "positions", fields)), #Members(members))) {
-			found = read_members(reader, name, fields, members, place)
-			#Some(arrays.map(fields, (field : #Argument) -> Json { maps.get(found, field.member) |> options.default_value(#Null()) }))
+			data = read_members(reader, name, fields, members, place)
+			#Some(arrays.map(fields, (field : types.#Argument) -> Json { maps.get_or(data, field.member, #Null()) }))
 		 }
 		 & ((#Some(#Input(kind = "members", fields)), #Members(members))) { #Some(read_members(reader, name, fields, members, place)) }
 		 & (_) { expected() }
 	 }
 }
 
-// The members of the data that the members of a value stand for, such as the arguments of a field.
+// read_members returns the members of the data that the members of a value stand for, such as the arguments of a field.
+// 'owner' is what has them. It raises '#Misfit' for a member that is given twice, that there is not, or that is
+// missing.
 read_members = [N](
 	reader  : #Reader[(..N)],
 	owner   : String,
-	fields  : Array[#Argument],
-	members : Array[(String, Value)],
+	fields  : Array[types.#Argument],
+	members : Array[(String, documents.Value)],
 	place   : String,
 ) -> #Map[String, Json] {
-	arrays.each_indexed(members, (index : Int, member : (String, Value)) {
-		name = member.0
-		_ = named(fields, owner, name, place)
-		earlier = arrays.take(members, index)
-		@if(
-			arrays.exists(earlier, (other : (String, Value)) -> Bool { other.0 == name }),
-			misfit(within(place, name), "This is given twice."),
-			(),
-		)
+	_ = arrays.fold(members, sets.empty(), (seen : #Set[String], (name : String, _ : documents.Value)) -> #Set[String] {
+		_ = argument_named(fields, owner, name, place)
+		@if(sets.contains(seen, name), misfit(member_place(place, name), "This is given twice."), ())
+		sets.add(seen, name)
 	})
-	arrays.choose(fields, (field : #Argument) -> Option[(String, Json)] {
-		own = within(place, field.name)
-		arrays.find(members, (member : (String, Value)) -> Bool { member.0 == field.name })
-		|> (#Some(member)) { read(reader, field.type, member.1, own) }
-		 & (#None()) { #None() }
+	arrays.choose(fields, (field : types.#Argument) -> Option[(String, Json)] {
+		field_place = member_place(place, field.name)
+		data = arrays.find(members, ((name, _)) { name == field.name })
+			|> options.flat_map(((_, value)) { read(reader, field.type, value, field_place) })
+		data
 		|> (#Some(value)) { #Some((field.member, value)) }
 		 & (#None()) {
 			@if(
-				is_required(field.type),
-				misfit(own, "This is required, and of the type " <> type_text(field.type) <> "."),
+				types.is_required(field.type),
+				misfit(field_place, "This is required, and of the type " <> documents.type_text(field.type) <> "."),
 				@if(field.is_open, #Some((field.member, #Null())), #None()),
 			)
 		 }
@@ -122,34 +122,35 @@ read_members = [N](
 	|> maps.from_array
 }
 
-within = (place : String, name : String) -> String { @if(place == "", name, place <> "." <> name) }
+member_place = (place : String, name : String) -> String { @if(place == "", name, place <> "." <> name) }
 
-named = (fields : Array[#Argument], owner : String, name : String, place : String) -> #Argument {
-	arrays.find(fields, (field : #Argument) -> Bool { field.name == name })
+argument_named = (fields : Array[types.#Argument], owner : String, name : String, place : String) -> types.#Argument {
+	arrays.find(fields, (field : types.#Argument) -> Bool { field.name == name })
 	|> (#Some(field)) { field }
-	 & (#None()) { misfit(within(place, name), owner <> " has no such name.") }
+	 & (#None()) { misfit(member_place(place, name), owner <> " has no such name.") }
 }
 
-// The one of several cases that a value with exactly one member stands for.
+// read_case returns the one of several cases that a value with exactly one member stands for.
 read_case = [N](
 	reader  : #Reader[(..N)],
 	owner   : String,
-	fields  : Array[#Argument],
-	members : Array[(String, Value)],
+	fields  : Array[types.#Argument],
+	members : Array[(String, documents.Value)],
 	place   : String,
 ) -> Json {
 	@if(arrays.length(members) == 1, (), misfit(place, owner <> " needs exactly one member."))
 	(name, value) = arrays.at(members, 0)
-	field = named(fields, owner, name, place)
-	read(reader, #Required(field.type), value, within(place, name))
-	|> (#Some(found : #Map[String, Json])) -> Json { maps.insert(found, "$type", field.member) }
+	field = argument_named(fields, owner, name, place)
+	read(reader, #Required(field.type), value, member_place(place, name))
+	|> (#Some(data : #Map[String, Json])) -> Json { maps.insert(data, "$type", field.member) }
 	 & (#Some(#True())) -> Json { field.member }
 	 // A variable whose value is not known yet.
 	 & (#Some(#Null())) -> Json { #Null() }
-	 & (_) -> Json { misfit(within(place, name), "This is required, and cannot be false.") }
+	 & (_) -> Json { misfit(member_place(place, name), "This is required, and cannot be false.") }
 }
 
-// The data for a value of a scalar. A number that JSON writes with a fraction of zero is a whole one.
+// scalar returns the data for a value of a scalar, if the value is one. A number that JSON writes with a fraction of
+// zero is a whole one.
 scalar = (name : String, value : Json, is_json : Bool) -> Option[Json] {
 	(name, value)
 	|> (("Boolean", _ : Bool)) { #Some(value) }
@@ -167,112 +168,118 @@ scalar = (name : String, value : Json, is_json : Bool) -> Option[Json] {
 	 & (_) { #None() }
 }
 
-// Any data, in which a variable can be, too.
-free = [N](reader : #Reader[(..N)], value : Value, place : String) -> Json {
+// any_data returns the data of a value of the type 'JSON', in which a variable can be, too.
+any_data = [N](reader : #Reader[(..N)], value : documents.Value, place : String) -> Json {
 	value
 	|> (#Use(name)) { reader.use(name, #Name("JSON"), place) |> options.default_value(#Null()) }
-	 & (#Literal(found)) { found }
+	 & (#Literal(data)) { data }
 	 & (#Constant(name)) { name }
-	 & (#Items(items)) { arrays.map(items, (item : Value) -> Json { free(reader, item, place) }) }
+	 & (#Items(items)) { arrays.map(items, (item : documents.Value) -> Json { any_data(reader, item, place) }) }
 	 & (#Members(members)) {
-		maps.from_array(arrays.map(members, ((name : String, value : Value)) -> (String, Json) { (name, free(reader, value, place)) }))
+		maps.from_array(arrays.map(members, ((name : String, member : documents.Value)) -> (String, Json) {
+			(name, any_data(reader, member, place))
+		}))
 	 }
 }
 
 // ---- Data to give ----
 
-// The value of a type that stands for data.
-write = (types : #Types, type : Type, value : Json) -> Value {
+// write returns the value of a type that stands for data.
+write = (schema : types.#Types, type : documents.Type, value : Json) -> documents.Value {
 	(type, value)
 	|> ((_, #Null())) { #Literal(#Null()) }
-	 & ((#Required(needed), _)) { write(types, needed, value) }
-	 & ((#List(element), items : Array[Json])) { #Items(arrays.map(items, (item : Json) -> Value { write(types, element, item) })) }
+	 & ((#Required(needed), _)) { write(schema, needed, value) }
+	 & ((#List(element), items : Array[Json])) {
+		#Items(arrays.map(items, (item : Json) -> documents.Value { write(schema, element, item) }))
+	 }
 	 & ((#Name(name), _)) {
-		(form_of(types, name), value)
+		(types.form_of(schema, name), value)
 		|> ((#Some(_ : #Enum), chosen : String)) { #Constant(chosen) }
-		 & ((#Some(#Input(kind = "cases", fields)), _)) { write_case(types, fields, value) }
+		 & ((#Some(#Input(kind = "cases", fields)), _)) { write_case(schema, fields, value) }
 		 & ((#Some(#Input(kind = "positions", fields)), items : Array[Json])) {
-			#Members(arrays.map(arrays.zip(fields, items), ((field : #Argument, item : Json)) -> (String, Value) {
-				(field.name, write(types, field.type, item))
+			#Members(arrays.map(arrays.zip(fields, items), ((field : types.#Argument, item : Json)) -> (String, documents.Value) {
+				(field.name, write(schema, field.type, item))
 			}))
 		 }
-		 & ((#Some(#Input(kind = "members", fields)), members : #Map[String, Json])) { #Members(write_members(types, fields, members)) }
-		 & (_) { value_of(value) }
+		 & ((#Some(#Input(kind = "members", fields)), members : #Map[String, Json])) { #Members(write_members(schema, fields, members)) }
+		 & (_) { from_json(value) }
 	 }
-	 & (_) { value_of(value) }
+	 & (_) { from_json(value) }
 }
 
-write_members = (types : #Types, fields : Array[#Argument], members : #Map[String, Json]) -> Array[(String, Value)] {
-	arrays.choose(fields, (field : #Argument) -> Option[(String, Value)] {
-		options.map(maps.get(members, field.member), (member : Json) -> (String, Value) { (field.name, write(types, field.type, member)) })
+// write_members returns the members of the value that stand for the members of data.
+write_members = (schema : types.#Types, fields : Array[types.#Argument], members : #Map[String, Json]) -> Array[(String, documents.Value)] {
+	arrays.choose(fields, (field : types.#Argument) -> Option[(String, documents.Value)] {
+		options.map(maps.get(members, field.member), (member : Json) -> (String, documents.Value) {
+			(field.name, write(schema, field.type, member))
+		})
 	})
 }
 
-write_case = (types : #Types, fields : Array[#Argument], value : Json) -> Value {
+write_case = (schema : types.#Types, fields : Array[types.#Argument], value : Json) -> documents.Value {
 	(case, content) = value
 		|> (name : String) -> (String, Json) { (name, #True()) }
 		 & (_) -> (String, Json) { (json.get(value, "$type") |> (#Some(name : String)) { name } & (_) { "" }, value) }
-	arrays.find(fields, (field : #Argument) -> Bool { field.member == case })
-	|> (#Some(field)) { #Members(arrays.of((field.name, write(types, field.type, content)))) }
-	 & (#None()) { value_of(value) }
+	arrays.find(fields, (field : types.#Argument) -> Bool { field.member == case })
+	|> (#Some(field)) { #Members(arrays.of((field.name, write(schema, field.type, content)))) }
+	 & (#None()) { from_json(value) }
 }
 
-value_of = (value : Json) -> Value {
-	value
-	|> (items : Array[Json]) { #Items(arrays.map(items, value_of)) }
-	 & (members : #Map[String, Json]) {
-		#Members(arrays.map(maps.to_array(members), ((name : String, member : Json)) -> (String, Value) { (name, value_of(member)) }))
-	 }
-	 & (_) { #Literal(value) }
-}
+// from_json returns the value that writes data, without the help of a type.
+from_json : (Json) -> documents.Value =
+	  (items : Array[Json]) { #Items(arrays.map(items, from_json)) }
+	& (members : #Map[String, Json]) {
+		#Members(arrays.map(maps.to_array(members), ((name : String, member : Json)) -> (String, documents.Value) {
+			(name, from_json(member))
+		}))
+	}
+	& (value) { #Literal(value) }
 
-// The JSON of a value without variables.
-json_of = (value : Value) -> Json {
-	value
-	|> (#Use(name)) { panic("graphql: the variable '" <> name <> "' has no value here.") }
-	 & (#Literal(found)) { found }
-	 & (#Constant(name)) { name }
-	 & (#Items(items)) { arrays.map(items, json_of) }
-	 & (#Members(members)) {
-		maps.from_array(arrays.map(members, ((name : String, value : Value)) -> (String, Json) { (name, json_of(value)) }))
-	 }
-}
+// to_json returns the JSON of a value without variables. It panics for a variable.
+to_json : (documents.Value) -> Json =
+	  (#Use(name)) { panic("values.to_json: the variable '" <> name <> "' has no value here.") }
+	& (#Literal(data)) { data }
+	& (#Constant(name)) { name }
+	& (#Items(items)) { arrays.map(items, to_json) }
+	& (#Members(members)) {
+		maps.from_array(arrays.map(members, ((name : String, member : documents.Value)) -> (String, Json) { (name, to_json(member)) }))
+	}
 
 // ---- Places ----
 
-// The place of an issue in an input, such as "$.tags[0].due_at", as a place in the arguments of a field. An input that
-// is no record is the argument 'value'.
-public_path = (types : #Types, fields : Array[#Argument], is_record : Bool, path : String) -> String {
+// public_path returns the place of an issue in an input, such as "$.tags[0].due_at", as a place in the arguments of a
+// field. An input that is no record is the argument 'value'.
+public_path = (schema : types.#Types, fields : Array[types.#Argument], is_record : Bool, path : String) -> String {
 	full = @if(is_record, path, "$.value" <> strings.skip(path, 1))
-	renamed(types, fields, full, (field : #Argument) -> String { field.member }, (field : #Argument) -> String { field.name })
+	renamed(schema, fields, full, from = (field) { field.member }, to = (field) { field.name })
 }
 
-// The same place in the input.
-own_path = (types : #Types, fields : Array[#Argument], is_record : Bool, path : String) -> String {
-	own = renamed(types, fields, path, (field : #Argument) -> String { field.name }, (field : #Argument) -> String { field.member })
+// own_path returns the place in the input that a place in the arguments of a field stands for.
+own_path = (schema : types.#Types, fields : Array[types.#Argument], is_record : Bool, path : String) -> String {
+	own = renamed(schema, fields, path, from = (field) { field.name }, to = (field) { field.member })
 	@if(is_record, own, "$" <> strings.skip(own, strings.length("$.value")))
 }
 
 renamed = (
-	types  : #Types,
-	fields : Array[#Argument],
+	schema : types.#Types,
+	fields : Array[types.#Argument],
 	path   : String,
-	from   : (#Argument) -> String,
-	to     : (#Argument) -> String,
+	from   : (types.#Argument) -> String,
+	to     : (types.#Argument) -> String,
 ) -> String {
 	parts = regex.find_all(path, "^\\$|\\.([^.\\[]+)|\\[[^\\]]*\\]")
-	arrays.fold(parts, ("", fields), (state : (String, Array[#Argument]), part : regex.#Match) -> (String, Array[#Argument]) {
+	arrays.fold(parts, ("", fields), (state : (String, Array[types.#Argument]), part : regex.#Match) -> (String, Array[types.#Argument]) {
 		(text, known) = state
-		arrays.find(known, (field : #Argument) -> Bool { from(field) == arrays.at(part.groups, 0) })
-		|> (#Some(field)) { (text <> "." <> to(field), members_in(types, name_of(field.type))) }
+		arrays.find(known, (field : types.#Argument) -> Bool { from(field) == arrays.at(part.groups, 0) })
+		|> (#Some(field)) { (text <> "." <> to(field), members_in(schema, types.name_of(field.type))) }
 		 & (#None()) { (text <> part.text, known) }
 	}).0
 }
 
-members_in = (types : #Types, name : String) -> Array[#Argument] {
-	form_of(types, name)
+members_in = (schema : types.#Types, name : String) -> Array[types.#Argument] {
+	types.form_of(schema, name)
 	|> (#Some(#Input(kind = "cases", fields))) {
-		arrays.flat_map(fields, (field : #Argument) -> Array[#Argument] { members_in(types, name_of(field.type)) })
+		arrays.flat_map(fields, (field : types.#Argument) -> Array[types.#Argument] { members_in(schema, types.name_of(field.type)) })
 	}
 	 & (#Some(#Input(fields, ..))) { fields }
 	 & (_) { arrays.of() }
@@ -280,36 +287,39 @@ members_in = (types : #Types, name : String) -> Array[#Argument] {
 
 // ---- Data that was answered ----
 
-// The answer ends where its data goes on, because the request did not ask for more levels.
+// #Shallow says that an answer ends where its data goes on, because the request did not ask for more levels.
 #Shallow = (type = String)
 
-// The data that an answer of a type stands for. The answer has all the members that the type has.
-answered = (types : #Types, type : Type, value : Json) -> Json {
+// from_answer returns the data that an answer of a type stands for. The answer has all the members that the type has.
+// It raises '#Shallow' for an answer that ends where its data goes on.
+from_answer = (schema : types.#Types, type : documents.Type, value : Json) -> Json {
 	(type, value)
 	|> ((_, #Null())) { #Null() }
-	 & ((#Required(needed), _)) { answered(types, needed, value) }
-	 & ((#List(element), items : Array[Json])) { arrays.map(items, (item : Json) -> Json { answered(types, element, item) }) }
+	 & ((#Required(needed), _)) { from_answer(schema, needed, value) }
+	 & ((#List(element), items : Array[Json])) { arrays.map(items, (item : Json) -> Json { from_answer(schema, element, item) }) }
 	 & ((#Name(name), members : #Map[String, Json])) {
-		form_of(types, name)
-		|> (#Some(#Union(cases))) {
-			arrays.find(cases, ((_ : String, type : String)) -> Bool { maps.get(members, "__typename") == #Some(type) })
-			|> (#Some((case, type))) {
-				answered(types, #Name(type), members)
-				|> (own : #Map[String, Json]) -> Json { @if(maps.is_empty(own), case, maps.insert(own, "$type", case)) }
-				 & (other) -> Json { other }
+		types.form_of(schema, name)
+		|> (#Some(types.#Union(cases))) {
+			arrays.find(cases, ((_ : String, case_type : String)) -> Bool { maps.get(members, "__typename") == #Some(case_type) })
+			|> (#Some((case, case_type))) {
+				from_answer(schema, #Name(case_type), members)
+				|> (data : #Map[String, Json]) -> Json { @if(maps.is_empty(data), case, maps.insert(data, "$type", case)) }
+				 & (data) -> Json { data }
 			}
 			 & (#None()) { value }
 		}
-		 & (#Some(#Object(kind, fields))) {
+		 & (#Some(types.#Object(kind, fields))) {
 			// A type without members has a field that says nothing.
 			own = arrays.filter(fields, (field : types.#Field) -> Bool { field.member != "" })
 			@if(maps.keys(members) == arrays.of("__typename") && not(arrays.is_empty(own)), raise(#Shallow(type = name)), ())
-			found = arrays.choose(own, (field : types.#Field) -> Option[(String, Json)] {
-				options.map(maps.get(members, field.name), (member : Json) -> (String, Json) { (field.member, answered(types, field.type, member)) })
+			data = arrays.choose(own, (field : types.#Field) -> Option[(String, Json)] {
+				options.map(maps.get(members, field.name), (member : Json) -> (String, Json) {
+					(field.member, from_answer(schema, field.type, member))
+				})
 			})
 			kind
-			|> ("members") -> Json { maps.from_array(found) }
-			 & ("positions") -> Json { arrays.map(found, ((_ : String, member : Json)) -> Json { member }) }
+			|> ("members") -> Json { maps.from_array(data) }
+			 & ("positions") -> Json { arrays.map(data, ((_ : String, member : Json)) -> Json { member }) }
 		 }
 		 & (_) { value }
 	 }

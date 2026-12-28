@@ -4,7 +4,7 @@
 (
 	std/collections/arrays,
 	std/concurrency/queues,
-	(show) = std/core,
+	(if, show) = std/core,
 	(Bytes) = std/data/bytes,
 	std/data/encoding,
 	std/data/protobuf,
@@ -26,9 +26,9 @@
 
 (
 	memory_carries_every_call,
-	the_network_carries_who_calls,
 	the_network_carries_every_call,
 	a_compressed_network_carries_every_call,
+	the_network_carries_who_calls,
 	a_document_describes_the_methods,
 	a_message_has_the_form_of_the_protocol,
 	an_error_has_a_code_and_a_message,
@@ -127,34 +127,35 @@ library = grpc.service(name, handlers)
 find_path = "/test.v1.Library/FindBook"
 watch_path = "/test.v1.Library/WatchBooks"
 
-// What arrives for a call: the status and the headers of HTTP, the body, and the trailers.
+// #Arrived is what arrives for a call: the status and the headers of HTTP, the body, and the trailers.
 #Arrived = (status = Int, headers = Array[(String, String)], body = Bytes, trailers = Array[(String, String)])
 
-asked = (
+// send_call sends a call, and returns what arrives.
+send_call = (
 	path       : String,
 	body       : Bytes,
 	media_type : String = "application/grpc",
 	headers    : Array[(String, String)] = arrays.of(),
 	method     : String = "POST",
-) <- (network : http.#Http) {
-	sent = http.request(method, "http://library" <> path, body = body, headers = arrays.append(arrays.of(("Content-Type", media_type)), headers))
-	network.receive(sent, (response) {
-		heard = queues.unbounded[Bytes]()
+) <- (client : http.#Http) {
+	request = http.request(method, "http://library" <> path, body = body, headers = arrays.append(arrays.of(("Content-Type", media_type)), headers))
+	client.receive(request, (response) {
+		received = queues.unbounded[Bytes]()
 		trailers = response.body
-			|> (stream : http.#Stream) { stream.chunks(heard.offer) }
-			 & (_) {
-				http.each_chunk(response, heard.offer)
+			|> (stream : http.#Stream) { stream.chunks(received.offer) }
+			 & (_ : String | Bytes | http.#Upgrade) {
+				http.each_chunk(response, received.offer)
 				arrays.of()
 			 }
-		heard.close()
-		#Arrived(status = response.status, headers = response.headers, body = bytes.concat(queues.drain(heard)), trailers = trailers)
+		received.close()
+		#Arrived(status = response.status, headers = response.headers, body = bytes.concat(queues.drain(received)), trailers = trailers)
 	})
 }
 
-// A message whose field 1 is this small number, as it is written, with what comes before it.
+// numbered returns a message whose field 1 is this small number, as it is written, with what comes before it.
 numbered = (number : Int) { bytes.from_array(arrays.of(0, 0, 0, 0, 2, 8, number)) }
 
-// How a call ended: the name of its code and its message.
+// ending returns how a call ended: the name of its code, and its message.
 ending = (headers : Array[(String, String)]) {
 	statuses.status_of(headers) |> options.map((status) { (statuses.name_of(status.code), status.message) })
 }
@@ -165,14 +166,14 @@ a_document_describes_the_methods = () { testing.snapshot(grpc.document(library),
 
 a_message_has_the_form_of_the_protocol = () {
 	http.fixed(grpc.handler(library), () {
-		found = asked(find_path, numbered(7))
+		found = send_call(find_path, numbered(7))
 		testing.equal(found.status, 200)
 		testing.equal(http.header(http.#Response(status = 200, headers = found.headers, body = ""), "content-type"), #Some("application/grpc"))
 		// The fields 1 and 2 of the answer, whose length comes first.
 		testing.equal(bytes.to_array(found.body), arrays.of(0, 0, 0, 0, 8, 8, 7, 18, 4, 69, 109, 109, 97))
 		testing.equal(found.trailers, arrays.of(("grpc-status", "0")))
 		// The usual value is not written, and a subscription can have no answer.
-		none = asked(watch_path, bytes.from_array(arrays.of(0, 0, 0, 0, 0)))
+		none = send_call(watch_path, bytes.from_array(arrays.of(0, 0, 0, 0, 0)))
 		testing.equal(none.body, bytes.empty())
 		testing.equal(ending(none.trailers), #Some(("UNAVAILABLE", "#Closed()")))
 	})
@@ -181,13 +182,13 @@ a_message_has_the_form_of_the_protocol = () {
 an_error_has_a_code_and_a_message = () {
 	http.fixed(grpc.handler(library), () {
 		// A call without an answer has its status in the headers.
-		found = asked(find_path, numbered(2))
+		found = send_call(find_path, numbered(2))
 		testing.equal(found.status, 200)
 		testing.equal(found.body, bytes.empty())
 		testing.equal(ending(found.headers), #Some(("NOT_FOUND", "#NoSuchBook(id = 2)")))
 		status = options.or_panic(statuses.status_of(found.headers))
 		testing.equal(status.details, arrays.of(statuses.#Detail(type = "test.v1.NoSuchBook", value = bytes.from_array(arrays.of(8, 2)))))
-		testing.equal(ending(asked(find_path, numbered(3)).headers), #Some(("UNAVAILABLE", "#Closed()")))
+		testing.equal(ending(send_call(find_path, numbered(3)).headers), #Some(("UNAVAILABLE", "#Closed()")))
 	})
 	testing.step("every status has a code", () {
 		rows = arrays.of((400, 3), (401, 16), (403, 7), (404, 5), (409, 6), (422, 9), (429, 8), (500, 13), (501, 12), (503, 14), (504, 4))
@@ -195,13 +196,13 @@ an_error_has_a_code_and_a_message = () {
 	})
 	testing.step("a message is any text", () {
 		testing.property(schemas.string, (message) {
-			status = statuses.#Status(code = 5, message = message, details = arrays.of())
+			status = statuses.#Status(code = statuses.not_found, message = message, details = arrays.of())
 			// Half of a surrogate pair is no character.
 			whole = encoding.from_utf8_lossy(encoding.to_utf8(message))
 			testing.equal(statuses.status_of(statuses.headers_of(status)), #Some(statuses.#Status(..status, message = whole)))
 			testing.check(
 				arrays.all(statuses.headers_of(status), (header) { regex.is_match(header.1, "^[ -~]*$") }),
-				"A header holds what it cannot.",
+				"A header holds what it cannot: " <> show(statuses.headers_of(status)),
 			)
 		})
 	})
@@ -209,14 +210,14 @@ an_error_has_a_code_and_a_message = () {
 
 an_input_that_does_not_fit_says_where = () {
 	http.fixed(grpc.handler(library), () {
-		found = asked(find_path, numbered(0))
+		found = send_call(find_path, numbered(0))
 		status = options.or_panic(statuses.status_of(found.headers))
 		testing.equal(statuses.name_of(status.code), "INVALID_ARGUMENT")
 		testing.equal(arrays.map(status.details, (detail) { detail.type }), arrays.of("google.rpc.BadRequest"))
 		remote = grpc.client("http://library", name)
 		issues = testing.raises(() { rpc.call(find_book, (id = 1001)) <- (remote) })
 			|> (schemas.#Invalid(issues)) { arrays.map(issues, (issue) { issue.path }) }
-			 & (other) { testing.fail("Expected another failure than " <> show(other) <> ".") }
+			 & (other) { testing.fail("Expected '#Invalid', but got " <> show(other) <> ".") }
 		testing.equal(issues, arrays.of("$.id"))
 	})
 }
@@ -241,7 +242,7 @@ given_definitions_decide = () {
 	shelf = grpc.service("other.v2.Shelf", arrays.take(handlers, 1), others)
 	testing.equal(grpc.document(shelf), protobuf.document(others, "other.v2"))
 	http.fixed(grpc.handler(shelf), () {
-		found = asked("/other.v2.Shelf/FindBook", bytes.from_array(arrays.of(0, 0, 0, 0, 2, 40, 7)))
+		found = send_call("/other.v2.Shelf/FindBook", bytes.from_array(arrays.of(0, 0, 0, 0, 2, 40, 7)))
 		testing.equal(bytes.to_array(found.body), arrays.of(0, 0, 0, 0, 8, 32, 7, 74, 4, 69, 109, 109, 97))
 		remote = grpc.client("http://library", "other.v2.Shelf", others)
 		testing.equal(rpc.call(find_book, (id = 7)) <- (remote), #Book(id = 7, title = "Emma"))
@@ -257,21 +258,30 @@ definitions_have_to_fit = () {
 	send_books = rpc.mutation("send_books", book, @schemas.of((id = schemas.int)))
 	lend_book = rpc.mutation("lend_book", book, book)
 	rows = arrays.of(
-		(() { grpc.service("other.v2.Store", handlers, others) }, "grpc: the definitions have no service 'other.v2.Store'."),
+		(() { grpc.service("other.v2.Store", handlers, others) }, "grpc.service: the definitions have no service 'other.v2.Store'."),
 		(
 			() { grpc.service("other.v2.Shelf", arrays.of(rpc.handle(lend_book, (input) { input })), others) },
-			"grpc: the service 'other.v2.Shelf' has no method for 'lend_book'.",
+			"grpc.service: the service 'other.v2.Shelf' has no method for 'lend_book'.",
 		),
 		(
 			() { grpc.service("other.v2.Shelf", arrays.of(rpc.handle(send_books, (input) { (id = input.id) })), others) },
-			"grpc: the method 'SendBooks' takes several messages, which no procedure does.",
+			"grpc.service: the method 'SendBooks' takes several messages, which no procedure does.",
 		),
 		(
 			() { grpc.service("other.v2.Shelf", handlers, others) },
-			"grpc: 'watch_books' is a subscription, which does not fit how many messages 'WatchBooks' answers with.",
+			"grpc.service: 'watch_books' is a subscription, which does not fit how many messages 'WatchBooks' answers with.",
 		),
 	)
 	testing.each(rows, ((body, message)) { testing.equal(testing.panics(body), message) })
+	testing.step("a call names the client", () {
+		http.fixed((_) { http.text("a page") }, () {
+			remote = grpc.client("http://library", "other.v2.Shelf", others)
+			testing.equal(
+				testing.panics(() { rpc.call(lend_book, #Book(id = 1, title = "Emma")) <- (remote) }),
+				"grpc.client: the service 'other.v2.Shelf' has no method for 'lend_book'.",
+			)
+		})
+	})
 }
 
 // ---- Compression and limits ----
@@ -279,7 +289,7 @@ definitions_have_to_fit = () {
 messages_are_compressed_as_the_caller_does = () {
 	http.fixed(grpc.handler(library), () {
 		message = bytes.from_array(arrays.of(8, 7))
-		found = asked(find_path, frames.framed(message, #True()), headers = arrays.of(("grpc-encoding", "gzip")))
+		found = send_call(find_path, frames.from_message(message, is_compressed = #True()), headers = arrays.of(("grpc-encoding", "gzip")))
 		testing.equal(arrays.find(found.headers, (header) { header.0 == "grpc-encoding" }), #Some(("grpc-encoding", "gzip")))
 		testing.equal(bytes.at(found.body, 0), 1)
 		testing.equal(
@@ -287,18 +297,18 @@ messages_are_compressed_as_the_caller_does = () {
 			#Some(arrays.of(8, 7, 18, 4, 69, 109, 109, 97)),
 		)
 		// A caller can leave a message as it is, and then the answer says so.
-		testing.equal(ending(asked(find_path, numbered(7), headers = arrays.of(("grpc-encoding", "gzip"))).trailers), #Some(("OK", "")))
+		testing.equal(ending(send_call(find_path, numbered(7), headers = arrays.of(("grpc-encoding", "gzip"))).trailers), #Some(("OK", "")))
 		testing.equal(
-			ending(asked(find_path, numbered(7), headers = arrays.of(("grpc-encoding", "br"))).headers),
+			ending(send_call(find_path, numbered(7), headers = arrays.of(("grpc-encoding", "br"))).headers),
 			#Some(("UNIMPLEMENTED", "Messages can be compressed with gzip, and with nothing else.")),
 		)
 		testing.equal(
-			ending(asked(find_path, frames.framed(message, #True())).headers),
+			ending(send_call(find_path, frames.from_message(message, is_compressed = #True())).headers),
 			#Some(("INTERNAL", "A message is compressed, but no header says how.")),
 		)
 		broken = bytes.from_array(arrays.of(1, 0, 0, 0, 2, 8, 7))
 		testing.equal(
-			ending(asked(find_path, broken, headers = arrays.of(("grpc-encoding", "gzip"))).headers),
+			ending(send_call(find_path, broken, headers = arrays.of(("grpc-encoding", "gzip"))).headers),
 			#Some(("INTERNAL", "A message is not compressed as it says.")),
 		)
 	})
@@ -309,7 +319,7 @@ a_message_has_a_limit = () {
 	echoing = grpc.service(name, arrays.of(rpc.handle(echo, (input) { input })))
 	text = strings.repeat("over and ", 1000)
 	refused = rpc.#Unexpected(status = 429, message = "RESOURCE_EXHAUSTED: A message has more than 100 bytes, which is the limit.")
-	testing.each(arrays.of(#False(), #True()), (compresses) {
+	testing.each(arrays.of((compresses = #False()), (compresses = #True())), ((compresses)) {
 		http.fixed(grpc.handler(echoing, limit = 100), () {
 			testing.equal(testing.raises(() { rpc.call(echo, text) <- (grpc.client("http://library", name, compresses = compresses)) }), refused)
 		})
@@ -328,30 +338,32 @@ a_method_takes_one_message = () {
 			(bytes.take(numbered(7), 3), "INTERNAL", "The body ends within a message."),
 			(bytes.from_array(arrays.of(2, 0, 0, 0, 0)), "INTERNAL", "A message begins with 2, which has no meaning."),
 		)
-		testing.each(rows, ((body, code, message)) { testing.equal(ending(asked(find_path, body).headers), #Some((code, message))) })
+		testing.each(rows, ((body, code, message)) { testing.equal(ending(send_call(find_path, body).headers), #Some((code, message))) })
 	})
 }
 
 a_call_ends_when_its_time_is_over = () {
 	http.fixed(grpc.handler(library), () {
-		within = (limit : String) { ending(asked(find_path, numbered(4), headers = arrays.of(("grpc-timeout", limit))).headers) }
+		ending_within = (limit : String) {
+			ending(send_call(find_path, numbered(4), headers = arrays.of(("grpc-timeout", limit))).headers)
+		}
 		over = #Some(("DEADLINE_EXCEEDED", "The time for the call is over."))
-		testing.each(arrays.of("0S", "59S", "59000m", "100u", "7n"), (limit) { testing.equal(within(limit), over) })
+		testing.each(arrays.of("0S", "59S", "59000m", "100u", "7n"), (limit) { testing.equal(ending_within(limit), over) })
 		// The status of an answer comes after it.
-		testing.each(arrays.of("61S", "2M", "1H"), (limit) { testing.equal(within(limit), #None()) })
+		testing.each(arrays.of("61S", "2M", "1H"), (limit) { testing.equal(ending_within(limit), #None()) })
 		testing.each(arrays.of("", "S", "1", "1s", "-1S", "123456789S"), (limit) {
-			testing.equal(within(limit), #Some(("INVALID_ARGUMENT", "'" <> limit <> "' is not a time.")))
+			testing.equal(ending_within(limit), #Some(("INVALID_ARGUMENT", "'" <> limit <> "' is not a time.")))
 		})
 	})
 }
 
 what_is_no_call_is_refused = () {
 	http.fixed(grpc.handler(library), () {
-		testing.equal(asked(find_path, numbered(7), "application/json").status, 415)
-		testing.equal(asked(find_path, numbered(7), "application/grpc+json").status, 415)
-		testing.equal(asked(find_path, bytes.empty(), method = "GET").status, 405)
+		testing.equal(send_call(find_path, numbered(7), media_type = "application/json").status, 415)
+		testing.equal(send_call(find_path, numbered(7), media_type = "application/grpc+json").status, 415)
+		testing.equal(send_call(find_path, bytes.empty(), method = "GET").status, 405)
 		testing.equal(
-			ending(asked("/test.v1.Library/LendBook", numbered(7)).headers),
+			ending(send_call("/test.v1.Library/LendBook", numbered(7)).headers),
 			#Some(("UNIMPLEMENTED", "There is no method '/test.v1.Library/LendBook'.")),
 		)
 	})
@@ -363,27 +375,30 @@ a_browser_gets_the_status_in_the_body = () {
 	http.fixed(grpc.handler(library), () {
 		answer = arrays.of(0, 0, 0, 0, 8, 8, 7, 18, 4, 69, 109, 109, 97)
 		last = arrays.append(arrays.of(128, 0, 0, 0, 16), bytes.to_array(encoding.to_utf8("grpc-status: 0\r\n")))
-		plain = asked(find_path, numbered(7), "application/grpc-web+proto")
+		plain = send_call(find_path, numbered(7), media_type = "application/grpc-web+proto")
 		testing.equal(bytes.to_array(plain.body), arrays.append(answer, last))
 		testing.equal(plain.trailers, arrays.of())
 		sent = encoding.to_utf8(encoding.to_base64(numbered(7)))
-		text = asked(find_path, sent, "application/grpc-web-text")
+		text = send_call(find_path, sent, media_type = "application/grpc-web-text")
 		// Each part has its own end.
 		testing.equal(
 			encoding.from_utf8(text.body),
 			#Some(encoding.to_base64(bytes.from_array(answer)) <> encoding.to_base64(bytes.from_array(last))),
 		)
 		testing.equal(
-			ending(asked(find_path, encoding.to_utf8("no text"), "application/grpc-web-text").headers),
+			ending(send_call(find_path, encoding.to_utf8("no text"), media_type = "application/grpc-web-text").headers),
 			#Some(("INTERNAL", "The body is no Base64.")),
 		)
-		testing.equal(ending(asked(find_path, numbered(2), "application/grpc-web").headers), #Some(("NOT_FOUND", "#NoSuchBook(id = 2)")))
+		testing.equal(
+			ending(send_call(find_path, numbered(2), media_type = "application/grpc-web").headers),
+			#Some(("NOT_FOUND", "#NoSuchBook(id = 2)")),
+		)
 	})
 }
 
 calls_share_a_server = () {
 	calls = grpc.handler(library)
-	both = (request : http.#Request) { grpc.is_call(request) |> (#True()) { calls(request) } & (#False()) { http.text("a page") } }
+	both = (request : http.#Request) { @if(grpc.is_call(request), calls(request), http.text("a page")) }
 	http.fixed(both, () {
 		testing.equal(http.body_text(http.get("http://library/")), "a page")
 		testing.equal(rpc.call(find_book, (id = 7)) <- (grpc.client("http://library", name)), #Book(id = 7, title = "Emma"))
@@ -396,13 +411,16 @@ a_server_says_what_it_offers = () {
 		listing = bytes.from_array(arrays.of(58, 1, 42))
 		symbol = "test.v1.Library.FindBook"
 		finding = bytes.concat(arrays.of(bytes.from_array(arrays.of(34, strings.length(symbol))), encoding.to_utf8(symbol)))
-		questions = bytes.concat(arrays.of(frames.framed(listing, #False()), frames.framed(finding, #False())))
+		questions = bytes.concat(arrays.of(
+			frames.from_message(listing, is_compressed = #False()),
+			frames.from_message(finding, is_compressed = #False()),
+		))
 		testing.each(arrays.of("v1", "v1alpha"), (version) {
-			found = asked("/grpc.reflection." <> version <> ".ServerReflection/ServerReflectionInfo", questions)
+			found = send_call("/grpc.reflection." <> version <> ".ServerReflection/ServerReflectionInfo", questions)
 			testing.equal(ending(found.trailers), #Some(("OK", "")))
 			text = encoding.from_utf8_lossy(found.body)
 			testing.each(arrays.of(name, "grpc.reflection.v1.ServerReflection", "FindBookRequest", "NoSuchBook"), (word) {
-				testing.check(strings.contains(text, word), "The answer does not have it.")
+				testing.contains(text, word)
 			})
 		})
 	})
@@ -464,6 +482,6 @@ an_answer_has_to_be_one_of_the_protocol = () {
 		found = testing.real(() {
 			http.live(() { testing.raises(() { rpc.call(find_book, (id = 7)) <- (grpc.client("http://127.0.0.1:1", name)) }) })
 		})
-		found |> (_ : rpc.#Unreachable) { () } & (other) { testing.fail("Expected another failure than " <> show(other) <> ".") }
+		found |> (_ : rpc.#Unreachable) { () } & (other) { testing.fail("Expected '#Unreachable', but got " <> show(other) <> ".") }
 	})
 }

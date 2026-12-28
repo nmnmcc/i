@@ -7,7 +7,7 @@
 	std/concurrency/queues,
 	std/concurrency/states,
 	std/concurrency/tasks,
-	(bound, if, show) = std/core,
+	(bound, if, not, show) = std/core,
 	(Json) = std/data/json,
 	std/data/schemas,
 	std/data/strings,
@@ -39,6 +39,7 @@
 	changes_happen_in_their_order,
 	a_document_has_a_size,
 	a_response_has_a_status,
+	a_refused_method_says_which_are_allowed,
 	a_subscription_is_a_stream_of_events,
 	a_socket_follows_its_protocol,
 	a_socket_carries_several_requests,
@@ -62,8 +63,8 @@ a_websocket_carries_every_call = () {
 	})
 }
 
-// A browser cannot set the headers of a WebSocket, so it sends the token in the message with which it begins.
 graphql_carries_who_calls = () {
+	// A browser cannot set the headers of a WebSocket, so it sends the token in the message with which it begins.
 	protocols.verify_callers((handlers, token, body) {
 		http.fixed(graphql.handler(handlers), () <- (client : http.#Http) { body(graphql.client(address)) <- (http.authorized(client, token)) })
 	})
@@ -94,11 +95,10 @@ values_are_read_as_they_are_written = () {
 		("\"\"\"\n\t\tfirst\n\n\t\t\tsecond \\\"\"\"\n\t\"\"\"", "\"first\\n\\n\\tsecond \\\"\\\"\\\"\""),
 	)
 	testing.each(rows, ((written, meant)) {
-		documents.parse("{ field(value: " <> written <> ") }").operations
-		|> arrays.at(0)
-		|> (operation) { arrays.at(operation.selections, 0) }
+		document = documents.parse("{ field(value: " <> written <> ") }")
+		arrays.at(arrays.at(document.operations, 0).selections, 0)
 		|> (documents.#Field(arguments, ..)) { testing.equal(documents.value_text(arrays.at(arguments, 0).value), meant) }
-		 & (_) { testing.fail("It is no field.") }
+		 & (other) { testing.fail("Expected a field, but got " <> show(other) <> ".") }
 	})
 }
 
@@ -121,7 +121,7 @@ what_is_no_document_says_where = () {
 	)
 	testing.each(rows, ((source, message, line, column)) {
 		found = testing.raises(() { documents.parse(source) })
-		testing.equal((found.message, documents.place_in(source, found.at)), (message, (line, column)))
+		testing.equal((found.message, documents.place_in(source, found.at)), (message, (line = line, column = column)))
 	})
 }
 
@@ -195,7 +195,7 @@ find = (id : Int) {
 
 nested = (levels : Int) -> #Shelf { #Shelf(name = show(levels), shelves = @if(levels == 1, arrays.of(), arrays.of(nested(levels - 1)))) }
 
-// 'note' hears what is done.
+// handlers_with returns the handlers of the library. 'note' hears what is done.
 handlers_with = (note : (String) -> ()) {
 	arrays.of(
 		rpc.handle(find_book, (input) { find(input.id) }),
@@ -243,9 +243,9 @@ asked = (query : String, variables : Json = json.object(), headers : Array[(Stri
 	)
 }
 
-// The status and the body with which a handler answers.
+// answer_of returns the status and the body with which a handler answers.
 answer_of = [N](handler : http.Handler[(..N)], query : String, variables : Json = json.object()) {
-	response = catch(() { handler(asked(query, variables)) }) |> (#Ok(found)) { found } & (#Error(other)) { other }
+	response = catch(() { handler(asked(query, variables)) }) |> (#Ok(sent)) { sent } & (#Error(raised)) { raised }
 	(response.status, http.body_text(response))
 }
 
@@ -282,20 +282,25 @@ a_type_needs_a_name_of_its_own = () {
 			rpc.handle(find_book, (input) { find(input.id) }),
 			rpc.handle(rpc.query("other", schemas.nothing, other), (_) { (pages = 1) }),
 		)
-		testing.equal(
-			testing.panics(() { graphql.document(procedures) }),
-			"graphql: two types have the name 'Book'. Give one of them another name with 'schemas.named'.",
-		)
+		twice = "two types have the name 'Book'. Give one of them another name with 'schemas.named'."
+		testing.equal(testing.panics(() { graphql.document(procedures) }), "graphql.document: " <> twice)
+		testing.equal(testing.panics(() { graphql.handler(procedures) }), "graphql.handler: " <> twice)
+		both = @schemas.of((first = book, second = other))
+		pair = rpc.query("pair", schemas.nothing, both)
+		http.fixed((_) { http.text("") }, () {
+			testing.equal(testing.panics(() { rpc.call(pair, ()) <- (graphql.client(address)) }), "graphql.client: " <> twice)
+		})
 	})
 	testing.step("a link to data without a name", () {
 		testing.equal(
 			testing.panics(() { graphql.link(@schemas.of((id = schemas.int)), "author", schemas.nothing, author, (_, _) { arrays.of() }) }),
-			"graphql: the link 'author' belongs to data without a name. Give it one with 'schemas.named'.",
+			"graphql.link: the link 'author' belongs to data without a name. Give it one with 'schemas.named'.",
 		)
 	})
 	testing.step("a name that GraphQL cannot write", () {
-		procedures = arrays.of(rpc.handle(rpc.query("say", schemas.nothing, schemas.renamed(@schemas.of((unique = schemas.int)), (_) { "€" })), (_) { (unique = 1) }))
-		testing.check(strings.contains(testing.panics(() { graphql.document(procedures) }), "GraphQL cannot write"), "It is accepted.")
+		euro = schemas.renamed(@schemas.of((unique = schemas.int)), (_) { "€" })
+		procedures = arrays.of(rpc.handle(rpc.query("say", schemas.nothing, euro), (_) { (unique = 1) }))
+		testing.contains(testing.panics(() { graphql.document(procedures) }), "GraphQL cannot write")
 	})
 }
 
@@ -361,22 +366,12 @@ an_error_leaves_the_rest = () {
 	)
 }
 
-// Runs 'body' with a handler, and returns what the library was heard to do meanwhile.
+// heard runs 'body' with a handler, and returns what the library was heard to do meanwhile.
 heard = [N](body : (http.Handler[()]) <- (..N) -> ()) -> Array[String] {
 	notes = queues.unbounded[String]()
 	body(bound(graphql.handler(handlers_with(notes.offer), links_with(notes.offer))))
 	notes.close()
-	coroutines.collect((yield : (String) -> ()) {
-		rest = () -> () {
-			notes.take()
-			|> (#Some(note)) {
-				yield(note)
-				rest()
-			}
-			 & (#None()) { () }
-		}
-		rest()
-	})
+	queues.drain(notes)
 }
 
 a_link_is_asked_once_for_each_place = () {
@@ -393,7 +388,16 @@ a_link_is_asked_once_for_each_place = () {
 		handler = graphql.handler(handlers_with(quiet), arrays.of(short))
 		testing.equal(
 			testing.panics(() { answer_of(handler, "{ listBooks { author { id } } }") }),
-			"graphql: the link 'author' of 'Book' has 1 answers for 3 values.",
+			"graphql.link: the link 'author' of 'Book' has 1 answers for 3 values.",
+		)
+	})
+	testing.step("it reads the data that it belongs to", () {
+		other = @schemas.of((pages = schemas.int)) |> schemas.named("Book")
+		misread = graphql.link(other, "author", schemas.nothing, author, (_, _) { arrays.of() })
+		handler = graphql.handler(handlers_with(quiet), arrays.of(misread))
+		testing.equal(
+			testing.panics(() { answer_of(handler, "{ listBooks { author { id } } }") }),
+			"graphql.link: the link 'author' cannot read a 'Book': $.pages: This member is required.",
 		)
 	})
 }
@@ -416,56 +420,65 @@ a_document_has_a_size = () {
 	)
 	testing.each(rows, ((query, message)) {
 		(status, body) = answer_of(small, query)
-		testing.equal((status, strings.contains(body, "\"message\":\"" <> message <> "\"")), (422, #True()))
+		testing.equal(status, 422)
+		testing.contains(body, "\"message\":\"" <> message <> "\"")
 	})
 	testing.step("a ring of many fragments is read quickly", () {
 		ring = strings.join(arrays.map(arrays.range(0, 1500), (n) { "fragment F" <> show(n) <> " on Query { ...F" <> show({ n + 1 } % 1500) <> " }" }), " ")
-		found = tasks.timeout(time.seconds(20), () { answer_of(library(), "{ ...F0 } " <> ring).0 })
-		testing.equal(found, #Some(422))
+		status = tasks.timeout(time.seconds(20), () { answer_of(library(), "{ ...F0 } " <> ring).0 })
+		testing.equal(status, #Some(422))
 	})
 }
 
 // ---- HTTP ----
 
+json_type = ("Content-Type", "application/json")
+new_client = ("Accept", "application/graphql-response+json")
+old_client = ("Accept", "application/json")
+figures_query = "{\"query\":\"{ figures { __typename } }\"}"
+
+post = (body : String, headers : Array[(String, String)]) { http.request("POST", address, body = body, headers = headers) }
+
+get = (query : String, headers : Array[(String, String)] = arrays.of()) { http.request("GET", address <> query, headers = headers) }
+
 a_response_has_a_status = () {
-	json_type = ("Content-Type", "application/json")
-	new = ("Accept", "application/graphql-response+json")
-	old = ("Accept", "application/json")
-	post = (body : String, headers : Array[(String, String)]) { http.request("POST", address, body = body, headers = headers) }
-	got = (query : String, headers : Array[(String, String)] = arrays.of()) { http.request("GET", address <> query, headers = headers) }
-	figures = "{\"query\":\"{ figures { __typename } }\"}"
 	rows : Array[(String, http.#Request, Int, String)] = arrays.of(
-		("whole", post(figures, arrays.of(json_type, new)), 200, "application/graphql-response+json"),
-		("whole, for an older client", post(figures, arrays.of(json_type, old)), 200, "application/json"),
-		("whole, for one that says nothing", post(figures, arrays.of(json_type)), 200, "application/json"),
-		("whole, for one that knows both", post(figures, arrays.of(json_type, ("Accept", "application/json;q=0.9, application/graphql-response+json"))), 200, "application/graphql-response+json"),
-		("in part", post("{\"query\":\"{ findBook(id: 9) { id } }\"}", arrays.of(json_type, old)), 294, "application/json"),
-		("no JSON", post("{", arrays.of(json_type, new)), 400, "application/graphql-response+json"),
-		("no document", post("{\"query\":\"{\"}", arrays.of(json_type, old)), 400, "application/graphql-response+json"),
-		("no query", post("{}", arrays.of(json_type, new)), 422, "application/graphql-response+json"),
-		("variables that are none", post("{\"query\":\"{ a }\",\"variables\":[]}", arrays.of(json_type, new)), 422, "application/graphql-response+json"),
-		("two operations", post("{\"query\":\"query A { figures { __typename } } query B { figures { __typename } }\"}", arrays.of(json_type, new)), 422, "application/graphql-response+json"),
-		("one of two operations", post("{\"query\":\"query A { figures { __typename } } query B { figures { __typename } }\",\"operationName\":\"B\"}", arrays.of(json_type, new)), 200, "application/graphql-response+json"),
-		("another type", post(figures, arrays.of(("Content-Type", "text/plain"), new)), 415, "application/graphql-response+json"),
-		("nothing that it takes", post(figures, arrays.of(json_type, ("Accept", "text/html"))), 406, "application/graphql-response+json"),
-		("a subscription at once", post("{\"query\":\"subscription { newBooks(count: 1) { id } }\"}", arrays.of(json_type, new)), 406, "application/graphql-response+json"),
-		("with GET", got("?query=%7B%20figures%20%7B%20__typename%20%7D%20%7D", arrays.of(new)), 200, "application/graphql-response+json"),
-		("with GET and variables", got("?query=query%20(%24id%3A%20Long!)%20%7B%20findBook(id%3A%20%24id)%20%7B%20id%20%7D%20%7D&variables=%7B%22id%22%3A1%7D"), 200, "application/json"),
-		("with GET and nothing", got(""), 422, "application/graphql-response+json"),
-		("a mutation with GET", got("?query=mutation%20%7B%20burnBook(value%3A%201)%20%7D", arrays.of(new)), 405, "application/graphql-response+json"),
-		("with PUT", http.request("PUT", address, body = figures, headers = arrays.of(json_type)), 405, "application/graphql-response+json"),
-		("another protocol over a WebSocket", got("", arrays.of(("Upgrade", "websocket"), ("Sec-WebSocket-Protocol", "graphql-ws"))), 400, "application/graphql-response+json"),
+		("whole", post(figures_query, arrays.of(json_type, new_client)), 200, "application/graphql-response+json"),
+		("whole, for an older client", post(figures_query, arrays.of(json_type, old_client)), 200, "application/json"),
+		("whole, for one that says nothing", post(figures_query, arrays.of(json_type)), 200, "application/json"),
+		("whole, for one that knows both", post(figures_query, arrays.of(json_type, ("Accept", "application/json;q=0.9, application/graphql-response+json"))), 200, "application/graphql-response+json"),
+		("in part", post("{\"query\":\"{ findBook(id: 9) { id } }\"}", arrays.of(json_type, old_client)), 294, "application/json"),
+		("no JSON", post("{", arrays.of(json_type, new_client)), 400, "application/graphql-response+json"),
+		("no document", post("{\"query\":\"{\"}", arrays.of(json_type, old_client)), 400, "application/graphql-response+json"),
+		("no query", post("{}", arrays.of(json_type, new_client)), 422, "application/graphql-response+json"),
+		("variables that are none", post("{\"query\":\"{ a }\",\"variables\":[]}", arrays.of(json_type, new_client)), 422, "application/graphql-response+json"),
+		("two operations", post("{\"query\":\"query A { figures { __typename } } query B { figures { __typename } }\"}", arrays.of(json_type, new_client)), 422, "application/graphql-response+json"),
+		("one of two operations", post("{\"query\":\"query A { figures { __typename } } query B { figures { __typename } }\",\"operationName\":\"B\"}", arrays.of(json_type, new_client)), 200, "application/graphql-response+json"),
+		("another type", post(figures_query, arrays.of(("Content-Type", "text/plain"), new_client)), 415, "application/graphql-response+json"),
+		("nothing that it takes", post(figures_query, arrays.of(json_type, ("Accept", "text/html"))), 406, "application/graphql-response+json"),
+		("a subscription at once", post("{\"query\":\"subscription { newBooks(count: 1) { id } }\"}", arrays.of(json_type, new_client)), 406, "application/graphql-response+json"),
+		("with GET", get("?query=%7B%20figures%20%7B%20__typename%20%7D%20%7D", arrays.of(new_client)), 200, "application/graphql-response+json"),
+		("with GET and variables", get("?query=query%20(%24id%3A%20Long!)%20%7B%20findBook(id%3A%20%24id)%20%7B%20id%20%7D%20%7D&variables=%7B%22id%22%3A1%7D"), 200, "application/json"),
+		("with GET and nothing", get(""), 422, "application/graphql-response+json"),
+		("another protocol over a WebSocket", get("", arrays.of(("Upgrade", "websocket"), ("Sec-WebSocket-Protocol", "graphql-ws"))), 400, "application/graphql-response+json"),
 	)
 	handler = library()
 	testing.each(rows, ((_, request, status, media_type)) {
 		response = handler(request)
 		testing.equal((response.status, http.media_type(response)), (status, media_type))
-		@if(
-			status == 405,
-			testing.equal(http.header(response, "Allow"), #Some(@if(request.method == "GET", "POST", "GET, POST"))),
-			(),
-		)
 	})
+}
+
+a_refused_method_says_which_are_allowed = () {
+	handler = library()
+	answers = (request : http.#Request) {
+		response = handler(request)
+		(response.status, http.media_type(response), http.header(response, "Allow"))
+	}
+	mutation = get("?query=mutation%20%7B%20burnBook(value%3A%201)%20%7D", arrays.of(new_client))
+	testing.equal(answers(mutation), (405, "application/graphql-response+json", #Some("POST")))
+	put = http.request("PUT", address, body = figures_query, headers = arrays.of(json_type))
+	testing.equal(answers(put), (405, "application/graphql-response+json", #Some("GET, POST")))
 }
 
 a_subscription_is_a_stream_of_events = () {
@@ -493,12 +506,12 @@ a_subscription_is_a_stream_of_events = () {
 
 // ---- WebSockets ----
 
-// What a server sends to a client that sends these messages, and why it closes the connection.
+// said returns what a server sends to a client that sends these messages, and why it closes the connection.
 said = (messages : Array[String]) {
 	http.fixed(library(), () {
 		http.connect(address, (socket) {
 			arrays.each(messages, socket.send)
-			found = coroutines.collect((yield : (String) -> ()) {
+			received = coroutines.collect((yield : (String) -> ()) {
 				rest = () -> () {
 					socket.receive()
 					|> (#Some(text : String)) {
@@ -509,7 +522,7 @@ said = (messages : Array[String]) {
 				}
 				rest()
 			})
-			(found, socket.closed())
+			(received, socket.closed())
 		}, headers = arrays.of(("Sec-WebSocket-Protocol", "graphql-transport-ws")))
 	})
 }
@@ -569,7 +582,8 @@ a_socket_carries_several_requests = () {
 			})
 			testing.step("a request that fails has an error", () {
 				socket.send(strings.replace(ask("b", 2), "wait", "what"))
-				testing.check(strings.starts_with(next(), "{\"id\":\"b\",\"type\":\"error\",\"payload\":[{"), "It is no error.")
+				error = "{\"id\":\"b\",\"type\":\"error\",\"payload\":[{"
+				testing.equal(strings.take(next(), strings.length(error)), error)
 			})
 			testing.step("too many requests at the same time", () {
 				socket.send(ask("b", 4))
@@ -593,8 +607,9 @@ a_socket_carries_several_requests = () {
 	})
 }
 
-// A handler that computes notices only at its end that nobody wants the answer. By then the id can be that of another.
 an_id_belongs_to_the_last_request = () {
+	// A handler that computes notices only at its end that nobody wants the answer. By then the id can be that of
+	// another.
 	compute = rpc.subscription("compute", schemas.nothing, schemas.int)
 	follow = rpc.subscription("follow", schemas.nothing, schemas.int)
 	begun_ones = queues.unbounded[String]()
@@ -625,11 +640,15 @@ an_id_belongs_to_the_last_request = () {
 				testing.equal(begun_ones.take(), #Some("follow"))
 				change(#False())
 				// The answers to these say that some time has passed.
-				arrays.each(arrays.range(0, 100), (_) {
+				answers = arrays.map(arrays.range(0, 100), (_) {
 					socket.send(ask("b", "{ __typename }"))
-					testing.equal(socket.receive(), #Some("{\"id\":\"b\",\"type\":\"next\",\"payload\":{\"data\":{\"__typename\":\"Query\"}}}"))
-					testing.equal(socket.receive(), #Some("{\"id\":\"b\",\"type\":\"complete\"}"))
+					(socket.receive(), socket.receive())
 				})
+				answered = (
+					#Some("{\"id\":\"b\",\"type\":\"next\",\"payload\":{\"data\":{\"__typename\":\"Query\"}}}"),
+					#Some("{\"id\":\"b\",\"type\":\"complete\"}"),
+				)
+				testing.equal(answers, arrays.init(100, (_) { answered }))
 				socket.send(ask("a", "{ __typename }"))
 				testing.equal(socket.receive(), #None())
 				testing.equal(socket.closed(), #Some((4409, "Subscriber for a already exists")))
@@ -638,9 +657,9 @@ an_id_belongs_to_the_last_request = () {
 	})
 }
 
-// A client can use the id of a request at once that it has cancelled. What it receives of the old one comes before anything
-// of the new one.
 messages_of_a_cancelled_request_do_not_follow = () {
+	// A client can use the id of a request at once that it has cancelled. What it receives of the old one comes before
+	// anything of the new one.
 	numbers = rpc.subscription("numbers", schemas.int, schemas.int)
 	handler = rpc.publish(numbers, (sign, publish) {
 		go_on = (number : Int) -> () {
@@ -655,7 +674,7 @@ messages_of_a_cancelled_request_do_not_follow = () {
 	http.fixed(graphql.handler(arrays.of(handler)), () {
 		http.connect(address, (socket) {
 			is_of = (sign : Int) -> Bool {
-				text = socket.receive() |> (#Some(text : String)) { text } & (_) { panic("The connection has ended.") }
+				text = socket.receive() |> (#Some(text : String)) { text } & (_) { panic("graphql_test.is_of: the connection has ended.") }
 				strings.contains(text, "\"numbers\":-") == { sign < 0 }
 			}
 			// Reads until the first message of a request.
@@ -663,14 +682,16 @@ messages_of_a_cancelled_request_do_not_follow = () {
 			socket.send(begin)
 			testing.equal(socket.receive(), #Some(begun))
 			socket.send(ask(1))
-			arrays.each(arrays.range(0, 300), (round) {
+			// How many messages of each request before came after the first message of the next one.
+			late = arrays.map(arrays.range(0, 300), (round) {
 				sign = @if(round % 2 == 0, -1, 1)
 				reach(-sign)
 				socket.send("{\"id\":\"a\",\"type\":\"complete\"}")
 				socket.send(ask(sign))
 				reach(sign)
-				arrays.each(arrays.range(0, 20), (_) { testing.check(is_of(sign), "A message of the request before came late.") })
+				arrays.count(arrays.range(0, 20), (_) { not(is_of(sign)) })
 			})
+			testing.equal(arrays.sum(late), 0)
 		}, headers = arrays.of(("Sec-WebSocket-Protocol", "graphql-transport-ws")))
 	})
 }
@@ -707,17 +728,17 @@ a_client_can_ask_others = () {
 
 an_answer_can_be_none = () {
 	call = (response : http.#Response) { http.fixed((_) { response }, () { rpc.call(figures, ()) <- (graphql.client(address)) }) }
-	rows : Array[(http.#Response, String)] = arrays.of(
-		(http.text("busy", status = 503), "#Unexpected(message = \"busy\", status = 503)"),
-		(http.text("{}"), "#Unexpected(message = \"The answer is not one of GraphQL.\", status = 200)"),
-		(http.text("{\"errors\":[{\"message\":\"No.\"},{\"message\":\"Never.\"}]}", status = 422), "#Unexpected(message = \"No. Never.\", status = 422)"),
+	rows = arrays.of(
+		(http.text("busy", status = 503), rpc.#Unexpected(status = 503, message = "busy")),
+		(http.text("{}"), rpc.#Unexpected(status = 200, message = "The answer is not one of GraphQL.")),
+		(http.text("{\"errors\":[{\"message\":\"No.\"},{\"message\":\"Never.\"}]}", status = 422), rpc.#Unexpected(status = 422, message = "No. Never.")),
 	)
-	testing.each(rows, ((response, error)) { testing.equal(show(testing.raises(() { call(response) })), error) })
+	testing.each(rows, ((response, error)) { testing.equal(testing.raises(() { call(response) }), error) })
 	testing.step("a stream that ends too early", () {
 		stream = (_ : http.#Request) { http.events((send) { send(http.event("{\"data\":{\"newBooks\":{\"id\":1,\"title\":\"A\",\"authorId\":1,\"publishedAt\":null,\"size\":\"small\"}}}", name = "next")) }) }
-		found = testing.raises(() {
+		raised = testing.raises(() {
 			http.fixed(stream, () { rpc.subscribe(new_books, (count = 1), (_) { () }) <- (graphql.client(address)) })
 		})
-		testing.equal(found, rpc.#Unreachable(message = "The connection was lost before the end of 'new_books'."))
+		testing.equal(raised, rpc.#Unreachable(message = "The connection was lost before the end of 'new_books'."))
 	})
 }

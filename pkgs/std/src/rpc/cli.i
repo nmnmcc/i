@@ -21,107 +21,110 @@
 // is given without a name, in the order of the members. '--' ends the options.
 //
 // The program prints what the procedure returns, or each item of a subscription, as JSON, and a string as it is. The
-// status is 0, 1 if the procedure raises one of its errors, and 2 if the arguments are wrong, as for the commands of Go.
-// An error that has a member 'message', a string for a person to read, is printed as that message alone.
+// status is 0, 1 if the procedure raises one of its errors, and 2 if the arguments are wrong, as for the commands of
+// Go. An error that has a member 'message', a string for a person to read, is printed as that message alone.
 // '--help' explains a command, and '--completions bash', 'zsh', or 'fish' writes what the shell needs to complete it.
 
 (
 	std/collections/arrays,
-	maps = (#Map) = std/collections/maps,
+	(#Cons, #Nil, List) = std/collections/lists,
+	(#Map) = std/collections/maps,
 	(if, not) = std/core,
-	json = (Json) = std/data/json,
+	(Json) = std/data/json,
+	std/data/math,
 	std/data/schemas,
 	std/data/strings,
-	(catch) = std/failures,
-	options = (#None, #Some, Option) = std/options,
-	(#Error, #Ok, Result) = std/results,
-	rpc = (#About, #Failed, #Handler) = std/rpc,
+	(catch, raise) = std/failures,
+	(#None, #Some, Option) = std/options,
+	(#Error, #Ok) = std/results,
+	std/rpc,
 	(#Console) = std/system/console,
 	(#Process) = std/system/process,
 )
 
 (
-	run,
-	commands,
 	positional,
 	short,
+	run,
+	commands,
 )
 
-// A schema whose value is given by its place on the command line, without a name, in the order of the members of the
-// input.
+// positional returns a schema whose value is given by its place on the command line, without a name, in the order of
+// the members of the input.
 positional = [A](schema : schemas.#Schema[A]) -> schemas.#Schema[A] { schemas.keyword(schema, "x-positional", #True()) }
 
-// A schema whose value can also be given after a name of one letter, as in '-v' or '-n 3'.
+// short returns a schema whose value can also be given after a name of one letter, as in '-v' or '-n 3'. It panics if
+// 'letter' is not one letter.
 short = [A](schema : schemas.#Schema[A], letter : String) -> schemas.#Schema[A] {
-	strings.length(letter) == 1
-	|> (#True()) { schemas.keyword(schema, "x-short", letter) }
-	 & (#False()) { panic("cli.short: '" <> letter <> "' is not one letter.") }
+	@if(
+		strings.length(letter) == 1,
+		schemas.keyword(schema, "x-short", letter),
+		panic("cli.short: '" <> letter <> "' is not one letter."),
+	)
 }
 
-// Runs the procedure of 'handler' with the arguments of the program, and returns the status to end with.
-run = [N](handler : #Handler[(..N)]) <- (_ : #Console, process : #Process) -> Int {
+// run makes a program of the one procedure of 'handler': it runs it with the arguments of the program, and returns the
+// status to end with.
+run = [N](handler : rpc.#Handler[(..N)]) <- (_ : #Console, process : #Process) -> Int {
 	arguments = process.arguments()
 	name = handler.about.name
 	script_of(name, arrays.of((arrays.of[String](), handler.about)), arguments)
-	|> (#Some(status)) { status() }
+	|> (#Some(write_script)) { write_script() }
 	 & (#None()) { execute(handler, name, arguments) }
 }
 
-// Runs the command that the arguments of the program name with the rest of them, and returns the status to end with.
-// 'name' and 'summary' are those of the program.
-commands = [N](name : String, summary : String, handlers : Array[#Handler[(..N)]]) <- (
+// commands makes a program with a command for each procedure: it runs the command that the arguments of the program
+// name with the rest of them, and returns the status to end with. 'name' and 'summary' are those of the program.
+commands = [N](name : String, summary : String, handlers : Array[rpc.#Handler[(..N)]]) <- (
 	_       : #Console,
 	process : #Process,
 ) -> Int {
 	_ = rpc.by_name(handlers)
-	known = arrays.map(handlers, (handler : #Handler[(..N)]) -> (Array[String], #Handler[(..N)]) {
+	known = arrays.map(handlers, (handler : rpc.#Handler[(..N)]) -> (Array[String], rpc.#Handler[(..N)]) {
 		(strings.split(handler.about.name, "."), handler)
 	})
 	arguments = process.arguments()
-	described = arrays.map(known, ((path : Array[String], handler : #Handler[(..N)])) -> (Array[String], #About) {
-		(path, handler.about)
-	})
+	described = arrays.map(known, ((path, handler)) { (path, handler.about) })
 	script_of(name, described, arguments)
-	|> (#Some(status)) { status() }
+	|> (#Some(write_script)) { write_script() }
 	 & (#None()) {
-		words = arrays.take_while(arguments, (argument : String) { not(strings.starts_with(argument, "-")) })
+		words = arrays.take_while(arguments, (argument) { not(strings.starts_with(argument, "-")) })
 		// The command whose name the arguments begin with, and the longest of them if there are several.
-		found = arrays.fold(known, #None(), (
-			best : Option[(Array[String], #Handler[(..N)])],
-			(path : Array[String], handler : #Handler[(..N)]),
-		) -> Option[(Array[String], #Handler[(..N)])] {
+		chosen = arrays.fold(known, #None(), (
+			best : Option[(Array[String], rpc.#Handler[(..N)])],
+			(path : Array[String], handler : rpc.#Handler[(..N)]),
+		) -> Option[(Array[String], rpc.#Handler[(..N)])] {
 			longer = best |> (#Some((other, _))) { arrays.length(path) > arrays.length(other) } & (#None()) { #True() }
 			@if(is_prefix(path, words) && longer, #Some((path, handler)), best)
 		})
-		found
+		chosen
 		|> (#Some((path, handler))) {
 			execute(handler, name <> " " <> strings.join(path, " "), arrays.skip(arguments, arrays.length(path)))
 		}
-		 & (#None()) { group(name, summary, described, words, arguments) }
+		 & (#None()) { explain_group(name, summary, described, words, arguments) }
 	 }
 }
 
-// What follows a group of commands, or nothing: the commands under it, and their summaries.
-group = (
+// explain_group answers what follows a group of commands, or nothing: the commands under the group, and their
+// summaries. It returns the status to end with.
+explain_group = (
 	name      : String,
 	summary   : String,
-	described : Array[(Array[String], #About)],
+	described : Array[(Array[String], rpc.#About)],
 	words     : Array[String],
 	arguments : Array[String],
 ) <- (console : #Console) -> Int {
-	under = arrays.filter(described, ((path : Array[String], _ : #About)) { is_prefix(words, path) })
+	under = arrays.filter(described, ((path, _)) { is_prefix(words, path) })
 	program = strings.join(arrays.append(arrays.of(name), words), " ")
-	arrays.is_empty(under)
-	|> (#True()) {
+	@if(arrays.is_empty(under), {
 		// Up to the first word that leads nowhere.
-		known = arrays.take_while(arrays.range(1, arrays.length(words) + 1), (length : Int) {
-			arrays.exists(described, ((path : Array[String], _ : #About)) { is_prefix(arrays.take(words, length), path) })
+		known = arrays.take_while(arrays.range(1, arrays.length(words) + 1), (length) {
+			arrays.exists(described, ((path, _)) { is_prefix(arrays.take(words, length), path) })
 		})
 		unknown = strings.join(arrays.take(words, arrays.length(known) + 1), " ")
-		wrong(name, "Usage: " <> name <> " <command>", "Unknown command '" <> unknown <> "'.")
-	}
-	 & (#False()) {
-		rows = arrays.map(under, ((path : Array[String], about : #About)) -> (String, String) {
+		reject(name, "Usage: " <> name <> " <command>", "Unknown command '" <> unknown <> "'.")
+	}, {
+		rows = arrays.map(under, ((path, about)) {
 			(strings.join(arrays.skip(path, arrays.length(words)), " "), about.summary)
 		})
 		text = sections(arrays.of(
@@ -130,26 +133,25 @@ group = (
 			"Commands:\n" <> table(rows),
 			"Run '" <> program <> " <command> --help' for the options of a command.",
 		))
-		asks = arrays.contains(arguments, "--help") || arrays.contains(arguments, "-h")
-		asks
-		|> (#True()) {
+		asks_for_help = arrays.contains(arguments, "--help") || arrays.contains(arguments, "-h")
+		@if(asks_for_help, {
 			console.write(text)
 			0
-		}
-		 & (#False()) {
+		}, {
 			console.write_error(text)
 			2
-		 }
-	 }
+		})
+	})
 }
 
-is_prefix = (start : Array[String], of : Array[String]) -> Bool {
-	arrays.length(start) <= arrays.length(of) && arrays.take(of, arrays.length(start)) == start
+// is_prefix reports whether 'words' begins with the words of 'prefix'.
+is_prefix = (prefix : Array[String], words : Array[String]) -> Bool {
+	arrays.length(prefix) <= arrays.length(words) && arrays.take(words, arrays.length(prefix)) == prefix
 }
 
 // ---- One command ----
 
-// What the command line knows of a member of the input.
+// A #Parameter is what the command line knows of a member of the input.
 #Parameter = (
 	// The names of the members that lead to it. The input of a procedure that is not a record has none.
 	path = Array[String],
@@ -168,46 +170,58 @@ is_prefix = (start : Array[String], of : Array[String]) -> Bool {
 	needed = Bool,
 )
 
-// The parameters of an input. One that is not a record is the only argument.
+// parameters_of returns the parameters of an input. One that is not a record is the only argument.
 parameters_of = (input : schemas.Shape) -> Array[#Parameter] {
 	schemas.members(input)
-	|> (#Some(members)) { of_members(members, arrays.of(), #False()) }
-	 & (#None()) { arrays.of(#Parameter(..parameter(arrays.of(), input, #False()), name = "value", positional = #True())) }
+	|> (#Some(members)) { from_members(members, arrays.of(), is_inside_optional = #False()) }
+	 & (#None()) {
+		only = parameter_of(arrays.of(), input, is_inside_optional = #False())
+		arrays.of(#Parameter(..only, name = "value", positional = #True()))
+	 }
 }
 
-of_members = (members : Array[(String, schemas.Shape)], prefix : Array[String], inside_optional : Bool) -> Array[#Parameter] {
+// from_members returns the parameters of the members of a record. A record inside adds the parameters of its own
+// members, and 'prefix' is the names that lead to the record.
+from_members = (
+	members            : Array[(String, schemas.Shape)],
+	prefix             : Array[String],
+	is_inside_optional : Bool,
+) -> Array[#Parameter] {
 	arrays.flat_map(members, ((name : String, shape : schemas.Shape)) -> Array[#Parameter] {
 		path = arrays.append(prefix, arrays.of(name))
-		found = unwrap(shape)
-		found.shape
+		unwrapped = unwrap(shape)
+		unwrapped.shape
 		|> (schemas.#Object(inner)) {
-			of_members(inner, path, inside_optional || found.optional || options.is_some(found.default))
+			is_omissible = is_inside_optional || unwrapped.optional || options.is_some(unwrapped.default)
+			from_members(inner, path, is_inside_optional = is_omissible)
 		}
-		 & (_) { arrays.of(parameter(path, shape, inside_optional)) }
+		 & (_) { arrays.of(parameter_of(path, shape, is_inside_optional = is_inside_optional)) }
 	})
 }
 
-parameter = (path : Array[String], shape : schemas.Shape, optional : Bool) -> #Parameter {
-	found = unwrap(shape)
-	(one, takes) = found.shape
+// parameter_of returns the parameter of the member that 'path' leads to. 'is_inside_optional' says that the member is
+// in a record that can be left out, so that the member can be as well.
+parameter_of = (path : Array[String], shape : schemas.Shape, is_inside_optional : Bool) -> #Parameter {
+	unwrapped = unwrap(shape)
+	(value_shape, takes) = unwrapped.shape
 		|> (schemas.#Sequence(element)) { (unwrap(element).shape, "many") }
-		 & (schemas.#Boolean()) { (found.shape, "flag") }
-		 & (_) { (found.shape, "value") }
+		 & (schemas.#Boolean()) { (unwrapped.shape, "flag") }
+		 & (_) { (unwrapped.shape, "value") }
 	#Parameter(
 		path        = path,
-		name        = strings.join(arrays.map(path, (part : String) { strings.replace(part, "_", "-") }), "-"),
-		letter      = found.letter,
+		name        = strings.join(arrays.map(path, (part) { strings.replace(part, "_", "-") }), "-"),
+		letter      = unwrapped.letter,
 		takes       = takes,
-		positional  = found.positional,
-		shape       = one,
-		description = found.description,
-		default     = found.default,
-		required    = not(optional || found.optional || options.is_some(found.default)),
-		needed      = found.needed,
+		positional  = unwrapped.positional,
+		shape       = value_shape,
+		description = unwrapped.description,
+		default     = unwrapped.default,
+		required    = not(is_inside_optional || unwrapped.optional || options.is_some(unwrapped.default)),
+		needed      = unwrapped.needed,
 	)
 }
 
-// A shape without what is noted on it, with the notes that the command line reads.
+// An #Unwrapped is a shape without what is noted on it, with the notes that the command line reads.
 #Unwrapped = (
 	shape       = schemas.Shape,
 	description = String,
@@ -218,21 +232,21 @@ parameter = (path : Array[String], shape : schemas.Shape, optional : Bool) -> #P
 	needed      = Bool,
 )
 
-unwrap = (shape : schemas.Shape) -> #Unwrapped {
-	shape
-	|> (schemas.#Noted(inner, note)) {
-		found = unwrap(inner)
+// unwrap returns a shape without what is noted on it, and the notes that the command line reads.
+unwrap : (schemas.Shape) -> #Unwrapped =
+	  (schemas.#Noted(inner, note)) {
+		unwrapped = unwrap(inner)
 		note
-		|> (schemas.#Description(text)) { #Unwrapped(..found, description = text) }
-		 & (schemas.#Default(value)) { #Unwrapped(..found, default = #Some(value)) }
-		 & (schemas.#Keyword("x-short", letter : String)) { #Unwrapped(..found, letter = #Some(letter)) }
-		 & (schemas.#Keyword("x-positional", _)) { #Unwrapped(..found, positional = #True()) }
-		 & (schemas.#MinItems(count)) { #Unwrapped(..found, needed = found.needed || count > 0) }
-		 & (_) { found }
-	}
-	 & (schemas.#Nullable(inner)) { #Unwrapped(..unwrap(inner), optional = #True()) }
-	 & (schemas.#Named(_, _, inner)) { unwrap(inner) }
-	 & (_) {
+		|> (schemas.#Description(text)) { #Unwrapped(..unwrapped, description = text) }
+		 & (schemas.#Default(value)) { #Unwrapped(..unwrapped, default = #Some(value)) }
+		 & (schemas.#Keyword("x-short", letter : String)) { #Unwrapped(..unwrapped, letter = #Some(letter)) }
+		 & (schemas.#Keyword("x-positional", _)) { #Unwrapped(..unwrapped, positional = #True()) }
+		 & (schemas.#MinItems(count)) { #Unwrapped(..unwrapped, needed = unwrapped.needed || count > 0) }
+		 & (_) { unwrapped }
+	  }
+	& (schemas.#Nullable(inner)) { #Unwrapped(..unwrap(inner), optional = #True()) }
+	& (schemas.#Named(_, _, inner)) { unwrap(inner) }
+	& (shape) {
 		#Unwrapped(
 			shape       = shape,
 			description = "",
@@ -242,154 +256,175 @@ unwrap = (shape : schemas.Shape) -> #Unwrapped {
 			optional    = #False(),
 			needed      = #False(),
 		)
-	 }
-}
+	}
 
-// Runs one command with its arguments. 'program' is how it is called.
-execute = [N](handler : #Handler[(..N)], program : String, arguments : Array[String]) <- (console : #Console) -> Int {
+// execute runs one command with its arguments, and returns the status to end with. 'program' is how the command is
+// called.
+execute = [N](handler : rpc.#Handler[(..N)], program : String, arguments : Array[String]) <- (console : #Console) -> Int {
 	about = handler.about
 	parameters = parameters_of(about.input)
 	usage = usage_of(program, parameters)
-	read(parameters, arguments, 0, #Given(values = maps.empty(), loose = arrays.of()))
-	|> (#Help()) {
+	catch(() {
+		read(parameters, arguments, index = 0, #Given(values = maps.empty(), loose = #Nil()))
+		|> (#Help()) { #None() }
+		 & (collected : #Given) { #Some(input_of(about.input, parameters, place(parameters, collected))) }
+	})
+	|> (#Error(#InvalidArguments(message))) { reject(program, usage, message) }
+	 & (#Ok(#None())) {
 		console.write(help(about.summary, usage, parameters))
 		0
-	}
-	 & (#Wrong(message)) { wrong(program, usage, message) }
-	 & (collected : #Given) {
-		place(parameters, collected)
-		|> (#Error(message)) { wrong(program, usage, message) }
-		 & (#Ok(values)) {
-			catch(() { handler.accept(input_of(about.input, parameters, values)) })
-			|> (#Error(schemas.#Invalid(issues))) {
-				problems = arrays.map(issues, (issue : schemas.#Issue) { problem(parameters, issue) })
-				wrong(program, usage, strings.join(problems, "\nerror: "))
-			}
-			 & (#Ok(work)) { answer(about.output, work) }
-		 }
+	 }
+	 & (#Ok(#Some(input))) {
+		catch(() { handler.accept(input) })
+		|> (#Error(schemas.#Invalid(issues))) {
+			problems = arrays.map(issues, (issue) { problem(parameters, issue) })
+			reject(program, usage, strings.join(problems, "\nerror: "))
+		}
+		 & (#Ok(work)) { answer(about.output, work) }
 	 }
 }
 
-// Does the work of a procedure, and writes what it answers.
-answer = [N](output : schemas.Shape, work : ((Json) -> ()) <- (..N, #Fail[#Failed]) -> ()) <- (console : #Console) -> Int {
-	silent = schemas.members(output) |> (#Some(members)) { arrays.is_empty(members) } & (#None()) { #False() }
+// answer does the work of a procedure, writes what it answers, and returns the status to end with.
+answer = [N](output : schemas.Shape, work : ((Json) -> ()) <- (..N, #Fail[rpc.#Failed]) -> ()) <- (console : #Console) -> Int {
+	silent = schemas.is_nothing(output)
 	catch(() {
-		work((value : Json) {
-			@if(silent, (), console.write(written(value) <> "\n"))
-		})
+		work((value) { @if(silent, (), console.write(text_of(value) <> "\n")) })
 	})
 	|> (#Ok(_)) { 0 }
-	 & (#Error(#Failed(message = message, error = error, ..))) {
+	 & (#Error(rpc.#Failed(message = message, error = error, ..))) {
 		told = json.get(error, "message") |> (#Some(text : String)) { text } & (_) { message }
 		console.write_error("error: " <> told <> "\n")
 		1
 	 }
 }
 
-written = (value : Json) -> String { value |> (text : String) { text } & (other) { json.stringify(other) } }
+// text_of returns a value as the program prints it: a string as it is, and anything else as JSON.
+text_of : (Json) -> String = (text : String) { text } & (other) { json.stringify(other) }
 
-wrong = (program : String, usage : String, message : String) <- (console : #Console) -> Int {
+// reject writes what is wrong with the arguments, and how to get help, and returns the status to end with.
+reject = (program : String, usage : String, message : String) <- (console : #Console) -> Int {
 	console.write_error("error: " <> message <> "\n" <> usage <> "\nRun '" <> program <> " --help' for more.\n")
 	2
 }
 
 // ---- Reading arguments ----
 
-// The texts that the arguments give to each parameter, by its place among them, and those without a name.
-#Given = (values = #Map[Int, Array[String]], loose = Array[String])
+// #Given is the texts that the arguments give to each parameter, by its place among them, and those without a name.
+// Both lists have the last text first.
+#Given = (values = #Map[Int, List[String]], loose = List[String])
+
+// #Help says that the arguments ask for help.
 #Help = ()
-#Wrong = (String)
 
-read = (parameters : Array[#Parameter], arguments : Array[String], at : Int, collected : #Given) -> #Given | #Help | #Wrong {
-	at >= arrays.length(arguments)
-	|> (#True()) { collected }
-	 & (#False()) {
-		argument = arrays.at(arguments, at)
-		argument
-		|> ("--") { #Given(..collected, loose = arrays.concat(arrays.of(collected.loose, arrays.skip(arguments, at + 1)))) }
-		 & (_) {
-			strings.starts_with(argument, "-") && argument != "-" && not(is_number(argument))
-			|> (#True()) { option(parameters, arguments, at, argument, collected) }
-			 & (#False()) {
-				read(parameters, arguments, at + 1, #Given(..collected, loose = arrays.append(collected.loose, arrays.of(argument))))
-			 }
-		 }
-	 }
-}
+// #InvalidArguments says what is wrong with the arguments.
+#InvalidArguments = (message = String)
 
-// An argument that names an option.
-option = (
+// read collects what the arguments from 'index' on give to the parameters.
+read = (
 	parameters : Array[#Parameter],
 	arguments  : Array[String],
-	at         : Int,
+	index      : Int,
+	collected  : #Given,
+) <- (_ : #Fail[#InvalidArguments]) -> #Given | #Help {
+	@if(index >= arrays.length(arguments), collected, {
+		argument = arrays.at(arguments, index)
+		argument
+		|> ("--") {
+			rest = arrays.skip(arguments, index + 1)
+			#Given(..collected, loose = arrays.fold(rest, collected.loose, (loose, text) { #Cons(text, loose) }))
+		}
+		 & (_) {
+			is_option = strings.starts_with(argument, "-") && argument != "-" && not(is_number(argument))
+			@if(
+				is_option,
+				read_option(parameters, arguments, index, argument, collected),
+				read(parameters, arguments, index + 1, #Given(..collected, loose = #Cons(argument, collected.loose))),
+			)
+		 }
+	})
+}
+
+// read_option collects what the argument at 'index', which names an option, gives to its parameter, and reads on.
+read_option = (
+	parameters : Array[#Parameter],
+	arguments  : Array[String],
+	index      : Int,
 	argument   : String,
 	collected  : #Given,
-) -> #Given | #Help | #Wrong {
-	(written, attached) = strings.index_of(argument, "=")
+) <- (_ : #Fail[#InvalidArguments]) -> #Given | #Help {
+	(option, attached) = strings.index_of(argument, "=")
 		|> (#Some(equals)) { (strings.slice(argument, 0, equals), #Some(strings.skip(argument, equals + 1))) }
 		 & (#None()) { (argument, #None()) }
-	add = (index : Int, value : String) -> #Given {
-		values = arrays.append(maps.get_or(collected.values, index, arrays.of()), arrays.of(value))
-		#Given(..collected, values = maps.insert(collected.values, index, values))
+	add = (position : Int, value : String) -> #Given {
+		values = #Cons(value, maps.get_or(collected.values, position, #Nil()))
+		#Given(..collected, values = maps.insert(collected.values, position, values))
 	}
-	find(parameters, written)
+	find(parameters, option)
 	|> (#None()) {
-		written == "--help" || written == "-h"
-		|> (#True()) { #Help() }
-		 & (#False()) { #Wrong("Unknown option '" <> written <> "'.") }
+		@if(
+			option == "--help" || option == "-h",
+			#Help(),
+			raise(#InvalidArguments(message = "Unknown option '" <> option <> "'.")),
+		)
 	}
-	 & (#Some((index, found, negated))) {
-		(found.takes, attached)
-		|> (("flag", #None())) { read(parameters, arguments, at + 1, add(index, @if(negated, "false", "true"))) }
+	 & (#Some((position, parameter, negated))) {
+		(parameter.takes, attached)
+		|> (("flag", #None())) { read(parameters, arguments, index + 1, add(position, @if(negated, "false", "true"))) }
 		 & (("flag", #Some(value))) {
-			negated
-			|> (#True()) { #Wrong("Option '" <> written <> "' takes no value.") }
-			 & (#False()) { read(parameters, arguments, at + 1, add(index, value)) }
+			@if(
+				negated,
+				raise(#InvalidArguments(message = "Option '" <> option <> "' takes no value.")),
+				read(parameters, arguments, index + 1, add(position, value)),
+			)
 		 }
-		 & ((_, #Some(value))) { read(parameters, arguments, at + 1, add(index, value)) }
+		 & ((_, #Some(value))) { read(parameters, arguments, index + 1, add(position, value)) }
 		 & (_) {
-			at + 1 < arrays.length(arguments)
-			|> (#True()) { read(parameters, arguments, at + 2, add(index, arrays.at(arguments, at + 1))) }
-			 & (#False()) { #Wrong("Option '" <> written <> "' needs a value.") }
+			@if(
+				index + 1 < arrays.length(arguments),
+				read(parameters, arguments, index + 2, add(position, arrays.at(arguments, index + 1))),
+				raise(#InvalidArguments(message = "Option '" <> option <> "' needs a value.")),
+			)
 		 }
 	 }
 }
 
-// The parameter that a name stands for, with its place, and whether '--no-' negates it.
-find = (parameters : Array[#Parameter], written : String) -> Option[(Int, #Parameter, Bool)] {
-	named = (matches : (#Parameter) -> Bool, negated : Bool) -> Option[(Int, #Parameter, Bool)] {
-		arrays.find_index(parameters, (one : #Parameter) { not(one.positional) && matches(one) })
+// find returns the parameter that an option stands for, with its place, and whether '--no-' negates it.
+find = (parameters : Array[#Parameter], option : String) -> Option[(Int, #Parameter, Bool)] {
+	named = (wanted : (#Parameter) -> Bool, negated : Bool) -> Option[(Int, #Parameter, Bool)] {
+		arrays.find_index(parameters, (parameter : #Parameter) { not(parameter.positional) && wanted(parameter) })
 		|> options.map((index : Int) { (index, arrays.at(parameters, index), negated) })
 	}
-	strings.starts_with(written, "--")
-	|> (#True()) {
-		name = strings.skip(written, 2)
-		named((one : #Parameter) { one.name == name }, #False())
+	@if(strings.starts_with(option, "--"), {
+		name = strings.skip(option, 2)
+		named((parameter) { parameter.name == name }, negated = #False())
 		|> (#Some(found)) { #Some(found) }
-		 & (#None()) { named((one : #Parameter) { one.takes == "flag" && "no-" <> one.name == name }, #True()) }
-	}
-	 & (#False()) { named((one : #Parameter) { one.letter == #Some(strings.skip(written, 1)) }, #False()) }
+		 & (#None()) { named((parameter) { parameter.takes == "flag" && "no-" <> parameter.name == name }, negated = #True()) }
+	}, named((parameter) { parameter.letter == #Some(strings.skip(option, 1)) }, negated = #False()))
 }
 
-is_number = (text : String) -> Bool { strings.parse_float(text) |> (#Some(_)) { #True() } & (#None()) { #False() } }
+// is_number reports whether a text is a number, such as "-1", which is not an option.
+is_number = (text : String) -> Bool { options.is_some(strings.parse_float(text)) }
 
-// Gives the arguments without a name to the positional parameters, in their order. A sequence takes the rest.
-place = (parameters : Array[#Parameter], collected : #Given) -> Result[#Map[Int, Array[String]], String] {
-	positions = arrays.filter(arrays.range(0, arrays.length(parameters)), (index : Int) {
+// place returns the texts of each parameter, in the order in which they were given. The arguments without a name go to
+// the positional parameters, in their order, and a sequence takes the rest.
+place = (parameters : Array[#Parameter], collected : #Given) <- (_ : #Fail[#InvalidArguments]) -> #Map[Int, Array[String]] {
+	positions = arrays.filter(arrays.range(0, arrays.length(parameters)), (index) {
 		arrays.at(parameters, index).positional
 	})
-	assign(parameters, positions, collected.loose, collected.values)
+	in_order = (texts : List[String]) -> Array[String] { lists.to_array(lists.reverse(texts)) }
+	assign(parameters, positions, in_order(collected.loose), maps.map(collected.values, in_order))
 }
 
+// assign adds the arguments without a name to the values of the positional parameters.
 assign = (
 	parameters : Array[#Parameter],
 	positions  : Array[Int],
 	loose      : Array[String],
 	values     : #Map[Int, Array[String]],
-) -> Result[#Map[Int, Array[String]], String] {
+) <- (_ : #Fail[#InvalidArguments]) -> #Map[Int, Array[String]] {
 	(arrays.first(loose), arrays.first(positions))
-	|> ((#None(), _)) { #Ok(values) }
-	 & ((#Some(argument), #None())) { #Error("Unexpected argument '" <> argument <> "'.") }
+	|> ((#None(), _)) { values }
+	 & ((#Some(argument), #None())) { raise(#InvalidArguments(message = "Unexpected argument '" <> argument <> "'.")) }
 	 & ((_, #Some(index))) {
 		count = @if(arrays.at(parameters, index).takes == "many", arrays.length(loose), 1)
 		taken = maps.insert(values, index, arrays.take(loose, count))
@@ -397,129 +432,131 @@ assign = (
 	 }
 }
 
-// The input of the procedure, as JSON, from the texts of its parameters.
+// input_of returns the input of the procedure, as JSON, from the texts of its parameters.
 input_of = (shape : schemas.Shape, parameters : Array[#Parameter], values : #Map[Int, Array[String]]) -> Json {
 	schemas.members(shape)
 	|> (#None()) { converted(arrays.at(parameters, 0), maps.get(values, 0)) |> options.default_value(json.#Null()) }
 	 & (#Some(members)) {
-		arrays.fold(arrays.range(0, arrays.length(parameters)), records(members), (found : #Map[String, Json], index : Int) {
-			one = arrays.at(parameters, index)
-			converted(one, maps.get(values, index))
-			|> (#Some(value)) { put(found, one.path, value) }
-			 & (#None()) { found }
+		arrays.fold(arrays.range(0, arrays.length(parameters)), records(members), (object : #Map[String, Json], index : Int) {
+			parameter = arrays.at(parameters, index)
+			converted(parameter, maps.get(values, index))
+			|> (#Some(value)) { put(object, parameter.path, value) }
+			 & (#None()) { object }
 		})
 	 }
 }
 
-// The records inside the input that must be there, even without any of their members, so that each missing one is
-// reported.
+// records returns the records inside the input that must be there, even without any of their members, so that each
+// missing one is reported.
 records = (members : Array[(String, schemas.Shape)]) -> #Map[String, Json] {
-	arrays.fold(members, maps.empty(), (found : #Map[String, Json], (name : String, shape : schemas.Shape)) {
+	arrays.fold(members, maps.empty(), (object : #Map[String, Json], (name : String, shape : schemas.Shape)) {
 		unwrapped = unwrap(shape)
 		unwrapped.shape
 		|> (schemas.#Object(inner) ? not(unwrapped.optional || options.is_some(unwrapped.default))) {
-			maps.insert(found, name, records(inner))
+			maps.insert(object, name, records(inner))
 		}
-		 & (_) { found }
+		 & (_) { object }
 	})
 }
 
+// put returns the object with the value at the path, and makes the objects on the way.
 put = (object : #Map[String, Json], path : Array[String], value : Json) -> #Map[String, Json] {
 	name = arrays.at(path, 0)
-	arrays.length(path) == 1
-	|> (#True()) { maps.insert(object, name, value) }
-	 & (#False()) {
-		inner = maps.get(object, name) |> (#Some(found : #Map[String, Json])) { found } & (_) { maps.empty() }
+	@if(arrays.length(path) == 1, maps.insert(object, name, value), {
+		inner = maps.get(object, name) |> (#Some(nested : #Map[String, Json])) { nested } & (_) { maps.empty() }
 		maps.insert(object, name, put(inner, arrays.skip(path, 1), value))
-	 }
+	})
 }
 
-// A flag that is not given is false, and a sequence that is not given is empty, unless the schema says otherwise.
-converted = (one : #Parameter, texts : Option[Array[String]]) -> Option[Json] {
+// converted returns the value of a parameter from its texts. A flag that is not given is false, and a sequence that is
+// not given is empty, unless the schema says otherwise.
+converted = (parameter : #Parameter, texts : Option[Array[String]]) -> Option[Json] {
 	texts
 	|> (#Some(texts)) {
-		one.takes
-		|> ("many") { #Some(arrays.map(texts, (text : String) -> Json { schemas.from_text(one.shape, text) })) }
-		 & (_) { #Some(schemas.from_text(one.shape, arrays.at(texts, arrays.length(texts) - 1))) }
+		parameter.takes
+		|> ("many") { #Some(arrays.map(texts, (text) { schemas.from_text(parameter.shape, text) })) }
+		 & (_) { #Some(schemas.from_text(parameter.shape, arrays.at(texts, arrays.length(texts) - 1))) }
 	}
 	 & (#None()) {
-		(one.required, one.takes)
+		(parameter.required, parameter.takes)
 		|> ((#True(), "flag")) { #Some(#False()) }
 		 & ((#True(), "many")) { #Some(arrays.of()) }
 		 & (_) { #None() }
 	 }
 }
 
-// What is wrong, by the names of the command line rather than the places in the data.
+// problem returns what is wrong, by the names of the command line rather than the places in the data.
 problem = (parameters : Array[#Parameter], issue : schemas.#Issue) -> String {
-	arrays.find(parameters, (one : #Parameter) {
-		place = strings.join(arrays.concat(arrays.of(arrays.of("$"), one.path)), ".")
-		issue.path == place || strings.starts_with(issue.path, place <> "[") || strings.starts_with(issue.path, place <> ".")
+	arrays.find(parameters, (parameter : #Parameter) {
+		path = strings.join(arrays.concat(arrays.of(arrays.of("$"), parameter.path)), ".")
+		issue.path == path || strings.starts_with(issue.path, path <> "[") || strings.starts_with(issue.path, path <> ".")
 	})
-	|> (#Some(one)) {
-		name = shown(one)
-		issue.message == "This member is required."
-		|> (#True()) { name <> " is required." }
-		 & (#False()) { name <> ": " <> issue.message }
+	|> (#Some(parameter)) {
+		name = shown(parameter)
+		@if(issue.message == "This member is required.", name <> " is required.", name <> ": " <> issue.message)
 	}
 	 & (#None()) { issue.path <> ": " <> issue.message }
 }
 
 // ---- Help ----
 
-shown = (one : #Parameter) -> String { @if(one.positional, "<" <> one.name <> ">", "--" <> one.name) }
+// shown returns a parameter as the help and the messages name it.
+shown = (parameter : #Parameter) -> String {
+	@if(parameter.positional, "<" <> parameter.name <> ">", "--" <> parameter.name)
+}
 
+// usage_of returns the line that says how a command is called.
 usage_of = (program : String, parameters : Array[#Parameter]) -> String {
-	places = arrays.choose(parameters, (one : #Parameter) -> Option[String] {
-		word = "<" <> one.name <> ">" <> @if(one.takes == "many", "...", "")
-		given = one.required && { one.takes != "many" || one.needed }
-		@if(one.positional, #Some(@if(given, word, "[" <> word <> "]")), #None())
+	places = arrays.choose(parameters, (parameter : #Parameter) -> Option[String] {
+		word = "<" <> parameter.name <> ">" <> @if(parameter.takes == "many", "...", "")
+		is_mandatory = parameter.required && { parameter.takes != "many" || parameter.needed }
+		@if(parameter.positional, #Some(@if(is_mandatory, word, "[" <> word <> "]")), #None())
 	})
 	"Usage: " <> strings.join(arrays.concat(arrays.of(arrays.of(program, "[options]"), places)), " ")
 }
 
+// help returns the text that '--help' writes.
 help = (summary : String, usage : String, parameters : Array[#Parameter]) -> String {
-	(places, named) = arrays.partition(parameters, (one : #Parameter) { one.positional })
-	arguments = arrays.map(places, (one : #Parameter) -> (String, String) { (shown(one), explained(one)) })
-	options = arrays.map(named, (one : #Parameter) -> (String, String) {
-		letter = one.letter |> (#Some(letter)) { "-" <> letter <> ", " } & (#None()) { "    " }
-		value = @if(one.takes == "flag", "", " " <> placeholder(one.shape))
-		(letter <> "--" <> one.name <> value, explained(one))
+	(places, named) = arrays.partition(parameters, (parameter : #Parameter) { parameter.positional })
+	arguments = arrays.map(places, (parameter : #Parameter) -> (String, String) { (shown(parameter), explained(parameter)) })
+	option_rows = arrays.map(named, (parameter : #Parameter) -> (String, String) {
+		letter = parameter.letter |> (#Some(letter)) { "-" <> letter <> ", " } & (#None()) { "    " }
+		value = @if(parameter.takes == "flag", "", " " <> placeholder(parameter.shape))
+		(letter <> "--" <> parameter.name <> value, explained(parameter))
 	})
 	sections(arrays.of(
 		summary,
 		usage,
 		@if(arrays.is_empty(arguments), "", "Arguments:\n" <> table(arguments)),
-		"Options:\n" <> table(arrays.append(options, arrays.of(("-h, --help", "Shows this help.")))),
+		"Options:\n" <> table(arrays.append(option_rows, arrays.of(("-h, --help", "Shows this help.")))),
 	))
 }
 
-explained = (one : #Parameter) -> String {
-	note = one.default
+// explained returns what the help says of a parameter: its description, and its default or that it is required.
+explained = (parameter : #Parameter) -> String {
+	note = parameter.default
 		|> (#Some(value)) { "(default: " <> schemas.to_text(value) <> ")" }
-		 & (#None()) { @if(one.required && one.takes == "value", "(required)", "") }
-	strings.trim(one.description <> " " <> note)
+		 & (#None()) { @if(parameter.required && parameter.takes == "value", "(required)", "") }
+	strings.trim(parameter.description <> " " <> note)
 }
 
-placeholder = (shape : schemas.Shape) -> String {
-	shape
-	|> (schemas.#Integer()) { "<int>" }
-	 & (schemas.#Number()) { "<number>" }
-	 & (schemas.#Text()) { "<text>" }
-	 & (schemas.#Choice(values)) { "<" <> strings.join(arrays.map(values, schemas.to_text), "|") <> ">" }
-	 & (_) { "<json>" }
-}
+// placeholder returns what stands for the value of an option in the help, such as '<int>'.
+placeholder : (schemas.Shape) -> String =
+	  (schemas.#Integer()) { "<int>" }
+	& (schemas.#Number()) { "<number>" }
+	& (schemas.#Text()) { "<text>" }
+	& (schemas.#Choice(values)) { "<" <> strings.join(arrays.map(values, schemas.to_text), "|") <> ">" }
+	& (_) { "<json>" }
 
-// The parts that are not empty, with an empty line between them.
+// sections returns the parts that are not empty, with an empty line between them.
 sections = (parts : Array[String]) -> String {
-	strings.join(arrays.filter(parts, (part : String) { part != "" }), "\n\n") <> "\n"
+	strings.join(arrays.filter(parts, (part) { part != "" }), "\n\n") <> "\n"
 }
 
+// table returns the rows as two columns.
 table = (rows : Array[(String, String)]) -> String {
-	width = arrays.fold(rows, 0, (most : Int, (left : String, _ : String)) {
-		@if(strings.length(left) > most, strings.length(left), most)
-	})
-	lines = arrays.map(rows, ((left : String, right : String)) {
+	width = arrays.fold(rows, 0, (widest : Int, (left : String, _ : String)) { math.max(widest, strings.length(left)) })
+	lines = arrays.map(rows, ((left, right)) {
 		strings.trim_end("  " <> strings.pad_end(left, width, " ") <> "  " <> right)
 	})
 	strings.join(lines, "\n")
@@ -527,68 +564,72 @@ table = (rows : Array[(String, String)]) -> String {
 
 // ---- Completions ----
 
-// What '--completions <shell>' asks for, if the arguments begin with it: what writes the script and gives the status.
+// script_of returns what answers '--completions <shell>', if the arguments begin with it: a function that writes the
+// script of the shell, and returns the status to end with.
 script_of = (
 	name      : String,
-	described : Array[(Array[String], #About)],
+	described : Array[(Array[String], rpc.#About)],
 	arguments : Array[String],
 ) -> Option[() <- (#Console) -> Int] {
-	wanted = arrays.first(arguments)
+	flag = "--completions="
+	requested = arrays.first(arguments)
 		|> (#Some("--completions")) { #Some(arrays.get(arguments, 1) |> options.default_value("")) }
-		 & (#Some(first) ? strings.starts_with(first, "--completions=")) { #Some(strings.skip(first, 14)) }
+		 & (#Some(first) ? strings.starts_with(first, flag)) { #Some(strings.skip(first, strings.length(flag))) }
 		 & (_) { #None() }
-	wanted |> options.map((shell : String) {
+	requested |> options.map((shell : String) {
 		() <- (console : #Console) -> Int {
-			commands = arrays.map(described, ((path : Array[String], about : #About)) -> #Completed {
+			completed = arrays.map(described, ((path, about)) {
 				#Completed(path = path, summary = about.summary, parameters = parameters_of(about.input))
 			})
 			shell
 			|> ("bash") {
-				console.write(bash(name, commands))
+				console.write(bash_script(name, completed))
 				0
 			}
 			 & ("zsh") {
-				console.write("autoload -U +X bashcompinit && bashcompinit\n" <> bash(name, commands))
+				console.write("autoload -U +X bashcompinit && bashcompinit\n" <> bash_script(name, completed))
 				0
 			 }
 			 & ("fish") {
-				console.write(fish(name, commands))
+				console.write(fish_script(name, completed))
 				0
 			 }
-			 & (_) { wrong(name, "Usage: " <> name <> " --completions <bash|zsh|fish>", "Unknown shell '" <> shell <> "'.") }
+			 & (_) { reject(name, "Usage: " <> name <> " --completions <bash|zsh|fish>", "Unknown shell '" <> shell <> "'.") }
 		}
 	})
 }
 
+// A #Completed is a command as the completions see it.
 #Completed = (path = Array[String], summary = String, parameters = Array[#Parameter])
 
-// The names that can follow these words of a command line.
-following = (commands : Array[#Completed], words : Array[String]) -> Array[String] {
-	arrays.distinct(arrays.choose(commands, (one : #Completed) -> Option[String] {
-		@if(is_prefix(words, one.path), arrays.get(one.path, arrays.length(words)), #None())
+// following returns the names that can follow these words of a command line.
+following = (completed : Array[#Completed], words : Array[String]) -> Array[String] {
+	arrays.distinct(arrays.choose(completed, (command : #Completed) -> Option[String] {
+		@if(is_prefix(words, command.path), arrays.get(command.path, arrays.length(words)), #None())
 	}))
 }
 
-// The words that lead to a command or to a group of commands.
-prefixes = (commands : Array[#Completed]) -> Array[Array[String]] {
-	arrays.distinct(arrays.flat_map(commands, (one : #Completed) -> Array[Array[String]] {
-		arrays.init(arrays.length(one.path) + 1, (length : Int) { arrays.take(one.path, length) })
+// prefixes returns the words that lead to a command or to a group of commands.
+prefixes = (completed : Array[#Completed]) -> Array[Array[String]] {
+	arrays.distinct(arrays.flat_map(completed, (command : #Completed) -> Array[Array[String]] {
+		arrays.init(arrays.length(command.path) + 1, (length) { arrays.take(command.path, length) })
 	}))
 }
 
-bash = (name : String, commands : Array[#Completed]) -> String {
-	function = "_" <> strings.concat(arrays.map(strings.chars(name), (letter : String) {
+// bash_script returns the script that completes the commands in bash, and in zsh with 'bashcompinit'.
+bash_script = (name : String, completed : Array[#Completed]) -> String {
+	function = "_" <> strings.concat(arrays.map(strings.chars(name), (letter) {
 		@if(strings.is_letter(letter) || strings.is_digit(letter), letter, "_")
 	}))
 	// The longest words first, because a 'case' takes the first pattern that matches.
 	cases = arrays.map(
-		arrays.sort_by(prefixes(commands), (words : Array[String]) { 0 - arrays.length(words) }),
+		arrays.sort_by(prefixes(completed), (words) { 0 - arrays.length(words) }),
 		(words : Array[String]) -> String {
-			start = arrays.is_empty(words) |> (#True()) { "*" } & (#False()) { "\"" <> strings.join(words, " ") <> " \"*" }
-			arrays.find(commands, (one : #Completed) { one.path == words })
-			|> (#Some(one)) { bash_command(start, one, following(commands, words)) }
+			start = @if(arrays.is_empty(words), "*", "\"" <> strings.join(words, " ") <> " \"*")
+			arrays.find(completed, (command : #Completed) { command.path == words })
+			|> (#Some(command)) { bash_command(start, command, following(completed, words)) }
 			 & (#None()) {
-				words_after = strings.join(arrays.append(following(commands, words), arrays.of("--help")), " ")
+				words_after = strings.join(arrays.append(following(completed, words), arrays.of("--help")), " ")
 				"\t\t" <> start <> ") COMPREPLY=($(compgen -W \"" <> words_after <> "\" -- \"$current\"));;\n"
 			 }
 		},
@@ -603,12 +644,12 @@ bash = (name : String, commands : Array[#Completed]) -> String {
 		<> "complete -o default -F " <> function <> " " <> name <> "\n"
 }
 
-bash_command = (start : String, one : #Completed, after : Array[String]) -> String {
-	named = arrays.filter(one.parameters, (parameter : #Parameter) { not(parameter.positional) })
-	values = arrays.choose(named, (parameter : #Parameter) -> Option[String] {
-		parameter.takes == "flag"
-		|> (#True()) { #None() }
-		 & (#False()) {
+// bash_command returns the case of the script that completes a command after the pattern 'start'. 'after' is the names
+// that can follow the words that lead to the command.
+bash_command = (start : String, command : #Completed, after : Array[String]) -> String {
+	named = arrays.filter(command.parameters, (parameter : #Parameter) { not(parameter.positional) })
+	value_cases = arrays.choose(named, (parameter : #Parameter) -> Option[String] {
+		@if(parameter.takes == "flag", #None(), {
 			long = "--" <> parameter.name
 			flags = parameter.letter |> (#Some(letter)) { "-" <> letter <> "|" <> long } & (#None()) { long }
 			// Without a list of choices, the shell completes the names of files.
@@ -618,23 +659,24 @@ bash_command = (start : String, one : #Completed, after : Array[String]) -> Stri
 				}
 				 & (_) { "" }
 			#Some("\t\t\t" <> flags <> ") " <> reply <> "return;;\n")
-		 }
+		})
 	})
 	names = arrays.map(named, (parameter : #Parameter) { "--" <> parameter.name })
 	words = strings.join(arrays.concat(arrays.of(after, names, arrays.of("--help"))), " ")
-	files = arrays.exists(one.parameters, (parameter : #Parameter) { parameter.positional })
+	takes_files = arrays.exists(command.parameters, (parameter : #Parameter) { parameter.positional })
 	"\t\t" <> start <> ")\n"
-		<> @if(arrays.is_empty(values), "", "\t\t\tcase \"$previous\" in\n" <> strings.concat(values) <> "\t\t\tesac\n")
-		<> @if(files, "\t\t\t[[ $current == -* ]] || return\n", "")
+		<> @if(arrays.is_empty(value_cases), "", "\t\t\tcase \"$previous\" in\n" <> strings.concat(value_cases) <> "\t\t\tesac\n")
+		<> @if(takes_files, "\t\t\t[[ $current == -* ]] || return\n", "")
 		<> "\t\t\tCOMPREPLY=($(compgen -W \"" <> words <> "\" -- \"$current\"));;\n"
 }
 
-fish = (name : String, commands : Array[#Completed]) -> String {
+// fish_script returns the script that completes the commands in fish.
+fish_script = (name : String, completed : Array[#Completed]) -> String {
 	quoted = (text : String) { "'" <> strings.replace(strings.replace(text, "\\", "\\\\"), "'", "\\'") <> "'" }
 	seen = (word : String) { "__fish_seen_subcommand_from " <> word }
 	// The condition under which the words lead to here, and no further.
 	condition = (words : Array[String]) -> String {
-		after = following(commands, words)
+		after = following(completed, words)
 		reached = arrays.map(words, seen)
 		further = @if(arrays.is_empty(after), arrays.of[String](), arrays.of("not " <> seen(strings.join(after, " "))))
 		strings.join(arrays.concat(arrays.of(reached, further)), "; and ")
@@ -642,30 +684,28 @@ fish = (name : String, commands : Array[#Completed]) -> String {
 	line = (words : Array[String], rest : String) {
 		"complete -c " <> name <> @if(condition(words) == "", "", " -n " <> quoted(condition(words))) <> rest <> "\n"
 	}
-	groups = arrays.flat_map(prefixes(commands), (words : Array[String]) -> Array[String] {
-		arrays.map(following(commands, words), (word : String) -> String {
+	groups = arrays.flat_map(prefixes(completed), (words : Array[String]) -> Array[String] {
+		arrays.map(following(completed, words), (word : String) -> String {
 			path = arrays.append(words, arrays.of(word))
-			summary = arrays.find(commands, (one : #Completed) { one.path == path })
-				|> (#Some(one)) { one.summary }
+			summary = arrays.find(completed, (command : #Completed) { command.path == path })
+				|> (#Some(command)) { command.summary }
 				 & (#None()) { "" }
 			line(words, " -f -a " <> quoted(word) <> @if(summary == "", "", " -d " <> quoted(summary)))
 		})
 	})
-	flags = arrays.flat_map(commands, (one : #Completed) -> Array[String] {
-		named = arrays.filter(one.parameters, (parameter : #Parameter) { not(parameter.positional) })
+	flags = arrays.flat_map(completed, (command : #Completed) -> Array[String] {
+		named = arrays.filter(command.parameters, (parameter : #Parameter) { not(parameter.positional) })
 		arrays.map(named, (parameter : #Parameter) -> String {
 			letter = parameter.letter |> (#Some(letter)) { " -s " <> letter } & (#None()) { "" }
-			value = parameter.takes == "flag"
-				|> (#True()) { "" }
-				 & (#False()) {
-					parameter.shape
-					|> (schemas.#Choice(choices)) { " -x -a " <> quoted(strings.join(arrays.map(choices, schemas.to_text), " ")) }
-					 & (_) { " -r" }
-				 }
+			value = @if(parameter.takes == "flag", "", {
+				parameter.shape
+				|> (schemas.#Choice(choices)) { " -x -a " <> quoted(strings.join(arrays.map(choices, schemas.to_text), " ")) }
+				 & (_) { " -r" }
+			})
 			description = @if(parameter.description == "", "", " -d " <> quoted(parameter.description))
-			line(one.path, letter <> " -l " <> parameter.name <> value <> description)
+			line(command.path, letter <> " -l " <> parameter.name <> value <> description)
 		})
 	})
-	helps = arrays.map(commands, (one : #Completed) -> String { line(one.path, " -l help -d 'Shows this help.'") })
+	helps = arrays.map(completed, (command : #Completed) -> String { line(command.path, " -l help -d 'Shows this help.'") })
 	strings.concat(arrays.concat(arrays.of(groups, flags, helps)))
 }

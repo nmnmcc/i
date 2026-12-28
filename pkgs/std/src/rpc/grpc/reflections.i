@@ -2,6 +2,8 @@
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
 // What a server of gRPC tells about itself: the names of its services, and the definitions of all that they use.
+//
+// Not for other packages: import 'std/rpc/grpc'.
 
 (
 	std/collections/arrays,
@@ -9,14 +11,14 @@
 	(if) = std/core,
 	(Bytes) = std/data/bytes,
 	std/data/protobuf,
-	definitions = (#Definitions) = std/data/protobuf/definitions,
+	std/data/protobuf/definitions,
 	std/data/protobuf/descriptors,
 	std/data/schemas,
 	std/data/strings,
 	(catch, or_panic) = std/failures,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
-	(#Status, failure) = std/rpc/grpc/statuses,
+	std/rpc/grpc/statuses,
 )
 
 (
@@ -24,12 +26,12 @@
 	about,
 )
 
-// The service has two names. The first one is that of today.
+// names are the names of the service. The first one is that of today.
 names = arrays.of("grpc.reflection.v1.ServerReflection", "grpc.reflection.v1alpha.ServerReflection")
 
 Extension = (containing_type = String, extension_number = Int)
 
-// One of the members after the first one says what is asked.
+// A #Question asks one thing, which the member after 'host' that it has says.
 #Question = (
 	host                          = String,
 	file_by_filename              = Option[String],
@@ -87,22 +89,25 @@ source = (package : String) -> String {
 	), "\n")
 }
 
-// The definitions of the service, and what answers a question about the services with these names.
-about = (services : Array[String], known : #Definitions) -> (#Definitions, (Bytes) <- (#Fail[#Status]) -> Bytes) {
-	own = or_panic(() { protobuf.parse(..arrays.map(names, (name : String) -> String { source(definitions.owner_of(name)) })) })
-	all = definitions.joined(known, own)
-	asked = protobuf.message(question, "grpc.reflection.v1.ServerReflectionRequest", own)
-	told = protobuf.message(answer, "grpc.reflection.v1.ServerReflectionResponse", own)
-	format = descriptors.file_format(descriptors.file, "FileDescriptorProto")
+// about returns the definitions of the service, and what answers a question about the services with these names, whose
+// definitions are 'offered'.
+about = (services : Array[String], offered : definitions.#Definitions) -> (definitions.#Definitions, (Bytes) <- (#Fail[statuses.#Status]) -> Bytes) {
+	reflection = or_panic(() { protobuf.parse(..arrays.map(names, (name : String) -> String { source(definitions.owner_of(name)) })) })
+	all = definitions.joined(offered, reflection)
+	questions = protobuf.message(question, "grpc.reflection.v1.ServerReflectionRequest", reflection)
+	answers = protobuf.message(answer, "grpc.reflection.v1.ServerReflectionResponse", reflection)
+	file_format = descriptors.file_format(descriptors.file, "FileDescriptorProto")
 	paths = descriptors.paths(all)
 	// The files that a file needs, and itself.
-	with_imports = (path : String, found : Array[String]) -> Array[String] {
-		@if(arrays.contains(found, path), found, {
+	with_imports = (path : String, collected : Array[String]) -> Array[String] {
+		@if(arrays.contains(collected, path), collected, {
 			file = descriptors.descriptor(all, path)
-			arrays.fold(file.dependency, arrays.append(found, arrays.of(path)), (found : Array[String], path : String) -> Array[String] { with_imports(path, found) })
+			arrays.fold(file.dependency, arrays.append(collected, arrays.of(path)), (files : Array[String], dependency : String) -> Array[String] {
+				with_imports(dependency, files)
+			})
 		})
 	}
-	encoded = (path : String) -> Bytes { or_panic(() { format.write(schemas.encode(descriptors.file, descriptors.descriptor(all, path))) }) }
+	encoded = (path : String) -> Bytes { or_panic(() { file_format.write(schemas.encode(descriptors.file, descriptors.descriptor(all, path))) }) }
 	is_defined = (name : String) -> Bool {
 		maps.contains_key(all.messages, name) || maps.contains_key(all.enums, name) || maps.contains_key(all.services, name)
 	}
@@ -114,7 +119,9 @@ about = (services : Array[String], known : #Definitions) -> (#Definitions, (Byte
 			list_services_response   = #None(),
 			error_response           = #None(),
 		)
-		missing = (what : String) -> #Answer { #Answer(..empty, error_response = #Some((error_code = 5, error_message = "There is no " <> what <> "."))) }
+		missing = (what : String) -> #Answer {
+			#Answer(..empty, error_response = #Some((error_code = statuses.not_found, error_message = "There is no " <> what <> ".")))
+		}
 		file = (path : String) -> #Answer {
 			#Answer(..empty, file_descriptor_response = #Some((file_descriptor_proto = arrays.map(with_imports(path, arrays.of()), encoded))))
 		}
@@ -132,9 +139,9 @@ about = (services : Array[String], known : #Definitions) -> (#Definitions, (Byte
 		 }
 		 & (_) { missing("extension") }
 	}
-	(own, (data : Bytes) <- (_ : #Fail[#Status]) -> Bytes {
-		catch(() { protobuf.decode(asked, data) })
-		|> (#Ok(question)) { or_panic(() { protobuf.encode(told, reply(question)) }) }
-		 & (#Error(_)) { failure(13, "The question cannot be read.") }
+	(reflection, (data : Bytes) <- (_ : #Fail[statuses.#Status]) -> Bytes {
+		catch(() { protobuf.decode(questions, data) })
+		|> (#Ok(question)) { or_panic(() { protobuf.encode(answers, reply(question)) }) }
+		 & (#Error(_ : protobuf.#InvalidEncoding | schemas.#Invalid)) { statuses.failure(statuses.internal, "The question cannot be read.") }
 	})
 }

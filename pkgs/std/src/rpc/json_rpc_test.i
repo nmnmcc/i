@@ -31,6 +31,7 @@
 	messages_are_those_of_the_specification,
 	parameters_have_names_or_positions,
 	an_answer_has_the_codes_of_the_protocol,
+	a_reserved_method_name_stops_the_program,
 	an_error_of_another_server_is_understood,
 	both_sides_can_call,
 	what_has_arrived_is_answered_before_the_end,
@@ -45,7 +46,7 @@
 
 address = "http://library/rpc"
 
-// Runs 'body' with one end of a channel, on whose other end these handlers answer.
+// joined runs 'body' with one end of a channel, on whose other end these handlers answer.
 joined = [A, N, M](handlers : Array[rpc.#Handler[(..N)]], body : (json_rpc.#Channel) <- (..M) -> A) -> A {
 	(near, far, close) = peers.pair()
 	(_, result) = tasks.both(() { json_rpc.serve(handlers, far) }, () { ensure(() { body(near) }, close) })
@@ -75,8 +76,8 @@ a_channel_carries_every_call = () {
 	})
 }
 
-over_web_socket = (address : String, body : (rpc.#Remote) -> ()) {
-	http.connect(address, (socket) {
+over_web_socket = (url : String, body : (rpc.#Remote) -> ()) {
+	http.connect(url, (socket) {
 		json_rpc.connect(json_rpc.over(socket), () <- (remote : rpc.#Remote) { body(remote) })
 	})
 }
@@ -90,7 +91,7 @@ a_web_socket_carries_every_call = () {
 a_web_socket_over_a_network_carries_every_call = () {
 	protocols.verify((handlers, body) {
 		testing.real(() {
-			server.serve(json_rpc.websocket(handlers), (address) { http.live(() { over_web_socket(address, body) }) })
+			server.serve(json_rpc.websocket(handlers), (url) { http.live(() { over_web_socket(url, body) }) })
 		})
 	})
 }
@@ -107,8 +108,8 @@ arithmetic = arrays.of(
 	rpc.handle(get_data, (_) { ("hello", 5) }),
 )
 
-// The examples of the specification, https://www.jsonrpc.org/specification#examples.
 messages_are_those_of_the_specification = () {
+	// The examples of the specification, https://www.jsonrpc.org/specification#examples.
 	http.fixed(json_rpc.handler(arithmetic), () {
 		sent = (text : String) -> String {
 			http.body_text(http.post(address, text, arrays.of(("Content-Type", "application/json"))))
@@ -153,7 +154,7 @@ messages_are_those_of_the_specification = () {
 	})
 }
 
-// What the server answers to a call with these members, without the members that every answer has.
+// answered returns what the server answers to a call with these members, without the members that every answer has.
 answered = [N](handlers : Array[rpc.#Handler[()]], members : String) {
 	http.fixed(json_rpc.handler(handlers), () {
 		text = "{\"jsonrpc\": \"2.0\", \"id\": 1, " <> members <> "}"
@@ -195,9 +196,18 @@ an_answer_has_the_codes_of_the_protocol = () {
 	testing.equal(answered(handlers, "\"method\": \"find\", \"params\": [4]"), "{\"error\":{\"code\":410,\"data\":{\"$type\":\"Gone\",\"id\":4},\"message\":\"#Gone(id = 4)\"}}")
 	item = (number : String) { "data: {\"jsonrpc\":\"2.0\",\"method\":\"rpc.item\",\"params\":{\"id\":1,\"item\":" <> number <> "}}\n\n" }
 	testing.equal(answered(handlers, "\"method\": \"count\", \"params\": [2]"), item("0") <> item("1") <> "data: {\"result\":null}\n\n")
-	reserved = rpc.handle(rpc.query("rpc.find", schemas.nothing, schemas.int), (_) { 1 })
-	message = "json_rpc: 'rpc.find' cannot be the name of a procedure, because JSON-RPC keeps the names that begin with 'rpc.'."
-	testing.equal(testing.panics(() { json_rpc.handler(arrays.of(reserved)) }), message)
+}
+
+a_reserved_method_name_stops_the_program = () {
+	reserved = arrays.of(rpc.handle(rpc.query("rpc.find", schemas.nothing, schemas.int), (_) { 1 }))
+	message = "'rpc.find' cannot be the name of a procedure, because JSON-RPC keeps the names that begin with 'rpc.'."
+	(near, _, close) = peers.pair()
+	testing.equal(testing.panics(() { json_rpc.handler(reserved) }), "json_rpc.handler: " <> message)
+	testing.equal(testing.panics(() { json_rpc.websocket(reserved) }), "json_rpc.websocket: " <> message)
+	testing.equal(testing.panics(() { json_rpc.serve(reserved, near) }), "json_rpc.serve: " <> message)
+	testing.equal(testing.panics(() { json_rpc.stdio(reserved) }), "json_rpc.stdio: " <> message)
+	testing.equal(testing.panics(() { json_rpc.connect(near, () { () }, reserved) }), "json_rpc.connect: " <> message)
+	close()
 }
 
 an_error_of_another_server_is_understood = () {
@@ -222,22 +232,22 @@ both_sides_can_call = () {
 	(near, far, close) = peers.pair()
 	named = (own : String) { arrays.of(rpc.handle(name, (_) { own })) }
 	// A side that leaves answers no more, so each stays until the other has its answer.
-	(one, other) = (queues.unbounded[()](), queues.unbounded[()]())
+	(near_is_done, far_is_done) = (queues.unbounded[()](), queues.unbounded[()]())
 	asked = (mine : queues.#Queue[()], theirs : queues.#Queue[()]) {
-		found = rpc.call(name, ())
+		answer = rpc.call(name, ())
 		mine.offer(())
 		_ = theirs.take()
-		found
+		answer
 	}
 	(first, second) = tasks.both(
-		() { json_rpc.connect(near, () { asked(one, other) }, named("near")) },
-		() { json_rpc.connect(far, () { asked(other, one) }, named("far")) },
+		() { json_rpc.connect(near, () { asked(near_is_done, far_is_done) }, named("near")) },
+		() { json_rpc.connect(far, () { asked(far_is_done, near_is_done) }, named("far")) },
 	)
 	close()
 	testing.equal((first, second), ("far", "near"))
 }
 
-// What the handlers write to standard output and to standard error for these lines of standard input.
+// spoken returns what the handlers write to standard output and to standard error for these lines of standard input.
 spoken = (handlers : Array[rpc.#Handler[(#Console)]], ..texts : String) {
 	input = queues.unbounded[String]()
 	output = queues.unbounded[String]()
@@ -292,8 +302,7 @@ a_call_is_cancelled_by_its_id = () {
 		testing.equal(ended.take(), #Some("first"))
 		// A call that was cancelled is not answered.
 		channel.send(call(9, "gone", "[]"))
-		answer = channel.receive() |> (#Some(text)) { text } & (#None()) { "" }
-		testing.check(strings.contains(answer, "\"id\":9"), answer)
+		testing.contains(options.or_panic(channel.receive()), "\"id\":9")
 	})
 }
 
@@ -345,11 +354,11 @@ a_closed_channel_ends_the_calls = () {
 	(near, _, close) = peers.pair()
 	lost = rpc.#Unreachable(message = "The connection was closed before the end of 'sum'.")
 	json_rpc.connect(near, () {
-		raised = tasks.both(
+		(raised, _) = tasks.both(
 			() { testing.raises(() { rpc.call(sum, arrays.of(1)) }) },
 			close,
 		)
-		testing.equal(raised.0, lost)
+		testing.equal(raised, lost)
 		testing.equal(testing.raises(() { rpc.call(sum, arrays.of(1)) }), lost)
 	})
 }
@@ -357,8 +366,8 @@ a_closed_channel_ends_the_calls = () {
 a_request_has_to_be_json = () {
 	http.fixed(json_rpc.handler(arithmetic), () {
 		testing.equal(http.post(address, call(1, "sum", "[1]")).status, 415)
-		got = http.get(address)
-		testing.equal((got.status, http.header(got, "Allow")), (405, #Some("POST")))
+		response = http.get(address)
+		testing.equal((response.status, http.header(response, "Allow")), (405, #Some("POST")))
 	})
 }
 

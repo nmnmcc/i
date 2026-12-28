@@ -23,9 +23,9 @@
 	(Bytes) = std/data/bytes,
 	(Json) = std/data/json,
 	std/data/schemas,
-	std/failures,
+	(raise) = std/failures,
 	(#None, #Some, Option) = std/options,
-	(#Caller, #Remote) = std/rpc,
+	(#Remote) = std/rpc,
 	std/testing,
 )
 
@@ -34,16 +34,18 @@
 	verify_callers,
 )
 
-// Handlers that need nothing.
+// Handlers are handlers that need nothing.
 Handlers = Array[rpc.#Handler[()]]
 
 Provide = ((Handlers, (#Remote) -> ())) -> ()
 
-// Runs 'body' with what calls the handlers, and with the services and the failures of the step.
+// calling runs 'body' with what calls the handlers, and with the services and the failures of the step.
 calling = [N](provide : Provide, handlers : Handlers, body : () <- (..N, #Remote) -> ()) -> () {
 	provide((handlers, bound((remote : #Remote) { body() <- (remote) })))
 }
 
+// verify checks, with steps of a test, that a protocol carries every call. 'with' calls its second argument with an
+// '#Remote' whose calls the handlers answer.
 verify = [N](with : (Handlers, (#Remote) -> ()) <- (..N) -> ()) -> () {
 	provide = bound(((handlers : Handlers, body : (#Remote) -> ())) { with(handlers, body) })
 	testing.step("every kind of value comes through", () { every_kind_of_value_comes_through(provide) })
@@ -128,11 +130,11 @@ an_error_arrives_as_it_was_raised = (provide : Provide) -> () {
 		rpc.handle(
 			lend,
 			  (1) { "lent" }
-			& (2) { failures.raise(#Lent(id = 2, to = "Ada\nLovelace é")) }
-			& (3) { failures.raise(#Closed()) }
-			& (id) { failures.raise(#NoSuchBook(id = id)) },
+			& (2) { raise(#Lent(id = 2, to = "Ada\nLovelace é")) }
+			& (3) { raise(#Closed()) }
+			& (id) { raise(#NoSuchBook(id = id)) },
 		),
-		rpc.handle(enter, (_) { failures.raise(#Closed()) }),
+		rpc.handle(enter, (_) { raise(#Closed()) }),
 	)
 	calling(provide, handlers, () {
 		raised = (id : Int) { testing.raises(() { rpc.call(lend, id) }) }
@@ -145,8 +147,8 @@ an_error_arrives_as_it_was_raised = (provide : Provide) -> () {
 	})
 }
 
-// A client can know an older description than the server.
 a_server_says_what_it_does_not_accept = (provide : Provide) -> () {
+	// A client can know an older description than the server.
 	named = @schemas.of((name = schemas.string |> schemas.min_length(1), tags = schemas.array(schemas.string |> schemas.max_length(2))))
 	add = rpc.mutation("add", named, schemas.string)
 	added = rpc.mutation("add", @schemas.of[(name = String, tags = Array[String])](), schemas.string)
@@ -171,7 +173,7 @@ an_answer_has_to_fit = (provide : Provide) -> () {
 	calling(provide, arrays.of(rpc.handle(count, (_) { 7 })), () {
 		testing.raises(() { rpc.call(expected, ()) })
 		|> (rpc.#Unexpected(message, ..)) { testing.equal(message, "$: Expected at most 3.") }
-		 & (other) { testing.fail(show(other)) }
+		 & (other) { testing.fail("Expected '#Unexpected', but got " <> show(other) <> ".") }
 	})
 }
 
@@ -181,7 +183,7 @@ a_procedure_can_be_missing = (provide : Provide) -> () {
 	calling(provide, arrays.of(rpc.handle(here, (_) { "here" })), () {
 		testing.raises(() { rpc.call(there, ()) })
 		|> (rpc.#Unexpected(status, ..)) { testing.equal(status, 404) }
-		 & (other) { testing.fail(show(other)) }
+		 & (other) { testing.fail("Expected '#Unexpected', but got " <> show(other) <> ".") }
 	})
 }
 
@@ -210,8 +212,8 @@ calls_do_not_wait_for_each_other = (provide : Provide) -> () {
 	calling(provide, handlers, () {
 		testing.equal(tasks.both(() { rpc.call(meet, 1) }, () { rpc.call(meet, 2) }), (#Some(2), #Some(1)))
 		numbers = arrays.range(0, 200)
-		found = tasks.map(numbers, (number) { rpc.call(double, number) }, 50)
-		testing.equal(found, arrays.map(numbers, (number) { number * 2 }))
+		doubled = tasks.map(numbers, (number) { rpc.call(double, number) }, concurrency = 50)
+		testing.equal(doubled, arrays.map(numbers, (number) { number * 2 }))
 	})
 }
 
@@ -221,15 +223,15 @@ items_arrive_in_order = (provide : Provide) -> () {
 		arrays.each(arrays.range(0, until), (number) { send((number = number)) })
 	}))
 	calling(provide, handlers, () {
-		all = (until : Int) {
+		counts_up_to = (until : Int) {
 			seen = queues.unbounded[Int]()
 			rpc.subscribe(count, until, (item) { seen.offer(item.number) })
 			seen.close()
 			testing.equal(queues.drain(seen), arrays.range(0, until))
 		}
-		all(0)
-		all(1)
-		_ = tasks.both(() { all(300) }, () { all(500) })
+		counts_up_to(0)
+		counts_up_to(1)
+		_ = tasks.both(() { counts_up_to(300) }, () { counts_up_to(500) })
 		()
 	})
 }
@@ -257,38 +259,38 @@ a_subscription_ends_with_an_error = (provide : Provide) -> () {
 	closing = rpc.subscription("closing", schemas.int, schemas.int, rpc.errors(@schemas.of[#Closed | #NoSuchBook](), status = 410))
 	handlers = arrays.of(rpc.publish(closing, (until, send) {
 		arrays.each(arrays.range(0, until), send)
-		failures.raise(#NoSuchBook(id = until))
+		raise(#NoSuchBook(id = until))
 	}))
 	calling(provide, handlers, () {
-		after = (until : Int) {
+		ends_after = (until : Int) {
 			seen = queues.unbounded[Int]()
 			testing.equal(testing.raises(() { rpc.subscribe(closing, until, seen.offer) }), #NoSuchBook(id = until))
 			seen.close()
 			testing.equal(queues.drain(seen), arrays.range(0, until))
 		}
-		after(0)
-		after(3)
+		ends_after(0)
+		ends_after(3)
 	})
 }
 
 #Enough = (last = Int)
 
 a_subscriber_can_leave = (provide : Provide) -> () {
-	left = queues.unbounded[String]()
+	cleanups = queues.unbounded[String]()
 	forever = rpc.subscription("forever", schemas.nothing, schemas.int)
 	handlers = arrays.of(rpc.publish(forever, (_, send) {
 		count = (number : Int) -> () {
 			send(number)
 			count(number + 1)
 		}
-		scopes.ensure(() { count(0) }, () { left.offer("cleaned up") })
+		scopes.ensure(() { count(0) }, () { cleanups.offer("cleaned up") })
 	}))
 	calling(provide, handlers, () {
 		stopped = testing.raises(() {
-			rpc.subscribe(forever, (), (3) { failures.raise(#Enough(last = 3)) } & (_) { () })
+			rpc.subscribe(forever, (), (3) { raise(#Enough(last = 3)) } & (_) { () })
 		})
 		testing.equal(stopped, #Enough(last = 3))
-		testing.equal(left.take(), #Some("cleaned up"))
+		testing.equal(cleanups.take(), #Some("cleaned up"))
 	})
 }
 
@@ -296,13 +298,15 @@ a_subscriber_can_leave = (provide : Provide) -> () {
 
 #Unknown = ()
 
-verify_callers = [N](with : (Array[rpc.#Handler[(#Caller)]], String, (#Remote) -> ()) <- (..N) -> ()) -> () {
-	provide = bound(((handlers : Array[rpc.#Handler[(#Caller)]], name : String, body : (#Remote) -> ())) { with(handlers, name, body) })
+// verify_callers checks, with steps of a test, what a protocol carries about who calls. 'with' also gets the token that
+// the calls of the '#Remote' send.
+verify_callers = [N](with : (Array[rpc.#Handler[(rpc.#Caller)]], String, (#Remote) -> ()) <- (..N) -> ()) -> () {
+	provide = bound(((handlers : Array[rpc.#Handler[(rpc.#Caller)]], token : String, body : (#Remote) -> ())) { with(handlers, token, body) })
 	unknown = rpc.errors(@schemas.of[#Unknown](), status = 401)
 	authenticate = () -> String {
 		rpc.token()
 		|> (#Some("sesame")) { "Ada" }
-		 & (_) { failures.raise(#Unknown()) }
+		 & (_) { raise(#Unknown()) }
 	}
 	whoami = rpc.query("whoami", schemas.nothing, schemas.string, unknown, authenticated = #True())
 	names = rpc.subscription("names", schemas.int, schemas.string, unknown, authenticated = #True())
@@ -314,23 +318,23 @@ verify_callers = [N](with : (Array[rpc.#Handler[(#Caller)]], String, (#Remote) -
 		}),
 		rpc.handle(hello, (_) { "hello" }),
 	)
-	as = (token : String, body : (#Remote) -> ()) { provide((handlers, token, body)) }
-	heard = () <- (_ : #Remote) -> Array[String] {
+	with_token = (token : String, body : (#Remote) -> ()) { provide((handlers, token, body)) }
+	received_names = () <- (_ : #Remote) -> Array[String] {
 		seen = queues.unbounded[String]()
 		rpc.subscribe(names, 2, seen.offer)
 		seen.close()
 		queues.drain(seen)
 	}
 	testing.step("a caller is known by the token", () {
-		as("sesame", bound((remote : #Remote) {
+		with_token("sesame", bound((remote : #Remote) {
 			testing.equal(rpc.call(whoami, ()) <- (remote), "Ada")
-			testing.equal(heard() <- (remote), arrays.of("Ada", "Ada"))
+			testing.equal(received_names() <- (remote), arrays.of("Ada", "Ada"))
 		}))
 	})
 	testing.step("another caller is refused", () {
-		as("guess", bound((remote : #Remote) {
+		with_token("guess", bound((remote : #Remote) {
 			testing.equal(testing.raises(() { rpc.call(whoami, ()) }) <- (remote), #Unknown())
-			testing.equal(testing.raises(() { heard() }) <- (remote), #Unknown())
+			testing.equal(testing.raises(() { received_names() }) <- (remote), #Unknown())
 			testing.equal(rpc.call(hello, ()) <- (remote), "hello")
 		}))
 	})

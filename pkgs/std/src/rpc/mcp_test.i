@@ -47,11 +47,14 @@
 	a_header_can_repeat_an_argument,
 	a_page_of_another_site_is_refused,
 	what_a_handler_prints_is_no_message,
+	a_description_that_cannot_be_right_stops_the_program,
+	a_list_of_several_pages_is_read_to_its_end,
+	an_answer_that_is_not_json_is_a_failure,
 )
 
 address = "http://library/mcp"
 
-// Runs 'body' with a connection over HTTP to a server.
+// over_http runs 'body' with a connection over HTTP to a server.
 over_http = [A, N, M](
 	server     : mcp.#Server[(..N, mcp.#Client, rpc.#Caller)],
 	body       : (client.#Connection) <- (..M) -> A,
@@ -61,7 +64,7 @@ over_http = [A, N, M](
 	http.fixed(mcp.handler(server), () { talk(client.connect(address, "test", "1.0.0", respondent)) })
 }
 
-// Runs 'body' with a connection over a channel to a server.
+// over_channel runs 'body' with a connection over a channel to a server.
 over_channel = [A, N, M](
 	server     : mcp.#Server[(..N, mcp.#Client)],
 	body       : (client.#Connection) <- (..M) -> A,
@@ -110,12 +113,12 @@ review = rpc.query(
 	summary = "Begins a review.",
 )
 
-found = (id : Int) { @if(id == 1, #Book(id = 1, title = "Emma"), raise(#NoSuchBook(id = id))) }
+lookup = (id : Int) { @if(id == 1, #Book(id = 1, title = "Emma"), raise(#NoSuchBook(id = id))) }
 
 handlers = arrays.of(
-	rpc.handle(find_book, (input) { found(input.id) }),
+	rpc.handle(find_book, (input) { lookup(input.id) }),
 	rpc.handle(burn_book, (input) {
-		_ = found(input.id)
+		_ = lookup(input.id)
 		()
 	}),
 	rpc.handle(cover, (_) { encoding.to_utf8("png") }),
@@ -154,30 +157,30 @@ whoami = rpc.query("whoami", schemas.nothing, schemas.string, rpc.errors(@schema
 a_tool_knows_who_calls_it = () {
 	authenticate = () { rpc.token() |> (#Some("sesame")) { "Ada" } & (_) { raise(#Unknown()) } }
 	server = mcp.server("test", "1", arrays.of(rpc.handle_authenticated(whoami, authenticate, (_, name) { name })))
-	asked = (token : String) {
+	called_with = (token : String) {
 		http.fixed(mcp.handler(server), () <- (network : http.#Http) {
-			said = () <- (_ : http.#Http) {
+			calling = () <- (_ : http.#Http) {
 				connection = client.connect(address, "test", "1.0.0")
 				result = client.call(connection, tool_of(connection, "whoami"), json.object())
 				(result.failed, result.contents)
 			}
-			said() <- (http.authorized(network, token))
+			calling() <- (http.authorized(network, token))
 		})
 	}
-	testing.equal(asked("sesame"), (#False(), arrays.of(mcp.#Text(text = "Ada"))))
-	testing.equal(asked("guess").0, #True())
+	testing.equal(called_with("sesame"), (#False(), arrays.of(mcp.#Text(text = "Ada"))))
+	testing.equal(called_with("guess"), (#True(), arrays.of(mcp.#Text(text = "#Unknown()"))))
 }
 
 a_server_says_what_it_offers = () {
 	lists = arrays.of("server/discover", "tools/list", "resources/list", "resources/templates/list", "prompts/list")
 	over_http(library, (connection) {
-		said = arrays.map(lists, (method) -> (String, Json) { (method, client.request(connection, method)) })
-		testing.snapshot(json.stringify(maps.from_array(said), "\t") <> "\n", "mcp.json")
+		answers = arrays.map(lists, (method) -> (String, Json) { (method, client.request(connection, method)) })
+		testing.snapshot(json.stringify(maps.from_array(answers), "\t") <> "\n", "mcp.json")
 		discovered = client.discover(connection)
 		testing.equal((discovered.name, discovered.version), ("library", "1.0.0"))
 		testing.raises(() { client.request(connection, "tools/list", json.object(cursor = "x")) })
 		|> (schemas.#Invalid(issues)) { testing.equal(arrays.at(issues, 0).message, "There is no such cursor.") }
-		 & (other) { testing.fail(show(other)) }
+		 & (other) { testing.fail("Expected '#Invalid', but got " <> show(other) <> ".") }
 	})
 }
 
@@ -187,21 +190,21 @@ tool_of = (connection : client.#Connection, name : String) {
 
 a_result_has_contents = () {
 	over_http(library, (connection) {
-		used = (name : String, arguments : Json) { client.call(connection, tool_of(connection, name), arguments) }
+		call_tool = (name : String, arguments : Json) { client.call(connection, tool_of(connection, name), arguments) }
 		one = json.object(id = 1)
-		testing.equal(used("say", json.object(value = "hi")).contents, arrays.of(mcp.#Text(text = "hi!")))
-		emma = used("find_book", one)
+		testing.equal(call_tool("say", json.object(value = "hi")).contents, arrays.of(mcp.#Text(text = "hi!")))
+		emma = call_tool("find_book", one)
 		testing.equal(emma.data, #Some(json.object(id = 1, title = "Emma")))
 		testing.equal(emma.contents, arrays.of(mcp.#Text(text = "{\"id\":1,\"title\":\"Emma\"}")))
 		testing.equal(
-			used("pages", one).contents,
+			call_tool("pages", one).contents,
 			arrays.of(mcp.#Text(text = "one"), mcp.#Image(data = encoding.to_utf8("two"), media_type = "image/png")),
 		)
-		testing.equal(used("burn_book", one).contents, arrays.of())
+		testing.equal(call_tool("burn_book", one).contents, arrays.of())
 		// A tool that fails says why, so that a model can do better.
-		failed = used("find_book", json.object(id = 7))
+		failed = call_tool("find_book", json.object(id = 7))
 		testing.equal((failed.failed, failed.contents), (#True(), arrays.of(mcp.#Text(text = "#NoSuchBook(id = 7)"))))
-		wrong = used("find_book", json.object(id = "x"))
+		wrong = call_tool("find_book", json.object(id = "x"))
 		testing.equal(
 			(wrong.failed, wrong.contents),
 			(#True(), arrays.of(mcp.#Text(text = "$.id: Expected an integer, but found a string."))),
@@ -218,8 +221,10 @@ a_resource_has_an_address = () {
 			client.read(connection, "books://1/cover"),
 			arrays.of(mcp.#Blob(uri = "books://1/cover", data = encoding.to_utf8("png"), media_type = "image/png")),
 		)
-		status = (uri : String) {
-			testing.raises(() { client.read(connection, uri) }) |> (rpc.#Unexpected(status, ..)) { status } & (_) { 0 }
+		status = (uri : String) -> Int {
+			testing.raises(() { client.read(connection, uri) })
+			|> (rpc.#Unexpected(status, ..)) { status }
+			 & (other) { testing.fail("Expected '#Unexpected', but got " <> show(other) <> ".") }
 		}
 		testing.equal(arrays.map(arrays.of("books://x", "books://1/2", "other://1"), status), arrays.of(404, 404, 404))
 		// With the descriptions, a call has the types and the errors of the procedure.
@@ -246,7 +251,7 @@ a_prompt_is_a_beginning = () {
 		testing.equal(client.prompt(connection, "begin"), messages)
 		testing.raises(() { client.tools(connection) })
 		|> (rpc.#Unexpected(status, ..)) { testing.equal(status, 404) }
-		 & (other) { testing.fail(show(other)) }
+		 & (other) { testing.fail("Expected '#Unexpected', but got " <> show(other) <> ".") }
 	})
 	over_http(library, (connection) {
 		testing.equal(
@@ -255,7 +260,7 @@ a_prompt_is_a_beginning = () {
 		)
 		testing.raises(() { client.prompt(connection, "review") })
 		|> (schemas.#Invalid(issues)) { testing.equal(arrays.length(issues), 1) }
-		 & (other) { testing.fail(show(other)) }
+		 & (other) { testing.fail("Expected '#Invalid', but got " <> show(other) <> ".") }
 	})
 }
 
@@ -315,13 +320,13 @@ accepted = (..members : (String, Json)) -> Json {
 
 // A respondent that gives these answers one after another, and what it was asked until then.
 respondent = (capabilities : maps.#Map[String, Json], ..answers : Json) {
-	left = queues.unbounded[Json]()
+	remaining = queues.unbounded[Json]()
 	asked = queues.unbounded[String]()
-	arrays.each(arrays.of(..answers), left.offer)
+	arrays.each(arrays.of(..answers), remaining.offer)
 	(
 		client.#Respondent(capabilities = capabilities, answer = (method, params) {
 			asked.offer(json.get(params, "message") |> options.map(schemas.to_text) |> options.default_value(method))
-			options.or_panic(left.take())
+			options.or_panic(remaining.take())
 		}),
 		() {
 			asked.close()
@@ -333,8 +338,8 @@ respondent = (capabilities : maps.#Map[String, Json], ..answers : Json) {
 a_handler_can_ask = () {
 	server = mcp.server("test", "1", arrays.of(greeting))
 	greeted = (..answers : Json) {
-		(own, asked) = respondent(forms, ..answers)
-		result = over_http(server, (connection) { rpc.call(greet, "Hello") <- (client.remote(connection)) }, own)
+		(answering_with, asked) = respondent(forms, ..answers)
+		result = over_http(server, (connection) { rpc.call(greet, "Hello") <- (client.remote(connection)) }, answering_with)
 		(result, asked())
 	}
 	name = accepted(("name", "Ada"), ("age", 36))
@@ -350,9 +355,9 @@ a_handler_can_ask = () {
 		"Which color?",
 	))
 	// A channel does the same.
-	(own, _) = respondent(forms, name, color)
+	(answering_with, _) = respondent(forms, name, color)
 	testing.equal(
-		over_channel(server, (connection) { rpc.call(greet, "Hi") <- (client.remote(connection)) }, own),
+		over_channel(server, (connection) { rpc.call(greet, "Hi") <- (client.remote(connection)) }, answering_with),
 		"Hi, Ada (#Some(36), good, red)",
 	)
 }
@@ -366,10 +371,10 @@ questions_can_be_asked_together = () {
 		|> ((mcp.#Accepted(who), mcp.#Accepted(choice))) { word <> ", " <> who.name <> " in " <> choice.color }
 		 & (_) { "No" }
 	})
-	(own, asked) = respondent(forms, accepted(("color", "red")), accepted(("name", "Ada")))
+	(answering_with, asked) = respondent(forms, accepted(("color", "red")), accepted(("name", "Ada")))
 	result = over_http(mcp.server("test", "1", arrays.of(both)), (connection) {
 		rpc.call(greet, "Hello") <- (client.remote(connection))
-	}, own)
+	}, answering_with)
 	rounds.close()
 	testing.equal(result, "Hello, Ada in red")
 	testing.equal(asked(), arrays.of("Which color?", "Who are you?"))
@@ -383,8 +388,8 @@ a_question_needs_a_capability = () {
 	})
 	server = mcp.server("test", "1", arrays.of(enter))
 	tried = (capabilities : maps.#Map[String, Json], word : String) {
-		(own, _) = respondent(capabilities, json.object(action = "accept"))
-		over_http(server, (connection) { rpc.call(greet, word) <- (client.remote(connection)) }, own)
+		(answering_with, _) = respondent(capabilities, json.object(action = "accept"))
+		over_http(server, (connection) { rpc.call(greet, word) <- (client.remote(connection)) }, answering_with)
 	}
 	pages = json.object(elicitation = json.object(url = json.object()))
 	testing.equal(tried(pages, "in"), "in")
@@ -394,7 +399,7 @@ a_question_needs_a_capability = () {
 	|> (rpc.#Unexpected(status, message)) {
 		testing.equal((status, message), (-32021, "This needs what the client cannot do: elicitation."))
 	}
-	 & (other) { testing.fail(show(other)) }
+	 & (other) { testing.fail("Expected '#Unexpected', but got " <> show(other) <> ".") }
 }
 
 // ---- Messages ----
@@ -406,7 +411,7 @@ metadata = (capabilities : Json) -> Json {
 	)
 }
 
-// The status of the answer to a request, and what it says.
+// sent returns the status of the answer to a request, and what it says.
 sent = (method : String, params : Json, headers : Array[(String, String)]) -> (Int, Json) {
 	posted(json.stringify(peers.call(1, method, #Some(params))), headers)
 }
@@ -427,8 +432,8 @@ headers_of = (method : String, ..more : (String, String)) {
 	)
 }
 
-// The status of an answer, and the code of its error, which is 0 if there is none.
-code = (answer : (Int, Json)) -> (Int, Int) {
+// status_and_code returns the status of an answer and the code of its error, which is 0 if there is none.
+status_and_code = (answer : (Int, Json)) -> (Int, Int) {
 	json.get(answer.1, "error")
 	|> options.flat_map((error : Json) -> Option[Json] { json.get(error, "code") })
 	|> (#Some(code : Int)) { (answer.0, code) }
@@ -453,15 +458,15 @@ what_a_client_keeps_is_signed = () {
 		first = kept()
 		second = kept(("inputResponses", answers), ("requestState", first))
 		rest = ("inputResponses", json.object(color = accepted(("color", "red")), other = 1))
-		testing.equal(code(calling("Hello", rest, ("requestState", second))), (200, 0))
+		testing.equal(status_and_code(calling("Hello", rest, ("requestState", second))), (200, 0))
 		// It is good for this request, for a while, and as it is.
-		testing.equal(code(calling("Bye", rest, ("requestState", second))), (400, -32602))
-		testing.equal(code(calling("Hello", rest, ("requestState", schemas.to_text(second) <> "x"))), (400, -32602))
-		testing.equal(code(calling("Hello", rest, ("requestState", "x"))), (400, -32602))
-		testing.equal(code(calling("Hello", rest, ("requestState", 1))), (400, -32602))
-		testing.equal(code(calling("Hello", ("inputResponses", 1))), (400, -32602))
+		testing.equal(status_and_code(calling("Bye", rest, ("requestState", second))), (400, -32602))
+		testing.equal(status_and_code(calling("Hello", rest, ("requestState", schemas.to_text(second) <> "x"))), (400, -32602))
+		testing.equal(status_and_code(calling("Hello", rest, ("requestState", "x"))), (400, -32602))
+		testing.equal(status_and_code(calling("Hello", rest, ("requestState", 1))), (400, -32602))
+		testing.equal(status_and_code(calling("Hello", ("inputResponses", 1))), (400, -32602))
 		time.sleep(time.minutes(61))
-		testing.equal(code(calling("Hello", rest, ("requestState", second))), (400, -32602))
+		testing.equal(status_and_code(calling("Hello", rest, ("requestState", second))), (400, -32602))
 	})
 }
 
@@ -475,8 +480,8 @@ a_handler_tells_how_far_it_is = () {
 	heard = (connection : client.#Connection) {
 		arrived = queues.unbounded[String]()
 		note = (progress : Json) {
-			told = arrays.choose(arrays.of("progress", "total", "message"), (name) { json.get(progress, name) })
-			arrived.offer(strings.join(arrays.map(told, schemas.to_text), " "))
+			parts = arrays.choose(arrays.of("progress", "total", "message"), (name) { json.get(progress, name) })
+			arrived.offer(strings.join(arrays.map(parts, schemas.to_text), " "))
 		}
 		result = client.call(connection, tool_of(connection, "greet"), json.object(value = "hi"), #Some(note))
 		testing.equal(result.contents, arrays.of(mcp.#Text(text = "hi")))
@@ -523,22 +528,25 @@ an_older_client_is_answered = () {
 			result_of(sent("initialize", json.object(("protocolVersion", "2024-01-01")), json_only), "protocolVersion"),
 			#Some("2025-11-25"),
 		)
-		testing.equal(code(sent("ping", json.object(), old)), (200, 0))
-		testing.equal(code(sent("server/discover", json.object(), old)), (200, -32601))
-		found = sent("tools/call", json.object(name = "find_book", arguments = json.object(id = 1)), old)
-		testing.equal(result_of(found, "structuredContent"), #Some(json.object(id = 1, title = "Emma")))
+		testing.equal(status_and_code(sent("ping", json.object(), old)), (200, 0))
+		testing.equal(status_and_code(sent("server/discover", json.object(), old)), (200, -32601))
+		book_answer = sent("tools/call", json.object(name = "find_book", arguments = json.object(id = 1)), old)
+		testing.equal(result_of(book_answer, "structuredContent"), #Some(json.object(id = 1, title = "Emma")))
 	})
 	// On a channel, the first message says it for all.
 	(near, far, close) = peers.pair()
-	asked = (method : String) { near.send(json.stringify(peers.call(1, method, #Some(json.object())))) }
-	answered = () { json.get(json.parse(options.or_panic(near.receive())), "error") |> options.is_none }
+	send_call = (method : String) { near.send(json.stringify(peers.call(1, method, #Some(json.object())))) }
+	error_code = () -> Option[Json] {
+		answer = json.parse(options.or_panic(near.receive()))
+		options.flat_map(json.get(answer, "error"), (error : Json) -> Option[Json] { json.get(error, "code") })
+	}
 	_ = tasks.both(() { mcp.serve(library, far) }, () {
-		asked("ping")
-		testing.equal(answered(), #False())
-		asked("initialize")
-		testing.equal(answered(), #True())
-		asked("ping")
-		testing.equal(answered(), #True())
+		send_call("ping")
+		testing.equal(error_code(), #Some(-32602))
+		send_call("initialize")
+		testing.equal(error_code(), #None())
+		send_call("ping")
+		testing.equal(error_code(), #None())
 		close()
 	})
 	()
@@ -546,23 +554,30 @@ an_older_client_is_answered = () {
 
 a_request_says_what_it_follows = () {
 	http.fixed(mcp.handler(library), () {
-		listed = (meta : Json) { code(sent("tools/list", json.object(("_meta", meta)), headers_of("tools/list"))) }
+		listed = (meta : Json) { status_and_code(sent("tools/list", json.object(("_meta", meta)), headers_of("tools/list"))) }
 		testing.equal(listed(metadata(json.object())), (200, 0))
 		testing.equal(listed(json.object()), (400, -32602))
 		testing.equal(listed(json.object(("io.modelcontextprotocol/protocolVersion", "2026-07-28"))), (400, -32602))
-		later = json.object(("io.modelcontextprotocol/protocolVersion", "2099-01-01"), ("io.modelcontextprotocol/clientCapabilities", json.object()))
+		later = json.object(
+			("io.modelcontextprotocol/protocolVersion", "2099-01-01"),
+			("io.modelcontextprotocol/clientCapabilities", json.object()),
+		)
 		testing.equal(
-			code(sent("tools/list", json.object(("_meta", later)), arrays.of(("Content-Type", "application/json"), ("MCP-Protocol-Version", "2099-01-01")))),
+			status_and_code(sent(
+				"tools/list",
+				json.object(("_meta", later)),
+				arrays.of(("Content-Type", "application/json"), ("MCP-Protocol-Version", "2099-01-01")),
+			)),
 			(400, -32022),
 		)
 		unknown = json.object(("_meta", metadata(json.object())))
-		testing.equal(code(sent("tools/shake", unknown, headers_of("tools/shake"))), (404, -32601))
-		testing.equal(code(sent("ping", unknown, headers_of("ping"))), (404, -32601))
-		given = (body : String) { posted(body, headers_of("x")).0 }
-		testing.equal(given("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"), 202)
-		testing.equal(given("[]"), 400)
-		testing.equal(given("[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}]"), 400)
-		testing.equal(given("{"), 400)
+		testing.equal(status_and_code(sent("tools/shake", unknown, headers_of("tools/shake"))), (404, -32601))
+		testing.equal(status_and_code(sent("ping", unknown, headers_of("ping"))), (404, -32601))
+		status_of = (body : String) { posted(body, headers_of("x")).0 }
+		testing.equal(status_of("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}"), 202)
+		testing.equal(status_of("[]"), 400)
+		testing.equal(status_of("[{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}]"), 400)
+		testing.equal(status_of("{"), 400)
 		testing.equal(http.get(address).status, 405)
 	})
 }
@@ -571,7 +586,7 @@ headers_repeat_the_request = () {
 	http.fixed(mcp.handler(library), () {
 		params = json.object(("_meta", metadata(json.object())), name = "say", arguments = json.object(value = "hi"))
 		tried = (..headers : (String, String)) {
-			code(sent("tools/call", params, arrays.append(arrays.of(("Content-Type", "application/json")), arrays.of(..headers))))
+			status_and_code(sent("tools/call", params, arrays.append(arrays.of(("Content-Type", "application/json")), arrays.of(..headers))))
 		}
 		version = ("MCP-Protocol-Version", "2026-07-28")
 		method = ("mcp-method", "tools/call")
@@ -614,7 +629,7 @@ a_header_can_repeat_an_argument = () {
 			arguments = json.object(region = "a", place = json.object(zone = 42)),
 		)
 		tried = (..headers : (String, String)) {
-			code(sent("tools/call", params, headers_of("tools/call", ("Mcp-Name", "run"), ..headers)))
+			status_and_code(sent("tools/call", params, headers_of("tools/call", ("Mcp-Name", "run"), ..headers)))
 		}
 		testing.equal(tried(("Mcp-Param-Region", "a"), ("Mcp-Param-Zone", "42.0")), (200, 0))
 		testing.equal(tried(("Mcp-Param-Region", "a")), (400, -32020))
@@ -627,7 +642,7 @@ a_header_can_repeat_an_argument = () {
 		gone = client.#Tool(..older, name = "gone")
 		testing.raises(() { client.call(connection, gone) })
 		|> (rpc.#Unexpected(status, ..)) { testing.equal(status, 404) }
-		 & (other) { testing.fail(show(other)) }
+		 & (other) { testing.fail("Expected '#Unexpected', but got " <> show(other) <> ".") }
 	})
 }
 
@@ -666,4 +681,90 @@ what_a_handler_prints_is_no_message = () {
 	errors.close()
 	testing.equal(arrays.length(queues.drain(lines)), 1)
 	testing.equal(queues.drain(errors), arrays.of("hi"))
+}
+
+a_description_that_cannot_be_right_stops_the_program = () {
+	misplaced = mcp.server("test", "1", handlers, arrays.of(mcp.resource("books://{other}", find_book)))
+	message = "the names in 'books://{other}' have to be the members of the input of 'find_book'."
+	testing.equal(testing.panics(() { mcp.handler(misplaced) }), "mcp.handler: " <> message)
+	(near, _, _) = peers.pair()
+	testing.equal(testing.panics(() { mcp.serve(misplaced, near) }), "mcp.serve: " <> message)
+	testing.equal(testing.panics(() { mcp.stdio(misplaced) }), "mcp.stdio: " <> message)
+	testing.equal(
+		testing.panics(() { mcp.form("age", "How old?", schemas.int) }),
+		"mcp.form: the form 'age' has to be a record.",
+	)
+	testing.equal(
+		testing.panics(() { mcp.ask(name_form) <- (mcp.no_client) }),
+		"mcp.no_client: nobody can be asked. See 'mcp.can_ask'.",
+	)
+	wrong_answers = mcp.#Client(
+		capabilities = maps.empty(),
+		answers      = (questions) { arrays.map(questions, (_) { json.object() }) },
+		report       = (_) { () },
+	)
+	testing.equal(
+		testing.panics(() { mcp.ask(color_form) <- (wrong_answers) }),
+		"mcp.ask: 'color' has an answer that it does not accept.",
+	)
+	testing.equal(
+		testing.panics(() { mcp.ask_all(arrays.of(color_form)) <- (wrong_answers) }),
+		"mcp.ask_all: 'color' has an answer that it does not accept.",
+	)
+	shelf = rpc.query("shelf", one_book, mcp.content)
+	linking = rpc.handle(shelf, (_) { mcp.#Link(uri = "books://1", name = "Emma", description = "", media_type = "") })
+	linked = mcp.server("test", "1", arrays.of(linking), arrays.of(mcp.resource("shelves://{id}", shelf)))
+	testing.equal(
+		testing.panics(() {
+			over_http(linked, (connection) { client.read(connection, "shelves://1") })
+		}),
+		"mcp.resource: the content of a resource cannot be a link.",
+	)
+}
+
+// ---- Another server ----
+
+// answering answers each request on a channel with the result that 'answer' makes of its method and parameters, until
+// the other side closes the channel.
+answering = (channel : peers.#Channel, answer : (String, Json) -> Json) -> () {
+	channel.receive()
+	|> (#Some(line)) {
+		arrays.at(peers.read(json.parse(line)), 0)
+		|> (peers.#Call(id = #Some(id), method = method, params = params)) {
+			channel.send(json.stringify(peers.result(id, answer(method, options.default_value(params, json.object())))))
+		}
+		 & (_) { () }
+		answering(channel, answer)
+	}
+	 & (#None()) { () }
+}
+
+// against runs 'body' with a connection over a channel to a server of other software, which 'answer' stands for.
+against = [A, M](answer : (String, Json) -> Json, body : (client.#Connection) <- (..M) -> A) -> A {
+	(near, far, close) = peers.pair()
+	(_, result) = tasks.both(
+		() { answering(far, answer) },
+		() { ensure(() { client.over(near, "test", "1.0.0", body) }, close) },
+	)
+	result
+}
+
+a_list_of_several_pages_is_read_to_its_end = () {
+	page = (_ : String, params : Json) -> Json {
+		json.get(params, "cursor")
+		|> (#None()) { json.object(("nextCursor", "2"), tools = arrays.of(json.object(name = "one"))) }
+		 & (#Some(cursor)) { json.object(tools = arrays.of(json.object(name = "after " <> schemas.to_text(cursor)))) }
+	}
+	names = against(page, (connection) { arrays.map(client.tools(connection), (tool) { tool.name }) })
+	testing.equal(names, arrays.of("one", "after 2"))
+}
+
+an_answer_that_is_not_json_is_a_failure = () {
+	counted = (_ : String, _ : Json) -> Json { json.object(content = arrays.of(json.object(type = "text", text = "many"))) }
+	raised = against(counted, (connection) {
+		testing.raises(() { rpc.call(count_books, ()) <- (client.remote(connection)) })
+	})
+	raised
+	|> (rpc.#Unexpected(status, message)) { testing.equal((status, message), (200, "The answer is not JSON: 'many'.")) }
+	 & (other) { testing.fail("Expected '#Unexpected', but got " <> show(other) <> ".") }
 }

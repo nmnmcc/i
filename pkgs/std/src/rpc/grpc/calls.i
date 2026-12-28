@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// A call of gRPC as the side sees it that makes one: it sends a message, gets others, and learns how the call has ended.
+// A call of gRPC as the side sees it that makes one: it sends a message, gets others, and learns how the call has
+// ended.
+//
+// Not for other packages: import 'std/rpc/grpc'.
 
 (
 	std/collections/arrays,
@@ -10,20 +13,20 @@
 	(Bytes) = std/data/bytes,
 	std/data/strings,
 	(catch) = std/failures,
-	(#Http, #Response, HttpError) = std/http,
+	(#Http, #Response) = std/http,
 	(#None, #Some) = std/options,
 	(#Error, #Ok) = std/results,
 	std/rpc/grpc/frames,
-	statuses = (#Status) = std/rpc/grpc/statuses,
+	std/rpc/grpc/statuses,
 )
 
 (
 	ask,
 )
 
-// Sends a message to the method at an address, passes every answer to 'action', and returns how the call has ended. A method
-// that does not stream has one answer. 'compresses' says whether to compress the message with gzip, and 'limit' is the
-// most bytes of an answer.
+// ask sends a message to the method at an address, passes every answer to 'action', and returns how the call has ended.
+// A method that does not stream has one answer. 'compresses' says whether to compress the message with gzip, and
+// 'limit' is the most bytes of an answer.
 ask = [N](
 	url        : String,
 	message    : Bytes,
@@ -31,11 +34,11 @@ ask = [N](
 	compresses : Bool,
 	limit      : Int,
 	action     : (Bytes) <- (..N) -> (),
-) <- (network : #Http, _ : #Fail[HttpError]) -> #Status {
+) <- (client : #Http, _ : #Fail[http.HttpError]) -> statuses.#Status {
 	request = http.request(
 		"POST",
 		url,
-		body = frames.framed(message, compresses),
+		body = frames.from_message(message, is_compressed = compresses),
 		headers = arrays.append(
 			arrays.of(("Content-Type", "application/grpc+proto"), ("TE", "trailers"), ("grpc-accept-encoding", "gzip")),
 			@if(compresses, arrays.of(("grpc-encoding", "gzip")), arrays.of()),
@@ -43,53 +46,68 @@ ask = [N](
 	)
 	// What 'action' raises is not a failure of the call.
 	passed = bound(action)
-	network.receive(request, (response : #Response) -> #Status {
-		states.cell(0, (count : () -> Int, write : (Int) -> (), _ : ((Int) -> Int) -> Int) -> #Status {
-			one = (answer : Bytes) <- (_ : #Fail[#Status]) -> () {
+	client.receive(request, (response : #Response) -> statuses.#Status {
+		states.cell(0, (count : () -> Int, write : (Int) -> (), _ : ((Int) -> Int) -> Int) -> statuses.#Status {
+			received = (answer : Bytes) <- (_ : #Fail[statuses.#Status]) -> () {
 				write(count() + 1)
 				@if(
 					count() > 1 && not(streams),
-					statuses.failure(12, "The call has several answers, and the method gives one."),
+					statuses.failure(statuses.unimplemented, "The call has several answers, and the method gives one."),
 					passed(answer),
 				)
 			}
-			status = catch(() { end_of(response, limit, one, count) }) |> (#Ok(status)) { status } & (#Error(status : #Status)) { status }
+			status = catch(() { end_of(response, limit, received, count) })
+				|> (#Ok(status)) { status }
+				 & (#Error(status : statuses.#Status)) { status }
 			@if(
 				status.code == 0 && count() == 0 && not(streams),
-				#Status(code = 12, message = "The call has no answer, and the method gives one.", details = arrays.of()),
+				statuses.#Status(
+					code    = statuses.unimplemented,
+					message = "The call has no answer, and the method gives one.",
+					details = arrays.of(),
+				),
 				status,
 			)
 		})
 	})
 }
 
-// Reads a response, and returns the status that it ends with. A status in the headers counts if nothing follows them.
+// end_of reads a response, and returns the status that it ends with. A status in the headers counts if nothing follows
+// them.
 end_of = (
 	response : #Response,
 	limit    : Int,
-	action   : (Bytes) <- (#Fail[#Status]) -> (),
+	action   : (Bytes) <- (#Fail[statuses.#Status]) -> (),
 	count    : () -> Int,
-) <- (_ : #Fail[#Status]) -> #Status {
+) <- (_ : #Fail[statuses.#Status]) -> statuses.#Status {
 	code = statuses.code_of_gateway(response.status)
 	@if(response.status == 200, (), statuses.failure(code, "The server answers with the status " <> show(response.status) <> " of HTTP."))
 	media_type = http.media_type(response)
 	@if(
 		media_type == "application/grpc" || media_type == "application/grpc+proto",
 		(),
-		statuses.failure(@if(strings.starts_with(media_type, "application/grpc"), 13, 2), "The answer is of the kind '" <> media_type <> "', and not one of gRPC."),
+		statuses.failure(
+			@if(strings.starts_with(media_type, "application/grpc"), statuses.internal, statuses.unknown),
+			"The answer is of the kind '" <> media_type <> "', and not one of gRPC.",
+		),
 	)
 	coding = options.default_value(http.header(response, "grpc-encoding"), "identity")
-	@if(coding == "identity" || coding == "gzip", (), statuses.failure(13, "The answer is compressed with '" <> coding <> "'."))
+	@if(coding == "identity" || coding == "gzip", (), statuses.failure(statuses.internal, "The answer is compressed with '" <> coding <> "'."))
 	trailers = frames.each((feed : (Bytes) -> ()) -> Array[(String, String)] {
 		response.body
 		|> (stream : http.#Stream) { stream.chunks(feed) }
-		 & (_) {
+		 & (_ : String | Bytes | http.#Upgrade) {
 			http.each_chunk(response, feed)
 			arrays.of()
 		 }
-	}, @if(coding == "gzip", "gzip", ""), limit, bound(action))
-	last = @if(arrays.is_empty(trailers) && count() == 0, response.headers, trailers)
-	statuses.status_of(last)
+	}, @if(coding == "gzip", "gzip", "identity"), limit, bound(action))
+	ending_headers = @if(arrays.is_empty(trailers) && count() == 0, response.headers, trailers)
+	statuses.status_of(ending_headers)
 	|> (#Some(status)) { status }
-	 & (#None()) { statuses.failure(@if(arrays.is_empty(trailers) && count() > 0, 13, 2), "The answer ends without a status.") }
+	 & (#None()) {
+		statuses.failure(
+			@if(arrays.is_empty(trailers) && count() > 0, statuses.internal, statuses.unknown),
+			"The answer ends without a status.",
+		)
+	 }
 }
