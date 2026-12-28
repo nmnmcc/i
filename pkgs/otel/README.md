@@ -17,10 +17,10 @@ otel = { toolchain = true }
 
 greet = (_ : #Request) -> #Response { http.text("Hello") }
 
-main = () { otel.run("greeter", () { server.listen(greet, 8080) }) }
+main = () { otel.live("greeter", () { server.listen(greet, 8080) }) }
 ```
 
-`otel.run` calls its function with telemetry and a log that also go to the collector, and sends what is still waiting
+`otel.live` calls its function with telemetry and a log that also go to the collector, and sends what is still waiting
 when the function returns:
 
 | Signal | What is sent |

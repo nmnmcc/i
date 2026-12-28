@@ -6,7 +6,7 @@
 	pm/locks,
 	pm/manifests,
 	(#Refused) = pm/refusals,
-	(#Package, #Repositories, #Unusable) = pm/repositories,
+	(#InvalidPackage, #Package, #Repositories) = pm/repositories,
 	pm/resolution,
 	(#Commands) = std/system/commands,
 )
@@ -52,7 +52,7 @@ lock = (path : String) <- (
 
 // relock chooses the versions for what the program in 'directory' asks, keeping those of 'previous' where it can,
 // records them, and says what changed from 'before'. It raises '#Refused' where the versions cannot be chosen.
-relock = (directory : String, previous : Array[locks.#Locked], before : Array[locks.#Locked]) <- (
+relock = (directory : String, previous : Array[locks.#Entry], before : Array[locks.#Entry]) <- (
 	_ : #Repositories,
 	_ : #Files,
 	_ : #Console,
@@ -61,7 +61,7 @@ relock = (directory : String, previous : Array[locks.#Locked], before : Array[lo
 	asked = project(directory)
 	chosen = resolution.resolve(asked.requirements, previous, asked.overrides, replaced = asked.replaced)
 	entries = arrays.map(chosen, (package) {
-		locks.#Locked(
+		locks.#Entry(
 			name      = package.name,
 			url       = package.url,
 			directory = package.directory,
@@ -71,12 +71,12 @@ relock = (directory : String, previous : Array[locks.#Locked], before : Array[lo
 		)
 	})
 	report(before, entries)
-	refusals.of_files(() { record(paths.join(directory, "i.lock"), entries) })
+	refusals.or_refuse(() { record(paths.join(directory, "i.lock"), entries) })
 }
 
 // Writes the lock, unless it says the same already, and removes it where there is nothing to record.
-record = (file : String, entries : Array[locks.#Locked]) <- (files : #Files) -> () {
-	text = locks.write(entries)
+record = (file : String, entries : Array[locks.#Entry]) <- (files : #Files) -> () {
+	text = locks.to_text(entries)
 	@if(arrays.is_empty(entries), files.delete(file), {
 		@if(files.exists(file) && files.read(file) == text, (), files.write(file, text))
 	})
@@ -106,7 +106,7 @@ fetch = (path : String) <- (
 	repositories.live(cache(), entries, () <- (repositories : #Repositories) {
 		arrays.each(entries, (entry) {
 			repositories.package(entry.url, entry.directory, entry.commit)
-			|> (#Unusable(message = message)) { refusals.refuse(message) }
+			|> (#InvalidPackage(message = message)) { refusals.refuse(message) }
 			 & (package : #Package) {
 				@if(
 					package.name == entry.name,
@@ -119,30 +119,32 @@ fetch = (path : String) <- (
 }
 
 // Says on standard error what the new lock changes.
-report = (before : Array[locks.#Locked], after : Array[locks.#Locked]) <- (console : #Console) -> () {
+report = (before : Array[locks.#Entry], after : Array[locks.#Entry]) <- (console : #Console) -> () {
 	arrays.each(after, (entry) {
 		arrays.find(before, (other) { other.name == entry.name })
-		|> (#None()) { console.write_error("Locked " <> entry.name <> " " <> label(entry) <> "\n") }
+		|> (#None()) { console.write_error("Locked '" <> entry.name <> "' " <> label(entry) <> "\n") }
 		 & (#Some(old) ? old.commit != entry.commit) {
-			console.write_error("Changed " <> entry.name <> " from " <> label(old) <> " to " <> label(entry) <> "\n")
+			console.write_error("Changed '" <> entry.name <> "' from " <> label(old) <> " to " <> label(entry) <> "\n")
 		 }
 		 & (#Some(_)) { () }
 	})
 	arrays.each(before, (entry) {
 		kept = arrays.exists(after, (other) { other.name == entry.name })
-		@if(kept, (), console.write_error("Removed " <> entry.name <> " from i.lock\n"))
+		@if(kept, (), console.write_error("Removed '" <> entry.name <> "' from i.lock\n"))
 	})
 }
 
-// What the lock records of a package: its version, or the commit where no release names it.
-label = (entry : locks.#Locked) -> String {
-	options.default_value(entry.version, "commit " <> strings.take(entry.commit, 12))
+// What the lock records of a package, as a message names it: its version, or the commit where no release names it.
+label = (entry : locks.#Entry) -> String {
+	entry.version
+	|> (#Some(version)) { "'" <> version <> "'" }
+	 & (#None()) { "commit '" <> strings.take(entry.commit, 12) <> "'" }
 }
 
 // read_lock returns the packages that the lock in 'file' records, or none where there is no such file. It raises
 // '#Refused' where the lock cannot be read.
-read_lock = (file : String) <- (files : #Files, _ : #Fail[#Refused]) -> Array[locks.#Locked] {
-	@if(files.exists(file), locks.read(refusals.of_files(() { files.read(file) }), file), arrays.of())
+read_lock = (file : String) <- (files : #Files, _ : #Fail[#Refused]) -> Array[locks.#Entry] {
+	@if(files.exists(file), locks.parse(refusals.or_refuse(() { files.read(file) }), file), arrays.of())
 }
 
 // directory_of returns the directory of the project that a command names: a directory, or its 'i.toml'.
@@ -161,7 +163,7 @@ project = (directory : String) <- (_ : #Files, _ : #Fail[#Refused]) -> #Project 
 	(required, _) = local_requirements(directory, directory, root, overrides, visited)
 	replaced = arrays.choose(root.overrides, ((name, source)) {
 		source
-		|> (manifests.#Local(path = path)) {
+		|> (manifests.#Directory(path = path)) {
 			next = paths.normalize(paths.join(directory, path))
 			(theirs, _) = local_requirements(directory, next, manifest_in(next), overrides, sets.from_array(arrays.of(next)))
 			#Some((name, theirs))
@@ -174,8 +176,8 @@ project = (directory : String) <- (_ : #Files, _ : #Fail[#Refused]) -> #Project 
 // manifest_in returns the manifest in a directory. It raises '#Refused' where there is none, or it cannot be read.
 manifest_in = (directory : String) <- (files : #Files, _ : #Fail[#Refused]) -> manifests.#Manifest {
 	file = paths.join(directory, "i.toml")
-	@if(files.exists(file), (), refusals.refuse("There is no " <> file <> "."))
-	manifests.manifest(refusals.of_files(() { files.read(file) }), file)
+	@if(files.exists(file), (), refusals.refuse("There is no '" <> file <> "'."))
+	manifests.parse(refusals.or_refuse(() { files.read(file) }), file)
 }
 
 // What a package in a directory, and the packages that it reaches by path, ask of repositories, and the directories
@@ -200,7 +202,7 @@ local_requirements = (
 			requirement = resolution.#Requirement(name = name, git = git, by = manifest.name, from = #None())
 			(arrays.append(found, arrays.of(requirement)), done)
 		}
-		 & (manifests.#Local(path = path)) {
+		 & (manifests.#Directory(path = path)) {
 			next = paths.normalize(paths.join(base, path))
 			@if(sets.contains(done, next), (found, done), {
 				(more, after) = local_requirements(root, next, manifest_in(next), overrides, sets.add(done, next))

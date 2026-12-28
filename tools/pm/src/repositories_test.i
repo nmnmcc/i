@@ -13,6 +13,7 @@
 	the_releases_of_a_repository_are_the_tags_of_versions,
 	a_git_that_cannot_answer_is_refused,
 	a_package_that_cannot_be_used_says_why,
+	a_fetch_says_which_package_it_takes,
 	a_package_with_other_files_than_the_lock_records_is_refused,
 	a_package_that_cannot_be_written_leaves_nothing_in_the_cache,
 )
@@ -49,7 +50,7 @@ git_having = (refs : String = "", committed : Array[(String, String)] = arrays.o
 with_git = [A](
 	git    : (commands.#Command, String) <- (#Files) -> commands.#Finished,
 	body   : () <- (#Repositories, #Fail[#Refused]) -> A,
-	locked : Array[locks.#Locked] = arrays.of(),
+	locked : Array[locks.#Entry] = arrays.of(),
 ) -> A {
 	files.memory(arrays.of[(String, files.Contents)](), () {
 		commands.fixed(git, () { repositories.live("cache", locked, body) })
@@ -65,11 +66,11 @@ package_of = (committed : Array[(String, String)]) {
 
 a_repository_is_one_with_or_without_git_at_the_end = () {
 	testing.check(
-		repositories.same_repository("https://example.com/a.git", "https://example.com/a/"),
+		repositories.is_same_repository("https://example.com/a.git", "https://example.com/a/"),
 		"'.git' or a '/' at the end made another repository.",
 	)
 	testing.check(
-		not(repositories.same_repository("https://example.com/a", "https://example.com/b")),
+		not(repositories.is_same_repository("https://example.com/a", "https://example.com/b")),
 		"Two repositories were taken for one.",
 	)
 }
@@ -111,19 +112,29 @@ a_git_that_cannot_answer_is_refused = () {
 a_package_that_cannot_be_used_says_why = () {
 	testing.equal(
 		package_of(arrays.of(("src/colors.i", ""))),
-		repositories.#Unusable(message = "'https://example.com/colors' at cccccccccccc has no i.toml."),
+		repositories.#InvalidPackage(message = "'https://example.com/colors' at 'cccccccccccc' has no i.toml."),
 	)
 	testing.equal(
 		package_of(arrays.of(("i.toml", "name = \"colors\"\n"), ("a:b", ""))),
-		repositories.#Unusable(
-			message = "'https://example.com/colors' at cccccccccccc cannot be used. 'a:b' is a name that some systems cannot hold.",
+		repositories.#InvalidPackage(
+			message = "'https://example.com/colors' at 'cccccccccccc' cannot be used. 'a:b' is a name that some systems cannot hold.",
 		),
 	)
 }
 
+// The package is in a directory of the repository and has no i.toml, so nothing goes into the cache.
+a_fetch_says_which_package_it_takes = () {
+	captured = console.capture("", () {
+		with_git(git_having(), () <- (repositories : #Repositories) { repositories.package(url, "shapes", commit) })
+	})
+	named = "'https://example.com/colors' ('shapes') at 'cccccccccccc'"
+	testing.equal(captured.errors, "Fetching " <> named <> "\n")
+	testing.equal(captured.value, repositories.#InvalidPackage(message = named <> " has no i.toml."))
+}
+
 a_package_with_other_files_than_the_lock_records_is_refused = () {
 	recorded = "sha256:" <> strings.repeat("0", 64)
-	locked = arrays.of(locks.#Locked(
+	locked = arrays.of(locks.#Entry(
 		name      = "colors",
 		url       = url,
 		directory = "",
@@ -140,7 +151,7 @@ a_package_with_other_files_than_the_lock_records_is_refused = () {
 	testing.equal(
 		refused,
 		#Refused(
-			message = "'https://example.com/colors' at cccccccccccc has other files than i.lock records: '" <> hash
+			message = "'https://example.com/colors' at 'cccccccccccc' has other files than i.lock records: '" <> hash
 				<> "' and not '" <> recorded <> "'.",
 		),
 	)

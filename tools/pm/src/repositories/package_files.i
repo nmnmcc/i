@@ -3,13 +3,13 @@
 // The files of a package of a repository: whether every system can hold them, and their hash.
 
 (
-	portable,
+	portability_problem,
 	hash_of,
 )
 
-// portable returns what keeps a package of these files from being unpacked on every system, if anything does: names
-// that Windows cannot hold, and paths that differ only in case, which macOS and Windows take for one.
-portable = (paths : Array[String]) -> Option[String] {
+// portability_problem returns what keeps a package of these files from being unpacked on every system, if anything
+// does: names that Windows cannot hold, and paths that differ only in case, which macOS and Windows take for one.
+portability_problem = (paths : Array[String]) -> Option[String] {
 	arrays.find(paths, (path) { arrays.exists(strings.split(path, "/"), (segment) { not(is_portable_name(segment)) }) })
 	|> (#Some(path)) { #Some("'" <> path <> "' is a name that some systems cannot hold.") }
 	 & (#None()) { case_collision(paths) }

@@ -9,13 +9,13 @@
 	pm/locks,
 	pm/manifests,
 	(#Refused) = pm/refusals,
-	(#Package, #Repositories, #Unusable) = pm/repositories,
+	(#InvalidPackage, #Package, #Repositories) = pm/repositories,
 	pm/versions,
 )
 
 (
 	#Requirement(..),
-	#Chosen(..),
+	#Selection(..),
 	resolve,
 )
 
@@ -24,21 +24,21 @@
 // that it reaches by path.
 #Requirement = (name = String, git = manifests.#Git, by = String, from = Option[String])
 
-// A #Chosen is a package that the build takes. 'version' is that of the release at the commit, if there is one.
-#Chosen = (name = String, url = String, directory = String, version = Option[versions.#Version], commit = String, hash = String)
+// A #Selection is a package that the build takes. 'version' is that of the release at the commit, if there is one.
+#Selection = (name = String, url = String, directory = String, version = Option[versions.#Version], commit = String, hash = String)
 
 // A commit that a package can be taken at, with the version of its release, if it is one.
 #Candidate = (version = Option[versions.#Version], commit = String)
 
 // What a search has decided, and what it has seen asked, which a dead end names.
-#Search = (chosen = #Map[String, #Chosen], asked = Array[#Requirement])
+#Search = (chosen = #Map[String, #Selection], asked = Array[#Requirement])
 
 // Why a search failed, and the packages whose other versions could make it succeed.
 #DeadEnd = (message = String, blame = Array[String])
 
 // What a search needs besides its state.
 #Context = (
-	locked    = Array[locks.#Locked],
+	locked    = Array[locks.#Entry],
 	overrides = #Map[String, manifests.Source],
 	replaced  = #Map[String, Array[#Requirement]],
 )
@@ -49,10 +49,10 @@
 // no version of a package is what all that ask for it take, and where a repository cannot give what is asked.
 resolve = (
 	requirements : Array[#Requirement],
-	locked       : Array[locks.#Locked],
+	locked       : Array[locks.#Entry],
 	overrides    : Array[(String, manifests.Source)],
 	replaced     : Array[(String, Array[#Requirement])] = arrays.of(),
-) <- (_ : #Repositories, _ : #Fail[#Refused]) -> Array[#Chosen] {
+) <- (_ : #Repositories, _ : #Fail[#Refused]) -> Array[#Selection] {
 	context = #Context(locked = locked, overrides = maps.from_array(overrides), replaced = maps.from_array(replaced))
 	solve(#Search(chosen = maps.empty(), asked = arrays.of()), requirements, context)
 	|> (#Ok(search)) { arrays.sort_by(maps.values(search.chosen), (chosen) { chosen.name }) }
@@ -144,10 +144,10 @@ take = (candidate : #Candidate, next : #Requirement, search : #Search, rest : Ar
 		#Error(#DeadEnd(message = message, blame = arrays.of(next.name)))
 	}
 	repositories.package(next.git.url, next.git.directory, candidate.commit)
-	|> (#Unusable(message = message)) { unusable(message) }
+	|> (#InvalidPackage(message = message)) { unusable(message) }
 	 & (package : #Package) {
 		@if(package.name == next.name, {
-			chosen = #Chosen(
+			chosen = #Selection(
 				name      = next.name,
 				url       = next.git.url,
 				directory = next.git.directory,
@@ -175,7 +175,7 @@ overridden = (requirements : Array[#Requirement], context : #Context) -> Array[#
 		maps.get(context.overrides, required.name)
 		|> (#None()) { arrays.of(required) }
 		 & (#Some(git : manifests.#Git)) { arrays.of(#Requirement(..required, git = git)) }
-		 & (#Some(_ : manifests.#Local | manifests.#Toolchain | manifests.#NuGet | manifests.#Assembly)) {
+		 & (#Some(_ : manifests.#Directory | manifests.#Toolchain | manifests.#NuGet | manifests.#Assembly)) {
 			maps.get_or(context.replaced, required.name, arrays.of())
 			|> arrays.map((asked) { #Requirement(..asked, from = required.from) })
 		 }
@@ -184,23 +184,25 @@ overridden = (requirements : Array[#Requirement], context : #Context) -> Array[#
 
 // The candidate that the lock records for a package, if all that is asked of it takes it, even where its tag has moved
 // or is gone.
-locked_candidates = (next : #Requirement, asked : Array[#Requirement], locked : Array[locks.#Locked]) -> Array[#Candidate] {
+locked_candidates = (next : #Requirement, asked : Array[#Requirement], locked : Array[locks.#Entry]) -> Array[#Candidate] {
 	arrays.find(locked, (entry) {
-		entry.name == next.name && repositories.same_repository(entry.url, next.git.url) && entry.directory == next.git.directory
+		entry.name == next.name
+			&& repositories.is_same_repository(entry.url, next.git.url)
+			&& entry.directory == next.git.directory
 	})
-	|> options.map((entry) { #Candidate(version = options.flat_map(entry.version, versions.version), commit = entry.commit) })
+	|> options.map((entry) { #Candidate(version = options.flat_map(entry.version, versions.parse), commit = entry.commit) })
 	|> options.filter((candidate) { takes(asked, candidate) })
 	|> options.to_array
 }
 
 // The releases of a package that all that is asked of it takes, from the newest, and without the locked commit, which
 // was tried before them.
-released_candidates = (next : #Requirement, asked : Array[#Requirement], locked : Array[locks.#Locked]) <- (
+released_candidates = (next : #Requirement, asked : Array[#Requirement], locked : Array[locks.#Entry]) <- (
 	repositories : #Repositories,
 	_            : #Fail[#Refused],
 ) -> Array[#Candidate] {
 	releases = repositories.releases(next.git.url, next.git.directory)
-	commits = arrays.distinct(arrays.choose(asked, (other) { other.git.commit }))
+	commits = arrays.distinct(arrays.choose(asked, (other) { commit_of(other.git) }))
 	candidates = @if(
 		arrays.is_empty(commits),
 		arrays.map(releases, ((version, commit)) { #Candidate(version = #Some(version), commit = commit) }),
@@ -214,6 +216,13 @@ released_candidates = (next : #Requirement, asked : Array[#Requirement], locked 
 	arrays.sort_with(taken, newest_first)
 }
 
+// The commit that is asked for, if what is asked is a commit.
+commit_of = (git : manifests.#Git) -> Option[String] {
+	git.constraint
+	|> (manifests.#Commit(hash)) { #Some(hash) }
+	 & (manifests.#Range(..)) { #None() }
+}
+
 // Whether every range and commit that is asked takes a candidate.
 takes = (asked : Array[#Requirement], candidate : #Candidate) -> Bool {
 	arrays.all(asked, (required) { accepts(required.git, candidate.version, candidate.commit) })
@@ -221,8 +230,9 @@ takes = (asked : Array[#Requirement], candidate : #Candidate) -> Bool {
 
 // Whether what is asked of a repository takes a commit and the version of its release.
 accepts = (git : manifests.#Git, version : Option[versions.#Version], commit : String) -> Bool {
-	{ git.commit |> (#Some(asked)) { asked == commit } & (#None()) { #True() } }
-		&& { git.range |> (#Some(written)) { is_in_range(version, written) } & (#None()) { #True() } }
+	git.constraint
+	|> (manifests.#Commit(hash)) { hash == commit }
+	 & (manifests.#Range(text)) { is_in_range(version, text) }
 }
 
 // The order of candidates, newest first. One without a release comes last.
@@ -235,25 +245,25 @@ newest_first = (first : #Candidate, second : #Candidate) -> Int {
 }
 
 is_in_range = (version : Option[versions.#Version], written : String) -> Bool {
-	(versions.range(written), version)
+	(versions.parse_range(written), version)
 	|> ((#Some(range), #Some(version))) { versions.matches(range, version) }
 	 & (_) { #False() }
 }
 
-agrees = (git : manifests.#Git, chosen : #Chosen) -> Bool {
-	repositories.same_repository(git.url, chosen.url) && git.directory == chosen.directory
+agrees = (git : manifests.#Git, chosen : #Selection) -> Bool {
+	repositories.is_same_repository(git.url, chosen.url) && git.directory == chosen.directory
 		&& accepts(git, chosen.version, chosen.commit)
 }
 
 is_same_source = (first : manifests.#Git, second : manifests.#Git) -> Bool {
-	repositories.same_repository(first.url, second.url) && first.directory == second.directory
+	repositories.is_same_repository(first.url, second.url) && first.directory == second.directory
 }
 
 // Why there is no candidate for a package.
 nothing_to_take = (next : #Requirement, requirements : Array[#Requirement]) <- (repositories : #Repositories) -> String {
 	releases = repositories.releases(next.git.url, next.git.directory)
 	@if(
-		arrays.is_empty(releases) && options.is_none(next.git.commit),
+		arrays.is_empty(releases) && options.is_none(commit_of(next.git)),
 		"'" <> next.name <> "' has no release at " <> place(next.git) <> ". Ask for a commit, or tag a release such as 'v1.0.0'.",
 		conflict(next.name, requirements),
 	)
@@ -279,9 +289,9 @@ conflict = (name : String, requirements : Array[#Requirement]) -> String {
 }
 
 asked_of = (git : manifests.#Git) -> String {
-	git.commit
-	|> (#Some(commit)) { "commit " <> strings.take(commit, 12) }
-	 & (#None()) { options.default_value(git.range, "") }
+	git.constraint
+	|> (manifests.#Commit(hash)) { "commit '" <> strings.take(hash, 12) <> "'" }
+	 & (manifests.#Range(text)) { "'" <> text <> "'" }
 }
 
 // A repository, and the directory in it, as a message names them.

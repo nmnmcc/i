@@ -11,6 +11,7 @@
 
 (
 	each_kind_of_dependency_is_added,
+	a_commit_is_added_as_it_is,
 	a_dependency_that_cannot_be_locked_leaves_the_manifest,
 	a_version_that_no_package_has_is_refused,
 	a_manifest_that_cannot_be_edited_is_refused,
@@ -54,7 +55,7 @@ having = [A, N](releases : Array[#Release], body : () <- (..N, #Repositories) ->
 		releases = (url, _directory) {
 			of = arrays.filter(releases, (release) { release.url == url && release.url != untagged })
 			arrays.choose(of, (release) {
-				versions.version(release.version) |> options.map((version) { (version, commit_of(release)) })
+				versions.parse(release.version) |> options.map((version) { (version, commit_of(release)) })
 			})
 		},
 		head = (url) {
@@ -67,7 +68,7 @@ having = [A, N](releases : Array[#Release], body : () <- (..N, #Repositories) ->
 				|> (#Some(release)) { release }
 				 & (#None()) { panic("dependencies_test.having: no release is at '" <> commit <> "'.") }
 			requirements = arrays.map(found.needs, ((name, url)) {
-				(name, manifests.#Git(url = url, directory = "", range = #Some("^1.0.0"), commit = #None()))
+				(name, manifests.#Git(url = url, directory = "", constraint = manifests.#Range(text = "^1.0.0")))
 			})
 			#Package(name = found.name, requirements = requirements, hash = "sha256:" <> strings.repeat(found.digit, 64))
 		},
@@ -77,8 +78,8 @@ having = [A, N](releases : Array[#Release], body : () <- (..N, #Repositories) ->
 // A source of NuGet that has 'Lib.Json', and 'Lib.Next', which has only a pre-release.
 two_packages = #Sources(versions = (id) {
 	strings.to_lower(id)
-	|> ("lib.json") { nuget.#Found(id = "Lib.Json", versions = arrays.of("1.0.0", "1.5.0", "2.0.0", "2.1.0-beta.1")) }
-	 & ("lib.next") { nuget.#Found(id = "Lib.Next", versions = arrays.of("1.0.0-beta.1")) }
+	|> ("lib.json") { nuget.#Listing(id = "Lib.Json", versions = arrays.of("1.0.0", "1.5.0", "2.0.0", "2.1.0-beta.1")) }
+	 & ("lib.next") { nuget.#Listing(id = "Lib.Next", versions = arrays.of("1.0.0-beta.1")) }
 	 & (_) { raise(#Refused(message = "No source of nuget.config has a package '" <> id <> "'.")) }
 })
 
@@ -128,8 +129,24 @@ each_kind_of_dependency_is_added = () {
 	), "\n"))
 	testing.contains(added.lock, "name = \"colors\"")
 	testing.contains(added.lock, "name = \"shades\"")
-	testing.contains(added.messages, "Added Lib.Json ^2.0.0\n")
-	testing.contains(added.messages, "Added untagged at commit 555555555555 from https://example.com/untagged, which has no release\n")
+	testing.contains(added.messages, "Locked 'colors' '1.2.0'\n")
+	testing.contains(added.messages, "Locked 'untagged' commit '555555555555'\n")
+	testing.contains(added.messages, "Added 'Lib.Json' '^2.0.0'\n")
+	testing.contains(added.messages, "Added 'colors' '^1.2.0' from 'https://example.com/colors'\n")
+	testing.contains(
+		added.messages,
+		"Added 'untagged' at commit '555555555555' from 'https://example.com/untagged', which has no release\n",
+	)
+	testing.contains(added.messages, "Added 'postgresql' of the toolchain\n")
+	testing.contains(added.messages, "Added 'lib' from '../lib'\n")
+}
+
+a_commit_is_added_as_it_is = () {
+	added = in_project("name = \"app\"\n", () {
+		dependencies.add("app", arrays.of(colors <> "@" <> strings.repeat("1", 40)), "", ships)
+	})
+	testing.contains(added.manifest, "commit = \"" <> strings.repeat("1", 40) <> "\"")
+	testing.contains(added.messages, "Added 'colors' at commit '111111111111' from 'https://example.com/colors'\n")
 }
 
 a_dependency_that_cannot_be_locked_leaves_the_manifest = () {
@@ -178,7 +195,8 @@ a_removed_dependency_leaves_the_lock = () {
 	})
 	testing.equal(removed.manifest, "name = \"app\"\n\n[dependencies]\n")
 	testing.equal(removed.lock, "")
-	testing.contains(removed.messages, "Removed shades from i.lock\n")
+	testing.contains(removed.messages, "Removed 'colors' from i.toml\n")
+	testing.contains(removed.messages, "Removed 'shades' from i.lock\n")
 	refused = in_project("name = \"app\"\n", () { testing.raises(() { dependencies.remove("app", arrays.of("colors")) }) })
 	testing.equal(refused.value, #Refused(message = "'app' has no dependency 'colors'."))
 }
@@ -204,11 +222,11 @@ an_update_takes_the_newest_versions = () {
 			"hash = \"sha256:" <> strings.repeat("1", 64) <> "\"",
 			"",
 		), "\n")
-		refusals.of_files(() { files.write("app/i.lock", lock) })
+		refusals.or_refuse(() { files.write("app/i.lock", lock) })
 		dependencies.update("app", arrays.of())
 	})
 	testing.contains(updated.manifest, "\"Lib.Json\" = \"^1.5.0\"")
 	testing.contains(updated.lock, "version = \"1.2.0\"")
-	testing.contains(updated.messages, "Changed colors from 1.0.0 to 1.2.0\n")
-	testing.contains(updated.messages, "Changed Lib.Json from ^1.0.0 to ^1.5.0\n")
+	testing.contains(updated.messages, "Changed 'colors' from '1.0.0' to '1.2.0'\n")
+	testing.contains(updated.messages, "Changed 'Lib.Json' from '^1.0.0' to '^1.5.0'\n")
 }

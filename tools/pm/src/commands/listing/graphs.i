@@ -31,7 +31,7 @@
 #Walk = (
 	root      = String,
 	overrides = #Map[String, manifests.Source],
-	lock      = Array[locks.#Locked],
+	lock      = Array[locks.#Entry],
 	cache     = String,
 	toolchain = String,
 )
@@ -93,7 +93,7 @@ follow = (walk : #Walk, directory : String, name : String, asked : manifests.Sou
 		child = walk.toolchain <> "/" <> name
 		(key, visit(walk, child, key, locking.manifest_in(child), nodes, source = #Some("toolchain")))
 	 }
-	 & (manifests.#Local(path = path)) {
+	 & (manifests.#Directory(path = path)) {
 		child = paths.normalize(paths.join(directory, path))
 		source = "directory " <> paths.relative(walk.root, child)
 		(key, visit(walk, child, key, locking.manifest_in(child), nodes, source = #Some(source)))
@@ -121,7 +121,7 @@ leaf = (nodes : #Map[String, #Node], key : String, name : String, source : Strin
 // The graph with what NuGet restored: the versions of its packages, and what they take themselves.
 restored = (nodes : #Map[String, #Node], assets : String) <- (files : #Files, _ : #Fail[#Refused]) -> #Map[String, #Node] {
 	@if(files.exists(assets), {
-		text = refusals.of_files(() { files.read(assets) })
+		text = refusals.or_refuse(() { files.read(assets) })
 		value = catch(() { json.parse(text) })
 			|> (#Ok(value)) { value }
 			 & (#Error(json.#InvalidJson(message = message, ..))) {
@@ -155,13 +155,13 @@ restored = (nodes : #Map[String, #Node], assets : String) <- (files : #Files, _ 
 
 // listed returns a line for each package that the program takes, in the order of their names, with what brings it in,
 // if not the program itself.
-listed = (found : #Graph) -> Array[String] {
-	parents = paths_from(found, found.root)
-	keys = arrays.filter(maps.keys(parents), (key) { key != found.root && key != "i:std" })
+listed = (graph : #Graph) -> Array[String] {
+	parents = paths_from(graph, graph.root)
+	keys = arrays.filter(maps.keys(parents), (key) { key != graph.root && key != "i:std" })
 	rows = arrays.map(keys, (key) {
-		node = node_of(found, key)
-		parent = maps.get_or(parents, key, found.root)
-		through = @if(parent == found.root, "", " (through " <> node_of(found, parent).name <> ")")
+		node = node_of(graph, key)
+		parent = maps.get_or(parents, key, graph.root)
+		through = @if(parent == graph.root, "", " (through " <> node_of(graph, parent).name <> ")")
 		(node.name, label(node), options.default_value(node.source, "") <> through)
 	})
 	sorted = arrays.sort_by(rows, ((name, _, _)) { strings.to_lower(name) })
@@ -171,18 +171,18 @@ listed = (found : #Graph) -> Array[String] {
 
 // chains returns, for each direct dependency that leads to a package of the name, the shortest way there, such as
 // "app -> colors 1.2.0 -> Base 1.0.0".
-chains = (found : #Graph, name : String) -> Array[String] {
-	targets = arrays.filter(maps.keys(found.nodes), (key) {
-		node = node_of(found, key)
+chains = (graph : #Graph, name : String) -> Array[String] {
+	targets = arrays.filter(maps.keys(graph.nodes), (key) {
+		node = node_of(graph, key)
 		node.name == name || strings.starts_with(key, "n:") && strings.to_lower(node.name) == strings.to_lower(name)
 	})
-	root = node_of(found, found.root)
-	direct = arrays.sort_by(root.dependencies, (key) { strings.to_lower(node_of(found, key).name) })
+	root = node_of(graph, graph.root)
+	direct = arrays.sort_by(root.dependencies, (key) { strings.to_lower(node_of(graph, key).name) })
 	arrays.flat_map(direct, (first) {
-		parents = paths_from(found, first)
+		parents = paths_from(graph, first)
 		arrays.choose(targets, (target) {
 			@if(maps.contains_key(parents, target), {
-				steps = arrays.map(way_to(parents, first, target), (key) { label(node_of(found, key)) })
+				steps = arrays.map(way_to(parents, first, target), (key) { label(node_of(graph, key)) })
 				#Some(strings.join(arrays.append(arrays.of(root.name), steps), " -> "))
 			}, #None())
 		})

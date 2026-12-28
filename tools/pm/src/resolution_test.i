@@ -42,7 +42,7 @@ release = (
 
 // The requirement of a package at an address of its name, at a range.
 git = (name : String, range : String) -> manifests.#Git {
-	manifests.#Git(url = name, directory = "", range = #Some(range), commit = #None())
+	manifests.#Git(url = name, directory = "", constraint = manifests.#Range(text = range))
 }
 
 // Runs 'body' with repositories that have these releases, and nothing else. 'fetched' is told each commit that a
@@ -52,7 +52,7 @@ having = [A, N](releases : Array[#Release], body : () <- (..N, #Repositories) ->
 		releases = (url, _directory) {
 			of = arrays.filter(releases, (release) { release.url == url && release.tagged })
 			arrays.choose(of, (release) {
-				versions.version(release.version) |> options.map((version) { (version, release.commit) })
+				versions.parse(release.version) |> options.map((version) { (version, release.commit) })
 			})
 		},
 		head = (url) { panic("resolution_test.having: the resolver does not ask for the head of '" <> url <> "'.") },
@@ -72,7 +72,7 @@ having = [A, N](releases : Array[#Release], body : () <- (..N, #Repositories) ->
 chosen = (
 	releases  : Array[#Release],
 	asked     : Array[(String, manifests.#Git)],
-	locked    : Array[locks.#Locked] = arrays.of(),
+	locked    : Array[locks.#Entry] = arrays.of(),
 	overrides : Array[(String, manifests.Source)] = arrays.of(),
 	replaced  : Array[(String, Array[resolution.#Requirement])] = arrays.of(),
 ) -> String {
@@ -106,7 +106,7 @@ library = arrays.of(
 
 // A lock that records 'a' at 'commit' with the version 1.0.0.
 locked_a = (commit : String) {
-	arrays.of(locks.#Locked(name = "a", url = "a", directory = "", version = #Some("1.0.0"), commit = commit, hash = ""))
+	arrays.of(locks.#Entry(name = "a", url = "a", directory = "", version = #Some("1.0.0"), commit = commit, hash = ""))
 }
 
 the_newest_release_in_the_range_is_taken = () {
@@ -127,13 +127,20 @@ a_conflict_that_nothing_settles_says_who_asks = () {
 	testing.equal(
 		testing.raises(() { chosen(library, arrays.of(ask("tool", "~1.5.0"), ask("b", "~1.2.0"))) }),
 		#Refused(
-			message = "No release of 'b' at 'b' is what all ask for: 'app' asks for ~1.2.0, 'tool 1.5.0' asks for ^2.0.0. "
+			message = "No release of 'b' at 'b' is what all ask for: 'app' asks for '~1.2.0', 'tool 1.5.0' asks for '^2.0.0'. "
 				<> "Choose one in [overrides].",
 		),
 	)
 	testing.equal(
+		testing.raises(() { chosen(library, arrays.of(("b", at_commit("b@1.0.0")), ask("tool", "1.5.0"))) }),
+		#Refused(
+			message = "No release of 'b' at 'b' is what all ask for: 'app' asks for commit 'b@1.0.0', "
+				<> "'tool 1.5.0' asks for '^2.0.0'. Choose one in [overrides].",
+		),
+	)
+	testing.equal(
 		testing.raises(() { chosen(library, arrays.of(ask("a", "^3.0.0"))) }),
-		#Refused(message = "No release of 'a' at 'a' is what all ask for: 'app' asks for ^3.0.0. Choose one in [overrides]."),
+		#Refused(message = "No release of 'a' at 'a' is what all ask for: 'app' asks for '^3.0.0'. Choose one in [overrides]."),
 	)
 	testing.equal(
 		testing.raises(() { chosen(library, arrays.of(ask("c", "^1.0.0"))) }),
@@ -142,7 +149,7 @@ a_conflict_that_nothing_settles_says_who_asks = () {
 }
 
 a_name_from_two_repositories_is_refused = () {
-	fork = manifests.#Git(url = "b-fork", directory = "", range = #Some("^1.0.0"), commit = #None())
+	fork = git("b-fork", "^1.0.0")
 	testing.equal(
 		testing.raises(() { chosen(library, arrays.of(("b", fork), ask("tool", "1.0.0"))) }),
 		#Refused(
@@ -152,13 +159,15 @@ a_name_from_two_repositories_is_refused = () {
 	)
 }
 
+// The requirement of 'b' at one commit.
+at_commit = (commit : String) -> manifests.#Git {
+	manifests.#Git(url = "b", directory = "", constraint = manifests.#Commit(hash = commit))
+}
+
 a_commit_is_taken_as_it_is = () {
-	at = (commit : String) -> manifests.#Git {
-		manifests.#Git(url = "b", directory = "", range = #None(), commit = #Some(commit))
-	}
-	testing.equal(chosen(library, arrays.of(("b", at("b@1.0.0")))), "b 1.0.0")
+	testing.equal(chosen(library, arrays.of(("b", at_commit("b@1.0.0")))), "b 1.0.0")
 	// A range of another package that the release at the commit is in is satisfied.
-	testing.equal(chosen(library, arrays.of(("b", at("b@1.0.0")), ask("tool", "1.0.0"))), "b 1.0.0, tool 1.0.0")
+	testing.equal(chosen(library, arrays.of(("b", at_commit("b@1.0.0")), ask("tool", "1.0.0"))), "b 1.0.0, tool 1.0.0")
 }
 
 an_override_takes_the_place_of_what_packages_ask = () {
@@ -223,7 +232,7 @@ a_package_of_another_name_is_refused = () {
 }
 
 an_override_by_a_directory_brings_what_it_asks = () {
-	overrides = arrays.of(("b", manifests.#Local(path = "../b")))
+	overrides = arrays.of(("b", manifests.#Directory(path = "../b")))
 	asked = resolution.#Requirement(name = "a", git = git("a", "^1.0.0"), by = "b", from = #None())
 	replaced = arrays.of(("b", arrays.of(asked)))
 	testing.equal(

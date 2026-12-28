@@ -20,9 +20,9 @@ the_hash_of_a_package_is_that_of_the_lines_of_its_files = () {
 }
 
 names_that_some_systems_cannot_hold_are_refused = () {
-	testing.equal(package_files.portable(arrays.of("i.toml", "src/x.i", "src/y/x.i")), #None())
-	testing.equal(package_files.portable(arrays.of("src/CON.i")), #Some("'src/CON.i' is a name that some systems cannot hold."))
-	testing.equal(package_files.portable(arrays.of("a:b")), #Some("'a:b' is a name that some systems cannot hold."))
-	testing.equal(package_files.portable(arrays.of("ends.")), #Some("'ends.' is a name that some systems cannot hold."))
-	testing.equal(package_files.portable(arrays.of("Src/x.i", "src/y.i")), #Some("'Src' and 'src' differ only in case."))
+	testing.equal(package_files.portability_problem(arrays.of("i.toml", "src/x.i", "src/y/x.i")), #None())
+	testing.equal(package_files.portability_problem(arrays.of("src/CON.i")), #Some("'src/CON.i' is a name that some systems cannot hold."))
+	testing.equal(package_files.portability_problem(arrays.of("a:b")), #Some("'a:b' is a name that some systems cannot hold."))
+	testing.equal(package_files.portability_problem(arrays.of("ends.")), #Some("'ends.' is a name that some systems cannot hold."))
+	testing.equal(package_files.portability_problem(arrays.of("Src/x.i", "src/y.i")), #Some("'Src' and 'src' differ only in case."))
 }

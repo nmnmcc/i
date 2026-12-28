@@ -252,7 +252,7 @@ let ``A program takes packages from git repositories`` () =
         Assert.Contains("Run 'i lock'.", errors)
         let code, _, errors = i "lock"
         Assert.True((code = 0), errors)
-        Assert.Contains("Locked shades 1.1.0", errors)
+        Assert.Contains("Locked 'shades' '1.1.0'", errors)
         shade "1.2"
         Assert.Equal((0, "", ""), i "lock")
         Assert.Equal((0, "red, light 1.1\n", ""), i "run")
@@ -273,7 +273,7 @@ let ``A program takes packages from git repositories`` () =
         Assert.Contains("asks for shades ^1.2.0, and i.lock has 1.1.0. Run 'i lock'.", errors)
         let code, _, errors = i "lock"
         Assert.True((code = 0), errors)
-        Assert.Contains("Changed shades from 1.1.0 to 1.2.0", errors)
+        Assert.Contains("Changed 'shades' from '1.1.0' to '1.2.0'", errors)
 
         // What the cache lacks is fetched, and checked against the lock.
         empty cache
@@ -296,7 +296,7 @@ let ``A program takes packages from git repositories`` () =
         let code, _, errors = i "lock"
         Assert.Equal(1, code)
         Assert.Contains("is what all ask for", errors)
-        Assert.Contains("'colors 1.0.0' asks for ^1.0.0", errors))
+        Assert.Contains("'colors 1.0.0' asks for '^1.0.0'", errors))
 
 [<Fact>]
 let ``Locking and fetching do what they say, or fail`` () =
@@ -329,13 +329,13 @@ let ``Locking and fetching do what they say, or fail`` () =
         Assert.Contains("which would say what to fetch. Run 'i lock'.", errors)
         let code, _, errors = i [ "lock"; "app/i.toml" ]
         Assert.True((code = 0), errors)
-        Assert.Contains("Locked tints 1.0.0", errors)
+        Assert.Contains("Locked 'tints' '1.0.0'", errors)
         let code, output, errors = i [ "run"; "app" ]
         Assert.True((code = 0), errors)
         Assert.Equal("red, pale\n", output)
         let code, _, errors = i [ "fetch"; "nowhere" ]
         Assert.Equal(1, code)
-        Assert.Contains("There is no nowhere/i.toml.", errors))
+        Assert.Contains("There is no 'nowhere/i.toml'.", errors))
 
 [<Fact>]
 let ``A program adds, updates, and removes dependencies`` () =
@@ -389,8 +389,8 @@ let ``A program adds, updates, and removes dependencies`` () =
         publish "1.3.0"
         let code, _, errors = i [ "update"; "--project"; "app" ]
         Assert.True((code = 0), errors)
-        Assert.Contains("Changed colors from 1.0.0 to 1.1.0", errors)
-        Assert.Contains("Changed Local.Lib from ^1.2.3 to ^1.3.0", errors)
+        Assert.Contains("Changed 'colors' from '1.0.0' to '1.1.0'", errors)
+        Assert.Contains("Changed 'Local.Lib' from '^1.2.3' to '^1.3.0'", errors)
         let code, output, errors = i [ "run"; "app" ]
         Assert.True((code = 0), errors)
         Assert.Equal("crimson, lib\n", output)

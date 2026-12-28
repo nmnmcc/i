@@ -10,25 +10,35 @@
 
 (
 	#Git(..),
-	#Local(..),
+	Constraint,
+	#Range(..),
+	#Commit(..),
+	#Directory(..),
 	#Toolchain(..),
 	#NuGet(..),
 	#Assembly(..),
 	Source,
 	#Manifest(..),
-	document,
-	manifest,
+	parse_document,
+	parse,
 	is_address,
 	is_commit,
 	within,
 )
 
-// A #Git is a package in a directory of a git repository, at a range of versions or a commit. 'directory' is "" for the
-// root of the repository.
-#Git = (url = String, directory = String, range = Option[String], commit = Option[String])
+// A #Git is a package in a directory of a git repository, at the commit that the constraint asks for. 'directory' is ""
+// for the root of the repository.
+#Git = (url = String, directory = String, constraint = Constraint)
 
-// A #Local is the package in a directory, named by a path.
-#Local = (path = String)
+// Constraint is what a dependency on a repository asks of the commit that a build takes: a '#Range' asks for that of a
+// release in a range of versions, and a '#Commit' for the commit with its hash.
+Constraint = #Range | #Commit
+
+#Range = (text = String)
+#Commit = (hash = String)
+
+// A #Directory is the package in a directory, named by a path.
+#Directory = (path = String)
 
 // A #Toolchain is a package that comes with the toolchain.
 #Toolchain = ()
@@ -40,7 +50,7 @@
 #Assembly = (path = String)
 
 // Source is where a dependency comes from.
-Source = #Git | #Local | #Toolchain | #NuGet | #Assembly
+Source = #Git | #Directory | #Toolchain | #NuGet | #Assembly
 
 // A #Manifest is what the package manager needs of an 'i.toml': the name of the package, and its dependencies and
 // overrides, in the order of their names.
@@ -108,9 +118,9 @@ private static void WriteValue(Utf8JsonWriter writer, object value)
 }
 
 --- i
-// document returns the tables of a TOML text as JSON values. It raises '#Refused' where the text cannot be read; 'file'
-// names the text in the message.
-document = (text : String, file : String) <- (_ : #Fail[#Refused]) -> Json {
+// parse_document returns the tables of a TOML text as JSON values. It raises '#Refused' where the text cannot be read;
+// 'file' names the text in the message.
+parse_document = (text : String, file : String) <- (_ : #Fail[#Refused]) -> Json {
 	toml_to_json(text)
 	|> (#Error(message)) { refusals.refuse("'" <> file <> "' is not valid TOML: " <> message) }
 	 & (#Ok(written)) {
@@ -122,10 +132,10 @@ document = (text : String, file : String) <- (_ : #Fail[#Refused]) -> Json {
 	 }
 }
 
-// manifest returns the manifest that a text writes. It raises '#Refused' where the text is not TOML, has no valid name,
-// or names a dependency in a form that is not known; 'file' names the text in the message.
-manifest = (text : String, file : String) <- (_ : #Fail[#Refused]) -> #Manifest {
-	value = document(text, file)
+// parse returns the manifest that a text writes. It raises '#Refused' where the text is not TOML, has no valid name, or
+// names a dependency in a form that is not known; 'file' names the text in the message.
+parse = (text : String, file : String) <- (_ : #Fail[#Refused]) -> #Manifest {
+	value = parse_document(text, file)
 	name = json.get(value, "name")
 		|> (#Some(name : String)) { name }
 		 & (_) { refusals.refuse("'" <> file <> "' has no 'name'.") }
@@ -160,7 +170,7 @@ source = (name : String, value : Json, file : String) <- (_ : #Fail[#Refused]) -
 			 & (_) { invalid() }
 		}
 		(text("path"), text("assembly"), maps.get(table, "toolchain"), text("git"))
-		|> ((#Some(path), #None(), #None(), #None())) { #Local(path = path) }
+		|> ((#Some(path), #None(), #None(), #None())) { #Directory(path = path) }
 		 & ((#None(), #Some(path), #None(), #None())) { #Assembly(path = path) }
 		 & ((#None(), #None(), #Some(#True()), #None())) { #Toolchain() }
 		 & ((#None(), #None(), #None(), #Some(url))) { git(url, text("directory"), text("version"), text("commit"), at) }
@@ -184,20 +194,21 @@ git = (
 		 & (_) { refusals.refuse(at <> "has a 'directory' that is not in the repository.") }
 	})
 	|> options.default_value("")
-	(range, commit)
-	|> ((#Some(written), #None())) {
-		versions.range(written)
-		|> (#None()) { refusals.refuse(at <> "asks for '" <> written <> "', which is not a range of versions.") }
-		 & (#Some(_)) { #Git(url = url, directory = inside, range = range, commit = commit) }
-	}
-	 & ((#None(), #Some(written))) {
-		@if(
-			is_commit(written),
-			#Git(url = url, directory = inside, range = range, commit = commit),
-			refusals.refuse(at <> "has a commit that is not the full hash of one."),
-		)
-	 }
-	 & (_) { refusals.refuse(at <> "needs a 'version' or a 'commit', and not both.") }
+	constraint = (range, commit)
+		|> ((#Some(written), #None())) {
+			versions.parse_range(written)
+			|> (#None()) { refusals.refuse(at <> "asks for '" <> written <> "', which is not a range of versions.") }
+			 & (#Some(_)) { #Range(text = written) }
+		}
+		 & ((#None(), #Some(written))) {
+			@if(
+				is_commit(written),
+				#Commit(hash = written),
+				refusals.refuse(at <> "has a commit that is not the full hash of one."),
+			)
+		 }
+		 & (_) { refusals.refuse(at <> "needs a 'version' or a 'commit', and not both.") }
+	#Git(url = url, directory = inside, constraint = constraint)
 }
 
 // is_address reports whether git can clone from the text. A user or a host that starts with '-' could be read as an

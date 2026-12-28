@@ -6,9 +6,9 @@
 (
 	#Version(..),
 	#Range,
-	version,
+	parse,
 	order,
-	range,
+	parse_range,
 	matches,
 	raised,
 )
@@ -19,8 +19,8 @@
 // has the parts of a pre-release, and 'text' is the version without the metadata of a build, which does not count.
 #Version = (major = Int, minor = Int, patch = Int, revision = Option[Int], pre = Array[String], text = String)
 
-// version returns the version that a text writes, if it writes one.
-version = (text : String) -> Option[#Version] {
+// parse returns the version that a text writes, if it writes one.
+parse = (text : String) -> Option[#Version] {
 	regex.find(text, "^(\\d+)\\.(\\d+)\\.(\\d+)(\\.(\\d+))?(-([0-9A-Za-z.-]+))?(\\+[0-9A-Za-z.-]+)?$")
 	|> (#None()) { #None() }
 	 & (#Some(match)) {
@@ -97,10 +97,10 @@ number = (text : String) -> Option[Int] {
 #Range = (text = String, intervals = Array[#Interval])
 
 // The keys of a range are the module's own, so 'show' writes the call that makes it.
-to_source = (range : #Range) -> String { "options.or_panic(versions.range(" <> show(range.text) <> "))" }
+to_source = (range : #Range) -> String { "options.or_panic(versions.parse_range(" <> show(range.text) <> "))" }
 
-// range returns the range that a text writes, if it writes one.
-range = (text : String) -> Option[#Range] {
+// parse_range returns the range that a text writes, if it writes one.
+parse_range = (text : String) -> Option[#Range] {
 	intervals = arrays.map(strings.split(text, "||"), interval_of)
 	@if(
 		arrays.all(intervals, options.is_some),
@@ -142,7 +142,7 @@ comparator = (token : String) -> Option[#Interval] {
 		suffix = group(match, 7) <> group(match, 8)
 		// Only a whole version has a pre-release or a build.
 		@if(options.is_none(patch) && suffix != "", #None(), {
-			written = @if(options.is_none(patch), #None(), version(regex.replace(token, "^(\\^|~|>=|<=|>|<|=)?v?", "")))
+			written = @if(options.is_none(patch), #None(), parse(regex.replace(token, "^(\\^|~|>=|<=|>|<|=)?v?", "")))
 			@if(
 				options.is_some(patch) && options.is_none(written),
 				#None(),
@@ -276,7 +276,7 @@ matches = (range : #Range, version : #Version) -> Bool {
 // NuGet takes the oldest version of a range, so this is how a manifest asks it for 'newest'. A range that already
 // starts there, one with '||', and a text that is not a range stay as they are.
 raised = (written : String, newest : #Version) -> String {
-	range(written)
+	parse_range(written)
 	|> (#Some(range) ? arrays.length(range.intervals) == 1) { starting_at(written, arrays.at(range.intervals, 0), newest) }
 	 & (_) { written }
 }
@@ -291,7 +291,7 @@ starting_at = (written : String, interval : #Interval, newest : #Version) -> Str
 		operator = @if(strings.starts_with(trimmed, "^"), "^", @if(strings.starts_with(trimmed, "~"), "~", ""))
 		short = operator <> newest.text
 		@if(
-			operator != "" && ends_at(range(short), interval.upper),
+			operator != "" && ends_at(parse_range(short), interval.upper),
 			short,
 			interval.upper
 			|> (#None()) { ">=" <> newest.text }

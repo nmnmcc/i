@@ -6,14 +6,14 @@
 //
 //     greet = (_ : #Request) -> #Response { http.text("Hello") }
 //
-//     main = () { otel.run("greeter", () { server.listen(greet, 8080) }) }
+//     main = () { otel.live("greeter", () { server.listen(greet, 8080) }) }
 //
 // It sends the spans and measurements of 'std/system/telemetry', those of the requests that the program answers and
 // makes, the measurements of the runtime of .NET, and the messages of '#Log', which also go where they went before. The
 // variables of the environment that OpenTelemetry defines, such as 'OTEL_EXPORTER_OTLP_ENDPOINT', apply.
 
 (
-	run,
+	live,
 )
 
 --- csharp Microsoft.AspNetCore.App
@@ -93,11 +93,11 @@ public static void Send(object sending, string level, string message, object fie
 }
 
 --- i
-// run calls 'body' with telemetry and a log whose records also go to the collector at 'endpoint', as those of
+// live calls 'body' with telemetry and a log whose records also go to the collector at 'endpoint', as those of
 // 'service'. Without an endpoint, the variables of the environment say where, and otherwise it is
 // 'http://localhost:4318'. What is still waiting is sent when 'body' returns or fails. A message of the level 'debug'
 // is sent only if 'I_LOG' is 'debug'.
-run = [A, N](service : String, body : () <- (..N, #Log, #Telemetry) -> A, endpoint : String = "") <- (
+live = [A, N](service : String, body : () <- (..N, #Log, #Telemetry) -> A, endpoint : String = "") <- (
 	log     : #Log,
 	process : #Process,
 	foreign : #Foreign,

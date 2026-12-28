@@ -9,7 +9,7 @@
 (
 	#Refused(..),
 	refuse,
-	of_files,
+	or_refuse,
 	explained,
 )
 
@@ -19,8 +19,8 @@
 // refuse raises '#Refused' with the message.
 refuse = (message : String) <- (_ : #Fail[#Refused]) -> Never { raise(#Refused(message = message)) }
 
-// of_files returns the result of 'body'. A failure of 'body' to use a file is a refusal, which says what failed.
-of_files = [A, N](body : () <- (..N, #Fail[FileError]) -> A) <- (_ : #Fail[#Refused]) -> A {
+// or_refuse returns the result of 'body'. A failure of 'body' to use a file is a refusal, which says what failed.
+or_refuse = [A, N](body : () <- (..N, #Fail[FileError]) -> A) <- (_ : #Fail[#Refused]) -> A {
 	catch(body) |> (#Ok(value)) { value } & (#Error(error)) { refuse(explained(error)) }
 }
 

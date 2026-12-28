@@ -21,7 +21,7 @@ the_versions_of_a_package_are_those_that_dotnet_finds = () {
 	}
 	commands.fixed(answering, () {
 		sources = nuget.live("app")
-		testing.equal(sources.versions("lib.json"), nuget.#Found(id = "Lib.Json", versions = arrays.of("1.0.0", "1.5.0")))
+		testing.equal(sources.versions("lib.json"), nuget.#Listing(id = "Lib.Json", versions = arrays.of("1.0.0", "1.5.0")))
 	})
 }
 

@@ -88,10 +88,10 @@ a_release_that_is_not_newer_is_left = () {
 		upgraded = releasing(serving(latest), () { installations.upgrade(installation, mirror, version) })
 		(upgraded.output, upgraded.ran)
 	}
-	testing.equal(left(linux, "0.1.0"), ("i 0.1.0 is the latest version.\n", nothing))
+	testing.equal(left(linux, "0.1.0"), ("i '0.1.0' is the latest version.\n", nothing))
 	preview = #Installation(..linux, version = "0.2.0-rc.1")
-	testing.equal(left(preview, "0.1.0"), ("i 0.2.0-rc.1 is the latest version.\n", nothing))
-	testing.equal(left(linux, "0.2.0", version = #Some("0.1.0")), ("i 0.1.0 is installed already.\n", nothing))
+	testing.equal(left(preview, "0.1.0"), ("i '0.2.0-rc.1' is the latest version.\n", nothing))
+	testing.equal(left(linux, "0.2.0", version = #Some("0.1.0")), ("i '0.1.0' is installed already.\n", nothing))
 }
 
 a_named_version_is_installed_even_if_it_is_older = () {

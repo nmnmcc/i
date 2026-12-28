@@ -9,18 +9,18 @@
 )
 
 (
-	#Found(..),
+	#Listing(..),
 	#Sources(..),
 	live,
 )
 
-// A #Found is a package of the sources, under the name that they give it, with its versions.
-#Found = (id = String, versions = Array[String])
+// A #Listing is a package of the sources, under the name that they give it, with its versions.
+#Listing = (id = String, versions = Array[String])
 
 // #Sources are the NuGet sources of a project.
 #Sources = (
 	// The versions of the package of a name, with its pre-releases, or a refusal if no source has it.
-	versions = (id : String) <- (#Fail[#Refused]) -> #Found,
+	versions = (id : String) <- (#Fail[#Refused]) -> #Listing,
 )
 
 // live returns the sources that 'dotnet' finds from 'directory'. 'DOTNET_HOST_PATH' names the 'dotnet' that runs the
@@ -46,7 +46,7 @@ source = schemas.renamed(
 // The output of 'dotnet package search --format json'.
 answer = schemas.renamed(@schemas.of((search_result = schemas.array(source))), schemas.camel_case)
 
-search = (dotnet : String, directory : String, id : String) <- (runner : #Commands, _ : #Fail[#Refused]) -> #Found {
+search = (dotnet : String, directory : String, id : String) <- (runner : #Commands, _ : #Fail[#Refused]) -> #Listing {
 	// A name that starts with '-' would be read as an option.
 	@if(
 		regex.is_match(id, "^[A-Za-z0-9_][A-Za-z0-9._-]*$"),
@@ -83,6 +83,6 @@ search = (dotnet : String, directory : String, id : String) <- (runner : #Comman
 	arrays.first(packages)
 	|> (#None()) { refusals.refuse("No source of nuget.config has a package '" <> id <> "'.") }
 	 & (#Some(first)) {
-		#Found(id = first.id, versions = arrays.distinct(arrays.map(packages, (package) { package.version })))
+		#Listing(id = first.id, versions = arrays.distinct(arrays.map(packages, (package) { package.version })))
 	 }
 }

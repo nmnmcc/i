@@ -14,27 +14,27 @@
 
 (
 	#Package(..),
-	#Unusable(..),
+	#InvalidPackage(..),
 	#Repositories(..),
 	live,
 	directory_in_cache,
-	same_repository,
+	is_same_repository,
 )
 
 // A #Package is a package at a commit: its name, what it and the packages in its directory ask of git repositories, and
 // the hash of its files.
 #Package = (name = String, requirements = Array[(String, manifests.#Git)], hash = String)
 
-// An #Unusable is a commit whose files are no package that a build can use, and why. Another commit of the repository
-// can be one.
-#Unusable = (message = String)
+// An #InvalidPackage says why the files of a commit are no package that a build can use. Another commit of the
+// repository can be one.
+#InvalidPackage = (message = String)
 
 // #Repositories are git repositories of packages.
 #Repositories = (
 	// The releases of the package in a directory of a repository, by the tags of its versions, with their commits.
 	releases = (url : String, directory : String) <- (#Fail[#Refused]) -> Array[(versions.#Version, String)],
 	// The package in a directory of a repository at a commit, which the cache then keeps.
-	package = (url : String, directory : String, commit : String) <- (#Fail[#Refused]) -> #Package | #Unusable,
+	package = (url : String, directory : String, commit : String) <- (#Fail[#Refused]) -> #Package | #InvalidPackage,
 	// The latest commit of the default branch of a repository.
 	head = (url : String) <- (#Fail[#Refused]) -> String,
 )
@@ -56,7 +56,7 @@ public static void Protect(string directory)
 // live runs 'body' with the repositories that git reaches, with the packages in the directory 'cache'. A package that
 // 'locked' records and the cache has is read from there, without the repository. What was asked for once is kept, so
 // that a search that goes back does not fetch it again.
-live = [A, N](cache : String, locked : Array[locks.#Locked], body : () <- (..N, #Repositories) -> A) <- (
+live = [A, N](cache : String, locked : Array[locks.#Entry], body : () <- (..N, #Repositories) -> A) <- (
 	runner  : #Commands,
 	files   : #Files,
 	numbers : #Random,
@@ -64,7 +64,7 @@ live = [A, N](cache : String, locked : Array[locks.#Locked], body : () <- (..N, 
 	foreign : #Foreign,
 ) -> A {
 	states.cell(maps.empty[String, TagIndex](), (listed, keep, _) {
-		states.cell(maps.empty[(String, String, String), #Package | #Unusable](), (read, remember, _) {
+		states.cell(maps.empty[(String, String, String), #Package | #InvalidPackage](), (read, remember, _) {
 			tags = (url : String) <- (_ : #Fail[#Refused]) -> TagIndex {
 				maps.get(listed(), url)
 				|> (#Some(tags)) { tags }
@@ -122,7 +122,7 @@ head_of = (url : String, output : String) <- (_ : #Fail[#Refused]) -> String {
 releases_of = (tags : TagIndex, directory : String) -> Array[(versions.#Version, String)] {
 	prefix = @if(directory == "", "v", directory <> "/v")
 	arrays.choose(maps.to_array(tags), ((tag, commit)) {
-		@if(strings.starts_with(tag, prefix), versions.version(strings.skip(tag, strings.length(prefix))), #None())
+		@if(strings.starts_with(tag, prefix), versions.parse(strings.skip(tag, strings.length(prefix))), #None())
 		// A release has a semantic version, which has no fourth number.
 		|> options.filter((version) { options.is_none(version.revision) })
 		|> options.map((version) { (version, commit) })
@@ -132,16 +132,16 @@ releases_of = (tags : TagIndex, directory : String) -> Array[(versions.#Version,
 // ---- Packages ----
 
 // The package at a commit, from the cache where the lock says that it is there.
-package_of = (cache : String, locked : Array[locks.#Locked], url : String, directory : String, commit : String) <- (
+package_of = (cache : String, locked : Array[locks.#Entry], url : String, directory : String, commit : String) <- (
 	_     : #Commands,
 	files : #Files,
 	_     : #Random,
 	_     : #Console,
 	_     : #Foreign,
 	_     : #Fail[#Refused],
-) -> #Package | #Unusable {
+) -> #Package | #InvalidPackage {
 	arrays.find(locked, (entry) {
-		same_repository(entry.url, url) && entry.directory == directory && entry.commit == commit
+		is_same_repository(entry.url, url) && entry.directory == directory && entry.commit == commit
 	})
 	|> (#Some(entry)) {
 		kept = directory_in_cache(cache, entry.name, entry.hash)
@@ -162,18 +162,20 @@ fetch = (cache : String, url : String, directory : String, commit : String, expe
 	console : #Console,
 	_       : #Foreign,
 	_       : #Fail[#Refused],
-) -> #Package | #Unusable {
+) -> #Package | #InvalidPackage {
 	in_directory = @if(directory == "", "", " (" <> directory <> ")")
 	short = strings.take(commit, 12)
-	console.write_error("Fetching " <> url <> in_directory <> " at " <> short <> "\n")
+	// The package, as the messages name it.
+	at = "'" <> url <> "'" <> @if(directory == "", "", " ('" <> directory <> "')") <> " at '" <> short <> "'"
+	console.write_error("Fetching " <> at <> "\n")
 	scopes.run(() {
-		work = refusals.of_files(() { files.temporary_directory("i-fetch-") })
+		work = refusals.or_refuse(() { files.temporary_directory("i-fetch-") })
 		repository = work <> "/repository"
 		variables = variables_in(repository)
 		format = @if(strings.length(commit) == 64, arrays.of("--object-format=sha256"), arrays.of())
 		_ = git(arrays.of("init", "--quiet", ..format, repository), variables)
 		// Bytes come out as they were committed: no line endings or filters of the repository or of the computer.
-		refusals.of_files(() {
+		refusals.or_refuse(() {
 			files.create_directory(repository <> "/.git/info")
 			files.write(repository <> "/.git/info/attributes", "* -text -eol -filter -ident -working-tree-encoding\n")
 		})
@@ -200,10 +202,9 @@ fetch = (cache : String, url : String, directory : String, commit : String, expe
 		)
 		_ = git(checkout, variables)
 		listing = git(arrays.of("-C", repository, "ls-tree", "-r", "-z", "--full-tree", commit), variables)
-		at = "'" <> url <> "'" <> in_directory <> " at " <> short
 		root = @if(directory == "", repository, repository <> "/" <> directory)
 		contents_of(root, package_paths(listing, directory), at)
-		|> (unusable : #Unusable) { unusable }
+		|> (invalid : #InvalidPackage) { invalid }
 		 & (contents : Array[(String, Bytes)]) {
 			hash = package_files.hash_of(contents)
 			options.each(expected, (recorded) {
@@ -214,7 +215,7 @@ fetch = (cache : String, url : String, directory : String, commit : String, expe
 				)
 			})
 			manifest_of(root <> "/i.toml", "i.toml of " <> url <> in_directory <> " at " <> short)
-			|> (unusable : #Unusable) { unusable }
+			|> (invalid : #InvalidPackage) { invalid }
 			 & (manifest : manifests.#Manifest) {
 				final = directory_in_cache(cache, manifest.name, hash)
 				@if(files.exists(final <> "/i.toml"), (), install(cache, final, contents))
@@ -228,26 +229,29 @@ fetch = (cache : String, url : String, directory : String, commit : String, expe
 contents_of = (root : String, listed : Array[String], at : String) <- (
 	files : #Files,
 	_     : #Fail[#Refused],
-) -> Array[(String, Bytes)] | #Unusable {
+) -> Array[(String, Bytes)] | #InvalidPackage {
 	@if(arrays.contains(listed, "i.toml"), {
-		package_files.portable(listed)
-		|> (#Some(problem)) { #Unusable(message = at <> " cannot be used. " <> problem) }
+		package_files.portability_problem(listed)
+		|> (#Some(problem)) { #InvalidPackage(message = at <> " cannot be used. " <> problem) }
 		 & (#None()) {
-			contents = arrays.map(listed, (path) { (path, refusals.of_files(() { files.read_bytes(root <> "/" <> path) })) })
+			contents = arrays.map(listed, (path) { (path, refusals.or_refuse(() { files.read_bytes(root <> "/" <> path) })) })
 			size = arrays.sum(arrays.map(contents, ((_, data)) { bytes.length(data) }))
-			@if(size <= max_package_size, contents, #Unusable(message = at <> " is larger than 500 MiB."))
+			@if(size <= max_package_size, contents, #InvalidPackage(message = at <> " is larger than 500 MiB."))
 		 }
-	}, #Unusable(message = at <> " has no i.toml."))
+	}, #InvalidPackage(message = at <> " has no i.toml."))
 }
 
 // The bytes of the files of the largest package that the cache keeps.
 max_package_size = 500 * 1024 * 1024
 
-manifest_of = (file : String, named : String) <- (files : #Files, _ : #Fail[#Refused]) -> manifests.#Manifest | #Unusable {
-	text = refusals.of_files(() { files.read(file) })
-	catch(() { manifests.manifest(text, named) })
+manifest_of = (file : String, named : String) <- (
+	files : #Files,
+	_     : #Fail[#Refused],
+) -> manifests.#Manifest | #InvalidPackage {
+	text = refusals.or_refuse(() { files.read(file) })
+	catch(() { manifests.parse(text, named) })
 	|> (#Ok(manifest)) { manifest }
-	 & (#Error(#Refused(message = message))) { #Unusable(message = message) }
+	 & (#Error(#Refused(message = message))) { #InvalidPackage(message = message) }
 }
 
 // Writes the files of a package into a directory of its own beside 'final', which takes that name when they are all
@@ -260,7 +264,7 @@ install = (cache : String, final : String, contents : Array[(String, Bytes)]) <-
 ) -> () {
 	staging = cache <> "/.staging-" <> encoding.to_hex(random.bytes(8))
 	scopes.ensure(() {
-		refusals.of_files(() {
+		refusals.or_refuse(() {
 			files.create_directory(staging)
 			arrays.each(contents, ((name, data)) {
 				path = staging <> "/" <> name
@@ -288,13 +292,13 @@ install = (cache : String, final : String, contents : Array[(String, Bytes)]) <-
 }
 
 // The package in a directory of the cache.
-package_in = (directory : String, hash : String) <- (_ : #Files, _ : #Fail[#Refused]) -> #Package | #Unusable {
+package_in = (directory : String, hash : String) <- (_ : #Files, _ : #Fail[#Refused]) -> #Package | #InvalidPackage {
 	manifest_of(directory <> "/i.toml", directory <> "/i.toml")
-	|> (unusable : #Unusable) { unusable }
+	|> (invalid : #InvalidPackage) { invalid }
 	 & (root : manifests.#Manifest) {
 		catch(() { requirements_of(directory, "", root, sets.empty()) })
 		|> (#Ok((requirements, _))) { #Package(name = root.name, requirements = requirements, hash = hash) }
-		 & (#Error(#Refused(message = message))) { #Unusable(message = message) }
+		 & (#Error(#Refused(message = message))) { #InvalidPackage(message = message) }
 	 }
 }
 
@@ -310,7 +314,7 @@ requirements_of = (directory : String, inside : String, manifest : manifests.#Ma
 	) {
 		asked
 		|> (git : manifests.#Git) { (arrays.append(found, arrays.of((name, git))), done) }
-		 & (manifests.#Local(path = path)) {
+		 & (manifests.#Directory(path = path)) {
 			manifests.within(inside, path)
 			|> (#None()) {
 				refusals.refuse(
@@ -321,7 +325,7 @@ requirements_of = (directory : String, inside : String, manifest : manifests.#Ma
 			 & (#Some(nested) ? sets.contains(done, nested)) { (found, done) }
 			 & (#Some(nested)) {
 				file = directory <> "/" <> nested <> "/i.toml"
-				child = manifests.manifest(refusals.of_files(() { files.read(file) }), file)
+				child = manifests.parse(refusals.or_refuse(() { files.read(file) }), file)
 				(more, after) = requirements_of(directory, nested, child, sets.add(done, nested))
 				(arrays.append(found, more), after)
 			 }
@@ -352,8 +356,8 @@ directory_in_cache = (cache : String, name : String, hash : String) -> String {
 	cache <> "/" <> name <> "-" <> strings.skip(hash, strings.length("sha256:"))
 }
 
-// same_repository reports whether two addresses name one repository: '.git' and a '/' at the end make no difference.
-same_repository = (first : String, second : String) -> Bool { bare(first) == bare(second) }
+// is_same_repository reports whether two addresses name one repository: '.git' and a '/' at the end make no difference.
+is_same_repository = (first : String, second : String) -> Bool { bare(first) == bare(second) }
 
 bare = (url : String) -> String {
 	trimmed = @if(strings.ends_with(url, "/"), strings.take(url, strings.length(url) - 1), url)

@@ -33,13 +33,13 @@ upgrade = (installation : #Installation, base : String, version : Option[String]
 	latest_is_installed = options.is_none(version) && versions.order(release, parse_version(current)) <= 0
 	@if(
 		latest_is_installed,
-		console.write("i " <> current <> " is the latest version.\n"),
-		@if(wanted == current, console.write("i " <> current <> " is installed already.\n"), install(installation, base, wanted)),
+		console.write("i '" <> current <> "' is the latest version.\n"),
+		@if(wanted == current, console.write("i '" <> current <> "' is installed already.\n"), install(installation, base, wanted)),
 	)
 }
 
 parse_version = (text : String) <- (_ : #Fail[#Refused]) -> versions.#Version {
-	versions.version(text)
+	versions.parse(text)
 	|> (#Some(version)) { version }
 	 & (#None()) { refusals.refuse("'" <> text <> "' is not a version, such as 0.2.0.") }
 }
@@ -67,9 +67,9 @@ install = (installation : #Installation, base : String, version : String) <- (
 	name = @if(installation.is_windows, "install.ps1", "install.sh")
 	script = download(base <> "/latest/download/" <> name)
 	scopes.run(() {
-		directory = refusals.of_files(() { files.temporary_directory("i-upgrade-") })
+		directory = refusals.or_refuse(() { files.temporary_directory("i-upgrade-") })
 		file = paths.join(directory, name)
-		refusals.of_files(() { files.write(file, script) })
+		refusals.or_refuse(() { files.write(file, script) })
 		command = @if(
 			installation.is_windows,
 			commands.command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file, version),

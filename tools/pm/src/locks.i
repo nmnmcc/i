@@ -9,19 +9,19 @@
 )
 
 (
-	#Locked(..),
-	read,
-	write,
+	#Entry(..),
+	parse,
+	to_text,
 )
 
-// A #Locked is a package of a repository that a build takes. 'version' is that of the release at 'commit', if the
-// commit is that of one, and 'directory' is "" for the root of the repository.
-#Locked = (name = String, url = String, directory = String, version = Option[String], commit = String, hash = String)
+// An #Entry is a package of a repository that a build takes, as the lock records it. 'version' is that of the release
+// at 'commit', if the commit is that of one, and 'directory' is "" for the root of the repository.
+#Entry = (name = String, url = String, directory = String, version = Option[String], commit = String, hash = String)
 
-// read returns the packages that the text of a lock records. It raises '#Refused' where the text is not a lock that
+// parse returns the entries that the text of a lock records. It raises '#Refused' where the text is not a lock that
 // this version of i writes; 'file' names the text in the message.
-read = (text : String, file : String) <- (_ : #Fail[#Refused]) -> Array[#Locked] {
-	value = manifests.document(text, file)
+parse = (text : String, file : String) <- (_ : #Fail[#Refused]) -> Array[#Entry] {
+	value = manifests.parse_document(text, file)
 	json.get(value, "version")
 	|> (#Some(1)) { () }
 	 & (_) {
@@ -34,7 +34,7 @@ read = (text : String, file : String) <- (_ : #Fail[#Refused]) -> Array[#Locked]
 }
 
 // The package that an entry of the lock records.
-parse_entry = (entry : Json, file : String) <- (_ : #Fail[#Refused]) -> #Locked {
+parse_entry = (entry : Json, file : String) <- (_ : #Fail[#Refused]) -> #Entry {
 	text = (key : String) -> String {
 		json.get(entry, key)
 		|> (#Some(written : String)) { written }
@@ -45,7 +45,7 @@ parse_entry = (entry : Json, file : String) <- (_ : #Fail[#Refused]) -> #Locked 
 		|> (#Some(written : String) ? written != "") { #Some(written) }
 		 & (_) { #None() }
 	}
-	package = #Locked(
+	package = #Entry(
 		name      = text("name"),
 		url       = text("git"),
 		directory = options.default_value(optional("directory"), ""),
@@ -66,16 +66,16 @@ parse_entry = (entry : Json, file : String) <- (_ : #Fail[#Refused]) -> #Locked 
 	)
 }
 
-// write returns the text of a lock of these packages, in the order of their names, so that a change of one of them
+// to_text returns the text of a lock of these entries, in the order of their names, so that a change of one of them
 // changes only its lines.
-write = (packages : Array[#Locked]) -> String {
+to_text = (entries : Array[#Entry]) -> String {
 	header = "# Written by 'i lock'. It records what a build takes from git repositories.\nversion = 1\n"
-	entries = arrays.map(arrays.sort_by(packages, (package) { package.name }), entry_text)
-	header <> strings.join(entries, "")
+	tables = arrays.map(arrays.sort_by(entries, (entry) { entry.name }), entry_text)
+	header <> strings.join(tables, "")
 }
 
 // The lines of the lock for a package, without the keys that have nothing to say.
-entry_text = (package : #Locked) -> String {
+entry_text = (package : #Entry) -> String {
 	fields = arrays.of(
 		("name", package.name),
 		("git", package.url),

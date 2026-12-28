@@ -28,7 +28,7 @@ sent_spans = @schemas.of((resource_spans = schemas.array(@schemas.of((
 	scope_spans = schemas.array(@schemas.of((scope = schemas.bytes, spans = schemas.array(span)))),
 )))))
 
-// Runs 'body' in 'otel.run' with 'I_LOG' as 'log_level', and returns what the collector of the test receives: each
+// Runs 'body' in 'otel.live' with 'I_LOG' as 'log_level', and returns what the collector of the test receives: each
 // request with its path.
 collected = (
 	body      : () <- (#Network, #Log, #Telemetry, #Fail[http.HttpError]) -> (),
@@ -41,7 +41,7 @@ collected = (
 			http.bytes(bytes.empty(), media_type = "application/x-protobuf")
 		}
 		leveled = #Process(..process, variable = (name) { @if(name == "I_LOG", log_level, process.variable(name)) })
-		server.serve(collector, (address) { otel.run("test-service", body, endpoint = address) <- (leveled) })
+		server.serve(collector, (address) { otel.live("test-service", body, endpoint = address) <- (leveled) })
 		received.close()
 		queues.drain(received)
 	})

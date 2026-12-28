@@ -10,8 +10,8 @@
 	pm/manifests,
 	(#Sources) = pm/nuget,
 	(#Refused) = pm/refusals,
-	(#Package, #Repositories, #Unusable) = pm/repositories,
-	(#Directory, #Named, #NuGet, #Repository, #Toolchain, Spec) = pm/specs,
+	(#InvalidPackage, #Package, #Repositories) = pm/repositories,
+	(Spec) = pm/specs,
 	pm/versions,
 )
 
@@ -25,10 +25,10 @@
 #Entry = (key = String, value = String, message = String)
 
 // add adds what 'asked' names to the manifest, or changes what it has of them, and locks the project. 'subdirectory' is
-// the directory of the package of a repository in it, and 'shipped' reports whether the toolchain has a package of a
+// the directory of the package of a repository in it, and 'is_shipped' reports whether the toolchain has a package of a
 // name. It raises '#Refused', and leaves the manifest as it was, where a package cannot be added or the project cannot
 // be locked.
-add = [N](directory : String, asked : Array[String], subdirectory : String, shipped : (String) <- (..N) -> Bool) <- (
+add = [N](directory : String, asked : Array[String], subdirectory : String, is_shipped : (String) <- (..N) -> Bool) <- (
 	_       : #Repositories,
 	_       : #Sources,
 	_       : #Files,
@@ -40,8 +40,8 @@ add = [N](directory : String, asked : Array[String], subdirectory : String, ship
 		(text : String, messages : Array[String]),
 		written,
 	) {
-		manifest = manifests.manifest(text, paths.join(directory, "i.toml"))
-		entry = entry_of(directory, manifest, specs.spec(written, shipped), subdirectory)
+		manifest = manifests.parse(text, paths.join(directory, "i.toml"))
+		entry = entry_of(directory, manifest, specs.parse(written, is_shipped), subdirectory)
 		(edits.set(text, entry.key, entry.value), arrays.append(messages, arrays.of(entry.message)))
 	})
 	change(directory, before, after, locked_packages(directory))
@@ -57,7 +57,7 @@ remove = (directory : String, names : Array[String]) <- (
 	_       : #Fail[#Refused],
 ) -> () {
 	before = manifest_text(directory)
-	manifest = manifests.manifest(before, paths.join(directory, "i.toml"))
+	manifest = manifests.parse(before, paths.join(directory, "i.toml"))
 	keys = arrays.map(names, (name) {
 		key_of(manifest, name)
 		|> (#Some(key)) { key }
@@ -65,7 +65,7 @@ remove = (directory : String, names : Array[String]) <- (
 	})
 	after = arrays.fold(keys, before, edits.remove)
 	change(directory, before, after, locked_packages(directory))
-	arrays.each(keys, (key) { console.write_error("Removed " <> key <> " from i.toml\n") })
+	arrays.each(keys, (key) { console.write_error("Removed '" <> key <> "' from i.toml\n") })
 }
 
 // update takes the newest versions that 'i.toml' allows, of the named packages or of all. The lock takes those of git
@@ -79,7 +79,7 @@ update = (directory : String, names : Array[String]) <- (
 	_       : #Fail[#Refused],
 ) -> () {
 	before = manifest_text(directory)
-	manifest = manifests.manifest(before, paths.join(directory, "i.toml"))
+	manifest = manifests.parse(before, paths.join(directory, "i.toml"))
 	previous = locked_packages(directory)
 	arrays.each(names, (name) {
 		is_known = options.is_some(key_of(manifest, name)) || arrays.exists(previous, (entry) { entry.name == name })
@@ -94,11 +94,11 @@ update = (directory : String, names : Array[String]) <- (
 	) {
 		source
 		|> (manifests.#NuGet(range = written) ? is_named(key)) {
-			raised = newest(arrays.choose(sources.versions(key).versions, versions.version), #Some(parse_range(written)))
+			raised = newest(arrays.choose(sources.versions(key).versions, versions.parse), #Some(parse_range(written)))
 				|> (#Some(version)) { versions.raised(written, version) }
 				 & (#None()) { written }
 			@if(raised == written, (text, messages), {
-				message = "Changed " <> key <> " from " <> written <> " to " <> raised
+				message = "Changed '" <> key <> "' from '" <> written <> "' to '" <> raised <> "'"
 				(edits.set(text, key, quoted(raised)), arrays.append(messages, arrays.of(message)))
 			})
 		}
@@ -116,15 +116,15 @@ change = (
 	directory : String,
 	before    : String,
 	after     : String,
-	previous  : Array[locks.#Locked],
-	kept      : Array[locks.#Locked] = previous,
+	previous  : Array[locks.#Entry],
+	kept      : Array[locks.#Entry] = previous,
 ) <- (_ : #Repositories, files : #Files, _ : #Console, _ : #Fail[#Refused]) -> () {
 	file = paths.join(directory, "i.toml")
-	@if(after == before, (), refusals.of_files(() { files.write(file, after) }))
+	@if(after == before, (), refusals.or_refuse(() { files.write(file, after) }))
 	catch(() { locking.relock(directory, kept, previous) })
 	|> (#Ok(_)) { () }
 	 & (#Error(#Refused(message = message))) {
-		@if(after == before, (), refusals.of_files(() { files.write(file, before) }))
+		@if(after == before, (), refusals.or_refuse(() { files.write(file, before) }))
 		refusals.refuse(message)
 	 }
 }
@@ -133,14 +133,14 @@ change = (
 manifest_text = (directory : String) <- (files : #Files, _ : #Fail[#Refused]) -> String {
 	file = paths.join(directory, "i.toml")
 	@if(files.exists(file), (), refusals.refuse("There is no '" <> file <> "'."))
-	text = refusals.of_files(() { files.read(file) })
-	_ = manifests.manifest(text, file)
+	text = refusals.or_refuse(() { files.read(file) })
+	_ = manifests.parse(text, file)
 	@if(edits.is_inline(text), refusals.refuse("Write [dependencies] in '" <> file <> "' as a table, so that i can edit it."), ())
 	text
 }
 
 // The packages of the lock of a project, or none where it has no lock.
-locked_packages = (directory : String) <- (_ : #Files, _ : #Fail[#Refused]) -> Array[locks.#Locked] {
+locked_packages = (directory : String) <- (_ : #Files, _ : #Fail[#Refused]) -> Array[locks.#Entry] {
 	locking.read_lock(paths.join(directory, "i.lock"))
 }
 
@@ -151,14 +151,14 @@ entry_of = (directory : String, manifest : manifests.#Manifest, spec : Spec, sub
 	_ : #Files,
 	_ : #Fail[#Refused],
 ) -> #Entry {
-	in_repository = spec |> (#Repository(..)) { #True() } & (_) { #False() }
+	in_repository = spec |> (specs.#Repository(..)) { #True() } & (_) { #False() }
 	@if(subdirectory == "" || in_repository, (), refusals.refuse("'--directory' names a directory of a git repository."))
 	spec
-	|> (#Directory(path = path)) { directory_entry(directory, path) }
-	 & (#Toolchain(name = name)) { toolchain_entry(name) }
-	 & (#NuGet(id = id, range = range)) { nuget_entry(manifest, id, range) }
-	 & (#Named(name = name, range = range)) { named_entry(manifest, name, range) }
-	 & (#Repository(url = url, range = range, commit = commit)) { repository_entry(url, subdirectory, range, commit) }
+	|> (specs.#Directory(path = path)) { directory_entry(directory, path) }
+	 & (specs.#Toolchain(name = name)) { toolchain_entry(name) }
+	 & (specs.#NuGet(id = id, range = range)) { nuget_entry(manifest, id, range) }
+	 & (specs.#Package(name = name, range = range)) { named_entry(manifest, name, range) }
+	 & (specs.#Repository(url = url, constraint = constraint)) { repository_entry(url, subdirectory, constraint) }
 }
 
 directory_entry = (directory : String, path : String) <- (_ : #Files, _ : #Fail[#Refused]) -> #Entry {
@@ -166,13 +166,13 @@ directory_entry = (directory : String, path : String) <- (_ : #Files, _ : #Fail[
 	// The manifest names the path from its own directory, and the command from the current one.
 	relative = paths.relative(directory, path)
 	@if(relative == ".", refusals.refuse("A program cannot depend on itself."), ())
-	message = "Added " <> package.name <> " from " <> relative
+	message = "Added '" <> package.name <> "' from '" <> relative <> "'"
 	#Entry(key = package.name, value = "{ path = " <> quoted(relative) <> " }", message = message)
 }
 
 toolchain_entry = (name : String) <- (_ : #Fail[#Refused]) -> #Entry {
 	@if(name == "std", refusals.refuse("'std' is a part of every program."), ())
-	#Entry(key = name, value = "{ toolchain = true }", message = "Added " <> name <> " of the toolchain")
+	#Entry(key = name, value = "{ toolchain = true }", message = "Added '" <> name <> "' of the toolchain")
 }
 
 // A name that the manifest has from a repository keeps its source; any other is that of a NuGet package.
@@ -183,10 +183,10 @@ named_entry = (manifest : manifests.#Manifest, name : String, range : Option[Str
 ) -> #Entry {
 	arrays.find(manifest.dependencies, ((other, _)) { other == name })
 	|> (#Some((_, manifests.#Git(url = url, directory = directory, ..)))) {
-		repository_entry(url, directory, range, commit = #None())
+		repository_entry(url, directory, options.map(range, (text) { manifests.#Range(text = text) }))
 	}
 	 & (#Some((_, manifests.#NuGet(..)))) { nuget_entry(manifest, name, range) }
-	 & (#Some((_, _ : manifests.#Local | manifests.#Toolchain | manifests.#Assembly))) {
+	 & (#Some((_, _ : manifests.#Directory | manifests.#Toolchain | manifests.#Assembly))) {
 		refusals.refuse(
 			"'" <> name <> "' is a dependency already, from elsewhere. Remove it, or write 'nuget:" <> name
 				<> "' for a NuGet package.",
@@ -205,39 +205,48 @@ nuget_entry = (manifest : manifests.#Manifest, id : String, range : Option[Strin
 		refusals.refuse("A version of a NuGet package is one range, without '||'.")
 	}
 	 & (_) { () }
-	found = sources.versions(id)
-	taken = newest(arrays.choose(found.versions, versions.version), parsed)
+	listing = sources.versions(id)
+	taken = newest(arrays.choose(listing.versions, versions.parse), parsed)
 		|> (#Some(version)) { version }
-		 & (#None()) { refuse_none(found.id, found.versions, range) }
+		 & (#None()) { refuse_none(listing.id, listing.versions, range) }
 	written = range |> (#None()) { "^" <> taken.text } & (#Some(asked)) { versions.raised(asked, taken) }
-	key = options.default_value(key_of(manifest, found.id), found.id)
-	#Entry(key = key, value = quoted(written), message = "Added " <> key <> " " <> written)
+	key = options.default_value(key_of(manifest, listing.id), listing.id)
+	#Entry(key = key, value = quoted(written), message = "Added '" <> key <> "' '" <> written <> "'")
 }
 
-repository_entry = (url : String, subdirectory : String, range : Option[String], commit : Option[String]) <- (
+repository_entry = (url : String, subdirectory : String, constraint : Option[manifests.Constraint]) <- (
+	_ : #Repositories,
+	_ : #Fail[#Refused],
+) -> #Entry {
+	constraint
+	|> (#Some(manifests.#Commit(hash))) { commit_entry(url, subdirectory, hash) }
+	 & (#Some(manifests.#Range(text))) { release_entry(url, subdirectory, #Some(text)) }
+	 & (#None()) { release_entry(url, subdirectory, #None()) }
+}
+
+// What the manifest gets for a repository at the newest release that the range takes, or without a range at the newest
+// release. A repository that has no release is then taken at its latest commit.
+release_entry = (url : String, subdirectory : String, range : Option[String]) <- (
 	repositories : #Repositories,
 	_            : #Fail[#Refused],
 ) -> #Entry {
-	commit
-	|> (#Some(hash)) { commit_entry(url, subdirectory, hash) }
-	 & (#None()) {
-		releases = repositories.releases(url, subdirectory)
-		@if(arrays.is_empty(releases) && options.is_none(range), {
-			commit_entry(url, subdirectory, repositories.head(url), note = ", which has no release")
-		}, {
-			tagged = arrays.map(releases, ((version, _)) { version })
-			taken = newest(tagged, options.map(range, parse_range))
-				|> (#Some(version)) { version }
-				 & (#None()) { refuse_none(url, arrays.map(tagged, (version) { version.text }), range) }
-			release = arrays.find(releases, ((version, _)) { version.text == taken.text })
-				|> (#Some((_, hash))) { hash }
-				 & (#None()) { panic("dependencies.repository_entry: a release that was listed has gone.") }
-			package = usable_package(url, subdirectory, release)
-			written = options.default_value(range, "^" <> taken.text)
-			value = git_value(url, subdirectory, "version", written)
-			#Entry(key = package.name, value = value, message = "Added " <> package.name <> " " <> written <> " from " <> url)
-		})
-	 }
+	releases = repositories.releases(url, subdirectory)
+	@if(arrays.is_empty(releases) && options.is_none(range), {
+		commit_entry(url, subdirectory, repositories.head(url), note = ", which has no release")
+	}, {
+		tagged = arrays.map(releases, ((version, _)) { version })
+		taken = newest(tagged, options.map(range, parse_range))
+			|> (#Some(version)) { version }
+			 & (#None()) { refuse_none(url, arrays.map(tagged, (version) { version.text }), range) }
+		release = arrays.find(releases, ((version, _)) { version.text == taken.text })
+			|> (#Some((_, hash))) { hash }
+			 & (#None()) { panic("dependencies.release_entry: a release that was listed has gone.") }
+		package = usable_package(url, subdirectory, release)
+		written = options.default_value(range, "^" <> taken.text)
+		value = git_value(url, subdirectory, "version", written)
+		message = "Added '" <> package.name <> "' '" <> written <> "' from '" <> url <> "'"
+		#Entry(key = package.name, value = value, message = message)
+	})
 }
 
 commit_entry = (url : String, subdirectory : String, commit : String, note : String = "") <- (
@@ -245,7 +254,8 @@ commit_entry = (url : String, subdirectory : String, commit : String, note : Str
 	_ : #Fail[#Refused],
 ) -> #Entry {
 	package = usable_package(url, subdirectory, commit)
-	message = "Added " <> package.name <> " at commit " <> strings.take(commit, 12) <> " from " <> url <> note
+	message = "Added '" <> package.name <> "' at commit '" <> strings.take(commit, 12) <> "' from '" <> url <> "'"
+		<> note
 	#Entry(key = package.name, value = git_value(url, subdirectory, "commit", commit), message = message)
 }
 
@@ -255,7 +265,7 @@ usable_package = (url : String, subdirectory : String, commit : String) <- (
 	_            : #Fail[#Refused],
 ) -> #Package {
 	repositories.package(url, subdirectory, commit)
-	|> (#Unusable(message = message)) { refusals.refuse(message) }
+	|> (#InvalidPackage(message = message)) { refusals.refuse(message) }
 	 & (package : #Package) { package }
 }
 
@@ -281,7 +291,7 @@ refuse_none = (name : String, texts : Array[String], range : Option[String]) <- 
 }
 
 parse_range = (written : String) <- (_ : #Fail[#Refused]) -> versions.#Range {
-	versions.range(written)
+	versions.parse_range(written)
 	|> (#Some(range)) { range }
 	 & (#None()) { refusals.refuse("'" <> written <> "' is not a range of versions.") }
 }

@@ -8,6 +8,7 @@
 
 (
 	a_project_without_a_lock_cannot_be_fetched,
+	a_directory_without_a_manifest_is_refused,
 )
 
 a_project_without_a_lock_cannot_be_fetched = () {
@@ -17,4 +18,11 @@ a_project_without_a_lock_cannot_be_fetched = () {
 		commands.fixed(unused, () { testing.raises(() { locking.fetch("app") }) })
 	}).value
 	testing.equal(refused, #Refused(message = "There is no 'app/i.lock', which would say what to fetch. Run 'i lock'."))
+}
+
+a_directory_without_a_manifest_is_refused = () {
+	refused = files.memory(arrays.of[(String, files.Contents)](), () {
+		testing.raises(() { locking.manifest_in("nowhere") })
+	}).value
+	testing.equal(refused, #Refused(message = "There is no 'nowhere/i.toml'."))
 }

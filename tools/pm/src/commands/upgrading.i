@@ -30,7 +30,7 @@ current_installation = () <- (files : #Files, _ : #Foreign, _ : #Fail[#Refused])
 	marker = toolchain <> "/VERSION"
 	home_of(toolchain)
 	|> (#Some(home) ? files.exists(marker)) {
-		version = strings.trim(refusals.of_files(() { files.read(marker) }))
+		version = strings.trim(refusals.or_refuse(() { files.read(marker) }))
 		#Installation(home = home, version = version, is_windows = is_windows())
 	}
 	 & (_) {

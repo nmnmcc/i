@@ -24,9 +24,9 @@ ranges_take_what_npm_takes = () {
 }
 
 passes = (fields : Array[String]) -> Bool {
-	range = arrays.get(fields, 0) |> options.flat_map(versions.range)
+	range = arrays.get(fields, 0) |> options.flat_map(versions.parse_range)
 	@if(arrays.length(fields) == 2, options.is_none(range), {
-		version = arrays.get(fields, 1) |> options.flat_map(versions.version)
+		version = arrays.get(fields, 1) |> options.flat_map(versions.parse)
 		(range, version)
 		|> ((#Some(range), #Some(version))) { versions.matches(range, version) == { arrays.get(fields, 2) == #Some("yes") } }
 		 & (_) { #False() }
@@ -49,17 +49,17 @@ versions_are_in_the_order_of_semantic_versioning = () {
 		"2.0.0",
 		"10.0.0",
 	)
-	parsed = arrays.choose(ordered, versions.version)
+	parsed = arrays.choose(ordered, versions.parse)
 	testing.equal(arrays.length(parsed), arrays.length(ordered))
 	orders = arrays.map(arrays.zip(parsed, arrays.skip(parsed, 1)), ((first, second)) { versions.order(first, second) })
 	testing.equal(arrays.distinct(orders), arrays.of(-1))
-	testing.equal(versions.version("1.2.0+build.5") |> options.map((version) { version.text }), #Some("1.2.0"))
-	testing.equal(versions.version("v1.2.0"), #None())
+	testing.equal(versions.parse("1.2.0+build.5") |> options.map((version) { version.text }), #Some("1.2.0"))
+	testing.equal(versions.parse("v1.2.0"), #None())
 }
 
 a_range_is_raised_to_the_newest_version_and_keeps_its_end = () {
 	raised = (written : String, newest : String) {
-		versions.raised(written, options.or_panic(versions.version(newest)))
+		versions.raised(written, options.or_panic(versions.parse(newest)))
 	}
 	testing.equal(raised("^1.2.0", "1.5.0"), "^1.5.0")
 	testing.equal(raised("~1.2", "1.2.7"), "~1.2.7")
@@ -75,5 +75,5 @@ a_range_is_raised_to_the_newest_version_and_keeps_its_end = () {
 }
 
 a_range_is_written_as_the_call_that_makes_it = () {
-	testing.equal(show(versions.range("^1.2.0 || 2.x")), "#Some(options.or_panic(versions.range(\"^1.2.0 || 2.x\")))")
+	testing.equal(show(versions.parse_range("^1.2.0 || 2.x")), "#Some(options.or_panic(versions.parse_range(\"^1.2.0 || 2.x\")))")
 }

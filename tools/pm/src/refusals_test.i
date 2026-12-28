@@ -9,7 +9,7 @@
 )
 
 refusal = (error : files.#NotFound | files.#Denied | files.#IoFailed) {
-	testing.raises(() { refusals.of_files(() { raise(error) }) })
+	testing.raises(() { refusals.or_refuse(() { raise(error) }) })
 }
 
 a_failure_to_use_a_file_is_a_refusal_in_a_sentence = () {
