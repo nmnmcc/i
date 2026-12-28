@@ -183,7 +183,7 @@ named_entry = (manifest : manifests.#Manifest, name : String, range : Option[Str
 ) -> #Entry {
 	arrays.find(manifest.dependencies, ((other, _)) { other == name })
 	|> (#Some((_, manifests.#Git(url = url, directory = directory, ..)))) {
-		repository_entry(url, directory, options.map(range, (text) { manifests.#Range(text = text) }))
+		repository_entry(url, directory, options.map(range, manifests.constraint))
 	}
 	 & (#Some((_, manifests.#NuGet(..)))) { nuget_entry(manifest, name, range) }
 	 & (#Some((_, _ : manifests.#Directory | manifests.#Toolchain | manifests.#Assembly))) {

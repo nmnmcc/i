@@ -23,6 +23,7 @@
 	parse,
 	is_address,
 	is_commit,
+	constraint,
 	within,
 )
 
@@ -222,6 +223,9 @@ is_address = (text : String) -> Bool {
 
 // is_commit reports whether the text is the full hash of a commit, which is that of SHA-1 or of SHA-256.
 is_commit = (text : String) -> Bool { regex.is_match(text, "^([0-9a-f]{40}|[0-9a-f]{64})$") }
+
+// constraint returns what a text after '@' asks of a repository: the commit with a hash, and otherwise a range.
+constraint = (text : String) -> Constraint { @if(is_commit(text), #Commit(hash = text), #Range(text = text)) }
 
 // within returns the directory that 'path' names from 'directory', or nothing if it is not in the directory that both
 // start in.

@@ -58,10 +58,7 @@ is_path = (text : String) -> Bool {
 // The spec of a git repository, from its address and what stands after its '@'.
 repository = (written : String, version : Option[String]) -> Spec {
 	url = @if(strings.contains(written, "://") || regex.is_match(written, "^[^/]+@[^/]+:"), written, "https://" <> written)
-	constraint = options.map(version, (text) {
-		@if(manifests.is_commit(text), manifests.#Commit(hash = text), manifests.#Range(text = text))
-	})
-	#Repository(url = url, constraint = constraint)
+	#Repository(url = url, constraint = options.map(version, manifests.constraint))
 }
 
 // The text before the last '@', and what follows it, where that is a version and not a part of an address.

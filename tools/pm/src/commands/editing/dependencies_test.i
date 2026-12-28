@@ -12,6 +12,7 @@
 (
 	each_kind_of_dependency_is_added,
 	a_commit_is_added_as_it_is,
+	a_commit_is_added_to_a_dependency_by_its_name,
 	a_dependency_that_cannot_be_locked_leaves_the_manifest,
 	a_version_that_no_package_has_is_refused,
 	a_manifest_that_cannot_be_edited_is_refused,
@@ -147,6 +148,14 @@ a_commit_is_added_as_it_is = () {
 	})
 	testing.contains(added.manifest, "commit = \"" <> strings.repeat("1", 40) <> "\"")
 	testing.contains(added.messages, "Added 'colors' at commit '111111111111' from 'https://example.com/colors'\n")
+}
+
+a_commit_is_added_to_a_dependency_by_its_name = () {
+	manifest = "name = \"app\"\n\n[dependencies]\ncolors = { git = \"" <> colors <> "\", version = \"^1.0.0\" }\n"
+	added = in_project(manifest, () {
+		dependencies.add("app", arrays.of("colors@" <> strings.repeat("1", 40)), "", ships)
+	})
+	testing.contains(added.manifest, "commit = \"" <> strings.repeat("1", 40) <> "\"")
 }
 
 a_dependency_that_cannot_be_locked_leaves_the_manifest = () {
