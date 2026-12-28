@@ -56,11 +56,11 @@ divisors = () {
 }
 
 powers = () {
-	testing.equal(math.power(2, 10), 1024)
-	testing.equal(math.power(0, 0), 1)
-	testing.equal(math.power(-2, 63), math.min_int)
-	testing.check(testing.panics(() { math.power(2, 63) }) != "", "It says something.")
-	testing.equal(testing.panics(() { math.power(2, -1) }), "math.power: the exponent must not be negative.")
+	testing.equal(math.pow(2, 10), 1024)
+	testing.equal(math.pow(0, 0), 1)
+	testing.equal(math.pow(-2, 63), math.min_int)
+	testing.check(testing.panics(() { math.pow(2, 63) }) != "", "It says something.")
+	testing.equal(testing.panics(() { math.pow(2, -1) }), "math.pow: the exponent must not be negative.")
 	testing.equal(math.pow(2.0, -1.0), 0.5)
 }
 

@@ -6,7 +6,7 @@
 
 (
 	std/collections/arrays,
-	(#Cons, #Nil, List, of_array) = std/collections/lists,
+	(#Cons, #Nil, List) = std/collections/lists,
 	(not) = std/core,
 	std/data/math,
 	std/data/strings,
@@ -35,7 +35,7 @@ Parsed = (Part, List[String])
 // 'more' decides whether a part that can occur any number of times occurs once more. A failure says what the pattern
 // has that nothing is made for.
 matching = (pattern : String, around : () <- (#Random) -> String, more : () <- (#Random) -> Bool) <- (_ : #Random, _ : #Fail[String]) -> String {
-	(whole, rest) = either(of_array(strings.chars(pattern)))
+	(whole, rest) = either(lists.from_array(strings.chars(pattern)))
 	rest |> (#Nil()) { () } & (_) { raise("a ')' without a '('") }
 	parts = whole
 		|> (#Either(cases)) { random.pick(cases) } & (other) { other }

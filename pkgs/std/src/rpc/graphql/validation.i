@@ -67,14 +67,14 @@ Finding = #Problem | #Usage | #Spread
 )
 
 fragments_by_name = (document : #Document) -> #Map[String, #Fragment] {
-	maps.of_array(arrays.map(document.fragments, (fragment : #Fragment) -> (String, #Fragment) { (fragment.name, fragment) }))
+	maps.from_array(arrays.map(document.fragments, (fragment : #Fragment) -> (String, #Fragment) { (fragment.name, fragment) }))
 }
 
 // Everything that is wrong with a document. Later rules need what earlier ones make sure of, so that problems of
 // different kinds can need several looks.
 validate = (types : #Types, document : #Document, limits : #Limits) -> Array[#Problem] {
 	fragments = fragments_by_name(document)
-	spreads = maps.map_values(fragments, (fragment : #Fragment) -> Array[#Spread] { spreads_in(fragment.selections) })
+	spreads = maps.map(fragments, (fragment : #Fragment) -> Array[#Spread] { spreads_in(fragment.selections) })
 	find = [A](look : (#Context) -> ()) -> Array[Finding] {
 		coroutines.collect((emit : (Finding) -> ()) { look(#Context(types = types, fragments = fragments, spreads = spreads, emit = emit)) })
 	}
@@ -83,7 +83,7 @@ validate = (types : #Types, document : #Document, limits : #Limits) -> Array[#Pr
 		() -> Array[#Problem] { problems_in(find((context : #Context) { check_names(context, document) })) },
 		() -> Array[#Problem] { problems_in(find((context : #Context) { check_size(context, document, limits) })) },
 		() -> Array[#Problem] {
-			in_fragments = maps.map_values(fragments, (fragment : #Fragment) -> Array[Finding] {
+			in_fragments = maps.map(fragments, (fragment : #Fragment) -> Array[Finding] {
 				find((context : #Context) { check_fragment(context, fragment) })
 			})
 			in_operations = arrays.map(document.operations, (operation : #Operation) -> (#Operation, Array[Finding]) {
@@ -279,7 +279,7 @@ check_field = (context : #Context, field : #Field, found : types.#Field) -> () {
 }
 
 // Checks what is given, and emits the variables in it.
-check_arguments = (context : #Context, wanted : Array[types.#Argument], given : Array[#Argument], owner : String, at : Int) -> () {
+check_arguments = (context : #Context, wanted : Array[types.#Argument], arguments : Array[#Argument], owner : String, at : Int) -> () {
 	reader = #Reader(
 		types = context.types,
 		use = (name : String, type : Type, _ : String) -> Option[Json] {
@@ -289,7 +289,7 @@ check_arguments = (context : #Context, wanted : Array[types.#Argument], given : 
 		},
 		is_json = #False(),
 	)
-	members = arrays.map(given, (argument : #Argument) -> (String, documents.Value) { (argument.name, argument.value) })
+	members = arrays.map(arguments, (argument : #Argument) -> (String, documents.Value) { (argument.name, argument.value) })
 	catch(() { read_members(reader, owner, wanted, members, "") })
 	|> (#Ok(_)) { () }
 	 & (#Error(#Misfit(message))) { refuse(context, at, message) }
@@ -540,7 +540,7 @@ check_groups = (context : #Context, is_new : (#Field) -> Bool, all : Array[Asked
 
 is_one = (group : Array[Asked]) -> Bool {
 	first = arrays.at(group, 0).field.at
-	arrays.forall(group, (one : Asked) -> Bool { one.field.at == first })
+	arrays.all(group, (one : Asked) -> Bool { one.field.at == first })
 }
 
 check_same = (context : #Context, is_new : (#Field) -> Bool, key : String, group : Array[Asked], has_forms : Bool) -> () {
@@ -560,12 +560,12 @@ check_same = (context : #Context, is_new : (#Field) -> Bool, key : String, group
 				})
 			},
 			@if(
-				not(arrays.forall(group, (one : Asked) -> Bool { one.field.name == first.field.name })),
+				not(arrays.all(group, (one : Asked) -> Bool { one.field.name == first.field.name })),
 				conflict(context, key, group, "meanings"),
 				{
 					arguments = given_text(first.field.arguments)
 					@if(
-						arrays.forall(group, (one : Asked) -> Bool { given_text(one.field.arguments) == arguments }),
+						arrays.all(group, (one : Asked) -> Bool { given_text(one.field.arguments) == arguments }),
 						check_groups(context, is_new, within(context, group), has_forms),
 						conflict(context, key, group, "arguments"),
 					)
@@ -578,7 +578,7 @@ check_same = (context : #Context, is_new : (#Field) -> Bool, key : String, group
 check_forms = (context : #Context, key : String, group : Array[Asked]) -> () {
 	form = form_text(context, arrays.at(group, 0).type)
 	@if(
-		arrays.forall(group, (one : Asked) -> Bool { form_text(context, one.type) == form }),
+		arrays.all(group, (one : Asked) -> Bool { form_text(context, one.type) == form }),
 		arrays.each(groups_of(within(context, group)), ((inner : String, fields : Array[Asked])) {
 			@if(is_one(fields), (), check_forms(context, inner, fields))
 		}),

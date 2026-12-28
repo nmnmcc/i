@@ -9,7 +9,7 @@
 	(#State) = std/concurrency/states,
 	std/concurrency/tasks,
 	(if, show) = std/core,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	std/jobs,
@@ -55,7 +55,7 @@
 	a_result_that_cannot_be_read_fails_the_job,
 )
 
-mails = jobs.queue("mail", schema.string)
+mails = jobs.queue("mail", schemas.string)
 
 // Runs 'body' with a database in memory that has the table of the jobs.
 prepared = [A, N](body : () <- (..N, #Sql) -> A) -> A {
@@ -138,7 +138,7 @@ a_job_that_fails_is_tried_again_and_then_kept = () <- (clock : #Clock) {
 a_job_that_cannot_be_read_fails = () {
 	prepared(() {
 		_ = jobs.add(mails, "seven")
-		numbers = jobs.queue("mail", schema.int)
+		numbers = jobs.queue("mail", schemas.int)
 		testing.equal(jobs.drain(numbers, (_ : Int) { () }), 1)
 		found = jobs.failed(numbers)
 		testing.equal(arrays.map(found, (job) { (job.value, job.error != "") }), arrays.of((#None(), #True())))
@@ -316,7 +316,7 @@ after_a_long_pause_the_latest_time_is_made_up_for = () <- (clock : #Clock) {
 }
 
 steps_left = () -> Int {
-	sql.first(schema.int, "select count(*) from i_steps") |> (#Some(count)) { count } & (_) { 0 }
+	sql.first(schemas.int, "select count(*) from i_steps") |> (#Some(count)) { count } & (_) { 0 }
 }
 
 a_step_that_has_run_is_not_run_again = () <- (clock : #Clock) {
@@ -345,7 +345,7 @@ a_kept_result_is_the_same_on_every_attempt = () <- (clock : #Clock) {
 		_ = jobs.add(mails, "Ada")
 		seen = queues.unbounded[Int]()
 		note = (_ : String) <- (steps : jobs.#Steps, attempt : jobs.#Attempt) {
-			seen.offer(steps.keep("number", schema.int, () { attempt.number * 100 }))
+			seen.offer(steps.keep("number", schemas.int, () { attempt.number * 100 }))
 			@if(attempt.number == 1, raise("busy"), ())
 		}
 		again = schedules.spaced(time.seconds(1))
@@ -432,7 +432,7 @@ a_step_in_a_transaction_happens_with_it = () <- (clock : #Clock) {
 		_ = jobs.drain(mails, charge, retry = again)
 		clock.sleep(1000)
 		_ = jobs.drain(mails, charge, retry = again)
-		testing.equal(sql.first(schema.int, "select count(*) from charged"), #Some(1))
+		testing.equal(sql.first(schemas.int, "select count(*) from charged"), #Some(1))
 		testing.equal((jobs.waiting(mails), arrays.length(jobs.failed(mails))), (0, 0))
 	})
 }
@@ -443,11 +443,11 @@ a_result_that_cannot_be_read_fails_the_job = () <- (clock : #Clock) {
 		changed = (_ : String) <- (steps : jobs.#Steps, attempt : jobs.#Attempt) {
 			attempt.number == 1
 			|> (#True()) {
-				_ = steps.keep("answer", schema.string, () { "forty-two" })
+				_ = steps.keep("answer", schemas.string, () { "forty-two" })
 				raise("busy")
 			}
 			 & (#False()) {
-				_ = steps.keep("answer", schema.int, () { 42 })
+				_ = steps.keep("answer", schemas.int, () { 42 })
 				()
 			 }
 		}
@@ -516,7 +516,7 @@ a_step_of_a_job_that_another_worker_has_taken_changes_nothing = () <- (clock : #
 				})
 			})
 		}
-		charged = () -> Array[Int] { sql.all(schema.int, "select attempt from charged") }
+		charged = () -> Array[Int] { sql.all(schemas.int, "select attempt from charged") }
 		testing.equal(jobs.drain(mails, charge), 1)
 		testing.equal(charged(), arrays.of[Int]())
 		clock.sleep(60000)
@@ -568,7 +568,7 @@ a_worker_that_is_stopped_while_it_takes_a_job_gives_it_back = () <- (clock : #Cl
 			_ = committed.take()
 			worker.cancel()
 		})
-		attempts = sql.first(schema.int, "select attempts from i_jobs")
+		attempts = sql.first(schemas.int, "select attempts from i_jobs")
 		testing.equal((attempts, jobs.drain(mails, (_ : String) { () })), (#Some(0), 1))
 	})
 }
@@ -595,7 +595,7 @@ a_stop_ends_a_claim_that_waits = () <- (_ : #Clock) {
 			_ = waiting.take()
 			worker.cancel()
 		})
-		attempts = sql.first(schema.int, "select attempts from i_jobs")
+		attempts = sql.first(schemas.int, "select attempts from i_jobs")
 		testing.equal((attempts, jobs.drain(mails, (_ : String) { () })), (#Some(0), 1))
 	})
 }

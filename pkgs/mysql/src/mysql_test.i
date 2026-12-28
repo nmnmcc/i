@@ -76,7 +76,7 @@ each_type_has_a_value = () {
 			("char(3)", "'x'", "x"),
 			("enum('x', 'y')", "'y'", "y"),
 			("json", "'{\"a\": 1}'", "{\"a\": 1}"),
-			("binary(3)", "x'00ff27'", bytes.of_array(arrays.of(0, 255, 39))),
+			("binary(3)", "x'00ff27'", bytes.from_array(arrays.of(0, 255, 39))),
 			("tinyblob", "x''", bytes.empty()),
 			("date", "'2026-12-24'", "2026-12-24"),
 			("time", "'-25:00:01'", "-25:00:01"),
@@ -86,13 +86,13 @@ each_type_has_a_value = () {
 			("timestamp(3) null", "'2026-12-24 18:30:00.5'", "2026-12-24T18:30:00.5Z"),
 			("int", "null", #Null()),
 		)
-		testing.each(types, ((type, given, expected)) {
-			db.script("drop table if exists driver_type; create table driver_type (x " <> type <> "); insert into driver_type values (" <> given <> ")")
+		testing.each(types, ((type, literal, expected)) {
+			db.script("drop table if exists driver_type; create table driver_type (x " <> type <> "); insert into driver_type values (" <> literal <> ")")
 			// A statement that comes again is prepared, and its results have another format.
 			arrays.each(arrays.range(0, 3), (_) { testing.equal(sql.rows("select x from driver_type"), arrays.of(arrays.of(expected))) })
 		})
 		db.script("drop table driver_type")
-		found = sql.first(@schema.of((day = schema.string, at = time.schema)), "select current_date as day, now(3) as at")
+		found = sql.first(@schemas.of((day = schemas.string, at = time.schema)), "select current_date as day, now(3) as at")
 		testing.check(options.is_some(found), "There is no row.")
 	})
 }
@@ -123,11 +123,11 @@ a_value_is_the_same_whether_it_is_prepared = () {
 		read = (prepared : Bool) {
 			mysql.open(url, () {
 				arrays.map(arrays.range(0, 3), (_) {
-					sql.rows("select ?, ?, ?, ?, ?, ?", 1, 0.1, -2.5, "it's \\ \"?\"", bytes.of_array(arrays.of(0, 39, 92, 255)), #Null())
+					sql.rows("select ?, ?, ?, ?, ?, ?", 1, 0.1, -2.5, "it's \\ \"?\"", bytes.from_array(arrays.of(0, 39, 92, 255)), #Null())
 				})
 			}, connections = 1, prepared = prepared)
 		}
-		row = arrays.of(1, 0.1, -2.5, "it's \\ \"?\"", bytes.of_array(arrays.of(0, 39, 92, 255)), #Null())
+		row = arrays.of(1, 0.1, -2.5, "it's \\ \"?\"", bytes.from_array(arrays.of(0, 39, 92, 255)), #Null())
 		testing.equal(read(#True()), arrays.of(arrays.of(row), arrays.of(row), arrays.of(row)))
 		testing.equal(read(#False()), read(#True()))
 	})
@@ -219,7 +219,7 @@ a_lock_can_be_busy = () {
 
 texts_are_equal_if_they_have_the_same_characters = () {
 	with_servers(() <- (db : #Sql) {
-		words = @orm.table("driver_word", (text = schema.string |> schema.max_length(20), more = schema.string), key = "id")
+		words = @orm.table("driver_word", (text = schemas.string |> schemas.max_length(20), more = schemas.string), key = "id")
 		db.script("drop table if exists driver_word")
 		orm.create(words.all, orm.unique(words.text))
 		given = arrays.of("a", "A", "á", "a ", "\\", "'")
@@ -248,7 +248,7 @@ a_stream_can_be_cancelled = () {
 		tables = strings.join(arrays.map(arrays.range(0, 8), (n) { "driver_digit d" <> show(n) }), ", ")
 		start = clock.now()
 		stopped = tasks.timeout(time.milliseconds(100), () {
-			sql.each(schema.int, (_) { clock.sleep(10) }, "select d0.d from " <> tables)
+			sql.each(schemas.int, (_) { clock.sleep(10) }, "select d0.d from " <> tables)
 		})
 		testing.equal(stopped, #None())
 		testing.check(clock.now() - start < 3000, "It took " <> show(clock.now() - start) <> " ms to stop.")

@@ -12,7 +12,7 @@
 	std/collections/arrays,
 	maps = (#Map) = std/collections/maps,
 	(if, not) = std/core,
-	json = (#BadJson, Json) = std/data/json,
+	json = (#InvalidJson, Json) = std/data/json,
 	std/data/strings,
 	(catch) = std/failures,
 	(csharp) = std/languages,
@@ -54,25 +54,25 @@
 public static string Bundled() => System.IO.Path.GetFullPath(System.IO.Path.Combine(System.AppContext.BaseDirectory, "..", "pkgs"));
 
 --- i
-run_list = (given : String) <- (
+run_list = (path : String) <- (
 	disk    : #Files,
 	screen  : #Console,
 	host    : #Process,
 	foreign : #Foreign,
 	_       : #Fail[#Refused],
 ) -> () {
-	found = graph(locking.directory_of(given), locking.cache() <- (host), bundled() <- (foreign)) <- (disk)
+	found = graph(locking.directory_of(path), locking.cache() <- (host), bundled() <- (foreign)) <- (disk)
 	arrays.each(listed(found), (line : String) { screen.write(line <> "\n") })
 }
 
-run_why = (given : String, name : String) <- (
+run_why = (path : String, name : String) <- (
 	disk    : #Files,
 	screen  : #Console,
 	host    : #Process,
 	foreign : #Foreign,
 	_       : #Fail[#Refused],
 ) -> () {
-	found = graph(locking.directory_of(given), locking.cache() <- (host), bundled() <- (foreign)) <- (disk)
+	found = graph(locking.directory_of(path), locking.cache() <- (host), bundled() <- (foreign)) <- (disk)
 	lines = chains(found, name)
 	@if(arrays.is_empty(lines), refusals.refuse("The build takes no package '" <> name <> "'."), ())
 	arrays.each(lines, (line : String) { screen.write(line <> "\n") })
@@ -82,7 +82,7 @@ run_why = (given : String, name : String) <- (
 // toolchain in 'toolchain'.
 graph = (directory : String, cache : String, toolchain : String) <- (disk : #Files, _ : #Fail[#Refused]) -> #Graph {
 	root = manifest_in(directory) <- (disk)
-	given = #Given(
+	context = #Given(
 		root      = directory,
 		overrides = root.overrides,
 		lock      = locking.read_lock(paths.join(directory, "i.lock")) <- (disk),
@@ -90,7 +90,7 @@ graph = (directory : String, cache : String, toolchain : String) <- (disk : #Fil
 		toolchain = toolchain,
 	)
 	key = "i:" <> root.name
-	walked = visit(given, directory, key, root, "", "", maps.empty()) <- (disk)
+	walked = visit(context, directory, key, root, "", "", maps.empty()) <- (disk)
 	#Graph(root = key, nodes = restored(walked, paths.join(directory, "obj", "project.assets.json")) <- (disk))
 }
 
@@ -100,7 +100,7 @@ manifest_in = (directory : String) <- (disk : #Files, _ : #Fail[#Refused]) -> ma
 
 // Adds the package in 'directory', with what it takes, unless it is there.
 visit = (
-	given     : #Given,
+	context   : #Given,
 	directory : String,
 	key       : String,
 	manifest  : manifests.#Manifest,
@@ -115,9 +115,9 @@ visit = (
 			(so_far : #Map[String, #Node], keys : Array[String]),
 			(name : String, declared : manifests.Source),
 		) -> (#Map[String, #Node], Array[String]) {
-			replaced = arrays.find(given.overrides, (entry : (String, manifests.Source)) -> Bool { entry.0 == name })
-			(base, asked) = replaced |> (#Some(entry)) { (given.root, entry.1) } & (#None()) { (directory, declared) }
-			(next, added) = follow(given, base, name, asked, so_far)
+			replaced = arrays.find(context.overrides, (entry : (String, manifests.Source)) -> Bool { entry.0 == name })
+			(base, asked) = replaced |> (#Some(entry)) { (context.root, entry.1) } & (#None()) { (directory, declared) }
+			(next, added) = follow(context, base, name, asked, so_far)
 			(added, arrays.append(keys, arrays.of(next)))
 		})
 		node = #Node(name = manifest.name, version = version, source = source, dependencies = taken)
@@ -126,7 +126,7 @@ visit = (
 }
 
 // Adds what a dependency of a package in 'directory' names, and gives its key.
-follow = (given : #Given, directory : String, name : String, asked : manifests.Source, nodes : #Map[String, #Node]) <- (
+follow = (context : #Given, directory : String, name : String, asked : manifests.Source, nodes : #Map[String, #Node]) <- (
 	disk : #Files,
 	_    : #Fail[#Refused],
 ) -> (String, #Map[String, #Node]) {
@@ -134,25 +134,25 @@ follow = (given : #Given, directory : String, name : String, asked : manifests.S
 	|> (manifests.#NuGet(range = range)) { leaf(nodes, "n:" <> strings.to_lower(name), name, range, "NuGet") }
 	 & (manifests.#Assembly(path = path)) { leaf(nodes, "a:" <> name, name, "", "assembly " <> path) }
 	 & (manifests.#Toolchain()) {
-		child = given.toolchain <> "/" <> name
+		child = context.toolchain <> "/" <> name
 		found = manifest_in(child) <- (disk)
-		("i:" <> name, visit(given, child, "i:" <> name, found, "", "toolchain", nodes) <- (disk))
+		("i:" <> name, visit(context, child, "i:" <> name, found, "", "toolchain", nodes) <- (disk))
 	 }
 	 & (manifests.#Local(path = path)) {
 		child = paths.normalize(paths.join(directory, path))
 		found = manifest_in(child) <- (disk)
-		source = "directory " <> paths.relative(given.root, child)
-		("i:" <> name, visit(given, child, "i:" <> name, found, "", source, nodes) <- (disk))
+		source = "directory " <> paths.relative(context.root, child)
+		("i:" <> name, visit(context, child, "i:" <> name, found, "", source, nodes) <- (disk))
 	 }
 	 & (git : manifests.#Git) {
-		entry = arrays.find(given.lock, (entry : locks.#Locked) -> Bool { entry.name == name })
+		entry = arrays.find(context.lock, (entry : locks.#Locked) -> Bool { entry.name == name })
 			|> (#Some(entry)) { entry }
 			 & (#None()) { refusals.refuse("i.lock does not record '" <> name <> "'. Run 'i lock'.") }
-		child = repositories.directory_in_cache(given.cache, name, entry.hash)
+		child = repositories.directory_in_cache(context.cache, name, entry.hash)
 		@if(disk.exists(child <> "/i.toml"), (), refusals.refuse("'" <> name <> "' is not in the cache. Run 'i fetch'."))
 		found = manifest_in(child) <- (disk)
 		version = @if(entry.version == "", "commit " <> strings.take(entry.commit, 12), entry.version)
-		("i:" <> name, visit(given, child, "i:" <> name, found, version, "git " <> git.url, nodes) <- (disk))
+		("i:" <> name, visit(context, child, "i:" <> name, found, version, "git " <> git.url, nodes) <- (disk))
 	 }
 }
 
@@ -167,7 +167,7 @@ restored = (nodes : #Map[String, #Node], assets : String) <- (disk : #Files, _ :
 		text = refusals.of_files(() { disk.read(assets) })
 		value = catch(() { json.parse(text) })
 			|> (#Ok(value)) { value }
-			 & (#Error(#BadJson(message = message, ..))) { refusals.refuse(assets <> ": " <> message) }
+			 & (#Error(#InvalidJson(message = message, ..))) { refusals.refuse(assets <> ": " <> message) }
 		targets = json.get(value, "targets")
 			|> (#Some(found : #Map[String, Json])) { maps.to_array(found) }
 			 & (_) { arrays.of() }

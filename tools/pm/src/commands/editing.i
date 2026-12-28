@@ -46,8 +46,8 @@ public static bool Ships(string name) =>
     System.IO.Directory.Exists(System.IO.Path.Combine(System.AppContext.BaseDirectory, "..", "pkgs", name));
 
 --- i
-// Runs 'add' with git and with the NuGet sources of the project that 'given' names.
-run_add = (given : String, asked : Array[String], subdirectory : String) <- (
+// Runs 'add' with git and with the NuGet sources of the project that 'path' names.
+run_add = (path : String, asked : Array[String], subdirectory : String) <- (
 	runner  : #Commands,
 	disk    : #Files,
 	numbers : #Random,
@@ -56,7 +56,7 @@ run_add = (given : String, asked : Array[String], subdirectory : String) <- (
 	foreign : #Foreign,
 	_       : #Fail[#Refused],
 ) -> () {
-	directory = locking.directory_of(given)
+	directory = locking.directory_of(path)
 	previous = locked(directory) <- (disk)
 	repositories.live(locking.cache() <- (host), previous, () {
 		nuget.live(directory, () {
@@ -65,7 +65,7 @@ run_add = (given : String, asked : Array[String], subdirectory : String) <- (
 	}) <- (runner, disk, numbers, screen, foreign)
 }
 
-run_remove = (given : String, names : Array[String]) <- (
+run_remove = (path : String, names : Array[String]) <- (
 	runner  : #Commands,
 	disk    : #Files,
 	numbers : #Random,
@@ -74,14 +74,14 @@ run_remove = (given : String, names : Array[String]) <- (
 	foreign : #Foreign,
 	_       : #Fail[#Refused],
 ) -> () {
-	directory = locking.directory_of(given)
+	directory = locking.directory_of(path)
 	previous = locked(directory) <- (disk)
 	repositories.live(locking.cache() <- (host), previous, () {
 		remove(directory, names)
 	}) <- (runner, disk, numbers, screen, foreign)
 }
 
-run_update = (given : String, names : Array[String]) <- (
+run_update = (path : String, names : Array[String]) <- (
 	runner  : #Commands,
 	disk    : #Files,
 	numbers : #Random,
@@ -90,7 +90,7 @@ run_update = (given : String, names : Array[String]) <- (
 	foreign : #Foreign,
 	_       : #Fail[#Refused],
 ) -> () {
-	directory = locking.directory_of(given)
+	directory = locking.directory_of(path)
 	previous = locked(directory) <- (disk)
 	repositories.live(locking.cache() <- (host), previous, () {
 		nuget.live(directory, () { update(directory, names) }) <- (runner)
@@ -323,7 +323,7 @@ at_commit = (url : String, subdirectory : String, commit : String, note : String
 
 package_at = (url : String, subdirectory : String, commit : String) <- (source : #Repositories, _ : #Fail[#Refused]) -> #Package {
 	source.package(url, subdirectory, commit)
-	|> (#Unusable(reason = reason)) { refusals.refuse(reason) }
+	|> (#Unusable(message = message)) { refusals.refuse(message) }
 	 & (package : #Package) { package }
 }
 
@@ -331,9 +331,9 @@ package_at = (url : String, subdirectory : String, commit : String) <- (source :
 newest = (found : #Found, range : Option[versions.#Range]) -> Option[versions.#Version] {
 	parsed = arrays.flat_map(found.versions, (text : String) { options.to_array(versions.version(text)) })
 	taken = arrays.filter(parsed, (version : versions.#Version) -> Bool {
-		range |> (#Some(given)) { versions.matches(given, version) } & (#None()) { arrays.is_empty(version.pre) }
+		range |> (#Some(range)) { versions.matches(range, version) } & (#None()) { arrays.is_empty(version.pre) }
 	})
-	arrays.last(arrays.sort_with(taken, (left : versions.#Version, right : versions.#Version) -> Int { versions.order(left, right) }))
+	arrays.last(arrays.sort_with(taken, (first : versions.#Version, second : versions.#Version) -> Int { versions.order(first, second) }))
 }
 
 none_taken = (name : String, found : Array[String], range : Option[String]) <- (_ : #Fail[#Refused]) -> Never {

@@ -4,7 +4,7 @@
 // Signed tokens as JOSE defines them: JSON Web Tokens (RFC 7519) with a signature (RFC 7515), made with a secret or with
 // a private key. A program signs what it says about somebody, and whoever has the key knows that it came from it:
 //
-//     key = jose.secret(config.secret)
+//     key = jose.secret_key(config.secret)
 //     token = jose.sign(key, claims, #Claims(user = "ada"), lifetime = time.hours(1))
 //     found = jose.verify(key, claims, token) // #Claims(user = "ada"), or the failure #Refused
 //
@@ -16,7 +16,7 @@
 	(Bytes) = std/data/bytes,
 	std/data/encoding,
 	json = (Json) = std/data/json,
-	data = std/data/schema,
+	std/data/schemas,
 	(catch) = std/failures,
 	(csharp) = std/languages,
 	(#Error, #Ok, Result) = std/results,
@@ -26,9 +26,9 @@
 
 (
 	#Key,
-	#BadKey(..),
+	#InvalidKey(..),
 	#Refused(..),
-	secret,
+	secret_key,
 	signing_key,
 	verifying_key,
 	key_set,
@@ -40,10 +40,10 @@
 #Key = (handle = Any)
 
 // A key that cannot be read, or that is too weak.
-#BadKey = (reason = String)
+#InvalidKey = (message = String)
 
 // Why a token is not accepted.
-#Refused = (reason = String)
+#Refused = (message = String)
 
 --- csharp pure
 using System;
@@ -66,9 +66,9 @@ private sealed class Keys
 
 private static Result<object, string> Found(Keys keys) => new Ok<object>(keys);
 
-private static Result<object, string> Bad(string reason) => new Error<string>(reason);
+private static Result<object, string> Bad(string message) => new Error<string>(message);
 
-public static Result<object, string> SecretKey(Bytes value, string algorithm)
+public static Result<object, string> HmacKey(Bytes value, string algorithm)
 {
     var needed = int.Parse(algorithm.AsSpan(2), System.Globalization.CultureInfo.InvariantCulture) / 8;
     if (value.Length < needed) return Bad($"A secret for {algorithm} needs at least {needed} bytes.");
@@ -199,40 +199,40 @@ private static string Reason(Exception exception) => exception switch
 --- i
 // A key from a secret, which signs with HMAC and verifies what it has signed. The secret has at least as many bytes as
 // the digest: 32 for "HS256".
-secret = (value : String | Bytes, algorithm : "HS256" | "HS384" | "HS512" = "HS256") <- (_ : #Fail[#BadKey]) -> #Key {
-	bytes = value |> (text : String) { encoding.to_utf8(text) } & (given : Bytes) { given }
-	held(secret_key(bytes, algorithm))
+secret_key = (value : String | Bytes, algorithm : "HS256" | "HS384" | "HS512" = "HS256") <- (_ : #Fail[#InvalidKey]) -> #Key {
+	bytes = value |> (text : String) { encoding.to_utf8(text) } & (encoded : Bytes) { encoded }
+	held(hmac_key(bytes, algorithm))
 }
 
 // A private key in PEM, which signs and verifies: an RSA key with "RS256", or "PS256" if asked for, and a key of an
 // elliptic curve with the algorithm of its curve, such as "ES256" for P-256.
-signing_key = (pem : String, algorithm : String = "") <- (_ : #Fail[#BadKey]) -> #Key { held(pem_key(pem, algorithm, #True())) }
+signing_key = (pem : String, algorithm : String = "") <- (_ : #Fail[#InvalidKey]) -> #Key { held(pem_key(pem, algorithm, #True())) }
 
 // A public key in PEM, which verifies what its private key has signed.
-verifying_key = (pem : String, algorithm : String = "") <- (_ : #Fail[#BadKey]) -> #Key {
+verifying_key = (pem : String, algorithm : String = "") <- (_ : #Fail[#InvalidKey]) -> #Key {
 	held(pem_key(pem, algorithm, #False()))
 }
 
 // The public keys of a document of JSON Web Keys (JWKS), such as the one that a provider of identities publishes.
-key_set = (document : String) <- (_ : #Fail[#BadKey]) -> #Key { held(key_set_of(document)) }
+key_set = (document : String) <- (_ : #Fail[#InvalidKey]) -> #Key { held(key_set_of(document)) }
 
-held = (found : Result[Any, String]) <- (fail : #Fail[#BadKey]) -> #Key {
+held = (found : Result[Any, String]) <- (fail : #Fail[#InvalidKey]) -> #Key {
 	found
 	|> (#Ok(handle)) { #Key(handle = handle) }
-	 & (#Error(reason)) { fail.raise(#BadKey(reason = reason)) }
+	 & (#Error(message)) { fail.raise(#InvalidKey(message = message)) }
 }
 
 // A token with these claims, which 'schema' writes as a record, signed with 'key' and valid for 'lifetime' from now.
 // 'issuer' and 'audience' are written as the claims 'iss' and 'aud', unless they are empty.
 sign = [A](
 	key      : #Key,
-	schema   : data.#Schema[A],
+	schema   : schemas.#Schema[A],
 	claims   : A,
 	lifetime : time.#Duration,
 	issuer   : String = "",
 	audience : String = "",
 ) <- (clock : #Clock) -> String {
-	payload = data.encode(schema, claims)
+	payload = schemas.encode(schema, claims)
 		|> (members : #Map[String, Json]) { json.stringify(members) }
 		 & (_) { panic("jose.sign: the claims of a token are a record.") }
 	signed(key.handle, payload, clock.now(), lifetime.milliseconds, issuer, audience)
@@ -242,7 +242,7 @@ sign = [A](
 // 'audience'. A clock that is 'leeway' apart from the one of the signer does not refuse a token.
 verify = [A](
 	key      : #Key,
-	schema   : data.#Schema[A],
+	schema   : schemas.#Schema[A],
 	token    : String,
 	issuer   : String = "",
 	audience : String = "",
@@ -250,11 +250,11 @@ verify = [A](
 ) <- (clock : #Clock, fail : #Fail[#Refused]) -> A {
 	payload = verified(key.handle, token, clock.now(), leeway.milliseconds, issuer, audience)
 		|> (#Ok(found)) { found }
-		 & (#Error(reason)) { fail.raise(#Refused(reason = reason)) }
-	read = catch(() { data.validate(schema, json.parse(payload)) })
+		 & (#Error(message)) { fail.raise(#Refused(message = message)) }
+	read = catch(() { schemas.validate(schema, json.parse(payload)) })
 		|> (#Ok(result)) { result }
-		 & (#Error(_)) { fail.raise(#Refused(reason = "The claims are not JSON.")) }
+		 & (#Error(_)) { fail.raise(#Refused(message = "The claims are not JSON.")) }
 	read
 	|> (#Ok(claims)) { claims }
-	 & (#Error(issues)) { fail.raise(#Refused(reason = "The claims do not fit: " <> data.report(issues))) }
+	 & (#Error(issues)) { fail.raise(#Refused(message = "The claims do not fit: " <> schemas.report(issues))) }
 }

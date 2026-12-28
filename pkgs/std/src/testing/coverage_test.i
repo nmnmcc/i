@@ -24,30 +24,30 @@ files = () -> Array[coverage.Covered] {
 
 only_what_was_missed_is_listed = () {
 	text = "Statements that no test has reached:\n    src/a.i: 5-12\n50.0% of the statements were reached, 4 of 8\n"
-	testing.equal(coverage.as_text(files()), text)
+	testing.equal(coverage.to_text(files()), text)
 }
 
 a_line_that_was_reached_ends_a_range = () {
 	apart = (file = "src/a.i", reached = arrays.of(4, 10), missed = arrays.of(1, 3, 7, 11))
 	text = "Statements that no test has reached:\n    src/a.i: 1-3, 7, 11\n33.3% of the statements were reached, 2 of 6\n"
-	testing.equal(coverage.as_text(arrays.of(apart)), text)
+	testing.equal(coverage.to_text(arrays.of(apart)), text)
 }
 
 nothing_missed_is_said_in_one_line = () {
-	testing.equal(coverage.as_text(arrays.skip(files(), 1)), "100.0% of the statements were reached, 1 of 1\n")
-	testing.equal(coverage.as_text(arrays.of()), "100.0% of the statements were reached, 0 of 0\n")
+	testing.equal(coverage.to_text(arrays.skip(files(), 1)), "100.0% of the statements were reached, 1 of 1\n")
+	testing.equal(coverage.to_text(arrays.of()), "100.0% of the statements were reached, 0 of 0\n")
 }
 
 a_line_of_json_has_a_file = () {
 	testing.equal(
-		coverage.as_json(arrays.take(files(), 1)),
+		coverage.to_json(arrays.take(files(), 1)),
 		"{\"file\":\"src/a.i\",\"missed\":4,\"missed_lines\":\"5-12\",\"reached\":3}\n",
 	)
 }
 
 lcov_has_a_line_once = () {
 	testing.equal(
-		coverage.as_lcov(files()),
+		coverage.to_lcov(files()),
 		"SF:src/a.i\nDA:3,1\nDA:5,0\nDA:6,0\nDA:9,0\nDA:12,0\nLF:5\nLH:1\nend_of_record\n"
 			<> "SF:src/b.i\nDA:1,1\nLF:1\nLH:1\nend_of_record\n",
 	)

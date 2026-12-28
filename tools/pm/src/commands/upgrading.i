@@ -34,12 +34,12 @@
 releases = "https://github.com/nmnmcc/i/releases"
 
 // The i that runs, which the installer put in '<home>/versions/<version>'.
-#Installation = (home = String, version = String, windows = Bool)
+#Installation = (home = String, version = String, is_windows = Bool)
 
 run_upgrade = (version : String) <- (host : #Process) {
 	installation = installed()
 	base = host.variable("I_RELEASE_URL") |> options.default_value(releases)
-	http.online(() { upgrade(installation, base, version) })
+	http.live(() { upgrade(installation, base, version) })
 }
 
 // Installs the latest release, if it is newer than the i that runs, or the version that is named.
@@ -78,7 +78,7 @@ installed = () <- (disk : #Files, _ : #Fail[#Refused]) -> #Installation {
 		refusals.refuse("The installer did not install this i, so 'i upgrade' cannot replace it. Update it as you installed it."),
 	)
 	version = strings.trim(refusals.of_files(() { disk.read(marker) }))
-	#Installation(home = home, version = version, windows = on_windows())
+	#Installation(home = home, version = version, is_windows = on_windows())
 }
 
 download = (url : String) <- (_ : #Http, _ : #Fail[#Refused]) -> String {
@@ -96,14 +96,14 @@ reason =
 // Runs the installer of the latest release for a version.
 install = (installation : #Installation, base : String, version : String)
 	<- (web : #Http, runner : #Commands, disk : #Files, _ : #Console, _ : #Fail[#Refused]) -> () {
-	name = @if(installation.windows, "install.ps1", "install.sh")
+	name = @if(installation.is_windows, "install.ps1", "install.sh")
 	script = download(base <> "/latest/download/" <> name) <- (web)
 	scopes.run(() {
 		directory = refusals.of_files(() { disk.temporary_directory("i-upgrade-") })
 		file = paths.join(directory, name)
 		refusals.of_files(() { disk.write(file, script) })
 		command = @if(
-			installation.windows,
+			installation.is_windows,
 			commands.command("powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file, version),
 			commands.command("bash", file, version),
 		)

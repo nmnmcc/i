@@ -119,7 +119,7 @@ read_members = [N](
 			)
 		 }
 	})
-	|> maps.of_array
+	|> maps.from_array
 }
 
 within = (place : String, name : String) -> String { @if(place == "", name, place <> "." <> name) }
@@ -175,31 +175,31 @@ free = [N](reader : #Reader[(..N)], value : Value, place : String) -> Json {
 	 & (#Constant(name)) { name }
 	 & (#Items(items)) { arrays.map(items, (item : Value) -> Json { free(reader, item, place) }) }
 	 & (#Members(members)) {
-		maps.of_array(arrays.map(members, ((name : String, value : Value)) -> (String, Json) { (name, free(reader, value, place)) }))
+		maps.from_array(arrays.map(members, ((name : String, value : Value)) -> (String, Json) { (name, free(reader, value, place)) }))
 	 }
 }
 
 // ---- Data to give ----
 
 // The value of a type that stands for data.
-write = (types : #Types, type : Type, given : Json) -> Value {
-	(type, given)
+write = (types : #Types, type : Type, value : Json) -> Value {
+	(type, value)
 	|> ((_, #Null())) { #Literal(#Null()) }
-	 & ((#Required(needed), _)) { write(types, needed, given) }
+	 & ((#Required(needed), _)) { write(types, needed, value) }
 	 & ((#List(element), items : Array[Json])) { #Items(arrays.map(items, (item : Json) -> Value { write(types, element, item) })) }
 	 & ((#Name(name), _)) {
-		(form_of(types, name), given)
+		(form_of(types, name), value)
 		|> ((#Some(_ : #Enum), chosen : String)) { #Constant(chosen) }
-		 & ((#Some(#Input(kind = "cases", fields)), _)) { write_case(types, fields, given) }
+		 & ((#Some(#Input(kind = "cases", fields)), _)) { write_case(types, fields, value) }
 		 & ((#Some(#Input(kind = "positions", fields)), items : Array[Json])) {
 			#Members(arrays.map(arrays.zip(fields, items), ((field : #Argument, item : Json)) -> (String, Value) {
 				(field.name, write(types, field.type, item))
 			}))
 		 }
 		 & ((#Some(#Input(kind = "members", fields)), members : #Map[String, Json])) { #Members(write_members(types, fields, members)) }
-		 & (_) { value_of(given) }
+		 & (_) { value_of(value) }
 	 }
-	 & (_) { value_of(given) }
+	 & (_) { value_of(value) }
 }
 
 write_members = (types : #Types, fields : Array[#Argument], members : #Map[String, Json]) -> Array[(String, Value)] {
@@ -208,22 +208,22 @@ write_members = (types : #Types, fields : Array[#Argument], members : #Map[Strin
 	})
 }
 
-write_case = (types : #Types, fields : Array[#Argument], given : Json) -> Value {
-	(case, value) = given
+write_case = (types : #Types, fields : Array[#Argument], value : Json) -> Value {
+	(case, content) = value
 		|> (name : String) -> (String, Json) { (name, #True()) }
-		 & (_) -> (String, Json) { (json.get(given, "$type") |> (#Some(name : String)) { name } & (_) { "" }, given) }
+		 & (_) -> (String, Json) { (json.get(value, "$type") |> (#Some(name : String)) { name } & (_) { "" }, value) }
 	arrays.find(fields, (field : #Argument) -> Bool { field.member == case })
-	|> (#Some(field)) { #Members(arrays.of((field.name, write(types, field.type, value)))) }
-	 & (#None()) { value_of(given) }
+	|> (#Some(field)) { #Members(arrays.of((field.name, write(types, field.type, content)))) }
+	 & (#None()) { value_of(value) }
 }
 
-value_of = (given : Json) -> Value {
-	given
+value_of = (value : Json) -> Value {
+	value
 	|> (items : Array[Json]) { #Items(arrays.map(items, value_of)) }
 	 & (members : #Map[String, Json]) {
 		#Members(arrays.map(maps.to_array(members), ((name : String, member : Json)) -> (String, Value) { (name, value_of(member)) }))
 	 }
-	 & (_) { #Literal(given) }
+	 & (_) { #Literal(value) }
 }
 
 // The JSON of a value without variables.
@@ -234,7 +234,7 @@ json_of = (value : Value) -> Json {
 	 & (#Constant(name)) { name }
 	 & (#Items(items)) { arrays.map(items, json_of) }
 	 & (#Members(members)) {
-		maps.of_array(arrays.map(members, ((name : String, value : Value)) -> (String, Json) { (name, json_of(value)) }))
+		maps.from_array(arrays.map(members, ((name : String, value : Value)) -> (String, Json) { (name, json_of(value)) }))
 	 }
 }
 
@@ -284,10 +284,10 @@ members_in = (types : #Types, name : String) -> Array[#Argument] {
 #Shallow = (type = String)
 
 // The data that an answer of a type stands for. The answer has all the members that the type has.
-answered = (types : #Types, type : Type, given : Json) -> Json {
-	(type, given)
+answered = (types : #Types, type : Type, value : Json) -> Json {
+	(type, value)
 	|> ((_, #Null())) { #Null() }
-	 & ((#Required(needed), _)) { answered(types, needed, given) }
+	 & ((#Required(needed), _)) { answered(types, needed, value) }
 	 & ((#List(element), items : Array[Json])) { arrays.map(items, (item : Json) -> Json { answered(types, element, item) }) }
 	 & ((#Name(name), members : #Map[String, Json])) {
 		form_of(types, name)
@@ -298,7 +298,7 @@ answered = (types : #Types, type : Type, given : Json) -> Json {
 				|> (own : #Map[String, Json]) -> Json { @if(maps.is_empty(own), case, maps.insert(own, "$type", case)) }
 				 & (other) -> Json { other }
 			}
-			 & (#None()) { given }
+			 & (#None()) { value }
 		}
 		 & (#Some(#Object(kind, fields))) {
 			// A type without members has a field that says nothing.
@@ -308,10 +308,10 @@ answered = (types : #Types, type : Type, given : Json) -> Json {
 				options.map(maps.get(members, field.name), (member : Json) -> (String, Json) { (field.member, answered(types, field.type, member)) })
 			})
 			kind
-			|> ("members") -> Json { maps.of_array(found) }
+			|> ("members") -> Json { maps.from_array(found) }
 			 & ("positions") -> Json { arrays.map(found, ((_ : String, member : Json)) -> Json { member }) }
 		 }
-		 & (_) { given }
+		 & (_) { value }
 	 }
-	 & (_) { given }
+	 & (_) { value }
 }

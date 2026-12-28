@@ -5,7 +5,7 @@
 (
 	(catch, raise) = std/failures,
 	(#Error, #Ok) = std/results,
-	(#Denied, #IoError, #NotFound, FileError) = std/system/files,
+	(#Denied, #IoFailed, #NotFound, FileError) = std/system/files,
 )
 
 (
@@ -31,5 +31,5 @@ explained = (error : FileError) -> String {
 	error
 	|> (#NotFound(path)) { "There is no " <> path <> "." }
 	 & (#Denied(path)) { "Access to " <> path <> " is denied." }
-	 & (#IoError(path, reason)) { path <> ": " <> reason }
+	 & (#IoFailed(path, message)) { path <> ": " <> message }
 }

@@ -32,7 +32,7 @@ sessions_are_kept_in_a_database = () <- (clock : #Clock) {
 		testing.equal(store.load("b"), #None())
 		// Ended sessions go when another one is saved.
 		store.save("c", "3", later)
-		testing.equal(sql.query("select id from sessions order by id") |> show, "arrays.of(maps.of_array(arrays.of((\"id\", \"c\"))))")
+		testing.equal(sql.query("select id from sessions order by id") |> show, "arrays.of(maps.from_array(arrays.of((\"id\", \"c\"))))")
 		testing.equal(testing.panics(() { database.store("a b") }), "sessions: 'a b' cannot be the name of a table.")
 	})
 }

@@ -22,6 +22,7 @@
 	each_waits_as_long_as_the_others,
 	a_clock_that_fails_fails_who_waits,
 	one_that_does_not_work_is_replaced,
+	what_checks_one_can_need_services,
 	one_that_cannot_be_made_is_a_failure,
 	all_are_closed_at_the_end,
 	a_failure_gives_back_what_it_used,
@@ -68,8 +69,8 @@ no_more_than_the_size_are_made = () {
 					time.sleep(time.milliseconds(1))
 					item
 				})
-			}, limit = 50)
-			testing.check(arrays.forall(used, (item) { item <= 3 }), "There are three.")
+			}, concurrency = 50)
+			testing.check(arrays.all(used, (item) { item <= 3 }), "There are three.")
 		}, size = 3)
 	})
 	testing.equal((arrays.length(seen.closed), seen.made), (3, 3))
@@ -92,7 +93,7 @@ each_waits_as_long_as_the_others = () {
 			catch(() { pool.use((_) { clock.sleep(@if(after == 0, 13, 1)) }) }) |> (#Ok(_)) { "used" } & (#Error(_)) {
 				"refused after " <> show(clock.ticks() - came)
 			}
-		}, limit = 5)
+		}, concurrency = 5)
 		// The one of 4 has its turn at 13, and that of 8 at 14.
 		testing.equal(answers, arrays.of("used", "refused after 10", "used", "used", "used"))
 	}, size = 1, patience = time.milliseconds(10))
@@ -119,6 +120,23 @@ one_that_does_not_work_is_replaced = () <- (clock : #Clock) {
 		}, works = (_, idle) { idle < 20 })
 	})
 	testing.equal((seen.closed, seen.made), (arrays.of(1, 2), 2))
+}
+
+// Takes every one for working, and counts how often it is asked.
+counted = (_ : Int, _ : Int) <- (checks : states.#State[Int]) -> Bool {
+	_ = checks.update((before) { before + 1 })
+	#True()
+}
+
+what_checks_one_can_need_services = () {
+	(_, checks) = states.run(0, () {
+		pools.run(() { 1 }, (_) { () }, (pool) {
+			_ = pool.use((item) { item })
+			_ = pool.use((item) { item })
+			()
+		}, works = counted)
+	})
+	testing.equal(checks, 1)
 }
 
 one_that_cannot_be_made_is_a_failure = () {
@@ -168,7 +186,10 @@ a_task_that_is_cancelled_gives_back_what_it_used = () {
 
 nothing_is_lent_after_the_end = () {
 	kept = pools.run(() { 1 }, (_) { () }, (pool) { pool })
-	testing.equal(testing.raises(() { kept.use((item) { item }) }), pools.#Ended())
+	testing.equal(
+		testing.panics(() { kept.use((item) { item }) }),
+		"pools.use: the function that was given to 'run' has returned, so the pool is closed.",
+	)
 }
 
 a_pool_of_nothing_is_a_mistake = () {

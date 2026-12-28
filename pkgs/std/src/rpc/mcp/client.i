@@ -18,7 +18,7 @@
 	(bound, if) = std/core,
 	std/data/encoding,
 	(#Null, Json) = std/data/json,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(#Http) = std/http,
@@ -163,7 +163,7 @@ request = (
 		result = json.get(message, "result") |> options.default_value(#Null())
 		@if(wire.text(result, "resultType") != #Some("input_required"), result, {
 			asked = json.get(result, "inputRequests") |> (#Some(found : #Map[String, Json])) { found } & (_) { maps.empty() }
-			answers = maps.map_values(asked, (question : Json) -> Json { answer(connection.respondent, question) })
+			answers = maps.map(asked, (question : Json) -> Json { answer(connection.respondent, question) })
 			state = json.get(result, "requestState")
 			told = maps.insert(params, "inputResponses", answers)
 			send(state |> (#Some(state)) { maps.insert(told, "requestState", state) } & (#None()) { maps.remove(told, "requestState") }, round + 1)
@@ -211,14 +211,14 @@ said = (value : Json, name : String) -> String { options.default_value(wire.text
 
 discover = (connection : #Connection) -> #Discovered {
 	found = request(connection, "server/discover")
-	server = options.bind(json.get(found, "_meta"), (meta : Json) -> Option[Json] { json.get(meta, wire.meta("serverInfo")) })
+	server = options.flat_map(json.get(found, "_meta"), (meta : Json) -> Option[Json] { json.get(meta, wire.meta("serverInfo")) })
 		|> options.default_value(#Null())
 	versions = json.get(found, "supportedVersions") |> (#Some(versions : Array[Json])) { versions } & (_) { arrays.of() }
 	#Discovered(
 		name         = said(server, "name"),
 		version      = said(server, "version"),
 		instructions = said(found, "instructions"),
-		versions     = arrays.map(versions, data.to_text),
+		versions     = arrays.map(versions, schemas.to_text),
 		capabilities = json.get(found, "capabilities") |> options.default_value(json.object()),
 	)
 }
@@ -226,7 +226,7 @@ discover = (connection : #Connection) -> #Discovered {
 // All pages of a list.
 listed = (connection : #Connection, method : String, member : String) -> Array[Json] {
 	after = (cursor : Option[Json], before : Array[Json]) -> Array[Json] {
-		params = cursor |> (#Some(cursor)) { maps.of_array(arrays.of[(String, Json)](("cursor", cursor))) } & (#None()) { maps.empty() }
+		params = cursor |> (#Some(cursor)) { maps.from_array(arrays.of[(String, Json)](("cursor", cursor))) } & (#None()) { maps.empty() }
 		page = request(connection, method, params)
 		found = json.get(page, member) |> (#Some(found : Array[Json])) { arrays.append(before, found) } & (_) { before }
 		json.get(page, "nextCursor") |> (#Some(next)) { after(#Some(next), found) } & (#None()) { found }
@@ -265,7 +265,7 @@ tools = (connection : #Connection) -> Array[#Tool] {
 // The headers that repeat arguments, as the schema of a tool says.
 repeated = (input : Json, arguments : Json) -> Array[(String, String)] {
 	arrays.choose(wire.repeated(input, arguments), ((name : String, value : Option[Json])) -> Option[(String, String)] {
-		options.map(value, (value : Json) -> (String, String) { (name, wire.header_value(data.to_text(value))) })
+		options.map(value, (value : Json) -> (String, String) { (name, wire.header_value(schemas.to_text(value))) })
 	})
 }
 
@@ -357,12 +357,12 @@ prompts = (connection : #Connection) -> Array[#Prompt] {
 
 // The messages of a prompt for these arguments.
 prompt = (connection : #Connection, name : String, arguments : #Map[String, String] = maps.empty()) -> Array[#Message] {
-	given = maps.map_values(arguments, (text : String) -> Json { text })
+	given = maps.map(arguments, (text : String) -> Json { text })
 	found = request(connection, "prompts/get", json.object(name = name, arguments = given))
 	messages = json.get(found, "messages") |> (#Some(items : Array[Json])) { items } & (_) { arrays.of() }
 	arrays.choose(messages, (one : Json) -> Option[#Message] {
 		role = @if(wire.text(one, "role") == #Some("assistant"), "assistant", "user")
-		options.bind(json.get(one, "content"), contents.read)
+		options.flat_map(json.get(one, "content"), contents.read)
 		|> options.map((content : Content) -> #Message { #Message(role = role, content = content) })
 	})
 }
@@ -379,14 +379,14 @@ complete = (
 	reference = feature
 		|> (prompt : #Prompt) { json.object(type = "ref/prompt", name = prompt.name) }
 		 & (resource : #Resource) { json.object(type = "ref/resource", uri = resource.uri) }
-	given = maps.map_values(known, (text : String) -> Json { text })
+	given = maps.map(known, (text : String) -> Json { text })
 	found = request(connection, "completion/complete", json.object(
 		ref      = reference,
 		argument = json.object(name = argument, value = start),
 		context  = json.object(arguments = given),
 	))
-	options.bind(json.get(found, "completion"), (completion : Json) -> Option[Json] { json.get(completion, "values") })
-	|> (#Some(values : Array[Json])) { arrays.map(values, data.to_text) }
+	options.flat_map(json.get(found, "completion"), (completion : Json) -> Option[Json] { json.get(completion, "values") })
+	|> (#Some(values : Array[Json])) { arrays.map(values, schemas.to_text) }
 	 & (_) { arrays.of() }
 }
 
@@ -409,22 +409,22 @@ listen = [N](connection : #Connection, uris : Array[String], changed : (String) 
 // What calls the procedures of a server that 'std/rpc/mcp' describes. 'features' has those that are not tools, as the server
 // has them.
 remote = (connection : #Connection, features : Array[Feature] = arrays.of()) -> #Remote {
-	#Remote(ask = (about : #About, input : Json, take : (Json) -> ()) {
+	#Remote(ask = (about : #About, input : Json, action : (Json) -> ()) {
 		others = arrays.filter(features, (_ : mcp.#Tool) -> Bool { #False() } & (feature : mcp.#Resource | mcp.#Prompt) -> Bool { feature.about.name == about.name })
 		arrays.get(others, 0)
-		|> (#Some(resource : mcp.#Resource)) { take(read_output(connection, resource, input)) }
-		 & (#Some(_ : mcp.#Prompt)) { take(prompt_output(connection, about, input)) }
-		 & (_) { use(connection, about, input, take) }
+		|> (#Some(resource : mcp.#Resource)) { action(read_output(connection, resource, input)) }
+		 & (#Some(_ : mcp.#Prompt)) { action(prompt_output(connection, about, input)) }
+		 & (_) { use(connection, about, input, action) }
 	})
 }
 
 // Calls a tool. Each item of a subscription comes as a message about its progress.
-use = (connection : #Connection, about : #About, input : Json, take : (Json) -> ()) -> () {
+use = (connection : #Connection, about : #About, input : Json, action : (Json) -> ()) -> () {
 	streams = about.kind == "subscription"
 	(kind, many) = mapping.kind_of(about.output)
 	arrived = bound((progress : Json) {
 		text = said(progress, "message")
-		take(@if(kind == "text", text, parsed(text)))
+		action(@if(kind == "text", text, parsed(text)))
 	})
 	tool = #Tool(
 		name        = about.name,
@@ -436,7 +436,7 @@ use = (connection : #Connection, about : #About, input : Json, take : (Json) -> 
 	)
 	found = call(connection, tool, mapping.arguments_of(about, input), @if(streams, #Some(arrived), #None()))
 	@if(found.failed, raise(failure_of(found)), ())
-	@if(streams, (), take(output_of(kind, many, found.contents, found.data)))
+	@if(streams, (), action(output_of(kind, many, found.contents, found.data)))
 }
 
 // The error of a tool, which is data if the server is one of 'std/rpc/mcp'.
@@ -459,7 +459,7 @@ parsed = (text : String) -> Json {
 
 // The output that contents of a kind stand for.
 output_of = (kind : mapping.Kind, many : Bool, contents : Array[Content], found : Option[Json]) -> Json {
-	encoded = (content : Content) -> Json { data.encode(mcp.content, content) }
+	encoded = (content : Content) -> Json { schemas.encode(mcp.content, content) }
 	(kind, found)
 	|> (("nothing", _)) -> Json { json.object() }
 	 & (("text", _)) -> Json { text_of(contents) }
@@ -480,9 +480,9 @@ read_output = (connection : #Connection, resource : mcp.#Resource, input : Json)
 prompt_output = (connection : #Connection, about : #About, input : Json) -> Json {
 	members = input |> (found : #Map[String, Json]) { found } & (_) { maps.empty() }
 	given = maps.filter(members, (_ : String, value : Json) -> Bool { value != #Null() })
-	found = prompt(connection, about.name, maps.map_values(given, data.to_text))
+	found = prompt(connection, about.name, maps.map(given, schemas.to_text))
 	(kind, many) = mapping.kind_of(about.output)
-	encoded = (message : #Message) -> Json { data.encode(mcp.message, message) }
+	encoded = (message : #Message) -> Json { schemas.encode(mcp.message, message) }
 	@if(
 		kind == "text",
 		text_of(arrays.map(found, (message : #Message) -> Content { message.content })),

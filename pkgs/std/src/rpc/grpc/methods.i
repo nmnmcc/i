@@ -11,7 +11,7 @@
 	definitions = (#Definitions, #Method, #Service) = std/data/protobuf/definitions,
 	std/data/protobuf/derived,
 	(#Format, format_of) = std/data/protobuf/formats,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, or_panic) = std/failures,
 	(#None, #Some, Option) = std/options,
@@ -36,16 +36,16 @@
 #Refusal = (name = String, status = Int, is_case = Bool, type = String, format = #Format)
 
 // An error before it has a message.
-Case = (name = String, status = Int, is_case = Bool, shape = data.Shape)
+Case = (name = String, status = Int, is_case = Bool, shape = schemas.Shape)
 
 cases_of = (about : #About) -> Array[Case] {
-	arrays.flat_map(about.errors, ((status : Int, shape : data.Shape)) -> Array[Case] {
-		data.plain(shape)
-		|> (data.#Union(cases)) {
-			arrays.map(cases, ((name : String, shape : data.Shape)) -> Case { (name = name, status = status, is_case = #True(), shape = shape) })
+	arrays.flat_map(about.errors, ((status : Int, shape : schemas.Shape)) -> Array[Case] {
+		schemas.plain(shape)
+		|> (schemas.#Union(cases)) {
+			arrays.map(cases, ((name : String, shape : schemas.Shape)) -> Case { (name = name, status = status, is_case = #True(), shape = shape) })
 		}
 		 & (_) {
-			name = data.shape_name(shape)
+			name = schemas.shape_name(shape)
 			own = @if(name == "", method_name(about) <> "Error", definitions.pascal_case(name))
 			arrays.of((name = own, status = status, is_case = #False(), shape = shape))
 		 }
@@ -78,7 +78,7 @@ derived_from = (service : String, abouts : Array[#About]) -> #Definitions {
 			)
 		})
 	})
-	services = maps.of_array(arrays.of((service, #Service(name = service, comment = "", order = 0, methods = methods))))
+	services = maps.from_array(arrays.of((service, #Service(name = service, comment = "", order = 0, methods = methods))))
 	#Definitions(..found, services = services)
 }
 
@@ -129,7 +129,7 @@ status_for = (wire : #Wire, #Failed(error, status, message)) -> #Status {
 failed_for = (wire : #Wire, status : #Status) -> Option[#Failed] {
 	arrays.choose(status.details, (detail : #Detail) -> Option[#Failed] {
 		arrays.find(wire.refusals, (refusal : #Refusal) -> Bool { refusal.type == detail.type })
-		|> options.bind((refusal : #Refusal) -> Option[#Failed] {
+		|> options.flat_map((refusal : #Refusal) -> Option[#Failed] {
 			catch(() { refusal.format.read(detail.value) })
 			|> (#Ok(error)) { #Some(#Failed(error = as_case(refusal, error), status = refusal.status, message = status.message)) }
 			 & (#Error(_)) { #None() }

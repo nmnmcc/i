@@ -21,7 +21,7 @@
 	ask,
 )
 
-// Sends a message to the method at an address, passes every answer to 'take', and returns how the call has ended. A method
+// Sends a message to the method at an address, passes every answer to 'action', and returns how the call has ended. A method
 // that does not stream has one answer. 'compresses' says whether to compress the message with gzip, and 'limit' is the
 // most bytes of an answer.
 ask = [N](
@@ -30,7 +30,7 @@ ask = [N](
 	streams    : Bool,
 	compresses : Bool,
 	limit      : Int,
-	take       : (Bytes) <- (..N) -> (),
+	action     : (Bytes) <- (..N) -> (),
 ) <- (network : #Http, _ : #Fail[HttpError]) -> #Status {
 	request = http.request(
 		"POST",
@@ -41,8 +41,8 @@ ask = [N](
 			@if(compresses, arrays.of(("grpc-encoding", "gzip")), arrays.of()),
 		),
 	)
-	// What 'take' raises is not a failure of the call.
-	passed = bound(take)
+	// What 'action' raises is not a failure of the call.
+	passed = bound(action)
 	network.receive(request, (response : #Response) -> #Status {
 		states.cell(0, (count : () -> Int, write : (Int) -> (), _ : ((Int) -> Int) -> Int) -> #Status {
 			one = (answer : Bytes) <- (_ : #Fail[#Status]) -> () {
@@ -67,16 +67,16 @@ ask = [N](
 end_of = (
 	response : #Response,
 	limit    : Int,
-	take     : (Bytes) <- (#Fail[#Status]) -> (),
+	action   : (Bytes) <- (#Fail[#Status]) -> (),
 	count    : () -> Int,
 ) <- (_ : #Fail[#Status]) -> #Status {
 	code = statuses.code_of_gateway(response.status)
 	@if(response.status == 200, (), statuses.failure(code, "The server answers with the status " <> show(response.status) <> " of HTTP."))
-	kind = http.media_type(response)
+	media_type = http.media_type(response)
 	@if(
-		kind == "application/grpc" || kind == "application/grpc+proto",
+		media_type == "application/grpc" || media_type == "application/grpc+proto",
 		(),
-		statuses.failure(@if(strings.starts_with(kind, "application/grpc"), 13, 2), "The answer is of the kind '" <> kind <> "', and not one of gRPC."),
+		statuses.failure(@if(strings.starts_with(media_type, "application/grpc"), 13, 2), "The answer is of the kind '" <> media_type <> "', and not one of gRPC."),
 	)
 	coding = options.default_value(http.header(response, "grpc-encoding"), "identity")
 	@if(coding == "identity" || coding == "gzip", (), statuses.failure(13, "The answer is compressed with '" <> coding <> "'."))
@@ -87,7 +87,7 @@ end_of = (
 			http.each_chunk(response, feed)
 			arrays.of()
 		 }
-	}, @if(coding == "gzip", "gzip", ""), limit, bound(take))
+	}, @if(coding == "gzip", "gzip", ""), limit, bound(action))
 	last = @if(arrays.is_empty(trailers) && count() == 0, response.headers, trailers)
 	statuses.status_of(last)
 	|> (#Some(status)) { status }

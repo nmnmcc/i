@@ -26,7 +26,7 @@
 	std/data/math,
 	std/data/protobuf,
 	std/data/regex,
-	(#Schema) = std/data/schema,
+	(#Schema) = std/data/schemas,
 	std/data/strings,
 	(catch, or_panic, raise) = std/failures,
 	(#Network) = std/host,

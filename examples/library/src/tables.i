@@ -10,12 +10,12 @@
 	prepare,
 )
 
-books = @orm.table("book", (title = schema.string, author = schema.string), key = "id")
+books = @orm.table("book", (title = schemas.string, author = schemas.string), key = "id")
 
-members = @orm.table("member", (name = schema.string), key = "id")
+members = @orm.table("member", (name = schemas.string), key = "id")
 
 // 'due' is a time in milliseconds.
-loans = @orm.table("loan", (book = schema.int, member = schema.int, due = schema.int, returned = schema.bool), key = "id")
+loans = @orm.table("loan", (book = schemas.int, member = schemas.int, due = schemas.int, returned = schemas.bool), key = "id")
 
 // Each step has a name. A step that has run is never edited: a change to a table is a new step.
 tables = (

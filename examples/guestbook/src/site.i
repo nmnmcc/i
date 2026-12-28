@@ -45,7 +45,7 @@ site = (request : #Request) <- (session : #Session[#Visitor], _ : #Sql) -> #Resp
 }
 
 messages = () <- (_ : #Sql) -> Array[#Message] {
-	sql.or_panic(() { sql.all(@schema.of[#Message](), "select author, text from message order by id") })
+	sql.or_panic(() { sql.all(@schemas.of[#Message](), "select author, text from message order by id") })
 }
 
 write = (message : #Message) <- (_ : #Sql) {

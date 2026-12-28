@@ -19,9 +19,11 @@
 	std/collections/arrays,
 	std/concurrency/queues,
 	scopes = (#Scope) = std/concurrency/scopes,
+	(bound) = std/core,
 	(Bytes) = std/data/bytes,
 	std/data/encoding,
 	std/data/strings,
+	(catch) = std/failures,
 	(csharp) = std/languages,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok, Result) = std/results,
@@ -33,7 +35,7 @@
 	#Finished(..),
 	#Running(..),
 	#NotStarted(..),
-	#ExitError(..),
+	#Exited(..),
 	#Closed(..),
 	CommandError,
 	command,
@@ -79,12 +81,12 @@
 #NotStarted = (program = String, message = String)
 
 // A program has ended with a status other than 0.
-#ExitError = (command = #Command, status = Int, errors = String)
+#Exited = (command = #Command, status = Int, errors = String)
 
 // A program reads no more input.
 #Closed = ()
 
-CommandError = #NotStarted | #ExitError | #Closed
+CommandError = #NotStarted | #Exited | #Closed
 
 #Commands = (
 	run    = (#Command, String) <- (#Fail[#NotStarted]) -> #Finished,
@@ -104,10 +106,10 @@ run = (command : #Command, input : String = "") <- (commands : #Commands, _ : #F
 }
 
 // What a program writes to standard output. It fails when the program ends with a status other than 0.
-output = (command : #Command, input : String = "") <- (commands : #Commands, fail : #Fail[#NotStarted | #ExitError]) -> String {
+output = (command : #Command, input : String = "") <- (commands : #Commands, fail : #Fail[#NotStarted | #Exited]) -> String {
 	finished = commands.run(command, input)
 	finished.status == 0 |> (#True()) { finished.output } & (#False()) {
-		fail.raise(#ExitError(command = command, status = finished.status, errors = finished.errors))
+		fail.raise(#Exited(command = command, status = finished.status, errors = finished.errors))
 	}
 }
 
@@ -580,7 +582,7 @@ begun = [A](command : #Command, result : Result[A, String]) <- (fail : #Fail[#No
 talking = (handle : Any) <- (foreign : #Foreign) -> #Running {
 	#Running(
 		write = (data : String | Bytes) <- (fail : #Fail[#Closed]) -> () {
-			sent = data |> (text : String) { encoding.to_utf8(text) } & (given : Bytes) { given }
+			sent = data |> (text : String) { encoding.to_utf8(text) } & (encoded : Bytes) { encoded }
 			written = write_input(handle, sent) <- (foreign)
 			written |> (#True()) { () } & (#False()) { fail.raise(#Closed()) }
 		},
@@ -593,16 +595,26 @@ talking = (handle : Any) <- (foreign : #Foreign) -> #Running {
 	)
 }
 
-// Commands that run no program: each gives what 'respond' returns for it and its input, such as in a test. 'start'
-// calls 'respond' with no input, and ignores what is written to it.
-fixed = (respond : (#Command, String) <- (#Fail[#NotStarted]) -> #Finished) -> #Commands {
-	#Commands(
-		run    = respond,
-		status = (command : #Command) -> Int { respond(command, "").status },
+// Runs 'body' with commands that run no program: each gives what 'respond' returns for it and its input, such as in a
+// test. 'start' calls 'respond' with no input, and ignores what is written to it.
+fixed = [A, N, M](
+	respond : (#Command, String) <- (..N, #Fail[#NotStarted]) -> #Finished,
+	body    : () <- (..M, #Commands) -> A,
+) -> A {
+	// The commands come from 'body', and the services of 'respond' from here.
+	answer = bound(((command : #Command, input : String)) -> Result[#Finished, #NotStarted] {
+		catch(() { respond(command, input) })
+	})
+	finished = (command : #Command, input : String) <- (fail : #Fail[#NotStarted]) -> #Finished {
+		answer((command, input)) |> (#Ok(found)) { found } & (#Error(failure)) { fail.raise(failure) }
+	}
+	body() <- (#Commands(
+		run    = finished,
+		status = (command : #Command) -> Int { finished(command, "").status },
 		start = (command : #Command) <- (_ : #Scope) -> #Running {
-			finished = respond(command, "")
+			ended = finished(command, "")
 			lines = queues.unbounded[String]()
-			arrays.each(strings.lines(finished.output), (line : String) { lines.offer(line) })
+			arrays.each(strings.lines(ended.output), (line : String) { lines.offer(line) })
 			lines.close()
 			#Running(
 				write = (_ : String | Bytes) -> () { () },
@@ -611,10 +623,10 @@ fixed = (respond : (#Command, String) <- (#Fail[#NotStarted]) -> #Finished) -> #
 					lines.take() |> (#Some(line)) { #Some(encoding.to_utf8(line <> "\n")) } & (#None()) { #None() }
 				},
 				read_line = lines.take,
-				errors    = () -> String { finished.errors },
-				wait      = () -> Int { finished.status },
+				errors    = () -> String { ended.errors },
+				wait      = () -> Int { ended.status },
 				kill      = () { () },
 			)
 		},
-	)
+	))
 }

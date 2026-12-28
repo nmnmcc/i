@@ -76,7 +76,7 @@ handle = (request : #Request) -> #Response {
 
 main = () {
 	server.serve(handle, (address : String) {
-		http.online(() {
+		http.live(() {
 			print(show(http.get(address <> "/panic").status))
 			print(show(http.get(address <> "/header").status))
 			// What is on its way cannot become a 500, so the client learns that the response is not complete.
@@ -109,7 +109,7 @@ let ``A database in a file is kept, is written by tasks at once, and stops a sta
 // Reads and then writes, so that two that ran at once without a transaction would lose a change.
 increment = () <- (db : #Sql) {
 	db.transaction(() {
-		count = sql.first(schema.int, "select n from counter") |> (#Some(n)) { n } & (#None()) { 0 }
+		count = sql.first(schemas.int, "select n from counter") |> (#Some(n)) { n } & (#None()) { 0 }
 		sql.execute("update counter set n = ?", count + 1).changed
 	})
 }
@@ -121,11 +121,11 @@ main = () {
 		sqlite.open("PATH", () <- (db : #Sql) {
 			db.script("create table counter (n integer not null); insert into counter values (0)")
 			_ = tasks.map(arrays.range(0, 100), (_ : Int) -> Int { increment() }, 32)
-			print(show(sql.first(schema.int, "select n from counter")))
+			print(show(sql.first(schemas.int, "select n from counter")))
 			stopped = tasks.timeout(time.milliseconds(300), () { sql.rows(endless) })
 			print(show(stopped))
 		})
-		sqlite.open("PATH", () { print(show(sql.first(schema.int, "select n from counter"))) })
+		sqlite.open("PATH", () { print(show(sql.first(schemas.int, "select n from counter"))) })
 	})
 	print(show(outcome))
 	print(catch(() { sqlite.open("PATH/inside/a/file", () { "opened" }) }) |> (#Ok(text)) { text } & (#Error(_)) { "refused" })
@@ -198,7 +198,7 @@ main = () {
 				release = queues.unbounded[()]()
 				readers = arrays.map(arrays.range(0, 8), (_) {
 					tasks.start(() {
-						sql.each(schema.int, (_) {
+						sql.each(schemas.int, (_) {
 							opened.offer(())
 							_ = release.take()
 							()
@@ -217,7 +217,7 @@ main = () {
 				holder = tasks.start(() { hold(held) })
 				_ = held.take()
 				// The database is read while another one writes.
-				print(show(tasks.timeout(time.milliseconds(200), () { sql.first(schema.int, "select count(*) from log") })))
+				print(show(tasks.timeout(time.milliseconds(200), () { sql.first(schemas.int, "select count(*) from log") })))
 				// Each writer starts the next one when it is about to come itself, and that one waits a while first. So
 				// they come in order also on a busy computer, where a task can start late.
 				write = (n : Int) -> () {
@@ -233,7 +233,7 @@ main = () {
 				write(0)
 				holder.join()
 			})
-			print(show(sql.all(schema.int, "select n from log order by rowid")))
+			print(show(sql.all(schemas.int, "select n from log order by rowid")))
 		})
 	})
 	print(show(outcome))
@@ -308,7 +308,7 @@ main = () {
 		server.serve(
 			counted,
 			(address : String) {
-				http.online(() {
+				http.live(() {
 					_ = tasks.map(arrays.range(0, 6), (_ : Int) -> Int { http.get(address).status }, 6)
 					()
 				})
@@ -321,7 +321,7 @@ main = () {
 	server.serve(
 		held(release),
 		(address : String) {
-			http.online(() {
+			http.live(() {
 				during(address, release, () {
 					print("plain: " <> worked(() { http.get(address).status }))
 					print("second feed: " <> worked(() <- (client : #Http) {
@@ -339,7 +339,7 @@ main = () {
 	server.serve(
 		held(last),
 		(address : String) {
-			http.online(() {
+			http.live(() {
 				during(address, last, () {
 					print("second connection: " <> worked(() { http.get(address).status }))
 				})
@@ -369,7 +369,7 @@ feed = (_request : #Request) <- (clock : #Clock) -> #Response {
 
 main = () {
 	server.serve(feed, (address : String) {
-		http.online(() <- (client : #Http) {
+		http.live(() <- (client : #Http) {
 			_ = tasks.map(
 				arrays.range(0, 1000),
 				(_ : Int) -> Int {
@@ -477,7 +477,7 @@ main = () {
 		},
 		() {
 			address = started.take() |> (#Some(found)) { found } & (#None()) { "" }
-			http.online(() {
+			http.live(() {
 				// Says nothing more after the echo, and stays connected until the server has gone.
 				http.connect(address, (socket) {
 					socket.send("here")
@@ -528,7 +528,7 @@ let ``A file is read and replaced in parts`` () =
             """
 main = () <- (files : #Files) {
 	path = "DIRECTORY/copy.bin"
-	large = bytes.of_array(arrays.init(200000, (n : Int) -> Int { n % 251 }))
+	large = bytes.from_array(arrays.init(200000, (n : Int) -> Int { n % 251 }))
 	files.write_chunks(path, (write) {
 		write(bytes.take(large, 70000))
 		write(bytes.skip(large, 70000))
@@ -549,9 +549,9 @@ main = () <- (files : #Files) {
 	})))
 	print(show((files.read_bytes(path) == large, files.list("DIRECTORY"))))
 	print(show(catch(() { files.read_chunks("DIRECTORY/none", (_ : Bytes) { () }) })
-		|> (#Error(files.#NotFound(_))) { "not found" } & (_) { "something else" }))
+		|> (#Error(files.#NotFound(..))) { "not found" } & (_) { "something else" }))
 	print(show(catch(() { files.write_chunks("DIRECTORY/none/x", (_) { () }) })
-		|> (#Error(files.#NotFound(_))) { "not found" } & (_) { "something else" }))
+		|> (#Error(files.#NotFound(..))) { "not found" } & (_) { "something else" }))
 }
 """
                 .Replace("DIRECTORY", directory.FullName.Replace('\\', '/'))
@@ -740,8 +740,8 @@ main = () {
 		(_ : #Request) { http.text("secret") },
 		(address : String) {
 			print(show(strings.starts_with(address, "https://")))
-			http.online(() { print(http.body_text(http.get(address))) }, authority = certificate)
-			catch(() { http.online(() { http.get(address) }) })
+			http.live(() { print(http.body_text(http.get(address))) }, authority = certificate)
+			catch(() { http.live(() { http.get(address) }) })
 			|> (#Ok(_)) { print("trusted") }
 			 & (#Error(_)) { print("refused") }
 		},

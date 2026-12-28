@@ -8,7 +8,7 @@
 	std/collections/arrays,
 	(if) = std/core,
 	std/data/regex,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch) = std/failures,
 	options = (#None, #Some) = std/options,
@@ -40,21 +40,21 @@ live = [A, N](directory : String, body : () <- (..N, #Sources) -> A) <- (runner 
 	))
 }
 
-problem = @data.of((text = data.string))
+problem = @schemas.of((text = schemas.string))
 
-package = @data.of((id = data.string, version = data.string))
+package = @schemas.of((id = schemas.string, version = schemas.string))
 
-source = data.renamed(
-	@data.of((
-		source_name = data.string,
-		packages    = data.array(package),
-		problems    = data.optional(data.array(problem)),
+source = schemas.renamed(
+	@schemas.of((
+		source_name = schemas.string,
+		packages    = schemas.array(package),
+		problems    = schemas.optional(schemas.array(problem)),
 	)),
-	data.camel_case,
+	schemas.camel_case,
 )
 
 // The output of 'dotnet package search --format json'.
-answer = data.renamed(@data.of((search_result = data.array(source))), data.camel_case)
+answer = schemas.renamed(@schemas.of((search_result = schemas.array(source))), schemas.camel_case)
 
 search = (dotnet : String, directory : String, id : String) <- (runner : #Commands, _ : #Fail[#Refused]) -> #Found {
 	// A name that starts with '-' would be read as an option.
@@ -73,7 +73,7 @@ search = (dotnet : String, directory : String, id : String) <- (runner : #Comman
 		|> (#Ok(done)) { done }
 		 & (#Error(_ : #NotStarted)) { refusals.refuse("dotnet was not found. Install it and make sure that it is on the path.") }
 	@if(finished.status == 0, (), refusals.refuse("'dotnet package search' failed:\n" <> strings.trim(finished.output <> finished.errors)))
-	found = catch(() { data.parse(answer, finished.output) })
+	found = catch(() { schemas.parse(answer, finished.output) })
 		|> (#Ok(decoded)) { decoded }
 		 & (#Error(_)) { refusals.refuse("'dotnet package search' wrote what is not its JSON:\n" <> strings.trim(finished.output)) }
 	packages = arrays.flat_map(found.search_result, (one) { one.packages })

@@ -47,19 +47,19 @@ in_memory = [A, N](body : () <- (..N, #Notes) -> A) -> A {
 // Whether a note has all of the words.
 contains = (note : #Note, words : Array[String]) {
 	text = strings.to_lower(note.title <> " " <> note.text)
-	arrays.forall(words, (word : String) -> Bool { strings.contains(text, word) })
+	arrays.all(words, (word : String) -> Bool { strings.contains(text, word) })
 }
 
 handlers = () <- (notes : #Notes) {
 	arrays.of(
 		rpc.handle(add_note, (draft) { notes.add(..draft) }),
-		rpc.handle(find_note, (given) {
-			arrays.get(notes.all(), given.id - 1)
+		rpc.handle(find_note, (input) {
+			arrays.get(notes.all(), input.id - 1)
 			|> (#Some(note)) { note }
-			 & (#None()) { raise(#NoSuchNote(id = given.id)) }
+			 & (#None()) { raise(#NoSuchNote(id = input.id)) }
 		}),
-		rpc.handle(search_notes, (given) {
-			words = strings.words(strings.to_lower(given.words))
+		rpc.handle(search_notes, (input) {
+			words = strings.words(strings.to_lower(input.words))
 			arrays.filter(notes.all(), (note) { contains(note, words) })
 		}),
 		rpc.publish(follow_notes, (_, send) {
@@ -77,7 +77,7 @@ handlers = () <- (notes : #Notes) {
 // What GraphQL adds to a note: the others that have a word of its title. It is asked once for all notes of an answer, so
 // a place that is slow to reach would be reached once.
 links = () <- (notes : #Notes) {
-	arrays.of(graphql.link(note, "related", schema.nothing, schema.array(note), (these, _) {
+	arrays.of(graphql.link(note, "related", schemas.nothing, schemas.array(note), (these, _) {
 		all = notes.all()
 		arrays.map(these, (this) {
 			words = strings.words(strings.to_lower(this.title))

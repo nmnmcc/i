@@ -24,9 +24,9 @@ using System.Collections.Generic;
 using I.Runtime;
 using System.Threading.Tasks;
 
-public static string Show<T>(T value) => global::I.Runtime.Runtime.Show(value);
+public static string Show<A>(A value) => global::I.Runtime.Runtime.Show(value);
 
-public static long Ordered(object a, object b) => Operations.Order(a, b);
+public static long Ordered(object first, object second) => Operations.Order(first, second);
 
 public static long HashOf(object value) => Operations.Hash(value);
 
@@ -47,10 +47,10 @@ if = (condition : #Syntax, yes : #Syntax, no : #Syntax) {
 
 not = (#True()) { #False() } & (#False()) { #True() }
 
-// -1, 0, or 1, as 'a' orders before, equal to, or after 'b'. Numbers order by value and strings by their UTF-16 code
+// -1, 0, or 1, as 'first' orders before, equal to, or after 'second'. Numbers order by value and strings by their UTF-16 code
 // units. A set orders by constructor, in the order of definition, and then element by element. Values of different kinds
 // order as numbers, strings, bytes, sets, and arrays.
-compare = (a : Data, b : Data) -> Int { ordered(a, b) }
+compare = (first : Data, second : Data) -> Int { ordered(first, second) }
 
 // A number that equal values share. It is the same in every run.
 hash = (value : Data) -> Int { hash_of(value) }

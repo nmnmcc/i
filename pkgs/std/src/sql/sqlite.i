@@ -4,7 +4,7 @@
 // SQLite, the database that comes with the system. A database is a file, or lives in memory for the time of a function,
 // which is all that a test needs:
 //
-//     sqlite.open("library.db", () { sql.all(schema.string, "select title from book") })
+//     sqlite.open("library.db", () { sql.all(schemas.string, "select title from book") })
 //     sqlite.memory(() { sql.rows("select 1") })
 //
 // See 'std/sql' for what a function can do with it. SQLite has no decimal numbers: a column of them is
@@ -17,7 +17,8 @@
 
 (
 	std/collections/arrays,
-	decimals = std/data/decimal,
+	(if) = std/core,
+	std/data/decimals,
 	(#Null) = std/data/json,
 	std/data/strings,
 	(csharp) = std/languages,
@@ -435,7 +436,7 @@ private sealed class Connection
 
     // Runs one statement with its values, and passes its rows on, some at a time.
     public async ValueTask Stream<V>(
-        string text, ImmutableArray<object> values, object nothing, Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take)
+        string text, ImmutableArray<object> values, object nothing, Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> action)
     {
         if (!writing && await Writes(text)) await Take();
         try
@@ -451,7 +452,7 @@ private sealed class Connection
                 {
                     var part = new List<ImmutableArray<V>>();
                     for (; more && part.Count < 256; more = Step(statement)) part.Add(Row<V>(statement, columns.Length, nothing));
-                    await take(columns, [.. part]);
+                    await action(columns, [.. part]);
                 }
             }
             finally
@@ -579,9 +580,9 @@ public static ValueTask<Result<ValueTuple, (long, string)>> StreamOn<V>(
     string text,
     ImmutableArray<object> values,
     object nothing,
-    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take) => Attempt<ValueTuple>(async () =>
+    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> action) => Attempt<ValueTuple>(async () =>
 {
-    await ((Connection)connection).Stream(text, values, nothing, take);
+    await ((Connection)connection).Stream(text, values, nothing, action);
     return default;
 });
 
@@ -626,11 +627,12 @@ connected = (handle : Any) -> #Connection {
 	#Connection(
 		run = (statement : String, values : Array[Value]) -> #Answer {
 			(columns, rows, changed, id) = answer(run_on[Value](handle, statement, values, nothing))
-			#Answer(columns = columns, rows = rows, changed = changed, id = id)
+			// SQLite says 0 where nothing has been inserted.
+			#Answer(columns = columns, rows = rows, changed = changed, id = @if(id == 0, #None(), #Some(id)))
 		},
-		stream = [N](statement : String, values : Array[Value], take : (#Answer) <- (..N) -> ()) {
+		stream = [N](statement : String, values : Array[Value], action : (#Answer) <- (..N) -> ()) {
 			answer(stream_on(handle, statement, values, nothing, (columns : Array[String], rows : Array[Array[Value]]) {
-				take(#Answer(columns = columns, rows = rows, changed = 0, id = 0))
+				action(#Answer(columns = columns, rows = rows, changed = 0, id = #None()))
 			}))
 		},
 		script = (statements : String) { answer(script_on(handle, statements)) },
@@ -715,7 +717,7 @@ dialect = #Dialect(
 	},
 	// Times are compared as texts, so all of them have as many digits.
 	time    = "yyyy-MM-ddTHH:mm:ss.fffZ",
-	decimal = (number) { decimals.text(number) },
+	decimal = (number) { decimals.to_text(number) },
 	text    = sql.quoted,
 	bytes   = (digits : String) -> String { "x'" <> digits <> "'" },
 	// SQLite does not say of the key that it is never NULL.

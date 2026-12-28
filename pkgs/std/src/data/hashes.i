@@ -6,7 +6,7 @@
 //     hashes.sha256("Emma") |> encoding.to_hex
 //
 // 'hmac_sha256' also takes a key, so that only who knows it can make the digest, as the sender of a webhook does. Compare
-// such a digest with 'same', which takes as long for a wrong one as for the right one, so that nobody can guess it byte
+// such a digest with 'is_same', which takes as long for a wrong one as for the right one, so that nobody can guess it byte
 // by byte.
 //
 // A password needs a hash that is slow to make, so that guessing passwords from a stolen hash is too. 'hash_password'
@@ -24,7 +24,7 @@
 (
 	sha256,
 	hmac_sha256,
-	same,
+	is_same,
 	hash_password,
 	verify_password,
 )
@@ -40,7 +40,7 @@ public static Bytes DigestOf(Bytes data) => Bytes.Own(SHA256.HashData(data.Memor
 
 public static Bytes KeyedDigestOf(Bytes key, Bytes data) => Bytes.Own(HMACSHA256.HashData(key.Memory.Span, data.Memory.Span));
 
-public static bool Same(Bytes left, Bytes right) => CryptographicOperations.FixedTimeEquals(left.Memory.Span, right.Memory.Span);
+public static bool IsSame(Bytes first, Bytes second) => CryptographicOperations.FixedTimeEquals(first.Memory.Span, second.Memory.Span);
 
 public static Bytes Utf8(string text) => Bytes.Own(Encoding.UTF8.GetBytes(text));
 

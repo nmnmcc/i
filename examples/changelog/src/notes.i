@@ -50,7 +50,7 @@ next_version = (tag : Option[String], subjects : Array[String]) -> String {
 
 numbers = (tag : String) -> (Int, Int, Int) {
 	parts = strings.split(strings.replace(tag, "v", ""), ".")
-	number = (at : Int) -> Int { arrays.get(parts, at) |> options.bind(strings.parse_int) |> options.default_value(0) }
+	number = (at : Int) -> Int { arrays.get(parts, at) |> options.flat_map(strings.parse_int) |> options.default_value(0) }
 	(number(0), number(1), number(2))
 }
 

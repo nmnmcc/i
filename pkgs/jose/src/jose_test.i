@@ -4,11 +4,11 @@
 // The time of a test starts in the year 2000, at 946684800 seconds. The keys are made for each run.
 
 (
-	jose = (#BadKey, #Key) = jose/jose,
+	jose = (#InvalidKey, #Key) = jose/jose,
 	std/collections/arrays,
 	std/data/encoding,
 	std/data/hashes,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(csharp) = std/languages,
 	(#Clock) = std/system/clock,
@@ -27,7 +27,7 @@
 
 #Claims = (name = String)
 
-claims = @data.of[#Claims]()
+claims = @schemas.of[#Claims]()
 
 secret = "a secret of thirty-two bytes ok!"
 
@@ -71,11 +71,11 @@ crafted = (header : String, payload : String) -> String {
 }
 
 refused = (key : #Key, token : String) <- (_ : #Clock) -> String {
-	testing.raises(() { jose.verify(key, claims, token) }).reason
+	testing.raises(() { jose.verify(key, claims, token) }).message
 }
 
 a_token_says_what_was_signed = () {
-	key = jose.secret(secret)
+	key = jose.secret_key(secret)
 	token = jose.sign(key, claims, #Claims(name = "Ada"), time.#Duration(milliseconds = 60000))
 	testing.equal(jose.verify(key, claims, token), #Claims(name = "Ada"))
 	testing.equal(jose.verify(key, claims, other), #Claims(name = "Ada"))
@@ -83,15 +83,15 @@ a_token_says_what_was_signed = () {
 }
 
 only_the_key_of_the_signer_is_accepted = () {
-	key = jose.secret(secret)
-	testing.equal(refused(jose.secret(secret <> "?"), other), "The signature is not that of the key.")
+	key = jose.secret_key(secret)
+	testing.equal(refused(jose.secret_key(secret <> "?"), other), "The signature is not that of the key.")
 	testing.equal(refused(key, unsigned), "The token is not signed.")
 	tampered = strings.replace(other, "eyJuYW1lIjoiQWRh", "eyJuYW1lIjoiRXZl")
 	testing.equal(refused(key, tampered), "The signature is not that of the key.")
 	testing.equal(refused(key, "a.b.c"), "This is not a token that can be read.")
 	// The public key is no secret, so it cannot be used to sign what it verifies.
 	(_, public, _) = rsa_keys()
-	confused = jose.sign(jose.secret(public), claims, #Claims(name = "Eve"), time.#Duration(milliseconds = 60000))
+	confused = jose.sign(jose.secret_key(public), claims, #Claims(name = "Eve"), time.#Duration(milliseconds = 60000))
 	testing.equal(refused(jose.verifying_key(public), confused), "The token is signed with another algorithm.")
 	testing.equal(refused(key, crafted("{\"alg\":\"HS256\",\"crit\":[\"x\"],\"x\":1}", "{\"exp\":946688400}")), "The token needs what is not supported.")
 	testing.equal(
@@ -101,7 +101,7 @@ only_the_key_of_the_signer_is_accepted = () {
 }
 
 a_token_is_valid_for_a_time = () <- (clock : #Clock) {
-	key = jose.secret(secret)
+	key = jose.secret_key(secret)
 	testing.equal(refused(key, crafted("{\"alg\":\"HS256\"}", "{\"name\":\"Ada\"}")), "The token has no expiration time.")
 	later = crafted("{\"alg\":\"HS256\"}", "{\"name\":\"Ada\",\"exp\":946688400,\"nbf\":946686600}")
 	testing.equal(refused(key, later), "The token is not valid yet.")
@@ -116,11 +116,11 @@ a_token_is_valid_for_a_time = () <- (clock : #Clock) {
 }
 
 a_token_is_for_its_issuer_and_audience = () {
-	key = jose.secret(secret)
+	key = jose.secret_key(secret)
 	token = jose.sign(key, claims, #Claims(name = "Ada"), time.#Duration(milliseconds = 60000), issuer = "auth", audience = "shop")
 	testing.equal(jose.verify(key, claims, token, issuer = "auth", audience = "shop"), #Claims(name = "Ada"))
 	said = (issuer : String, audience : String) {
-		testing.raises(() { jose.verify(key, claims, token, issuer = issuer, audience = audience) }).reason
+		testing.raises(() { jose.verify(key, claims, token, issuer = issuer, audience = audience) }).message
 	}
 	testing.equal(said("other", "shop"), "The token is from another issuer.")
 	testing.equal(said("auth", "bank"), "The token is for another audience.")
@@ -144,8 +144,8 @@ private_keys_sign_what_public_keys_verify = () {
 
 keys_that_cannot_be_used_are_refused = () {
 	(_, rsa_public, _) = rsa_keys()
-	bad = (make : () <- (#Fail[#BadKey]) -> #Key) { testing.raises(make).reason }
-	testing.equal(bad(() { jose.secret("too short") }), "A secret for HS256 needs at least 32 bytes.")
+	bad = (make : () <- (#Fail[#InvalidKey]) -> #Key) { testing.raises(make).message }
+	testing.equal(bad(() { jose.secret_key("too short") }), "A secret for HS256 needs at least 32 bytes.")
 	testing.equal(bad(() { jose.signing_key(rsa_public) }), "This is not a private key of RSA or an elliptic curve in PEM.")
 	testing.equal(bad(() { jose.verifying_key("nonsense") }), "This is not a key of RSA or an elliptic curve in PEM.")
 	testing.equal(

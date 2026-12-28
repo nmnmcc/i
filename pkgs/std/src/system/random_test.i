@@ -29,8 +29,8 @@ a_seed_decides_the_numbers = () {
 }
 
 numbers_are_in_their_range = () {
-	testing.check(arrays.forall(drawn(1000, () { random.int(-3, 3) }), (n) { n >= -3 && n < 3 }), "From -3 up to 3.")
-	testing.check(arrays.forall(drawn(1000, random.float), (x) { x >= 0.0 && x < 1.0 }), "From 0 up to 1.")
+	testing.check(arrays.all(drawn(1000, () { random.int(-3, 3) }), (n) { n >= -3 && n < 3 }), "From -3 up to 3.")
+	testing.check(arrays.all(drawn(1000, random.float), (x) { x >= 0.0 && x < 1.0 }), "From 0 up to 1.")
 	whole = drawn(1000, () { random.int(math.min_int, math.max_int) })
 	testing.check(arrays.exists(whole, (n) { n < 0 }) && arrays.exists(whole, (n) { n > 0 }), "Of either sign.")
 	testing.equal(random.int(5, 6), 5)

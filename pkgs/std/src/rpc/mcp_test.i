@@ -11,7 +11,7 @@
 	(bound, if, show) = std/core,
 	std/data/encoding,
 	(Json) = std/data/json,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(raise) = std/failures,
 	(#Http) = std/http,
@@ -92,30 +92,30 @@ a_channel_carries_every_call = () {
 #NoSuchBook = (id = Int)
 #Book = (id = Int, title = String)
 
-book = @schema.of(#Book(id = schema.int, title = schema.string |> schema.describe("As on the cover")))
-one_book = @schema.of((id = schema.int |> schema.describe("The number in the catalog")))
-missing = rpc.errors(@schema.of(#NoSuchBook(id = schema.int)), arrays.of(("NoSuchBook", 404)))
+book = @schemas.of(#Book(id = schemas.int, title = schemas.string |> schemas.describe("As on the cover")))
+one_book = @schemas.of((id = schemas.int |> schemas.describe("The number in the catalog")))
+missing = rpc.errors(@schemas.of(#NoSuchBook(id = schemas.int)), arrays.of(("NoSuchBook", 404)))
 
 find_book = rpc.query("find_book", one_book, book, missing, "Finds a book by its number.")
-burn_book = rpc.mutation("burn_book", one_book, schema.nothing, missing, "Burns a book.")
-cover = rpc.query("cover", one_book, schema.bytes, missing)
-count_books = rpc.query("count_books", schema.nothing, schema.int)
-say = rpc.query("say", schema.string, schema.string)
+burn_book = rpc.mutation("burn_book", one_book, schemas.nothing, missing, "Burns a book.")
+cover = rpc.query("cover", one_book, schemas.bytes, missing)
+count_books = rpc.query("count_books", schemas.nothing, schemas.int)
+say = rpc.query("say", schemas.string, schemas.string)
 pages = rpc.subscription("pages", one_book, mcp.content)
 
 review = rpc.query(
 	"review",
-	@schema.of((title = schema.string, tone = schema.optional(schema.one_of("kind", "harsh")))),
-	schema.string,
+	@schemas.of((title = schemas.string, tone = schemas.optional(schemas.one_of("kind", "harsh")))),
+	schemas.string,
 	summary = "Begins a review.",
 )
 
 found = (id : Int) { @if(id == 1, #Book(id = 1, title = "Emma"), raise(#NoSuchBook(id = id))) }
 
 handlers = arrays.of(
-	rpc.handle(find_book, (given) { found(given.id) }),
-	rpc.handle(burn_book, (given) {
-		_ = found(given.id)
+	rpc.handle(find_book, (input) { found(input.id) }),
+	rpc.handle(burn_book, (input) {
+		_ = found(input.id)
 		()
 	}),
 	rpc.handle(cover, (_) { encoding.to_utf8("png") }),
@@ -125,8 +125,8 @@ handlers = arrays.of(
 		send(mcp.#Text(text = "one"))
 		send(mcp.#Image(data = encoding.to_utf8("two"), media_type = "image/png"))
 	}),
-	rpc.handle(review, (given) {
-		"Review '" <> given.title <> "', and be " <> options.default_value(given.tone, "fair") <> "."
+	rpc.handle(review, (input) {
+		"Review '" <> input.title <> "', and be " <> options.default_value(input.tone, "fair") <> "."
 	}),
 )
 
@@ -149,7 +149,7 @@ library = mcp.server(
 
 #Unknown = ()
 
-whoami = rpc.query("whoami", schema.nothing, schema.string, rpc.errors(@schema.of[#Unknown](), status = 401), authenticated = #True())
+whoami = rpc.query("whoami", schemas.nothing, schemas.string, rpc.errors(@schemas.of[#Unknown](), status = 401), authenticated = #True())
 
 a_tool_knows_who_calls_it = () {
 	authenticate = () { rpc.token() |> (#Some("sesame")) { "Ada" } & (_) { raise(#Unknown()) } }
@@ -172,17 +172,17 @@ a_server_says_what_it_offers = () {
 	lists = arrays.of("server/discover", "tools/list", "resources/list", "resources/templates/list", "prompts/list")
 	over_http(library, (connection) {
 		said = arrays.map(lists, (method) -> (String, Json) { (method, client.request(connection, method)) })
-		testing.snapshot(json.stringify(maps.of_array(said), "\t") <> "\n", "mcp.json")
+		testing.snapshot(json.stringify(maps.from_array(said), "\t") <> "\n", "mcp.json")
 		discovered = client.discover(connection)
 		testing.equal((discovered.name, discovered.version), ("library", "1.0.0"))
 		testing.raises(() { client.request(connection, "tools/list", json.object(cursor = "x")) })
-		|> (schema.#Invalid(issues)) { testing.equal(arrays.at(issues, 0).message, "There is no such cursor.") }
+		|> (schemas.#Invalid(issues)) { testing.equal(arrays.at(issues, 0).message, "There is no such cursor.") }
 		 & (other) { testing.fail(show(other)) }
 	})
 }
 
 tool_of = (connection : client.#Connection, name : String) {
-	options.get(arrays.find(client.tools(connection), (tool) { tool.name == name }))
+	options.or_panic(arrays.find(client.tools(connection), (tool) { tool.name == name }))
 }
 
 a_result_has_contents = () {
@@ -236,7 +236,7 @@ a_resource_has_an_address = () {
 }
 
 a_prompt_is_a_beginning = () {
-	begin = rpc.query("begin", schema.nothing, schema.array(mcp.message))
+	begin = rpc.query("begin", schemas.nothing, schemas.array(mcp.message))
 	messages = arrays.of(
 		mcp.#Message(role = "user", content = mcp.#File(uri = "books://1", text = "Emma", media_type = "text/plain")),
 		mcp.#Message(role = "assistant", content = mcp.#Text(text = "What about it?")),
@@ -250,11 +250,11 @@ a_prompt_is_a_beginning = () {
 	})
 	over_http(library, (connection) {
 		testing.equal(
-			client.prompt(connection, "review", maps.of_array(arrays.of(("title", "Emma")))),
+			client.prompt(connection, "review", maps.from_array(arrays.of(("title", "Emma")))),
 			arrays.of(mcp.#Message(role = "user", content = mcp.#Text(text = "Review 'Emma', and be fair."))),
 		)
 		testing.raises(() { client.prompt(connection, "review") })
-		|> (schema.#Invalid(issues)) { testing.equal(arrays.length(issues), 1) }
+		|> (schemas.#Invalid(issues)) { testing.equal(arrays.length(issues), 1) }
 		 & (other) { testing.fail(show(other)) }
 	})
 }
@@ -268,10 +268,10 @@ an_argument_has_suggestions = () {
 	server = mcp.server("library", "1.0.0", handlers, places, arrays.of(titles, many))
 	over_http(server, (connection) {
 		prompt = arrays.at(client.prompts(connection), 0)
-		template = (name : String) { options.get(arrays.find(client.templates(connection), (one) { one.name == name })) }
+		template = (name : String) { options.or_panic(arrays.find(client.templates(connection), (one) { one.name == name })) }
 		testing.equal(client.complete(connection, prompt, "title", "E"), arrays.of("Emma"))
 		testing.equal(
-			client.complete(connection, prompt, "title", "1", maps.of_array(arrays.of(("tone", "kind")))),
+			client.complete(connection, prompt, "title", "1", maps.from_array(arrays.of(("tone", "kind")))),
 			arrays.of("1"),
 		)
 		// What a schema says is known without a function.
@@ -284,21 +284,21 @@ an_argument_has_suggestions = () {
 
 // ---- Questions ----
 
-name_form = mcp.form("name", "Who are you?", @schema.of((
-	name = schema.string |> schema.min_length(1) |> schema.describe("As on your card"),
-	age  = schema.optional(schema.int |> schema.minimum(0)),
-	mood = schema.default(schema.one_of("good", "bad"), "good"),
+name_form = mcp.form("name", "Who are you?", @schemas.of((
+	name = schemas.string |> schemas.min_length(1) |> schemas.describe("As on your card"),
+	age  = schemas.optional(schemas.int |> schemas.minimum(0)),
+	mood = schemas.default(schemas.one_of("good", "bad"), "good"),
 )))
 
-color_form = mcp.form("color", "Which color?", @schema.of((color = schema.string)))
+color_form = mcp.form("color", "Which color?", @schemas.of((color = schemas.string)))
 
-greet = rpc.query("greet", schema.string, schema.string)
+greet = rpc.query("greet", schemas.string, schemas.string)
 
 greeting = rpc.handle(greet, (word) {
 	mcp.ask(name_form)
 	|> (mcp.#Accepted(who)) {
 		color = mcp.ask(color_form)
-			|> (mcp.#Accepted(given)) { given.color }
+			|> (mcp.#Accepted(choice)) { choice.color }
 			 & (mcp.#Declined()) { "no" }
 			 & (mcp.#Cancelled()) { "?" }
 		word <> ", " <> who.name <> " (" <> show(who.age) <> ", " <> who.mood <> ", " <> color <> ")"
@@ -320,8 +320,8 @@ respondent = (capabilities : maps.#Map[String, Json], ..answers : Json) {
 	arrays.each(arrays.of(..answers), left.offer)
 	(
 		client.#Respondent(capabilities = capabilities, answer = (method, params) {
-			asked.offer(json.get(params, "message") |> options.map(schema.to_text) |> options.default_value(method))
-			options.get(left.take())
+			asked.offer(json.get(params, "message") |> options.map(schemas.to_text) |> options.default_value(method))
+			options.or_panic(left.take())
 		}),
 		() {
 			asked.close()
@@ -363,7 +363,7 @@ questions_can_be_asked_together = () {
 		rounds.offer(())
 		_ = mcp.ask_all(arrays.of(name_form, color_form))
 		(mcp.ask(name_form), mcp.ask(color_form))
-		|> ((mcp.#Accepted(who), mcp.#Accepted(given))) { word <> ", " <> who.name <> " in " <> given.color }
+		|> ((mcp.#Accepted(who), mcp.#Accepted(choice))) { word <> ", " <> who.name <> " in " <> choice.color }
 		 & (_) { "No" }
 	})
 	(own, asked) = respondent(forms, accepted(("color", "red")), accepted(("name", "Ada")))
@@ -417,7 +417,7 @@ posted = (body : String, headers : Array[(String, String)]) <- (network : #Http)
 }
 
 result_of = (answer : (Int, Json), name : String) -> Option[Json] {
-	options.bind(json.get(answer.1, "result"), (result : Json) -> Option[Json] { json.get(result, name) })
+	options.flat_map(json.get(answer.1, "result"), (result : Json) -> Option[Json] { json.get(result, name) })
 }
 
 headers_of = (method : String, ..more : (String, String)) {
@@ -430,7 +430,7 @@ headers_of = (method : String, ..more : (String, String)) {
 // The status of an answer, and the code of its error, which is 0 if there is none.
 code = (answer : (Int, Json)) -> (Int, Int) {
 	json.get(answer.1, "error")
-	|> options.bind((error : Json) -> Option[Json] { json.get(error, "code") })
+	|> options.flat_map((error : Json) -> Option[Json] { json.get(error, "code") })
 	|> (#Some(code : Int)) { (answer.0, code) }
 	 & (_) { (answer.0, 0) }
 }
@@ -440,14 +440,14 @@ what_a_client_keeps_is_signed = () {
 	http.fixed(mcp.handler(server), () {
 		calling = (word : String, ..more : (String, Json)) {
 			arguments = json.object(value = word)
-			params = maps.of_array(arrays.append(
+			params = maps.from_array(arrays.append(
 				arrays.of(("_meta", metadata(forms)), ("name", "greet"), ("arguments", arguments)),
 				arrays.of(..more),
 			))
 			sent("tools/call", params, headers_of("tools/call", ("Mcp-Name", "greet")))
 		}
 		kept = (..more : (String, Json)) {
-			options.get(result_of(calling("Hello", ..more), "requestState"))
+			options.or_panic(result_of(calling("Hello", ..more), "requestState"))
 		}
 		answers = json.object(name = accepted(("name", "Ada")))
 		first = kept()
@@ -456,7 +456,7 @@ what_a_client_keeps_is_signed = () {
 		testing.equal(code(calling("Hello", rest, ("requestState", second))), (200, 0))
 		// It is good for this request, for a while, and as it is.
 		testing.equal(code(calling("Bye", rest, ("requestState", second))), (400, -32602))
-		testing.equal(code(calling("Hello", rest, ("requestState", schema.to_text(second) <> "x"))), (400, -32602))
+		testing.equal(code(calling("Hello", rest, ("requestState", schemas.to_text(second) <> "x"))), (400, -32602))
 		testing.equal(code(calling("Hello", rest, ("requestState", "x"))), (400, -32602))
 		testing.equal(code(calling("Hello", rest, ("requestState", 1))), (400, -32602))
 		testing.equal(code(calling("Hello", ("inputResponses", 1))), (400, -32602))
@@ -476,7 +476,7 @@ a_handler_tells_how_far_it_is = () {
 		arrived = queues.unbounded[String]()
 		note = (progress : Json) {
 			told = arrays.choose(arrays.of("progress", "total", "message"), (name) { json.get(progress, name) })
-			arrived.offer(strings.join(arrays.map(told, schema.to_text), " "))
+			arrived.offer(strings.join(arrays.map(told, schemas.to_text), " "))
 		}
 		result = client.call(connection, tool_of(connection, "greet"), json.object(value = "hi"), #Some(note))
 		testing.equal(result.contents, arrays.of(mcp.#Text(text = "hi")))
@@ -531,7 +531,7 @@ an_older_client_is_answered = () {
 	// On a channel, the first message says it for all.
 	(near, far, close) = peers.pair()
 	asked = (method : String) { near.send(json.stringify(peers.call(1, method, #Some(json.object())))) }
-	answered = () { json.get(json.parse(options.get(near.receive())), "error") |> options.is_none }
+	answered = () { json.get(json.parse(options.or_panic(near.receive())), "error") |> options.is_none }
 	_ = tasks.both(() { mcp.serve(library, far) }, () {
 		asked("ping")
 		testing.equal(answered(), #False())
@@ -588,14 +588,14 @@ headers_repeat_the_request = () {
 }
 
 a_header_can_repeat_an_argument = () {
-	header = [A](codec : schema.#Schema[A], name : String) { schema.keyword(codec, "x-mcp-header", name) }
-	place = @schema.of((zone = schema.optional(schema.int |> header("Zone"))))
+	header = [A](codec : schemas.#Schema[A], name : String) { schemas.keyword(codec, "x-mcp-header", name) }
+	place = @schemas.of((zone = schemas.optional(schemas.int |> header("Zone"))))
 	run = rpc.query(
 		"run",
-		@schema.of((region = schema.string |> header("Region"), dry = schema.optional(schema.bool |> header("Dry")), place = place)),
-		schema.string,
+		@schemas.of((region = schemas.string |> header("Region"), dry = schemas.optional(schemas.bool |> header("Dry")), place = place)),
+		schemas.string,
 	)
-	handler = mcp.handler(mcp.server("test", "1", arrays.of(rpc.handle(run, (given) { given.region }))))
+	handler = mcp.handler(mcp.server("test", "1", arrays.of(rpc.handle(run, (input) { input.region }))))
 	seen = queues.unbounded[Array[Option[String]]]()
 	watched = (request : http.#Request) {
 		seen.offer(arrays.map(arrays.of("Mcp-Param-Region", "Mcp-Param-Dry", "Mcp-Param-Zone"), (name) { http.header(request, name) }))

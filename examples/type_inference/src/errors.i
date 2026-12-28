@@ -21,5 +21,5 @@ TypeError = #Unbound | #Mismatch | #Infinite
 
 describe =
 	  (#Unbound(name)) { "unbound name " <> name }
-	& (#Mismatch(a, b)) { "cannot unify " <> strings.join(render_together(arrays.of(a, b)), " with ") }
-	& (#Infinite(a, b)) { "infinite type " <> strings.join(render_together(arrays.of(a, b)), " = ") }
+	& (#Mismatch(first, second)) { "cannot unify " <> strings.join(render_together(arrays.of(first, second)), " with ") }
+	& (#Infinite(variable, type)) { "infinite type " <> strings.join(render_together(arrays.of(variable, type)), " = ") }

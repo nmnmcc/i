@@ -74,7 +74,7 @@ demonstrate = () {
 			scopes.run(() {
 				// The clock moves over whole days, so the worker looks for jobs once an hour.
 				_ = tasks.start(() { reminders.run(poll = time.hours(1)) })
-				server.serve(application(), (address : String) { http.online(() { visit() <- (api.client(address, endpoints)) }) })
+				server.serve(application(), (address : String) { http.live(() { visit() <- (api.client(address, endpoints)) }) })
 			})
 		})
 	})
@@ -93,7 +93,7 @@ main = () <- (process : #Process) {
 	arguments = process.arguments()
 	arrays.get(arguments, 0)
 	|> (#Some("serve")) {
-		serve(arrays.get(arguments, 1) |> options.bind(strings.parse_int) |> options.default_value(8080))
+		serve(arrays.get(arguments, 1) |> options.flat_map(strings.parse_int) |> options.default_value(8080))
 	}
 	 & (_) { demonstrate() }
 }

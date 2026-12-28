@@ -32,25 +32,25 @@ using I.Runtime;
 // 'put' and 'update' exclude each other, so no change is lost when tasks share the variable. A value of i is a
 // reference or a number of at most 64 bits, which .NET reads in one step, so reading takes no lock. A task that waits
 // for the variable holds no thread, and a change function can change the variable that it changes.
-public static ValueTask<R> Cell<T, R>(
-    T initial, Func<Func<T>, Func<T, ValueTask>, Func<Func<T, ValueTask<T>>, ValueTask<T>>, ValueTask<R>> body)
+public static ValueTask<R> Cell<S, R>(
+    S initial, Func<Func<S>, Func<S, ValueTask>, Func<Func<S, ValueTask<S>>, ValueTask<S>>, ValueTask<R>> body)
 {
-    var variable = new Variable<T> { Value = initial };
+    var variable = new Variable<S> { Value = initial };
     return body(() => variable.Value, variable.Put, variable.Update);
 }
 
-private sealed class Variable<T>
+private sealed class Variable<S>
 {
     private readonly Permits free = new(1);
     // The task that is inside a change of this variable. The tasks that it starts are not, though they see the value.
     private readonly AsyncLocal<object> holder = new();
-    public T Value;
+    public S Value;
 
     private static object Current => (object)Fiber.Current ?? Outside;
     private static readonly object Outside = new();
     private bool IsHeld => holder.Value is { } task && task == Current;
 
-    public async ValueTask Put(T next)
+    public async ValueTask Put(S next)
     {
         if (IsHeld)
         {
@@ -62,7 +62,7 @@ private sealed class Variable<T>
         free.Give();
     }
 
-    public async ValueTask<T> Update(Func<T, ValueTask<T>> change)
+    public async ValueTask<S> Update(Func<S, ValueTask<S>> change)
     {
         if (IsHeld) return Value = await change(Value);
         await free.Take();

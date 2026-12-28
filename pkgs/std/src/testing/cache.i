@@ -16,7 +16,7 @@
 	(if, show) = std/core,
 	(Bytes) = std/data/bytes,
 	std/data/encoding,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch) = std/failures,
 	(csharp) = std/languages,
@@ -76,7 +76,7 @@ Question = #Content | #Presence | #Listing | #Status | #Variable | #Arguments | 
 // that it has asked with digests of the answers.
 Kept = (code = String, steps = Array[(name = String, milliseconds = Int)], asked = Array[(Question, String)])
 
-file = @schema.of[#Map[String, Kept]]()
+file = @schemas.of[#Map[String, Kept]]()
 
 // The digest of the answer to a question.
 answer = (question : Question) <- (files : #Files, process : #Process) -> String {
@@ -87,7 +87,7 @@ answer = (question : Question) <- (files : #Files, process : #Process) -> String
 	 & (#Status(path)) {
 		of_failure(() {
 			found = files.stat(path)
-			of_texts(arrays.of(show((found.directory, found.size, found.modified))))
+			of_texts(arrays.of(show((found.is_directory, found.size, found.modified))))
 		})
 	 }
 	 & (#Variable(name)) { process.variable(name) |> (#Some(value)) { of_texts(arrays.of(value)) } & (#None()) { "" } }
@@ -103,9 +103,9 @@ of_texts = (texts : Array[String]) -> String {
 of_failure = [N](body : () <- (..N, #Fail[FileError]) -> String) -> String {
 	catch(body)
 	|> (#Ok(found)) { found }
-	 & (#Error(files.#NotFound(_))) { "not found" }
-	 & (#Error(files.#Denied(_))) { "denied" }
-	 & (#Error(files.#IoError(_, _))) { "failed" }
+	 & (#Error(files.#NotFound(..))) { "not found" }
+	 & (#Error(files.#Denied(..))) { "denied" }
+	 & (#Error(files.#IoFailed(..))) { "failed" }
 }
 
 // The path of a file of the project, from its directory, in which the tests run. Another file, such as a temporary one,
@@ -172,9 +172,9 @@ watched = [A, N](
 					ask_file(#Content, path)
 					files.read_bytes(path)
 				},
-				read_chunks = [N](path : String, consume : (Bytes) <- (..N) -> ()) {
+				read_chunks = [N](path : String, action : (Bytes) <- (..N) -> ()) {
 					ask_file(#Content, path)
-					files.read_chunks(path, consume)
+					files.read_chunks(path, action)
 				},
 				exists = (path : String) -> Bool {
 					ask_file(#Presence, path)
@@ -209,9 +209,9 @@ watched = [A, N](
 					files.create_directory(path)
 					own(path)
 				},
-				read_lines = [N](path : String, consume : (String) <- (..N) -> ()) {
+				read_lines = [N](path : String, action : (String) <- (..N) -> ()) {
 					ask_file(#Content, path)
-					files.read_lines(path, consume)
+					files.read_lines(path, action)
 				},
 				stat = (path : String) -> files.#Stat {
 					ask_file(#Status, path)
@@ -273,15 +273,15 @@ Notes = (asked = #Map[Question, String], own = #Set[Question])
 
 // Whether every question that the test has asked still has the same answer.
 is_current = (kept : Kept) -> Bool {
-	arrays.forall(kept.asked, ((question, found)) { question != #Input() && answer(question) == found })
+	arrays.all(kept.asked, ((question, found)) { question != #Input() && answer(question) == found })
 }
 
 // What an earlier run has kept, by the names of the tests. A file that cannot be read holds nothing.
 load = (path : String) <- (files : #Files) -> #Map[String, Kept] {
-	catch(() { schema.parse(file, files.read(path)) }) |> (#Ok(found)) { found } & (#Error(_)) { maps.empty() }
+	catch(() { schemas.parse(file, files.read(path)) }) |> (#Ok(found)) { found } & (#Error(_)) { maps.empty() }
 }
 
 store = (path : String, kept : #Map[String, Kept]) <- (files : #Files) {
 	files.create_directory(paths.directory(path))
-	files.write(path, schema.stringify(file, kept))
+	files.write(path, schemas.stringify(file, kept))
 }

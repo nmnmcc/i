@@ -48,5 +48,5 @@ unify = (first : Type, second : Type) -> () {
 		unify(p, q)
 		unify(r, s)
 	 }
-	 & ((a, b)) { @if(a == b, (), raise(#Mismatch(a, b))) }
+	 & ((first, second)) { @if(first == second, (), raise(#Mismatch(first, second))) }
 }

@@ -5,7 +5,7 @@ that are not valid are reported with every problem and its place.
 
 ## What it demonstrates
 
-- **Data described once.** [`model`](src/model.i) describes each record with `@schema.of`. Reading, checking, and the
+- **Data described once.** [`model`](src/model.i) describes each record with `@schemas.of`. Reading, checking, and the
   JSON Schema that the program prints at the end follow from it.
 - **Nominal types and unions in JSON.** The status of a loan is one of three types, and the output names each with a
   `$type` member.

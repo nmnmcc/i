@@ -5,7 +5,7 @@
 	std/collections/arrays,
 	std/data/bytes,
 	std/data/encoding,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#None, #Some) = std/options,
 	std/testing,
@@ -23,7 +23,7 @@
 )
 
 // The bytes 255 and 254, which are not text.
-no_text = bytes.of_array(arrays.of(255, 254))
+no_text = bytes.from_array(arrays.of(255, 254))
 
 text_is_utf8 = () {
 	testing.equal(bytes.to_array(encoding.to_utf8("é")), arrays.of(195, 169))
@@ -77,7 +77,7 @@ gzip = () {
 	testing.equal(encoding.from_gzip(small), #Some(encoding.to_utf8(text)))
 	testing.equal(encoding.from_gzip(encoding.to_gzip("")), #Some(bytes.empty()))
 	// What 'gzip' of a command line writes for "hi".
-	other = options.get(encoding.from_base64("H4sIAAAAAAAAA8vIBACsKpPYAgAAAA=="))
+	other = options.or_panic(encoding.from_base64("H4sIAAAAAAAAA8vIBACsKpPYAgAAAA=="))
 	testing.equal(encoding.from_gzip(other), #Some(encoding.to_utf8("hi")))
 	testing.equal(encoding.from_gzip(bytes.concat(arrays.of(other, other))), #Some(encoding.to_utf8("hihi")))
 	testing.step("a limit leaves out the rest", () {
@@ -94,12 +94,12 @@ gzip = () {
 }
 
 what_is_encoded_is_decoded = () {
-	testing.property(schema.bytes, (value) {
+	testing.property(schemas.bytes, (value) {
 		testing.equal(encoding.from_base64(encoding.to_base64(value)), #Some(value))
 		testing.equal(encoding.from_base64_url(encoding.to_base64_url(value)), #Some(value))
 		testing.equal(encoding.from_hex(encoding.to_hex(value)), #Some(value))
 	})
-	testing.property(schema.string, (text) {
+	testing.property(schemas.string, (text) {
 		testing.equal(encoding.from_utf8(encoding.to_utf8(text)), #Some(text))
 		testing.equal(encoding.from_url(encoding.to_url(text)), #Some(text))
 	})

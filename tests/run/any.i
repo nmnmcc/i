@@ -17,7 +17,7 @@ describe : (Any) -> String =
 	& (#Box(v)) { "box of " <> describe(v) }
 	& (#Consumer(_)) { "consumer" }
 	& (c : Chain) { "chain " <> show(c) }
-	& ((a, b)) { "pair of " <> describe(a) <> " and " <> describe(b) }
+	& ((first, second)) { "pair of " <> describe(first) <> " and " <> describe(second) }
 	& ((name = n : String)) { "name " <> n }
 	& ((first, ..others : String)) { "strings after " <> describe(first) <> ": " <> show(others) }
 	& (_) { "other" }

@@ -4,7 +4,7 @@
 // The types of GraphQL that follow from procedures. They are data, from which the rest of 'std/rpc/graphql' checks, answers,
 // and writes requests.
 //
-// A nominal type and data that 'schema.named' names have that name. Other data has the name of its place: the member
+// A nominal type and data that 'schemas.named' names have that name. Other data has the name of its place: the member
 // 'size' of a 'Book' is a 'BookSize'. Data that is given rather than answered is an 'input' of GraphQL, whose name ends
 // with "Input".
 
@@ -15,7 +15,7 @@
 	(if, not, show) = std/core,
 	(Json) = std/data/json,
 	std/data/regex,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#None, #Some, Option) = std/options,
 	(#About) = std/rpc,
@@ -85,7 +85,7 @@ Form = #Scalar | #Enum | #Object | #Union | #Input
 // A name of i as GraphQL writes it: "created_at" is "createdAt". A position has an underscore before it.
 public_name = (name : String) -> String {
 	words = arrays.filter(regex.split(name, "[^0-9A-Za-z]+"), (word : String) -> Bool { word != "" })
-	joined = data.camel_case(strings.join(words, "_"))
+	joined = schemas.camel_case(strings.join(words, "_"))
 	@if(regex.is_match(joined, "^[0-9]"), "_" <> joined, joined)
 }
 
@@ -133,8 +133,8 @@ types_of = (procedures : Array[#About], links : Array[(String, #About)] = arrays
 	})
 	reserved = arrays.append(arrays.map(known, (entry : (String, #Definition)) -> String { entry.0 }), arrays.of("ID", "Mutation", "Query", "Subscription"))
 	start = (
-		named  = maps.of_array(known),
-		owners = maps.of_array(arrays.map(reserved, (name : String) -> (String, String) { (name, "") })),
+		named  = maps.from_array(known),
+		owners = maps.from_array(arrays.map(reserved, (name : String) -> (String, String) { (name, "") })),
 		notes  = maps.empty(),
 	)
 	states.cell(start, (read : () -> Found, write : (Found) -> (), _ : ((Found) -> Found) -> Found) -> #Types {
@@ -156,7 +156,7 @@ types_of = (procedures : Array[#About], links : Array[(String, #About)] = arrays
 				panic("graphql: '" <> owner <> "' has a link '" <> about.name <> "', but no procedure answers with one."),
 			)
 		})
-		all = maps.map_values(read().named, (definition : #Definition) -> #Definition {
+		all = maps.map(read().named, (definition : #Definition) -> #Definition {
 			// What is said about a type is said about every use of it, so a text for one use is only about that one.
 			maps.get(read().notes, definition.name)
 			|> (#Some(notes)) {
@@ -187,7 +187,7 @@ define = (making : #Making, name : String, owner : String, note : String, make :
 		is_same = maps.get(found.named, name)
 			|> (#Some(definition)) { known == owner || definition.form == make() }
 			 & (#None()) { known == owner }
-		@if(is_same, (), panic("graphql: two types have the name '" <> name <> "'. Give one of them another name with 'schema.named'."))
+		@if(is_same, (), panic("graphql: two types have the name '" <> name <> "'. Give one of them another name with 'schemas.named'."))
 	}
 	 & (#None()) {
 		making.change((found : Found) -> Found {
@@ -245,10 +245,10 @@ field_of = (making : #Making, about : #About, owner : String) -> #Field {
 
 // What can go wrong, which a type of GraphQL cannot say.
 failures_of = (about : #About) -> String {
-	names = arrays.flat_map(about.errors, ((status : Int, shape : data.Shape)) -> Array[String] {
-		cases = data.plain(shape)
-			|> (data.#Union(cases)) { arrays.map(cases, (case : (String, data.Shape)) -> String { case.0 }) }
-			 & (_) { arrays.of(data.shape_name(shape)) }
+	names = arrays.flat_map(about.errors, ((status : Int, shape : schemas.Shape)) -> Array[String] {
+		cases = schemas.plain(shape)
+			|> (schemas.#Union(cases)) { arrays.map(cases, (case : (String, schemas.Shape)) -> String { case.0 }) }
+			 & (_) { arrays.of(schemas.shape_name(shape)) }
 		arrays.map(cases, (name : String) -> String { name <> " (" <> show(status) <> ")" })
 	})
 	@if(arrays.is_empty(names), "", "Errors: " <> strings.join(names, ", ") <> ".")
@@ -259,45 +259,45 @@ optional = (type : Type) -> Type { type |> (#Required(inner)) { inner } & (_) { 
 is_required = (type : Type) -> Bool { type |> (_ : #Required) { #True() } & (_) { #False() } }
 
 // The text that describes this use of the data.
-note_of = (shape : data.Shape) -> String {
+note_of = (shape : schemas.Shape) -> String {
 	shape
-	|> (data.#Noted(_, data.#Description(text))) { text }
-	 & (data.#Noted(inner, _)) { note_of(inner) }
-	 & (data.#Nullable(inner)) { note_of(inner) }
+	|> (schemas.#Noted(_, schemas.#Description(text))) { text }
+	 & (schemas.#Noted(inner, _)) { note_of(inner) }
+	 & (schemas.#Nullable(inner)) { note_of(inner) }
 	 & (_) { "" }
 }
 
 // ---- Data that is answered ----
 
-output = (making : #Making, shape : data.Shape, place : Place, note : String) -> Type {
+output = (making : #Making, shape : schemas.Shape, place : Place, note : String) -> Type {
 	shape
-	|> (data.#Object(members)) {
+	|> (schemas.#Object(members)) {
 		@if(arrays.is_empty(members), #Required(#Name("JSON")), define(making, place.name, place.owner, note, () -> Form {
 			object(making, place.name, "members", members)
 		}))
 	}
-	 & (data.#Tuple(items)) {
+	 & (schemas.#Tuple(items)) {
 		define(making, place.name, place.owner, note, () -> Form { object(making, place.name, "positions", positions(items)) })
 	 }
-	 & (data.#Union(cases)) {
+	 & (schemas.#Union(cases)) {
 		@if(all_empty(cases), names_only(making, cases, place, note), define(making, place.name, place.owner, note, () -> Form {
-			#Union(cases = arrays.map(cases, ((case : String, shape : data.Shape)) -> (String, String) {
-				members = data.members(shape) |> options.default_value(arrays.of())
+			#Union(cases = arrays.map(cases, ((case : String, shape : schemas.Shape)) -> (String, String) {
+				members = schemas.members(shape) |> options.default_value(arrays.of())
 				type = define(making, type_name(case), place.owner <> "." <> case, "", () -> Form { object(making, type_name(case), "members", members) })
 				(case, name_of(type))
 			}))
 		}))
 	 }
-	 & (data.#Nullable(inner)) { optional(output(making, inner, place, note)) }
-	 & (data.#Sequence(element)) { #Required(#List(output(making, element, place, ""))) }
-	 & (data.#Lazy(later)) { output(making, later(), place, note) }
-	 & (data.#Named(name, owner, inner)) { output(making, inner, (name = type_name(name), owner = owner), note) }
-	 & (data.#Noted(inner, other)) { @if(data.is_small(shape), #Required(#Name("Int")), output(making, inner, place, text_or(other, note))) }
+	 & (schemas.#Nullable(inner)) { optional(output(making, inner, place, note)) }
+	 & (schemas.#Sequence(element)) { #Required(#List(output(making, element, place, ""))) }
+	 & (schemas.#Lazy(later)) { output(making, later(), place, note) }
+	 & (schemas.#Named(name, owner, inner)) { output(making, inner, (name = type_name(name), owner = owner), note) }
+	 & (schemas.#Noted(inner, other)) { @if(schemas.is_small(shape), #Required(#Name("Int")), output(making, inner, place, text_or(other, note))) }
 	 & (other) { plain(making, other, place, note) }
 }
 
-object = (making : #Making, name : String, kind : "members" | "positions", members : Array[(String, data.Shape)]) -> #Object {
-	own = arrays.map(members, ((member : String, shape : data.Shape)) -> #Field {
+object = (making : #Making, name : String, kind : "members" | "positions", members : Array[(String, schemas.Shape)]) -> #Object {
+	own = arrays.map(members, ((member : String, shape : schemas.Shape)) -> #Field {
 		#Field(
 			name        = public_name(member),
 			member      = member,
@@ -313,16 +313,16 @@ object = (making : #Making, name : String, kind : "members" | "positions", membe
 
 within = (name : String, member : String) -> Place { (name = name <> type_name(member), owner = name <> "." <> member) }
 
-positions = (items : Array[data.Shape]) -> Array[(String, data.Shape)] {
-	arrays.map_indexed(items, (index : Int, item : data.Shape) -> (String, data.Shape) { (show(index), item) })
+positions = (items : Array[schemas.Shape]) -> Array[(String, schemas.Shape)] {
+	arrays.map_indexed(items, (index : Int, item : schemas.Shape) -> (String, schemas.Shape) { (show(index), item) })
 }
 
-all_empty = (cases : Array[(String, data.Shape)]) -> Bool {
-	arrays.forall(cases, (case : (String, data.Shape)) -> Bool { data.is_nothing(case.1) })
+all_empty = (cases : Array[(String, schemas.Shape)]) -> Bool {
+	arrays.all(cases, (case : (String, schemas.Shape)) -> Bool { schemas.is_nothing(case.1) })
 }
 
-names_only = (making : #Making, cases : Array[(String, data.Shape)], place : Place, note : String) -> Type {
-	enum(making, arrays.map(cases, (case : (String, data.Shape)) -> String { case.0 }), place, note)
+names_only = (making : #Making, cases : Array[(String, schemas.Shape)], place : Place, note : String) -> Type {
+	enum(making, arrays.map(cases, (case : (String, schemas.Shape)) -> String { case.0 }), place, note)
 }
 
 enum = (making : #Making, values : Array[String], place : Place, note : String) -> Type {
@@ -330,22 +330,22 @@ enum = (making : #Making, values : Array[String], place : Place, note : String) 
 }
 
 // The last text is the one nearest to the type.
-text_or = (note : data.Note, text : String) -> String { note |> (data.#Description(own)) { own } & (_) { text } }
+text_or = (note : schemas.Note, text : String) -> String { note |> (schemas.#Description(own)) { own } & (_) { text } }
 
 // Data without members, which is the same whether it is given or answered.
-plain = (making : #Making, shape : data.Shape, place : Place, note : String) -> Type {
+plain = (making : #Making, shape : schemas.Shape, place : Place, note : String) -> Type {
 	shape
-	|> (data.#Boolean()) { #Required(#Name("Boolean")) }
-	 & (data.#Integer()) { #Required(#Name("Long")) }
-	 & (data.#Number()) { #Required(#Name("Float")) }
-	 & (data.#Text()) { #Required(#Name("String")) }
-	 & (data.#Anything()) { #Name("JSON") }
-	 & (data.#Choice(values)) {
+	|> (schemas.#Boolean()) { #Required(#Name("Boolean")) }
+	 & (schemas.#Integer()) { #Required(#Name("Long")) }
+	 & (schemas.#Number()) { #Required(#Name("Float")) }
+	 & (schemas.#Text()) { #Required(#Name("String")) }
+	 & (schemas.#Anything()) { #Name("JSON") }
+	 & (schemas.#Choice(values)) {
 		texts = arrays.choose(values, (value : Json) -> Option[String] { value |> (text : String) { #Some(text) } & (_) { #None() } })
-		are_names = arrays.forall(texts, (text : String) -> Bool {
+		are_names = arrays.all(texts, (text : String) -> Bool {
 			regex.is_match(text, "^[_A-Za-z][_0-9A-Za-z]*$") && not(arrays.contains(arrays.of("true", "false", "null"), text))
 		})
-		whole = arrays.forall(values, (value : Json) -> Bool { value |> (_ : Int) { #True() } & (_) { #False() } })
+		whole = arrays.all(values, (value : Json) -> Bool { value |> (_ : Int) { #True() } & (_) { #False() } })
 		@if(
 			arrays.length(texts) == arrays.length(values),
 			@if(are_names, enum(making, texts, place, note), #Required(#Name("String"))),
@@ -357,7 +357,7 @@ plain = (making : #Making, shape : data.Shape, place : Place, note : String) -> 
 
 // ---- Data that is given ----
 
-input = (making : #Making, shape : data.Shape, place : Place, note : String) -> Type {
+input = (making : #Making, shape : schemas.Shape, place : Place, note : String) -> Type {
 	given = (kind : "members" | "positions" | "cases", fields : () -> Array[#Argument]) -> Type {
 		name = @if(strings.ends_with(place.name, "Input"), place.name, place.name <> "Input")
 		define(making, name, place.owner <> " given", note, () -> Form {
@@ -367,21 +367,21 @@ input = (making : #Making, shape : data.Shape, place : Place, note : String) -> 
 		})
 	}
 	shape
-	|> (data.#Object(members)) {
+	|> (schemas.#Object(members)) {
 		@if(arrays.is_empty(members), #Required(#Name("JSON")), given("members", () -> Array[#Argument] {
-			arrays.map(members, (member : (String, data.Shape)) -> #Argument { argument(making, member, place.name) })
+			arrays.map(members, (member : (String, schemas.Shape)) -> #Argument { argument(making, member, place.name) })
 		}))
 	}
-	 & (data.#Tuple(items)) {
+	 & (schemas.#Tuple(items)) {
 		given("positions", () -> Array[#Argument] {
-			arrays.map(positions(items), (item : (String, data.Shape)) -> #Argument { argument(making, item, place.name) })
+			arrays.map(positions(items), (item : (String, schemas.Shape)) -> #Argument { argument(making, item, place.name) })
 		})
 	 }
-	 & (data.#Union(cases)) {
+	 & (schemas.#Union(cases)) {
 		@if(all_empty(cases), names_only(making, cases, place, note), given("cases", () -> Array[#Argument] {
-			arrays.map(cases, ((case : String, shape : data.Shape)) -> #Argument {
+			arrays.map(cases, ((case : String, shape : schemas.Shape)) -> #Argument {
 				type = @if(
-					data.is_nothing(shape),
+					schemas.is_nothing(shape),
 					#Name("Boolean"),
 					optional(input(making, shape, (name = type_name(case), owner = place.owner <> "." <> case), "")),
 				)
@@ -389,33 +389,33 @@ input = (making : #Making, shape : data.Shape, place : Place, note : String) -> 
 			})
 		}))
 	 }
-	 & (data.#Nullable(inner)) { optional(input(making, inner, place, note)) }
-	 & (data.#Sequence(element)) { #Required(#List(input(making, element, place, ""))) }
-	 & (data.#Lazy(later)) { input(making, later(), place, note) }
-	 & (data.#Named(name, owner, inner)) { input(making, inner, (name = type_name(name), owner = owner), note) }
-	 & (data.#Noted(inner, other)) { @if(data.is_small(shape), #Required(#Name("Int")), input(making, inner, place, text_or(other, note))) }
+	 & (schemas.#Nullable(inner)) { optional(input(making, inner, place, note)) }
+	 & (schemas.#Sequence(element)) { #Required(#List(input(making, element, place, ""))) }
+	 & (schemas.#Lazy(later)) { input(making, later(), place, note) }
+	 & (schemas.#Named(name, owner, inner)) { input(making, inner, (name = type_name(name), owner = owner), note) }
+	 & (schemas.#Noted(inner, other)) { @if(schemas.is_small(shape), #Required(#Name("Int")), input(making, inner, place, text_or(other, note))) }
 	 & (other) { plain(making, other, place, note) }
 }
 
 // The arguments that hold an input: its members, or else a single one, 'value'.
-arguments_of = (making : #Making, shape : data.Shape, name : String) -> Array[#Argument] {
-	members = data.members(shape) |> options.default_value(arrays.of(("value", shape)))
-	found = arrays.map(members, (member : (String, data.Shape)) -> #Argument { argument(making, member, name) })
+arguments_of = (making : #Making, shape : schemas.Shape, name : String) -> Array[#Argument] {
+	members = schemas.members(shape) |> options.default_value(arrays.of(("value", shape)))
+	found = arrays.map(members, (member : (String, schemas.Shape)) -> #Argument { argument(making, member, name) })
 	distinct_names(name, arrays.map(found, (field : #Argument) -> String { field.name }))
 	found
 }
 
-argument = (making : #Making, member : (String, data.Shape), name : String) -> #Argument {
+argument = (making : #Making, member : (String, schemas.Shape), name : String) -> #Argument {
 	(own, shape) = member
 	type = input(making, shape, within(name, own), "")
-	default = arrays.find(data.notes(shape), (data.#Default(_)) -> Bool { #True() } & (_) -> Bool { #False() })
+	default = arrays.find(schemas.notes(shape), (schemas.#Default(_)) -> Bool { #True() } & (_) -> Bool { #False() })
 	#Argument(
 		name        = public_name(own),
 		member      = own,
 		description = note_of(shape),
-		type        = @if(data.omissible(shape), optional(type), type),
-		default     = default |> (#Some(data.#Default(value))) { #Some(value) } & (_) { #None() },
-		is_open     = not(is_required(type)) && not(data.omissible(shape)),
+		type        = @if(schemas.omissible(shape), optional(type), type),
+		default     = default |> (#Some(schemas.#Default(value))) { #Some(value) } & (_) { #None() },
+		is_open     = not(is_required(type)) && not(schemas.omissible(shape)),
 	)
 }
 

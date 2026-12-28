@@ -13,7 +13,7 @@ jose = { toolchain = true }
 A program signs claims that a schema describes, and whoever has the key reads them back:
 
 ```
-claims = @schema.of((user = schema.string))
+claims = @schemas.of((user = schemas.string))
 
 sign_in = (name : String, key : jose.#Key) <- (_ : #Clock) -> String {
 	jose.sign(key, claims, (user = name), time.hours(1), issuer = "https://example.com")
@@ -26,7 +26,7 @@ signed_in = (token : String, key : jose.#Key) <- (_ : #Clock, _ : #Fail[jose.#Re
 
 | Key | Signs | Verifies | Algorithms |
 |---|---|---|---|
-| `jose.secret(bytes)` | yes | yes | `HS256` (at least 32 bytes), `HS384`, `HS512` |
+| `jose.secret_key(bytes)` | yes | yes | `HS256` (at least 32 bytes), `HS384`, `HS512` |
 | `jose.signing_key(pem)` | yes | yes | RSA: `RS256`, or `PS256` and others if asked for; elliptic curves: `ES256`, `ES384`, `ES512` |
 | `jose.verifying_key(pem)` | no | yes | the same |
 | `jose.key_set(jwks)` | no | yes | the public keys that a provider of identities publishes |

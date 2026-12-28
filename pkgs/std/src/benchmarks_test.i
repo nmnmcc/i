@@ -10,7 +10,7 @@
 	std/concurrency/tasks,
 	(show) = std/core,
 	std/data/json,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	std/system/random,
 	std/testing,
@@ -42,8 +42,8 @@ arrays_of_numbers = () {
 
 maps_of_numbers = () {
 	pairs = arrays.map(random.shuffle(arrays.range(0, 1000)), (n) { (n, n) })
-	map = maps.of_array(pairs)
-	testing.benchmark("of_array 1,000", () { maps.of_array(pairs) })
+	map = maps.from_array(pairs)
+	testing.benchmark("from_array 1,000", () { maps.from_array(pairs) })
 	testing.benchmark("get of 1,000", () { maps.get(map, 700) })
 	testing.benchmark("insert into 1,000", () { maps.insert(map, 700, 1) })
 }
@@ -56,17 +56,17 @@ texts = () {
 }
 
 documents = () {
-	row = @schema.of((id = schema.int, name = schema.string, tags = schema.array(schema.string)))
+	row = @schemas.of((id = schemas.int, name = schemas.string, tags = schemas.array(schemas.string)))
 	rows = arrays.init(100, (n) { (id = n, name = "name " <> show(n), tags = arrays.of("a", "b")) })
-	text = schema.stringify(schema.array(row), rows)
+	text = schemas.stringify(schemas.array(row), rows)
 	testing.benchmark("read 100 rows of JSON", () { json.parse(text) })
-	testing.benchmark("read 100 rows with a schema", () { schema.parse(schema.array(row), text) })
-	testing.benchmark("write 100 rows with a schema", () { schema.stringify(schema.array(row), rows) })
+	testing.benchmark("read 100 rows with a schema", () { schemas.parse(schemas.array(row), text) })
+	testing.benchmark("write 100 rows with a schema", () { schemas.stringify(schemas.array(row), rows) })
 }
 
 many_tasks = () {
 	testing.benchmark("start a task and wait for it", () { tasks.replicate(1, () { 0 }) })
-	testing.benchmark("1,000 tasks", () { tasks.map(arrays.range(0, 1000), (n) { n }, limit = 1000) })
+	testing.benchmark("1,000 tasks", () { tasks.map(arrays.range(0, 1000), (n) { n }, concurrency = 1000) })
 	testing.benchmark("a queue of 1,000 between two tasks", () {
 		queue = queues.bounded[Int](100)
 		tasks.both(

@@ -5,7 +5,7 @@
 	std/collections/arrays,
 	(compare) = std/core,
 	std/data/json,
-	std/data/schema,
+	std/data/schemas,
 	(#None, #Some) = std/options,
 	std/system/time,
 	std/testing,
@@ -25,7 +25,7 @@
 	every_instant_has_a_text_and_a_calendar,
 )
 
-at = (text : String) -> time.#Instant { options.get(time.parse(text)) }
+at = (text : String) -> time.#Instant { options.or_panic(time.parse(text)) }
 
 an_instant_is_read = () {
 	testing.equal(time.parse("1970-01-02"), #Some(time.since_epoch(time.days(1))))
@@ -97,11 +97,11 @@ a_duration_is_described = () {
 }
 
 instants_are_json = () {
-	testing.equal(schema.stringify(time.schema, at("2026-12-24")), "\"2026-12-24T00:00:00Z\"")
-	testing.equal(schema.parse(time.schema, "\"2026-12-24\""), at("2026-12-24"))
-	schema.#Invalid(issues) = testing.raises(() { schema.decode(time.schema, "24/12/2026") })
-	testing.equal(schema.report(issues), "$: Expected a date and time, such as 2026-12-24T18:30:00Z.")
-	testing.equal(schema.encode(time.duration_schema, time.seconds(2)), json.parse("2000"))
+	testing.equal(schemas.stringify(time.schema, at("2026-12-24")), "\"2026-12-24T00:00:00Z\"")
+	testing.equal(schemas.parse(time.schema, "\"2026-12-24\""), at("2026-12-24"))
+	schemas.#Invalid(issues) = testing.raises(() { schemas.decode(time.schema, "24/12/2026") })
+	testing.equal(schemas.report(issues), "$: Expected a date and time, such as 2026-12-24T18:30:00Z.")
+	testing.equal(schemas.encode(time.duration_schema, time.seconds(2)), json.parse("2000"))
 }
 
 sleeping_takes_the_time_of_the_clock = () {

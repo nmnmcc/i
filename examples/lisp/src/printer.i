@@ -5,10 +5,10 @@
 (
 	(
 		#Arity,
-		#BadArguments,
-		#BadSyntax,
 		#Closure,
 		#Integer,
+		#InvalidArguments,
+		#InvalidSyntax,
 		#NotAProcedure,
 		#Null,
 		#Pair,
@@ -61,14 +61,14 @@ tail_to_string = (tail : Value, quoted : Bool) -> String {
 
 describe : (Error) -> String =
 	  (#Unbound(name)) { "unbound variable: " <> name }
-	& (#BadArguments(name, arguments)) {
+	& (#InvalidArguments(name, arguments)) {
 		written = arguments |> lists.map(write) |> lists.to_array |> strings.join(" ")
 
 		"bad arguments to " <> name <> ": " <> written
 	}
 	& (#NotAProcedure(value)) { "not a procedure: " <> write(value) }
-	& (#BadSyntax(what, form)) { "bad syntax in " <> what <> ": " <> write(form) }
-	& (#Arity(name, expected, given)) {
-		"wrong number of arguments to " <> name <> ": expected " <> show(expected) <> ", got " <> show(given)
+	& (#InvalidSyntax(what, form)) { "bad syntax in " <> what <> ": " <> write(form) }
+	& (#Arity(name, expected, count)) {
+		"wrong number of arguments to " <> name <> ": expected " <> show(expected) <> ", got " <> show(count)
 	}
 	& (#Unreadable(problem)) { "cannot read: " <> problem }

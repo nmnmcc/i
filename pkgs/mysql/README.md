@@ -15,7 +15,7 @@ mysql = { toolchain = true }
 
 main = () {
 	mysql.open("mysql://ada:secret@localhost/library", () {
-		print(show(sql.all(schema.string, "select title from book where year < ?", 1900)))
+		print(show(sql.all(schemas.string, "select title from book where year < ?", 1900)))
 	})
 }
 ```
@@ -36,7 +36,7 @@ programs of MySQL give them: `ssl-mode`, `ssl-ca`, `ssl-cert`, `ssl-key`, `tls-v
   statements, which the server would keep one by one.
 - **Texts.** Tables that `orm.create` makes compare texts by their characters, as the other databases do. `Emma` and
   `emma` are different. A text of at most 768 characters is a `varchar`, and any other is a `longtext`, which cannot
-  have an index. Give a column in a constraint a `schema.max_length`.
+  have an index. Give a column in a constraint a `schemas.max_length`.
 - **Isolation.** `#Snapshot` is `repeatable read`, in which a change sees rows that others have changed since, and does
   not fail.
 - **Any constraint counts.** MySQL looks at every unique constraint of a table, so `orm.insert_new` and `orm.upsert`
@@ -44,8 +44,8 @@ programs of MySQL give them: `ssl-mode`, `ssl-ca`, `ssl-cert`, `ssl-key`, `tls-v
 - **No `returning`.** MySQL cannot return the rows that a statement has changed. `orm.insert` still tells the key of the
   new row.
 - **Values.** Integers, booleans (as 0 or 1), floating-point numbers, texts, and binary data have the types that they
-  have in i. Times are texts of ISO 8601 in UTC, and a `decimal` is a text, which `decimal.schema` reads with every
-  digit. A value that is a `decimal.#Decimal` is sent as a number, and the column of the ORM for it is `decimal(65, 30)`.
+  have in i. Times are texts of ISO 8601 in UTC, and a `decimal` is a text, which `decimals.schema` reads with every
+  digit. A value that is a `decimals.#Decimal` is sent as a number, and the column of the ORM for it is `decimal(65, 30)`.
 - **Prepared statements.** A connection prepares a statement that it runs for the second time, up to 100 of them. Pass
   `prepared = #False()` to prepare none.
 

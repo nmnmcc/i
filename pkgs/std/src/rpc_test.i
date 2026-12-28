@@ -3,7 +3,7 @@
 
 (
 	std/collections/arrays,
-	std/data/schema,
+	std/data/schemas,
 	(#None, #Some) = std/options,
 	std/rpc,
 	std/rpc/protocols,
@@ -39,8 +39,8 @@ the_caller_is_read_from_the_headers = () {
 }
 
 a_handler_authenticates_as_the_description_says = () {
-	public = rpc.query("public", schema.nothing, schema.string)
-	private = rpc.query("private", schema.nothing, schema.string, authenticated = #True())
+	public = rpc.query("public", schemas.nothing, schemas.string)
+	private = rpc.query("private", schemas.nothing, schemas.string, authenticated = #True())
 	authenticate = () { "Ada" }
 	testing.equal(
 		testing.panics(() { rpc.handle(private, (_) { "" }) }),

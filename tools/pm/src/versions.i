@@ -61,13 +61,13 @@ group = (found : regex.#Match, index : Int) -> String { options.default_value(ar
 
 // -1, 0, or 1, as the first version comes before the second, is it, or comes after it. A release comes after its
 // pre-releases, whose parts are compared one by one: numbers as numbers, which come before words.
-order = (left : #Version, right : #Version) -> Int {
+order = (first : #Version, second : #Version) -> Int {
 	first_difference(arrays.of(
-		compare(left.major, right.major),
-		compare(left.minor, right.minor),
-		compare(left.patch, right.patch),
-		compare(options.default_value(left.revision, 0), options.default_value(right.revision, 0)),
-		compare_pre(left.pre, right.pre),
+		compare(first.major, second.major),
+		compare(first.minor, second.minor),
+		compare(first.patch, second.patch),
+		compare(options.default_value(first.revision, 0), options.default_value(second.revision, 0)),
+		compare_pre(first.pre, second.pre),
 	))
 }
 
@@ -75,23 +75,23 @@ first_difference = (orders : Array[Int]) -> Int {
 	arrays.find(orders, (found : Int) -> Bool { found != 0 }) |> (#None()) { 0 } & (#Some(found)) { found }
 }
 
-compare_pre = (left : Array[String], right : Array[String]) -> Int {
-	(arrays.is_empty(left), arrays.is_empty(right))
+compare_pre = (first : Array[String], second : Array[String]) -> Int {
+	(arrays.is_empty(first), arrays.is_empty(second))
 	|> ((#True(), #True())) { 0 }
 	 & ((#True(), #False())) { 1 }
 	 & ((#False(), #True())) { -1 }
 	 & (_) {
-		parts = arrays.map(arrays.zip(left, right), (pair : (String, String)) -> Int { compare_part(pair.0, pair.1) })
-		first_difference(arrays.append(parts, arrays.of(compare(arrays.length(left), arrays.length(right)))))
+		parts = arrays.map(arrays.zip(first, second), (pair : (String, String)) -> Int { compare_part(pair.0, pair.1) })
+		first_difference(arrays.append(parts, arrays.of(compare(arrays.length(first), arrays.length(second)))))
 	 }
 }
 
-compare_part = (left : String, right : String) -> Int {
-	(number(left), number(right))
-	|> ((#Some(a), #Some(b))) { compare(a, b) }
+compare_part = (first : String, second : String) -> Int {
+	(number(first), number(second))
+	|> ((#Some(x), #Some(y))) { compare(x, y) }
 	 & ((#Some(_), #None())) { -1 }
 	 & ((#None(), #Some(_))) { 1 }
-	 & (_) { compare(left, right) }
+	 & (_) { compare(first, second) }
 }
 
 number = (text : String) -> Option[Int] {
@@ -104,7 +104,7 @@ number = (text : String) -> Option[Int] {
 range = (text : String) -> Option[#Range] {
 	intervals = arrays.map(strings.split(text, "||"), (set : String) -> Option[#Interval] { interval_of(set) })
 	@if(
-		arrays.forall(intervals, (found : Option[#Interval]) -> Bool { options.is_some(found) }),
+		arrays.all(intervals, (found : Option[#Interval]) -> Bool { options.is_some(found) }),
 		#Some(#Range(intervals = arrays.flat_map(intervals, (found : Option[#Interval]) { options.to_array(found) }))),
 		#None(),
 	)
@@ -193,7 +193,7 @@ excluding = (found : #Version) -> Option[#Bound] { #Some(#Bound(version = found,
 bounds = (operator : String, p : #Partial) -> #Interval {
 	from = @if(options.is_none(p.major), #None(), including(floor(p)))
 	upto = (next : Option[#Version]) -> Option[#Bound] {
-		options.bind(next, (found : #Version) -> Option[#Bound] { excluding(found) })
+		options.flat_map(next, (found : #Version) -> Option[#Bound] { excluding(found) })
 	}
 	whole = options.is_some(p.patch)
 	taken = operator
@@ -250,42 +250,42 @@ after_tilde = (p : #Partial) -> Option[#Version] {
 }
 
 // What both intervals take.
-both = (left : #Interval, right : #Interval) -> #Interval {
+both = (first : #Interval, second : #Interval) -> #Interval {
 	#Interval(
-		lower       = tighter(left.lower, right.lower, 1),
-		upper       = tighter(left.upper, right.upper, -1),
-		prereleases = arrays.append(left.prereleases, right.prereleases),
+		lower       = tighter(first.lower, second.lower, 1),
+		upper       = tighter(first.upper, second.upper, -1),
+		prereleases = arrays.append(first.prereleases, second.prereleases),
 	)
 }
 
 // The higher of two lower bounds, or with 'sign' -1 the lower of two upper bounds.
-tighter = (left : Option[#Bound], right : Option[#Bound], sign : Int) -> Option[#Bound] {
-	(left, right)
-	|> ((#None(), _)) { right }
-	 & ((_, #None())) { left }
-	 & ((#Some(a), #Some(b))) {
-		found = sign * order(a.version, b.version)
-		@if(found > 0, left, @if(
+tighter = (first : Option[#Bound], second : Option[#Bound], sign : Int) -> Option[#Bound] {
+	(first, second)
+	|> ((#None(), _)) { second }
+	 & ((_, #None())) { first }
+	 & ((#Some(one), #Some(other))) {
+		found = sign * order(one.version, other.version)
+		@if(found > 0, first, @if(
 			found < 0,
-			right,
-			#Some(#Bound(version = a.version, inclusive = a.inclusive && b.inclusive)),
+			second,
+			#Some(#Bound(version = one.version, inclusive = one.inclusive && other.inclusive)),
 		))
 	 }
 }
 
 // Whether a range takes a version. A pre-release is taken only if the range names a pre-release of the same version.
-matches = (given : #Range, found : #Version) -> Bool {
-	arrays.exists(given.intervals, (interval : #Interval) -> Bool {
+matches = (range : #Range, version : #Version) -> Bool {
+	arrays.exists(range.intervals, (interval : #Interval) -> Bool {
 		after = interval.lower |> (#None()) { #True() } & (#Some(bound)) {
-			difference = order(found, bound.version)
+			difference = order(version, bound.version)
 			difference > 0 || bound.inclusive && difference == 0
 		}
 		before = interval.upper |> (#None()) { #True() } & (#Some(bound)) {
-			difference = order(found, bound.version)
+			difference = order(version, bound.version)
 			difference < 0 || bound.inclusive && difference == 0
 		}
-		named = arrays.is_empty(found.pre) || arrays.exists(interval.prereleases, (other : #Version) -> Bool {
-			other.major == found.major && other.minor == found.minor && other.patch == found.patch
+		named = arrays.is_empty(version.pre) || arrays.exists(interval.prereleases, (other : #Version) -> Bool {
+			other.major == version.major && other.minor == version.minor && other.patch == version.patch
 		})
 		after && before && named
 	})

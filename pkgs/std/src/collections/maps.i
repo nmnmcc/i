@@ -27,12 +27,12 @@
 	insert,
 	remove,
 	update,
-	of_array,
+	from_array,
 	to_array,
 	keys,
 	values,
 	fold,
-	map_values,
+	map,
 	filter,
 	union,
 	min,
@@ -47,10 +47,10 @@ using I.Runtime;
 // The labels of a set in ordinal order, and their values. A set of i keeps the values after those of its positions.
 public static string[] Labels(object set) => ((SetValue)set).Shape.Labels;
 
-public static ImmutableArray<T> LabeledValues<T>(object set)
+public static ImmutableArray<V> LabeledValues<V>(object set)
 {
     var value = (SetValue)set;
-    return [.. value.Fields.Skip(value.Shape.Positions).Cast<T>()];
+    return [.. value.Fields.Skip(value.Shape.Positions).Cast<V>()];
 }
 --- i
 
@@ -62,7 +62,7 @@ Tree = [K, V] #Leaf | #Branch[K, V]
 // A map whose keys are the labels of the arguments, such as 'maps.of(ada = 36, alan = 41)'. The labels of a set become the
 // keys of a map with 'maps.of(..set)'.
 of = [V](.. = entries : V) -> #Map[String, V] {
-	of_array(arrays.zip(labels(entries), labeled_values[V](entries)))
+	from_array(arrays.zip(labels(entries), labeled_values[V](entries)))
 }
 
 // A map without keys, as in 'ages : #Map[String, Int] = maps.empty()'.
@@ -103,7 +103,7 @@ update = [K, V, N](map : #Map[K, V], key : K & Data, change : (Option[V]) <- (..
 }
 
 // A map of the pairs. A later pair replaces an earlier one with the same key.
-of_array = [K, V](pairs : Array[(K & Data, V)]) -> #Map[K, V] {
+from_array = [K, V](pairs : Array[(K & Data, V)]) -> #Map[K, V] {
 	// Of equal keys the last is kept: the sort keeps their order.
 	sorted = arrays.sort_by(pairs, (pair : (K & Data, V)) -> Data { pair.0 })
 	count = arrays.length(sorted)
@@ -120,8 +120,8 @@ to_array = [K, V](map : #Map[K, V]) -> Array[(K & Data, V)] {
 	coroutines.collect((emit : ((K & Data, V)) -> ()) { walk(map.root, emit) })
 }
 
-// What 'show' writes for a map, such as 'maps.of_array(arrays.of(("a", 1), ("b", 2)))'.
-to_source = [K, V](map : #Map[K, V]) -> String { "maps.of_array(" <> show(to_array(map)) <> ")" }
+// What 'show' writes for a map, such as 'maps.from_array(arrays.of(("a", 1), ("b", 2)))'.
+to_source = [K, V](map : #Map[K, V]) -> String { "maps.from_array(" <> show(to_array(map)) <> ")" }
 
 // The keys in order.
 keys = [K, V](map : #Map[K, V]) -> Array[K & Data] {
@@ -139,7 +139,7 @@ fold = [K, V, S, N](map : #Map[K, V], state : S, step : (S, K & Data, V) <- (..N
 }
 
 // A map with the same keys, and the values that 'change' makes of the old ones.
-map_values = [K, V, W, N](map : #Map[K, V], change : (V) <- (..N) -> W) -> #Map[K, W] {
+map = [K, V, W, N](map : #Map[K, V], change : (V) <- (..N) -> W) -> #Map[K, W] {
 	#Map(root = map_tree(map.root, change))
 }
 
@@ -274,10 +274,10 @@ merge = [K, V](low : Tree[K, V], high : Tree[K, V]) -> Tree[K, V] {
 	(low, high)
 	|> ((#Leaf(), t : Tree[K, V])) { t }
 	 & ((t : #Branch[K, V], #Leaf())) { t }
-	 & ((a : #Branch[K, V], b : #Branch[K, V])) {
-		above(a, b)
-		|> (#True()) { join(a, a.left, merge(a.right, b)) }
-		 & (#False()) { join(b, merge(a, b.left), b.right) }
+	 & ((first : #Branch[K, V], second : #Branch[K, V])) {
+		above(first, second)
+		|> (#True()) { join(first, first.left, merge(first.right, second)) }
+		 & (#False()) { join(second, merge(first, second.left), second.right) }
 	 }
 }
 
@@ -285,17 +285,17 @@ unite = [K, V](first : Tree[K, V], second : Tree[K, V]) -> Tree[K, V] {
 	(first, second)
 	|> ((#Leaf(), t : Tree[K, V])) { t }
 	 & ((t : #Branch[K, V], #Leaf())) { t }
-	 & ((a : #Branch[K, V], b : #Branch[K, V])) {
-		above(a, b)
+	 & ((first : #Branch[K, V], second : #Branch[K, V])) {
+		above(first, second)
 		|> (#True()) {
-			(less, found, more) = split(second, a.key)
-			value = found |> (#Some(other)) { other } & (#None()) { a.value }
-			node : #Branch[K, V] = #Branch(key = a.key, value = value, priority = a.priority, size = 0, left = #Leaf(), right = #Leaf())
-			join(node, unite(a.left, less), unite(a.right, more))
+			(less, found, more) = split(second, first.key)
+			value = found |> (#Some(other)) { other } & (#None()) { first.value }
+			node : #Branch[K, V] = #Branch(key = first.key, value = value, priority = first.priority, size = 0, left = #Leaf(), right = #Leaf())
+			join(node, unite(first.left, less), unite(first.right, more))
 		}
 		 & (#False()) {
-			(less, _, more) = split(first, b.key)
-			join(b, unite(less, b.left), unite(more, b.right))
+			(less, _, more) = split(first, second.key)
+			join(second, unite(less, second.left), unite(more, second.right))
 		 }
 	 }
 }

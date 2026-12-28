@@ -37,7 +37,7 @@
 	Contents,
 	#NotFound(..),
 	#Denied(..),
-	#IoError(..),
+	#IoFailed(..),
 	#Stat(..),
 	Change,
 	#Created(..),
@@ -48,18 +48,18 @@
 )
 
 // There is no file or directory at the path.
-#NotFound = (String)
+#NotFound = (path = String)
 
 // The program may not access the path.
-#Denied = (String)
+#Denied = (path = String)
 
-// Another failure: the path and what went wrong.
-#IoError = (String, String)
+// Another failure: what went wrong at the path.
+#IoFailed = (path = String, message = String)
 
-FileError = #NotFound | #Denied | #IoError
+FileError = #NotFound | #Denied | #IoFailed
 
 // What is at a path: a file of this many bytes, or a directory, and when it was changed last.
-#Stat = (directory = Bool, size = Int, modified = time.#Instant)
+#Stat = (is_directory = Bool, size = Int, modified = time.#Instant)
 
 // What has happened to a file or a directory. One change can be reported more than once.
 #Created = (String)
@@ -95,7 +95,7 @@ public static ValueTask<Result<ValueTuple, FileError>> WriteBytes(string path, B
     await file.WriteAsync(data.Memory, Fiber.Cancellation);
 });
 
-public static async ValueTask<Result<ValueTuple, FileError>> ReadChunks(string path, Func<Bytes, ValueTask> consume)
+public static async ValueTask<Result<ValueTuple, FileError>> ReadChunks(string path, Func<Bytes, ValueTask> action)
 {
     FileStream file = null;
     var opened = await Attempt(path, () =>
@@ -112,14 +112,14 @@ public static async ValueTask<Result<ValueTuple, FileError>> ReadChunks(string p
             var count = 0;
             var read = await Attempt(path, async () => count = await file.ReadAsync(buffer, Fiber.Cancellation));
             if (read is Error<FileError> || count == 0) return read;
-            // Outside 'Attempt', so that what 'consume' does is not taken for a failure of this file.
-            await consume(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
+            // Outside 'Attempt', so that what 'action' does is not taken for a failure of this file.
+            await action(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
         }
     }
 }
 
 // The lines of a file, without their line breaks, '\n' or '\r\n', and without the mark that can start a file.
-public static async ValueTask<Result<ValueTuple, FileError>> ReadLines(string path, Func<string, ValueTask> consume)
+public static async ValueTask<Result<ValueTuple, FileError>> ReadLines(string path, Func<string, ValueTask> action)
 {
     StreamReader reader = null;
     var opened = await Attempt(path, () =>
@@ -144,13 +144,13 @@ public static async ValueTask<Result<ValueTuple, FileError>> ReadLines(string pa
             for (int at; (at = Array.IndexOf(buffer, '\n', start, count - start)) >= 0; start = at + 1)
             {
                 line.Append(buffer, start, at - start);
-                // Outside 'Attempt', so that what 'consume' does is not taken for a failure of this file.
-                await consume(Line(line));
+                // Outside 'Attempt', so that what 'action' does is not taken for a failure of this file.
+                await action(Line(line));
                 if (Scheduler.Preempting && Scheduler.Preempt()) await Turn.Next;
             }
             line.Append(buffer, start, count - start);
         }
-        if (line.Length > 0) await consume(Line(line));
+        if (line.Length > 0) await action(Line(line));
         return new Ok<ValueTuple>(default);
     }
 }
@@ -254,7 +254,7 @@ public static Result<string[], FileError> ReadDirectory(string path)
     try
     {
         // Systems name the failure differently if the path is that of a file.
-        if (File.Exists(path)) return new Error<FileError>(new IoError(path, $"'{path}' is not a directory."));
+        if (File.Exists(path)) return new Error<FileError>(new IoFailed(path, $"'{path}' is not a directory."));
         return new Ok<string[]>(Directory.EnumerateFileSystemEntries(path)
             .Select(entry => Path.GetFileName(entry)).OrderBy(name => name, StringComparer.Ordinal).ToArray());
     }
@@ -287,9 +287,9 @@ private static FileSystemInfo Followed(string path)
 // The copy goes to a file beside 'to', which takes its place when it is whole.
 public static async ValueTask<Result<ValueTuple, FileError>> CopyFile(string from, string to)
 {
-    if (Directory.Exists(from)) return new Error<FileError>(new IoError(from, $"'{from}' is a directory."));
+    if (Directory.Exists(from)) return new Error<FileError>(new IoFailed(from, $"'{from}' is a directory."));
     if (!File.Exists(from)) return new Error<FileError>(new NotFound(from));
-    if (Directory.Exists(to)) return new Error<FileError>(new IoError(to, $"'{to}' is a directory."));
+    if (Directory.Exists(to)) return new Error<FileError>(new IoFailed(to, $"'{to}' is a directory."));
     var temporary = to + "." + Path.GetRandomFileName() + ".part";
     try
     {
@@ -442,7 +442,7 @@ private sealed class Watching : IDisposable
 }
 
 private static ValueTask<Result<ValueTuple, FileError>> Refused(string path, string message) =>
-    ValueTask.FromResult<Result<ValueTuple, FileError>>(new Error<FileError>(new IoError(path, message)));
+    ValueTask.FromResult<Result<ValueTuple, FileError>>(new Error<FileError>(new IoFailed(path, message)));
 
 private static async ValueTask<Result<ValueTuple, FileError>> Attempt(string path, Func<Task> operation)
 {
@@ -464,9 +464,9 @@ private static bool IsFailure(string path, Exception exception, out FileError er
     {
         FileNotFoundException or DirectoryNotFoundException => new NotFound(path),
         // Reading or writing a directory as a file is denied, which does not say what is wrong.
-        UnauthorizedAccessException when Directory.Exists(path) => new IoError(path, $"'{path}' is a directory."),
+        UnauthorizedAccessException when Directory.Exists(path) => new IoFailed(path, $"'{path}' is a directory."),
         UnauthorizedAccessException => new Denied(path),
-        _ => new IoError(path, exception.Message),
+        _ => new IoFailed(path, exception.Message),
     };
     return exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException;
 }
@@ -537,7 +537,7 @@ live = () <- (foreign : #Foreign) -> #Files {
 	#Files(
 		read        = (path : String) -> String { as_text(or_raise(read_bytes(path))) <- (foreign) },
 		read_bytes  = (path : String) -> Bytes { or_raise(read_bytes(path)) <- (foreign) },
-		read_chunks = [N](path : String, consume : (Bytes) <- (..N) -> ()) { or_raise(read_chunks(path, consume)) <- (foreign) },
+		read_chunks = [N](path : String, action : (Bytes) <- (..N) -> ()) { or_raise(read_chunks(path, action)) <- (foreign) },
 		write       = (path : String, text : String) { or_raise(write_bytes(path, encoding.to_utf8(text))) <- (foreign) },
 		write_bytes = (path : String, data : Bytes) { or_raise(write_bytes(path, data)) <- (foreign) },
 		write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) <- (fail : #Fail[FileError]) {
@@ -548,12 +548,12 @@ live = () <- (foreign : #Foreign) -> #Files {
 		exists           = (path : String) -> Bool { is_file(path) <- (foreign) },
 		list             = (path : String) -> Array[String] { or_raise(read_directory(path)) <- (foreign) },
 		create_directory = (path : String) { or_raise(make_directory(path)) <- (foreign) },
-		read_lines       = [N](path : String, consume : (String) <- (..N) -> ()) { or_raise(read_lines(path, consume)) <- (foreign) },
+		read_lines       = [N](path : String, action : (String) <- (..N) -> ()) { or_raise(read_lines(path, action)) <- (foreign) },
 		copy             = (from : String, to : String) { or_raise(copy_file(from, to)) <- (foreign) },
 		rename           = (from : String, to : String) { or_raise(move(from, to)) <- (foreign) },
 		stat = (path : String) -> #Stat {
-			(directory, size, modified) = or_raise(status(path)) <- (foreign)
-			#Stat(directory = directory, size = size, modified = time.#Instant(milliseconds = modified))
+			(is_directory, size, modified) = or_raise(status(path)) <- (foreign)
+			#Stat(is_directory = is_directory, size = size, modified = time.#Instant(milliseconds = modified))
 		},
 		delete_all = (path : String) { or_raise(remove_all(path)) <- (foreign) },
 		temporary_directory = (prefix : String = "i-") <- (_ : #Scope) -> String {
@@ -604,7 +604,7 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			found(path)
 			|> (held : Contents) { held }
 			 & (#Directory()) { fail.raise(directory_at(path)) }
-			 & (#Nothing()) { fail.raise(#NotFound(path)) }
+			 & (#Nothing()) { fail.raise(#NotFound(path = path)) }
 		}
 		edit = (next : (Entries) -> Entries) {
 			_ = update((state : State) -> State { (..state, entries = next(state.entries)) })
@@ -629,7 +629,7 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			(found(path), found(paths.directory(key)))
 			|> ((#Directory(), _)) { fail.raise(directory_at(path)) }
 			 & ((_, #Directory())) { edit((entries : Entries) -> Entries { next(entries, key) }) }
-			 & (_) { fail.raise(#NotFound(path)) }
+			 & (_) { fail.raise(#NotFound(path = path)) }
 		}
 		put = (path : String, held : Contents) {
 			existed = is_file(path)
@@ -641,9 +641,9 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			read_bytes  = (path : String) -> Bytes { as_bytes(contents(path)) },
 			write       = put,
 			write_bytes = put,
-			read_chunks = [N](path : String, consume : (Bytes) <- (..N) -> ()) {
+			read_chunks = [N](path : String, action : (Bytes) <- (..N) -> ()) {
 				data = as_bytes(contents(path))
-				@if(binary.is_empty(data), (), consume(data))
+				@if(binary.is_empty(data), (), action(data))
 			},
 			write_chunks = [N](path : String, produce : ((Bytes) -> ()) <- (..N) -> ()) {
 				// Before anything is produced, as with a real file.
@@ -660,24 +660,24 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			list = (path : String) <- (fail : #Fail[FileError]) -> Array[String] {
 				found(path)
 				|> (#Directory()) { names_in(get().entries, paths.normalize(path)) }
-				 & (#Nothing()) { fail.raise(#NotFound(path)) }
-				 & (_ : Contents) { fail.raise(#IoError(path, "'" <> path <> "' is not a directory.")) }
+				 & (#Nothing()) { fail.raise(#NotFound(path = path)) }
+				 & (_ : Contents) { fail.raise(#IoFailed(path = path, message = "'" <> path <> "' is not a directory.")) }
 			},
 			create_directory = (path : String) <- (fail : #Fail[FileError]) -> () {
 				key = paths.normalize(path)
-				@if(under_file(get().entries, key), fail.raise(#IoError(path, "A file is in the way.")), ())
+				@if(under_file(get().entries, key), fail.raise(#IoFailed(path = path, message = "A file is in the way.")), ())
 				existed = not(is_nothing(path))
 				edit((entries : Entries) -> Entries { with_directory(entries, key) })
 				@if(existed, (), report(path, created))
 			},
-			read_lines = [N](path : String, consume : (String) <- (..N) -> ()) {
-				arrays.each(lines_of(as_text(contents(path))), consume)
+			read_lines = [N](path : String, action : (String) <- (..N) -> ()) {
+				arrays.each(lines_of(as_text(contents(path))), action)
 			},
 			copy = (from : String, to : String) { put(to, contents(from)) },
 			rename = (from : String, to : String) <- (fail : #Fail[FileError]) -> () {
 				(old, new) = (paths.normalize(from), paths.normalize(to))
 				found(from)
-				|> (#Nothing()) { fail.raise(#NotFound(from)) }
+				|> (#Nothing()) { fail.raise(#NotFound(path = from)) }
 				 & (held : Contents) {
 					@if(old == new, (), {
 						put(to, held)
@@ -686,9 +686,9 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 					})
 				 }
 				 & (#Directory()) {
-					@if(is_nothing(to), (), fail.raise(#IoError(to, "'" <> to <> "' exists.")))
-					@if(is_within(new, old), fail.raise(#IoError(from, "A directory cannot move into itself.")), ())
-					found(paths.directory(new)) |> (#Directory()) { () } & (_) { fail.raise(#NotFound(to)) }
+					@if(is_nothing(to), (), fail.raise(#IoFailed(path = to, message = "'" <> to <> "' exists.")))
+					@if(is_within(new, old), fail.raise(#IoFailed(path = from, message = "A directory cannot move into itself.")), ())
+					found(paths.directory(new)) |> (#Directory()) { () } & (_) { fail.raise(#NotFound(path = to)) }
 					edit((entries : Entries) -> Entries { moved(entries, old, new) })
 					report(from, removed)
 					report(to, created)
@@ -697,16 +697,16 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 			stat = (path : String) <- (fail : #Fail[FileError]) -> #Stat {
 				modified = time.#Instant(milliseconds = maps.get_or(get().times, paths.normalize(path), 0))
 				found(path)
-				|> (held : Contents) { #Stat(directory = #False(), size = binary.length(as_bytes(held)), modified = modified) }
-				 & (#Directory()) { #Stat(directory = #True(), size = 0, modified = modified) }
-				 & (#Nothing()) { fail.raise(#NotFound(path)) }
+				|> (held : Contents) { #Stat(is_directory = #False(), size = binary.length(as_bytes(held)), modified = modified) }
+				 & (#Directory()) { #Stat(is_directory = #True(), size = 0, modified = modified) }
+				 & (#Nothing()) { fail.raise(#NotFound(path = path)) }
 			},
 			delete_all = (path : String) <- (fail : #Fail[FileError]) -> () {
 				key = paths.normalize(path)
-				above = arrays.forall(paths.segments(key), (part : String) { part == "." || part == ".." })
+				above = arrays.all(paths.segments(key), (part : String) { part == "." || part == ".." })
 				@if(
 					above,
-					fail.raise(#IoError(path, "'" <> path <> "' is not removed: it is a root, or the current directory, or one above it.")),
+					fail.raise(#IoFailed(path = path, message = "'" <> path <> "' is not removed: it is a root, or the current directory, or one above it.")),
 					(),
 				)
 				existed = not(is_nothing(path))
@@ -714,7 +714,7 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 				@if(existed, report(path, removed), ())
 			},
 			temporary_directory = (prefix : String = "i-") <- (_ : #Scope, fail : #Fail[FileError]) -> String {
-				@if(strings.contains(prefix, "/"), fail.raise(#IoError(prefix, "The prefix of a name cannot contain '/'.")), ())
+				@if(strings.contains(prefix, "/"), fail.raise(#IoFailed(path = prefix, message = "The prefix of a name cannot contain '/'.")), ())
 				count = update((state : State) -> State { (..state, count = state.count + 1) }).count
 				path = "/tmp/" <> prefix <> show(count)
 				edit((entries : Entries) -> Entries { with_directory(entries, path) })
@@ -724,7 +724,7 @@ memory = [A, N](initial : Array[(String, Contents)], body : () <- (..N, #Files) 
 				path
 			},
 			watch = (path : String) <- (_ : #Scope, fail : #Fail[FileError]) -> queues.#Queue[Change] {
-				@if(is_nothing(path), fail.raise(#NotFound(path)), ())
+				@if(is_nothing(path), fail.raise(#NotFound(path = path)), ())
 				changes = queues.unbounded[Change]()
 				id = update((state : State) -> State {
 					watcher = (path = path, key = paths.normalize(path), changes = changes)
@@ -795,10 +795,10 @@ lines_of = (text : String) -> Array[String] {
 Entries = #Map[String, Contents | #Directory]
 
 // The failure of what is done with a file at the path of a directory, with the words of the system for it.
-directory_at = (path : String) -> FileError { #IoError(path, "'" <> path <> "' is a directory.") }
+directory_at = (path : String) -> FileError { #IoFailed(path = path, message = "'" <> path <> "' is a directory.") }
 
 entry = (entries : Entries, path : String) -> Contents | #Directory | #Nothing {
-	always = arrays.forall(paths.segments(path), (part : String) { part == "." || part == ".." || strings.ends_with(part, ":") })
+	always = arrays.all(paths.segments(path), (part : String) { part == "." || part == ".." || strings.ends_with(part, ":") })
 	always |> (#True()) { #Directory() } & (#False()) {
 		maps.get(entries, path) |> (#Some(found)) { found } & (#None()) { #Nothing() }
 	}

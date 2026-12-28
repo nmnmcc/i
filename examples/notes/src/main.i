@@ -44,7 +44,7 @@ demonstrate = () {
 		arrays.each(lines, (line : String) { print("  " <> line) })
 	}
 	served = (body : (String) <- (#Http, #Fail[http.HttpError | RpcError]) -> Array[String]) -> Array[String] {
-		in_memory(() { server.serve(application(), (address : String) { http.online(() { body(address) }) }) })
+		in_memory(() { server.serve(application(), (address : String) { http.live(() { body(address) }) }) })
 	}
 	show_visit("in one program", in_memory(() { visit() <- (rpc.local(handlers())) }))
 	show_visit("HTTP", served((address) { visit() <- (api.client(address, endpoints)) }))
@@ -65,7 +65,7 @@ main = () <- (process : #Process) {
 	arguments = process.arguments()
 	arrays.get(arguments, 0)
 	|> (#Some("serve")) {
-		port = arrays.get(arguments, 1) |> options.bind(strings.parse_int) |> options.default_value(8080)
+		port = arrays.get(arguments, 1) |> options.flat_map(strings.parse_int) |> options.default_value(8080)
 		in_memory(() { server.listen(application(), port) })
 	}
 	 & (#Some("stdio")) { in_memory(() { json_rpc.stdio(json_rpc.described("Notes", "1.0", handlers())) }) }

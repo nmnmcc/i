@@ -170,10 +170,10 @@ main = () {
 == 6.4 ok A params array can be one that cannot change
 --- csharp pure
 using System.Collections.Immutable;
-public static ImmutableArray<T> All<T>(params ImmutableArray<T> items) => items;
+public static ImmutableArray<A> All<A>(params ImmutableArray<A> items) => items;
 public static string Joined(string separator, params ImmutableArray<string> parts) => string.Join(separator, parts);
 --- i
-//: all : [T](..T) -> Array[T]
+//: all : [A](..A) -> Array[A]
 //: joined : (separator : String, ..String) -> String
 main = () {
 	{ all(1, 2) == arrays.of(1, 2) } && { joined("-", "a", "b") == "a-b" }
@@ -452,7 +452,7 @@ area = (#Circle(radius = r)) { 3.0 * r * r } & (#Square(side = s)) { s * s }
 == 3.14 ok The library needs no import
 main = () {
 	total = arrays.fold(arrays.of(1, 2), 0, (sum : Int, n : Int) { sum + n })
-	#Some(total) == maps.get(maps.of_array(arrays.of(("t", 3))), "t") |> (#True()) { () } & (#False()) { panic("library") }
+	#Some(total) == maps.get(maps.from_array(arrays.of(("t", 3))), "t") |> (#True()) { () } & (#False()) { panic("library") }
 }
 == 3.14 ok A definition hides a name of the library
 print = (n : Int) { n + 1 }
@@ -461,16 +461,16 @@ x = arrays
 //: x : (Int)
 == 3.14 ok A value hides the functions of a module, and not its types
 found = (path : String) <- (files : #Files) {
-	catch(() { files.read(path) }) |> (#Error(files.#NotFound(_))) { files.#NotFound("no " <> path) } & (_) { files.#NotFound("") }
+	catch(() { files.read(path) }) |> (#Error(files.#NotFound(..))) { files.#NotFound(path = "no " <> path) } & (_) { files.#NotFound(path = "") }
 }
-main = () { found("missing") == files.#NotFound("no missing") |> (#True()) { () } & (#False()) { panic("hidden") } }
+main = () { found("missing") == files.#NotFound(path = "no missing") |> (#True()) { () } & (#False()) { panic("hidden") } }
 == 3.14 err=4.13 A function of a module is not a key of the value that hides it
 main = () <- (clock : #Clock) { _ = clock.elapsed(() { clock.sleep(1) }); () }
 == 3.14 ok A program that is one file imports the library
 (
 	table = std/collections/maps,
 )
-x = table.size(table.of_array(arrays.of((1, 2))))
+x = table.size(table.from_array(arrays.of((1, 2))))
 //: x : Int
 == 3.14 err An imported name is never used
 //module app/main
@@ -1466,7 +1466,7 @@ main = () <- (foreign : #Foreign) {
 }
 == 5.1 err Only the host makes the permission to call any foreign function
 main = () { print(show(#Foreign())) }
-== 5.1 stop=#NotFound("missing") A failure that nothing handles ends the program
+== 5.1 stop=#NotFound(path = "missing") A failure that nothing handles ends the program
 main = () <- (files : #Files) { print(files.read("missing")) }
 == 5.1 err=3.14 A function of a service is not one of its module
 main = () { _ = clock.now(); () }
@@ -1667,7 +1667,7 @@ main = () {
 == 5.6 ok The time of a virtual clock passes when every task waits
 main = () {
 	clock.virtual(0, () <- (clock : #Clock) {
-		_ = tasks.map(arrays.range(0, 100), (n : Int) { clock.sleep(n * 3600000) }, limit = 100)
+		_ = tasks.map(arrays.range(0, 100), (n : Int) { clock.sleep(n * 3600000) }, concurrency = 100)
 		clock.now() == 356400000 |> (#True()) { () } & (#False()) { panic(show(clock.now())) }
 	})
 }
@@ -1795,7 +1795,7 @@ to_source = (heat : #Celsius) -> String { "temperatures.celsius(" <> show(heat.d
 #Pair = (Int, Int)
 to_source = [A](box : #Box[A]) -> String { "box " <> show(box.value) } & (_ : #Pair) -> String { "pair" }
 main = () {
-	show((#Box(value = maps.of_array(arrays.of((1, "a")))), #Pair(1, 2))) == "(box maps.of_array(arrays.of((1, \"a\"))), pair)"
+	show((#Box(value = maps.from_array(arrays.of((1, "a")))), #Pair(1, 2))) == "(box maps.from_array(arrays.of((1, \"a\"))), pair)"
 		|> (#True()) { () } & (#False()) { panic("source") }
 }
 == 5.8 ok The name is free in an inner scope
@@ -1839,11 +1839,11 @@ main = () {
 == 6.2 ok An array of i does not change when .NET changes what it receives
 --- csharp pure
 using System.Collections.Immutable;
-public static T[] Reversed<T>(T[] items) { System.Array.Reverse(items); return items; }
+public static A[] Reversed<A>(A[] items) { System.Array.Reverse(items); return items; }
 public static long[] Raised(long[] items) { items[0]++; return items; }
 public static string Shouted(string[] items) { items[0] = items[0].ToUpperInvariant(); return string.Join(" ", items); }
 private static object[] kept;
-public static T[] Kept<T>(T item) { kept = new object[] { item }; return (T[])(object)kept; }
+public static A[] Kept<A>(A item) { kept = new object[] { item }; return (A[])(object)kept; }
 public static bool Forgotten() { kept[0] = "changed"; return true; }
 --- i
 expect = (#True()) { () } & (#False()) { panic("wrong") }
@@ -1861,16 +1861,16 @@ main = () {
 --- csharp pure
 using System.Collections.Immutable;
 using System.Runtime.InteropServices;
-public static ImmutableArray<T> Same<T>(ImmutableArray<T> items) => items;
-public static bool Shares<T>(ImmutableArray<T> first, ImmutableArray<T> second) =>
+public static ImmutableArray<A> Same<A>(ImmutableArray<A> items) => items;
+public static bool Shares<A>(ImmutableArray<A> first, ImmutableArray<A> second) =>
     ImmutableCollectionsMarshal.AsArray(first) == ImmutableCollectionsMarshal.AsArray(second);
 public static bool SharesValues(ImmutableArray<object> first, ImmutableArray<object> second) => first == second;
-public static ImmutableArray<T> With<T>(ImmutableArray<T> items, long index, T item) => items.SetItem((int)index, item);
+public static ImmutableArray<A> With<A>(ImmutableArray<A> items, long index, A item) => items.SetItem((int)index, item);
 public static ImmutableArray<long> Doubled(ImmutableArray<long> items) => [.. System.Linq.Enumerable.Select(items, n => n * 2)];
 --- i
 expect = (#True()) { () } & (#False()) { panic("wrong") }
 numbers = arrays.of(1, 2, 3)
-//: same : [T](items : Array[T]) -> Array[T]
+//: same : [A](items : Array[A]) -> Array[A]
 //: doubled : (items : Array[Int]) -> Array[Int]
 main = () {
 	expect(shares(numbers, same(numbers)) && shares_values(numbers, numbers))
@@ -1906,7 +1906,7 @@ main = () {
 == 6.2 err=6.4 A region cannot change an array that it shares
 --- csharp
 using System.Collections.Immutable;
-public static ImmutableArray<T> First<T>(ImmutableArray<T> items, T item) { items[0] = item; return items; }
+public static ImmutableArray<A> First<A>(ImmutableArray<A> items, A item) { items[0] = item; return items; }
 == 6.2 err A .NET type without an i equivalent
 --- csharp
 public static int Size(string s) => s.Length;
@@ -1991,7 +1991,7 @@ using System;
 using System.Collections.Immutable;
 using System.Linq;
 public static (long, string) Pair(long n) => (n, $"{n}");
-public static (T, T) Twice<T>(T item) => (item, item);
+public static (A, A) Twice<A>(A item) => (item, item);
 public static (long, long) Swap((long A, long B) pair) => (pair.B, pair.A);
 public static ImmutableArray<(string, long)> Lengths(ImmutableArray<string> items) => [.. items.Select(item => (item, (long)item.Length))];
 public static string Text() { var (a, b) = I.Halves(5); return $"{a} {b}"; }
@@ -2052,10 +2052,10 @@ Word = Int | String | Bool | Array[Word]
 --- csharp pure
 using System.Collections.Immutable;
 using System.Linq;
-public static Option<T> First<T>(ImmutableArray<T> items) => items.IsEmpty ? new None() : new Some<T>(items[0]);
+public static Option<A> First<A>(ImmutableArray<A> items) => items.IsEmpty ? new None() : new Some<A>(items[0]);
 public static long Sum(Tree<long> tree) => tree switch { Leaf => 0, Node<long>(var l, var v, var r) => Sum(l) + v + Sum(r) };
-public static Tree<T> Mirror<T>(Tree<T> tree) =>
-    tree switch { Leaf leaf => leaf, Node<T>(var l, var v, var r) => new Node<T>(Mirror(r), v, Mirror(l)) };
+public static Tree<A> Mirror<A>(Tree<A> tree) =>
+    tree switch { Leaf leaf => leaf, Node<A>(var l, var v, var r) => new Node<A>(Mirror(r), v, Mirror(l)) };
 public static string Spell(Word word) => word switch
 {
     long n => $"{n}",
@@ -2254,7 +2254,7 @@ type Shape = Circle of radius: float | Square of side: float
 let grow shape = match shape with Circle r -> Circle(r + 1.0) | Square s -> Square(s + 1.0)
 let half n = I.halve n |> Option.map (fun n -> n + 100L)
 let verified text = match I.parsed text with Ok n -> Ok(n + 1L) | Error e -> Error(e + "!")
-let first (items: 'T[]) = Array.tryHead items
+let first (items: 'A[]) = Array.tryHead items
 let later (n: int64) = task { return if n > 0L then Some [| n |] else None }
 let mail (person: Person) = match person.Email with Some mail -> mail | None -> "none"
 let without (person: Person) = Person(person.Name, None)
@@ -2383,21 +2383,21 @@ x = one()
 public static long One() => 1;
 == 6.4 ok A region exports generic functions
 --- csharp
-public static T Choose<T>(bool first, T a, T b) => first ? a : b;
-public static T Last<T>(T[] items) => items[items.Length - 1];
+public static A Choose<A>(bool takes_first, A first, A second) => takes_first ? first : second;
+public static A Last<A>(A[] items) => items[items.Length - 1];
 --- i
 main = () {
 	(choose(#False(), "a", "b"), last(arrays.of(1, 2))) == ("b", 2) |> (#True()) { () } & (#False()) { panic("generic") }
 }
 == 6.4 ok An F# region exports a generic function
 --- fsharp
-let second (items: 'a[]) = items[1]
+let second (items: 'A[]) = items[1]
 --- i
 main = () { second(arrays.of("a", "b")) == "b" |> (#True()) { () } & (#False()) { panic("generic") } }
 == 6.4 ok A function that a region receives keeps its services
 --- csharp
 using System;
-public static R[] Twice<T, R>(T item, Func<T, R> change) => new[] { change(item), change(item) };
+public static R[] Twice<A, R>(A item, Func<A, R> change) => new[] { change(item), change(item) };
 --- i
 add = (n : Int) <- (clock : #Timer) { twice(n, (x : Int) { x + clock.now() }) }
 later = (n : Int) <- (_ : #Timer) { twice(n, now) }
@@ -2408,7 +2408,7 @@ main = () {
 }
 == 6.4 err A type parameter of an exported function has no constraint
 --- csharp
-public static T Make<T>() where T : new() => new T();
+public static A Make<A>() where A : new() => new A();
 == 6.4 ok A region calls generic functions, functions with needs, and higher-order functions
 #Point = (x = Int, y = Int)
 first = [A](a : A, _b : A) { a }
@@ -2838,7 +2838,7 @@ main = () { print(method(#Request(method = "GET"))) }
 public static byte[] Reverse(byte[] data) { System.Array.Reverse(data); return data; }
 public static long Count(I.Runtime.Bytes data) => data.Length;
 --- i
-x : Bytes = reverse(bytes.of_array(arrays.of(1, 2, 255)))
+x : Bytes = reverse(bytes.from_array(arrays.of(1, 2, 255)))
 main = () { count(x) == 3 |> (#True()) { () } & (#False()) { panic("wrong count") } }
 == 6.2 err A single byte has no i equivalent
 --- csharp

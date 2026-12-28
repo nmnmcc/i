@@ -15,9 +15,9 @@
 (
 	Covered,
 	covered,
-	as_text,
-	as_json,
-	as_lcov,
+	to_text,
+	to_json,
+	to_lcov,
 )
 
 --- csharp
@@ -39,7 +39,7 @@ covered = () -> Array[Covered] {
 // The lines with a statement that has not run, such as '31-33, 47'. No statement of a range has run.
 ranges = (one : Covered) -> String {
 	lines = arrays.sort(arrays.distinct(arrays.concat(arrays.of(one.reached, one.missed))))
-	missed = sets.of_array(one.missed)
+	missed = sets.from_array(one.missed)
 	// Whether the line at an index has been missed. There are no lines before the first and after the last.
 	is_missed = (index : Int) -> Bool {
 		0 <= index && index < arrays.length(lines) && sets.contains(missed, arrays.at(lines, index))
@@ -56,7 +56,7 @@ ranges = (one : Covered) -> String {
 }
 
 // The files with a statement that has not run, and how many statements have.
-as_text = (files : Array[Covered]) -> String {
+to_text = (files : Array[Covered]) -> String {
 	reached = arrays.sum(arrays.map(files, (one) { arrays.length(one.reached) }))
 	missed = arrays.sum(arrays.map(files, (one) { arrays.length(one.missed) }))
 	places = files
@@ -72,7 +72,7 @@ as_text = (files : Array[Covered]) -> String {
 }
 
 // A line of JSON for each file.
-as_json = (files : Array[Covered]) -> String {
+to_json = (files : Array[Covered]) -> String {
 	files
 	|> arrays.map((one) {
 		json.stringify(json.object(
@@ -86,10 +86,10 @@ as_json = (files : Array[Covered]) -> String {
 }
 
 // The format of LCOV, which editors and services read. A line has run if each of its statements has.
-as_lcov = (files : Array[Covered]) -> String {
+to_lcov = (files : Array[Covered]) -> String {
 	files
 	|> arrays.map((one) {
-		missed = sets.of_array(one.missed)
+		missed = sets.from_array(one.missed)
 		lines = arrays.sort(arrays.distinct(arrays.concat(arrays.of(one.reached, one.missed))))
 		runs = (line : Int) -> Int { @if(sets.contains(missed, line), 0, 1) }
 		"SF:" <> one.file <> "\n"

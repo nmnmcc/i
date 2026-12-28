@@ -45,7 +45,7 @@ public static string Home() => System.Environment.GetFolderPath(System.Environme
 
 --- i
 // Chooses the versions, records them in the lock, and keeps their files in the cache.
-lock = (given : String) <- (
+lock = (path : String) <- (
 	runner  : #Commands,
 	disk    : #Files,
 	numbers : #Random,
@@ -54,7 +54,7 @@ lock = (given : String) <- (
 	foreign : #Foreign,
 	_       : #Fail[#Refused],
 ) -> () {
-	directory = directory_of(given)
+	directory = directory_of(path)
 	previous = read_lock(paths.join(directory, "i.lock")) <- (disk)
 	repositories.live(cache() <- (host), previous, () {
 		relock(directory, previous, previous) <- (disk, screen)
@@ -94,7 +94,7 @@ record = (file : String, entries : Array[locks.#Locked]) <- (disk : #Files) -> (
 }
 
 // Fetches what the lock records, and checks it against its hashes.
-fetch = (given : String) <- (
+fetch = (path : String) <- (
 	runner  : #Commands,
 	disk    : #Files,
 	numbers : #Random,
@@ -103,7 +103,7 @@ fetch = (given : String) <- (
 	foreign : #Foreign,
 	_       : #Fail[#Refused],
 ) -> () {
-	directory = directory_of(given)
+	directory = directory_of(path)
 	asked = project(directory) <- (disk)
 	file = paths.join(directory, "i.lock")
 	@if(
@@ -115,7 +115,7 @@ fetch = (given : String) <- (
 	repositories.live(cache() <- (host), entries, () <- (source : #Repositories) {
 		arrays.each(entries, (entry : locks.#Locked) {
 			source.package(entry.url, entry.directory, entry.commit)
-			|> (#Unusable(reason = reason)) { refusals.refuse(reason) }
+			|> (#Unusable(message = message)) { refusals.refuse(message) }
 			 & (package : #Package) {
 				@if(
 					package.name == entry.name,
@@ -155,11 +155,11 @@ read_lock = (file : String) <- (disk : #Files, _ : #Fail[#Refused]) -> Array[loc
 }
 
 // The directory of the project that a command names: a directory, or its 'i.toml'.
-directory_of = (given : String) -> String {
-	@if(paths.name(given) == "i.toml", {
-		above = paths.directory(given)
+directory_of = (path : String) -> String {
+	@if(paths.name(path) == "i.toml", {
+		above = paths.directory(path)
 		@if(above == "", ".", above)
-	}, given)
+	}, path)
 }
 
 // What the program in 'directory' asks of repositories.

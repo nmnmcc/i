@@ -3,7 +3,7 @@
 
 (
 	std/collections/arrays,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	std/system/paths,
 	std/testing,
@@ -56,8 +56,8 @@ a_backslash_is_what_the_platform_says = () {
 }
 
 a_path_is_put_together_again = () {
-	names = schema.string |> schema.pattern("^[a-z.]{1,3}$")
-	testing.property(schema.array(names), (names) {
+	names = schemas.string |> schemas.pattern("^[a-z.]{1,3}$")
+	testing.property(schemas.array(names), (names) {
 		path = strings.join(names, "/")
 		normal = paths.normalize(path)
 		testing.equal(paths.normalize(normal), normal)

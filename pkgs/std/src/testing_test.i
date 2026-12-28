@@ -6,7 +6,7 @@
 	std/concurrency/scopes,
 	std/concurrency/states,
 	(show) = std/core,
-	std/data/schema,
+	std/data/schemas,
 	(raise) = std/failures,
 	(#Clock) = std/system/clock,
 	std/system/console,
@@ -96,19 +96,19 @@ the_real_world_is_in_reach = () <- (clock : #Clock) {
 }
 
 // What a test writes that fails for a value.
-simplest = [A, E](described : schema.#Schema[A], body : (A) <- (testing.#Test, random.#Random, #Fail[E]) -> ()) <- (_ : testing.#Test, _ : random.#Random) -> String {
+simplest = [A, E](described : schemas.#Schema[A], body : (A) <- (testing.#Test, random.#Random, #Fail[E]) -> ()) <- (_ : testing.#Test, _ : random.#Random) -> String {
 	console.capture("", () { random.seeded(0, () { testing.raises(() { testing.property(described, body) }) }) }).output
 }
 
-numbers = schema.array(schema.int)
+numbers = schemas.array(schemas.int)
 
 a_property_finds_the_simplest_failure = () {
-	testing.equal(simplest(schema.int, (n) { testing.check(n < 1000, "") }), "With 1000\n")
-	testing.equal(simplest(schema.int, (n) { testing.check(n >= 0, "") }), "With -1\n")
+	testing.equal(simplest(schemas.int, (n) { testing.check(n < 1000, "") }), "With 1000\n")
+	testing.equal(simplest(schemas.int, (n) { testing.check(n >= 0, "") }), "With -1\n")
 	testing.equal(simplest(numbers, (xs) { testing.equal(arrays.sort(xs), xs) }), "With arrays.of(1, 0)\n")
 	testing.equal(simplest(numbers, (xs) { testing.check(arrays.length(xs) < 3, "") }), "With arrays.of(0, 0, 0)\n")
-	testing.equal(simplest(schema.string, (text) { testing.not_equal(text, text <> "") }), "With \"\"\n")
-	record = @schema.of((name = schema.string, sizes = numbers))
+	testing.equal(simplest(schemas.string, (text) { testing.not_equal(text, text <> "") }), "With \"\"\n")
+	record = @schemas.of((name = schemas.string, sizes = numbers))
 	testing.equal(simplest(record, (one) { testing.check(arrays.sum(one.sizes) < 7, "") }), "With (name = \"\", sizes = arrays.of(7))\n")
 	// The choices of the body are made simpler as well.
 	kept = console.capture("", () {
@@ -121,12 +121,12 @@ a_property_finds_the_simplest_failure = () {
 		})
 	})
 	testing.equal(kept.output, "With arrays.of(0)\nindex 50\n")
-	kept_panic = console.capture("", () { testing.panics(() { testing.property(schema.int, (n) { testing.equal(arrays.at(arrays.of(0), n), 0) }) }) })
+	kept_panic = console.capture("", () { testing.panics(() { testing.property(schemas.int, (n) { testing.equal(arrays.at(arrays.of(0), n), 0) }) }) })
 	testing.equal((kept_panic.value, kept_panic.output), ("Index 1 is out of range.", "With 1\n"))
 }
 
 a_property_holds_for_every_value = () {
-	count = [A](described : schema.#Schema[A], runs : Int) -> Int {
+	count = [A](described : schemas.#Schema[A], runs : Int) -> Int {
 		states.run(0, () <- (count : states.#State[Int]) {
 			testing.property(described, (_) {
 				_ = count.update((n) { n + 1 })
@@ -134,11 +134,11 @@ a_property_holds_for_every_value = () {
 			}, runs = runs)
 		}).1
 	}
-	testing.equal((count(schema.int, 100), count(numbers, 7)), (100, 7))
+	testing.equal((count(schemas.int, 100), count(numbers, 7)), (100, 7))
 }
 
 a_property_leaves_out_what_the_test_skips = () {
-	testing.property(schema.int, (n) {
+	testing.property(schemas.int, (n) {
 		n % 2 == 0 |> (#True()) { () } & (#False()) { testing.skip("It is odd.") }
 		testing.not_equal(n % 2, 1)
 	})
@@ -148,7 +148,7 @@ a_property_leaves_out_what_the_test_skips = () {
 a_property_that_fails_once_is_reported = () {
 	(message, _) = states.run(0, () <- (count : states.#State[Int]) {
 		testing.raises(() {
-			testing.property(schema.bool, (_) {
+			testing.property(schemas.bool, (_) {
 				count.update((n) { n + 1 }) == 5 |> (#True()) { testing.fail("now") } & (#False()) { () }
 			})
 		})

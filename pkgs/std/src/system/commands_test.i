@@ -10,7 +10,7 @@
 	std/data/strings,
 	(#None, #Some) = std/options,
 	(#Clock) = std/system/clock,
-	commands = (#Closed, #Commands, #ExitError, #NotStarted, CommandError) = std/system/commands,
+	commands = (#Closed, #Commands, #Exited, #NotStarted, CommandError) = std/system/commands,
 	(#Files, FileError) = std/system/files,
 	(#Process) = std/system/process,
 	std/testing,
@@ -75,7 +75,7 @@ a_status_other_than_0_fails_output = () {
 	on_unix(() <- (_ : #Commands) {
 		failing = shell("echo bad >&2; echo good; exit 3")
 		testing.equal(commands.run(failing), commands.#Finished(status = 3, output = "good\n", errors = "bad\n"))
-		testing.equal(testing.raises(() { commands.output(failing) }), #ExitError(command = failing, status = 3, errors = "bad\n"))
+		testing.equal(testing.raises(() { commands.output(failing) }), #Exited(command = failing, status = 3, errors = "bad\n"))
 	})
 }
 
@@ -214,13 +214,14 @@ status_runs_with_the_console = () {
 }
 
 fixed_commands_run_nothing = () {
-	fixed = commands.fixed((command, input) {
+	commands.fixed((command, input) {
 		commands.#Finished(status = 0, output = command.program <> "\n" <> input <> "\n", errors = "e")
-	})
-	scopes.run(() {
-		testing.equal(fixed.run(commands.command("git"), "i"), commands.#Finished(status = 0, output = "git\ni\n", errors = "e"))
-		running = fixed.start(commands.command("git"))
-		testing.equal((running.read_line(), running.read_line(), running.read_line()), (#Some("git"), #Some(""), #None()))
+	}, () <- (_ : #Commands) {
+		scopes.run(() {
+			testing.equal(commands.run(commands.command("git"), "i"), commands.#Finished(status = 0, output = "git\ni\n", errors = "e"))
+			running = commands.start(commands.command("git"))
+			testing.equal((running.read_line(), running.read_line(), running.read_line()), (#Some("git"), #Some(""), #None()))
+		})
 	})
 }
 

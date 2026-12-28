@@ -80,8 +80,8 @@ books_are_overdue_when_their_time_has_passed = () {
 
 // What the two members can do with the two books, in any order.
 history = () {
-	number = schema.int |> schema.minimum(1) |> schema.maximum(2)
-	schema.array(@schema.of(#Lending(book = number, member = number), #Return(book = number)))
+	number = schemas.int |> schemas.minimum(1) |> schemas.maximum(2)
+	schemas.array(@schemas.of(#Lending(book = number, member = number), #Return(book = number)))
 }
 
 // A map from each book that is lent to the name of its borrower says what the library has to do.

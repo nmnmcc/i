@@ -11,7 +11,7 @@
 	std/data/encoding,
 	(#Null, Json) = std/data/json,
 	std/data/regex,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
@@ -37,30 +37,30 @@
 )
 
 // The JSON Schema of a shape by itself.
-schema_of = (shape : data.Shape) -> Json {
-	(schemas, definitions) = data.json_schemas(arrays.of(shape), "#/$defs/")
-	arrays.at(schemas, 0)
+schema_of = (shape : schemas.Shape) -> Json {
+	(written, definitions) = schemas.json_schemas(arrays.of(shape), "#/$defs/")
+	arrays.at(written, 0)
 	|> (found : #Map[String, Json]) { @if(maps.is_empty(definitions), found, maps.insert(found, "$defs", definitions)) }
 	 & (other) { other }
 }
 
 // The shape without the name of all of it, because the schema of a tool cannot begin with a reference.
-unnamed = (shape : data.Shape) -> data.Shape {
+unnamed = (shape : schemas.Shape) -> schemas.Shape {
 	shape
-	|> (data.#Named(_, _, inner)) { unnamed(inner) }
-	 & (data.#Noted(inner, note)) { data.#Noted(unnamed(inner), note) }
+	|> (schemas.#Named(_, _, inner)) { unnamed(inner) }
+	 & (schemas.#Noted(inner, note)) { schemas.#Noted(unnamed(inner), note) }
 	 & (_) { shape }
 }
 
 // Whether an input is an object. The arguments of a tool are always one, so any other input is its member 'value'.
-is_object = (shape : data.Shape) -> Bool {
-	data.plain(shape) |> (_ : data.#Object | data.#Dictionary) { #True() } & (_) { #False() }
+is_object = (shape : schemas.Shape) -> Bool {
+	schemas.plain(shape) |> (_ : schemas.#Object | schemas.#Dictionary) { #True() } & (_) { #False() }
 }
 
 arguments_schema = (about : #About) -> Json {
-	shape = @if(is_object(about.input), unnamed(about.input), data.#Object(arrays.of(("value", about.input))))
+	shape = @if(is_object(about.input), unnamed(about.input), schemas.#Object(arrays.of(("value", about.input))))
 	@if(
-		data.is_nothing(about.input),
+		schemas.is_nothing(about.input),
 		json.object(("type", "object"), ("additionalProperties", #False())),
 		plainer(schema_of(shape)),
 	)
@@ -75,7 +75,7 @@ plainer = (schema : Json) -> Json {
 		written = arrays.map(maps.to_array(properties), ((name : String, property : Json)) -> (String, Json) {
 			(name, plainer(@if(arrays.contains(required, name), property, without_null(property))))
 		})
-		maps.insert(members, "properties", maps.of_array(written))
+		maps.insert(members, "properties", maps.from_array(written))
 	}
 	 & (_) { schema }
 }
@@ -107,16 +107,16 @@ input_of = (about : #About, arguments : Json) -> Json {
 Kind = "nothing" | "text" | "bytes" | "contents" | "messages" | "data"
 
 // The kind of an output, and whether it is an array of them.
-kind_of = (shape : data.Shape) -> (Kind, Bool) {
+kind_of = (shape : schemas.Shape) -> (Kind, Bool) {
 	shape
-	|> (data.#Named("Content", "std/rpc/mcp.Content", _)) { ("contents", #False()) }
-	 & (data.#Named("Message", "std/rpc/mcp.Message", _)) { ("messages", #False()) }
-	 & (data.#Named(_, _, inner)) { kind_of(inner) }
-	 & (data.#Noted(_, data.#Format("byte"))) { ("bytes", #False()) }
-	 & (data.#Noted(inner, _)) { kind_of(inner) }
-	 & (data.#Text()) { ("text", #False()) }
-	 & (data.#Object(members)) { (@if(arrays.is_empty(members), "nothing", "data"), #False()) }
-	 & (data.#Sequence(element)) {
+	|> (schemas.#Named("Content", "std/rpc/mcp.Content", _)) { ("contents", #False()) }
+	 & (schemas.#Named("Message", "std/rpc/mcp.Message", _)) { ("messages", #False()) }
+	 & (schemas.#Named(_, _, inner)) { kind_of(inner) }
+	 & (schemas.#Noted(_, schemas.#Format("byte"))) { ("bytes", #False()) }
+	 & (schemas.#Noted(inner, _)) { kind_of(inner) }
+	 & (schemas.#Text()) { ("text", #False()) }
+	 & (schemas.#Object(members)) { (@if(arrays.is_empty(members), "nothing", "data"), #False()) }
+	 & (schemas.#Sequence(element)) {
 		(kind, many) = kind_of(element)
 		@if(not(many) && { kind == "contents" || kind == "messages" }, (kind, #True()), ("data", #False()))
 	 }
@@ -130,9 +130,9 @@ is_data = (about : #About) -> Bool {
 
 // What an output of this kind has, which may be an array.
 contents_in = (output : Json, many : Bool) -> Array[Content] {
-	@if(many, data.validate(data.array(content), output), results.map(data.validate(content, output), arrays.of[Content]))
+	@if(many, schemas.validate(schemas.array(content), output), results.map(schemas.validate(content, output), arrays.of[Content]))
 	|> (#Ok(found)) { found }
-	 & (#Error(issues)) { panic("mcp: " <> data.report(issues)) }
+	 & (#Error(issues)) { panic("mcp: " <> schemas.report(issues)) }
 }
 
 // ---- Addresses ----
@@ -158,14 +158,14 @@ address_pattern = (uri : String) -> String {
 members_in = (uri : String, found : String) -> Option[#Map[String, String]] {
 	options.map(regex.find(found, address_pattern(uri)), (found : regex.#Match) -> #Map[String, String] {
 		values = arrays.map(found.groups, (value : String) -> String { encoding.from_url(value) |> options.default_value(value) })
-		maps.of_array(arrays.zip(names_in(uri), values))
+		maps.from_array(arrays.zip(names_in(uri), values))
 	})
 }
 
 // The address for an input.
 address_of = (uri : String, input : Json) -> String {
 	regex.replace_with(uri, name_pattern, (found : regex.#Match) -> String {
-		text = json.get(input, arrays.at(found.groups, 1)) |> options.default_value(#Null()) |> data.to_text
+		text = json.get(input, arrays.at(found.groups, 1)) |> options.default_value(#Null()) |> schemas.to_text
 		@if(
 			arrays.at(found.groups, 0) == "",
 			encoding.to_url(text),

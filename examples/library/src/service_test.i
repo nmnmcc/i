@@ -63,6 +63,6 @@ an_overdue_book_is_listed = () <- (clock : #Clock) {
 a_book_needs_a_title = () {
 	visited(() {
 		testing.raises(() { rpc.call(add_book, (title = "", author = "Jane Austen")) })
-		|> testing.equal(schema.#Invalid(issues = arrays.of(schema.#Issue(path = "$.title", message = "Expected at least 1 character."))))
+		|> testing.equal(schemas.#Invalid(issues = arrays.of(schemas.#Issue(path = "$.title", message = "Expected at least 1 character."))))
 	})
 }

@@ -10,7 +10,7 @@
 	std/data/math,
 	std/data/regex,
 	std/data/samples,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#None, #Some) = std/options,
 	std/system/random,
@@ -35,33 +35,33 @@
 #Node = (left = Tree, right = Tree)
 Tree = #Leaf | #Node
 
-tree = () -> schema.#Schema[Tree] { @schema.of(#Node(left = schema.lazy(tree), right = schema.lazy(tree)), #Leaf(schema.int)) }
+tree = () -> schemas.#Schema[Tree] { @schemas.of(#Node(left = schemas.lazy(tree), right = schemas.lazy(tree)), #Leaf(schemas.int)) }
 
 // One of each kind of data, which the tests of the library also use.
-everything = @schema.of((
-	number   = schema.int,
-	ratio    = schema.float,
-	flag     = schema.bool,
-	text     = schema.string,
-	data     = schema.bytes,
-	any      = schema.anything,
-	list     = schema.array(schema.optional(schema.int)),
-	by_name  = schema.dictionary(schema.array(schema.string)),
-	pair     = @schema.of((schema.int, schema.string)),
-	choice   = schema.one_of("a", "b"),
-	usual    = schema.default(schema.int, 3),
+everything = @schemas.of((
+	number   = schemas.int,
+	ratio    = schemas.float,
+	flag     = schemas.bool,
+	text     = schemas.string,
+	data     = schemas.bytes,
+	any      = schemas.anything,
+	list     = schemas.array(schemas.optional(schemas.int)),
+	by_name  = schemas.dictionary(schemas.array(schemas.string)),
+	pair     = @schemas.of((schemas.int, schemas.string)),
+	choice   = schemas.one_of("a", "b"),
+	usual    = schemas.default(schemas.int, 3),
 	moment   = time.schema,
 	lasts    = time.duration_schema,
-	short    = schema.string |> schema.min_length(2) |> schema.max_length(4),
-	few      = schema.array(schema.int) |> schema.min_items(1) |> schema.max_items(2),
-	even     = schema.int |> schema.check((n) { n % 2 == 0 }, "Expected an even number."),
-	children = schema.optional(tree()),
+	short    = schemas.string |> schemas.min_length(2) |> schemas.max_length(4),
+	few      = schemas.array(schemas.int) |> schemas.min_items(1) |> schemas.max_items(2),
+	even     = schemas.int |> schemas.check((n) { n % 2 == 0 }, "Expected an even number."),
+	children = schemas.optional(tree()),
 ))
 
 // Always chooses 0.
 simplest = random.#Random(below = (_) { 0 })
 
-many = [A](described : schema.#Schema[A], count : Int = 500) <- (_ : random.#Random) -> Array[A] {
+many = [A](described : schemas.#Schema[A], count : Int = 500) <- (_ : random.#Random) -> Array[A] {
 	arrays.init(count, (_ : Int) { samples.of(described) })
 }
 
@@ -71,22 +71,22 @@ the_simplest_choices_give_the_simplest_value = () {
 	testing.equal((found.data, found.any, found.list, found.by_name), (bytes.empty(), json.#Null(), arrays.of(), maps.empty()))
 	testing.equal((found.pair, found.choice, found.usual, found.children), ((0, ""), "a", 3, #None()))
 	testing.equal((time.format(found.moment), found.short, found.few, found.even), ("1970-01-01T00:00:00Z", "aa", arrays.of(0), 0))
-	testing.equal(samples.of(schema.int |> schema.minimum(5)) <- (simplest), 5)
-	testing.equal(samples.of(schema.int |> schema.maximum(-5)) <- (simplest), -5)
+	testing.equal(samples.of(schemas.int |> schemas.minimum(5)) <- (simplest), 5)
+	testing.equal(samples.of(schemas.int |> schemas.maximum(-5)) <- (simplest), -5)
 }
 
 // 'samples.of' stops the program if it is not so.
 a_schema_accepts_its_samples = () { testing.equal(arrays.length(many(everything)), 500) }
 
 samples_are_varied = () {
-	texts = many(schema.string)
+	texts = many(schemas.string)
 	testing.each(arrays.of("a", "\"", "\n", "\u{0}", "é", "😀"), (part : String) {
 		testing.check(arrays.exists(texts, (text) { strings.contains(text, part) }), "No text contains it.")
 	})
-	lists = many(schema.array(schema.int))
+	lists = many(schemas.array(schemas.int))
 	testing.check(arrays.exists(lists, (list) { arrays.is_empty(list) }), "An array can be empty.")
 	testing.check(arrays.exists(lists, (list) { arrays.length(list) > 20 }), "An array can be long.")
-	small = many(schema.int)
+	small = many(schemas.int)
 	testing.check(arrays.count(small, (n) { math.max(n, 0 - math.max(n, -100)) <= 100 }) > 50, "Small numbers are not rare.")
 	// The same choices give the same values.
 	draw = () { random.seeded(1, () { many(everything, count = 3) }) }
@@ -95,10 +95,10 @@ samples_are_varied = () {
 
 numbers_reach_their_bounds = () {
 	testing.each(arrays.of((math.min_int, math.max_int), (-3, 4), (7, 7), (5, math.max_int), (math.min_int, -5)), ((low, high)) {
-		found = many(schema.int |> schema.minimum(low) |> schema.maximum(high))
+		found = many(schemas.int |> schemas.minimum(low) |> schemas.maximum(high))
 		testing.equal((arrays.min(found), arrays.max(found)), (#Some(low), #Some(high)))
 	})
-	found = many(schema.float |> schema.minimum(-1.5) |> schema.maximum(0.25))
+	found = many(schemas.float |> schemas.minimum(-1.5) |> schemas.maximum(0.25))
 	testing.equal((arrays.min(found), arrays.max(found)), (#Some(-1.5), #Some(0.25)))
 }
 
@@ -130,12 +130,12 @@ a_pattern_has_texts = () {
 			"^.$|^..$",
 		),
 		(pattern : String) {
-			found = many(schema.string |> schema.pattern(pattern), count = 50)
-			testing.check(arrays.forall(found, (text) { regex.is_match(text, pattern) }), show(found))
+			found = many(schemas.string |> schemas.pattern(pattern), count = 50)
+			testing.check(arrays.all(found, (text) { regex.is_match(text, pattern) }), show(found))
 		},
 	)
 	// Text around the match is a part of what the pattern accepts.
-	around = many(schema.string |> schema.pattern("b"))
+	around = many(schemas.string |> schemas.pattern("b"))
 	testing.check(arrays.exists(around, (text) { strings.length(text) > 3 }), "Something can be around it.")
 }
 
@@ -148,7 +148,7 @@ a_pattern_without_texts_stops_the_program = () {
 		),
 		((pattern, what)) {
 			testing.equal(
-				testing.panics(() { samples.of(schema.string |> schema.pattern(pattern)) }),
+				testing.panics(() { samples.of(schemas.string |> schemas.pattern(pattern)) }),
 				"samples: no text is made for the pattern '" <> pattern <> "', because of " <> what <> ".",
 			)
 		},
@@ -156,13 +156,13 @@ a_pattern_without_texts_stops_the_program = () {
 }
 
 a_check_that_accepts_nothing_stops_the_program = () {
-	said = testing.panics(() { samples.of(schema.int |> schema.check((_) { #False() }, "Never.")) })
+	said = testing.panics(() { samples.of(schemas.int |> schemas.check((_) { #False() }, "Never.")) })
 	testing.check(strings.starts_with(said, "samples: a check of the schema refused 1,000 values in a row."), said)
 }
 
 every_format_has_texts = () {
 	testing.each(arrays.of("byte", "date", "date-time", "email", "uri", "uuid"), (name : String) {
-		found = many(schema.string |> schema.format(name))
+		found = many(schemas.string |> schemas.format(name))
 		testing.check(arrays.length(arrays.distinct(found)) > 50, show(found))
 		pattern = name
 			|> ("byte") { "^[A-Za-z0-9+/]*=*$" }
@@ -171,7 +171,7 @@ every_format_has_texts = () {
 			 & ("email") { "^[^@ ]+@[^@ ]+$" }
 			 & ("uri") { "^https?://[^ ]+$" }
 			 & (_) { "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$" }
-		testing.check(arrays.forall(found, (text) { regex.is_match(text, pattern) }), show(found))
+		testing.check(arrays.all(found, (text) { regex.is_match(text, pattern) }), show(found))
 	})
 }
 
@@ -179,7 +179,7 @@ a_mistake_in_a_pattern_is_named = () {
 	testing.each(
 		arrays.of("a)", "(a", "[a", "a\\", "(?P<n>a)"),
 		(pattern : String) {
-			message = testing.panics(() { samples.of(schema.string |> schema.pattern(pattern)) })
+			message = testing.panics(() { samples.of(schemas.string |> schemas.pattern(pattern)) })
 			testing.check(strings.contains(message, pattern), message)
 		},
 	)

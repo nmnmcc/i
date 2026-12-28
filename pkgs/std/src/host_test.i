@@ -50,7 +50,7 @@ on_disk = [A, E](body : (String) <- (#Fail[E], files.#Files) -> A) <- (_ : testi
 story = (root : String) <- (files : #Files) -> Array[String] {
 	said = queues.unbounded[String]()
 	tell = [A](what : String, body : () <- (#Fail[files.FileError], files.#Files) -> A) {
-		result = catch(body) |> (#Error(files.#IoError(path, _))) { "an error at " <> path } & (other) { show(other) }
+		result = catch(body) |> (#Error(files.#IoFailed(path, ..))) { "an error at " <> path } & (other) { show(other) }
 		said.offer(what <> ": " <> strings.replace(result, root, "root"))
 	}
 	at = (path : String) { root <> "/" <> path }
@@ -68,9 +68,9 @@ story = (root : String) <- (files : #Files) -> Array[String] {
 	tell("make directories", () { files.create_directory(at("b/c")) })
 	tell("make them again", () { files.create_directory(at("b/c")) })
 	tell("list an empty directory", () { files.list(at("b/c")) })
-	tell("write bytes", () { files.write_bytes(at("b/c/bytes"), bytes.of_array(arrays.of(239, 187, 191, 104, 255))) })
+	tell("write bytes", () { files.write_bytes(at("b/c/bytes"), bytes.from_array(arrays.of(239, 187, 191, 104, 255))) })
 	tell("read bytes as text", () { files.read(at("b/c/bytes")) })
-	tell("write what looks like UTF-16", () { files.write_bytes(at("b/wide"), bytes.of_array(arrays.of(255, 254, 104, 0))) })
+	tell("write what looks like UTF-16", () { files.write_bytes(at("b/wide"), bytes.from_array(arrays.of(255, 254, 104, 0))) })
 	tell("read it", () { files.read(at("b/wide")) })
 	tell("write parts", () {
 		files.write_chunks(at("Z"), (write) { arrays.each(arrays.of("a", "", "b"), (part : String) { write(encoding.to_utf8(part)) }) })

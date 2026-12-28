@@ -7,7 +7,7 @@
 //     sqlite.open("library.db", () {
 //         sql.migrate(("create book", "create table book (id integer primary key, title text not null)"))
 //         added = sql.execute("insert into book (title) values (?)", "Emma")
-//         print(show(sql.query("select * from book where id = ?", added.id)))
+//         print(show(sql.query("select * from book where id = ?", options.or_panic(added.id))))
 //     })
 //
 // A statement takes its values as parameters, written '?', so that data is never read as SQL. 'all' and 'first' read
@@ -31,12 +31,12 @@
 	std/concurrency/states,
 	(if, show) = std/core,
 	(Bytes) = std/data/bytes,
-	decimals = (#Decimal) = std/data/decimal,
+	(#Decimal) = std/data/decimals,
 	std/data/encoding,
 	std/data/hashes,
 	(#Null, Json) = std/data/json,
 	std/data/regex,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(csharp) = std/languages,
@@ -104,7 +104,7 @@ Value = Int | Float | String | Bytes | #Instant | #Decimal | #Null
 
 // What a statement gives: the names of the columns and the rows, how many rows it changed, and the id of the row that
 // was inserted last, if the database tells it. PostgreSQL does not, but every statement can end with 'returning id'.
-#Answer = (columns = Array[String], rows = Array[Array[Value]], changed = Int, id = Int)
+#Answer = (columns = Array[String], rows = Array[Array[Value]], changed = Int, id = Option[Int])
 
 // Another transaction was in the way for too long, or both waited for each other. Trying again can succeed.
 #Busy = (message = String)
@@ -123,7 +123,7 @@ Constraint = "unique" | "foreign key" | "not null" | "check" | "other"
 #Rejected = (message = String)
 
 // A row does not fit the schema that it is read with.
-#Mismatch = (issues = Array[data.#Issue])
+#Mismatch = (issues = Array[schemas.#Issue])
 
 SqlError = #Busy | #Violation | #Unreachable | #Rejected | #Mismatch
 
@@ -136,8 +136,9 @@ SqlError = #Busy | #Violation | #Unreachable | #Rejected | #Mismatch
 	// Runs several statements, separated by ';', which take no values.
 	script = (String) <- (#Fail[SqlError]) -> (),
 	// Runs a function in a transaction: what it does with the database is kept when it returns, and undone when it
-	// fails. That includes the tasks that it starts, which cannot use the database once it has returned. A transaction
-	// inside another one is a savepoint of it.
+	// fails. That includes the tasks that it starts, which cannot use the database once it has returned: one that does,
+	// as a task can that is started in a scope outside the transaction, makes the program panic. A transaction inside
+	// another one is a savepoint of it.
 	transaction = [A, N](() <- (..N) -> A, isolation : Isolation = _) <- (..N, #Fail[SqlError]) -> A,
 	// How this database writes what differs from the others.
 	dialect = #Dialect,
@@ -260,13 +261,8 @@ lent = [A, N](
 	work        : (#Connection) <- (..N) -> A,
 ) <- (fail : #Fail[SqlError]) -> A {
 	connections.use(work) <- (#Fail(
-		raise = (problem : SqlError | pools.#Full | pools.#Ended) -> Never {
-			problem
-			|> (_ : pools.#Full) { fail.raise(#Busy(message = "Every connection is in use.")) }
-			 & (_ : pools.#Ended) {
-				fail.raise(#Rejected(message = "The transaction that this task belongs to has ended."))
-			 }
-			 & (other) { fail.raise(other) }
+		raise = (problem : SqlError | pools.#Full) -> Never {
+			problem |> (_ : pools.#Full) { fail.raise(#Busy(message = "Every connection is in use.")) } & (other) { fail.raise(other) }
 		},
 	))
 }
@@ -287,12 +283,12 @@ service = (dialect : #Dialect, current : Any) <- (clock : #Clock) -> #Sql {
 		stream = [N](
 			statement : String,
 			values    : Array[Value],
-			take      : (#Answer) <- (..N) -> (),
+			action    : (#Answer) <- (..N) -> (),
 		) <- (_ : #Fail[SqlError]) {
 			here = session(current)
 			lent(here.connections, (connection : #Connection) {
 				connection.stream(statement, written(dialect, values), (part : #Answer) {
-					@if(here.is_alone, during(current, #Reading(), () { take(part) }), take(part))
+					@if(here.is_alone, during(current, #Reading(), () { action(part) }), action(part))
 				})
 			})
 		},
@@ -375,42 +371,42 @@ rows = (statement : String, ..values : Value) <- (db : #Sql) -> Array[Array[Valu
 query = (statement : String, ..values : Value) <- (db : #Sql) -> Array[#Map[String, Value]] {
 	answer = db.run(statement, arrays.of(..values))
 	arrays.map(answer.rows, (found : Array[Value]) -> #Map[String, Value] {
-		maps.of_array(arrays.zip(answer.columns, found))
+		maps.from_array(arrays.zip(answer.columns, found))
 	})
 }
 
 // The rows of a query, read with a schema: a record takes the columns by their names, a tuple by their positions, and
 // any other schema reads the only column.
-all = [A](row : data.#Schema[A], statement : String, ..values : Value) <- (db : #Sql) -> Array[A] {
+all = [A](row : schemas.#Schema[A], statement : String, ..values : Value) <- (db : #Sql) -> Array[A] {
 	answer = db.run(statement, arrays.of(..values))
 	arrays.map(answer.rows, reader(row, answer.columns))
 }
 
 // The first row of a query, read as by 'all', if there is one.
-first = [A](row : data.#Schema[A], statement : String, ..values : Value) -> Option[A] {
+first = [A](row : schemas.#Schema[A], statement : String, ..values : Value) -> Option[A] {
 	arrays.get(all(row, statement, ..values), 0)
 }
 
 // Calls a function with each row of a query, read as by 'all', and never holds more than some of them, however many there
 // are:
 //
-//     sql.each(schema.string, (title) { print(title) }, "select title from book")
+//     sql.each(schemas.string, (title) { print(title) }, "select title from book")
 //
 // The function has to use another connection for statements of its own, so it cannot run any in a transaction.
 each = [A, N](
-	row       : data.#Schema[A],
-	take      : (A) <- (..N) -> (),
+	row       : schemas.#Schema[A],
+	action    : (A) <- (..N) -> (),
 	statement : String,
 	..values : Value,
 ) <- (db : #Sql) {
 	db.stream(statement, arrays.of(..values), (part : #Answer) {
 		read = reader(row, part.columns)
-		arrays.each(part.rows, (found : Array[Value]) { take(read(found)) })
+		arrays.each(part.rows, (found : Array[Value]) { action(read(found)) })
 	})
 }
 
 // Runs a statement that changes data, such as 'insert', and tells how many rows it changed and the id of the new one.
-execute = (statement : String, ..values : Value) <- (db : #Sql) -> (changed = Int, id = Int) {
+execute = (statement : String, ..values : Value) <- (db : #Sql) -> (changed = Int, id = Option[Int]) {
 	answer = db.run(statement, arrays.of(..values))
 	(changed = answer.changed, id = answer.id)
 }
@@ -498,25 +494,25 @@ differs = (done : (Value, Value), wanted : Option[(String, String)]) -> Option[S
 
 // What a column holds whose values a schema of this shape describes: objects, arrays, unions, and a choice of values of
 // several kinds are JSON.
-kind_of = (shape : data.Shape) -> Kind {
+kind_of = (shape : schemas.Shape) -> Kind {
 	shape
-	|> (_ : data.#Integer) -> Kind { "integer" }
-	 & (_ : data.#Boolean) -> Kind { "boolean" }
-	 & (_ : data.#Number) -> Kind { "float" }
-	 & (_ : data.#Text) -> Kind { "text" }
-	 & (data.#Noted(inner, note)) -> Kind {
+	|> (_ : schemas.#Integer) -> Kind { "integer" }
+	 & (_ : schemas.#Boolean) -> Kind { "boolean" }
+	 & (_ : schemas.#Number) -> Kind { "float" }
+	 & (_ : schemas.#Text) -> Kind { "text" }
+	 & (schemas.#Noted(inner, note)) -> Kind {
 		note
-		|> (data.#Format("byte")) -> Kind { "bytes" }
-		 & (data.#Format("date-time")) -> Kind { "time" }
-		 & (data.#Format("date")) -> Kind { "date" }
-		 & (data.#Format("uuid")) -> Kind { "uuid" }
-		 & (data.#Format("decimal")) -> Kind { "decimal" }
+		|> (schemas.#Format("byte")) -> Kind { "bytes" }
+		 & (schemas.#Format("date-time")) -> Kind { "time" }
+		 & (schemas.#Format("date")) -> Kind { "date" }
+		 & (schemas.#Format("uuid")) -> Kind { "uuid" }
+		 & (schemas.#Format("decimal")) -> Kind { "decimal" }
 		 & (_) -> Kind { kind_of(inner) }
 	 }
-	 & (data.#Named(_, _, inner)) -> Kind { kind_of(inner) }
-	 & (data.#Lazy(make)) -> Kind { kind_of(make()) }
-	 & (data.#Nullable(inner)) -> Kind { kind_of(inner) }
-	 & (data.#Choice(values)) -> Kind {
+	 & (schemas.#Named(_, _, inner)) -> Kind { kind_of(inner) }
+	 & (schemas.#Lazy(make)) -> Kind { kind_of(make()) }
+	 & (schemas.#Nullable(inner)) -> Kind { kind_of(inner) }
+	 & (schemas.#Choice(values)) -> Kind {
 		kinds = arrays.distinct(arrays.map(values, (value : Json) -> Kind {
 			value
 			|> (_ : Int) -> Kind { "integer" }
@@ -531,19 +527,19 @@ kind_of = (shape : data.Shape) -> Kind {
 }
 
 // The value of a column that holds what a schema of this shape writes as this JSON.
-from_json = (value : Json, shape : data.Shape) -> Value {
-	value |> (_ : #Null) -> Value { #Null() } & (given) -> Value { stored(given, kind_of(shape)) }
+from_json = (value : Json, shape : schemas.Shape) -> Value {
+	value |> (_ : #Null) -> Value { #Null() } & (other) -> Value { stored(other, kind_of(shape)) }
 }
 
 // What makes the JSON that a schema of this shape reads from the values of a column.
-to_json = (shape : data.Shape) -> (Value) -> Json {
+to_json = (shape : schemas.Shape) -> (Value) -> Json {
 	load = loaded(kind_of(shape))
 	(value : Value) -> Json {
 		value
 		|> (_ : #Null) -> Json { #Null() }
 		 & (moment : #Instant) -> Json { time.format(moment) }
-		 & (number : #Decimal) -> Json { decimals.text(number) }
-		 & (given) -> Json { load(given) }
+		 & (number : #Decimal) -> Json { decimals.to_text(number) }
+		 & (other) -> Json { load(other) }
 	}
 }
 
@@ -630,38 +626,38 @@ parsed = (text : String) -> Json {
 }
 
 // The shape under its names.
-bare = (shape : data.Shape) -> data.Shape {
+bare = (shape : schemas.Shape) -> schemas.Shape {
 	shape
-	|> (data.#Named(_, _, inner)) -> data.Shape { bare(inner) }
-	 & (data.#Lazy(make)) -> data.Shape { bare(make()) }
-	 & (_) -> data.Shape { shape }
+	|> (schemas.#Named(_, _, inner)) -> schemas.Shape { bare(inner) }
+	 & (schemas.#Lazy(make)) -> schemas.Shape { bare(make()) }
+	 & (_) -> schemas.Shape { shape }
 }
 
 // What makes the JSON object of the values of these columns, which start at an index of a row. Every row has the same
 // names, so their map is made once, and a row only replaces what is in it.
-record_of = (columns : Array[(String, data.Shape)]) -> (Array[Value], Int) -> Json {
-	places = maps.of_array(arrays.map_indexed(columns, (index : Int, column : (String, data.Shape)) {
+record_of = (columns : Array[(String, schemas.Shape)]) -> (Array[Value], Int) -> Json {
+	places = maps.from_array(arrays.map_indexed(columns, (index : Int, column : (String, schemas.Shape)) {
 		(column.0, (index = index, load = to_json(column.1)))
 	}))
 	(values : Array[Value], from : Int) -> Json {
-		maps.map_values(places, (place : (index = Int, load = (Value) -> Json)) -> Json {
+		maps.map(places, (place : (index = Int, load = (Value) -> Json)) -> Json {
 			place.load(arrays.at(values, from + place.index))
 		})
 	}
 }
 
 // What reads the rows that have these columns with a schema.
-reader = [A](row : data.#Schema[A], columns : Array[String]) -> (Array[Value]) <- (#Fail[SqlError]) -> A {
+reader = [A](row : schemas.#Schema[A], columns : Array[String]) -> (Array[Value]) <- (#Fail[SqlError]) -> A {
 	document = bare(row.shape)
-		|> (data.#Object(members)) -> (Array[Value]) -> Json {
+		|> (schemas.#Object(members)) -> (Array[Value]) -> Json {
 			record = record_of(arrays.map(columns, (name : String) { (name, member(members, name)) }))
 			(found : Array[Value]) -> Json { record(found, 0) }
 		}
-		 & (data.#Tuple(items)) -> (Array[Value]) -> Json {
+		 & (schemas.#Tuple(items)) -> (Array[Value]) -> Json {
 			loads = arrays.map(items, to_json)
 			(found : Array[Value]) -> Json {
 				arrays.map_indexed(found, (index : Int, value : Value) -> Json {
-					arrays.get(loads, index) |> (#Some(load)) -> Json { load(value) } & (#None()) -> Json { to_json(data.#Anything())(value) }
+					arrays.get(loads, index) |> (#Some(load)) -> Json { load(value) } & (#None()) -> Json { to_json(schemas.#Anything())(value) }
 				})
 			}
 		 }
@@ -670,12 +666,12 @@ reader = [A](row : data.#Schema[A], columns : Array[String]) -> (Array[Value]) <
 			(found : Array[Value]) -> Json { load(arrays.at(found, 0)) }
 		 }
 	(found : Array[Value]) <- (fail : #Fail[SqlError]) -> A {
-		data.validate(row, document(found)) |> (#Ok(made)) { made } & (#Error(issues)) { fail.raise(#Mismatch(issues = issues)) }
+		schemas.validate(row, document(found)) |> (#Ok(made)) { made } & (#Error(issues)) { fail.raise(#Mismatch(issues = issues)) }
 	}
 }
 
-member = (members : Array[(String, data.Shape)], name : String) -> data.Shape {
-	arrays.find(members, (entry : (String, data.Shape)) -> Bool { entry.0 == name })
-	|> (#Some(entry)) -> data.Shape { entry.1 }
-	 & (#None()) -> data.Shape { data.#Anything() }
+member = (members : Array[(String, schemas.Shape)], name : String) -> schemas.Shape {
+	arrays.find(members, (entry : (String, schemas.Shape)) -> Bool { entry.0 == name })
+	|> (#Some(entry)) -> schemas.Shape { entry.1 }
+	 & (#None()) -> schemas.Shape { schemas.#Anything() }
 }

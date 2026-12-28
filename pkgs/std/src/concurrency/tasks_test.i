@@ -77,8 +77,8 @@ all_tasks_run_at_the_same_time = () {
 }
 
 a_limit_bounds_the_tasks_that_run = () <- (clock : #Clock) {
-	running = (limit : Int) {
-		elapsed(() { tasks.map(arrays.range(0, 10), (_ : Int) { clock.sleep(100) }, limit = limit) }).milliseconds
+	running = (concurrency : Int) {
+		elapsed(() { tasks.map(arrays.range(0, 10), (_ : Int) { clock.sleep(100) }, concurrency = concurrency) }).milliseconds
 	}
 	testing.equal((running(1), running(3), running(10), running(99)), (1000, 400, 100, 100))
 	testing.equal(tasks.replicate(3, () { 1 }), arrays.of(1, 1, 1))
@@ -192,7 +192,7 @@ more_tasks_compute_than_there_are_processors = () {
 			tasks.timeout(time.milliseconds(10), () {
 				n % 2 |> (0) { endless(0) } & (_) { circling((n : Int) -> Int { n }, 0) }
 			})
-		}, limit = 20)
+		}, concurrency = 20)
 		testing.equal(arrays.count(ended, (one) { one == #None() }), 60)
 	})
 }
@@ -218,7 +218,7 @@ many_tasks_are_cancelled_in_real_time = () {
 			n % 2 == 0
 			|> (#True()) { tasks.timeout(time.seconds(60), () { clock.sleep(1) }) }
 			 & (#False()) { tasks.timeout(time.milliseconds(1), () { clock.sleep(60000) }) }
-		}, limit = 1000)
+		}, concurrency = 1000)
 		testing.equal(arrays.count(found, (one) { one == #None() }), 500)
 	})
 }
@@ -246,7 +246,7 @@ a_task_does_not_see_what_another_one_set = () {
 			before = is_marked()
 			marked(() { testing.not_equal(spin(150000, index + round), -1) })
 			(before, is_marked())
-		}, limit = 1)
+		}, concurrency = 1)
 	})
 	testing.equal(arrays.distinct(arrays.concat(marks)), arrays.of((#False(), #False())))
 }

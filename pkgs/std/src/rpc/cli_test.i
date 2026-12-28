@@ -4,7 +4,7 @@
 (
 	std/collections/arrays,
 	(show) = std/core,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(raise) = std/failures,
 	std/rpc,
@@ -29,18 +29,18 @@
 
 #Missing = (name = String)
 
-greeting = @data.of((
-	name  = cli.positional(data.string) |> data.describe("Whom to greet."),
-	times = data.default(data.int |> data.minimum(1), 1) |> cli.short("n") |> data.describe("How often."),
-	loud  = data.bool |> cli.short("l"),
-	style = data.default(data.one_of("plain", "fancy"), "plain"),
-	extra = data.array(data.string),
+greeting = @schemas.of((
+	name  = cli.positional(schemas.string) |> schemas.describe("Whom to greet."),
+	times = schemas.default(schemas.int |> schemas.minimum(1), 1) |> cli.short("n") |> schemas.describe("How often."),
+	loud  = schemas.bool |> cli.short("l"),
+	style = schemas.default(schemas.one_of("plain", "fancy"), "plain"),
+	extra = schemas.array(schemas.string),
 ))
 
-greet = rpc.mutation("greet", greeting, data.string, rpc.errors(@data.of[#Missing](), status = 404), summary = "Greets somebody.")
+greet = rpc.mutation("greet", greeting, schemas.string, rpc.errors(@schemas.of[#Missing](), status = 404), summary = "Greets somebody.")
 
-greeted = rpc.handle(greet, (given) {
-	given.name == "nobody" |> (#True()) { raise(#Missing(name = given.name)) } & (#False()) { show(given) }
+greeted = rpc.handle(greet, (input) {
+	input.name == "nobody" |> (#True()) { raise(#Missing(name = input.name)) } & (#False()) { show(input) }
 })
 
 // Runs a command line with these arguments, and returns its status and what it wrote to each stream.
@@ -69,8 +69,8 @@ flags_short_names_and_lists = () {
 }
 
 records_inside_add_their_names = () {
-	connect = rpc.query("connect", @data.of((database = @data.of((url = data.string, pool = data.optional(data.int))), tags = data.array(data.int))), data.anything)
-	line = () { cli.run(rpc.handle(connect, (given) { show(given) })) }
+	connect = rpc.query("connect", @schemas.of((database = @schemas.of((url = schemas.string, pool = schemas.optional(schemas.int))), tags = schemas.array(schemas.int))), schemas.anything)
+	line = () { cli.run(rpc.handle(connect, (input) { show(input) })) }
 	testing.equal(ran(arrays.of("--database-url", "db", "--tags", "1", "--tags", "2"), line).1, "(database = (pool = #None(), url = \"db\"), tags = arrays.of(1, 2))\n")
 	testing.equal(ran(arrays.of(), line).2, "error: --database-url is required.\nUsage: connect [options]\nRun 'connect --help' for more.\n")
 }
@@ -95,7 +95,7 @@ an_error_of_the_procedure_ends_with_status_1 = () {
 
 #Closed = (message = String)
 
-closing = rpc.mutation("open", @data.of(()), data.nothing, rpc.errors(@data.of[#Closed](), status = 423))
+closing = rpc.mutation("open", @schemas.of(()), schemas.nothing, rpc.errors(@schemas.of[#Closed](), status = 423))
 
 an_error_with_a_message_is_printed_as_the_message = () {
 	shut = rpc.handle(closing, (_) { raise(#Closed(message = "The library is closed on Sundays.")) })
@@ -124,9 +124,9 @@ help_explains_the_arguments = () {
 }
 
 commands_are_the_procedures_by_their_names = () {
-	add = rpc.mutation("remote.add", @data.of((url = cli.positional(data.string))), data.nothing, summary = "Adds a remote.")
-	remove = rpc.mutation("remote.remove", @data.of((url = cli.positional(data.string))), data.nothing, summary = "Removes a remote.")
-	count = rpc.query("count", data.nothing, data.int, summary = "Counts.")
+	add = rpc.mutation("remote.add", @schemas.of((url = cli.positional(schemas.string))), schemas.nothing, summary = "Adds a remote.")
+	remove = rpc.mutation("remote.remove", @schemas.of((url = cli.positional(schemas.string))), schemas.nothing, summary = "Removes a remote.")
+	count = rpc.query("count", schemas.nothing, schemas.int, summary = "Counts.")
 	line = () {
 		cli.commands("tool", "Keeps remotes.", arrays.of(
 			rpc.handle(add, (_) { () }),
@@ -157,8 +157,8 @@ completions_follow_from_the_description = () {
 }
 
 a_sequence_that_needs_elements_is_required = () {
-	names = data.array(data.string) |> data.min_items(1) |> cli.positional
-	gather = rpc.mutation("gather", @data.of((names = names)), data.nothing)
+	names = schemas.array(schemas.string) |> schemas.min_items(1) |> cli.positional
+	gather = rpc.mutation("gather", @schemas.of((names = names)), schemas.nothing)
 	usage = ran(arrays.of(), () { cli.run(rpc.handle(gather, (_) { () })) }).2
 	testing.equal(arrays.at(strings.lines(usage), 1), "Usage: gather [options] <names>...")
 }

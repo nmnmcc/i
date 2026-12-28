@@ -335,7 +335,7 @@ applied = (definition : #Syntax, arguments : Array[#Syntax]) -> #Syntax {
 }
 
 named = (parameters : Array[#Syntax], arguments : Array[#Syntax]) -> #Map[String, #Syntax] {
-	maps.of_array(arrays.zip(arrays.map(parameters, (parameter : #Syntax) -> String { parameter.1 }), arguments))
+	maps.from_array(arrays.zip(arrays.map(parameters, (parameter : #Syntax) -> String { parameter.1 }), arguments))
 }
 
 // A type with other types in place of these names.

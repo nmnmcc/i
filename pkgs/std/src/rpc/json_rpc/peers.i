@@ -16,7 +16,7 @@
 	(Bytes) = std/data/bytes,
 	std/data/encoding,
 	(#Null, Json) = std/data/json,
-	data = std/data/schema,
+	std/data/schemas,
 	(catch, raise) = std/failures,
 	(#Http, #Request, #Response, #Socket) = std/http,
 	(#None, #Some, Option) = std/options,
@@ -94,13 +94,13 @@ is_batch = (value : Json) -> Bool {
 }
 
 // The answers as one message: an array if the calls were a batch, and nothing if nobody waits for an answer.
-together = (answers : Array[Json], batch : Bool) -> Option[Json] {
-	arrays.is_empty(answers) |> (#True()) { #None() } & (#False()) { #Some(@if(batch, answers, arrays.at(answers, 0))) }
+together = (answers : Array[Json], batched : Bool) -> Option[Json] {
+	arrays.is_empty(answers) |> (#True()) { #None() } & (#False()) { #Some(@if(batched, answers, arrays.at(answers, 0))) }
 }
 
 call = (id : Json, method : String, params : Option[Json]) -> Json {
 	params
-	|> (#Some(given)) { json.object(jsonrpc = "2.0", id = id, method = method, params = given) }
+	|> (#Some(value)) { json.object(jsonrpc = "2.0", id = id, method = method, params = value) }
 	 & (#None()) { json.object(jsonrpc = "2.0", id = id, method = method) }
 }
 
@@ -127,13 +127,13 @@ unreadable = error(#Null(), -32700, "Parse error")
 
 // ---- Errors ----
 
-issues_schema = @data.of[(issues = Array[data.#Issue])]()
+issues_schema = @schemas.of[(issues = Array[schemas.#Issue])]()
 
 // What is wrong with an input, as the data of an error.
-issues_data = (issues : Array[data.#Issue]) -> Json { data.encode(issues_schema, (issues = issues)) }
+issues_data = (issues : Array[schemas.#Issue]) -> Json { schemas.encode(issues_schema, (issues = issues)) }
 
 // The error for an input that a schema does not accept.
-invalid = (issues : Array[data.#Issue]) -> Json { error_object(-32602, "Invalid params", #Some(issues_data(issues))) }
+invalid = (issues : Array[schemas.#Issue]) -> Json { error_object(-32602, "Invalid params", #Some(issues_data(issues))) }
 
 // The error of a message as that of a call. The codes of the protocol have a status with the same meaning.
 refusal = (error : Json) -> #Failed | RpcError {
@@ -141,9 +141,9 @@ refusal = (error : Json) -> #Failed | RpcError {
 	detail = json.get(error, "data") |> options.default_value(#Null())
 	json.get(error, "code")
 	|> (#Some(-32602)) {
-		data.validate(issues_schema, detail)
-		|> (#Ok(found)) { data.#Invalid(issues = found.issues) }
-		 & (#Error(_)) { data.#Invalid(issues = arrays.of(data.#Issue(path = "$", message = text))) }
+		schemas.validate(issues_schema, detail)
+		|> (#Ok(found)) { schemas.#Invalid(issues = found.issues) }
+		 & (#Error(_)) { schemas.#Invalid(issues = arrays.of(schemas.#Issue(path = "$", message = text))) }
 	}
 	 & (#Some(-32601)) { #Unexpected(status = 404, message = text) }
 	 & (#Some(-32603)) { #Unexpected(status = 500, message = text) }
@@ -182,7 +182,7 @@ pair = () -> (#Channel, #Channel, () -> ()) {
 	back = queues.unbounded[Option[String]]()
 	end = (incoming : #Queue[Option[String]], outgoing : #Queue[Option[String]]) -> #Channel {
 		#Channel(
-			receive = () -> Option[String] { options.bind(incoming.take(), (text : Option[String]) -> Option[String] { text }) },
+			receive = () -> Option[String] { options.flat_map(incoming.take(), (text : Option[String]) -> Option[String] { text }) },
 			send    = (text : String) { outgoing.offer(#Some(text)) },
 		)
 	}
@@ -250,7 +250,7 @@ asking = [A, N](
 ) -> A {
 	start : Asking = (next = 1, waiting = maps.empty(), closed = #False())
 	states.cell(start, (state : () -> Asking, _ : (Asking) -> (), change : ((Asking) -> Asking) -> Asking) -> A {
-		request = (method : String, params : (Int) -> Option[Json], take : (#Call) -> ()) -> Option[Json] {
+		request = (method : String, params : (Int) -> Option[Json], action : (#Call) -> ()) -> Option[Json] {
 			arrived = queues.unbounded[#Call | #Answer]()
 			after = change((now : Asking) -> Asking {
 				(next = now.next + 1, waiting = maps.insert(now.waiting, now.next, arrived), closed = now.closed)
@@ -261,7 +261,7 @@ asking = [A, N](
 				follow = () -> Option[Json] {
 					arrived.take()
 					|> (#Some(note : #Call)) {
-						take(note)
+						action(note)
 						follow()
 					}
 					 & (#Some(#Answer(message, ..))) {
@@ -316,7 +316,7 @@ answering = [A, N, M](
 	work = bound((call : #Call) -> Option[Json] {
 		answer(call, (method : String, params : Json) { send(notification(method, params)) })
 	})
-	talk = bound((given : ((Json) -> (), () -> ())) -> A { body(given.0, given.1) })
+	talk = bound(((arrive : (Json) -> (), settled : () -> ())) -> A { body(arrive, settled) })
 	states.cell(start, (state : () -> Answering, _ : (Answering) -> (), change : ((Answering) -> Answering) -> Answering) -> A {
 		note = (id : Option[Json], alter : (#Map[Json, () -> ()], Json) -> #Map[Json, () -> ()]) {
 			id
@@ -380,8 +380,8 @@ answering = [A, N, M](
 				}
 				 & (#None()) {
 					@if(found.method == dialect.cancel, {
-						options.bind(found.params, (params : Json) { json.get(params, dialect.cancelled) })
-						|> options.bind((id : Json) { maps.get(state().running, id) })
+						options.flat_map(found.params, (params : Json) { json.get(params, dialect.cancelled) })
+						|> options.flat_map((id : Json) { maps.get(state().running, id) })
 						|> (#Some(cancel)) {
 							// It returns when the call has cleaned up, which others do not wait for.
 							_ = tasks.start(cancel)
@@ -441,7 +441,7 @@ posted = (request : #Request) -> Json {
 	)
 	catch(() { json.parse(http.body_text(request)) })
 	|> (#Ok(value)) { value }
-	 & (#Error(_)) { raise(http.json_response(unreadable, status = 400)) }
+	 & (#Error(_)) { raise(http.json(unreadable, status = 400)) }
 }
 
 // A response that is a stream of server-sent events, each with a message: the notifications that 'answer' sends, and then
@@ -454,11 +454,11 @@ streamed = [N](answer : ((String, Json) -> ()) <- (..N) -> Option[Json]) -> #Res
 	})
 }
 
-// Posts a call, passes the notifications that come before its answer to 'take', and returns the answer.
+// Posts a call, passes the notifications that come before its answer to 'action', and returns the answer.
 post = (
 	url     : String,
 	message : Json,
-	take    : (#Call) -> (),
+	action  : (#Call) -> (),
 	headers : Array[(String, String)] = arrays.of(),
 ) <- (network : #Http, _ : #Fail[#Unexpected | #Unreachable]) -> Json {
 	request = http.request(
@@ -473,10 +473,10 @@ post = (
 			headers,
 		),
 	)
-	api.reached(() { network.receive(request, (response : #Response) -> Json { answer_of(response, take) }) })
+	api.reached(() { network.receive(request, (response : #Response) -> Json { answer_of(response, action) }) })
 }
 
-answer_of = (response : #Response, take : (#Call) -> ()) -> Json {
+answer_of = (response : #Response, action : (#Call) -> ()) -> Json {
 	unknown = (text : String) { raise(#Unexpected(status = response.status, message = text)) }
 	message = (text : String) -> #Call | #Answer {
 		catch(() { json.parse(text) })
@@ -489,7 +489,7 @@ answer_of = (response : #Response, take : (#Call) -> ()) -> Json {
 	|> (#True()) {
 		states.cell(#None(), (last : () -> Option[Json], write : (Option[Json]) -> (), _ : ((Option[Json]) -> Option[Json]) -> Option[Json]) {
 			http.each_event(response, (event : http.#Event) {
-				message(event.data) |> (note : #Call) { take(note) } & (#Answer(message, ..)) { write(#Some(message)) }
+				message(event.data) |> (note : #Call) { action(note) } & (#Answer(message, ..)) { write(#Some(message)) }
 			})
 			last()
 			|> (#Some(answer)) { answer }

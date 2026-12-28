@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// The part of 'std/system/time' that 'std/data/schema' needs as well: its types, and how they are written and read. It
-// cannot be in 'std/system/time', whose schemas need 'std/data/schema'. It has the name of that module, which is what
+// The part of 'std/system/time' that 'std/data/schemas' needs as well: its types, and how they are written and read. It
+// cannot be in 'std/system/time', whose schemas need 'std/data/schemas'. It has the name of that module, which is what
 // messages call its types.
 
 (

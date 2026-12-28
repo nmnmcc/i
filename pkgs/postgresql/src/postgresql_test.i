@@ -69,7 +69,7 @@ each_type_has_a_value = () {
 				("'x'::char(3)", "x  "),
 				("'{a,b}'::text[]", "{a,b}"),
 				("'{\"a\": [1, 2]}'::jsonb", "{\"a\": [1, 2]}"),
-				("'\\x00ff'::bytea", bytes.of_array(arrays.of(0, 255))),
+				("'\\x00ff'::bytea", bytes.from_array(arrays.of(0, 255))),
 				("'2026-12-24'::date", "2026-12-24"),
 				("'18:30'::time", "18:30:00"),
 				("'2026-12-24 18:30:00.123456'::timestamp", "2026-12-24T18:30:00.123456Z"),
@@ -85,9 +85,9 @@ each_type_has_a_value = () {
 		// A server can write bytes in another way.
 		db.transaction(() {
 			db.script("set local bytea_output = 'escape'")
-			testing.equal(value("'\\x005c41ff'::bytea"), #Some(bytes.of_array(arrays.of(0, 92, 65, 255))))
+			testing.equal(value("'\\x005c41ff'::bytea"), #Some(bytes.from_array(arrays.of(0, 92, 65, 255))))
 		})
-		found = sql.first(@schema.of((day = schema.string, at = time.schema)), "select current_date as day, now() as at")
+		found = sql.first(@schemas.of((day = schemas.string, at = time.schema)), "select current_date as day, now() as at")
 		testing.check(options.is_some(found), "There is no row.")
 	})
 }
@@ -196,7 +196,7 @@ a_statement_need_not_be_prepared = () {
 		names = (prepared : Bool) {
 			postgresql.open(url, () {
 				arrays.each(arrays.range(0, 5), (n) { testing.equal(sql.rows("select ? + 1", n), arrays.of(arrays.of(n + 1))) })
-				sql.first(schema.int, "select count(*) from pg_prepared_statements where statement like 'select $1 + 1'")
+				sql.first(schemas.int, "select count(*) from pg_prepared_statements where statement like 'select $1 + 1'")
 			}, connections = 1, prepared = prepared)
 		}
 		testing.equal((names(#True()), names(#False())), (#Some(1), #Some(0)))
@@ -215,7 +215,7 @@ a_stream_can_be_cancelled = () {
 	with_server(() <- (clock : #Clock) {
 		start = clock.now()
 		stopped = tasks.timeout(time.milliseconds(100), () {
-			sql.each(schema.int, (_) { clock.sleep(10) }, "select n from generate_series(1, 50000000) n")
+			sql.each(schemas.int, (_) { clock.sleep(10) }, "select n from generate_series(1, 50000000) n")
 		})
 		testing.equal(stopped, #None())
 		testing.check(clock.now() - start < 2000, "It took " <> show(clock.now() - start) <> " ms to stop.")

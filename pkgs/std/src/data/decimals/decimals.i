@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// The part of 'std/data/decimal' that 'std/data/schema' needs as well: the type and its operations. It cannot be in
-// 'std/data/decimal', whose schema needs 'std/data/schema'. It has the name of that module, which is what messages call
+// The part of 'std/data/decimals' that 'std/data/schemas' needs as well: the type and its operations. It cannot be in
+// 'std/data/decimals', whose schema needs 'std/data/schemas'. It has the name of that module, which is what messages call
 // its type.
 
 (
@@ -22,10 +22,10 @@
 	#Ceiling(..),
 	parse,
 	of,
-	of_int,
+	from_int,
 	to_int,
 	to_float,
-	text,
+	to_text,
 	format,
 	add,
 	subtract,
@@ -97,7 +97,7 @@ public static Option<(long, long, string)> Parsed(string text)
     return new Some<(long, long, string)>(Encoded(negative ? -coefficient : coefficient, exponent));
 }
 
-public static (long, long, string) OfInteger(long number) => Encoded(number, 0);
+public static (long, long, string) FromInteger(long number) => Encoded(number, 0);
 
 public static Option<long> Whole((long, long, string) value)
 {
@@ -153,7 +153,7 @@ public static (long, long, string) Quotient((long, long, string) a, (long, long,
 {
     var (x, i) = Decoded(a);
     var (y, j) = Decoded(b);
-    if (y.IsZero) throw new InvalidOperationException("decimal.divide: division by zero.");
+    if (y.IsZero) throw new InvalidOperationException("decimals.divide: division by zero.");
     // The quotient with the places is 'x / y' times this power of ten, as a whole number.
     var shift = i - j + Places(places);
     if (shift >= 0) x *= Power(shift);
@@ -254,14 +254,14 @@ parse = (text : String) -> Option[#Decimal] {
 	 & (#None()) { #None() }
 }
 
-// The number that a text writes, such as 'decimal.of("12.50")'. A text that writes none stops the program.
+// The number that a text writes, such as 'decimals.of("12.50")'. A text that writes none stops the program.
 of = (text : String) -> #Decimal {
 	parse(text)
 	|> (#Some(found)) { found }
-	 & (#None()) { panic("decimal.of: " <> show(text) <> " is not a decimal number.") }
+	 & (#None()) { panic("decimals.of: " <> show(text) <> " is not a decimal number.") }
 }
 
-of_int = (number : Int) -> #Decimal { made(of_integer(number)) }
+from_int = (number : Int) -> #Decimal { made(from_integer(number)) }
 
 // The number as an 'Int', if it has no fraction and an 'Int' can hold it.
 to_int = (value : #Decimal) -> Option[Int] { whole(parts(value)) }
@@ -270,7 +270,7 @@ to_int = (value : #Decimal) -> Option[Int] { whole(parts(value)) }
 to_float = (value : #Decimal) -> Float { nearest(parts(value)) }
 
 // The number with all its digits and without an exponent, such as "-0.5" or "1500".
-text = (value : #Decimal) -> String { written(parts(value)) }
+to_text = (value : #Decimal) -> String { written(parts(value)) }
 
 // The number rounded to this many places, with zeros up to them, such as "12.50".
 format = (value : #Decimal, places : Int, rounding : Rounding = #HalfUp()) -> String {
@@ -306,7 +306,7 @@ sum = (values : Array[#Decimal]) -> #Decimal {
 }
 
 // What 'show' writes for a number.
-to_source = (value : #Decimal) -> String { "decimal.of(" <> show(text(value)) <> ")" }
+to_source = (value : #Decimal) -> String { "decimals.of(" <> show(to_text(value)) <> ")" }
 
 parts = (#Decimal(sign, power, digits)) -> (Int, Int, String) { (sign, power, digits) }
 

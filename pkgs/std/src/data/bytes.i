@@ -4,7 +4,7 @@
 // Bytes: an immutable sequence of bytes, such as the content of a file or of a message. Unlike an array of integers,
 // it takes one byte of memory for each byte, and a part of it shares its memory, so 'slice' takes constant time.
 //
-//     is_png = bytes.starts_with(files.read_bytes("photo"), bytes.of_array(arrays.of(137, 80, 78, 71)))
+//     is_png = bytes.starts_with(files.read_bytes("photo"), bytes.from_array(arrays.of(137, 80, 78, 71)))
 //
 // Text in UTF-8, Base64, and hexadecimal are in 'std/data/encoding'. A region of .NET receives 'Bytes' as 'byte[]', which is
 // a copy, or as 'I.Runtime.Bytes', which is the value itself.
@@ -17,7 +17,7 @@
 (
 	Bytes,
 	empty,
-	of_array,
+	from_array,
 	to_array,
 	length,
 	is_empty,
@@ -38,7 +38,7 @@ using I.Runtime;
 public static Bytes Empty() => Bytes.Empty;
 
 // The integers, which are each from 0 to 255.
-public static Bytes OfArray(long[] values)
+public static Bytes FromArray(long[] values)
 {
     var result = new byte[values.Length];
     for (var i = 0; i < values.Length; i++)
@@ -63,19 +63,19 @@ public static long At(Bytes value, long index) =>
         ? value.Memory.Span[(int)index]
         : throw new ProgramStoppedException($"Index {index} is out of range.");
 
-// Up to 'number' bytes from the index 'start'. Parts outside the sequence are left out, as for arrays.
-public static Bytes Slice(Bytes value, long start, long number)
+// Up to 'count' bytes from the index 'start'. Parts outside the sequence are left out, as for arrays.
+public static Bytes Slice(Bytes value, long start, long count)
 {
     var from = (int)Math.Clamp(start, 0, value.Length);
     // What is before the first byte counts.
-    var inside = Math.Max(number, 0) + Math.Min(start, 0);
+    var inside = Math.Max(count, 0) + Math.Min(start, 0);
     return value.Slice(from, (int)Math.Clamp(inside, 0, value.Length - from));
 }
 
-// What follows the first 'number' bytes.
-public static Bytes Skip(Bytes value, long number)
+// What follows the first 'count' bytes.
+public static Bytes Skip(Bytes value, long count)
 {
-    var from = (int)Math.Clamp(number, 0, value.Length);
+    var from = (int)Math.Clamp(count, 0, value.Length);
     return value.Slice(from, value.Length - from);
 }
 
@@ -117,5 +117,5 @@ get = (value : Bytes, index : Int) -> Option[Int] {
 	 & (#False()) { #None() }
 }
 
-// The first 'number' bytes, or all of them if there are fewer.
-take = (value : Bytes, number : Int) -> Bytes { slice(value, 0, number) }
+// The first 'count' bytes, or all of them if there are fewer.
+take = (value : Bytes, count : Int) -> Bytes { slice(value, 0, count) }

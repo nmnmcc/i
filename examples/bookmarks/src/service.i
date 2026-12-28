@@ -26,20 +26,20 @@ handlers = (password_hash : String, key : #Key) <- (saved : #State[Saved]) {
 		 & (_) { raise(#Unauthorized()) }
 	}
 	arrays.of(
-		rpc.handle(sign_in, (given) {
-			@if(hashes.verify_password(given.password, password_hash), (), raise(#WrongPassword()))
+		rpc.handle(sign_in, (input) {
+			@if(hashes.verify_password(input.password, password_hash), (), raise(#WrongPassword()))
 			(token = issued(key))
 		}),
-		rpc.handle(list_bookmarks, (given) {
+		rpc.handle(list_bookmarks, (input) {
 			all = maps.values(saved.get())
-			given.tag
+			input.tag
 			|> (#Some(tag)) { arrays.filter(all, (each : #Bookmark) -> Bool { arrays.contains(each.tags, tag) }) }
 			 & (#None()) { all }
 		}),
-		rpc.handle(find_bookmark, (given) {
-			maps.get(saved.get(), given.id)
+		rpc.handle(find_bookmark, (input) {
+			maps.get(saved.get(), input.id)
 			|> (#Some(found)) { found }
-			 & (#None()) { raise(#NotFound(id = given.id)) }
+			 & (#None()) { raise(#NotFound(id = input.id)) }
 		}),
 		rpc.handle_authenticated(add_bookmark, owner, (draft, _) {
 			// Looking for the address and storing it are one step, so two requests cannot both save it.
@@ -55,11 +55,11 @@ handlers = (password_hash : String, key : #Key) <- (saved : #State[Saved]) {
 			|> (#Some(added)) { added }
 			 & (#None()) { raise(#AlreadySaved(url = draft.url)) }
 		}),
-		rpc.handle_authenticated(remove_bookmark, owner, (given, _) {
+		rpc.handle_authenticated(remove_bookmark, owner, (input, _) {
 			found = states.modify((before : Saved) -> (Saved, Bool) {
-				(maps.remove(before, given.id), maps.contains_key(before, given.id))
+				(maps.remove(before, input.id), maps.contains_key(before, input.id))
 			})
-			@if(found, (), raise(#NotFound(id = given.id)))
+			@if(found, (), raise(#NotFound(id = input.id)))
 		}),
 	)
 }

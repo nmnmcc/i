@@ -56,8 +56,8 @@ who_follows_hears_of_old_and_new_notes = () {
 
 // A link is there only for clients of GraphQL, so this one asks with a document.
 a_note_leads_to_related_ones = () {
-	titled = schema.array(@schema.of((title = schema.string)))
-	related = rpc.query("related", schema.nothing, @schema.of((search_notes = schema.array(@schema.of((title = schema.string, related = titled))))))
+	titled = schemas.array(@schemas.of((title = schemas.string)))
+	related = rpc.query("related", schemas.nothing, @schemas.of((search_notes = schemas.array(@schemas.of((title = schemas.string, related = titled))))))
 	document = graphql.operation(related, "{ searchNotes { title related { title } } }")
 	visited(arrays.of("Onion soup", "Bread", "Soup of the day"), () {
 		found = http.fixed(graphql.handler(handlers(), links()), () {

@@ -86,7 +86,7 @@ type Bytes private (memory: ReadOnlyMemory<byte>) =
 
     /// The bytes as i source text, which is what 'show' writes.
     override _.ToString() =
-        let text = Text.StringBuilder("bytes.of_array(arrays.of(")
+        let text = Text.StringBuilder("bytes.from_array(arrays.of(")
         let span = memory.Span
         for i in 0 .. span.Length - 1 do
             if i > 0 then text.Append(", ") |> ignore

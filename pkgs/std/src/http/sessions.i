@@ -13,7 +13,7 @@
 //     }
 //
 //     main = () {
-//         sessions.memory(() { server.listen(sessions.handler(page, @schema.of[#Account]()), 8080) })
+//         sessions.memory(() { server.listen(sessions.handler(page, @schemas.of[#Account]()), 8080) })
 //     }
 //
 // Call 'start' when somebody signs in: the session gets a new name, so that nobody who has planted a name in the browser
@@ -30,7 +30,7 @@
 	std/data/hashes,
 	std/data/json,
 	std/data/math,
-	data = std/data/schema,
+	std/data/schemas,
 	(catch) = std/failures,
 	(#Request, #Response) = std/http,
 	(#None, #Some, Option) = std/options,
@@ -79,7 +79,7 @@
 // begun. Without HTTPS, as on a computer of your own, say 'secure = #False()'.
 handler = [S, N](
 	app      : http.Handler[(..N, #Session[S])],
-	schema   : data.#Schema[S],
+	schema   : schemas.#Schema[S],
 	lifetime : #Duration = time.hours(24),
 	secure   : Bool = #True(),
 ) -> http.Handler[(..N, #SessionStore, #Clock, #Random)] {
@@ -87,9 +87,9 @@ handler = [S, N](
 	name = @if(secure, "__Host-session", "session")
 	(request : #Request) <- (store : #SessionStore, clock : #Clock, numbers : #Random) -> #Response {
 		given = http.cookie(request, name)
-		held = options.bind(given, (id : String) -> Option[#Held[S]] {
+		held = options.flat_map(given, (id : String) -> Option[#Held[S]] {
 			key = digest(id)
-			options.bind(store.load(key), (kept : (String, #Instant)) -> Option[#Held[S]] {
+			options.flat_map(store.load(key), (kept : (String, #Instant)) -> Option[#Held[S]] {
 				options.map(read(schema, kept.0), (value : S) -> #Held[S] { #Held(key = key, value = value, ends = kept.1) })
 			})
 		})
@@ -143,11 +143,11 @@ handler = [S, N](
 
 digest = (id : String) -> String { encoding.to_hex(hashes.sha256(id)) }
 
-written = [S](schema : data.#Schema[S], value : S) -> String { json.stringify(data.encode(schema, value)) }
+written = [S](schema : schemas.#Schema[S], value : S) -> String { json.stringify(schemas.encode(schema, value)) }
 
 // The data that was kept, unless it no longer fits the schema, such as after the program has changed.
-read = [S](schema : data.#Schema[S], text : String) -> Option[S] {
-	catch(() { data.validate(schema, json.parse(text)) })
+read = [S](schema : schemas.#Schema[S], text : String) -> Option[S] {
+	catch(() { schemas.validate(schema, json.parse(text)) })
 	|> (#Ok(#Ok(value))) { #Some(value) }
 	 & (_) { #None() }
 }

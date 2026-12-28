@@ -18,12 +18,12 @@
 )
 
 (
-	#BadDefinitions(..),
+	#InvalidDefinitions(..),
 	parse,
 )
 
 // What is wrong with a text, and where, counted from 1.
-#BadDefinitions = (message = String, line = Int, column = Int)
+#InvalidDefinitions = (message = String, line = Int, column = Int)
 
 // ---- Tokens ----
 
@@ -152,7 +152,7 @@ whole = (reader : #Reader) -> Int {
 
 in_base = (digits : String, base : Int) -> Option[Int] {
 	values = arrays.map(strings.chars(digits), (digit : String) -> Option[Int] { strings.index_of("0123456789abcdef", digit) })
-	fits = strings.length(digits) <= 15 && arrays.forall(values, (value : Option[Int]) -> Bool { options.default_value(value, base) < base })
+	fits = strings.length(digits) <= 15 && arrays.all(values, (value : Option[Int]) -> Bool { options.default_value(value, base) < base })
 	@if(fits, #Some(arrays.fold(values, 0, (sum : Int, value : Option[Int]) -> Int { base * sum + options.default_value(value, 0) })), #None())
 }
 
@@ -476,12 +476,12 @@ parse = (sources : Array[String]) -> #Definitions {
 	read_all(@if(arrays.exists(sources, (source : String) -> Bool { strings.contains(source, "google/protobuf/") }), arrays.append(arrays.of(known), sources), sources))
 }
 
-read_all = (sources : Array[String]) <- (fail : #Fail[#BadDefinitions]) -> #Definitions {
+read_all = (sources : Array[String]) <- (fail : #Fail[#InvalidDefinitions]) -> #Definitions {
 	files = arrays.map(sources, (source : String) -> (#Found, (String, Int) -> Never) {
 		refuse = (message : String, at : Int) -> Never {
 			before = strings.take(source, at)
 			lines = strings.split(before, "\n")
-			fail.raise(#BadDefinitions(
+			fail.raise(#InvalidDefinitions(
 				message = message,
 				line    = arrays.length(lines),
 				column  = strings.length(options.default_value(arrays.last(lines), "")) + 1,
@@ -489,13 +489,13 @@ read_all = (sources : Array[String]) <- (fail : #Fail[#BadDefinitions]) -> #Defi
 		}
 		(raw(source, refuse), refuse)
 	})
-	types = maps.of_array(arrays.flat_map(files, ((found : #Found, _ : (String, Int) -> Never)) -> Array[(String, Bool)] {
+	types = maps.from_array(arrays.flat_map(files, ((found : #Found, _ : (String, Int) -> Never)) -> Array[(String, Bool)] {
 		arrays.append(
 			arrays.map(found.messages, (message : #RawMessage) -> (String, Bool) { (message.name, #True()) }),
 			arrays.map(found.enums, (enum : #Enum) -> (String, Bool) { (enum.name, #False()) }),
 		)
 	}))
-	packages = definitions.prefixes(sets.of_array(arrays.flat_map(files, ((found : #Found, _ : (String, Int) -> Never)) -> Array[String] { found.packages })))
+	packages = definitions.prefixes(sets.from_array(arrays.flat_map(files, ((found : #Found, _ : (String, Int) -> Never)) -> Array[String] { found.packages })))
 	has = (name : String) -> Bool { maps.contains_key(types, name) || sets.contains(packages, name) }
 	arrays.fold(files, definitions.nothing, (all : #Definitions, (found : #Found, refuse : (String, Int) -> Never)) -> #Definitions {
 		definitions.joined(all, resolved(found, types, has, refuse, maps.size(all.messages) + maps.size(all.enums) + maps.size(all.services)))
@@ -541,7 +541,7 @@ resolved = (found : #Found, types : #Map[String, Bool], has : (String) -> Bool, 
 		@if(maps.get(types, whole) == #Some(#True()), whole, refuse("'" <> named.name <> "' is no message.", named.at))
 	}
 	by_name = [A](items : Array[A], name : (A) -> String) -> #Map[String, A] {
-		maps.of_array(arrays.map(items, (item : A) -> (String, A) { (name(item), item) }))
+		maps.from_array(arrays.map(items, (item : A) -> (String, A) { (name(item), item) }))
 	}
 	messages = arrays.map(found.messages, (#RawMessage(name, order = place, fields)) -> #Message {
 		distinct = (values : Array[String | Int], what : String) {
@@ -577,7 +577,7 @@ resolved = (found : #Found, types : #Map[String, Bool], has : (String) -> Bool, 
 		}))
 	})
 	#Definitions(
-		packages = sets.of_array(found.packages),
+		packages = sets.from_array(found.packages),
 		messages = by_name(messages, (message : #Message) -> String { message.name }),
 		enums    = by_name(found.enums, (enum : #Enum) -> String { enum.name }),
 		services = by_name(services, (service : #Service) -> String { service.name }),

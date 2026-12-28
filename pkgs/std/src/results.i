@@ -16,15 +16,15 @@
 	#Error(..),
 	is_ok,
 	is_error,
-	get,
-	get_error,
+	or_panic,
+	error_or_panic,
 	default_value,
 	default_with,
 	map,
 	map_error,
-	bind,
+	flat_map,
 	to_option,
-	of_option,
+	from_option,
 	or_raise,
 	collect,
 )
@@ -38,12 +38,12 @@ is_ok : [A, E](Result[A, E]) -> Bool = (#Ok(_)) { #True() } & (#Error(_)) { #Fal
 is_error : [A, E](Result[A, E]) -> Bool = (#Ok(_)) { #False() } & (#Error(_)) { #True() }
 
 // The value of a success. A failure stops the program.
-get : [A, E](Result[A, E]) -> A =
-	(#Ok(value)) { value } & (#Error(error)) { panic("results.get: the result is an error: " <> show(error)) }
+or_panic : [A, E](Result[A, E]) -> A =
+	(#Ok(value)) { value } & (#Error(error)) { panic("results.or_panic: the result is an error: " <> show(error)) }
 
 // The error of a failure. A success stops the program.
-get_error : [A, E](Result[A, E]) -> E =
-	(#Ok(_)) { panic("results.get_error: the result is a success.") } & (#Error(error)) { error }
+error_or_panic : [A, E](Result[A, E]) -> E =
+	(#Ok(_)) { panic("results.error_or_panic: the result is a success.") } & (#Error(error)) { error }
 
 // The value of a success, or the given one.
 default_value = [A, E](result : Result[A, E], value : A) -> A {
@@ -66,7 +66,7 @@ map_error = [A, E, F, N](result : Result[A, E], change : (E) <- (..N) -> F) -> R
 }
 
 // Applies 'next', which can also fail, to the value of a success.
-bind = [A, B, E, N](result : Result[A, E], next : (A) <- (..N) -> Result[B, E]) -> Result[B, E] {
+flat_map = [A, B, E, N](result : Result[A, E], next : (A) <- (..N) -> Result[B, E]) -> Result[B, E] {
 	result |> (#Ok(value)) { next(value) } & (#Error(error)) { #Error(error) }
 }
 
@@ -74,7 +74,7 @@ bind = [A, B, E, N](result : Result[A, E], next : (A) <- (..N) -> Result[B, E]) 
 to_option : [A, E](Result[A, E]) -> Option[A] = (#Ok(value)) { #Some(value) } & (#Error(_)) { #None() }
 
 // A success with the value of the option, or a failure with the given error.
-of_option = [A, E](option : Option[A], error : E) -> Result[A, E] {
+from_option = [A, E](option : Option[A], error : E) -> Result[A, E] {
 	option |> (#Some(value)) { #Ok(value) } & (#None()) { #Error(error) }
 }
 
@@ -86,6 +86,6 @@ or_raise = [A, E](result : Result[A, E]) <- (fail : #Fail[E]) -> A {
 // All the values, if every result succeeded, and otherwise the first error.
 collect = [A, E](results : Array[Result[A, E]]) -> Result[Array[A], E] {
 	arrays.find(results, (result : Result[A, E]) -> Bool { is_error(result) })
-	|> (#Some(failed)) { #Error(get_error(failed)) }
-	 & (#None()) { #Ok(arrays.map(results, (result : Result[A, E]) -> A { get(result) })) }
+	|> (#Some(failed)) { #Error(error_or_panic(failed)) }
+	 & (#None()) { #Ok(arrays.map(results, (result : Result[A, E]) -> A { or_panic(result) })) }
 }

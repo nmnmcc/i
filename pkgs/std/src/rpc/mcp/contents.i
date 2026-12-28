@@ -10,7 +10,7 @@
 	(Bytes) = std/data/bytes,
 	std/data/encoding,
 	(Json) = std/data/json,
-	data = std/data/schema,
+	std/data/schemas,
 	(#None, #Some, Option) = std/options,
 )
 
@@ -47,25 +47,25 @@
 
 Content = #Text | #Image | #Audio | #Link | #File | #Blob
 
-content = data.named(
-	"Content",
-	@data.of(
-		#Text(text = data.string),
-		#Image(data = data.bytes, media_type = data.string),
-		#Audio(data = data.bytes, media_type = data.string),
-		#Link(uri = data.string, name = data.string, description = data.string, media_type = data.string),
-		#File(uri = data.string, text = data.string, media_type = data.string),
-		#Blob(uri = data.string, data = data.bytes, media_type = data.string),
+content = schemas.named(
+	@schemas.of(
+		#Text(text = schemas.string),
+		#Image(data = schemas.bytes, media_type = schemas.string),
+		#Audio(data = schemas.bytes, media_type = schemas.string),
+		#Link(uri = schemas.string, name = schemas.string, description = schemas.string, media_type = schemas.string),
+		#File(uri = schemas.string, text = schemas.string, media_type = schemas.string),
+		#Blob(uri = schemas.string, data = schemas.bytes, media_type = schemas.string),
 	),
+	"Content",
 	identity = "std/rpc/mcp.Content",
 )
 
 // What someone says in a conversation, of which a prompt is the beginning.
 #Message = (role = "user" | "assistant", content = Content)
 
-message = data.named(
+message = schemas.named(
+	@schemas.of(#Message(role = schemas.one_of("user", "assistant"), content = content)),
 	"Message",
-	@data.of(#Message(role = data.one_of("user", "assistant"), content = content)),
 	identity = "std/rpc/mcp.Message",
 )
 
@@ -114,7 +114,7 @@ read = (value : Json) -> Option[Content] {
 	 & ("resource_link") {
 		#Some(#Link(uri = text("uri"), name = text("name"), description = text("description"), media_type = text("mimeType")))
 	 }
-	 & ("resource") { options.bind(json.get(value, "resource"), read) }
+	 & ("resource") { options.flat_map(json.get(value, "resource"), read) }
 	 & ("") {
 		@if(
 			options.is_some(json.get(value, "blob")),

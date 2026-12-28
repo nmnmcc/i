@@ -359,9 +359,9 @@ Good, because `db` leaves the functions of `sql` in reach:
 // enroll adds a member and a card for the member, both or neither.
 enroll = (name : String) <- (db : #Sql) -> Int {
 	db.transaction(() {
-		added = sql.execute("insert into member (name) values (?)", name)
-		_ = sql.execute("insert into card (member) values (?)", added.id)
-		added.id
+		id = options.or_panic(sql.execute("insert into member (name) values (?)", name).id)
+		_ = sql.execute("insert into card (member) values (?)", id)
+		id
 	})
 }
 ```
@@ -1376,7 +1376,7 @@ Good:
 ```i
 main = () <- (process : #Process) {
 	port = arrays.get(process.arguments(), 0)
-		|> options.bind(strings.parse_int)
+		|> options.flat_map(strings.parse_int)
 		|> options.default_value(8080)
 	print(show(port))
 }
@@ -1838,7 +1838,7 @@ Good:
 settings = (path : String) <- (files : #Files) -> String {
 	catch(() { files.read(path) })
 	|> (#Ok(text)) { text }
-	 & (#Error(files.#NotFound(_))) { "" }
+	 & (#Error(files.#NotFound(..))) { "" }
 	 & (#Error(other)) { raise(other) }
 }
 
@@ -2226,9 +2226,9 @@ main = () {
 ### Structured tasks
 
 Run tasks with `tasks.both`, `all`, `map`, `race`, and `timeout`, which end their tasks before they return. Over a
-collection, use `tasks.map`, which runs at most `limit` tasks at a time, 16 unless you say otherwise; `tasks.all` starts
-all at once. Let a function do its work before it returns, and let its caller decide whether to run it beside other
-work.
+collection, use `tasks.map`, which runs at most `concurrency` tasks at a time, 16 unless you say otherwise; `tasks.all`
+starts all at once. Let a function do its work before it returns, and let its caller decide whether to run it beside
+other work.
 
 Good:
 
@@ -2240,7 +2240,7 @@ measure = (word : String) <- (clock : #Clock) -> Int {
 
 main = () {
 	words = arrays.of("one", "two", "three")
-	print(show(tasks.map(words, measure, limit = 2)))
+	print(show(tasks.map(words, measure, concurrency = 2)))
 }
 ```
 

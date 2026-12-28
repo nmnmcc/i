@@ -12,7 +12,7 @@
 	run,
 )
 
-mondays = jobs.queue("reminders", @schema.of[(day = String)]())
+mondays = jobs.queue("reminders", @schemas.of[(day = String)]())
 
 prepare = () { jobs.prepare() }
 

@@ -19,7 +19,7 @@
 	head,
 	tail,
 	get,
-	of_array,
+	from_array,
 	to_array,
 	range,
 	map,
@@ -34,7 +34,7 @@
 	concat,
 	find,
 	exists,
-	forall,
+	all,
 	contains,
 	count,
 	sort,
@@ -70,7 +70,7 @@ get = [A](list : List[A], index : Int) -> Option[A] {
 }
 
 // The elements of an array, in order.
-of_array = [A](items : Array[A]) -> List[A] {
+from_array = [A](items : Array[A]) -> List[A] {
 	arrays.fold_back(items, #Nil(), (list : List[A], item : A) -> List[A] { #Cons(item, list) })
 }
 
@@ -158,8 +158,8 @@ exists = [A, N](list : List[A], wanted : (A) <- (..N) -> Bool) -> Bool {
 }
 
 // Whether every element satisfies 'wanted'.
-forall = [A, N](list : List[A], wanted : (A) <- (..N) -> Bool) -> Bool {
-	list |> (#Nil()) { #True() } & (#Cons(first, rest)) { wanted(first) && forall(rest, wanted) }
+all = [A, N](list : List[A], wanted : (A) <- (..N) -> Bool) -> Bool {
+	list |> (#Nil()) { #True() } & (#Cons(first, rest)) { wanted(first) && all(rest, wanted) }
 }
 
 contains = (list : List[Any], value : Data) -> Bool {
@@ -172,14 +172,14 @@ count = [A, N](list : List[A], wanted : (A) <- (..N) -> Bool) -> Int {
 }
 
 // The elements in the order of 'compare'. Equal elements keep their order.
-sort = [A](list : List[A & Data]) -> List[A] { of_array(arrays.sort(to_array(list))) }
+sort = [A](list : List[A & Data]) -> List[A] { from_array(arrays.sort(to_array(list))) }
 
 // The elements in the order of their keys.
-sort_by = [A, N](list : List[A], key : (A) <- (..N) -> Data) -> List[A] { of_array(arrays.sort_by(to_array(list), key)) }
+sort_by = [A, N](list : List[A], key : (A) <- (..N) -> Data) -> List[A] { from_array(arrays.sort_by(to_array(list), key)) }
 
 // The elements in the order that 'order' gives, which returns -1, 0, or 1.
 sort_with = [A, N](list : List[A], order : (A, A) <- (..N) -> Int) -> List[A] {
-	of_array(arrays.sort_with(to_array(list), order))
+	from_array(arrays.sort_with(to_array(list), order))
 }
 
 // The elements that satisfy 'keep', and the others.
@@ -190,27 +190,27 @@ partition = [A, N](list : List[A], keep : (A) <- (..N) -> Bool) -> (List[A], Lis
 	(reverse(yes), reverse(no))
 }
 
-// The first 'number' elements, or all of them if there are fewer.
-take = [A](list : List[A], number : Int) -> List[A] { reverse(take_onto(list, number, #Nil())) }
+// The first 'count' elements, or all of them if there are fewer.
+take = [A](list : List[A], count : Int) -> List[A] { reverse(take_onto(list, count, #Nil())) }
 
-take_onto = [A](list : List[A], number : Int, found : List[A]) -> List[A] {
+take_onto = [A](list : List[A], count : Int, found : List[A]) -> List[A] {
 	list
 	|> (#Nil()) { found }
 	 & (#Cons(first, rest)) {
-		number <= 0 |> (#True()) { found } & (#False()) { take_onto(rest, number - 1, #Cons(first, found)) }
+		count <= 0 |> (#True()) { found } & (#False()) { take_onto(rest, count - 1, #Cons(first, found)) }
 	 }
 }
 
-// The list without its first 'number' elements.
-skip = [A](list : List[A], number : Int) -> List[A] {
+// The list without its first 'count' elements.
+skip = [A](list : List[A], count : Int) -> List[A] {
 	list
 	|> (#Nil()) { #Nil() }
-	 & (#Cons(_, rest)) { number <= 0 |> (#True()) { list } & (#False()) { skip(rest, number - 1) } }
+	 & (#Cons(_, rest)) { count <= 0 |> (#True()) { list } & (#False()) { skip(rest, count - 1) } }
 }
 
 // The pairs of elements at the same position. The longer list is cut off.
 zip = [A, B](first : List[A], second : List[B]) -> List[(A, B)] {
-	of_array(arrays.zip(to_array(first), to_array(second)))
+	from_array(arrays.zip(to_array(first), to_array(second)))
 }
 
 sum = (list : List[Int]) -> Int { fold(list, 0, (total : Int, item : Int) -> Int { total + item }) }

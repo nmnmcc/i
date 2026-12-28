@@ -7,7 +7,7 @@
 	std/concurrency/states,
 	(show) = std/core,
 	(Json) = std/data/json,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(raise) = std/failures,
 	std/http,
@@ -47,12 +47,12 @@
 #Anonymous = ()
 #Visitor = (name = Option[String])
 
-book = @schema.of(#Book(id = schema.int, title = schema.string |> schema.min_length(1)))
-numbered = @schema.of((id = schema.int))
-missing = rpc.errors(@schema.of(#NoSuchBook(id = schema.int)), status = 404)
+book = @schemas.of(#Book(id = schemas.int, title = schemas.string |> schemas.min_length(1)))
+numbered = @schemas.of((id = schemas.int))
+missing = rpc.errors(@schemas.of(#NoSuchBook(id = schemas.int)), status = 404)
 
 refused = rpc.errors(
-	@schema.of(#NoSuchBook(id = schema.int), #TitleTaken(title = schema.string)),
+	@schemas.of(#NoSuchBook(id = schemas.int), #TitleTaken(title = schemas.string)),
 	statuses = arrays.of(("TitleTaken", 409), ("NoSuchBook", 404)),
 )
 
@@ -60,18 +60,18 @@ find_book = rpc.query("find_book", numbered, book, missing, summary = "One book"
 
 find_books = rpc.query(
 	"find_books",
-	@schema.of((
-		title = schema.optional(schema.string),
-		tag   = schema.default(schema.array(schema.string), arrays.of()),
+	@schemas.of((
+		title = schemas.optional(schemas.string),
+		tag   = schemas.default(schemas.array(schemas.string), arrays.of()),
 	)),
-	schema.array(book),
+	schemas.array(book),
 )
 
-add_book = rpc.mutation("add_book", @schema.of((title = schema.string |> schema.min_length(1))), book, refused)
+add_book = rpc.mutation("add_book", @schemas.of((title = schemas.string |> schemas.min_length(1))), book, refused)
 
-remove_book = rpc.mutation("remove_book", numbered, schema.nothing)
+remove_book = rpc.mutation("remove_book", numbered, schemas.nothing)
 
-who_am_i = rpc.query("who_am_i", schema.nothing, schema.string, rpc.errors(@schema.of(#Anonymous()), status = 401))
+who_am_i = rpc.query("who_am_i", schemas.nothing, schemas.string, rpc.errors(@schemas.of(#Anonymous()), status = 401))
 
 new_books = rpc.subscription("new_books", numbered, book, missing)
 
@@ -87,37 +87,37 @@ Books = states.#State[maps.#Map[Int, String]]
 
 handlers = () <- (books : Books) {
 	arrays.of(
-		rpc.handle(find_book, (given) {
-			maps.get(books.get(), given.id)
-			|> (#Some(title)) { #Book(id = given.id, title = title) }
-			 & (#None()) { raise(#NoSuchBook(id = given.id)) }
+		rpc.handle(find_book, (input) {
+			maps.get(books.get(), input.id)
+			|> (#Some(title)) { #Book(id = input.id, title = title) }
+			 & (#None()) { raise(#NoSuchBook(id = input.id)) }
 		}),
-		rpc.handle(find_books, (given) {
+		rpc.handle(find_books, (input) {
 			maps.to_array(books.get())
 			|> arrays.map((pair : (Int, String)) -> #Book { #Book(id = pair.0, title = pair.1) })
 			|> arrays.filter((each : #Book) {
-				given.title |> (#Some(part)) { strings.contains(each.title, part) } & (#None()) { #True() }
+				input.title |> (#Some(part)) { strings.contains(each.title, part) } & (#None()) { #True() }
 			})
 		}),
-		rpc.handle(add_book, (given) {
-			arrays.contains(maps.values(books.get()), given.title)
-			|> (#True()) { raise(#TitleTaken(title = given.title)) }
+		rpc.handle(add_book, (input) {
+			arrays.contains(maps.values(books.get()), input.title)
+			|> (#True()) { raise(#TitleTaken(title = input.title)) }
 			 & (#False()) {
 				id = maps.size(books.get()) + 1
-				_ = books.update((before) { maps.insert(before, id, given.title) })
-				#Book(id = id, title = given.title)
+				_ = books.update((before) { maps.insert(before, id, input.title) })
+				#Book(id = id, title = input.title)
 			 }
 		}),
-		rpc.handle(remove_book, (given) {
-			_ = books.update((before) { maps.remove(before, given.id) })
+		rpc.handle(remove_book, (input) {
+			_ = books.update((before) { maps.remove(before, input.id) })
 			()
 		}),
 		rpc.handle(who_am_i, (_) <- (visitor : #Visitor) {
 			visitor.name |> (#Some(name)) { name } & (#None()) { raise(#Anonymous()) }
 		}),
-		rpc.publish(new_books, (given, send) {
-			send(#Book(id = given.id, title = "Emma"))
-			raise(#NoSuchBook(id = given.id + 1))
+		rpc.publish(new_books, (input, send) {
+			send(#Book(id = input.id, title = "Emma"))
+			raise(#NoSuchBook(id = input.id + 1))
 		}),
 	)
 }
@@ -125,7 +125,7 @@ handlers = () <- (books : Books) {
 // Runs 'body' with a library that has no books yet. Who calls is in a header.
 library = [E](body : () <- (http.#Http, rpc.#Remote, #Fail[E]) -> ()) -> () {
 	_ = states.run(maps.empty(), () {
-		answer = api.router(handlers(), endpoints)
+		answer = api.handler(handlers(), endpoints)
 		named = (message : http.#Request) { answer(message) <- (#Visitor(name = http.header(message, "Authorization"))) }
 		http.fixed(named, () { body() <- (api.client(base, endpoints)) })
 	})
@@ -135,12 +135,12 @@ library = [E](body : () <- (http.#Http, rpc.#Remote, #Fail[E]) -> ()) -> () {
 base = "http://library"
 
 http_carries_every_call = () {
-	protocols.verify((handlers, body) { http.fixed(api.router(handlers), () { body(api.client(base)) }) })
+	protocols.verify((handlers, body) { http.fixed(api.handler(handlers), () { body(api.client(base)) }) })
 }
 
 http_carries_who_calls = () {
 	protocols.verify_callers((handlers, token, body) {
-		http.fixed(api.router(handlers), () <- (client : http.#Http) { body(api.client(base)) <- (http.authorized(client, token)) })
+		http.fixed(api.handler(handlers), () <- (client : http.#Http) { body(api.client(base)) <- (http.authorized(client, token)) })
 	})
 }
 
@@ -170,19 +170,19 @@ at = [N](
 	handler  : rpc.#Handler[()],
 	body     : () <- (..N, http.#Http, rpc.#Remote) -> (),
 ) -> () {
-	http.fixed(api.router(arrays.of(handler), arrays.of(endpoint)), () {
+	http.fixed(api.handler(arrays.of(handler), arrays.of(endpoint)), () {
 		body() <- (api.client(base, arrays.of(endpoint)))
 	})
 }
 
 every_value_comes_through_the_address = () {
-	given = @schema.of((
-		word   = schema.string,
-		number = schema.float,
-		tags   = schema.array(schema.string),
-		pair   = @schema.of((schema.int, schema.bool)),
-		limit  = schema.optional(schema.int),
-		state  = schema.default(schema.one_of("new", "used"), "new"),
+	given = @schemas.of((
+		word   = schemas.string,
+		number = schemas.float,
+		tags   = schemas.array(schemas.string),
+		pair   = @schemas.of((schemas.int, schemas.bool)),
+		limit  = schemas.optional(schemas.int),
+		state  = schemas.default(schemas.one_of("new", "used"), "new"),
 	))
 	echo = rpc.query("echo", given, given)
 	most = (
@@ -194,7 +194,7 @@ every_value_comes_through_the_address = () {
 		state  = "used",
 	)
 	least = (word = " ", number = 1.0, tags = arrays.of(), pair = (0, #False()), limit = #None(), state = "new")
-	at(api.get("/echo/{word}/{number}", echo), rpc.handle(echo, (given) { given }), () {
+	at(api.get("/echo/{word}/{number}", echo), rpc.handle(echo, (input) { input }), () {
 		testing.equal(rpc.call(echo, most), most)
 		testing.equal(rpc.call(echo, least), least)
 		// What the address does not say is what the schema says of it.
@@ -204,17 +204,17 @@ every_value_comes_through_the_address = () {
 }
 
 every_kind_of_value_comes_through = () {
-	fields = @schema.of((
-		word    = schema.string |> schema.min_length(1),
-		number  = schema.int,
-		ratio   = schema.float,
-		flag    = schema.bool,
-		tags    = schema.array(schema.string),
-		numbers = schema.array(schema.int),
-		pair    = @schema.of((schema.string, schema.int)),
-		limit   = schema.optional(schema.int),
-		data    = schema.bytes,
-		other   = schema.array(book),
+	fields = @schemas.of((
+		word    = schemas.string |> schemas.min_length(1),
+		number  = schemas.int,
+		ratio   = schemas.float,
+		flag    = schemas.bool,
+		tags    = schemas.array(schemas.string),
+		numbers = schemas.array(schemas.int),
+		pair    = @schemas.of((schemas.string, schemas.int)),
+		limit   = schemas.optional(schemas.int),
+		data    = schemas.bytes,
+		other   = schemas.array(book),
 	))
 	echo = rpc.query("echo", fields, fields)
 	testing.each(arrays.of("get", "post", "post with a query"), (method) {
@@ -222,18 +222,18 @@ every_kind_of_value_comes_through = () {
 			|> ("get") { api.get("/echo/{word}/{number}", echo) }
 			 & ("post") { api.post("/echo/{word}/{number}", echo) }
 			 & (_) { api.post("/echo/{word}/{number}{?ratio,flag,tags,pair,limit,data}", echo) }
-		at(endpoint, rpc.handle(echo, (given) { given }), () {
-			testing.property(fields, (given) {
-				given.word == "." || given.word == ".." |> (#True()) { testing.skip("It has no address.") } & (#False()) { () }
-				testing.equal(rpc.call(echo, given), given)
+		at(endpoint, rpc.handle(echo, (input) { input }), () {
+			testing.property(fields, (value) {
+				value.word == "." || value.word == ".." |> (#True()) { testing.skip("It has no address.") } & (#False()) { () }
+				testing.equal(rpc.call(echo, value), value)
 			})
 		})
 	})
 }
 
 a_member_is_where_the_path_says = () {
-	given = @schema.of((id = schema.int, title = schema.string, tags = schema.array(schema.string), note = schema.optional(schema.string)))
-	change = rpc.mutation("change", given, schema.nothing)
+	given = @schemas.of((id = schemas.int, title = schemas.string, tags = schemas.array(schemas.string), note = schemas.optional(schemas.string)))
+	change = rpc.mutation("change", given, schemas.nothing)
 	value = (id = 7, title = "Emma", tags = arrays.of("a", "b"), note = #None())
 	sent = (endpoint : api.#Endpoint) {
 		answer = (message : http.#Request) {
@@ -251,9 +251,9 @@ a_member_is_where_the_path_says = () {
 }
 
 a_member_can_be_the_body = () {
-	given = @schema.of((name = schema.string, page = schema.string, draft = schema.default(schema.bool, #False())))
+	given = @schemas.of((name = schemas.string, page = schemas.string, draft = schemas.default(schemas.bool, #False())))
 	save = rpc.mutation("save", given, given)
-	at(api.put("/pages/{name}", save, body = "page"), rpc.handle(save, (given) { given }), () {
+	at(api.put("/pages/{name}", save, body = "page"), rpc.handle(save, (input) { input }), () {
 		value = (name = "a b", page = "Hello \"you\"", draft = #True())
 		testing.equal(rpc.call(save, value), value)
 		wrong = http.put(base <> "/pages/a", "{", arrays.of(("Content-Type", "application/json")))
@@ -262,14 +262,14 @@ a_member_can_be_the_body = () {
 }
 
 a_value_cannot_lead_to_another_address = () {
-	remove = rpc.mutation("remove", @schema.of((name = schema.string)), schema.nothing)
+	remove = rpc.mutation("remove", @schemas.of((name = schemas.string)), schemas.nothing)
 	http.fixed((message : http.#Request) { http.text(http.path(message), status = 500) }, () {
 		called = (name : String) {
 			testing.raises(() { rpc.call(remove, (name = name)) <- (api.client(base, arrays.of(api.delete("/books/{name}/notes", remove)))) })
 		}
 		testing.each(arrays.of("", ".", ".."), (name : String) {
-			issue = schema.#Issue(path = "$.name", message = "'" <> name <> "' cannot be a part of a path.")
-			testing.equal(called(name), schema.#Invalid(issues = arrays.of(issue)))
+			issue = schemas.#Issue(path = "$.name", message = "'" <> name <> "' cannot be a part of a path.")
+			testing.equal(called(name), schemas.#Invalid(issues = arrays.of(issue)))
 		})
 		testing.equal(called("../a"), rpc.#Unexpected(status = 500, message = "/books/..%2Fa/notes"))
 	})
@@ -279,8 +279,8 @@ a_request_that_does_not_fit_is_refused = () {
 	// The places and the messages of the issues.
 	issues = (response : http.#Response) {
 		testing.equal((response.status, http.header(response, "Content-Type")), (400, #Some("application/problem+json")))
-		one = @schema.of((path = schema.string, message = schema.string))
-		problem = schema.parse(@schema.of((status = schema.int, issues = schema.array(one))), http.body_text(response))
+		one = @schemas.of((path = schemas.string, message = schemas.string))
+		problem = schemas.parse(@schemas.of((status = schemas.int, issues = schemas.array(one))), http.body_text(response))
 		arrays.map(problem.issues, (found) { found.path <> ": " <> found.message })
 	}
 	library(() {
@@ -301,24 +301,24 @@ a_request_that_does_not_fit_is_refused = () {
 
 // A procedure that answers with its own path.
 named = (path : String) {
-	procedure = rpc.query(path, schema.nothing, schema.string)
+	procedure = rpc.query(path, schemas.nothing, schemas.string)
 	(rpc.handle(procedure, (_) { path }), api.get(path, procedure))
 }
 
 word = (path : String) {
-	procedure = rpc.query(path, @schema.of((word = schema.string)), schema.string)
-	(rpc.handle(procedure, (given) { given.word }), api.get(path, procedure))
+	procedure = rpc.query(path, @schemas.of((word = schemas.string)), schemas.string)
+	(rpc.handle(procedure, (input) { input.word }), api.get(path, procedure))
 }
 
 of_both = (..pairs : (rpc.#Handler[()], api.#Endpoint)) {
 	all = arrays.of(..pairs)
-	api.router(arrays.map(all, (pair) { pair.0 }), arrays.map(all, (pair) { pair.1 }))
+	api.handler(arrays.map(all, (pair) { pair.0 }), arrays.map(all, (pair) { pair.1 }))
 }
 
 a_path_chooses_the_most_specific_endpoint = () {
 	handler = of_both(word("/{word}"), named("/a/b"), word("/a/{word}"), named("/"), named("/a"), named("/a%20b/c"), word("/{word}/c/d"))
 	http.fixed(handler, () {
-		answer = (path : String) { http.fetch(path, schema.string) }
+		answer = (path : String) { http.fetch(path, schemas.string) }
 		found = arrays.map(arrays.of("/", "/a", "/x%2Fy", "/a/b", "/a/c", "//a//b/", "/a b/c", "/a/c/d"), answer)
 		testing.equal(found, arrays.of("/", "/a", "x/y", "/a/b", "c", "/a/b", "/a%20b/c", "a"))
 		testing.equal(http.get("/a/b/c").status, 404)
@@ -341,8 +341,8 @@ endpoints_that_conflict_stop_the_program = () {
 	}
 	testing.equal(testing.panics(() { of_both(named("/a"), named("//a/")) }), conflict("/a", "/a"))
 	testing.equal(testing.panics(() { of_both(word("/a/{word}"), word("/{word}/b")) }), conflict("/a/{word}", "/{word}/b"))
-	testing.equal(testing.panics(() { api.router(arrays.of(named("/a").0, named("/a").0)) }), "rpc: there are two handlers for '/a'.")
-	testing.equal(testing.panics(() { api.router(arrays.of[rpc.#Handler[()]](), endpoints) }), "api: nothing handles 'find_book' of 'GET /books/{id}'.")
+	testing.equal(testing.panics(() { api.handler(arrays.of(named("/a").0, named("/a").0)) }), "rpc: there are two handlers for '/a'.")
+	testing.equal(testing.panics(() { api.handler(arrays.of[rpc.#Handler[()]](), endpoints) }), "api: nothing handles 'find_book' of 'GET /books/{id}'.")
 }
 
 an_endpoint_that_cannot_work_stops_the_program = () {
@@ -354,7 +354,7 @@ an_endpoint_that_cannot_work_stops_the_program = () {
 	panics("/books/{id}{?id}", "names 'id' twice.")
 	panics("/books/{id}.json", "has a brace that is not around a whole part.")
 	panics("/books{?id", "has a brace that is not around a whole part.")
-	sum = rpc.query("sum", schema.array(schema.int), schema.int)
+	sum = rpc.query("sum", schemas.array(schemas.int), schemas.int)
 	message = "api: 'GET /sum' has no body, and the input of 'sum' has no members, which could be in the query."
 	testing.equal(testing.panics(() { api.get("/sum", sum) }), message)
 }
@@ -365,8 +365,8 @@ a_procedure_has_an_address_without_an_endpoint = () {
 		testing.equal((response.status, response.body), (200, "\"Ada\""))
 		testing.equal(http.get(base <> "/who_am_i").status, 405)
 	})
-	odd = rpc.query("books/find all", schema.int, schema.int)
-	http.fixed(api.router(arrays.of(rpc.handle(odd, (number) { number + 1 }))), () {
+	odd = rpc.query("books/find all", schemas.int, schemas.int)
+	http.fixed(api.handler(arrays.of(rpc.handle(odd, (number) { number + 1 }))), () {
 		testing.equal(rpc.call(odd, 1) <- (api.client(base)), 2)
 	})
 }
@@ -400,14 +400,14 @@ a_subscription_is_a_stream_of_events = () {
 		// The input is read before the stream begins.
 		testing.equal(http.get(base <> "/books/x/next").status, 400)
 	})
-	quiet = rpc.subscription("quiet", schema.nothing, schema.int)
+	quiet = rpc.subscription("quiet", schemas.nothing, schemas.int)
 	at(api.get("/quiet", quiet), rpc.publish(quiet, (_, _) { () }), () {
 		testing.equal(http.body_text(http.get(base <> "/quiet")), "event: end\ndata: null\n\n")
 	})
 }
 
 a_stream_that_breaks_off_is_no_end = () {
-	count = rpc.subscription("count", schema.nothing, schema.int)
+	count = rpc.subscription("count", schemas.nothing, schemas.int)
 	follow = (events : String) {
 		seen = states.run(arrays.of[Int](), () <- (state : states.#State[Array[Int]]) {
 			http.fixed((_) { http.with_header(http.text(events), "Content-Type", "text/event-stream") }, () {
@@ -432,8 +432,8 @@ a_document_describes_the_endpoints = () {
 }
 
 the_document_says_which_operations_need_a_caller = () {
-	public = rpc.query("public", schema.nothing, schema.string)
-	private = rpc.query("private", schema.nothing, schema.string, authenticated = #True())
+	public = rpc.query("public", schemas.nothing, schemas.string)
+	private = rpc.query("private", schemas.nothing, schemas.string, authenticated = #True())
 	handlers = arrays.of(
 		rpc.handle(public, (_) { "" }),
 		rpc.handle_authenticated(private, () { "Ada" }, (_, name) { name }),
@@ -441,7 +441,7 @@ the_document_says_which_operations_need_a_caller = () {
 	document = api.openapi("Library", "1.0", handlers)
 	found = (names : Array[String]) -> Option[Json] {
 		arrays.fold(names, #Some(document), (value : Option[Json], name : String) -> Option[Json] {
-			options.bind(value, (value : Json) { json.get(value, name) })
+			options.flat_map(value, (value : Json) { json.get(value, name) })
 		})
 	}
 	testing.equal(found(arrays.of("paths", "/private", "post", "security")), #Some(arrays.of(json.object(bearer = arrays.of[String]()))))

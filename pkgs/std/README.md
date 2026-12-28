@@ -84,8 +84,8 @@ main = () { welcome("ada@example.com") <- (logged()) } // info: mail text="Welco
 | `#Commands` | other programs of the computer | `commands.fixed` |
 | `#Log` | messages on standard error | `log.capture`, `log.silent` |
 | `#Telemetry` | spans and measurements, for whatever listens | `telemetry.capture`, `telemetry.silent` |
-| `#Http` | requests over the network, from `http.online` | `http.fixed` |
-| `#Network` | permission to reach other computers, for `http.online` and `server` | |
+| `#Http` | requests over the network, from `http.live` | `http.fixed` |
+| `#Network` | permission to reach other computers, for `http.live` and `server` | |
 | `#Foreign` | permission to call any foreign function, which only `main` receives | |
 
 ## Messages, spans, and measurements
@@ -151,25 +151,25 @@ follow from the description.
 ```
 #User = (name = String, born = Int, nickname = Option[String])
 
-user = @schema.of[#User](name = schema.string |> schema.min_length(1), born = schema.int |> schema.minimum(1800))
+user = @schemas.of[#User](name = schemas.string |> schemas.min_length(1), born = schemas.int |> schemas.minimum(1800))
 
 main = () {
-	ada = schema.parse(user, "{\"name\": \"Ada\", \"born\": 1815}") // a '#User'
-	print(schema.stringify(user, ada))                              // {"born":1815,"name":"Ada"}
+	ada = schemas.parse(user, "{\"name\": \"Ada\", \"born\": 1815}") // a '#User'
+	print(schemas.stringify(user, ada))                              // {"born":1815,"name":"Ada"}
 }
 ```
 
 A value that the schema does not accept raises `#Invalid` with every issue and its place, such as
-`$.born: Expected an integer, but found a string.`; `schema.validate` returns them as a `Result` instead.
+`$.born: Expected an integer, but found a string.`; `schemas.validate` returns them as a `Result` instead.
 
-`@schema.of[T]()` writes the schema that follows from a type, and the keys that need more than their type says get a
+`@schemas.of[T]()` writes the schema that follows from a type, and the keys that need more than their type says get a
 schema of their own, as `name` does here. It is a macro, which reads the definition of the type and writes calls of
-ordinary functions, such as `schema.record` and `schema.member`. An instant of `std/system/time` is a text of ISO 8601
+ordinary functions, such as `schemas.record` and `schemas.member`. An instant of `std/system/time` is a text of ISO 8601
 and a duration a number of milliseconds, as their schemas `time.schema` and `time.duration_schema` write them, and a
-decimal of `std/data/decimal` is a text, which keeps every digit, as `decimal.schema` writes it. `@schema.of(...)` takes
+decimal of `std/data/decimals` is a text, which keeps every digit, as `decimals.schema` writes it. `@schemas.of(...)` takes
 the schema of each key instead:
 
-| `@schema.of(...)` | Value of the program | JSON |
+| `@schemas.of(...)` | Value of the program | JSON |
 |---|---|---|
 | `(name = s, ...)` | `(name = T, ...)` | an object |
 | `(s, t)` | `(S, T)` | an array |
@@ -177,11 +177,11 @@ the schema of each key instead:
 | `#Meter(s)` | `#Meter` | what `s` writes |
 | `#Circle(radius = s), #Square(side = t)` | `#Circle \| #Square` | an object with `"$type": "Circle"` |
 
-If the members have other names in JSON, `schema.renamed` says which: `|> schema.renamed(schema.camel_case)`
+If the members have other names in JSON, `schemas.renamed` says which: `|> schemas.renamed(schemas.camel_case)`
 reads and writes `created_at` as `createdAt`. A schema that the macro cannot write, such as one with another
-representation in JSON or one for `String | Int`, is made with `schema.transform` or as a value of `#Schema`.
-`schema.keyword` adds a keyword to the JSON Schema that i has no function for. The shape of the data is a value too
-(`schema.#Object`, `schema.#Union`, and so on), so that a program or a library can derive other things from it.
+representation in JSON or one for `String | Int`, is made with `schemas.transform` or as a value of `#Schema`.
+`schemas.keyword` adds a keyword to the JSON Schema that i has no function for. The shape of the data is a value too
+(`schemas.#Object`, `schemas.#Union`, and so on), so that a program or a library can derive other things from it.
 
 `protobuf` is one of these: the same schema also describes a message of Protocol Buffers, which has numbers in place of
 names and so takes fewer bytes.
@@ -198,7 +198,7 @@ Tasks are functions that run at the same time. One that waits holds no thread, s
 memory holds. Values cannot change, so tasks share them freely, and they share the services of their caller.
 
 ```
-pages = tasks.map(addresses, fetch, limit = 8)          // at most 8 at a time, results in order
+pages = tasks.map(addresses, fetch, concurrency = 8)          // at most 8 at a time, results in order
 (user, orders) = tasks.both(() { load_user(id) }, () { load_orders(id) })
 found = tasks.timeout(time.seconds(2), () { search(query) }) // '#None' if it did not end in time
 ```
@@ -333,22 +333,22 @@ count once they have begun, so that they never keep other requests waiting. When
 or as long as `quiet` says, a comment between two events or a ping over the WebSocket keeps proxies from closing it.
 `connections`, 8192 by default, bounds what is open at all, below what .NET lets a program hold on macOS.
 
-A client sends requests with the services that `http.online` gives it, and a test gives it `http.fixed`, which answers
+A client sends requests with the services that `http.live` gives it, and a test gives it `http.fixed`, which answers
 with a handler and no network:
 
 ```
-http.online(() { print(http.get("https://example.com/").status) })
+http.live(() { print(http.get("https://example.com/").status) })
 http.fixed(hello, () { print(http.get("http://test/world").body) }) // Hello, /world
 ```
 
-`http.online` also takes the certificate of a private authority to trust, as `authority`.
+`http.live` also takes the certificate of a private authority to trust, as `authority`.
 
 The value of a header is text, which both sides send as UTF-8. A name that is not a token, or a value with a line break,
 is never sent, so that data can never add a header of its own: the request fails as `#InvalidRequest`, one of the cases
 of `http.HttpError`, and a server answers with the status 500 in place of such a response.
 
 A body is a text, bytes, or parts, and `http.body_text` and `http.body_bytes` give the whole of it. A handler answers
-with bytes through `http.bytes(data, kind = "image/png")`, and `files.read_bytes` reads them. Where there are several
+with bytes through `http.bytes(data, media_type = "image/png")`, and `files.read_bytes` reads them. Where there are several
 types to answer with, `http.preferred(request, kinds)` is the one that the header `Accept` asks for.
 
 `http.cookie(request, name)` reads a cookie, and `http.with_cookie` sets one. A cookie is, unless you say otherwise, sent
@@ -370,7 +370,7 @@ greeting = (request : #Request) <- (session : #Session[String]) -> #Response {
 }
 
 main = () {
-	sessions.memory(() { server.listen(sessions.handler(greeting, schema.string), 8080) })
+	sessions.memory(() { server.listen(sessions.handler(greeting, schemas.string), 8080) })
 }
 ```
 
@@ -384,7 +384,7 @@ requests with which a browser asks first:
 
 ```
 open_to = (handler : http.Handler[()]) -> http.Handler[()] {
-	http.cors(handler, arrays.of("https://app.example.com"), credentials = #True())
+	http.cors(handler, arrays.of("https://app.example.com"), allows_credentials = #True())
 }
 ```
 
@@ -449,7 +449,7 @@ chat = (request : #Request) -> #Response {
 	 & (#None()) { http.text("Who are you?", status = 401) }
 }
 
-http.online(() {
+http.live(() {
 	http.connect("http://localhost:8080", (socket) {
 		socket.send("hello")
 		socket.receive() |> (message : Option[http.Message]) { print(show(message)) }
@@ -472,13 +472,13 @@ the schemas of what it takes, what it answers, and what can go wrong. A query ch
 subscription answers with items as they come.
 
 ```
-book = @schema.of[#Book]()
-numbered = @schema.of[(id = Int)]()
-missing = rpc.errors(@schema.of[#NoSuchBook](), status = 404)
+book = @schemas.of[#Book]()
+numbered = @schemas.of[(id = Int)]()
+missing = rpc.errors(@schemas.of[#NoSuchBook](), status = 404)
 
 find_book = rpc.query("find_book", numbered, book, missing)
-add_book = rpc.mutation("add_book", @schema.of[(title = String)](), book)
-new_books = rpc.subscription("new_books", schema.nothing, book)
+add_book = rpc.mutation("add_book", @schemas.of[(title = String)](), book)
+new_books = rpc.subscription("new_books", schemas.nothing, book)
 ```
 
 An error of a nominal type is written with the member `$type`, or as its name if it has no members, as one case of several,
@@ -490,8 +490,8 @@ is a subscription that is handled like a query:
 ```
 handlers = () {
 	arrays.of(
-		rpc.handle(find_book, (given) { load(given.id) }), // can raise '#NoSuchBook'
-		rpc.handle(add_book, (given) { save(given.title) }),
+		rpc.handle(find_book, (input) { load(input.id) }), // can raise '#NoSuchBook'
+		rpc.handle(add_book, (input) { save(input.title) }),
 		rpc.publish(new_books, (_, send) { topics.each(added, send) }),
 	)
 }
@@ -506,7 +506,7 @@ visit = () {
 }
 ```
 
-A call can also fail with an `RpcError`: `rpc.#Unreachable`, `schema.#Invalid` with the issues if the server does not
+A call can also fail with an `RpcError`: `rpc.#Unreachable`, `schemas.#Invalid` with the issues if the server does not
 accept the input, and `rpc.#Unexpected` for every other answer, with a status whose numbers are those of HTTP in all
 protocols. `rpc.local(handlers())` is an `#Remote` within one program, which is what a test needs:
 `visit() <- (rpc.local(handlers()))`.
@@ -516,7 +516,7 @@ the token of the request or anything else that says so, and raises an error of t
 arrives with the input:
 
 ```
-refused = rpc.errors(@schema.of[#Unauthorized](), status = 401)
+refused = rpc.errors(@schemas.of[#Unauthorized](), status = 401)
 publish_book = rpc.mutation("publish_book", numbered, book, refused, authenticated = #True())
 
 editor = () <- (_ : #Caller, _ : #Fail[#Unauthorized]) -> String {
@@ -525,7 +525,7 @@ editor = () <- (_ : #Caller, _ : #Fail[#Unauthorized]) -> String {
 	 & (_) { failures.raise(#Unauthorized()) }
 }
 
-rpc.handle_authenticated(publish_book, editor, (given, name) { publish(given.id, name) })
+rpc.handle_authenticated(publish_book, editor, (input, name) { publish(input.id, name) })
 ```
 
 The protocols over HTTP give the handlers the headers of the request as the service `#Caller`, from which `rpc.token()`
@@ -546,7 +546,7 @@ endpoints = arrays.of(
 	api.post("/books", add_book, status = 201),
 )
 
-server.listen(api.router(handlers(), endpoints), 8080)
+server.listen(api.handler(handlers(), endpoints), 8080)
 
 visit() <- (api.client("http://localhost:8080", endpoints))
 ```
@@ -558,9 +558,9 @@ a stream of server-sent events, which a browser reads with `EventSource`; an eve
 the last one, so that a lost connection is never taken for the end.
 
 Of the endpoints that fit a request, the most specific one answers, whatever their order: `/books/new` before
-`/books/{id}`. The program stops when it makes a router in which two endpoints fit and neither is more specific, in
-which nothing handles an endpoint, or whose path names what the input does not have. `api.described` is a router that
-also answers `GET /openapi.json` with the document. A router with 20 endpoints takes 4 µs for a request, with reading
+`/books/{id}`. The program stops when it makes a handler in which two endpoints fit and neither is more specific, in
+which nothing handles an endpoint, or whose path names what the input does not have. `api.described` is a handler that
+also answers `GET /openapi.json` with the document. A handler with 20 endpoints takes 4 µs for a request, with reading
 the input and writing the answer.
 
 ### JSON-RPC
@@ -594,9 +594,9 @@ else is plain JSON-RPC: StreamJsonRpc, the library of .NET, calls such a server 
 With GraphQL a client says which parts of an answer it needs, and gets several answers with one request:
 
 ```
-author_of = graphql.link(book, "author", schema.nothing, author, (books, _) {
+author_of = graphql.link(book, "author", schemas.nothing, author, (books, _) {
 	authors = load(arrays.map(books, (book) { book.author_id }))
-	arrays.map(books, (book) { options.get(maps.get(authors, book.author_id)) })
+	arrays.map(books, (book) { options.or_panic(maps.get(authors, book.author_id)) })
 })
 
 server.listen(graphql.handler(handlers(), arrays.of(author_of)), 8080)
@@ -611,14 +611,14 @@ A query is a field of `Query`, and in the same way a mutation and a subscription
 
 | Schema | Type |
 |---|---|
-| `schema.int` | `Long`, with 64 bits, or `Int` if its bounds fit in 32 |
-| a nominal type, or data with `schema.named` | a type with that name; data without a name has that of its place |
+| `schemas.int` | `Long`, with 64 bits, or `Int` if its bounds fit in 32 |
+| a nominal type, or data with `schemas.named` | a type with that name; data without a name has that of its place |
 | a union | a `union`, and an `input` with `@oneOf` where it is given |
-| a union of cases without members, and `schema.one_of` for words | an `enum` |
+| a union of cases without members, and `schemas.one_of` for words | an `enum` |
 | a tuple | a type with the fields `_0`, `_1`, and so on |
-| `schema.dictionary` and `schema.anything` | `JSON` |
+| `schemas.dictionary` and `schemas.anything` | `JSON` |
 
-What `schema.optional` and `schema.default` describe can be left out. Nothing else can be null, except the field of a
+What `schemas.optional` and `schemas.default` describe can be left out. Nothing else can be null, except the field of a
 procedure that names errors: it is null when one of them is raised, and the entry in `errors` has the name of the error,
 its status, and the error itself. What a client asks for and gives is checked before anything is done.
 
@@ -631,7 +631,7 @@ A client asks for all that the answer of a procedure can have. A type that conta
 To call a server that has nothing to do with i, describe what you need, and write the document that asks for it:
 
 ```
-viewer = rpc.query("viewer", schema.nothing, @schema.of[(viewer = (login = String))]())
+viewer = rpc.query("viewer", schemas.nothing, @schemas.of[(viewer = (login = String))]())
 documents = arrays.of(graphql.operation(viewer, "{ viewer { login } }"))
 
 found = rpc.call(viewer, ()) <- (graphql.client(url, documents))
@@ -676,14 +676,14 @@ $ grpcurl -plaintext -d '{"id": 7}' localhost:8080 library.v1.Library/FindBook
 
 | Schema | Type |
 |---|---|
-| `schema.int` | `int64`, or `int32` if its bounds fit in 32 bits |
-| a nominal type, or data with `schema.named` | a message with that name; data without a name is defined where it is used |
+| `schemas.int` | `int64`, or `int32` if its bounds fit in 32 bits |
+| a nominal type, or data with `schemas.named` | a message with that name; data without a name is defined where it is used |
 | a union | a message with a `oneof` |
-| a union of cases without members, and `schema.one_of` for words | an `enum` |
-| `schema.array`, `schema.dictionary`, and `schema.optional` | `repeated`, `map`, and `optional` |
+| a union of cases without members, and `schemas.one_of` for words | an `enum` |
+| `schemas.array`, `schemas.dictionary`, and `schemas.optional` | `repeated`, `map`, and `optional` |
 | a tuple | a message with the fields `item_1`, `item_2`, and so on |
 | `time.schema` | `google.protobuf.Timestamp` |
-| `schema.anything` | a `string` with JSON |
+| `schemas.anything` | a `string` with JSON |
 
 The number of a field is its place, so add a new member at the end, and leave the old ones where they are. Where that is
 too little, keep the `.proto` file and give it to both sides. Then its numbers count, whatever the order in the schema, and a
@@ -742,7 +742,7 @@ A handler that needs `#Client` can use the program that calls it. `mcp.progress(
 `mcp.ask` asks a person:
 
 ```
-seat = mcp.form("seat", "Where would you like to sit?", @schema.of[(row = Int, window = Bool)]())
+seat = mcp.form("seat", "Where would you like to sit?", @schemas.of[(row = Int, window = Bool)]())
 
 rpc.handle(book_flight, (flight) {
 	mcp.ask(seat)
@@ -786,14 +786,14 @@ gRPC, and the Model Context Protocol.
 schema makes the parser, the help, the messages about what is wrong, and the completions of bash, zsh, and fish.
 
 ```
-serve = rpc.mutation("serve", @schema.of((
-	root = cli.positional(schema.string) |> schema.describe("The directory to serve."),
-	port = schema.default(schema.int, 8080) |> schema.describe("The port to listen on."),
-	open = schema.bool |> cli.short("o") |> schema.describe("Open a browser."),
-)), schema.nothing, summary = "Serves a directory.")
+serve = rpc.mutation("serve", @schemas.of((
+	root = cli.positional(schemas.string) |> schemas.describe("The directory to serve."),
+	port = schemas.default(schemas.int, 8080) |> schemas.describe("The port to listen on."),
+	open = schemas.bool |> cli.short("o") |> schemas.describe("Open a browser."),
+)), schemas.nothing, summary = "Serves a directory.")
 
-start = (given : (root = String, port = Int, open = Bool)) <- (console : #Console) -> () {
-	console.write("serving " <> given.root <> " on " <> show(given.port) <> "\n")
+start = (input : (root = String, port = Int, open = Bool)) <- (console : #Console) -> () {
+	console.write("serving " <> input.root <> " on " <> show(input.port) <> "\n")
 }
 
 main = () -> Int { cli.run(rpc.handle(serve, start)) }
@@ -842,7 +842,7 @@ function, and a statement takes its values as parameters, so that data is never 
 sqlite.open("library.db", () {
 	sql.migrate(("books", "create table book (id integer primary key, title text not null, year integer not null)"))
 	added = sql.execute("insert into book (title, year) values (?, ?)", "Emma", 1815)
-	titles = sql.all(schema.string, "select title from book where year < ?", 1900) // an 'Array[String]'
+	titles = sql.all(schemas.string, "select title from book where year < ?", 1900) // an 'Array[String]'
 	print(show((added.id, titles)))
 })
 ```
@@ -881,7 +881,7 @@ a handler of a server.
 `orm` defines a table once, with the schemas that describe data everywhere else, and gives each column a type:
 
 ```
-books = @orm.table("book", (title = schema.string, author = schema.int, year = schema.int), key = "id")
+books = @orm.table("book", (title = schemas.string, author = schemas.int, year = schemas.int), key = "id")
 
 _ = orm.insert(books.all, (title = "Emma", author = 1, year = 1815))
 old = orm.from(books.all)
@@ -923,7 +923,7 @@ orm.from(authors.all)
 | share work between programs | `locked` |
 
 `orm.expression` is what the functions cannot say, in SQL, with the type of its result:
-`orm.expression(schema.int, "length(?)", books.title.sql)`. A table that is joined with itself gets a second name, as in
+`orm.expression(schemas.int, "length(?)", books.title.sql)`. A table that is joined with itself gets a second name, as in
 `people.aliased("boss")`. `orm.statement` shows the SQL of a query.
 
 `orm.create` creates a table from its definition. For a database that has data, `orm.check` stops a program whose
@@ -945,7 +945,7 @@ the statements that all of them have to answer in the same way.
 and the schema of the data of its jobs:
 
 ```
-mails = jobs.queue("mail", @schema.of[(to = String, text = String)]())
+mails = jobs.queue("mail", @schemas.of[(to = String, text = String)]())
 
 sign_up = (name : String) <- (db : #Sql) {
 	db.transaction(() {
@@ -990,7 +990,7 @@ run it. Its name tells the schedules of a queue apart, and the function that it 
 time at which it is due; times that pass while no program runs are made up for once, with the latest of them:
 
 ```
-reports = jobs.queue("reports", @schema.of[(day = String)]())
+reports = jobs.queue("reports", @schemas.of[(day = String)]())
 
 nightly = () {
 	jobs.every(reports, "daily", cron.of("0 6 * * *"), (due) { (day = time.format(due, "yyyy-MM-dd")) }, zone = "Europe/Berlin")
@@ -1052,10 +1052,10 @@ Values and their formats.
 |---|---|---|
 | [`strings`](src/data/strings.i) | text and number parsing | `strings.split` |
 | [`bytes`](src/data/bytes.i) | immutable sequences of bytes | `Bytes`, `bytes.slice` |
-| [`decimal`](src/data/decimal.i) | exact decimal numbers, for money | `decimal.of`, `decimal.add` |
+| [`decimals`](src/data/decimals.i) | exact decimal numbers, for money | `decimals.of`, `decimals.add` |
 | [`math`](src/data/math.i) | numbers and bits | `math.sqrt` |
 | [`json`](src/data/json.i) | JSON as ordinary values of i | `Json`, `json.parse` |
-| [`schema`](src/data/schema.i) | data described once: decoding, validation, encoding, JSON Schema | `#Schema`, `@schema.of` |
+| [`schemas`](src/data/schemas.i) | data described once: decoding, validation, encoding, JSON Schema | `#Schema`, `@schemas.of` |
 | [`protobuf`](src/data/protobuf.i) | data as messages of Protocol Buffers, and `.proto` files | `protobuf.message`, `protobuf.encode` |
 | [`samples`](src/data/samples.i) | values that a schema accepts, for examples and tests | `samples.of` |
 | [`regex`](src/data/regex.i) | regular expressions | `regex.find` |
@@ -1115,7 +1115,7 @@ Tasks, and what they share.
 | Module | Contents | Use without an import |
 |---|---|---|
 | [`rpc`](src/rpc.i) | procedures described once, for every protocol | `rpc.query`, `rpc.handle`, `rpc.call` |
-| [`api`](src/rpc/api.i) | procedures over HTTP: server, client, OpenAPI | `api.get`, `api.router`, `api.client` |
+| [`api`](src/rpc/api.i) | procedures over HTTP: server, client, OpenAPI | `api.get`, `api.handler`, `api.client` |
 | [`json_rpc`](src/rpc/json_rpc.i) | procedures as JSON-RPC: HTTP, WebSockets, standard input and output | `json_rpc.handler`, `json_rpc.stdio` |
 | [`graphql`](src/rpc/graphql.i) | procedures as GraphQL: types, links, HTTP, events, and WebSockets | `graphql.handler`, `graphql.link`, `graphql.client` |
 | [`grpc`](src/rpc/grpc.i) | procedures as gRPC: a service, its `.proto` file, reflection, and the client | `grpc.service`, `grpc.handler`, `grpc.client` |
@@ -1178,16 +1178,16 @@ test needs, calls the rest of the test, and releases it.
 | `property(schema, body)` | tries `body` with 100 values that the schema accepts, and reports the simplest that fails |
 | `snapshot(text, name)` | compares a text with the file of this name in the directory `snapshots` of the project |
 | `benchmark(name, body)` | a step that `i test --bench` measures, and that other runs call once |
-| `skip(reason)` | ends a test that cannot run here |
+| `skip(message)` | ends a test that cannot run here |
 | `real(body)` | runs a part with the services of the real world |
 
 A table has the cases that somebody thought of. `property` tries those that nobody did: it makes values that a
-[schema](src/data/schema.i) accepts, among them the greatest integer, an empty text, and an emoji, and looks for one that
+[schema](src/data/schemas.i) accepts, among them the greatest integer, an empty text, and an emoji, and looks for one that
 fails. This property says that text is the same after it is split and joined:
 
 ```
 nothing_is_lost = () {
-	testing.property(schema.string, (text) {
+	testing.property(schemas.string, (text) {
 		testing.equal(strings.join(strings.words(text), " "), text)
 	})
 }
@@ -1224,7 +1224,7 @@ package, on an M5 Pro:
 
 ```console
 $ i test --bench --filter maps_of_numbers
-std/benchmarks_test/maps_of_numbers/of_array 1,000: 993 µs (991 µs to 1.00 ms), 2149056 bytes
+std/benchmarks_test/maps_of_numbers/from_array 1,000: 993 µs (991 µs to 1.00 ms), 2149056 bytes
 std/benchmarks_test/maps_of_numbers/get of 1,000: 290 ns (289 ns to 294 ns), 496 bytes
 std/benchmarks_test/maps_of_numbers/insert into 1,000: 1.30 µs (1.29 µs to 1.48 µs), 2632 bytes
 4 passed (5.286s)
@@ -1244,16 +1244,16 @@ it fails at once and says so.
 
 - **The subject comes first and the function last**, so that `|>` reads in order:
   `xs |> arrays.filter((x) { x > 0 }) |> arrays.map((x) { x * x })`.
-- **The same word means the same thing** in every module: `map`, `filter`, `fold`, `find`, `contains`, `of_array`,
+- **The same word means the same thing** in every module: `map`, `filter`, `fold`, `find`, `contains`, `from_array`,
   `to_array`, `is_empty`.
 - **A module is the plural of its type**, so it does not take the name that a variable wants: `maps`, not `map`. A
   module of a service is named after what it reaches: `console`, `clock`, `log`.
 - **Reaching the world is a need.** [`host`](src/host.i) gives `main` the services of the real world, and `#Network`
-  is the permission that `http.online` and `server` need. The module of a service has its type, functions that do more
+  is the permission that `http.live` and `server` need. The module of a service has its type, functions that do more
   than one operation, `live`, which makes the service of the real world from `#Foreign`, and one for tests, which needs
   nothing.
 - **A failure has a type**, a union of nominal types, so that a caller can handle each case: `files.FileError` is
-  `#NotFound | #Denied | #IoError`.
+  `#NotFound | #Denied | #IoFailed`.
 - **Absence is an `Option`**, a failure that a program can handle is a `#Fail` service, and a mistake of the program
   stops it. `arrays.get` returns an `Option`; `arrays.at` stops the program.
 - **A function that only matches its argument is its branches**, without a parameter and a match around them:
@@ -1275,21 +1275,21 @@ they import the language:
 --- csharp pure
 using System.Collections.Immutable;
 
-public static long Length<T>(ImmutableArray<T> items) => items.Length;
+public static long Length<A>(ImmutableArray<A> items) => items.Length;
 
 --- i
 is_empty = [A](items : Array[A]) -> Bool { length(items) == 0 }
 ```
 
-An `ImmutableArray<T>` is the array of i itself, so `length` takes as long for a million elements as for one. A region that
-wants an array to change takes a `T[]`, which is a copy of its own. A function that makes an array returns it without a copy
+An `ImmutableArray<A>` is the array of i itself, so `length` takes as long for a million elements as for one. A region that
+wants an array to change takes an `A[]`, which is a copy of its own. A function that makes an array returns it without a copy
 with `ImmutableCollectionsMarshal.AsImmutableArray`, and must not change it afterwards.
 
 The word `pure` promises that the type of each function says all that it does. Without it, the functions need `#Foreign`,
 the permission that `live` of a service takes. A function of a pure region that does reach something says so itself, with
 a parameter such as `[Need] Network network` or `[Need] Foreign foreign`.
 
-A region is compiled once and then cached (see [`I.Languages`](../src/I.Languages/README.md)). A region that does not
+A region is compiled once and then cached (see [`I.Languages`](../../src/I.Languages/README.md)). A region that does not
 call i functions, as here, costs nothing to type-check.
 
 A region sees the types that are defined above it or imported, so a function that can find nothing returns an `Option`, one

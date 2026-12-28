@@ -25,9 +25,9 @@ bad : Result[Int, String] = #Error("no")
 a_result_is_a_success_or_a_failure = () {
 	testing.equal((results.is_ok(good), results.is_error(good)), (#True(), #False()))
 	testing.equal((results.is_ok(bad), results.is_error(bad)), (#False(), #True()))
-	testing.equal((results.get(good), results.get_error(bad)), (2, "no"))
-	testing.equal(testing.panics(() { results.get(bad) }), "results.get: the result is an error: \"no\"")
-	testing.equal(testing.panics(() { results.get_error(good) }), "results.get_error: the result is a success.")
+	testing.equal((results.or_panic(good), results.error_or_panic(bad)), (2, "no"))
+	testing.equal(testing.panics(() { results.or_panic(bad) }), "results.or_panic: the result is an error: \"no\"")
+	testing.equal(testing.panics(() { results.error_or_panic(good) }), "results.error_or_panic: the result is a success.")
 }
 
 a_value_stands_in = () {
@@ -38,12 +38,12 @@ a_value_stands_in = () {
 values_and_errors_are_changed = () {
 	testing.equal((results.map(good, (x) { x + 1 }), results.map(bad, (x) { x + 1 })), (#Ok(3), #Error("no")))
 	testing.equal((results.map_error(good, (e) { e <> "!" }), results.map_error(bad, (e) { e <> "!" })), (#Ok(2), #Error("no!")))
-	testing.equal((results.bind(good, (_) { bad }), results.bind(bad, (_) { good })), (bad, bad))
+	testing.equal((results.flat_map(good, (_) { bad }), results.flat_map(bad, (_) { good })), (bad, bad))
 }
 
 results_become_options_and_failures = () {
 	testing.equal((results.to_option(good), results.to_option(bad)), (#Some(2), #None()))
-	testing.equal((results.of_option(#Some(2), "no"), results.of_option(#None(), "no")), (good, bad))
+	testing.equal((results.from_option(#Some(2), "no"), results.from_option(#None(), "no")), (good, bad))
 	testing.equal(results.or_raise(good), 2)
 	testing.equal(testing.raises(() { results.or_raise(bad) }), "no")
 	testing.equal((catch(() { 1 }), catch(() { raise("x") })), (#Ok(1), #Error("x")))

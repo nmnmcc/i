@@ -7,7 +7,7 @@
 	std/core,
 	std/data/bytes,
 	std/data/encoding,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#None, #Some, Option) = std/options,
 	std/sql,
@@ -59,23 +59,23 @@
 books = @orm.table(
 	"book",
 	(
-		title = schema.string,
-		year  = schema.int,
-		read  = schema.bool,
-		note  = schema.optional(schema.string),
-		tags  = schema.array(schema.string),
-		cover = schema.optional(schema.bytes),
-		price = schema.default(schema.float, 1.5),
-		state = schema.one_of("new", "used"),
+		title = schemas.string,
+		year  = schemas.int,
+		read  = schemas.bool,
+		note  = schemas.optional(schemas.string),
+		tags  = schemas.array(schemas.string),
+		cover = schemas.optional(schemas.bytes),
+		price = schemas.default(schemas.float, 1.5),
+		state = schemas.one_of("new", "used"),
 	),
 	key = "id",
 )
 
-authors = @orm.table("author", (name = schema.string), key = "id")
+authors = @orm.table("author", (name = schemas.string), key = "id")
 
-wrote = @orm.table("wrote", (author = schema.int, book = schema.int))
+wrote = @orm.table("wrote", (author = schemas.int, book = schemas.int))
 
-people = @orm.table("person", (name = schema.string, boss = schema.optional(schema.int)), key = "id")
+people = @orm.table("person", (name = schemas.string, boss = schemas.optional(schemas.int)), key = "id")
 
 new_book = (title : String, year : Int, read : Bool = #False(), note : Option[String] = #None(), cover : Option[bytes.Bytes] = #None()) {
 	(title = title, year = year, read = read, note = note, tags = arrays.of("novel"), cover = cover, price = 2.5, state = "new")
@@ -139,7 +139,7 @@ a_definition_is_sql = () {
 
 a_row_comes_back_as_it_was = () {
 	library(() {
-		cover = bytes.of_array(arrays.of(0, 1, 255))
+		cover = bytes.from_array(arrays.of(0, 1, 255))
 		id = orm.insert(books.all, new_book("Sanditon", 1817, note = #Some("it's \"unfinished\""), cover = #Some(cover)))
 		testing.equal(
 			shelf |> orm.where(orm.eq(books.id, id)) |> orm.all,
@@ -183,7 +183,7 @@ conditions_choose_the_rows = () {
 				(orm.all_of(), "Dubliners Emma Persuasion Ulysses"),
 				(orm.any_of(), ""),
 				(orm.negate(orm.any_of(orm.eq(books.year, 1815), orm.eq(books.year, 1922))), "Dubliners Persuasion"),
-				(orm.expression(schema.bool, "length(\"book\".\"title\") > ?", 7), "Dubliners Persuasion"),
+				(orm.expression(schemas.bool, "length(\"book\".\"title\") > ?", 7), "Dubliners Persuasion"),
 			),
 			((condition, expected)) { testing.equal(strings.join(titles |> orm.where(condition) |> orm.all, " "), expected) },
 		)
@@ -239,7 +239,7 @@ a_table_is_joined_with_itself = () {
 		ada = orm.insert(people.all, (name = "Ada", boss = #None()))
 		orm.insert_all(people.all, arrays.of((name = "Grace", boss = #Some(ada)), (name = "Alan", boss = #Some(ada))))
 		bosses = people.aliased("boss")
-		on = orm.expression(schema.bool, "\"person\".\"boss\" = \"boss\".\"id\"")
+		on = orm.expression(schemas.bool, "\"person\".\"boss\" = \"boss\".\"id\"")
 		pairs = orm.from(people.all)
 			|> orm.left_join(bosses.all, on)
 			|> orm.order_by(orm.asc(people.name))
@@ -290,10 +290,10 @@ several_rows_are_added_together = () {
 
 a_row_that_does_not_fit_is_a_mismatch = () {
 	library(() {
-		strict = @orm.table("book", (title = schema.string, note = schema.string))
+		strict = @orm.table("book", (title = schemas.string, note = schemas.string))
 		wrong = testing.raises(() { orm.from(strict.all) |> orm.all })
 		testing.equal(
-			wrong |> (sql.#Mismatch(issues)) { schema.report(issues) } & (_) { "" },
+			wrong |> (sql.#Mismatch(issues)) { schemas.report(issues) } & (_) { "" },
 			"$.note: Expected a string, but found null.",
 		)
 	})
@@ -359,16 +359,16 @@ what_the_database_lacks_is_a_step = () {
 }
 
 // An account as it was, and as the program has it now.
-first_account = @orm.table("account", (owner = schema.string), key = "id")
+first_account = @orm.table("account", (owner = schemas.string), key = "id")
 
 accounts = @orm.table(
 	"account",
 	(
-		owner   = schema.string,
-		iban    = schema.optional(schema.string),
-		balance = schema.int,
-		note    = schema.default(schema.string, "none"),
-		boss    = schema.optional(schema.int),
+		owner   = schemas.string,
+		iban    = schemas.optional(schemas.string),
+		balance = schemas.int,
+		note    = schemas.default(schemas.string, "none"),
+		boss    = schemas.optional(schemas.int),
 	),
 	key = "id",
 )
@@ -393,7 +393,7 @@ a_step_keeps_the_rows_and_adds_the_constraints = () {
 			strings.join(
 				arrays.of(
 					"alter table \"account\" add column \"iban\" text;",
-					"-- 'account.balance' has no value for the rows that are there: give its schema a default, as 'schema.default' does, or add it as optional and fill it in a step of your own.",
+					"-- 'account.balance' has no value for the rows that are there: give its schema a default, as 'schemas.default' does, or add it as optional and fill it in a step of your own.",
 					"alter table \"account\" add column \"note\" text not null default ('none');",
 					"alter table \"account\" add column \"boss\" integer references \"account\" (\"id\");",
 					"create unique index \"account_iban\" on \"account\" (\"iban\");",
@@ -408,7 +408,7 @@ a_step_keeps_the_rows_and_adds_the_constraints = () {
 			constraints(),
 			strings.join(
 				arrays.of(
-					"-- 'account.balance' has no value for the rows that are there: give its schema a default, as 'schema.default' does, or add it as optional and fill it in a step of your own.",
+					"-- 'account.balance' has no value for the rows that are there: give its schema a default, as 'schemas.default' does, or add it as optional and fill it in a step of your own.",
 					"create unique index \"account_note\" on \"account\" (\"note\");",
 				),
 				"\n",
@@ -422,7 +422,7 @@ a_step_keeps_the_rows_and_adds_the_constraints = () {
 
 events = @orm.table(
 	"event",
-	(at = time.schema, end = schema.optional(time.schema), day = schema.string |> schema.format("date")),
+	(at = time.schema, end = schemas.optional(time.schema), day = schemas.string |> schemas.format("date")),
 	key = "id",
 )
 
@@ -448,7 +448,7 @@ times_are_compared_as_times = () {
 
 names_are_quoted = () {
 	sqlite.memory(() {
-		orders = @orm.table("order", (group = schema.string, select = schema.int), key = "from")
+		orders = @orm.table("order", (group = schemas.string, select = schemas.int), key = "from")
 		orm.create(orders.all, orm.index(orders.group))
 		orm.check(orders.all)
 		_ = orm.insert(orders.all, (group = "'; drop table \"order\"; --", select = 1))
@@ -476,14 +476,14 @@ a_mistake_in_a_program_is_a_panic = () {
 kept = @orm.table(
 	"kept",
 	(
-		number = schema.int,
-		ratio  = schema.float,
-		flag   = schema.bool,
-		text   = schema.string,
-		data   = schema.bytes,
-		note   = schema.optional(schema.string),
-		list   = schema.array(schema.optional(schema.int)),
-		any    = schema.anything,
+		number = schemas.int,
+		ratio  = schemas.float,
+		flag   = schemas.bool,
+		text   = schemas.string,
+		data   = schemas.bytes,
+		note   = schemas.optional(schemas.string),
+		list   = schemas.array(schemas.optional(schemas.int)),
+		any    = schemas.anything,
 	),
 	key = "id",
 )
@@ -491,7 +491,7 @@ kept = @orm.table(
 every_row_comes_back_as_it_was = () {
 	sqlite.memory(() {
 		orm.create(kept.all)
-		testing.property(schema.array(kept.all.new), (rows) {
+		testing.property(schemas.array(kept.all.new), (rows) {
 			_ = orm.delete(orm.from(kept.all))
 			orm.insert_all(kept.all, rows)
 			found = orm.from(kept.all) |> orm.order_by(orm.asc(kept.id)) |> orm.all
@@ -505,15 +505,15 @@ every_row_comes_back_as_it_was = () {
 kinds = @orm.table(
 	"kind",
 	(
-		flag    = schema.default(schema.bool, #True()),
-		picture = schema.default(schema.bytes, encoding.to_utf8("é")),
-		word    = schema.default(schema.string, "it's"),
-		count   = schema.default(schema.optional(schema.int), #None()),
-		ratio   = schema.one_of(1.5, 2.5),
-		level   = schema.default(schema.one_of(1, 2), 2),
-		size    = schema.named("Size", schema.float |> schema.minimum(0.0)),
-		later   = schema.lazy(() { schema.int }),
-		scan    = schema.optional(schema.named("Data", schema.bytes)),
+		flag    = schemas.default(schemas.bool, #True()),
+		picture = schemas.default(schemas.bytes, encoding.to_utf8("é")),
+		word    = schemas.default(schemas.string, "it's"),
+		count   = schemas.default(schemas.optional(schemas.int), #None()),
+		ratio   = schemas.one_of(1.5, 2.5),
+		level   = schemas.default(schemas.one_of(1, 2), 2),
+		size    = schemas.float |> schemas.minimum(0.0) |> schemas.named("Size"),
+		later   = schemas.lazy(() { schemas.int }),
+		scan    = schemas.optional(schemas.bytes |> schemas.named("Data")),
 	),
 )
 
@@ -555,7 +555,7 @@ every_kind_of_data_has_a_column = () {
 a_choice_of_any_kinds_comes_back = () {
 	marks = @orm.table(
 		"mark",
-		(mixed = schema.one_of("a", 1, 2.5), flag = schema.one_of(#True(), #False()), name = schema.one_of("1", "2")),
+		(mixed = schemas.one_of("a", 1, 2.5), flag = schemas.one_of(#True(), #False()), name = schemas.one_of("1", "2")),
 	)
 	sqlite.memory(() {
 		orm.create(marks.all)
@@ -610,12 +610,12 @@ the_database_computes = () {
 		none = shelf |> orm.where(orm.eq(books.year, 1)) |> orm.select(orm.pair(orm.only(orm.sum(books.year)), orm.only(orm.count_all())))
 		testing.equal(orm.all(none), arrays.of((#None(), 0)))
 		// What it computes can also be compared, and sorted by.
-		length = orm.expression(schema.int, "length(?)", books.title.sql)
+		length = orm.expression(schemas.int, "length(?)", books.title.sql)
 		sorted = shelf |> orm.where(orm.gt(length, 4)) |> orm.order_by(orm.desc(length)) |> orm.select(orm.pair(orm.only(books.title), orm.only(length)))
 		testing.equal(orm.all(sorted), arrays.of(("Persuasion", 10), ("Dubliners", 9), ("Ulysses", 7)))
 		// A column of booleans is a condition.
 		testing.equal((orm.count(shelf |> orm.where(books.read)), orm.count(shelf |> orm.where(orm.negate(books.read)))), (1, 3))
-		century = orm.expression(schema.int, "? / ? + ?", books.year.sql, 100, 1)
+		century = orm.expression(schemas.int, "? / ? + ?", books.year.sql, 100, 1)
 		testing.equal(orm.count(shelf |> orm.where(orm.eq(century, 20))), 2)
 	})
 }
@@ -724,7 +724,7 @@ rows_have_rows_that_belong_to_them = () {
 	})
 }
 
-stock = @orm.table("stock", (isbn = schema.string, copies = schema.int, place = schema.optional(schema.string)))
+stock = @orm.table("stock", (isbn = schemas.string, copies = schemas.int, place = schemas.optional(schemas.string)))
 
 one_per_isbn = orm.unique(stock.isbn)
 
@@ -740,7 +740,7 @@ a_row_is_there_or_added = () {
 		testing.equal(held(), arrays.of(emma(1, #None())))
 		orm.upsert(stock.all, emma(2, #Some("A1")), one_per_isbn)
 		testing.equal(held(), arrays.of(emma(2, #Some("A1"))))
-		more = orm.set_to(stock.copies, orm.expression(schema.int, "? + ?", stock.copies.sql, orm.proposed(stock.copies).sql))
+		more = orm.set_to(stock.copies, orm.expression(schemas.int, "? + ?", stock.copies.sql, orm.proposed(stock.copies).sql))
 		orm.upsert(stock.all, emma(3, #None()), one_per_isbn, more)
 		orm.upsert(stock.all, (isbn = "ulysses", copies = 3, place = #None()), one_per_isbn, more)
 		testing.equal(held(), arrays.of(emma(5, #Some("A1")), (isbn = "ulysses", copies = 3, place = #None())))
@@ -762,7 +762,7 @@ changes_return_their_rows = () {
 
 a_column_is_changed_by_what_it_has = () {
 	library(() {
-		later = orm.set_to(books.year, orm.expression(schema.int, "? + ?", books.year.sql, 100))
+		later = orm.set_to(books.year, orm.expression(schemas.int, "? + ?", books.year.sql, 100))
 		testing.equal(shelf |> orm.where(orm.lt(books.year, 1900)) |> orm.update(later, orm.set(books.read, #False())), 2)
 		testing.equal(
 			shelf |> orm.order_by(orm.asc(books.id)) |> orm.select(orm.pair(orm.only(books.year), orm.only(books.read))) |> orm.all,
@@ -771,7 +771,7 @@ a_column_is_changed_by_what_it_has = () {
 	})
 }
 
-seats = @orm.table("seat", (row = schema.string, number = schema.int, guest = schema.string))
+seats = @orm.table("seat", (row = schemas.string, number = schemas.int, guest = schemas.string))
 
 several_columns_are_a_key = () {
 	sqlite.memory(() {
@@ -827,7 +827,7 @@ mistakes_in_a_query_are_panics = () {
 		"orm.order_by: a combination of queries is sorted by what they select, and not by '\"book\".\"year\"'.",
 	)
 	testing.equal(
-		testing.panics(() { orm.expression(schema.int, "? + ?", 1) }),
+		testing.panics(() { orm.expression(schemas.int, "? + ?", 1) }),
 		"orm.expression: the text has 2 times '?', but there are 1 values.",
 	)
 	testing.equal(

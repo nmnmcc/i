@@ -42,15 +42,14 @@ a_section_goes_above_the_older_ones = () {
 
 git_is_asked_for_the_commits_since_the_last_tag = () {
 	// What Git would answer: the subjects after the tag, and to any other command the tag.
-	answers = commands.fixed((command, _) {
+	found = commands.fixed((command, _) {
 		output = command.arguments == arrays.of("log", "--reverse", "--format=%s", "v1.0.0..HEAD")
 			|> (#True()) { "feat: a\nfix: b\n" }
 			 & (#False()) { "v1.0.0\n" }
 		commands.#Finished(status = 0, output = output, errors = "")
-	})
-	found = () <- (_ : #Commands) {
+	}, () <- (_ : #Commands) {
 		repository = #Repository(directory = "")
 		git.subjects_since(repository, git.last_tag(repository))
-	}
-	testing.equal(found() <- (answers), arrays.of("feat: a", "fix: b"))
+	})
+	testing.equal(found, arrays.of("feat: a", "fix: b"))
 }

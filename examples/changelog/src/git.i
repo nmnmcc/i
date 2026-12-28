@@ -8,7 +8,7 @@
 	(catch) = std/failures,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
-	commands = (#Commands, #ExitError) = std/system/commands,
+	commands = (#Commands, #Exited) = std/system/commands,
 )
 
 (
@@ -30,7 +30,7 @@ run = (repository : #Repository, ..arguments : String) <- (_ : #Commands) -> Str
 last_tag = (repository : #Repository) <- (_ : #Commands) -> Option[String] {
 	catch(() { run(repository, "describe", "--tags", "--abbrev=0") })
 	|> (#Ok(tag)) { #Some(strings.trim(tag)) }
-	 & (#Error(#ExitError(status = 128, ..))) { #None() }
+	 & (#Error(#Exited(status = 128, ..))) { #None() }
 	 & (#Error(failure)) { raise(failure) }
 }
 

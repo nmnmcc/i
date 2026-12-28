@@ -22,33 +22,33 @@
 
 #Library = (books = Array[#Book], members = Array[#Member], loans = Array[#Loan])
 
-isbn = schema.string |> schema.pattern("^97[89]-[0-9]{10}$") |> schema.describe("An ISBN-13")
+isbn = schemas.string |> schemas.pattern("^97[89]-[0-9]{10}$") |> schemas.describe("An ISBN-13")
 
-title = schema.string |> schema.min_length(1)
+title = schemas.string |> schemas.min_length(1)
 
-book = @schema.of(#Book(
+book = @schemas.of(#Book(
 	isbn    = isbn,
 	title   = title,
-	authors = schema.array(schema.string) |> schema.min_items(1),
-	year    = schema.optional(schema.int |> schema.minimum(1450)),
+	authors = schemas.array(schemas.string) |> schemas.min_items(1),
+	year    = schemas.optional(schemas.int |> schemas.minimum(1450)),
 ))
 
-member = @schema.of(#Member(
-	id    = schema.int |> schema.minimum(1),
-	name  = schema.string |> schema.min_length(1),
-	email = schema.string |> schema.pattern("^[^@ ]+@[^@ ]+$") |> schema.format("email"),
+member = @schemas.of(#Member(
+	id    = schemas.int |> schemas.minimum(1),
+	name  = schemas.string |> schemas.min_length(1),
+	email = schemas.string |> schemas.pattern("^[^@ ]+@[^@ ]+$") |> schemas.format("email"),
 ))
 
-loan = @schema.of(#Loan(
-	member   = schema.int,
+loan = @schemas.of(#Loan(
+	member   = schemas.int,
 	isbn     = isbn,
 	lent     = time.schema,
-	days     = schema.default(schema.int |> schema.minimum(1), 14),
-	returned = schema.optional(time.schema),
+	days     = schemas.default(schemas.int |> schemas.minimum(1), 14),
+	returned = schemas.optional(time.schema),
 ))
 
-library = @schema.of(#Library(
-	books   = schema.array(book),
-	members = schema.array(member),
-	loans   = schema.array(loan),
+library = @schemas.of(#Library(
+	books   = schemas.array(book),
+	members = schemas.array(member),
+	loans   = schemas.array(loan),
 ))

@@ -10,7 +10,7 @@
 	bytes = (Bytes) = std/data/bytes,
 	std/data/encoding,
 	std/data/protobuf,
-	std/data/schema,
+	std/data/schemas,
 	std/http/server,
 	(#None) = std/options,
 	(#Log) = std/system/log,
@@ -24,17 +24,17 @@
 )
 
 // The parts of the message of OTLP that the test reads, whose fields are numbered in the order of the members.
-span = @schema.of((
-	trace_id       = schema.bytes,
-	span_id        = schema.bytes,
-	trace_state    = schema.string,
-	parent_span_id = schema.bytes,
-	name           = schema.string,
+span = @schemas.of((
+	trace_id       = schemas.bytes,
+	span_id        = schemas.bytes,
+	trace_state    = schemas.string,
+	parent_span_id = schemas.bytes,
+	name           = schemas.string,
 ))
 
-sent_spans = @schema.of((resource_spans = schema.array(@schema.of((
-	resource    = schema.bytes,
-	scope_spans = schema.array(@schema.of((scope = schema.bytes, spans = schema.array(span)))),
+sent_spans = @schemas.of((resource_spans = schemas.array(@schemas.of((
+	resource    = schemas.bytes,
+	scope_spans = schemas.array(@schemas.of((scope = schemas.bytes, spans = schemas.array(span)))),
 )))))
 
 a_program_sends_what_it_records = () {
@@ -42,7 +42,7 @@ a_program_sends_what_it_records = () {
 		received = queues.unbounded[(String, Bytes)]()
 		collector = (request : #Request) -> #Response {
 			received.offer((http.path(request), http.body_bytes(request)))
-			http.bytes(bytes.empty(), kind = "application/x-protobuf")
+			http.bytes(bytes.empty(), media_type = "application/x-protobuf")
 		}
 		server.serve(collector, (address) {
 			otel.run("test-service", () <- (telemetry : #Telemetry, log : #Log) {
@@ -71,13 +71,13 @@ a_request_belongs_to_the_trace_of_who_makes_it = () {
 		received = queues.unbounded[Bytes]()
 		collector = (request : #Request) -> #Response {
 			@if(http.path(request) == "/v1/traces", received.offer(http.body_bytes(request)), ())
-			http.bytes(bytes.empty(), kind = "application/x-protobuf")
+			http.bytes(bytes.empty(), media_type = "application/x-protobuf")
 		}
 		server.serve(collector, (to) {
 			otel.run("test-service", () <- (telemetry : #Telemetry) {
 				answering = (_ : #Request) -> #Response { telemetry.span("answering", () { http.text("hi") }) }
 				server.serve(answering, (address) {
-					http.online(() {
+					http.live(() {
 						telemetry.span("calling", () {
 							_ = http.get(address)
 							()
@@ -91,8 +91,8 @@ a_request_belongs_to_the_trace_of_who_makes_it = () {
 			message = protobuf.decode(protobuf.message(sent_spans, "Traces"), body)
 			arrays.flat_map(message.resource_spans, (resource) { arrays.flat_map(resource.scope_spans, (scope) { scope.spans }) })
 		})
-		named = (name : String) { options.get(arrays.find(spans, (found) { found.name == name })) }
-		above = (id : bytes.Bytes) { options.get(arrays.find(spans, (found) { found.span_id == id })) }
+		named = (name : String) { options.or_panic(arrays.find(spans, (found) { found.name == name })) }
+		above = (id : bytes.Bytes) { options.or_panic(arrays.find(spans, (found) { found.span_id == id })) }
 		// The server span of .NET, whose parent is the request of the client, which is made in 'calling'.
 		answering = named("answering")
 		server_span = above(answering.parent_span_id)

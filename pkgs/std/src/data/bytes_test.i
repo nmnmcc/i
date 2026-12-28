@@ -8,7 +8,7 @@
 	std/data/bytes,
 	std/data/encoding,
 	std/data/math,
-	std/data/schema,
+	std/data/schemas,
 	(#None, #Some) = std/options,
 	std/testing,
 )
@@ -26,9 +26,9 @@
 word = encoding.to_utf8("hello, hello")
 
 integers_become_bytes = () {
-	testing.equal(bytes.to_array(bytes.of_array(arrays.of(0, 255))), arrays.of(0, 255))
-	testing.equal(testing.panics(() { bytes.of_array(arrays.of(256)) }), "bytes: 256 is not a byte.")
-	testing.equal(testing.panics(() { bytes.of_array(arrays.of(-1)) }), "bytes: -1 is not a byte.")
+	testing.equal(bytes.to_array(bytes.from_array(arrays.of(0, 255))), arrays.of(0, 255))
+	testing.equal(testing.panics(() { bytes.from_array(arrays.of(256)) }), "bytes: 256 is not a byte.")
+	testing.equal(testing.panics(() { bytes.from_array(arrays.of(-1)) }), "bytes: -1 is not a byte.")
 }
 
 bytes_are_read_by_index = () {
@@ -66,16 +66,17 @@ bytes_are_equal_by_what_they_hold = () {
 
 bytes_have_an_order = () {
 	testing.equal((compare(bytes.take(word, 4), bytes.take(word, 5)), compare(encoding.to_utf8("b"), word)), (-1, -1))
-	ages = maps.of_array(arrays.of((encoding.to_utf8("b"), 2), (encoding.to_utf8("a"), 1)))
+	ages = maps.from_array(arrays.of((encoding.to_utf8("b"), 2), (encoding.to_utf8("a"), 1)))
 	testing.equal(maps.values(ages), arrays.of(1, 2))
 }
 
 bytes_are_like_an_array = () {
-	testing.property(@schema.of((schema.bytes, schema.bytes)), ((a, b)) {
-		testing.equal(bytes.of_array(bytes.to_array(a)), a)
-		testing.equal(bytes.to_array(bytes.concat(arrays.of(a, b))), arrays.append(bytes.to_array(a), bytes.to_array(b)))
-		testing.equal(compare(a, b), compare(bytes.to_array(a), bytes.to_array(b)))
-		at = bytes.length(a)
-		testing.equal((bytes.take(bytes.concat(arrays.of(a, b)), at), bytes.skip(bytes.concat(arrays.of(a, b)), at)), (a, b))
+	testing.property(@schemas.of((schemas.bytes, schemas.bytes)), ((first, second)) {
+		testing.equal(bytes.from_array(bytes.to_array(first)), first)
+		both = bytes.concat(arrays.of(first, second))
+		testing.equal(bytes.to_array(both), arrays.append(bytes.to_array(first), bytes.to_array(second)))
+		testing.equal(compare(first, second), compare(bytes.to_array(first), bytes.to_array(second)))
+		at = bytes.length(first)
+		testing.equal((bytes.take(both, at), bytes.skip(both, at)), (first, second))
 	})
 }

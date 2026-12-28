@@ -9,7 +9,7 @@
 	std/concurrency/tasks,
 	(bound, if, show) = std/core,
 	(Json) = std/data/json,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	std/http,
@@ -138,47 +138,47 @@ what_is_no_document_says_where = () {
 #Lent = (to_whom = String)
 #Shelf = (name = String, shelves = Array[#Shelf])
 
-author = @schema.of(#Author(id = schema.int |> schema.minimum(1) |> schema.maximum(1000), name = schema.string))
-	|> schema.describe("Someone who has written a \"book\"")
+author = @schemas.of(#Author(id = schemas.int |> schemas.minimum(1) |> schemas.maximum(1000), name = schemas.string))
+	|> schemas.describe("Someone who has written a \"book\"")
 
-book = @schema.of(#Book(
-	id           = schema.int,
-	title        = schema.string |> schema.describe("As on the cover."),
-	author_id    = schema.int,
-	published_at = schema.optional(schema.int),
-	size         = schema.one_of("small", "large"),
+book = @schemas.of(#Book(
+	id           = schemas.int,
+	title        = schemas.string |> schemas.describe("As on the cover."),
+	author_id    = schemas.int,
+	published_at = schemas.optional(schemas.int),
+	size         = schemas.one_of("small", "large"),
 ))
 
-figure = schema.named("Figure", @schema.of(#Circle(radius = schema.float), #Square(side = schema.float), #Nothing()))
-color = schema.named("Color", @schema.of(#Red(), #Green()))
-shelf = () -> schema.#Schema[#Shelf] { @schema.of(#Shelf(name = schema.string, shelves = schema.array(schema.lazy(shelf)))) }
+figure = @schemas.of(#Circle(radius = schemas.float), #Square(side = schemas.float), #Nothing()) |> schemas.named("Figure")
+color = @schemas.of(#Red(), #Green()) |> schemas.named("Color")
+shelf = () -> schemas.#Schema[#Shelf] { @schemas.of(#Shelf(name = schemas.string, shelves = schemas.array(schemas.lazy(shelf)))) }
 
 trouble = rpc.errors(
-	@schema.of(#NoSuchBook(id = schema.int), #Lent(to_whom = schema.string)),
+	@schemas.of(#NoSuchBook(id = schemas.int), #Lent(to_whom = schemas.string)),
 	arrays.of(("NoSuchBook", 404), ("Lent", 409)),
 )
 
-find_book = rpc.query("find_book", @schema.of((id = schema.int)), book, trouble, "Finds a book by its number.")
+find_book = rpc.query("find_book", @schemas.of((id = schemas.int)), book, trouble, "Finds a book by its number.")
 
 list_books = rpc.query(
 	"list_books",
-	@schema.of((first = schema.default(schema.int |> schema.minimum(1), 10), size = schema.optional(schema.one_of("small", "large")))),
-	schema.array(book),
+	@schemas.of((first = schemas.default(schemas.int |> schemas.minimum(1), 10), size = schemas.optional(schemas.one_of("small", "large")))),
+	schemas.array(book),
 )
 
-figures = rpc.query("figures", schema.nothing, schema.array(figure))
-area = rpc.query("area", figure, schema.float)
+figures = rpc.query("figures", schemas.nothing, schemas.array(figure))
+area = rpc.query("area", figure, schemas.float)
 
 paint = rpc.query(
 	"paint",
-	@schema.of((color = color, at = @schema.of((schema.int, schema.string)), notes = schema.dictionary(schema.int), any = schema.anything)),
-	@schema.of((color = color, at = @schema.of((schema.int, schema.string)), notes = schema.dictionary(schema.int), any = schema.anything)),
+	@schemas.of((color = color, at = @schemas.of((schemas.int, schemas.string)), notes = schemas.dictionary(schemas.int), any = schemas.anything)),
+	@schemas.of((color = color, at = @schemas.of((schemas.int, schemas.string)), notes = schemas.dictionary(schemas.int), any = schemas.anything)),
 )
 
-find_shelf = rpc.query("find_shelf", schema.int, shelf())
-add_book = rpc.mutation("add_book", @schema.of((title = schema.string |> schema.min_length(1))), book)
-burn_book = rpc.mutation("burn_book", schema.int, schema.nothing)
-new_books = rpc.subscription("new_books", @schema.of((count = schema.int)), book, trouble)
+find_shelf = rpc.query("find_shelf", schemas.int, shelf())
+add_book = rpc.mutation("add_book", @schemas.of((title = schemas.string |> schemas.min_length(1))), book)
+burn_book = rpc.mutation("burn_book", schemas.int, schemas.nothing)
+new_books = rpc.subscription("new_books", @schemas.of((count = schemas.int)), book, trouble)
 
 authors = arrays.of(#Author(id = 1, name = "Jane"), #Author(id = 2, name = "Emily"))
 
@@ -198,34 +198,34 @@ nested = (levels : Int) -> #Shelf { #Shelf(name = show(levels), shelves = @if(le
 // 'note' hears what is done.
 handlers_with = (note : (String) -> ()) {
 	arrays.of(
-		rpc.handle(find_book, (given) { find(given.id) }),
-		rpc.handle(list_books, (given) {
-			arrays.take(arrays.filter(books, (book) { given.size |> (#Some(size)) { book.size == size } & (#None()) { #True() } }), given.first)
+		rpc.handle(find_book, (input) { find(input.id) }),
+		rpc.handle(list_books, (input) {
+			arrays.take(arrays.filter(books, (book) { input.size |> (#Some(size)) { book.size == size } & (#None()) { #True() } }), input.first)
 		}),
 		rpc.handle(figures, (_) { arrays.of(#Circle(radius = 1.5), #Nothing(), #Square(side = 2.0)) }),
 		rpc.handle(area, (#Circle(radius)) { 3.0 * radius * radius } & (#Square(side)) { side * side } & (#Nothing()) { 0.0 }),
-		rpc.handle(paint, (given) { given }),
+		rpc.handle(paint, (input) { input }),
 		rpc.handle(find_shelf, nested),
-		rpc.handle(add_book, (given) {
-			note("added " <> given.title)
-			#Book(id = 7, title = given.title, author_id = 2, published_at = #None(), size = "small")
+		rpc.handle(add_book, (input) {
+			note("added " <> input.title)
+			#Book(id = 7, title = input.title, author_id = 2, published_at = #None(), size = "small")
 		}),
 		rpc.handle(burn_book, (id) { note("burned " <> show(id)) }),
-		rpc.publish(new_books, (given, send) {
-			arrays.each(arrays.range(1, given.count + 1), (id) { send(find(id)) })
+		rpc.publish(new_books, (input, send) {
+			arrays.each(arrays.range(1, input.count + 1), (id) { send(find(id)) })
 		}),
 	)
 }
 
 links_with = (note : (String) -> ()) {
 	arrays.of(
-		graphql.link(book, "author", schema.nothing, author, (books, _) {
+		graphql.link(book, "author", schemas.nothing, author, (books, _) {
 			note("authors of " <> show(arrays.length(books)))
-			arrays.map(books, (book) { options.get(arrays.find(authors, (author) { author.id == book.author_id })) })
+			arrays.map(books, (book) { options.or_panic(arrays.find(authors, (author) { author.id == book.author_id })) })
 		}, summary = "Who has written it."),
-		graphql.link(author, "books", @schema.of((first = schema.default(schema.int |> schema.maximum(100), 10))), schema.array(book), (authors, given) {
+		graphql.link(author, "books", @schemas.of((first = schemas.default(schemas.int |> schemas.maximum(100), 10))), schemas.array(book), (authors, input) {
 			note("books of " <> show(arrays.length(authors)))
-			arrays.map(authors, (author) { arrays.take(arrays.filter(books, (book) { book.author_id == author.id }), given.first) })
+			arrays.map(authors, (author) { arrays.take(arrays.filter(books, (book) { book.author_id == author.id }), input.first) })
 		}),
 	)
 }
@@ -277,24 +277,24 @@ a_client_can_read_the_types = () {
 
 a_type_needs_a_name_of_its_own = () {
 	testing.step("two types with one name", () {
-		other = schema.named("Book", @schema.of((pages = schema.int)))
+		other = @schemas.of((pages = schemas.int)) |> schemas.named("Book")
 		procedures = arrays.of(
-			rpc.handle(find_book, (given) { find(given.id) }),
-			rpc.handle(rpc.query("other", schema.nothing, other), (_) { (pages = 1) }),
+			rpc.handle(find_book, (input) { find(input.id) }),
+			rpc.handle(rpc.query("other", schemas.nothing, other), (_) { (pages = 1) }),
 		)
 		testing.equal(
 			testing.panics(() { graphql.document(procedures) }),
-			"graphql: two types have the name 'Book'. Give one of them another name with 'schema.named'.",
+			"graphql: two types have the name 'Book'. Give one of them another name with 'schemas.named'.",
 		)
 	})
 	testing.step("a link to data without a name", () {
 		testing.equal(
-			testing.panics(() { graphql.link(@schema.of((id = schema.int)), "author", schema.nothing, author, (_, _) { arrays.of() }) }),
-			"graphql: the link 'author' belongs to data without a name. Give it one with 'schema.named'.",
+			testing.panics(() { graphql.link(@schemas.of((id = schemas.int)), "author", schemas.nothing, author, (_, _) { arrays.of() }) }),
+			"graphql: the link 'author' belongs to data without a name. Give it one with 'schemas.named'.",
 		)
 	})
 	testing.step("a name that GraphQL cannot write", () {
-		procedures = arrays.of(rpc.handle(rpc.query("say", schema.nothing, schema.renamed(@schema.of((unique = schema.int)), (_) { "€" })), (_) { (unique = 1) }))
+		procedures = arrays.of(rpc.handle(rpc.query("say", schemas.nothing, schemas.renamed(@schemas.of((unique = schemas.int)), (_) { "€" })), (_) { (unique = 1) }))
 		testing.check(strings.contains(testing.panics(() { graphql.document(procedures) }), "GraphQL cannot write"), "It is accepted.")
 	})
 }
@@ -389,7 +389,7 @@ a_link_is_asked_once_for_each_place = () {
 	)
 	testing.each(rows, ((query, notes)) { testing.equal(heard((handler) { testing.equal(answer_of(handler, query).0, 200) }), notes) })
 	testing.step("its answers are as many", () {
-		short = graphql.link(book, "author", schema.nothing, author, (_, _) { arrays.take(authors, 1) })
+		short = graphql.link(book, "author", schemas.nothing, author, (_, _) { arrays.take(authors, 1) })
 		handler = graphql.handler(handlers_with(quiet), arrays.of(short))
 		testing.equal(
 			testing.panics(() { answer_of(handler, "{ listBooks { author { id } } }") }),
@@ -457,9 +457,9 @@ a_response_has_a_status = () {
 		("another protocol over a WebSocket", got("", arrays.of(("Upgrade", "websocket"), ("Sec-WebSocket-Protocol", "graphql-ws"))), 400, "application/graphql-response+json"),
 	)
 	handler = library()
-	testing.each(rows, ((_, request, status, kind)) {
+	testing.each(rows, ((_, request, status, media_type)) {
 		response = handler(request)
-		testing.equal((response.status, http.media_type(response)), (status, kind))
+		testing.equal((response.status, http.media_type(response)), (status, media_type))
 		@if(
 			status == 405,
 			testing.equal(http.header(response, "Allow"), #Some(@if(request.method == "GET", "POST", "GET, POST"))),
@@ -537,7 +537,7 @@ a_socket_carries_several_requests = () {
 	hold = queues.unbounded[()]()
 	// What is cancelled waits here, because it could otherwise take what the other waits for before it notices.
 	never = queues.unbounded[()]()
-	wait = rpc.query("wait", schema.int, schema.int)
+	wait = rpc.query("wait", schemas.int, schemas.int)
 	handlers = arrays.of(rpc.handle(wait, (id) {
 		id
 		|> (1) {
@@ -595,8 +595,8 @@ a_socket_carries_several_requests = () {
 
 // A handler that computes notices only at its end that nobody wants the answer. By then the id can be that of another.
 an_id_belongs_to_the_last_request = () {
-	compute = rpc.subscription("compute", schema.nothing, schema.int)
-	follow = rpc.subscription("follow", schema.nothing, schema.int)
+	compute = rpc.subscription("compute", schemas.nothing, schemas.int)
+	follow = rpc.subscription("follow", schemas.nothing, schemas.int)
 	begun_ones = queues.unbounded[String]()
 	never = queues.unbounded[()]()
 	states.cell(#True(), (goes_on : () -> Bool, change : (Bool) -> (), _ : ((Bool) -> Bool) -> Bool) {
@@ -641,7 +641,7 @@ an_id_belongs_to_the_last_request = () {
 // A client can use the id of a request at once that it has cancelled. What it receives of the old one comes before anything
 // of the new one.
 messages_of_a_cancelled_request_do_not_follow = () {
-	numbers = rpc.subscription("numbers", schema.int, schema.int)
+	numbers = rpc.subscription("numbers", schemas.int, schemas.int)
 	handler = rpc.publish(numbers, (sign, publish) {
 		go_on = (number : Int) -> () {
 			publish(sign * number)
@@ -683,7 +683,7 @@ a_client_can_ask_others = () {
 		http.fixed(library(), () { work(graphql.client(address, operations, levels)) })
 	}
 	testing.step("with a document", () {
-		titles = rpc.query("titles", @schema.of((first = schema.int)), @schema.of((list_books = schema.array(@schema.of((title = schema.string, author = @schema.of((name = schema.string))))))))
+		titles = rpc.query("titles", @schemas.of((first = schemas.int)), @schemas.of((list_books = schemas.array(@schemas.of((title = schemas.string, author = @schemas.of((name = schemas.string))))))))
 		operation = graphql.operation(titles, "query ($first: Long) { listBooks(first: $first) { title author { name } } }")
 		testing.equal(
 			ask(() { rpc.call(titles, (first = 1)) }, arrays.of(operation)),
@@ -700,7 +700,7 @@ a_client_can_ask_others = () {
 	testing.step("for what the names are here", () {
 		testing.equal(
 			testing.raises(() { ask(() { rpc.call(add_book, (title = "")) }) }),
-			schema.#Invalid(issues = arrays.of(schema.#Issue(path = "$.title", message = "Expected at least 1 character."))),
+			schemas.#Invalid(issues = arrays.of(schemas.#Issue(path = "$.title", message = "Expected at least 1 character."))),
 		)
 	})
 }

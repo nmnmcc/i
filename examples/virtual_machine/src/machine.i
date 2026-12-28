@@ -33,18 +33,18 @@ Instruction = #Push | #Load | #Store | #Apply | #JumpIfZero | #Jump | #Output
 #Machine = (next = Int, stack = List[Int], slots = #Map[Int, Int])
 
 apply =
-	  (#Add(), a : Int, b : Int) { a + b }
-	& (#Subtract(), a : Int, b : Int) { a - b }
-	& (#Multiply(), a : Int, b : Int) { a * b }
-	& (#Divide(), a : Int, b : Int) { @if(b == 0, raise(#DivisionByZero()), a / b) }
+	  (#Add(), first : Int, second : Int) { first + second }
+	& (#Subtract(), first : Int, second : Int) { first - second }
+	& (#Multiply(), first : Int, second : Int) { first * second }
+	& (#Divide(), first : Int, second : Int) { @if(second == 0, raise(#DivisionByZero()), first / second) }
 
 // Executes one instruction. 'next' already points to the instruction that follows it.
 step = (instruction : Instruction, m : #Machine) -> #Machine {
 	(instruction, m.stack)
 	|> ((#Push(n), stack)) { #Machine(..m, stack = #Cons(n, stack)) }
-	 & ((#Load(slot), stack)) { #Machine(..m, stack = #Cons(options.get(maps.get(m.slots, slot)), stack)) }
+	 & ((#Load(slot), stack)) { #Machine(..m, stack = #Cons(options.or_panic(maps.get(m.slots, slot)), stack)) }
 	 & ((#Store(slot), #Cons(value, rest))) { #Machine(..m, stack = rest, slots = maps.insert(m.slots, slot, value)) }
-	 & ((#Apply(operator), #Cons(b, #Cons(a, rest)))) { #Machine(..m, stack = #Cons(apply(operator, a, b), rest)) }
+	 & ((#Apply(operator), #Cons(second, #Cons(first, rest)))) { #Machine(..m, stack = #Cons(apply(operator, first, second), rest)) }
 	 & ((#JumpIfZero(count), #Cons(value, rest))) {
 		#Machine(..m, stack = rest, next = @if(value == 0, m.next + count, m.next))
 	 }
@@ -59,7 +59,7 @@ step = (instruction : Instruction, m : #Machine) -> #Machine {
 // Executes until no instruction is left. The result is the value on top of the stack.
 continue = (code : Array[Instruction], m : #Machine) -> Int {
 	arrays.get(code, m.next)
-	|> (#None()) { options.get(lists.head(m.stack)) }
+	|> (#None()) { options.or_panic(lists.head(m.stack)) }
 	 & (#Some(instruction)) { continue(code, step(instruction, #Machine(..m, next = m.next + 1))) }
 }
 

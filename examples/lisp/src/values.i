@@ -16,9 +16,9 @@
 	#Primitive(..),
 	#Void(..),
 	#Unbound(..),
-	#BadArguments(..),
+	#InvalidArguments(..),
 	#NotAProcedure(..),
-	#BadSyntax(..),
+	#InvalidSyntax(..),
 	#Arity(..),
 	#Unreadable(..),
 	of_list,
@@ -44,12 +44,12 @@ Value = #Integer | #Real | #Text | #Symbol | #Null | #Pair | #Closure | #Primiti
 Env = #Map[String, Int]
 
 #Unbound = (String)
-#BadArguments = (String, List[Value])
+#InvalidArguments = (String, List[Value])
 #NotAProcedure = (Value)
-#BadSyntax = (String, Value)
+#InvalidSyntax = (String, Value)
 #Arity = (String, Int, Int)
 #Unreadable = (String)
-Error = #Unbound | #BadArguments | #NotAProcedure | #BadSyntax | #Arity | #Unreadable
+Error = #Unbound | #InvalidArguments | #NotAProcedure | #InvalidSyntax | #Arity | #Unreadable
 
 // The Scheme list of the elements.
 of_list = (items : List[Value]) -> Value {
@@ -60,4 +60,4 @@ of_list = (items : List[Value]) -> Value {
 to_list =
 	  (#Null()) { #Nil() }
 	& (#Pair(head, tail)) { #Cons(head, to_list(tail)) }
-	& (value : Value) { raise(#BadSyntax("list", value)) }
+	& (value : Value) { raise(#InvalidSyntax("list", value)) }

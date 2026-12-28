@@ -9,7 +9,7 @@
 	std/collections/arrays,
 	(#Map) = std/collections/maps,
 	(if) = std/core,
-	json = (#BadJson, Json) = std/data/json,
+	json = (#InvalidJson, Json) = std/data/json,
 	std/data/regex,
 	std/data/strings,
 	(catch) = std/failures,
@@ -118,7 +118,7 @@ document = (text : String, file : String) <- (_ : #Fail[#Refused]) -> Json {
 	 & (#Ok(written)) {
 		catch(() { json.parse(written) })
 		|> (#Ok(value)) { value }
-		 & (#Error(#BadJson(message = message, ..))) { refusals.refuse(file <> ": " <> message) }
+		 & (#Error(#InvalidJson(message = message, ..))) { refusals.refuse(file <> ": " <> message) }
 	 }
 }
 

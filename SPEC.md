@@ -1138,7 +1138,7 @@ parameter for each service, after the others. `..N` adds no parameter: a region 
 services for `N`. A function whose type has no .NET signature cannot be called.
 
 A `params` array in the last place, of either type, takes any number of positions, so
-`ImmutableArray<T> Of<T>(params ImmutableArray<T> items)` is a function `of : [T](..T) -> Array[T]`. A method with `Need`
+`ImmutableArray<A> Of<A>(params ImmutableArray<A> items)` is a function `of : [A](..A) -> Array[A]`. A method with `Need`
 parameters cannot have one.
 
 An exported function has the needs that its `Need` parameters state. They MUST come last, and each MUST be the struct
@@ -1211,7 +1211,7 @@ function receives the syntax of each of them (Section 7.2) as an argument by pos
 
 ```
 #Book = (title = String, born = Int)
-book = @schema.of[#Book]()          // 'of' of 'std/data/schema' has the parameter '..written : #Syntax'
+book = @schemas.of[#Book]()          // 'of' of 'std/data/schemas' has the parameter '..written : #Syntax'
 ```
 
 Expansion precedes type checking, so a macro sees the types that are written for it, and no others. Arguments are given by

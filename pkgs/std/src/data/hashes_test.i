@@ -47,9 +47,9 @@ keyed_digests_are_those_of_the_standard = () {
 
 only_equal_digests_are_the_same = () {
 	digest = hashes.sha256("abc")
-	testing.check(hashes.same(digest, hashes.sha256("abc")), "They are digests of the same text.")
-	testing.check(not(hashes.same(digest, hashes.sha256("abd"))), "They are digests of different texts.")
-	testing.check(not(hashes.same(digest, bytes.of_array(arrays.of(1, 2)))), "A part is not the whole.")
+	testing.check(hashes.is_same(digest, hashes.sha256("abc")), "They are digests of the same text.")
+	testing.check(not(hashes.is_same(digest, hashes.sha256("abd"))), "They are digests of different texts.")
+	testing.check(not(hashes.is_same(digest, bytes.from_array(arrays.of(1, 2)))), "A part is not the whole.")
 }
 
 a_password_is_verified_against_its_hash = () {

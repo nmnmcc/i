@@ -3,7 +3,7 @@
 // The shapes of forms that can be taken apart without evaluating anything.
 
 (
-	(#BadSyntax, #Null, #Pair, #Symbol, Value) = lisp/values,
+	(#InvalidSyntax, #Null, #Pair, #Symbol, Value) = lisp/values,
 )
 
 (
@@ -31,4 +31,4 @@ unzip =
 		(names, expressions) = unzip(others)
 		(#Pair(name, names), #Pair(expression, expressions))
 	}
-	& (bindings : Value) { raise(#BadSyntax("let", bindings)) }
+	& (bindings : Value) { raise(#InvalidSyntax("let", bindings)) }

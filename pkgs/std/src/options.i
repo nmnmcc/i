@@ -13,11 +13,11 @@
 	#Some(..),
 	is_some,
 	is_none,
-	get,
+	or_panic,
 	default_value,
 	default_with,
 	map,
-	bind,
+	flat_map,
 	filter,
 	or_else,
 	each,
@@ -35,7 +35,7 @@ is_some : [A](Option[A]) -> Bool = (#Some(_)) { #True() } & (#None()) { #False()
 is_none : [A](Option[A]) -> Bool = (#Some(_)) { #False() } & (#None()) { #True() }
 
 // The value. An empty option stops the program.
-get : [A](Option[A]) -> A = (#Some(value)) { value } & (#None()) { panic("options.get: the option is empty.") }
+or_panic : [A](Option[A]) -> A = (#Some(value)) { value } & (#None()) { panic("options.or_panic: the option is empty.") }
 
 // The value, or the given one when there is none.
 default_value = [A](option : Option[A], value : A) -> A {
@@ -53,7 +53,7 @@ map = [A, B, N](option : Option[A], change : (A) <- (..N) -> B) -> Option[B] {
 }
 
 // Applies 'next', which can also find nothing, to the value, if there is one.
-bind = [A, B, N](option : Option[A], next : (A) <- (..N) -> Option[B]) -> Option[B] {
+flat_map = [A, B, N](option : Option[A], next : (A) <- (..N) -> Option[B]) -> Option[B] {
 	option |> (#Some(value)) { next(value) } & (#None()) { #None() }
 }
 
@@ -78,7 +78,7 @@ each = [A, N](option : Option[A], action : (A) <- (..N) -> ()) -> () {
 using System.Collections.Immutable;
 
 // 'arrays.of', which this module cannot import: 'std/collections/arrays' imports it.
-public static ImmutableArray<T> Items<T>(params ImmutableArray<T> items) => items;
+public static ImmutableArray<A> Items<A>(params ImmutableArray<A> items) => items;
 --- i
 
 // An array with the value, or an empty array.

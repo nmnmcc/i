@@ -357,7 +357,7 @@ the argument uses. A result that is not syntax is written into the program as an
 have at run time: `written` turns a value of `Data` into syntax, as `encode` does for a part of the tree. Compiling a small
 function takes 2 to 3 ms, and one that uses 180 definitions of `std` 70 ms, on an M5 Pro.
 
-A type that an invocation gives, as in `@schema.of[#Book]()`, is syntax as well. `Syntax` adds the definitions of the types that
+A type that an invocation gives, as in `@schemas.of[#Book]()`, is syntax as well. `Syntax` adds the definitions of the types that
 it mentions, as far as the module could use them itself. Nothing is inferred for a macro: expansion comes before types.
 
 **A call can read files.** `expand` of [`std/host`](../../pkgs/std/src/host.i) makes a call that needs services, as `run`
@@ -449,7 +449,7 @@ nothing reaches, with the regions that only those functions use. So a program pa
 `print("hello")` compiles nine small regions, the one that runs `main` and those behind `raise` and the services that
 `main` can need. Each region is compiled once and cached, so only the first program that a new toolchain compiles waits
 for them, 1.8 seconds in place of 0.5. A program also leaves out the functions that only calls of `@` have used, such
-as those behind `@schema.of`: the assembly of [`examples/library`](../../examples/library) is 20% smaller for it, and its
+as those behind `@schemas.of`: the assembly of [`examples/library`](../../examples/library) is 20% smaller for it, and its
 native executable 7%.
 
 ### All errors, and only errors

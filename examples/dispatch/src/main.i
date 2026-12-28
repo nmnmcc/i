@@ -24,7 +24,7 @@ outages = (id : Int) -> Int {
 line = (outcome : Outcome) -> String {
 	outcome
 	|> (#Sent(order, attempts)) { label(order) <> "sent" <> after(attempts) }
-	 & (#Refused(order, reason)) { label(order) <> "refused: " <> reason }
+	 & (#Refused(order, message)) { label(order) <> "refused: " <> message }
 	 & (#GivenUp(order, attempts)) { label(order) <> "given up" <> after(attempts) }
 }
 
@@ -60,7 +60,7 @@ main = () {
 		catch(report)
 		|> (#Ok(_)) { 0 }
 		 & (#Error(failure)) {
-			console.print_error(schema.report(failure.issues))
+			console.print_error(schemas.report(failure.issues))
 			2
 		 }
 	})

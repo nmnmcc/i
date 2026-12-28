@@ -101,7 +101,7 @@ collect = [N](schedule : Schedule[(..N)], count : Int, before : Array[time.#Dura
 retry = [A, E, N, M](
 	task     : () <- (..N, #Fail[E]) -> A,
 	schedule : Schedule[(..M)],
-	again    : (E) -> Bool = (_ : E) { #True() },
+	again    : (E) <- (..N) -> Bool = (_ : E) { #True() },
 ) -> A {
 	retry_from(task, schedule, again, 0)
 }
@@ -109,7 +109,7 @@ retry = [A, E, N, M](
 retry_from = [A, E, N, M](
 	task     : () <- (..N, #Fail[E]) -> A,
 	schedule : Schedule[(..M)],
-	again    : (E) -> Bool,
+	again    : (E) <- (..N) -> Bool,
 	count    : Int,
 ) <- (clock : #Clock, fail : #Fail[E]) -> A {
 	catch(task)
@@ -130,12 +130,12 @@ retry_from = [A, E, N, M](
 repeat = [A, N, M](
 	task     : () <- (..N) -> A,
 	schedule : Schedule[(..M)],
-	again    : (A) -> Bool = (_ : A) { #True() },
+	again    : (A) <- (..N) -> Bool = (_ : A) { #True() },
 ) -> A {
 	repeat_from(task, schedule, again, 0)
 }
 
-repeat_from = [A, N, M](task : () <- (..N) -> A, schedule : Schedule[(..M)], again : (A) -> Bool, count : Int) <- (clock : #Clock) -> A {
+repeat_from = [A, N, M](task : () <- (..N) -> A, schedule : Schedule[(..M)], again : (A) <- (..N) -> Bool, count : Int) <- (clock : #Clock) -> A {
 	value = task()
 	again(value)
 	|> (#True()) { schedule(count) } & (#False()) { #None() }

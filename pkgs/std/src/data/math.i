@@ -21,9 +21,8 @@
 	max,
 	clamp,
 	gcd,
-	power,
-	sqrt,
 	pow,
+	sqrt,
 	exp,
 	log,
 	log2,
@@ -62,13 +61,13 @@ public static long SignInt(long value) => Math.Sign(value);
 
 public static long SignFloat(double value) => Math.Sign(value);
 
-public static double MinFloat(double a, double b) => Math.Min(a, b);
+public static double MinFloat(double first, double second) => Math.Min(first, second);
 
-public static double MaxFloat(double a, double b) => Math.Max(a, b);
+public static double MaxFloat(double first, double second) => Math.Max(first, second);
 
 public static double Sqrt(double value) => Math.Sqrt(value);
 
-public static double Pow(double value, double exponent) => Math.Pow(value, exponent);
+public static double PowFloat(double value, double exponent) => Math.Pow(value, exponent);
 
 public static double Exp(double value) => Math.Exp(value);
 
@@ -104,11 +103,11 @@ public static bool IsNan(double value) => double.IsNaN(value);
 
 public static bool IsInfinite(double value) => double.IsInfinity(value);
 
-public static long BitAnd(long a, long b) => a & b;
+public static long BitAnd(long first, long second) => first & second;
 
-public static long BitOr(long a, long b) => a | b;
+public static long BitOr(long first, long second) => first | second;
 
-public static long BitXor(long a, long b) => a ^ b;
+public static long BitXor(long first, long second) => first ^ second;
 
 public static long BitNot(long value) => ~value;
 
@@ -122,10 +121,10 @@ private static long Places(long places) =>
     places >= 0 ? places : throw new ProgramStoppedException("math: the number of places must not be negative.");
 
 // The low 64 bits of the sum.
-public static long WrappingAdd(long a, long b) => unchecked(a + b);
+public static long WrappingAdd(long first, long second) => unchecked(first + second);
 
 // The low 64 bits of the product.
-public static long WrappingMultiply(long a, long b) => unchecked(a * b);
+public static long WrappingMultiply(long first, long second) => unchecked(first * second);
 
 --- i
 pi : Float = 3.141592653589793
@@ -148,13 +147,13 @@ sign = (value : Int) -> Int { sign_int(value) } & (value : Float) -> Int { sign_
 
 // The lesser of two values. It is 'nan' if one of them is.
 min =
-	  (a : Int, b : Int) -> Int { b < a |> (#True()) { b } & (#False()) { a } }
-	& (a : Float, b : Float) -> Float { min_float(a, b) }
+	  (first : Int, second : Int) -> Int { second < first |> (#True()) { second } & (#False()) { first } }
+	& (first : Float, second : Float) -> Float { min_float(first, second) }
 
 // The greater of two values. It is 'nan' if one of them is.
 max =
-	  (a : Int, b : Int) -> Int { b > a |> (#True()) { b } & (#False()) { a } }
-	& (a : Float, b : Float) -> Float { max_float(a, b) }
+	  (first : Int, second : Int) -> Int { second > first |> (#True()) { second } & (#False()) { first } }
+	& (first : Float, second : Float) -> Float { max_float(first, second) }
 
 // The value, moved into the range from 'low' to 'high'.
 clamp =
@@ -162,20 +161,22 @@ clamp =
 	& (value : Float, low : Float, high : Float) -> Float { min(max(value, low), high) }
 
 // The greatest common divisor, which is not negative.
-gcd = (a : Int, b : Int) -> Int {
-	b == 0 |> (#True()) { abs_int(a) } & (#False()) { gcd(b, a % b) }
+gcd = (first : Int, second : Int) -> Int {
+	second == 0 |> (#True()) { abs_int(first) } & (#False()) { gcd(second, first % second) }
 }
 
-// 'base' to the power of 'exponent', which must not be negative.
-power = (base : Int, exponent : Int) -> Int {
-	exponent >= 0
-	|> (#True()) { power_from(base, exponent, 1) }
-	 & (#False()) { panic("math.power: the exponent must not be negative.") }
-}
+// 'base' to the power of 'exponent'. An 'Int' exponent must not be negative.
+pow =
+	  (base : Int, exponent : Int) -> Int {
+		exponent >= 0
+		|> (#True()) { pow_from(base, exponent, 1) }
+		 & (#False()) { panic("math.pow: the exponent must not be negative.") }
+	  }
+	& (base : Float, exponent : Float) -> Float { pow_float(base, exponent) }
 
-power_from = (base : Int, exponent : Int, result : Int) -> Int {
+pow_from = (base : Int, exponent : Int, result : Int) -> Int {
 	exponent == 0 |> (#True()) { result } & (#False()) {
 		next = exponent % 2 == 0 |> (#True()) { result } & (#False()) { result * base }
-		exponent / 2 == 0 |> (#True()) { next } & (#False()) { power_from(base * base, exponent / 2, next) }
+		exponent / 2 == 0 |> (#True()) { next } & (#False()) { pow_from(base * base, exponent / 2, next) }
 	}
 }

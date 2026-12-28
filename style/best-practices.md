@@ -211,7 +211,7 @@ print_at_end = (message : String) { scopes.defer(() { print(message) }) }
 
 // fetch_all returns what 'fetch' gives for each name. It calls 'fetch' for up to four names at the same time.
 fetch_all = [N](names : Array[String], fetch : (String) <- (..N) -> String) -> Array[String] {
-	tasks.map(names, fetch, limit = 4)
+	tasks.map(names, fetch, concurrency = 4)
 }
 
 main = () {
@@ -552,7 +552,7 @@ main = () <- (console : #Console, files : #Files) -> Int {
 		print(text)
 		0
 	}
-	 & (#Error(files.#NotFound(_))) {
+	 & (#Error(files.#NotFound(..))) {
 		console.write_error("Write your books into 'books.txt' first.\n")
 		1
 	 }
@@ -777,13 +777,13 @@ Good:
 )
 
 what_is_encoded_is_decoded = () {
-	testing.property(schema.bytes, (value) {
+	testing.property(schemas.bytes, (value) {
 		testing.equal(encoding.from_base64(encoding.to_base64(value)), #Some(value))
 	})
 }
 
 a_square_root_is_not_negative = () {
-	testing.property(schema.float |> schema.minimum(0.0), (x) {
+	testing.property(schemas.float |> schemas.minimum(0.0), (x) {
 		testing.check(math.sqrt(x) >= 0.0, "The square root of " <> show(x) <> " is negative.")
 	})
 }

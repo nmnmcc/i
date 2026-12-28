@@ -23,7 +23,7 @@
 
 // The value was made with 'sha256sum' of GNU coreutils: the hash of the lines that it writes for the two files.
 the_hash_of_a_package_is_that_of_the_lines_of_its_files = () {
-	files = arrays.of(("src/x.i", bytes.of_array(arrays.of(111, 110, 101, 32, 61, 32, 49, 10))), ("i.toml", bytes.of_array(arrays.of(110, 97, 109, 101, 32, 61, 32, 34, 120, 34, 10))))
+	files = arrays.of(("src/x.i", bytes.from_array(arrays.of(111, 110, 101, 32, 61, 32, 49, 10))), ("i.toml", bytes.from_array(arrays.of(110, 97, 109, 101, 32, 61, 32, 34, 120, 34, 10))))
 	testing.equal(repositories.hash_of(files), "sha256:9a6c6634c971a0bd996d77e72342920476b6a2bd82e08a6ff1eece9f71d1a984")
 	testing.equal(repositories.hash_of(arrays.reverse(files)), repositories.hash_of(files))
 }

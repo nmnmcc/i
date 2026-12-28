@@ -4,18 +4,18 @@
 // Procedures that a program offers to others, described once, whatever protocol carries the calls. A procedure is data:
 // its name, and the schemas of what it takes, what it answers, and what can go wrong.
 //
-//     book = @schema.of(#Book(id = schema.int, title = schema.string))
-//     missing = rpc.errors(@schema.of(#NoSuchBook(id = schema.int)), status = 404)
+//     book = @schemas.of(#Book(id = schemas.int, title = schemas.string))
+//     missing = rpc.errors(@schemas.of(#NoSuchBook(id = schemas.int)), status = 404)
 //
-//     find_book = rpc.query("find_book", @schema.of((id = schema.int)), book, missing)
-//     add_book = rpc.mutation("add_book", @schema.of((title = schema.string)), book)
-//     new_books = rpc.subscription("new_books", schema.nothing, book)
+//     find_book = rpc.query("find_book", @schemas.of((id = schemas.int)), book, missing)
+//     add_book = rpc.mutation("add_book", @schemas.of((title = schemas.string)), book)
+//     new_books = rpc.subscription("new_books", schemas.nothing, book)
 //
-// The side that answers makes a list of handlers, which it gives to a protocol, such as 'api.router':
+// The side that answers makes a list of handlers, which it gives to a protocol, such as 'api.handler':
 //
 //     handlers = arrays.of(
-//         rpc.handle(find_book, (given) { load(given.id) }),
-//         rpc.handle(add_book, (given) { save(given.title) }),
+//         rpc.handle(find_book, (input) { load(input.id) }),
+//         rpc.handle(add_book, (input) { save(input.title) }),
 //         rpc.publish(new_books, (_, send) { queues.each(added, send) }),
 //     )
 //
@@ -31,7 +31,7 @@
 //     add_book = rpc.mutation("add_book", title, book, refused, authenticated = #True())
 //
 //     member = () <- (_ : #Caller, _ : #Fail[#Unauthorized]) -> #Member { find(rpc.token()) }
-//     rpc.handle_authenticated(add_book, member, (given, caller) { save(given.title, caller) })
+//     rpc.handle_authenticated(add_book, member, (input, caller) { save(input.title, caller) })
 
 (
 	std/collections/arrays,
@@ -39,7 +39,7 @@
 	(cell) = std/concurrency/states,
 	(bound, if, show) = std/core,
 	(Json) = std/data/json,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(#None, #Some, Option) = std/options,
@@ -87,22 +87,22 @@ Kind = "query" | "mutation" | "subscription"
 	name          = String,
 	kind          = Kind,
 	summary       = String,
-	input         = data.Shape,
-	output        = data.Shape,
-	errors        = Array[(Int, data.Shape)],
+	input         = schemas.Shape,
+	output        = schemas.Shape,
+	errors        = Array[(Int, schemas.Shape)],
 	authenticated = Bool,
 )
 
 // What can go wrong: how errors are written, and the status of each by the name of its case. A case that is not listed
 // has 'status'. The numbers are those of HTTP, and every protocol has its own way to send them.
-#Errors = [E](schema = Option[data.#Schema[E]], statuses = Array[(String, Int)], status = Int)
+#Errors = [E](schema = Option[schemas.#Schema[E]], statuses = Array[(String, Int)], status = Int)
 
 // A procedure that takes an 'I' and answers with an 'O', or with an error 'E'. 'K' is its kind.
 #Procedure = [I, O, E, K](
 	kind   = K,
 	about  = #About,
-	input  = data.#Schema[I],
-	output = data.#Schema[O],
+	input  = schemas.#Schema[I],
+	output = schemas.#Schema[O],
 	errors = #Errors[E],
 )
 
@@ -110,11 +110,11 @@ Kind = "query" | "mutation" | "subscription"
 // 422: the request was understood, and refused. An error of a nominal type is always written as a case, with the member
 // '$type', so that a procedure can get further errors without changing how this one is written.
 errors = [E](
-	described : data.#Schema[E],
+	described : schemas.#Schema[E],
 	statuses  : Array[(String, Int)] = arrays.of(),
 	status    : Int = 422,
 ) -> #Errors[E] {
-	#Errors(schema = #Some(data.as_case(described)), statuses = statuses, status = status)
+	#Errors(schema = #Some(schemas.as_case(described)), statuses = statuses, status = status)
 }
 
 // No errors, which is what a procedure has unless it names some.
@@ -122,8 +122,8 @@ no_errors = [E]() -> #Errors[E] { #Errors[E](schema = #None(), statuses = arrays
 
 query = [I, O, E](
 	name          : String,
-	input         : data.#Schema[I],
-	output        : data.#Schema[O],
+	input         : schemas.#Schema[I],
+	output        : schemas.#Schema[O],
 	errors        : #Errors[E] = no_errors[E](),
 	summary       : String = "",
 	authenticated : Bool = #False(),
@@ -139,8 +139,8 @@ query = [I, O, E](
 
 mutation = [I, O, E](
 	name          : String,
-	input         : data.#Schema[I],
-	output        : data.#Schema[O],
+	input         : schemas.#Schema[I],
+	output        : schemas.#Schema[O],
 	errors        : #Errors[E] = no_errors[E](),
 	summary       : String = "",
 	authenticated : Bool = #False(),
@@ -157,8 +157,8 @@ mutation = [I, O, E](
 // 'output' is the schema of one item.
 subscription = [I, O, E](
 	name          : String,
-	input         : data.#Schema[I],
-	output        : data.#Schema[O],
+	input         : schemas.#Schema[I],
+	output        : schemas.#Schema[O],
 	errors        : #Errors[E] = no_errors[E](),
 	summary       : String = "",
 	authenticated : Bool = #False(),
@@ -175,8 +175,8 @@ subscription = [I, O, E](
 about = [I, O, E](
 	kind          : Kind,
 	name          : String,
-	input         : data.#Schema[I],
-	output        : data.#Schema[O],
+	input         : schemas.#Schema[I],
+	output        : schemas.#Schema[O],
 	errors        : #Errors[E],
 	summary       : String,
 	authenticated : Bool,
@@ -193,24 +193,24 @@ about = [I, O, E](
 }
 
 // The shape of the errors with each status, in the order of the statuses.
-by_status = [E](errors : #Errors[E]) -> Array[(Int, data.Shape)] {
+by_status = [E](errors : #Errors[E]) -> Array[(Int, schemas.Shape)] {
 	errors.schema
 	|> (#None()) { arrays.of() }
 	 & (#Some(described)) {
-		data.plain(described.shape)
-		|> (data.#Union(cases)) {
-			status = (entry : (String, data.Shape)) -> Int { status_of(errors, entry.0) }
+		schemas.plain(described.shape)
+		|> (schemas.#Union(cases)) {
+			status = (entry : (String, schemas.Shape)) -> Int { status_of(errors, entry.0) }
 			codes = arrays.distinct(arrays.sort(arrays.map(cases, status)))
 			// Errors that share a status keep what else their schema says of them, such as their name.
 			@if(
 				arrays.length(codes) == 1,
 				arrays.of((arrays.at(codes, 0), described.shape)),
-				arrays.map(codes, (code : Int) -> (Int, data.Shape) {
-					(code, data.#Union(arrays.filter(cases, (entry : (String, data.Shape)) -> Bool { status(entry) == code })))
+				arrays.map(codes, (code : Int) -> (Int, schemas.Shape) {
+					(code, schemas.#Union(arrays.filter(cases, (entry : (String, schemas.Shape)) -> Bool { status(entry) == code })))
 				}),
 			)
 		}
-		 & (_) { arrays.of((status_of(errors, data.shape_name(described.shape)), described.shape)) }
+		 & (_) { arrays.of((status_of(errors, schemas.shape_name(described.shape)), described.shape)) }
 	 }
 }
 
@@ -221,13 +221,13 @@ status_of = [E](errors : #Errors[E], name : String) -> Int {
 }
 
 // The name of the case that was written: its '$type' member, its name, or the name of the data.
-case_name = (written : Json, shape : data.Shape) -> String {
+case_name = (written : Json, shape : schemas.Shape) -> String {
 	written
 	|> (name : String) { name }
 	 & (fields : #Map[String, Json]) {
-		maps.get(fields, "$type") |> (#Some(name : String)) { name } & (_) { data.shape_name(shape) }
+		maps.get(fields, "$type") |> (#Some(name : String)) { name } & (_) { schemas.shape_name(shape) }
 	 }
-	 & (_) { data.shape_name(shape) }
+	 & (_) { schemas.shape_name(shape) }
 }
 
 // ---- The side that answers ----
@@ -240,7 +240,7 @@ case_name = (written : Json, shape : data.Shape) -> String {
 // have exactly one, and a subscription any number.
 #Handler = [N](
 	about  = #About,
-	accept = (Json) <- (#Fail[data.#Invalid]) -> { ((Json) -> ()) <- (..N, #Fail[#Failed]) -> () },
+	accept = (Json) <- (#Fail[schemas.#Invalid]) -> { ((Json) -> ()) <- (..N, #Fail[#Failed]) -> () },
 )
 
 // Answers a query or a mutation with what 'serve' returns or raises. A procedure that is 'authenticated' is answered
@@ -293,8 +293,8 @@ publish_authenticated = [I, O, E, C, N](
 
 // A handler that does not authenticate who calls an 'authenticated' procedure would answer everybody, and one that
 // authenticates who calls another one would refuse callers that the description does not ask anything of.
-expect_authenticated = (about : #About, given : Bool) -> () {
-	(about.authenticated, given)
+expect_authenticated = (about : #About, authenticates : Bool) -> () {
+	(about.authenticated, authenticates)
 	|> ((#True(), #False())) {
 		panic("rpc: '" <> about.name <> "' is authenticated, so it is answered with 'handle_authenticated' or 'publish_authenticated'.")
 	}
@@ -307,11 +307,11 @@ expect_authenticated = (about : #About, given : Bool) -> () {
 answering = [I, O, E, K, N](procedure : #Procedure[I, O, E, K], serve : (I) <- (..N, #Fail[E]) -> O) -> #Handler[(..N)] {
 	#Handler(
 		about = procedure.about,
-		accept = (given : Json) {
-			input = data.decode(procedure.input, given)
+		accept = (value : Json) {
+			input = schemas.decode(procedure.input, value)
 			(answer : (Json) -> ()) {
 				output = failing(procedure.errors, () { serve(input) })
-				answer(data.encode(procedure.output, output))
+				answer(schemas.encode(procedure.output, output))
 			}
 		},
 	)
@@ -320,10 +320,10 @@ answering = [I, O, E, K, N](procedure : #Procedure[I, O, E, K], serve : (I) <- (
 publishing = [I, O, E, K, N](procedure : #Procedure[I, O, E, K], serve : (I, (O) -> ()) <- (..N, #Fail[E]) -> ()) -> #Handler[(..N)] {
 	#Handler(
 		about = procedure.about,
-		accept = (given : Json) {
-			input = data.decode(procedure.input, given)
+		accept = (value : Json) {
+			input = schemas.decode(procedure.input, value)
 			(answer : (Json) -> ()) {
-				failing(procedure.errors, () { serve(input, (item : O) { answer(data.encode(procedure.output, item)) }) })
+				failing(procedure.errors, () { serve(input, (item : O) { answer(schemas.encode(procedure.output, item)) }) })
 			}
 		},
 	)
@@ -337,7 +337,7 @@ failing = [A, E, N](errors : #Errors[E], body : () <- (..N, #Fail[E]) -> A) <- (
 		errors.schema
 		|> (#None()) { panic("rpc: a procedure without errors raised " <> show(error) <> ".") }
 		 & (#Some(described)) {
-			written = data.encode(described, error)
+			written = schemas.encode(described, error)
 			status = status_of(errors, case_name(written, described.shape))
 			fail.raise(#Failed(error = written, status = status, message = show(error)))
 		 }
@@ -389,7 +389,7 @@ token = () -> Option[String] {
 
 // What can go wrong with any call. '#Invalid' says what is wrong with the input, where the server has another
 // description of the procedure than the client.
-RpcError = #Unreachable | #Unexpected | data.#Invalid
+RpcError = #Unreachable | #Unexpected | schemas.#Invalid
 
 // What sends calls to where the handlers are. 'ask' passes every answer to its last argument, and returns after the last
 // one.
@@ -405,27 +405,27 @@ call = [I, O, E](procedure : #Procedure[I, O, E, "query" | "mutation"], input : 
 	})
 }
 
-// Calls 'consume' with each item of a subscription, and returns when it ends. A failure that 'consume' raises, or the
+// Calls 'action' with each item of a subscription, and returns when it ends. A failure that 'action' raises, or the
 // cancellation of the task, ends it earlier.
 subscribe = [I, O, E, N](
 	procedure : #Procedure[I, O, E, "subscription"],
 	input     : I,
-	consume   : (O) <- (..N) -> (),
+	action    : (O) <- (..N) -> (),
 ) -> () {
-	ask(procedure, input, consume)
+	ask(procedure, input, action)
 }
 
 ask = [I, O, E, N](
 	procedure : #Procedure[I, O, E, Kind],
 	input     : I,
-	consume   : (O) <- (..N) -> (),
+	action    : (O) <- (..N) -> (),
 ) <- (remote : #Remote, fail : #Fail[E | RpcError]) -> () {
-	take = bound((item : Json) {
-		data.validate(procedure.output, item)
-		|> (#Ok(output)) { consume(output) }
-		 & (#Error(issues)) { fail.raise(#Unexpected(status = 200, message = data.report(issues))) }
+	received = bound((item : Json) {
+		schemas.validate(procedure.output, item)
+		|> (#Ok(output)) { action(output) }
+		 & (#Error(issues)) { fail.raise(#Unexpected(status = 200, message = schemas.report(issues))) }
 	})
-	catch(() { remote.ask(procedure.about, data.encode(procedure.input, input), take) })
+	catch(() { remote.ask(procedure.about, schemas.encode(procedure.input, input), received) })
 	|> (#Ok(_)) { () }
 	 & (#Error(failed : #Failed)) { fail.raise(understood(procedure.errors, failed)) }
 	 & (#Error(other : RpcError)) { fail.raise(other) }
@@ -438,9 +438,9 @@ understood = [E](errors : #Errors[E], failed : #Failed) -> E | #Unexpected {
 	errors.schema
 	|> (#None()) { unexpected }
 	 & (#Some(described)) {
-		data.validate(described, failed.error)
+		schemas.validate(described, failed.error)
 		|> (#Ok(error)) {
-			name = case_name(data.encode(described, error), described.shape)
+			name = case_name(schemas.encode(described, error), described.shape)
 			@if(status_of(errors, name) == failed.status, error, unexpected)
 		}
 		 & (#Error(_)) { unexpected }
@@ -452,12 +452,12 @@ local = [N](handlers : Array[#Handler[(..N)]]) -> #Remote {
 	known = by_name(handlers)
 	// The services of the handlers come from here, and their failures go to the caller.
 	run = bound((work : () <- (..N, #Fail[#Failed]) -> ()) -> Result[(), #Failed] { catch(work) })
-	#Remote(ask = (about : #About, input : Json, take : (Json) -> ()) {
+	#Remote(ask = (about : #About, input : Json, action : (Json) -> ()) {
 		maps.get(known, about.name)
 		|> (#None()) { raise(#Unexpected(status = 404, message = "Nothing handles '" <> about.name <> "'.")) }
 		 & (#Some(handler)) {
 			accepted = handler.accept(input)
-			run(() { accepted(take) }) |> (#Ok(_)) { () } & (#Error(failed)) { raise(failed) }
+			run(() { accepted(action) }) |> (#Ok(_)) { () } & (#Error(failed)) { raise(failed) }
 		 }
 	})
 }

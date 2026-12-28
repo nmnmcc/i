@@ -42,25 +42,27 @@ serving = (latest : String) {
 // 'i upgrade' writes, or why it refuses, and the commands that it runs, each with its variables and the file that it runs.
 upgraded = (installed : #Installation, latest : String, version : String = "", status : Int = 0) -> (String, Array[String]) {
 	states.cell(arrays.of[String](), (ran : () -> Array[String], _ : (Array[String]) -> (), note : ((Array[String]) -> Array[String]) -> Array[String]) {
-		runner = commands.fixed((command, _) {
+		respond = (command : commands.#Command, _ : String) -> commands.#Finished {
 			line = strings.join(arrays.append(arrays.of(command.program), command.arguments), " ")
 			variables = strings.join(arrays.map(command.variables, ((name, value)) { name <> "=" <> value }), " ")
 			_ = note((before : Array[String]) { arrays.append(before, arrays.of(line, variables)) })
 			commands.#Finished(status = status, output = "", errors = "")
-		})
+		}
 		captured = console.capture("", () {
 			files.memory(arrays.of[(String, files.Contents)](), () {
-				catch(() { http.fixed(serving(latest), () { upgrading.upgrade(installed, mirror, version) <- (runner) }) })
-				|> (#Ok(_)) { "" }
-				 & (#Error(#Refused(message = message))) { message }
-				 & (#Error(_)) { "A request could not be sent." }
+				commands.fixed(respond, () <- (runner : commands.#Commands) {
+					catch(() { http.fixed(serving(latest), () { upgrading.upgrade(installed, mirror, version) <- (runner) }) })
+					|> (#Ok(_)) { "" }
+					 & (#Error(#Refused(message = message))) { message }
+					 & (#Error(_)) { "A request could not be sent." }
+				})
 			})
 		})
 		(captured.value.value <> captured.output, ran())
 	})
 }
 
-linux = #Installation(home = "/home/ada/.i", version = "0.1.0", windows = #False())
+linux = #Installation(home = "/home/ada/.i", version = "0.1.0", is_windows = #False())
 
 a_newer_release_is_installed_by_its_installer = () {
 	(said, ran) = upgraded(linux, "0.2.0")
@@ -72,7 +74,7 @@ a_newer_release_is_installed_by_its_installer = () {
 }
 
 the_installer_of_windows_is_run_with_powershell = () {
-	windows = #Installation(home = "C:/Users/ada/.i", version = "0.1.0", windows = #True())
+	windows = #Installation(home = "C:/Users/ada/.i", version = "0.1.0", is_windows = #True())
 	(said, ran) = upgraded(windows, "0.2.0")
 	testing.equal(said, "")
 	line = arrays.at(ran, 0)

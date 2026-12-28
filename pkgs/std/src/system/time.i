@@ -6,7 +6,7 @@
 
 (
 	(if, show) = std/core,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#Clock) = std/system/clock,
 	(#Calendar, #Duration, #Instant, calendar, format, instant, is_zone, parse) = std/system/time/time,
@@ -91,11 +91,11 @@ describe = (duration : #Duration) -> String {
 	@if(total < 0, "-" <> positive(0 - total), positive(total))
 }
 
-// The schema of an instant: a string of ISO 8601, which '@schema.of' writes for an '#Instant' as well.
-schema = data.instant
+// The schema of an instant: a string of ISO 8601, which '@schemas.of' writes for an '#Instant' as well.
+schema = schemas.instant
 
 // The schema of a duration: a number of milliseconds.
-duration_schema = data.duration
+duration_schema = schemas.duration
 
 positive = (total : Int) -> String {
 	part = (count : Int, unit : String, rest : String) -> String {

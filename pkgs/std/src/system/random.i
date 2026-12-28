@@ -96,7 +96,7 @@ public static long Distance(long low, long high) =>
 
 public static long Moved(long low, long distance) => unchecked(low + distance);
 
-public static async ValueTask<ImmutableArray<T>> Shuffled<T>(ImmutableArray<T> items, Func<long, ValueTask<long>> below)
+public static async ValueTask<ImmutableArray<A>> Shuffled<A>(ImmutableArray<A> items, Func<long, ValueTask<long>> below)
 {
     var result = items.ToArray();
     for (var i = result.Length - 1; i > 0; i--)
@@ -128,7 +128,7 @@ steps = 9007199254740992
 bool = () <- (random : #Random) -> Bool { random.below(2) == 1 }
 
 // 'count' bytes, such as for a key or a token. 32 of 'live' are enough for any purpose.
-bytes = (count : Int) <- (random : #Random) -> data.Bytes { data.of_array(arrays.init(count, (_ : Int) -> Int { random.below(256) })) }
+bytes = (count : Int) <- (random : #Random) -> data.Bytes { data.from_array(arrays.init(count, (_ : Int) -> Int { random.below(256) })) }
 
 // The elements in a random order.
 shuffle = [A](items : Array[A]) <- (random : #Random) -> Array[A] { shuffled(items, random.below) }

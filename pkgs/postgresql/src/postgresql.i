@@ -3,7 +3,7 @@
 
 // The driver of PostgreSQL, for 'std/sql' and 'std/sql/orm':
 //
-//     postgresql.open("postgresql://ada:secret@localhost/library", () { sql.all(schema.string, "select title from book") })
+//     postgresql.open("postgresql://ada:secret@localhost/library", () { sql.all(schemas.string, "select title from book") })
 //
 // A statement has its parameters as '?', and an operator that contains a question mark is written with two, as in
 // "tags ?? 'new'". PostgreSQL decides from the statement what type a parameter has, as it does for a literal in quotes.
@@ -13,7 +13,7 @@
 // taken, make what can fail a transaction of its own, which is a savepoint of the outer one.
 
 (
-	decimals = std/data/decimal,
+	std/data/decimals,
 	std/sql,
 )
 
@@ -242,7 +242,7 @@ private sealed class Connection(NpgsqlConnection link)
     }
 
     public async ValueTask Stream<V>(
-        string text, ImmutableArray<object> values, object nothing, Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take)
+        string text, ImmutableArray<object> values, object nothing, Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> action)
     {
         var stop = Fiber.Cancellation;
         var (command, started) = await Start(text, values, stop);
@@ -255,10 +255,10 @@ private sealed class Connection(NpgsqlConnection link)
             {
                 part.Add(Row<V>(reader, types, nothing));
                 if (part.Count < 256) continue;
-                await take(columns, [.. part]);
+                await action(columns, [.. part]);
                 part.Clear();
             }
-            if (part.Count > 0) await take(columns, [.. part]);
+            if (part.Count > 0) await action(columns, [.. part]);
             while (await reader.NextResultAsync(stop)) { }
         }
         finally
@@ -440,9 +440,9 @@ public static ValueTask<Result<ValueTuple, (string, string)>> StreamOn<V>(
     string text,
     ImmutableArray<object> values,
     object nothing,
-    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take) => Attempt<ValueTuple>(connection, async link =>
+    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> action) => Attempt<ValueTuple>(connection, async link =>
 {
-    await link.Stream(text, values, nothing, take);
+    await link.Stream(text, values, nothing, action);
     return default;
 });
 
@@ -497,11 +497,11 @@ connected = (handle : Any) -> sql.#Connection {
 	sql.#Connection(
 		run = (statement : String, values : Array[sql.Value]) -> sql.#Answer {
 			(columns, rows, changed) = answer(run_on[sql.Value](handle, statement, values, nothing))
-			sql.#Answer(columns = columns, rows = rows, changed = changed, id = 0)
+			sql.#Answer(columns = columns, rows = rows, changed = changed, id = #None())
 		},
-		stream = [N](statement : String, values : Array[sql.Value], take : (sql.#Answer) <- (..N) -> ()) {
+		stream = [N](statement : String, values : Array[sql.Value], action : (sql.#Answer) <- (..N) -> ()) {
 			answer(stream_on(handle, statement, values, nothing, (columns : Array[String], rows : Array[Array[sql.Value]]) {
-				take(sql.#Answer(columns = columns, rows = rows, changed = 0, id = 0))
+				action(sql.#Answer(columns = columns, rows = rows, changed = 0, id = #None()))
 			}))
 		},
 		script = (statements : String) { answer(script_on(handle, statements)) },
@@ -594,7 +594,7 @@ dialect = sql.#Dialect(
 	text             = sql.quoted,
 	bytes            = (digits : String) -> String { "'\\x" <> digits <> "'::bytea" },
 	time             = "yyyy-MM-ddTHH:mm:ss.fffZ",
-	decimal          = (number) { decimals.text(number) },
+	decimal          = (number) { decimals.to_text(number) },
 	columns = strings.join(
 		arrays.of(
 			"select a.attname::text, format_type(a.atttypid, a.atttypmod), a.attnotnull, exists (",

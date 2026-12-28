@@ -6,7 +6,7 @@
 	std/concurrency/coroutines,
 	(compare, show) = std/core,
 	std/data/math,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(raise) = std/failures,
 	(#None, #Some) = std/options,
@@ -97,8 +97,8 @@ elements_are_found = () {
 	testing.equal(arrays.find(xs, (x) { x > 3 }), #None())
 	testing.equal(arrays.find_index(xs, (x) { x == 2 }), #Some(1))
 	testing.equal(arrays.exists(xs, (x) { x == 3 }), #True())
-	testing.equal(arrays.forall(xs, (x) { x > 1 }), #False())
-	testing.equal(arrays.forall(arrays.of(), (_ : Int) { #False() }), #True())
+	testing.equal(arrays.all(xs, (x) { x > 1 }), #False())
+	testing.equal(arrays.all(arrays.of(), (_ : Int) { #False() }), #True())
 	testing.equal(arrays.contains(arrays.of((1, "a")), (1, "a")), #True())
 	testing.equal(arrays.count(xs, (x) { x == 2 }), 2)
 }
@@ -158,7 +158,7 @@ elements_are_sorted = () {
 a_long_array_is_sorted = () {
 	scattered = arrays.init(10000, (i) { i * 7919 % 10007 })
 	sorted = arrays.sort(scattered)
-	testing.check(arrays.forall(arrays.windows(sorted, 2), (pair) { arrays.at(pair, 0) <= arrays.at(pair, 1) }), "In order.")
+	testing.check(arrays.all(arrays.windows(sorted, 2), (pair) { arrays.at(pair, 0) <= arrays.at(pair, 1) }), "In order.")
 	testing.equal(arrays.sum(sorted), arrays.sum(scattered))
 }
 
@@ -204,17 +204,17 @@ extremes_are_found = () {
 
 a_failure_in_a_function_is_raised = () {
 	stopped = testing.raises(() {
-		arrays.sort_with(arrays.of(2, 1, 3), (a, b) { a == 3 || b == 3 |> (#True()) { raise("three") } & (#False()) { compare(a, b) } })
+		arrays.sort_with(arrays.of(2, 1, 3), (first, second) { first == 3 || second == 3 |> (#True()) { raise("three") } & (#False()) { compare(first, second) } })
 	})
 	testing.equal(stopped, "three")
 }
 
-numbers = schema.array(schema.int |> schema.minimum(-50) |> schema.maximum(50))
+numbers = schemas.array(schemas.int |> schemas.minimum(-50) |> schemas.maximum(50))
 
 arrays_follow_their_laws = () {
 	testing.property(numbers, (xs) {
 		sorted = arrays.sort(xs)
-		testing.check(arrays.forall(arrays.windows(sorted, 2), (pair) { arrays.at(pair, 0) <= arrays.at(pair, 1) }), "In order.")
+		testing.check(arrays.all(arrays.windows(sorted, 2), (pair) { arrays.at(pair, 0) <= arrays.at(pair, 1) }), "In order.")
 		testing.equal(arrays.sort(arrays.reverse(xs)), sorted)
 		testing.equal(arrays.reverse(sorted), arrays.sort_descending(xs))
 		testing.equal(arrays.reverse(arrays.reverse(xs)), xs)
@@ -230,7 +230,7 @@ arrays_follow_their_laws = () {
 
 // Of elements that are equal in the order, the one that was first stays first.
 sorting_keeps_the_order_of_equals = () {
-	testing.property(schema.array(schema.int |> schema.minimum(0) |> schema.maximum(3)), (keys) {
+	testing.property(schemas.array(schemas.int |> schemas.minimum(0) |> schemas.maximum(3)), (keys) {
 		// Numbers and other keys are sorted in different ways.
 		sorted = arrays.sort_by(arrays.indexed(keys), ((_, key)) { key })
 		testing.equal(sorted, arrays.sort_by(sorted, ((index, key)) { (key, index) }))

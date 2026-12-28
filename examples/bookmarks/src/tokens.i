@@ -5,7 +5,7 @@
 
 (
 	jose = (#Key) = jose/jose,
-	data = std/data/schema,
+	std/data/schemas,
 	(catch) = std/failures,
 )
 
@@ -14,7 +14,7 @@
 	is_owner,
 )
 
-claims = @data.of((role = data.string))
+claims = @schemas.of((role = schemas.string))
 
 issued = (key : #Key) <- (_ : #Clock) -> String { jose.sign(key, claims, (role = "owner"), time.hours(1)) }
 

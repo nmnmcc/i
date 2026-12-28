@@ -55,13 +55,13 @@ using I.Runtime;
 // What the others are cancelled for: the first failure, the first result, or either.
 private enum Until { Failure, Result, End }
 
-// Runs the tasks 0 to 'count' - 1, at most 'limit' of them at the same time, passes their results to 'keep', and returns
+// Runs the tasks 0 to 'count' - 1, at most 'concurrency' of them at the same time, passes their results to 'keep', and returns
 // when all of them have ended. The first failure reaches the caller, unless there is a result that was waited for. A task
 // can also decide before its end that the others are not needed, with the function that it receives.
-private static async ValueTask Supervise<T>(
-    long count, long limit, Until until, Func<long, Action, ValueTask<T>> task, Action<long, T> keep)
+private static async ValueTask Supervise<A>(
+    long count, long concurrency, Until until, Func<long, Action, ValueTask<A>> task, Action<long, A> keep)
 {
-    var fibers = new Fiber[(int)Math.Max(0, Math.Min(Math.Min(count, limit), Array.MaxLength))];
+    var fibers = new Fiber[(int)Math.Max(0, Math.Min(Math.Min(count, concurrency), Array.MaxLength))];
     if (fibers.Length == 0) return;
     var ended = new TaskCompletionSource();
     var left = fibers.Length;
@@ -117,10 +117,10 @@ private static async ValueTask Supervise<T>(
         ExceptionDispatchInfo.Throw(error);
 }
 
-public static async ValueTask<ImmutableArray<T>> Every<T>(long count, long limit, Func<long, ValueTask<T>> task)
+public static async ValueTask<ImmutableArray<A>> Every<A>(long count, long concurrency, Func<long, ValueTask<A>> task)
 {
-    var results = new T[count];
-    await Supervise(count, limit, Until.Failure, (index, _) => task(index), (index, result) => results[index] = result);
+    var results = new A[count];
+    await Supervise(count, concurrency, Until.Failure, (index, _) => task(index), (index, result) => results[index] = result);
     return ImmutableCollectionsMarshal.AsImmutableArray(results);
 }
 
@@ -137,21 +137,21 @@ public static async ValueTask<(A, B)> Pair<A, B>(Func<ValueTask<A>> first, Func<
     return (a, b);
 }
 
-public static async ValueTask<T> Fastest<T>(long count, bool result, Func<long, Action, ValueTask<T>> task)
+public static async ValueTask<A> Fastest<A>(long count, bool result, Func<long, Action, ValueTask<A>> task)
 {
     if (count == 0) throw new ProgramStoppedException("tasks: there is no task in the race.");
-    var winner = default(T);
+    var winner = default(A);
     await Supervise(count, count, result ? Until.Result : Until.End, task, (_, value) => winner = value);
     return winner;
 }
 
 // Starts a task that 'adopt' gives to a scope. The functions wait for its result, and cancel it. A failure that nothing
 // waits for when it happens is reported, or nobody would ever hear of it; 'failure' says it, and is empty otherwise.
-public static (Func<ValueTask<T>>, Func<ValueTask>) Launch<T>(
-    Func<ValueTask<T>> body, Func<ValueTask<T>> cancelled, Func<T, ValueTask<string>> failure,
+public static (Func<ValueTask<A>>, Func<ValueTask>) Launch<A>(
+    Func<ValueTask<A>> body, Func<ValueTask<A>> cancelled, Func<A, ValueTask<string>> failure,
     Func<Action, Func<ValueTask>, Action<bool>> adopt)
 {
-    T result = default;
+    A result = default;
     var awaited = false;
     Action<bool> ended = null;
     var home = Bubble.Current;
@@ -203,10 +203,10 @@ public static (Func<ValueTask<T>>, Func<ValueTask>) Launch<T>(
 public static R Leave<R>() => throw new OperationCanceledException("A task was joined that had been cancelled.");
 
 // Cancels 'task' when 'wait' returns. If the task ends at the same time, its result counts, so that nothing is lost.
-public static async ValueTask<Option<T>> Within<T>(Func<ValueTask> wait, Func<ValueTask<T>> task)
+public static async ValueTask<Option<A>> Within<A>(Func<ValueTask> wait, Func<ValueTask<A>> task)
 {
     var home = Bubble.Current;
-    T result = default;
+    A result = default;
     var late = false;
     var fiber = new Fiber(async () =>
     {
@@ -236,7 +236,7 @@ public static async ValueTask<Option<T>> Within<T>(Func<ValueTask> wait, Func<Va
     if (limit.Ended.IsFaulted) await limit.Ended;
     if (late && fiber.Ended.IsCanceled && !Fiber.Cancellation.IsCancellationRequested) return new None();
     await fiber.Ended;
-    return new Some<T>(result);
+    return new Some<A>(result);
 }
 
 --- i
@@ -295,12 +295,12 @@ replicate = [A, N](count : Int, task : () <- (..N) -> A) -> Array[A] {
 	every(count, count, (_ : Int) -> A { task() })
 }
 
-// Applies 'change' to the elements, at most 'limit' of them at the same time. The results are in the order of the
+// Applies 'change' to the elements, at most 'concurrency' of them at the same time. The results are in the order of the
 // elements.
-map = [A, B, N](items : Array[A], change : (A) <- (..N) -> B, limit : Int = 16) -> Array[B] {
-	limit > 0
-	|> (#True()) { every(arrays.length(items), limit, (index : Int) -> B { change(arrays.at(items, index)) }) }
-	 & (#False()) { panic("tasks.map: 'limit' must be greater than 0.") }
+map = [A, B, N](items : Array[A], change : (A) <- (..N) -> B, concurrency : Int = 16) -> Array[B] {
+	concurrency > 0
+	|> (#True()) { every(arrays.length(items), concurrency, (index : Int) -> B { change(arrays.at(items, index)) }) }
+	 & (#False()) { panic("tasks.map: 'concurrency' must be greater than 0.") }
 }
 
 // Runs two tasks of different types at the same time.

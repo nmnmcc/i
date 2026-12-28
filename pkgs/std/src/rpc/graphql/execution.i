@@ -14,13 +14,13 @@
 	std/concurrency/tasks,
 	(bound, if, not, show) = std/core,
 	(#Null, Json) = std/data/json,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(#None, #Some, Option) = std/options,
 	(#Error, #Ok) = std/results,
 	(#About, #Failed, #Handler) = std/rpc,
-	(#BadDocument, #Directive, #Document, #Field, #Fragment, #Inline, #List, #Name, #Operation, #Required, #Spread, #Variable, Kind, Selection, Type, Value, parse, place_in) =
+	(#Directive, #Document, #Field, #Fragment, #Inline, #InvalidDocument, #List, #Name, #Operation, #Required, #Spread, #Variable, Kind, Selection, Type, Value, parse, place_in) =
 		std/rpc/graphql/documents,
 	(schema_data, type_data, type_member) = std/rpc/graphql/introspection,
 	(#Union, field_in, form_of, objects_in, root_of) = std/rpc/graphql/types,
@@ -45,7 +45,7 @@
 #Link = [N](
 	owner  = String,
 	about  = #About,
-	accept = (Json) <- (#Fail[data.#Invalid]) -> { (Array[Json]) <- (..N) -> Array[Json] },
+	accept = (Json) <- (#Fail[schemas.#Invalid]) -> { (Array[Json]) <- (..N) -> Array[Json] },
 )
 
 #Server = [N](
@@ -105,7 +105,7 @@ refusal_text = (refused : #Refused) -> String { "{\"errors\":" <> json.stringify
 prepare = [N](server : #Server[(..N)], request : #Request) -> #Prepared[(..N)] {
 	refuse = (problems : Array[#Problem], status : Int) {
 		raise(#Refused(status = status, errors = arrays.map(problems, (problem : #Problem) -> Json {
-			maps.of_array(arrays.concat(arrays.of(
+			maps.from_array(arrays.concat(arrays.of(
 				arrays.of(("message", problem.message)),
 				@if(arrays.is_empty(problem.at), arrays.of(), arrays.of(("locations", locations(request.query, problem.at)))),
 				@if(problem.is_missing, arrays.of(("extensions", json.object(status = 404))), arrays.of()),
@@ -120,7 +120,7 @@ prepare = [N](server : #Server[(..N)], request : #Request) -> #Prepared[(..N)] {
 		 & (#None()) {
 			document = catch(() { parse(request.query) })
 				|> (#Ok(document)) { document }
-				 & (#Error(#BadDocument(message, at))) { refuse_one(message, arrays.of(at), status = 400) }
+				 & (#Error(#InvalidDocument(message, at))) { refuse_one(message, arrays.of(at), status = 400) }
 			problems = validate(server.types, document, server.limits)
 			@if(arrays.is_empty(problems), server.known.keep(request.query, document), refuse(problems, 422))
 			document
@@ -164,13 +164,13 @@ chosen = (document : #Document, name : Option[String]) -> Option[#Operation] {
 }
 
 // The data of the variables. One that is not given, and has no default, is not there.
-variables_of = [N](server : #Server[(..N)], operation : #Operation, given : #Map[String, Json]) -> #Map[String, Json] {
+variables_of = [N](server : #Server[(..N)], operation : #Operation, variables : #Map[String, Json]) -> #Map[String, Json] {
 	reader = (is_json : Bool) -> #Reader[()] {
 		#Reader(types = server.types, use = (_ : String, _ : Type, _ : String) -> Option[Json] { #None() }, is_json = is_json)
 	}
 	arrays.choose(operation.variables, (variable : #Variable) -> Option[(String, Json)] {
 		place = "$" <> variable.name
-		(maps.get(given, variable.name), variable.default)
+		(maps.get(variables, variable.name), variable.default)
 		|> ((#Some(value), _)) { read(reader(#True()), variable.type, value_of(value), place) }
 		 & ((#None(), #Some(default))) { read(reader(#False()), variable.type, default, place) }
 		 & ((#None(), #None())) {
@@ -179,7 +179,7 @@ variables_of = [N](server : #Server[(..N)], operation : #Operation, given : #Map
 		|> (#Some(value)) { #Some((variable.name, value)) }
 		 & (#None()) { #None() }
 	})
-	|> maps.of_array
+	|> maps.from_array
 }
 
 #Plan = [N](
@@ -190,13 +190,13 @@ variables_of = [N](server : #Server[(..N)], operation : #Operation, given : #Map
 )
 
 // The data that is given to a field or a directive.
-given_to = [N](plan : #Plan[(..N)], wanted : Array[types.#Argument], given : Array[documents.#Argument], owner : String) -> #Map[String, Json] {
+given_to = [N](plan : #Plan[(..N)], wanted : Array[types.#Argument], arguments : Array[documents.#Argument], owner : String) -> #Map[String, Json] {
 	use = (name : String, type : Type, place : String) -> Option[Json] {
 		(maps.get(plan.variables, name), type)
 		|> ((#Some(#Null()), _ : #Required)) { values.misfit(place, "'$" <> name <> "' is null, but a value is required.") }
 		 & ((found, _)) { found }
 	}
-	members = arrays.map(given, (argument : documents.#Argument) -> (String, Value) { (argument.name, argument.value) })
+	members = arrays.map(arguments, (argument : documents.#Argument) -> (String, Value) { (argument.name, argument.value) })
 	read_members(#Reader(types = plan.server.types, use = use, is_json = #False()), owner, wanted, members, "")
 }
 
@@ -205,7 +205,7 @@ given_to = [N](plan : #Plan[(..N)], wanted : Array[types.#Argument], given : Arr
 // The fields that these selections ask of a type, by their names in the answer.
 selected = [N](plan : #Plan[(..N)], owner : String, selections : Array[Selection]) -> Array[(String, Array[#Field])] {
 	is_included = (directives : Array[#Directive]) -> Bool {
-		arrays.forall(directives, (directive : #Directive) -> Bool {
+		arrays.all(directives, (directive : #Directive) -> Bool {
 			given = given_to(plan, condition, directive.arguments, "'@" <> directive.name <> "'")
 			maps.get(given, "if") == #Some(@if(directive.name == "include", #True(), #False()))
 		})
@@ -223,7 +223,7 @@ selected = [N](plan : #Plan[(..N)], owner : String, selections : Array[Selection
 				& (spread : #Spread) -> Array[#Field] {
 					@if(is_included(spread.directives) && not(arrays.contains(read(), spread.name)), {
 						write(arrays.append(read(), arrays.of(spread.name)))
-						fragment = options.get(maps.get(plan.fragments, spread.name))
+						fragment = options.or_panic(maps.get(plan.fragments, spread.name))
 						@if(applies(fragment.on), fields(fragment.selections), arrays.of())
 					}, arrays.of())
 				},
@@ -344,7 +344,7 @@ object_writer = [N](plan : #Plan[(..N)], owner : String, selections : Array[Sele
 // Writes one field of each of these values, with its name.
 column_writer = [N](plan : #Plan[(..N)], owner : String, fields : Array[#Field], name : String) -> #Writer[(..N)] {
 	first = arrays.at(fields, 0)
-	found = options.get(field_in(plan.server.types, owner, first.name))
+	found = options.or_panic(field_in(plan.server.types, owner, first.name))
 	inner = writer(plan, found.type, inside(fields))
 	each = (member : (Json) -> Json) -> #Writer[(..N)] {
 		#Writer(write = (rows : Array[Json]) -> Array[String] {
@@ -373,7 +373,7 @@ column_writer = [N](plan : #Plan[(..N)], owner : String, fields : Array[#Field],
 	 & (#None()) {
 		@if(first.name == "__typename", each((_ : Json) -> Json { owner }), @if(
 			owner == "__Type",
-			each((type : Json) -> Json { type_member(plan.server.types, data.to_text(type), found.member) }),
+			each((type : Json) -> Json { type_member(plan.server.types, schemas.to_text(type), found.member) }),
 			each(member_in(found.member)),
 		))
 	 }
@@ -396,21 +396,21 @@ accepted = [A, N](
 	about  : #About,
 	wanted : Array[types.#Argument],
 	field  : #Field,
-	accept : (Json) <- (#Fail[data.#Invalid]) -> A,
+	accept : (Json) <- (#Fail[schemas.#Invalid]) -> A,
 ) -> A {
 	given = given_to(plan, wanted, field.arguments, "'" <> field.name <> "'")
-	is_record = options.is_some(data.members(about.input))
+	is_record = options.is_some(schemas.members(about.input))
 	input = @if(is_record, given, maps.get(given, "value") |> options.default_value(#Null()))
 	catch(() { accept(input) })
 	|> (#Ok(work)) { work }
-	 & (#Error(data.#Invalid(issues))) {
-		found = arrays.map(issues, (issue : data.#Issue) -> data.#Issue {
-			data.#Issue(path = public_path(plan.server.types, wanted, is_record, issue.path), message = issue.message)
+	 & (#Error(schemas.#Invalid(issues))) {
+		found = arrays.map(issues, (issue : schemas.#Issue) -> schemas.#Issue {
+			schemas.#Issue(path = public_path(plan.server.types, wanted, is_record, issue.path), message = issue.message)
 		})
 		raise(#Refused(status = 422, errors = arrays.of(json.object(
-			message   = data.report(found),
+			message   = schemas.report(found),
 			locations = locations(plan.source, arrays.of(field.at)),
-			extensions = json.object(code = "Invalid", issues = arrays.map(found, (issue : data.#Issue) -> Json {
+			extensions = json.object(code = "Invalid", issues = arrays.map(found, (issue : schemas.#Issue) -> Json {
 				json.object(path = issue.path, message = issue.message)
 			})),
 		))))
@@ -456,7 +456,7 @@ answer_of = (text : String, errors : Array[Json]) -> #Answer {
 
 root_part = [N](plan : #Plan[(..N)], owner : String, key : String, fields : Array[#Field]) -> Part[(..N)] {
 	first = arrays.at(fields, 0)
-	found = options.get(field_in(plan.server.types, owner, first.name))
+	found = options.or_panic(field_in(plan.server.types, owner, first.name))
 	one = writer(plan, found.type, inside(fields)).write
 	constant = (value : Json) -> Part[(..N)] {
 		(key = key, ask = () -> (String, Array[Json]) { (arrays.at(one(arrays.of(value)), 0), arrays.of()) })
@@ -466,7 +466,7 @@ root_part = [N](plan : #Plan[(..N)], owner : String, key : String, fields : Arra
 	 & (("__schema", _)) { constant(schema_data(plan.server.types)) }
 	 & (("__type", _)) {
 		given = given_to(plan, found.arguments, first.arguments, "'__type'")
-		constant(type_data(plan.server.types, data.to_text(options.get(maps.get(given, "name")))))
+		constant(type_data(plan.server.types, schemas.to_text(options.or_panic(maps.get(given, "name")))))
 	 }
 	 & ((_, #None())) { constant(#Null()) }
 	 & ((_, #Some(handler))) {
@@ -486,8 +486,8 @@ subscribed = [N](plan : #Plan[(..N)], operation : #Operation) -> { ((#Answer) ->
 	owner = root_of(operation.kind)
 	(key, fields) = arrays.at(selected(plan, owner, operation.selections), 0)
 	first = arrays.at(fields, 0)
-	found = options.get(field_in(plan.server.types, owner, first.name))
-	handler = options.get(maps.get(plan.server.procedures, found.member))
+	found = options.or_panic(field_in(plan.server.types, owner, first.name))
+	handler = options.or_panic(maps.get(plan.server.procedures, found.member))
 	one = writer(plan, found.type, inside(fields)).write
 	work = accepted(plan, handler.about, found.arguments, first, handler.accept)
 	(emit : (#Answer) -> ()) {
@@ -515,8 +515,8 @@ failure = [N](plan : #Plan[(..N)], about : #About, field : #Field, failed : #Fai
 			code = @if(
 				code != "",
 				code,
-				arrays.find(about.errors, ((status : Int, _ : data.Shape)) -> Bool { status == failed.status })
-				|> (#Some((_, shape))) { data.shape_name(shape) }
+				arrays.find(about.errors, ((status : Int, _ : schemas.Shape)) -> Bool { status == failed.status })
+				|> (#Some((_, shape))) { schemas.shape_name(shape) }
 				 & (#None()) { "" },
 			),
 			status = failed.status,

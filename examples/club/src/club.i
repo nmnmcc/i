@@ -17,7 +17,7 @@
 
 members = @orm.table(
 	"member",
-	(name = schema.string |> schema.max_length(100), address = schema.string |> schema.max_length(200)),
+	(name = schemas.string |> schemas.max_length(100), address = schemas.string |> schemas.max_length(200)),
 	key = "id",
 )
 

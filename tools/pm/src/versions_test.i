@@ -30,11 +30,11 @@ ranges_take_what_npm_takes = () {
 }
 
 passes = (fields : Array[String]) -> Bool {
-	range = arrays.get(fields, 0) |> options.bind((text : String) { versions.range(text) })
+	range = arrays.get(fields, 0) |> options.flat_map((text : String) { versions.range(text) })
 	arrays.length(fields) == 2
 	|> (#True()) { options.is_none(range) }
 	 & (#False()) {
-		found = arrays.get(fields, 1) |> options.bind((text : String) { versions.version(text) })
+		found = arrays.get(fields, 1) |> options.flat_map((text : String) { versions.version(text) })
 		(range, found)
 		|> ((#Some(taken), #Some(version))) {
 			versions.matches(taken, version) == { arrays.get(fields, 2) == #Some("yes") }

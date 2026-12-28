@@ -10,12 +10,11 @@
 	std/concurrency/tasks,
 	std/data/bytes,
 	(#Null) = std/data/json,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(csharp) = std/languages,
 	(#None, #Some) = std/options,
-	(#Ok) = std/results,
 	(#Sql) = std/sql,
 	std/sql/drivers,
 	std/sql/sqlite,
@@ -82,7 +81,7 @@ kind =
 	& (_ : sql.#Unreachable) { "unreachable" }
 	& (_ : sql.#Mismatch) { "mismatch" }
 
-count = () { sql.first(schema.int, "select count(*) from point") }
+count = () { sql.first(schemas.int, "select count(*) from point") }
 
 // A table with the numbers from 1 to 3.
 with_points = [A, N](body : () <- (..N, #Sql) -> A) {
@@ -107,7 +106,7 @@ a_value_comes_back_as_it_was = () {
 				"é😀\n",
 				"a\u{0}b",
 				bytes.empty(),
-				bytes.of_array(arrays.of(0, 255)),
+				bytes.from_array(arrays.of(0, 255)),
 				#Null(),
 			),
 			(value : sql.Value) {
@@ -121,7 +120,7 @@ a_value_comes_back_as_it_was = () {
 
 a_statement_says_what_it_changed = () {
 	with_points(() {
-		testing.equal(sql.execute("insert into point values (?)", 7), (changed = 1, id = 7))
+		testing.equal(sql.execute("insert into point values (?)", 7), (changed = 1, id = #Some(7)))
 		testing.equal(sql.execute("update point set x = x * 10").changed, 4)
 		testing.equal(sql.execute("delete from point where x = 5").changed, 0)
 		testing.equal(sql.execute("select 1").changed, 0)
@@ -140,21 +139,21 @@ a_row_is_read_with_a_schema = () {
 	sqlite.memory(() <- (db : #Sql) {
 		db.script("create table book (title text, year integer, read integer, tags text, note text)")
 		_ = sql.execute("insert into book values (?, ?, ?, ?, ?)", "Emma", 1815, 1, "[\"novel\"]", #Null())
-		book = @schema.of((
-			title = schema.string,
-			read  = schema.bool,
-			tags  = schema.array(schema.string),
-			note  = schema.optional(schema.string),
+		book = @schemas.of((
+			title = schemas.string,
+			read  = schemas.bool,
+			tags  = schemas.array(schemas.string),
+			note  = schemas.optional(schemas.string),
 		))
 		// The columns have an order of their own, and more of them do not matter.
 		expected = (title = "Emma", read = #True(), tags = arrays.of("novel"), note = #None())
 		testing.equal(sql.all(book, "select * from book"), arrays.of(expected))
-		testing.equal(sql.all(@schema.of((schema.int, schema.string)), "select year, title from book"), arrays.of((1815, "Emma")))
-		testing.equal(sql.first(schema.string, "select title from book"), #Some("Emma"))
-		testing.equal(sql.first(schema.string, "select title from book where year = 0"), #None())
-		wrong = testing.raises(() { sql.all(schema.string, "select year from book") })
+		testing.equal(sql.all(@schemas.of((schemas.int, schemas.string)), "select year, title from book"), arrays.of((1815, "Emma")))
+		testing.equal(sql.first(schemas.string, "select title from book"), #Some("Emma"))
+		testing.equal(sql.first(schemas.string, "select title from book where year = 0"), #None())
+		wrong = testing.raises(() { sql.all(schemas.string, "select year from book") })
 		testing.equal(
-			wrong |> (sql.#Mismatch(issues)) { schema.report(issues) } & (_) { "" },
+			wrong |> (sql.#Mismatch(issues)) { schemas.report(issues) } & (_) { "" },
 			"$: Expected a string, but found an integer.",
 		)
 	})
@@ -272,7 +271,7 @@ transactions_inside_one_do_not_mix = () <- (clock : #Clock) {
 			})
 			()
 		})
-		testing.equal(sql.all(schema.int, "select x from point order by x"), arrays.init(10, (n : Int) -> Int { n * 2 }))
+		testing.equal(sql.all(schemas.int, "select x from point order by x"), arrays.init(10, (n : Int) -> Int { n * 2 }))
 	})
 }
 
@@ -294,20 +293,20 @@ a_database_from_outside_is_that_of_the_transaction = () {
 // It would use a connection that serves somebody else by then.
 a_task_does_not_outlive_its_transaction = () {
 	with_points(() <- (db : #Sql) {
-		scopes.run(() {
-			ended = queues.unbounded[String]()
-			late = db.transaction(() {
-				tasks.start(() {
-					_ = ended.take()
-					testing.raises(() { db.script("delete from point") })
+		said = testing.panics(() {
+			scopes.run(() {
+				ended = queues.unbounded[String]()
+				late = db.transaction(() {
+					tasks.start(() {
+						_ = ended.take()
+						db.script("delete from point")
+					})
 				})
+				ended.offer("now")
+				late.await()
 			})
-			ended.offer("now")
-			testing.equal(
-				late.await(),
-				#Ok(sql.#Rejected(message = "The transaction that this task belongs to has ended.")),
-			)
 		})
+		testing.equal(said, "pools.use: the function that was given to 'run' has returned, so the pool is closed.")
 		testing.equal(count(), #Some(3))
 	})
 }
@@ -354,7 +353,7 @@ steps_wait_for_each_other = () {
 				sql.migrate(("create total", "create table total (n integer)"), ("start", "insert into total values (0)"))
 			})
 		})
-		testing.equal(sqlite.open(path, () { sql.first(schema.int, "select count(*) from total") }), #Some(1))
+		testing.equal(sqlite.open(path, () { sql.first(schemas.int, "select count(*) from total") }), #Some(1))
 	})
 }
 
@@ -378,13 +377,13 @@ rows_come_one_after_the_other = () {
 		db.script("create table point (x integer)")
 		db.script("with recursive n(i) as (select 1 union all select i + 1 from n where i < 1000) insert into point select i from n")
 		(_, total) = states.run(0, () <- (sum : states.#State[Int]) {
-			sql.each(schema.int, (x) { sum.put(sum.get() + x) }, "select x from point where x > ?", 0)
+			sql.each(schemas.int, (x) { sum.put(sum.get() + x) }, "select x from point where x > ?", 0)
 		})
 		testing.equal(total, 500500)
 		// It can stop before the end, and the connection is free again.
-		testing.equal(testing.raises(() { sql.each(schema.int, (x) { raise(x) }, "select x from point order by x") }), 1)
+		testing.equal(testing.raises(() { sql.each(schemas.int, (x) { raise(x) }, "select x from point order by x") }), 1)
 		testing.equal(count(), #Some(1000))
-		said = testing.raises(() { sql.each(schema.int, (_) { db.script("delete from point") }, "select x from point") })
+		said = testing.raises(() { sql.each(schemas.int, (_) { db.script("delete from point") }, "select x from point") })
 		testing.equal(kind(said), "rejected")
 		testing.equal(count(), #Some(1000))
 	})
@@ -395,9 +394,9 @@ a_known_statement_sees_a_changed_table = () {
 	sqlite.memory(() <- (db : #Sql) {
 		db.script("create table a (x); insert into a values (1)")
 		read = () { sql.query("select * from a") }
-		testing.equal(read(), arrays.of(maps.of_array(arrays.of(("x", 1)))))
+		testing.equal(read(), arrays.of(maps.from_array(arrays.of(("x", 1)))))
 		db.script("alter table a add column y default 2")
-		testing.equal(read(), arrays.of(maps.of_array(arrays.of(("x", 1), ("y", 2)))))
+		testing.equal(read(), arrays.of(maps.from_array(arrays.of(("x", 1), ("y", 2)))))
 	})
 }
 
@@ -416,7 +415,7 @@ tasks_change_a_file_at_the_same_time = () {
 	on_disk((path) {
 		sqlite.open(path, () <- (db : #Sql) {
 			db.script("create table total (n integer); insert into total values (0)")
-			read = () { sql.first(schema.int, "select n from total") |> (#Some(n)) { n } & (#None()) { -1 } }
+			read = () { sql.first(schemas.int, "select n from total") |> (#Some(n)) { n } & (#None()) { -1 } }
 			// More writers than the pool has connections, and few enough that even a slow disk takes them all before one has
 			// waited too long.
 			_ = tasks.map(arrays.range(0, 4), (_ : Int) {
@@ -424,7 +423,7 @@ tasks_change_a_file_at_the_same_time = () {
 					before = read()
 					sql.execute("update total set n = ?", before + 1).changed
 				})
-			}, limit = 4)
+			}, concurrency = 4)
 			testing.equal(read(), 4)
 		}, connections = 2)
 	})

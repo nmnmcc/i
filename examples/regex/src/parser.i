@@ -64,6 +64,6 @@ parse_postfix = (atom : Node, input : List[String]) -> Parsed {
 }
 
 parse = (pattern : String) {
-	(node, rest) = parse_choice(lists.of_array(strings.chars(pattern)))
+	(node, rest) = parse_choice(lists.from_array(strings.chars(pattern)))
 	rest |> (#Nil()) { node } & (_) { raise("unmatched ')'") }
 }

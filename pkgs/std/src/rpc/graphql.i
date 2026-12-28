@@ -11,23 +11,23 @@
 // member 'due_at' is 'dueAt'. The members of an input are the arguments of the field, and any other input is its argument
 // 'value'. These are the types:
 //
-// - 'schema.int' is a 'Long', which has 64 bits, or an 'Int' if its bounds fit the 32 bits that one has.
+// - 'schemas.int' is a 'Long', which has 64 bits, or an 'Int' if its bounds fit the 32 bits that one has.
 // - A record is a type, and a tuple is one with the fields '_0', '_1', and so on.
 // - One of several cases is a union of types, or, where it is given, an 'input' of which exactly one member is given.
-//   Cases without members, and 'schema.one_of' for words, are an 'enum'.
-// - 'schema.optional' and a 'schema.default' can be left out. Nothing else can be null, except the field of a procedure
+//   Cases without members, and 'schemas.one_of' for words, are an 'enum'.
+// - 'schemas.optional' and a 'schemas.default' can be left out. Nothing else can be null, except the field of a procedure
 //   that names errors.
-// - What has no fields that are known, such as 'schema.anything' and a 'schema.dictionary', is a 'JSON'.
+// - What has no fields that are known, such as 'schemas.anything' and a 'schemas.dictionary', is a 'JSON'.
 //
-// The name of a type is that of its nominal type or of 'schema.named'. Data without a name has that of its place.
+// The name of a type is that of its nominal type or of 'schemas.named'. Data without a name has that of its place.
 //
 // A link adds a member to a type, which is loaded when a client asks for it. It is asked once for everything that one
 // place of an answer needs, so a hundred books with their authors are two questions to a database and not a hundred and
 // one:
 //
-//     author_of = graphql.link(book, "author", schema.nothing, author, (books, _) {
+//     author_of = graphql.link(book, "author", schemas.nothing, author, (books, _) {
 //         authors = load(arrays.distinct(arrays.map(books, (book) { book.author_id })))
-//         arrays.map(books, (book) { options.get(maps.get(authors, book.author_id)) })
+//         arrays.map(books, (book) { options.or_panic(maps.get(authors, book.author_id)) })
 //     })
 //
 // An error of a procedure is one of 'errors', whose 'extensions' have its name as 'code', its 'status', and the 'error'
@@ -42,7 +42,7 @@
 	std/concurrency/states,
 	(if) = std/core,
 	(#Null, Json) = std/data/json,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(#Http, #Response) = std/http,
@@ -75,15 +75,15 @@
 // A member 'name' of the type that 'parent' describes, which 'load' finds when a client asks for it. 'load' receives all
 // values that need it, and what the client gives, and returns the member of each value, in the same order.
 link = [P, I, O, N](
-	parent  : data.#Schema[P],
+	parent  : schemas.#Schema[P],
 	name    : String,
-	input   : data.#Schema[I],
-	output  : data.#Schema[O],
+	input   : schemas.#Schema[I],
+	output  : schemas.#Schema[O],
 	load    : (Array[P], I) <- (..N) -> Array[O],
 	summary : String = "",
 ) -> #Link[(..N)] {
-	owner = types.type_name(data.shape_name(parent.shape))
-	@if(owner == "", panic("graphql: the link '" <> name <> "' belongs to data without a name. Give it one with 'schema.named'."), ())
+	owner = types.type_name(schemas.shape_name(parent.shape))
+	@if(owner == "", panic("graphql: the link '" <> name <> "' belongs to data without a name. Give it one with 'schemas.named'."), ())
 	#Link(
 		owner = owner,
 		about = #About(
@@ -95,15 +95,15 @@ link = [P, I, O, N](
 			errors        = arrays.of(),
 			authenticated = #False(),
 		),
-		accept = (given : Json) {
-			read = data.decode(input, given)
+		accept = (arguments : Json) {
+			read = schemas.decode(input, arguments)
 			(values : Array[Json]) {
 				parents = arrays.map(values, (value : Json) -> P {
-					data.validate(parent, value)
+					schemas.validate(parent, value)
 					|> (#Ok(found)) { found }
-					 & (#Error(issues)) { panic("graphql: the link '" <> name <> "' cannot read a '" <> owner <> "': " <> data.report(issues)) }
+					 & (#Error(issues)) { panic("graphql: the link '" <> name <> "' cannot read a '" <> owner <> "': " <> schemas.report(issues)) }
 				})
-				arrays.map(load(parents, read), (found : O) -> Json { data.encode(output, found) })
+				arrays.map(load(parents, read), (found : O) -> Json { schemas.encode(output, found) })
 			}
 		},
 	)
@@ -149,7 +149,7 @@ handler = [N](
 	)
 	(request : http.#Request) -> #Response {
 		@if(
-			arrays.contains(http.header_list(request, "Sec-WebSocket-Protocol"), sockets.protocol),
+			arrays.contains(http.header_values(request, "Sec-WebSocket-Protocol"), sockets.protocol),
 			http.websocket((socket : http.#Socket) { sockets.serve(server, socket, read_request, concurrency, request.headers) <- (clock) }, protocol = sockets.protocol),
 			answer(server, request) <- (#Caller(headers = request.headers)),
 		)
@@ -162,12 +162,12 @@ refused = (message : String, status : Int) -> #Refused {
 
 answer = [N](server : #Server[(..N)], request : http.#Request) -> #Response {
 	// A client that takes anything is an older one, unless it knows the name of the type.
-	knows = arrays.exists(http.header_list(request, "Accept"), (kind : String) -> Bool { strings.starts_with(kind, answer_kind) })
+	knows = arrays.exists(http.header_values(request, "Accept"), (media_type : String) -> Bool { strings.starts_with(media_type, answer_kind) })
 	plain = arrays.of("application/json", answer_kind)
-	kind = http.preferred(request, arrays.append(@if(knows, arrays.reverse(plain), plain), arrays.of("text/event-stream")))
+	media_type = http.preferred(request, arrays.append(@if(knows, arrays.reverse(plain), plain), arrays.of("text/event-stream")))
 	respond = (text : String, status : Int) -> #Response {
 		// A client that does not know the type of the answer relies on the status, and sees only a success as an answer.
-		is_old = kind == #Some("application/json") && status < 300
+		is_old = media_type == #Some("application/json") && status < 300
 		http.with_header(http.text(text, status = status), "Content-Type", @if(is_old, "application/json", answer_kind) <> "; charset=utf-8")
 	}
 	streamed = (write : ((#Answer) -> ()) <- (..N) -> ()) -> #Response {
@@ -176,7 +176,7 @@ answer = [N](server : #Server[(..N)], request : http.#Request) -> #Response {
 			send(http.event("", name = "complete"))
 		})
 	}
-	wants_events = kind == #Some("text/event-stream")
+	wants_events = media_type == #Some("text/event-stream")
 	catch(() {
 		@if(
 			options.is_some(http.header(request, "Upgrade")),
@@ -200,7 +200,7 @@ answer = [N](server : #Server[(..N)], request : http.#Request) -> #Response {
 		})
 	}
 	 & (#Ok(prepared)) {
-		(wants_events, prepared.kind, kind)
+		(wants_events, prepared.kind, media_type)
 		|> ((#True(), _, _)) { streamed(prepared.run) }
 		 & ((_, "subscription", _)) {
 			respond(refusal_text(refused("A subscription needs the header 'Accept: text/event-stream', or a WebSocket.", 406)), 406)
@@ -226,7 +226,7 @@ asked_in = (request : http.#Request) -> #Request {
 				http.query(request, name) |> (#Some(text) ? text != "") { arrays.of((name, read(text))) } & (_) { arrays.of() }
 			}
 			plain = (text : String) -> Json { text }
-			#Some(maps.of_array(arrays.concat(arrays.of(member("query", plain), member("operationName", plain), member("variables", json_in)))))
+			#Some(maps.from_array(arrays.concat(arrays.of(member("query", plain), member("operationName", plain), member("variables", json_in)))))
 		}
 		 & ("POST") {
 			@if(
@@ -236,7 +236,7 @@ asked_in = (request : http.#Request) -> #Request {
 			)
 		 }
 		 & (_) { raise(refused("A request arrives with GET or POST.", 405)) }
-	options.bind(found, read_request)
+	options.flat_map(found, read_request)
 	|> (#Some(asked)) { asked }
 	 & (#None()) { raise(refused("A request has a text 'query', and can have a text 'operationName' and an object 'variables'.", 422)) }
 }
@@ -260,7 +260,7 @@ read_request = (found : Json) -> Option[#Request] {
 // The document that asks a server of others for what a procedure answers with. The input of the procedure is the variables
 // of the document, and its answer is all of the data:
 //
-//     viewer = rpc.query("viewer", schema.nothing, @schema.of((viewer = @schema.of((login = schema.string)))))
+//     viewer = rpc.query("viewer", schemas.nothing, @schemas.of((viewer = @schemas.of((login = schemas.string)))))
 //     github = graphql.client(url, arrays.of(graphql.operation(viewer, "{ viewer { login } }")))
 //
 // The names in both are those of i. One of several cases is read by its '__typename', which the document has to ask for.
@@ -272,7 +272,7 @@ operation = [I, O, E, K](procedure : #Procedure[I, O, E, K], document : String) 
 // that its answer can have is asked for: of data that contains data of the same type, at most 'levels' of them, and
 // deeper data is an '#Unexpected' answer.
 client = (url : String, operations : Array[#Operation] = arrays.of(), levels : Int = 5) <- (network : #Http) -> #Remote {
-	#Remote(ask = (about : #About, input : Json, take : (Json) -> ()) {
+	#Remote(ask = (about : #About, input : Json, action : (Json) -> ()) {
 		question = questions.question(about, input, operations, levels)
 		streams = about.kind == "subscription"
 		request = http.request("POST", url, body = json.stringify(question.message), headers = arrays.of(
@@ -283,7 +283,7 @@ client = (url : String, operations : Array[#Operation] = arrays.of(), levels : I
 			value = catch(() { json.parse(text) })
 				|> (#Ok(found)) { found }
 				 & (#Error(_)) { raise(rpc.#Unexpected(status = response.status, message = text)) }
-			questions.take_answer(question, about, value, response.status, take)
+			questions.take_answer(question, about, value, response.status, action)
 		}
 		api.reached(() {
 			network.receive(request, (response : #Response) {

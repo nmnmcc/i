@@ -30,7 +30,9 @@
 kept = [N](
 	body : (#Files, #Process, #Console, #Commands) <- (..N) -> (),
 ) <- (console : #Console, files : #Files, process : #Process) -> cache.Kept {
-	none = commands.fixed((_, _) { commands.#Finished(status = 0, output = "", errors = "") })
+	none = commands.fixed((_, _) { commands.#Finished(status = 0, output = "", errors = "") }, () <- (made : #Commands) -> #Commands {
+		made
+	})
 	found = cache.watched(console, files, process, none, (console, files, process, ran) { body(files, process, console, ran) })
 	(code = "code", steps = arrays.of((name = "a/b_test/c", milliseconds = 12)), asked = found.asked)
 }
@@ -144,7 +146,7 @@ input_cannot_be_read_again = () {
 // The variables of a process can be secrets, and the file is one that others may see.
 a_value_is_not_kept_as_text = () <- (files : #Files) {
 	process.fixed(arrays.of(), arrays.of(("TOKEN", "secret")), () {
-		cache.store("obj/kept.json", maps.of_array(arrays.of(("a", kept((_, process, _, _) {
+		cache.store("obj/kept.json", maps.from_array(arrays.of(("a", kept((_, process, _, _) {
 			_ = process.variable("TOKEN")
 			()
 		})))))
@@ -162,7 +164,7 @@ what_is_stored_is_loaded = () {
 		_ = console.read_all()
 		()
 	})
-	all = maps.of_array(arrays.of(("a/b_test/c", one), ("a/b_test/d", (..one, asked = arrays.of()))))
+	all = maps.from_array(arrays.of(("a/b_test/c", one), ("a/b_test/d", (..one, asked = arrays.of()))))
 	cache.store("obj/test/kept.json", all)
 	testing.equal(cache.load("obj/test/kept.json"), all)
 }

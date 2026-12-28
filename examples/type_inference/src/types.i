@@ -32,7 +32,7 @@ variables : (Type) -> Array[Int] =
 	& (#Arrow(parameter, result)) { arrays.append(variables(parameter), variables(result)) }
 	& (_) { arrays.of() }
 
-free = (t : Type) { sets.of_array(variables(t)) }
+free = (t : Type) { sets.from_array(variables(t)) }
 
 // Variables are named 'a', 'b', and so on, by their position in 'order'.
 render = (t : Type, order : Array[Int]) -> String {
@@ -40,7 +40,7 @@ render = (t : Type, order : Array[Int]) -> String {
 	|> (#IntType()) { "Int" }
 	 & (#BoolType()) { "Bool" }
 	 & (#Variable(v)) {
-		position = options.get(arrays.find_index(order, (w) { w == v }))
+		position = options.or_panic(arrays.find_index(order, (w) { w == v }))
 		strings.at("abcdefghijklmnopqrstuvwxyz", position)
 	 }
 	 & (#Arrow(parameter, result)) {

@@ -30,7 +30,7 @@
 	std/concurrency/tasks,
 	(bound, if, not, show) = std/core,
 	(#Null, Json) = std/data/json,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(#Http, #Request, #Response, #Socket) = std/http,
@@ -58,28 +58,28 @@
 
 // The parameters that hold an input. They are always an object or an array, so any other value is the only element of
 // one.
-parameters_of = (shape : data.Shape, input : Json) -> Option[Json] {
-	data.plain(shape)
-	|> (data.#Object(members)) { @if(arrays.is_empty(members), #None(), #Some(input)) }
-	 & (_ : data.#Dictionary | data.#Sequence | data.#Tuple) { #Some(input) }
+parameters_of = (shape : schemas.Shape, input : Json) -> Option[Json] {
+	schemas.plain(shape)
+	|> (schemas.#Object(members)) { @if(arrays.is_empty(members), #None(), #Some(input)) }
+	 & (_ : schemas.#Dictionary | schemas.#Sequence | schemas.#Tuple) { #Some(input) }
 	 & (_) { #Some(arrays.of(input)) }
 }
 
-input_of = (shape : data.Shape, params : Option[Json]) -> Json {
-	data.plain(shape)
-	|> (data.#Object(members)) {
+input_of = (shape : schemas.Shape, params : Option[Json]) -> Json {
+	schemas.plain(shape)
+	|> (schemas.#Object(members)) {
 		params
 		|> (#None()) { json.object() }
 		 & (#Some(items : Array[Json])) {
 			@if(
 				arrays.length(items) > arrays.length(members),
-				raise(data.#Invalid(issues = arrays.of(data.#Issue(path = "$", message = "Expected at most " <> show(arrays.length(members)) <> " parameters.")))),
-				maps.of_array(arrays.zip(arrays.map(members, (member : (String, data.Shape)) -> String { member.0 }), items)),
+				raise(schemas.#Invalid(issues = arrays.of(schemas.#Issue(path = "$", message = "Expected at most " <> show(arrays.length(members)) <> " parameters.")))),
+				maps.from_array(arrays.zip(arrays.map(members, (member : (String, schemas.Shape)) -> String { member.0 }), items)),
 			)
 		 }
 		 & (#Some(named)) { named }
 	}
-	 & (_ : data.#Dictionary | data.#Sequence | data.#Tuple) { options.default_value(params, #Null()) }
+	 & (_ : schemas.#Dictionary | schemas.#Sequence | schemas.#Tuple) { options.default_value(params, #Null()) }
 	 & (_) {
 		params
 		|> (#None()) { #Null() }
@@ -109,7 +109,7 @@ dialect = [N](known : #Map[String, #Handler[(..N)]]) -> peers.#Dialect {
 		cancel    = "rpc.cancel",
 		cancelled = "id",
 		belongs = (note : #Call) -> Option[Json] {
-			@if(note.method == "rpc.item", options.bind(note.params, (params : Json) { json.get(params, "id") }), #None())
+			@if(note.method == "rpc.item", options.flat_map(note.params, (params : Json) { json.get(params, "id") }), #None())
 		},
 		lasts = (call : #Call) -> Bool {
 			maps.get(known, call.method)
@@ -131,16 +131,16 @@ answer = [N](known : #Map[String, #Handler[(..N)]]) -> { (#Call, (String, Json) 
 			streams = about.kind == "subscription"
 			@if(streams && options.is_none(call.id), #None(), {
 				catch(() { handler.accept(input_of(about.input, call.params)) })
-				|> (#Error(data.#Invalid(issues))) {
+				|> (#Error(schemas.#Invalid(issues))) {
 					#Some(peers.error(id, -32602, "Invalid params", #Some(peers.issues_data(issues))))
 				}
 				 & (#Ok(work)) {
 					states.cell(#Null(), (read : () -> Json, write : (Json) -> (), _ : ((Json) -> Json) -> Json) -> Option[Json] {
-						take = (item : Json) {
+						received = (item : Json) {
 							@if(streams, notify("rpc.item", json.object(id = id, item = item)), write(item))
 						}
-						catch(() { work(take) })
-						|> (#Ok(_)) { #Some(peers.result(id, @if(data.is_nothing(about.output), #Null(), read()))) }
+						catch(() { work(received) })
+						|> (#Ok(_)) { #Some(peers.result(id, @if(schemas.is_nothing(about.output), #Null(), read()))) }
 						 & (#Error(#Failed(error, status, message))) { #Some(peers.error(id, status, message, #Some(error))) }
 					})
 				 }
@@ -209,7 +209,7 @@ handler = [N](handlers : Array[#Handler[(..N, #Caller)]], concurrency : Int = 16
 		@if(
 			arrays.exists(calls, lasting),
 			peers.streamed(all),
-			all((_ : String, _ : Json) { () }) |> (#Some(message)) { http.json_response(message) } & (#None()) { http.empty() },
+			all((_ : String, _ : Json) { () }) |> (#Some(message)) { http.json(message) } & (#None()) { http.empty() },
 		)
 	}
 }
@@ -218,10 +218,10 @@ handler = [N](handlers : Array[#Handler[(..N, #Caller)]], concurrency : Int = 16
 
 // What calls the procedures of the server at an address over HTTP.
 client = (url : String) <- (network : #Http) -> #Remote {
-	#Remote(ask = (about : #About, input : Json, take : (Json) -> ()) {
+	#Remote(ask = (about : #About, input : Json, action : (Json) -> ()) {
 		message = peers.call(1, about.name, parameters_of(about.input, input))
-		found = peers.post(url, message, item(take)) <- (network)
-		finish(about, found, take)
+		found = peers.post(url, message, item(action)) <- (network)
+		finish(about, found, action)
 	})
 }
 
@@ -238,9 +238,9 @@ connect = [A, N, M](
 	peers.converse(dialect(known), answer(known), channel, concurrency, (peer : #Peer, read : () -> (), _ : () -> ()) -> A {
 		scopes.run(() {
 			_ = tasks.start(read)
-			talk(#Remote(ask = (about : #About, input : Json, take : (Json) -> ()) {
-				peer.request(about.name, (_ : Int) { parameters_of(about.input, input) }, item(take))
-				|> (#Some(message)) { finish(about, message, take) }
+			talk(#Remote(ask = (about : #About, input : Json, action : (Json) -> ()) {
+				peer.request(about.name, (_ : Int) { parameters_of(about.input, input) }, item(action))
+				|> (#Some(message)) { finish(about, message, action) }
 				 & (#None()) { raise(rpc.#Unreachable(message = "The connection was closed before the end of '" <> about.name <> "'.")) }
 			}))
 		})
@@ -248,19 +248,19 @@ connect = [A, N, M](
 }
 
 // Takes the item of a notification.
-item = (take : (Json) -> ()) -> { (#Call) -> () } {
+item = (action : (Json) -> ()) -> { (#Call) -> () } {
 	(note : #Call) {
-		@if(note.method == "rpc.item", options.bind(note.params, (params : Json) { json.get(params, "item") }), #None())
-		|> (#Some(found)) { take(found) }
+		@if(note.method == "rpc.item", options.flat_map(note.params, (params : Json) { json.get(params, "item") }), #None())
+		|> (#Some(found)) { action(found) }
 		 & (#None()) { () }
 	}
 }
 
 // Takes the answer of a call, and raises an error.
-finish = (about : #About, message : Json, take : (Json) -> ()) -> () {
+finish = (about : #About, message : Json, action : (Json) -> ()) -> () {
 	json.get(message, "error") |> (#Some(error)) { raise(peers.refusal(error)) } & (#None()) { () }
 	result = json.get(message, "result") |> options.default_value(#Null())
-	@if(about.kind == "subscription", (), take(@if(data.is_nothing(about.output), json.object(), result)))
+	@if(about.kind == "subscription", (), action(@if(schemas.is_nothing(about.output), json.object(), result)))
 }
 
 // ---- Documentation ----
@@ -269,7 +269,7 @@ finish = (about : #About, message : Json, take : (Json) -> ()) -> () {
 described = [N](title : String, version : String, handlers : Array[#Handler[(..N)]]) -> Array[#Handler[(..N)]] {
 	document = openrpc(title, version, handlers)
 	arrays.append(handlers, arrays.of(
-		rpc.handle(rpc.query("rpc.discover", data.nothing, data.anything), (_ : ()) -> Json { document }),
+		rpc.handle(rpc.query("rpc.discover", schemas.nothing, schemas.anything), (_ : ()) -> Json { document }),
 	))
 }
 
@@ -278,12 +278,12 @@ described = [N](title : String, version : String, handlers : Array[#Handler[(..N
 // the parameters, if they are an array of any length or an object with any names.
 openrpc = [N](title : String, version : String, handlers : Array[#Handler[(..N)]]) -> Json {
 	listed = arrays.map(handlers, (handler : #Handler[(..N)]) -> #About { handler.about })
-	(schemas, definitions) = data.json_schemas(arrays.flat_map(listed, shapes_of), "#/components/schemas/")
+	(written, definitions) = schemas.json_schemas(arrays.flat_map(listed, shapes_of), "#/components/schemas/")
 	(methods, _) = arrays.fold(
 		listed,
 		(arrays.of(), 0),
 		(state : (Array[Json], Int), about : #About) -> (Array[Json], Int) {
-			used = arrays.slice(schemas, state.1, arrays.length(shapes_of(about)))
+			used = arrays.slice(written, state.1, arrays.length(shapes_of(about)))
 			(arrays.append(state.0, arrays.of(method_of(about, used))), state.1 + arrays.length(used))
 		},
 	)
@@ -297,60 +297,60 @@ openrpc = [N](title : String, version : String, handlers : Array[#Handler[(..N)]
 
 // The parameters of a method: whether they are given by name or by position, those that a document can list, and the shape
 // of all of them if it cannot.
-Listing = (structure = String, listed = Array[(String, data.Shape)], whole = Array[data.Shape])
+Listing = (structure = String, listed = Array[(String, schemas.Shape)], whole = Array[schemas.Shape])
 
 listing = (about : #About) -> Listing {
-	data.plain(about.input)
-	|> (data.#Object(members)) {
-		optional = (member : (String, data.Shape)) -> Bool { data.omissible(member.1) }
-		names = (listed : Array[(String, data.Shape)]) -> Array[String] {
-			arrays.map(listed, (member : (String, data.Shape)) -> String { member.0 })
+	schemas.plain(about.input)
+	|> (schemas.#Object(members)) {
+		optional = (member : (String, schemas.Shape)) -> Bool { schemas.omissible(member.1) }
+		names = (listed : Array[(String, schemas.Shape)]) -> Array[String] {
+			arrays.map(listed, (member : (String, schemas.Shape)) -> String { member.0 })
 		}
 		// Those that are required come first in a document, so the positions are those of the list only if they do here.
 		(last, first) = arrays.partition(members, optional)
 		listed = arrays.append(first, last)
 		(structure = @if(names(listed) == names(members), "either", "by-name"), listed = listed, whole = arrays.of())
 	}
-	 & (data.#Tuple(items)) {
+	 & (schemas.#Tuple(items)) {
 		numbers = arrays.map(arrays.range(0, arrays.length(items)), (index : Int) -> String { show(index) })
 		(structure = "by-position", listed = arrays.zip(numbers, items), whole = arrays.of())
 	 }
-	 & (_ : data.#Sequence) { (structure = "by-position", listed = arrays.of(), whole = arrays.of(about.input)) }
-	 & (_ : data.#Dictionary) { (structure = "by-name", listed = arrays.of(), whole = arrays.of(about.input)) }
+	 & (_ : schemas.#Sequence) { (structure = "by-position", listed = arrays.of(), whole = arrays.of(about.input)) }
+	 & (_ : schemas.#Dictionary) { (structure = "by-name", listed = arrays.of(), whole = arrays.of(about.input)) }
 	 & (_) { (structure = "by-position", listed = arrays.of(("input", about.input)), whole = arrays.of()) }
 }
 
 // The shapes that the document of a procedure needs, in the order in which 'method_of' takes their schemas.
-shapes_of = (about : #About) -> Array[data.Shape] {
+shapes_of = (about : #About) -> Array[schemas.Shape] {
 	parameters = listing(about)
 	arrays.concat(arrays.of(
 		arrays.of(about.output),
-		arrays.map(parameters.listed, (parameter : (String, data.Shape)) -> data.Shape { parameter.1 }),
+		arrays.map(parameters.listed, (parameter : (String, schemas.Shape)) -> schemas.Shape { parameter.1 }),
 		parameters.whole,
-		arrays.map(about.errors, (entry : (Int, data.Shape)) -> data.Shape { entry.1 }),
+		arrays.map(about.errors, (entry : (Int, schemas.Shape)) -> schemas.Shape { entry.1 }),
 	))
 }
 
-method_of = (about : #About, schemas : Array[Json]) -> Json {
+method_of = (about : #About, written : Array[Json]) -> Json {
 	streams = about.kind == "subscription"
 	parameters = listing(about)
-	output = arrays.at(schemas, 0)
+	output = arrays.at(written, 0)
 	count = 1 + arrays.length(parameters.listed)
-	whole = arrays.slice(schemas, count, arrays.length(parameters.whole))
-	of_errors = arrays.skip(schemas, count + arrays.length(parameters.whole))
-	listed = arrays.map(arrays.zip(parameters.listed, arrays.skip(schemas, 1)), (entry : ((String, data.Shape), Json)) -> Json {
-		json.object(name = entry.0.0, required = not(data.omissible(entry.0.1)), schema = entry.1)
+	whole = arrays.slice(written, count, arrays.length(parameters.whole))
+	of_errors = arrays.skip(written, count + arrays.length(parameters.whole))
+	listed = arrays.map(arrays.zip(parameters.listed, arrays.skip(written, 1)), (entry : ((String, schemas.Shape), Json)) -> Json {
+		json.object(name = entry.0.0, required = not(schemas.omissible(entry.0.1)), schema = entry.1)
 	})
-	errors = arrays.map(arrays.zip(about.errors, of_errors), (entry : ((Int, data.Shape), Json)) -> Json {
+	errors = arrays.map(arrays.zip(about.errors, of_errors), (entry : ((Int, schemas.Shape), Json)) -> Json {
 		json.object(code = entry.0.0, message = "An error of '" <> about.name <> "'.", data = entry.1)
 	})
 	nothing = json.object(type = "null")
-	maps.of_array(arrays.concat(arrays.of(
+	maps.from_array(arrays.concat(arrays.of(
 		arrays.of[(String, Json)](
 			("name", about.name),
 			("paramStructure", parameters.structure),
 			("params", listed),
-			("result", json.object(name = "result", schema = @if(streams || data.is_nothing(about.output), nothing, output))),
+			("result", json.object(name = "result", schema = @if(streams || schemas.is_nothing(about.output), nothing, output))),
 		),
 		@if(about.summary == "", arrays.of(), arrays.of(("summary", about.summary))),
 		@if(arrays.is_empty(errors), arrays.of(), arrays.of(("errors", errors))),

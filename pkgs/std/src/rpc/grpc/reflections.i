@@ -11,7 +11,7 @@
 	std/data/protobuf,
 	definitions = (#Definitions) = std/data/protobuf/definitions,
 	std/data/protobuf/descriptors,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, or_panic) = std/failures,
 	(#None, #Some, Option) = std/options,
@@ -47,9 +47,9 @@ Extension = (containing_type = String, extension_number = Int)
 	error_response           = Option[(error_code = Int, error_message = String)],
 )
 
-question = @schema.of[#Question]()
+question = @schemas.of[#Question]()
 
-answer = @schema.of[#Answer]()
+answer = @schemas.of[#Answer]()
 
 source = (package : String) -> String {
 	strings.join(arrays.of(
@@ -102,14 +102,14 @@ about = (services : Array[String], known : #Definitions) -> (#Definitions, (Byte
 			arrays.fold(file.dependency, arrays.append(found, arrays.of(path)), (found : Array[String], path : String) -> Array[String] { with_imports(path, found) })
 		})
 	}
-	encoded = (path : String) -> Bytes { or_panic(() { format.write(schema.encode(descriptors.file, descriptors.descriptor(all, path))) }) }
+	encoded = (path : String) -> Bytes { or_panic(() { format.write(schemas.encode(descriptors.file, descriptors.descriptor(all, path))) }) }
 	is_defined = (name : String) -> Bool {
 		maps.contains_key(all.messages, name) || maps.contains_key(all.enums, name) || maps.contains_key(all.services, name)
 	}
-	reply = (given : #Question) -> #Answer {
+	reply = (question : #Question) -> #Answer {
 		empty = #Answer(
-			valid_host               = given.host,
-			original_request         = given,
+			valid_host               = question.host,
+			original_request         = question,
 			file_descriptor_response = #None(),
 			list_services_response   = #None(),
 			error_response           = #None(),
@@ -118,7 +118,7 @@ about = (services : Array[String], known : #Definitions) -> (#Definitions, (Byte
 		file = (path : String) -> #Answer {
 			#Answer(..empty, file_descriptor_response = #Some((file_descriptor_proto = arrays.map(with_imports(path, arrays.of()), encoded))))
 		}
-		(given.list_services, given.file_by_filename, given.file_containing_symbol)
+		(question.list_services, question.file_by_filename, question.file_containing_symbol)
 		|> ((#Some(_), _, _)) {
 			listed = arrays.map(arrays.sort(arrays.append(services, names)), (name : String) -> (name = String) { (name = name) })
 			#Answer(..empty, list_services_response = #Some((service = listed)))
@@ -134,7 +134,7 @@ about = (services : Array[String], known : #Definitions) -> (#Definitions, (Byte
 	}
 	(own, (data : Bytes) <- (_ : #Fail[#Status]) -> Bytes {
 		catch(() { protobuf.decode(asked, data) })
-		|> (#Ok(given)) { or_panic(() { protobuf.encode(told, reply(given)) }) }
+		|> (#Ok(question)) { or_panic(() { protobuf.encode(told, reply(question)) }) }
 		 & (#Error(_)) { failure(13, "The question cannot be read.") }
 	})
 }

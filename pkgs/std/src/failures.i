@@ -35,7 +35,7 @@ private sealed class Escaped : FailureException
 }
 
 // Runs 'body' with a function that does not return: calling it ends 'body', and its argument is the error.
-public static async ValueTask<Result<A, E>> Attempt<A, E, X>(Func<Func<E, X>, ValueTask<A>> body)
+public static async ValueTask<Result<A, E>> Attempt<A, E, B>(Func<Func<E, B>, ValueTask<A>> body)
 {
     var tag = new object();
     var returned = false;

@@ -17,7 +17,7 @@ password = "open sesame"
 // The service, with its OpenAPI document at '/openapi.json'. It keeps the hash of the owner's password, and signs the
 // tokens with a key of its own, so they are valid until it stops.
 application = () {
-	key = jose.secret(random.bytes(32))
+	key = jose.secret_key(random.bytes(32))
 	api.described("Bookmarks", "1.0", handlers(hashes.hash_password(password), key), endpoints) |> logged
 }
 
@@ -25,7 +25,7 @@ demonstrate = () {
 	_ = states.run(maps.empty(), () {
 		record = log.capture(() {
 			server.serve(application(), (address : String) {
-				http.online(() {
+				http.live(() {
 					visit(address, password)
 					document = json.parse(http.body_text(http.get(address <> "/openapi.json")))
 					paths = json.get(document, "paths")
@@ -44,7 +44,7 @@ demonstrate = () {
 main = () <- (process : #Process) {
 	arrays.get(process.arguments(), 0)
 	|> (#Some("serve")) {
-		port = arrays.get(process.arguments(), 1) |> options.bind(strings.parse_int) |> options.default_value(8080)
+		port = arrays.get(process.arguments(), 1) |> options.flat_map(strings.parse_int) |> options.default_value(8080)
 		_ = states.run(maps.empty(), () {
 			server.listen(application(), port)
 		})

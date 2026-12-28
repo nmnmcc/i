@@ -29,18 +29,18 @@ Status = #Returned | #Out | #Overdue
 
 #Entry = (member = String, title = String, status = Status)
 
-status_schema = @schema.of(
-	#Returned(late = schema.int),
+status_schema = @schemas.of(
+	#Returned(late = schemas.int),
 	#Out(due = time.schema),
-	#Overdue(due = time.schema, days = schema.int),
+	#Overdue(due = time.schema, days = schemas.int),
 )
 
-document = schema.array(@schema.of[#Entry](status = status_schema))
+document = schemas.array(@schemas.of[#Entry](status = status_schema))
 
 // The loans with the names of their members and books, as they stand today.
 entries = (library : #Library) -> Array[#Entry] {
-	books = maps.of_array(arrays.map(library.books, (book : #Book) { (book.isbn, book.title) }))
-	members = maps.of_array(arrays.map(library.members, (member : #Member) { (member.id, member.name) }))
+	books = maps.from_array(arrays.map(library.books, (book : #Book) { (book.isbn, book.title) }))
+	members = maps.from_array(arrays.map(library.members, (member : #Member) { (member.id, member.name) }))
 	today = time.now()
 	arrays.map(library.loans, (loan : #Loan) -> #Entry {
 		#Entry(

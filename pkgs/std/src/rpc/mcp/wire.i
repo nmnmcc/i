@@ -64,7 +64,7 @@ dialect = (lasts : (String, Json) -> Bool) -> #Dialect {
 		cancelled = "requestId",
 		belongs = (note) -> Option[Json] {
 			params = options.default_value(note.params, #Null())
-			tagged = options.bind(json.get(params, "_meta"), (found : Json) -> Option[Json] { json.get(found, meta("subscriptionId")) })
+			tagged = options.flat_map(json.get(params, "_meta"), (found : Json) -> Option[Json] { json.get(found, meta("subscriptionId")) })
 			@if(note.method == "notifications/progress", json.get(params, "progressToken"), tagged)
 		},
 		lasts = (call) -> Bool { lasts(call.method, options.default_value(call.params, #Null())) },
@@ -83,7 +83,7 @@ header_value = (value : String) -> String {
 // The text that the value of a header stands for, and '#None' if it is not written as it has to be.
 header_text = (value : String) -> Option[String] {
 	regex.find(value, "^=\\?base64\\?(.*)\\?=$")
-	|> (#Some(found)) { options.bind(encoding.from_base64(arrays.at(found.groups, 0)), encoding.from_utf8) }
+	|> (#Some(found)) { options.flat_map(encoding.from_base64(arrays.at(found.groups, 0)), encoding.from_utf8) }
 	 & (#None()) { @if(regex.is_match(value, "^[ -~\\t]*$"), #Some(value), #None()) }
 }
 

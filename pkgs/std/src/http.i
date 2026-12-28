@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-i-runtime-exception
 // See RUNTIME-EXCEPTION for the additional permission for your programs.
 
-// HTTP: requests, responses, and the client. A function that sends a request needs '#Http', which 'online' provides
+// HTTP: requests, responses, and the client. A function that sends a request needs '#Http', which 'live' provides
 // with the network and 'fixed' with a function, such as the one that a server runs.
 //
-//     http.online(() {
+//     http.live(() {
 //         response = http.get("https://example.com/")
-//         users = http.fetch("https://example.com/users", schema.array(user))
+//         users = http.fetch("https://example.com/users", schemas.array(user))
 //     })
 //
 // A request that gets an answer succeeds, whatever its status. 'expect_success' raises one that is not a success. To
@@ -64,10 +64,10 @@
 	(bound, if, not, show) = std/core,
 	binary = (Bytes) = std/data/bytes,
 	std/data/encoding,
-	(Json) = std/data/json,
+	json_data = (Json) = std/data/json,
 	std/data/math,
 	std/data/regex,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch) = std/failures,
 	(#Network) = std/host,
@@ -119,7 +119,7 @@
 	with_query,
 	is_success,
 	media_type,
-	header_list,
+	header_values,
 	preferred,
 	is_textual,
 	body_text,
@@ -134,7 +134,7 @@
 	fetch,
 	text,
 	html,
-	json_response,
+	json,
 	empty,
 	redirect,
 	path,
@@ -143,7 +143,7 @@
 	queries,
 	form_value,
 	form_values,
-	online,
+	live,
 	fixed,
 )
 
@@ -210,7 +210,7 @@ HttpError = #Unreachable | #InvalidUrl | #InvalidRequest
 // depth of calls.
 Handler = [N](#Request) <- (..N, #Fail[#Response]) -> #Response
 
-// What sends requests, which 'online' and 'fixed' provide.
+// What sends requests, which 'live' and 'fixed' provide.
 #Http = (
 	// Sends a request and waits for the whole response.
 	send = (#Request) <- (#Fail[HttpError]) -> #Response,
@@ -319,10 +319,10 @@ public static string Location(string address)
 // What is sent: a text, bytes, or a function that writes the parts of a body to its argument and returns the trailers.
 public union Payload(string, Bytes, Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>>);
 
-private static HttpContent Content(ReadOnlyMemory<byte> data, string kind)
+private static HttpContent Content(ReadOnlyMemory<byte> data, string mediaType)
 {
     var content = new ReadOnlyMemoryContent(data);
-    content.Headers.TryAddWithoutValidation("Content-Type", kind);
+    content.Headers.TryAddWithoutValidation("Content-Type", mediaType);
     return content;
 }
 
@@ -575,7 +575,7 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
     private Bytes kept;
     private bool taken;
 
-    public async ValueTask Each(Func<Bytes, ValueTask> consume)
+    public async ValueTask Each(Func<Bytes, ValueTask> action)
     {
         Bytes known;
         await free.Take();
@@ -590,12 +590,12 @@ private sealed class Arriving(Stream source, long limit, Func<string, ValueTask>
         }
         if (known != null)
         {
-            if (known.Length > 0) await consume(known);
+            if (known.Length > 0) await action(known);
             return;
         }
         var buffer = new byte[64 * 1024];
         for (var count = await Read(buffer); count > 0; count = await Read(buffer))
-            await consume(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
+            await action(Bytes.Own(buffer.AsSpan(0, count).ToArray()));
     }
 
     public async ValueTask<Bytes> Whole()
@@ -862,7 +862,7 @@ public static async ValueTask<Result<R, HttpError>> Dial<R>(
 // The lines of UTF-8 that 'source' writes, without their ends, which are '\n' and '\r\n'. If 'returns' says so, '\r' alone
 // is one too.
 public static async ValueTask ReadLines(
-    Func<Func<Bytes, ValueTask>, ValueTask> source, bool returns, Func<string, ValueTask> consume)
+    Func<Func<Bytes, ValueTask>, ValueTask> source, bool returns, Func<string, ValueTask> action)
 {
     var ends = returns ? "\n\r"u8.ToArray() : "\n"u8.ToArray();
     // Whether '\r' has ended the last line, so that a '\n' after it belongs to the same end.
@@ -893,15 +893,15 @@ public static async ValueTask ReadLines(
             returned = rest.Span[end] == '\r';
             pending.Write(rest.Span[..end]);
             rest = rest[(end + 1)..];
-            await consume(Take());
+            await action(Take());
         }
     });
-    if (pending.Length > 0) await consume(Take());
+    if (pending.Length > 0) await action(Take());
 }
 
 // The events of a stream of 'text/event-stream', as browsers read them.
 public static async ValueTask ReadEvents(
-    Func<Func<Bytes, ValueTask>, ValueTask> source, Func<string, string, string, ValueTask> consume)
+    Func<Func<Bytes, ValueTask>, ValueTask> source, Func<string, string, string, ValueTask> action)
 {
     var data = new StringBuilder();
     var name = "";
@@ -921,7 +921,7 @@ public static async ValueTask ReadEvents(
             data.Clear();
             name = "";
             any = false;
-            if (complete) await consume(whole, kind, id);
+            if (complete) await action(whole, kind, id);
             return;
         }
         var colon = line.IndexOf(':');
@@ -949,8 +949,8 @@ map_request = [N](client : #Http, change : (#Request) <- (..N) -> #Request) -> #
 	changed = bound(change)
 	#Http(
 		send = (message : #Request) -> #Response { client.send(changed(message)) },
-		receive = [A, N](message : #Request, consume : (#Response) <- (..N) -> A) -> A {
-			client.receive(changed(message), consume)
+		receive = [A, N](message : #Request, action : (#Response) <- (..N) -> A) -> A {
+			client.receive(changed(message), action)
 		},
 		connect = [A, N](message : #Request, talk : (#Socket) <- (..N) -> A) -> A {
 			client.connect(changed(message), talk)
@@ -1036,12 +1036,12 @@ connect = [A, N](
 	client.connect(request("GET", url, headers = headers), talk)
 }
 
-// Calls 'consume' with each message until the connection closes.
-each_message = [N](socket : #Socket, consume : (Message) <- (..N) -> ()) -> () {
+// Calls 'action' with each message until the connection closes.
+each_message = [N](socket : #Socket, action : (Message) <- (..N) -> ()) -> () {
 	socket.receive()
 	|> (#Some(message)) {
-		consume(message)
-		each_message(socket, consume)
+		action(message)
+		each_message(socket, action)
 	}
 	 & (#None()) { () }
 }
@@ -1101,21 +1101,21 @@ arriving = (
 	#Stream(chunks = chunks, whole = whole)
 }
 
-// Calls 'consume' with each part of the body of a request or a response as it comes. A text or bytes are one part.
-each_chunk = [N](message : #Request | #Response, consume : (Bytes) <- (..N) -> ()) -> () {
-	chunks_of(body_of(message), consume)
+// Calls 'action' with each part of the body of a request or a response as it comes. A text or bytes are one part.
+each_chunk = [N](message : #Request | #Response, action : (Bytes) <- (..N) -> ()) -> () {
+	chunks_of(body_of(message), action)
 }
 
-// Calls 'consume' with each line of a body of UTF-8 as soon as the line is complete, without its end, "\n" or "\r\n".
-each_line = [N](message : #Request | #Response, consume : (String) <- (..N) -> ()) -> () {
+// Calls 'action' with each line of a body of UTF-8 as soon as the line is complete, without its end, "\n" or "\r\n".
+each_line = [N](message : #Request | #Response, action : (String) <- (..N) -> ()) -> () {
 	body = body_of(message)
-	read_lines((emit : (Bytes) -> ()) { chunks_of(body, emit) }, #False(), bound(consume))
+	read_lines((emit : (Bytes) -> ()) { chunks_of(body, emit) }, #False(), bound(action))
 }
 
-// Calls 'consume' with each event of a stream of server-sent events, as soon as it has arrived.
-each_event = [N](message : #Request | #Response, consume : (#Event) <- (..N) -> ()) -> () {
+// Calls 'action' with each event of a stream of server-sent events, as soon as it has arrived.
+each_event = [N](message : #Request | #Response, action : (#Event) <- (..N) -> ()) -> () {
 	body = body_of(message)
-	held = bound(consume)
+	held = bound(action)
 	read_events((emit : (Bytes) -> ()) { chunks_of(body, emit) }, (data : String, name : String, id : String) {
 		held(#Event(data = data, name = name, id = id))
 	})
@@ -1127,29 +1127,29 @@ body_of =
 		body |> (_ : #Upgrade) -> Body { "" } & (content : Body) -> Body { content }
 	}
 
-chunks_of = [N](body : Body, consume : (Bytes) <- (..N) -> ()) -> () {
+chunks_of = [N](body : Body, action : (Bytes) <- (..N) -> ()) -> () {
 	body
 	|> (stream : #Stream) {
-		_ = stream.chunks(bound(consume))
+		_ = stream.chunks(bound(action))
 		()
 	}
 	 & (whole : String | Bytes) {
 		data = bytes_of(whole)
-		@if(binary.is_empty(data), (), consume(data))
+		@if(binary.is_empty(data), (), action(data))
 	 }
 }
 
-// Whether a content type says that a body is text.
-is_textual = (content_type : String) -> Bool {
-	lower = strings.to_lower(content_type)
-	kind = strings.index_of(lower, ";")
+// Whether a media type says that a body is text.
+is_textual = (media_type : String) -> Bool {
+	lower = strings.to_lower(media_type)
+	essence = strings.index_of(lower, ";")
 		|> (#Some(at)) { strings.trim(strings.slice(lower, 0, at)) }
 		 & (#None()) { lower }
-	strings.starts_with(kind, "text/")
+	strings.starts_with(essence, "text/")
 		|| strings.contains(lower, "charset=")
 		|| arrays.exists(
 			arrays.of("json", "xml", "yaml", "javascript", "x-www-form-urlencoded"),
-			(ending : String) -> Bool { strings.ends_with(kind, ending) },
+			(ending : String) -> Bool { strings.ends_with(essence, ending) },
 		)
 }
 
@@ -1237,26 +1237,26 @@ check_cookie = (name : String, path : String, domain : String, secure : Bool, sa
 // that a page could not have made with a form, and gives a page the answer only if the server allows its site.
 // 'origins' are those sites, such as "https://app.example.com", or "*" for every one. 'methods' and 'headers' are what
 // their requests may use, where no 'headers' means those that they ask for, and 'exposed' are the headers of answers
-// that the pages may read. 'credentials' lets them send the cookies of their user, which cannot be allowed for every
-// site, and 'max_age' is how long a browser remembers what was allowed.
+// that the pages may read. 'allows_credentials' lets them send the cookies of their user, which cannot be allowed for
+// every site, and 'max_age' is how long a browser remembers what was allowed.
 cors = [N](
-	handler     : Handler[(..N)],
-	origins     : Array[String],
-	methods     : Array[String] = arrays.of("GET", "HEAD", "PUT", "PATCH", "POST", "DELETE"),
-	headers     : Array[String] = arrays.of(),
-	exposed     : Array[String] = arrays.of(),
-	credentials : Bool = #False(),
-	max_age     : Option[time.#Duration] = #None(),
+	handler            : Handler[(..N)],
+	origins            : Array[String],
+	methods            : Array[String] = arrays.of("GET", "HEAD", "PUT", "PATCH", "POST", "DELETE"),
+	headers            : Array[String] = arrays.of(),
+	exposed            : Array[String] = arrays.of(),
+	allows_credentials : Bool = #False(),
+	max_age            : Option[time.#Duration] = #None(),
 ) -> Handler[(..N)] {
 	every = arrays.contains(origins, "*")
-	@if(every && credentials, panic("http.cors: credentials cannot be allowed for every site."), ())
+	@if(every && allows_credentials, panic("http.cors: credentials cannot be allowed for every site."), ())
 	// What the answer says about the site of a request, and whether it depends on it.
 	given = (origin : Option[String]) -> Array[(String, String)] {
 		origin
 		|> (#Some(site) ? every || arrays.contains(origins, site)) {
 			arrays.concat(arrays.of(
 				arrays.of(("Access-Control-Allow-Origin", @if(every, "*", site))),
-				@if(credentials, arrays.of(("Access-Control-Allow-Credentials", "true")), arrays.of()),
+				@if(allows_credentials, arrays.of(("Access-Control-Allow-Credentials", "true")), arrays.of()),
 			))
 		}
 		 & (_) { arrays.of() }
@@ -1300,7 +1300,7 @@ cors = [N](
 }
 
 // The items of a header that is a list, such as 'Accept', in order. Such a header can occur several times.
-header_list = (message : #Request | #Response, name : String) -> Array[String] {
+header_values = (message : #Request | #Response, name : String) -> Array[String] {
 	wanted = strings.to_lower(name)
 	given = message |> (#Request(headers, ..)) { headers } & (#Response(headers, ..)) { headers }
 	arrays.filter(given, (pair : (String, String)) -> Bool { strings.to_lower(pair.0) == wanted })
@@ -1324,8 +1324,8 @@ media_type = (message : #Request | #Response) -> String {
 
 // The one of these types of bodies, such as "application/json", that the request would rather have as its answer, or
 // '#None' if it wants none of them. Its header 'Accept' says that, and the earlier one of two that are as good is chosen.
-preferred = (request : #Request, kinds : Array[String]) -> Option[String] {
-	given = header_list(request, "Accept")
+preferred = (request : #Request, media_types : Array[String]) -> Option[String] {
+	given = header_values(request, "Accept")
 	wanted = arrays.map(@if(arrays.is_empty(given), arrays.of("*/*"), arrays.map(given, strings.to_lower)), (range : String) -> (String, Float) {
 		parts = arrays.map(strings.split(range, ";"), strings.trim)
 		weight = arrays.find(parts, (part : String) -> Bool { strings.starts_with(part, "q=") })
@@ -1334,17 +1334,17 @@ preferred = (request : #Request, kinds : Array[String]) -> Option[String] {
 		(arrays.at(parts, 0), weight)
 	})
 	// The range that says the most about a type counts.
-	weight_of = (kind : String) -> Float {
-		ranges = arrays.of(kind, arrays.at(strings.split(kind, "/"), 0) <> "/*", "*/*")
+	weight_of = (media_type : String) -> Float {
+		ranges = arrays.of(media_type, arrays.at(strings.split(media_type, "/"), 0) <> "/*", "*/*")
 		arrays.choose(ranges, (range : String) -> Option[Float] {
 			options.map(arrays.find(wanted, (entry : (String, Float)) -> Bool { entry.0 == range }), (entry : (String, Float)) -> Float { entry.1 })
 		})
 		|> arrays.first
 		|> options.default_value(0.0)
 	}
-	arrays.fold(kinds, (#None(), 0.0), (best : (Option[String], Float), kind : String) -> (Option[String], Float) {
-		weight = weight_of(kind)
-		@if(weight > best.1, (#Some(kind), weight), best)
+	arrays.fold(media_types, (#None(), 0.0), (best : (Option[String], Float), media_type : String) -> (Option[String], Float) {
+		weight = weight_of(media_type)
+		@if(weight > best.1, (#Some(media_type), weight), best)
 	}).0
 }
 
@@ -1387,38 +1387,38 @@ expect_success = (response : #Response) <- (fail : #Fail[#Status]) -> #Response 
 }
 
 // Gets JSON and reads it with a schema.
-fetch = [A](url : String, schema : data.#Schema[A], headers : Array[(String, String)] = arrays.of()) -> A {
+fetch = [A](url : String, schema : schemas.#Schema[A], headers : Array[(String, String)] = arrays.of()) -> A {
 	response = expect_success(get(url, headers))
-	data.parse(schema, text_of(response.body))
+	schemas.parse(schema, text_of(response.body))
 }
 
 // ---- Responses ----
 
-typed = (status : Int, kind : String, body : Body) -> #Response {
-	#Response(status = status, headers = arrays.of(("Content-Type", kind)), body = body)
+typed = (status : Int, media_type : String, body : Body) -> #Response {
+	#Response(status = status, headers = arrays.of(("Content-Type", media_type)), body = body)
 }
 
 text = (body : String, status : Int = 200) -> #Response { typed(status, "text/plain; charset=utf-8", body) }
 
 html = (body : String, status : Int = 200) -> #Response { typed(status, "text/html; charset=utf-8", body) }
 
-json_response = (value : Json, status : Int = 200) -> #Response {
-	typed(status, "application/json; charset=utf-8", json.stringify(value))
+json = (value : Json, status : Int = 200) -> #Response {
+	typed(status, "application/json; charset=utf-8", json_data.stringify(value))
 }
 
-// Bytes, such as an image, with their content type.
-bytes = (data : Bytes, kind : String = "application/octet-stream", status : Int = 200) -> #Response {
-	typed(status, kind, data)
+// Bytes, such as an image, with their media type.
+bytes = (data : Bytes, media_type : String = "application/octet-stream", status : Int = 200) -> #Response {
+	typed(status, media_type, data)
 }
 
 // A response whose body 'producer' writes in parts, each of which is sent at once. It suits what is large, or what is
 // not known yet. 'producer' runs after the handler has returned, with the services of the handler. It can return trailers.
 stream = [N](
-	producer : ((String | Bytes) -> ()) <- (..N) -> () | Array[(String, String)],
-	kind     : String = "application/octet-stream",
-	status   : Int = 200,
+	producer   : ((String | Bytes) -> ()) <- (..N) -> () | Array[(String, String)],
+	media_type : String = "application/octet-stream",
+	status     : Int = 200,
 ) -> #Response {
-	typed(status, kind, parts(producer))
+	typed(status, media_type, parts(producer))
 }
 
 // An event of a stream of server-sent events. 'name' is what a browser listens for, and 'id' is where it asks to
@@ -1567,16 +1567,16 @@ decoded_form = (part : String) -> String { decoded(strings.replace(part, "+", " 
 //
 // 'authority' holds certificates in PEM, such as that of a private certificate authority. If it is given, the client
 // trusts those in place of the authorities of the system.
-online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (network : #Network) -> A {
+live = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (network : #Network) -> A {
 	body() <- (#Http(
-		send = (given : #Request) -> #Response {
-			message = sendable(given)
-			answer = exchange(authority, message.method, message.url, message.headers, payload_of(message.body), (kind : String) -> Bool { is_textual(kind) }) <- (network)
+		send = (request : #Request) -> #Response {
+			message = sendable(request)
+			answer = exchange(authority, message.method, message.url, message.headers, payload_of(message.body), (media_type : String) -> Bool { is_textual(media_type) }) <- (network)
 			(status, headers, content) = or_raise(answer)
 			#Response(status = status, headers = headers, body = content)
 		},
-		receive = [A, N](given : #Request, consume : (#Response) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
-			message = sendable(given)
+		receive = [A, N](request : #Request, action : (#Response) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
+			message = sendable(request)
 			broken = (reason : String) { fail.raise(#Unreachable(url = message.url, message = reason)) }
 			result = open(authority, message.method, message.url, message.headers, payload_of(message.body), (
 				status   : Int,
@@ -1585,12 +1585,12 @@ online = [A, N](body : () <- (..N, #Http) -> A, authority : String = "") <- (net
 				trailers : () -> Array[(String, String)],
 			) -> A {
 				content = arriving(source, 9223372036854775807, broken, () { () }, trailers)
-				consume(#Response(status = status, headers = headers, body = content))
+				action(#Response(status = status, headers = headers, body = content))
 			}) <- (network)
 			or_raise(result)
 		},
-		connect = [A, N](given : #Request, talk : (#Socket) <- (..N) -> A) -> A {
-			message = sendable(given)
+		connect = [A, N](request : #Request, talk : (#Socket) <- (..N) -> A) -> A {
+			message = sendable(request)
 			result = dial(authority, message.url, message.headers, (raw : System.Net.WebSockets.WebSocket) -> A {
 				socket = linked(raw, 9223372036854775807)
 				ensure(() { talk(socket) }, socket.close)
@@ -1616,11 +1616,11 @@ fixed = [A, N, M](handler : Handler[(..N)], body : () <- (..M, #Http) -> A) -> A
 	})
 	body() <- (#Http(
 		send = (message : #Request) -> #Response { collected(answer(message)) },
-		receive = [A, N](message : #Request, consume : (#Response) <- (..N) -> A) -> A {
+		receive = [A, N](message : #Request, action : (#Response) <- (..N) -> A) -> A {
 			response = answer(message)
 			response.body
-			|> (_ : #Upgrade) { consume(upgrade_required()) }
-			 & (content : Body) { consume(with_body(response, in_parts(content))) }
+			|> (_ : #Upgrade) { action(upgrade_required()) }
+			 & (content : Body) { action(with_body(response, in_parts(content))) }
 		},
 		connect = [A, N](message : #Request, talk : (#Socket) <- (..N) -> A) <- (fail : #Fail[HttpError]) -> A {
 			answer(message).body
@@ -1733,8 +1733,8 @@ collected = (response : #Response) -> #Response {
 
 whole = (response : #Response, content : Body) -> #Response {
 	data = bytes_of(content)
-	kind = header(response, "content-type") |> options.default_value("")
-	binary.is_empty(data) || is_textual(kind)
+	media_type = header(response, "content-type") |> options.default_value("")
+	binary.is_empty(data) || is_textual(media_type)
 	|> (#True()) { with_body(response, encoding.from_utf8_lossy(data)) }
 	 & (#False()) { with_body(response, data) }
 }

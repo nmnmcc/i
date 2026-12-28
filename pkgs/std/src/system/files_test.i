@@ -13,7 +13,7 @@
 	(csharp) = std/languages,
 	(#None, #Some) = std/options,
 	(#Clock) = std/system/clock,
-	(#Files, #IoError, #NotFound, FileError) = std/system/files,
+	(#Files, #IoFailed, #NotFound, FileError) = std/system/files,
 	std/system/time,
 	std/testing,
 )
@@ -48,26 +48,26 @@ a_file_keeps_what_is_written = () <- (files : #Files) {
 
 a_file_is_text_or_bytes = () <- (files : #Files) {
 	files.write("a", "é")
-	testing.equal(files.read_bytes("a"), bytes.of_array(arrays.of(195, 169)))
-	files.write_bytes("b", bytes.of_array(arrays.of(104, 255)))
+	testing.equal(files.read_bytes("a"), bytes.from_array(arrays.of(195, 169)))
+	files.write_bytes("b", bytes.from_array(arrays.of(104, 255)))
 	files.append("b", "i")
 	testing.equal(files.read("b"), "h�i")
 }
 
 a_file_that_is_not_there_is_a_failure = () <- (files : #Files) {
-	testing.equal(testing.raises(() { files.read("gone") }), #NotFound("gone"))
-	testing.equal(testing.raises(() { files.read_bytes("gone") }), #NotFound("gone"))
-	testing.equal(testing.raises(() { files.list("gone") }), #NotFound("gone"))
+	testing.equal(testing.raises(() { files.read("gone") }), #NotFound(path = "gone"))
+	testing.equal(testing.raises(() { files.read_bytes("gone") }), #NotFound(path = "gone"))
+	testing.equal(testing.raises(() { files.list("gone") }), #NotFound(path = "gone"))
 	files.delete("gone")
 }
 
 a_directory_is_not_a_file = () <- (files : #Files) {
 	files.create_directory("notes")
 	files.write("a", "")
-	refused = #IoError("notes", "'notes' is a directory.")
+	refused = #IoFailed(path = "notes", message = "'notes' is a directory.")
 	testing.equal(testing.raises(() { files.read("notes") }), refused)
 	testing.equal(testing.raises(() { files.write("notes", "") }), refused)
-	testing.equal(testing.raises(() { files.list("a") }), #IoError("a", "'a' is not a directory."))
+	testing.equal(testing.raises(() { files.list("a") }), #IoFailed(path = "a", message = "'a' is not a directory."))
 }
 
 a_directory_lists_what_is_in_it = () <- (files : #Files) {
@@ -123,14 +123,14 @@ lines_are_read_without_their_breaks = () {
 		testing.equal(lines(), arrays.of(long))
 		files.write(path, "")
 		testing.equal(lines(), arrays.of())
-		testing.equal(testing.raises(() { files.read_lines(directory <> "/gone", (_) { () }) }), #NotFound(directory <> "/gone"))
+		testing.equal(testing.raises(() { files.read_lines(directory <> "/gone", (_) { () }) }), #NotFound(path = directory <> "/gone"))
 	})
 }
 
 files_are_copied_and_moved = () {
 	on_both((directory) <- (files : #Files) {
 		at = (name : String) { directory <> "/" <> name }
-		is_a_directory = (path : String) { #IoError(path, "'" <> path <> "' is a directory.") }
+		is_a_directory = (path : String) { #IoFailed(path = path, message = "'" <> path <> "' is a directory.") }
 		files.write(at("a"), "one")
 		files.write(at("b"), "two")
 		files.copy(at("a"), at("b"))
@@ -144,9 +144,9 @@ files_are_copied_and_moved = () {
 		testing.equal(testing.raises(() { files.copy(at("f"), at("g")) }), is_a_directory(at("f")))
 		testing.equal(testing.raises(() { files.rename(at("a"), at("f")) }), is_a_directory(at("f")))
 		files.create_directory(at("h"))
-		testing.equal(testing.raises(() { files.rename(at("f"), at("h")) }), #IoError(at("h"), "'" <> at("h") <> "' exists."))
-		testing.equal(testing.raises(() { files.copy(at("gone"), at("g")) }), #NotFound(at("gone")))
-		testing.equal(testing.raises(() { files.rename(at("gone"), at("g")) }), #NotFound(at("gone")))
+		testing.equal(testing.raises(() { files.rename(at("f"), at("h")) }), #IoFailed(path = at("h"), message = "'" <> at("h") <> "' exists."))
+		testing.equal(testing.raises(() { files.copy(at("gone"), at("g")) }), #NotFound(path = at("gone")))
+		testing.equal(testing.raises(() { files.rename(at("gone"), at("g")) }), #NotFound(path = at("gone")))
 		testing.equal(files.list(directory), arrays.of("a", "c", "f", "h"))
 	})
 }
@@ -156,13 +156,13 @@ what_is_known_of_a_path = () {
 		file = directory <> "/a"
 		files.write(file, "abc")
 		first = files.stat(file)
-		testing.equal((first.directory, first.size), (#False(), 3))
-		testing.equal(files.stat(directory).directory, #True())
+		testing.equal((first.is_directory, first.size), (#False(), 3))
+		testing.equal(files.stat(directory).is_directory, #True())
 		files.append(file, "é")
 		second = files.stat(file)
 		testing.equal(second.size, 5)
 		testing.check(second.modified.milliseconds >= first.modified.milliseconds, "A later change is not earlier.")
-		testing.equal(testing.raises(() { files.stat(directory <> "/gone") }), #NotFound(directory <> "/gone"))
+		testing.equal(testing.raises(() { files.stat(directory <> "/gone") }), #NotFound(path = directory <> "/gone"))
 	})
 }
 
@@ -174,7 +174,7 @@ a_directory_is_removed_with_what_it_contains = () {
 		testing.equal(files.list(directory), arrays.of())
 		files.delete_all(directory <> "/gone")
 		refused = testing.raises(() { files.delete_all(".") })
-		testing.equal(refused, #IoError(".", "'.' is not removed: it is a root, or the current directory, or one above it."))
+		testing.equal(refused, #IoFailed(path = ".", message = "'.' is not removed: it is a root, or the current directory, or one above it."))
 	})
 }
 
@@ -185,7 +185,7 @@ a_temporary_directory_lasts_as_long_as_its_scope = () <- (_ : #Files) {
 			files.write(made <> "/a", "x")
 			made
 		})
-		testing.equal(testing.raises(() { files.stat(path) }), #NotFound(path))
+		testing.equal(testing.raises(() { files.stat(path) }), #NotFound(path = path))
 	}
 	check()
 	testing.real(check)

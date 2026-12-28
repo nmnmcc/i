@@ -80,17 +80,17 @@ public static string FromCodes(long[] codes) =>
 // The characters, each as a string.
 public static string[] Chars(string text) => text.Select(c => c.ToString()).ToArray();
 
-// Up to 'number' characters from the index 'start'. Parts outside the string are left out.
-public static string Slice(string text, long start, long number)
+// Up to 'count' characters from the index 'start'. Parts outside the string are left out.
+public static string Slice(string text, long start, long count)
 {
     var from = (int)Math.Clamp(start, 0, text.Length);
     // What is before the first character counts.
-    var inside = Math.Max(number, 0) + Math.Min(start, 0);
+    var inside = Math.Max(count, 0) + Math.Min(start, 0);
     return text.Substring(from, (int)Math.Clamp(inside, 0, text.Length - from));
 }
 
-// The characters after the first 'number'.
-public static string Skip(string text, long number) => text[(int)Math.Clamp(number, 0, text.Length)..];
+// The characters after the first 'count'.
+public static string Skip(string text, long count) => text[(int)Math.Clamp(count, 0, text.Length)..];
 
 // The parts between occurrences of a separator.
 public static string[] Split(string text, string separator) =>
@@ -150,9 +150,9 @@ public static string PadStart(string text, long width, string filler) => text.Pa
 // Filled with 'filler', a string of one character, on the right up to a width.
 public static string PadEnd(string text, long width, string filler) => text.PadRight(Size(width), One(filler));
 
-public static string Repeat(string text, long number)
+public static string Repeat(string text, long count)
 {
-    var once = Size(number);
+    var once = Size(count);
     return Size((long)once * text.Length) == 0 ? "" : string.Concat(Enumerable.Repeat(text, once));
 }
 
@@ -175,9 +175,9 @@ public static Option<double> ParseFloat(string text)
         : new None();
 }
 
-// The number with the given number of digits after the point.
-public static string Format(double value, long digits) =>
-    value.ToString("F" + Math.Clamp(digits, 0, 99), CultureInfo.InvariantCulture);
+// The number with the given number of places after the point.
+public static string Format(double value, long places) =>
+    value.ToString("F" + Math.Clamp(places, 0, 99), CultureInfo.InvariantCulture);
 
 // Whether the string is one of the digits '0' to '9'.
 public static bool IsDigit(string text) => text.Length == 1 && char.IsAsciiDigit(text[0]);
@@ -191,10 +191,10 @@ public static bool IsWhitespace(string text) => text.Length == 1 && char.IsWhite
 private static int Index(string text, long index) =>
     index >= 0 && index < text.Length ? (int)index : throw new ProgramStoppedException($"Index {index} is out of range.");
 
-private static int Size(long number) =>
-    number >= 0 && number <= int.MaxValue / 2
-        ? (int)number
-        : throw new ProgramStoppedException($"A string cannot have {number} characters.");
+private static int Size(long count) =>
+    count >= 0 && count <= int.MaxValue / 2
+        ? (int)count
+        : throw new ProgramStoppedException($"A string cannot have {count} characters.");
 
 private static char One(string filler) =>
     filler.Length == 1 ? filler[0] : throw new ProgramStoppedException("The filler must be one character.");
@@ -207,4 +207,4 @@ get = (text : String, index : Int) -> Option[String] {
 	index >= 0 && index < length(text) |> (#True()) { #Some(at(text, index)) } & (#False()) { #None() }
 }
 
-take = (text : String, number : Int) -> String { slice(text, 0, number) }
+take = (text : String, count : Int) -> String { slice(text, 0, count) }

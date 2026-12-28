@@ -11,7 +11,7 @@
 	std/collections/arrays,
 	(if) = std/core,
 	std/data/regex,
-	data = std/data/schema,
+	std/data/schemas,
 	(#SessionStore) = std/http/sessions,
 	(#None, #Some, Option) = std/options,
 	sql = (#Sql, SqlError, Value) = std/sql,
@@ -42,7 +42,7 @@ store = (table : String = "sessions") <- (db : #Sql, clock : #Clock, _ : #Fail[S
 	#SessionStore(
 		load = (key : String) -> Option[(String, #Instant)] {
 			sql.or_panic(() {
-				row = @data.of[(String, Int)]()
+				row = @schemas.of[(String, Int)]()
 				found = sql.first(row, "select data, ends from " <> table <> " where id = ? and ends > ?", key, clock.now()) <- (db)
 				found
 				|> (#Some((text, ends))) { #Some((text, time.since_epoch(time.milliseconds(ends)))) }

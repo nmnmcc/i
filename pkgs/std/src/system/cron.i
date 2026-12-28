@@ -21,6 +21,7 @@
 
 (
 	(show) = std/core,
+	(catch) = std/failures,
 	(csharp) = std/languages,
 	(#Error, #Ok, Result) = std/results,
 	(#Clock) = std/system/clock,
@@ -29,6 +30,7 @@
 
 (
 	#Cron,
+	#InvalidSchedule(..),
 	parse,
 	of,
 	next,
@@ -48,6 +50,9 @@
 	either   = Bool,
 	wildcard = Bool,
 )
+
+// What 'parse' raises for an expression that describes no schedule.
+#InvalidSchedule = (message = String)
 
 --- csharp pure
 
@@ -91,7 +96,7 @@ public static Result<global::Cron, string> Read(string text)
     }
     catch (Wrong wrong)
     {
-        return new Error<string>("cron: '" + text + "' is not an expression: " + wrong.Message + ".");
+        return new Error<string>("'" + text + "' is not an expression of cron: " + wrong.Message + ".");
     }
 }
 
@@ -212,12 +217,14 @@ private static IEnumerable<long> Instants(global::Cron schedule, DateTime time, 
 }
 
 --- i
-// The schedule that the expression describes, or why it is none.
-parse = (text : String) -> Result[#Cron, String] { read(text) }
+// The schedule that the expression describes. An expression that describes none raises '#InvalidSchedule'.
+parse = (text : String) <- (fail : #Fail[#InvalidSchedule]) -> #Cron {
+	read(text) |> (#Ok(schedule)) { schedule } & (#Error(message)) { fail.raise(#InvalidSchedule(message = message)) }
+}
 
 // The schedule of an expression that the program writes. One that is none stops the program.
 of = (text : String) -> #Cron {
-	parse(text) |> (#Ok(schedule)) { schedule } & (#Error(error)) { panic(error) }
+	catch(() { parse(text) }) |> (#Ok(schedule)) { schedule } & (#Error(failure)) { panic("cron.of: " <> failure.message) }
 }
 
 // The first time of the schedule after the instant, in the zone: "UTC" or a name of the time zone database, such as

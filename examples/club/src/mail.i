@@ -19,7 +19,7 @@
 #NoSuchAddress = (address = String)
 
 // Each mail waits in the table until it has been sent.
-welcomes = jobs.queue("welcome", @schema.of[(name = String, address = String)]())
+welcomes = jobs.queue("welcome", @schemas.of[(name = String, address = String)]())
 
 // Sends one welcome. A mail that a worker sends again, after a crash, has the number of the same job, so it reaches the
 // member once.

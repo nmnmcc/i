@@ -37,6 +37,6 @@ main = () {
 	// Arrays and the other collections are in the standard library.
 	squares = arrays.map(arrays.range(0, 6), (n) { n * n })
 	print(show(squares))
-	print(show(arrays.fold(squares, 0, (a, b) { a + b })))
+	print(show(arrays.fold(squares, 0, (total, square) { total + square })))
 	print(show(arrays.get(squares, 10)))
 }

@@ -18,12 +18,12 @@
 	contains,
 	add,
 	remove,
-	of_array,
+	from_array,
 	to_array,
 	fold,
 	filter,
 	union,
-	intersect,
+	intersection,
 	difference,
 	is_subset,
 )
@@ -43,15 +43,15 @@ add = [A](set : #Set[A], value : A & Data) -> #Set[A] { #Set(items = maps.insert
 
 remove = [A](set : #Set[A], value : A & Data) -> #Set[A] { #Set(items = maps.remove(set.items, value)) }
 
-of_array = [A](values : Array[A & Data]) -> #Set[A] {
+from_array = [A](values : Array[A & Data]) -> #Set[A] {
 	arrays.fold(values, empty(), (set : #Set[A], value : A & Data) -> #Set[A] { add(set, value) })
 }
 
 // The elements in order.
 to_array = [A](set : #Set[A]) -> Array[A & Data] { maps.keys(set.items) }
 
-// What 'show' writes for a set, such as 'sets.of_array(arrays.of(1, 2))'.
-to_source = [A](set : #Set[A]) -> String { "sets.of_array(" <> show(to_array(set)) <> ")" }
+// What 'show' writes for a set, such as 'sets.from_array(arrays.of(1, 2))'.
+to_source = [A](set : #Set[A]) -> String { "sets.from_array(" <> show(to_array(set)) <> ")" }
 
 // Combines the elements in order.
 fold = [A, S, N](set : #Set[A], state : S, step : (S, A & Data) <- (..N) -> S) -> S {
@@ -67,7 +67,7 @@ filter = [A, N](set : #Set[A], keep : (A & Data) <- (..N) -> Bool) -> #Set[A] {
 union = [A](first : #Set[A], second : #Set[A]) -> #Set[A] { #Set(items = maps.union(first.items, second.items)) }
 
 // The elements of both sets.
-intersect = [A](first : #Set[A], second : #Set[A]) -> #Set[A] {
+intersection = [A](first : #Set[A], second : #Set[A]) -> #Set[A] {
 	filter(first, (value : A & Data) -> Bool { contains(second, value) })
 }
 
@@ -78,5 +78,5 @@ difference = [A](first : #Set[A], second : #Set[A]) -> #Set[A] {
 
 // Whether every element of the first set is in the second.
 is_subset = [A](first : #Set[A], second : #Set[A]) -> Bool {
-	arrays.forall(to_array(first), (value : A & Data) -> Bool { contains(second, value) })
+	arrays.all(to_array(first), (value : A & Data) -> Bool { contains(second, value) })
 }

@@ -64,7 +64,7 @@ public static async ValueTask<long> Stoppable(Func<ValueTask<long>> body)
 public static string Describe<E>(E failure) => failure as string ?? global::I.Runtime.Runtime.Show(failure);
 
 --- i
-// Permission to reach other computers, which only 'main' receives from here. 'http.online' and 'server' need it, so
+// Permission to reach other computers, which only 'main' receives from here. 'http.live' and 'server' need it, so
 // the type of a function shows whether it can use the network.
 #Network = ()
 
@@ -107,11 +107,11 @@ noted = (files : #Files, directory : String, note : (String) -> ()) -> #Files {
 		note(found)
 		found
 	}
-	refused = (path : String) <- (fail : #Fail[FileError]) -> Never { fail.raise(#Denied(path)) }
+	refused = (path : String) <- (fail : #Fail[FileError]) -> Never { fail.raise(#Denied(path = path)) }
 	#Files(
 		read                = (path : String) -> String { files.read(at(path)) },
 		read_bytes          = (path : String) -> Bytes { files.read_bytes(at(path)) },
-		read_chunks         = [N](path : String, consume : (Bytes) <- (..N) -> ()) { files.read_chunks(at(path), consume) },
+		read_chunks         = [N](path : String, action : (Bytes) <- (..N) -> ()) { files.read_chunks(at(path), action) },
 		exists              = (path : String) -> Bool { files.exists(at(path)) },
 		list                = (path : String) -> Array[String] { files.list(at(path)) },
 		write               = (path : String, _ : String) { refused(path) },
@@ -120,7 +120,7 @@ noted = (files : #Files, directory : String, note : (String) -> ()) -> #Files {
 		append              = (path : String, _ : String) { refused(path) },
 		delete              = refused,
 		create_directory    = refused,
-		read_lines          = [N](path : String, consume : (String) <- (..N) -> ()) { files.read_lines(at(path), consume) },
+		read_lines          = [N](path : String, action : (String) <- (..N) -> ()) { files.read_lines(at(path), action) },
 		stat                = (path : String) -> files.#Stat { files.stat(at(path)) },
 		copy                = (from : String, _ : String) { refused(from) },
 		rename              = (from : String, _ : String) { refused(from) },

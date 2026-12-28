@@ -52,13 +52,13 @@ last = (trailers : Array[(String, String)]) -> Bytes {
 	frame(128, encoding.to_utf8(strings.join(lines, "")))
 }
 
-// Calls 'take' with each message, as soon as it is complete, and returns the result of 'source', which passes the parts of
+// Calls 'action' with each message, as soon as it is complete, and returns the result of 'source', which passes the parts of
 // the body to its argument. 'coding' is how messages are compressed, or empty. 'limit' is the most bytes of a message.
 each = [A, N, M](
 	source : ((Bytes) -> ()) <- (..N) -> A,
 	coding : String,
 	limit  : Int,
-	take   : (Bytes) <- (..M) -> (),
+	action : (Bytes) <- (..M) -> (),
 ) <- (_ : #Fail[#Status]) -> A {
 	too_long = () -> Never { failure(8, "A message has more than " <> show(limit) <> " bytes, which is the limit.") }
 	content = (flag : Int, data : Bytes) -> Bytes {
@@ -83,7 +83,7 @@ each = [A, N, M](
 			})
 			@if(length < needed, write((parts = arrays.of(data), length = length, needed = needed)), {
 				write((parts = arrays.of(), length = 0, needed = 5))
-				take(content(flag(data), binary.slice(data, 5, needed - 5)))
+				action(content(flag(data), binary.slice(data, 5, needed - 5)))
 				cut(binary.skip(data, needed))
 			})
 		}

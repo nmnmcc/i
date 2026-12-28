@@ -111,7 +111,7 @@ served = [E](
 	body    : (String) <- (#Clock, #Http, #Network, #Fail[E], testing.#Test) -> (),
 	limit   : Int = 30000000,
 ) -> () {
-	testing.real(() { server.serve(handler, (address : String) { http.online(() { body(address) }) }, limit = limit) })
+	testing.real(() { server.serve(handler, (address : String) { http.live(() { body(address) }) }, limit = limit) })
 }
 
 // Waits for a value that arrives for certain.
@@ -157,23 +157,23 @@ a_response_reaches_the_client = () {
 		raised = http.get(address <> "/raised")
 		testing.equal((raised.status, raised.body), (418, "short and stout"))
 		testing.equal(http.header(raised, "content-type"), #Some("text/plain; charset=utf-8"))
-		testing.equal(http.header_list(http.get(address <> "/twice"), "X-A"), arrays.of("1", "é"))
+		testing.equal(http.header_values(http.get(address <> "/twice"), "X-A"), arrays.of("1", "é"))
 		head = client.send(http.request("HEAD", address))
 		testing.equal((head.status, head.body, http.is_success(head)), (200, "", #True()))
 	})
 }
 
-part = bytes.of_array(arrays.init(65536, (n : Int) -> Int { n % 251 }))
+part = bytes.from_array(arrays.init(65536, (n : Int) -> Int { n % 251 }))
 
 bytes_are_not_changed = () {
 	handler = (message : #Request) -> #Response {
-		reversed = bytes.of_array(arrays.reverse(bytes.to_array(http.body_bytes(message))))
-		http.bytes(reversed, kind = options.default_value(http.header(message, "X-Kind"), "image/png"))
+		reversed = bytes.from_array(arrays.reverse(bytes.to_array(http.body_bytes(message))))
+		http.bytes(reversed, media_type = options.default_value(http.header(message, "X-Kind"), "image/png"))
 	}
 	both_ways(handler, (address) {
-		small = http.post(address, bytes.of_array(arrays.of(0, 1, 255, 128)))
-		testing.equal(small.body, bytes.of_array(arrays.of(128, 255, 1, 0)))
-		large = bytes.of_array(arrays.init(1000000, (n : Int) -> Int { n % 251 }))
+		small = http.post(address, bytes.from_array(arrays.of(0, 1, 255, 128)))
+		testing.equal(small.body, bytes.from_array(arrays.of(128, 255, 1, 0)))
+		large = bytes.from_array(arrays.init(1000000, (n : Int) -> Int { n % 251 }))
 		twice = http.post(address, http.body_bytes(http.post(address, large)))
 		testing.equal(twice.body == large, #True())
 		// A client gives a text where the content type says so.
@@ -206,7 +206,7 @@ requests_are_answered_at_the_same_time = () {
 	}
 	both_ways(handler, (address) {
 		(answers, _) = tasks.both(
-			() { tasks.map(arrays.range(0, 100), (_ : Int) { http.body_text(http.get(address)) }, limit = 100) },
+			() { tasks.map(arrays.range(0, 100), (_ : Int) { http.body_text(http.get(address)) }, concurrency = 100) },
 			() {
 				arrays.each(arrays.range(0, 100), (_ : Int) {
 					_ = arrived.take()
@@ -276,7 +276,7 @@ a_quiet_stream_shows_that_it_is_alive = () {
 	}
 	testing.real(() {
 		server.serve(handler, (address) {
-			http.online(() <- (client : #Http) {
+			http.live(() <- (client : #Http) {
 				lines = client.receive(http.request("GET", address), (response) {
 					coroutines.collect((yield : (String) -> ()) {
 						http.each_line(response, (line) {
@@ -435,7 +435,7 @@ messages_go_both_ways = () {
 			testing.equal(socket.receive(), #Some(encoding.to_utf8("bytes")))
 			socket.send("")
 			testing.equal(socket.receive(), #Some(""))
-			large = bytes.of_array(arrays.init(1000000, (n : Int) -> Int { n % 251 }))
+			large = bytes.from_array(arrays.init(1000000, (n : Int) -> Int { n % 251 }))
 			socket.send(large)
 			testing.equal(socket.receive() == #Some(large), #True())
 			(_, received) = tasks.both(
@@ -519,7 +519,7 @@ a_connection_says_why_it_closes = () {
 
 a_connection_has_a_protocol = () {
 	handler = (message : #Request) -> #Response {
-		known = http.header_list(message, "Sec-WebSocket-Protocol")
+		known = http.header_values(message, "Sec-WebSocket-Protocol")
 		http.websocket((socket) { socket.send(strings.join(known, " ")) }, protocol = @if(arrays.contains(known, "chat.v2"), "chat.v2", ""))
 	}
 	both_ways(handler, (address) {
@@ -639,7 +639,7 @@ a_handler_refuses_a_connection = () {
 
 an_address_without_a_server_is_unreachable = () {
 	testing.real(() {
-		http.online(() {
+		http.live(() {
 			refused = testing.raises(() { http.get("http://127.0.0.1:1/") })
 			testing.equal(refused |> (http.#Unreachable(url, ..)) { url } & (_) { "" }, "http://127.0.0.1:1/")
 			testing.each(arrays.of("", "/a", "not an address", "ftp://127.0.0.1/a"), (url : String) {
@@ -666,13 +666,13 @@ a_whole_body_has_a_limit = () {
 
 an_unknown_encoding_gives_bytes = () {
 	handler = (message : #Request) -> #Response {
-		kind = "text/plain; charset=" <> options.default_value(http.query(message, "charset"), "")
-		http.bytes(bytes.of_array(arrays.of(104, 233)), kind = kind)
+		media_type = "text/plain; charset=" <> options.default_value(http.query(message, "charset"), "")
+		http.bytes(bytes.from_array(arrays.of(104, 233)), media_type = media_type)
 	}
 	served(handler, (address) {
 		body = (charset : String) { http.get(address <> "/?charset=" <> charset).body }
 		testing.equal((body("utf-8"), body("iso-8859-1")), ("h�", "hé"))
-		testing.equal(body("klingon"), bytes.of_array(arrays.of(104, 233)))
+		testing.equal(body("klingon"), bytes.from_array(arrays.of(104, 233)))
 	})
 }
 
@@ -700,12 +700,12 @@ a_server_listens_until_it_is_cancelled = () {
 			},
 			() {
 				address = strings.replace(soon(said), "Listening on ", "")
-				http.online(() { testing.equal(http.get(address).body, "here") })
+				http.live(() { testing.equal(http.get(address).body, "here") })
 				address
 			},
 		))
 		testing.check(strings.starts_with(listened, "http://127.0.0.1:"), listened)
-		testing.equal(testing.raises(() { http.online(() { http.get(listened) }) }) |> (_ : http.#Unreachable) { "gone" } & (_) { "" }, "gone")
+		testing.equal(testing.raises(() { http.live(() { http.get(listened) }) }) |> (_ : http.#Unreachable) { "gone" } & (_) { "" }, "gone")
 	})
 }
 
@@ -716,7 +716,7 @@ a_server_does_not_wait_for_who_says_nothing = () {
 				server.serve((_) { http.text("") }, (address) {
 					client = linger(address, beginning)
 					// The server has seen the connection by the time that it answers another one.
-					_ = http.online(() { http.get(address) })
+					_ = http.live(() { http.get(address) })
 					client
 				})
 			})
@@ -737,7 +737,7 @@ a_server_that_stops_answers_what_it_has_received = () {
 			}
 			scopes.run(() {
 				answer = server.serve(slow, (address) {
-					answer = tasks.start(() { http.online(() { http.get(version(address)).body }) })
+					answer = tasks.start(() { http.live(() { http.get(version(address)).body }) })
 					_ = soon(began)
 					answer
 				})
@@ -761,7 +761,7 @@ a_server_that_stops_does_not_wait_for_what_never_ends = () {
 			reading = server.serve(events, (address) {
 				reading = tasks.start(() {
 					catch(() {
-						http.online(() <- (client : #Http) {
+						http.live(() <- (client : #Http) {
 							client.receive(http.request("GET", address), (response) {
 								http.each_event(response, (event) { seen.offer(event.data) })
 							})
@@ -793,7 +793,7 @@ a_server_that_stops_cancels_what_takes_longer_than_its_grace = () {
 		}
 		scopes.run(() {
 			answer = server.serve(stuck, (address) {
-				answer = tasks.start(() { catch(() { http.online(() { http.get(address).status }) }) })
+				answer = tasks.start(() { catch(() { http.live(() { http.get(address).status }) }) })
 				_ = soon(began)
 				answer
 			}, grace = time.milliseconds(100))
@@ -805,7 +805,7 @@ a_server_that_stops_cancels_what_takes_longer_than_its_grace = () {
 
 procedures_are_called_over_a_network = () {
 	protocols.verify((handlers, body) {
-		testing.real(() { server.serve(api.router(handlers), (address) { http.online(() { body(api.client(address)) }) }) })
+		testing.real(() { server.serve(api.handler(handlers), (address) { http.live(() { body(api.client(address)) }) }) })
 	})
 }
 

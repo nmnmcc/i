@@ -11,27 +11,27 @@
 )
 
 main = () {
-	today = time.instant(2026, 12, 24) |> options.get
+	today = time.instant(2026, 12, 24) |> options.or_panic
 	clock.virtual(today.milliseconds, () {
 		summarize(input.valid)
 		summarize(input.broken)
-		print(json.stringify(schema.json_schema(model.library), indent = "  "))
+		print(json.stringify(schemas.json_schema(model.library), indent = "  "))
 	})
 }
 
 // Prints the report of one set of records, or why there is none.
 summarize = (records : String) {
 	catch(() {
-		entries = report.entries(schema.parse(model.library, records))
-		print(schema.stringify(report.document, entries, indent = "  "))
+		entries = report.entries(schemas.parse(model.library, records))
+		print(schemas.stringify(report.document, entries, indent = "  "))
 		arrays.each(report.fines(entries), ((name, cents)) {
 			print(name <> " owes " <> money(cents))
 		})
 	})
 	|> (#Ok(_)) { () }
-	 & (#Error(schema.#Invalid(issues))) { print(schema.report(issues)) }
+	 & (#Error(schemas.#Invalid(issues))) { print(schemas.report(issues)) }
 	 & (#Error(report.#Unknown(what, key))) { print("There is no " <> what <> " " <> key <> ".") }
-	 & (#Error(json.#BadJson(message, line, ..))) { print("Line " <> show(line) <> ": " <> message) }
+	 & (#Error(json.#InvalidJson(message, line, ..))) { print("Line " <> show(line) <> ": " <> message) }
 }
 
 money = (cents : Int) -> String { show(cents / 100) <> "." <> strings.pad_start(show(cents % 100), 2, "0") }

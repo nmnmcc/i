@@ -50,7 +50,7 @@ a_failure_that_nothing_answers_panics = () {
 a_failure_after_its_catch_panics = () {
 	later = failures.catch(() <- (fail : #Fail[String]) -> () -> Never { () { fail.raise("late") } })
 	testing.equal(
-		testing.panics(() { results.get(later)() }),
+		testing.panics(() { results.or_panic(later)() }),
 		"A failure was raised after the 'catch' that handles it returned.",
 	)
 }

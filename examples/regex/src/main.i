@@ -39,11 +39,11 @@ main = () {
 
 	// A backtracking engine tries about 2^30 ways to match this. This one follows them all in one pass over the text.
 	text = strings.repeat("a", 30)
-	hard = results.get(catch(() { regex(strings.repeat("a?", 30) <> text) }))
+	hard = results.or_panic(catch(() { regex(strings.repeat("a?", 30) <> text) }))
 	print("30 times 'a?' and then 30 times 'a' matches 30 times 'a': " <> show(matches(hard, text)))
 
 	// These patterns are part of the program, so a mistake in one of them stops it.
-	results.get(catch(() {
+	results.or_panic(catch(() {
 		grep("(disk|net) (error|timeout)", arrays.of(
 			"boot: disk 1 ready",
 			"net timeout after 30 s",

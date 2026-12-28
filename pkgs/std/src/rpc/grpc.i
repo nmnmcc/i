@@ -13,7 +13,7 @@
 // same handler answers with any version of HTTP.
 //
 // The procedure 'find_book' is the method 'FindBook'. Its input and its output are messages, which follow from the
-// schemas as 'std/data/protobuf' says: a record that 'schema.named' or its type names has this name, and anything else is a
+// schemas as 'std/data/protobuf' says: a record that 'schemas.named' or its type names has this name, and anything else is a
 // 'FindBookRequest' or a 'FindBookResponse'. A subscription answers with a stream of messages. 'document' writes all this
 // as a '.proto' file, from which others make their clients. To keep the numbers of the fields whatever the schemas do,
 // keep this file, and give it to 'service' and 'client':
@@ -36,9 +36,9 @@
 	(Bytes) = std/data/bytes,
 	std/data/encoding,
 	(Json) = std/data/json,
-	(#Malformed) = std/data/protobuf,
+	(#InvalidEncoding) = std/data/protobuf,
 	definitions = (#Definitions) = std/data/protobuf/definitions,
-	data        = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, or_panic, raise) = std/failures,
 	(#Http, #Request, #Response) = std/http,
@@ -86,7 +86,7 @@ service = [N](name : String, handlers : Array[#Handler[(..N)]], known : #Definit
 	#Service(
 		names       = arrays.of(name),
 		definitions = found,
-		methods = maps.of_array(arrays.map(maps.values(by_name), (handler : #Handler[(..N)]) -> (String, #Method[(..N)]) {
+		methods = maps.from_array(arrays.map(maps.values(by_name), (handler : #Handler[(..N)]) -> (String, #Method[(..N)]) {
 			wire = methods.wire_of(found, name, handler.about)
 			(wire.path, method(wire, handler))
 		})),
@@ -99,8 +99,8 @@ method = [N](wire : #Wire, handler : #Handler[(..N)]) -> #Method[(..N)] {
 		serve = (each : ((Bytes) -> ()) <- (#Fail[#Status]) -> (), send : (Bytes) -> ()) <- (fail : #Fail[#Status]) -> () {
 			work = catch(() { handler.accept(wire.input.read(only(each))) })
 				|> (#Ok(work)) { work }
-				 & (#Error(#Malformed(message))) { statuses.failure(13, message) }
-				 & (#Error(data.#Invalid(issues))) { fail.raise(statuses.invalid(issues)) }
+				 & (#Error(#InvalidEncoding(message))) { statuses.failure(13, message) }
+				 & (#Error(schemas.#Invalid(issues))) { fail.raise(statuses.invalid(issues)) }
 				 & (#Error(status : #Status)) { fail.raise(status) }
 			// An answer that the definition does not take is a mistake of this side.
 			answer = (output : Json) { send(or_panic(() { wire.output.write(output) })) }
@@ -131,7 +131,7 @@ reflection = [N](..services : #Service[(..N)]) -> #Service[()] {
 	#Service(
 		names       = reflections.names,
 		definitions = own,
-		methods = maps.of_array(arrays.map(reflections.names, (name : String) -> (String, #Method[()]) {
+		methods = maps.from_array(arrays.map(reflections.names, (name : String) -> (String, #Method[()]) {
 			("/" <> name <> "/ServerReflectionInfo", #Method(streams = #True(), serve = (each : ((Bytes) -> ()) <- (#Fail[#Status]) -> (), send : (Bytes) -> ()) <- (_ : #Fail[#Status]) -> () {
 				each(bound((question : Bytes) -> () { send(answer(question)) }))
 			}))
@@ -196,13 +196,13 @@ handler = [N](..services : #Service[(..N, #Caller)], limit = limit : Int = 41943
 
 // Does the work of a call, and says how it ended.
 ended = [N](call : #Call, method : #Method[(..N)], time_limit : Option[time.#Duration], send : (Bytes) -> ()) -> #Status {
-	each = (take : (Bytes) -> ()) <- (_ : #Fail[#Status]) -> () {
+	each = (action : (Bytes) -> ()) <- (_ : #Fail[#Status]) -> () {
 		source = (feed : (Bytes) -> ()) -> () {
 			call.form
 			|> ("text") { frames.from_text(http.body_text(call.request)) |> (#Some(data)) { feed(data) } & (#None()) { statuses.failure(13, "The body is no Base64.") } }
 			 & (_) { http.each_chunk(call.request, feed) }
 		}
-		frames.each(source, @if(call.compresses, "gzip", ""), call.limit, take)
+		frames.each(source, @if(call.compresses, "gzip", ""), call.limit, action)
 	}
 	work = () -> #Status {
 		catch(() { method.serve(each, send) }) |> (#Ok(_)) { statuses.ok } & (#Error(status : #Status)) { status }
@@ -274,14 +274,14 @@ client = (
 				wire
 			 }
 		}
-		#Remote(ask = (about : #About, input : Json, take : (Json) -> ()) {
+		#Remote(ask = (about : #About, input : Json, action : (Json) -> ()) {
 			wire = wire_for(about)
 			message = wire.input.write(input)
 			api.reached(() {
 				status = calls.ask(address <> wire.path, message, about.kind == "subscription", compresses, limit, (answer : Bytes) -> () {
 					catch(() { wire.output.read(answer) })
-					|> (#Ok(output)) { take(output) }
-					 & (#Error(#Malformed(message))) { raise(rpc.#Unexpected(status = 500, message = message)) }
+					|> (#Ok(output)) { action(output) }
+					 & (#Error(#InvalidEncoding(message))) { raise(rpc.#Unexpected(status = 500, message = message)) }
 				})
 				@if(status.code == 0, (), refuse(wire, status))
 			}) <- (network)
@@ -293,7 +293,7 @@ client = (
 refuse = (wire : #Wire, status : #Status) <- (fail : #Fail[#Failed | rpc.RpcError]) -> Never {
 	(methods.failed_for(wire, status), statuses.issues_of(status))
 	|> ((#Some(failed), _)) { fail.raise(failed) }
-	 & ((_, #Some(issues))) { fail.raise(data.#Invalid(issues = issues)) }
+	 & ((_, #Some(issues))) { fail.raise(schemas.#Invalid(issues = issues)) }
 	 & (_) {
 		message = statuses.name_of(status.code) <> @if(status.message == "", "", ": " <> status.message)
 		fail.raise(rpc.#Unexpected(status = statuses.http_status(status.code), message = message))

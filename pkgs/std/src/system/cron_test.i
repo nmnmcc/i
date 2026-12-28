@@ -7,6 +7,7 @@
 	std/concurrency/scopes,
 	std/concurrency/tasks,
 	(if, show) = std/core,
+	(catch) = std/failures,
 	(#Some) = std/options,
 	(#Error, #Ok) = std/results,
 	(#Clock) = std/system/clock,
@@ -78,9 +79,11 @@ the_next_leap_day_comes = () {
 
 what_is_no_expression_says_why = () {
 	why = (expression : String) -> String {
-		cron.parse(expression) |> (#Ok(_)) { "" } & (#Error(error)) { error }
+		catch(() { cron.parse(expression) }) |> (#Ok(_)) { "" } & (#Error(failure)) { failure.message }
 	}
-	testing.equal(why("61 * * * *"), "cron: '61 * * * *' is not an expression: the minute '61' is not from 0 to 59.")
+	testing.equal(why("61 * * * *"), "'61 * * * *' is not an expression of cron: the minute '61' is not from 0 to 59.")
+	said = testing.panics(() { cron.of("61 * * * *") })
+	testing.equal(said, "cron.of: " <> why("61 * * * *"))
 	refused = arrays.of(
 		"",
 		"* * *",

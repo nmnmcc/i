@@ -36,7 +36,7 @@
 	find_index,
 	contains,
 	exists,
-	forall,
+	all,
 	count,
 	append,
 	concat,
@@ -81,18 +81,18 @@ using static System.Runtime.InteropServices.ImmutableCollectionsMarshal;
 private static bool Due => Scheduler.Preempting && Scheduler.Preempt();
 
 // An array of the arguments, such as 'arrays.of(1, 2, 3)'. An array has no literal.
-public static ImmutableArray<T> Of<T>(params ImmutableArray<T> items) => items;
+public static ImmutableArray<A> Of<A>(params ImmutableArray<A> items) => items;
 
 // The number of elements.
-public static long Length<T>(ImmutableArray<T> items) => items.Length;
+public static long Length<A>(ImmutableArray<A> items) => items.Length;
 
 // The element at an index, counting from 0. An index outside the array stops the program.
-public static T At<T>(ImmutableArray<T> items, long index) => items[Index(items.Length, index)];
+public static A At<A>(ImmutableArray<A> items, long index) => items[Index(items.Length, index)];
 
-// An array of 'number' elements, each made from its index.
-public static async ValueTask<ImmutableArray<T>> Init<T>(long number, Func<long, ValueTask<T>> make)
+// An array of 'count' elements, each made from its index.
+public static async ValueTask<ImmutableArray<A>> Init<A>(long count, Func<long, ValueTask<A>> make)
 {
-    var result = new T[Size(number)];
+    var result = new A[Size(count)];
     for (var i = 0; i < result.Length; i++)
     {
         if (Due) await Turn.Next;
@@ -122,9 +122,9 @@ public static async ValueTask<ImmutableArray<B>> Map<A, B>(ImmutableArray<A> ite
 }
 
 // The elements that satisfy 'keep', in order.
-public static async ValueTask<ImmutableArray<T>> Filter<T>(ImmutableArray<T> items, Func<T, ValueTask<bool>> keep)
+public static async ValueTask<ImmutableArray<A>> Filter<A>(ImmutableArray<A> items, Func<A, ValueTask<bool>> keep)
 {
-    var result = new List<T>();
+    var result = new List<A>();
     foreach (var item in items)
     {
         if (Due) await Turn.Next;
@@ -179,34 +179,34 @@ public static async ValueTask Each<A>(ImmutableArray<A> items, Func<A, ValueTask
     }
 }
 
-public static ImmutableArray<T> Append<T>(ImmutableArray<T> first, ImmutableArray<T> second)
+public static ImmutableArray<A> Append<A>(ImmutableArray<A> first, ImmutableArray<A> second)
 {
-    var result = new T[Size((long)first.Length + second.Length)];
+    var result = new A[Size((long)first.Length + second.Length)];
     first.CopyTo(result, 0);
     second.CopyTo(result, first.Length);
     return AsImmutableArray(result);
 }
 
-public static ImmutableArray<T> Concat<T>(ImmutableArray<ImmutableArray<T>> parts)
+public static ImmutableArray<A> Concat<A>(ImmutableArray<ImmutableArray<A>> parts)
 {
-    var result = new List<T>();
+    var result = new List<A>();
     foreach (var part in parts) result.AddRange(part.AsSpan());
     return [.. result];
 }
 
-// Up to 'number' elements from the index 'start'. Parts outside the array are left out.
-public static ImmutableArray<T> Slice<T>(ImmutableArray<T> items, long start, long number)
+// Up to 'count' elements from the index 'start'. Parts outside the array are left out.
+public static ImmutableArray<A> Slice<A>(ImmutableArray<A> items, long start, long count)
 {
     var from = (int)Math.Clamp(start, 0, items.Length);
     // What is before the first element counts.
-    var inside = Math.Max(number, 0) + Math.Min(start, 0);
+    var inside = Math.Max(count, 0) + Math.Min(start, 0);
     return items[from..(from + (int)Math.Clamp(inside, 0, items.Length - from))];
 }
 
-// The elements after the first 'number'.
-public static ImmutableArray<T> Skip<T>(ImmutableArray<T> items, long number) => items[(int)Math.Clamp(number, 0, items.Length)..];
+// The elements after the first 'count'.
+public static ImmutableArray<A> Skip<A>(ImmutableArray<A> items, long count) => items[(int)Math.Clamp(count, 0, items.Length)..];
 
-public static ImmutableArray<T> Reverse<T>(ImmutableArray<T> items)
+public static ImmutableArray<A> Reverse<A>(ImmutableArray<A> items)
 {
     var result = items.ToArray();
     Array.Reverse(result);
@@ -214,22 +214,22 @@ public static ImmutableArray<T> Reverse<T>(ImmutableArray<T> items)
 }
 
 // A copy with another value at one index. An index outside the array stops the program.
-public static ImmutableArray<T> Set<T>(ImmutableArray<T> items, long index, T value) =>
+public static ImmutableArray<A> Set<A>(ImmutableArray<A> items, long index, A value) =>
     items.SetItem(Index(items.Length, index), value);
 
 // The elements in the order of 'compare' of std/core, which sorting needs no call of an i function for.
-public static ImmutableArray<T> Sorted<T>(ImmutableArray<T> items) => Arranged(items, items, false);
+public static ImmutableArray<A> Sorted<A>(ImmutableArray<A> items) => Arranged(items, items, false);
 
-public static ImmutableArray<T> SortedDescending<T>(ImmutableArray<T> items) => Arranged(items, items, true);
+public static ImmutableArray<A> SortedDescending<A>(ImmutableArray<A> items) => Arranged(items, items, true);
 
 // The items in the order of their keys, which are in the same order as the items.
-public static ImmutableArray<T> SortedByKeys<K, T>(ImmutableArray<K> keys, ImmutableArray<T> items) => Arranged(keys, items, false);
+public static ImmutableArray<A> SortedByKeys<K, A>(ImmutableArray<K> keys, ImmutableArray<A> items) => Arranged(keys, items, false);
 
 // The place of each item decides between equal keys, so that equal ones keep their order. Keys that are all numbers, as
 // most are, are sorted without 'Order', which is several times as fast.
-private static ImmutableArray<T> Arranged<K, T>(ImmutableArray<K> keys, ImmutableArray<T> items, bool descending)
+private static ImmutableArray<A> Arranged<K, A>(ImmutableArray<K> keys, ImmutableArray<A> items, bool descending)
 {
-    var result = new T[items.Length];
+    var result = new A[items.Length];
     if (Numbers(keys) is { } numbers)
     {
         var placed = new (long Key, int Place)[items.Length];
@@ -240,7 +240,7 @@ private static ImmutableArray<T> Arranged<K, T>(ImmutableArray<K> keys, Immutabl
     }
     else
     {
-        var keyed = new (object Key, T Item)[items.Length];
+        var keyed = new (object Key, A Item)[items.Length];
         for (var i = 0; i < keyed.Length; i++) keyed[i] = (keys[i], items[i]);
         var sign = descending ? -1 : 1;
         MergeSort(keyed.ToArray(), keyed, 0, keyed.Length, sign);
@@ -251,7 +251,7 @@ private static ImmutableArray<T> Arranged<K, T>(ImmutableArray<K> keys, Immutabl
 
 // A stable merge sort, which reads memory in order: comparing values waits mostly for memory. 'to' and 'from' hold the
 // same elements between 'start' and 'end', and the result goes to 'to'.
-private static void MergeSort<T>((object Key, T Item)[] from, (object Key, T Item)[] to, int start, int end, int sign)
+private static void MergeSort<A>((object Key, A Item)[] from, (object Key, A Item)[] to, int start, int end, int sign)
 {
     if (end - start < 2) return;
     var middle = (start + end) / 2;
@@ -281,7 +281,7 @@ private static long[] Numbers<K>(ImmutableArray<K> keys)
 }
 
 // The elements in the order that 'order' gives, which returns -1, 0, or 1. Equal elements keep their order.
-public static async ValueTask<ImmutableArray<T>> SortWith<T>(ImmutableArray<T> items, Func<T, T, ValueTask<long>> order)
+public static async ValueTask<ImmutableArray<A>> SortWith<A>(ImmutableArray<A> items, Func<A, A, ValueTask<long>> order)
 {
     var sorted = items.ToArray();
     await Merge(items.ToArray(), sorted, 0, items.Length, order);
@@ -289,7 +289,7 @@ public static async ValueTask<ImmutableArray<T>> SortWith<T>(ImmutableArray<T> i
 }
 
 // The elements without repetitions, in the order in which each first appears.
-public static ImmutableArray<T> Different<T>(ImmutableArray<T> items)
+public static ImmutableArray<A> Different<A>(ImmutableArray<A> items)
 {
     var seen = new HashSet<object>(new Structural());
     return items.RemoveAll(item => !seen.Add(item));
@@ -354,7 +354,7 @@ public static double SumFloat(ImmutableArray<double> items)
 }
 
 // A merge sort, which is stable, and which passes on what 'order' raises.
-private static async ValueTask Merge<T>(T[] work, T[] sorted, int from, int to, Func<T, T, ValueTask<long>> order)
+private static async ValueTask Merge<A>(A[] work, A[] sorted, int from, int to, Func<A, A, ValueTask<long>> order)
 {
     if (to - from < 2) return;
     var middle = (from + to) / 2;
@@ -371,10 +371,10 @@ private static async ValueTask Merge<T>(T[] work, T[] sorted, int from, int to, 
 private static int Index(int length, long index) =>
     index >= 0 && index < length ? (int)index : throw new ProgramStoppedException($"Index {index} is out of range.");
 
-private static int Size(long number) =>
-    number >= 0 && number <= Array.MaxLength
-        ? (int)number
-        : throw new ProgramStoppedException($"An array cannot have {number} elements.");
+private static int Size(long count) =>
+    count >= 0 && count <= Array.MaxLength
+        ? (int)count
+        : throw new ProgramStoppedException($"An array cannot have {count} elements.");
 
 private sealed class Structural : IEqualityComparer<object>
 {
@@ -395,8 +395,8 @@ first = [A](items : Array[A]) -> Option[A] { get(items, 0) }
 
 last = [A](items : Array[A]) -> Option[A] { get(items, length(items) - 1) }
 
-// An array of 'number' copies of a value.
-repeat = [A](value : A, number : Int) -> Array[A] { init(number, (_ : Int) -> A { value }) }
+// An array of 'count' copies of a value.
+repeat = [A](value : A, count : Int) -> Array[A] { init(count, (_ : Int) -> A { value }) }
 
 // Like 'map', with the index of each element.
 map_indexed = [A, B, N](items : Array[A], change : (Int, A) <- (..N) -> B) -> Array[B] {
@@ -439,7 +439,7 @@ exists = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Bool {
 }
 
 // Whether every element satisfies 'wanted'.
-forall = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Bool {
+all = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Bool {
 	not(exists(items, (item : A) -> Bool { not(wanted(item)) }))
 }
 
@@ -448,8 +448,8 @@ count = [A, N](items : Array[A], wanted : (A) <- (..N) -> Bool) -> Int {
 	fold(items, 0, (total : Int, item : A) -> Int { wanted(item) |> (#True()) { total + 1 } & (#False()) { total } })
 }
 
-// The first 'number' elements.
-take = [A](items : Array[A], number : Int) -> Array[A] { slice(items, 0, number) }
+// The first 'count' elements.
+take = [A](items : Array[A], count : Int) -> Array[A] { slice(items, 0, count) }
 
 // The elements before the first one that does not satisfy 'keep'.
 take_while = [A, N](items : Array[A], keep : (A) <- (..N) -> Bool) -> Array[A] {
@@ -520,20 +520,20 @@ windows = [A](items : Array[A], size : Int) -> Array[Array[A]] {
 
 // The least element by 'compare', if there is one.
 min = [A](items : Array[A & Data]) -> Option[A] {
-	reduce(items, (a : A & Data, b : A & Data) { compare(b, a) < 0 |> (#True()) { b } & (#False()) { a } })
+	reduce(items, (first : A & Data, second : A & Data) { compare(second, first) < 0 |> (#True()) { second } & (#False()) { first } })
 }
 
 // The greatest element by 'compare', if there is one.
 max = [A](items : Array[A & Data]) -> Option[A] {
-	reduce(items, (a : A & Data, b : A & Data) { compare(b, a) > 0 |> (#True()) { b } & (#False()) { a } })
+	reduce(items, (first : A & Data, second : A & Data) { compare(second, first) > 0 |> (#True()) { second } & (#False()) { first } })
 }
 
 // The first element with the least key.
 min_by = [A, N](items : Array[A], key : (A) <- (..N) -> Data) -> Option[A] {
-	reduce(items, (a : A, b : A) { compare(key(b), key(a)) < 0 |> (#True()) { b } & (#False()) { a } })
+	reduce(items, (first : A, second : A) { compare(key(second), key(first)) < 0 |> (#True()) { second } & (#False()) { first } })
 }
 
 // The first element with the greatest key.
 max_by = [A, N](items : Array[A], key : (A) <- (..N) -> Data) -> Option[A] {
-	reduce(items, (a : A, b : A) { compare(key(b), key(a)) > 0 |> (#True()) { b } & (#False()) { a } })
+	reduce(items, (first : A, second : A) { compare(key(second), key(first)) > 0 |> (#True()) { second } & (#False()) { first } })
 }

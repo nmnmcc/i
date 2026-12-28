@@ -4,7 +4,7 @@
 (
 	std/collections/arrays,
 	std/data/regex,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#None, #Some) = std/options,
 	std/testing,
@@ -81,7 +81,7 @@ a_pattern_that_is_not_valid_panics = () {
 }
 
 an_escaped_text_matches_itself = () {
-	testing.property(schema.string, (text) {
+	testing.property(schemas.string, (text) {
 		testing.check(regex.is_match(text, "^" <> regex.escape(text) <> "$"), "It is that text.")
 		testing.equal(strings.join(arrays.map(regex.find_all(text, "[^ ]+| +"), (found) { found.text }), ""), text)
 	})

@@ -6,7 +6,7 @@
 	std/collections/maps,
 	std/data/json,
 	std/data/math,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#None, #Some) = std/options,
 	std/testing,
@@ -110,7 +110,7 @@ a_mistake_has_a_place = () {
 
 // A text from outside can write one. .NET throws an exception when it reads such a string.
 half_of_a_surrogate_pair_is_no_text = () {
-	expected = (column : Int) { json.#BadJson(message = "The string is not valid text.", line = 1, column = column) }
+	expected = (column : Int) { json.#InvalidJson(message = "The string is not valid text.", line = 1, column = column) }
 	testing.equal(testing.raises(() { json.parse("[\"\\ud83d\"]") }), expected(2))
 	testing.equal(testing.raises(() { json.parse("{\"\\ud83d\": 1}") }), expected(3))
 	testing.equal(json.parse("\"\\ud83d\\ude00\""), "😀")
@@ -124,7 +124,7 @@ json_can_be_deep = () {
 }
 
 every_value_is_read_as_it_was_written = () {
-	testing.property(schema.anything, (value) {
+	testing.property(schemas.anything, (value) {
 		testing.equal(json.parse(json.stringify(value)), value)
 		testing.equal(json.parse(json.stringify(value, indent = "  ")), value)
 	})

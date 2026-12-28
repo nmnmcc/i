@@ -5,7 +5,7 @@
 // needs it and none is free, keeps it for the next task, and never has more of them than its size:
 //
 //     pools.run(connect, close, (pool) {
-//         tasks.map(questions, (question) { pool.use((connection) { ask(connection, question) }) }, limit = 100)
+//         tasks.map(questions, (question) { pool.use((connection) { ask(connection, question) }) }, concurrency = 100)
 //     }, size = 8)
 //
 // The tasks that wait for one are served in order. The one that was used last is used first, so that a program with
@@ -24,7 +24,6 @@
 (
 	#Pool(..),
 	#Full(..),
-	#Ended(..),
 	run,
 )
 
@@ -54,8 +53,8 @@ private sealed class Pool(
     private readonly ConcurrentStack<(object Item, long Since)> idle = new();
     private volatile bool ended;
 
-    public async ValueTask<R> Lend<T, R>(
-        Func<object, ValueTask<T>> opened, Func<T, ValueTask<R>> work, Func<bool, ValueTask<R>> refused)
+    public async ValueTask<R> Lend<A, R>(
+        Func<object, ValueTask<A>> opened, Func<A, ValueTask<R>> work, Func<bool, ValueTask<R>> refused)
     {
         if (!free.TryTake() && !await Wait()) return await refused(false);
         try
@@ -64,7 +63,7 @@ private sealed class Pool(
             while (idle.TryPop(out var found))
             {
                 if (await works(found.Item, await clock.Now() - found.Since))
-                    return await Use((T)found.Item, work);
+                    return await Use((A)found.Item, work);
                 await close(found.Item);
             }
             return await Use(await opened(await open()), work);
@@ -75,7 +74,7 @@ private sealed class Pool(
         }
     }
 
-    private async ValueTask<R> Use<T, R>(T item, Func<T, ValueTask<R>> work)
+    private async ValueTask<R> Use<A, R>(A item, Func<A, ValueTask<R>> work)
     {
         try
         {
@@ -166,43 +165,41 @@ private sealed class Pool(
     }
 }
 
-public static object Make<T, O>(
+public static object Make<A, O>(
     long size, long patience, Func<ValueTask<long>> now, Func<long, ValueTask> sleep,
-    Func<ValueTask<O>> open, Func<T, ValueTask> close, Func<T, long, ValueTask<bool>> works) =>
+    Func<ValueTask<O>> open, Func<A, ValueTask> close, Func<A, long, ValueTask<bool>> works) =>
     new Pool(
         (int)Math.Min(size, int.MaxValue),
         patience,
         new Clock(now, sleep),
         async () => await open(),
-        item => close((T)item),
-        (item, idle) => works((T)item, idle));
+        item => close((A)item),
+        (item, idle) => works((A)item, idle));
 
 public static ValueTask End(object pool) => ((Pool)pool).End();
 
-public static ValueTask<R> Lend<T, O, R>(
-    object pool, Func<O, ValueTask<T>> opened, Func<T, ValueTask<R>> work, Func<bool, ValueTask<R>> refused) =>
+public static ValueTask<R> Lend<A, O, R>(
+    object pool, Func<O, ValueTask<A>> opened, Func<A, ValueTask<R>> work, Func<bool, ValueTask<R>> refused) =>
     ((Pool)pool).Lend(found => opened((O)found), work, refused);
 
 --- i
-// 'use' calls a function with one that nobody else uses meanwhile.
-#Pool = [A, E](use = [B, N]((A) <- (..N) -> B) <- (..N, #Fail[E | #Full | #Ended]) -> B)
+// 'use' calls a function with one that nobody else uses meanwhile. The pool is closed once 'run' has returned, and using
+// it then panics: that is a mistake of a task which the function that was given to 'run' did not start itself.
+#Pool = [A, E](use = [B, N]((A) <- (..N) -> B) <- (..N, #Fail[E | #Full]) -> B)
 
 // All of them were in use for longer than the pool lets a task wait.
 #Full = ()
 
-// The function that was given to 'run' has returned. This happens to a task that it did not start itself.
-#Ended = ()
-
 // Calls 'body' with a pool of at most 'size' things that 'open' makes. They are closed when 'body' has ended and nobody
 // uses them any more. A task waits for one as long as 'patience' says. Before one is used again, 'works' receives it and
 // for how many milliseconds nobody has used it, and one that does not work is replaced.
-run = [A, E, B, N, M, K](
+run = [A, E, B, N, M, L](
 	open     : () <- (..N, #Fail[E]) -> A,
 	close    : (A) <- (..M, #Fail[Never]) -> (),
-	body     : (#Pool[A, E]) <- (..K) -> B,
+	body     : (#Pool[A, E]) <- (..L) -> B,
 	size     : Int = 8,
 	patience : time.#Duration = time.seconds(5),
-	works    : (A, Int) -> Bool = (_ : A, _ : Int) -> Bool { #True() },
+	works    : (A, Int) <- (..N) -> Bool = (_ : A, _ : Int) -> Bool { #True() },
 ) <- (clock : #Clock) -> B {
 	@if(size > 0, (), panic("pools.run: 'size' must be greater than 0."))
 	pool = make(
@@ -216,14 +213,16 @@ run = [A, E, B, N, M, K](
 	)
 	scopes.ensure(
 		() {
-			body(#Pool[A, E](use = [C, L](work : (A) <- (..L) -> C) <- (_ : #Fail[E | #Full | #Ended]) -> C {
+			body(#Pool[A, E](use = [C, P](work : (A) <- (..P) -> C) <- (_ : #Fail[E | #Full]) -> C {
 				lend(
 					pool,
 					(opened : #Ok[A] | #Error[E]) -> A {
 						opened |> (#Ok(item)) { item } & (#Error(failure)) { raise(failure) }
 					},
 					work,
-					(is_over : Bool) -> C { @if(is_over, raise(#Ended()), raise(#Full())) },
+					(is_over : Bool) -> C {
+						@if(is_over, panic("pools.use: the function that was given to 'run' has returned, so the pool is closed."), raise(#Full()))
+					},
 				)
 			}))
 		},

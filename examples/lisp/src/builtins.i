@@ -4,7 +4,7 @@
 
 (
 	lisp/printer,
-	(#BadArguments, #Closure, #Integer, #Null, #Pair, #Primitive, #Real, #Symbol, #Void, Value) = lisp/values,
+	(#Closure, #Integer, #InvalidArguments, #Null, #Pair, #Primitive, #Real, #Symbol, #Void, Value) = lisp/values,
 )
 
 (
@@ -50,21 +50,21 @@ Comparison = (Int, Int) -> Bool & (Float, Float) -> Bool
 
 call = (name : String, arguments : List[Value]) <- (console : #Console) -> Value {
 	(name, arguments)
-	|> (("+", _)) { accumulate(name, #Integer(0), arguments, (a, b) { a + b }) }
-	 & (("*", _)) { accumulate(name, #Integer(1), arguments, (a, b) { a * b }) }
-	 & (("-", #Cons(x, #Nil()))) { arithmetic(name, #Integer(0), x, (a, b) { a - b }) }
-	 & (("-", #Cons(x, rest))) { accumulate(name, x, rest, (a, b) { a - b }) }
+	|> (("+", _)) { accumulate(name, #Integer(0), arguments, (first, second) { first + second }) }
+	 & (("*", _)) { accumulate(name, #Integer(1), arguments, (first, second) { first * second }) }
+	 & (("-", #Cons(x, #Nil()))) { arithmetic(name, #Integer(0), x, (first, second) { first - second }) }
+	 & (("-", #Cons(x, rest))) { accumulate(name, x, rest, (first, second) { first - second }) }
 	 & (("/", #Cons(x, #Cons(y, #Nil())))) { divide(x, y) }
-	 & (("=", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (a, b) { a == b }) }
-	 & (("<", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (a, b) { a < b }) }
-	 & ((">", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (a, b) { a > b }) }
-	 & (("<=", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (a, b) { a <= b }) }
-	 & ((">=", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (a, b) { a >= b }) }
-	 & (("quotient", #Cons(#Integer(a), #Cons(#Integer(b), #Nil())))) { #Integer(a / nonzero(name, b)) }
-	 & (("remainder", #Cons(#Integer(a), #Cons(#Integer(b), #Nil())))) { #Integer(a % nonzero(name, b)) }
-	 & (("modulo", #Cons(#Integer(a), #Cons(#Integer(b), #Nil())))) {
-		divisor = nonzero(name, b)
-		#Integer({ a % divisor + divisor } % divisor)
+	 & (("=", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (first, second) { first == second }) }
+	 & (("<", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (first, second) { first < second }) }
+	 & ((">", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (first, second) { first > second }) }
+	 & (("<=", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (first, second) { first <= second }) }
+	 & ((">=", #Cons(x, #Cons(y, #Nil())))) { compare_numbers(name, x, y, (first, second) { first >= second }) }
+	 & (("quotient", #Cons(#Integer(first), #Cons(#Integer(second), #Nil())))) { #Integer(first / nonzero(name, second)) }
+	 & (("remainder", #Cons(#Integer(first), #Cons(#Integer(second), #Nil())))) { #Integer(first % nonzero(name, second)) }
+	 & (("modulo", #Cons(#Integer(first), #Cons(#Integer(second), #Nil())))) {
+		divisor = nonzero(name, second)
+		#Integer({ first % divisor + divisor } % divisor)
 	 }
 	 & (("car", #Cons(#Pair(head, _), #Nil()))) { head }
 	 & (("cdr", #Cons(#Pair(_, tail), #Nil()))) { tail }
@@ -93,20 +93,20 @@ call = (name : String, arguments : List[Value]) <- (console : #Console) -> Value
 		#Void()
 	 }
 	 // This also implements 'error', whose only effect is to fail with its arguments.
-	 & (_) { raise(#BadArguments(name, arguments)) }
+	 & (_) { raise(#InvalidArguments(name, arguments)) }
 }
 
 // The result is an integer if both operands are integers, and a real otherwise.
-arithmetic = (name : String, a : Value, b : Value, operate : Arithmetic) -> Value {
-	(a, b)
+arithmetic = (name : String, first : Value, second : Value, operate : Arithmetic) -> Value {
+	(first, second)
 	|> ((#Integer(x), #Integer(y))) { #Integer(operate(x, y)) }
-	 & (_) { #Real(operate(to_real(name, a), to_real(name, b))) }
+	 & (_) { #Real(operate(to_real(name, first), to_real(name, second))) }
 }
 
-compare_numbers = (name : String, a : Value, b : Value, test : Comparison) -> Bool {
-	(a, b)
+compare_numbers = (name : String, first : Value, second : Value, test : Comparison) -> Bool {
+	(first, second)
 	|> ((#Integer(x), #Integer(y))) { test(x, y) }
-	 & (_) { test(to_real(name, a), to_real(name, b)) }
+	 & (_) { test(to_real(name, first), to_real(name, second)) }
 }
 
 accumulate = (name : String, first : Value, rest : List[Value], operate : Arithmetic) -> Value {
@@ -114,19 +114,19 @@ accumulate = (name : String, first : Value, rest : List[Value], operate : Arithm
 }
 
 // Integers that do not divide evenly give a real.
-divide = (a : Value, b : Value) -> Value {
-	(a, b)
+divide = (first : Value, second : Value) -> Value {
+	(first, second)
 	|> ((#Integer(x), #Integer(y)) ? x % nonzero("/", y) == 0) { #Integer(x / y) }
-	 & (_) { #Real(to_real("/", a) / to_real("/", b)) }
+	 & (_) { #Real(to_real("/", first) / to_real("/", second)) }
 }
 
 to_real = (name : String, value : Value) -> Float {
 	value
 	|> (#Integer(n)) { to_float(n) }
 	 & (#Real(x)) { x }
-	 & (_) { raise(#BadArguments(name, #Cons(value, #Nil()))) }
+	 & (_) { raise(#InvalidArguments(name, #Cons(value, #Nil()))) }
 }
 
 nonzero = (name : String, divisor : Int) -> Int {
-	@if(divisor == 0, raise(#BadArguments(name, #Cons(#Integer(0), #Nil()))), divisor)
+	@if(divisor == 0, raise(#InvalidArguments(name, #Cons(#Integer(0), #Nil()))), divisor)
 }

@@ -52,15 +52,15 @@ resolve = (
 	overrides    : Array[(String, manifests.Source)],
 	replaced     : Array[(String, Array[#Requirement])] = arrays.of(),
 ) -> Array[#Chosen] {
-	given = #Given(locked = locked, overrides = overrides, replaced = replaced)
-	solved = solve(#State(chosen = maps.empty(), asked = arrays.of()), requirements, given)
+	context = #Given(locked = locked, overrides = overrides, replaced = replaced)
+	solved = solve(#State(chosen = maps.empty(), asked = arrays.of()), requirements, context)
 	solved
 	|> (#Ok(state)) { arrays.sort_by(maps.values(state.chosen), (chosen : #Chosen) { chosen.name }) }
 	 & (#Error(failure)) { refusals.refuse(failure.message) }
 }
 
 // Decides the packages of the requirements that are pending, or says why it cannot.
-solve = (state : #State, pending : Array[#Requirement], given : #Given) -> Result[#State, #Failure] {
+solve = (state : #State, pending : Array[#Requirement], context : #Given) -> Result[#State, #Failure] {
 	arrays.first(pending)
 	|> (#None()) { #Ok(state) }
 	 & (#Some(next)) {
@@ -70,16 +70,16 @@ solve = (state : #State, pending : Array[#Requirement], given : #Given) -> Resul
 		maps.get(state.chosen, next.name)
 		|> (#Some(found)) {
 			agrees(next.git, found)
-			|> (#True()) { solve(seen, rest, given) }
+			|> (#True()) { solve(seen, rest, context) }
 			 & (#False()) { conflicting(next.name, all) }
 		}
 		 & (#None()) {
 			asked = arrays.append(arrays.of(next), arrays.filter(rest, (other : #Requirement) -> Bool { other.name == next.name }))
-			one_source = arrays.forall(asked, (other : #Requirement) -> Bool { same_source(other.git, next.git) })
+			one_source = arrays.all(asked, (other : #Requirement) -> Bool { same_source(other.git, next.git) })
 			@if(not(one_source), conflicting(next.name, all), {
 				// The locked commit first: where it can be taken, the tags of the repository are not asked for.
-				later = () { released(next, asked, given.locked) }
-				attempt(kept(next, asked, given.locked), #Some(later), next, seen, rest, given, #None())
+				later = () { released(next, asked, context.locked) }
+				attempt(kept(next, asked, context.locked), #Some(later), next, seen, rest, context, #None())
 			})
 		 }
 	 }
@@ -104,12 +104,12 @@ attempt = (
 	next    : #Requirement,
 	state   : #State,
 	rest    : Array[#Requirement],
-	given   : #Given,
+	context : #Given,
 	earlier : Option[#Failure],
 ) -> Result[#State, #Failure] {
 	arrays.first(found)
 	|> (#Some(candidate)) {
-		outcome = take(candidate, next, state, rest, given)
+		outcome = take(candidate, next, state, rest, context)
 		outcome
 		|> (#Ok(_)) { outcome }
 		 & (#Error(failure)) {
@@ -122,13 +122,13 @@ attempt = (
 					 & (#Some(first)) {
 						#Failure(message = first.message, blame = arrays.distinct(arrays.append(first.blame, failure.blame)))
 					 }
-				attempt(arrays.skip(found, 1), refill, next, state, rest, given, #Some(combined))
+				attempt(arrays.skip(found, 1), refill, next, state, rest, context, #Some(combined))
 			 }
 		 }
 	}
 	 & (#None()) {
 		refill
-		|> (#Some(more)) { attempt(more(), #None(), next, state, rest, given, earlier) }
+		|> (#Some(more)) { attempt(more(), #None(), next, state, rest, context, earlier) }
 		 & (#None()) {
 			all = arrays.append(state.asked, rest)
 			failure = earlier
@@ -142,13 +142,13 @@ attempt = (
 }
 
 // Takes a candidate, and decides what its package asks for.
-take = (candidate : #Candidate, next : #Requirement, state : #State, rest : Array[#Requirement], given : #Given) <- (
+take = (candidate : #Candidate, next : #Requirement, state : #State, rest : Array[#Requirement], context : #Given) <- (
 	source : #Repositories,
 	_      : #Fail[#Refused],
 ) -> Result[#State, #Failure] {
 	unusable = (message : String) -> Result[#State, #Failure] { #Error(#Failure(message = message, blame = arrays.of(next.name))) }
 	source.package(next.git.url, next.git.directory, candidate.commit)
-	|> (#Unusable(reason = reason)) { unusable(reason) }
+	|> (#Unusable(message = message)) { unusable(message) }
 	 & (package : #Package) {
 		package.name == next.name
 		|> (#False()) {
@@ -168,22 +168,22 @@ take = (candidate : #Candidate, next : #Requirement, state : #State, rest : Arra
 				#Requirement(name = entry.0, git = entry.1, by = by, from = next.name)
 			})
 			decided = #State(..state, chosen = maps.insert(state.chosen, next.name, chosen))
-			solve(decided, arrays.append(rest, overridden(required, given)), given)
+			solve(decided, arrays.append(rest, overridden(required, context)), context)
 		 }
 	 }
 }
 
 // The requirements after '[overrides]': one that names a git repository takes its place, and one that names a directory
 // brings what that asks of repositories. Another one leaves the repositories.
-overridden = (requirements : Array[#Requirement], given : #Given) -> Array[#Requirement] {
+overridden = (requirements : Array[#Requirement], context : #Given) -> Array[#Requirement] {
 	arrays.flat_map(requirements, (required : #Requirement) -> Array[#Requirement] {
-		arrays.find(given.overrides, (entry : (String, manifests.Source)) -> Bool { entry.0 == required.name })
+		arrays.find(context.overrides, (entry : (String, manifests.Source)) -> Bool { entry.0 == required.name })
 		|> (#None()) { arrays.of(required) }
 		 & (#Some(entry)) {
 			entry.1
 			|> (git : manifests.#Git) { arrays.of(#Requirement(..required, git = git)) }
 			 & (_) {
-				arrays.find(given.replaced, (other : (String, Array[#Requirement])) -> Bool { other.0 == required.name })
+				arrays.find(context.replaced, (other : (String, Array[#Requirement])) -> Bool { other.0 == required.name })
 				|> (#None()) { arrays.of() }
 				 & (#Some(other)) {
 					arrays.map(other.1, (asked : #Requirement) -> #Requirement { #Requirement(..asked, from = required.from) })
@@ -230,21 +230,21 @@ released = (next : #Requirement, asked : Array[#Requirement], locked : Array[loc
 	taken = arrays.filter(candidates, (candidate : #Candidate) -> Bool {
 		takes(asked, candidate) && not(arrays.contains(tried, candidate.commit))
 	})
-	arrays.sort_with(taken, (left : #Candidate, right : #Candidate) -> Int { newer(left, right) })
+	arrays.sort_with(taken, (first : #Candidate, second : #Candidate) -> Int { newer(first, second) })
 }
 
 // Whether every range and commit that is asked takes a candidate.
 takes = (asked : Array[#Requirement], candidate : #Candidate) -> Bool {
-	arrays.forall(asked, (required : #Requirement) -> Bool {
+	arrays.all(asked, (required : #Requirement) -> Bool {
 		{ required.git.commit |> (#Some(commit)) { commit == candidate.commit } & (#None()) { #True() } }
 			&& { required.git.range |> (#Some(written)) { in_range(candidate.version, written) } & (#None()) { #True() } }
 	})
 }
 
 // The order of candidates, newest first. One without a release comes last.
-newer = (left : #Candidate, right : #Candidate) -> Int {
-	(left.version, right.version)
-	|> ((#Some(a), #Some(b))) { versions.order(b, a) }
+newer = (first : #Candidate, second : #Candidate) -> Int {
+	(first.version, second.version)
+	|> ((#Some(one), #Some(other))) { versions.order(other, one) }
 	 & ((#Some(_), #None())) { -1 }
 	 & ((#None(), #Some(_))) { 1 }
 	 & (_) { 0 }
@@ -263,8 +263,8 @@ agrees = (git : manifests.#Git, chosen : #Chosen) -> Bool {
 		&& { git.range |> (#Some(written)) { in_range(chosen.version, written) } & (#None()) { #True() } }
 }
 
-same_source = (left : manifests.#Git, right : manifests.#Git) -> Bool {
-	repositories.same_repository(left.url, right.url) && left.directory == right.directory
+same_source = (first : manifests.#Git, second : manifests.#Git) -> Bool {
+	repositories.same_repository(first.url, second.url) && first.directory == second.directory
 }
 
 // Why there is no candidate for a package.
@@ -281,7 +281,7 @@ nothing_to_take = (next : #Requirement, requirements : Array[#Requirement]) <- (
 conflict = (name : String, requirements : Array[#Requirement]) -> String {
 	all = arrays.distinct(arrays.filter(requirements, (required : #Requirement) -> Bool { required.name == name }))
 	first = arrays.first(all) |> (#Some(found)) { found } & (#None()) { panic("resolution: nothing asks for '" <> name <> "'.") }
-	one_source = arrays.forall(all, (other : #Requirement) -> Bool { same_source(other.git, first.git) })
+	one_source = arrays.all(all, (other : #Requirement) -> Bool { same_source(other.git, first.git) })
 	asks = arrays.distinct(arrays.map(all, (required : #Requirement) -> String {
 		asked = @if(one_source, "for " <> asked_of(required.git), "from " <> place(required.git))
 		"'" <> required.by <> "' asks " <> asked

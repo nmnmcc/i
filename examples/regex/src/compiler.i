@@ -26,14 +26,14 @@ Instruction = #Read | #Split | #Jump
 compile : (Node) -> Array[Instruction] =
 	  (class : #Class) { arrays.of(#Read(class)) }
 	& (#Sequence(parts)) { arrays.flat_map(parts, compile) }
-	& (#Choice(a, b)) {
-		first = compile(a)
-		second = compile(b)
+	& (#Choice(first, second)) {
+		first_code = compile(first)
+		second_code = compile(second)
 		arrays.concat(arrays.of(
-			arrays.of(#Split(1, arrays.length(first) + 2)),
-			first,
-			arrays.of(#Jump(arrays.length(second) + 1)),
-			second,
+			arrays.of(#Split(1, arrays.length(first_code) + 2)),
+			first_code,
+			arrays.of(#Jump(arrays.length(second_code) + 1)),
+			second_code,
 		))
 	}
 	& (#Star(a)) {

@@ -15,7 +15,7 @@ postgresql = { toolchain = true }
 
 main = () {
 	postgresql.open("postgresql://ada:secret@localhost/library", () {
-		print(show(sql.all(schema.string, "select title from book where year < ?", 1900)))
+		print(show(sql.all(schemas.string, "select title from book where year < ?", 1900)))
 	})
 }
 ```
@@ -35,7 +35,7 @@ error, so that a mistake in the name of a setting is not a connection without en
   a transaction of its own, which is a savepoint of the outer one.
 - **Values.** Integers, booleans (as 0 or 1), floating-point numbers, texts, and `bytea` have the types that they have
   in i. Times are texts of ISO 8601 in UTC, and everything else, such as `numeric` or an array, is the text that
-  PostgreSQL writes. A schema makes a value of the text, and `decimal.schema` keeps every digit of a `numeric`.
+  PostgreSQL writes. A schema makes a value of the text, and `decimals.schema` keeps every digit of a `numeric`.
 - **Prepared statements.** A connection prepares a statement that it runs for the second time. Pass
   `prepared = #False()` if PgBouncer gives each transaction another connection.
 - **Trying again.** `#Busy` stands for a deadlock, a transaction that could not be serialized, a lock that was not

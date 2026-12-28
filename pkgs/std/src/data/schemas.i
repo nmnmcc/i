@@ -3,17 +3,17 @@
 
 // Schemas. A schema describes data once: which JSON is accepted, which value of the program it becomes, how the value
 // becomes JSON again, and the shape of the data, from which documents and tables follow. It is an ordinary value,
-// made by ordinary functions; '@schema.of' only writes the calls for data with names.
+// made by ordinary functions; '@schemas.of' only writes the calls for data with names.
 //
-//     user = @schema.of((name = schema.string, born = schema.int))
-//     someone = schema.parse(user, "{\"name\": \"Ada\", \"born\": 1815}")     // (name = String, born = Int)
+//     user = @schemas.of((name = schemas.string, born = schemas.int))
+//     someone = schemas.parse(user, "{\"name\": \"Ada\", \"born\": 1815}")     // (name = String, born = Int)
 
 (
 	std/collections/arrays,
 	maps = (#Map) = std/collections/maps,
 	(compare, if, not, show, to_float, to_int) = std/core,
-	binary   = (Bytes) = std/data/bytes,
-	decimals = std/data/decimal/decimal,
+	binary = (Bytes) = std/data/bytes,
+	std/data/decimals/decimals,
 	std/data/encoding,
 	(#Null, Json) = std/data/json,
 	std/data/regex,
@@ -47,7 +47,7 @@
 	default,
 	one_of,
 	transform,
-	transform_or,
+	transform_or_fail,
 	check,
 	minimum,
 	maximum,
@@ -276,11 +276,11 @@ dictionary = [A](member : #Schema[A]) -> #Schema[#Map[String, A]] {
 					|> (#Ok(found)) { #Ok((pair.0, found)) }
 					 & (#Error(issues)) { #Error(moved(issues, member_of(pair.0))) }
 				})
-				results.map(every(read), (pairs : Array[(String, A)]) -> #Map[String, A] { maps.of_array(pairs) })
+				results.map(every(read), (pairs : Array[(String, A)]) -> #Map[String, A] { maps.from_array(pairs) })
 			}
 			 & (_) { mismatch(value, "an object") }
 		},
-		write = (values : #Map[String, A]) -> Json { maps.map_values(values, (item : A) -> Json { member.write(item) }) },
+		write = (values : #Map[String, A]) -> Json { maps.map(values, (item : A) -> Json { member.write(item) }) },
 	)
 }
 
@@ -310,7 +310,7 @@ default = [A](schema : #Schema[A], value : A) -> #Schema[A] {
 	)
 }
 
-// One of the given strings or numbers. 'schema.one_of("GET", "POST")' is a '#Schema["GET" | "POST"]'.
+// One of the given strings or numbers. 'schemas.one_of("GET", "POST")' is a '#Schema["GET" | "POST"]'.
 one_of = [A](..values : A) -> #Schema[A] {
 	known = arrays.of(..values)
 	choices = arrays.map(known, (value : A) -> Json { literal(value) })
@@ -338,7 +338,7 @@ transform = [A, B](schema : #Schema[A], to : (A) -> B, from : (B) -> A) -> #Sche
 }
 
 // As 'transform', but 'to' can refuse a value and say why.
-transform_or = [A, B](schema : #Schema[A], to : (A) -> Result[B, String], from : (B) -> A) -> #Schema[B] {
+transform_or_fail = [A, B](schema : #Schema[A], to : (A) -> Result[B, String], from : (B) -> A) -> #Schema[B] {
 	judged(#Schema(
 		shape = schema.shape,
 		read = (value : Json) -> Result[B, Array[#Issue]] {
@@ -419,7 +419,7 @@ format = [A](schema : #Schema[A], name : String) -> #Schema[A] { noted(schema, #
 // An instant of 'std/system/time', as a text of ISO 8601.
 instant = string
 	|> format("date-time")
-	|> transform_or(
+	|> transform_or_fail(
 		(text : String) {
 			time.parse(text)
 			|> (#Some(found)) { #Ok(found) }
@@ -435,16 +435,16 @@ duration = int
 		(length : time.#Duration) -> Int { length.milliseconds },
 	)
 
-// A decimal of 'std/data/decimal', as a text, which keeps the digits that a number of JSON would lose.
+// A decimal of 'std/data/decimals', as a text, which keeps the digits that a number of JSON would lose.
 decimal = string
 	|> format("decimal")
-	|> transform_or(
+	|> transform_or_fail(
 		(text : String) {
 			decimals.parse(text)
 			|> (#Some(found)) { #Ok(found) }
 			 & (#None()) { #Error("Expected a decimal number, such as \"12.50\".") }
 		},
-		(number : decimals.#Decimal) -> String { decimals.text(number) },
+		(number : decimals.#Decimal) -> String { decimals.to_text(number) },
 	)
 
 // Any other member of the JSON Schema of the data, such as "examples", "title", or one that a protocol defines. It checks
@@ -453,12 +453,12 @@ keyword = [A](schema : #Schema[A], name : String, value : Json) -> #Schema[A] { 
 
 // The name of the data in documents. A nominal type has the name of its constructor. 'identity' tells apart two kinds
 // of data that have the same name, such as types of two modules; a document numbers the later one.
-named = [A](name : String, schema : #Schema[A], identity : String = name) -> #Schema[A] {
+named = [A](schema : #Schema[A], name : String, identity : String = name) -> #Schema[A] {
 	#Schema(shape = #Named(name, identity, schema.shape), read = schema.read, write = schema.write)
 }
 
 // A schema that is made when it is used, so that the schema of recursive data can refer to itself:
-// 'tree = () { @schema.of(#Tree(children = schema.array(schema.lazy(tree)))) }'.
+// 'tree = () { @schemas.of(#Tree(children = schemas.array(schemas.lazy(tree)))) }'.
 lazy = [A](schema : () -> #Schema[A]) -> #Schema[A] {
 	#Schema(
 		shape = #Lazy(() -> Shape { schema().shape }),
@@ -470,17 +470,17 @@ lazy = [A](schema : () -> #Schema[A]) -> #Schema[A] {
 // The same record, or cases, with other names for the members in JSON, which 'rename' makes of the names here. It is for
 // data of others, such as that of a service that writes "createdAt":
 //
-//     event = @schema.of((created_at = schema.string)) |> schema.renamed(schema.camel_case)
+//     event = @schemas.of((created_at = schemas.string)) |> schemas.renamed(schemas.camel_case)
 //
 // It does not change the members of these members, which have schemas of their own.
 renamed = [A](schema : #Schema[A], rename : (String) -> String) -> #Schema[A] {
 	(shape, names) = other_names(schema.shape, rename)
-	there = maps.of_array(names)
-	here = maps.of_array(arrays.map(names, (pair : (String, String)) -> (String, String) { (pair.1, pair.0) }))
+	there = maps.from_array(names)
+	here = maps.from_array(arrays.map(names, (pair : (String, String)) -> (String, String) { (pair.1, pair.0) }))
 	@if(
 		maps.size(there) == maps.size(here),
 		(),
-		panic("schema.renamed: two members have the same name in JSON."),
+		panic("schemas.renamed: two members have the same name in JSON."),
 	)
 	with_names = (value : Json, names : #Map[String, String], others : (String) -> Bool) -> Json {
 		value
@@ -490,7 +490,7 @@ renamed = [A](schema : #Schema[A], rename : (String) -> String) -> #Schema[A] {
 				|> (#Some(name)) { #Some((name, member.1)) }
 				 & (#None()) { @if(others(member.0), #Some(member), #None()) }
 			})
-			|> maps.of_array
+			|> maps.from_array
 		}
 		 & (_) -> Json { value }
 	}
@@ -540,7 +540,7 @@ other_names = (shape : Shape, rename : (String) -> String) -> (Shape, Array[(Str
 		names = arrays.flat_map(cases, (case : (String, Shape)) -> Array[(String, String)] { other_names(case.1, rename).1 })
 		(#Union(others), arrays.distinct(names))
 	 }
-	 & (_) { panic("schema.renamed: only a record and cases have members.") }
+	 & (_) { panic("schemas.renamed: only a record and cases have members.") }
 }
 
 // A name as many write it in JSON: "created_at" is "createdAt".
@@ -683,7 +683,7 @@ as_case = [A](schema : #Schema[A]) -> #Schema[A] {
 			shape = case_shape(schema.shape),
 			read = (document : Json) -> Result[A, Array[#Issue]] {
 				document
-				|> (given : String) { @if(given == name, schema.read(object()), failed("Expected " <> name <> ", but found " <> given <> ".")) }
+				|> (text : String) { @if(text == name, schema.read(object()), failed("Expected " <> name <> ", but found " <> text <> ".")) }
 				 & (found : #Map[String, Json]) {
 					maps.get(found, "$type")
 					|> (#Some(other) ? other != name) { failed("Expected a member '$type' that is " <> name <> ".") }
@@ -848,7 +848,7 @@ object_schema = (members : Array[(String, Shape)], found : Found) -> (#Map[Strin
 	required = arrays.filter(members, (entry : (String, Shape)) -> Bool { not(omissible(entry.1)) })
 	body = object(
 		("type", "object"),
-		("properties", maps.of_array(arrays.zip(names, written))),
+		("properties", maps.from_array(arrays.zip(names, written))),
 		("required", arrays.map(required, (entry : (String, Shape)) -> Json { entry.0 })),
 	)
 	(body, more)
@@ -881,7 +881,7 @@ documented : (Note) -> Option[(String, Json)] =
 	& (#Accepts(_)) { #None() }
 	& (#Keyword(name, value)) { #Some((name, value)) }
 
-object = (..members : (String, Json)) -> #Map[String, Json] { maps.of_array(arrays.of(..members)) }
+object = (..members : (String, Json)) -> #Map[String, Json] { maps.from_array(arrays.of(..members)) }
 
 typed = (name : String) -> #Map[String, Json] { object(("type", name)) }
 
@@ -1019,8 +1019,8 @@ whole = (number : Float) -> Result[Int, Array[#Issue]] {
 // The values of results that all succeeded, or the issues of all that failed.
 every = [A](read : Array[Result[A, Array[#Issue]]]) -> Result[Array[A], Array[#Issue]] {
 	@if(
-		arrays.forall(read, (result : Result[A, Array[#Issue]]) -> Bool { result |> (#Ok(_)) { #True() } & (_) { #False() } }),
-		#Ok(arrays.map(read, (result : Result[A, Array[#Issue]]) -> A { results.get(result) })),
+		arrays.all(read, (result : Result[A, Array[#Issue]]) -> Bool { result |> (#Ok(_)) { #True() } & (_) { #False() } }),
+		#Ok(arrays.map(read, (result : Result[A, Array[#Issue]]) -> A { results.or_panic(result) })),
 		#Error(arrays.flat_map(read, (result : Result[A, Array[#Issue]]) -> Array[#Issue] { issues_of(result) })),
 	)
 }
@@ -1039,7 +1039,7 @@ literal = (value : Any) -> Json {
 	 & (number : Int) { number }
 	 & (number : Float) { number }
 	 & (flag : Bool) { flag }
-	 & (_) { panic("schema.one_of: a choice is a string, a number, or a boolean.") }
+	 & (_) { panic("schemas.one_of: a choice is a string, a number, or a boolean.") }
 }
 
 noted = [A](schema : #Schema[A], note : Note) -> #Schema[A] {
@@ -1078,30 +1078,30 @@ object_of = [A](fields : #Fields[A], value : A) -> #Map[String, Json] {
 		arrays.zip(fields.shapes, fields.write(value)),
 		(pair : ((String, Shape), (String, Json))) -> Bool { not(nullable(pair.0.1) && pair.1.1 == #Null()) },
 	)
-	maps.of_array(arrays.map(written, (pair : ((String, Shape), (String, Json))) -> (String, Json) { pair.1 }))
+	maps.from_array(arrays.map(written, (pair : ((String, Shape), (String, Json))) -> (String, Json) { pair.1 }))
 }
 
 positions = (items : Array[Json]) -> #Map[String, Json] {
-	maps.of_array(arrays.map_indexed(items, (index : Int, item : Json) -> (String, Json) { (show(index), item) }))
+	maps.from_array(arrays.map_indexed(items, (index : Int, item : Json) -> (String, Json) { (show(index), item) }))
 }
 
 // ---- The macro ----
 
-// '@schema.of' writes a schema for what it receives:
+// '@schemas.of' writes a schema for what it receives:
 // - '(name = s, ...)': an object, as a set with these labels;
 // - '(s, t)': a tuple, which JSON writes as an array;
 // - '#User(name = s, ...)': an object, as a value of the nominal type '#User';
 // - '#Circle(radius = s), #Square(side = t)': a union of nominal types, told apart by the member '$type'.
 //
-// '@schema.of[#User]()' writes the schemas as well, which follow from the definition of the type. A key can have another
-// one: '@schema.of[#User](name = schema.string |> schema.min_length(1))'.
-of = (..written : #Syntax, .. = given : #Syntax) -> #Syntax {
+// '@schemas.of[#User]()' writes the schemas as well, which follow from the definition of the type. A key can have another
+// one: '@schemas.of[#User](name = schemas.string |> schemas.min_length(1))'.
+of = (..written : #Syntax, .. = labeled : #Syntax) -> #Syntax {
 	cases = arrays.of(..written)
-	keys = maps.of(..given)
+	keys = maps.of(..labeled)
 	is_single = arrays.length(cases) == 1
 	cases
 	|> (_ ? is_single && arrays.at(cases, 0).0 == "Type") { type_syntax(arrays.at(cases, 0), arrays.of(), keys) }
-	 & (_ ? not(maps.is_empty(keys))) { panic(usage) }
+	 & (_ ? not(maps.is_empty(keys))) { syntax.error(usage) }
 	 & (_) { @if(is_single, one(arrays.at(cases, 0)), several(cases)) }
 }
 
@@ -1112,31 +1112,53 @@ one = (written : #Syntax) -> #Syntax {
 		@if(
 			is_labeled(body),
 			object_syntax(syntax.fields(body), (values : Array[(String, #Syntax)]) -> #Syntax { syntax.labeled(values) }),
-			tuple_syntax(syntax.elements(body), (values : Array[#Syntax]) -> #Syntax { syntax.set(values) }),
+			@if(
+				is_positional(body),
+				tuple_syntax(syntax.elements(body), (values : Array[#Syntax]) -> #Syntax { syntax.set(values) }),
+				syntax.error(usage),
+			),
 		)
 	}
-	 & (#Syntax("Call", _, _)) { nominal_syntax(constructor_of(body)) }
-	 & (_) { panic(usage) }
+	 & (#Syntax("Call", _, _)) {
+		constructor_of(body) |> (#Some(constructor)) { nominal_syntax(constructor) } & (#None()) { syntax.error(usage) }
+	 }
+	 // What is wrong with a part of a type has been said already.
+	 & (#Syntax("Error", _, _)) { body }
+	 & (_) { syntax.error(usage) }
 }
 
-usage = "'@schema.of' takes a type, as in '@schema.of[#User]()', a set such as '(name = schema.string)', or constructors such as '#User(name = schema.string)'."
+usage = "'@schemas.of' takes a type, as in '@schemas.of[#User]()', a set such as '(name = schemas.string)', or constructors such as '#User(name = schemas.string)'."
 
 // Whether every item of a set has a label. A set without items has.
 is_labeled = (set : #Syntax) -> Bool {
 	items = arrays.at(set.2, 0).2
-	arrays.forall(items, (item : #Syntax) -> Bool { item.0 == "Field" })
+	arrays.all(items, (item : #Syntax) -> Bool { item.0 == "Field" })
 }
 
-// The name of the constructor that a call calls, and the set of its arguments.
-constructor_of = (call : #Syntax) -> (name = String, set = #Syntax) {
-	callee = arrays.at(call.2, 0)
-	name = callee
-		|> (#Syntax("Var", name, _)) { name }
-		 & (#Syntax("Get", _, _)) {
-			syntax.name_of(arrays.at(callee.2, 0)) <> "." <> arrays.at(callee.2, 1).1
-		 }
-		 & (_) { panic(usage) }
-	@if(strings.contains(name, "#"), (name = name, set = arrays.at(call.2, 1)), panic(usage))
+// Whether every item of a set has its place only.
+is_positional = (set : #Syntax) -> Bool {
+	items = arrays.at(set.2, 0).2
+	arrays.all(items, (item : #Syntax) -> Bool { item.0 == "Elem" })
+}
+
+// The name of the constructor that a call calls, and the set of its arguments, if it is a call of a constructor whose
+// arguments either all have labels or all have none.
+constructor_of = (call : #Syntax) -> Option[(name = String, set = #Syntax)] {
+	call
+	|> (#Syntax("Call", _, _)) {
+		callee = arrays.at(call.2, 0)
+		name = callee
+			|> (#Syntax("Var", name, _)) { name }
+			 & (#Syntax("Get", _, _)) {
+				arrays.at(callee.2, 0)
+				|> (#Syntax("Var", module, _)) { syntax.spelling(module) <> "." <> arrays.at(callee.2, 1).1 }
+				 & (_) { "" }
+			 }
+			 & (_) { "" }
+		set = arrays.at(call.2, 1)
+		@if(strings.contains(name, "#") && { is_labeled(set) || is_positional(set) }, #Some((name = name, set = set)), #None())
+	}
+	 & (_) { #None() }
 }
 
 // The name that the data gives a case: the name of the constructor, without '#' and its module.
@@ -1160,8 +1182,8 @@ numbered = (values : Array[#Syntax]) -> Array[(String, #Syntax)] {
 // The '#Fields' of these members. 'make' writes the value from those of its members, and 'reach' a member of the value:
 //
 //     {
-//         schema0 = schema.string
-//         schema1 = schema.int
+//         schema0 = schemas.string
+//         schema1 = schemas.int
 //         #Fields(
 //             shapes = arrays.of(("name", schema0.shape), ("born", schema1.shape)),
 //             read = (members, place) {
@@ -1244,7 +1266,7 @@ nominal_syntax = (constructor : (name = String, set = #Syntax)) -> #Syntax {
 		positional_syntax(callee, syntax.elements(constructor.set)),
 	)
 	labels = arrays.of(("identity", syntax.text(constructor.name)))
-	syntax.apply(`named, arrays.of(syntax.text(tag_of(constructor.name)), body), labels)
+	syntax.apply(`named, arrays.of(body, syntax.text(tag_of(constructor.name))), labels)
 }
 
 // A nominal type with one position is written as what it holds, and with several as an array.
@@ -1265,8 +1287,18 @@ newtype_syntax = (callee : #Syntax, item : #Syntax) -> #Syntax {
 }
 
 several = (written : Array[#Syntax]) -> #Syntax {
-	cases = arrays.map_indexed(written, (index : Int, item : #Syntax) -> Case {
-		case_syntax(constructor_of(syntax.unbraced(item)), syntax.fresh("fields" <> show(index)))
+	constructors = arrays.choose(written, (item : #Syntax) { constructor_of(syntax.unbraced(item)) })
+	// What is wrong with a case has been said already.
+	arrays.find(written, (item : #Syntax) -> Bool { item.0 == "Error" })
+	|> (#Some(mistake)) { mistake }
+	 & (#None()) {
+		@if(arrays.length(constructors) < arrays.length(written), syntax.error(usage), union_syntax(constructors))
+	 }
+}
+
+union_syntax = (constructors : Array[(name = String, set = #Syntax)]) -> #Syntax {
+	cases = arrays.map_indexed(constructors, (index : Int, constructor : (name = String, set = #Syntax)) -> Case {
+		case_syntax(constructor, syntax.fresh("fields" <> show(index)))
 	})
 	bindings = arrays.map(cases, (item : Case) -> (#Syntax, #Syntax) { item.binding })
 	variants = arrays.map(cases, (item : Case) -> #Syntax { item.variant })
@@ -1309,14 +1341,14 @@ case_syntax = (constructor : (name = String, set = #Syntax), fields : #Syntax) -
 // The schema of a type, whose keys have the schemas that are given, and otherwise those of their types. 'around' has the
 // types whose schemas are being written, each with the name of a function that returns the schema: data can contain data
 // of its own type.
-type_syntax = (type : #Syntax, around : Array[(#Syntax, #Syntax)], given : #Map[String, #Syntax]) -> #Syntax {
+type_syntax = (type : #Syntax, around : Array[(#Syntax, #Syntax)], overrides : #Map[String, #Syntax]) -> #Syntax {
 	bare = syntax.bare(type)
 	arrays.find(around, (entry : (#Syntax, #Syntax)) -> Bool { entry.0 == bare })
 	|> (#Some((_, make))) { syntax.call(`lazy, arrays.of(make)) }
 	 & (#None()) {
 		make = syntax.fresh("schema_of" <> show(arrays.length(around)))
 		inside = arrays.append(around, arrays.of((bare, make)))
-		written = form_syntax(type, (part : #Syntax) -> #Syntax { type_syntax(part, inside, maps.of()) }, given)
+		written = form_syntax(type, (part : #Syntax) -> #Syntax { type_syntax(part, inside, maps.of()) }, overrides)
 		@if(
 			syntax.mentions(written, make),
 			`{
@@ -1329,18 +1361,19 @@ type_syntax = (type : #Syntax, around : Array[(#Syntax, #Syntax)], given : #Map[
 }
 
 // 'of' writes the schema of a part of the type.
-form_syntax = (type : #Syntax, of : (#Syntax) -> #Syntax, given : #Map[String, #Syntax]) -> #Syntax {
+form_syntax = (type : #Syntax, of : (#Syntax) -> #Syntax, overrides : #Map[String, #Syntax]) -> #Syntax {
 	syntax.form_of(type)
 	|> (syntax.#Keys(positions, labels)) {
-		(items, members) = keyed(type, positions, labels, of, given)
-		one(@if(arrays.is_empty(items), syntax.labeled(members), syntax.set(items)))
+		keyed(type, positions, labels, of, overrides)
+		|> (#Ok((items, members))) { one(@if(arrays.is_empty(items), syntax.labeled(members), syntax.set(items))) }
+		 & (#Error(mistake)) { mistake }
 	}
-	 & (syntax.#Name(name, ..) ? maps.is_empty(given) && name == instant_name) { `instant }
-	 & (syntax.#Name(name, ..) ? maps.is_empty(given) && name == duration_name) { `duration }
-	 & (syntax.#Name(name, ..) ? maps.is_empty(given) && name == decimal_name) { `decimal }
-	 & (syntax.#Name(name, ..) ? strings.starts_with(name, "#") && name != map_name) { one(called(type, of, given)) }
-	 & (_ ? not(maps.is_empty(given))) {
-		panic("@schema.of: '" <> syntax.type_text(type) <> "' has no keys, so none can have a schema of its own.")
+	 & (syntax.#Name(name, ..) ? maps.is_empty(overrides) && name == instant_name) { `instant }
+	 & (syntax.#Name(name, ..) ? maps.is_empty(overrides) && name == duration_name) { `duration }
+	 & (syntax.#Name(name, ..) ? maps.is_empty(overrides) && name == decimal_name) { `decimal }
+	 & (syntax.#Name(name, ..) ? strings.starts_with(name, "#") && name != map_name) { one(called(type, of, overrides)) }
+	 & (_ ? not(maps.is_empty(overrides))) {
+		syntax.error("@schemas.of: '" <> syntax.type_text(type) <> "' has no keys, so none can have a schema of its own.")
 	 }
 	 & (syntax.#Name(name, arguments)) {
 		name
@@ -1370,7 +1403,7 @@ form_syntax = (type : #Syntax, of : (#Syntax) -> #Syntax, given : #Map[String, #
 // The schema of a type that is a part of another one, whose values 'narrow' tells and 'widen' returns as they are.
 part = [A, B](schema : #Schema[A], narrow : (A) -> Option[B], widen : (B) -> A, message : String) -> #Schema[B] {
 	narrowed = (value : A) -> Result[B, String] { narrow(value) |> (#Some(found)) { #Ok(found) } & (#None()) { #Error(message) } }
-	transform_or(schema, narrowed, widen)
+	transform_or_fail(schema, narrowed, widen)
 }
 
 either_syntax = (type : #Syntax, members : Array[#Syntax], of : (#Syntax) -> #Syntax) -> #Syntax {
@@ -1420,35 +1453,36 @@ duration_name = arrays.at(names_of(@members_of_type[time.#Duration]()), 0)
 decimal_name = arrays.at(names_of(@members_of_type[decimals.#Decimal]()), 0)
 
 // The call of the constructor of a nominal type, with a schema for each key.
-called = (type : #Syntax, of : (#Syntax) -> #Syntax, given : #Map[String, #Syntax]) -> #Syntax {
+called = (type : #Syntax, of : (#Syntax) -> #Syntax, overrides : #Map[String, #Syntax]) -> #Syntax {
 	(syntax.form_of(type), options.map(syntax.contents(type), syntax.form_of))
 	|> ((syntax.#Name(name, ..), #Some(syntax.#Keys(positions, labels)))) {
-		(items, members) = keyed(type, positions, labels, of, given)
-		syntax.apply(syntax.var(name), items, members)
+		keyed(type, positions, labels, of, overrides)
+		|> (#Ok((items, members))) { syntax.apply(syntax.var(name), items, members) }
+		 & (#Error(mistake)) { mistake }
 	}
 	 & (_) { no_schema(type) }
 }
 
-// The schemas of the keys of a set type, by position and by label.
+// The schemas of the keys of a set type, by position and by label, or what is wrong.
 keyed = (
 	type      : #Syntax,
 	positions : Array[#Syntax],
 	labels    : Array[(String, #Syntax)],
 	of        : (#Syntax) -> #Syntax,
-	given     : #Map[String, #Syntax],
-) -> (Array[#Syntax], Array[(String, #Syntax)]) {
+	overrides : #Map[String, #Syntax],
+) -> Result[(Array[#Syntax], Array[(String, #Syntax)]), #Syntax] {
 	known = arrays.map(labels, (member : (String, #Syntax)) -> String { member.0 })
-	arrays.find(maps.keys(given), (key : String) -> Bool { not(arrays.contains(known, key)) })
-	|> (#Some(key)) { panic("@schema.of: '" <> syntax.type_text(type) <> "' has no key '" <> key <> "'.") }
+	arrays.find(maps.keys(overrides), (key : String) -> Bool { not(arrays.contains(known, key)) })
+	|> (#Some(key)) { #Error(syntax.error("@schemas.of: '" <> syntax.type_text(type) <> "' has no key '" <> key <> "'.")) }
 	 & (#None() ? arrays.is_empty(positions) || arrays.is_empty(labels)) {
 		schema_for = (member : (String, #Syntax)) -> (String, #Syntax) {
-			(member.0, maps.get(given, member.0) |> (#Some(own)) { own } & (#None()) { of(member.1) })
+			(member.0, maps.get(overrides, member.0) |> (#Some(own)) { own } & (#None()) { of(member.1) })
 		}
-		(arrays.map(positions, of), arrays.map(labels, schema_for))
+		#Ok((arrays.map(positions, of), arrays.map(labels, schema_for)))
 	 }
-	 & (#None()) { no_schema(type) }
+	 & (#None()) { #Error(no_schema(type)) }
 }
 
-no_schema = (type : #Syntax) -> Never {
-	panic("@schema.of: The type '" <> syntax.type_text(type) <> "' has no schema. Give one for the key that has this type, as in '@schema.of[#User](name = schema.string)'.")
+no_schema = (type : #Syntax) -> #Syntax {
+	syntax.error("@schemas.of: The type '" <> syntax.type_text(type) <> "' has no schema. Give one for the key that has this type, as in '@schemas.of[#User](name = schemas.string)'.")
 }

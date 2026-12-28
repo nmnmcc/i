@@ -8,9 +8,9 @@
 	(definition, is_special, unzip) = lisp/syntax,
 	(
 		#Arity,
-		#BadArguments,
-		#BadSyntax,
 		#Closure,
+		#InvalidArguments,
+		#InvalidSyntax,
 		#NotAProcedure,
 		#Null,
 		#Pair,
@@ -47,7 +47,7 @@ evaluate = (expression : Value, env : Env) -> Value {
 	expression
 	|> (#Symbol(name)) { machine.load(locate(name, env)) }
 	 & (#Pair(head, rest)) { combination(head, rest, env) }
-	 & (#Null()) { raise(#BadSyntax("application", expression)) }
+	 & (#Null()) { raise(#InvalidSyntax("application", expression)) }
 	 & (_) { expression }
 }
 
@@ -88,7 +88,7 @@ combination = (head : Value, rest : Value, env : Env) -> Value {
 		machine.save(locate(name, env), evaluate(expression, env))
 		#Void()
 	 }
-	 & ((#Symbol(name), _) ? is_special(name)) { raise(#BadSyntax(name, rest)) }
+	 & ((#Symbol(name), _) ? is_special(name)) { raise(#InvalidSyntax(name, rest)) }
 	 & (_) { apply(evaluate(head, env), evaluate_each(rest, env)) }
 }
 
@@ -107,7 +107,7 @@ cond = (clauses : Value, env : Env) -> Value {
 	 & (#Pair(#Pair(test, forms), others)) {
 		@if(truthy(evaluate(test, env)), body(forms, env), cond(others, env))
 	 }
-	 & (_) { raise(#BadSyntax("cond", clauses)) }
+	 & (_) { raise(#InvalidSyntax("cond", clauses)) }
 }
 
 conjunction = (forms : Value, env : Env, last : Value) -> Value {
@@ -117,7 +117,7 @@ conjunction = (forms : Value, env : Env, last : Value) -> Value {
 		result = evaluate(form, env)
 		@if(truthy(result), conjunction(others, env, result), result)
 	 }
-	 & (_) { raise(#BadSyntax("and", forms)) }
+	 & (_) { raise(#InvalidSyntax("and", forms)) }
 }
 
 disjunction = (forms : Value, env : Env) -> Value {
@@ -127,7 +127,7 @@ disjunction = (forms : Value, env : Env) -> Value {
 		result = evaluate(form, env)
 		@if(truthy(result), result, disjunction(others, env))
 	 }
-	 & (_) { raise(#BadSyntax("or", forms)) }
+	 & (_) { raise(#InvalidSyntax("or", forms)) }
 }
 
 evaluate_each = (forms : Value, env : Env) -> List[Value] {
@@ -146,7 +146,7 @@ apply = (procedure : Value, arguments : List[Value]) -> Value {
 	 & (#Primitive("apply")) {
 		arguments
 		|> (#Cons(function, #Cons(items, #Nil()))) { apply(function, values.to_list(items)) }
-		 & (_) { raise(#BadArguments("apply", arguments)) }
+		 & (_) { raise(#InvalidArguments("apply", arguments)) }
 	 }
 	 & (#Primitive(name)) { builtins.call(name, arguments) }
 	 & (_) { raise(#NotAProcedure(procedure)) }
@@ -191,7 +191,7 @@ sequence = (forms : Value, env : Env) -> Value {
 		_ = statement(form, env)
 		sequence(others, env)
 	 }
-	 & (_) { raise(#BadSyntax("body", forms)) }
+	 & (_) { raise(#InvalidSyntax("body", forms)) }
 }
 
 // A form in a body, where 'declare' has already made the location that a 'define' fills.

@@ -13,7 +13,7 @@
 	fulfil,
 )
 
-orders = jobs.queue("orders", @schema.of[(item = String, count = Int, total = Float, email = String)]())
+orders = jobs.queue("orders", @schemas.of[(item = String, count = Int, total = Float, email = String)]())
 
 fulfil = (order : (item = String, count = Int, total = Float, email = String)) <- (
 	shop    : #Shop,
@@ -23,7 +23,7 @@ fulfil = (order : (item = String, count = Int, total = Float, email = String)) <
 	goods = show(order.count) <> " of " <> order.item
 	steps.run("reserve", () { shop.reserve(goods) })
 	// The number of the job is the same on every attempt, so a repeat of the request is not a second payment.
-	catch(() { steps.keep("charge", schema.string, () { shop.charge("order-" <> show(attempt.job), order.total) }) })
+	catch(() { steps.keep("charge", schemas.string, () { shop.charge("order-" <> show(attempt.job), order.total) }) })
 	|> (#Ok(receipt)) {
 		steps.run("receipt", () { shop.mail(order.email, "thank you, your receipt is " <> receipt) })
 		steps.sleep("a week", time.days(7))

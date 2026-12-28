@@ -19,7 +19,7 @@ Token = #Open | #Close | #Tick | #Word | #Quoted
 
 // Everything in a source text.
 read = (source : String) {
-	parse(tokenize(lists.of_array(strings.chars(source)), #Nil()), #Nil())
+	parse(tokenize(lists.from_array(strings.chars(source)), #Nil()), #Nil())
 }
 
 // Splits characters into tokens. 'found' holds the tokens so far, the last one first.

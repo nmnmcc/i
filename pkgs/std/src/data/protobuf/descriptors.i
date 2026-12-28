@@ -10,7 +10,7 @@
 	(#Contents, #Definitions, #Dictionary, #Enum, #Field, #Message, #Reference, #Service, Scalar, can_pack, contents_of, file_of, has_alias, local_name, package_of, pascal_case) = std/data/protobuf/definitions,
 	std/data/protobuf/documents,
 	(#Format, format_of) = std/data/protobuf/formats,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch) = std/failures,
 	(#None, #Some, Option) = std/options,
@@ -73,60 +73,60 @@
 	server_streaming = Bool,
 )
 
-name = schema.default(schema.string, "")
+name = schemas.default(schemas.string, "")
 
-flag = schema.default(schema.bool, #False())
+flag = schemas.default(schemas.bool, #False())
 
-choices = @schema.of(#Choices(
+choices = @schemas.of(#Choices(
 	name    = name,
-	value   = schema.array(@schema.of((name = name, number = schema.default(schema.int, 0)))),
-	options = schema.optional(@schema.of((allow_alias = flag))),
+	value   = schemas.array(@schemas.of((name = name, number = schemas.default(schemas.int, 0)))),
+	options = schemas.optional(@schemas.of((allow_alias = flag))),
 ))
 
-part = @schema.of(#Part(
+part = @schemas.of(#Part(
 	name            = name,
-	number          = schema.int,
-	label           = schema.default(schema.int, 1),
-	type            = schema.default(schema.int, 0),
-	type_name       = schema.optional(schema.string),
-	oneof_index     = schema.optional(schema.int),
+	number          = schemas.int,
+	label           = schemas.default(schemas.int, 1),
+	type            = schemas.default(schemas.int, 0),
+	type_name       = schemas.optional(schemas.string),
+	oneof_index     = schemas.optional(schemas.int),
 	json_name       = name,
-	options         = schema.optional(@schema.of((packed = schema.optional(schema.bool)))),
-	proto3_optional = schema.optional(schema.bool),
+	options         = schemas.optional(@schemas.of((packed = schemas.optional(schemas.bool)))),
+	proto3_optional = schemas.optional(schemas.bool),
 ))
 
-message_type = () -> schema.#Schema[#Type] {
-	@schema.of(#Type(
+message_type = () -> schemas.#Schema[#Type] {
+	@schemas.of(#Type(
 		name        = name,
-		field       = schema.array(part),
-		nested_type = schema.array(schema.lazy(message_type)),
-		enum_type   = schema.array(choices),
-		options     = schema.optional(@schema.of((map_entry = flag))),
-		oneof_decl  = schema.array(@schema.of((name = name))),
+		field       = schemas.array(part),
+		nested_type = schemas.array(schemas.lazy(message_type)),
+		enum_type   = schemas.array(choices),
+		options     = schemas.optional(@schemas.of((map_entry = flag))),
+		oneof_decl  = schemas.array(@schemas.of((name = name))),
 	))
 }
 
-procedure = @schema.of(#Procedure(
+procedure = @schemas.of(#Procedure(
 	name             = name,
 	input_type       = name,
 	output_type      = name,
-	options          = schema.optional(@schema.of((idempotency_level = schema.default(schema.int, 0)))),
+	options          = schemas.optional(@schemas.of((idempotency_level = schemas.default(schemas.int, 0)))),
 	client_streaming = flag,
 	server_streaming = flag,
 ))
 
-file = @schema.of(#File(
+file = @schemas.of(#File(
 	name         = name,
 	package      = name,
-	dependency   = schema.array(schema.string),
-	message_type = schema.array(message_type()),
-	enum_type    = schema.array(choices),
-	service      = schema.array(@schema.of(#Procedures(name = name, method = schema.array(procedure)))),
-	syntax       = schema.default(schema.string, "proto2"),
+	dependency   = schemas.array(schemas.string),
+	message_type = schemas.array(message_type()),
+	enum_type    = schemas.array(choices),
+	service      = schemas.array(@schemas.of(#Procedures(name = name, method = schemas.array(procedure)))),
+	syntax       = schemas.default(schemas.string, "proto2"),
 ))
 
 // Several files, as 'google.protobuf.FileDescriptorSet' has them.
-files = @schema.of((file = schema.array(file)))
+files = @schemas.of((file = schemas.array(file)))
 
 // The part of 'google/protobuf/descriptor.proto' that says what a program needs to know to call another.
 own = strings.join(arrays.of(
@@ -184,7 +184,7 @@ own = strings.join(arrays.of(
 ), "\n")
 
 // The format of a file, or of several.
-file_format = [A](described : schema.#Schema[A], message : String) -> #Format {
+file_format = [A](described : schemas.#Schema[A], message : String) -> #Format {
 	parsed = catch(() { documents.parse(arrays.of(own)) })
 		|> (#Ok(known)) { known }
 		 & (#Error(e)) { panic("protobuf: the definition of definitions is wrong: " <> e.message) }

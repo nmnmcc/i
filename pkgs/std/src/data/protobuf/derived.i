@@ -3,7 +3,7 @@
 
 // The messages of Protocol Buffers that follow from schemas. A field has the number of its place in the data, from 1.
 //
-// A nominal type and data that 'schema.named' names are messages of the package. Other data is defined within the message
+// A nominal type and data that 'schemas.named' names are messages of the package. Other data is defined within the message
 // that has it, with the name of its place: the member 'size' of a 'Book' is a 'Book.Size'. What a field cannot hold by
 // itself, such as an array of arrays, is a message with the only field 'value'.
 
@@ -16,7 +16,7 @@
 	(Json) = std/data/json,
 	(#Definitions, #Dictionary, #Enum, #Field, #Message, #Reference, Label, Scalar, Type, nothing, pascal_case, snake_case) = std/data/protobuf/definitions,
 	std/data/regex,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#None, #Some, Option) = std/options,
 )
@@ -39,7 +39,7 @@ Place = (name = String, owner = String)
 // The definitions that 'body' asks for, all in one package.
 making = [A, N](package : String, body : (#Making) <- (..N) -> A) -> (#Definitions, A) {
 	start : Known = (
-		definitions = #Definitions(..nothing, packages = sets.of_array(arrays.of("google.protobuf", package))),
+		definitions = #Definitions(..nothing, packages = sets.from_array(arrays.of("google.protobuf", package))),
 		owners      = maps.empty(),
 		count       = 0,
 	)
@@ -52,7 +52,7 @@ making = [A, N](package : String, body : (#Making) <- (..N) -> A) -> (#Definitio
 within = (owner : String, name : String) -> String { @if(owner == "", name, owner <> "." <> name) }
 
 // The name of the message that holds data of this shape, which is at this place.
-message_of = (making : #Making, shape : data.Shape, name : String) -> String {
+message_of = (making : #Making, shape : schemas.Shape, name : String) -> String {
 	place = (name = within(making.package, name), owner = name)
 	@if(is_message(shape), value_of(making, shape, place).1, #None())
 	|> (#Reference(name)) { name }
@@ -60,17 +60,17 @@ message_of = (making : #Making, shape : data.Shape, name : String) -> String {
 }
 
 // Whether data has a message of its own.
-is_message = (shape : data.Shape) -> Bool {
-	seen(shape) |> (_ : data.#Object | data.#Tuple) { #True() } & (data.#Union(cases)) { not(all_empty(cases)) } & (_) { #False() }
+is_message = (shape : schemas.Shape) -> Bool {
+	seen(shape) |> (_ : schemas.#Object | schemas.#Tuple) { #True() } & (schemas.#Union(cases)) { not(all_empty(cases)) } & (_) { #False() }
 }
 
 // The shape without its names, its constraints, and what makes it later.
-seen = (shape : data.Shape) -> data.Shape {
-	data.plain(shape) |> (data.#Lazy(later)) { seen(later()) } & (found) { found }
+seen = (shape : schemas.Shape) -> schemas.Shape {
+	schemas.plain(shape) |> (schemas.#Lazy(later)) { seen(later()) } & (found) { found }
 }
 
-all_empty = (cases : Array[(String, data.Shape)]) -> Bool {
-	arrays.forall(cases, (case : (String, data.Shape)) -> Bool { data.is_nothing(case.1) })
+all_empty = (cases : Array[(String, schemas.Shape)]) -> Bool {
+	arrays.all(cases, (case : (String, schemas.Shape)) -> Bool { schemas.is_nothing(case.1) })
 }
 
 // Defines something with this name unless it is known, and returns the name. Data of two origins can share a name if it
@@ -96,7 +96,7 @@ define = [A](
 	 & (#Some(owner) ? owner == place.owner) { () }
 	 & (_) {
 		is_known = maps.get(known(state.definitions), place.name) |> (#Some(found)) { is_equal(found, make(0)) } & (#None()) { #False() }
-		@if(is_known, (), panic("protobuf: two types have the name '" <> place.name <> "'. Give one of them another name with 'schema.named'."))
+		@if(is_known, (), panic("protobuf: two types have the name '" <> place.name <> "'. Give one of them another name with 'schemas.named'."))
 	 }
 	#Reference(place.name)
 }
@@ -117,7 +117,7 @@ define_message = (making : #Making, place : Place, comment : String, fields : ()
 			#Message(name = place.name, comment = comment, order = order, fields = made)
 		},
 		(known : #Definitions, made : #Message) -> #Definitions { #Definitions(..known, messages = maps.insert(known.messages, place.name, made)) },
-		(a : #Message, b : #Message) -> Bool { a.fields == b.fields },
+		(first : #Message, second : #Message) -> Bool { first.fields == second.fields },
 	)
 }
 
@@ -137,21 +137,21 @@ define_enum = (making : #Making, place : Place, comment : String, names : Array[
 			#Enum(name = place.name, comment = comment, order = order, values = arrays.map_indexed(values, (index : Int, name : String) -> (String, Int) { (name, index) }))
 		},
 		(known : #Definitions, made : #Enum) -> #Definitions { #Definitions(..known, enums = maps.insert(known.enums, place.name, made)) },
-		(a : #Enum, b : #Enum) -> Bool { a.values == b.values },
+		(first : #Enum, second : #Enum) -> Bool { first.values == second.values },
 	)
 }
 
 // The text that describes this use of data.
-comment_of = (shape : data.Shape) -> String {
+comment_of = (shape : schemas.Shape) -> String {
 	shape
-	|> (data.#Noted(_, data.#Description(text))) { text }
-	 & (data.#Noted(inner, _)) { comment_of(inner) }
-	 & (data.#Nullable(inner)) { comment_of(inner) }
+	|> (schemas.#Noted(_, schemas.#Description(text))) { text }
+	 & (schemas.#Noted(inner, _)) { comment_of(inner) }
+	 & (schemas.#Nullable(inner)) { comment_of(inner) }
 	 & (_) { "" }
 }
 
 // A field for data of this shape, which is a member of the message at 'owner'.
-field_of = (making : #Making, owner : Place, member : String, number : Int, shape : data.Shape, choice : String) -> #Field {
+field_of = (making : #Making, owner : Place, member : String, number : Int, shape : schemas.Shape, choice : String) -> #Field {
 	place = (name = owner.name <> "." <> pascal_case(member), owner = owner.owner <> "." <> member)
 	(label, type) = value_of(making, shape, place)
 	(own_label, own_type) = @if(choice != "" || has_presence(shape), optional(making, label, type, shape, place), (label, type))
@@ -171,98 +171,98 @@ is_number = (type : Type) -> Bool {
 }
 
 // Whether the data differs when a member is left out from when it has the value that Protocol Buffers takes then.
-has_presence = (shape : data.Shape) -> Bool {
-	data.omissible(shape) && not(arrays.exists(defaults_of(shape), (value : Json) -> Bool { value == arrays.of[Json]() }))
+has_presence = (shape : schemas.Shape) -> Bool {
+	schemas.omissible(shape) && not(arrays.exists(defaults_of(shape), (value : Json) -> Bool { value == arrays.of[Json]() }))
 }
 
-defaults_of = (shape : data.Shape) -> Array[Json] {
+defaults_of = (shape : schemas.Shape) -> Array[Json] {
 	shape
-	|> (data.#Noted(inner, note)) { arrays.append(note |> (data.#Default(value)) { arrays.of(value) } & (_) { arrays.of() }, defaults_of(inner)) }
-	 & (data.#Named(_, _, inner)) { defaults_of(inner) }
+	|> (schemas.#Noted(inner, note)) { arrays.append(note |> (schemas.#Default(value)) { arrays.of(value) } & (_) { arrays.of() }, defaults_of(inner)) }
+	 & (schemas.#Named(_, _, inner)) { defaults_of(inner) }
 	 & (_) { arrays.of() }
 }
 
 // A field of the type that can say that it is not there. Several values cannot, so a message holds them.
-optional = (making : #Making, label : Label, type : Type, shape : data.Shape, place : Place) -> (Label, Type) {
+optional = (making : #Making, label : Label, type : Type, shape : schemas.Shape, place : Place) -> (Label, Type) {
 	@if(label == "repeated", ("optional", #Reference(wrapper(making, required(shape), place))), ("optional", type))
 }
 
 // The shape without what allows null.
-required = (shape : data.Shape) -> data.Shape {
+required = (shape : schemas.Shape) -> schemas.Shape {
 	shape
-	|> (data.#Nullable(inner)) { required(inner) }
-	 & (data.#Noted(inner, data.#Default(_))) { required(inner) }
-	 & (data.#Noted(inner, note)) { data.#Noted(required(inner), note) }
+	|> (schemas.#Nullable(inner)) { required(inner) }
+	 & (schemas.#Noted(inner, schemas.#Default(_))) { required(inner) }
+	 & (schemas.#Noted(inner, note)) { schemas.#Noted(required(inner), note) }
 	 & (other) { other }
 }
 
 // The message that holds data in its only field.
-wrapper = (making : #Making, shape : data.Shape, place : Place) -> String {
+wrapper = (making : #Making, shape : schemas.Shape, place : Place) -> String {
 	define_message(making, place, "", () -> Array[#Field] { arrays.of(field_of(making, place, "value", 1, shape, "")) })
 	|> (#Reference(name)) { name }
 	 & (_) { place.name }
 }
 
 // The type of a value among others, which cannot be several values itself, and has to be there.
-element_of = (making : #Making, shape : data.Shape, place : Place) -> Scalar | #Reference {
-	is_plain = seen(shape) |> (_ : data.#Nullable | data.#Sequence | data.#Dictionary) { #False() } & (_) { #True() }
+element_of = (making : #Making, shape : schemas.Shape, place : Place) -> Scalar | #Reference {
+	is_plain = seen(shape) |> (_ : schemas.#Nullable | schemas.#Sequence | schemas.#Dictionary) { #False() } & (_) { #True() }
 	@if(is_plain, value_of(making, shape, place).1, #Reference(wrapper(making, shape, place)))
 	|> (_ : #Dictionary) { panic("protobuf: a value is several.") }
 	 & (type : Scalar | #Reference) { type }
 }
 
-value_of = (making : #Making, shape : data.Shape, place : Place, comment : String = "") -> (Label, Type) {
+value_of = (making : #Making, shape : schemas.Shape, place : Place, comment : String = "") -> (Label, Type) {
 	shape
-	|> (data.#Named(name, owner, inner)) {
+	|> (schemas.#Named(name, owner, inner)) {
 		value_of(making, inner, (name = within(making.package, pascal_case(name)), owner = owner), comment_of(inner))
 	}
-	 & (data.#Noted(data.#Text(), data.#Format("byte"))) { ("plain", "bytes") }
-	 & (data.#Noted(data.#Text(), data.#Format("date-time"))) { ("plain", timestamp(making)) }
-	 & (data.#Noted(inner, _)) { @if(data.is_small(shape), ("plain", "int32"), value_of(making, inner, place, comment)) }
-	 & (data.#Lazy(later)) { value_of(making, later(), place, comment) }
-	 & (data.#Nullable(inner)) {
+	 & (schemas.#Noted(schemas.#Text(), schemas.#Format("byte"))) { ("plain", "bytes") }
+	 & (schemas.#Noted(schemas.#Text(), schemas.#Format("date-time"))) { ("plain", timestamp(making)) }
+	 & (schemas.#Noted(inner, _)) { @if(schemas.is_small(shape), ("plain", "int32"), value_of(making, inner, place, comment)) }
+	 & (schemas.#Lazy(later)) { value_of(making, later(), place, comment) }
+	 & (schemas.#Nullable(inner)) {
 		(label, type) = value_of(making, inner, place, comment)
 		optional(making, label, type, inner, place)
 	 }
-	 & (data.#Sequence(element)) { ("repeated", element_of(making, element, place)) }
-	 & (data.#Dictionary(element)) { ("repeated", #Dictionary(key = "string", value = element_of(making, element, place))) }
-	 & (data.#Object(members)) {
+	 & (schemas.#Sequence(element)) { ("repeated", element_of(making, element, place)) }
+	 & (schemas.#Dictionary(element)) { ("repeated", #Dictionary(key = "string", value = element_of(making, element, place))) }
+	 & (schemas.#Object(members)) {
 		("plain", define_message(making, place, comment, () -> Array[#Field] {
-			arrays.map_indexed(members, (index : Int, (member : String, shape : data.Shape)) -> #Field {
+			arrays.map_indexed(members, (index : Int, (member : String, shape : schemas.Shape)) -> #Field {
 				field_of(making, place, member, index + 1, shape, "")
 			})
 		}))
 	 }
-	 & (data.#Tuple(items)) {
+	 & (schemas.#Tuple(items)) {
 		("plain", define_message(making, place, comment, () -> Array[#Field] {
-			arrays.map_indexed(items, (index : Int, shape : data.Shape) -> #Field {
+			arrays.map_indexed(items, (index : Int, shape : schemas.Shape) -> #Field {
 				field_of(making, place, "item_" <> show(index + 1), index + 1, shape, "")
 			})
 		}))
 	 }
-	 & (data.#Union(cases)) {
-		names = arrays.map(cases, (case : (String, data.Shape)) -> String { case.0 })
+	 & (schemas.#Union(cases)) {
+		names = arrays.map(cases, (case : (String, schemas.Shape)) -> String { case.0 })
 		// The name of the choice is one that no field has.
 		choice = free("kind", arrays.map(names, snake_case))
 		("plain", @if(all_empty(cases), define_enum(making, place, comment, names), define_message(making, place, comment, () -> Array[#Field] {
-			arrays.map_indexed(cases, (index : Int, (case : String, shape : data.Shape)) -> #Field {
+			arrays.map_indexed(cases, (index : Int, (case : String, shape : schemas.Shape)) -> #Field {
 				field_of(making, place, case, index + 1, shape, choice)
 			})
 		})))
 	 }
-	 & (data.#Choice(values)) {
+	 & (schemas.#Choice(values)) {
 		texts = arrays.choose(values, (value : Json) -> Option[String] { value |> (text : String) { #Some(text) } & (_) { #None() } })
 		are_names = arrays.length(texts) == arrays.length(values)
-			&& arrays.forall(texts, (text : String) -> Bool { regex.is_match(text, "^[A-Za-z][0-9A-Za-z_-]*$") })
+			&& arrays.all(texts, (text : String) -> Bool { regex.is_match(text, "^[A-Za-z][0-9A-Za-z_-]*$") })
 			&& arrays.length(arrays.distinct(arrays.map(texts, snake_case))) == arrays.length(texts)
-		whole = arrays.forall(values, (value : Json) -> Bool { value |> (_ : Int) { #True() } & (_) { #False() } })
+		whole = arrays.all(values, (value : Json) -> Bool { value |> (_ : Int) { #True() } & (_) { #False() } })
 		("plain", @if(are_names, define_enum(making, place, comment, texts), @if(whole, "int64", "string")))
 	 }
-	 & (data.#Boolean()) { ("plain", "bool") }
-	 & (data.#Integer()) { ("plain", "int64") }
-	 & (data.#Number()) { ("plain", "double") }
-	 & (data.#Text()) { ("plain", "string") }
-	 & (data.#Anything()) { ("plain", "string") }
+	 & (schemas.#Boolean()) { ("plain", "bool") }
+	 & (schemas.#Integer()) { ("plain", "int64") }
+	 & (schemas.#Number()) { ("plain", "double") }
+	 & (schemas.#Text()) { ("plain", "string") }
+	 & (schemas.#Anything()) { ("plain", "string") }
 }
 
 free = (name : String, taken : Array[String]) -> String { @if(arrays.contains(taken, name), free(name <> "_", taken), name) }

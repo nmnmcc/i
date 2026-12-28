@@ -44,7 +44,7 @@ read = (message : Message) -> Option[Json] {
 }
 
 member = (message : Option[Json], name : String) -> String {
-	options.bind(message, (found : Json) { json.get(found, name) }) |> (#Some(text : String)) { text } & (_) { "" }
+	options.flat_map(message, (found : Json) { json.get(found, name) }) |> (#Some(text : String)) { text } & (_) { "" }
 }
 
 // A message, whose 'payload' is JSON already.
@@ -89,7 +89,7 @@ greet = (socket : #Socket) -> Option[Array[(String, String)]] {
 		member(found, "type")
 		|> ("connection_init") {
 			socket.send(written("connection_ack"))
-			#Some(said_in(options.bind(found, (found : Json) { json.get(found, "payload") })))
+			#Some(said_in(options.flat_map(found, (found : Json) { json.get(found, "payload") })))
 		}
 		 & ("ping") {
 			socket.send(written("pong"))
@@ -136,8 +136,7 @@ answer_all = [N](server : #Server[(..N)], socket : #Socket, read_request : (Json
 				socket.send(said.message)
 			}, ())
 		}
-		work = bound((given : (String, Int, #Request)) {
-			(id, number, request) = given
+		work = bound(((id : String, number : Int, request : #Request)) {
 			// It begins once it is known to run, because one change of the state waits for another.
 			_ = change((now : Running) -> Running { now })
 			say = (message : String, last : Bool) { outgoing.offer((id = id, request = number, message = message, last = last)) }
@@ -150,14 +149,14 @@ answer_all = [N](server : #Server[(..N)], socket : #Socket, read_request : (Json
 		})
 		scopes.run(() {
 			_ = tasks.start(() { queues.each(outgoing, deliver) })
-			begin = bound((given : (String, Int, #Request)) -> () -> () { tasks.start(() { work(given) }).cancel })
+			begin = bound((operation : (String, Int, #Request)) -> () -> () { tasks.start(() { work(operation) }).cancel })
 			next = (number : Int) -> () {
 				socket.receive()
 				|> (#None()) { () }
 				 & (#Some(message)) {
 					found = read(message)
 					id = member(found, "id")
-					asked = options.bind(options.bind(found, (found : Json) { json.get(found, "payload") }), read_request)
+					asked = options.flat_map(options.flat_map(found, (found : Json) { json.get(found, "payload") }), read_request)
 					(member(found, "type"), asked)
 					|> (("subscribe", #Some(request)) ? id != "") {
 						@if(
@@ -222,7 +221,7 @@ connect = [A, N](
 		}
 		// What arrives, without what only keeps the connection open.
 		receive = () -> Option[Json] {
-			options.bind(socket.receive(), read)
+			options.flat_map(socket.receive(), read)
 			|> (#Some(message) ? member(#Some(message), "type") == "ping") {
 				socket.send(written("pong"))
 				receive()
@@ -244,7 +243,7 @@ connect = [A, N](
 					arrays.each(maps.values(after.waiting), (arrived : #Queue[Json]) { arrived.close() })
 				 }
 			}
-			ask = (about : #About, input : Json, take : (Json) -> ()) {
+			ask = (about : #About, input : Json, action : (Json) -> ()) {
 				asked = question(about, input, operations, levels)
 				arrived = queues.unbounded[Json]()
 				after = change((now : Asking) -> Asking {
@@ -263,12 +262,12 @@ connect = [A, N](
 							payload = json.get(message, "payload") |> options.default_value(message)
 							member(#Some(message), "type")
 							|> ("next") {
-								take_answer(asked, about, payload, 200, take)
+								take_answer(asked, about, payload, 200, action)
 								follow()
 							}
 							 & ("error") {
 								end(#True())
-								take_answer(asked, about, json.object(errors = payload), 422, take)
+								take_answer(asked, about, json.object(errors = payload), 422, action)
 							 }
 							 & (_) { end(#True()) }
 						 }

@@ -30,7 +30,7 @@ allocate = (value : Value) <- (memory : #State[Memory]) {
 }
 
 load = (location : Int) <- (memory : #State[Memory]) {
-	maps.get(memory.get().heap, location) |> options.get
+	maps.get(memory.get().heap, location) |> options.or_panic
 }
 
 save = (location : Int, value : Value) <- (memory : #State[Memory]) {

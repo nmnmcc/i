@@ -45,7 +45,7 @@
 #Package = (name = String, requirements = Array[(String, manifests.#Git)], hash = String)
 
 // A commit whose files are no package that a build can use, and why. Another commit of the repository can be one.
-#Unusable = (reason = String)
+#Unusable = (message = String)
 
 #Repositories = (
 	// The releases of the package in a directory of a repository, by the tags of its versions, with their commits.
@@ -232,7 +232,7 @@ fetch = (cache : String, url : String, directory : String, commit : String, expe
 		root = @if(directory == "", repository, repository <> "/" <> directory)
 		found = contents_of(root, package_paths(listing, directory), at) <- (disk)
 		found
-		|> (#Unusable(reason = reason)) { #Unusable(reason = reason) }
+		|> (#Unusable(message = message)) { #Unusable(message = message) }
 		 & (contents : Array[(String, Bytes)]) {
 			hash = hash_of(contents)
 			expected
@@ -242,7 +242,7 @@ fetch = (cache : String, url : String, directory : String, commit : String, expe
 			 & (#None()) { () }
 			described_by = manifest_of(root <> "/i.toml", at <> ": i.toml") <- (disk)
 			described_by
-			|> (#Unusable(reason = reason)) { #Unusable(reason = reason) }
+			|> (#Unusable(message = message)) { #Unusable(message = message) }
 			 & (manifest : manifests.#Manifest) {
 				final = directory_in_cache(cache, manifest.name, hash)
 				disk.exists(final <> "/i.toml")
@@ -258,22 +258,22 @@ fetch = (cache : String, url : String, directory : String, commit : String, expe
 contents_of = (root : String, listed : Array[String], at : String) <- (disk : #Files, _ : #Fail[#Refused]) -> Array[(String, Bytes)] | #Unusable {
 	@if(arrays.contains(listed, "i.toml"), {
 		portable(listed)
-		|> (#Some(problem)) { #Unusable(reason = at <> ": " <> problem) }
+		|> (#Some(problem)) { #Unusable(message = at <> ": " <> problem) }
 		 & (#None()) {
 			contents = arrays.map(listed, (path : String) -> (String, Bytes) {
 				(path, refusals.of_files(() { disk.read_bytes(root <> "/" <> path) }))
 			})
 			size = arrays.fold(contents, 0, (total : Int, file : (String, Bytes)) -> Int { total + binary.length(file.1) })
-			@if(size <= 500 * 1024 * 1024, contents, #Unusable(reason = at <> " is larger than 500 MiB."))
+			@if(size <= 500 * 1024 * 1024, contents, #Unusable(message = at <> " is larger than 500 MiB."))
 		 }
-	}, #Unusable(reason = at <> " has no i.toml."))
+	}, #Unusable(message = at <> " has no i.toml."))
 }
 
 manifest_of = (file : String, named : String) <- (disk : #Files, _ : #Fail[#Refused]) -> manifests.#Manifest | #Unusable {
 	text = refusals.of_files(() { disk.read(file) })
 	catch(() { manifests.manifest(text, named) })
 	|> (#Ok(manifest)) { manifest }
-	 & (#Error(#Refused(message = message))) { #Unusable(reason = message) }
+	 & (#Error(#Refused(message = message))) { #Unusable(message = message) }
 }
 
 // Writes the files of a package into a directory of its own beside 'final', which takes that name when they are all
@@ -308,11 +308,11 @@ install = (cache : String, final : String, contents : Array[(String, Bytes)]) <-
 described = (directory : String, hash : String) <- (disk : #Files, _ : #Fail[#Refused]) -> #Package | #Unusable {
 	read = manifest_of(directory <> "/i.toml", directory <> "/i.toml") <- (disk)
 	read
-	|> (#Unusable(reason = reason)) { #Unusable(reason = reason) }
+	|> (#Unusable(message = message)) { #Unusable(message = message) }
 	 & (root : manifests.#Manifest) {
 		catch(() { requirements_of(directory, "", root, arrays.of()) <- (disk) })
 		|> (#Ok((requirements, _))) { #Package(name = root.name, requirements = requirements, hash = hash) }
-		 & (#Error(#Refused(message = message))) { #Unusable(reason = message) }
+		 & (#Error(#Refused(message = message))) { #Unusable(message = message) }
 	 }
 }
 
@@ -420,8 +420,8 @@ portable_name = (segment : String) -> Bool {
 	segment != "" && segment != "." && segment != ".." && lower != ".git"
 		&& not(arrays.contains(reserved, stem))
 		&& not(strings.ends_with(segment, ".")) && not(strings.ends_with(segment, " "))
-		&& arrays.forall(strings.chars("<>:\"\\|?*"), (character : String) -> Bool { not(strings.contains(segment, character)) })
-		&& arrays.forall(strings.codes(segment), (code : Int) -> Bool { code >= 32 })
+		&& arrays.all(strings.chars("<>:\"\\|?*"), (character : String) -> Bool { not(strings.contains(segment, character)) })
+		&& arrays.all(strings.codes(segment), (code : Int) -> Bool { code >= 32 })
 }
 
 // The hash of the files of a package, as the modules of Go have it: the SHA-256 of the lines 'hash  path' of the files,
@@ -440,7 +440,7 @@ directory_in_cache = (cache : String, name : String, hash : String) -> String {
 }
 
 // Whether two addresses name one repository: '.git' and a '/' at the end make no difference.
-same_repository = (left : String, right : String) -> Bool { bare(left) == bare(right) }
+same_repository = (first : String, second : String) -> Bool { bare(first) == bare(second) }
 
 bare = (url : String) -> String {
 	trimmed = @if(strings.ends_with(url, "/"), strings.take(url, strings.length(url) - 1), url)

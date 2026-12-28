@@ -78,8 +78,8 @@ let ``Every value of 'Data' is shown as source that means the same`` () =
         [ for i in 1 .. 400 do
               let value = I.Runtime.Runtime.Show(data random 3)
               match i % 4 with
-              | 0 -> yield $"maps.of_array(arrays.of(({i}, {value})))"
-              | 1 -> yield $"(sets.of_array(arrays.of({value})), {i})"
+              | 0 -> yield $"maps.from_array(arrays.of(({i}, {value})))"
+              | 1 -> yield $"(sets.from_array(arrays.of({value})), {i})"
               | _ -> yield value ]
     // Short functions, because .NET takes seconds to compile a method that waits in hundreds of places.
     let parts = [ for part in List.chunkBySize 10 shown -> String.Join(", ", [ for source in part -> $"show({source})" ]) ]

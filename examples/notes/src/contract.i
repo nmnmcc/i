@@ -21,26 +21,26 @@
 
 #NoSuchNote = (id = Int)
 
-note = @schema.of[#Note](title = schema.string |> schema.min_length(1))
+note = @schemas.of[#Note](title = schemas.string |> schemas.min_length(1))
 
-draft = @schema.of((title = schema.string |> schema.min_length(1), text = schema.default(schema.string, "")))
+draft = @schemas.of((title = schemas.string |> schemas.min_length(1), text = schemas.default(schemas.string, "")))
 
-missing = rpc.errors(@schema.of[#NoSuchNote](), status = 404)
+missing = rpc.errors(@schemas.of[#NoSuchNote](), status = 404)
 
 add_note = rpc.mutation("add_note", draft, note, summary = "Writes a note")
 
-find_note = rpc.query("find_note", @schema.of[(id = Int)](), note, missing, summary = "One note")
+find_note = rpc.query("find_note", @schemas.of[(id = Int)](), note, missing, summary = "One note")
 
 search_notes = rpc.query(
 	"search_notes",
-	@schema.of((words = schema.default(schema.string, ""))),
-	schema.array(note),
+	@schemas.of((words = schemas.default(schemas.string, ""))),
+	schemas.array(note),
 	summary = "The notes that contain all of the words",
 )
 
 follow_notes = rpc.subscription(
 	"follow_notes",
-	schema.nothing,
+	schemas.nothing,
 	note,
 	summary = "The notes that there are, and then each new one",
 )

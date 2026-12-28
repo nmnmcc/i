@@ -4,7 +4,7 @@
 (
 	std/collections/arrays,
 	(if) = std/core,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#None, #Some) = std/options,
 	std/system/config,
@@ -19,13 +19,13 @@
 	one_setting_is_read_too,
 )
 
-settings = @schema.of((
-	port     = schema.default(schema.int, 8080),
-	hosts    = schema.array(schema.string),
-	debug    = schema.optional(schema.bool),
-	mode     = schema.one_of("fast", "safe"),
-	database = @schema.of((url = schema.string, pool = schema.int |> schema.minimum(1))),
-	limits   = schema.optional(@schema.of((rate = schema.float))),
+settings = @schemas.of((
+	port     = schemas.default(schemas.int, 8080),
+	hosts    = schemas.array(schemas.string),
+	debug    = schemas.optional(schemas.bool),
+	mode     = schemas.one_of("fast", "safe"),
+	database = @schemas.of((url = schemas.string, pool = schemas.int |> schemas.minimum(1))),
+	limits   = schemas.optional(@schemas.of((rate = schemas.float))),
 ))
 
 given = arrays.of(
@@ -59,9 +59,9 @@ everything_that_is_wrong_is_reported = () {
 		("DATABASE_POOL", "0"),
 		("LIMITS_RATE", "x"),
 	)
-	schema.#Invalid(issues) = testing.raises(() { process.fixed(arrays.of(), wrong, () { config.load(settings) }) })
+	schemas.#Invalid(issues) = testing.raises(() { process.fixed(arrays.of(), wrong, () { config.load(settings) }) })
 	testing.equal(
-		strings.lines(schema.report(issues)),
+		strings.lines(schemas.report(issues)),
 		arrays.of(
 			"PORT: Expected an integer, but found a string.",
 			"HOSTS: This variable is required.",
@@ -79,10 +79,10 @@ the_variables_of_the_process_are_read = () {
 
 one_setting_is_read_too = () {
 	variable = (name : String) { @if(name == "PORT", #Some("80"), #None()) }
-	testing.equal(config.from(schema.int, variable, prefix = "PORT"), 80)
-	testing.equal(config.from(schema.optional(schema.int), variable, prefix = "HOST"), #None())
+	testing.equal(config.from(schemas.int, variable, prefix = "PORT"), 80)
+	testing.equal(config.from(schemas.optional(schemas.int), variable, prefix = "HOST"), #None())
 	testing.equal(
-		testing.raises(() { config.from(schema.int, variable, prefix = "HOST") }),
-		schema.#Invalid(issues = arrays.of(schema.#Issue(path = "HOST", message = "This variable is required."))),
+		testing.raises(() { config.from(schemas.int, variable, prefix = "HOST") }),
+		schemas.#Invalid(issues = arrays.of(schemas.#Issue(path = "HOST", message = "This variable is required."))),
 	)
 }

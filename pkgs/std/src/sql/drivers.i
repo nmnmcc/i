@@ -21,10 +21,10 @@
 	std/concurrency/tasks,
 	(if, show) = std/core,
 	std/data/bytes,
-	std/data/decimal,
+	std/data/decimals,
 	std/data/encoding,
 	std/data/json,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	std/http/sessions/database,
@@ -44,19 +44,19 @@
 	verify,
 )
 
-name = schema.string |> schema.max_length(80)
+name = schemas.string |> schemas.max_length(80)
 
 books = @orm.table(
 	"driver_book",
 	(
 		title = name,
-		year  = schema.int,
-		read  = schema.bool,
-		note  = schema.optional(schema.string),
-		tags  = schema.array(schema.string),
-		cover = schema.optional(schema.bytes),
-		price = schema.default(schema.float, 1.5),
-		state = schema.one_of("new", "used"),
+		year  = schemas.int,
+		read  = schemas.bool,
+		note  = schemas.optional(schemas.string),
+		tags  = schemas.array(schemas.string),
+		cover = schemas.optional(schemas.bytes),
+		price = schemas.default(schemas.float, 1.5),
+		state = schemas.one_of("new", "used"),
 	),
 	key = "id",
 )
@@ -65,9 +65,9 @@ authors = @orm.table("driver_author", (name = name), key = "id")
 
 numbered = @orm.table("driver_number", (name = name), key = "id")
 
-wrote = @orm.table("driver_wrote", (author = schema.int, book = schema.int))
+wrote = @orm.table("driver_wrote", (author = schemas.int, book = schemas.int))
 
-people = @orm.table("driver_person", (name = name, boss = schema.optional(schema.int)), key = "id")
+people = @orm.table("driver_person", (name = name, boss = schemas.optional(schemas.int)), key = "id")
 
 // Runs a function when none of the tables is there.
 clean = [A, N](body : () <- (..N) -> A) <- (db : sql.#Sql) -> A {
@@ -113,7 +113,7 @@ with_points = [A, N](body : () <- (..N) -> A) <- (db : sql.#Sql) -> A {
 	})
 }
 
-count = () { sql.first(schema.int, "select count(*) from driver_point") }
+count = () { sql.first(schemas.int, "select count(*) from driver_point") }
 
 kind =
 	  (_ : sql.#Busy) { "busy" }
@@ -127,20 +127,20 @@ kind =
 kinds = @orm.table(
 	"driver_kind",
 	(
-		flag    = schema.default(schema.bool, #True()),
-		count   = schema.default(schema.optional(schema.int), #None()),
-		size    = schema.float,
-		word    = schema.default(schema.string, "it's"),
-		short   = schema.default(name, "?"),
-		picture = schema.default(schema.bytes, encoding.to_utf8("é")),
-		scan    = schema.optional(schema.bytes),
-		level   = schema.default(schema.one_of(1, 2), 2),
-		mixed   = schema.one_of("a", 1, 2.5),
-		list    = schema.array(schema.optional(schema.int)),
-		moment  = schema.default(time.schema, time.#Instant(milliseconds = 1500)),
-		day     = schema.optional(schema.string |> schema.format("date")),
-		code    = schema.optional(schema.string |> schema.format("uuid")),
-		price   = schema.default(decimal.schema, decimal.of("1.50")),
+		flag    = schemas.default(schemas.bool, #True()),
+		count   = schemas.default(schemas.optional(schemas.int), #None()),
+		size    = schemas.float,
+		word    = schemas.default(schemas.string, "it's"),
+		short   = schemas.default(name, "?"),
+		picture = schemas.default(schemas.bytes, encoding.to_utf8("é")),
+		scan    = schemas.optional(schemas.bytes),
+		level   = schemas.default(schemas.one_of(1, 2), 2),
+		mixed   = schemas.one_of("a", 1, 2.5),
+		list    = schemas.array(schemas.optional(schemas.int)),
+		moment  = schemas.default(time.schema, time.#Instant(milliseconds = 1500)),
+		day     = schemas.optional(schemas.string |> schemas.format("date")),
+		code    = schemas.optional(schemas.string |> schemas.format("uuid")),
+		price   = schemas.default(decimals.schema, decimals.of("1.50")),
 	),
 	key = "id",
 )
@@ -166,7 +166,7 @@ every_kind_of_value_comes_back = () {
 			moment  = time.#Instant(milliseconds = 1500),
 			day     = #None(),
 			code    = #None(),
-			price   = decimal.of("1.5"),
+			price   = decimals.of("1.5"),
 		)
 		testing.equal(orm.all(orm.from(kinds.all)), arrays.of((id = 1, ..usual)))
 		rows = arrays.of(
@@ -178,16 +178,16 @@ every_kind_of_value_comes_back = () {
 				word    = "\"é😀\"\\\n\t%_?$1:x@y -- no comment",
 				short   = "",
 				picture = bytes.empty(),
-				scan    = #Some(bytes.of_array(arrays.of(0, 39, 92, 255))),
+				scan    = #Some(bytes.from_array(arrays.of(0, 39, 92, 255))),
 				level   = 1,
 				mixed   = "a",
 				list    = arrays.of(#Some(1), #None()),
 				moment  = time.#Instant(milliseconds = 1798132200007),
 				day     = #Some("2026-12-24"),
 				code    = #Some("6f1c1d9e-2c0f-4b43-9d5b-0a4a5d1f7c11"),
-				price   = decimal.of("-1234567890123456.000000001"),
+				price   = decimals.of("-1234567890123456.000000001"),
 			),
-			(..usual, count = #Some(9223372036854775807), size = -1.7976931348623157e308, mixed = 1, price = decimal.of("10.25")),
+			(..usual, count = #Some(9223372036854775807), size = -1.7976931348623157e308, mixed = 1, price = decimals.of("10.25")),
 		)
 		_ = orm.delete(orm.from(kinds.all))
 		orm.insert_all(kinds.all, rows)
@@ -196,7 +196,7 @@ every_kind_of_value_comes_back = () {
 			arrays.map(rows, (row) { (..row, id = 0) }),
 		)
 		// Each can be compared, also what a database has a type of its own for.
-		found = (given : orm.#Expression[Bool]) { orm.count(orm.from(kinds.all) |> orm.where(given)) }
+		found = (operand : orm.#Expression[Bool]) { orm.count(orm.from(kinds.all) |> orm.where(operand)) }
 		testing.equal(found(orm.eq(kinds.flag, #False())), 1)
 		testing.equal(found(orm.eq(kinds.count, #Some(9223372036854775807))), 1)
 		testing.equal(found(orm.eq(kinds.word, "it's")), 2)
@@ -209,16 +209,16 @@ every_kind_of_value_comes_back = () {
 		testing.equal(found(orm.eq(kinds.day, #Some("2026-12-24"))), 1)
 		testing.equal(found(orm.eq(kinds.code, #Some("6f1c1d9e-2c0f-4b43-9d5b-0a4a5d1f7c11"))), 1)
 		// Decimals compare as numbers, with every digit.
-		testing.equal(found(orm.eq(kinds.price, decimal.of("10.250"))), 1)
-		testing.equal(found(orm.gt(kinds.price, decimal.of("9"))), 1)
-		testing.equal(found(orm.eq(kinds.price, decimal.of("-1234567890123456.000000001"))), 1)
-		testing.equal(found(orm.eq(kinds.price, decimal.of("-1234567890123456.000000002"))), 0)
+		testing.equal(found(orm.eq(kinds.price, decimals.of("10.250"))), 1)
+		testing.equal(found(orm.gt(kinds.price, decimals.of("9"))), 1)
+		testing.equal(found(orm.eq(kinds.price, decimals.of("-1234567890123456.000000001"))), 1)
+		testing.equal(found(orm.eq(kinds.price, decimals.of("-1234567890123456.000000002"))), 0)
 		testing.equal(
 			orm.all(orm.from(kinds.all) |> orm.order_by(orm.asc(kinds.price)) |> orm.select(orm.only(kinds.price))),
-			arrays.of(decimal.of("-1234567890123456.000000001"), decimal.of("1.5"), decimal.of("10.25")),
+			arrays.of(decimals.of("-1234567890123456.000000001"), decimals.of("1.5"), decimals.of("10.25")),
 		)
-		testing.equal(sql.first(decimal.schema, "select max(price) from driver_kind"), #Some(decimal.of("10.25")))
-		testing.equal(sql.first(decimal.schema, "select price from driver_kind where price > ?", decimal.of("2")), #Some(decimal.of("10.25")))
+		testing.equal(sql.first(decimals.schema, "select max(price) from driver_kind"), #Some(decimals.of("10.25")))
+		testing.equal(sql.first(decimals.schema, "select price from driver_kind where price > ?", decimals.of("2")), #Some(decimals.of("10.25")))
 		// An instant is a value of any statement, and a text of ISO 8601 when it is read.
 		testing.equal(sql.first(time.schema, "select max(moment) from driver_kind where moment < ?", time.#Instant(milliseconds = 1501)), #Some(time.#Instant(milliseconds = 1500)))
 		db.script("delete from driver_kind")
@@ -230,21 +230,21 @@ any_row_comes_back = () {
 		kept = @orm.table(
 			"driver_kept",
 			(
-				number = schema.int,
-				ratio  = schema.float,
-				flag   = schema.bool,
-				text   = schema.string,
-				data   = schema.bytes,
-				note   = schema.optional(schema.string),
-				list   = schema.array(schema.optional(schema.string)),
+				number = schemas.int,
+				ratio  = schemas.float,
+				flag   = schemas.bool,
+				text   = schemas.string,
+				data   = schemas.bytes,
+				note   = schemas.optional(schemas.string),
+				list   = schemas.array(schemas.optional(schemas.string)),
 			),
 			key = "id",
 		)
 		orm.create(kept.all)
 		// PostgreSQL has no text with the character U+0000.
 		plain = (text : String) { strings.replace(text, "\u{0}", "") }
-		testing.property(schema.array(kept.all.new), (given) {
-			rows = arrays.map(given, (row) {
+		testing.property(schemas.array(kept.all.new), (values) {
+			rows = arrays.map(values, (row) {
 				(
 					..row,
 					text = plain(row.text),
@@ -260,8 +260,8 @@ any_row_comes_back = () {
 	})
 }
 
-options_map = (given : Option[String], change : (String) -> String) -> Option[String] {
-	given |> (#Some(text)) { #Some(change(text)) } & (#None()) { #None() }
+options_map = (option : Option[String], change : (String) -> String) -> Option[String] {
+	option |> (#Some(text)) { #Some(change(text)) } & (#None()) { #None() }
 }
 
 a_statement_has_its_values = () {
@@ -271,7 +271,7 @@ a_statement_has_its_values = () {
 		testing.equal(sql.execute("delete from driver_point where x = ?", 5).changed, 0)
 		testing.equal(sql.execute("select x from driver_point").changed, 0)
 		testing.equal(sql.rows("select x, 'a?' as \"b?\" from driver_point where x > ? /* ? */ order by x -- ?", 12), arrays.of(arrays.of(13, "a?"), arrays.of(17, "a?")))
-		testing.equal(sql.query("select x as \"X y\" from driver_point where x = 17;"), arrays.of(maps.of_array(arrays.of(("X y", 17)))))
+		testing.equal(sql.query("select x as \"X y\" from driver_point where x = 17;"), arrays.of(maps.from_array(arrays.of(("X y", 17)))))
 		testing.each(
 			arrays.of(
 				"select * from driver_nowhere",
@@ -313,38 +313,38 @@ a_violation_names_its_constraint = () {
 rows_come_one_after_the_other = () {
 	clean(() <- (db : sql.#Sql) {
 		seats_with(1000)
-		total = () { sql.first(schema.int, "select count(*) from driver_seat") }
+		total = () { sql.first(schemas.int, "select count(*) from driver_seat") }
 		(_, sum) = states.run(0, () <- (sum : states.#State[Int]) {
-			sql.each(schema.int, (x) { sum.put(sum.get() + x) }, "select number from driver_seat where number >= ?", 1)
+			sql.each(schemas.int, (x) { sum.put(sum.get() + x) }, "select number from driver_seat where number >= ?", 1)
 		})
 		testing.equal(sum, 499500)
 		// It can stop before the end, and the connection is free again.
-		testing.equal(testing.raises(() { sql.each(schema.int, (x) { raise(x) }, "select number from driver_seat order by number") }), 0)
+		testing.equal(testing.raises(() { sql.each(schemas.int, (x) { raise(x) }, "select number from driver_seat order by number") }), 0)
 		testing.equal(total(), #Some(1000))
 		// In a transaction there is no other connection.
 		said = testing.raises(() {
-			db.transaction(() { sql.each(schema.int, (_) { db.script("delete from driver_seat") }, "select number from driver_seat") })
+			db.transaction(() { sql.each(schemas.int, (_) { db.script("delete from driver_seat") }, "select number from driver_seat") })
 		})
 		testing.equal((kind(said), total()), ("rejected", #Some(1000)))
 	})
 }
 
-seats = @orm.table("driver_seat", (row = name, number = schema.int, guest = name))
+seats = @orm.table("driver_seat", (row = name, number = schemas.int, guest = name))
 
-seats_with = (number : Int) {
+seats_with = (count : Int) {
 	orm.create(seats.all, orm.primary(seats.row) |> orm.together(seats.number), orm.index(seats.guest) |> orm.together(seats.row))
-	orm.insert_all(seats.all, seats_of(number))
+	orm.insert_all(seats.all, seats_of(count))
 }
 
-seats_of = (number : Int) { arrays.init(number, (index) { (row = "A", number = index, guest = "g" <> show(index)) }) }
+seats_of = (count : Int) { arrays.init(count, (index) { (row = "A", number = index, guest = "g" <> show(index)) }) }
 
 a_known_statement_sees_a_changed_table = () {
 	clean(() <- (db : sql.#Sql) {
 		db.script("create table driver_a (x integer); insert into driver_a values (1)")
 		read = () { sql.query("select * from driver_a") }
-		arrays.each(arrays.range(0, 4), (_) { testing.equal(read(), arrays.of(maps.of_array(arrays.of(("x", 1))))) })
+		arrays.each(arrays.range(0, 4), (_) { testing.equal(read(), arrays.of(maps.from_array(arrays.of(("x", 1))))) })
 		db.script("alter table driver_a add column y integer default 2")
-		testing.equal(read(), arrays.of(maps.of_array(arrays.of(("x", 1), ("y", 2)))))
+		testing.equal(read(), arrays.of(maps.from_array(arrays.of(("x", 1), ("y", 2)))))
 	})
 }
 
@@ -357,7 +357,7 @@ a_statement_can_be_cancelled = () <- (clock : #Clock) {
 		stopped = tasks.timeout(time.milliseconds(100), () { sql.rows("select count(*) from " <> tables <> " where s0.number + s1.number + s2.number <> s3.number + s4.number + s5.number") })
 		testing.equal(stopped, #None())
 		testing.check(clock.now() - start < 5000, "It took " <> show(clock.now() - start) <> " ms to stop.")
-		testing.equal(sql.first(schema.int, "select count(*) from driver_seat"), #Some(1000))
+		testing.equal(sql.first(schemas.int, "select count(*) from driver_seat"), #Some(1000))
 	})
 }
 
@@ -428,7 +428,7 @@ tasks_share_a_transaction = () {
 			})
 			()
 		})
-		testing.equal(sql.all(schema.int, "select x from driver_point where x >= 10 order by x"), arrays.init(10, (n : Int) -> Int { 10 + n * 2 }))
+		testing.equal(sql.all(schemas.int, "select x from driver_point where x >= 10 order by x"), arrays.init(10, (n : Int) -> Int { 10 + n * 2 }))
 	})
 }
 
@@ -437,7 +437,7 @@ no_change_is_lost_among_tasks = () {
 	with_points(() <- (db : sql.#Sql) {
 		add = () {
 			db.transaction(() {
-				next = 1 + { sql.first(schema.int, "select max(x) from driver_point") |> (#Some(x)) { x } & (#None()) { 0 } }
+				next = 1 + { sql.first(schemas.int, "select max(x) from driver_point") |> (#Some(x)) { x } & (#None()) { 0 } }
 				_ = sql.execute("insert into driver_point values (?)", next)
 				()
 			}, isolation = sql.#Serializable())
@@ -445,7 +445,7 @@ no_change_is_lost_among_tasks = () {
 		pauses = schedules.exponential(time.milliseconds(2)) |> schedules.capped(time.milliseconds(100)) |> schedules.jittered
 		_ = tasks.map(arrays.range(0, 20), (_) {
 			schedules.retry(add, pauses |> schedules.limited(100), (problem) { kind(problem) == "busy" })
-		}, limit = 20)
+		}, concurrency = 20)
 		testing.equal(sql.rows("select count(*), max(x) from driver_point"), arrays.of(arrays.of(23, 23)))
 	})
 }
@@ -504,8 +504,8 @@ conditions_choose_the_rows = () {
 				(orm.all_of(), "Dubliners Emma Persuasion Ulysses"),
 				(orm.any_of(), ""),
 				(orm.negate(orm.any_of(orm.eq(books.year, 1815), orm.eq(books.year, 1922))), "Dubliners Persuasion"),
-				(orm.gt(orm.expression(schema.int, "length(?)", books.title.sql), 7), "Dubliners Persuasion"),
-				(orm.eq(orm.expression(schema.int, "(? + ?) % ?", books.year.sql, 1, 100), 15), "Dubliners"),
+				(orm.gt(orm.expression(schemas.int, "length(?)", books.title.sql), 7), "Dubliners Persuasion"),
+				(orm.eq(orm.expression(schemas.int, "(? + ?) % ?", books.year.sql, 1, 100), 15), "Dubliners"),
 			),
 			((condition, expected)) { testing.equal(strings.join(titles |> orm.where(condition) |> orm.all, " "), expected) },
 		)
@@ -659,7 +659,7 @@ rows_are_changed_and_removed = () {
 		testing.equal(orm.first(some), #Some((#True(), #Some("long"))))
 		// A row that is as it should be already counts as well.
 		testing.equal((orm.update(ulysses), orm.update(shelf, orm.set(books.state, "used")), orm.update(shelf, orm.set(books.state, "used"))), (0, 4, 4))
-		later = orm.set_to(books.year, orm.expression(schema.int, "? + ?", books.year.sql, 100))
+		later = orm.set_to(books.year, orm.expression(schemas.int, "? + ?", books.year.sql, 100))
 		testing.equal(shelf |> orm.where(orm.lt(books.year, 1900)) |> orm.update(later), 2)
 		testing.equal(
 			shelf |> orm.order_by(orm.asc(books.id)) |> orm.select(orm.only(books.year)) |> orm.all,
@@ -691,7 +691,7 @@ many_rows_are_added = () {
 	})
 }
 
-stock = @orm.table("driver_stock", (isbn = name, copies = schema.int, place = schema.optional(schema.string)))
+stock = @orm.table("driver_stock", (isbn = name, copies = schemas.int, place = schemas.optional(schemas.string)))
 
 a_row_is_there_or_added = () {
 	clean(() {
@@ -706,7 +706,7 @@ a_row_is_there_or_added = () {
 		testing.equal(held(), arrays.of(emma(1, #None())))
 		orm.upsert(stock.all, emma(2, #Some("A1")), one_per_isbn)
 		testing.equal(held(), arrays.of(emma(2, #Some("A1"))))
-		more = orm.set_to(stock.copies, orm.expression(schema.int, "? + ?", stock.copies.sql, orm.proposed(stock.copies).sql))
+		more = orm.set_to(stock.copies, orm.expression(schemas.int, "? + ?", stock.copies.sql, orm.proposed(stock.copies).sql))
 		orm.upsert(stock.all, emma(3, #None()), one_per_isbn, more)
 		orm.upsert(stock.all, (isbn = "ulysses", copies = 3, place = #None()), one_per_isbn, more)
 		testing.equal(held(), arrays.of(emma(5, #Some("A1")), (isbn = "ulysses", copies = 3, place = #None())))
@@ -736,7 +736,7 @@ changes_return_their_rows = () <- (db : sql.#Sql) {
 
 names_are_quoted = () {
 	clean(() {
-		orders = @orm.table("driver_order", (group = name, select = schema.int), key = "from")
+		orders = @orm.table("driver_order", (group = name, select = schemas.int), key = "from")
 		orm.create(orders.all, orm.index(orders.group))
 		orm.check(orders.all)
 		evil = "'; drop table \"driver_order\"; --"
@@ -750,7 +750,7 @@ names_are_quoted = () {
 a_table_is_compared_with_the_database = () {
 	clean(() <- (db : sql.#Sql) {
 		// Some of the columns, one of them with another type, and one that only the database has.
-		before = @orm.table("driver_person", (name = schema.int, born = schema.optional(schema.int)), key = "id")
+		before = @orm.table("driver_person", (name = schemas.int, born = schemas.optional(schemas.int)), key = "id")
 		orm.create(before.all)
 		testing.equal(kind(testing.raises(() { orm.check(people.all) })), "rejected")
 		step = strings.split(orm.missing(people.all), "\n")
@@ -758,7 +758,7 @@ a_table_is_compared_with_the_database = () {
 		testing.check(arrays.exists(step, (line) { strings.starts_with(line, "-- 'driver_person.name' holds ") }), show(step))
 		testing.check(arrays.contains(step, "-- 'driver_person.born' is only in the database."), show(step))
 		db.script(strings.join(step, "\n"))
-		named = @orm.table("driver_person", (name = schema.int, boss = schema.optional(schema.int)), key = "id")
+		named = @orm.table("driver_person", (name = schemas.int, boss = schemas.optional(schemas.int)), key = "id")
 		orm.check(named.all)
 		testing.equal(orm.missing(authors.all), orm.definition(authors.all))
 	})
@@ -767,11 +767,11 @@ a_table_is_compared_with_the_database = () {
 // A table with rows gets the columns and the constraints that it lacks, and then lacks nothing.
 a_table_gets_what_it_lacks = () {
 	clean(() <- (db : sql.#Sql) {
-		name = schema.string |> schema.max_length(40)
+		name = schemas.string |> schemas.max_length(40)
 		before = @orm.table("driver_account", (owner = name), key = "id")
 		orm.create(before.all)
 		_ = orm.insert(before.all, (owner = "Ada"))
-		accounts = @orm.table("driver_account", (owner = name, iban = schema.optional(name), boss = schema.optional(schema.int)), key = "id")
+		accounts = @orm.table("driver_account", (owner = name, iban = schemas.optional(name), boss = schemas.optional(schemas.int)), key = "id")
 		constraints = () {
 			orm.missing(
 				accounts.all,
@@ -864,7 +864,7 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 	db.script("drop table if exists i_claims")
 	jobs.prepare()
 	jobs.prepare()
-	numbers = jobs.queue("driver", schema.int)
+	numbers = jobs.queue("driver", schemas.int)
 	db.transaction(() {
 		testing.equal(jobs.add(numbers, 0, key = "first"), #True())
 		// The transaction goes on after the key was found to be taken.
@@ -888,7 +888,7 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 		testing.equal(found, arrays.of((#Some(99), "\"no\"")))
 
 		// Two programs that follow a schedule add one job for each of its times.
-		stamps = jobs.queue("driver_times", schema.string)
+		stamps = jobs.queue("driver_times", schemas.string)
 		each_second = cron.of("* * * * * *")
 		_ = tasks.timeout(time.milliseconds(2300), () {
 			tasks.both(
@@ -904,14 +904,14 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 		testing.equal(arrays.distinct(times), times)
 
 		// A step that has run is not run again after a wait, and its result is kept until the job is done.
-		walks = jobs.queue("driver_steps", schema.int)
+		walks = jobs.queue("driver_steps", schemas.int)
 		_ = jobs.add(walks, 1)
 		walked = queues.unbounded[String]()
 		walk = (_ : Int) <- (steps : jobs.#Steps) {
 			steps.run("before", () { walked.offer("before") })
 			// Long enough that the drain that runs the step before cannot take the job again, however slow the disk is.
 			steps.sleep("a moment", time.seconds(2))
-			kept = steps.keep("kept", schema.int, () { 7 })
+			kept = steps.keep("kept", schemas.int, () { 7 })
 			steps.run("after", () { walked.offer("after " <> show(kept)) })
 		}
 		testing.equal(jobs.drain(walks, walk), 1)
@@ -919,7 +919,7 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 		testing.equal(jobs.drain(walks, walk), 1)
 		walked.close()
 		testing.equal(queues.drain(walked), arrays.of("before", "after 7"))
-		testing.equal(sql.first(schema.int, "select count(*) from i_steps"), #Some(0))
+		testing.equal(sql.first(schemas.int, "select count(*) from i_steps"), #Some(0))
 
 		// A transaction keeps nothing of a step once another worker has taken the job, as the test says it has.
 		db.script("drop table if exists driver_charged")
@@ -935,7 +935,7 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 			})
 		}
 		testing.equal(jobs.drain(walks, charge), 1)
-		testing.equal(sql.first(schema.int, "select count(*) from driver_charged"), #Some(0))
+		testing.equal(sql.first(schemas.int, "select count(*) from driver_charged"), #Some(0))
 	})
 }
 
@@ -945,9 +945,9 @@ jobs_are_done_once = () <- (db : sql.#Sql) {
 a_claim_that_waits_can_be_stopped = () <- (db : sql.#Sql) {
 	@if(db.dialect.locks_rows, {
 		jobs.prepare()
-		held = jobs.queue("driver_held", schema.int)
+		held = jobs.queue("driver_held", schemas.int)
 		_ = jobs.add(held, 1)
-		found = sql.first(schema.int, "select id from i_jobs where queue = 'driver_held'")
+		found = sql.first(schemas.int, "select id from i_jobs where queue = 'driver_held'")
 		id = found |> (#Some(number)) { number } & (#None()) { panic("The job is not there.") }
 		locked = queues.unbounded[()]()
 		release = queues.unbounded[()]()
@@ -970,7 +970,7 @@ a_claim_that_waits_can_be_stopped = () <- (db : sql.#Sql) {
 			release.offer(())
 			holder.join()
 		})
-		testing.equal(sql.first(schema.int, "select attempts from i_jobs where queue = 'driver_held'"), #Some(0))
+		testing.equal(sql.first(schemas.int, "select attempts from i_jobs where queue = 'driver_held'"), #Some(0))
 	}, ())
 }
 

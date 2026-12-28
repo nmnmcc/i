@@ -15,12 +15,12 @@ main = () <- (process : #Process) {
 	|> (#Some("serve")) {
 		sqlite.open("guestbook.db", () {
 			// Without HTTPS, as here, the cookie cannot be one that a browser sends only over HTTPS.
-			prepared(() { server.listen(sessions.handler(site, @schema.of[#Visitor](), secure = #False()), 8080) })
+			prepared(() { server.listen(sessions.handler(site, @schemas.of[#Visitor](), secure = #False()), 8080) })
 		})
 	}
 	 & (_) {
 		sqlite.memory(() {
-			prepared(() { http.fixed(sessions.handler(site, @schema.of[#Visitor]()), () { visit() }) })
+			prepared(() { http.fixed(sessions.handler(site, @schemas.of[#Visitor]()), () { visit() }) })
 		})
 	 }
 }

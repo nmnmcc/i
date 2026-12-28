@@ -39,7 +39,7 @@
 	#Constant(..),
 	#Items(..),
 	#Members(..),
-	#BadDocument(..),
+	#InvalidDocument(..),
 	parse,
 	parse_type,
 	place_in,
@@ -111,7 +111,7 @@ Value = #Use | #Literal | #Constant | #Items | #Members
 #Members = (Array[(String, Value)])
 
 // What is wrong with the text of a document.
-#BadDocument = (message = String, at = Int)
+#InvalidDocument = (message = String, at = Int)
 
 // ---- Tokens ----
 
@@ -163,7 +163,7 @@ tokens_of = (source : String) -> Array[#Token] {
 	arrays.append(found, arrays.of(#Token(kind = "end", text = "", at = strings.length(source))))
 }
 
-refuse = (message : String, at : Int) { raise(#BadDocument(message = message, at = at)) }
+refuse = (message : String, at : Int) { raise(#InvalidDocument(message = message, at = at)) }
 
 // The text that a text in quotes stands for. Its escape sequences are those of JSON, and "\\u{1F600}".
 unescaped = (written : String, at : Int) -> String {
@@ -187,7 +187,7 @@ content_of = (quoted : String) -> String { strings.slice(quoted, 1, strings.leng
 // The character with this code, whose digits are hexadecimal.
 character = (digits : String) -> Option[String] {
 	code = arrays.fold(strings.chars(strings.to_lower(digits)), 0, (sum : Int, digit : String) -> Int {
-		16 * sum + options.get(strings.index_of("0123456789abcdef", digit))
+		16 * sum + options.or_panic(strings.index_of("0123456789abcdef", digit))
 	})
 	@if(
 		code > 1114111 || code >= 55296 && code <= 57343,

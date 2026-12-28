@@ -27,7 +27,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 public static double Sqrt(double x) => Math.Sqrt(x);
-public static long Max(long a, long b) => Math.Max(a, b);
+public static long Max(long first, long second) => Math.Max(first, second);
 public static double Pi() => Math.PI;
 public static string Upper(string s) => s.ToUpperInvariant();
 public static string[] Split(string s, string pattern) => Regex.Split(s, pattern);

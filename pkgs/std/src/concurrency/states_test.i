@@ -67,7 +67,7 @@ a_task_gives_up_waiting_for_its_turn = () {
 		}
 		changes = tasks.map(arrays.range(0, 100), (_ : Int) {
 			tasks.timeout(time.milliseconds(50), () { count.update(slowly) })
-		}, limit = 100)
+		}, concurrency = 100)
 		// The changes end after 20 and 40 ms. The third one starts, but does not end in time.
 		testing.equal(arrays.length(arrays.filter(changes, options.is_some)), 2)
 		testing.equal(count.update((n) { n + 1 }), 3)

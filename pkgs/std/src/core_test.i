@@ -36,7 +36,7 @@ values_are_written_as_source_text = () {
 	testing.equal(show((1, "a")), "(1, \"a\")")
 	testing.equal(show((b = 1, a = #True())), "(a = #True(), b = 1)")
 	testing.equal(show(#Some(arrays.of(1, 2))), "#Some(arrays.of(1, 2))")
-	testing.equal(show(lists.of_array(arrays.of(1, 2))), "#Cons(1, #Cons(2, #Nil()))")
+	testing.equal(show(lists.from_array(arrays.of(1, 2))), "#Cons(1, #Cons(2, #Nil()))")
 }
 
 values_have_an_order = () {

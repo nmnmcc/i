@@ -6,7 +6,7 @@
 //
 //     a_protocol_carries_every_call = () {
 //         protocols.verify((handlers, body) {
-//             http.fixed(api.router(handlers), () { body(api.client("http://test")) })
+//             http.fixed(api.handler(handlers), () { body(api.client("http://test")) })
 //         })
 //     }
 //
@@ -22,7 +22,7 @@
 	(bound, show) = std/core,
 	(Bytes) = std/data/bytes,
 	(Json) = std/data/json,
-	std/data/schema,
+	std/data/schemas,
 	std/failures,
 	(#None, #Some, Option) = std/options,
 	(#Caller, #Remote) = std/rpc,
@@ -45,7 +45,7 @@ calling = [N](provide : Provide, handlers : Handlers, body : () <- (..N, #Remote
 }
 
 verify = [N](with : (Handlers, (#Remote) -> ()) <- (..N) -> ()) -> () {
-	provide = bound((given : (Handlers, (#Remote) -> ())) { with(given.0, given.1) })
+	provide = bound(((handlers : Handlers, body : (#Remote) -> ())) { with(handlers, body) })
 	testing.step("every kind of value comes through", () { every_kind_of_value_comes_through(provide) })
 	testing.step("an input is any value", () { an_input_is_any_value(provide) })
 	testing.step("an error arrives as it was raised", () { an_error_arrives_as_it_was_raised(provide) })
@@ -81,22 +81,22 @@ Kinds = (
 	inner   = Option[(words = Array[String], other = Json)],
 )
 
-figure = @schema.of[Figure]()
+figure = @schemas.of[Figure]()
 
-kinds = @schema.of[Kinds]()
+kinds = @schemas.of[Kinds]()
 
 every_kind_of_value_comes_through = (provide : Provide) -> () {
 	echo = rpc.query("echo", kinds, kinds)
-	calling(provide, arrays.of(rpc.handle(echo, (given) { given })), () {
-		testing.property(kinds, (given) { testing.equal(rpc.call(echo, given), given) })
+	calling(provide, arrays.of(rpc.handle(echo, (input) { input })), () {
+		testing.property(kinds, (value) { testing.equal(rpc.call(echo, value), value) })
 	})
 }
 
 an_input_is_any_value = (provide : Provide) -> () {
-	total = rpc.query("total", schema.array(schema.int), schema.int)
-	area = rpc.query("area", figure, schema.float)
-	next = rpc.query("next", schema.optional(schema.int), schema.optional(schema.int))
-	nothing = rpc.mutation("do_nothing", schema.nothing, schema.nothing)
+	total = rpc.query("total", schemas.array(schemas.int), schemas.int)
+	area = rpc.query("area", figure, schemas.float)
+	next = rpc.query("next", schemas.optional(schemas.int), schemas.optional(schemas.int))
+	nothing = rpc.mutation("do_nothing", schemas.nothing, schemas.nothing)
 	handlers = arrays.of(
 		rpc.handle(total, (numbers) { arrays.sum(numbers) }),
 		rpc.handle(area, (#Circle(radius)) { 3.0 * radius * radius } & (#Square(side)) { side * side }),
@@ -120,10 +120,10 @@ an_input_is_any_value = (provide : Provide) -> () {
 #Closed = ()
 
 an_error_arrives_as_it_was_raised = (provide : Provide) -> () {
-	refused = @schema.of[#NoSuchBook | #Lent | #Closed]()
+	refused = @schemas.of[#NoSuchBook | #Lent | #Closed]()
 	statuses = arrays.of(("NoSuchBook", 404), ("Lent", 409))
-	lend = rpc.mutation("lend", schema.int, schema.string, rpc.errors(refused, statuses))
-	enter = rpc.query("enter", schema.nothing, schema.string, rpc.errors(@schema.of[#Closed](), status = 503))
+	lend = rpc.mutation("lend", schemas.int, schemas.string, rpc.errors(refused, statuses))
+	enter = rpc.query("enter", schemas.nothing, schemas.string, rpc.errors(@schemas.of[#Closed](), status = 503))
 	handlers = arrays.of(
 		rpc.handle(
 			lend,
@@ -147,27 +147,27 @@ an_error_arrives_as_it_was_raised = (provide : Provide) -> () {
 
 // A client can know an older description than the server.
 a_server_says_what_it_does_not_accept = (provide : Provide) -> () {
-	named = @schema.of((name = schema.string |> schema.min_length(1), tags = schema.array(schema.string |> schema.max_length(2))))
-	add = rpc.mutation("add", named, schema.string)
-	added = rpc.mutation("add", @schema.of[(name = String, tags = Array[String])](), schema.string)
-	items = rpc.subscription("items", named, schema.string)
-	followed = rpc.subscription("items", @schema.of[(name = String, tags = Array[String])](), schema.string)
-	handlers = arrays.of(rpc.handle(add, (given) { given.name }), rpc.publish(items, (given, send) { send(given.name) }))
+	named = @schemas.of((name = schemas.string |> schemas.min_length(1), tags = schemas.array(schemas.string |> schemas.max_length(2))))
+	add = rpc.mutation("add", named, schemas.string)
+	added = rpc.mutation("add", @schemas.of[(name = String, tags = Array[String])](), schemas.string)
+	items = rpc.subscription("items", named, schemas.string)
+	followed = rpc.subscription("items", @schemas.of[(name = String, tags = Array[String])](), schemas.string)
+	handlers = arrays.of(rpc.handle(add, (input) { input.name }), rpc.publish(items, (input, send) { send(input.name) }))
 	issues = arrays.of(
-		schema.#Issue(path = "$.name", message = "Expected at least 1 character."),
-		schema.#Issue(path = "$.tags[1]", message = "Expected at most 2 characters."),
+		schemas.#Issue(path = "$.name", message = "Expected at least 1 character."),
+		schemas.#Issue(path = "$.tags[1]", message = "Expected at most 2 characters."),
 	)
 	wrong = (name = "", tags = arrays.of("a", "abc"))
 	calling(provide, handlers, () {
 		testing.equal(rpc.call(added, (name = "a", tags = arrays.of())), "a")
-		testing.equal(testing.raises(() { rpc.call(added, wrong) }), schema.#Invalid(issues = issues))
-		testing.equal(testing.raises(() { rpc.subscribe(followed, wrong, (_) { () }) }), schema.#Invalid(issues = issues))
+		testing.equal(testing.raises(() { rpc.call(added, wrong) }), schemas.#Invalid(issues = issues))
+		testing.equal(testing.raises(() { rpc.subscribe(followed, wrong, (_) { () }) }), schemas.#Invalid(issues = issues))
 	})
 }
 
 an_answer_has_to_fit = (provide : Provide) -> () {
-	count = rpc.query("count", schema.nothing, schema.int)
-	expected = rpc.query("count", schema.nothing, schema.int |> schema.maximum(3))
+	count = rpc.query("count", schemas.nothing, schemas.int)
+	expected = rpc.query("count", schemas.nothing, schemas.int |> schemas.maximum(3))
 	calling(provide, arrays.of(rpc.handle(count, (_) { 7 })), () {
 		testing.raises(() { rpc.call(expected, ()) })
 		|> (rpc.#Unexpected(message, ..)) { testing.equal(message, "$: Expected at most 3.") }
@@ -176,8 +176,8 @@ an_answer_has_to_fit = (provide : Provide) -> () {
 }
 
 a_procedure_can_be_missing = (provide : Provide) -> () {
-	here = rpc.query("here", schema.nothing, schema.string)
-	there = rpc.query("there", schema.nothing, schema.string)
+	here = rpc.query("here", schemas.nothing, schemas.string)
+	there = rpc.query("there", schemas.nothing, schemas.string)
 	calling(provide, arrays.of(rpc.handle(here, (_) { "here" })), () {
 		testing.raises(() { rpc.call(there, ()) })
 		|> (rpc.#Unexpected(status, ..)) { testing.equal(status, 404) }
@@ -191,8 +191,8 @@ calls_do_not_wait_for_each_other = (provide : Provide) -> () {
 	// Each of two calls gives the other what it waits for.
 	first = queues.unbounded[Int]()
 	second = queues.unbounded[Int]()
-	meet = rpc.query("meet", schema.int, schema.optional(schema.int))
-	double = rpc.query("double", schema.int, schema.int)
+	meet = rpc.query("meet", schemas.int, schemas.optional(schemas.int))
+	double = rpc.query("double", schemas.int, schemas.int)
 	handlers = arrays.of(
 		rpc.handle(
 			meet,
@@ -216,7 +216,7 @@ calls_do_not_wait_for_each_other = (provide : Provide) -> () {
 }
 
 items_arrive_in_order = (provide : Provide) -> () {
-	count = rpc.subscription("count", schema.int, @schema.of[(number = Int)]())
+	count = rpc.subscription("count", schemas.int, @schemas.of[(number = Int)]())
 	handlers = arrays.of(rpc.publish(count, (until, send) {
 		arrays.each(arrays.range(0, until), (number) { send((number = number)) })
 	}))
@@ -237,7 +237,7 @@ items_arrive_in_order = (provide : Provide) -> () {
 an_item_arrives_at_once = (provide : Provide) -> () {
 	// The handler sends the second item only after the first one has arrived.
 	arrived = queues.unbounded[String]()
-	greetings = rpc.subscription("greetings", schema.nothing, schema.string)
+	greetings = rpc.subscription("greetings", schemas.nothing, schemas.string)
 	handlers = arrays.of(rpc.publish(greetings, (_, send) {
 		send("hello")
 		arrived.take() |> (#Some(word)) { send(word <> " has arrived") } & (#None()) { () }
@@ -254,7 +254,7 @@ an_item_arrives_at_once = (provide : Provide) -> () {
 }
 
 a_subscription_ends_with_an_error = (provide : Provide) -> () {
-	closing = rpc.subscription("closing", schema.int, schema.int, rpc.errors(@schema.of[#Closed | #NoSuchBook](), status = 410))
+	closing = rpc.subscription("closing", schemas.int, schemas.int, rpc.errors(@schemas.of[#Closed | #NoSuchBook](), status = 410))
 	handlers = arrays.of(rpc.publish(closing, (until, send) {
 		arrays.each(arrays.range(0, until), send)
 		failures.raise(#NoSuchBook(id = until))
@@ -275,7 +275,7 @@ a_subscription_ends_with_an_error = (provide : Provide) -> () {
 
 a_subscriber_can_leave = (provide : Provide) -> () {
 	left = queues.unbounded[String]()
-	forever = rpc.subscription("forever", schema.nothing, schema.int)
+	forever = rpc.subscription("forever", schemas.nothing, schemas.int)
 	handlers = arrays.of(rpc.publish(forever, (_, send) {
 		count = (number : Int) -> () {
 			send(number)
@@ -297,16 +297,16 @@ a_subscriber_can_leave = (provide : Provide) -> () {
 #Unknown = ()
 
 verify_callers = [N](with : (Array[rpc.#Handler[(#Caller)]], String, (#Remote) -> ()) <- (..N) -> ()) -> () {
-	provide = bound((given : (Array[rpc.#Handler[(#Caller)]], String, (#Remote) -> ())) { with(given.0, given.1, given.2) })
-	unknown = rpc.errors(@schema.of[#Unknown](), status = 401)
+	provide = bound(((handlers : Array[rpc.#Handler[(#Caller)]], name : String, body : (#Remote) -> ())) { with(handlers, name, body) })
+	unknown = rpc.errors(@schemas.of[#Unknown](), status = 401)
 	authenticate = () -> String {
 		rpc.token()
 		|> (#Some("sesame")) { "Ada" }
 		 & (_) { failures.raise(#Unknown()) }
 	}
-	whoami = rpc.query("whoami", schema.nothing, schema.string, unknown, authenticated = #True())
-	names = rpc.subscription("names", schema.int, schema.string, unknown, authenticated = #True())
-	hello = rpc.query("hello", schema.nothing, schema.string)
+	whoami = rpc.query("whoami", schemas.nothing, schemas.string, unknown, authenticated = #True())
+	names = rpc.subscription("names", schemas.int, schemas.string, unknown, authenticated = #True())
+	hello = rpc.query("hello", schemas.nothing, schemas.string)
 	handlers = arrays.of(
 		rpc.handle_authenticated(whoami, authenticate, (_, name) { name }),
 		rpc.publish_authenticated(names, authenticate, (count, name, send) {

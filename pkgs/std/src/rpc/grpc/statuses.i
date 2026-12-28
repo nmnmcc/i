@@ -11,7 +11,7 @@
 	std/data/encoding,
 	std/data/protobuf,
 	std/data/regex,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, or_panic) = std/failures,
 	std/http,
@@ -120,7 +120,7 @@ http_status =
 #Whole = (code = Int, message = String, details = Array[#Any])
 
 // 'google.rpc.Status'.
-whole = protobuf.message(@schema.of[#Whole]())
+whole = protobuf.message(@schemas.of[#Whole]())
 
 prefix = "type.googleapis.com/"
 
@@ -148,8 +148,8 @@ status_of = (headers : Array[(String, String)]) -> Option[#Status] {
 		message = named("grpc-message")
 			|> options.map((message : String) -> String { options.default_value(encoding.from_url(message), message) })
 			|> options.default_value("")
-		found = options.bind(named("grpc-status-details-bin"), (encoded : String) -> Option[#Whole] {
-			options.bind(from_base64(encoded), (data : Bytes) -> Option[#Whole] {
+		found = options.flat_map(named("grpc-status-details-bin"), (encoded : String) -> Option[#Whole] {
+			options.flat_map(from_base64(encoded), (data : Bytes) -> Option[#Whole] {
 				catch(() { protobuf.decode(whole, data) }) |> (#Ok(found)) { #Some(found) } & (#Error(_)) { #None() }
 			})
 		})
@@ -179,22 +179,22 @@ percent_encoded = (text : String) -> String {
 #Violation = (field = String, description = String)
 
 // 'google.rpc.BadRequest'.
-bad_request = protobuf.message(@schema.of[(field_violations = Array[#Violation])]())
+bad_request = protobuf.message(@schemas.of[(field_violations = Array[#Violation])]())
 
-invalid = (issues : Array[schema.#Issue]) -> #Status {
-	violations = arrays.map(issues, (issue : schema.#Issue) -> #Violation { #Violation(field = issue.path, description = issue.message) })
-	#Status(code = 3, message = schema.report(issues), details = arrays.of(
+invalid = (issues : Array[schemas.#Issue]) -> #Status {
+	violations = arrays.map(issues, (issue : schemas.#Issue) -> #Violation { #Violation(field = issue.path, description = issue.message) })
+	#Status(code = 3, message = schemas.report(issues), details = arrays.of(
 		#Detail(type = "google.rpc.BadRequest", value = or_panic(() { protobuf.encode(bad_request, (field_violations = violations)) })),
 	))
 }
 
 // What is wrong with an input, if this is what a status says.
-issues_of = (status : #Status) -> Option[Array[schema.#Issue]] {
+issues_of = (status : #Status) -> Option[Array[schemas.#Issue]] {
 	arrays.find(status.details, (detail : #Detail) -> Bool { status.code == 3 && detail.type == "google.rpc.BadRequest" })
-	|> options.bind((detail : #Detail) -> Option[Array[schema.#Issue]] {
+	|> options.flat_map((detail : #Detail) -> Option[Array[schemas.#Issue]] {
 		catch(() { protobuf.decode(bad_request, detail.value) })
 		|> (#Ok(found)) {
-			#Some(arrays.map(found.field_violations, (one : #Violation) -> schema.#Issue { schema.#Issue(path = one.field, message = one.description) }))
+			#Some(arrays.map(found.field_violations, (one : #Violation) -> schemas.#Issue { schemas.#Issue(path = one.field, message = one.description) }))
 		}
 		 & (#Error(_)) { #None() }
 	})

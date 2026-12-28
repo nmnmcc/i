@@ -99,12 +99,12 @@ Scalar =
 
 nothing = #Definitions(packages = sets.empty(), messages = maps.empty(), enums = maps.empty(), services = maps.empty())
 
-joined = (a : #Definitions, b : #Definitions) -> #Definitions {
+joined = (first : #Definitions, second : #Definitions) -> #Definitions {
 	#Definitions(
-		packages = sets.union(a.packages, b.packages),
-		messages = maps.union(a.messages, b.messages),
-		enums    = maps.union(a.enums, b.enums),
-		services = maps.union(a.services, b.services),
+		packages = sets.union(first.packages, second.packages),
+		messages = maps.union(first.messages, second.messages),
+		enums    = maps.union(first.enums, second.enums),
+		services = maps.union(first.services, second.services),
 	)
 }
 
@@ -178,7 +178,7 @@ contents_of = (definitions : #Definitions, package : String, is_own : (String) -
 	services = arrays.filter(maps.values(definitions.services), (service : #Service) -> Bool { is_own(service.name) })
 	types : Array[#Message | #Enum] = arrays.append(messages, enums)
 	in_order = arrays.sort_by(types, (type : #Message | #Enum) -> Int { type.order })
-	by_owner = maps.of_array(arrays.group_by(in_order, (type : #Message | #Enum) -> String { owner_of(type.name) }))
+	by_owner = maps.from_array(arrays.group_by(in_order, (type : #Message | #Enum) -> String { owner_of(type.name) }))
 	fields = arrays.flat_map(messages, (message : #Message) -> Array[#Field] { message.fields })
 	used = arrays.choose(fields, (field : #Field) -> Option[String] {
 		field.type |> (#Reference(name)) { #Some(name) } & (#Dictionary(value = #Reference(name), ..)) { #Some(name) } & (_) { #None() }
@@ -211,7 +211,7 @@ pascal_case = (name : String) -> String {
 }
 
 // Whether two names are the same but for the way in which their words are parted: "display_name" and "displayName".
-is_same = (a : String, b : String) -> Bool { bare(a) == bare(b) }
+is_same = (first : String, second : String) -> Bool { bare(first) == bare(second) }
 
 bare = (name : String) -> String { strings.to_lower(regex.replace(name, "[^0-9A-Za-z]", "")) }
 
@@ -238,7 +238,7 @@ document = (definitions : #Definitions, package : String) -> String {
 
 // The names of packages and of those that they are in: "library.v1" is in "library".
 prefixes = (packages : #Set[String]) -> #Set[String] {
-	sets.of_array(arrays.flat_map(sets.to_array(packages), (package : String) -> Array[String] {
+	sets.from_array(arrays.flat_map(sets.to_array(packages), (package : String) -> Array[String] {
 		parts = strings.split(package, ".")
 		arrays.map(arrays.range(1, arrays.length(parts) + 1), (count : Int) -> String { strings.join(arrays.take(parts, count), ".") })
 	}))

@@ -181,7 +181,7 @@ private readonly record struct Answered(
     long Status,
     ImmutableArray<(string Name, string Value)> Headers,
     ReadOnlyMemory<byte> Body,
-    string Kind,
+    string MediaType,
     Func<Func<Bytes, ValueTask>, ValueTask<ImmutableArray<(string, string)>>> Parts = null,
     Func<WebSocket, ValueTask> Talk = null);
 
@@ -548,13 +548,13 @@ private static async Task Flow(
     foreach (var (name, value) in trailers) target.AppendTrailer(name, value);
 }
 
-// Sets the status and the headers. A body without a content type gets that of its kind.
+// Sets the status and the headers. A body without a content type gets the media type of the response.
 private static void Prepare(HttpResponse target, Answered response)
 {
     target.StatusCode = (int)response.Status;
     foreach (var (name, value) in response.Headers) target.Headers.Append(name, value);
     if ((response.Body.Length > 0 || response.Parts != null) && target.ContentType == null)
-        target.ContentType = response.Kind;
+        target.ContentType = response.MediaType;
 }
 
 --- i

@@ -3,7 +3,7 @@
 
 // Jobs: work that a database keeps until it is done, so that it happens even if the program stops:
 //
-//     mails = jobs.queue("mail", @schema.of[(to = String, text = String)]())
+//     mails = jobs.queue("mail", @schemas.of[(to = String, text = String)]())
 //
 //     sign_up = (name : String) {
 //         jobs.add(mails, (to = name, text = "Welcome!"))
@@ -49,7 +49,7 @@
 	(if, not, show) = std/core,
 	std/data/json,
 	std/data/math,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(csharp) = std/languages,
@@ -79,7 +79,7 @@
 )
 
 // A queue of jobs: its name in the table, and the schema of the data of its jobs.
-#Queue = [A](name = String, schema = schema.#Schema[A])
+#Queue = [A](name = String, schema = schemas.#Schema[A])
 
 // What a handler can ask about the job that it does.
 #Attempt = (
@@ -95,7 +95,7 @@
 	run = [E, N](name : String, step : () <- (..N, #Fail[E]) -> ()) <- (..N, #Fail[E]) -> (),
 	// As 'run', for a step with a result, which is kept as the schema writes it, and returned when the step has run
 	// before.
-	keep = [A, E, N](name : String, shape : schema.#Schema[A], step : () <- (..N, #Fail[E]) -> A) <- (..N, #Fail[E]) -> A,
+	keep = [A, E, N](name : String, schema : schemas.#Schema[A], step : () <- (..N, #Fail[E]) -> A) <- (..N, #Fail[E]) -> A,
 	// Waits this long before the job goes on. The job is put back, so no worker waits for it, also across restarts. The
 	// wait ends the attempt, so of waits that run at the same time, only the first is kept, and the others start anew.
 	sleep = (name : String, duration : time.#Duration) -> (),
@@ -107,7 +107,7 @@ Ending = #Sleeping | #Unreadable | #Taken | #Interrupted | SqlError
 
 #Sleeping = (name = String, until = #Instant)
 
-#Unreadable = (why = String)
+#Unreadable = (message = String)
 
 #Taken = ()
 
@@ -116,13 +116,13 @@ Ending = #Sleeping | #Unreadable | #Taken | #Interrupted | SqlError
 jobs = @orm.table(
 	"i_jobs",
 	(
-		queue    = schema.string |> schema.max_length(100),
-		key      = schema.optional(schema.string |> schema.max_length(200)),
-		data     = schema.string,
-		attempts = schema.int,
+		queue    = schemas.string |> schemas.max_length(100),
+		key      = schemas.optional(schemas.string |> schemas.max_length(200)),
+		data     = schemas.string,
+		attempts = schemas.int,
 		due      = time.schema,
-		failed   = schema.bool,
-		error    = schema.optional(schema.string),
+		failed   = schemas.bool,
+		error    = schemas.optional(schemas.string),
 	),
 	key = "id",
 )
@@ -130,25 +130,25 @@ jobs = @orm.table(
 // The results of the steps of the jobs that are not over.
 kept_steps = @orm.table(
 	"i_steps",
-	(job = schema.int, name = schema.string |> schema.max_length(200), result = schema.string),
+	(job = schemas.int, name = schemas.string |> schemas.max_length(200), result = schemas.string),
 	key = "id",
 )
 
 // Up to which time each schedule of 'every' has added its jobs, in milliseconds.
 timetable = @orm.table(
 	"i_schedules",
-	(queue = schema.string |> schema.max_length(100), name = schema.string |> schema.max_length(100), last = schema.int),
+	(queue = schemas.string |> schemas.max_length(100), name = schemas.string |> schemas.max_length(100), last = schemas.int),
 	key = "id",
 )
 
 // The number of the attempt that each job that was taken is on. Only a claim changes it, so that a transaction can lock
 // it to keep the job, without meeting the renewals of the lease.
-claims = @orm.table("i_claims", (job = schema.int, number = schema.int), key = "id")
+claims = @orm.table("i_claims", (job = schemas.int, number = schemas.int), key = "id")
 
 // A queue named 'name', whose jobs have the data that 'schema' describes.
-queue = [A](name : String, shape : schema.#Schema[A]) -> #Queue[A] {
+queue = [A](name : String, schema : schemas.#Schema[A]) -> #Queue[A] {
 	@if(name != "" && strings.length(name) <= 100, (), panic("jobs.queue: the name has from 1 to 100 characters."))
-	#Queue(name = name, schema = shape)
+	#Queue(name = name, schema = schema)
 }
 
 // The attempts of a job unless said otherwise: ten, waiting 1 s after the first failure, twice as long after each
@@ -178,7 +178,7 @@ add = [A](
 	row = (
 		queue    = queue.name,
 		key      = @if(key == "", #None(), #Some(key)),
-		data     = json.stringify(schema.encode(queue.schema, value)),
+		data     = json.stringify(schemas.encode(queue.schema, value)),
 		attempts = 0,
 		due      = time.add(time.now(), delay),
 		failed   = #False(),
@@ -315,10 +315,10 @@ public static async ValueTask<R> IfInterrupted<R>(Func<ValueTask<R>> body, Func<
 }
 
 --- i
-read = [A](shape : schema.#Schema[A], text : String) {
-	catch(() { schema.validate(shape, json.parse(text)) })
+read = [A](schema : schemas.#Schema[A], text : String) {
+	catch(() { schemas.validate(schema, json.parse(text)) })
 	|> (#Ok(#Ok(value))) { #Ok(value) }
-	 & (#Ok(#Error(issues))) { #Error(schema.report(issues)) }
+	 & (#Ok(#Error(issues))) { #Error(schemas.report(issues)) }
 	 & (#Error(_)) { #Error("The data is not JSON.") }
 }
 
@@ -420,11 +420,11 @@ handle = [A, E, N, M](
 							})
 						})
 					 }
-					 & (#Error(#Unreadable(why))) { fail_attempt(queue.name, job, retry, why, #True()) }
+					 & (#Error(#Unreadable(message))) { fail_attempt(queue.name, job, retry, message, #True()) }
 					 & (#Error(#Taken())) { log.warn("another worker has taken a job", queue = queue.name, id = job.id) }
 					 & (#Error(#Interrupted())) {
-						why = "The handler ended as a cancelled task does, such as by joining one that was cancelled."
-						fail_attempt(queue.name, job, retry, why, #True())
+						message = "The handler ended as a cancelled task does, such as by joining one that was cancelled."
+						fail_attempt(queue.name, job, retry, message, #True())
 					 }
 					 & (#Error(failure)) { fail_attempt(queue.name, job, retry, show(failure), #True()) }
 				 }
@@ -446,22 +446,22 @@ handle = [A, E, N, M](
 
 // Puts a job whose attempt has failed back for the next one, or keeps it as failed after the last.
 fail_attempt = [M](
-	queue : String,
-	job   : Job,
-	retry : schedules.Schedule[(..M)],
-	why   : String,
-	worth : Bool,
+	queue   : String,
+	job     : Job,
+	retry   : schedules.Schedule[(..M)],
+	message : String,
+	worth   : Bool,
 ) <- (_ : #Sql, _ : #Clock, log : #Log) -> () {
 	worth
 	|> (#True()) { retry(job.attempts - 1) } & (#False()) { #None() }
 	|> (#Some(pause)) {
-		log.warn("a job failed", queue = queue, id = job.id, attempt = job.attempts, error = why)
+		log.warn("a job failed", queue = queue, id = job.id, attempt = job.attempts, error = message)
 		due = time.add(time.now(), pause)
-		record(job, () { change(job.id, job.attempts, orm.set(jobs.due, due), orm.set(jobs.error, #Some(why))) })
+		record(job, () { change(job.id, job.attempts, orm.set(jobs.due, due), orm.set(jobs.error, #Some(message))) })
 	}
 	 & (#None()) {
-		log.error("a job has failed for good", queue = queue, id = job.id, error = why)
-		record(job, () { give_up(job.id, job.attempts, why) })
+		log.error("a job has failed for good", queue = queue, id = job.id, error = message)
+		record(job, () { give_up(job.id, job.attempts, message) })
 	 }
 }
 
@@ -494,21 +494,21 @@ with_steps = [A, N](job : Job, stop : #Fail[Ending], body : () <- (..N, #Steps) 
 			 }
 			finished(name)
 		}
-		keep = [B, E, M](name : String, shape : schema.#Schema[B], step : () <- (..M, #Fail[E]) -> B) -> B {
+		keep = [B, E, M](name : String, schema : schemas.#Schema[B], step : () <- (..M, #Fail[E]) -> B) -> B {
 			fresh(name)
 			text = guarded(stop, db, () { recorded(job.id, name) })
 				|> (#Some(found)) { found }
 				 & (#None()) {
-					made = json.stringify(schema.encode(shape, step()))
+					made = json.stringify(schemas.encode(schema, step()))
 					save(name, made)
 					made
 				 }
-			read(shape, text)
+			read(schema, text)
 			|> (#Ok(value)) {
 				finished(name)
 				value
 			}
-			 & (#Error(why)) { stop.raise(#Unreadable(why = "The result of the step '" <> name <> "' cannot be read: " <> why)) }
+			 & (#Error(why)) { stop.raise(#Unreadable(message = "The result of the step '" <> name <> "' cannot be read: " <> why)) }
 		}
 		sleep = (name : String, duration : time.#Duration) -> () {
 			fresh(name)
@@ -584,8 +584,8 @@ finish = (job : Job) <- (db : #Sql) {
 	})
 }
 
-give_up = (id : Int, attempts : Int, why : String) {
-	change(id, attempts, orm.set(jobs.failed, #True()), orm.set(jobs.error, #Some(why)))
+give_up = (id : Int, attempts : Int, message : String) {
+	change(id, attempts, orm.set(jobs.failed, #True()), orm.set(jobs.error, #Some(message)))
 }
 
 // Changes a job, unless another worker has taken it since, because this one took longer than its lease.

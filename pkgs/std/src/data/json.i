@@ -3,7 +3,7 @@
 
 // JSON. A JSON value is an ordinary value of i: there are no wrappers around strings, numbers, or arrays, so a
 // pattern such as '(name : String)' tells them apart. To turn JSON into the values of a program and back, and to check
-// it on the way, describe the data once with 'std/data/schema'.
+// it on the way, describe the data once with 'std/data/schemas'.
 
 (
 	std/collections/arrays,
@@ -17,7 +17,7 @@
 (
 	Json,
 	#Null(..),
-	#BadJson(..),
+	#InvalidJson(..),
 	parse,
 	stringify,
 	object,
@@ -165,10 +165,10 @@ public static string Real(double value)
 Json = #Null | Bool | Int | Float | String | Array[Json] | #Map[String, Json]
 
 // Text that is not JSON. 'line' and 'column' count from 1.
-#BadJson = (message = String, line = Int, column = Int)
+#InvalidJson = (message = String, line = Int, column = Int)
 
 // The value that a text holds. A later member of an object replaces an earlier one with the same name.
-parse = (text : String) <- (fail : #Fail[#BadJson]) -> Json {
+parse = (text : String) <- (fail : #Fail[#InvalidJson]) -> Json {
 	read(
 		text,
 		() -> Json { #Null() },
@@ -177,8 +177,8 @@ parse = (text : String) <- (fail : #Fail[#BadJson]) -> Json {
 		(value : Float) -> Json { value },
 		(value : String) -> Json { value },
 		(items : Array[Json]) -> Json { items },
-		(names : Array[String], values : Array[Json]) -> Json { maps.of_array(arrays.zip(names, values)) },
-		(message : String, line : Int, column : Int) -> Json { fail.raise(#BadJson(message = message, line = line, column = column)) },
+		(names : Array[String], values : Array[Json]) -> Json { maps.from_array(arrays.zip(names, values)) },
+		(message : String, line : Int, column : Int) -> Json { fail.raise(#InvalidJson(message = message, line = line, column = column)) },
 	)
 }
 
@@ -189,7 +189,7 @@ stringify = (value : Json, indent : String = "") -> String { render(value, inden
 // An object with these members, such as 'json.object(name = "Ada", born = 1815)'. A member whose name is not a label of i, or
 // is computed, is a pair, as in 'json.object(("Content-Type", "text/html"), size = 3)'.
 object = (..members : (String, Json), .. = named : Json) -> #Map[String, Json] {
-	maps.union(maps.of_array(arrays.of(..members)), maps.of(..named))
+	maps.union(maps.from_array(arrays.of(..members)), maps.of(..named))
 }
 
 // The member of an object, if the value is an object that has it.

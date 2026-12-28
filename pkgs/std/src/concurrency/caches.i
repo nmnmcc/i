@@ -153,8 +153,8 @@ run = [K, V, E, A, N, M](
 			}
 			// The services and surroundings of 'lookup' are those of the cache, not those of who asks.
 			outside = surroundings()
-			launch = bound((given : (K & Data, Int)) -> tasks.#Task[#Ok[V] | #Error[E], Never] {
-				within(outside, () { computed(given.0, given.1) <- (scope) })
+			launch = bound(((key : K & Data, number : Int)) -> tasks.#Task[#Ok[V] | #Error[E], Never] {
+				within(outside, () { computed(key, number) <- (scope) })
 			})
 			fresh = (entry : #Entry[V, E]) -> Bool {
 				entry.expires |> (#Some(at)) { clock.ticks() < at } & (#None()) { #True() }

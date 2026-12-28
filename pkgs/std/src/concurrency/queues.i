@@ -47,18 +47,18 @@ using System.Threading.Tasks;
 using I.Runtime;
 
 // The operations of a new queue: add a value, take the next one, and close it. A capacity of 0 is no limit.
-public static (Func<T, ValueTask>, Func<ValueTask<Option<T>>>, Action) Open<T>(long capacity, long surplus)
+public static (Func<A, ValueTask>, Func<ValueTask<Option<A>>>, Action) Open<A>(long capacity, long surplus)
 {
-    var line = new Line<T>(capacity > 0 ? capacity : long.MaxValue, (Surplus)surplus);
-    async ValueTask Put(T value)
+    var line = new Line<A>(capacity > 0 ? capacity : long.MaxValue, (Surplus)surplus);
+    async ValueTask Put(A value)
     {
         if ((await line.Pass(true, value)).Closed)
             throw new ProgramStoppedException("A value was offered to a queue that is closed.");
     }
-    async ValueTask<Option<T>> Next()
+    async ValueTask<Option<A>> Next()
     {
         var (closed, value) = await line.Pass(false, default);
-        return closed ? new None() : new Some<T>(value);
+        return closed ? new None() : new Some<A>(value);
     }
     return (Put, Next, line.Close);
 }
@@ -69,22 +69,22 @@ private enum Surplus { Waits, ReplacesOldest, IsDropped }
 
 // The queue, which works as a channel of Go: either values are in it, or tasks wait for them, and tasks wait to add a
 // value only while it is full. Whoever makes a step possible does it for the task that has waited longest.
-private sealed class Line<T>(long capacity, Surplus surplus)
+private sealed class Line<A>(long capacity, Surplus surplus)
 {
     private readonly Bubble home = Bubble.Current;
     private Guard guard;
-    private readonly Queue<T> values = new();
-    private readonly LinkedList<Waiter<T>> takers = new();
-    private readonly LinkedList<Waiter<T>> givers = new();
+    private readonly Queue<A> values = new();
+    private readonly LinkedList<Waiter<A>> takers = new();
+    private readonly LinkedList<Waiter<A>> givers = new();
     private bool closed;
 
     // Adds 'value' or takes one, and waits until that is possible. A task that waits holds no thread.
-    public async ValueTask<(bool Closed, T Value)> Pass(bool adds, T value)
+    public async ValueTask<(bool Closed, A Value)> Pass(bool adds, A value)
     {
         var option = Option.Open;
         var ended = false;
         if (option == null && Try(adds, ref value, ref ended, null)) return (ended, value);
-        var waiter = new Waiter<T>(option?.Choice) { Value = value };
+        var waiter = new Waiter<A>(option?.Choice) { Value = value };
         if (!Try(adds, ref waiter.Value, ref waiter.Closed, waiter))
         {
             var cancellation = Fiber.Cancellation;
@@ -104,9 +104,9 @@ private sealed class Line<T>(long capacity, Surplus surplus)
     }
 
     // Takes the step if it is possible now. If it is not, 'waiter' waits for it, unless it is null.
-    private bool Try(bool adds, ref T value, ref bool ended, Waiter<T> waiter)
+    private bool Try(bool adds, ref A value, ref bool ended, Waiter<A> waiter)
     {
-        Waiter<T> served = null;
+        Waiter<A> served = null;
         guard.Enter();
         var possible = closed || (adds ? values.Count < capacity || surplus != Surplus.Waits : values.Count > 0);
         if (!possible)
@@ -137,7 +137,7 @@ private sealed class Line<T>(long capacity, Surplus surplus)
         return possible;
     }
 
-    private static Waiter<T> First(LinkedList<Waiter<T>> waiters)
+    private static Waiter<A> First(LinkedList<Waiter<A>> waiters)
     {
         while (waiters.First != null)
         {
@@ -148,7 +148,7 @@ private sealed class Line<T>(long capacity, Surplus surplus)
         return null;
     }
 
-    private void Leave(Waiter<T> waiter)
+    private void Leave(Waiter<A> waiter)
     {
         guard.Enter();
         waiter.Place?.List?.Remove(waiter.Place);
@@ -157,7 +157,7 @@ private sealed class Line<T>(long capacity, Surplus surplus)
 
     public void Close()
     {
-        var left = new List<Waiter<T>>();
+        var left = new List<Waiter<A>>();
         guard.Enter();
         closed = true;
         foreach (var waiters in new[] { takers, givers })
@@ -173,12 +173,12 @@ private sealed class Line<T>(long capacity, Surplus surplus)
 }
 
 // A task that waits for a step of a queue. Whoever claims it does the step for it, or cancels it.
-private sealed class Waiter<T>(Choice choice) : TaskCompletionSource(
+private sealed class Waiter<A>(Choice choice) : TaskCompletionSource(
     // Code that is not part of a task would otherwise continue inside the step of another.
     Fiber.Current == null ? TaskCreationOptions.RunContinuationsAsynchronously : TaskCreationOptions.None)
 {
-    public LinkedListNode<Waiter<T>> Place;
-    public T Value;
+    public LinkedListNode<Waiter<A>> Place;
+    public A Value;
     public bool Closed;
     private int claimed;
 

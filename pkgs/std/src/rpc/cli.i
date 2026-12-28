@@ -5,12 +5,12 @@
 // arguments of a command, and its schema makes the parser, the help, the messages about what is wrong, and the
 // completions of the shell:
 //
-//     greet = rpc.mutation("greet", @schema.of((
-//         name  = cli.positional(schema.string) |> schema.describe("Whom to greet."),
-//         times = schema.default(schema.int, 1) |> cli.short("n"),
-//     )), schema.nothing, summary = "Greets somebody.")
+//     greet = rpc.mutation("greet", @schemas.of((
+//         name  = cli.positional(schemas.string) |> schemas.describe("Whom to greet."),
+//         times = schemas.default(schemas.int, 1) |> cli.short("n"),
+//     )), schemas.nothing, summary = "Greets somebody.")
 //
-//     hello = (given : (name = String, times = Int)) <- (console : #Console) -> () { ... }
+//     hello = (input : (name = String, times = Int)) <- (console : #Console) -> () { ... }
 //
 //     main = () -> Int { cli.run(rpc.handle(greet, hello)) }
 //
@@ -30,7 +30,7 @@
 	maps = (#Map) = std/collections/maps,
 	(if, not) = std/core,
 	json = (Json) = std/data/json,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch) = std/failures,
 	options = (#None, #Some, Option) = std/options,
@@ -49,12 +49,12 @@
 
 // A schema whose value is given by its place on the command line, without a name, in the order of the members of the
 // input.
-positional = [A](schema : data.#Schema[A]) -> data.#Schema[A] { data.keyword(schema, "x-positional", #True()) }
+positional = [A](schema : schemas.#Schema[A]) -> schemas.#Schema[A] { schemas.keyword(schema, "x-positional", #True()) }
 
 // A schema whose value can also be given after a name of one letter, as in '-v' or '-n 3'.
-short = [A](schema : data.#Schema[A], letter : String) -> data.#Schema[A] {
+short = [A](schema : schemas.#Schema[A], letter : String) -> schemas.#Schema[A] {
 	strings.length(letter) == 1
-	|> (#True()) { data.keyword(schema, "x-short", letter) }
+	|> (#True()) { schemas.keyword(schema, "x-short", letter) }
 	 & (#False()) { panic("cli.short: '" <> letter <> "' is not one letter.") }
 }
 
@@ -160,7 +160,7 @@ is_prefix = (start : Array[String], of : Array[String]) -> Bool {
 	takes      = "flag" | "value" | "many",
 	positional = Bool,
 	// The shape of one value.
-	shape       = data.Shape,
+	shape       = schemas.Shape,
 	description = String,
 	default     = Option[Json],
 	required    = Bool,
@@ -169,29 +169,29 @@ is_prefix = (start : Array[String], of : Array[String]) -> Bool {
 )
 
 // The parameters of an input. One that is not a record is the only argument.
-parameters_of = (input : data.Shape) -> Array[#Parameter] {
-	data.members(input)
+parameters_of = (input : schemas.Shape) -> Array[#Parameter] {
+	schemas.members(input)
 	|> (#Some(members)) { of_members(members, arrays.of(), #False()) }
 	 & (#None()) { arrays.of(#Parameter(..parameter(arrays.of(), input, #False()), name = "value", positional = #True())) }
 }
 
-of_members = (members : Array[(String, data.Shape)], prefix : Array[String], inside_optional : Bool) -> Array[#Parameter] {
-	arrays.flat_map(members, ((name : String, shape : data.Shape)) -> Array[#Parameter] {
+of_members = (members : Array[(String, schemas.Shape)], prefix : Array[String], inside_optional : Bool) -> Array[#Parameter] {
+	arrays.flat_map(members, ((name : String, shape : schemas.Shape)) -> Array[#Parameter] {
 		path = arrays.append(prefix, arrays.of(name))
 		found = unwrap(shape)
 		found.shape
-		|> (data.#Object(inner)) {
+		|> (schemas.#Object(inner)) {
 			of_members(inner, path, inside_optional || found.optional || options.is_some(found.default))
 		}
 		 & (_) { arrays.of(parameter(path, shape, inside_optional)) }
 	})
 }
 
-parameter = (path : Array[String], shape : data.Shape, optional : Bool) -> #Parameter {
+parameter = (path : Array[String], shape : schemas.Shape, optional : Bool) -> #Parameter {
 	found = unwrap(shape)
 	(one, takes) = found.shape
-		|> (data.#Sequence(element)) { (unwrap(element).shape, "many") }
-		 & (data.#Boolean()) { (found.shape, "flag") }
+		|> (schemas.#Sequence(element)) { (unwrap(element).shape, "many") }
+		 & (schemas.#Boolean()) { (found.shape, "flag") }
 		 & (_) { (found.shape, "value") }
 	#Parameter(
 		path        = path,
@@ -209,7 +209,7 @@ parameter = (path : Array[String], shape : data.Shape, optional : Bool) -> #Para
 
 // A shape without what is noted on it, with the notes that the command line reads.
 #Unwrapped = (
-	shape       = data.Shape,
+	shape       = schemas.Shape,
 	description = String,
 	default     = Option[Json],
 	letter      = Option[String],
@@ -218,20 +218,20 @@ parameter = (path : Array[String], shape : data.Shape, optional : Bool) -> #Para
 	needed      = Bool,
 )
 
-unwrap = (shape : data.Shape) -> #Unwrapped {
+unwrap = (shape : schemas.Shape) -> #Unwrapped {
 	shape
-	|> (data.#Noted(inner, note)) {
+	|> (schemas.#Noted(inner, note)) {
 		found = unwrap(inner)
 		note
-		|> (data.#Description(text)) { #Unwrapped(..found, description = text) }
-		 & (data.#Default(value)) { #Unwrapped(..found, default = #Some(value)) }
-		 & (data.#Keyword("x-short", letter : String)) { #Unwrapped(..found, letter = #Some(letter)) }
-		 & (data.#Keyword("x-positional", _)) { #Unwrapped(..found, positional = #True()) }
-		 & (data.#MinItems(count)) { #Unwrapped(..found, needed = found.needed || count > 0) }
+		|> (schemas.#Description(text)) { #Unwrapped(..found, description = text) }
+		 & (schemas.#Default(value)) { #Unwrapped(..found, default = #Some(value)) }
+		 & (schemas.#Keyword("x-short", letter : String)) { #Unwrapped(..found, letter = #Some(letter)) }
+		 & (schemas.#Keyword("x-positional", _)) { #Unwrapped(..found, positional = #True()) }
+		 & (schemas.#MinItems(count)) { #Unwrapped(..found, needed = found.needed || count > 0) }
 		 & (_) { found }
 	}
-	 & (data.#Nullable(inner)) { #Unwrapped(..unwrap(inner), optional = #True()) }
-	 & (data.#Named(_, _, inner)) { unwrap(inner) }
+	 & (schemas.#Nullable(inner)) { #Unwrapped(..unwrap(inner), optional = #True()) }
+	 & (schemas.#Named(_, _, inner)) { unwrap(inner) }
 	 & (_) {
 		#Unwrapped(
 			shape       = shape,
@@ -256,13 +256,13 @@ execute = [N](handler : #Handler[(..N)], program : String, arguments : Array[Str
 		0
 	}
 	 & (#Wrong(message)) { wrong(program, usage, message) }
-	 & (given : #Given) {
-		place(parameters, given)
+	 & (collected : #Given) {
+		place(parameters, collected)
 		|> (#Error(message)) { wrong(program, usage, message) }
 		 & (#Ok(values)) {
 			catch(() { handler.accept(input_of(about.input, parameters, values)) })
-			|> (#Error(data.#Invalid(issues))) {
-				problems = arrays.map(issues, (issue : data.#Issue) { problem(parameters, issue) })
+			|> (#Error(schemas.#Invalid(issues))) {
+				problems = arrays.map(issues, (issue : schemas.#Issue) { problem(parameters, issue) })
 				wrong(program, usage, strings.join(problems, "\nerror: "))
 			}
 			 & (#Ok(work)) { answer(about.output, work) }
@@ -271,8 +271,8 @@ execute = [N](handler : #Handler[(..N)], program : String, arguments : Array[Str
 }
 
 // Does the work of a procedure, and writes what it answers.
-answer = [N](output : data.Shape, work : ((Json) -> ()) <- (..N, #Fail[#Failed]) -> ()) <- (console : #Console) -> Int {
-	silent = data.members(output) |> (#Some(members)) { arrays.is_empty(members) } & (#None()) { #False() }
+answer = [N](output : schemas.Shape, work : ((Json) -> ()) <- (..N, #Fail[#Failed]) -> ()) <- (console : #Console) -> Int {
+	silent = schemas.members(output) |> (#Some(members)) { arrays.is_empty(members) } & (#None()) { #False() }
 	catch(() {
 		work((value : Json) {
 			@if(silent, (), console.write(written(value) <> "\n"))
@@ -300,18 +300,18 @@ wrong = (program : String, usage : String, message : String) <- (console : #Cons
 #Help = ()
 #Wrong = (String)
 
-read = (parameters : Array[#Parameter], arguments : Array[String], at : Int, given : #Given) -> #Given | #Help | #Wrong {
+read = (parameters : Array[#Parameter], arguments : Array[String], at : Int, collected : #Given) -> #Given | #Help | #Wrong {
 	at >= arrays.length(arguments)
-	|> (#True()) { given }
+	|> (#True()) { collected }
 	 & (#False()) {
 		argument = arrays.at(arguments, at)
 		argument
-		|> ("--") { #Given(..given, loose = arrays.concat(arrays.of(given.loose, arrays.skip(arguments, at + 1)))) }
+		|> ("--") { #Given(..collected, loose = arrays.concat(arrays.of(collected.loose, arrays.skip(arguments, at + 1)))) }
 		 & (_) {
 			strings.starts_with(argument, "-") && argument != "-" && not(is_number(argument))
-			|> (#True()) { option(parameters, arguments, at, argument, given) }
+			|> (#True()) { option(parameters, arguments, at, argument, collected) }
 			 & (#False()) {
-				read(parameters, arguments, at + 1, #Given(..given, loose = arrays.append(given.loose, arrays.of(argument))))
+				read(parameters, arguments, at + 1, #Given(..collected, loose = arrays.append(collected.loose, arrays.of(argument))))
 			 }
 		 }
 	 }
@@ -323,14 +323,14 @@ option = (
 	arguments  : Array[String],
 	at         : Int,
 	argument   : String,
-	given      : #Given,
+	collected  : #Given,
 ) -> #Given | #Help | #Wrong {
 	(written, attached) = strings.index_of(argument, "=")
 		|> (#Some(equals)) { (strings.slice(argument, 0, equals), #Some(strings.skip(argument, equals + 1))) }
 		 & (#None()) { (argument, #None()) }
 	add = (index : Int, value : String) -> #Given {
-		values = arrays.append(maps.get_or(given.values, index, arrays.of()), arrays.of(value))
-		#Given(..given, values = maps.insert(given.values, index, values))
+		values = arrays.append(maps.get_or(collected.values, index, arrays.of()), arrays.of(value))
+		#Given(..collected, values = maps.insert(collected.values, index, values))
 	}
 	find(parameters, written)
 	|> (#None()) {
@@ -374,11 +374,11 @@ find = (parameters : Array[#Parameter], written : String) -> Option[(Int, #Param
 is_number = (text : String) -> Bool { strings.parse_float(text) |> (#Some(_)) { #True() } & (#None()) { #False() } }
 
 // Gives the arguments without a name to the positional parameters, in their order. A sequence takes the rest.
-place = (parameters : Array[#Parameter], given : #Given) -> Result[#Map[Int, Array[String]], String] {
+place = (parameters : Array[#Parameter], collected : #Given) -> Result[#Map[Int, Array[String]], String] {
 	positions = arrays.filter(arrays.range(0, arrays.length(parameters)), (index : Int) {
 		arrays.at(parameters, index).positional
 	})
-	assign(parameters, positions, given.loose, given.values)
+	assign(parameters, positions, collected.loose, collected.values)
 }
 
 assign = (
@@ -398,8 +398,8 @@ assign = (
 }
 
 // The input of the procedure, as JSON, from the texts of its parameters.
-input_of = (shape : data.Shape, parameters : Array[#Parameter], values : #Map[Int, Array[String]]) -> Json {
-	data.members(shape)
+input_of = (shape : schemas.Shape, parameters : Array[#Parameter], values : #Map[Int, Array[String]]) -> Json {
+	schemas.members(shape)
 	|> (#None()) { converted(arrays.at(parameters, 0), maps.get(values, 0)) |> options.default_value(json.#Null()) }
 	 & (#Some(members)) {
 		arrays.fold(arrays.range(0, arrays.length(parameters)), records(members), (found : #Map[String, Json], index : Int) {
@@ -413,11 +413,11 @@ input_of = (shape : data.Shape, parameters : Array[#Parameter], values : #Map[In
 
 // The records inside the input that must be there, even without any of their members, so that each missing one is
 // reported.
-records = (members : Array[(String, data.Shape)]) -> #Map[String, Json] {
-	arrays.fold(members, maps.empty(), (found : #Map[String, Json], (name : String, shape : data.Shape)) {
+records = (members : Array[(String, schemas.Shape)]) -> #Map[String, Json] {
+	arrays.fold(members, maps.empty(), (found : #Map[String, Json], (name : String, shape : schemas.Shape)) {
 		unwrapped = unwrap(shape)
 		unwrapped.shape
-		|> (data.#Object(inner) ? not(unwrapped.optional || options.is_some(unwrapped.default))) {
+		|> (schemas.#Object(inner) ? not(unwrapped.optional || options.is_some(unwrapped.default))) {
 			maps.insert(found, name, records(inner))
 		}
 		 & (_) { found }
@@ -439,8 +439,8 @@ converted = (one : #Parameter, texts : Option[Array[String]]) -> Option[Json] {
 	texts
 	|> (#Some(texts)) {
 		one.takes
-		|> ("many") { #Some(arrays.map(texts, (text : String) -> Json { data.from_text(one.shape, text) })) }
-		 & (_) { #Some(data.from_text(one.shape, arrays.at(texts, arrays.length(texts) - 1))) }
+		|> ("many") { #Some(arrays.map(texts, (text : String) -> Json { schemas.from_text(one.shape, text) })) }
+		 & (_) { #Some(schemas.from_text(one.shape, arrays.at(texts, arrays.length(texts) - 1))) }
 	}
 	 & (#None()) {
 		(one.required, one.takes)
@@ -451,7 +451,7 @@ converted = (one : #Parameter, texts : Option[Array[String]]) -> Option[Json] {
 }
 
 // What is wrong, by the names of the command line rather than the places in the data.
-problem = (parameters : Array[#Parameter], issue : data.#Issue) -> String {
+problem = (parameters : Array[#Parameter], issue : schemas.#Issue) -> String {
 	arrays.find(parameters, (one : #Parameter) {
 		place = strings.join(arrays.concat(arrays.of(arrays.of("$"), one.path)), ".")
 		issue.path == place || strings.starts_with(issue.path, place <> "[") || strings.starts_with(issue.path, place <> ".")
@@ -496,17 +496,17 @@ help = (summary : String, usage : String, parameters : Array[#Parameter]) -> Str
 
 explained = (one : #Parameter) -> String {
 	note = one.default
-		|> (#Some(value)) { "(default: " <> data.to_text(value) <> ")" }
+		|> (#Some(value)) { "(default: " <> schemas.to_text(value) <> ")" }
 		 & (#None()) { @if(one.required && one.takes == "value", "(required)", "") }
 	strings.trim(one.description <> " " <> note)
 }
 
-placeholder = (shape : data.Shape) -> String {
+placeholder = (shape : schemas.Shape) -> String {
 	shape
-	|> (data.#Integer()) { "<int>" }
-	 & (data.#Number()) { "<number>" }
-	 & (data.#Text()) { "<text>" }
-	 & (data.#Choice(values)) { "<" <> strings.join(arrays.map(values, data.to_text), "|") <> ">" }
+	|> (schemas.#Integer()) { "<int>" }
+	 & (schemas.#Number()) { "<number>" }
+	 & (schemas.#Text()) { "<text>" }
+	 & (schemas.#Choice(values)) { "<" <> strings.join(arrays.map(values, schemas.to_text), "|") <> ">" }
 	 & (_) { "<json>" }
 }
 
@@ -613,8 +613,8 @@ bash_command = (start : String, one : #Completed, after : Array[String]) -> Stri
 			flags = parameter.letter |> (#Some(letter)) { "-" <> letter <> "|" <> long } & (#None()) { long }
 			// Without a list of choices, the shell completes the names of files.
 			reply = parameter.shape
-				|> (data.#Choice(choices)) {
-					"COMPREPLY=($(compgen -W \"" <> strings.join(arrays.map(choices, data.to_text), " ") <> "\" -- \"$current\")); "
+				|> (schemas.#Choice(choices)) {
+					"COMPREPLY=($(compgen -W \"" <> strings.join(arrays.map(choices, schemas.to_text), " ") <> "\" -- \"$current\")); "
 				}
 				 & (_) { "" }
 			#Some("\t\t\t" <> flags <> ") " <> reply <> "return;;\n")
@@ -659,7 +659,7 @@ fish = (name : String, commands : Array[#Completed]) -> String {
 				|> (#True()) { "" }
 				 & (#False()) {
 					parameter.shape
-					|> (data.#Choice(choices)) { " -x -a " <> quoted(strings.join(arrays.map(choices, data.to_text), " ")) }
+					|> (schemas.#Choice(choices)) { " -x -a " <> quoted(strings.join(arrays.map(choices, schemas.to_text), " ")) }
 					 & (_) { " -r" }
 				 }
 			description = @if(parameter.description == "", "", " -d " <> quoted(parameter.description))

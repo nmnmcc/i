@@ -9,78 +9,78 @@
 	pm/commands/upgrading,
 	(#Refused) = pm/refusals,
 	std/collections/arrays,
-	data    = std/data/schema,
+	std/data/schemas,
 	options = std/options,
 	std/rpc,
 	std/rpc/cli,
 )
 
-given = @data.of((
-	directory = data.default(data.string, ".") |> cli.positional |> data.describe("The directory of the project."),
+given = @schemas.of((
+	directory = schemas.default(schemas.string, ".") |> cli.positional |> schemas.describe("The directory of the project."),
 ))
 
-refused = rpc.errors(@data.of[#Refused]())
+refused = rpc.errors(@schemas.of[#Refused]())
 
-project = data.default(data.string, ".") |> data.describe("The directory of the project.")
+project = schemas.default(schemas.string, ".") |> schemas.describe("The directory of the project.")
 
-adding = @data.of((
-	packages = data.array(data.string)
-		|> data.min_items(1)
+adding = @schemas.of((
+	packages = schemas.array(schemas.string)
+		|> schemas.min_items(1)
 		|> cli.positional
-		|> data.describe("NuGet packages, git repositories, directories, or packages of the toolchain, each with '@' and a version if you like."),
+		|> schemas.describe("NuGet packages, git repositories, directories, or packages of the toolchain, each with '@' and a version if you like."),
 	project   = project,
-	directory = data.optional(data.string) |> data.describe("The directory of the package in its git repository."),
+	directory = schemas.optional(schemas.string) |> schemas.describe("The directory of the package in its git repository."),
 ))
 
-removing = @data.of((
-	packages = data.array(data.string)
-		|> data.min_items(1)
+removing = @schemas.of((
+	packages = schemas.array(schemas.string)
+		|> schemas.min_items(1)
 		|> cli.positional
-		|> data.describe("The names of the dependencies."),
+		|> schemas.describe("The names of the dependencies."),
 	project = project,
 ))
 
-updating = @data.of((
-	packages = data.array(data.string)
+updating = @schemas.of((
+	packages = schemas.array(schemas.string)
 		|> cli.positional
-		|> data.describe("The dependencies to update, or all of them if none is named."),
+		|> schemas.describe("The dependencies to update, or all of them if none is named."),
 	project = project,
 ))
 
-upgrading_given = @data.of((
-	version = data.default(data.string, "")
+upgrading_given = @schemas.of((
+	version = schemas.default(schemas.string, "")
 		|> cli.positional
-		|> data.describe("The version to install, or the latest one if none is named."),
+		|> schemas.describe("The version to install, or the latest one if none is named."),
 ))
 
-listing_given = @data.of((project = project))
+listing_given = @schemas.of((project = project))
 
-asking = @data.of((
-	package = data.string |> cli.positional |> data.describe("The name of a package."),
+asking = @schemas.of((
+	package = schemas.string |> cli.positional |> schemas.describe("The name of a package."),
 	project = project,
 ))
 
 lock = rpc.mutation(
 	"lock",
 	given,
-	data.nothing,
+	schemas.nothing,
 	refused,
 	summary = "Chooses versions for what i.toml asks, records them in i.lock, and fetches them.",
 )
 
-fetch = rpc.mutation("fetch", given, data.nothing, refused, summary = "Fetches what i.lock records.")
+fetch = rpc.mutation("fetch", given, schemas.nothing, refused, summary = "Fetches what i.lock records.")
 
-add = rpc.mutation("add", adding, data.nothing, refused, summary = "Adds dependencies to i.toml, or changes them, and locks.")
+add = rpc.mutation("add", adding, schemas.nothing, refused, summary = "Adds dependencies to i.toml, or changes them, and locks.")
 
-remove = rpc.mutation("remove", removing, data.nothing, refused, summary = "Takes dependencies out of i.toml, and locks.")
+remove = rpc.mutation("remove", removing, schemas.nothing, refused, summary = "Takes dependencies out of i.toml, and locks.")
 
-update = rpc.mutation("update", updating, data.nothing, refused, summary = "Takes the newest versions that i.toml allows.")
+update = rpc.mutation("update", updating, schemas.nothing, refused, summary = "Takes the newest versions that i.toml allows.")
 
-list = rpc.query("list", listing_given, data.nothing, refused, summary = "Lists the packages that the build takes.")
+list = rpc.query("list", listing_given, schemas.nothing, refused, summary = "Lists the packages that the build takes.")
 
-why = rpc.query("why", asking, data.nothing, refused, summary = "Shows what brings a package into the build.")
+why = rpc.query("why", asking, schemas.nothing, refused, summary = "Shows what brings a package into the build.")
 
-upgrade = rpc.mutation("upgrade", upgrading_given, data.nothing, refused, summary = "Installs the latest version of i, or a given one.")
+upgrade = rpc.mutation("upgrade", upgrading_given, schemas.nothing, refused, summary = "Installs the latest version of i, or a given one.")
 
 main = () -> Int {
 	cli.commands("i", "Manages the packages of a project.", arrays.of(

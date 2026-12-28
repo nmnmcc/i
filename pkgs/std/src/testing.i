@@ -40,7 +40,7 @@
 	std/data/json,
 	std/data/math,
 	std/data/samples,
-	(#Schema) = std/data/schema,
+	(#Schema) = std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(#Network) = std/host,
@@ -86,7 +86,7 @@
 End = #Passed | #Skipped | #Failed
 
 #Passed = ()
-#Skipped = (reason = String)
+#Skipped = (message = String)
 // It tells the places in the source at which the test was.
 #Failed = (message = String, places = () -> Array[String])
 
@@ -111,13 +111,13 @@ private sealed class Ended(object tag, object value, bool skips)
 // Runs a test as a task, because a panic cancels the task in which it happens, and tells how it has ended. 'body'
 // receives what raises a failure and what skips the test. The result is 'None' if the test does not end within 'limit'
 // milliseconds, where 0 is no limit.
-public static async ValueTask<Option<End>> Attempt<E, X, Y>(
-    long limit, Func<Func<E, X>, Func<string, Y>, ValueTask> body, [Need] Foreign foreign)
+public static async ValueTask<Option<End>> Attempt<E, A, B>(
+    long limit, Func<Func<E, A>, Func<string, B>, ValueTask> body, [Need] Foreign foreign)
 {
     var tag = new object();
     var fiber = new Fiber(async () => await body(
         value => throw new Ended(tag, value, false),
-        reason => throw new Ended(tag, reason, true)));
+        message => throw new Ended(tag, message, true)));
     Exception error;
     using (Fiber.Cancellation.Register(fiber.Cancel))
     {
@@ -202,7 +202,7 @@ public static string Difference(string expected, string actual)
 
 // Calls 'body' again and again. The result is how long one call takes, in nanoseconds: the median, the least, and the
 // most of up to 10 rounds, and then how many bytes one call allocates.
-public static async ValueTask<double[]> Measure<T>(Func<ValueTask<T>> body, [Need] Foreign foreign)
+public static async ValueTask<double[]> Measure<A>(Func<ValueTask<A>> body, [Need] Foreign foreign)
 {
     // A round takes about 0.1 s, so that the clock is precise enough. The rounds before the first that counts let .NET
     // optimize the code.
@@ -226,16 +226,16 @@ public static async ValueTask<double[]> Measure<T>(Func<ValueTask<T>> body, [Nee
     return [(times[(times.Count - 1) / 2] + times[times.Count / 2]) / 2, times[0], times[^1], Math.Round(allocated)];
 }
 
-private static async ValueTask<double> Rounded<T>(Func<ValueTask<T>> body, long calls)
+private static async ValueTask<double> Rounded<A>(Func<ValueTask<A>> body, long calls)
 {
     var start = Stopwatch.GetTimestamp();
     for (var i = 0L; i < calls; i++) await body();
     return Stopwatch.GetElapsedTime(start).TotalNanoseconds;
 }
 
-// Whether the choices 'a' are simpler than 'b': fewer, or as many of which the first that differs is less.
-public static bool Simpler(long[] a, long[] b) =>
-    a.Length < b.Length || a.Length == b.Length && a.AsSpan().SequenceCompareTo(b) < 0;
+// Whether the choices 'first' are simpler than 'second': fewer, or as many of which the first that differs is less.
+public static bool Simpler(long[] first, long[] second) =>
+    first.Length < second.Length || first.Length == second.Length && first.AsSpan().SequenceCompareTo(second) < 0;
 
 // What a panic of 'body' says, if there is one. 'body' runs as a task for the same reason as a test does.
 public static async ValueTask<Option<string>> Panicking(Func<ValueTask> body)
@@ -371,7 +371,7 @@ each = [A, E, N](rows : Array[A], body : (A) <- (..N, #Test, #Fail[E]) -> ()) <-
 // Runs 'body' with 'runs' values that the schema accepts, small ones first, to find one for which it fails:
 //
 //     nothing_is_lost = () {
-//         testing.property(schema.array(schema.int), (xs) {
+//         testing.property(schemas.array(schemas.int), (xs) {
 //             testing.equal(arrays.reverse(arrays.reverse(xs)), xs)
 //         })
 //     }
@@ -396,15 +396,15 @@ property = [A, E, N](
 			})
 		})
 	}
-	search = (run : Int, passed : Int, reason : String) -> () {
+	search = (run : Int, passed : Int, message : String) -> () {
 		size = run * 20 / runs
 		run == runs
-		|> (#True()) { passed == 0 |> (#True()) { test.skip(reason) } & (#False()) { () } }
+		|> (#True()) { passed == 0 |> (#True()) { test.skip(message) } & (#False()) { () } }
 		 & (#False()) {
 			tried = try(size, (_ : (String) -> Never) { random })
 			(tried.outcome, tried.value)
-			|> ((#Passed(), _)) { search(run + 1, passed + 1, reason) }
-			 & ((#Skipped(reason), _)) { search(run + 1, passed, reason) }
+			|> ((#Passed(), _)) { search(run + 1, passed + 1, message) }
+			 & ((#Skipped(message), _)) { search(run + 1, passed, message) }
 			 & ((#Failed(message, ..), #None())) { panic(message) }
 			 & ((#Failed(message, ..), #Some(_))) {
 				least = simplest(tried, (choices) { try(size, (skip : (String) -> Never) { replayed(choices, skip) }) })
@@ -542,7 +542,7 @@ snapshot = (actual : String, name : String) <- (test : #Test, _ : #Fail[String])
 		|> (#Ok(_)) { test.world.console.write_error("wrote " <> path <> "\n") }
 		 & (#Error(what)) { raise("The snapshot '" <> name <> "' cannot be written: " <> show(what)) }
 	 }
-	 & ((#Error(files.#NotFound(_)), _, _)) { raise("There is no snapshot '" <> name <> "'. 'i test --update' writes it.") }
+	 & ((#Error(files.#NotFound(..)), _, _)) { raise("There is no snapshot '" <> name <> "'. 'i test --update' writes it.") }
 	 & ((#Error(what), _, _)) { raise("The snapshot '" <> name <> "' cannot be read: " <> show(what)) }
 	 & (_) { raise("The text is not that of the snapshot '" <> name <> "':\n" <> difference(text, actual)) }
 }
@@ -583,7 +583,7 @@ benchmark = [A, E, N](name : String, body : () <- (..N, #Test, #Fail[E]) -> A) <
 quietly = (_ : String) -> (Outcome) -> () { (_) { () } }
 
 // Ends the test, which has neither passed nor failed, such as one that this computer cannot run.
-skip = (reason : String) <- (test : #Test) -> Never { test.skip(reason) }
+skip = (message : String) <- (test : #Test) -> Never { test.skip(message) }
 
 // Runs 'body' with the real world instead of that of the test, such as to reach a server. A service that the test has
 // named is still that of the test, so 'body' names those that it uses itself:
@@ -738,7 +738,7 @@ main = (cases : Array[#Case]) <- (
 ) -> Int {
 	arguments = process.arguments()
 	measures = arrays.contains(arguments, "--bench")
-	number = (name : String, usual : Int) { option(arguments, name) |> options.bind(strings.parse_int) |> options.default_value(usual) }
+	number = (name : String, usual : Int) { option(arguments, name) |> options.flat_map(strings.parse_int) |> options.default_value(usual) }
 	world = (
 		console   = console,
 		files     = files,
@@ -782,10 +782,10 @@ keep = (
 	before : #Map[String, cache.Kept],
 	passed : Array[(String, cache.Kept)],
 ) <- (console : #Console, _ : #Files) -> () {
-	names = (some : Array[#Case]) { sets.of_array(arrays.map(some, (one) { one.name })) }
+	names = (some : Array[#Case]) { sets.from_array(arrays.map(some, (one) { one.name })) }
 	left = sets.difference(names(cases), names(chosen))
 	kept = arrays.filter(maps.to_array(before), ((name, _)) { sets.contains(left, name) })
-	after = maps.of_array(arrays.append(kept, passed))
+	after = maps.from_array(arrays.append(kept, passed))
 	@if(after == before, (), {
 		catch(() { cache.store(path, after) })
 		|> (#Ok(_)) { () }
@@ -796,9 +796,9 @@ keep = (
 // Reports what the tests have not reached, and writes it for other programs.
 report_coverage = (as_json : Bool) <- (console : #Console, files : #Files) -> () {
 	covered = coverage.covered()
-	console.write(@if(as_json, coverage.as_json(covered), coverage.as_text(covered)))
+	console.write(@if(as_json, coverage.to_json(covered), coverage.to_text(covered)))
 	path = paths.join("obj", "test", "coverage.lcov")
-	catch(() { files.write(path, coverage.as_lcov(covered)) })
+	catch(() { files.write(path, coverage.to_lcov(covered)) })
 	|> (#Ok(_)) { () }
 	 & (#Error(what)) { console.write_error("'" <> path <> "' cannot be written: " <> show(what) <> "\n") }
 }
@@ -822,7 +822,7 @@ once = (
 		(value = report, asked = asked) = cache.watched(world.console, files, process, world.commands, (console, files, process, commands) {
 			one.run((..world, console = console, files = files, process = process, commands = commands), limit)
 		})
-		has_passed = arrays.forall(report.results, (result) { result.outcome == #Passed() })
+		has_passed = arrays.all(report.results, (result) { result.outcome == #Passed() })
 		steps = arrays.map(report.results, (result) { (name = result.name, milliseconds = result.milliseconds) })
 		(report, @if(has_passed, #Some((code = code, steps = steps, asked = asked)), #None()))
 	}
@@ -856,7 +856,7 @@ all = (
 				(report, kept) = once(one, world, limit, keeps, known)
 				arrays.at(ended, index).offer(report)
 				kept |> options.map((kept) { (one.name, kept) })
-			}, limit = @if(world.measures, 1, 16))
+			}, concurrency = @if(world.measures, 1, 16))
 		},
 		() {
 			none = (passed = 0, cached = 0, failed = 0, skipped = 0)
@@ -910,7 +910,7 @@ as_text = (result : Result, output : String, verbose : Bool) -> String {
 		range = " (" <> in_unit(least) <> " to " <> in_unit(most) <> ")"
 		result.name <> ": " <> in_unit(median) <> range <> ", " <> show(to_int(bytes)) <> " bytes\n"
 	 }
-	 & (#Skipped(reason)) { @if(verbose, "skipped " <> name <> indented(reason, "    "), "") }
+	 & (#Skipped(message)) { @if(verbose, "skipped " <> name <> indented(message, "    "), "") }
 	 & (#Failed(message, places)) {
 		at = arrays.map(places(), (place : String) -> String { "    at " <> place <> "\n" })
 		written = @if(output == "", "", "    It wrote:\n" <> indented(output, "        "))
@@ -934,7 +934,7 @@ as_json = (result : Result, output : String) -> String {
 			numbers = arrays.of(("nanoseconds", median), ("least", least), ("most", most), ("bytes", bytes))
 			arrays.append(common("passed"), numbers)
 		 }
-		 & (#Skipped(reason)) { arrays.append(common("skipped"), arrays.of(("message", reason))) }
+		 & (#Skipped(message)) { arrays.append(common("skipped"), arrays.of(("message", message))) }
 		 & (#Failed(message, places)) {
 			arrays.append(common("failed"), arrays.of(("message", message), ("places", places()), ("output", output)))
 		 }

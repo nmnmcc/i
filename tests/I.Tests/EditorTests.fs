@@ -440,7 +440,7 @@ let ``Completion knows the scope, the value before a dot, and the call`` () =
     Assert.DoesNotContain("move", types)
     Assert.Contains("#Point", offered (point + "far = (point : #Point) { point |> (#P¦) { 1 } }\n"))
     // The keys of a map belong to 'std/collections/maps'.
-    Assert.Empty(offered "main = () { print(show(maps.of_array(arrays.of((1, 2))).¦)) }\n")
+    Assert.Empty(offered "main = () { print(show(maps.from_array(arrays.of((1, 2))).¦)) }\n")
     // Labels that a function takes with '.. =' have no names that are known.
     let log = "log = (text : String, level = l : Int = 0, .. = fields : Any) { (text, l, fields) }\n\n"
     let labels = offered (log + "main = () { log(\"a\", ¦) }\n")

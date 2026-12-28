@@ -24,7 +24,7 @@ let private calls : (string * string) list =
       "time.seconds(1) |> (^time.#Duration()) { 1 }",
       "The pattern leaves out 'milliseconds' of '#Duration'. Write '..' for what it does not look at."
       // The property adds 'String' to what its function can raise, which has it already.
-      "http.fixed(^(_) { testing.property(schema.int, (_) { raise(\"\" <> \"\") }); http.text(\"\") }, () { () })",
+      "http.fixed(^(_) { testing.property(schemas.int, (_) { raise(\"\" <> \"\") }); http.text(\"\") }, () { () })",
       "'handler' needs #Fail[String], but it is called with #Fail[#Response]. Handle the other failures in the function, such as with 'catch'."
       "print^(\"a\", \"b\")",
       "The argument is (\"a\", \"b\"), but the function is (text : String) <- (#Console) -> (). There are more arguments than parameters."
@@ -32,9 +32,9 @@ let private calls : (string * string) list =
       "arrays.map(arrays.of(1), ^(x : String) { x })",
       "'change' must be (1) <- (..N) -> String, but it is (x : String) -> String."
       "arrays.of(1, 2) |> arrays.filter(^(x) { x })", "'keep' must be (1 | 2) <- (..N) -> Bool, but it is (1 | 2) -> 1 | 2."
-      "tasks.map(arrays.of(1), (x) { x }, limit = ^\"a\")", "'limit' must be Int, but it is \"a\"."
+      "tasks.map(arrays.of(1), (x) { x }, concurrency = ^\"a\")", "'concurrency' must be Int, but it is \"a\"."
       "arrays.fold(^1, 2, (a, b) { a + b })", "'items' must be Array[A], but it is 1."
-      "sql.all(schema.int, \"select ?\", ^print)", "Argument 3 must be Value, but it is (text : String) <- (#Console) -> ()."
+      "sql.all(schemas.int, \"select ?\", ^print)", "Argument 3 must be Value, but it is (text : String) <- (#Console) -> ()."
       "arrays.each(arrays.of(1), ^(x) { x })", "'action' must be (1) <- (..N) -> (), but it is (1) -> 1."
       "(a : Bool) { ^@if(a && (a || a), 1, 2) }",
       "The patterns are not exhaustive. Missing: ((#True())). Note that '( )' makes a set; group with '{ }'." ]
@@ -56,8 +56,8 @@ let ``A call names the argument that is wrong`` (code: string, message: string) 
 
 /// Programs with one error.
 let private programs : (string * string) list =
-    [ "(\n\tstd/data/decimal,\n)\n\nmain = () {\n\t_ = decimal.#Decimal(1, 1, \"1\")\n\t()\n}\n",
-      "The module 'decimal' exports the type '#Decimal' and not its constructor."
+    [ "(\n\tstd/data/decimals,\n)\n\nmain = () {\n\t_ = decimals.#Decimal(1, 1, \"1\")\n\t()\n}\n",
+      "The module 'decimals' exports the type '#Decimal' and not its constructor."
       "#Duration = (seconds = Int)\n\nwait = (length : #Duration) { length.seconds }\n\nmain = () {\n\t_ = wait(time.seconds(1))\n\t()\n}\n",
       "'length' must be #Duration, but it is time.#Duration."
       // The union has a name, but one of its cases has no .NET type.
@@ -68,7 +68,16 @@ let private programs : (string * string) list =
       "This branch is unreachable. '#Cell' has no values: its 'next' is #Cell, which has none."
       // A macro that needs a function with a constructor of an unknown module in a pattern does not run.
       "made = () -> String {\n\tfound = #Some(1)\n\tfound |> (unknown.#Some(n)) { show(n) } & (_) { \"\" }\n}\n\nmain = () { print(@made()) }\n",
-      "'unknown' is not an imported module." ]
+      "'unknown' is not an imported module."
+      // A macro of the library says what its caller has written wrong, and nothing else follows from it.
+      "main = () {\n\t_ = @schemas.of((a = schemas.int, schemas.string))\n\t()\n}\n",
+      "'@schemas.of' takes a type, as in '@schemas.of[#User]()', a set such as '(name = schemas.string)', or constructors such as '#User(name = schemas.string)'."
+      "#User = (name = String)\n\nmain = () {\n\t_ = @schemas.of[#User](age = schemas.int)\n\t()\n}\n",
+      "@schemas.of: '#User' has no key 'age'."
+      "main = () {\n\t_ = @orm.table(\"person\", schemas.int)\n\t()\n}\n",
+      "@orm.table: the columns are a set with labels, such as '(title = schemas.string)'."
+      "main = () {\n\t_ = @orm.table(\"person\", (id = schemas.int), key = \"id\")\n\t()\n}\n",
+      "@orm.table: 'key' is the name of a further column, so it cannot be 'id'." ]
 
 let wrong = TheoryData<string, string>()
 for source, message in programs do

@@ -108,7 +108,7 @@ starts_a_task_that_panics = () <- (clock : #Clock) {
 }
 
 has_a_property = () {
-	testing.property(schema.int, (n) { testing.check(n < 10, "It is not less than 10.") })
+	testing.property(schemas.int, (n) { testing.check(n < 10, "It is not less than 10.") })
 }
 """
         use' directory.FullName
@@ -162,7 +162,7 @@ failed tried/parts_test/starts_a_task_that_panics
     at {source}(54,28)
 failed tried/parts_test/has_a_property
     It is not less than 10.
-    at {source}(59,50)
+    at {source}(59,51)
     at {source}(59,18)
     It wrote:
         With 10

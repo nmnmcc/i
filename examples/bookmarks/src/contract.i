@@ -27,39 +27,39 @@
 
 #WrongPassword = ()
 
-url = schema.string |> schema.pattern("^https?://")
+url = schemas.string |> schemas.pattern("^https?://")
 
-title = schema.string |> schema.min_length(1)
+title = schemas.string |> schemas.min_length(1)
 
-bookmark = @schema.of[#Bookmark](url = url, title = title)
+bookmark = @schemas.of[#Bookmark](url = url, title = title)
 
-draft = @schema.of((
+draft = @schemas.of((
 	url   = url,
 	title = title,
-	tags  = schema.default(schema.array(schema.string), arrays.of()),
+	tags  = schemas.default(schemas.array(schemas.string), arrays.of()),
 ))
 
-numbered = @schema.of[(id = Int)]()
+numbered = @schemas.of[(id = Int)]()
 
-missing = rpc.errors(@schema.of[#NotFound](), status = 404)
+missing = rpc.errors(@schemas.of[#NotFound](), status = 404)
 
-refused = rpc.errors(@schema.of[#AlreadySaved | #Unauthorized](), arrays.of(("AlreadySaved", 409), ("Unauthorized", 401)))
+refused = rpc.errors(@schemas.of[#AlreadySaved | #Unauthorized](), arrays.of(("AlreadySaved", 409), ("Unauthorized", 401)))
 
-not_removed = rpc.errors(@schema.of[#NotFound | #Unauthorized](), arrays.of(("NotFound", 404), ("Unauthorized", 401)))
+not_removed = rpc.errors(@schemas.of[#NotFound | #Unauthorized](), arrays.of(("NotFound", 404), ("Unauthorized", 401)))
 
 // Signing in gives a token, which the requests that change something carry.
 sign_in = rpc.mutation(
 	"sign_in",
-	@schema.of((password = schema.string)),
-	@schema.of((token = schema.string)),
-	rpc.errors(@schema.of[#WrongPassword](), status = 401),
+	@schemas.of((password = schemas.string)),
+	@schemas.of((token = schemas.string)),
+	rpc.errors(@schemas.of[#WrongPassword](), status = 401),
 	summary = "Signs in as the owner",
 )
 
 list_bookmarks = rpc.query(
 	"list_bookmarks",
-	@schema.of[(tag = Option[String])](),
-	schema.array(bookmark),
+	@schemas.of[(tag = Option[String])](),
+	schemas.array(bookmark),
 	summary = "All bookmarks, or those with a tag",
 )
 
@@ -71,7 +71,7 @@ add_bookmark = rpc.mutation("add_bookmark", draft, bookmark, refused, summary = 
 remove_bookmark = rpc.mutation(
 	"remove_bookmark",
 	numbered,
-	schema.nothing,
+	schemas.nothing,
 	not_removed,
 	summary       = "Removes a bookmark",
 	authenticated = #True(),

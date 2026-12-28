@@ -8,7 +8,7 @@
 	std/concurrency/tasks,
 	(show) = std/core,
 	std/data/json,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(raise) = std/failures,
 	std/http,
@@ -90,19 +90,19 @@ a_web_socket_carries_every_call = () {
 a_web_socket_over_a_network_carries_every_call = () {
 	protocols.verify((handlers, body) {
 		testing.real(() {
-			server.serve(json_rpc.websocket(handlers), (address) { http.online(() { over_web_socket(address, body) }) })
+			server.serve(json_rpc.websocket(handlers), (address) { http.live(() { over_web_socket(address, body) }) })
 		})
 	})
 }
 
-numbers = rpc.query("subtract", @schema.of((minuend = schema.int, subtrahend = schema.int)), schema.int)
-sum = rpc.query("sum", schema.array(schema.int), schema.int)
-update = rpc.mutation("update", schema.array(schema.int), schema.nothing)
-get_data = rpc.query("get_data", schema.nothing, @schema.of((schema.string, schema.int)))
+numbers = rpc.query("subtract", @schemas.of((minuend = schemas.int, subtrahend = schemas.int)), schemas.int)
+sum = rpc.query("sum", schemas.array(schemas.int), schemas.int)
+update = rpc.mutation("update", schemas.array(schemas.int), schemas.nothing)
+get_data = rpc.query("get_data", schemas.nothing, @schemas.of((schemas.string, schemas.int)))
 
 arithmetic = arrays.of(
-	rpc.handle(numbers, (given) { given.minuend - given.subtrahend }),
-	rpc.handle(sum, (given) { arrays.sum(given) }),
+	rpc.handle(numbers, (input) { input.minuend - input.subtrahend }),
+	rpc.handle(sum, (input) { arrays.sum(input) }),
 	rpc.handle(update, (_) { () }),
 	rpc.handle(get_data, (_) { ("hello", 5) }),
 )
@@ -164,12 +164,12 @@ answered = [N](handlers : Array[rpc.#Handler[()]], members : String) {
 }
 
 parameters_have_names_or_positions = () {
-	twice = rpc.query("twice", schema.int, schema.int)
-	next = rpc.query("next", schema.optional(schema.int), schema.optional(schema.int))
+	twice = rpc.query("twice", schemas.int, schemas.int)
+	next = rpc.query("next", schemas.optional(schemas.int), schemas.optional(schemas.int))
 	handlers = arrays.of(
 		rpc.handle(twice, (number) { number * 2 }),
 		rpc.handle(next, (#Some(number)) { #Some(number + 1) } & (#None()) { #None() }),
-		rpc.handle(numbers, (given) { given.minuend - given.subtrahend }),
+		rpc.handle(numbers, (input) { input.minuend - input.subtrahend }),
 	)
 	testing.equal(answered(handlers, "\"method\": \"twice\", \"params\": [4]"), "{\"result\":8}")
 	testing.equal(answered(handlers, "\"method\": \"next\", \"params\": [4]"), "{\"result\":5}")
@@ -186,8 +186,8 @@ parameters_have_names_or_positions = () {
 #Gone = (id = Int)
 
 an_answer_has_the_codes_of_the_protocol = () {
-	find = rpc.query("find", schema.int, schema.string, rpc.errors(@schema.of(#Gone(id = schema.int)), status = 410))
-	count = rpc.subscription("count", schema.int, schema.int)
+	find = rpc.query("find", schemas.int, schemas.string, rpc.errors(@schemas.of(#Gone(id = schemas.int)), status = 410))
+	count = rpc.subscription("count", schemas.int, schemas.int)
 	handlers = arrays.of(
 		rpc.handle(find, (id) { raise(#Gone(id = id)) }),
 		rpc.publish(count, (until, send) { arrays.each(arrays.range(0, until), send) }),
@@ -195,7 +195,7 @@ an_answer_has_the_codes_of_the_protocol = () {
 	testing.equal(answered(handlers, "\"method\": \"find\", \"params\": [4]"), "{\"error\":{\"code\":410,\"data\":{\"$type\":\"Gone\",\"id\":4},\"message\":\"#Gone(id = 4)\"}}")
 	item = (number : String) { "data: {\"jsonrpc\":\"2.0\",\"method\":\"rpc.item\",\"params\":{\"id\":1,\"item\":" <> number <> "}}\n\n" }
 	testing.equal(answered(handlers, "\"method\": \"count\", \"params\": [2]"), item("0") <> item("1") <> "data: {\"result\":null}\n\n")
-	reserved = rpc.handle(rpc.query("rpc.find", schema.nothing, schema.int), (_) { 1 })
+	reserved = rpc.handle(rpc.query("rpc.find", schemas.nothing, schemas.int), (_) { 1 })
 	message = "json_rpc: 'rpc.find' cannot be the name of a procedure, because JSON-RPC keeps the names that begin with 'rpc.'."
 	testing.equal(testing.panics(() { json_rpc.handler(arrays.of(reserved)) }), message)
 }
@@ -207,8 +207,8 @@ an_error_of_another_server_is_understood = () {
 		})
 	}
 	error = (members : String) { raised("{\"jsonrpc\": \"2.0\", \"id\": 1, \"error\": {" <> members <> "}}") }
-	issue = schema.#Issue(path = "$", message = "No.")
-	testing.equal(error("\"code\": -32602, \"message\": \"No.\", \"data\": 7"), schema.#Invalid(issues = arrays.of(issue)))
+	issue = schemas.#Issue(path = "$", message = "No.")
+	testing.equal(error("\"code\": -32602, \"message\": \"No.\", \"data\": 7"), schemas.#Invalid(issues = arrays.of(issue)))
 	testing.equal(error("\"code\": -32601, \"message\": \"No.\""), rpc.#Unexpected(status = 404, message = "No."))
 	testing.equal(error("\"code\": -32603, \"message\": \"No.\""), rpc.#Unexpected(status = 500, message = "No."))
 	testing.equal(error("\"code\": -32700, \"message\": \"No.\""), rpc.#Unexpected(status = 400, message = "No."))
@@ -218,7 +218,7 @@ an_error_of_another_server_is_understood = () {
 }
 
 both_sides_can_call = () {
-	name = rpc.query("name", schema.nothing, schema.string)
+	name = rpc.query("name", schemas.nothing, schemas.string)
 	(near, far, close) = peers.pair()
 	named = (own : String) { arrays.of(rpc.handle(name, (_) { own })) }
 	// A side that leaves answers no more, so each stays until the other has its answer.
@@ -262,7 +262,7 @@ what_has_arrived_is_answered_before_the_end = () {
 }
 
 what_a_handler_prints_is_no_message = () {
-	say = rpc.query("say", schema.string, schema.string)
+	say = rpc.query("say", schemas.string, schemas.string)
 	handler = rpc.handle(say, (word) <- (console : #Console) {
 		console.write(word)
 		word
@@ -273,7 +273,7 @@ what_a_handler_prints_is_no_message = () {
 a_call_is_cancelled_by_its_id = () {
 	begun = queues.unbounded[String]()
 	ended = queues.unbounded[String]()
-	wait = rpc.query("wait", schema.string, schema.nothing)
+	wait = rpc.query("wait", schemas.string, schemas.nothing)
 	handler = rpc.handle(wait, (name) {
 		ensure(() {
 			begun.offer(name)
@@ -299,7 +299,7 @@ a_call_is_cancelled_by_its_id = () {
 
 an_id_belongs_to_one_call_at_a_time = () {
 	go = queues.unbounded[Int]()
-	wait = rpc.query("wait", schema.nothing, schema.optional(schema.int))
+	wait = rpc.query("wait", schemas.nothing, schemas.optional(schemas.int))
 	joined(arrays.of(rpc.handle(wait, (_) { go.take() })), (channel) {
 		channel.send(call(1, "wait", "[]"))
 		channel.send(call(1, "wait", "[]"))
@@ -313,7 +313,7 @@ an_id_belongs_to_one_call_at_a_time = () {
 }
 
 subscriptions_have_a_limit = () {
-	ticks = rpc.subscription("ticks", schema.nothing, schema.int)
+	ticks = rpc.subscription("ticks", schemas.nothing, schemas.int)
 	(near, far, close) = peers.pair()
 	started = queues.unbounded[()]()
 	handler = rpc.publish(ticks, (_, publish) {
@@ -365,19 +365,19 @@ a_request_has_to_be_json = () {
 a_document_describes_the_methods = () {
 	#Point = (x = Float, y = Float)
 	#Outside = ()
-	point = @schema.of(#Point(x = schema.float, y = schema.float))
-	outside = rpc.errors(@schema.of(#Outside()), status = 422)
+	point = @schemas.of(#Point(x = schemas.float, y = schemas.float))
+	outside = rpc.errors(@schemas.of(#Outside()), status = 422)
 	handlers = arrays.of(
-		rpc.handle(numbers, (given) { given.minuend }),
-		rpc.handle(rpc.mutation("move", @schema.of((point = point, by = schema.optional(schema.float))), point, outside, "Moves a point"), (given) { given.point }),
-		rpc.publish(rpc.subscription("points", schema.int, point), (_, _) { () }),
+		rpc.handle(numbers, (input) { input.minuend }),
+		rpc.handle(rpc.mutation("move", @schemas.of((point = point, by = schemas.optional(schemas.float))), point, outside, "Moves a point"), (input) { input.point }),
+		rpc.publish(rpc.subscription("points", schemas.int, point), (_, _) { () }),
 		rpc.handle(sum, (_) { 0 }),
-		rpc.handle(rpc.query("clamp", @schema.of((low = schema.optional(schema.int), value = schema.int)), schema.int), (given) { given.value }),
-		rpc.handle(rpc.query("larger", @schema.of((schema.int, schema.int)), schema.int), (given) { given.0 }),
-		rpc.handle(rpc.mutation("rename", schema.dictionary(schema.string), schema.nothing), (_) { () }),
+		rpc.handle(rpc.query("clamp", @schemas.of((low = schemas.optional(schemas.int), value = schemas.int)), schemas.int), (input) { input.value }),
+		rpc.handle(rpc.query("larger", @schemas.of((schemas.int, schemas.int)), schemas.int), (input) { input.0 }),
+		rpc.handle(rpc.mutation("rename", schemas.dictionary(schemas.string), schemas.nothing), (_) { () }),
 	)
 	document = json_rpc.openrpc("Points", "1.0", handlers)
 	testing.snapshot(json.stringify(document, indent = "\t") <> "\n", "openrpc.json")
-	discover = rpc.query("rpc.discover", schema.nothing, schema.anything)
+	discover = rpc.query("rpc.discover", schemas.nothing, schemas.anything)
 	testing.equal(rpc.call(discover, ()) <- (rpc.local(json_rpc.described("Points", "1.0", handlers))), document)
 }

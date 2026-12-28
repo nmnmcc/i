@@ -9,7 +9,7 @@
 	std/data/json,
 	std/data/math,
 	std/data/protobuf,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#None, #Some) = std/options,
 	std/system/time,
@@ -35,42 +35,42 @@
 #Square = (side = Float)
 #Nothing = ()
 
-figure = schema.named("Figure", @schema.of(#Circle(radius = schema.float), #Square(side = schema.float), #Nothing()))
+figure = @schemas.of(#Circle(radius = schemas.float), #Square(side = schemas.float), #Nothing()) |> schemas.named("Figure")
 
 #Red = ()
 #DarkGreen = ()
 
-color = schema.named("Color", @schema.of(#Red(), #DarkGreen()))
+color = @schemas.of(#Red(), #DarkGreen()) |> schemas.named("Color")
 
 #Shelf = (name = String, shelves = Array[#Shelf])
 
-shelf = () -> schema.#Schema[#Shelf] {
-	@schema.of(#Shelf(name = schema.string, shelves = schema.array(schema.lazy(shelf))))
+shelf = () -> schemas.#Schema[#Shelf] {
+	@schemas.of(#Shelf(name = schemas.string, shelves = schemas.array(schemas.lazy(shelf))))
 }
 
-everything = schema.named("Everything", @schema.of((
-	word    = schema.string |> schema.describe("One word.\nIt has no spaces."),
-	number  = schema.int,
-	small   = schema.int |> schema.minimum(-5) |> schema.maximum(100),
-	ratio   = schema.float,
-	flag    = schema.bool,
-	data    = schema.bytes,
-	size    = schema.one_of("small", "very-large"),
+everything = @schemas.of((
+	word    = schemas.string |> schemas.describe("One word.\nIt has no spaces."),
+	number  = schemas.int,
+	small   = schemas.int |> schemas.minimum(-5) |> schemas.maximum(100),
+	ratio   = schemas.float,
+	flag    = schemas.bool,
+	data    = schemas.bytes,
+	size    = schemas.one_of("small", "very-large"),
 	color   = color,
-	limit   = schema.optional(schema.int),
-	numbers = schema.array(schema.int),
-	flags   = schema.optional(schema.array(schema.bool)),
-	rows    = schema.array(schema.array(schema.int)),
-	holes   = schema.array(schema.optional(schema.string)),
-	pair    = @schema.of((schema.string, schema.int)),
-	counts  = schema.dictionary(schema.int),
-	lists   = schema.dictionary(schema.array(figure)),
-	figures = schema.array(figure),
-	inner   = schema.optional(@schema.of((words = schema.array(schema.string), other = schema.anything))),
-	tags    = schema.default(schema.array(schema.string), arrays.of()),
-	level   = schema.default(schema.int, 3),
+	limit   = schemas.optional(schemas.int),
+	numbers = schemas.array(schemas.int),
+	flags   = schemas.optional(schemas.array(schemas.bool)),
+	rows    = schemas.array(schemas.array(schemas.int)),
+	holes   = schemas.array(schemas.optional(schemas.string)),
+	pair    = @schemas.of((schemas.string, schemas.int)),
+	counts  = schemas.dictionary(schemas.int),
+	lists   = schemas.dictionary(schemas.array(figure)),
+	figures = schemas.array(figure),
+	inner   = schemas.optional(@schemas.of((words = schemas.array(schemas.string), other = schemas.anything))),
+	tags    = schemas.default(schemas.array(schemas.string), arrays.of()),
+	level   = schemas.default(schemas.int, 3),
 	shelf   = shelf(),
-)))
+)) |> schemas.named("Everything")
 
 whole = protobuf.message(everything, "test.v1.Everything")
 
@@ -84,7 +84,7 @@ definitions_follow_from_schemas = () {
 every_kind_of_data_comes_back = () {
 	testing.property(everything, (value) { testing.equal(protobuf.decode(whole, protobuf.encode(whole, value)), value) })
 	// Data that is not a record is the field 'value' of a message.
-	rows = protobuf.message(schema.array(schema.array(schema.int)), "Rows")
+	rows = protobuf.message(schemas.array(schemas.array(schemas.int)), "Rows")
 	testing.equal(protobuf.decode(rows, protobuf.encode(rows, arrays.of(arrays.of(1, 2), arrays.of()))), arrays.of(arrays.of(1, 2), arrays.of()))
 	moment = protobuf.message(time.schema, "Moment")
 	testing.property(time.schema, (value) { testing.equal(protobuf.decode(moment, protobuf.encode(moment, value)), value) })
@@ -94,28 +94,28 @@ every_kind_of_data_comes_back = () {
 written = [A](message : protobuf.#Message[A], value : A) -> String { encoding.to_hex(protobuf.encode(message, value)) }
 
 read = [A](message : protobuf.#Message[A], digits : String) -> A {
-	protobuf.decode(message, options.get(encoding.from_hex(strings.replace(digits, " ", ""))))
+	protobuf.decode(message, options.or_panic(encoding.from_hex(strings.replace(digits, " ", ""))))
 }
 
 // The message 'M' that has this between its braces.
-given = [A](data : schema.#Schema[A], fields : String) -> protobuf.#Message[A] {
+given = [A](data : schemas.#Schema[A], fields : String) -> protobuf.#Message[A] {
 	protobuf.message(data, "M", protobuf.parse("syntax = \"proto3\"; import \"google/protobuf/any.proto\"; message M { " <> fields <> " }"))
 }
 
 // What a call says that raises bytes that are no message, or data that does not fit.
-refused = [A, N](body : () <- (..N, #Fail[protobuf.#Malformed | protobuf.#BadDefinitions | schema.#Invalid]) -> A) <- (_ : #Fail[String]) -> String {
-	testing.raises(body) |> (protobuf.#Malformed(message)) { message } & (protobuf.#BadDefinitions(message, ..)) { message } & (schema.#Invalid(issues)) { schema.report(issues) }
+refused = [A, N](body : () <- (..N, #Fail[protobuf.#InvalidEncoding | protobuf.#InvalidDefinitions | schemas.#Invalid]) -> A) <- (_ : #Fail[String]) -> String {
+	testing.raises(body) |> (protobuf.#InvalidEncoding(message)) { message } & (protobuf.#InvalidDefinitions(message, ..)) { message } & (schemas.#Invalid(issues)) { schemas.report(issues) }
 }
 
-a = @schema.of((a = schema.int))
+a = @schemas.of((a = schemas.int))
 
-numbers = @schema.of((f = schema.array(schema.int)))
+numbers = @schemas.of((f = schemas.array(schemas.int)))
 
 // The examples of the guide to the encoding, at https://protobuf.dev/programming-guides/encoding.
 bytes_are_those_of_the_specification = () {
 	testing.equal(written(given(a, "int32 a = 1;"), (a = 150)), "089601")
-	testing.equal(written(given(@schema.of((b = schema.string)), "string b = 2;"), (b = "testing")), "120774657374696e67")
-	testing.equal(written(given(@schema.of((c = a)), "message Inner { int32 a = 1; } Inner c = 3;"), (c = (a = 150))), "1a03089601")
+	testing.equal(written(given(@schemas.of((b = schemas.string)), "string b = 2;"), (b = "testing")), "120774657374696e67")
+	testing.equal(written(given(@schemas.of((c = a)), "message Inner { int32 a = 1; } Inner c = 3;"), (c = (a = 150))), "1a03089601")
 	packed = given(numbers, "repeated int32 f = 6;")
 	testing.equal(written(packed, (f = arrays.of(3, 270, 86942))), "3206038e029ea705")
 	apart = given(numbers, "repeated int32 f = 6 [packed = false];")
@@ -125,12 +125,12 @@ bytes_are_those_of_the_specification = () {
 		testing.equal(read(message, "3206038e029ea705 3001 32020203"), (f = arrays.of(3, 270, 86942, 1, 2, 3)))
 	})
 	// What has its usual value is not written, and is read as this value.
-	usual = given(@schema.of((a = schema.int, b = schema.string, c = schema.bool)), "int32 a = 1; string b = 2; bool c = 3;")
+	usual = given(@schemas.of((a = schemas.int, b = schemas.string, c = schemas.bool)), "int32 a = 1; string b = 2; bool c = 3;")
 	testing.equal(written(usual, (a = 0, b = "", c = #False())), "")
 	testing.equal(read(usual, ""), (a = 0, b = "", c = #False()))
 	testing.equal(written(usual, (a = 0, b = "\u{0}", c = #False())), "120100")
 	// A field that can be absent says so, and then every value is written.
-	optional = given(@schema.of((a = schema.optional(schema.int))), "optional int32 a = 1;")
+	optional = given(@schemas.of((a = schemas.optional(schemas.int))), "optional int32 a = 1;")
 	testing.equal((written(optional, (a = #Some(0))), written(optional, (a = #None()))), ("0800", ""))
 	testing.equal((read(optional, "0800"), read(optional, "")), ((a = #Some(0)), (a = #None())))
 }
@@ -165,7 +165,7 @@ numbers_fit_their_fields = () {
 	// A number without a sign can be larger than an integer of i.
 	large = refused(() { read(given(a, "uint64 a = 1;"), "08ffffffffffffffffff01") })
 	testing.check(strings.starts_with(large, "$.a: "), large)
-	real = @schema.of((a = schema.float))
+	real = @schemas.of((a = schemas.float))
 	testing.equal(written(given(real, "float a = 1;"), (a = 1.5)), "0d0000c03f")
 	testing.equal(written(given(real, "double a = 1;"), (a = -0.0)), "090000000000000080")
 }
@@ -183,7 +183,7 @@ a_definition_can_be_given = () {
 		"  enum Size { SIZE_UNKNOWN = 0; SIZE_SMALL = 5; LARGE = 7; }",
 		"}",
 	), "\n"))
-	book = @schema.of((id = schema.int, display_title = schema.string, size = schema.one_of("small", "large"), authors = schema.array(schema.string)))
+	book = @schemas.of((id = schemas.int, display_title = schemas.string, size = schemas.one_of("small", "large"), authors = schemas.array(schemas.string)))
 	message = protobuf.message(book, "library.v1.Book", library)
 	emma = (id = 7, display_title = "Emma", size = "large", authors = arrays.of("Austen"))
 	digits = written(message, emma)
@@ -197,7 +197,7 @@ a_definition_can_be_given = () {
 }
 
 messages_of_others_can_be_read = () {
-	inner = given(@schema.of((c = schema.optional(@schema.of((a = schema.int, b = schema.array(schema.int)))))), "message Inner { int32 a = 1; repeated int32 b = 2; } Inner c = 3;")
+	inner = given(@schemas.of((c = schemas.optional(@schemas.of((a = schemas.int, b = schemas.array(schemas.int)))))), "message Inner { int32 a = 1; repeated int32 b = 2; } Inner c = 3;")
 	// The parts of a message that is there several times are one message.
 	testing.equal(read(inner, "1a020805 1a03120101 1a0408071002"), (c = #Some((a = 7, b = arrays.of(1, 2)))))
 	testing.equal((read(inner, "1a00"), read(inner, "")), ((c = #Some((a = 0, b = arrays.of()))), (c = #None())))
@@ -212,19 +212,19 @@ messages_of_others_can_be_read = () {
 	// A field of another kind is one that the definition does not have.
 	testing.equal(read(known, "0a0109"), (a = 0))
 	// The values of a map can be without their key or their content, and the last one of a key counts.
-	counts = given(@schema.of((counts = schema.dictionary(schema.int))), "map<string, int32> counts = 1;")
-	testing.equal(read(counts, "0a00 0a050a01611001 0a050a01611002"), (counts = maps.of_array(arrays.of(("", 0), ("a", 2)))))
-	by_number = given(@schema.of((names = schema.dictionary(schema.string))), "map<sint32, string> names = 1;")
-	testing.equal(written(by_number, (names = maps.of_array(arrays.of(("-1", "a"))))), "0a050801120161")
-	testing.equal(read(by_number, "0a050801120161"), (names = maps.of_array(arrays.of(("-1", "a")))))
+	counts = given(@schemas.of((counts = schemas.dictionary(schemas.int))), "map<string, int32> counts = 1;")
+	testing.equal(read(counts, "0a00 0a050a01611001 0a050a01611002"), (counts = maps.from_array(arrays.of(("", 0), ("a", 2)))))
+	by_number = given(@schemas.of((names = schemas.dictionary(schemas.string))), "map<sint32, string> names = 1;")
+	testing.equal(written(by_number, (names = maps.from_array(arrays.of(("-1", "a"))))), "0a050801120161")
+	testing.equal(read(by_number, "0a050801120161"), (names = maps.from_array(arrays.of(("-1", "a")))))
 }
 
 data_without_a_schema = () {
-	text = protobuf.message(schema.anything, "Any")
-	testing.property(schema.anything, (value) { testing.equal(protobuf.decode(text, protobuf.encode(text, value)), value) })
+	text = protobuf.message(schemas.anything, "Any")
+	testing.property(schemas.anything, (value) { testing.equal(protobuf.decode(text, protobuf.encode(text, value)), value) })
 	source = "syntax = \"proto3\"; import \"google/protobuf/struct.proto\"; import \"google/protobuf/wrappers.proto\"; message M { google.protobuf.Value value = 1; google.protobuf.StringValue name = 2; google.protobuf.Int64Value count = 3; }"
 	message = protobuf.message(
-		@schema.of((value = schema.anything, name = schema.optional(schema.string), count = schema.optional(schema.int))),
+		@schemas.of((value = schemas.anything, name = schemas.optional(schemas.string), count = schemas.optional(schemas.int))),
 		"M",
 		protobuf.parse(source),
 	)
@@ -236,7 +236,7 @@ data_without_a_schema = () {
 }
 
 malformed_messages_are_refused = () {
-	message = protobuf.message(@schema.of((a = schema.int, b = schema.string, c = schema.optional(shelf()))), "M")
+	message = protobuf.message(@schemas.of((a = schemas.int, b = schemas.string, c = schemas.optional(shelf()))), "M")
 	rows = arrays.of(
 		("08", "The message ends too early."),
 		("0880", "The message ends too early."),
@@ -315,7 +315,7 @@ wrong_definitions_are_refused = () {
 	testing.each(rows, ((source, line, column, message)) {
 		found = testing.raises(() { protobuf.parse("syntax = \"proto3\"; " <> source) })
 		shift = @if(line == 1, 19, 0)
-		testing.equal(found, protobuf.#BadDefinitions(message = message, line = line, column = column + shift))
+		testing.equal(found, protobuf.#InvalidDefinitions(message = message, line = line, column = column + shift))
 	})
 }
 
@@ -328,9 +328,9 @@ what_does_not_fit_stops_the_program = () {
 	)
 	testing.each(rows, ((body, message)) { testing.equal(testing.panics(body), message) })
 	// Two types cannot have the same name.
-	other = schema.named("Shelf", @schema.of((width = schema.int)))
+	other = @schemas.of((width = schemas.int)) |> schemas.named("Shelf")
 	testing.equal(
-		testing.panics(() { protobuf.message(@schema.of((a = shelf(), b = other)), "M") }),
-		"protobuf: two types have the name 'Shelf'. Give one of them another name with 'schema.named'.",
+		testing.panics(() { protobuf.message(@schemas.of((a = shelf(), b = other)), "M") }),
+		"protobuf: two types have the name 'Shelf'. Give one of them another name with 'schemas.named'.",
 	)
 }

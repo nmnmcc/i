@@ -62,7 +62,7 @@ send = (order : #Order, address : String, backoff : schedules.Schedule[()], atte
 			})
 		})
 		|> (#Ok(_)) { #Sent(order = order, attempts = attempts(order.id)) }
-		 & (#Error(#Rejected(reason))) { #Refused(order = order, reason = reason) }
+		 & (#Error(#Rejected(message))) { #Refused(order = order, message = message) }
 		 & (#Error(#Unavailable(..))) { #GivenUp(order = order, attempts = attempts(order.id)) }
 		telemetry.count("orders", 1, sent = outcome |> (#Sent(..)) { #True() } & (_) { #False() })
 		outcome

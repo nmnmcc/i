@@ -8,7 +8,7 @@
 	(#Map) = std/collections/maps,
 	(if, not) = std/core,
 	(#Null, Json) = std/data/json,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(#None, #Some, Option) = std/options,
@@ -39,8 +39,8 @@
 question = (about : #About, input : Json, operations : Array[#Operation], levels : Int) -> #Question {
 	types = types_of(arrays.of(about))
 	root = root_of(about.kind)
-	field = options.get(field_in(types, root, public_name(about.name)))
-	is_record = options.is_some(data.members(about.input))
+	field = options.or_panic(field_in(types, root, public_name(about.name)))
+	is_record = options.is_some(schemas.members(about.input))
 	given = @if(is_record, input, json.object(value = input)) |> (members : #Map[String, Json]) { members } & (_) { maps.empty() }
 	variables = json_of(#Members(write_members(types, field.arguments, given)))
 	written = arrays.find(operations, (operation : #Operation) -> Bool { operation.name == about.name })
@@ -88,8 +88,8 @@ selection = (types : #Types, type : Type, levels : Int, around : Array[String]) 
 	 & (_) { "" }
 }
 
-// Passes the data of an answer to 'take', or raises what the answer says went wrong. 'status' is that of the response.
-take_answer = (question : #Question, about : #About, answer : Json, status : Int, take : (Json) -> ()) -> () {
+// Passes the data of an answer to 'action', or raises what the answer says went wrong. 'status' is that of the response.
+take_answer = (question : #Question, about : #About, answer : Json, status : Int, action : (Json) -> ()) -> () {
 	unexpected = (message : String) { raise(#Unexpected(status = status, message = message)) }
 	(json.get(answer, "errors"), json.get(answer, "data"))
 	|> ((#Some(errors : Array[Json]), _) ? not(arrays.is_empty(errors))) { raise_first(question, errors, status) }
@@ -100,7 +100,7 @@ take_answer = (question : #Question, about : #About, answer : Json, status : Int
 			(question.field.type, maps.get(found, question.field.name) |> options.default_value(#Null())),
 		)
 		catch(() { answered(question.types, type, value) })
-		|> (#Ok(item)) { take(item) }
+		|> (#Ok(item)) { action(item) }
 		 & (#Error(#Shallow(type))) {
 			unexpected("The answer to '" <> about.name <> "' has a '" <> type <> "' of which the client asks for nothing. Give it more 'levels'.")
 		 }
@@ -110,7 +110,7 @@ take_answer = (question : #Question, about : #About, answer : Json, status : Int
 
 raise_first = (question : #Question, errors : Array[Json], status : Int) -> () {
 	extension = (error : Json, name : String) -> Option[Json] {
-		options.bind(json.get(error, "extensions"), (extensions : Json) { json.get(extensions, name) })
+		options.flat_map(json.get(error, "extensions"), (extensions : Json) { json.get(extensions, name) })
 	}
 	message = (error : Json) -> String { json.get(error, "message") |> (#Some(text : String)) { text } & (_) { json.stringify(error) } }
 	// The first error that says the most.
@@ -118,10 +118,10 @@ raise_first = (question : #Question, errors : Array[Json], status : Int) -> () {
 		(extension(error, "error"), extension(error, "status"), extension(error, "issues"))
 		|> ((#Some(own), #Some(status : Int), _)) { raise(#Failed(error = own, status = status, message = message(error))) }
 		 & ((_, _, #Some(issues : Array[Json]))) {
-			raise(data.#Invalid(issues = arrays.map(issues, (issue : Json) -> data.#Issue {
-				text = (name : String) -> String { json.get(issue, name) |> options.default_value(#Null()) |> data.to_text }
+			raise(schemas.#Invalid(issues = arrays.map(issues, (issue : Json) -> schemas.#Issue {
+				text = (name : String) -> String { json.get(issue, name) |> options.default_value(#Null()) |> schemas.to_text }
 				path = own_path(question.types, question.field.arguments, question.is_record, text("path"))
-				data.#Issue(path = path, message = text("message"))
+				schemas.#Issue(path = path, message = text("message"))
 			})))
 		 }
 		 & (_) { () }

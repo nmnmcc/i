@@ -18,7 +18,7 @@
 #Unavailable = (order = Int)
 
 // Sending cannot be tried again after the order was rejected.
-#Rejected = (reason = String)
+#Rejected = (message = String)
 
 #Gateway = (
 	// Where a customer lives, which the gateway looks up in its directory.
@@ -44,7 +44,7 @@ simulated = [A, N](outages : (Int) -> Int, body : ((Int) -> Int) <- (..N, #Gatew
 				maps.insert(before, order.id, maps.get_or(before, order.id, 0) + 1)
 			})
 			order.total <= 0.0
-			|> (#True()) { fail.raise(#Rejected(reason = "nothing to pay")) }
+			|> (#True()) { fail.raise(#Rejected(message = "Nothing to pay.")) }
 			 & (#False()) {
 				maps.get_or(after, order.id, 0) <= outages(order.id)
 				|> (#True()) { fail.raise(#Unavailable(order = order.id)) }

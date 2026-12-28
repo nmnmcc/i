@@ -30,7 +30,7 @@ execute = (program : Expression) -> () {
 }
 
 print_listing = (program : Expression) -> () {
-	code = results.get(catch(() { compile(program) }))
+	code = results.or_panic(catch(() { compile(program) }))
 
 	arrays.each_indexed(code, (address, instruction) {
 		print(strings.pad_start(show(address), 2, " ") <> "  " <> show(instruction))

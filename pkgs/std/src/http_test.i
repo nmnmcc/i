@@ -8,7 +8,7 @@
 	std/concurrency/coroutines,
 	std/data/bytes,
 	std/data/encoding,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(raise) = std/failures,
 	std/http,
@@ -88,9 +88,9 @@ a_request_prefers_a_type = () {
 		(arrays.of(("Accept", "")), #None()),
 		(arrays.of(("Accept", "text/html"), ("accept", "text/event-stream")), #Some("text/event-stream")),
 	)
-	testing.each(rows, ((headers, kind)) {
+	testing.each(rows, ((headers, media_type)) {
 		request = http.request("GET", "/", headers = headers)
-		testing.equal(http.preferred(request, arrays.of("application/json", "text/event-stream")), kind)
+		testing.equal(http.preferred(request, arrays.of("application/json", "text/event-stream")), media_type)
 	})
 }
 
@@ -106,7 +106,7 @@ headers_are_found_in_any_capitals = () {
 a_body_is_a_text_or_bytes = () {
 	text = http.request("POST", "/", body = "é")
 	testing.equal((http.body_text(text), http.body_bytes(text)), ("é", encoding.to_utf8("é")))
-	data = http.bytes(bytes.of_array(arrays.of(104, 255)), kind = "image/png")
+	data = http.bytes(bytes.from_array(arrays.of(104, 255)), media_type = "image/png")
 	testing.equal((http.body_text(data), bytes.length(http.body_bytes(data))), ("h�", 2))
 	parts = http.stream((write) {
 		write("a")
@@ -125,16 +125,16 @@ a_content_type_says_what_is_text = () {
 		"application/x; charset=utf-8",
 		"application/x-www-form-urlencoded",
 	)
-	testing.each(texts, (kind : String) { testing.equal(http.is_textual(kind), #True()) })
+	testing.each(texts, (media_type : String) { testing.equal(http.is_textual(media_type), #True()) })
 	others = arrays.of("", "image/png", "application/octet-stream", "application/json5; x=text/")
-	testing.each(others, (kind : String) { testing.equal(http.is_textual(kind), #False()) })
+	testing.each(others, (media_type : String) { testing.equal(http.is_textual(media_type), #False()) })
 }
 
 responses_have_a_content_type = () {
 	kind = (response : http.#Response) { (response.status, http.header(response, "Content-Type")) }
 	testing.equal(kind(http.text("a", status = 400)), (400, #Some("text/plain; charset=utf-8")))
 	testing.equal(kind(http.html("<a>")), (200, #Some("text/html; charset=utf-8")))
-	testing.equal(kind(http.json_response(arrays.of(1))), (200, #Some("application/json; charset=utf-8")))
+	testing.equal(kind(http.json(arrays.of(1))), (200, #Some("application/json; charset=utf-8")))
 	testing.equal(kind(http.bytes(bytes.empty())), (200, #Some("application/octet-stream")))
 	testing.equal(kind(http.empty()), (204, #None()))
 	testing.equal(kind(http.events((_) { () })), (200, #Some("text/event-stream")))
@@ -155,11 +155,11 @@ a_response_is_a_success_or_a_failure = () {
 json_is_fetched = () {
 	handler = (message : http.#Request) -> http.#Response {
 		http.path(message)
-		|> ("/numbers") { http.json_response(arrays.of(1, 2)) }
+		|> ("/numbers") { http.json(arrays.of(1, 2)) }
 		 & (_) { http.text("no", status = 404) }
 	}
 	http.fixed(handler, () {
-		numbers = schema.array(schema.int)
+		numbers = schemas.array(schemas.int)
 		testing.equal(http.fetch("http://h/numbers", numbers), arrays.of(1, 2))
 		testing.equal(testing.raises(() { http.fetch("http://h/", numbers) }) |> (http.#Status(status, ..)) { status } & (_) { 0 }, 404)
 	})
@@ -304,7 +304,7 @@ cookies_are_read_from_a_request = () {
 }
 
 a_response_sets_cookies = () {
-	set = (response : http.#Response) { http.header_list(response, "Set-Cookie") }
+	set = (response : http.#Response) { http.header_values(response, "Set-Cookie") }
 	response = http.with_cookie(http.empty(), "id", "a b;c")
 	testing.equal(set(response), arrays.of("id=a%20b%3Bc; Path=/; Secure; HttpOnly; SameSite=Lax"))
 	both = http.with_cookie(
@@ -373,13 +373,13 @@ other_sites_are_allowed_as_cors_says = () {
 		arrays.concat(arrays.of(http.text("").headers, arrays.of(("Access-Control-Allow-Origin", "*")))),
 	)
 	testing.equal(
-		testing.panics(() { http.cors((_) { http.text("") }, arrays.of("*"), credentials = #True()) }),
+		testing.panics(() { http.cors((_) { http.text("") }, arrays.of("*"), allows_credentials = #True()) }),
 		"http.cors: credentials cannot be allowed for every site.",
 	)
 }
 
 a_form_is_read_from_the_body = () {
-	sent = (kind : String) { http.request("POST", "http://a/", "name=Ada+L&tag=a&tag=%26b&empty=", arrays.of(("Content-Type", kind))) }
+	sent = (media_type : String) { http.request("POST", "http://a/", "name=Ada+L&tag=a&tag=%26b&empty=", arrays.of(("Content-Type", media_type))) }
 	form = sent("application/x-www-form-urlencoded; charset=UTF-8")
 	testing.equal((http.form_value(form, "name"), http.form_value(form, "empty"), http.form_value(form, "none")), (#Some("Ada L"), #Some(""), #None()))
 	testing.equal(http.form_values(form, "tag"), arrays.of("a", "&b"))

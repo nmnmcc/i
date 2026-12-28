@@ -8,6 +8,7 @@
 	(show) = std/core,
 	(raise) = std/failures,
 	std/system/clock,
+	console = (#Console) = std/system/console,
 	std/system/time,
 	std/testing,
 )
@@ -39,7 +40,7 @@ a_schedule_gives_delays = () {
 
 delays_vary_at_random = () {
 	found = in_milliseconds(schedules.delays(schedules.jittered(schedules.spaced(base)), 100))
-	testing.check(arrays.forall(found, (delay) { delay >= 80 && delay <= 120 }), "From 0.8 to 1.2 times as long.")
+	testing.check(arrays.all(found, (delay) { delay >= 80 && delay <= 120 }), "From 0.8 to 1.2 times as long.")
 	testing.check(arrays.length(arrays.distinct(found)) > 20, "Not all the same.")
 }
 
@@ -47,6 +48,12 @@ delays_vary_at_random = () {
 flaky = (times : Int) <- (tries : states.#State[Int], _ : #Fail[String]) -> String {
 	count = tries.update((count) { count + 1 })
 	count > times |> (#True()) { "after " <> show(count) } & (#False()) { raise("failed " <> show(count)) }
+}
+
+// Accepts every error but that of the second try, and writes them all.
+noted = (error : String) <- (console : #Console) -> Bool {
+	console.write(error <> ";")
+	error != "failed 2"
 }
 
 a_task_is_tried_again = () {
@@ -70,6 +77,13 @@ an_error_can_end_the_tries = () {
 		})
 	})
 	testing.equal(raised, "failed 2")
+	// What 'again' needs is passed on to it.
+	said = console.capture("", () {
+		states.run(0, () {
+			testing.raises(() { schedules.retry(() { flaky(9) }, schedules.recurs(5), again = noted) })
+		})
+	})
+	testing.equal(said.output, "failed 1;failed 2;")
 }
 
 a_task_is_repeated = () {

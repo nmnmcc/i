@@ -5,7 +5,7 @@
 	std/collections/arrays,
 	(#Cons, #Nil, List) = std/collections/lists,
 	std/data/math,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#None, #Some) = std/options,
 	std/testing,
@@ -25,7 +25,7 @@
 	every_element_is_asked,
 )
 
-numbers = lists.of_array(arrays.of(5, 3, 8))
+numbers = lists.from_array(arrays.of(5, 3, 8))
 
 listed = (list : List[Any], expected : Array[Data]) { testing.equal(lists.to_array(list), expected) }
 
@@ -47,12 +47,12 @@ integers_are_listed = () {
 each_element_is_changed = () {
 	listed(lists.map(numbers, (x) { x + 1 }), arrays.of(6, 4, 9))
 	listed(lists.filter(numbers, (x) { x > 3 }), arrays.of(5, 8))
-	listed(lists.choose(lists.of_array(arrays.of("1", "a", "3")), strings.parse_int), arrays.of(1, 3))
+	listed(lists.choose(lists.from_array(arrays.of("1", "a", "3")), strings.parse_int), arrays.of(1, 3))
 	listed(lists.flat_map(lists.range(0, 4), (n) { lists.range(0, n) }), arrays.of(0, 0, 1, 0, 1, 2))
 }
 
 elements_are_combined = () {
-	words = lists.of_array(arrays.of("a", "b", "c"))
+	words = lists.from_array(arrays.of("a", "b", "c"))
 	testing.equal(lists.fold(words, "", (all, one) { all <> one }), "abc")
 	testing.equal(lists.fold_back(words, "", (all, one) { all <> one }), "cba")
 	testing.equal(lists.sum(numbers), 16)
@@ -61,16 +61,16 @@ elements_are_combined = () {
 elements_are_found = () {
 	testing.equal(lists.find(numbers, (x) { x < 5 }), #Some(3))
 	testing.equal(lists.find(numbers, (x) { x > 8 }), #None())
-	testing.equal((lists.exists(numbers, (x) { x == 8 }), lists.forall(numbers, (x) { x > 3 })), (#True(), #False()))
+	testing.equal((lists.exists(numbers, (x) { x == 8 }), lists.all(numbers, (x) { x > 3 })), (#True(), #False()))
 	testing.equal((lists.contains(numbers, 3), lists.contains(numbers, 4)), (#True(), #False()))
 	testing.equal(lists.count(numbers, (x) { x > 3 }), 2)
 }
 
 lists_are_joined = () {
 	listed(lists.append(lists.range(0, 2), lists.range(5, 7)), arrays.of(0, 1, 5, 6))
-	listed(lists.concat(lists.of_array(arrays.of(lists.range(0, 1), #Nil(), lists.range(1, 3)))), arrays.of(0, 1, 2))
+	listed(lists.concat(lists.from_array(arrays.of(lists.range(0, 1), #Nil(), lists.range(1, 3)))), arrays.of(0, 1, 2))
 	listed(lists.reverse(numbers), arrays.of(8, 3, 5))
-	listed(lists.zip(numbers, lists.of_array(arrays.of("a", "b"))), arrays.of((5, "a"), (3, "b")))
+	listed(lists.zip(numbers, lists.from_array(arrays.of("a", "b"))), arrays.of((5, "a"), (3, "b")))
 }
 
 parts_are_taken = () {
@@ -94,13 +94,13 @@ elements_are_sorted = () {
 a_long_list_takes_no_stack = () {
 	long = lists.range(0, 200000)
 	testing.equal(lists.sum(lists.map(long, (x) { x * 2 })), 39999800000)
-	testing.equal(lists.length(lists.of_array(lists.to_array(long))), 200000)
+	testing.equal(lists.length(lists.from_array(lists.to_array(long))), 200000)
 	testing.equal(long, lists.range(0, 200000))
 }
 
 lists_do_what_arrays_do = () {
-	testing.property(schema.array(schema.int |> schema.minimum(-50) |> schema.maximum(50)), (xs) {
-		list = lists.of_array(xs)
+	testing.property(schemas.array(schemas.int |> schemas.minimum(-50) |> schemas.maximum(50)), (xs) {
+		list = lists.from_array(xs)
 		testing.equal(lists.to_array(list), xs)
 		testing.equal(lists.to_array(lists.reverse(list)), arrays.reverse(xs))
 		testing.equal(lists.to_array(lists.sort(list)), arrays.sort(xs))
@@ -111,7 +111,7 @@ lists_do_what_arrays_do = () {
 every_element_is_asked = () {
 	small = (n : Int) { n < 3 }
 	testing.equal(
-		(lists.forall(#Nil(), small), lists.forall(#Cons(1, #Cons(2, #Nil())), small), lists.forall(#Cons(1, #Cons(3, #Nil())), small)),
+		(lists.all(#Nil(), small), lists.all(#Cons(1, #Cons(2, #Nil())), small), lists.all(#Cons(1, #Cons(3, #Nil())), small)),
 		(#True(), #True(), #False()),
 	)
 }

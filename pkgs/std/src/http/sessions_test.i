@@ -4,7 +4,7 @@
 (
 	std/collections/arrays,
 	(if, not, show) = std/core,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	std/failures,
 	(#Request, #Response) = std/http,
@@ -29,7 +29,7 @@
 
 #Account = (name = String, visits = Int)
 
-account = @data.of[#Account]()
+account = @schemas.of[#Account]()
 
 site = (request : #Request) <- (session : #Session[#Account]) -> #Response {
 	given = http.query(request, "name") |> (#Some(name)) { name } & (#None()) { "" }
@@ -67,7 +67,7 @@ site = (request : #Request) <- (session : #Session[#Account]) -> #Response {
 visit = (path : String, cookie : String = "") -> (String, String) {
 	headers = @if(cookie == "", arrays.of(), arrays.of(("Cookie", cookie)))
 	response = http.get("http://site" <> path, headers)
-	set = arrays.get(http.header_list(response, "Set-Cookie"), 0) |> (#Some(line)) { line } & (#None()) { "" }
+	set = arrays.get(http.header_values(response, "Set-Cookie"), 0) |> (#Some(line)) { line } & (#None()) { "" }
 	(http.body_text(response), set)
 }
 
@@ -86,7 +86,7 @@ a_session_begins_at_sign_in = () {
 		testing.check(strings.ends_with(set, "; Path=/; Max-Age=86400; Secure; HttpOnly; SameSite=Lax"), set)
 		testing.equal(visit("/", kept(set)), ("Ada 0", ""))
 		response = http.get("http://site/", arrays.of(("Cookie", kept(set))))
-		testing.equal(http.header_list(response, "Vary"), arrays.of("Cookie"))
+		testing.equal(http.header_values(response, "Vary"), arrays.of("Cookie"))
 	})
 }
 

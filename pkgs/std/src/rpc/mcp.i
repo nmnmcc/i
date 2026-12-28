@@ -36,7 +36,7 @@
 	std/data/hashes,
 	(#Null, Json) = std/data/json,
 	std/data/regex,
-	data = std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(catch, raise) = std/failures,
 	(#Request, #Response) = std/http,
@@ -283,13 +283,13 @@ progress = (done : Float, total : Float = 0.0, message : String = "") <- (client
 Answer = [A] #Accepted[A] | #Declined | #Cancelled
 
 // A question to a person, whose answer is a record of texts, numbers, and choices.
-form = [A](key : String, message : String, schema : data.#Schema[A]) -> #Question[Answer[A]] {
+form = [A](key : String, message : String, schema : schemas.#Schema[A]) -> #Question[Answer[A]] {
 	answered(
 		key,
 		json.object(("mode", "form"), ("message", message), ("requestedSchema", form_schema(key, schema.shape))),
 		"form",
 		(answer : Json) -> Option[A] {
-			data.validate(schema, json.get(answer, "content") |> options.default_value(json.object()))
+			schemas.validate(schema, json.get(answer, "content") |> options.default_value(json.object()))
 			|> (#Ok(value)) { #Some(value) }
 			 & (#Error(_)) { #None() }
 		},
@@ -374,50 +374,50 @@ is_able = (capabilities : #Map[String, Json], needs : (String, String)) -> Bool 
 }
 
 // The schema of a form, which is simpler than that of other data: a program has to be able to show it.
-form_schema = (key : String, shape : data.Shape) -> Json {
-	members = data.members(shape)
+form_schema = (key : String, shape : schemas.Shape) -> Json {
+	members = schemas.members(shape)
 		|> (#Some(found)) { found }
 		 & (#None()) { panic("mcp: the form '" <> key <> "' has to be a record.") }
-	written = arrays.map(members, ((name : String, shape : data.Shape)) -> (String, Json) {
+	written = arrays.map(members, ((name : String, shape : schemas.Shape)) -> (String, Json) {
 		(name, field_schema("'" <> name <> "' of the form '" <> key <> "'", shape))
 	})
-	required = arrays.filter(members, (member : (String, data.Shape)) -> Bool { not(data.omissible(member.1)) })
+	required = arrays.filter(members, (member : (String, schemas.Shape)) -> Bool { not(schemas.omissible(member.1)) })
 	json.object(
 		type       = "object",
-		properties = maps.of_array(written),
-		required   = arrays.map(required, (member : (String, data.Shape)) -> Json { member.0 }),
+		properties = maps.from_array(written),
+		required   = arrays.map(required, (member : (String, schemas.Shape)) -> Json { member.0 }),
 	)
 }
 
-field_schema = (place : String, shape : data.Shape) -> Json {
+field_schema = (place : String, shape : schemas.Shape) -> Json {
 	wrong = () { panic("mcp: " <> place <> " has to be a text, a number, a boolean, a choice, or an array of choices.") }
 	shape
-	|> (data.#Named(_, _, inner)) { field_schema(place, inner) }
+	|> (schemas.#Named(_, _, inner)) { field_schema(place, inner) }
 	 // A member that can be absent is one that is not required.
-	 & (data.#Nullable(inner)) { field_schema(place, inner) }
-	 & (data.#Noted(inner, note)) {
+	 & (schemas.#Nullable(inner)) { field_schema(place, inner) }
+	 & (schemas.#Noted(inner, note)) {
 		field_schema(place, inner)
 		|> (members : #Map[String, Json]) { maps.union(members, notes_of(note)) }
 		 & (_) { wrong() }
 	 }
-	 & (data.#Choice(values)) {
+	 & (schemas.#Choice(values)) {
 		@if(
-			arrays.forall(values, (_ : String) -> Bool { #True() } & (_) -> Bool { #False() }),
+			arrays.all(values, (_ : String) -> Bool { #True() } & (_) -> Bool { #False() }),
 			json.object(type = "string", enum = values),
 			wrong(),
 		)
 	 }
-	 & (data.#Sequence(element)) {
-		data.plain(element)
-		|> (data.#Choice(_)) { json.object(type = "array", items = field_schema(place, element)) }
+	 & (schemas.#Sequence(element)) {
+		schemas.plain(element)
+		|> (schemas.#Choice(_)) { json.object(type = "array", items = field_schema(place, element)) }
 		 & (_) { wrong() }
 	 }
-	 & (_ : data.#Text | data.#Integer | data.#Number | data.#Boolean) { mapping.schema_of(shape) }
+	 & (_ : schemas.#Text | schemas.#Integer | schemas.#Number | schemas.#Boolean) { mapping.schema_of(shape) }
 	 & (_) { wrong() }
 }
 
-notes_of = (note : data.Note) -> #Map[String, Json] {
-	mapping.schema_of(data.#Noted(data.#Anything(), note)) |> (found : #Map[String, Json]) { found } & (_) { maps.empty() }
+notes_of = (note : schemas.Note) -> #Map[String, Json] {
+	mapping.schema_of(schemas.#Noted(schemas.#Anything(), note)) |> (found : #Map[String, Json]) { found } & (_) { maps.empty() }
 }
 
 // ---- What the lists say ----
@@ -430,7 +430,7 @@ named = (name : String, title : String, about : #About) -> #Map[String, Json] {
 
 tool_entry = (tool : #Tool, input : Json) -> #Map[String, Json] {
 	about = tool.about
-	output = @if(about.kind == "subscription", data.#Sequence(about.output), about.output)
+	output = @if(about.kind == "subscription", schemas.#Sequence(about.output), about.output)
 	entry = named(about.name, tool.title, about)
 		|> maps.insert("inputSchema", input)
 		|> maps.insert("annotations", json.object(
@@ -457,10 +457,10 @@ media_type_of = (resource : #Resource) -> String {
 }
 
 prompt_entry = (prompt : #Prompt) -> #Map[String, Json] {
-	members = data.members(prompt.about.input) |> options.default_value(arrays.of())
+	members = schemas.members(prompt.about.input) |> options.default_value(arrays.of())
 	entry = named(prompt.about.name, prompt.title, prompt.about)
-	arguments = arrays.map(members, ((name : String, shape : data.Shape)) -> Json {
-		base = json.object(name = name, required = not(data.omissible(shape)))
+	arguments = arrays.map(members, ((name : String, shape : schemas.Shape)) -> Json {
+		base = json.object(name = name, required = not(schemas.omissible(shape)))
 		json.get(mapping.schema_of(shape), "description")
 		|> (#Some(description)) { maps.insert(base, "description", description) }
 		 & (#None()) { base }
@@ -469,11 +469,11 @@ prompt_entry = (prompt : #Prompt) -> #Map[String, Json] {
 }
 
 // An input whose members were written as texts.
-input_from = (shape : data.Shape, texts : #Map[String, String]) -> Json {
-	shapes = data.members(shape) |> options.default_value(arrays.of())
-	maps.of_array(arrays.map(maps.to_array(texts), ((name : String, text : String)) -> (String, Json) {
-		found = arrays.find(shapes, (member : (String, data.Shape)) -> Bool { member.0 == name })
-		(name, found |> (#Some(member)) { data.from_text(member.1, text) } & (#None()) { text })
+input_from = (shape : schemas.Shape, texts : #Map[String, String]) -> Json {
+	shapes = schemas.members(shape) |> options.default_value(arrays.of())
+	maps.from_array(arrays.map(maps.to_array(texts), ((name : String, text : String)) -> (String, Json) {
+		found = arrays.find(shapes, (member : (String, schemas.Shape)) -> Bool { member.0 == name })
+		(name, found |> (#Some(member)) { schemas.from_text(member.1, text) } & (#None()) { text })
 	}))
 }
 
@@ -515,8 +515,8 @@ prepared = [N](server : #Server[(..N)]) <- (_ : #Random) -> Offer[(..N)] {
 	} & (_) { #None() })
 	resources = arrays.choose(features, (resource : #Resource) -> Option[Offered[(..N), #Resource]] {
 		about = resource.about
-		members = data.members(about.input)
-			|> (#Some(found)) { arrays.map(found, (member : (String, data.Shape)) -> String { member.0 }) }
+		members = schemas.members(about.input)
+			|> (#Some(found)) { arrays.map(found, (member : (String, schemas.Shape)) -> String { member.0 }) }
 			 & (#None()) { wrong("the input of the resource '" <> about.name <> "' has to be a record, whose members are in its address.") }
 		names = mapping.names_in(resource.uri)
 		@if(mapping.is_address(resource.uri), (), wrong("'" <> resource.uri <> "' has a brace that is not around a name."))
@@ -529,7 +529,7 @@ prepared = [N](server : #Server[(..N)]) <- (_ : #Random) -> Offer[(..N)] {
 	} & (_) { #None() })
 	prompts = arrays.choose(features, (prompt : #Prompt) -> Option[Offered[(..N), #Prompt]] {
 		about = prompt.about
-		@if(options.is_some(data.members(about.input)), (), wrong("the input of the prompt '" <> about.name <> "' has to be a record."))
+		@if(options.is_some(schemas.members(about.input)), (), wrong("the input of the prompt '" <> about.name <> "' has to be a record."))
 		@if(
 			arrays.contains(arrays.of("text", "messages"), mapping.kind_of(about.output).0),
 			(),
@@ -568,7 +568,7 @@ capabilities = [N](offer : Offer[(..N)], old : Bool) -> Json {
 	)
 	arrays.filter(declared, (one : (String, Bool, Json)) -> Bool { one.1 })
 	|> arrays.map((one : (String, Bool, Json)) -> (String, Json) { (one.0, one.2) })
-	|> maps.of_array
+	|> maps.from_array
 }
 
 // ---- Answers ----
@@ -610,8 +610,8 @@ Work = [N]((String, Json) -> ()) <- (..N, #Fail[#Refused]) -> Json
 
 // The version of the protocol that a request names, which those of the older revisions do not.
 version_of = (call : #Call) -> Option[String] {
-	options.bind(call.params, (params : Json) -> Option[Json] { json.get(params, "_meta") })
-	|> options.bind((found : Json) -> Option[String] { wire.text(found, wire.meta("protocolVersion")) })
+	options.flat_map(call.params, (params : Json) -> Option[Json] { json.get(params, "_meta") })
+	|> options.flat_map((found : Json) -> Option[String] { wire.text(found, wire.meta("protocolVersion")) })
 }
 
 // What a call says about itself. One that lacks something is refused.
@@ -736,11 +736,11 @@ instructed = [N](offer : Offer[(..N)], members : #Map[String, Json]) -> Json {
 text_block = (text : String) -> Json { json.object(type = "text", text = text) }
 
 // What an output is to a reader, as the blocks of a result.
-blocks = (shape : data.Shape, output : Json) -> Array[Json] {
+blocks = (shape : schemas.Shape, output : Json) -> Array[Json] {
 	mapping.kind_of(shape)
 	|> (("nothing", _)) { arrays.of() }
 	 & (("contents", many)) { arrays.map(mapping.contents_in(output, many), contents.write) }
-	 & (("text", _)) { arrays.of(text_block(data.to_text(output))) }
+	 & (("text", _)) { arrays.of(text_block(schemas.to_text(output))) }
 	 & (_) { arrays.of(text_block(json.stringify(output))) }
 }
 
@@ -765,21 +765,21 @@ call_tool = [N](
 			with_error(result, error)
 		}
 		catch(() { one.handler.accept(input) })
-		|> (#Error(data.#Invalid(issues))) { failure(data.report(issues), peers.invalid(issues)) }
+		|> (#Error(schemas.#Invalid(issues))) { failure(schemas.report(issues), peers.invalid(issues)) }
 		 & (#Ok(work)) {
 			items = queues.unbounded[Json]()
 			states.cell(0, (_ : () -> Int, _ : (Int) -> (), change : ((Int) -> Int) -> Int) -> Json {
-				take = (item : Json) {
+				received = (item : Json) {
 					items.offer(item)
 					@if(streams, told(asking, notify, json.object(
 						progress = change((count : Int) -> Int { count + 1 }),
-						message  = @if(mapping.kind_of(about.output).0 == "text", data.to_text(item), json.stringify(item)),
+						message  = @if(mapping.kind_of(about.output).0 == "text", schemas.to_text(item), json.stringify(item)),
 					)), ())
 				}
 				failed = (#Failed(error, status, message)) -> Json {
 					failure(message, peers.error_object(status, message, #Some(error)))
 				}
-				perform(offer, asking, notify, work, take, failed, () -> Json {
+				perform(offer, asking, notify, work, received, failed, () -> Json {
 					items.close()
 					found = queues.drain(items)
 					shown = json.object(content = arrays.flat_map(found, (item : Json) -> Array[Json] { blocks(about.output, item) }))
@@ -820,7 +820,7 @@ perform = [N](
 	asking : Asking,
 	notify : (String, Json) -> (),
 	work   : ((Json) -> ()) <- (..N, #Client, #Fail[#Failed]) -> (),
-	take   : (Json) -> (),
+	action : (Json) -> (),
 	failed : (#Failed) <- (#Fail[#Refused]) -> Json,
 	done   : () -> Json,
 ) -> Json {
@@ -849,7 +849,7 @@ perform = [N](
 				},
 				report = (progress : #Map[String, Json]) { told(asking, notify, progress) },
 			)
-			catch(() { work(take) <- (client) })
+			catch(() { work(action) <- (client) })
 		})
 	})
 	ended
@@ -859,7 +859,7 @@ perform = [N](
 	 & (#Error(#Unanswered(questions, used))) {
 		complete(offer, json.object(
 			("resultType", "input_required"),
-			("inputRequests", maps.of_array(arrays.map(questions, (question : Asked) -> (String, Json) {
+			("inputRequests", maps.from_array(arrays.map(questions, (question : Asked) -> (String, Json) {
 				(question.key, json.object(method = question.method, params = question.params))
 			}))),
 			("requestState", sealed(offer, asking, used)),
@@ -870,8 +870,8 @@ perform = [N](
 incapable = (lacking : Array[Asked]) -> #Refused {
 	required = arrays.fold(lacking, maps.empty(), (found : #Map[String, Json], question : Asked) -> #Map[String, Json] {
 		(name, member) = question.needs
-		given = maps.get(found, name) |> (#Some(given : #Map[String, Json])) { given } & (_) { maps.empty() }
-		maps.insert(found, name, @if(member == "", given, maps.insert(given, member, json.object())))
+		members = maps.get(found, name) |> (#Some(known : #Map[String, Json])) { known } & (_) { maps.empty() }
+		maps.insert(found, name, @if(member == "", members, maps.insert(members, member, json.object())))
 	})
 	names = strings.join(maps.keys(required), ", ")
 	#Refused(
@@ -890,7 +890,7 @@ answers_of = [N](offer : Offer[(..N)], asking : Asking) -> #Map[String, Json] {
 		 & (_) { refuse(-32602, "'requestState' has to be a string.", status = 400) }
 	json.get(asking.params, "inputResponses")
 	|> (#None()) { earlier }
-	 & (#Some(given : #Map[String, Json])) { maps.union(earlier, given) }
+	 & (#Some(responses : #Map[String, Json])) { maps.union(earlier, responses) }
 	 & (_) { refuse(-32602, "'inputResponses' has to be an object.", status = 400) }
 }
 
@@ -909,13 +909,13 @@ opened = [N](offer : Offer[(..N)], asking : Asking, state : String) -> #Map[Stri
 	wrong = (message : String) { refuse(-32602, message, status = 400) }
 	parts = strings.split(state, ".")
 	encoded = arrays.at(parts, 0)
-	signature = options.bind(arrays.get(parts, 1), encoding.from_base64_url) |> options.default_value(bytes.empty())
+	signature = options.flat_map(arrays.get(parts, 1), encoding.from_base64_url) |> options.default_value(bytes.empty())
 	@if(
-		arrays.length(parts) == 2 && hashes.same(signature, hashes.hmac_sha256(encoded, offer.secret)),
+		arrays.length(parts) == 2 && hashes.is_same(signature, hashes.hmac_sha256(encoded, offer.secret)),
 		(),
 		wrong("The requestState is not one of this server."),
 	)
-	content = options.bind(encoding.from_base64_url(encoded), encoding.from_utf8)
+	content = options.flat_map(encoding.from_base64_url(encoded), encoding.from_utf8)
 		|> (#Some(text)) { catch(() { json.parse(text) }) |> (#Ok(found)) { found } & (#Error(_)) { wrong("The requestState cannot be read.") } }
 		 & (#None()) { wrong("The requestState cannot be read.") }
 	@if(json.get(content, "request") == #Some(digest_of(asking)), (), wrong("The requestState is one of another request."))
@@ -940,7 +940,7 @@ read_resource = [N](offer : Offer[(..N, #Client)], asking : Asking) -> Work[(..N
 		|> (#Some(found)) { found }
 		 & (#None()) { refuse(-32602, "'uri' has to be a string.", status = 400) }
 	missing = (message : String, more : Array[(String, Json)]) {
-		refuse(-32602, message, #Some(maps.of_array(arrays.append(arrays.of[(String, Json)](("uri", uri)), more))))
+		refuse(-32602, message, #Some(maps.from_array(arrays.append(arrays.of[(String, Json)](("uri", uri)), more))))
 	}
 	fitting = arrays.choose(arrays.append(offer.resources, offer.templates), (one : Offered[(..N, #Client), #Resource]) -> Option[(Offered[(..N, #Client), #Resource], #Map[String, String])] {
 		options.map(mapping.members_in(one.feature.uri, uri), (texts : #Map[String, String]) -> (Offered[(..N, #Client), #Resource], #Map[String, String]) { (one, texts) })
@@ -949,7 +949,7 @@ read_resource = [N](offer : Offer[(..N, #Client)], asking : Asking) -> Work[(..N
 	resource = one.feature
 	work = catch(() { one.handler.accept(input_from(resource.about.input, texts)) })
 		|> (#Ok(work)) { work }
-		 & (#Error(data.#Invalid(issues))) { missing("Resource not found: " <> data.report(issues), arrays.of()) }
+		 & (#Error(schemas.#Invalid(issues))) { missing("Resource not found: " <> schemas.report(issues), arrays.of()) }
 	(notify : (String, Json) -> ()) -> Json {
 		states.cell(#Null(), (read : () -> Json, write : (Json) -> (), _ : ((Json) -> Json) -> Json) -> Json {
 			failed = (#Failed(error, status, message)) -> Json {
@@ -970,7 +970,7 @@ resource_contents = (resource : #Resource, uri : String, output : Json) -> Array
 	media_type = media_type_of(resource)
 	file = (text : String) -> Array[Json] { arrays.of(contents.written_resource(#File(uri = uri, text = text, media_type = media_type))) }
 	mapping.kind_of(resource.about.output)
-	|> (("text", _)) { file(data.to_text(output)) }
+	|> (("text", _)) { file(schemas.to_text(output)) }
 	 & (("bytes", _)) { arrays.of(json.object(("uri", uri), ("mimeType", media_type), ("blob", output))) }
 	 & (("contents", many)) {
 		arrays.map(mapping.contents_in(output, many), (found : Content) -> Json {
@@ -992,7 +992,7 @@ texts_in = (value : Option[Json]) -> #Map[String, String] {
 	value
 	|> (#None()) { maps.empty() }
 	 & (#Some(members : #Map[String, Json])) {
-		maps.map_values(members, (member : Json) -> String { member |> (text : String) { text } & (_) { wrong() } })
+		maps.map(members, (member : Json) -> String { member |> (text : String) { text } & (_) { wrong() } })
 	 }
 	 & (_) { wrong() }
 }
@@ -1006,7 +1006,7 @@ get_prompt = [N](offer : Offer[(..N, #Client)], asking : Asking) -> Work[(..N)] 
 	texts = texts_in(json.get(asking.params, "arguments"))
 	work = catch(() { one.handler.accept(input_from(about.input, texts)) })
 		|> (#Ok(work)) { work }
-		 & (#Error(data.#Invalid(issues))) { refuse(-32602, data.report(issues), #Some(peers.issues_data(issues))) }
+		 & (#Error(schemas.#Invalid(issues))) { refuse(-32602, schemas.report(issues), #Some(peers.issues_data(issues))) }
 	(notify : (String, Json) -> ()) -> Json {
 		states.cell(#Null(), (read : () -> Json, write : (Json) -> (), _ : ((Json) -> Json) -> Json) -> Json {
 			failed = (#Failed(error, status, message)) -> Json { refuse(status, message, #Some(error)) }
@@ -1018,17 +1018,17 @@ get_prompt = [N](offer : Offer[(..N, #Client)], asking : Asking) -> Work[(..N)] 
 	}
 }
 
-prompt_messages = (shape : data.Shape, output : Json) -> Array[Json] {
+prompt_messages = (shape : schemas.Shape, output : Json) -> Array[Json] {
 	written = (role : String, content : Json) -> Json { json.object(role = role, content = content) }
 	(kind, many) = mapping.kind_of(shape)
 	@if(
 		kind == "text",
-		arrays.of(written("user", text_block(data.to_text(output)))),
-		@if(many, data.validate(data.array(message), output), results.map(data.validate(message, output), arrays.of[#Message]))
+		arrays.of(written("user", text_block(schemas.to_text(output)))),
+		@if(many, schemas.validate(schemas.array(message), output), results.map(schemas.validate(message, output), arrays.of[#Message]))
 		|> (#Ok(found)) {
 			arrays.map(found, (message : #Message) -> Json { written(message.role, contents.write(message.content)) })
 		}
-		 & (#Error(issues)) { panic("mcp: " <> data.report(issues)) },
+		 & (#Error(issues)) { panic("mcp: " <> schemas.report(issues)) },
 	)
 }
 
@@ -1054,9 +1054,9 @@ suggest = [N](offer : Offer[(..N, #Client)], asking : Asking) -> Work[(..N)] {
 		|> ((#Some(name), #Some(start))) { (name, start) }
 		 & (_) { bad("'argument' has to have a name and a value.") }
 	known = texts_in(json.get(part("context"), "arguments"))
-	shape = options.bind(about, (about : #About) -> Option[data.Shape] {
-		arrays.find(options.default_value(data.members(about.input), arrays.of()), (member : (String, data.Shape)) -> Bool { member.0 == name })
-		|> options.map((member : (String, data.Shape)) -> data.Shape { member.1 })
+	shape = options.flat_map(about, (about : #About) -> Option[schemas.Shape] {
+		arrays.find(options.default_value(schemas.members(about.input), arrays.of()), (member : (String, schemas.Shape)) -> Bool { member.0 == name })
+		|> options.map((member : (String, schemas.Shape)) -> schemas.Shape { member.1 })
 	}) |> (#Some(shape)) { shape } & (#None()) { bad("Nothing has the argument '" <> name <> "'.") }
 	of_this = arrays.find(offer.server.completions, (one : #Completion[(..N, #Client)]) -> Bool {
 		one.member == name && #Some(one.procedure) == options.map(about, (about : #About) -> String { about.name })
@@ -1075,11 +1075,11 @@ suggest = [N](offer : Offer[(..N, #Client)], asking : Asking) -> Work[(..N)] {
 }
 
 // What a member can be, if its schema says so.
-choices_of = (shape : data.Shape, start : String) -> Array[String] {
-	data.plain(shape)
-	|> (data.#Choice(values)) { arrays.map(values, data.to_text) }
-	 & (data.#Boolean()) { arrays.of("true", "false") }
-	 & (data.#Nullable(inner)) { choices_of(inner, start) }
+choices_of = (shape : schemas.Shape, start : String) -> Array[String] {
+	schemas.plain(shape)
+	|> (schemas.#Choice(values)) { arrays.map(values, schemas.to_text) }
+	 & (schemas.#Boolean()) { arrays.of("true", "false") }
+	 & (schemas.#Nullable(inner)) { choices_of(inner, start) }
 	 & (_) { arrays.of() }
 	|> arrays.filter((text : String) -> Bool { strings.starts_with(text, start) })
 }
@@ -1128,14 +1128,14 @@ handler = [N](
 	respond = (request : #Request) -> #Response {
 		@if(is_trusted(request, origins), (), raise(http.text("Forbidden", status = 403)))
 		value = peers.posted(request)
-		wrong = (id : Json) -> #Response { http.json_response(peers.error(id, -32600, "Invalid Request"), status = 400) }
+		wrong = (id : Json) -> #Response { http.json(peers.error(id, -32600, "Invalid Request"), status = 400) }
 		@if(peers.is_batch(value), raise(wrong(#Null())), ())
 		arrays.at(peers.read(value), 0)
 		|> (#Call(id = #None(), ..)) { http.empty(202) }
 		 & (other : peers.#Answer | peers.#Wrong) { wrong(other.id) }
 		 & (call : #Call) {
 			refused = (refused : #Refused) -> #Response {
-				http.json_response(refused_message(options.default_value(call.id, #Null()), refused), status = refused.status)
+				http.json(refused_message(options.default_value(call.id, #Null()), refused), status = refused.status)
 			}
 			catch(() {
 				old = is_old(request, call)
@@ -1154,7 +1154,7 @@ handler = [N](
 						 & (#Error(error)) { #Some(refused_message(asking.id, error)) }
 					}),
 					catch(() { work((_ : String, _ : Json) { () }) })
-					|> (#Ok(result)) { http.json_response(peers.result(asking.id, result)) }
+					|> (#Ok(result)) { http.json(peers.result(asking.id, result)) }
 					 & (#Error(error)) { refused(error) },
 				)
 			 }
@@ -1194,7 +1194,7 @@ check_headers = (request : #Request, asking : Asking) -> () {
 	wire.name_of(asking.method, asking.params)
 	|> (#None()) { () }
 	 & (name) {
-		@if(options.bind(http.header(request, "Mcp-Name"), wire.header_text) == name, (), mismatch("Mcp-Name"))
+		@if(options.flat_map(http.header(request, "Mcp-Name"), wire.header_text) == name, (), mismatch("Mcp-Name"))
 	 }
 }
 
@@ -1209,7 +1209,7 @@ check_arguments = (request : #Request, schema : Json, arguments : Json) -> () {
 				 & (#Some(text)) {
 					value
 					|> (number : Int) { strings.parse_float(text) == #Some(to_float(number)) }
-					 & (other) { text == data.to_text(other) }
+					 & (other) { text == schemas.to_text(other) }
 				 }
 			 }
 			 & (_) { #False() }

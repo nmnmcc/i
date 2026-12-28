@@ -5,7 +5,7 @@
 	std/collections/arrays,
 	(show) = std/core,
 	std/data/math,
-	std/data/schema,
+	std/data/schemas,
 	std/data/strings,
 	(#None, #Some) = std/options,
 	std/system/random,
@@ -132,7 +132,7 @@ characters_have_kinds = () {
 }
 
 texts_follow_their_laws = () {
-	testing.property(@schema.of((schema.string, schema.string |> schema.max_length(2))), ((text, part)) {
+	testing.property(@schemas.of((schemas.string, schemas.string |> schemas.max_length(2))), ((text, part)) {
 		testing.equal(strings.from_codes(strings.codes(text)), text)
 		testing.equal(strings.concat(strings.chars(text)), text)
 		at = random.int(-2, strings.length(text) + 3)
@@ -146,6 +146,6 @@ texts_follow_their_laws = () {
 }
 
 numbers_are_read_as_they_are_shown = () {
-	testing.property(schema.int, (n) { testing.equal(strings.parse_int(show(n)), #Some(n)) })
-	testing.property(schema.float, (x) { testing.equal(strings.parse_float(show(x)), #Some(x)) })
+	testing.property(schemas.int, (n) { testing.equal(strings.parse_int(show(n)), #Some(n)) })
+	testing.property(schemas.float, (x) { testing.equal(strings.parse_float(show(x)), #Some(x)) })
 }

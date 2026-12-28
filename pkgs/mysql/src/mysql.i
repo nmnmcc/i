@@ -3,7 +3,7 @@
 
 // The driver of MySQL and MariaDB, for 'std/sql' and 'std/sql/orm':
 //
-//     mysql.open("mysql://ada:secret@localhost/library", () { sql.all(schema.string, "select title from book") })
+//     mysql.open("mysql://ada:secret@localhost/library", () { sql.all(schemas.string, "select title from book") })
 //
 // Its connections use the SQL of the standard, as the other databases do: "name" is a name, 'text' is a text in which a
 // backslash is only a backslash, and '||' joins texts. Times are in UTC.
@@ -12,7 +12,7 @@
 // came before. A transaction that ended in this way fails, so that nobody relies on it.
 
 (
-	std/data/decimal,
+	std/data/decimals,
 	std/sql,
 )
 
@@ -202,7 +202,7 @@ private sealed class Connection(MySqlConnection link, bool prepares, bool undoes
     }
 
     public async ValueTask Stream<V>(
-        string text, ImmutableArray<object> values, object nothing, Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take)
+        string text, ImmutableArray<object> values, object nothing, Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> action)
     {
         var stop = Fiber.Cancellation;
         await using var command = await Command(text, values, stop);
@@ -215,10 +215,10 @@ private sealed class Connection(MySqlConnection link, bool prepares, bool undoes
             {
                 part.Add(Row<V>(reader, types, nothing));
                 if (part.Count < 256) continue;
-                await take(columns, [.. part]);
+                await action(columns, [.. part]);
                 part.Clear();
             }
-            if (part.Count > 0) await take(columns, [.. part]);
+            if (part.Count > 0) await action(columns, [.. part]);
             while (await reader.NextResultAsync(stop)) { }
         }
         finally
@@ -417,9 +417,9 @@ public static ValueTask<Result<ValueTuple, (long, string)>> StreamOn<V>(
     string text,
     ImmutableArray<object> values,
     object nothing,
-    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> take) => Attempt<ValueTuple>(connection, async link =>
+    Func<string[], ImmutableArray<ImmutableArray<V>>, ValueTask> action) => Attempt<ValueTuple>(connection, async link =>
 {
-    await link.Stream(text, values, nothing, take);
+    await link.Stream(text, values, nothing, action);
     return default;
 });
 
@@ -474,11 +474,12 @@ connected = (handle : Any) -> sql.#Connection {
 	sql.#Connection(
 		run = (statement : String, values : Array[sql.Value]) -> sql.#Answer {
 			(columns, rows, changed, id) = answer(run_on[sql.Value](handle, statement, sent(values), nothing))
-			sql.#Answer(columns = columns, rows = rows, changed = changed, id = id)
+			// MySQL says 0 where the statement has not numbered a row.
+			sql.#Answer(columns = columns, rows = rows, changed = changed, id = @if(id == 0, #None(), #Some(id)))
 		},
-		stream = [N](statement : String, values : Array[sql.Value], take : (sql.#Answer) <- (..N) -> ()) {
+		stream = [N](statement : String, values : Array[sql.Value], action : (sql.#Answer) <- (..N) -> ()) {
 			answer(stream_on(handle, statement, sent(values), nothing, (columns : Array[String], rows : Array[Array[sql.Value]]) {
-				take(sql.#Answer(columns = columns, rows = rows, changed = 0, id = 0))
+				action(sql.#Answer(columns = columns, rows = rows, changed = 0, id = #None()))
 			}))
 		},
 		script = (statements : String) { answer(script_on(handle, statements)) },
@@ -491,7 +492,7 @@ connected = (handle : Any) -> sql.#Connection {
 sent = (values : Array[sql.Value]) -> Array[sql.Value | Any] {
 	arrays.map(values, (value : sql.Value) -> sql.Value | Any {
 		value
-		|> (number : decimal.#Decimal) -> sql.Value | Any { numeric(decimal.text(number)) }
+		|> (number : decimals.#Decimal) -> sql.Value | Any { numeric(decimals.to_text(number)) }
 		 & (other) -> sql.Value | Any { other }
 	})
 }
