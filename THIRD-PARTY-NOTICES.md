@@ -45,6 +45,9 @@ release would contain a library that this file does not list.
 FParsec contains data of the Unicode Character Database, Copyright (c) 1991-2015 Unicode, Inc., under the
 [Unicode terms of use](https://www.unicode.org/terms_of_use.html).
 
+The `i` command is the application host of .NET, from the package Microsoft.NETCore.App.Host, under the MIT License,
+Copyright (c) .NET Foundation and Contributors.
+
 ## MIT License
 
 ```text
