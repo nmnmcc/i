@@ -37,6 +37,11 @@ an_assertion_says_what_it_expected = () {
 	testing.equal(testing.raises(() { testing.equal(1 + 1, 3) }), "Expected 3, but got 2.")
 	testing.equal(testing.raises(() { testing.equal("a", "b") }), "Expected \"b\", but got \"a\".")
 	testing.equal(testing.raises(() { testing.not_equal(1, 1) }), "Did not expect 1.")
+	testing.contains("a list of words", "list")
+	testing.equal(
+		testing.raises(() { testing.contains("abc", "d") }),
+		"Expected \"abc\" to contain \"d\".",
+	)
 	testing.equal(testing.raises(() { testing.check(1 > 2, "One is less than two.") }), "One is less than two.")
 	testing.equal(testing.raises(() { testing.fail("stop") }), "stop")
 	testing.not_equal(arrays.of(1, 2), arrays.of(2, 1))

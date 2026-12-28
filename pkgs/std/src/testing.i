@@ -64,6 +64,7 @@
 (
 	equal,
 	not_equal,
+	contains,
 	check,
 	fail,
 	raises,
@@ -270,6 +271,11 @@ equal = (actual : Any, expected : Data) <- (_ : #Fail[String]) -> () {
 
 not_equal = (actual : Any, unwanted : Data) <- (_ : #Fail[String]) -> () {
 	actual != unwanted |> (#True()) { () } & (#False()) { raise("Did not expect " <> show(actual) <> ".") }
+}
+
+// contains checks that the text has the part in it.
+contains = (text : String, part : String) <- (_ : #Fail[String]) -> () {
+	@if(strings.contains(text, part), (), raise("Expected " <> show(text) <> " to contain " <> show(part) <> "."))
 }
 
 // The condition is true.
